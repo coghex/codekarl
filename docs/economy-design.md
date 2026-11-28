@@ -1261,7 +1261,7 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
     look is whole, so an error leaves the looks before it.
   - **What it wants (item 1).** Its deficits against its targets, less what the plans under way will bring it, necessities first (food
     and fuel), the biggest share of the target first; a trader holding under 60 days of food plans for food only (T6). A trader
-    considers only places within its type's round-trip limit (`limit_hours`: peasant and labourer 168, monk and noble 720, r137); a type with none does not trade.
+    considers only places within its type's travel limit (`limit_hours`, CK-461: peasant and labourer 48, monk and noble 144, a day each way and three days each way). The limit measures the **travel hours**, the clipped way out plus the clipped way back, each at the pace its load gives; the wait for the noon exchange is not counted. The trip with its wait is kept beside it for the supplies, the days away, the ties between destinations, the trace and the trips a year. A type with none does not trade.
   - **The time screen (11d.2 rule 3; CK-460).** The destinations are the places the network reaches from home, other than home and its
     neighbours, that no plan is **proved** unable to reach within the trader's limit: a place is left out only when a lower bound on the
     clipped hours of its two ways (the noon wait counted as nothing, so the bound holds whether or not the limit counts it), at paces no
