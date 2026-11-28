@@ -28,6 +28,7 @@ fn options(config: &Path, headless: bool, load: Option<&Path>, seed: Option<u64>
         backend: None,
         load: load.map(Path::to_path_buf),
         seed,
+        save: None,
     }
 }
 
@@ -164,4 +165,174 @@ fn a_game_and_a_map_directory_together_are_a_configuration_error() {
         no_window,
     );
     assert_eq!(status.code, FAILED.code);
+}
+
+/// The options of `--config FILE --headless [--load PATH | --seed N] --save PATH` (CK-466).
+fn saving(config: &Path, load: Option<&Path>, seed: Option<u64>, save: &Path) -> RunOptions {
+    RunOptions {
+        save: Some(save.to_path_buf()),
+        ..options(config, true, load, seed)
+    }
+}
+
+/// What a game is, by its canonical state: its digest, its time and its seed.
+fn state_of(
+    game: &crate::config::GameConfig,
+    path: Option<&Path>,
+    seed: Option<u64>,
+) -> (u64, ck_sim::GameTime, u64) {
+    let prepared = crate::game::setup::prepare(
+        &crate::game::setup::Request {
+            game,
+            vms: &[],
+            load: path,
+            seed,
+        },
+        || Ok(0x1234_5678_9abc_def0),
+        &mut |_, _| {},
+    )
+    .unwrap();
+    (
+        prepared.simulation.digest().unwrap(),
+        prepared.simulation.time(),
+        prepared.simulation.seed(),
+    )
+}
+
+#[test]
+fn a_new_game_saved_from_the_command_line_loads_headless_as_the_game_it_was() {
+    let (dir, game) = fixture();
+    let config = configuration(&dir, false);
+    // A path whose directory is not there yet is made, as a named save's is.
+    let out = dir.0.join("elsewhere").join("new.cksave");
+    let status = execute_with(
+        &saving(&config, None, Some(42), &out),
+        shared(),
+        &[],
+        no_window,
+    );
+    assert_eq!(status.code, 0);
+    assert!(!status.owners_incomplete);
+    assert!(out.is_file(), "the save is at the path");
+    assert_eq!(
+        state_of(&game, Some(&out), None),
+        state_of(&game, None, Some(42)),
+        "the loaded game is the saved one"
+    );
+    // The command line that loads it is the ordinary one.
+    let status = execute_with(
+        &options(&config, true, Some(&out), None),
+        shared(),
+        &[],
+        no_window,
+    );
+    assert_eq!(status.code, 0);
+}
+
+#[test]
+fn a_loaded_game_after_the_opening_is_saved_to_another_path_as_it_was() {
+    let (dir, game) = fixture();
+    let (source, digest) = write_save(&game, 24, 7);
+    let config = configuration(&dir, false);
+    let out = dir.0.join("copy.cksave");
+    let status = execute_with(
+        &saving(&config, Some(&source), None, &out),
+        shared(),
+        &[],
+        no_window,
+    );
+    assert_eq!(status.code, 0);
+    let (copied, time, seed) = state_of(&game, Some(&out), None);
+    assert_eq!(
+        copied, digest,
+        "the copy holds the state of the input after 24 ticks"
+    );
+    assert_eq!((time, seed), {
+        let (_, time, seed) = state_of(&game, Some(&source), None);
+        (time, seed)
+    });
+}
+
+#[test]
+fn a_save_is_never_written_over_a_file_that_is_there_the_load_input_included() {
+    let (dir, game) = fixture();
+    let (source, _) = write_save(&game, 24, 7);
+    let config = configuration(&dir, false);
+    let known = b"not a save, and not to be touched".to_vec();
+    let there = dir.0.join("there.cksave");
+    fs::write(&there, &known).unwrap();
+    let before = fs::read(&source).unwrap();
+    for (load, save) in [
+        (None, &there),
+        (Some(&source), &there),
+        (Some(&source), &source),
+    ] {
+        let status = execute_with(
+            &saving(
+                &config,
+                load.map(std::path::PathBuf::as_path),
+                if load.is_none() { Some(42) } else { None },
+                save,
+            ),
+            shared(),
+            &[],
+            no_window,
+        );
+        assert_eq!(status.code, FAILED.code, "{load:?} to {save:?}");
+    }
+    assert_eq!(
+        fs::read(&there).unwrap(),
+        known,
+        "the file that was there is as it was"
+    );
+    assert_eq!(
+        fs::read(&source).unwrap(),
+        before,
+        "the load input is as it was"
+    );
+    // A directory there is refused too.
+    let directory = dir.0.join("a_directory");
+    fs::create_dir(&directory).unwrap();
+    let status = execute_with(
+        &saving(&config, None, Some(42), &directory),
+        shared(),
+        &[],
+        no_window,
+    );
+    assert_eq!(status.code, FAILED.code);
+    assert!(directory.is_dir());
+}
+
+#[test]
+fn a_save_that_cannot_be_written_exits_1_and_leaves_no_file() {
+    let (dir, _game) = fixture();
+    let config = configuration(&dir, false);
+    // A regular file where the destination's directory has to be.
+    let blocker = dir.0.join("blocker");
+    fs::write(&blocker, b"a file").unwrap();
+    let out = blocker.join("new.cksave");
+    let status = execute_with(
+        &saving(&config, None, Some(42), &out),
+        shared(),
+        &[],
+        no_window,
+    );
+    assert_eq!(status.code, FAILED.code);
+    assert!(!out.exists());
+    assert_eq!(fs::read(&blocker).unwrap(), b"a file");
+}
+
+#[test]
+fn a_save_needs_a_configuration_with_a_game_table() {
+    let dir = Dir::new();
+    // A valid configuration with no `[game] table: without the guard the run would start (as an ordinary headless run does) and only
+    // the refusal of the save can fail it.
+    let config = dir.0.join("config.toml");
+    fs::write(&config, "[log]\nlevel = \"error\"\n").unwrap();
+    let out = dir.0.join("new.cksave");
+    let status = execute_with(&saving(&config, None, None, &out), shared(), &[], |_| {
+        panic!("the save is refused before any window plan")
+    });
+    assert_eq!(status.code, FAILED.code);
+    assert!(!out.exists());
 }

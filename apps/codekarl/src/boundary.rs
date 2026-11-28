@@ -456,6 +456,7 @@ fn child_main(name: &str, dir: &Path) -> ! {
         backend: None,
         load: None,
         seed: None,
+        save: None,
     };
     let shared = Shared {
         quit: Arc::new(AtomicBool::new(false)),

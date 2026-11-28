@@ -1217,6 +1217,7 @@ mod tests {
             backend: None,
             load: None,
             seed: Some(1),
+            save: None,
         };
         crate::execute_with(
             &options,
@@ -1255,6 +1256,7 @@ mod tests {
             backend: None,
             load: None,
             seed: None,
+            save: None,
         };
         let status = crate::execute_with(
             &options,

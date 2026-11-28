@@ -761,3 +761,106 @@ fn an_explicit_path_that_looks_like_a_flag_is_still_a_path() {
         )
     );
 }
+
+// ---------------------------------------------------------------------------------------------
+// `--save PATH` (CK-466): a save from the command line, with no window
+// ---------------------------------------------------------------------------------------------
+
+/// A configuration with a game (the fixture scenario beside the map crate's tests, the repository's assets for the fonts and the theme)
+/// whose log level is `level`, written to a scratch directory with its saves directory.
+fn game_configuration(scratch: &Scratch, level: &str) -> PathBuf {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let text = format!(
+        "[log]\nlevel = \"{level}\"\n\n[render]\nassets = '{assets}'\n\n[game]\nscenario = '{scenario}'\nsaves = '{saves}'\n",
+        assets = root.join("assets").display(),
+        scenario = root
+            .join("crates/map/tests/network/scenarios/fixture")
+            .display(),
+        saves = scratch.0.join("saves").display(),
+    );
+    scratch.file("game.toml", &text)
+}
+
+#[test]
+fn a_headless_save_reports_the_path_it_wrote_whatever_the_log_level_and_loads_again() {
+    let scratch = Scratch::new();
+    let out = scratch.0.join("out.cksave");
+    let again = scratch.0.join("again.cksave");
+    for level in ["info", "warn", "error"] {
+        let config = game_configuration(&scratch, level);
+        let _ = std::fs::remove_file(&out);
+        let _ = std::fs::remove_file(&again);
+        let run = run_in(
+            None,
+            &[
+                OsStr::new("--config"),
+                config.as_os_str(),
+                OsStr::new("--headless"),
+                OsStr::new("--seed"),
+                OsStr::new("3"),
+                OsStr::new("--save"),
+                out.as_os_str(),
+            ],
+            None,
+            CHILD_DEADLINE,
+        );
+        assert_eq!(run.code, Some(0), "{level}: {}{}", run.stdout, run.stderr);
+        assert!(
+            run.stdout
+                .lines()
+                .any(|line| line == format!("saved {}", out.display())),
+            "{level}: the path it wrote is reported: {}",
+            run.stdout
+        );
+        assert!(out.is_file());
+        // The file loads headless, and a save of the loaded game to another path is reported the same way.
+        let run = run_in(
+            None,
+            &[
+                OsStr::new("--config"),
+                config.as_os_str(),
+                OsStr::new("--headless"),
+                OsStr::new("--load"),
+                out.as_os_str(),
+                OsStr::new("--save"),
+                again.as_os_str(),
+            ],
+            None,
+            CHILD_DEADLINE,
+        );
+        assert_eq!(run.code, Some(0), "{level}: {}{}", run.stdout, run.stderr);
+        assert!(
+            run.stdout
+                .lines()
+                .any(|line| line == format!("saved {}", again.display())),
+            "{level}: {}",
+            run.stdout
+        );
+        assert!(
+            !std::fs::read(&out).unwrap().is_empty(),
+            "the first save is still there"
+        );
+    }
+}
+
+#[test]
+fn a_headless_save_over_a_file_that_is_there_exits_1_reports_no_save_and_leaves_it_as_it_was() {
+    let scratch = Scratch::new();
+    let config = game_configuration(&scratch, "warn");
+    let there = scratch.file("there.cksave", "not a save");
+    let run = run_in(
+        None,
+        &[
+            OsStr::new("--config"),
+            config.as_os_str(),
+            OsStr::new("--headless"),
+            OsStr::new("--save"),
+            there.as_os_str(),
+        ],
+        None,
+        CHILD_DEADLINE,
+    );
+    assert_eq!(run.code, Some(1), "{}{}", run.stdout, run.stderr);
+    assert!(!run.stdout.contains("saved "), "{}", run.stdout);
+    assert_eq!(std::fs::read(&there).unwrap(), b"not a save");
+}

@@ -400,7 +400,8 @@ pub(super) fn write_stream_atomically(
             fs::rename(&temporary, path)?;
         } else {
             fs::hard_link(&temporary, path)?;
-            fs::remove_file(&temporary)?;
+            // The save is published by the link: failing to remove the temporary name afterwards is not a failure to publish it.
+            let _ = fs::remove_file(&temporary);
         }
         Ok(())
     })();

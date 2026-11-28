@@ -1,7 +1,7 @@
 //! The Codekarl program: the runtime command, and a Metal smoke test. The library holds all of it; the `codekarl`
 //! executable is a thin `main` that hands [`main_entry`] its arguments (see `src/main.rs`).
 //!
-//! `codekarl [--config PATH] [--headless | --backend NAME] [--load PATH | --seed N]` loads a TOML configuration (or uses the
+//! `codekarl [--config PATH] [--headless | --backend NAME] [--load PATH | --seed N] [--save PATH]` loads a TOML configuration (or uses the
 //! built-in defaults), sets up logging on stdout, runs the runtime and shuts down. With a configuration
 //! that has `[lua.<name>]` tables, the runtime also supervises one Lua VM per table (see `vm`); with
 //! none, as with the built-in defaults, no VM runs. `--help`, `--version` and `--metal-smoke` do not start
@@ -57,6 +57,7 @@
 //! or the panic hook emits goes through `log_within`) is in `lifecycle`.
 use std::ffi::OsString;
 use std::io::{self, IsTerminal, Write};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -317,6 +318,7 @@ fn execute_with(
     for (given, option) in [
         (options.load.is_some(), "--load"),
         (options.seed.is_some(), "--seed"),
+        (options.save.is_some(), "--save"),
     ] {
         if given && config.game.is_none() {
             emit(
@@ -594,6 +596,7 @@ fn supervise(
             font,
             theme,
             glossary,
+            save: options.save.clone(),
         },
         windowed_plan,
         production_headless_plan,
@@ -677,6 +680,38 @@ fn ui_glossary(
         .map_err(|message| format!("[ui] glossary: {message}"))
 }
 
+/// The run closure of `--save PATH` (CK-466): once start-up is complete the game is written to `path` through the simulation owner,
+/// which refuses a path where anything exists and publishes only a complete file; then the run is what it would have been. A save that
+/// fails is the run's failure (the status is not 0), after the run closure has ended the request slot as it always does.
+fn save_then_run(
+    controls: game::controls::SimControls,
+    path: PathBuf,
+    run: windowed::RunClosure,
+) -> windowed::RunClosure {
+    Box::new(move |context: &ck_runtime::RunContext| {
+        let saved = match controls.save_call(game::core::SaveCall::To(path.clone())) {
+            Ok(game::core::SaveReply::Finished(Ok(()))) => Ok(()),
+            Ok(game::core::SaveReply::Finished(Err(message))) | Err(message) => Err(message),
+            Ok(game::core::SaveReply::Listed(_)) => {
+                Err("the save call was answered with a list".to_owned())
+            }
+        };
+        let end = run(context);
+        match saved {
+            Ok(()) => {
+                // The command's report, whatever the log level: the path it wrote, on standard output (the owner's own record of the
+                // write is an info record, which a quiet configuration drops).
+                let mut out = io::stdout().lock();
+                let _ = writeln!(out, "saved {}", path.display()).and_then(|()| out.flush());
+                end
+            }
+            Err(message) => {
+                ck_runtime::RunEnd::Failed(format!("--save {}: {message}", path.display()))
+            }
+        }
+    })
+}
+
 /// What a run loads before it starts: the map, and the game when the configuration has one (its map is the scenario's).
 #[derive(Default)]
 struct Content {
@@ -688,6 +723,8 @@ struct Content {
     theme: Option<Arc<theme::Theme>>,
     /// The optional glossary, checked against the small font and given to the UI VM.
     glossary: Option<Arc<glossary::Glossary>>,
+    /// `--save PATH` (CK-466): where the game is written once start-up is complete, in a headless run with a game.
+    save: Option<PathBuf>,
 }
 
 /// What a headless run does between start-up and the stop phase: nothing. The request slot is ended where the run phase
@@ -723,6 +760,7 @@ fn supervise_with_owner_factory(
         font,
         theme,
         glossary,
+        save,
     } = content;
     let requests = Requests::new();
     let headless = matches!(mode, mode::Mode::Headless).then(|| Arc::new(HeadlessNotes::logging()));
@@ -793,6 +831,12 @@ fn supervise_with_owner_factory(
         .as_ref()
         .map(|prepared| Arc::new(go_to::Targets::from_scenario(&prepared.scenario)));
     let connected = game.map(|prepared| game::setup::connect(prepared, Arc::clone(&wake)));
+    // `--save PATH`: the controls the run closure writes the game through (CK-466).
+    let save_job = save.zip(
+        connected
+            .as_ref()
+            .map(|connected| connected.controls.clone()),
+    );
     // The UI VM's `frame.on_update` registration, published by the setter's observer and read by the input tick.
     let frame_registration = frame_api::FrameRegistration::default();
     let ui = map_controller
@@ -1028,6 +1072,12 @@ fn supervise_with_owner_factory(
         mode::Mode::Headless => headless_plan(setup),
         mode::Mode::Windowed(backend) => windowed_plan(Setup { backend, ..setup }),
     };
+    let mut plan = plan;
+    if let Some((path, controls)) = save_job
+        && let Some(run) = plan.run.take()
+    {
+        plan.run = Some(save_then_run(controls, path, run));
+    }
     if let Some(snapshot) = plan.screen {
         let _ = screen.set(snapshot);
     }
@@ -1257,6 +1307,7 @@ mod tests {
                 backend: None,
                 load: None,
                 seed: None,
+                save: None,
             },
             mode::Mode::Headless,
             Shared {
@@ -1305,6 +1356,7 @@ mod tests {
                 backend: None,
                 load: None,
                 seed: None,
+                save: None,
             },
             mode::Mode::Headless,
             Shared {
@@ -1877,6 +1929,7 @@ mod tests {
             backend: None,
             load: None,
             seed: None,
+            save: None,
         };
         let planned = Cell::new(false);
         let saw_custom = Cell::new(false);
@@ -1920,6 +1973,7 @@ mod tests {
             backend: None,
             load: None,
             seed: None,
+            save: None,
         };
         let planned_frame = Cell::new(0);
         let status = execute_with(
@@ -1962,6 +2016,7 @@ mod tests {
             backend: None,
             load: None,
             seed: None,
+            save: None,
         };
         let legacy_bindings = config::Config::default().bindings;
         let saw_legacy = Cell::new(false);
