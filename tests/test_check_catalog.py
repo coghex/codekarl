@@ -3333,6 +3333,12 @@ GUARDS: tuple[Guard, ...] = (
         ("scripts/ui/demo_quad.lua", "assets/"),
     ),
     # CK-93: the source guard reads the application's own sources and tests (no outside path).
+    Guard(
+        "apps/codekarl/tests/runtime.rs",
+        "rust.app",
+        # The headless save runs the binary on the map crate's fixture scenario with the repository's assets (CK-466).
+        ("assets/", "crates/map/tests/network/scenarios/fixture/"),
+    ),
     Guard("apps/codekarl/tests/source_guard.rs", "rust.app", APP_SOURCES),
     # CK-270: the application's glossary loader validates the shipped UI glossary against its font.
     Guard(

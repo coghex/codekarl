@@ -77,6 +77,8 @@ pub(crate) enum SaveCall {
     Over(String),
     Delete(String),
     Load(String),
+    /// Write the game to a path the caller names, which must not exist (CK-466: `--save PATH`).
+    To(PathBuf),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -787,6 +789,7 @@ where
                 SaveReply::Finished(result)
             }
             SaveCall::Delete(filename) => SaveReply::Finished(self.delete(&filename)),
+            SaveCall::To(path) => SaveReply::Finished(self.save_to(&path)),
             SaveCall::Load(filename) => {
                 let result = self.load_named(&filename);
                 self.publish_if_changed();
@@ -803,6 +806,24 @@ where
             SaveReply::Finished(Ok(())) => {}
         }
         reply
+    }
+
+    /// Writes the game to `path`, which is published only if nothing is there (no-clobber, as a new named save is), and which keeps the
+    /// state of the game at this tick boundary. An existing file or directory at `path`, the file the game was loaded from included, is
+    /// refused and left as it was.
+    fn save_to(&mut self, path: &std::path::Path) -> Result<(), String> {
+        let date = self.snapshot().date;
+        match self.write_save(path, None, false) {
+            Ok(()) => {
+                self.log(Level::Info, format!("saved {} at {date}", path.display()));
+                Ok(())
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Err(format!(
+                "{} already exists; a save is never replaced",
+                path.display()
+            )),
+            Err(error) => Err(format!("cannot write {}: {error}", path.display())),
+        }
     }
 
     fn save_as_new(&mut self, untrimmed_name: &str) -> Result<(), String> {

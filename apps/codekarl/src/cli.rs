@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use crate::mode::Backend;
 
 /// The usage line printed by `--help`.
-pub(crate) const USAGE: &str = "Usage: codekarl [--config PATH] [--headless | --backend NAME] [--load PATH | --seed N] | --help | --version | --metal-smoke";
+pub(crate) const USAGE: &str = "Usage: codekarl [--config PATH] [--headless | --backend NAME] [--load PATH | --seed N] [--save PATH] | --help | --version | --metal-smoke";
 
 /// What the runtime command asks for.
 #[derive(Debug, PartialEq, Eq)]
@@ -21,6 +21,8 @@ pub(crate) struct RunOptions {
     pub(crate) load: Option<PathBuf>,
     /// `--seed N`: the master seed of a new game.
     pub(crate) seed: Option<u64>,
+    /// `--save PATH`: write the game to a new file once start-up is complete, and exit (a headless run with a game only).
+    pub(crate) save: Option<PathBuf>,
 }
 
 /// What the arguments ask for.
@@ -49,6 +51,7 @@ fn is_option_word(argument: &OsStr) -> bool {
         "--backend",
         "--load",
         "--seed",
+        "--save",
         "--help",
         "--version",
         "--metal-smoke",
@@ -62,7 +65,14 @@ const UNKNOWN: &str = "unknown arguments; use --help";
 /// Parses the arguments after the program name. The error is the one-line usage message that the
 /// executable prints after `codekarl: `.
 pub(crate) fn parse(args: &[OsString]) -> Result<Command, String> {
-    for option in ["--config", "--headless", "--backend", "--load", "--seed"] {
+    for option in [
+        "--config",
+        "--headless",
+        "--backend",
+        "--load",
+        "--seed",
+        "--save",
+    ] {
         if args.iter().filter(|argument| is(argument, option)).count() > 1 {
             return Err(format!("{option} given more than once; use --help"));
         }
@@ -73,6 +83,7 @@ pub(crate) fn parse(args: &[OsString]) -> Result<Command, String> {
         backend: None,
         load: None,
         seed: None,
+        save: None,
     };
     let mut arguments = args.iter();
     while let Some(argument) = arguments.next() {
@@ -106,6 +117,12 @@ pub(crate) fn parse(args: &[OsString]) -> Result<Command, String> {
                 Some(path) if is_option_word(path) => return Err(UNKNOWN.into()),
                 Some(path) => options.load = Some(PathBuf::from(path)),
             }
+        } else if is(argument, "--save") {
+            match arguments.next() {
+                None => return Err("--save needs a path; use --help".into()),
+                Some(path) if is_option_word(path) => return Err(UNKNOWN.into()),
+                Some(path) => options.save = Some(PathBuf::from(path)),
+            }
         } else if is(argument, "--seed") {
             let Some(number) = arguments.next().filter(|number| !is_option_word(number)) else {
                 return Err("--seed needs a number; use --help".into());
@@ -128,6 +145,12 @@ pub(crate) fn parse(args: &[OsString]) -> Result<Command, String> {
             return Err(UNKNOWN.into());
         }
     }
+    check(&options)?;
+    Ok(Command::Run(options))
+}
+
+/// The refusals of options that do not go together or need what is not given.
+fn check(options: &RunOptions) -> Result<(), String> {
     if options.headless && options.backend.is_some() {
         return Err("--headless and --backend cannot be combined; use --help".into());
     }
@@ -139,17 +162,21 @@ pub(crate) fn parse(args: &[OsString]) -> Result<Command, String> {
             "--load and --seed cannot be combined; a save holds its seed; use --help".into(),
         );
     }
+    if options.save.is_some() && !options.headless {
+        return Err("--save needs --headless; use --help".into());
+    }
     if options.config.is_none() {
         for (given, option) in [
             (options.load.is_some(), "--load"),
             (options.seed.is_some(), "--seed"),
+            (options.save.is_some(), "--save"),
         ] {
             if given {
                 return Err(needs_game(option));
             }
         }
     }
-    Ok(Command::Run(options))
+    Ok(())
 }
 
 /// The refusal of `--load` or `--seed` without a configuration that has `[game] scenario`.
@@ -189,6 +216,7 @@ mod tests {
             backend,
             load: None,
             seed: None,
+            save: None,
         }))
     }
 
@@ -216,7 +244,7 @@ mod tests {
     fn the_usage_line_is_the_one_the_specification_expects() {
         assert_eq!(
             USAGE,
-            "Usage: codekarl [--config PATH] [--headless | --backend NAME] [--load PATH | --seed N] | --help | --version | --metal-smoke"
+            "Usage: codekarl [--config PATH] [--headless | --backend NAME] [--load PATH | --seed N] [--save PATH] | --help | --version | --metal-smoke"
         );
     }
 
@@ -402,6 +430,7 @@ mod tests {
                 backend: None,
                 load: None,
                 seed: None,
+                save: None,
             }))
         );
         assert_eq!(parse(&[OsString::from_vec(vec![0xff])]), unknown());
@@ -428,6 +457,7 @@ mod tests {
                 backend: None,
                 load: load.map(PathBuf::from),
                 seed,
+                save: None,
             }))
         };
         assert_eq!(
@@ -531,6 +561,103 @@ mod tests {
         assert_eq!(
             parse_strs(&["--config", "c.toml", "--seed", "1", "--seed", "2"]),
             Err("--seed given more than once; use --help".to_owned())
+        );
+    }
+
+    /// CK-466: `--save PATH` is a headless option with a configured game, as `--load` and `--seed` are.
+    #[test]
+    fn save_is_accepted_only_with_headless_and_a_configuration_and_names_a_path() {
+        let save = |load: Option<&str>, seed: Option<u64>| {
+            Ok(Command::Run(RunOptions {
+                config: Some(PathBuf::from("c.toml")),
+                headless: true,
+                backend: None,
+                load: load.map(PathBuf::from),
+                seed,
+                save: Some(PathBuf::from("out.cksave")),
+            }))
+        };
+        assert_eq!(
+            parse_strs(&["--config", "c.toml", "--headless", "--save", "out.cksave"]),
+            save(None, None)
+        );
+        assert_eq!(
+            parse_strs(&[
+                "--save",
+                "out.cksave",
+                "--headless",
+                "--seed",
+                "7",
+                "--config",
+                "c.toml"
+            ]),
+            save(None, Some(7))
+        );
+        assert_eq!(
+            parse_strs(&[
+                "--config",
+                "c.toml",
+                "--headless",
+                "--load",
+                "in.cksave",
+                "--save",
+                "out.cksave"
+            ]),
+            save(Some("in.cksave"), None)
+        );
+        let refused = |args: &[&str], message: &str| {
+            assert_eq!(parse_strs(args), Err(message.to_owned()), "{args:?}");
+        };
+        refused(
+            &["--config", "c.toml", "--save", "out.cksave"],
+            "--save needs --headless; use --help",
+        );
+        refused(
+            &[
+                "--config",
+                "c.toml",
+                "--backend",
+                "native-metal",
+                "--save",
+                "out.cksave",
+            ],
+            "--save needs --headless; use --help",
+        );
+        refused(
+            &[
+                "--config",
+                "c.toml",
+                "--headless",
+                "--backend",
+                "native-metal",
+                "--save",
+                "out.cksave",
+            ],
+            "--headless and --backend cannot be combined; use --help",
+        );
+        refused(
+            &["--config", "c.toml", "--headless", "--save"],
+            "--save needs a path; use --help",
+        );
+        refused(
+            &["--config", "c.toml", "--headless", "--save", "--seed", "1"],
+            "unknown arguments; use --help",
+        );
+        refused(
+            &["--headless", "--save", "out.cksave"],
+            "--save needs --config with a [game] scenario; use --help",
+        );
+        refused(
+            &[
+                "--config",
+                "c.toml",
+                "--headless",
+                "--save",
+                "a",
+                "--save",
+                "b",
+            ],
+            "--save given more than once; use --help",
         );
     }
 }
