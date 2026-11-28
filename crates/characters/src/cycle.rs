@@ -796,7 +796,7 @@ impl CharacterStore {
             for lover in lovers {
                 let trying = roll(
                     &mut character_stream(
-                        self.stable_seed(world.seed),
+                        self.yearly_seed(world.seed, new_year)?,
                         id,
                         &format!("lover_mode.{}", lover.id),
                         new_year,

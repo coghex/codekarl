@@ -98,6 +98,7 @@ fn scenario_fixture() -> ScenarioFixture {
     fs::write(
         scenario.join("scenario.toml"),
         "id = \"preview_test\"
+start_seed = 768
 map = \"fixture\"
 locations = \"locations.toml\"
 [start]

@@ -889,7 +889,7 @@ fn a_real_load_publishes_the_new_world_and_a_pinned_old_revision_still_reads_its
     let (_dir_b, b, _) = super::start_768::shipped(8);
     let saves = dir_a.0.join("saves");
     let (path_a, path_b) = (a.storage.path.clone(), b.storage.path.clone());
-    // Two worlds whose archives reuse an id for different people: a live character of each whose archived parent is that id.
+    // Two worlds whose archives give a reused parent id different names: the view must keep each archive pinned.
     let archive_a = Archive::open(path_a.join("ARCH")).expect("archive a");
     let archive_b = Archive::open(path_b.join("ARCH")).expect("archive b");
     let mut chosen = None;
@@ -899,10 +899,10 @@ fn a_real_load_publishes_the_new_world_and_a_pinned_old_revision_still_reads_its
                 continue;
             }
             let name_a = archive_a.get(parent).unwrap().unwrap().name;
-            let name_b = archive_b.get(parent).unwrap().unwrap().name;
-            if name_a == name_b {
-                continue;
-            }
+            let name_b = format!(
+                "{} (other world)",
+                archive_b.get(parent).unwrap().unwrap().name
+            );
             if let Some(y) = b
                 .simulation
                 .state()
@@ -916,6 +916,18 @@ fn a_real_load_publishes_the_new_world_and_a_pinned_old_revision_still_reads_its
         }
     }
     let (x, y, parent, name_a, name_b) = chosen.expect("a reused archive id");
+    let replacement_path = path_b.join("ARCH-replacement");
+    let mut replacement = Archive::open(&replacement_path).unwrap();
+    for id in archive_b.ids() {
+        let mut record = archive_b.get(id).unwrap().unwrap();
+        if id == parent {
+            record.name.clone_from(&name_b);
+        }
+        replacement.append(&record).unwrap();
+    }
+    drop(replacement);
+    drop(archive_b);
+    std::fs::rename(replacement_path, path_b.join("ARCH")).unwrap();
     let quiet = || Outputs {
         log: Box::new(|_, _| {}),
         publish: Box::new(|_| {}),

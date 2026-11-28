@@ -803,7 +803,21 @@ fn two_new_games_on_one_seed_are_the_same_and_another_seed_differs_and_the_start
         digest(&b),
         "the same seed: the same state, archive and dated logs"
     );
-    assert_ne!(digest(&a), digest(&c), "another seed differs");
+    let mut a_world = a.simulation.state().clone();
+    let mut c_world = c.simulation.state().clone();
+    let start = a.simulation.time();
+    a_world.characters.set_play_seed(768, 21, start);
+    c_world.characters.set_play_seed(768, 21, start);
+    assert_eq!(
+        a_world, c_world,
+        "the starting world is independent of the play seed"
+    );
+    for name in ["ARCH", "LOGS"] {
+        assert_eq!(
+            fs::read(a.storage.path.join(name)).unwrap(),
+            fs::read(c.storage.path.join(name)).unwrap()
+        );
+    }
     let report = |log: &[(Level, String)]| -> Vec<String> {
         log.iter()
             .filter(|(_, line)| line.starts_with("characters start"))
@@ -991,9 +1005,13 @@ fn the_safety_net_report_reconciles_each_pop_with_its_head_moves_and_the_rest_of
  {
     let directory = assets().join("scenarios/ireland-768");
     let scenario = ck_map::load_scenario(&directory).unwrap();
-    let (before, _) =
-        super::super::economy::starting_economy_seeded(&assets(), &directory, &scenario, 7)
-            .unwrap();
+    let (before, _) = super::super::economy::starting_economy_seeded(
+        &assets(),
+        &directory,
+        &scenario,
+        scenario.start_seed,
+    )
+    .unwrap();
     let rules = ck_economy::Rules::load(assets().join("game/economy.toml")).unwrap();
     let data = ck_characters::figures::FigureData::parse(
         &fs::read_to_string(directory.join("ireland-768.toml")).unwrap(),
@@ -1025,7 +1043,7 @@ fn the_safety_net_report_reconciles_each_pop_with_its_head_moves_and_the_rest_of
             personality: &rules.personality,
             genetics: &rules.genetics,
             lifecycle: &rules.lifecycle,
-            seed: 7,
+            seed: scenario.start_seed,
             populations: &ledger,
             archive: &mut archive,
             logs: &mut logs,
@@ -1039,7 +1057,7 @@ fn the_safety_net_report_reconciles_each_pop_with_its_head_moves_and_the_rest_of
         "the report is the ledger's own count"
     );
     assert!(!raised.is_empty() && !moved.is_empty());
-    // The log of a new game on the same seed names exactly these pops with exactly these increments.
+    // The log of a new game using the scenario start seed names exactly these pops with exactly these increments.
     let (_dir, prepared, log) = shipped(7);
     let mut logged = std::collections::BTreeMap::new();
     for (_, line) in &log {
@@ -1435,4 +1453,45 @@ fn a_save_made_with_a_fixture_loads_without_it_and_restores_log_choices() {
     .unwrap();
     assert_eq!(loaded.log_choices, choices);
     assert!(loaded.events.at(loaded.simulation.time()).is_empty());
+}
+
+#[test]
+fn ck467_accepted_seed_768_reference() {
+    let (_dir, mut game, _) = shipped(768);
+    for day in [0, 60] {
+        if day == 60 {
+            for _ in 0..60 * 24 {
+                assert!(game.simulation.step().unwrap().is_empty());
+            }
+        }
+        let archive = fs::read(game.storage.path.join("ARCH")).unwrap();
+        let logs = fs::read(game.storage.path.join("LOGS")).unwrap();
+        let expected = if day == 0 {
+            (
+                3_391_987,
+                0xa85b_0c01_264b_016e,
+                2_109_804,
+                0x517b_7d07_06a5_e866,
+                0x54df_e850_4ffb_1afb,
+            )
+        } else {
+            (
+                3_422_577,
+                0xecd0_e4a3_8f69_c932,
+                2_130_427,
+                0xd88c_5f78_4abd_637d,
+                0xffcc_710e_d811_d06d,
+            )
+        };
+        assert_eq!(
+            (
+                archive.len(),
+                ck_sim::fnv1a(&archive),
+                logs.len(),
+                ck_sim::fnv1a(&logs),
+                economy_digest(&game.simulation.state().economy)
+            ),
+            expected
+        );
+    }
 }

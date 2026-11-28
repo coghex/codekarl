@@ -271,9 +271,26 @@ fn a_real_load_keeps_the_old_worlds_log_readable_while_pinned_then_releases_it_a
     let (_dir_b, b, _) = super::start_768::shipped(8);
     let saves = dir_a.0.join("saves");
     let (path_a, path_b) = (a.storage.path.clone(), b.storage.path.clone());
-    // One id live in both worlds whose log text differs: the same id names two lives.
+    // Give one shared live character a different history in world B, so the pinned readers must use their own files.
     let log_a = LifeLog::open(path_a.join("LOGS")).expect("log a");
-    let log_b = LifeLog::open(path_b.join("LOGS")).expect("log b");
+    let mut log_b = LifeLog::open(path_b.join("LOGS")).expect("log b");
+    let changed = a
+        .simulation
+        .state()
+        .characters
+        .iter()
+        .find(|c| {
+            b.simulation.state().characters.get(c.id).is_some()
+                && !log_a.read(c.id).unwrap().is_empty()
+        })
+        .expect("a shared character with a log");
+    log_b
+        .append(
+            changed.id,
+            b.simulation.time(),
+            "A line in the other world.",
+        )
+        .unwrap();
     let (id, lines_a, lines_b) = a
         .simulation
         .state()
@@ -533,12 +550,12 @@ fn the_shipped_start_shows_niall_frossachs_noble_pop_at_ailech_and_his_stored_li
         members.len(),
         "the view lists the pop's live characters"
     );
-    // His log: the stored dated lines (89 at seed 7), the same as the older reader finds in the file.
+    // His log: the stored dated lines (84 at start seed 768), the same as the older reader finds in the file.
     let stored = LifeLog::open(prepared.storage.path.join("LOGS"))
         .expect("the log")
         .read(niall.id)
         .expect("his lines");
-    assert_eq!(stored.len(), 89, "his stored lines at seed 7");
+    assert_eq!(stored.len(), 84, "his stored lines at start seed 768");
     let read = view.characters.log_of(niall.id).expect("his log");
     assert_eq!(read.len(), stored.len(), "none is dated after the start");
     assert_eq!(
@@ -622,5 +639,5 @@ fn the_shipped_start_shows_niall_frossachs_noble_pop_at_ailech_and_his_stored_li
         .iter()
         .find(|line| line.starts_with("log open "))
         .unwrap_or_else(|| panic!("{notes:?}"));
-    assert!(opened.contains("lines=89 items=89 at_end=true"), "{opened}");
+    assert!(opened.contains("lines=84 items=84 at_end=true"), "{opened}");
 }

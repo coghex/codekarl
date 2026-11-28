@@ -372,7 +372,7 @@ impl CharacterStore {
         when: GameTime,
     ) -> Result<ck_sim::Stream, Error> {
         Ok(character_stream(
-            self.stable_seed(pass_seed),
+            self.daily_seed(pass_seed, when)?,
             id,
             purpose,
             day_start(when)?,
@@ -1172,7 +1172,12 @@ impl CharacterStore {
             // purpose and the other's identifier, so separate rivalries of one character are separate draws; a hit adds hatred each way.
             let (low, high) = (a_id.min(b_id), a_id.max(b_id));
             let purpose = format!("rivalry_hatred.{closed}.{high}");
-            let mut stream = self.dated_stream(world.seed, low, &purpose, when)?;
+            let mut stream = character_stream(
+                self.period_seed(world.seed, when),
+                low,
+                &purpose,
+                day_start(when)?,
+            );
             if roll(&mut stream, rules.strands.hatred_chance_ppb)? {
                 for (holder, other) in [(low, high), (high, low)] {
                     if let Some(change) = self.bump(holder, other, HATRED, year) {
@@ -2051,5 +2056,45 @@ mod ancestry_scope_tests {
         assert!(store.ancestry.0.borrow().as_ref().unwrap().1.is_empty());
         assert_eq!(cached(&store, &archive, 1), fresh(&store, &archive, 1));
         let _ = std::fs::remove_file(path);
+    }
+    #[test]
+    fn ck467_period_seeds_survive_round_trip_at_october_and_january_starts() {
+        use ck_sim::Canonical;
+        for (month, day) in [(10, 9), (1, 1)] {
+            let start = time_of(768, month, day).unwrap();
+            let closing = time_of(768, 1, 1).unwrap();
+            let next_close = time_of(769, 1, 1).unwrap();
+            let mut a = CharacterStore::default();
+            a.fix_seed(768);
+            let generated =
+                character_stream(a.stable_seed(0), 17, "rivalry_hatred.767.18", closing).draw();
+            a.set_play_seed(768, 100, start);
+            let mut b = a.clone();
+            b.set_play_seed(768, 200, start);
+            let close = |s: &CharacterStore, when| {
+                character_stream(s.period_seed(0, when), 17, "rivalry_hatred.767.18", when).draw()
+            };
+            let daily = |s: &CharacterStore| s.dated_stream(0, 17, "daily", start).unwrap().draw();
+            let annual = |s: &CharacterStore| {
+                character_stream(
+                    s.yearly_seed(0, closing).unwrap(),
+                    17,
+                    "lover_mode.18",
+                    closing,
+                )
+                .draw()
+            };
+            assert_eq!(generated, close(&a, closing));
+            assert_eq!(close(&a, closing), close(&b, closing));
+            assert_ne!(daily(&a), daily(&b));
+            assert_ne!(annual(&a), annual(&b));
+            assert_ne!(close(&a, next_close), close(&b, next_close));
+            for original in [&a, &b] {
+                let restored = CharacterStore::from_bytes(&original.to_bytes().unwrap()).unwrap();
+                assert_eq!(close(original, closing), close(&restored, closing));
+                assert_eq!(daily(original), daily(&restored));
+                assert_eq!(annual(original), annual(&restored));
+            }
+        }
     }
 }

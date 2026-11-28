@@ -222,6 +222,8 @@ fn store_of(characters: Vec<Character>) -> CharacterStore {
     next.encode(&mut bytes).expect("encode");
     live.encode(&mut bytes).expect("encode");
     0_u64.encode(&mut bytes).expect("encode");
+    0_u64.encode(&mut bytes).expect("encode");
+    Option::<GameTime>::None.encode(&mut bytes).expect("encode");
     BTreeMap::<String, String>::new()
         .encode(&mut bytes)
         .expect("encode");

@@ -305,6 +305,8 @@ fn store_of(characters: Vec<Character>) -> CharacterStore {
     next.encode(&mut bytes).expect("encode");
     live.encode(&mut bytes).expect("encode");
     0_u64.encode(&mut bytes).expect("encode");
+    0_u64.encode(&mut bytes).expect("encode");
+    Option::<GameTime>::None.encode(&mut bytes).expect("encode");
     BTreeMap::<String, String>::new()
         .encode(&mut bytes)
         .expect("encode");
@@ -2941,4 +2943,75 @@ fn the_lookback_counts_back_from_the_calendars_last_year_not_from_the_cropped_wi
     let held = get(&store, 1);
     assert_eq!(held.ties.passions[0].strength, 3, "767 is out of reach");
     assert_eq!((held.ties.promoted, held.ties.last_full), (None, 768));
+}
+
+#[test]
+fn ck467_generated_year_close_replays_across_play_seeds_and_saves() {
+    let mut lifecycle = certain(&[]);
+    lifecycle.connections.strands.hatred_chance_ppb = 500_000_000;
+    let pops = Pops::new();
+    let initial = || {
+        let mut people = vec![
+            housed(man(1, 30, "h"), "ui_neill"),
+            housed(man(2, 30, "h"), "ui_neill"),
+        ];
+        bond(&mut people, 1, 2, "rival", 5, 760);
+        store_of(people)
+    };
+    for start in [date(768, 1, 1), date(768, 10, 9)] {
+        let mut generated = initial();
+        let mut env = Env::new("ck467-generated-close");
+        generated
+            .burn_in(&mut world(&lifecycle, &mut env, &pops, 768), 1, start)
+            .unwrap();
+        let want = strength(&generated, 1, 2, "hatred");
+        for seed in [100, 200] {
+            let mut replay = initial();
+            replay.set_play_seed(768, seed, start);
+            let mut loaded = reloaded(&replay);
+            let mut env = Env::new("ck467-replay-close");
+            new_year(&mut replay, &lifecycle, &mut env, &pops, 768);
+            new_year(&mut loaded, &lifecycle, &mut env, &pops, 768);
+            assert_eq!(strength(&replay, 1, 2, "hatred"), want);
+            assert_eq!(strength(&loaded, 1, 2, "hatred"), want);
+        }
+    }
+}
+
+#[test]
+fn ck467_live_lover_mode_uses_play_seed_and_survives_save() {
+    let lifecycle = only_trying(500_000_000);
+    let pops = Pops::new();
+    let start = date(768, 1, 1);
+    let woman_id = (1..100)
+        .find(|id| {
+            rolls(
+                101,
+                *id,
+                &format!("lover_mode.{}", id + 1000),
+                start,
+                500_000_000,
+            ) != rolls(
+                201,
+                *id,
+                &format!("lover_mode.{}", id + 1000),
+                start,
+                500_000_000,
+            )
+        })
+        .unwrap();
+    let mut outcomes = Vec::new();
+    for seed in [100, 200] {
+        let mut store = store_of(lovers(woman_id, woman_id + 1000));
+        store.set_play_seed(768, seed, start);
+        let mut restored = reloaded(&store);
+        let mut env = Env::new("ck467-mode");
+        for game in [&mut store, &mut restored] {
+            conceive(game, &lifecycle, &mut env, &pops, start);
+        }
+        let result = get(&store, woman_id).life.pregnant_by;
+        assert_eq!(result, get(&restored, woman_id).life.pregnant_by);
+        outcomes.push(result);
+    }
+    assert_ne!(outcomes[0], outcomes[1]);
 }

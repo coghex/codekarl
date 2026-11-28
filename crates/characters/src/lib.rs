@@ -767,6 +767,8 @@ pub struct CharacterStore {
     /// strand rolls of a year and their replay): fixed once by [`fix_seed`](Self::fix_seed) from the first pass's draw and saved, 0 until
     /// then.
     root: u64,
+    play_root: u64,
+    scenario_start: Option<GameTime>,
     /// The display names of the **generated minor houses**, by house key (CK-375): made when the generator creates the house, from its
     /// founder, and never changed after (an archived founder, members who marry in or move, a suffixed key all keep it). Saved, so that the UI
     /// reads a house's name without touching the archive.
@@ -804,6 +806,8 @@ impl Default for CharacterStore {
             next_id: 1,
             live: BTreeMap::new(),
             root: 0,
+            play_root: 0,
+            scenario_start: None,
             house_names: BTreeMap::new(),
             by_place: BTreeMap::new(),
             by_pop: BTreeMap::new(),
@@ -820,16 +824,22 @@ impl Canonical for CharacterStore {
         self.next_id.encode(o)?;
         self.live.encode(o)?;
         self.root.encode(o)?;
+        self.play_root.encode(o)?;
+        self.scenario_start.encode(o)?;
         self.house_names.encode(o)
     }
     fn decode(r: &mut Reader<'_>) -> Result<Self, CanonicalError> {
         let next_id = u64::decode(r)?;
         let live: BTreeMap<u64, Character> = BTreeMap::decode(r)?;
         let root = u64::decode(r)?;
+        let play_root = u64::decode(r)?;
+        let scenario_start = Option::<GameTime>::decode(r)?;
         let house_names: BTreeMap<String, String> = BTreeMap::decode(r)?;
         let mut store = Self {
             next_id,
             root,
+            play_root,
+            scenario_start,
             house_names,
             ..Self::default()
         };
@@ -1068,6 +1078,45 @@ impl CharacterStore {
         if self.root == 0 {
             self.root = seed | 1;
         }
+    }
+    /// Fix the starting world's and play's stable seeds and their period boundary.
+    pub fn set_play_seed(&mut self, start_seed: u64, play_seed: u64, start: GameTime) {
+        self.fix_seed(start_seed);
+        self.play_root = play_seed | 1;
+        self.scenario_start = Some(start);
+    }
+    /// Select the stable seed for a period ending at `end` (exclusive).
+    pub(crate) fn period_seed(&self, pass_seed: u64, end: GameTime) -> u64 {
+        match self.scenario_start {
+            Some(start) if end > start => self.play_root,
+            _ => self.stable_seed(pass_seed),
+        }
+    }
+    pub(crate) fn daily_seed(&self, pass_seed: u64, day: GameTime) -> Result<u64, Error> {
+        let Some(start) = self.scenario_start else {
+            return Ok(self.stable_seed(pass_seed));
+        };
+        let d = day.date().map_err(|_| Error::Overflow)?;
+        let s = start.date().map_err(|_| Error::Overflow)?;
+        Ok(if (d.year, d.month, d.day) < (s.year, s.month, s.day) {
+            self.stable_seed(pass_seed)
+        } else {
+            self.play_root
+        })
+    }
+    pub(crate) fn yearly_seed(&self, pass_seed: u64, day: GameTime) -> Result<u64, Error> {
+        let Some(start) = self.scenario_start else {
+            return Ok(self.stable_seed(pass_seed));
+        };
+        Ok(
+            if day.date().map_err(|_| Error::Overflow)?.year
+                < start.date().map_err(|_| Error::Overflow)?.year
+            {
+                self.stable_seed(pass_seed)
+            } else {
+                self.play_root
+            },
+        )
     }
     /// Begin the 768 start (CK-370 §3): generated pasts and the simulated lives of living figures stop at `past_until` (the end of 752), and
     /// the generated living relatives of a character in a monk pop live outside the monk pop (or abroad). Not saved. Call

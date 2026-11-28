@@ -77,7 +77,10 @@ fn a_new_game_starts_at_the_scenario_start_and_logs_the_seed_once() {
     assert_eq!(game.scenario.id, "fixture_768");
     assert_eq!(
         records,
-        [(Level::Info, "new game, seed 000000000000002a".to_owned())]
+        [(
+            Level::Info,
+            "new game, seed 000000000000002a, start seed 0000000000000300".to_owned()
+        )]
     );
 }
 
@@ -87,7 +90,13 @@ fn the_seed_at_both_ends_of_u64_is_sixteen_hex_digits() {
     for (seed, text) in [(0, "0000000000000000"), (u64::MAX, "ffffffffffffffff")] {
         let (result, records) = prepared(&game, None, Some(seed));
         assert_eq!(result.unwrap().simulation.seed(), seed);
-        assert_eq!(records, [(Level::Info, format!("new game, seed {text}"))]);
+        assert_eq!(
+            records,
+            [(
+                Level::Info,
+                format!("new game, seed {text}, start seed 0000000000000300")
+            )]
+        );
     }
 }
 
@@ -98,7 +107,10 @@ fn without_a_seed_the_operating_system_supplies_one_and_a_failure_is_a_start_up_
     assert_eq!(result.unwrap().simulation.seed(), 0x1234_5678_9abc_def0);
     assert_eq!(
         records,
-        [(Level::Info, "new game, seed 123456789abcdef0".to_owned())]
+        [(
+            Level::Info,
+            "new game, seed 123456789abcdef0, start seed 0000000000000300".to_owned()
+        )]
     );
 
     let mut records = Vec::new();
