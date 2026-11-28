@@ -265,7 +265,13 @@ pub(crate) fn prepare(
             Some(seed) => seed,
             None => entropy()?,
         };
-        log(Level::Info, format!("new game, seed {seed:016x}"));
+        log(
+            Level::Info,
+            format!(
+                "new game, seed {seed:016x}, start seed {:016x}",
+                scenario.start_seed
+            ),
+        );
         let climate = match (&weather, &economy_rules) {
             (Some(weather), Some(rules)) => {
                 weather.normal_fuel_climate(start, rules.fuel_heat_base_tenths)?
@@ -273,7 +279,11 @@ pub(crate) fn prepare(
             _ => BTreeMap::new(),
         };
         let (economy_state, load_report) = economy::starting_economy_seeded_with_climate(
-            asset_root, directory, &scenario, seed, &climate,
+            asset_root,
+            directory,
+            &scenario,
+            scenario.start_seed,
+            &climate,
         )?;
         for line in load_report {
             log(Level::Info, format!("economy start: {line}"));
@@ -281,23 +291,24 @@ pub(crate) fn prepare(
         let storage =
             super::character_storage::Storage::empty(storage_parent).map_err(|e| e.to_string())?;
         let mut economy_state = economy_state;
-        let characters = new_game_characters(
+        let mut characters = new_game_characters(
             directory,
             &scenario,
             economy_rules.as_deref(),
             &mut economy_state,
             &storage.path,
-            seed,
+            scenario.start_seed,
             start_time,
             log,
         )?;
+        characters.set_play_seed(scenario.start_seed, seed, start_time);
         open_trade(
             economy_rules.as_deref(),
             trade_network.as_ref(),
             &scenario,
             &mut economy_state,
             start_time,
-            seed,
+            scenario.start_seed,
             log,
         )?;
         (
@@ -4331,6 +4342,54 @@ mod stretch_save_tests {
             &mut |_, _| {},
         )
         .unwrap()
+    }
+
+    #[test]
+    fn ck467_play_seeds_diverge_and_save_replays_after_sixty_days() {
+        let dir = crate::testing::Dir::new();
+        let game = GameConfig {
+            scenario: Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../assets/scenarios/ireland-768"),
+            saves: dir.0.join("saves"),
+            events_fixture: None,
+        };
+        let make = |seed| {
+            prepare(
+                &Request {
+                    game: &game,
+                    vms: &[],
+                    load: None,
+                    seed: Some(seed),
+                },
+                || Ok(seed),
+                &mut |_, _| {},
+            )
+            .unwrap()
+        };
+        let mut a = make(42);
+        let mut b = make(42);
+        let mut c = make(100);
+        let locks = fs::read_dir(game.saves.join("history/locks"))
+            .unwrap()
+            .count();
+        assert_eq!(locks, 3, "each new game has a distinct campaign");
+        for _ in 0..30 * 24 {
+            for game in [&mut a, &mut b, &mut c] {
+                assert!(game.simulation.step().unwrap().is_empty());
+            }
+        }
+        let path = dir.0.join("saves/ck467.cksave");
+        save_with(&a, &path, a.simulation.state().stretches.clone());
+        let mut resumed = shipped_start(&dir.0, Some(&path));
+        for _ in 0..30 * 24 {
+            for game in [&mut a, &mut b, &mut c, &mut resumed] {
+                assert!(game.simulation.step().unwrap().is_empty());
+            }
+        }
+        let digest = a.simulation.digest().unwrap();
+        assert_eq!(digest, b.simulation.digest().unwrap());
+        assert_eq!(digest, resumed.simulation.digest().unwrap());
+        assert_ne!(digest, c.simulation.digest().unwrap());
     }
 
     /// CK-433 (11c.8 rule 25): a save written under other travel rules is refused by the same build, though nothing but `game/travel.toml`

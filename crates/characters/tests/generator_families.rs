@@ -1184,3 +1184,24 @@ fn a_successful_household_wish_keeps_a_marriageable_spouse_when_the_preferred_ag
     assert!(age_on(wife, date(768, 1, 1)) >= 12, "marriageable");
     assert_whole(&store, &env, &pops);
 }
+
+#[test]
+fn ck467_opening_day_conception_uses_start_seed_with_different_play_seeds() {
+    let day = date(764, 1, 1);
+    let data = fertile();
+    let make = |play_seed, tag| {
+        let pops = Pops::new().pop("tara", 0, "noble", "ulaid", 1_000_000);
+        let mut env = Env::new(tag);
+        let mut store = young_couple(None);
+        store.set_play_seed(768, play_seed, day);
+        let out = store
+            .complete_household(&mut world(&data, &mut env, &pops, 768), 1, day)
+            .unwrap();
+        let wife = store.get(2).unwrap();
+        (out.pregnant, wife.life.pregnant_by, wife.life.due)
+    };
+    let a = make(100, "ck467-a");
+    let b = make(200, "ck467-b");
+    assert_eq!(a, (Some(2), Some(1), Some(date(764, 10, 1))));
+    assert_eq!(a, b);
+}

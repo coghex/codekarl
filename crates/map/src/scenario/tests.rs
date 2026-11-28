@@ -46,6 +46,7 @@ impl Fixture {
         fs::write(
             scenario.join("scenario.toml"),
             "id = \"test_768\"
+start_seed = 768
 map = \"fixture\"
 locations = \"locations.toml\"
 [start]
@@ -1867,5 +1868,29 @@ fn weather_latitude_endpoints_load() {
         fixture.write("locations.toml", &format!("[[location]]\nid = \"endpoint\"\nname = \"Endpoint\"\nlat = {latitude}\nlon = 0.0\nkind = \"town\"\nsize = 1\nbuildings = []\nsource = \"test\"\nconfidence = \"high\"\n"));
         let scenario = load_scenario(fixture.path()).unwrap();
         assert_eq!(scenario.locations[0].latitude_e4.unsigned_abs(), 850_000);
+    }
+}
+
+#[test]
+fn scenario_requires_start_seed() {
+    let fixture = Fixture::new();
+    let text = fixture
+        .text("scenario.toml")
+        .replace("start_seed = 768\n", "");
+    fixture.write("scenario.toml", &text);
+    let error = load_scenario(fixture.path()).unwrap_err().to_string();
+    assert!(error.contains("start_seed"), "{error}");
+}
+
+#[test]
+fn scenario_start_seed_accepts_the_full_u64_range() {
+    let fixture = Fixture::new();
+    let original = fixture.text("scenario.toml");
+    for value in [0, u64::MAX] {
+        fixture.write(
+            "scenario.toml",
+            &original.replace("start_seed = 768", &format!("start_seed = {value}")),
+        );
+        assert_eq!(load_scenario(fixture.path()).unwrap().start_seed, value);
     }
 }

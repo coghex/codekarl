@@ -1,3 +1,4 @@
+start_seed = 768
 id = "ireland_768"
 map = "ireland"
 locations = "locations.toml"

@@ -551,7 +551,7 @@ impl Fixture {
         }
         fs::write(
             scenario.join("scenario.toml"),
-            "id = \"fixture_768\"\nmap = \"fixture\"\nlocations = \"locations.toml\"\n[start]\nyear = 768\nmonth = 1\nday = 1\nhour = 0\n",
+            "id = \"fixture_768\"\nstart_seed = 768\nmap = \"fixture\"\nlocations = \"locations.toml\"\n[start]\nyear = 768\nmonth = 1\nday = 1\nhour = 0\n",
         )
         .expect("the scenario file");
         fs::write(scenario.join("locations.toml"), "").expect("the locations file");
@@ -1411,7 +1411,7 @@ end
         &seen.stdout,
         &[
             "runtime: window: glfw-vulkan",
-            "sim: new game, seed 000000000000002a",
+            "sim: new game, seed 000000000000002a, start seed 0000000000000300",
             "sim: snapshot 0768-01-01 00:00 speed 1 paused (load)",
             "window: window opened",
             "sim: snapshot 0768-01-01 00:00 speed 1 running",

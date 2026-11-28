@@ -190,6 +190,8 @@ pub enum Confidence {
 pub struct Scenario {
     /// Stable scenario id.
     pub id: String,
+    /// Seed of the generated starting world.
+    pub start_seed: u64,
     /// Start date.
     pub start: ScenarioStart,
     /// Loaded map.
@@ -487,6 +489,7 @@ pub fn load_scenario(directory: impl AsRef<Path>) -> Result<Scenario, LoadError>
     )?;
     Ok(Scenario {
         id: scenario_file.id,
+        start_seed: scenario_file.start_seed,
         start,
         map,
         location_kinds,
@@ -1702,6 +1705,7 @@ fn clamp_i32(value: i64) -> i32 {
 struct ScenarioFile {
     id: String,
     map: String,
+    start_seed: u64,
     start: StartFile,
     locations: String,
 }

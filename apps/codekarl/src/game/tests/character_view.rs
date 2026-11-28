@@ -144,6 +144,8 @@ pub(super) fn store_with(characters: Vec<Character>, names: &[(&str, &str)]) -> 
     next.encode(&mut bytes).unwrap();
     live.encode(&mut bytes).unwrap();
     0_u64.encode(&mut bytes).unwrap();
+    0_u64.encode(&mut bytes).unwrap();
+    Option::<GameTime>::None.encode(&mut bytes).unwrap();
     names.encode(&mut bytes).unwrap();
     CharacterStore::from_bytes(&bytes).unwrap()
 }

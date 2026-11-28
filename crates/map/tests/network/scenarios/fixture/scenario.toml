@@ -1,3 +1,4 @@
+start_seed = 768
 id = "network_fixture"
 map = "fixture"
 locations = "locations.toml"

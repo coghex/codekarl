@@ -105,6 +105,8 @@ fn store_of(characters: Vec<Character>) -> CharacterStore {
     next.encode(&mut bytes).unwrap();
     live.encode(&mut bytes).unwrap();
     0_u64.encode(&mut bytes).unwrap();
+    0_u64.encode(&mut bytes).unwrap();
+    Option::<GameTime>::None.encode(&mut bytes).unwrap();
     BTreeMap::<String, String>::new()
         .encode(&mut bytes)
         .unwrap();

@@ -410,7 +410,7 @@ pub(crate) fn write_scenario(directory: &std::path::Path, start: Date) {
     std::fs::write(
         directory.join("scenario.toml"),
         format!(
-            "id = \"fixture_768\"\nmap = \"fixture\"\nlocations = \"locations.toml\"\n\
+            "id = \"fixture_768\"\nstart_seed = 768\nmap = \"fixture\"\nlocations = \"locations.toml\"\n\
              [start]\nyear = {}\nmonth = {}\nday = {}\nhour = {}\n",
             start.year, start.month, start.day, start.hour
         ),

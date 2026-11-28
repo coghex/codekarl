@@ -549,6 +549,7 @@ pub fn location_scenario() -> LoadedScenario {
     ];
     LoadedScenario {
         id: "overlay_readback_fixture".into(),
+        start_seed: 768,
         start: ScenarioStart {
             year: 768,
             month: 10,
