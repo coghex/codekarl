@@ -8,9 +8,16 @@ use std::{collections::BTreeMap, sync::Arc};
 /// Results of one exact, single-source travel search.
 pub struct Routes {
     answers: BTreeMap<u64, ck_sim::travel::ItineraryPath>,
-    transitions: Vec<Transition>,
-    water_steps: Arc<Vec<WaterStep>>,
-    transition_hours: Vec<BigRational>,
+    /// The transitions the search ran over, shared by every search of the profile and states (CK-460).
+    graph: Arc<TransitionGraph>,
+    /// The terminal landings this search added after the graph's transitions (its transition ids go on from the graph's).
+    extra: Vec<(Transition, BigRational)>,
+    /// The quickest time to (or, for a reverse search, from) each graph node the caller asked to watch, for the nodes the search settled.
+    watched: BTreeMap<u64, BigRational>,
+    /// The frontier the search stopped at, in hours (CK-460), or `None` for a complete search: every place with a quickest time at or
+    /// under it is answered with exactly the itinerary a complete search gives it, and a place with no answer takes longer than it (or
+    /// is not reached at all).
+    frontier: Option<BigRational>,
 }
 
 /// Immutable measurements and water graph for repeated queries with one profile.
@@ -82,16 +89,42 @@ impl TravelPlanner {
         states: &BTreeMap<u64, ck_sim::travel::WayState>,
         start: u64,
     ) -> Result<Routes, String> {
-        routes_from_inner(
+        self.routes_from_within(scenario, states, start, None)
+    }
+
+    /// [`Self::routes_from`] stopped at a frontier (CK-460): every place whose quickest time is at most `frontier` hours is answered
+    /// exactly as the complete search answers it. `None` searches to the end.
+    ///
+    /// # Errors
+    /// Returns a message if the start or current stretch states are invalid.
+    pub fn routes_from_within(
+        &self,
+        scenario: &ck_map::Scenario,
+        states: &BTreeMap<u64, ck_sim::travel::WayState>,
+        start: u64,
+        frontier: Option<&BigRational>,
+    ) -> Result<Routes, String> {
+        TransitionGraph::forward(&self.graph(scenario, states)?, start, frontier, &[])
+    }
+
+    /// Every transition of the network for this profile and `states`, which any number of searches can then share (CK-460).
+    ///
+    /// # Errors
+    /// Returns a message if the current stretch states are invalid.
+    pub fn graph(
+        &self,
+        scenario: &ck_map::Scenario,
+        states: &BTreeMap<u64, ck_sim::travel::WayState>,
+    ) -> Result<Arc<TransitionGraph>, String> {
+        build_graph(
             scenario,
             &self.ways,
             states,
             &self.profile,
             &self.rules,
-            start,
             self.water.as_ref(),
-            false,
         )
+        .map(Arc::new)
     }
 
     /// The reverse single-source search (CK-433, trade spec 11d.2 rule 3): the quickest way from every place **to** `target`, found
@@ -107,20 +140,71 @@ impl TravelPlanner {
         states: &BTreeMap<u64, ck_sim::travel::WayState>,
         target: u64,
     ) -> Result<Routes, String> {
-        routes_from_inner(
-            scenario,
-            &self.ways,
-            states,
-            &self.profile,
-            &self.rules,
-            target,
-            self.water.as_ref(),
-            true,
-        )
+        self.routes_to_within(scenario, states, target, None)
+    }
+
+    /// [`Self::routes_to`] stopped at a frontier (CK-460), as [`Self::routes_from_within`] is.
+    ///
+    /// # Errors
+    /// Returns a message if the target or current stretch states are invalid.
+    pub fn routes_to_within(
+        &self,
+        scenario: &ck_map::Scenario,
+        states: &BTreeMap<u64, ck_sim::travel::WayState>,
+        target: u64,
+        frontier: Option<&BigRational>,
+    ) -> Result<Routes, String> {
+        TransitionGraph::reverse(&self.graph(scenario, states)?, target, frontier, &[])
     }
 }
 
+/// The leg of a land or tidal way as an itinerary holds it (its time left out), for the clip bounds (CK-460).
+pub(super) fn land_leg(
+    scenario: &ck_map::Scenario,
+    ways: &[LandWay],
+    way: usize,
+    backward: bool,
+) -> Option<TripLeg> {
+    let n = scenario.network.as_ref()?;
+    let measured = ways.get(way)?;
+    let stretch = n
+        .stretches
+        .iter()
+        .find(|stretch| stretch.id == measured.id)?;
+    let kind = if stretch.tidal {
+        TripKind::Tidal { way, backward }
+    } else {
+        TripKind::Land { way, backward }
+    };
+    let length_mm = if stretch.tidal {
+        BigRational::from_integer(num_bigint::BigInt::from(stretch.length_m) * 1000)
+    } else {
+        stretch
+            .cells
+            .windows(2)
+            .try_fold(BigRational::from_integer(0.into()), |total, pair| {
+                Some(total + land_step_length(scenario, pair[0], pair[1])?)
+            })?
+    };
+    Some(TripLeg {
+        kind,
+        length_mm,
+        hours: BigRational::from_integer(0.into()),
+    })
+}
+
 impl Routes {
+    /// A search result with no answers, for the code that needs a `Routes` to read a leg that is not water.
+    pub(super) fn none(graph: &Arc<TransitionGraph>) -> Self {
+        Self {
+            answers: BTreeMap::new(),
+            graph: Arc::clone(graph),
+            extra: Vec::new(),
+            watched: BTreeMap::new(),
+            frontier: None,
+        }
+    }
+
     /// All places at or below an exact whole-hour limit, in network order.
     #[must_use]
     pub fn places_within(
@@ -145,12 +229,63 @@ impl Routes {
     /// A water piece recorded on an itinerary, including a reach's direction.
     #[must_use]
     pub fn water_step(&self, index: usize) -> Option<&WaterStep> {
-        self.water_steps.get(index)
+        self.graph.water_steps.get(index)
     }
-    /// The exact path to a network node, if reachable.
+    /// The exact path to a network node, if reachable (and, for a search with a frontier, if it takes no longer than the frontier).
     #[must_use]
     pub fn to(&self, node: u64) -> Option<&ck_sim::travel::ItineraryPath> {
         self.answers.get(&node)
+    }
+
+    /// The frontier of the search in hours, or `None` when the search is complete (CK-460): a node with no [`Self::to`] answer is then
+    /// not reachable, and otherwise it is not reachable or takes longer than the frontier.
+    #[must_use]
+    pub fn frontier(&self) -> Option<&BigRational> {
+        self.frontier.as_ref()
+    }
+
+    /// The quickest time to (a reverse search: from) a graph node the search was asked to watch, when it settled it.
+    #[must_use]
+    pub fn watched(&self, node: u64) -> Option<&BigRational> {
+        self.watched.get(&node)
+    }
+
+    /// The ids of the transitions of a path, written so that they mean the same wherever the path was found: a terminal landing a search
+    /// adds is named by its landing (its id depends on how many such landings the search found, which a frontier changes), and the rest
+    /// by their ids in the graph.
+    #[must_use]
+    pub fn stable_edges(&self, path: &ck_sim::travel::ItineraryPath) -> Vec<u64> {
+        let shared = self.graph.transitions.len() as u64;
+        path.edges
+            .iter()
+            .map(|&id| {
+                if id < shared {
+                    id
+                } else {
+                    match usize::try_from(id - shared)
+                        .ok()
+                        .and_then(|index| self.extra.get(index))
+                    {
+                        Some((Transition::LandAt { landing }, _)) => u64::MAX / 2 + *landing as u64,
+                        _ => u64::MAX,
+                    }
+                }
+            })
+            .collect()
+    }
+
+    /// A transition by its id and the hours it takes: the graph's, or a terminal landing this search added after them.
+    fn transition(&self, index: usize) -> Option<(&Transition, BigRational)> {
+        let shared = self.graph.transitions.len();
+        if index < shared {
+            Some((
+                self.graph.transitions.get(index)?,
+                self.graph.transition_hours.get(index)?.clone(),
+            ))
+        } else {
+            let (transition, hours) = self.extra.get(index - shared)?;
+            Some((transition, hours.clone()))
+        }
     }
 
     /// Expand a path into its ordered, timed legs.
@@ -171,8 +306,8 @@ impl Routes {
         let mut water: Option<(usize, Vec<usize>, BigRational, BigRational)> = None;
         for &id in &self.to(node)?.edges {
             let index = usize::try_from(id).ok()?;
-            let hours = self.transition_hours.get(index)?.clone();
-            match self.transitions.get(index)? {
+            let (transition, hours) = self.transition(index)?;
+            match transition {
                 Transition::Land { way, backward } => {
                     let measured = ways.get(*way)?;
                     let stretch = n
@@ -229,7 +364,7 @@ impl Routes {
                 Transition::Water { step } => {
                     let (_, pieces, length, time) = water.as_mut()?;
                     pieces.push(*step);
-                    *length += self.water_steps.get(*step)?.length(scenario)?;
+                    *length += self.graph.water_steps.get(*step)?.length(scenario)?;
                     *time += hours;
                 }
                 Transition::LandAt { landing } => {
@@ -392,7 +527,7 @@ impl Routes {
             TripKind::Water { from, pieces, .. } => {
                 let mut left = distance;
                 for index in pieces {
-                    let step = self.water_steps.get(*index)?;
+                    let step = self.graph.water_steps.get(*index)?;
                     let length = step.length(scenario)?;
                     if left <= length {
                         return step.position(scenario, &ratio(&length, &left));
@@ -451,7 +586,7 @@ impl Routes {
             TripKind::Water { pieces, .. } => {
                 let mut cursor = zero;
                 for index in pieces {
-                    let Some(step) = self.water_steps.get(*index) else {
+                    let Some(step) = self.graph.water_steps.get(*index) else {
                         return Vec::new();
                     };
                     let Some(length) = step.length(scenario) else {
@@ -506,7 +641,10 @@ pub(super) fn centre(scenario: &ck_map::Scenario, cell: [i32; 2]) -> (BigRationa
     )
 }
 
-fn joint_position(scenario: &ck_map::Scenario, joint: usize) -> Option<(BigRational, BigRational)> {
+pub(super) fn joint_position(
+    scenario: &ck_map::Scenario,
+    joint: usize,
+) -> Option<(BigRational, BigRational)> {
     let n = scenario.network.as_ref()?;
     let reach = n
         .reaches
@@ -783,7 +921,7 @@ pub(crate) fn command(arguments: impl IntoIterator<Item = String>) -> Result<Str
 }
 
 #[derive(Clone, Debug)]
-enum Transition {
+pub(super) enum Transition {
     Land { way: usize, backward: bool },
     Board { landing: usize },
     LandAt { landing: usize },
@@ -803,24 +941,39 @@ pub fn routes_from(
     rules: &TravelRules,
     start: u64,
 ) -> Result<Routes, String> {
-    routes_from_inner(scenario, ways, states, profile, rules, start, None, false)
+    let graph = Arc::new(build_graph(scenario, ways, states, profile, rules, None)?);
+    TransitionGraph::forward(&graph, start, None, &[])
+}
+
+/// Every transition of a network for a profile and the stretches' present states (CK-460): the edges a search runs over, what each one
+/// is, the hours it takes, the water pieces and the terminal landings of a boat alone. It is built once and shared by every search of the
+/// same profile and states, forward or reverse (a search used to build it again each time).
+pub struct TransitionGraph {
+    edges: Vec<ck_sim::travel::ItineraryEdge>,
+    /// The edges by the state they leave and enter, made once for every search.
+    index: ck_sim::travel::EdgeIndex,
+    transitions: Vec<Transition>,
+    transition_hours: Vec<BigRational>,
+    water_steps: Arc<Vec<WaterStep>>,
+    /// The terminal landings of a boat alone: node, water contact, landing and transfer hours.
+    endings: Vec<(u64, u64, usize, BigRational)>,
+    next_leg: u64,
+    /// The index of each network node, by its id.
+    node_ids: BTreeMap<u64, u64>,
 }
 
 #[expect(
     clippy::too_many_lines,
-    clippy::too_many_arguments,
-    reason = "This builds the connected land, water and boat-only transfer states for one search, forward or reverse."
+    reason = "This builds the connected land, water and boat-only transfer states for the searches, forward or reverse."
 )]
-fn routes_from_inner(
+fn build_graph(
     scenario: &ck_map::Scenario,
     ways: &[LandWay],
     states: &BTreeMap<u64, ck_sim::travel::WayState>,
     profile: &TravelProfile,
     rules: &TravelRules,
-    start: u64,
     prepared_water: Option<&WaterGraph>,
-    reverse: bool,
-) -> Result<Routes, String> {
+) -> Result<TransitionGraph, String> {
     profile.validate()?;
     let n = scenario.network.as_ref().ok_or("scenario has no network")?;
     let node_ids = n
@@ -829,7 +982,6 @@ fn routes_from_inner(
         .enumerate()
         .map(|(index, node)| Ok((node.id, u64::try_from(index).map_err(|_| "too many nodes")?)))
         .collect::<Result<BTreeMap<_, _>, String>>()?;
-    let source = *node_ids.get(&start).ok_or("unknown starting node")?;
     for way in ways {
         let state = states
             .get(&way.id)
@@ -1047,102 +1199,217 @@ fn routes_from_inner(
             )?;
         }
     }
-    if reverse {
-        return reverse_routes(
-            source,
-            start,
-            &edges,
-            transitions,
-            transition_hours,
-            water_steps,
-            endings,
-            next_leg,
-            &node_ids,
-        );
+    Ok(TransitionGraph {
+        index: ck_sim::travel::EdgeIndex::new(&edges),
+        edges,
+        transitions,
+        transition_hours,
+        water_steps,
+        endings,
+        next_leg,
+        node_ids,
+    })
+}
+
+impl TransitionGraph {
+    /// The edges of the graph, in transition order (an edge's `id` is its index).
+    pub(super) fn edges(&self) -> &[ck_sim::travel::ItineraryEdge] {
+        &self.edges
     }
-    let search = ck_sim::travel::itinerary_search(source, &edges);
-    let mut answers = node_ids
-        .iter()
-        .filter_map(|(&node, &id)| search.path(id).map(|path| (node, path)))
-        .collect::<BTreeMap<_, _>>();
-    for (node, water, landing, transfer) in endings {
-        let Some(mut candidate) = search.path(water) else {
-            continue;
+
+    /// Whether a forward search from the network node `home` would reach each place of `places` (network node ids) and a reverse search
+    /// into it would (CK-460): which places the network connects both ways with it. A search reaches a state when some chain of edges
+    /// leads to it, whatever the times, so this is found without them, by a walk over the edges that is much cheaper than the search.
+    /// A boat alone's terminal landing makes a place reached when its water contact is (forward), and any state that reaches that
+    /// contact reaches home when it is the landing's place (reverse).
+    pub(super) fn connected(&self, home: u64, places: &[u64]) -> Result<Vec<bool>, String> {
+        let source = *self.node_ids.get(&home).ok_or("unknown starting node")?;
+        let size = self
+            .edges
+            .iter()
+            .map(|edge| edge.from.max(edge.to))
+            .max()
+            .map_or(0, |most| usize::try_from(most).unwrap_or(0) + 1)
+            .max(self.node_ids.len());
+        let walk = |forward: bool| -> Vec<bool> {
+            let mut seen = vec![false; size];
+            let mut stack = vec![source];
+            seen[usize::try_from(source).unwrap_or(0)] = true;
+            if !forward {
+                // The terminal landing of a boat alone into home: its water contact reaches home.
+                for (node, water, _, _) in &self.endings {
+                    if *node == home && !seen[usize::try_from(*water).unwrap_or(0)] {
+                        seen[usize::try_from(*water).unwrap_or(0)] = true;
+                        stack.push(*water);
+                    }
+                }
+            }
+            while let Some(state) = stack.pop() {
+                let edges = if forward {
+                    self.index.leaving(state)
+                } else {
+                    self.index.entering(state)
+                };
+                for &at in edges {
+                    let edge = &self.edges[at];
+                    let next = if forward { edge.to } else { edge.from };
+                    let slot = usize::try_from(next).unwrap_or(0);
+                    if !seen[slot] {
+                        seen[slot] = true;
+                        stack.push(next);
+                    }
+                }
+            }
+            seen
         };
-        let id = u64::try_from(transitions.len()).map_err(|_| "too many transitions")?;
-        candidate.hours += &transfer;
-        candidate.legs.push(next_leg);
-        next_leg = next_leg.checked_add(1).ok_or("too many legs")?;
-        candidate.edges.push(id);
-        transitions.push(Transition::LandAt { landing });
-        transition_hours.push(transfer);
-        let replace = answers.get(&node).is_none_or(|old| {
-            (&candidate.hours, candidate.legs.len(), &candidate.legs)
-                < (&old.hours, old.legs.len(), &old.legs)
-        });
-        if replace {
-            answers.insert(node, candidate);
-        }
+        let (out, back) = (walk(true), walk(false));
+        Ok(places
+            .iter()
+            .map(|place| {
+                let Some(&index) = self.node_ids.get(place) else {
+                    return false;
+                };
+                let slot = usize::try_from(index).unwrap_or(0);
+                let forward = out[slot]
+                    || self.endings.iter().any(|(node, water, _, _)| {
+                        node == place && out[usize::try_from(*water).unwrap_or(0)]
+                    });
+                forward && back[slot]
+            })
+            .collect())
     }
-    Ok(Routes {
-        answers,
-        transitions,
-        water_steps,
-        transition_hours,
-    })
-}
 
-/// The reverse search over the edges a forward search would use, into `source`: for every node a quickest itinerary home (exact time,
-/// then the legs in the order they are travelled, `ck_sim::travel::itinerary_search_to`, whose fixed tie rule is documented there), in
-/// travel order. Its time and legs are a forward search's from that node; among ways of equal time and legs its own rule chooses, and
-/// the itinerary it gives is the one evaluated and the one frozen. The terminal landing of a boat-only way, which a forward search
-/// considers only at the queried place, ends the way at the target.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "The search's edges, transitions, water pieces and terminal landings are all the graph the reversal needs."
-)]
-fn reverse_routes(
-    source: u64,
-    target: u64,
-    edges: &[ck_sim::travel::ItineraryEdge],
-    mut transitions: Vec<Transition>,
-    mut transition_hours: Vec<BigRational>,
-    water_steps: Arc<Vec<WaterStep>>,
-    endings: Vec<(u64, u64, usize, BigRational)>,
-    mut next_leg: u64,
-    node_ids: &BTreeMap<u64, u64>,
-) -> Result<Routes, String> {
-    let mut into = edges.to_vec();
-    for (node, water, landing, transfer) in endings {
-        if node != target {
-            continue;
-        }
-        let id = u64::try_from(transitions.len()).map_err(|_| "too many transitions")?;
-        transitions.push(Transition::LandAt { landing });
-        transition_hours.push(transfer.clone());
-        into.push(ck_sim::travel::ItineraryEdge {
-            from: water,
-            to: source,
-            id,
-            hours: transfer,
-            leg_ids: vec![next_leg],
-            water_step: false,
-        });
-        next_leg = next_leg.checked_add(1).ok_or("too many legs")?;
+    /// What each edge is, by its id.
+    pub(super) fn transitions(&self) -> &[Transition] {
+        &self.transitions
     }
-    let search = ck_sim::travel::itinerary_search_to(source, &into);
-    let answers = node_ids
-        .iter()
-        .filter_map(|(&node, &id)| Some((node, search.path(id)?)))
-        .collect::<BTreeMap<_, _>>();
-    Ok(Routes {
-        answers,
-        transitions,
-        water_steps,
-        transition_hours,
-    })
-}
 
+    /// The hours of an edge, by its id.
+    pub(super) fn hours_of(&self, id: usize) -> &BigRational {
+        &self.transition_hours[id]
+    }
+
+    /// The water pieces the water transitions run over.
+    pub(super) fn water_steps(&self) -> &[WaterStep] {
+        &self.water_steps
+    }
+
+    /// The terminal landings of a boat alone: network node id, water contact, landing index and transfer hours.
+    pub(super) fn endings(&self) -> &[(u64, u64, usize, BigRational)] {
+        &self.endings
+    }
+
+    /// The forward search from the network node `start` (CK-460: stopped at `frontier` hours when there is one).
+    pub(super) fn forward(
+        this: &Arc<Self>,
+        start: u64,
+        frontier: Option<&BigRational>,
+        watch: &[u64],
+    ) -> Result<Routes, String> {
+        let source = *this.node_ids.get(&start).ok_or("unknown starting node")?;
+        let search =
+            ck_sim::travel::itinerary_search_indexed(source, &this.edges, &this.index, frontier);
+        let mut answers = this
+            .node_ids
+            .iter()
+            .filter_map(|(&node, &id)| search.path(id).map(|path| (node, path)))
+            .collect::<BTreeMap<_, _>>();
+        let mut extra = Vec::new();
+        let mut next_leg = this.next_leg;
+        for (node, water, landing, transfer) in &this.endings {
+            let Some(mut candidate) = search.path(*water) else {
+                continue;
+            };
+            let id = u64::try_from(this.transitions.len() + extra.len())
+                .map_err(|_| "too many transitions")?;
+            candidate.hours += transfer;
+            if search
+                .frontier()
+                .is_some_and(|frontier| candidate.hours > *frontier)
+            {
+                // A way over the frontier, longer than any the search settled: it has no answer.
+                continue;
+            }
+            candidate.legs.push(next_leg);
+            next_leg = next_leg.checked_add(1).ok_or("too many legs")?;
+            candidate.edges.push(id);
+            extra.push((Transition::LandAt { landing: *landing }, transfer.clone()));
+            let replace = answers.get(node).is_none_or(|old| {
+                (&candidate.hours, candidate.legs.len(), &candidate.legs)
+                    < (&old.hours, old.legs.len(), &old.legs)
+            });
+            if replace {
+                answers.insert(*node, candidate);
+            }
+        }
+        Ok(Routes {
+            answers,
+            graph: Arc::clone(this),
+            extra,
+            watched: watch
+                .iter()
+                .filter_map(|&node| Some((node, search.hours(node)?.clone())))
+                .collect(),
+            frontier: search.frontier().cloned(),
+        })
+    }
+
+    /// The reverse search into the network node `target`: for every node a quickest itinerary home (exact time, then the legs in the
+    /// order they are travelled, `ck_sim::travel::itinerary_search_to`, whose fixed tie rule is documented there), in travel order. Its
+    /// time and legs are a forward search's from that node; among ways of equal time and legs its own rule chooses, and the itinerary
+    /// it gives is the one evaluated and the one frozen. The terminal landing of a boat-only way, which a forward search considers only
+    /// at the queried place, ends the way at the target. Stopped at `frontier` hours when there is one.
+    pub(super) fn reverse(
+        this: &Arc<Self>,
+        target: u64,
+        frontier: Option<&BigRational>,
+        watch: &[u64],
+    ) -> Result<Routes, String> {
+        let source = *this.node_ids.get(&target).ok_or("unknown starting node")?;
+        let mut extra = Vec::new();
+        let mut into = Vec::new();
+        let mut next_leg = this.next_leg;
+        for (node, water, landing, transfer) in &this.endings {
+            if *node != target {
+                continue;
+            }
+            let id = u64::try_from(this.transitions.len() + extra.len())
+                .map_err(|_| "too many transitions")?;
+            extra.push((Transition::LandAt { landing: *landing }, transfer.clone()));
+            into.push(ck_sim::travel::ItineraryEdge {
+                from: *water,
+                to: source,
+                id,
+                hours: transfer.clone(),
+                leg_ids: vec![next_leg],
+                water_step: false,
+            });
+            next_leg = next_leg.checked_add(1).ok_or("too many legs")?;
+        }
+        let search = ck_sim::travel::itinerary_search_to_indexed(
+            source,
+            &this.edges,
+            &this.index,
+            &into,
+            frontier,
+        );
+        let answers = this
+            .node_ids
+            .iter()
+            .filter_map(|(&node, &id)| Some((node, search.path(id)?)))
+            .collect::<BTreeMap<_, _>>();
+        Ok(Routes {
+            answers,
+            graph: Arc::clone(this),
+            extra,
+            watched: watch
+                .iter()
+                .filter_map(|&node| Some((node, search.hours(node)?.clone())))
+                .collect(),
+            frontier: search.frontier().cloned(),
+        })
+    }
+}
 /// A directed piece of a water way.
 #[derive(Clone, Debug)]
 pub enum WaterStep {
@@ -2596,18 +2863,17 @@ mod tests {
                 backward: false,
             })
             .collect();
-        let reverse = reverse_routes(
-            3,
-            103,
-            &edges,
+        let graph = Arc::new(TransitionGraph {
+            index: ck_sim::travel::EdgeIndex::new(&edges),
+            edges: edges.to_vec(),
             transitions,
-            vec![BigRational::from_integer(1.into()); 4],
-            Arc::new(Vec::new()),
-            Vec::new(),
-            50,
-            &node_ids,
-        )
-        .unwrap();
+            transition_hours: vec![BigRational::from_integer(1.into()); 4],
+            water_steps: Arc::new(Vec::new()),
+            endings: Vec::new(),
+            next_leg: 50,
+            node_ids,
+        });
+        let reverse = TransitionGraph::reverse(&graph, 103, None, &[]).unwrap();
         let forward = ck_sim::travel::itinerary_search(0, &edges).path(3).unwrap();
         let chosen = reverse.to(100).expect("a way home");
         assert_eq!(forward.legs, [1, 9]);

@@ -25,6 +25,7 @@ pub(super) fn run(arguments: impl IntoIterator<Item = String>) -> Result<String,
     let mut looks = false;
     let mut hours_limit: Option<u64> = None;
     let mut trace: Option<PathBuf> = None;
+    let mut limits: BTreeMap<String, u64> = BTreeMap::new();
     let mut args = arguments.into_iter();
     while let Some(argument) = args.next() {
         match argument.as_str() {
@@ -53,9 +54,19 @@ pub(super) fn run(arguments: impl IntoIterator<Item = String>) -> Result<String,
                 );
             }
             "--trace" => trace = Some(PathBuf::from(args.next().ok_or("--trace needs a path")?)),
+            "--limit" => {
+                let text = args.next().ok_or("--limit needs KIND=HOURS")?;
+                let (kind, hours) = text.split_once('=').ok_or("--limit needs KIND=HOURS")?;
+                limits.insert(
+                    kind.to_owned(),
+                    hours
+                        .parse()
+                        .map_err(|_| "--limit hours must be a whole number")?,
+                );
+            }
             "--help" => {
                 return Ok(
-                    "Usage: economy-soak [--scenario DIR] [--years N] [--seed N] [--looks [--hours N] [--trace FILE]]\n\
+                    "Usage: economy-soak [--scenario DIR] [--years N] [--seed N] [--looks [--hours N] [--trace FILE] [--limit KIND=HOURS]...]\n\
                      --looks opens the game with trade under way (CK-434), runs the traders' looks hour by hour (CK-433) and prints what the\n                     opening and looking cost instead of the CSV. --trace writes the canonical look trace (CK-455: each look's hour, trader\n                     and outcome, what it made, and a digest of the economy after each day) to FILE; building it is not timed work.\n"
                         .to_owned(),
                 );
@@ -69,6 +80,9 @@ pub(super) fn run(arguments: impl IntoIterator<Item = String>) -> Result<String,
     if trace.is_some() && !looks {
         return Err("--trace needs --looks".to_owned());
     }
+    if !limits.is_empty() && !looks {
+        return Err("--limit needs --looks".to_owned());
+    }
     let scenario = scenario
         .canonicalize()
         .map_err(|error| format!("scenario {}: {error}", scenario.display()))?;
@@ -77,7 +91,14 @@ pub(super) fn run(arguments: impl IntoIterator<Item = String>) -> Result<String,
         .and_then(Path::parent)
         .ok_or_else(|| "scenario must be under assets/scenarios/<name>".to_owned())?;
     let map = ck_map::load_scenario(&scenario).map_err(|error| error.to_string())?;
-    let rules = Rules::load(assets.join("game/economy.toml")).map_err(|error| error.to_string())?;
+    let mut rules =
+        Rules::load(assets.join("game/economy.toml")).map_err(|error| error.to_string())?;
+    for (kind, hours) in &limits {
+        if !rules.expedition.limit_hours.contains_key(kind) {
+            return Err(format!("--limit names no pop kind `{kind}`"));
+        }
+        rules.expedition.limit_hours.insert(kind.clone(), *hours);
+    }
     let (state, _) = crate::game::economy::starting_economy_seeded(assets, &scenario, &map, seed)?;
     let quality_by_place = crate::game::economy::land_counts(&map, &rules.terrain_order)?
         .into_iter()
@@ -585,7 +606,55 @@ fn looks_report(
         )
         .map_err(|error| error.to_string())?;
     }
+    if let Some(counts) = &opening_searches {
+        // CK-460: where the opening's time went, how many places each look was given, and how many searches ran to the end.
+        let searching = counts.forward_time + counts.reverse_time + counts.planner_time;
+        let rest = opening_time
+            .saturating_sub(searching)
+            .saturating_sub(counts.clip_time)
+            .saturating_sub(counts.screen_time);
+        writeln!(
+            out,
+            "opening split: searches {:.1} s, clips {:.1} s, bounds {:.1} s, evaluation and the rest {:.1} s of {:.1} s",
+            searching.as_secs_f64(),
+            counts.clip_time.as_secs_f64(),
+            counts.screen_time.as_secs_f64(),
+            rest.as_secs_f64(),
+            opening_time.as_secs_f64()
+        )
+        .map_err(|error| error.to_string())?;
+        let given = mean_of(opening.destinations, opening.looks);
+        writeln!(
+            out,
+            "opening places given: mean {given:.1} per look, largest {}; screens {} (places kept {}, left out {}); searches with no frontier {} and ended before theirs {} of {} (run again further {}, of them {} for a way)",
+            opening.most_destinations,
+            counts.screens,
+            counts.screened_in,
+            counts.screened_out,
+            counts.complete,
+            counts.exhausted,
+            counts.forward + counts.reverse,
+            counts.grown,
+            counts.grown_for_a_way
+        )
+        .map_err(|error| error.to_string())?;
+    }
     writeln!(out, "after the opening: {}", shown(&year)).map_err(|error| error.to_string())?;
+    {
+        let given = mean_of(year.destinations, year.looks);
+        writeln!(
+            out,
+            "after the opening places given: mean {given:.1} per look, largest {}; searches with no frontier {} and ended before theirs {} of {} (run again further {}), screens {} ({:.1} s)",
+            year.most_destinations,
+            counts.complete,
+            counts.exhausted,
+            counts.forward + counts.reverse,
+            counts.grown,
+            counts.screens,
+            counts.screen_time.as_secs_f64()
+        )
+        .map_err(|error| error.to_string())?;
+    }
     writeln!(
         out,
         "all searches: forward {}, reverse {}, planners {}, ways {}",
@@ -625,6 +694,12 @@ fn looks_report(
         .map_err(|error| error.to_string())?;
     }
     Ok(out)
+}
+
+/// `total` over `count` (at least 1), for a report.
+fn mean_of(total: u64, count: u64) -> f64 {
+    f64::from(u32::try_from(total).unwrap_or(u32::MAX))
+        / f64::from(u32::try_from(count.max(1)).unwrap_or(u32::MAX))
 }
 
 /// The goods of the rules, by id.

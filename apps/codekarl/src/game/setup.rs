@@ -1223,7 +1223,7 @@ pub(crate) fn register_trade_hourly(
     network: Option<Arc<super::trade_ways::TradeNetwork>>,
 ) {
     // The traders' looks (CK-433, part D) run after the hour's jobs when the rules have them on and the game has a network to look at;
-    // the searches they share are kept for the hour in `ways`.
+    // the searches they share are kept in `ways` while no stretch's state changes.
     let mut ways = network
         .filter(|_| rules.expedition.looks)
         .map(|network| super::trade_ways::NetworkWays::new(network, None));

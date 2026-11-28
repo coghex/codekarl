@@ -390,6 +390,10 @@ pub struct ItineraryPath {
 pub struct ItinerarySearch {
     start: u64,
     best: BTreeMap<u64, (BigRational, Vec<u64>, usize, u64, u64)>,
+    /// The frontier the search stopped at, or `None` when it ran to the end (CK-460): every state whose quickest time is at most the
+    /// frontier is in `best` with exactly the itinerary a complete search gives it, and every state not in `best` takes longer than the
+    /// frontier (or is not reachable).
+    frontier: Option<BigRational>,
 }
 
 impl ItinerarySearch {
@@ -407,6 +411,18 @@ impl ItinerarySearch {
         edges.reverse();
         Some(ItineraryPath { hours, legs, edges })
     }
+
+    /// The frontier the search stopped at: `None` when it is complete, so that a state it has no path to is not reachable.
+    #[must_use]
+    pub fn frontier(&self) -> Option<&BigRational> {
+        self.frontier.as_ref()
+    }
+
+    /// The quickest time to a state, when the search settled it.
+    #[must_use]
+    pub fn hours(&self, end: u64) -> Option<&BigRational> {
+        self.best.get(&end).map(|(hours, ..)| hours)
+    }
 }
 
 /// Find all reachable states in one pass, comparing exact times and logical legs.
@@ -415,11 +431,94 @@ impl ItinerarySearch {
 /// Panics on a negative transition time.
 #[must_use]
 pub fn itinerary_search(start: u64, edges: &[ItineraryEdge]) -> ItinerarySearch {
-    let mut outgoing: BTreeMap<u64, Vec<&ItineraryEdge>> = BTreeMap::new();
-    for edge in edges {
-        assert!(edge.hours >= BigRational::from_integer(0.into()));
-        outgoing.entry(edge.from).or_default().push(edge);
+    itinerary_search_within(start, edges, None)
+}
+
+/// The edges of a graph by the state each leaves and by the state each enters (CK-460): made once and shared by every search over the
+/// graph, which used to make it again each time.
+pub struct EdgeIndex {
+    outgoing: BTreeMap<u64, Vec<usize>>,
+    incoming: BTreeMap<u64, Vec<usize>>,
+    /// Each edge's hours as a float, where it fits one (see [`certainly_longer`]).
+    approximate: Vec<Option<f64>>,
+}
+
+/// A time as a float, when its numerator and denominator are small enough to convert without a loss that matters.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "An approximation: a comparison that uses it keeps a margin far above its rounding."
+)]
+fn approximate(hours: &BigRational) -> Option<f64> {
+    let numer = i128::try_from(hours.numer().clone()).ok()?;
+    let denom = i128::try_from(hours.denom().clone()).ok()?;
+    Some(numer as f64 / denom as f64)
+}
+
+/// Whether a time known only as a float is certainly longer than another, by more than any rounding of the sums that made them (a
+/// path has far fewer than a million edges, each sum rounds by one part in 10^16, and the margin here is one part in 10^9): the search
+/// uses it to leave unbuilt an exact label that could not be better.
+fn certainly_longer(time: Option<f64>, held: Option<f64>) -> bool {
+    matches!((time, held), (Some(time), Some(held)) if time > held * (1.0 + 1e-9) + 1e-9)
+}
+
+impl EdgeIndex {
+    /// The positions in the edges of the ones that leave a state.
+    #[must_use]
+    pub fn leaving(&self, state: u64) -> &[usize] {
+        self.outgoing.get(&state).map_or(&[], Vec::as_slice)
     }
+
+    /// The positions in the edges of the ones that enter a state.
+    #[must_use]
+    pub fn entering(&self, state: u64) -> &[usize] {
+        self.incoming.get(&state).map_or(&[], Vec::as_slice)
+    }
+
+    /// The index of `edges`.
+    ///
+    /// # Panics
+    /// Panics on a negative transition time.
+    #[must_use]
+    pub fn new(edges: &[ItineraryEdge]) -> Self {
+        let mut outgoing: BTreeMap<u64, Vec<usize>> = BTreeMap::new();
+        let mut incoming: BTreeMap<u64, Vec<usize>> = BTreeMap::new();
+        for (index, edge) in edges.iter().enumerate() {
+            assert!(edge.hours >= BigRational::from_integer(0.into()));
+            outgoing.entry(edge.from).or_default().push(index);
+            incoming.entry(edge.to).or_default().push(index);
+        }
+        Self {
+            outgoing,
+            incoming,
+            approximate: edges.iter().map(|edge| approximate(&edge.hours)).collect(),
+        }
+    }
+}
+
+/// [`itinerary_search`] that stops at a frontier (CK-460): with `frontier` it settles every state whose quickest time is at most the
+/// frontier, every label equal to the frontier included, in the very order and with the very tie keys a complete search uses (the time
+/// is the first part of every label's key, so a label over the frontier can only come after every label at or under it), and so gives
+/// each of those states exactly the itinerary a complete search gives it. A search whose queue runs out before the frontier is complete.
+///
+/// # Panics
+/// Panics on a negative transition time.
+#[must_use]
+pub fn itinerary_search_within(
+    start: u64,
+    edges: &[ItineraryEdge],
+    frontier: Option<&BigRational>,
+) -> ItinerarySearch {
+    itinerary_search_indexed(start, edges, &EdgeIndex::new(edges), frontier)
+}
+
+/// [`itinerary_search_within`] over an index of the edges made once.
+#[must_use]
+pub fn itinerary_search_indexed(
+    start: u64,
+    edges: &[ItineraryEdge],
+    index: &EdgeIndex,
+    frontier: Option<&BigRational>,
+) -> ItinerarySearch {
     let initial = (
         BigRational::from_integer(0.into()),
         0_usize,
@@ -429,42 +528,60 @@ pub fn itinerary_search(start: u64, edges: &[ItineraryEdge]) -> ItinerarySearch 
         0_u64,
     );
     let mut pending = BTreeMap::from([(start, initial.clone())]);
+    // Each pending label's time as a float, where it is known: a label certainly longer than the one held is not built.
+    let mut guesses: BTreeMap<u64, Option<f64>> = BTreeMap::from([(start, Some(0.0))]);
     let mut queue = BinaryHeap::from([Reverse((initial, start))]);
     let mut best = BTreeMap::new();
+    let mut stopped = false;
     while let Some(Reverse((key, node))) = queue.pop() {
         if best.contains_key(&node) || pending.get(&node) != Some(&key) {
             continue;
         }
+        if frontier.is_some_and(|frontier| key.0 > *frontier) {
+            stopped = true;
+            break;
+        }
         pending.remove(&node);
+        let here = guesses.remove(&node).flatten();
         let (hours, _, legs, water_steps, previous, edge_id) = key;
-        for edge in outgoing.get(&node).into_iter().flatten() {
+        for &at in index.outgoing.get(&node).into_iter().flatten() {
+            let edge = &edges[at];
             if !best.contains_key(&edge.to) {
+                let guess = here.zip(index.approximate[at]).map(|(a, b)| a + b);
+                if certainly_longer(guess, guesses.get(&edge.to).copied().flatten()) {
+                    continue;
+                }
+                // The time is the first part of a label's key: one longer than the label held cannot be better, and is not built.
+                let time = &hours + &edge.hours;
+                if pending.get(&edge.to).is_some_and(|old| time > old.0) {
+                    continue;
+                }
                 let mut next_legs = legs.clone();
                 next_legs.extend_from_slice(&edge.leg_ids);
                 let next_steps = if edge.water_step { water_steps + 1 } else { 0 };
-                let candidate = (
-                    &hours + &edge.hours,
-                    next_legs.len(),
-                    next_legs,
-                    next_steps,
-                    node,
-                    edge.id,
-                );
+                let candidate = (time, next_legs.len(), next_legs, next_steps, node, edge.id);
                 if pending.get(&edge.to).is_none_or(|old| candidate < *old) {
                     pending.insert(edge.to, candidate.clone());
+                    guesses.insert(edge.to, guess);
                     queue.push(Reverse((candidate, edge.to)));
                 }
             }
         }
         best.insert(node, (hours, legs, water_steps, previous, edge_id));
     }
-    ItinerarySearch { start, best }
+    ItinerarySearch {
+        start,
+        best,
+        frontier: frontier.filter(|_| stopped).cloned(),
+    }
 }
 
 /// Reusable results of a search for the ways into one state.
 pub struct ItinerarySearchTo {
     target: u64,
     best: BTreeMap<u64, (BigRational, Vec<u64>, u64, u64)>,
+    /// The frontier the search stopped at, or `None` when it ran to the end (see [`ItinerarySearch::frontier`]).
+    frontier: Option<BigRational>,
 }
 
 impl ItinerarySearchTo {
@@ -480,6 +597,18 @@ impl ItinerarySearchTo {
             node = *next;
         }
         Some(ItineraryPath { hours, legs, edges })
+    }
+
+    /// The frontier the search stopped at: `None` when it is complete.
+    #[must_use]
+    pub fn frontier(&self) -> Option<&BigRational> {
+        self.frontier.as_ref()
+    }
+
+    /// The quickest time from a state into the target, when the search settled it.
+    #[must_use]
+    pub fn hours(&self, start: u64) -> Option<&BigRational> {
+        self.best.get(&start).map(|(hours, ..)| hours)
     }
 }
 
@@ -498,6 +627,37 @@ impl ItinerarySearchTo {
 /// Panics on a negative transition time.
 #[must_use]
 pub fn itinerary_search_to(target: u64, edges: &[ItineraryEdge]) -> ItinerarySearchTo {
+    itinerary_search_to_within(target, edges, &[], None)
+}
+
+/// [`itinerary_search_to`] that stops at a frontier, as [`itinerary_search_within`] does: every state whose quickest time into
+/// `target` is at most the frontier is given exactly the itinerary a complete search gives it. The edges are `edges` then `extra`, the
+/// ones a caller adds to a graph it shares (CK-460).
+///
+/// # Panics
+/// Panics on a negative transition time.
+#[must_use]
+pub fn itinerary_search_to_within(
+    target: u64,
+    edges: &[ItineraryEdge],
+    extra: &[ItineraryEdge],
+    frontier: Option<&BigRational>,
+) -> ItinerarySearchTo {
+    itinerary_search_to_indexed(target, edges, &EdgeIndex::new(edges), extra, frontier)
+}
+
+/// [`itinerary_search_to_within`] over an index of `edges` made once.
+///
+/// # Panics
+/// Panics on a negative transition time.
+#[must_use]
+pub fn itinerary_search_to_indexed(
+    target: u64,
+    edges: &[ItineraryEdge],
+    index: &EdgeIndex,
+    extra: &[ItineraryEdge],
+    frontier: Option<&BigRational>,
+) -> ItinerarySearchTo {
     // A label: the forward comparison's key, whether every transition of the path is a water step (the count it ends with then grows
     // when one is put in front), and the state and transition that follow the state it labels.
     type Label = (
@@ -506,10 +666,10 @@ pub fn itinerary_search_to(target: u64, edges: &[ItineraryEdge]) -> ItinerarySea
         u64,
         u64,
     );
-    let mut incoming: BTreeMap<u64, Vec<&ItineraryEdge>> = BTreeMap::new();
-    for edge in edges {
+    let mut added: BTreeMap<u64, Vec<&ItineraryEdge>> = BTreeMap::new();
+    for edge in extra {
         assert!(edge.hours >= BigRational::from_integer(0.into()));
-        incoming.entry(edge.to).or_default().push(edge);
+        added.entry(edge.to).or_default().push(edge);
     }
     let initial: Label = (
         (
@@ -525,16 +685,45 @@ pub fn itinerary_search_to(target: u64, edges: &[ItineraryEdge]) -> ItinerarySea
         0,
     );
     let mut pending = BTreeMap::from([(target, initial.clone())]);
+    let mut guesses: BTreeMap<u64, Option<f64>> = BTreeMap::from([(target, Some(0.0))]);
     let mut queue = BinaryHeap::from([Reverse((initial, target))]);
     let mut best: BTreeMap<u64, (BigRational, Vec<u64>, u64, u64)> = BTreeMap::new();
+    let mut stopped = false;
     while let Some(Reverse((label, node))) = queue.pop() {
         if best.contains_key(&node) || pending.get(&node) != Some(&label) {
             continue;
         }
+        if frontier.is_some_and(|frontier| label.0.0 > *frontier) {
+            stopped = true;
+            break;
+        }
         pending.remove(&node);
+        let here = guesses.remove(&node).flatten();
         let ((hours, _, legs, trailing, last_from, last_edge), all_water, next, edge_id) = label;
-        for edge in incoming.get(&node).into_iter().flatten() {
+        let entering = index
+            .incoming
+            .get(&node)
+            .into_iter()
+            .flatten()
+            .map(|&at| (&edges[at], index.approximate[at]))
+            .chain(
+                added
+                    .get(&node)
+                    .into_iter()
+                    .flatten()
+                    .map(|&edge| (edge, approximate(&edge.hours))),
+            );
+        for (edge, approximate_hours) in entering {
             if best.contains_key(&edge.from) {
+                continue;
+            }
+            let guess = here.zip(approximate_hours).map(|(a, b)| a + b);
+            if certainly_longer(guess, guesses.get(&edge.from).copied().flatten()) {
+                continue;
+            }
+            // The time is the first part of a label's key: one longer than the label held cannot be better, and is not built.
+            let time = &hours + &edge.hours;
+            if pending.get(&edge.from).is_some_and(|old| time > old.0.0) {
                 continue;
             }
             let mut front = edge.leg_ids.clone();
@@ -542,7 +731,7 @@ pub fn itinerary_search_to(target: u64, edges: &[ItineraryEdge]) -> ItinerarySea
             let into_target = node == target;
             let candidate: Label = (
                 (
-                    &hours + &edge.hours,
+                    time,
                     front.len(),
                     front,
                     if all_water && edge.water_step {
@@ -559,12 +748,17 @@ pub fn itinerary_search_to(target: u64, edges: &[ItineraryEdge]) -> ItinerarySea
             );
             if pending.get(&edge.from).is_none_or(|old| candidate < *old) {
                 pending.insert(edge.from, candidate.clone());
+                guesses.insert(edge.from, guess);
                 queue.push(Reverse((candidate, edge.from)));
             }
         }
         best.insert(node, (hours, legs, next, edge_id));
     }
-    ItinerarySearchTo { target, best }
+    ItinerarySearchTo {
+        target,
+        best,
+        frontier: frontier.filter(|_| stopped).cloned(),
+    }
 }
 
 /// A measured land stretch; geometry is measured once and state is read for each query.
@@ -591,7 +785,7 @@ pub struct LandWay {
 }
 
 /// Current mutable state of a way.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WayState {
     /// Road when true; path when false.
     pub road: bool,
@@ -1477,6 +1671,211 @@ mod tests {
             edge(2, 4, 3, fraction(1, 1)),
         ];
         assert_eq!(itinerary_search(0, &equal).path(4).unwrap().edges, [1, 2]);
+    }
+
+    /// CK-460: a search stopped at a frontier settles exactly the states whose quickest time is at most the frontier (the states at it
+    /// included, whatever the order of ties and the zero-time joins that reach them) with the itinerary a complete search gives them,
+    /// forward and reverse, and says it stopped; a frontier past every state gives the complete search.
+    #[test]
+    fn a_search_stopped_at_a_frontier_settles_the_states_at_or_under_it_as_a_complete_search_does()
+    {
+        let edge = |from, to, id, hours, legs: &[u64], water| ItineraryEdge {
+            from,
+            to,
+            id,
+            hours,
+            leg_ids: legs.to_vec(),
+            water_step: water,
+        };
+        // Ties on time and on legs, zero-time joins, two ways of equal time to the state at the frontier, and states beyond it.
+        let edges = vec![
+            edge(0, 1, 0, fraction(1, 1), &[3], false),
+            edge(0, 2, 1, fraction(1, 1), &[1], false),
+            edge(1, 3, 2, fraction(0, 1), &[], true),
+            edge(2, 3, 3, fraction(0, 1), &[], true),
+            edge(3, 4, 4, fraction(1, 1), &[5], false),
+            edge(1, 4, 5, fraction(1, 1), &[4], false),
+            edge(4, 5, 6, fraction(2, 1), &[6], false),
+            edge(3, 6, 7, fraction(7, 3), &[7], false),
+            edge(6, 0, 8, fraction(1, 1), &[8], false),
+        ];
+        let complete = itinerary_search(0, &edges);
+        let complete_to = itinerary_search_to(0, &edges);
+        for numerator in 0..14 {
+            let frontier = fraction(numerator, 3);
+            let near = itinerary_search_within(0, &edges, Some(&frontier));
+            let near_to = itinerary_search_to_within(0, &edges, &[], Some(&frontier));
+            let mut over = false;
+            for state in 0..8 {
+                let (found, exact) = (near.path(state), complete.path(state));
+                match exact {
+                    Some(exact) if exact.hours <= frontier => {
+                        let found = found.expect("a state at or under the frontier is settled");
+                        assert_eq!(
+                            (&found.hours, &found.legs, &found.edges),
+                            (&exact.hours, &exact.legs, &exact.edges),
+                            "state {state} at frontier {frontier}"
+                        );
+                    }
+                    Some(_) => {
+                        over = true;
+                        assert!(found.is_none(), "state {state} is over {frontier}");
+                    }
+                    None => assert!(found.is_none()),
+                }
+                let (found, exact) = (near_to.path(state), complete_to.path(state));
+                match exact {
+                    Some(exact) if exact.hours <= frontier => {
+                        let found = found.expect("a state at or under the frontier is settled");
+                        assert_eq!(
+                            (&found.hours, &found.legs, &found.edges),
+                            (&exact.hours, &exact.legs, &exact.edges)
+                        );
+                    }
+                    Some(_) | None => assert!(found.is_none()),
+                }
+            }
+            assert_eq!(
+                near.frontier().is_some(),
+                over,
+                "the search says it stopped exactly when a state is left over at {frontier}"
+            );
+        }
+        let past = fraction(100, 1);
+        assert!(
+            itinerary_search_within(0, &edges, Some(&past))
+                .frontier()
+                .is_none(),
+            "a search that runs out of states before its frontier is complete"
+        );
+    }
+
+    /// CK-460: the search as it was before its edges were indexed and its labels left unbuilt when a float showed they could not win:
+    /// every edge made a label, and every label was kept only if it beat the one held.
+    fn reference_search(
+        start: u64,
+        edges: &[ItineraryEdge],
+    ) -> BTreeMap<u64, (BigRational, Vec<u64>)> {
+        type Key = (BigRational, usize, Vec<u64>, usize, u64, u64);
+        let initial: Key = (fraction(0, 1), 0, Vec::new(), 0, start, 0);
+        let mut pending = BTreeMap::from([(start, initial.clone())]);
+        let mut queue = BinaryHeap::from([Reverse((initial, start))]);
+        let mut best: BTreeMap<u64, Key> = BTreeMap::new();
+        while let Some(Reverse((key, node))) = queue.pop() {
+            if best.contains_key(&node) || pending.get(&node) != Some(&key) {
+                continue;
+            }
+            pending.remove(&node);
+            for edge in edges.iter().filter(|edge| edge.from == node) {
+                if best.contains_key(&edge.to) {
+                    continue;
+                }
+                let mut legs = key.2.clone();
+                legs.extend_from_slice(&edge.leg_ids);
+                let steps = if edge.water_step { key.3 + 1 } else { 0 };
+                let candidate = (&key.0 + &edge.hours, legs.len(), legs, steps, node, edge.id);
+                if pending.get(&edge.to).is_none_or(|old| candidate < *old) {
+                    pending.insert(edge.to, candidate.clone());
+                    queue.push(Reverse((candidate, edge.to)));
+                }
+            }
+            best.insert(node, key);
+        }
+        best.keys()
+            .map(|&state| {
+                let mut chain = Vec::new();
+                let mut at = state;
+                while at != start {
+                    let (_, _, _, _, previous, edge) = &best[&at];
+                    chain.push(*edge);
+                    at = *previous;
+                }
+                chain.reverse();
+                (state, (best[&state].0.clone(), chain))
+            })
+            .collect()
+    }
+
+    /// CK-460: on graphs of many shapes, with zero-time edges, ties, water steps and times of every size, the search that indexes its
+    /// edges and leaves out a label a float shows cannot win gives every state the time, legs and transitions the reference gives it, and
+    /// so does the search into a state; and a frontier search agrees with it up to the frontier.
+    #[test]
+    fn the_indexed_search_gives_the_states_of_the_unindexed_one_on_many_graphs() {
+        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+        let mut next = move |most: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % most
+        };
+        for round in 0..60 {
+            let states = 4 + next(40);
+            let count = states + next(states * 4);
+            let mut edges = Vec::new();
+            for id in 0..count {
+                let (from, to) = (next(states), next(states));
+                if from == to {
+                    continue;
+                }
+                // Times of every size: none, whole, small ratios, and ratios whose parts exceed what a float keeps.
+                let hours = match next(5) {
+                    0 => fraction(0, 1),
+                    1 => fraction(i64::try_from(next(6)).unwrap(), 1),
+                    2 => fraction(
+                        i64::try_from(next(500) + 1).unwrap(),
+                        i64::try_from(next(90) + 1).unwrap(),
+                    ),
+                    3 => BigRational::new(
+                        BigInt::from(next(1 << 60) + 1) * BigInt::from(next(1 << 60) + 1),
+                        BigInt::from(next(1 << 60) + 1) * BigInt::from(next(1 << 40) + 1),
+                    ),
+                    _ => fraction(i64::try_from(next(10) + 1).unwrap(), 4),
+                };
+                let legs: Vec<u64> = (0..next(3)).map(|_| next(8)).collect();
+                edges.push(ItineraryEdge {
+                    from,
+                    to,
+                    id,
+                    hours,
+                    leg_ids: legs,
+                    water_step: next(3) == 0,
+                });
+            }
+            let search = itinerary_search(0, &edges);
+            let reference = reference_search(0, &edges);
+            for state in 0..states {
+                match (search.path(state), reference.get(&state)) {
+                    (Some(found), Some((hours, chain))) => {
+                        assert_eq!(
+                            (&found.hours, &found.edges),
+                            (hours, chain),
+                            "round {round}, state {state}"
+                        );
+                    }
+                    (None, None) => {}
+                    _ => panic!(
+                        "round {round}: state {state} is reached by one search and not the other"
+                    ),
+                }
+            }
+            // The search into a state, and a frontier, agree with the complete forward search on the times of the states they settle.
+            let into = itinerary_search_to(0, &edges);
+            let frontier = fraction(i64::try_from(next(60)).unwrap(), 7);
+            let near = itinerary_search_within(0, &edges, Some(&frontier));
+            for state in 0..states {
+                if let Some(path) = search.path(state)
+                    && path.hours <= frontier
+                {
+                    let found = near.path(state).expect("settled at or under the frontier");
+                    assert_eq!((found.hours, found.edges), (path.hours, path.edges));
+                }
+                if let Some(path) = into.path(state) {
+                    // The way into the target from this state takes the time the forward search from this state takes.
+                    let forward = itinerary_search(state, &edges).path(0).expect("reached");
+                    assert_eq!(path.hours, forward.hours, "round {round}, state {state}");
+                }
+            }
+        }
     }
 
     #[test]
