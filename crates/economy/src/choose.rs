@@ -92,17 +92,56 @@ impl Journey {
     }
 }
 
+/// A pace on each mode that no plan of any shape exceeds (CK-460): a network that bounds a trader's trips by the hours they take needs
+/// the fastest a trip can be timed at. A pace is the least of the paces offered (11c.2 rule 4: each moving vehicle's base pace lowered by
+/// its load and its crew, the walkers' pace, each driven species' pace, lowered again by half when the supplies are gone, and at least
+/// 1), so it never exceeds the greatest base pace offered: a land vehicle's, the walkers', a driven species' or, by default, walking.
+/// A boat's pace is the walking pace's thousand lowered by its load and crew, and no walker or herd is paced on water.
+#[must_use]
+pub fn fastest_paces(rules: &Rules) -> Paces {
+    let walking = rules.expedition.walking_pace_pm;
+    let land = rules
+        .vehicles
+        .iter()
+        .filter_map(|kind| kind.land_pace_pm)
+        .chain(rules.expedition.animals.iter().map(|animal| animal.pace_pm))
+        .fold(walking, u32::max);
+    Paces {
+        land,
+        water: walking,
+    }
+}
+
 /// The travel network as a trader's look needs it (CK-402 through the application). Places are named by their ids.
 pub trait Ways {
     /// Whether two places are neighbours: under twice the visiting radius apart in a straight line (rule 9 of part E).
     fn neighbours(&self, a: &str, b: &str) -> bool;
 
-    /// Every place the network reaches from `home` for a party, in a fixed order, and from which it reaches home (11d.2 rule 3: found
-    /// by one forward and one reverse search from home, with no time cut-off).
+    /// Every place the network reaches from `home` for a party, in a fixed order, and from which it reaches home (11d.2 rule 3: the
+    /// places a forward search from home and a reverse search into it both reach, with no time cut-off, which is what a look that is
+    /// left with no place to evaluate reads its reason from; [`Self::candidates`] is what a look evaluates).
     ///
     /// # Errors
     /// A message when the network cannot be searched.
     fn destinations(&mut self, home: &str, party: &Party) -> Result<Vec<String>, String>;
+
+    /// The places of [`Self::destinations`] that no plan of `party` from `home` is proved unable to reach within `limit_hours` (CK-460):
+    /// a place is left out only when a lower bound on the clipped hours of its two ways, at paces no faster than `fastest` on each mode,
+    /// is over the limit. The noon wait is counted as nothing, so the bound holds whether or not the limit counts it. `None` when the network cannot say, and the look then evaluates every
+    /// place [`Self::destinations`] gives, as it always did; a place left out would have had no plan, so a look's outcome is the same
+    /// either way.
+    ///
+    /// # Errors
+    /// A message when the network cannot be searched.
+    fn candidates(
+        &mut self,
+        _home: &str,
+        _party: &Party,
+        _fastest: Paces,
+        _limit_hours: u64,
+    ) -> Result<Option<Vec<String>>, String> {
+        Ok(None)
+    }
 
     /// The clipped quickest way between `home` and `other` for a party at the paces it has on each mode (the profile's speeds on each
     /// mode scaled by that mode's pace, 11b.3 rule 6, so the way chosen is the quickest at the paces it will really be travelled at):
@@ -151,6 +190,22 @@ pub trait Ways {
         Ok(self
             .journey(home, other, party, paces, Way::Out)?
             .map(|journey| journey.hours(paces)))
+    }
+
+    /// Whether the clipped one-way way from `home` to `other` for a party at walking pace on every mode takes more than `hours` (CK-460:
+    /// the opening reads the nearness of a producer from [`Self::clipped_hours`] and gives a share only to one within a threshold), when
+    /// a lower bound on it says so without making the way. `false` is "not proved", never "within". The default proves nothing.
+    ///
+    /// # Errors
+    /// A message when the network cannot be searched.
+    fn farther_than(
+        &mut self,
+        _home: &str,
+        _other: &str,
+        _party: &Party,
+        _hours: &Hours,
+    ) -> Result<bool, String> {
+        Ok(false)
     }
 
     /// Whether `place` is on an island, which the network reaches only by sea (the opening's fleets, r141 and r142). A network with no
@@ -222,6 +277,10 @@ pub struct LookReport {
     pub by_first: u64,
     /// Destinations evaluated, over all the looks and all the parties.
     pub destinations: u64,
+    /// The destinations the look being watched has evaluated so far (CK-460: how many places a look is given).
+    pub in_this_look: u64,
+    /// The most destinations any look evaluated.
+    pub most_destinations: u64,
     /// Plans worked in full.
     pub plans: u64,
     /// Plans refused before the exchange was worked.
@@ -246,8 +305,13 @@ impl LookObserver for LookReport {
                 self.by_timer += u64::from(timer);
                 self.by_rest += u64::from(rest);
                 self.by_build += u64::from(build);
+                self.in_this_look = 0;
             }
-            LookEvent::Destination => self.destinations += 1,
+            LookEvent::Destination => {
+                self.destinations += 1;
+                self.in_this_look += 1;
+                self.most_destinations = self.most_destinations.max(self.in_this_look);
+            }
             LookEvent::Plan => self.plans += 1,
             LookEvent::Refused => self.refused += 1,
             LookEvent::Trade => self.trades += 1,
@@ -290,6 +354,7 @@ impl LookReport {
         self.by_build += other.by_build;
         self.by_first += other.by_first;
         self.destinations += other.destinations;
+        self.most_destinations = self.most_destinations.max(other.most_destinations);
         self.plans += other.plans;
         self.refused += other.refused;
         self.trades += other.trades;
@@ -1131,15 +1196,29 @@ impl Looker<'_> {
             return Ok(None);
         }
         let mut parties: BTreeMap<Party, Vec<String>> = BTreeMap::new();
+        // The parties whose places were screened by the time limit (CK-460): they are not the places the network reaches, which only
+        // the reason of a look that finds none can need.
+        let mut screened: Vec<Party> = Vec::new();
+        let fastest = fastest_paces(rules);
         for shape in &shapes {
             let party = shape.party(rules);
             if let std::collections::btree_map::Entry::Vacant(slot) = parties.entry(party) {
-                let found = self
+                let kept = self
                     .ways
-                    .destinations(&place.id, slot.key())
+                    .candidates(&place.id, slot.key(), fastest, limit)
                     .map_err(|problem| {
                         missing_data("trade.look.destinations".to_owned(), &problem)
                     })?;
+                let found = if let Some(kept) = kept {
+                    screened.push(slot.key().clone());
+                    kept
+                } else {
+                    self.ways
+                        .destinations(&place.id, slot.key())
+                        .map_err(|problem| {
+                            missing_data("trade.look.destinations".to_owned(), &problem)
+                        })?
+                };
                 slot.insert(found);
             }
         }
@@ -1154,7 +1233,28 @@ impl Looker<'_> {
             }
         }
         if destinations.is_empty() {
-            self.reason = "no plan: no destination";
+            // With no place left after the screen the look's reason is still the unscreened one: "no destination" when the network
+            // reaches no place but a neighbour, and "no destination gains within the time limit" when it reaches one that was left out.
+            let mut reached = false;
+            for party in &screened {
+                let all = self
+                    .ways
+                    .destinations(&place.id, party)
+                    .map_err(|problem| {
+                        missing_data("trade.look.destinations".to_owned(), &problem)
+                    })?;
+                reached = reached
+                    || state.places.iter().enumerate().any(|(index, other)| {
+                        index != home
+                            && !self.ways.neighbours(&place.id, &other.id)
+                            && all.contains(&other.id)
+                    });
+            }
+            self.reason = if reached {
+                "no plan: no destination gains within the time limit"
+            } else {
+                "no plan: no destination"
+            };
             return Ok(None);
         }
         let mut best: Option<(i128, Hours, String, Worked)> = None;

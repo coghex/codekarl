@@ -267,6 +267,23 @@ impl<'a> JourneyBuilder<'a> {
         })
     }
 
+    /// The hours, at the paces given, of the part `[from, to]` (millimetres along it) of a leg, as a clip that keeps that part times it
+    /// (CK-460: the bound of [`super::trade_bounds`] times the part a clip removes from the start of a way).
+    ///
+    /// # Errors
+    /// A message when the leg is not one of the network's.
+    pub(crate) fn part_hours(
+        &self,
+        leg: &TripLeg,
+        routes: &Routes,
+        from: &BigRational,
+        to: &BigRational,
+        paces: ck_economy::Paces,
+    ) -> Result<BigRational, String> {
+        let part = self.model(leg, routes, from, to)?;
+        Ok(part.hours(paces.on(part.mode)))
+    }
+
     /// Fixed-point units in a millimetre of ground, at the smallest cell side (so a leg's length in units is never understated).
     fn units_per_mm(&self) -> Result<BigRational, String> {
         let n = self
@@ -695,6 +712,48 @@ fn chord_entry(
     let t = (dot / &length_squared).max(whole(0)).min(whole(1));
     let nearest = (&from.1.0 + &dx * &t, &from.1.1 + &dy * &t);
     (distance_squared(&nearest, centre) <= *limit).then(|| &from.0 + (&to.0 - &from.0) * t)
+}
+
+/// Where a way that leaves the centre of a place along the land or tidal leg `leg` first comes `radius` or more from it, in millimetres
+/// along the leg (CK-460, the bound of [`super::trade_bounds`]): found by the clipper on the leg alone, since a clip tests every sample of
+/// every leg from the leg's own start, so a leg gives the same cut whatever precedes it. `None` when the whole leg lies within the
+/// radius, which removes all of it.
+///
+/// # Errors
+/// A message when a point of the leg cannot be placed.
+pub(crate) fn land_leg_cut(
+    scenario: &ck_map::Scenario,
+    ways: &[LandWay],
+    tables: Option<&StretchTables>,
+    routes: &Routes,
+    leg: &TripLeg,
+    centre: &Point,
+    radius: &BigRational,
+) -> Result<Option<BigRational>, String> {
+    let network = scenario.network.as_ref().ok_or("scenario has no network")?;
+    let side = network
+        .cell_side_mm
+        .iter()
+        .copied()
+        .min()
+        .ok_or("the network has no cell sides")?;
+    let clipper = Clipper {
+        scenario,
+        ways,
+        routes,
+        trip: std::slice::from_ref(leg),
+        units_per_mm: ratio(
+            CELL_UNITS,
+            i64::try_from(side).map_err(|_| "cell side too large")?,
+        ),
+        tables,
+        water: std::cell::RefCell::default(),
+    };
+    match clipper.first_outside(centre, radius) {
+        Ok(cut) => Ok(Some(cut.along)),
+        Err(problem) if problem == WITHIN_RADIUS => Ok(None),
+        Err(problem) => Err(problem),
+    }
 }
 
 impl Clipper<'_> {

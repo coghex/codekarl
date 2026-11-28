@@ -208,9 +208,20 @@ fn clipped_hours(
     parties: &[Party],
     home: &str,
     other: &str,
+    farthest: Option<&Hours>,
 ) -> Result<Option<Hours>, DataError> {
     let mut best: Option<Hours> = None;
     for party in parties {
+        // A party whose way is proved over the greatest clipped time any pop of the place gives a share for gives none (CK-460): left
+        // out, so its way is not made. If every party is left out the producer is as far as an unreachable one, which gives none too,
+        // and no pop's share would have been positive for it.
+        if let Some(farthest) = farthest
+            && ways
+                .farther_than(home, other, party, farthest)
+                .map_err(|problem| missing_data("trade.opening.nearness".to_owned(), &problem))?
+        {
+            continue;
+        }
         let found = ways
             .clipped_hours(home, other, party)
             .map_err(|problem| missing_data("trade.opening.nearness".to_owned(), &problem))?;
@@ -248,6 +259,18 @@ fn give_goods(
     }
     let parties = shipped_parties(rules);
     for (place, made_here) in made.iter().enumerate() {
+        // The greatest clipped one-way time at which a pop of this place is given a positive share: `floor(1000 - reach * t / limit)` is
+        // positive for `t` at most `999 * limit / reach` (CK-460), and `reach` may be any positive number, so this can exceed the limit.
+        let farthest = (opening.reach_pm > 0)
+            .then(|| {
+                state.places[place]
+                    .pops
+                    .iter()
+                    .filter_map(|pop| rules.expedition.limit_hours.get(&pop.kind).copied())
+                    .max()
+                    .map(|limit| ratio(999 * u128::from(limit), u128::from(opening.reach_pm)))
+            })
+            .flatten();
         // The exact clipped hours to a producer, asked once for all this place's pops and goods.
         let mut clipped: BTreeMap<usize, Option<Hours>> = BTreeMap::new();
         for pop in 0..state.places[place].pops.len() {
@@ -274,6 +297,7 @@ fn give_goods(
                             &parties,
                             &state.places[place].id,
                             &state.places[producer].id,
+                            farthest.as_ref(),
                         )?);
                     }
                     if let Some(found) = &clipped[&producer]
