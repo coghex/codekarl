@@ -197,10 +197,15 @@ there ([The game](#the-game)); a run without `--config` reads none. `--help`, `-
 runtime.
 
 ```
-codekarl [--config PATH] [--headless | --backend NAME] [--load PATH | --seed N] | --help | --version | --metal-smoke
+codekarl [--config PATH] [--headless | --backend NAME] [--load PATH | --seed N] [--save PATH] | --help | --version | --metal-smoke
 ```
 
-`--load` and `--seed` need a configuration with a `[game] scenario` ([The game](#the-game)). The tables below are the core ones. The
+`--load` and `--seed` need a configuration with a `[game] scenario` ([The game](#the-game)). So does `--save PATH` (CK-466), which needs
+`--headless` too: once start-up is complete the run writes the game (a new one, or the one `--load` started from) to `PATH` with the writer
+and format of the in-game saves, reports the path and exits 0, so that no window is needed to make a save. `PATH` must not exist: anything
+there, the `--load` file included, is refused (exit 1) and left as it was, and a write that fails leaves no file. Completed history years
+are kept by the rules of the configured saves directory, so a save written outside it keeps its canonical state but may lose completed
+history once nothing in that directory refers to it. The tables below are the core ones. The
 others (`[map]`, `[game]`, `[ui]`, `[render]`, `[resources]`, `[frame]`, `[debug]`, `[input.bindings]`) are defined in
 `apps/codekarl/src/config.rs`, and the scene's settings are listed in [docs/scene-design.md](docs/scene-design.md) §7.1.
 
