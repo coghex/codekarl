@@ -1600,6 +1600,87 @@ fn a_rent_no_store_can_take_is_lost_and_booked_as_the_overheads_loss_is() {
 }
 
 #[test]
+fn intervening_store_receipt_is_reconciled_before_a_lost_rent() {
+    let mut rules = rent_rules();
+    let ale = good(&rules, "ale");
+    let barley = good(&rules, "barley");
+    let hides = good(&rules, "hides");
+    rules.goods[ale].pop_limit_milli = 100_000;
+    rules.goods[barley].pop_limit_milli = 100_000;
+    rules.goods[ale].volume_ml = 1;
+    rules.goods[barley].volume_ml = 1;
+    rules.goods[hides].volume_ml = 1;
+    let tenant = Tenant::new("peasant", "a", 4)
+        .with_stock(&[("barley", 252)])
+        .job(0, 0, 0);
+    let mut place = place_of(&rules, &[("demesne", 1)], vec![tenant], &[("ale", 1000)]);
+    place.buildings[0].level_records.push(LevelRecord {
+        paused: false,
+        number: 0,
+        method: 0,
+        ground: Some("pasture".into()),
+        paydays: MATURE_PAYDAYS,
+        unpaid_work: BTreeMap::new(),
+        last_switch: None,
+    });
+    place.buildings[0].stock[hides] =
+        u64::try_from(store_capacity_ml(&rules, &place.buildings[0]).unwrap()).unwrap();
+    let mut state = EconomyState {
+        places: vec![place],
+        ..EconomyState::default()
+    };
+    let date = Date {
+        year: 768,
+        month: 1,
+        day: 1,
+        hour: 12,
+    };
+    let mut ledger = run_monthly_production(&rules, &mut state, date).unwrap();
+    assert_eq!(ledger.places[0].production_stock_after[ale], 0);
+    assert_eq!(
+        receive_pop(&rules, &mut state.places[0].pops[0], ale, 200).unwrap(),
+        0
+    );
+    let before_rent = total_stored_goods(&rules, &state.places[0]).unwrap();
+    assert_eq!(before_rent[ale], 200);
+    run_monthly_demography_with_floors(
+        &rules,
+        &mut state,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        Some((0, 768, &mut ledger)),
+        &BTreeMap::new(),
+        None,
+    )
+    .unwrap();
+    let entry = &ledger.places[0];
+    assert_eq!(entry.intervening_stock_change[ale], 200);
+    assert_eq!(entry.settlement_stock_change[ale], -24);
+    assert_eq!(entry.lost[ale], 24);
+    assert_eq!(
+        entry.stock_after,
+        total_stored_goods(&rules, &state.places[0]).unwrap()
+    );
+    for good in 0..rules.goods.len() {
+        assert_eq!(
+            i128::from(entry.production_stock_after[good])
+                + entry.intervening_stock_change[good]
+                + entry.settlement_stock_change[good],
+            i128::from(entry.stock_after[good])
+        );
+        assert_eq!(ledger.stock_after[good], entry.stock_after[good]);
+        assert_eq!(
+            ledger.intervening_stock_change[good],
+            entry.intervening_stock_change[good]
+        );
+        assert_eq!(
+            ledger.settlement_stock_change[good],
+            entry.settlement_stock_change[good]
+        );
+    }
+}
+
+#[test]
 fn rent_is_paid_in_whole_units_and_the_remainder_is_forgiven() {
     // A due of 7 against one unit each of two goods worth 5: the proportional shares are 0 and 0,
     // then one unit of the first (ties in rules order) is taken; 2 are left, below any unit: residue.

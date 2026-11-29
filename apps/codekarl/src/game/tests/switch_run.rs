@@ -129,6 +129,96 @@ fn shipped_setup() -> Shipped {
     }
 }
 
+#[test]
+fn first_shipped_month_reconciles_every_place_and_world_stock() {
+    let Shipped {
+        rules,
+        mut state,
+        land_by_place,
+        quality,
+        shelter,
+        nearby,
+        scenario,
+    } = shipped_setup();
+    let mut date = Date {
+        year: scenario.start.year,
+        month: scenario.start.month,
+        day: scenario.start.day,
+        hour: 12,
+    };
+    loop {
+        let ledger = ck_economy::run_daily_economy_with_land(
+            &rules,
+            &mut state,
+            date,
+            &quality,
+            &shelter,
+            &nearby,
+            &BTreeMap::new(),
+            &land_by_place,
+        )
+        .unwrap();
+        if date.day == 1 {
+            assert!(ledger.places.iter().any(|place| {
+                place
+                    .intervening_stock_change
+                    .iter()
+                    .any(|amount| *amount != 0)
+            }));
+            let mut world = vec![0_u64; rules.goods.len()];
+            for (place, entry) in state.places.iter().zip(&ledger.places) {
+                let mut measured = vec![0_u64; rules.goods.len()];
+                for stock in place
+                    .pops
+                    .iter()
+                    .map(|p| &p.stock)
+                    .chain(place.buildings.iter().map(|b| &b.stock))
+                {
+                    for (sum, value) in measured.iter_mut().zip(stock) {
+                        *sum += value;
+                    }
+                }
+                assert_eq!(entry.stock_after, measured, "{}", place.id);
+                for good in 0..rules.goods.len() {
+                    let production = i128::from(entry.production_stock_after[good])
+                        - i128::from(entry.stock_before[good]);
+                    assert_eq!(
+                        i128::from(entry.stock_before[good])
+                            + production
+                            + entry.intervening_stock_change[good]
+                            + entry.settlement_stock_change[good],
+                        i128::from(measured[good]),
+                        "{} {}",
+                        place.id,
+                        rules.goods[good].id
+                    );
+                    world[good] += measured[good];
+                }
+            }
+            assert_eq!(ledger.stock_after, world);
+            for (good, total) in world.iter().enumerate() {
+                let production = i128::from(ledger.production_stock_after[good])
+                    - i128::from(ledger.stock_before[good]);
+                assert_eq!(
+                    i128::from(ledger.stock_before[good])
+                        + production
+                        + ledger.intervening_stock_change[good]
+                        + ledger.settlement_stock_change[good],
+                    i128::from(*total),
+                    "{}",
+                    rules.goods[good].id
+                );
+            }
+            break;
+        }
+        date.day += 1;
+        if date.day > days_in_month(date.year, date.month).unwrap() {
+            date.day = 1;
+            date.month += 1;
+        }
+    }
+}
+
 /// Runs the shipped scenario's economy through `years` years from its start, day by day, as the game's daily system does but
 /// without the characters.
 pub(super) fn run_shipped(years: u16) -> Run {

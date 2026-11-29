@@ -7789,6 +7789,12 @@ pub struct ProductionLedger {
     pub stock_before: Vec<u64>,
     /// Whole goods held after the pass, in good order.
     pub stock_after: Vec<u64>,
+    /// Closing stock at the end of production, before other daily phases.
+    pub production_stock_after: Vec<u64>,
+    /// Net change outside production, rent and fees, by good.
+    pub intervening_stock_change: Vec<i128>,
+    /// Net change in measured stock due to rent and fees, by good.
+    pub settlement_stock_change: Vec<i128>,
     /// Whole wage units held for a later payday, in good order.
     pub unpaid_wages: Vec<u64>,
     /// Actual daily intake in per-mille, by place and population order; empty for monthly-only calls.
@@ -7859,6 +7865,12 @@ pub struct PlaceProductionLedger {
     pub stock_before: Vec<u64>,
     /// Whole goods held after the pass, in good order.
     pub stock_after: Vec<u64>,
+    /// Closing stock at the end of production, before other daily phases.
+    pub production_stock_after: Vec<u64>,
+    /// Net change outside production, rent and fees, by good.
+    pub intervening_stock_change: Vec<i128>,
+    /// Net change in measured stock due to rent and fees, by good.
+    pub settlement_stock_change: Vec<i128>,
     /// Whole wage units held for a later payday, in good order.
     pub unpaid_wages: Vec<u64>,
     /// Herd counts when the pass began, by cattle, pigs and sheep.
@@ -8018,6 +8030,9 @@ impl ProductionLedger {
             herd_arrivals: vec![0; species_count],
             stock_before: vec![0; good_count],
             stock_after: vec![0; good_count],
+            production_stock_after: vec![0; good_count],
+            intervening_stock_change: vec![0; good_count],
+            settlement_stock_change: vec![0; good_count],
             unpaid_wages: vec![0; good_count],
             intake_pm: Vec::new(),
             daily_consumption: None,
@@ -8042,6 +8057,9 @@ impl PlaceProductionLedger {
             herd_arrivals: vec![0; species_count],
             stock_before: vec![0; good_count],
             stock_after: vec![0; good_count],
+            production_stock_after: vec![0; good_count],
+            intervening_stock_change: vec![0; good_count],
+            settlement_stock_change: vec![0; good_count],
             unpaid_wages: vec![0; good_count],
             herds_before: vec![0; species_count],
             herds_after: vec![0; species_count],
@@ -10243,6 +10261,9 @@ fn monthly_production(
             }
         }
         place_ledger.stock_after = total_stored_goods(rules, place)?;
+        place_ledger
+            .production_stock_after
+            .clone_from(&place_ledger.stock_after);
         place_ledger.herds_after = total_herds(place, rules.herd_species.len())?;
         for building in &place.buildings {
             if building.fee_pending.len() != rules.goods.len() {
@@ -10350,6 +10371,9 @@ fn monthly_production(
         }
         ledger.places.push(place_ledger);
     }
+    ledger
+        .production_stock_after
+        .clone_from(&ledger.stock_after);
     *state = next;
     Ok(ledger)
 }
@@ -12511,6 +12535,9 @@ fn run_monthly_demography_with_floors(
     floors: &BTreeMap<(String, usize), u64>,
     placement: Option<PlacementContext<'_>>,
 ) -> Result<Vec<Vec<u64>>, DataError> {
+    if let Some((_, _, ledger)) = fee_context.as_mut() {
+        reconcile_intervening_stock(rules, state, ledger)?;
+    }
     let mut movement_allowance = Vec::with_capacity(state.places.len());
     for (place_index, place) in state.places.iter_mut().enumerate() {
         let shelter = shelter_by_place.get(&place.id).copied().unwrap_or(0);
@@ -12537,7 +12564,23 @@ fn run_monthly_demography_with_floors(
                         "place order does not match the economy state",
                     )
                 })?;
+            let before = place_ledger.stock_after.clone();
             collect_monthly_rent(rules, place, &fill, u64::from(days), place_ledger)?;
+            for (((world, settlement), old), new) in ledger
+                .stock_after
+                .iter_mut()
+                .zip(&mut ledger.settlement_stock_change)
+                .zip(before)
+                .zip(&place_ledger.stock_after)
+            {
+                let change = i128::from(*new) - i128::from(old);
+                *world = u64::try_from(i128::from(*world) + change).map_err(|_| {
+                    missing_data("ledger.stock".into(), "world closing stock overflow")
+                })?;
+                *settlement = settlement.checked_add(change).ok_or_else(|| {
+                    missing_data("ledger.stock".into(), "world settlement change overflow")
+                })?;
+            }
         }
         for (pop_index, pop) in place.pops.iter_mut().enumerate() {
             // Births and deaths are reckoned on the people at home: the workers away with an expedition neither breed nor die until
@@ -12772,6 +12815,7 @@ fn run_monthly_demography_with_floors(
         floors,
     )?;
     if let Some((month_index, year, ledger)) = fee_context {
+        reconcile_intervening_stock(rules, state, ledger)?;
         charge_storehouse_fees(rules, state, month_index, year, ledger)?;
     }
     for place in &mut state.places {
@@ -13383,6 +13427,76 @@ fn mul_div_floor(a: u128, b: u128, c: u128) -> Option<u128> {
     Some(quotient)
 }
 
+/// Reconcile the measured stock changed by the intervening daily phases and recruitment.
+fn reconcile_intervening_stock(
+    rules: &Rules,
+    state: &EconomyState,
+    ledger: &mut ProductionLedger,
+) -> Result<(), DataError> {
+    if state.places.len() != ledger.places.len() {
+        return Err(missing_data(
+            "ledger.places".into(),
+            "place dimensions do not match the economy state",
+        ));
+    }
+    for (place, entry) in state.places.iter().zip(&mut ledger.places) {
+        if place.id != entry.place_id {
+            return Err(missing_data(
+                "ledger.places".into(),
+                "place order does not match the economy state",
+            ));
+        }
+        let measured = total_stored_goods(rules, place)?;
+        for ((closing, change), actual) in entry
+            .stock_after
+            .iter_mut()
+            .zip(&mut entry.intervening_stock_change)
+            .zip(measured)
+        {
+            *change = change
+                .checked_add(i128::from(actual) - i128::from(*closing))
+                .ok_or_else(|| {
+                    missing_data("ledger.stock".into(), "intervening stock change overflow")
+                })?;
+            *closing = actual;
+        }
+    }
+    sum_world_stock(ledger)
+}
+
+/// Keep the world result equal to the sum of the per-place results at each boundary.
+fn sum_world_stock(ledger: &mut ProductionLedger) -> Result<(), DataError> {
+    ledger.stock_after.fill(0);
+    ledger.intervening_stock_change.fill(0);
+    ledger.settlement_stock_change.fill(0);
+    for place in &ledger.places {
+        for (world, part) in ledger.stock_after.iter_mut().zip(&place.stock_after) {
+            *world = world.checked_add(*part).ok_or_else(|| {
+                missing_data("ledger.stock".into(), "world closing stock overflow")
+            })?;
+        }
+        for (world, part) in ledger
+            .intervening_stock_change
+            .iter_mut()
+            .zip(&place.intervening_stock_change)
+        {
+            *world = world.checked_add(*part).ok_or_else(|| {
+                missing_data("ledger.stock".into(), "world intervening change overflow")
+            })?;
+        }
+        for (world, part) in ledger
+            .settlement_stock_change
+            .iter_mut()
+            .zip(&place.settlement_stock_change)
+        {
+            *world = world.checked_add(*part).ok_or_else(|| {
+                missing_data("ledger.stock".into(), "world settlement change overflow")
+            })?;
+        }
+    }
+    Ok(())
+}
+
 /// Add the change between two whole-place stock totals to a ledger's closing stock.
 fn record_stock_change(
     ledger: &mut PlaceProductionLedger,
@@ -13390,8 +13504,13 @@ fn record_stock_change(
     after: &[u64],
     what: &str,
 ) -> Result<(), DataError> {
-    for (closing, (before, after)) in ledger.stock_after.iter_mut().zip(before.iter().zip(after)) {
-        *closing = if after >= before {
+    for ((closing, settlement), (before, after)) in ledger
+        .stock_after
+        .iter_mut()
+        .zip(&mut ledger.settlement_stock_change)
+        .zip(before.iter().zip(after))
+    {
+        let updated = if after >= before {
             closing.checked_add(after - before).ok_or_else(|| {
                 missing_data("ledger.stock".to_owned(), "closing stock total overflow")
             })?
@@ -13406,6 +13525,12 @@ fn record_stock_change(
                 )
             })?
         };
+        *settlement = settlement
+            .checked_add(i128::from(*after) - i128::from(*before))
+            .ok_or_else(|| {
+                missing_data("ledger.stock".into(), "settlement stock change overflow")
+            })?;
+        *closing = updated;
     }
     Ok(())
 }
@@ -13628,6 +13753,7 @@ fn charge_storehouse_fees(
             }
         }
     }
+    sum_world_stock(ledger)?;
     ledger.lost.fill(0);
     ledger.stock_after.fill(0);
     ledger.unpaid_wages.fill(0);
@@ -15381,6 +15507,15 @@ pub(crate) mod tests {
         place.buildings[1].employment[2].workers = 4;
         place.pops[2].employment[1].workers = 4;
         (rules, state)
+    }
+
+    #[test]
+    fn stale_recorded_closing_rejects_a_larger_fee_debit() {
+        let mut ledger = PlaceProductionLedger::new("fixture", 1, 0);
+        ledger.stock_after[0] = 2;
+        let error = record_stock_change(&mut ledger, &[3], &[0], "fee").unwrap_err();
+        assert_eq!(error.entry, "ledger.stock");
+        assert_eq!(ledger.stock_after, [2]);
     }
 
     #[test]
@@ -18734,6 +18869,67 @@ pub(crate) mod tests {
         );
         assert_eq!(ledger.unpaid_wages[oats], 1);
         assert_eq!(ledger.places[0].unpaid_wages[oats], 1);
+    }
+
+    #[test]
+    fn emergency_store_receipt_before_an_unpaid_fee_balances_the_month() {
+        let (mut rules, mut state) = daily_storehouse_fee_state();
+        let beef = rules
+            .goods
+            .iter()
+            .position(|good| good.id == "beef")
+            .unwrap();
+        rules.hire_pm = 0;
+        rules.goods[beef].pop_limit_milli = 2_000;
+        let place = &mut state.places[0];
+        place.pops[0].consumption.necessities_pm = 0;
+        place.buildings[0].herds.fill(0);
+        place.buildings[0].herds[0] = 1;
+        place.buildings[2].levels = 0;
+        place.buildings[2].employment.fill(Employment::default());
+        for pop in &mut place.pops {
+            pop.employment[2] = Employment::default();
+        }
+        let ledger = run_daily_economy(
+            &rules,
+            &mut state,
+            Date {
+                year: 768,
+                month: 1,
+                day: 1,
+                hour: 12,
+            },
+        )
+        .unwrap();
+        let entry = &ledger.places[0];
+        assert_eq!(entry.production_stock_after[beef], 0);
+        assert!(ledger.daily_consumption.as_ref().unwrap().butchered[beef] > 0);
+        assert!(entry.intervening_stock_change[beef] > 0);
+        assert!(
+            entry.settlement_stock_change[beef] < 0,
+            "intervening={} closing={} store={} pending={} workers={:?} butchered={}",
+            entry.intervening_stock_change[beef],
+            entry.stock_after[beef],
+            state.places[0].buildings[2].stock[beef],
+            state.places[0].buildings[2].fee_pending[beef],
+            state.places[0].buildings[2]
+                .employment
+                .iter()
+                .map(|e| e.workers)
+                .collect::<Vec<_>>(),
+            ledger.daily_consumption.as_ref().unwrap().butchered[beef]
+        );
+        assert_eq!(
+            entry.stock_after,
+            total_stored_goods(&rules, &state.places[0]).unwrap()
+        );
+        assert_eq!(
+            i128::from(entry.production_stock_after[beef])
+                + entry.intervening_stock_change[beef]
+                + entry.settlement_stock_change[beef],
+            i128::from(entry.stock_after[beef])
+        );
+        assert_eq!(ledger.stock_after, entry.stock_after);
     }
 
     #[test]
@@ -30581,6 +30777,82 @@ pub(crate) mod tests {
             move_open_positions(&rules, &mut places, &nearby, &[vec![allowance], Vec::new()])
                 .unwrap();
         movement[0].iter().sum()
+    }
+
+    #[test]
+    fn ledger_reconciles_goods_carried_by_actual_recruitment() {
+        let (mut rules, mut source) = holdings_movement_fixture();
+        rules.leave_pm = 1000;
+        source.id = "source".to_owned();
+        let pop = source
+            .pops
+            .iter_mut()
+            .find(|pop| pop.kind == "peasant")
+            .unwrap();
+        pop.employment[0] = Employment::default();
+        pop.workers = 100;
+        pop.stock[0] = 100;
+        let mut destination = source.clone();
+        destination.id = "destination".to_owned();
+        destination.pops.clear();
+        destination.buildings[0].employment.clear();
+        let mut state = EconomyState {
+            places: vec![destination, source],
+            ..EconomyState::default()
+        };
+        let mut ledger = ProductionLedger::new(rules.goods.len(), rules.herd_species.len());
+        for place in &state.places {
+            let mut entry =
+                PlaceProductionLedger::new(&place.id, rules.goods.len(), rules.herd_species.len());
+            entry.stock_before = total_stored_goods(&rules, place).unwrap();
+            entry.stock_after.clone_from(&entry.stock_before);
+            entry.production_stock_after.clone_from(&entry.stock_before);
+            ledger.stock_before[0] += entry.stock_before[0];
+            ledger.production_stock_after[0] += entry.stock_before[0];
+            ledger.places.push(entry);
+        }
+        let nearby = BTreeMap::from([(
+            "destination".to_owned(),
+            vec![NearbyPlace {
+                id: "source".to_owned(),
+                distance_m: 29_959,
+            }],
+        )]);
+        let moved = move_open_positions(
+            &rules,
+            &mut state.places,
+            &nearby,
+            &[vec![[0, 10]], Vec::new()],
+        )
+        .unwrap();
+        assert!(moved[0].iter().sum::<u64>() > 0);
+        reconcile_intervening_stock(&rules, &state, &mut ledger).unwrap();
+        let incoming = ledger.places[0].intervening_stock_change[0];
+        assert!(incoming > 0);
+        assert_eq!(ledger.places[1].intervening_stock_change[0], -incoming);
+        assert_eq!(ledger.intervening_stock_change[0], 0);
+        for (place, entry) in state.places.iter().zip(&ledger.places) {
+            assert_eq!(
+                entry.stock_after,
+                total_stored_goods(&rules, place).unwrap()
+            );
+            assert_eq!(
+                i128::from(entry.production_stock_after[0])
+                    + entry.intervening_stock_change[0]
+                    + entry.settlement_stock_change[0],
+                i128::from(entry.stock_after[0])
+            );
+        }
+        assert_eq!(
+            ledger.stock_after[0],
+            ledger.places.iter().map(|p| p.stock_after[0]).sum()
+        );
+        assert_eq!(
+            i128::from(ledger.production_stock_after[0])
+                + ledger.intervening_stock_change[0]
+                + ledger.settlement_stock_change[0],
+            i128::from(ledger.stock_after[0])
+        );
     }
 
     #[test]
