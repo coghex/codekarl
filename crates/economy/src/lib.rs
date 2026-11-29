@@ -34,8 +34,8 @@ pub mod switching;
 mod trade;
 pub mod wages;
 pub use choose::{
-    FirstLooks, Journey, LookEvent, LookObserver, LookReport, LookTrace, Paces, Party, Way, Ways,
-    fastest_paces,
+    FirstLooks, Journey, LookEvent, LookObserver, LookReport, LookTrace, Modes, Paces, Party, Way,
+    Ways, fastest_paces,
 };
 pub use events::{Epithet, EpithetScope, EpithetTrigger, EventRules};
 pub use expedition::{

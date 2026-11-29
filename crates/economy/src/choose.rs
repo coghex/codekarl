@@ -71,6 +71,53 @@ impl Paces {
     }
 }
 
+/// The modes a way of one kind of travel may use (CK-465): on land only, on water only, or on both. With the party it is the kind of travel
+/// a way is asked for: what the shape of a plan allows for that direction, fixed before any cargo, supplies or return load is known. A
+/// load never changes it, and so never changes the route (the usual route of the kind, [`Ways::journey`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Modes {
+    /// Land legs are allowed.
+    pub land: bool,
+    /// Water legs are allowed.
+    pub water: bool,
+}
+
+impl Modes {
+    /// Land only.
+    pub const LAND: Self = Self {
+        land: true,
+        water: false,
+    };
+    /// Water only.
+    pub const WATER: Self = Self {
+        land: false,
+        water: true,
+    };
+    /// Land and water.
+    pub const BOTH: Self = Self {
+        land: true,
+        water: true,
+    };
+
+    /// Whether a mode is allowed.
+    #[must_use]
+    pub const fn allows(self, mode: Mode) -> bool {
+        match mode {
+            Mode::Land => self.land,
+            Mode::Water => self.water,
+        }
+    }
+
+    /// The paces the usual route is found at: walking pace (1000) on every allowed mode and none on a mode that is not (CK-465 rule 2).
+    #[must_use]
+    pub const fn usual_paces(self) -> Paces {
+        Paces {
+            land: if self.land { 1000 } else { 0 },
+            water: if self.water { 1000 } else { 0 },
+        }
+    }
+}
+
 /// One way of a trip as the network gives it: the clipped legs and the point it ends at (11b.3 rule 10).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Journey {
@@ -143,9 +190,10 @@ pub trait Ways {
         Ok(None)
     }
 
-    /// The clipped quickest way between `home` and `other` for a party at the paces it has on each mode (the profile's speeds on each
-    /// mode scaled by that mode's pace, 11b.3 rule 6, so the way chosen is the quickest at the paces it will really be travelled at):
-    /// out is from home, back is from `other`. `None` when there is none.
+    /// The usual route between `home` and `other` for a kind of travel (CK-465 rule 2): the clipped quickest way for the party at walking
+    /// pace (1000) on every mode `modes` allows and none on a mode it does not ([`Modes::usual_paces`]), with the stretches' states of
+    /// the moment. Out is from home, back is from `other`, each its own route. A load changes how long the route takes ([`Journey::hours`]
+    /// at the paces of the load) and never which route it is, so nothing but the kind is asked. `None` when there is none.
     ///
     /// # Errors
     /// A message when the network cannot be searched.
@@ -154,13 +202,13 @@ pub trait Ways {
         home: &str,
         other: &str,
         party: &Party,
-        paces: Paces,
+        modes: Modes,
         way: Way,
     ) -> Result<Option<Journey>, String>;
 
-    /// The same way as [`Self::journey`] with the points its legs run through frozen (what a plan carries, and a position after a save
-    /// is read from). A look asks it only for the way it chooses: freezing the geometry of every candidate's way would be most of what
-    /// looking costs, and the time of a way does not depend on it.
+    /// The same route as [`Self::journey`] with the points its legs run through frozen (what a plan carries, and a position after a save
+    /// is read from). A look asks it only for the route it chooses: freezing the geometry of every candidate's route would be most of what
+    /// looking costs, and the time of a route does not depend on it.
     ///
     /// # Errors
     /// A message when the network cannot be searched.
@@ -169,7 +217,7 @@ pub trait Ways {
         home: &str,
         other: &str,
         party: &Party,
-        paces: Paces,
+        modes: Modes,
         way: Way,
     ) -> Result<Option<Journey>, String>;
 
@@ -186,10 +234,9 @@ pub trait Ways {
         other: &str,
         party: &Party,
     ) -> Result<Option<Hours>, String> {
-        let paces = Paces::uniform(1000);
         Ok(self
-            .journey(home, other, party, paces, Way::Out)?
-            .map(|journey| journey.hours(paces)))
+            .journey(home, other, party, Modes::BOTH, Way::Out)?
+            .map(|journey| journey.hours(Paces::uniform(1000))))
     }
 
     /// Whether the clipped one-way way from `home` to `other` for a party at walking pace on every mode takes more than `hours` (CK-460:
@@ -720,6 +767,15 @@ impl Shape {
                 })
                 .max()
                 .unwrap_or(1),
+        }
+    }
+
+    /// The kind of travel of a way of the plan (CK-465 rule 1): the modes its shape allows for that direction, whatever load it will carry.
+    fn kind(&self, way: Way) -> Modes {
+        let modes = self.modes_for(way);
+        Modes {
+            land: modes.contains(&Mode::Land),
+            water: modes.contains(&Mode::Water),
         }
     }
 
@@ -1341,7 +1397,7 @@ impl Looker<'_> {
         };
         if worked.new.is_empty() {
             let mut plan = worked.plan.clone();
-            self.freeze(home, &worked.shape, worked.paces, &mut plan)?;
+            self.freeze(home, &worked.shape, &mut plan)?;
             if self.observer.tracing() {
                 self.chosen = Some(self.chosen_trace("trade", &worked, &plan));
             }
@@ -1350,7 +1406,7 @@ impl Looker<'_> {
         if self.opening {
             // The opening gives the vehicles a plan lacks, already built (r141).
             let mut plan = worked.plan.clone();
-            self.freeze(home, &worked.shape, worked.paces, &mut plan)?;
+            self.freeze(home, &worked.shape, &mut plan)?;
             if self.observer.tracing() {
                 self.chosen = Some(self.chosen_trace("given", &worked, &plan));
             }
@@ -1376,24 +1432,19 @@ impl Looker<'_> {
         }))
     }
 
-    /// Gives the way chosen its geometry: the two ways searched again at the paces they were worked at, with the points their legs run
-    /// through frozen. Only the way chosen is frozen; what was worked is the same legs without them, so nothing about the plan changes.
-    fn freeze(
-        &mut self,
-        home: usize,
-        shape: &Shape,
-        paces: (Paces, Paces),
-        plan: &mut Plan,
-    ) -> Result<(), DataError> {
+    /// Gives the way chosen its geometry: the usual routes of its two kinds, with the points their legs run through frozen. Only the way
+    /// chosen is frozen; what was worked is the same legs without them, so nothing about the plan changes: the route evaluated is the
+    /// route frozen (CK-465 rule 3).
+    fn freeze(&mut self, home: usize, shape: &Shape, plan: &mut Plan) -> Result<(), DataError> {
         let party = shape.party(self.rules);
         let (home_id, other_id) = (
             self.state.places[home].id.clone(),
             self.state.places[plan.destination as usize].id.clone(),
         );
-        for (way, pace) in [(Way::Out, paces.0), (Way::Back, paces.1)] {
+        for way in [Way::Out, Way::Back] {
             let frozen = self
                 .ways
-                .freeze(&home_id, &other_id, &party, pace, way)
+                .freeze(&home_id, &other_id, &party, shape.kind(way), way)
                 .map_err(|problem| missing_data("trade.look.freeze".to_owned(), &problem))?
                 .ok_or_else(|| {
                     missing_data(
@@ -1751,8 +1802,9 @@ impl Evaluation<'_, '_> {
         Some(pace_of(rules, vehicles, &assigned, mode, false, vehicles.is_empty()).0)
     }
 
-    /// The way in one direction for a load: the quickest at the pace the load gives on each mode (a mode the party cannot go by with it is
-    /// left out of the search), timed leg by leg at the pace of each leg's own mode. `None` when the network gives no way.
+    /// The way in one direction for a load: the usual route of the direction's kind (CK-465: the same whatever the load), timed leg by leg
+    /// at the pace the load gives on each leg's own mode. A load that cannot go by a mode the route has a leg of gives no way; it is never
+    /// moved to the route of another kind. `None` when the network gives no way.
     fn way(
         &mut self,
         shape: &Shape,
@@ -1782,7 +1834,7 @@ impl Evaluation<'_, '_> {
         let journey = self
             .looker
             .ways
-            .journey(&home_id, &other_id, &party, paces, way)
+            .journey(&home_id, &other_id, &party, shape.kind(way), way)
             .map_err(|problem| missing_data("trade.look.journey".to_owned(), &problem))?;
         let Some(journey) = journey else {
             return Ok(None);

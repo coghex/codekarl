@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ck_sim::Canonical;
 
-use super::choose::{Journey, Paces, Party, Way, Ways};
+use super::choose::{Journey, Party, Way, Ways};
 use super::expedition::{Delays, Leg, Mode, Phase, ratio, whole};
 use super::expedition_tests::{self, at, date_of, hours};
 use super::fixtures::{dest_place, home_place, rules_with, target, world};
@@ -85,7 +85,7 @@ impl Ways for Net {
         home: &str,
         other: &str,
         _party: &Party,
-        _paces: Paces,
+        _modes: Modes,
         way: Way,
     ) -> Result<Option<Journey>, String> {
         Ok(self.hours(home, other, way).map(|hours| Journey {
@@ -101,10 +101,10 @@ impl Ways for Net {
         home: &str,
         other: &str,
         party: &Party,
-        paces: Paces,
+        modes: Modes,
         way: Way,
     ) -> Result<Option<Journey>, String> {
-        self.journey(home, other, party, paces, way)
+        self.journey(home, other, party, modes, way)
     }
 
     fn island(&self, place: &str) -> bool {

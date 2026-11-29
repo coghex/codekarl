@@ -63,15 +63,18 @@ struct Table {
     neighbours: Vec<(String, String)>,
     /// Reverses the order the destinations come in.
     reverse: bool,
-    asked: Vec<(String, String, Paces)>,
+    asked: Vec<(String, String, Modes)>,
     /// The parties the ways were asked for, as `(profile, boat only)`.
     parties: Vec<(String, bool)>,
     /// Which way each ask was for.
     directions: Vec<Way>,
     /// How many ways were asked for with their geometry frozen.
     frozen: u32,
-    /// Ways with several itineraries to choose from, by `(from, to)`: the network gives the quickest at the paces it is asked for.
+    /// Ways with several itineraries to choose from, by `(from, to)`: the network gives the quickest at walking pace on the modes of the kind
+    /// it is asked for (the usual route, CK-465), whatever the load.
     choices: BTreeMap<(String, String), Vec<Vec<Leg>>>,
+    /// Gives no way to a party with no boat (the "cart" party), so that only the shapes that carry a boat are worked.
+    only_with_a_boat: bool,
 }
 
 /// The hours of an itinerary at the paces, or `None` when a leg is by a mode with none.
@@ -88,7 +91,7 @@ fn at_paces(legs: &[Leg], paces: Paces) -> Option<Hours> {
 }
 
 impl Table {
-    /// Gives a pair of places several itineraries each way, from which the quickest at the paces asked for is the way.
+    /// Gives a pair of places several itineraries each way, from which the quickest at walking pace on the modes asked for is the way.
     fn either(mut self, a: &str, b: &str, options: Vec<Vec<Leg>>) -> Self {
         self.ways
             .insert((a.to_owned(), b.to_owned()), options[0].clone());
@@ -134,12 +137,15 @@ impl Ways for Table {
         home: &str,
         other: &str,
         party: &Party,
-        paces: Paces,
+        modes: Modes,
         way: Way,
     ) -> Result<Option<Journey>, String> {
-        self.asked.push((home.to_owned(), other.to_owned(), paces));
+        self.asked.push((home.to_owned(), other.to_owned(), modes));
         self.parties.push((party.profile.clone(), party.boat_only));
         self.directions.push(way);
+        if self.only_with_a_boat && party.profile == "cart" {
+            return Ok(None);
+        }
         let key = match way {
             Way::Out => (home.to_owned(), other.to_owned()),
             Way::Back => (other.to_owned(), home.to_owned()),
@@ -147,7 +153,7 @@ impl Ways for Table {
         if let Some(options) = self.choices.get(&key) {
             let quickest = options
                 .iter()
-                .filter_map(|legs| at_paces(legs, paces).map(|hours| (hours, legs)))
+                .filter_map(|legs| at_paces(legs, modes.usual_paces()).map(|hours| (hours, legs)))
                 .min_by(|a, b| a.0.cmp(&b.0));
             return Ok(quickest.map(|(_, legs)| Journey {
                 legs: legs.clone(),
@@ -165,11 +171,11 @@ impl Ways for Table {
         home: &str,
         other: &str,
         party: &Party,
-        paces: Paces,
+        modes: Modes,
         way: Way,
     ) -> Result<Option<Journey>, String> {
         self.frozen += 1;
-        self.journey(home, other, party, paces, way)
+        self.journey(home, other, party, modes, way)
     }
 }
 
@@ -400,7 +406,14 @@ fn neighbours_are_never_destinations_and_every_other_reachable_place_is_evaluate
 /// The hours a trip takes by the plan's own legs at the paces its loads give, worked by the case from the pieces the plan holds and not by
 /// the chooser, for a look at hour `now`: the travel hours (the clipped way out plus the clipped way back, which the limit measures, CK-461
 /// rule 2) and the round trip with the wait for the noon exchange (what the supplies and the trips a year read, rule 3).
-fn trip_hours(rules: &Rules, state: &EconomyState, plan: &Plan, now: u64) -> (Hours, Hours) {
+/// The hours of `legs` for a plan's people and vehicles with `load` aboard: each leg at the pace the load gives on its own mode.
+fn way_hours(
+    rules: &Rules,
+    state: &EconomyState,
+    plan: &Plan,
+    legs: &[Leg],
+    load: &[u64],
+) -> Hours {
     let place = &state.places[0];
     let vehicles: Vec<ExpeditionVehicle> = plan
         .vehicles
@@ -420,24 +433,26 @@ fn trip_hours(rules: &Rules, state: &EconomyState, plan: &Plan, now: u64) -> (Ho
         })
         .collect();
     let people: u64 = plan.people.iter().map(|(_, count)| count).sum();
-    let way = |legs: &[Leg], load: &[u64]| -> Hours {
-        let mut total = ratio(0, 1);
-        for leg in legs {
-            let assigned =
-                expedition::assign_leg(rules, &vehicles, people, load, &plan.supplies, leg.mode)
-                    .expect("the load assigns");
-            let (leg_pace, _) = expedition::pace_of(
-                rules,
-                &vehicles,
-                &assigned,
-                leg.mode,
-                false,
-                vehicles.is_empty(),
-            );
-            total += leg.hours(leg_pace);
-        }
-        total
-    };
+    let mut total = ratio(0, 1);
+    for leg in legs {
+        let assigned =
+            expedition::assign_leg(rules, &vehicles, people, load, &plan.supplies, leg.mode)
+                .expect("the load assigns");
+        let (leg_pace, _) = expedition::pace_of(
+            rules,
+            &vehicles,
+            &assigned,
+            leg.mode,
+            false,
+            vehicles.is_empty(),
+        );
+        total += leg.hours(leg_pace);
+    }
+    total
+}
+
+fn trip_hours(rules: &Rules, state: &EconomyState, plan: &Plan, now: u64) -> (Hours, Hours) {
+    let way = |legs: &[Leg], load: &[u64]| way_hours(rules, state, plan, legs, load);
     let out = way(&plan.out, &plan.cargo);
     let back = way(&plan.back, &plan.wanted);
     // The first tick is the hour after the look; it arrives in the tick its travel ends; it trades at the noon after, if it came by 11:00.
@@ -1028,8 +1043,10 @@ fn a_boat_alone_is_a_plan_when_the_way_has_no_land_leg_and_the_party_says_so() {
 }
 
 #[test]
-fn the_way_home_is_asked_for_at_the_pace_of_the_load_it_carries() {
-    // A hand cart carries cargo out and fish back: heavy one way, light the other, so the two ways are searched at different paces.
+fn the_ways_out_and_home_are_the_usual_route_of_their_kind_whatever_the_load_they_carry() {
+    // A hand cart carries cargo out and fish back: heavy one way, light the other, so the two loads give different paces. The network is
+    // asked only for the kind (CK-465): the same on land for both ways, so the route cannot follow the load, and each way's hours are the
+    // route's at the pace of its own load.
     let rules = rules_with(&["hand_cart"]);
     let mut state = world(vec![
         home_place(&rules, "home", 40, 40),
@@ -1039,19 +1056,26 @@ fn the_way_home_is_asked_for_at_the_pace_of_the_load_it_carries() {
     look(&rules, &mut state, &mut ways, at(10, 2));
     let plan = plan_of(&state);
     assert_eq!(plan.vehicles, vec![1]);
-    let pace = |way: Way| -> Vec<u32> {
-        ways.asked
-            .iter()
-            .zip(&ways.directions)
-            .filter(|(asked, direction)| **direction == way && asked.0 == "home")
-            .map(|(asked, _)| asked.2.land)
-            .collect()
-    };
-    let (out, back) = (pace(Way::Out), pace(Way::Back));
-    assert!(!out.is_empty() && !back.is_empty());
+    let asked: Vec<_> = ways
+        .asked
+        .iter()
+        .zip(&ways.directions)
+        .filter(|(asked, _)| asked.0 == "home")
+        .collect();
     assert!(
-        out.iter().min() < back.iter().max(),
-        "out {out:?} is slower than back {back:?}"
+        asked.iter().any(|(_, way)| **way == Way::Out)
+            && asked.iter().any(|(_, way)| **way == Way::Back)
+    );
+    assert!(
+        asked.iter().all(|(asked, _)| asked.2 == Modes::LAND),
+        "a cart on land is asked for its usual route on land, whatever the load"
+    );
+    // The two loads do give different paces, so the same route takes a different time each way.
+    assert_eq!(plan.out, plan.back, "the same route both ways");
+    assert_ne!(
+        way_hours(&rules, &state, plan, &plan.out, &plan.cargo),
+        way_hours(&rules, &state, plan, &plan.back, &plan.wanted),
+        "the loads differ, so the hours of the one route do"
     );
 }
 
@@ -1389,11 +1413,13 @@ fn water_work(work: u64) -> Leg {
 }
 
 #[test]
-fn a_party_on_land_and_water_gets_the_quickest_way_at_the_pace_it_has_on_each_not_at_the_pace_of_its_first_leg()
+fn a_party_on_land_and_water_is_given_the_usual_route_and_not_the_one_that_is_quickest_at_the_paces_of_its_load()
  {
-    // A wagon, slower on land than the currach is on water, carrying the currach over the land. Two ways, both land then water: one mostly on land, one mostly
-    // on the water. At the cart's pace on every leg the first is the shorter (41 against 49 hours of walking); at the paces each leg is
-    // really travelled at the second is the quicker by far, and it is the only one that gets the round trip under the peasant's 168 hours.
+    // A wagon, slower on land than the currach is on water, carrying the currach over the land. Two ways, both land then water: one mostly on
+    // land, one mostly on the water. At walking pace on every leg (the usual route, CK-465) the first is the shorter (41 against 49 hours);
+    // at the paces each leg is really travelled at the second would be the quicker by far, and the only one that gets the round trip under
+    // the peasant's 168 hours. Before CK-465 the search followed the load's paces and chose it. The route no longer depends on the load, so
+    // the trip is made on the first and is over the limit: refused, and the second is never given.
     let mut rules = rules_with(&["covered_wagon", "currach"]);
     // The case is about paces, not the limit: a peasant's limit here is the 168 hours it was written for.
     rules
@@ -1426,33 +1452,195 @@ fn a_party_on_land_and_water_gets_the_quickest_way_at_the_pace_it_has_on_each_no
         vec![mostly_land.clone(), mostly_water.clone()],
     );
     look(&rules, &mut state, &mut ways, at(10, 2));
-    let plan = the_job(&state, 0).expect("the trip over the water is within the limit");
-    assert_eq!(
-        plan.vehicles.len(),
-        2,
-        "the wagon and the currach: {:?}",
-        plan.vehicles
-    );
-    assert_eq!(plan.out, mostly_water);
-    assert_eq!(plan.back, mostly_water);
-    assert!(travel_hours(&rules, &state, plan, hours(at(10, 2))) <= ratio(168, 1));
-    // What the case set up: the paces the way was asked at differ by mode, a search at the land pace alone prefers the other way, and
-    // that way is over the limit.
-    let (_, _, paces) = ways
-        .asked
-        .iter()
-        .find(|(home, _, paces)| home == "home" && paces.land != 0 && paces.water != 0)
-        .expect("a way was asked for at the paces of both modes");
-    assert!(paces.land < paces.water, "{paces:?}");
-    let uniform = Paces::uniform(paces.land);
+    // The case's set-up: at walking pace on every leg the mostly-land way is the quicker, so it is the usual route; at the real paces it is
+    // over the limit and the mostly-water way is inside it.
+    let usual = Paces::uniform(1000);
     assert!(
-        at_paces(&mostly_land, uniform) < at_paces(&mostly_water, uniform),
-        "at the land pace on every leg the mostly-land way looks quicker"
+        at_paces(&mostly_land, usual) < at_paces(&mostly_water, usual),
+        "at walking pace on every leg the mostly-land way is the quicker"
     );
-    let mut slower = plan.clone();
-    slower.out = mostly_land.clone();
-    slower.back = mostly_land;
-    assert!(travel_hours(&rules, &state, &slower, hours(at(10, 2))) > ratio(168, 1));
+    assert!(
+        the_job(&state, 0).is_none(),
+        "the usual route is the mostly-land way, which the slow wagon takes over the limit: {:?}",
+        the_job(&state, 0)
+    );
+    assert!(
+        ways.asked
+            .iter()
+            .any(|(home, _, modes)| home == "home" && *modes == Modes::BOTH),
+        "the wagon and the currach were asked for on both modes: {:?}",
+        ways.asked
+    );
+}
+
+/// The refusal case's rules: the wagon and the currach each carry the other (the currach rides in the wagon on land, the wagon, made
+/// smaller, in the currach on water). With `fills` the wagon takes all of the currach's space, so the pair makes the water leg bare and no
+/// provisions fit beside it; without, the wagon leaves room for them.
+fn wagon_and_currach(fills: bool) -> Rules {
+    let mut rules = rules_with(&["covered_wagon", "currach"]);
+    rules.vehicles[0].carried_g = Some(rules.vehicles[1].carries_g.min(700_000));
+    rules.vehicles[0].carried_ml = Some(if fills {
+        rules.vehicles[1].carries_ml
+    } else {
+        rules.vehicles[1].carries_ml - 1_000_000
+    });
+    for item in &mut rules.goods {
+        if item.id == "barley" {
+            item.weight_g = 500;
+        }
+    }
+    rules
+}
+
+/// A trader holding the wagon (number 1) and the currach (number 2), with a destination.
+fn wagon_and_currach_world(rules: &Rules) -> EconomyState {
+    let mut home = home_place(rules, "home", 40, 40);
+    home.trade.vehicles.push(Vehicle {
+        number: 2,
+        kind: 1,
+        pop: peasant(),
+        free: true,
+        materials: None,
+    });
+    world(vec![home, dest_place(rules, "dest", 100, 100)])
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "One case: the isolated pair, its control, the chosen all-land pair and the carrying facts."
+)]
+fn a_mixed_pair_that_fits_bare_and_not_with_its_supplies_is_refused_and_the_all_land_pair_takes_the_dry_way()
+ {
+    // CK-465 rule 3, reviews 1 and 2. Only the shapes that carry the currach are given ways (`only_with_a_boat`), so the wagon alone is no
+    // competitor: the plans worked are the pair's. Home and the destination are joined by a mixed way (land, then water), the quicker at
+    // walking pace, which is the usual route of the pair allowed both modes, and by a dry way, which is the usual route of the same pair
+    // wholly on land.
+    //   The pair allowed both modes needs its crew on the water leg (the currach's, the most any leg needs): it makes that leg bare, and once the
+    // supplies for the trip come aboard (`settle`'s next pass, after the bare timing) the wagon, filling the currach, leaves them no room, so
+    // the shape is refused there. It is not moved to the dry way: with only the mixed way given, no plan is made at all. The pair wholly on
+    // land is a shape of its own with the dry way as its usual route, and it is the plan chosen, on the legs its last timing used.
+    let rules = wagon_and_currach(true);
+    let mixed = vec![land_work(2), water_work(2)];
+    let dry = vec![land_work(10)];
+    let usual = Paces::uniform(1000);
+    assert!(
+        at_paces(&mixed, usual) < at_paces(&dry, usual),
+        "the mixed way is the quicker at walking pace on both modes"
+    );
+    assert_eq!(at_paces(&mixed, Modes::LAND.usual_paces()), None);
+    let table = |options: Vec<Vec<Leg>>| {
+        Table {
+            only_with_a_boat: true,
+            ..Table::default()
+        }
+        .either("home", "dest", options)
+    };
+    let run = |rules: &Rules, options: Vec<Vec<Leg>>| {
+        let mut state = wagon_and_currach_world(rules);
+        let mut ways = table(options);
+        let report = look(rules, &mut state, &mut ways, at(10, 2));
+        let plan = the_job(&state, 0).cloned();
+        (report, plan, ways)
+    };
+    // Isolated: with only the mixed way given the pair is tried on both modes and refused, and no other shape has a way.
+    let (alone, none, ways) = run(&rules, vec![mixed.clone()]);
+    assert!(none.is_none(), "no trip is made over the mixed way alone");
+    assert_eq!(alone.plans, 0, "no plan is worked in full");
+    assert!(
+        alone.refused > 0,
+        "the pair was tried and refused: {alone:?}"
+    );
+    assert!(
+        ways.asked
+            .iter()
+            .zip(&ways.parties)
+            .any(|((_, _, modes), (profile, boat_only))| {
+                profile == "currach" && !boat_only && *modes == Modes::BOTH
+            }),
+        "the shape allowed both modes was tried: {:?}",
+        ways.asked
+    );
+    // The control: the same trader and way with room left beside the wagon makes the trip over the mixed way, so it is the carrying fit
+    // with the supplies aboard that refuses it.
+    let roomy = wagon_and_currach(false);
+    let (with_room, plan, _) = run(&roomy, vec![mixed.clone()]);
+    assert!(with_room.plans > 0, "the pair with room left is worked");
+    assert_eq!(
+        plan.expect("a trip over the mixed way").out,
+        mixed,
+        "and it takes the mixed way"
+    );
+    // With both ways given the plan chosen is the pair wholly on land, by the dry way out and back: its last timing's legs.
+    let (case, plan, _) = run(&rules, vec![mixed.clone(), dry.clone()]);
+    let plan = plan.expect("a trip is made, the pair wholly on land");
+    assert_eq!(
+        plan.vehicles,
+        vec![1, 2],
+        "the wagon carrying the currach, not the wagon alone"
+    );
+    assert_eq!(
+        plan.out, dry,
+        "the dry way out is the route the last timing used"
+    );
+    assert_eq!(plan.back, dry, "and the dry way back");
+    assert!(case.plans > alone.plans, "the all-land pair is worked");
+    // With room left beside the wagon the same two ways give the mixed one, the quicker: it is only the fit with the supplies that sent
+    // the pair to the dry way.
+    let (_, roomy_plan, _) = run(&roomy, vec![mixed.clone(), dry.clone()]);
+    assert_eq!(
+        roomy_plan.expect("a trip with room left").out,
+        mixed,
+        "the pair with room left takes the quicker mixed way"
+    );
+    // The facts on the pair and the crews of the mixed shape (the currach's fewest and full crews), with the supplies the plan chosen
+    // carries: bare the water leg is made, with supplies aboard it is not, and the supplies go by land.
+    let vehicles: Vec<ExpeditionVehicle> = [(1, 0), (2, 1)]
+        .iter()
+        .map(|(number, kind)| ExpeditionVehicle {
+            number: *number,
+            kind: *kind,
+            worn_hours: ratio(0, 1),
+        })
+        .collect();
+    let nothing = vec![0; rules.goods.len()];
+    assert!(
+        plan.supplies.iter().any(|units| *units > 0),
+        "the trip needs supplies: {:?}",
+        plan.supplies
+    );
+    for people in [rules.vehicles[1].crew_fewest, rules.vehicles[1].crew_full] {
+        assert!(
+            expedition::assign_leg(&rules, &vehicles, people, &nothing, &nothing, Mode::Water)
+                .is_some(),
+            "bare, the pair with {people} people makes the water leg"
+        );
+        assert!(
+            expedition::assign_leg(
+                &rules,
+                &vehicles,
+                people,
+                &nothing,
+                &plan.supplies,
+                Mode::Water
+            )
+            .is_none(),
+            "with the supplies aboard the water leg has no room for them ({people} people)"
+        );
+    }
+    let land_people: u64 = plan.people.iter().map(|(_, count)| count).sum();
+    assert!(
+        expedition::assign_leg(
+            &rules,
+            &vehicles,
+            land_people,
+            &nothing,
+            &plan.supplies,
+            Mode::Land
+        )
+        .is_some(),
+        "and on land the pair with its {land_people} people takes them"
+    );
 }
 
 #[test]
@@ -1527,7 +1715,7 @@ fn the_trips_a_year_are_the_fewer_of_the_whole_round_trips_that_fit_and_the_trip
 fn a_wagon_carrying_a_currach_is_tried_on_a_way_wholly_on_land_with_its_load_fitted_to_the_land_alone()
  {
     // With the shipped sizes the wagon cannot ride in the currach, so the pair can never make a leg on water, yet it makes a way wholly on
-    // land: the plan restricted to land is searched for the party with a pace on land and none on water (11d.2: the load must assign on
+    // land: the plan restricted to land is asked for as the kind of travel on land alone (11d.2: the load must assign on
     // the itinerary's legs, not on every mode of the shape).
     let mut rules = rules_with(&["covered_wagon", "currach"]);
     for item in &mut rules.goods {
@@ -1550,15 +1738,15 @@ fn a_wagon_carrying_a_currach_is_tried_on_a_way_wholly_on_land_with_its_load_fit
         ways.asked
             .iter()
             .zip(&ways.parties)
-            .any(|((_, _, paces), (profile, boat_only))| {
-                profile == "currach" && !boat_only && paces.land != 0 && paces.water == 0
+            .any(|((_, _, modes), (profile, boat_only))| {
+                profile == "currach" && !boat_only && *modes == Modes::LAND
             });
     assert!(on_land, "{:?} {:?}", ways.asked, ways.parties);
     assert!(
         ways.asked
             .iter()
-            .all(|(_, _, paces)| paces.land != 0 || paces.water != 0),
-        "a way is never asked for with no pace on any mode"
+            .all(|(_, _, modes)| modes.land || modes.water),
+        "a way is never asked for with no mode allowed"
     );
 }
 
