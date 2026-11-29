@@ -46,6 +46,257 @@ pub(super) fn shipped(seed: u64) -> (Dir, Prepared, Vec<(Level, String)>) {
     (dir, prepared, records)
 }
 
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "One private shipped scenario witnesses prepared parts and their invalidation together."
+)]
+fn shipped_prepared_parts_match_generated_fallback_and_rebuild_changed_inputs() {
+    let dir = Dir::new();
+    let source = crate::game::prepared::Snapshot::new(&assets(), &dir.0).unwrap();
+    let config = GameConfig {
+        scenario: source.root().join("scenarios/ireland-768"),
+        saves: dir.0.join("saves"),
+        events_fixture: None,
+    };
+    let start = |config: &GameConfig| {
+        let mut lines = Vec::new();
+        let game = prepare(
+            &Request {
+                game: config,
+                vms: &[],
+                load: None,
+                seed: Some(42),
+            },
+            || Ok(42),
+            &mut |level, text| lines.push((level, text)),
+        )
+        .unwrap();
+        (game, lines)
+    };
+    let (mut built, built_log) = start(&config);
+    assert!(
+        built_log
+            .iter()
+            .any(|(_, line)| line.starts_with("prepared people: built again"))
+    );
+    assert!(
+        built_log
+            .iter()
+            .any(|(_, line)| line.starts_with("prepared opening: built again"))
+    );
+    let (mut loaded, loaded_log) = start(&config);
+    assert!(
+        loaded_log
+            .iter()
+            .any(|(_, line)| line == "prepared people: used")
+    );
+    assert!(
+        loaded_log
+            .iter()
+            .any(|(_, line)| line == "prepared opening: used")
+    );
+    let fallback_parent = dir.0.join("fallback");
+    fs::create_dir_all(&fallback_parent).unwrap();
+    fs::write(fallback_parent.join("prepared"), b"not a directory").unwrap();
+    let mut fallback_config = config.clone();
+    fallback_config.saves = fallback_parent.join("saves");
+    let (mut fallback, fallback_log) = start(&fallback_config);
+    assert!(
+        fallback_log
+            .iter()
+            .any(|(level, line)| *level == Level::Warn
+                && line.starts_with("prepared people: built and not kept"))
+    );
+    assert!(
+        fallback_log
+            .iter()
+            .any(|(level, line)| *level == Level::Warn
+                && line.starts_with("prepared opening: built and not kept"))
+    );
+    assert_eq!(built.simulation.state(), loaded.simulation.state());
+    assert_eq!(built.simulation.state(), fallback.simulation.state());
+    for name in ["ARCH", "LOGS"] {
+        let expected = fs::read(built.storage.path.join(name)).unwrap();
+        assert_eq!(expected, fs::read(loaded.storage.path.join(name)).unwrap());
+        assert_eq!(
+            expected,
+            fs::read(fallback.storage.path.join(name)).unwrap()
+        );
+    }
+    for _ in 0..60 * 24 {
+        assert!(built.simulation.step().unwrap().is_empty());
+        assert!(loaded.simulation.step().unwrap().is_empty());
+        assert!(fallback.simulation.step().unwrap().is_empty());
+    }
+    assert_eq!(
+        built.simulation.digest().unwrap(),
+        loaded.simulation.digest().unwrap()
+    );
+    assert_eq!(
+        built.simulation.digest().unwrap(),
+        fallback.simulation.digest().unwrap()
+    );
+    let rules = source.root().join("game/economy.toml");
+    let text = fs::read_to_string(&rules).unwrap();
+    let changed = text.replacen(
+        "limit_hours = { peasant = 48,",
+        "limit_hours = { peasant = 49,",
+        1,
+    );
+    assert_ne!(text, changed);
+    fs::write(rules, changed).unwrap();
+    let (trade_game, log) = start(&config);
+    assert!(log.iter().any(|(_, line)| line == "prepared people: used"));
+    assert!(
+        log.iter()
+            .any(|(_, line)| line.starts_with("prepared opening: built again (rules changed)"))
+    );
+    // This changes the generated economy without changing either character registry or the scenario.
+    let economy_rules = source.root().join("game/economy.toml");
+    let text = fs::read_to_string(&economy_rules).unwrap();
+    let changed = text.replacen(
+        "herds={ cattle={maximum=25},",
+        "herds={ cattle={maximum=50},",
+        1,
+    );
+    assert_ne!(text, changed);
+    fs::write(&economy_rules, changed).unwrap();
+    let (changed_game, log) = start(&config);
+    assert_ne!(
+        trade_game.simulation.state().economy,
+        changed_game.simulation.state().economy
+    );
+    assert!(log.iter().any(|(_, line)| {
+        line.starts_with("prepared people: built again (starting economy changed)")
+    }));
+    assert!(
+        log.iter()
+            .any(|(_, line)| line.starts_with("prepared opening: built again"))
+    );
+    let lifecycle = source.root().join("game/lifecycle/life-cycle.toml");
+    let text = fs::read_to_string(&lifecycle).unwrap();
+    let changed = text.replacen("certain_at = 105", "certain_at = 104", 1);
+    assert_ne!(text, changed);
+    fs::write(lifecycle, changed).unwrap();
+    let (_, log) = start(&config);
+    assert!(log.iter().any(|(_, line)| {
+        line.starts_with("prepared people: built again (character rules changed)")
+    }));
+    assert!(
+        log.iter()
+            .any(|(_, line)| line.starts_with("prepared opening: built again"))
+    );
+    let economy_rules = source.root().join("game/economy.toml");
+    let text = fs::read_to_string(&economy_rules).unwrap();
+    let changed = text.replacen(
+        "religions = [\"christianity\", \"irish_paganism\"",
+        "religions = [\"irish_paganism\", \"christianity\"",
+        1,
+    );
+    assert_ne!(text, changed);
+    fs::write(economy_rules, changed).unwrap();
+    let (_, log) = start(&config);
+    assert!(log.iter().any(|(_, line)| {
+        line.starts_with("prepared people: built again (character rules changed)")
+    }));
+    assert!(
+        log.iter()
+            .any(|(_, line)| line.starts_with("prepared opening: built again"))
+    );
+    let scenario = config.scenario.join("scenario.toml");
+    let text = fs::read_to_string(&scenario).unwrap();
+    let seed = format!("start_seed = {}", built.scenario.start_seed);
+    let changed = text.replacen(
+        &seed,
+        &format!("start_seed = {}", built.scenario.start_seed + 1),
+        1,
+    );
+    assert_ne!(text, changed);
+    fs::write(scenario, changed).unwrap();
+    let (_, log) = start(&config);
+    assert!(
+        log.iter()
+            .any(|(_, line)| line.starts_with("prepared people: built again"))
+    );
+    assert!(
+        log.iter()
+            .any(|(_, line)| line.starts_with("prepared opening: built again"))
+    );
+}
+
+#[test]
+fn opening_built_from_snapshot_is_not_reused_after_a_trade_rule_edit() {
+    let dir = Dir::new();
+    let source = crate::game::prepared::Snapshot::new(&assets(), &dir.0).unwrap();
+    let rules = source.root().join("game/economy.toml");
+    let text = fs::read_to_string(&rules).unwrap();
+    let enabled = text.replacen("looks = false", "looks = true", 1);
+    assert_ne!(enabled, text);
+    fs::write(&rules, enabled).unwrap();
+    let before_edit = crate::game::prepared::Snapshot::new(source.root(), &dir.0).unwrap();
+    let text = fs::read_to_string(&rules).unwrap();
+    let edited = text.replacen(
+        "limit_hours = { peasant = 48,",
+        "limit_hours = { peasant = 49,",
+        1,
+    );
+    assert_ne!(edited, text);
+    fs::write(rules, edited).unwrap();
+    let mut config = GameConfig {
+        scenario: before_edit.root().join("scenarios/ireland-768"),
+        saves: dir.0.join("saves"),
+        events_fixture: None,
+    };
+    crate::game::economy::TRADE_LOOKS.with(|flag| flag.set(true));
+    let start = |config: &GameConfig| {
+        let mut lines = Vec::new();
+        let game = prepare(
+            &Request {
+                game: config,
+                vms: &[],
+                load: None,
+                seed: Some(42),
+            },
+            || Ok(42),
+            &mut |level, text| lines.push((level, text)),
+        )
+        .unwrap();
+        (game, lines)
+    };
+    let (_, old_log) = start(&config);
+    assert!(
+        old_log
+            .iter()
+            .any(|(_, line)| line.starts_with("prepared opening: built again"))
+    );
+    config.scenario = source.root().join("scenarios/ireland-768");
+    let (new_game, new_log) = start(&config);
+    assert!(
+        new_log
+            .iter()
+            .any(|(_, line)| line == "prepared people: used")
+    );
+    assert!(
+        new_log
+            .iter()
+            .any(|(_, line)| line.starts_with("prepared opening: built again (rules changed)"))
+    );
+    let unavailable = dir.0.join("unavailable");
+    fs::create_dir_all(&unavailable).unwrap();
+    fs::write(unavailable.join("prepared"), b"not a directory").unwrap();
+    config.saves = unavailable.join("saves");
+    let (clean, _) = start(&config);
+    assert_eq!(new_game.simulation.state(), clean.simulation.state());
+    for name in ["ARCH", "LOGS"] {
+        assert_eq!(
+            fs::read(new_game.storage.path.join(name)).unwrap(),
+            fs::read(clean.storage.path.join(name)).unwrap()
+        );
+    }
+    crate::game::economy::TRADE_LOOKS.with(|flag| flag.set(false));
+}
+
 fn heads(economy: &EconomyState) -> u64 {
     economy
         .places

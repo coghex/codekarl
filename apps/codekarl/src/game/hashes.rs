@@ -158,6 +158,48 @@ pub(crate) fn rules_hash(asset_root: &Path) -> Result<String, String> {
     ]))
 }
 
+/// Files read by the character generation rules, independent of unrelated trade rules.
+pub(crate) fn character_rules_hash(asset_root: &Path) -> Result<String, String> {
+    if !asset_root.join("game/economy.toml").exists() {
+        return Ok(content_hash(Vec::new()));
+    }
+    let names = [
+        "game/peoples.toml",
+        "game/genetics/haplogroups.toml",
+        "game/genetics/traits.toml",
+        "game/personality.toml",
+        "game/events/character-events.toml",
+        "game/events/attributes-skills.toml",
+        "game/lifecycle/life-cycle.toml",
+        "game/lifecycle/names.toml",
+        "game/lifecycle/epithets.toml",
+        "game/lifecycle/connections.toml",
+        "game/lifecycle/generator.toml",
+    ];
+    let mut files = names
+        .into_iter()
+        .map(|name| read(asset_root, name))
+        .collect::<Result<Vec<_>, _>>()?;
+    // Rules::load supplies these registries while parsing events and life-cycle data.
+    // Other economy settings, such as trade limits, do not affect character generation.
+    let (_, economy) = read(asset_root, "game/economy.toml")?;
+    let text =
+        std::str::from_utf8(&economy).map_err(|error| format!("game/economy.toml: {error}"))?;
+    let parsed: toml::Value =
+        toml::from_str(text).map_err(|error| format!("game/economy.toml: {error}"))?;
+    let types = parsed
+        .get("pop_types")
+        .ok_or("game/economy.toml: missing pop_types")?;
+    let religions = parsed
+        .get("religions")
+        .ok_or("game/economy.toml: missing religions")?;
+    files.push((
+        "character registries".into(),
+        format!("{types:?}\n{religions:?}").into_bytes(),
+    ));
+    Ok(content_hash(files))
+}
+
 fn scenario_keys(scenario: &[u8]) -> Result<ScenarioKeys, String> {
     let text = std::str::from_utf8(scenario).map_err(|error| format!("scenario.toml: {error}"))?;
     toml::from_str(text).map_err(|error| format!("scenario.toml: {}", error.message()))

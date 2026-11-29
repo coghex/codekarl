@@ -108,7 +108,37 @@ pub(crate) fn prepare(
     entropy: impl FnOnce() -> Result<u64, String>,
     log: &mut dyn FnMut(Level, String),
 ) -> Result<Prepared, String> {
-    let directory = &request.game.scenario;
+    let original_directory = request.game.scenario.as_path();
+    let original_root = original_directory
+        .parent()
+        .and_then(Path::parent)
+        .ok_or_else(|| {
+            format!(
+                "[game] scenario directory {} is not under assets/scenarios",
+                original_directory.display()
+            )
+        })?;
+    let snapshot = if request.load.is_none() {
+        match super::prepared::Snapshot::new(original_root, &std::env::temp_dir()) {
+            Ok(snapshot) => Some(snapshot),
+            Err(error) => {
+                log(
+                    Level::Warn,
+                    format!("prepared start: input snapshot unavailable: {error}"),
+                );
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let snapshot_directory = snapshot.as_ref().map(|snapshot| {
+        snapshot
+            .root()
+            .join("scenarios")
+            .join(original_directory.file_name().unwrap_or_default())
+    });
+    let directory = snapshot_directory.as_deref().unwrap_or(original_directory);
     let scenario = ck_map::load_scenario(directory).map_err(|error| format!("[game] {error}"))?;
     let start = Date {
         year: scenario.start.year,
@@ -288,42 +318,205 @@ pub(crate) fn prepare(
         for line in load_report {
             log(Level::Info, format!("economy start: {line}"));
         }
-        let storage =
-            super::character_storage::Storage::empty(storage_parent).map_err(|e| e.to_string())?;
-        let mut economy_state = economy_state;
-        let mut characters = new_game_characters(
-            directory,
-            &scenario,
-            economy_rules.as_deref(),
-            &mut economy_state,
-            &storage.path,
-            scenario.start_seed,
-            start_time,
-            log,
-        )?;
-        characters.set_play_seed(scenario.start_seed, seed, start_time);
-        open_trade(
-            economy_rules.as_deref(),
-            trade_network.as_ref(),
-            &scenario,
-            &mut economy_state,
-            start_time,
-            scenario.start_seed,
-            log,
-        )?;
-        (
-            Simulation::new(
+        let cache_dir = if snapshot.is_some()
+            && !scenario.id.is_empty()
+            && scenario
+                .id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+        {
+            Some(storage_parent.join("prepared").join(&scenario.id))
+        } else {
+            None
+        };
+        let people_record = (|| -> Result<super::prepared::Record, String> {
+            if cache_dir.is_none() {
+                return Err("input snapshot unavailable or invalid scenario id".into());
+            }
+            Ok(super::prepared::Record::new(vec![
+                ("build", identity.build.clone()),
+                ("scenario", identity.scenario_hash.clone()),
+                ("character rules", hashes::character_rules_hash(asset_root)?),
+                ("start seed", format!("{:016x}", scenario.start_seed)),
+                (
+                    "start",
+                    format!(
+                        "{}-{}-{}-{}",
+                        start.year, start.month, start.day, start.hour
+                    ),
+                ),
+                (
+                    "starting economy",
+                    super::prepared::digest(
+                        &ck_sim::Canonical::to_bytes(&economy_state).map_err(|e| e.to_string())?,
+                    ),
+                ),
+            ]))
+        })();
+        let people_path = cache_dir.as_ref().map(|dir| dir.join("people"));
+        let loaded_people = match (&people_record, &people_path) {
+            (Ok(record), Some(path)) => super::prepared::load_part(
+                path,
+                record,
+                &identity,
                 start_time,
-                seed,
-                GameState {
+                scenario.start_seed,
+                storage_parent,
+            ),
+            (Err(reason), _) => Err(reason.clone()),
+            _ => Err("prepared directory unavailable".into()),
+        };
+        let (mut state, mut storage) = match loaded_people {
+            Ok(result) => {
+                log(Level::Info, "prepared people: used".into());
+                result
+            }
+            Err(reason) => {
+                let started = std::time::Instant::now();
+                let storage = super::character_storage::Storage::empty(storage_parent)
+                    .map_err(|e| e.to_string())?;
+                let mut economy_state = economy_state;
+                let characters = new_game_characters(
+                    directory,
+                    &scenario,
+                    economy_rules.as_deref(),
+                    &mut economy_state,
+                    &storage.path,
+                    scenario.start_seed,
+                    start_time,
+                    log,
+                )?;
+                let state = GameState {
                     economy: economy_state,
                     characters,
                     stretches: super::stretch::starting(scenario.network.as_ref()),
                     lows: crate::game::lows::Lows::default(),
-                },
-                scheduler(),
-                apply,
+                };
+                let kept = match (&people_record, &people_path) {
+                    (Ok(record), Some(path)) => super::prepared::save_part(
+                        path,
+                        record,
+                        &identity,
+                        start_time,
+                        scenario.start_seed,
+                        &state,
+                        &storage.path,
+                    )
+                    .map_err(|e| e.to_string()),
+                    (Err(error), _) => Err(error.clone()),
+                    _ => Err("prepared directory unavailable".into()),
+                };
+                match kept {
+                    Ok(()) => log(
+                        Level::Info,
+                        format!(
+                            "prepared people: built again ({reason}) in {:.3} s",
+                            started.elapsed().as_secs_f64()
+                        ),
+                    ),
+                    Err(error) => log(
+                        Level::Warn,
+                        format!(
+                            "prepared people: built and not kept ({error}) in {:.3} s",
+                            started.elapsed().as_secs_f64()
+                        ),
+                    ),
+                }
+                (state, storage)
+            }
+        };
+        let opening_record = (|| -> Result<super::prepared::Record, String> {
+            if cache_dir.is_none() {
+                return Err("input snapshot unavailable or invalid scenario id".into());
+            }
+            Ok(super::prepared::Record::new(vec![
+                ("build", identity.build.clone()),
+                ("scenario", identity.scenario_hash.clone()),
+                ("map", identity.map_hash.clone()),
+                ("scripts", identity.scripts_hash.clone()),
+                ("rules", identity.rules_hash.clone()),
+                (
+                    "trade looks",
+                    economy_rules
+                        .as_ref()
+                        .is_some_and(|rules| rules.expedition.looks)
+                        .to_string(),
+                ),
+                ("start seed", format!("{:016x}", scenario.start_seed)),
+                (
+                    "people",
+                    super::prepared::people_digest(&state, &storage.path)
+                        .map_err(|e| e.to_string())?,
+                ),
+            ]))
+        })();
+        let opening_path = cache_dir.as_ref().map(|dir| dir.join("opening"));
+        let loaded_opening = match (&opening_record, &opening_path) {
+            (Ok(record), Some(path)) => super::prepared::load_part(
+                path,
+                record,
+                &identity,
+                start_time,
+                scenario.start_seed,
+                storage_parent,
             ),
+            (Err(reason), _) => Err(reason.clone()),
+            _ => Err("prepared directory unavailable".into()),
+        };
+        match loaded_opening {
+            Ok((loaded, loaded_storage)) => {
+                log(Level::Info, "prepared opening: used".into());
+                state = loaded;
+                storage = loaded_storage;
+            }
+            Err(reason) => {
+                let started = std::time::Instant::now();
+                open_trade(
+                    economy_rules.as_deref(),
+                    trade_network.as_ref(),
+                    &scenario,
+                    &mut state.economy,
+                    start_time,
+                    scenario.start_seed,
+                    log,
+                )?;
+                let kept = match (&opening_record, &opening_path) {
+                    (Ok(record), Some(path)) => super::prepared::save_part(
+                        path,
+                        record,
+                        &identity,
+                        start_time,
+                        scenario.start_seed,
+                        &state,
+                        &storage.path,
+                    )
+                    .map_err(|e| e.to_string()),
+                    (Err(error), _) => Err(error.clone()),
+                    _ => Err("prepared directory unavailable".into()),
+                };
+                match kept {
+                    Ok(()) => log(
+                        Level::Info,
+                        format!(
+                            "prepared opening: built again ({reason}) in {:.3} s",
+                            started.elapsed().as_secs_f64()
+                        ),
+                    ),
+                    Err(error) => log(
+                        Level::Warn,
+                        format!(
+                            "prepared opening: built and not kept ({error}) in {:.3} s",
+                            started.elapsed().as_secs_f64()
+                        ),
+                    ),
+                }
+            }
+        }
+        state
+            .characters
+            .set_play_seed(scenario.start_seed, seed, start_time);
+        (
+            Simulation::new(start_time, seed, state, scheduler(), apply),
             storage,
             ck_sim::MapLayers::default(),
             ck_sim::LogChoices::default(),

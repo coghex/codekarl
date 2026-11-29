@@ -65,6 +65,193 @@ fn prepared(
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Built, loaded, unavailable and damaged cases share one fixture."
+)]
+fn prepared_parts_reproduce_a_generated_game_and_rebuild_damage() {
+    let (dir, game) = fixture();
+    let (built, first_log) = prepared(&game, None, Some(42));
+    let mut built = built.unwrap();
+    assert!(
+        first_log
+            .iter()
+            .any(|(_, line)| line.starts_with("prepared people: built again"))
+    );
+    assert!(
+        first_log
+            .iter()
+            .any(|(_, line)| line.starts_with("prepared opening: built again"))
+    );
+    let (loaded, loaded_log) = prepared(&game, None, Some(42));
+    let mut loaded = loaded.unwrap();
+    assert!(
+        loaded_log
+            .iter()
+            .any(|(_, line)| line == "prepared people: used")
+    );
+    assert!(
+        loaded_log
+            .iter()
+            .any(|(_, line)| line == "prepared opening: used")
+    );
+    let fallback_parent = dir.0.join("fallback");
+    fs::create_dir_all(&fallback_parent).unwrap();
+    fs::write(fallback_parent.join("prepared"), b"not a directory").unwrap();
+    let mut fallback_game = game.clone();
+    fallback_game.saves = fallback_parent.join("saves");
+    let (fallback, fallback_log) = prepared(&fallback_game, None, Some(42));
+    let mut fallback = fallback.unwrap();
+    assert!(
+        fallback_log
+            .iter()
+            .any(|(level, line)| *level == Level::Warn
+                && line.starts_with("prepared people: built and not kept"))
+    );
+    assert!(
+        fallback_log
+            .iter()
+            .any(|(level, line)| *level == Level::Warn
+                && line.starts_with("prepared opening: built and not kept"))
+    );
+    assert_eq!(built.simulation.state(), loaded.simulation.state());
+    assert_eq!(built.simulation.state(), fallback.simulation.state());
+    for name in ["ARCH", "LOGS"] {
+        let expected = fs::read(built.storage.path.join(name)).unwrap();
+        assert_eq!(expected, fs::read(loaded.storage.path.join(name)).unwrap());
+        assert_eq!(
+            expected,
+            fs::read(fallback.storage.path.join(name)).unwrap()
+        );
+    }
+    for _ in 0..60 * 24 {
+        assert!(built.simulation.step().unwrap().is_empty());
+        assert!(loaded.simulation.step().unwrap().is_empty());
+        assert!(fallback.simulation.step().unwrap().is_empty());
+    }
+    assert_eq!(
+        built.simulation.digest().unwrap(),
+        loaded.simulation.digest().unwrap()
+    );
+    assert_eq!(
+        built.simulation.digest().unwrap(),
+        fallback.simulation.digest().unwrap()
+    );
+    let people = dir.0.join("prepared/fixture_768/people");
+    let mut bytes = fs::read(&people).unwrap();
+    bytes.truncate(bytes.len() / 2);
+    fs::write(&people, bytes).unwrap();
+    let (rebuilt, log) = prepared(&game, None, Some(42));
+    assert!(rebuilt.is_ok());
+    assert!(
+        log.iter()
+            .any(|(_, line)| line.starts_with("prepared people: built again"))
+    );
+    let opening = dir.0.join("prepared/fixture_768/opening");
+    let mut bytes = fs::read(&opening).unwrap();
+    let index = bytes.len() / 2;
+    bytes[index] ^= 1;
+    fs::write(&opening, bytes).unwrap();
+    let (rebuilt, log) = prepared(&game, None, Some(42));
+    assert!(rebuilt.is_ok());
+    assert!(
+        log.iter()
+            .any(|(_, line)| line.starts_with("prepared opening: built again"))
+    );
+    let scenario = game.scenario.join("scenario.toml");
+    let contents = fs::read_to_string(&scenario)
+        .unwrap()
+        .replace("start_seed = 768", "start_seed = 769");
+    fs::write(scenario, contents).unwrap();
+    let (rebuilt, log) = prepared(&game, None, Some(42));
+    assert!(rebuilt.is_ok());
+    assert!(
+        log.iter()
+            .any(|(_, line)| line.starts_with("prepared people: built again"))
+    );
+    assert!(
+        log.iter()
+            .any(|(_, line)| line.starts_with("prepared opening: built again"))
+    );
+}
+
+#[test]
+fn prepared_builders_and_an_open_reader_keep_complete_game_sections() {
+    use crate::game::{
+        character_storage::Storage,
+        prepared::{self, Record},
+    };
+    use std::io::{Read, Write};
+    let (dir, game) = fixture();
+    let built = prepared(&game, None, Some(42)).0.unwrap();
+    let record = Record::new(vec![("fixture", "same".into())]);
+    let state = built.simulation.state().clone();
+    let time = built.simulation.time();
+    let path = dir.0.join("concurrent/part");
+    prepared::save_part(
+        &path,
+        &record,
+        &built.identity,
+        time,
+        42,
+        &state,
+        &built.storage.path,
+    )
+    .unwrap();
+    let (record_bytes, mut original) = prepared::open(&path).unwrap();
+    let mut payload = Vec::new();
+    original.read_to_end(&mut payload).unwrap();
+    for reverse in [false, true] {
+        let (_, mut reader) = prepared::open(&path).unwrap();
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let mut gates = Vec::new();
+        let mut builders = Vec::new();
+        for _ in 0..2 {
+            let path = path.clone();
+            let record_bytes = record_bytes.clone();
+            let payload = payload.clone();
+            let ready = ready_tx.clone();
+            let (go, wait) = std::sync::mpsc::channel();
+            gates.push(go);
+            builders.push(std::thread::spawn(move || {
+                prepared::publish(&path, &record_bytes, |file| {
+                    file.write_all(&payload)?;
+                    ready.send(()).unwrap();
+                    wait.recv().unwrap();
+                    Ok(())
+                })
+                .unwrap();
+            }));
+        }
+        ready_rx.recv().unwrap();
+        ready_rx.recv().unwrap();
+        let first = usize::from(reverse);
+        gates[first].send(()).unwrap();
+        builders.remove(first).join().unwrap();
+        gates[1 - first].send(()).unwrap();
+        builders.remove(0).join().unwrap();
+        let staged = Storage::fresh_path(&dir.0).unwrap();
+        let (old, _) = ck_sim::Save::<GameState>::read_with_sections(
+            &mut reader,
+            &prepared::part_identity(&built.identity, &record).expected(),
+            &staged,
+            &[*b"ARCH", *b"LOGS"],
+        )
+        .unwrap();
+        let old_storage = Storage::at(staged, None, None, None);
+        let (new_state, new_storage) =
+            prepared::load_part(&path, &record, &built.identity, time, 42, &dir.0).unwrap();
+        assert_eq!(old.state, state);
+        assert_eq!(new_state, state);
+        for name in ["ARCH", "LOGS"] {
+            let expected = fs::read(built.storage.path.join(name)).unwrap();
+            assert_eq!(expected, fs::read(old_storage.path.join(name)).unwrap());
+            assert_eq!(expected, fs::read(new_storage.path.join(name)).unwrap());
+        }
+    }
+}
+
+#[test]
 fn a_new_game_starts_at_the_scenario_start_and_logs_the_seed_once() {
     let (_dir, game) = fixture();
     let (result, records) = prepared(&game, None, Some(42));
@@ -76,7 +263,10 @@ fn a_new_game_starts_at_the_scenario_start_and_logs_the_seed_once() {
     assert_eq!(game.simulation.seed(), 42);
     assert_eq!(game.scenario.id, "fixture_768");
     assert_eq!(
-        records,
+        records
+            .into_iter()
+            .filter(|(_, message)| message.starts_with("new game,"))
+            .collect::<Vec<_>>(),
         [(
             Level::Info,
             "new game, seed 000000000000002a, start seed 0000000000000300".to_owned()
@@ -91,7 +281,10 @@ fn the_seed_at_both_ends_of_u64_is_sixteen_hex_digits() {
         let (result, records) = prepared(&game, None, Some(seed));
         assert_eq!(result.unwrap().simulation.seed(), seed);
         assert_eq!(
-            records,
+            records
+                .into_iter()
+                .filter(|(_, message)| message.starts_with("new game,"))
+                .collect::<Vec<_>>(),
             [(
                 Level::Info,
                 format!("new game, seed {text}, start seed 0000000000000300")
@@ -106,7 +299,10 @@ fn without_a_seed_the_operating_system_supplies_one_and_a_failure_is_a_start_up_
     let (result, records) = prepared(&game, None, None);
     assert_eq!(result.unwrap().simulation.seed(), 0x1234_5678_9abc_def0);
     assert_eq!(
-        records,
+        records
+            .into_iter()
+            .filter(|(_, message)| message.starts_with("new game,"))
+            .collect::<Vec<_>>(),
         [(
             Level::Info,
             "new game, seed 123456789abcdef0, start seed 0000000000000300".to_owned()

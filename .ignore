@@ -4,6 +4,7 @@
 /.ck-hub
 /target
 /saves
+/prepared
 /settings.toml
 /settings.toml.tmp
 __pycache__
