@@ -45,7 +45,6 @@ births_pm_year=500
 deaths_pm_year=80
 emergency_order=2
 yields=[{good="beef", units=220}, {good="hides", units=1}]
-products=[{good="dairy", amount_milli=72000, season="dairy"}]
 
 [[herd_species]]
 animal="pigs"
@@ -60,11 +59,11 @@ yields=[{good="pork", units=88}]
 animal="sheep"
 head_per_herder=150
 carcass_units=2
+shearing_months=[6]
 births_pm_year=800
 deaths_pm_year=80
 emergency_order=1
 yields=[{good="mutton", units=33}]
-products=[{good="wool", amount_milli=1500, month=6}]
 
 [[herd_species]]
 animal="horses"
@@ -172,17 +171,29 @@ luxuries_centi=1000
 base_price=150
 pop_limit_milli=500
 [[goods]]
-id="dairy"
+id="cow_milk"
 tags=["food"]
-unit="pound"
-weight_g=450
-volume_ml=500
-hunger_centi=100
-necessities_centi=100
-niceties_centi=100
+unit="gallon"
+weight_g=4700
+volume_ml=4600
+hunger_centi=95
+necessities_centi=95
+niceties_centi=95
 luxuries_centi=0
-base_price=40
-pop_limit_milli=40000
+base_price=60
+pop_limit_milli=10000
+[[goods]]
+id="sheep_milk"
+tags=["food"]
+unit="gallon"
+weight_g=4700
+volume_ml=4600
+hunger_centi=160
+necessities_centi=160
+niceties_centi=160
+luxuries_centi=0
+base_price=100
+pop_limit_milli=10000
 [[goods]]
 id="beef"
 tags=["food"]
@@ -507,7 +518,7 @@ noble=[1000,700,300]   # start content, at their expectations
 [[buildings]]
 id="farm"
 labour_share_pm=400
-herds={ cattle={maximum=12}, pigs={maximum=8}, sheep={maximum=7} }
+herds={ cattle={maximum=25}, pigs={maximum=30}, sheep={maximum=150} }
 land_per_level=2
 penalty_pm=500
 recruit_range_m=30000
@@ -519,8 +530,8 @@ grows=true
 jobs=[{ id="peasant_labour", places=10, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
 resource="usable_land"
 suitability="crops"
-annual_output={ oats=300, barley=50, peas_beans=6, vegetables=32, beef=1100, pork=970, mutton=165, dairy=860, wool=10, hides=5, linen=10, hemp=10 }
-score_share_pm={ oats=690, barley=120, peas_beans=30, vegetables=80, beef=25, pork=20, mutton=5, dairy=10, wool=5, hides=5, linen=5, hemp=5 }
+annual_output={ oats=300, barley=50, peas_beans=6, vegetables=32, linen=10, hemp=10 }
+score_share_pm={ oats=760, barley=120, peas_beans=30, vegetables=80, linen=5, hemp=5 }
 [[buildings.methods]]
 size_units=5
 id="coastal_subsistence"
@@ -537,8 +548,8 @@ serves="fuel"
 resource="forest"
 cells_per_level=4
 suitability="hardwood"
-annual_output={ hardwood=3000, beef=1100, pork=970, mutton=165, dairy=860, wool=10, hides=5 }
-score_share_pm={ hardwood=930, beef=25, pork=20, mutton=5, dairy=10, wool=5, hides=5 }
+annual_output={ hardwood=3000 }
+score_share_pm={ hardwood=1000 }
 [[buildings.methods]]
 size_units=5
 id="turf_cutting"
@@ -547,13 +558,67 @@ serves="fuel"
 resource="bog"
 cells_per_level=2
 suitability="peat"
-annual_output={ peat=4000, beef=1100, pork=970, mutton=165, dairy=860, wool=10, hides=5 }
-score_share_pm={ peat=930, beef=25, pork=20, mutton=5, dairy=10, wool=5, hides=5 }
+annual_output={ peat=4000 }
+score_share_pm={ peat=1000 }
+[[buildings.methods]]
+id="cattle_herding"
+size_units=1
+resource="usable_land"
+suitability="none"
+herding="cattle"
+herding_terrain=["pasture", "marsh", "bog"]
+herding_land_size=2
+producer="peasant_labour"
+jobs=[{ id="peasant_labour", places=2, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
+[[buildings.methods]]
+id="sheep_herding"
+size_units=1
+resource="usable_land"
+suitability="none"
+herding="sheep"
+herding_terrain=["pasture", "mountain"]
+herding_land_size=2
+producer="peasant_labour"
+jobs=[{ id="peasant_labour", places=2, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
+[[buildings.methods]]
+id="pig_keeping"
+size_units=1
+resource="forest"
+suitability="none"
+herding="pigs"
+herding_terrain=["forest"]
+herding_land_size=2
+producer="peasant_labour"
+jobs=[{ id="peasant_labour", places=2, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
+[[buildings.methods]]
+id="butchering"
+size_units=1
+resource="none"
+suitability="none"
+producer="peasant_labour"
+jobs=[{ id="peasant_labour", places=2, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
+recipes=[{input={kind="butcher",id="cattle"}, work_milli=2000, outputs_milli={beef=220000,hides=1000}}, {input={kind="butcher",id="pigs"}, work_milli=800, outputs_milli={pork=88000}}, {input={kind="butcher",id="sheep"}, work_milli=300, outputs_milli={mutton=33000}}]
+[[buildings.methods]]
+id="milking"
+size_units=1
+resource="none"
+suitability="none"
+producer="peasant_labour"
+jobs=[{ id="peasant_labour", places=2, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
+recipes=[{input={kind="milk",id="cattle"}, work_milli=2400, outputs_milli={cow_milk=120000}, season="cow_milk"}, {input={kind="milk",id="sheep"}, work_milli=750, outputs_milli={sheep_milk=12000}, season="sheep_milk"}]
+[[buildings.methods]]
+id="shearing"
+size_units=1
+resource="none"
+suitability="none"
+producer="peasant_labour"
+jobs=[{ id="peasant_labour", places=2, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
+recipes=[{input={kind="shear",id="sheep"}, work_milli=50, outputs_milli={wool=1500}}]
 [[buildings]]
 id="holdings"
 labour_share_pm=400
 church=true
-herds={ cattle={maximum=12}, pigs={maximum=8}, sheep={maximum=7} }
+herds={ cattle={maximum=25}, pigs={maximum=30}, sheep={maximum=150} }
 land_per_level=2
 penalty_pm=500
 recruit_range_m=100000
@@ -563,11 +628,11 @@ size_units=5
 id="monastic_farming"
 grows=true
 jobs=[{ id="prior", places=1, pop_types=["monk"], wage_weight_pm=1500, manager=true }, { id="monks", places=5, pop_types=["monk"], wage_weight_pm=1000, manager=false }, { id="field_hands", places=5, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
-made_by={ vegetables="monks", herbs="monks", beeswax="monks", honey="monks", mead="monks", ale="monks", apples="monks", oats="field_hands", barley="field_hands", peas_beans="field_hands", beef="field_hands", pork="field_hands", mutton="field_hands", dairy="field_hands", hides="field_hands" }
+made_by={ vegetables="monks", herbs="monks", beeswax="monks", honey="monks", mead="monks", ale="monks", apples="monks", oats="field_hands", barley="field_hands", peas_beans="field_hands" }
 resource="usable_land"
 suitability="crops"
-annual_output={ oats=300, barley=50, peas_beans=6, vegetables=32, beef=1100, pork=970, mutton=165, dairy=860, wool=10, hides=5, ale=400, honey=40, mead=40, apples=30, herbs=20, beeswax=10 }
-score_share_pm={ oats=450, barley=80, peas_beans=20, vegetables=50, beef=20, pork=15, mutton=5, dairy=15, wool=5, hides=5, ale=120, honey=30, mead=60, apples=60, herbs=50, beeswax=15 }
+annual_output={ oats=300, barley=50, peas_beans=6, vegetables=32, ale=400, honey=40, mead=40, apples=30, herbs=20, beeswax=10 }
+score_share_pm={ oats=515, barley=80, peas_beans=20, vegetables=50, ale=120, honey=30, mead=60, apples=60, herbs=50, beeswax=15 }
 [[buildings.methods]]
 size_units=5
 id="monastic_fishing"
@@ -577,10 +642,64 @@ resource="sea"
 suitability="sea"
 annual_output={ fish=8000, seabirds=1500, vegetables=20, herbs=10 }
 score_share_pm={ fish=800, seabirds=150, vegetables=30, herbs=20 }
+[[buildings.methods]]
+id="cattle_herding"
+size_units=1
+resource="usable_land"
+suitability="none"
+herding="cattle"
+herding_terrain=["pasture", "marsh", "bog"]
+herding_land_size=2
+producer="herders"
+jobs=[{ id="herders", places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+[[buildings.methods]]
+id="sheep_herding"
+size_units=1
+resource="usable_land"
+suitability="none"
+herding="sheep"
+herding_terrain=["pasture", "mountain"]
+herding_land_size=2
+producer="herders"
+jobs=[{ id="herders", places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+[[buildings.methods]]
+id="pig_keeping"
+size_units=1
+resource="forest"
+suitability="none"
+herding="pigs"
+herding_terrain=["forest"]
+herding_land_size=2
+producer="herders"
+jobs=[{ id="herders", places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+[[buildings.methods]]
+id="butchering"
+size_units=1
+resource="none"
+suitability="none"
+producer="butcher"
+jobs=[{ id="butcher", places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+recipes=[{input={kind="butcher",id="cattle"}, work_milli=2000, outputs_milli={beef=220000,hides=1000}}, {input={kind="butcher",id="pigs"}, work_milli=800, outputs_milli={pork=88000}}, {input={kind="butcher",id="sheep"}, work_milli=300, outputs_milli={mutton=33000}}]
+[[buildings.methods]]
+id="milking"
+size_units=1
+resource="none"
+suitability="none"
+producer="milkers"
+jobs=[{ id="milkers", places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+recipes=[{input={kind="milk",id="cattle"}, work_milli=2400, outputs_milli={cow_milk=120000}, season="cow_milk"}, {input={kind="milk",id="sheep"}, work_milli=750, outputs_milli={sheep_milk=12000}, season="sheep_milk"}]
+[[buildings.methods]]
+id="shearing"
+size_units=1
+resource="none"
+suitability="none"
+producer="shearers"
+jobs=[{ id="shearers", places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+recipes=[{input={kind="shear",id="sheep"}, work_milli=50, outputs_milli={wool=1500}}]
 [[buildings]]
 id="demesne"
 labour_share_pm=400
-herds={ cattle={maximum=12}, pigs={maximum=8}, sheep={maximum=7}, horses={maximum=3} }
+herds={ cattle={maximum=25}, pigs={maximum=30}, sheep={maximum=150}, horses={maximum=20} }
 land_per_level=2
 penalty_pm=500
 recruit_range_m=30000
@@ -589,13 +708,77 @@ market_capacity_ml_per_unit=20000
 size_units=5
 id="demesne_farming"
 grows=true
-jobs=[{ id="steward", places=1, pop_types=["noble","labourer"], wage_weight_pm=1500, manager=true }, { id="field_hands", places=4, pop_types=["labourer"], wage_weight_pm=1000, manager=false }, { id="milkers", places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }, { id="herder", places=1, pop_types=["labourer"], wage_weight_pm=1000, manager=false }, { id="butcher", places=1, pop_types=["labourer"], wage_weight_pm=1000, manager=false }, { id="beekeeper", places=1, pop_types=["labourer"], wage_weight_pm=1000, manager=false }, { id="brewer", places=1, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
-made_by={ oats="field_hands", barley="field_hands", peas_beans="field_hands", vegetables="field_hands", apples="field_hands", dairy="milkers", beef="butcher", pork="butcher", mutton="butcher", hides="butcher", honey="beekeeper", ale="brewer", mead="brewer" }
+jobs=[{ id="steward", places=1, pop_types=["noble","labourer"], wage_weight_pm=1500, manager=true }, { id="field_hands", places=4, pop_types=["labourer"], wage_weight_pm=1000, manager=false }, { id="beekeeper", places=1, pop_types=["labourer"], wage_weight_pm=1000, manager=false }, { id="brewer", places=1, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+made_by={ oats="field_hands", barley="field_hands", peas_beans="field_hands", vegetables="field_hands", apples="field_hands", honey="beekeeper", ale="brewer", mead="brewer" }
 resource="usable_land"
 suitability="crops"
 # Cattle-rich (a lord's wealth was his herds), with ale, mead and honey for his table; no herbs or beeswax (the monks' specialties).
-annual_output={ oats=300, barley=80, peas_beans=6, vegetables=20, beef=1300, pork=970, mutton=165, dairy=1000, wool=10, hides=8, ale=300, honey=30, mead=60, apples=20 }
-score_share_pm={ oats=430, barley=110, peas_beans=20, vegetables=30, beef=40, pork=20, mutton=5, dairy=20, wool=5, hides=5, ale=150, honey=40, mead=100, apples=25 }
+annual_output={ oats=300, barley=80, peas_beans=6, vegetables=20, ale=300, honey=30, mead=60, apples=20 }
+score_share_pm={ oats=525, barley=110, peas_beans=20, vegetables=30, ale=150, honey=40, mead=100, apples=25 }
+[[buildings.methods]]
+id="cattle_herding"
+size_units=1
+resource="usable_land"
+suitability="none"
+herding="cattle"
+herding_terrain=["pasture", "marsh", "bog"]
+herding_land_size=2
+producer="herder"
+jobs=[{ id="herder", places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+[[buildings.methods]]
+id="sheep_herding"
+size_units=1
+resource="usable_land"
+suitability="none"
+herding="sheep"
+herding_terrain=["pasture", "mountain"]
+herding_land_size=2
+producer="herder"
+jobs=[{ id="herder", places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+[[buildings.methods]]
+id="pig_keeping"
+size_units=1
+resource="forest"
+suitability="none"
+herding="pigs"
+herding_terrain=["forest"]
+herding_land_size=2
+producer="herder"
+jobs=[{ id="herder", places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+[[buildings.methods]]
+id="horse_herding"
+size_units=1
+resource="usable_land"
+suitability="none"
+herding="horses"
+herding_terrain=["pasture"]
+herding_land_size=2
+producer="herder"
+jobs=[{ id="herder", places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+[[buildings.methods]]
+id="butchering"
+size_units=1
+resource="none"
+suitability="none"
+producer="butcher"
+jobs=[{ id="butcher", places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+recipes=[{input={kind="butcher",id="cattle"}, work_milli=2000, outputs_milli={beef=220000,hides=1000}}, {input={kind="butcher",id="pigs"}, work_milli=800, outputs_milli={pork=88000}}, {input={kind="butcher",id="sheep"}, work_milli=300, outputs_milli={mutton=33000}}]
+[[buildings.methods]]
+id="milking"
+size_units=1
+resource="none"
+suitability="none"
+producer="milkers"
+jobs=[{ id="milkers", places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+recipes=[{input={kind="milk",id="cattle"}, work_milli=2400, outputs_milli={cow_milk=120000}, season="cow_milk"}, {input={kind="milk",id="sheep"}, work_milli=750, outputs_milli={sheep_milk=12000}, season="sheep_milk"}]
+[[buildings.methods]]
+id="shearing"
+size_units=1
+resource="none"
+suitability="none"
+producer="shearers"
+jobs=[{ id="shearers", places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+recipes=[{input={kind="shear",id="sheep"}, work_milli=50, outputs_milli={wool=1500}}]
 [[buildings]]
 id="storehouse"
 jobs=[{ id="keepers", places=2, pop_types=[], wage_weight_pm=1000, manager=false }]
@@ -611,7 +794,8 @@ linen=[0,0,0,0,0,0,0,0,0,500,500,0]
 grain=[0,0,0,0,0,0,0,0,1000,0,0,0]
 vegetables=[0,0,0,0,0,0,250,250,250,250,0,0]
 apples=[0,0,0,0,0,0,0,250,250,250,250,0]
-dairy=[20,20,40,80,130,150,150,130,110,80,50,40]
+cow_milk=[20,20,40,80,130,150,150,130,110,80,50,40]
+sheep_milk=[0,0,0,250,300,300,150,0,0,0,0,0]
 wool=[0,0,0,0,0,1000,0,0,0,0,0,0]
 fish=[29,29,29,29,160,160,160,160,160,28,28,28]
 seabirds=[0,0,0,0,334,333,333,0,0,0,0,0]
@@ -645,7 +829,7 @@ peasant=250
 [diet_profiles.peasant]
 oats=400
 barley=150
-dairy=200
+cow_milk=200
 beef=34
 pork=33
 mutton=33
@@ -655,7 +839,7 @@ fish=30
 [diet_profiles.labourer]
 oats=350
 barley=150
-dairy=200
+cow_milk=200
 beef=50
 pork=50
 mutton=50
@@ -665,7 +849,7 @@ fish=30
 [diet_profiles.monk]
 oats=350
 barley=150
-dairy=200
+cow_milk=200
 beef=18
 pork=16
 mutton=16
@@ -673,10 +857,10 @@ peas_beans=70
 vegetables=80
 fish=100
 
-[diet_profiles.noble]    # meat and dairy heavy, less grain
+[diet_profiles.noble]    # meat and cow_milk heavy, less grain
 oats=250
 barley=100
-dairy=250
+cow_milk=250
 beef=120
 pork=100
 mutton=50

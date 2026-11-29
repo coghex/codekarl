@@ -341,6 +341,8 @@ pub struct Job {
     pub stock: Vec<u64>,
     /// The animals it holds, by herd species: they neither breed nor yield and need nothing.
     pub animals: Vec<u64>,
+    /// Fleece held with its animals, keyed by species.
+    pub fleece: BTreeMap<String, u64>,
     /// The hands it holds once it has started.
     pub hands: Option<Hands>,
     /// The hour it was given up, once it has been.
@@ -483,17 +485,25 @@ pub(crate) fn deliver_good(place: &mut PlaceState, pop: usize, good: usize, unit
 
 /// Where an arriving head goes (11b.1 rule 1): to the trader's oldest job that still lacks that species, else to the first herd of
 /// that species, by building order, that the trader owns and that is below its standard level, else to the first such herd below its
-/// maximum. Returns how many head found no place.
+/// maximum. Returns the heads and fleece that found no place.
 pub(crate) fn place_head(
     rules: &Rules,
     place: &mut PlaceState,
     pop: usize,
     species: usize,
     mut head: u64,
-) -> Result<u64, DataError> {
+    mut fleece: u64,
+) -> Result<(u64, u64), DataError> {
+    let name = &rules.herd_species[species].animal;
     for job in &mut place.trade.jobs {
         let take = job.animal_lack(species).min(head);
         if job.pop as usize == pop && take > 0 {
+            let carried = crate::herd::fleece_share(fleece, head, take)?;
+            let total = job.fleece.entry(name.clone()).or_default();
+            *total = total
+                .checked_add(carried)
+                .ok_or_else(|| missing_data("trade.fleece".into(), "fleece overflow"))?;
+            fleece -= carried;
             job.animals[species] += take;
             head -= take;
         }
@@ -519,15 +529,31 @@ pub(crate) fn place_head(
             };
             let room = limit.saturating_sub(building.herds[species]);
             let taken = room.min(head);
+            let carried = crate::herd::fleece_share(fleece, head, taken)?;
+            if carried > 0 {
+                let total = building
+                    .recipe_state
+                    .fleece
+                    .entry(name.clone())
+                    .or_default();
+                *total = total
+                    .checked_add(carried)
+                    .ok_or_else(|| missing_data("trade.fleece".into(), "fleece overflow"))?;
+            }
+            fleece -= carried;
             building.herds[species] += taken;
             head -= taken;
         }
     }
-    Ok(head)
+    Ok((head, fleece))
 }
 
 /// Takes from a pop what it holds of the given needs, for a job: its store first, then its storehouse account, then its part of the
 /// spare stock of the buildings it owns, animals from the herds it owns above their standard levels (r5 3.4). Returns what was got.
+#[expect(
+    clippy::type_complexity,
+    reason = "The returned goods, heads and fleece are transferred together"
+)]
 fn take(
     rules: &Rules,
     place: &mut PlaceState,
@@ -535,9 +561,10 @@ fn take(
     pop: usize,
     goods: &[u64],
     animals: &[u64],
-) -> Result<(Vec<u64>, Vec<u64>), DataError> {
+) -> Result<(Vec<u64>, Vec<u64>, BTreeMap<String, u64>), DataError> {
     let mut got = vec![0_u64; goods.len()];
     let mut head = vec![0_u64; animals.len()];
+    let mut fleece = BTreeMap::<String, u64>::new();
     for (good, lack) in goods.iter().enumerate() {
         let moved = (*lack).min(place.pops[pop].stock[good]);
         super::fuel::debit_comfort_first(rules, &mut place.pops[pop], good, moved);
@@ -601,11 +628,20 @@ fn take(
             if moved == 0 {
                 continue;
             }
+            let name = &rules.herd_species[species].animal;
+            if let Some(total) = building.recipe_state.fleece.get_mut(name) {
+                let carried = crate::herd::fleece_share(*total, building.herds[species], moved)?;
+                *total -= carried;
+                let entry = fleece.entry(name.clone()).or_default();
+                *entry = entry
+                    .checked_add(carried)
+                    .ok_or_else(|| missing_data("trade.fleece".into(), "fleece overflow"))?;
+            }
             building.herds[species] -= moved;
             head[species] += moved;
         }
     }
-    Ok((got, head))
+    Ok((got, head, fleece))
 }
 
 /// Makes a job take, from its trader, what it lacks and the trader holds.
@@ -624,13 +660,19 @@ pub(crate) fn fill_job(
     if goods.iter().chain(&animals).all(|lack| *lack == 0) {
         return Ok(());
     }
-    let (got, head) = take(rules, place, prices, pop, &goods, &animals)?;
+    let (got, head, fleece) = take(rules, place, prices, pop, &goods, &animals)?;
     let job = &mut place.trade.jobs[index];
     for (stock, more) in job.stock.iter_mut().zip(got) {
         *stock += more;
     }
     for (held, more) in job.animals.iter_mut().zip(head) {
         *held += more;
+    }
+    for (species, total) in fleece {
+        let stored = job.fleece.entry(species).or_default();
+        *stored = stored
+            .checked_add(total)
+            .ok_or_else(|| missing_data("trade.fleece".into(), "fleece overflow"))?;
     }
     Ok(())
 }
@@ -763,6 +805,7 @@ impl EconomyState {
             need_animals,
             stock: vec![0; rules.goods.len()],
             animals: vec![0; rules.herd_species.len()],
+            fleece: BTreeMap::default(),
             hands: None,
             given_up: None,
         });
@@ -1257,8 +1300,15 @@ fn give_up(rules: &Rules, place: &mut PlaceState, index: usize, now: u64) -> Res
             continue;
         }
         let pop = place.trade.jobs[index].pop as usize;
-        let left = place_head(rules, place, pop, species, head)?;
+        let name = &rules.herd_species[species].animal;
+        let fleece = place.trade.jobs[index].fleece.remove(name).unwrap_or(0);
+        let (left, left_fleece) = place_head(rules, place, pop, species, head, fleece)?;
         place.trade.jobs[index].animals[species] = left;
+        if left_fleece > 0 {
+            place.trade.jobs[index]
+                .fleece
+                .insert(name.clone(), left_fleece);
+        }
     }
     Ok(())
 }
@@ -1294,6 +1344,7 @@ fn slaughter(
     }
     for (species, rules_species) in rules.herd_species.iter().enumerate() {
         let head = std::mem::take(&mut place.trade.jobs[index].animals[species]);
+        place.trade.jobs[index].fleece.remove(&rules_species.animal);
         for yielded in &rules_species.yields {
             let good = good_index(rules, &yielded.good)?;
             let units = head
@@ -1502,6 +1553,7 @@ impl Canonical for PlaceTrade {
             job.need_animals.encode(out)?;
             job.stock.encode(out)?;
             job.animals.encode(out)?;
+            job.fleece.encode(out)?;
             match &job.hands {
                 Some(hands) => {
                     true.encode(out)?;
@@ -1606,6 +1658,7 @@ impl Canonical for PlaceTrade {
             let need_animals = Vec::<u64>::decode(input)?;
             let stock = Vec::<u64>::decode(input)?;
             let animals = Vec::<u64>::decode(input)?;
+            let fleece = BTreeMap::decode(input)?;
             let hands = if bool::decode(input)? {
                 let pop = u32::decode(input)?;
                 let count = u64::decode(input)?;
@@ -1646,6 +1699,7 @@ impl Canonical for PlaceTrade {
                 need_animals,
                 stock,
                 animals,
+                fleece,
                 hands,
                 given_up,
             });
@@ -1780,6 +1834,20 @@ pub fn validate_trade_state_at(
         let mut last_job = 0;
         for job in &place.trade.jobs {
             let entry = || format!("jobs.{}", job.number);
+            for (name, total) in &job.fleece {
+                let Some(index) = rules
+                    .herd_species
+                    .iter()
+                    .position(|species| species.animal == *name)
+                else {
+                    return Err(refuse(entry(), "has fleece of an unknown species"));
+                };
+                if u128::from(*total)
+                    > u128::from(job.animals.get(index).copied().unwrap_or(0)) * 12_000
+                {
+                    return Err(refuse(entry(), "fleece exceeds held animals"));
+                }
+            }
             if job.number <= last_job
                 || job.number > state.trade.jobs
                 || !job_numbers.insert(job.number)

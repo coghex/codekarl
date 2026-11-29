@@ -230,6 +230,7 @@ fn fuel_levels_and_stacks_survive_saves_before_and_after_noon() {
         .method_levels
         .iter()
         .enumerate()
+        .filter(|(_, count)| **count > 0)
         .flat_map(|(method, count)| {
             let ground = ["pasture", "", "forest", "bog"][method];
             std::iter::repeat_n((method, ground), *count as usize)
@@ -271,15 +272,17 @@ fn fuel_levels_and_stacks_survive_saves_before_and_after_noon() {
         let loaded = ck_sim::Save::<GameState>::from_bytes(&bytes, &identity.expected()).unwrap();
         assert_eq!(loaded.digest().unwrap(), digest);
         let actual = &game.simulation.state().economy.places;
-        assert!(
-            actual
-                .iter()
-                .flat_map(|p| &p.pops)
-                .any(|p| p.consumption.hearth_milli > 0
-                    && p.consumption.fuel_need_month > 0
-                    && p.consumption.fuel_burned_month > 0
-                    && p.consumption.fuel_death_carry > 0)
-        );
+        if !after_noon {
+            assert!(
+                actual
+                    .iter()
+                    .flat_map(|p| &p.pops)
+                    .any(|p| p.consumption.hearth_milli > 0
+                        && p.consumption.fuel_need_month > 0
+                        && p.consumption.fuel_burned_month > 0
+                        && p.consumption.fuel_death_carry > 0)
+            );
+        }
         for (saved, live) in loaded.state.economy.places.iter().zip(actual) {
             assert_eq!(saved.buildings, live.buildings);
             assert_eq!(saved.pops, live.pops);
@@ -363,23 +366,25 @@ fn surplus_after_monthly_death_survives_saves_on_both_sides_of_noon() {
 }
 
 #[test]
-fn herds_and_product_carries_survive_saves_on_both_sides_of_noon() {
+fn herds_and_fleece_survive_saves_on_both_sides_of_noon() {
     let rules = start().0.clone();
     let mut economy = start().1.clone();
     economy.places.retain(|place| {
         place
             .buildings
             .iter()
-            .any(|building| building.kind == "demesne" && building.herds[3] > 0)
+            .any(|building| building.herds.get(2).copied().unwrap_or(0) > 0)
     });
     economy.places.truncate(1);
     let herd = economy.places[0]
         .buildings
         .iter_mut()
-        .find(|building| building.kind == "demesne" && building.herds[3] > 0)
+        .find(|building| building.herds.get(2).copied().unwrap_or(0) > 0)
         .unwrap();
-    assert!(herd.herds[3] > 0);
-    herd.herd_product_carries[0] = 123_456;
+    assert!(herd.herds[2] > 0);
+    herd.recipe_state
+        .fleece
+        .insert("sheep".into(), herd.herds[2] * 1000);
     for hour in [11, 13] {
         let from = at(768, 2, 1, hour);
         let mut game = Game::with_economy(

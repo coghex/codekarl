@@ -11,6 +11,21 @@ use std::cmp::Ordering;
 pub struct Big(Vec<u32>);
 
 impl Big {
+    pub(crate) fn from_le_bytes(bytes: &[u8]) -> Self {
+        let limbs = bytes
+            .chunks(4)
+            .map(|chunk| {
+                let mut bytes = [0_u8; 4];
+                bytes[..chunk.len()].copy_from_slice(chunk);
+                u32::from_le_bytes(bytes)
+            })
+            .collect();
+        Self::trim(limbs)
+    }
+
+    pub(crate) fn to_le_bytes(&self) -> Vec<u8> {
+        self.0.iter().flat_map(|limb| limb.to_le_bytes()).collect()
+    }
     /// The integer `value`.
     #[must_use]
     pub fn new(value: u128) -> Self {

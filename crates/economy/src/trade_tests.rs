@@ -389,6 +389,42 @@ fn a_funded_herd_receives_cattle_before_the_older_job() {
 }
 
 #[test]
+fn job_combines_fleece_from_distinct_arrivals_through_save() {
+    let rules = herd_rules();
+    let mut place = place(&rules, 3);
+    let mut need = vec![0; rules.herd_species.len()];
+    need[0] = 10;
+    place.trade.jobs.push(Job {
+        number: 1,
+        pop: u32::try_from(THIRD).unwrap(),
+        kind: JobKind::Build {
+            vehicle: 0,
+            trip: None,
+        },
+        made: 0,
+        need_goods: vec![0; rules.goods.len()],
+        need_animals: need,
+        stock: vec![0; rules.goods.len()],
+        animals: vec![0; rules.herd_species.len()],
+        fleece: BTreeMap::default(),
+        hands: None,
+        given_up: None,
+    });
+    assert_eq!(
+        trade::place_head(&rules, &mut place, THIRD, 0, 5, 60_000).unwrap(),
+        (0, 0)
+    );
+    assert_eq!(
+        trade::place_head(&rules, &mut place, THIRD, 0, 5, 0).unwrap(),
+        (0, 0)
+    );
+    let state = state_of(place);
+    let loaded = EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
+    assert_eq!(loaded.places[0].trade.jobs[0].animals[0], 10);
+    assert_eq!(loaded.places[0].trade.jobs[0].fleece["cattle"], 60_000);
+}
+
+#[test]
 fn a_given_up_jobs_animal_goes_back_to_a_herd_below_its_standard_and_its_goods_to_its_trader() {
     let rules = herd_rules();
     let mut place = place(&rules, 3);
@@ -873,6 +909,7 @@ fn funded_household_oats_are_received_before_a_waiting_jobs_oats() {
         need_animals: vec![0; rules.herd_species.len()],
         stock: vec![0; rules.goods.len()],
         animals: vec![0; rules.herd_species.len()],
+        fleece: BTreeMap::default(),
         hands: None,
         given_up: None,
     });
@@ -912,6 +949,7 @@ fn a_full_household_is_skipped_for_the_funded_part_of_a_job() {
         need_animals: vec![0; rules.herd_species.len()],
         stock: vec![0; rules.goods.len()],
         animals: vec![0; rules.herd_species.len()],
+        fleece: BTreeMap::default(),
         hands: None,
         given_up: None,
     });

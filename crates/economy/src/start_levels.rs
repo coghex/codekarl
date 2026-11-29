@@ -28,6 +28,10 @@ pub(super) struct Candidate {
     pub(super) terrain: Option<String>,
     /// The level's yearly output.
     pub(super) output: LevelOutput,
+    /// Output displaced by this pick's shared processors.
+    pub(super) removed: LevelOutput,
+    /// Processor methods placed together with this herding pick.
+    pub(super) accompanies: Vec<usize>,
 }
 
 /// A place's needs and orders, what its levels provide so far, and the amounts being worked to.
@@ -218,7 +222,8 @@ impl StartDemand {
                 .enumerate()
                 .filter(|(_, candidate)| {
                     need_index(&building.methods[candidate.index].serves) == Some(need)
-                        && Self::contribution(rules, need, &candidate.output) > 0
+                        && Self::contribution(rules, need, &candidate.output)
+                            > Self::contribution(rules, need, &candidate.removed)
                 })
                 .min_by_key(|(_, candidate)| (levels[candidate.index], candidate.index));
             if let Some((position, _)) = chosen {
@@ -239,9 +244,16 @@ impl StartDemand {
     }
 
     /// The first candidate in method order that serves food: where an empty place's levels go.
-    pub(super) fn fallback(building: &BuildingType, candidates: &[Candidate]) -> Option<usize> {
+    pub(super) fn fallback(
+        rules: &Rules,
+        building: &BuildingType,
+        candidates: &[Candidate],
+    ) -> Option<usize> {
         candidates.iter().position(|candidate| {
             need_index(&building.methods[candidate.index].serves) == Some(FOOD)
+                && (building.methods[candidate.index].herding.is_none()
+                    || Self::contribution(rules, FOOD, &candidate.output)
+                        > Self::contribution(rules, FOOD, &candidate.removed))
         })
     }
 
@@ -254,6 +266,17 @@ impl StartDemand {
         for (good_index, units) in output {
             self.provided_goods[*good_index] =
                 self.provided_goods[*good_index].saturating_add(*units);
+        }
+    }
+
+    pub(super) fn withdraw(&mut self, rules: &Rules, output: &LevelOutput) {
+        for need in [FOOD, FUEL] {
+            self.provided_need[need] =
+                self.provided_need[need].saturating_sub(Self::contribution(rules, need, output));
+        }
+        for (good_index, units) in output {
+            self.provided_goods[*good_index] =
+                self.provided_goods[*good_index].saturating_sub(*units);
         }
     }
 

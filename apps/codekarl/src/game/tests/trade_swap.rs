@@ -66,7 +66,6 @@ fn fort(rules: &Rules) -> EconomyState {
                 religion: "christianity".to_owned(),
                 people: 40,
                 demesne_levels: 2,
-                labourers: 20,
             },
         )]),
     };

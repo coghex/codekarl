@@ -2674,7 +2674,7 @@ local classes = require("lib.classes")
 local function pop(kind, culture, religion, workers, dependents)
   return {kind = kind, culture = culture, religion = religion, workers = workers, dependents = dependents}
 end
-local goods = {"oats", "barley", "peas_beans", "vegetables", "apples", "dairy", "beef", "pork", "mutton", "fish", "seabirds", "ale", "mead"}
+local goods = {"oats", "barley", "peas_beans", "vegetables", "apples", "cow_milk", "beef", "pork", "mutton", "fish", "seabirds", "ale", "mead"}
 local produced, used = {}, {}
 for index, good in ipairs(goods) do
   produced[index] = {good = good, units = index,
@@ -2713,7 +2713,7 @@ local breakdown = {
   storage_used_l = 200, storage_capacity_l = 500, overflow_lost = 52,
   land = {usable = {pasture = 4}, land = {pasture = 4, bog = 2}, sea = 1},
   last_month = {closed = true, produced = {}, used_by_pops = {}, lost = {
-    {good = "dairy", units = 12}, {good = "oats", units = 40},
+    {good = "cow_milk", units = 12}, {good = "oats", units = 40},
   }},
   footprint_m2 = 100, prepared_m2 = 400, max_buildable_m2 = 300,
   development_pm = 1000, farmland_quality_pm = 500, field_room = 8,
@@ -2848,7 +2848,7 @@ expect("housing", joined("housing", {place = "breakdown"}), "basic 260 of 300\nm
 expect("crowding", joined("crowding", {place = "breakdown"}), "people 200\nroom 360\ncrowding 75%")
 expect("building_land", joined("building_land", {place = "breakdown"}), "in use 100 m²\nprepared 400 m²\nbuildable 300 m²")
 expect("storage", joined("storage", {place = "breakdown"}), "pops 200 / 500 L\nfarm 20 / 100 L\nbrewery 10 / 50 L")
-expect("overflow", joined("overflow", {place = "breakdown"}), "oats 40\ndairy 12")
+expect("overflow", joined("overflow", {place = "breakdown"}), "oats 40\ncow milk 12")
 assert(joined("overflow", {place = "closed_empty"}) == "nothing lost")
 expect("staff", joined("staff", {place = "breakdown", building = 1}), "filled 7\nopen 2\nsteward 1 of 1\nfield hands 6 of 8")
 expect("store", joined("store", {place = "breakdown", building = 1}), "used 20 L of 100 L")

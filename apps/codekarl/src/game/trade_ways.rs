@@ -2615,8 +2615,8 @@ mod tests {
         watcher.text
     }
 
-    /// CK-455 section 1: the fixture's reference trace, recorded with the original planner and clipper before any speed change, which a
-    /// change to the clipper, its caches or its searches must reproduce byte for byte. `CK455_RECORD_TRACE=1` writes it anew.
+    /// CK-455 section 1: the fixture's reference trace. CK-451 changes the opening economy and goods, so its trace is refreshed;
+    /// further changes to the clipper, caches or searches must reproduce this opening byte for byte. `CK455_RECORD_TRACE=1` writes it anew.
     #[test]
     fn the_fixture_look_trace_is_the_one_recorded_with_the_original_clipper() {
         let trace = fixture_look_trace();

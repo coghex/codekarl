@@ -256,9 +256,13 @@ text = "Garden produce, eaten fresh or in pottage."
 title = "apples"
 text = "A fruit, eaten fresh or kept through the winter."
 
-[term.dairy]
-title = "dairy"
-text = "Milk and what is made from it: butter, curds and cheese."
+[term.cow_milk]
+title = "cow milk"
+text = "Milk from cattle, measured in gallons."
+
+[term.sheep_milk]
+title = "sheep milk"
+text = "Milk from sheep, measured in gallons."
 
 [term.beef]
 title = "beef"
@@ -342,15 +346,15 @@ text = "Live sheep, kept for wool, milk and meat."
 
 [term.mixed_farming]
 title = "mixed farming"
-text = "A farming {method}: crops and animals together on the same land."
+text = "A farming {method} that grows a mixture of crops."
 
 [term.wood_focus]
 title = "wood focus"
-text = "A farm {method} cutting {hardwood} from nearby forest while keeping herds."
+text = "A farm {method} cutting {hardwood} from nearby forest."
 
 [term.turf_cutting]
 title = "turf cutting"
-text = "A farm {method} cutting {peat} from nearby bog while keeping herds."
+text = "A farm {method} cutting {peat} from nearby bog."
 
 [term.monastic_farming]
 title = "monastic farming"
@@ -358,7 +362,7 @@ text = "A farming {method} for a monastery's {holdings}, worked by hired {worker
 
 [term.demesne_farming]
 title = "demesne farming"
-text = "A farming {method} for a lord's {demesne}: cattle and grain, with ale, mead and honey for his table."
+text = "A farming {method} for a lord's {demesne}, growing grain and other goods for his table."
 
 [term.monastic_fishing]
 title = "monastic fishing"
@@ -529,3 +533,31 @@ text = "A fishermen job."
 title = "keepers"
 text = "A keepers job."
 
+
+[term.cattle_herding]
+title = "cattle herding"
+text = "A {method} that gives {cattle} grazing room."
+
+[term.sheep_herding]
+title = "sheep herding"
+text = "A {method} that gives {sheep} grazing room."
+
+[term.pig_keeping]
+title = "pig keeping"
+text = "A {method} that gives {pigs} room in the forest."
+
+[term.horse_herding]
+title = "horse herding"
+text = "A {method} that gives {horses} grazing room."
+
+[term.butchering]
+title = "butchering"
+text = "A {method} that turns livestock into meat and hides."
+
+[term.milking]
+title = "milking"
+text = "A seasonal {method} that produces milk from livestock."
+
+[term.shearing]
+title = "shearing"
+text = "A seasonal {method} that clips wool from sheep."

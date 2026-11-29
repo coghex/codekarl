@@ -1,7 +1,11 @@
 //! Validated culture and language registry.
 use crate::{DataError, unique_ids};
 use serde::Deserialize;
-use std::{collections::BTreeSet, fs, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::Path,
+};
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -11,6 +15,12 @@ pub struct Peoples {
     pub subgroups: Vec<String>,
     /// Declared supercultures.
     pub supercultures: Vec<String>,
+    /// Milked species by superculture, with culture overrides taking precedence.
+    #[serde(default)]
+    pub milked_species: BTreeMap<String, Vec<String>>,
+    /// Species eaten by each superculture.
+    #[serde(default)]
+    pub eaten_species: BTreeMap<String, Vec<String>>,
     /// Declared language families.
     pub families: Vec<String>,
     /// Language supergroups.
@@ -55,6 +65,12 @@ pub struct Culture {
     pub subgroup: String,
     /// Superculture key.
     pub superculture: String,
+    /// Species milked by this culture, overriding its superculture when present.
+    #[serde(default)]
+    pub milked_species: Option<Vec<String>>,
+    /// Species eaten by this culture, overriding its superculture when present.
+    #[serde(default)]
+    pub eaten_species: Option<Vec<String>>,
     /// Language key.
     pub language: String,
     /// Dialect key, when the language has dialects.
@@ -93,6 +109,10 @@ impl Peoples {
     ///
     /// # Errors
     /// Returns a source-qualified error for invalid data.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Validation reports each related culture reference in one pass"
+    )]
     pub fn validate(&self, file: &str) -> Result<(), DataError> {
         let bad = |entry: String, value: &str| DataError {
             file: file.into(),
@@ -138,6 +158,16 @@ impl Peoples {
         ] {
             unique_ids(file, name, ids.into_iter())?;
         }
+        for (superculture, species) in self.milked_species.iter().chain(&self.eaten_species) {
+            if !self.supercultures.contains(superculture) {
+                return Err(bad(format!("milked_species.{superculture}"), superculture));
+            }
+            unique_ids(
+                file,
+                &format!("milked_species.{superculture}"),
+                species.iter().map(String::as_str),
+            )?;
+        }
         for x in &self.supergroups {
             if !self.families.contains(&x.parent) {
                 return Err(bad(format!("supergroups.{}.parent", x.id), &x.parent));
@@ -160,6 +190,20 @@ impl Peoples {
             }
         }
         for x in &self.cultures {
+            if let Some(species) = &x.milked_species {
+                unique_ids(
+                    file,
+                    &format!("cultures.{}.milked_species", x.id),
+                    species.iter().map(String::as_str),
+                )?;
+            }
+            if let Some(species) = &x.eaten_species {
+                unique_ids(
+                    file,
+                    &format!("cultures.{}.eaten_species", x.id),
+                    species.iter().map(String::as_str),
+                )?;
+            }
             if !self.subgroups.contains(&x.subgroup) {
                 return Err(bad(format!("cultures.{}.subgroup", x.id), &x.subgroup));
             }
@@ -195,6 +239,26 @@ impl Peoples {
     #[must_use]
     pub fn culture(&self, id: &str) -> Option<&Culture> {
         self.cultures.iter().find(|x| x.id == id)
+    }
+    /// Whether a culture's data permits milking a species.
+    #[must_use]
+    pub fn milks(&self, culture: &str, species: &str) -> bool {
+        self.culture(culture).is_some_and(|item| {
+            item.milked_species
+                .as_ref()
+                .or_else(|| self.milked_species.get(&item.superculture))
+                .is_some_and(|species_list| species_list.iter().any(|id| id == species))
+        })
+    }
+    /// Whether a culture's data permits eating a species.
+    #[must_use]
+    pub fn eats(&self, culture: &str, species: &str) -> bool {
+        self.culture(culture).is_some_and(|item| {
+            item.eaten_species
+                .as_ref()
+                .or_else(|| self.eaten_species.get(&item.superculture))
+                .is_some_and(|species_list| species_list.iter().any(|id| id == species))
+        })
     }
     /// Find a language by key.
     #[must_use]
@@ -246,6 +310,20 @@ mod tests {
         assert_eq!(p.liturgical_language("christianity"), Some(Some("latin")));
         assert_eq!(p.liturgical_language("irish_paganism"), Some(None));
         assert_eq!(p.liturgical_language("missing"), None);
+    }
+    #[test]
+    fn culture_override_replaces_the_superculture_milking_list() {
+        let mut peoples = shipped();
+        assert!(peoples.milks("connachta", "sheep"));
+        assert!(!peoples.milks("connachta", "horses"));
+        peoples
+            .cultures
+            .iter_mut()
+            .find(|c| c.id == "connachta")
+            .unwrap()
+            .milked_species = Some(vec!["horses".into()]);
+        assert!(peoples.milks("connachta", "horses"));
+        assert!(!peoples.milks("connachta", "sheep"));
     }
     #[test]
     fn rejects_bad_references_duplicates_and_dialects() {

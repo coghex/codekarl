@@ -2431,6 +2431,7 @@ impl Evaluation<'_, '_> {
                 .collect(),
             vehicles: vehicles.to_vec(),
             cargo: plan.cargo.clone(),
+            fleece: BTreeMap::default(),
             supplies: plan.supplies.clone(),
             pantry_centi: 0,
             gone: false,

@@ -61,7 +61,7 @@ local function vehicle_icon(view, group, kind, x, y)
   view:add({destroy = function() render.destroy_quad(quad) end})
 end
 local goods_art = {}
-for _, id in ipairs({'oats','barley','peas_beans','vegetables','apples','dairy','beef','pork','mutton','fish','seabirds',
+for _, id in ipairs({'oats','barley','peas_beans','vegetables','apples','cow_milk','sheep_milk','beef','pork','mutton','fish','seabirds',
   'ale','mead','wine','honey','herbs','wool','beeswax','hides','linen','hemp','hardwood','peat','cattle','pigs','sheep','horses'}) do goods_art[id] = true end
 local function good_icon(view, group, id, x, y)
   local path = goods_art[id] and id or 'fallback/unknown'

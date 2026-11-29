@@ -31,7 +31,7 @@ local function heading(result, group, x, y, width, word)
 end
 
 local GOODS = {}
-for _, name in ipairs({"oats", "barley", "peas_beans", "vegetables", "apples", "dairy", "beef", "pork", "mutton", "fish", "seabirds",
+for _, name in ipairs({"oats", "barley", "peas_beans", "vegetables", "apples", "cow_milk", "sheep_milk", "beef", "pork", "mutton", "fish", "seabirds",
   "ale", "mead", "wine", "honey", "herbs", "wool", "beeswax", "hides", "linen", "hemp", "hardwood", "peat", "cattle", "pigs", "sheep", "horses"}) do GOODS[name] = true end
 local function icon(result, group, folder, name, x, y)
   if folder == "goods" and not GOODS[name] then name = "fallback/unknown" end

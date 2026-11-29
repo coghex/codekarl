@@ -745,6 +745,8 @@ pub struct Expedition {
     pub vehicles: Vec<ExpeditionVehicle>,
     /// What it holds to trade, and, once it has traded, what it brings home: in rules order, live animals included.
     pub cargo: Vec<u64>,
+    /// Fleece carried by live cargo, keyed by species.
+    pub fleece: BTreeMap<String, u64>,
     /// What it holds of supplies, in rules order.
     pub supplies: Vec<u64>,
     /// Hunger opened but not yet eaten, in hundredths of a person-day (the pantry of the eating at noon).
@@ -1433,6 +1435,7 @@ impl Canonical for Expedition {
             encode_ratio(&vehicle.worn_hours, out)?;
         }
         self.cargo.encode(out)?;
+        self.fleece.encode(out)?;
         self.supplies.encode(out)?;
         self.pantry_centi.encode(out)?;
         self.gone.encode(out)?;
@@ -1493,6 +1496,7 @@ impl Canonical for Expedition {
             groups,
             vehicles,
             cargo: Vec::<u64>::decode(input)?,
+            fleece: BTreeMap::decode(input)?,
             supplies: Vec::<u64>::decode(input)?,
             pantry_centi: u64::decode(input)?,
             gone: bool::decode(input)?,
@@ -1911,11 +1915,12 @@ pub(crate) fn start_trade(
             paid,
         });
     }
-    work.trade.jobs.remove(index);
+    let gathered = work.trade.jobs.remove(index);
     let mut expedition = Expedition {
         number,
         trader: trade::convert(trader),
         cargo: plan.cargo.clone(),
+        fleece: gathered.fleece,
         supplies: plan.supplies.clone(),
         loaded: plan.supplies.clone(),
         plan,
@@ -2207,6 +2212,7 @@ fn unload(
 ) -> Result<(), DataError> {
     let trader = expedition.trader as usize;
     let mut held = vec![0_u64; rules.herd_species.len()];
+    let mut held_fleece = BTreeMap::new();
     for good in 0..rules.goods.len() {
         let units = expedition.cargo[good]
             .checked_add(expedition.supplies[good])
@@ -2215,8 +2221,14 @@ fn unload(
             continue;
         }
         if let Some(species) = species_of(rules, good) {
-            let left = trade::place_head(rules, place, trader, species, units)?;
+            let name = &rules.herd_species[species].animal;
+            let fleece = expedition.fleece.get(name).copied().unwrap_or(0);
+            let (left, left_fleece) =
+                trade::place_head(rules, place, trader, species, units, fleece)?;
             held[species] = left;
+            if left_fleece > 0 {
+                held_fleece.insert(name.clone(), left_fleece);
+            }
             continue;
         }
         let mut left = crate::receive_pop(rules, &mut place.pops[trader], good, units)?;
@@ -2248,6 +2260,7 @@ fn unload(
             need_animals: vec![0; rules.herd_species.len()],
             stock: vec![0; rules.goods.len()],
             animals: held,
+            fleece: held_fleece,
             hands: None,
             given_up: Some(now),
         });
@@ -2782,6 +2795,16 @@ pub(crate) fn validate_expeditions(
         if expedition.cargo.len() != goods || expedition.supplies.len() != goods {
             return Err(refuse("its goods do not match the rules"));
         }
+        for (name, total) in &expedition.fleece {
+            let Some(good) = rules.goods.iter().position(|item| item.id == *name) else {
+                return Err(refuse("holds fleece of an unknown species"));
+            };
+            if species_of(rules, good).is_none()
+                || u128::from(*total) > u128::from(expedition.cargo[good]) * 12_000
+            {
+                return Err(refuse("fleece exceeds its live cargo"));
+            }
+        }
         if !gram_sum(&expedition.cargo)
             || !gram_sum(&expedition.supplies)
             || expedition
@@ -3022,6 +3045,7 @@ impl crate::EconomyState {
             need_animals,
             stock: vec![0; rules.goods.len()],
             animals: vec![0; rules.herd_species.len()],
+            fleece: BTreeMap::default(),
             hands: None,
             given_up: None,
         });

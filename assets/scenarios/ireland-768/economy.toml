@@ -10,8 +10,8 @@ labourers=20
 farm_levels=8
 holdings_levels=2
 storehouse_levels=1
-pop_stock={ oats=12, barley=4, dairy=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
-building_stock={ oats=40, barley=12, dairy=8, beef=4, pork=4, mutton=4 }
+pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
+building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 [defaults.monastery."2"]
 peasants=300
 monks=50
@@ -19,8 +19,8 @@ labourers=40
 farm_levels=15
 holdings_levels=5
 storehouse_levels=2
-pop_stock={ oats=12, barley=4, dairy=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
-building_stock={ oats=40, barley=12, dairy=8, beef=4, pork=4, mutton=4 }
+pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
+building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 [defaults.monastery."3"]
 peasants=600
 monks=100
@@ -28,8 +28,8 @@ labourers=80
 farm_levels=30
 holdings_levels=10
 storehouse_levels=4
-pop_stock={ oats=12, barley=4, dairy=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
-building_stock={ oats=40, barley=12, dairy=8, beef=4, pork=4, mutton=4 }
+pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
+building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 [defaults.monastery."4"]
 peasants=1000
 monks=200
@@ -37,8 +37,8 @@ labourers=150
 farm_levels=50
 holdings_levels=20
 storehouse_levels=8
-pop_stock={ oats=12, barley=4, dairy=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
-building_stock={ oats=40, barley=12, dairy=8, beef=4, pork=4, mutton=4 }
+pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
+building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 
 [defaults.cashel."1"]
 peasants=300
@@ -47,8 +47,8 @@ labourers=0
 farm_levels=15
 holdings_levels=0
 storehouse_levels=1
-pop_stock={ oats=12, barley=4, dairy=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
-building_stock={ oats=40, barley=12, dairy=8, beef=4, pork=4, mutton=4 }
+pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
+building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 [defaults.cashel."2"]
 peasants=600
 monks=0
@@ -56,8 +56,8 @@ labourers=0
 farm_levels=30
 holdings_levels=0
 storehouse_levels=2
-pop_stock={ oats=12, barley=4, dairy=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
-building_stock={ oats=40, barley=12, dairy=8, beef=4, pork=4, mutton=4 }
+pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
+building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 [defaults.cashel."3"]
 peasants=1000
 monks=0
@@ -65,8 +65,8 @@ labourers=0
 farm_levels=50
 holdings_levels=0
 storehouse_levels=4
-pop_stock={ oats=12, barley=4, dairy=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
-building_stock={ oats=40, barley=12, dairy=8, beef=4, pork=4, mutton=4 }
+pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
+building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 
 [defaults.hillfort."1"]
 peasants=300
@@ -75,8 +75,8 @@ labourers=0
 farm_levels=15
 holdings_levels=0
 storehouse_levels=1
-pop_stock={ oats=12, barley=4, dairy=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
-building_stock={ oats=40, barley=12, dairy=8, beef=4, pork=4, mutton=4 }
+pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
+building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 [defaults.hillfort."2"]
 peasants=600
 monks=0
@@ -84,8 +84,8 @@ labourers=0
 farm_levels=30
 holdings_levels=0
 storehouse_levels=2
-pop_stock={ oats=12, barley=4, dairy=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
-building_stock={ oats=40, barley=12, dairy=8, beef=4, pork=4, mutton=4 }
+pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
+building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 [defaults.hillfort."3"]
 peasants=1000
 monks=0
@@ -93,8 +93,8 @@ labourers=0
 farm_levels=50
 holdings_levels=0
 storehouse_levels=4
-pop_stock={ oats=12, barley=4, dairy=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
-building_stock={ oats=40, barley=12, dairy=8, beef=4, pork=4, mutton=4 }
+pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
+building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 
 [defaults.ceremonial_ground."1"]
 peasants=300
@@ -103,8 +103,8 @@ labourers=0
 farm_levels=15
 holdings_levels=0
 storehouse_levels=1
-pop_stock={ oats=12, barley=4, dairy=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
-building_stock={ oats=40, barley=12, dairy=8, beef=4, pork=4, mutton=4 }
+pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
+building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 [defaults.ceremonial_ground."2"]
 peasants=600
 monks=0
@@ -112,8 +112,8 @@ labourers=0
 farm_levels=30
 holdings_levels=0
 storehouse_levels=2
-pop_stock={ oats=12, barley=4, dairy=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
-building_stock={ oats=40, barley=12, dairy=8, beef=4, pork=4, mutton=4 }
+pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
+building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 [defaults.ceremonial_ground."3"]
 peasants=1000
 monks=0
@@ -121,8 +121,8 @@ labourers=0
 farm_levels=50
 holdings_levels=0
 storehouse_levels=4
-pop_stock={ oats=12, barley=4, dairy=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
-building_stock={ oats=40, barley=12, dairy=8, beef=4, pork=4, mutton=4 }
+pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
+building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 
 [defaults.ringfort."1"]
 peasants=80
@@ -131,8 +131,8 @@ labourers=0
 farm_levels=4
 holdings_levels=0
 storehouse_levels=1
-pop_stock={ oats=12, barley=4, dairy=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
-building_stock={ oats=40, barley=12, dairy=8, beef=4, pork=4, mutton=4 }
+pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
+building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 [defaults.ringfort."2"]
 peasants=150
 monks=0
@@ -140,8 +140,8 @@ labourers=0
 farm_levels=8
 holdings_levels=0
 storehouse_levels=1
-pop_stock={ oats=12, barley=4, dairy=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
-building_stock={ oats=40, barley=12, dairy=8, beef=4, pork=4, mutton=4 }
+pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
+building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 
 [defaults.promontory_fort."1"]
 peasants=80
@@ -150,8 +150,8 @@ labourers=0
 farm_levels=4
 holdings_levels=0
 storehouse_levels=1
-pop_stock={ oats=12, barley=4, dairy=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
-building_stock={ oats=40, barley=12, dairy=8, beef=4, pork=4, mutton=4 }
+pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
+building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 [defaults.promontory_fort."2"]
 peasants=150
 monks=0
@@ -159,8 +159,8 @@ labourers=0
 farm_levels=8
 holdings_levels=0
 storehouse_levels=1
-pop_stock={ oats=12, barley=4, dairy=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
-building_stock={ oats=40, barley=12, dairy=8, beef=4, pork=4, mutton=4 }
+pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
+building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 
 [defaults.crannog."1"]
 peasants=60
@@ -169,8 +169,8 @@ labourers=0
 farm_levels=3
 holdings_levels=0
 storehouse_levels=1
-pop_stock={ oats=12, barley=4, dairy=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
-building_stock={ oats=40, barley=12, dairy=8, beef=4, pork=4, mutton=4 }
+pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
+building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 [defaults.crannog."2"]
 peasants=120
 monks=0
@@ -178,8 +178,8 @@ labourers=0
 farm_levels=6
 holdings_levels=0
 storehouse_levels=1
-pop_stock={ oats=12, barley=4, dairy=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
-building_stock={ oats=40, barley=12, dairy=8, beef=4, pork=4, mutton=4 }
+pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
+building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 
 [places.armagh]
 culture="airgialla"
@@ -843,8 +843,8 @@ levels=[0, 1, 1]
 # One noble pop per place where a royal house lives (every place with a living noble figure in figures/ireland-768.toml; the
 # seats of locations-changes-r3). One pop per place for now: houses split pops when characters arrive (households-r4).
 # people: by the seat's size, 20 / 40 / 80 (size 1-3); a seat in a church settlement takes the court's own size, not the church's.
-# demesne_levels: noble-owned demesne (p1-noble-economy-r1; 1 per 20 nobles), each worked by 10 labourers (a labourer pop of the place's culture),
-# one noble owner covering 10 labourers as at the monasteries. Living space owned: the demesne's housing (rent-r1).
+# demesne_levels: noble-owned demesne (1 per 20 nobles); the placed methods determine its labourer household.
+# Living space owned: the demesne's housing (rent-r1).
 # dal_riatan: Dún Sobhairce is the Dál Riata stand-in seat but the place's culture is ulaid; the noble pop is dal_riatan.
 
 [nobles.aidne_seat]
@@ -853,7 +853,6 @@ culture="connachta"
 religion="christianity"
 people=20
 demesne_levels=1
-labourers=10
 
 [nobles.ailech]
 # Grianán Ailigh (cashel 3); 8 living noble figure(s)
@@ -861,7 +860,6 @@ culture="northern_ui_neill"
 religion="christianity"
 people=80
 demesne_levels=4
-labourers=40
 
 [nobles.armagh]
 # Ard Mhacha (monastery 4); 1 living noble figure(s)
@@ -869,7 +867,6 @@ culture="airgialla"
 religion="christianity"
 people=20
 demesne_levels=1
-labourers=10
 
 [nobles.bruree]
 # Brú Rí (ringfort 2); 4 living noble figure(s)
@@ -877,7 +874,6 @@ culture="mumu"
 religion="christianity"
 people=40
 demesne_levels=2
-labourers=20
 
 [nobles.cairpre_seat]
 # Cairpre Droma Cliab (ringfort 1); 2 living noble figure(s)
@@ -885,7 +881,6 @@ culture="northern_ui_neill"
 religion="christianity"
 people=20
 demesne_levels=1
-labourers=10
 
 [nobles.carraig_aille]
 # Carraig Aille (cashel 2; a client lord of the Eóganacht Áine); added by CK-370 (designer data r2): its court slot names a lord, his wife, a kinsman and three retainers
@@ -893,7 +888,6 @@ culture="mumu"
 religion="christianity"
 people=20
 demesne_levels=1
-labourers=10
 
 [nobles.cashel]
 # Caiseal (cashel 3); 3 living noble figure(s)
@@ -901,7 +895,6 @@ culture="mumu"
 religion="christianity"
 people=80
 demesne_levels=4
-labourers=40
 
 [nobles.ciarraige_seat]
 # Ciarraige Luachra (ringfort 1); 2 living noble figure(s)
@@ -909,7 +902,6 @@ culture="mumu"
 religion="christianity"
 people=20
 demesne_levels=1
-labourers=10
 
 [nobles.clogher]
 # Clochar (hillfort 2); 3 living noble figure(s)
@@ -917,7 +909,6 @@ culture="airgialla"
 religion="christianity"
 people=40
 demesne_levels=2
-labourers=20
 
 [nobles.corco_modruad]
 # Corco Modruad (ringfort 1); 1 living noble figure(s)
@@ -925,7 +916,6 @@ culture="connachta"
 religion="christianity"
 people=20
 demesne_levels=1
-labourers=10
 
 [nobles.downpatrick]
 # Dún Pádraig (monastery 2); 3 living noble figure(s)
@@ -933,7 +923,6 @@ culture="ulaid"
 religion="christianity"
 people=40
 demesne_levels=2
-labourers=20
 
 [nobles.dunseverick]
 # Dún Sobhairce (promontory_fort 1); 3 living noble figure(s)
@@ -941,7 +930,6 @@ culture="dal_riatan"
 religion="christianity"
 people=20
 demesne_levels=1
-labourers=10
 
 [nobles.ferns]
 # Fearna (monastery 3); 6 living noble figure(s)
@@ -949,7 +937,6 @@ culture="laigin"
 religion="christianity"
 people=40
 demesne_levels=2
-labourers=20
 
 [nobles.gowran]
 # Belach Gabráin (ringfort 2); 4 living noble figure(s)
@@ -957,7 +944,6 @@ culture="mumu"
 religion="christianity"
 people=40
 demesne_levels=2
-labourers=20
 
 [nobles.granard]
 # Gránard (ringfort 1); 3 living noble figure(s)
@@ -965,7 +951,6 @@ culture="mide_brega"
 religion="christianity"
 people=20
 demesne_levels=1
-labourers=10
 
 [nobles.knockainey]
 # Cnoc Áine (ceremonial_ground 2); 2 living noble figure(s)
@@ -973,7 +958,6 @@ culture="mumu"
 religion="christianity"
 people=40
 demesne_levels=2
-labourers=20
 
 [nobles.knowth]
 # Cnóbha (ringfort 2); 3 living noble figure(s)
@@ -981,7 +965,6 @@ culture="mide_brega"
 religion="christianity"
 people=40
 demesne_levels=2
-labourers=20
 
 [nobles.lagore]
 # Loch Gabhair (crannog 2); 6 living noble figure(s)
@@ -989,7 +972,6 @@ culture="mide_brega"
 religion="christianity"
 people=40
 demesne_levels=2
-labourers=20
 
 [nobles.locha_lein]
 # Loch Léin (ringfort 2); 4 living noble figure(s)
@@ -997,7 +979,6 @@ culture="mumu"
 religion="christianity"
 people=40
 demesne_levels=2
-labourers=20
 
 [nobles.loegaire_seat]
 # Cenél Lóegairi (ringfort 1); 3 living noble figure(s)
@@ -1005,7 +986,6 @@ culture="mide_brega"
 religion="christianity"
 people=20
 demesne_levels=1
-labourers=10
 
 [nobles.lyons_hill]
 # Liamhain (ceremonial_ground 2); 3 living noble figure(s)
@@ -1013,7 +993,6 @@ culture="laigin"
 religion="christianity"
 people=40
 demesne_levels=2
-labourers=20
 
 [nobles.moynagh]
 # Maigh nEach (crannog 1); 4 living noble figure(s)
@@ -1021,7 +1000,6 @@ culture="mide_brega"
 religion="christianity"
 people=20
 demesne_levels=1
-labourers=10
 
 [nobles.mullaghmast]
 # Maistiu (ringfort 2); 1 living noble figure(s)
@@ -1029,7 +1007,6 @@ culture="laigin"
 religion="christianity"
 people=40
 demesne_levels=2
-labourers=20
 
 [nobles.naas]
 # An Nás (ringfort 2); 1 living noble figure(s)
@@ -1037,7 +1014,6 @@ culture="laigin"
 religion="christianity"
 people=40
 demesne_levels=2
-labourers=20
 
 [nobles.raphoe]
 # Ráth Bhoth (monastery 1); 3 living noble figure(s)
@@ -1045,7 +1021,6 @@ culture="northern_ui_neill"
 religion="christianity"
 people=20
 demesne_levels=1
-labourers=10
 
 [nobles.rathangan]
 # Ráth Iomgháin (ringfort 2); 6 living noble figure(s)
@@ -1053,7 +1028,6 @@ culture="laigin"
 religion="christianity"
 people=40
 demesne_levels=2
-labourers=20
 
 [nobles.rathcroghan]
 # Ráth Cruachan (ceremonial_ground 3); 11 living noble figure(s)
@@ -1061,7 +1035,6 @@ culture="connachta"
 religion="christianity"
 people=80
 demesne_levels=4
-labourers=40
 
 [nobles.rathmore]
 # An Ráth Mhór (ringfort 2); 4 living noble figure(s)
@@ -1069,7 +1042,6 @@ culture="cruthin"
 religion="christianity"
 people=40
 demesne_levels=2
-labourers=20
 
 [nobles.tethbae_seat]
 # Ráth Ardachaidh (ringfort 1); 2 living noble figure(s)
@@ -1077,7 +1049,6 @@ culture="mide_brega"
 religion="christianity"
 people=20
 demesne_levels=1
-labourers=10
 
 [nobles.tir_amalgaid]
 # Tír Amalgaid (ringfort 2); 2 living noble figure(s)
@@ -1085,7 +1056,6 @@ culture="connachta"
 religion="christianity"
 people=40
 demesne_levels=2
-labourers=20
 
 [nobles.ui_echach_seat]
 # Cnoc Uí Echach (ringfort 1); 3 living noble figure(s)
@@ -1093,7 +1063,6 @@ culture="cruthin"
 religion="christianity"
 people=20
 demesne_levels=1
-labourers=10
 
 [nobles.ui_maine_seat]
 # Dún Imghain (ringfort 2); 5 living noble figure(s)
@@ -1101,7 +1070,6 @@ culture="connachta"
 religion="christianity"
 people=40
 demesne_levels=2
-labourers=20
 
 [nobles.uisneach]
 # Uisneach (ceremonial_ground 2); 9 living noble figure(s)
@@ -1109,7 +1077,6 @@ culture="mide_brega"
 religion="christianity"
 people=40
 demesne_levels=2
-labourers=20
 
 [nobles.uliathain_seat]
 # Uí Liatháin (ringfort 1); 1 living noble figure(s)
@@ -1117,4 +1084,3 @@ culture="mumu"
 religion="christianity"
 people=20
 demesne_levels=1
-labourers=10
