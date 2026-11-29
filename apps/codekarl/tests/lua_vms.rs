@@ -17,7 +17,7 @@ use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Command, ExitStatus, Stdio},
     thread,
     time::{Duration, Instant},
 };
@@ -832,24 +832,67 @@ fn a_print_blocked_inside_c_stdout_ends_the_process_with_status_3_and_gameplays_
     drop(reader);
 }
 
-#[test]
-fn output_left_in_the_c_stdout_buffer_blocks_the_owners_own_flush_and_the_exit_is_status_3() {
-    const FRAGMENT: &str = "BUFFERED-FRAGMENT";
+/// What `ui` and `gameplay` do after their `shutdown()` has put their marker (and, for `ui`, a fragment) in the process's C stdout
+/// buffer, in the blocked-flush runs below.
+#[derive(Clone, Copy)]
+enum Owners {
+    /// `shutdown()` returns, so the owner's own flush at the end of its stop is what blocks on the full pipe.
+    Flush,
+    /// `shutdown()` spins in a finalizer that nothing interrupts (as in the uninterruptible-VM test), so no owner ever reaches its flush.
+    NeverFlush,
+}
+
+/// What the child of a blocked-flush run did.
+struct Blocked {
+    fixture: Fixture,
+    wrote: bool,
+    status: Option<ExitStatus>,
+    /// Everything the reader got, the filler that kept the pipe full included.
+    output: String,
+}
+
+impl Blocked {
+    /// The output without the filler: the fragment, if it was delivered, and the log records.
+    fn tail(&self) -> &str {
+        self.output.trim_start_matches('x')
+    }
+}
+
+const FRAGMENT: &str = "BUFFERED-FRAGMENT";
+/// What an owner whose `shutdown()` never ends runs after its marker.
+const SPIN_IN_A_FINALIZER: &str = "  local garbage = setmetatable({}, {__gc = function() while true do end end})\n  garbage = nil\n  collectgarbage()\n  collectgarbage()\n";
+
+/// Runs the headless binary with both owners, `ui` having buffered `FRAGMENT` in the C stdout, and its stdout a pipe that is full.
+/// The reader starts to drain `drain_after` after `ui` has written its marker (zero: at once), and the run ends when the child does.
+///
+/// The C stdout buffer belongs to the process, not to an owner: whichever owner flushes first writes everything in it. So the fragment
+/// reaches the reader only if some owner's flush gets through the pipe before the process ends.
+fn blocked_flush_run(owners: Owners, stop_timeout: &str, drain_after: Duration) -> Blocked {
     let fixture = Fixture::new();
     let dir = &fixture.scratch.0;
+    let spin = match owners {
+        Owners::Flush => "",
+        Owners::NeverFlush => SPIN_IN_A_FINALIZER,
+    };
     let ui = fixture.script(
         "ui.lua",
         &format!(
-            "{LUA_HELPERS}\nio.stdout:setvbuf('full')\nfunction shutdown()\n  io.stdout:write('{FRAGMENT}')\n  touch({})\nend\n",
+            "{LUA_HELPERS}\nio.stdout:setvbuf('full')\nfunction shutdown()\n  io.stdout:write('{FRAGMENT}')\n  touch({})\n{spin}end\n",
             lua_path(&dir.join("ui_wrote"))
         ),
     );
-    let gameplay = fixture.script("gameplay.lua", &marker_script("", dir, "gameplay_shutdown"));
+    let gameplay = fixture.script(
+        "gameplay.lua",
+        &format!(
+            "{LUA_HELPERS}\nfunction shutdown()\n  touch({})\n{spin}end\n",
+            lua_path(&dir.join("gameplay_shutdown"))
+        ),
+    );
     let config = fixture.scratch.file(
         "config.toml",
         &config_text(
             &[("ui", &ui), ("gameplay", &gameplay)],
-            "[log]\nlevel = \"error\"\n[runtime]\nstop_timeout = 0.3\n",
+            &format!("[log]\nlevel = \"error\"\n[runtime]\nstop_timeout = {stop_timeout}\n"),
         ),
     );
     let (reader, writer) = full_pipe();
@@ -863,15 +906,13 @@ fn output_left_in_the_c_stdout_buffer_blocks_the_owners_own_flush_and_the_exit_i
     let mut child = spawn_locked(&spawn_guard(), &mut command).expect("the binary starts");
     drop(command);
     let give_up = Instant::now() + STALLED_DEADLINE;
-    // shutdown() returned without blocking: the bytes are in the C stdout buffer, since a write to the
-    // full pipe would have blocked. Nothing in the script can block after this marker (level "error"
-    // keeps `log.*` from queueing), so what holds the thread is the owner's own flush at the end.
+    // shutdown() returned without blocking: the bytes are in the C stdout buffer, since a write to the full pipe would have blocked.
+    // Nothing in the script can block after this marker (level "error" keeps `log.*` from queueing), so what holds an owner is its own
+    // flush at the end of its stop, or, for `NeverFlush`, the spin.
     let wrote = wait_for_file(&dir.join("ui_wrote"), STALLED_DEADLINE);
-    // Hold the pipe full until the stop phase is over: the owner's flush is still blocked, so `ui`
-    // misses its 0.3 s stop deadline. The final log flush gets 2 s, so draining after 1 s leaves time.
-    thread::sleep(Duration::from_secs(1));
-    // Now let the flush through: the fragment reaches the reader only because the owner flushed it, and
-    // the logger can write what it was holding, so the log flush is complete.
+    // Only a lower bound: the pipe stays full for at least this long after the stop began (the marker comes after the stop message), so
+    // a stop deadline shorter than this is missed whatever the load. A longer wait changes nothing but the run's length.
+    thread::sleep(drain_after);
     let drained = thread::spawn(move || {
         let mut bytes = Vec::new();
         let _ = fs::File::from(reader).read_to_end(&mut bytes);
@@ -891,14 +932,212 @@ fn output_left_in_the_c_stdout_buffer_blocks_the_owners_own_flush_and_the_exit_i
     let output = drained
         .join()
         .expect("the reader ends once the child has exited");
-    assert!(wrote, "ui's shutdown() never wrote its marker");
-    let status = status.expect("the child exited within its deadline and was not killed");
-    assert_eq!(status.code(), Some(3), "{status:?} {output:?}");
-    assert!(
-        output.contains(FRAGMENT),
-        "the owner's flush delivered the fragment: {output:?}"
+    Blocked {
+        fixture,
+        wrote,
+        status,
+        output,
+    }
+}
+
+#[test]
+fn output_left_in_the_c_stdout_buffer_blocks_the_owners_own_flush_and_the_exit_is_status_3() {
+    // The pipe is drained a second after the marker: after the 0.3 s stop deadline, which the blocked flushes miss, and well inside what
+    // the logger and its error grace allow, so the log can be written before the exit.
+    let run = blocked_flush_run(Owners::Flush, "0.3", Duration::from_secs(1));
+    assert!(run.wrote, "ui's shutdown() never wrote its marker");
+    let status = run
+        .status
+        .expect("the child exited within its deadline and was not killed");
+    // The bounded immediate exit: a process blocked in the C library's stdout flush cannot exit normally.
+    assert_eq!(status.code(), Some(3), "{status:?} {:?}", run.tail());
+    // Which owner's flush missed the deadline is not read from this run: with two owners and a shared C buffer either may block, and an
+    // incomplete logger flush gives status 3 too. The owner is charged by the run of `ui` alone below (status 3 with one owner to blame, and
+    // status 0 with nothing buffered); the log records that name the owners are not asserted here, since the reader may run after the
+    // logger's flush and error grace have ended (two seconds each), when the process has exited with its records unwritten, which the
+    // accepted runtime allows. The unblocked-stdout cases assert the records.
+    // The sibling's callback ran.
+    assert!(run.fixture.has("gameplay_shutdown"));
+    // Whether the fragment reached the reader is not asserted here. The drain frees the pipe for the logger and for the owners'
+    // flushes alike, and the process ends as soon as the logger is done, without waiting for an owner (the runtime's contract: the
+    // exit after a missed stop deadline is immediate), so which write completes first is a race of a few milliseconds. The two
+    // tests below fix the conditions under which delivery, or its absence, is certain.
+}
+
+/// What a run of `ui` alone, on a full pipe that nobody reads, did.
+struct Alone {
+    fixture: Fixture,
+    wrote: bool,
+    status: Option<ExitStatus>,
+    /// What the reader got, when it was started (`drain`): the filler and, if its own flush delivered it, the fragment.
+    output: String,
+}
+
+/// Runs the headless binary with the one owner `ui` (log level "error", so the logger holds no record while all is well) and its stdout a
+/// pipe that is full and, unless `drain`, never read until the child has ended. With `buffered`, `ui`'s `shutdown()` leaves `FRAGMENT` in
+/// the C stdout buffer, so that its own flush at the end of its stop writes into the full pipe. With `drain` the reader starts as soon as
+/// `ui` has buffered its fragment and the stop deadline is far off (the control that its own flush delivers it). Without it nothing
+/// depends on a reader or on the order of the log records: the evidence is the exit status of a process that has only one owner to blame.
+fn alone_run(buffered: bool, drain: bool) -> Alone {
+    let fixture = Fixture::new();
+    let dir = &fixture.scratch.0;
+    let buffer_it = if buffered {
+        format!("io.stdout:setvbuf('full')\n  io.stdout:write('{FRAGMENT}')\n")
+    } else {
+        String::new()
+    };
+    let ui = fixture.script(
+        "ui.lua",
+        &format!(
+            "{LUA_HELPERS}\nfunction shutdown()\n  {buffer_it}  touch({})\nend\n",
+            lua_path(&dir.join("ui_wrote"))
+        ),
     );
-    assert!(fixture.has("gameplay_shutdown"));
+    let config = fixture.scratch.file(
+        "config.toml",
+        &config_text(
+            &[("ui", &ui)],
+            &format!(
+                "[log]\nlevel = \"error\"\n[runtime]\nstop_timeout = {}\n",
+                if drain { "60" } else { "0.3" }
+            ),
+        ),
+    );
+    let (reader, writer) = full_pipe();
+    let mut command = Command::new(BINARY);
+    command
+        .arg("--config")
+        .arg(&config)
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(writer))
+        .stderr(Stdio::null());
+    let mut child = spawn_locked(&spawn_guard(), &mut command).expect("the binary starts");
+    drop(command);
+    let give_up = Instant::now() + STALLED_DEADLINE;
+    let wrote = wait_for_file(&dir.join("ui_wrote"), STALLED_DEADLINE);
+    // Not `drain.then(..)`: that would move the reader into a closure that is dropped unused, closing the pipe.
+    let (drained, unread) = if drain {
+        let reader = thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = fs::File::from(reader).read_to_end(&mut bytes);
+            String::from_utf8_lossy(&bytes).into_owned()
+        });
+        (Some(reader), None)
+    } else {
+        (None, Some(reader))
+    };
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("the child can be polled") {
+            break Some(status);
+        }
+        if Instant::now() >= give_up {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        thread::sleep(Duration::from_millis(5));
+    };
+    // Without `drain` the reader stayed open and unread all along (a closed one would fail the owner's write instead of blocking it).
+    drop(unread);
+    let output = drained.map_or_else(String::new, |reader| {
+        reader
+            .join()
+            .expect("the reader ends once the child has exited")
+    });
+    Alone {
+        fixture,
+        wrote,
+        status,
+        output,
+    }
+}
+
+/// The blocked flush charged to its owner, whatever the reader does: `ui` is the only owner, its `shutdown()` returned (the marker), the
+/// logger has no record to flush while all is well, and the exit has status 3, which then only an owner's missed stop gives. The only thing
+/// left to block `ui` after its marker is its own captured C flush into the full pipe. The control below, the same run with nothing
+/// buffered, ends cleanly with status 0.
+#[test]
+fn the_only_owner_whose_own_flush_blocks_on_a_full_pipe_misses_its_stop_and_the_exit_is_status_3() {
+    let run = alone_run(true, false);
+    assert!(run.wrote, "ui's shutdown() never wrote its marker");
+    let status = run
+        .status
+        .expect("the child exited within its deadline and was not killed");
+    assert_eq!(status.code(), Some(3), "{status:?}");
+    assert!(run.fixture.has("ui_wrote"));
+}
+
+/// The control of the case above: with nothing in the C stdout buffer `ui`'s flush writes nothing, so the same run on the same full pipe is
+/// a clean stop and the exit has status 0. The status 3 above is therefore the flush's, not the full pipe's or the logger's.
+#[test]
+fn the_same_owner_with_nothing_buffered_stops_cleanly_on_a_full_pipe_and_the_exit_is_status_0() {
+    let run = alone_run(false, false);
+    assert!(run.wrote, "ui's shutdown() never wrote its marker");
+    let status = run
+        .status
+        .expect("the child exited within its deadline and was not killed");
+    assert_eq!(status.code(), Some(0), "{status:?}");
+}
+
+/// The positive control of the single owner: released in time, `ui`'s own flush delivers its fragment and the stop is clean. There is no
+/// other owner to have flushed the shared buffer, so the fragment is the proof that `ui` attempted its own captured flush (blocked until
+/// the reader started, since the pipe was full when it buffered the fragment).
+#[test]
+fn the_only_owner_s_own_flush_delivers_its_fragment_once_the_pipe_is_read_and_the_exit_is_status_0()
+{
+    let run = alone_run(true, true);
+    assert!(run.wrote, "ui's shutdown() never wrote its marker");
+    let status = run
+        .status
+        .expect("the child exited within its deadline and was not killed");
+    assert_eq!(status.code(), Some(0), "{status:?}");
+    assert!(
+        run.output.trim_start_matches('x').contains(FRAGMENT),
+        "ui's own flush delivered the fragment: {:?}",
+        run.output.trim_start_matches('x')
+    );
+}
+
+/// The positive control: the same blocked flush, released in time. The reader drains as soon as the owner has buffered its fragment and
+/// the stop deadline is far off (60 is the greatest the configuration allows, and only a bound on a failure), so each owner finishes its
+/// flush, the stop completes, and the process ends by the normal exit, which waits for the owners: the fragment is delivered, always.
+#[test]
+fn a_blocked_c_stdout_flush_that_is_released_before_the_deadline_delivers_the_fragment_and_the_exit_is_0()
+ {
+    let run = blocked_flush_run(Owners::Flush, "60", Duration::ZERO);
+    assert!(run.wrote, "ui's shutdown() never wrote its marker");
+    let status = run
+        .status
+        .expect("the child exited within its deadline and was not killed");
+    assert_eq!(status.code(), Some(0), "{status:?} {:?}", run.tail());
+    assert!(
+        run.tail().contains(FRAGMENT),
+        "the owner's flush delivered the fragment: {:?}",
+        run.tail()
+    );
+    assert!(!run.tail().contains("missed its stop deadline"));
+    assert!(run.fixture.has("gameplay_shutdown"));
+}
+
+/// The ordering that made the test above fail under load, forced: no owner ever reaches its flush (each spins in a finalizer after its
+/// marker), so the process ends with status 3, whenever the drain runs, with the fragment never written. The exit
+/// does not wait for an owner (the runtime's contract), so a fragment that no flush has yet written is lost; the old test asserted
+/// its delivery and failed whenever the owners' flushes lost the race to the exit.
+#[test]
+fn owners_that_never_reach_their_flush_lose_the_fragment_and_the_exit_is_still_status_3() {
+    let run = blocked_flush_run(Owners::NeverFlush, "0.3", Duration::from_secs(1));
+    assert!(run.wrote, "ui's shutdown() never wrote its marker");
+    let status = run
+        .status
+        .expect("the child exited within its deadline and was not killed");
+    assert_eq!(status.code(), Some(3), "{status:?} {:?}", run.tail());
+    assert!(
+        !run.tail().contains(FRAGMENT),
+        "no flush ran, so nothing delivered the fragment: {:?}",
+        run.tail()
+    );
+    // The callback of the sibling ran before its owner spun.
+    assert!(run.fixture.has("gameplay_shutdown"));
 }
 
 // ---------------------------------------------------------------------------------------------
