@@ -195,6 +195,7 @@ mod tests {
 
     fn pop() -> PopView {
         PopView {
+            demography: crate::game::view::DemographyView::default(),
             jobs: Vec::new(),
             stock: Vec::new(),
             room_ml: 0,

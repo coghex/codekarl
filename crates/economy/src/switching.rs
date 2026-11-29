@@ -1753,6 +1753,13 @@ fn trim_jobs(
     Ok(())
 }
 
+struct SettlementContext<'a> {
+    trade: &'a mut super::trade::PlaceTrade,
+    place: &'a str,
+    when: ck_sim::GameTime,
+    seed: u64,
+}
+
 /// Replace a set of levels and rebuild the pooled jobs once for the complete move.
 #[expect(
     clippy::too_many_arguments,
@@ -1771,6 +1778,7 @@ fn replace_levels(
     month: u8,
     prices: &[u64],
     quality: u16,
+    settlement: Option<SettlementContext<'_>>,
 ) -> Result<(), DataError> {
     let old_working = super::working_method_levels(building)?;
     let target = def
@@ -1829,21 +1837,42 @@ fn replace_levels(
     building.method_levels = counts;
     let new_working = super::working_method_levels(building)?;
     rescale_carries_between(rules, building, def, &old_working, &new_working)?;
-    trim_and_rank_jobs_for_days(
-        rules,
-        prices,
-        pops,
-        building,
-        def,
-        building_index,
-        month,
-        u64::from(
-            ck_sim::days_in_month(year.max(1), month)
-                .map_err(|error| missing_data("employment.month".into(), &error.to_string()))?,
-        ),
-        quality,
-        None,
-    )?;
+    if let Some(context) = settlement.filter(|_| {
+        pops.iter()
+            .any(|pop| !pop.disease_state.diseases.is_empty())
+    }) {
+        settle_sex_jobs(
+            rules,
+            prices,
+            pops,
+            building,
+            context.trade,
+            def,
+            building_index,
+            context.place,
+            context.when,
+            context.seed,
+            month,
+            quality,
+            None,
+        )?;
+    } else {
+        trim_and_rank_jobs_for_days(
+            rules,
+            prices,
+            pops,
+            building,
+            def,
+            building_index,
+            month,
+            u64::from(
+                ck_sim::days_in_month(year.max(1), month)
+                    .map_err(|error| missing_data("employment.month".into(), &error.to_string()))?,
+            ),
+            quality,
+            None,
+        )?;
+    }
     let (suitability, grazing) = derive_level_sums(rules, def, &building.level_records)?;
     building.method_suitability = suitability;
     building.herd_grazing_sums = grazing;
@@ -1866,9 +1895,12 @@ fn candidate_for_move(
     year: u16,
     month: u8,
     quality: u16,
+    when: ck_sim::GameTime,
+    seed: u64,
 ) -> Result<BuildingState, DataError> {
     let mut exact = building.clone();
     let mut pops = place.pops.clone();
+    let mut trade = place.trade.clone();
     replace_levels(
         rules,
         &mut pops,
@@ -1882,6 +1914,12 @@ fn candidate_for_move(
         month,
         &place.prices_milli,
         quality,
+        Some(SettlementContext {
+            trade: &mut trade,
+            place: &place.id,
+            when,
+            seed,
+        }),
     )?;
     Ok(exact)
 }
@@ -2343,6 +2381,8 @@ fn look_capacity(
     prices: &[u64],
     jobs: &BTreeMap<String, u64>,
     free: u64,
+    when: ck_sim::GameTime,
+    seed: u64,
     reuse_candidates: bool,
     shared: Option<&PlaceLookContext>,
 ) -> Result<Look, DataError> {
@@ -2548,6 +2588,8 @@ fn look_capacity(
                         year.unwrap_or(1).max(1),
                         month,
                         quality,
+                        when,
+                        seed,
                     )?)
                 }
             };
@@ -2753,6 +2795,38 @@ pub fn look_in_year(
     prices: &[u64],
     jobs: &BTreeMap<String, u64>,
 ) -> Result<Look, DataError> {
+    look_in_year_seeded(
+        rules,
+        place,
+        land,
+        building_index,
+        month,
+        year,
+        prices,
+        jobs,
+        0,
+    )
+}
+
+/// Forecast a switch with the master seed used for its dated settlement.
+///
+/// # Errors
+/// Returns a data error for invalid inputs or missing rule definitions.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Each alternative follows the score and settlement at a stated moment."
+)]
+pub fn look_in_year_seeded(
+    rules: &Rules,
+    place: &PlaceState,
+    land: &LandCounts,
+    building_index: usize,
+    month: u8,
+    year: Option<u16>,
+    prices: &[u64],
+    jobs: &BTreeMap<String, u64>,
+    seed: u64,
+) -> Result<Look, DataError> {
     look_in_year_with_context(
         rules,
         place,
@@ -2762,14 +2836,15 @@ pub fn look_in_year(
         year,
         prices,
         jobs,
+        seed,
         None,
     )
 }
 
 #[expect(
-    clippy::too_many_lines,
     clippy::too_many_arguments,
-    reason = "Each alternative uses one frozen place and the contract's scoring terms."
+    clippy::too_many_lines,
+    reason = "The look carries the seeded settlement and shared place snapshot."
 )]
 fn look_in_year_with_context(
     rules: &Rules,
@@ -2780,11 +2855,19 @@ fn look_in_year_with_context(
     year: Option<u16>,
     prices: &[u64],
     jobs: &BTreeMap<String, u64>,
+    seed: u64,
     shared: Option<&PlaceLookContext>,
 ) -> Result<Look, DataError> {
     if !(1..=12).contains(&month) || prices.len() != rules.goods.len() {
         return Err(missing_data("look".into(), "invalid month or prices"));
     }
+    let when = ck_sim::GameTime::from_date(Date {
+        year: year.unwrap_or(1),
+        month,
+        day: 1,
+        hour: 12,
+    })
+    .map_err(|_| missing_data("look".into(), "invalid settlement date"))?;
     let building = place
         .buildings
         .get(building_index)
@@ -2808,6 +2891,8 @@ fn look_in_year_with_context(
             prices,
             jobs,
             free,
+            when,
+            seed,
             true,
             shared,
         );
@@ -2901,6 +2986,8 @@ fn look_in_year_with_context(
                 year.unwrap_or(1).max(1),
                 month,
                 quality,
+                when,
+                seed,
             )?;
             let new = output(
                 rules,
@@ -3058,6 +3145,7 @@ fn make_move(
     month: u8,
     quality: u16,
     ledger: &mut super::PlaceProductionLedger,
+    seed: u64,
 ) -> Result<(), DataError> {
     let def = definition(rules, &place.buildings[building_index])?;
     let target = &def.methods[entry.method];
@@ -3067,6 +3155,13 @@ fn make_move(
         grounds: vec![entry.ground.clone()],
     };
     let plan = entry.plan.as_ref().unwrap_or(&fallback);
+    let when = ck_sim::GameTime::from_date(Date {
+        year,
+        month,
+        day: 1,
+        hour: 12,
+    })
+    .map_err(|_| missing_data("switch.date".into(), "invalid settlement date"))?;
     replace_levels(
         rules,
         &mut place.pops,
@@ -3080,6 +3175,12 @@ fn make_move(
         month,
         &place.prices_milli,
         quality,
+        Some(SettlementContext {
+            trade: &mut place.trade,
+            place: &place.id,
+            when,
+            seed,
+        }),
     )?;
     let (_, gone, founders, dead) = switching_heads_for(
         rules,
@@ -3180,6 +3281,7 @@ pub(super) fn run_place_switches(
     date: Date,
     _prices: &[u64],
     ledger: &mut super::PlaceProductionLedger,
+    seed: u64,
 ) -> Result<(), DataError> {
     for building_index in 0..place.buildings.len() {
         let Some(plan) = place.buildings[building_index].planned_move.take() else {
@@ -3262,6 +3364,7 @@ pub(super) fn run_place_switches(
             date.month,
             mean_fertility(land)?,
             ledger,
+            seed,
         )?;
     }
     Ok(())
@@ -3288,6 +3391,7 @@ pub(super) fn plan_place_switches(
     place: &mut PlaceState,
     land: &LandCounts,
     date: Date,
+    seed: u64,
 ) -> Result<(), DataError> {
     let (forecast_year, forecast_month) = forecast_start(date)?;
     let jobs = BTreeMap::new();
@@ -3332,6 +3436,7 @@ pub(super) fn plan_place_switches(
             Some(forecast_year),
             &prices,
             &jobs,
+            seed,
             shared.as_ref(),
         )?;
         if let Some(answer) = result.answer {
@@ -4157,7 +4262,7 @@ mod fraction_tests {
     ) -> Result<(), DataError> {
         let def = definition(rules, &place.buildings[index])?;
         test_offers(def, &mut place.buildings[index]);
-        make_move(rules, place, index, entry, year, month, quality, ledger)
+        make_move(rules, place, index, entry, year, month, quality, ledger, 0)
     }
 
     fn fixture(annual: u64, good: &str) -> (Rules, PlaceState) {
@@ -4254,6 +4359,8 @@ mod fraction_tests {
                 let mut method = base.clone();
                 method.id = id.into();
                 method.jobs = vec![super::super::ProductionJob {
+                    sex_max: None,
+                    sex_target: None,
                     id: id.into(),
                     places: 1,
                     pop_types: vec!["peasant".into()],
@@ -4291,6 +4398,49 @@ mod fraction_tests {
     }
 
     #[test]
+    fn released_sex_jobs_use_the_frozen_recipe_forecast_for_ranking() {
+        use super::super::population::Sex;
+        let (rules, mut place, def) = ranked_transfer_fixture();
+        place.pops[0].workers = 1;
+        let prices = place.prices_milli.clone();
+        let mut fresh = place.buildings[0].clone();
+        let mut frozen = fresh.clone();
+        offer_released(
+            &rules,
+            &prices,
+            &place.pops,
+            &mut fresh,
+            &def,
+            1,
+            31,
+            1000,
+            vec![(0, Sex::Man)],
+            None,
+        )
+        .unwrap();
+        let forecast = vec![
+            num_rational::BigRational::from_integer(0.into()),
+            num_rational::BigRational::from_integer(1_000_000_000_000_i64.into()),
+            num_rational::BigRational::from_integer(0.into()),
+        ];
+        offer_released(
+            &rules,
+            &prices,
+            &place.pops,
+            &mut frozen,
+            &def,
+            1,
+            31,
+            1000,
+            vec![(0, Sex::Man)],
+            Some(&forecast),
+        )
+        .unwrap();
+        assert_eq!(fresh.employment[0].jobs.get("high"), Some(&1));
+        assert_eq!(frozen.employment[0].jobs.get("middle"), Some(&1));
+    }
+
+    #[test]
     fn placement_moves_the_lowest_ranked_source_first() {
         let (rules, mut place, def) = ranked_transfer_fixture();
         place.buildings[0].employment[0]
@@ -4316,6 +4466,7 @@ mod fraction_tests {
             0,
             1,
             1000,
+            &[],
         )
         .unwrap();
         assert_eq!(
@@ -4323,6 +4474,308 @@ mod fraction_tests {
             Some(&1)
         );
         assert_eq!(place.buildings[0].employment[1].jobs.get("high"), Some(&1));
+    }
+
+    #[test]
+    fn placement_keeps_held_workers_and_respects_the_destination_sex_limit() {
+        use super::super::{SexCounts, SexShares, population::Sex};
+        let (rules, mut place, mut def) = ranked_transfer_fixture();
+        def.methods[0].jobs[0].sex_max = Some(SexShares {
+            men: 0,
+            women: 1000,
+        });
+        let entry = &mut place.buildings[0].employment[0];
+        assert!(entry.add_sex_job("low", Sex::Man, 1));
+        assert!(entry.add_sex_job("low", Sex::Woman, 2));
+        place.pops[0].workers = 3;
+        place.pops[0].employment[0] = entry.clone();
+        let held = vec![BTreeMap::from([(
+            "low".into(),
+            SexCounts { men: 0, women: 1 },
+        )])];
+        place_internal(
+            &rules,
+            &place.prices_milli,
+            &mut place.pops,
+            &mut place.buildings[0],
+            &def,
+            0,
+            1,
+            1000,
+            &held,
+        )
+        .unwrap();
+        let entry = &place.buildings[0].employment[0];
+        assert_eq!(entry.sex_jobs["high"], SexCounts { men: 0, women: 1 });
+        assert_eq!(entry.sex_jobs["middle"], SexCounts { men: 1, women: 0 });
+        assert_eq!(entry.sex_jobs["low"], SexCounts { men: 0, women: 1 });
+        assert!(entry.sex_totals_valid());
+        assert_eq!(place.pops[0].employment[0], *entry);
+        let mut invalid = place.buildings[0].clone();
+        invalid.employment[0].sex_jobs.clear();
+        let pools = building_job_pools(&def, &invalid.method_levels).unwrap();
+        let high = pools.iter().find(|pool| pool.job.id == "high").unwrap();
+        assert!(transfer_sex(&invalid, "low", high, 0, &[], true).is_err());
+    }
+
+    #[test]
+    fn switch_settlement_keeps_sex_rosters_and_offers_released_workers_places() {
+        use super::super::population::Sex;
+        let (rules, mut place, def) = ranked_transfer_fixture();
+        assert!(place.buildings[0].employment[0].add_sex_job("low", Sex::Man, 2));
+        assert!(place.buildings[0].employment[1].add_sex_job("low", Sex::Woman, 1));
+        place.pops[0].workers = 2;
+        place.pops[1].workers = 1;
+        let when = ck_sim::GameTime::from_date(Date {
+            year: 768,
+            month: 1,
+            day: 1,
+            hour: 12,
+        })
+        .unwrap();
+        settle_sex_jobs(
+            &rules,
+            &place.prices_milli,
+            &mut place.pops,
+            &mut place.buildings[0],
+            &mut place.trade,
+            &def,
+            0,
+            &place.id,
+            when,
+            42,
+            1,
+            1000,
+            None,
+        )
+        .unwrap();
+        assert!(
+            place.buildings[0]
+                .employment
+                .iter()
+                .all(super::super::Employment::sex_totals_valid)
+        );
+        assert_eq!(
+            place.buildings[0]
+                .employment
+                .iter()
+                .map(|entry| entry.workers)
+                .sum::<u64>(),
+            3
+        );
+        assert_eq!(
+            place.buildings[0]
+                .employment
+                .iter()
+                .map(|entry| entry.jobs.get("low").copied().unwrap_or(0))
+                .sum::<u64>(),
+            1
+        );
+        for (pop, entry) in place.pops.iter().zip(&place.buildings[0].employment) {
+            assert_eq!(&pop.employment[0], entry);
+        }
+    }
+
+    #[test]
+    fn switch_settlement_flags_the_newest_held_place_before_a_home_worker() {
+        use super::super::{
+            away::AwayRow,
+            population::Sex,
+            trade::{Hands, Job, JobKind},
+        };
+        let (rules, mut place, mut def) = ranked_transfer_fixture();
+        def.methods[2].jobs[0].places = 2;
+        assert!(place.buildings[0].employment[0].add_sex_job("low", Sex::Man, 3));
+        place.pops[0].workers = 3;
+        for started in [10, 20] {
+            let row = AwayRow {
+                building: Some(0),
+                job: Some("low".into()),
+                sex: Sex::Man,
+                count: 1,
+                flagged: 0,
+                disease: BTreeMap::new(),
+                conditions: BTreeMap::new(),
+                plague: [1, 0, 0, 0],
+            };
+            place.trade.jobs.push(Job {
+                number: started,
+                pop: 0,
+                kind: JobKind::Held { origin: vec![] },
+                made: started,
+                need_goods: vec![],
+                need_animals: vec![],
+                stock: vec![],
+                animals: vec![],
+                fleece: BTreeMap::new(),
+                hands: Some(Hands {
+                    pop: 0,
+                    count: 1,
+                    by_building: vec![(0, 1)],
+                    rows: vec![row],
+                    started,
+                    done: 100,
+                    paid: vec![],
+                }),
+                given_up: None,
+            });
+        }
+        let when = ck_sim::GameTime::from_date(Date {
+            year: 768,
+            month: 1,
+            day: 1,
+            hour: 12,
+        })
+        .unwrap();
+        settle_sex_jobs(
+            &rules,
+            &place.prices_milli,
+            &mut place.pops,
+            &mut place.buildings[0],
+            &mut place.trade,
+            &def,
+            0,
+            &place.id,
+            when,
+            42,
+            1,
+            1000,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            place.trade.jobs[0].hands.as_ref().unwrap().rows[0].flagged,
+            0
+        );
+        assert_eq!(
+            place.trade.jobs[1].hands.as_ref().unwrap().rows[0].flagged,
+            1
+        );
+        assert_eq!(place.buildings[0].employment[0].sex_jobs["low"].men, 2);
+    }
+
+    #[test]
+    fn flagged_returns_try_ranked_jobs_with_the_returning_sex() {
+        use super::super::{SexShares, away::AwayRow, population::Sex};
+        let (mut rules, mut place, _) = ranked_transfer_fixture();
+        let farm = rules
+            .buildings
+            .iter_mut()
+            .find(|def| def.id == "farm")
+            .unwrap();
+        farm.methods[0].jobs[0].sex_max = Some(SexShares {
+            men: 0,
+            women: 1000,
+        });
+        for pop in &mut place.pops {
+            pop.employment[0] = super::super::Employment::default();
+        }
+        let row = |sex, flagged| AwayRow {
+            building: Some(0),
+            job: Some("low".into()),
+            sex,
+            count: 1,
+            flagged,
+            disease: BTreeMap::new(),
+            conditions: BTreeMap::new(),
+            plague: [1, 0, 0, 0],
+        };
+        offer_flagged_returns(
+            &rules,
+            &mut place,
+            0,
+            &[row(Sex::Man, 1), row(Sex::Woman, 1), row(Sex::Man, 0)],
+            1,
+            1000,
+            ck_sim::GameTime::from_date(Date {
+                year: 768,
+                month: 1,
+                day: 1,
+                hour: 12,
+            })
+            .unwrap()
+            .hours(),
+        )
+        .unwrap();
+        let entry = &place.buildings[0].employment[0];
+        assert_eq!(entry.sex_jobs["middle"].men, 1);
+        assert_eq!(entry.sex_jobs["high"].women, 1);
+        assert_eq!(entry.workers, 2);
+        assert_eq!(entry, &place.pops[0].employment[0]);
+    }
+
+    #[test]
+    fn completed_build_offers_its_flagged_hands_another_job() {
+        use super::super::{
+            away::AwayRow,
+            population::Sex,
+            trade::{Hands, Job, JobKind},
+        };
+        let (rules, mut place, _) = ranked_transfer_fixture();
+        for pop in &mut place.pops {
+            pop.employment[0] = super::super::Employment::default();
+        }
+        let date = Date {
+            year: 768,
+            month: 1,
+            day: 1,
+            hour: 2,
+        };
+        let now = ck_sim::GameTime::from_date(date).unwrap().hours();
+        place.trade.jobs.push(Job {
+            number: 1,
+            pop: 0,
+            kind: JobKind::Build {
+                vehicle: 0,
+                trip: None,
+            },
+            made: now - 1,
+            need_goods: vec![],
+            need_animals: vec![],
+            stock: vec![],
+            animals: vec![],
+            fleece: BTreeMap::new(),
+            hands: Some(Hands {
+                pop: 0,
+                count: 1,
+                by_building: vec![(0, 1)],
+                rows: vec![AwayRow {
+                    building: Some(0),
+                    job: Some("low".into()),
+                    sex: Sex::Woman,
+                    count: 1,
+                    flagged: 1,
+                    disease: BTreeMap::new(),
+                    conditions: BTreeMap::new(),
+                    plague: [1, 0, 0, 0],
+                }],
+                started: now - 1,
+                done: now,
+                paid: vec![],
+            }),
+            given_up: None,
+        });
+        let id = place.id.clone();
+        let mut state = super::super::EconomyState {
+            next_pop_serial: 1,
+            provisional_opening: false,
+            places: vec![place],
+            trade: super::super::TradeCounters::default(),
+        };
+        super::super::run_trade_hour_with_quality(
+            &rules,
+            &mut state,
+            date,
+            &BTreeMap::from([(id, 1000)]),
+        )
+        .unwrap();
+        let place = &state.places[0];
+        assert_eq!(place.buildings[0].employment[0].sex_jobs["high"].women, 1);
+        assert_eq!(
+            place.pops[0].employment[0],
+            place.buildings[0].employment[0]
+        );
+        assert!(place.trade.jobs.is_empty());
     }
 
     #[test]
@@ -4360,6 +4813,7 @@ mod fraction_tests {
             0,
             1,
             1000,
+            &[],
         )
         .unwrap();
         assert_eq!(place.buildings[0].employment[0].jobs.get("low"), Some(&1));
@@ -4399,6 +4853,7 @@ mod fraction_tests {
             0,
             1,
             1000,
+            &[],
         )
         .unwrap();
         assert_eq!(
@@ -4455,6 +4910,8 @@ mod fraction_tests {
             .unwrap();
         let mut top = def.methods[0].clone();
         top.jobs = vec![super::super::ProductionJob {
+            sex_max: None,
+            sex_target: None,
             id: "top".into(),
             places: 1,
             pop_types: vec!["peasant".into()],
@@ -4572,6 +5029,8 @@ mod fraction_tests {
             .unwrap();
         let mut a = def.methods[0].clone();
         a.jobs = vec![super::super::ProductionJob {
+            sex_max: None,
+            sex_target: None,
             id: "a".into(),
             places: 2,
             pop_types: vec!["peasant".into()],
@@ -4629,6 +5088,7 @@ mod fraction_tests {
             0,
             1,
             1000,
+            &[],
         )
         .unwrap();
         assert_eq!(
@@ -4659,6 +5119,8 @@ mod fraction_tests {
         let base = def.methods[0].clone();
         let mut manager = base.clone();
         manager.jobs = vec![super::super::ProductionJob {
+            sex_max: None,
+            sex_target: None,
             id: "manager".into(),
             places: 1,
             pop_types: vec!["noble".into()],
@@ -4667,6 +5129,8 @@ mod fraction_tests {
         }];
         let mut maker = base.clone();
         maker.jobs = vec![super::super::ProductionJob {
+            sex_max: None,
+            sex_target: None,
             id: "maker".into(),
             places: 1,
             pop_types: vec!["peasant".into()],
@@ -4713,6 +5177,7 @@ mod fraction_tests {
             0,
             1,
             1000,
+            &[],
         )
         .unwrap();
         assert_eq!(place.buildings[0].employment[0].jobs.get("maker"), Some(&1));
@@ -4935,6 +5400,8 @@ mod fraction_tests {
             .unwrap();
         def.methods.truncate(2);
         let job = crate::ProductionJob {
+            sex_max: None,
+            sex_target: None,
             id: "maker".into(),
             places: 5,
             pop_types: vec!["peasant".into()],
@@ -4959,6 +5426,7 @@ mod fraction_tests {
         }
         place.pops[0].workers = 5;
         let entry = crate::Employment {
+            sex_jobs: BTreeMap::new(),
             workers: 5,
             jobs: BTreeMap::from([("maker".into(), 5)]),
         };
@@ -4986,6 +5454,129 @@ mod fraction_tests {
     }
 
     #[test]
+    fn switch_forecast_and_commit_share_the_seeded_sex_settlement() {
+        use super::super::{
+            SexCounts, SexShares,
+            disease::{DiseaseCell, DiseaseTrack},
+        };
+        let (mut rules, mut place, _, prices) = capacity_review_fixture();
+        let def = rules
+            .buildings
+            .iter_mut()
+            .find(|def| def.id == "farm")
+            .unwrap();
+        for method in &mut def.methods {
+            method.jobs[0].sex_target = Some(SexShares {
+                men: 500,
+                women: 500,
+            });
+        }
+        let def = def.clone();
+        let entry = &mut place.buildings[0].employment[0];
+        entry
+            .sex_jobs
+            .insert("maker".into(), SexCounts { men: 3, women: 2 });
+        place.pops[0].employment[0] = entry.clone();
+        place.pops[0].disease_state.diseases.insert(
+            "marker".into(),
+            DiseaseTrack {
+                introduction_ppm: 0,
+                cells: std::array::from_fn(|_| DiseaseCell::default()),
+            },
+        );
+        test_offers(&def, &mut place.buildings[0]);
+        let when = ck_sim::GameTime::from_date(Date {
+            year: 768,
+            month: 5,
+            day: 1,
+            hour: 12,
+        })
+        .unwrap();
+        let forecast = candidate_for_move(
+            &rules,
+            &place,
+            &place.buildings[0],
+            &def,
+            0,
+            &[0],
+            1,
+            &[None],
+            768,
+            5,
+            1000,
+            when,
+            42,
+        )
+        .unwrap();
+        let mut actual = place.clone();
+        replace_levels(
+            &rules,
+            &mut actual.pops,
+            &mut actual.buildings[0],
+            &def,
+            0,
+            &[0],
+            1,
+            &[None],
+            768,
+            5,
+            &prices,
+            1000,
+            Some(SettlementContext {
+                trade: &mut actual.trade,
+                place: &actual.id,
+                when,
+                seed: 42,
+            }),
+        )
+        .unwrap();
+        assert_eq!(forecast.employment, actual.buildings[0].employment);
+        assert!(
+            forecast
+                .employment
+                .iter()
+                .all(super::super::Employment::sex_totals_valid)
+        );
+    }
+
+    #[test]
+    fn nunnery_does_not_look_in_play_even_when_it_has_free_capacity() {
+        let (mut rules, mut place, land, _prices) = capacity_review_fixture();
+        let def = rules
+            .buildings
+            .iter_mut()
+            .find(|building| building.id == "farm")
+            .unwrap();
+        def.id = "nunnery".into();
+        place.buildings[0].kind = "nunnery".into();
+        place.buildings[0].units += 5;
+        assert!(free_capacity(def, &place.buildings[0]).unwrap() > 0);
+        let before = place.clone();
+        let mut ledger = super::super::PlaceProductionLedger::new(
+            &place.id,
+            rules.goods.len(),
+            rules.herd_species.len(),
+        );
+        // Empty prices would make an attempted look fail; skipping is therefore observed, not merely a no-op move.
+        run_place_switches(
+            &rules,
+            &mut place,
+            &land,
+            Date {
+                year: 768,
+                month: 5,
+                day: 1,
+                hour: 12,
+            },
+            &[],
+            &mut ledger,
+            42,
+        )
+        .unwrap();
+        assert_eq!(place, before);
+    }
+
+    #[test]
     fn shared_place_look_matches_fresh_context_before_and_after_a_move() {
         let (rules, mut place, land, prices) = capacity_review_fixture();
         let def = definition(&rules, &place.buildings[0]).unwrap();
@@ -5003,6 +5594,7 @@ mod fraction_tests {
             Some(768),
             &prices,
             &jobs,
+            0,
             Some(&context),
         )
         .unwrap();
@@ -5026,6 +5618,7 @@ mod fraction_tests {
             Some(768),
             &prices,
             &jobs,
+            0,
             Some(&rebuilt),
         )
         .unwrap();
@@ -5073,6 +5666,14 @@ mod fraction_tests {
             &prices,
             &jobs,
             free,
+            ck_sim::GameTime::from_date(Date {
+                year: 768,
+                month: 5,
+                day: 1,
+                hour: 12,
+            })
+            .unwrap(),
+            0,
             true,
             None,
         )
@@ -5087,6 +5688,14 @@ mod fraction_tests {
             &prices,
             &jobs,
             free,
+            ck_sim::GameTime::from_date(Date {
+                year: 768,
+                month: 5,
+                day: 1,
+                hour: 12,
+            })
+            .unwrap(),
+            0,
             false,
             None,
         )
@@ -5150,6 +5759,14 @@ mod fraction_tests {
             &prices,
             &jobs,
             free,
+            ck_sim::GameTime::from_date(Date {
+                year: 768,
+                month: 5,
+                day: 1,
+                hour: 12,
+            })
+            .unwrap(),
+            0,
             true,
             None,
         )
@@ -5164,6 +5781,14 @@ mod fraction_tests {
             &prices,
             &jobs,
             free,
+            ck_sim::GameTime::from_date(Date {
+                year: 768,
+                month: 5,
+                day: 1,
+                hour: 12,
+            })
+            .unwrap(),
+            0,
             false,
             None,
         )
@@ -5380,6 +6005,7 @@ mod fraction_tests {
             5,
             &prices,
             1000,
+            None,
         )
         .unwrap();
         assert!(building.level_records.iter().any(|record| record.paused));
@@ -5748,6 +6374,7 @@ mod fraction_tests {
         assert_eq!(building.production_carries[0][oats], 50_000_000_000);
         let state = crate::EconomyState {
             next_pop_serial: 1,
+            provisional_opening: false,
             places: vec![place],
             trade: crate::TradeCounters::default(),
         };
@@ -5942,6 +6569,8 @@ mod fraction_tests {
         def.herds.clear();
         def.methods.truncate(2);
         let job = crate::ProductionJob {
+            sex_max: None,
+            sex_target: None,
             id: "maker".into(),
             places: 1,
             pop_types: vec!["peasant".into()],
@@ -5964,6 +6593,7 @@ mod fraction_tests {
         }
         place.pops[0].workers = 1;
         let mut entry = crate::Employment {
+            sex_jobs: BTreeMap::new(),
             workers: 1,
             ..crate::Employment::default()
         };
@@ -6270,6 +6900,7 @@ mod fraction_tests {
             },
             &prices,
             &mut ledger,
+            0,
         )
         .unwrap();
         assert_eq!(place.buildings[0].method_levels, vec![1]);
@@ -6284,6 +6915,7 @@ mod fraction_tests {
             places: vec![place],
             trade: super::super::TradeCounters::default(),
             next_pop_serial: 1,
+            provisional_opening: false,
         };
         super::super::run_monthly_production(
             &rules,
@@ -6324,6 +6956,8 @@ mod fraction_tests {
             .unwrap();
         def.methods.truncate(2);
         let job = crate::ProductionJob {
+            sex_max: None,
+            sex_target: None,
             id: "maker".into(),
             places: 2,
             pop_types: vec!["peasant".into()],
@@ -6344,6 +6978,7 @@ mod fraction_tests {
         for (index, workers) in [(0, 2), (1, 1)] {
             place.pops[index].workers = workers;
             place.pops[index].employment[0] = crate::Employment {
+                sex_jobs: BTreeMap::new(),
                 workers,
                 jobs: BTreeMap::from([("maker".into(), workers)]),
             };
@@ -6387,6 +7022,7 @@ mod fraction_tests {
             5,
             &place.prices_milli,
             1000,
+            None,
         )
         .unwrap();
         let expected_herds =
@@ -6477,6 +7113,8 @@ mod fraction_tests {
             .unwrap()
             .clone();
         let job = |id: &str, manager| crate::ProductionJob {
+            sex_max: None,
+            sex_target: None,
             id: id.into(),
             places: 1,
             pop_types: vec!["peasant".into()],
@@ -6542,6 +7180,7 @@ mod fraction_tests {
             5,
             &place.prices_milli,
             1000,
+            None,
         )
         .unwrap();
         let building = &place.buildings[0];
@@ -7606,12 +8245,99 @@ mod switch_step_tests {
             hour: 12,
         };
         assert!(look_on_day(LookCadence::Winter, "place19", 0, decision).unwrap());
-        plan_place_switches(&rules, place, &land, decision).unwrap();
+        plan_place_switches(&rules, place, &land, decision, 0).unwrap();
         assert_eq!(place.buildings[0].level_records[0].method, 0);
         assert!(place.buildings[0].planned_move.is_some());
         apply_plans(&rules, &mut state, &land, on(12, YEAR), 1);
         assert_eq!(methods(&state, 0), vec![2]);
         assert!(state.places[0].buildings[0].planned_move.is_none());
+    }
+
+    #[test]
+    fn joint_daily_path_plans_a_farm_move_on_its_winter_day() {
+        let (mut rules, mut state, land) = march();
+        let def = rules
+            .buildings
+            .iter_mut()
+            .find(|def| def.id == "farm")
+            .unwrap();
+        def.look = LookCadence::Winter;
+        let place = &mut state.places[0];
+        place.id = "place19".into();
+        place.month_opening_prices_milli = vec![1; rules.goods.len()];
+        place.prices_milli = vec![1; rules.goods.len()];
+        place.price_drift_carries = vec![0; rules.goods.len()];
+        for method in &def.methods {
+            for job in &method.jobs {
+                place.buildings[0]
+                    .wage_offers
+                    .entry(job.id.clone())
+                    .or_insert(0);
+            }
+        }
+        for pop in &mut place.pops {
+            pop.employment.truncate(place.buildings.len());
+        }
+        crate::tests::prepare_test_people(place);
+        let cells = place
+            .pops
+            .iter()
+            .map(|pop| pop.cells.clone())
+            .collect::<Vec<_>>();
+        let states = crate::disease::seed_place(
+            &rules.diseases.disease,
+            &cells,
+            &mut ck_sim::Stream::new(0, "disease.place", ck_sim::GameTime::from_hours(0)),
+            false,
+        )
+        .unwrap();
+        for (pop, disease) in place.pops.iter_mut().zip(states) {
+            pop.disease_state = disease;
+        }
+        for pop in &mut place.pops {
+            pop.consumption.pantry_hunger_centi = vec![0; rules.goods.len()];
+            pop.consumption.ticking_carries = vec![0; rules.goods.len()];
+        }
+        let id = place.id.clone();
+        let named = BTreeMap::from([(
+            id.clone(),
+            vec![crate::population::Population::default(); place.pops.len()],
+        )]);
+        let shelter = BTreeMap::from([(id.clone(), 0)]);
+        let neighbours = BTreeMap::from([(id.clone(), Vec::new())]);
+        let lands = BTreeMap::from([(id, land)]);
+        let empty = BTreeMap::new();
+        let date = Date {
+            year: YEAR,
+            month: 11,
+            day: 14,
+            hour: 12,
+        };
+        assert!(look_on_day(LookCadence::Winter, "place19", 0, date).unwrap());
+        crate::run_joint_daily_economy(
+            &rules,
+            &mut state,
+            date,
+            &crate::JointDailyInputs {
+                named: &named,
+                quality: &empty,
+                shelter: &shelter,
+                recruitment: &neighbours,
+                disease_neighbours: &neighbours,
+                disease_sea_neighbours: &neighbours,
+                land: &lands,
+                trade: &neighbours,
+                degree_hours: &shelter,
+                seed: 0,
+                marriage_law: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(methods(&state, 0), vec![0]);
+        assert!(
+            state.places[0].buildings[0].planned_move.is_some(),
+            "the joint path must perform the scheduled look"
+        );
     }
 
     #[test]
@@ -8404,6 +9130,7 @@ mod switch_step_tests {
         let (rules, mut state, land, cattle) = daily_culling(118);
         state.places[0].pops[0].consumption.necessities_pm = 400;
         state.places[0].pops[0].workers = 60_000;
+        crate::tests::prepare_test_people(&mut state.places[0]);
         let lands = BTreeMap::from([("fixture".to_owned(), land)]);
         let mut day = state.clone();
         let ledger = crate::run_daily_economy_with_land(
@@ -8527,7 +9254,7 @@ mod switch_step_tests {
             rules.goods.len(),
             rules.herd_species.len(),
         );
-        make_move(rules, place, 0, &entry, YEAR, 3, 1000, &mut first).unwrap();
+        make_move(rules, place, 0, &entry, YEAR, 3, 1000, &mut first, 0).unwrap();
         let sea = place.buildings[0]
             .level_records
             .iter()
@@ -8541,7 +9268,7 @@ mod switch_step_tests {
             rules.goods.len(),
             rules.herd_species.len(),
         );
-        make_move(rules, place, 0, &entry, YEAR + 1, 3, 1000, &mut second).unwrap();
+        make_move(rules, place, 0, &entry, YEAR + 1, 3, 1000, &mut second, 0).unwrap();
         (first, second)
     }
 
@@ -8699,6 +9426,8 @@ mod switch_step_tests {
         )
         .unwrap();
         assert!(!tried.moves.is_empty() && tried.answer.is_none());
+        let mut state = state;
+        crate::tests::prepare_test_people(&mut state.places[0]);
         let mut plain = state.clone();
         let mut switching = state;
         let lands = BTreeMap::from([("fixture".to_owned(), land)]);
@@ -8870,6 +9599,7 @@ mod switch_step_tests {
             pop.consumption.ticking_carries = vec![0; rules.goods.len()];
         }
         state.places[0].buildings.push(second);
+        crate::tests::prepare_test_people(&mut state.places[0]);
         state.places[0].price_drift_carries = vec![0; rules.goods.len()];
         land.land_cells.insert("forest".into(), 12);
         land.land_cells.insert("bog".into(), 6);
@@ -9450,6 +10180,447 @@ fn trim_and_rank_jobs_for_days(
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+enum HeldPosition {
+    Build(usize, usize),
+    Expedition(usize, usize, usize),
+}
+
+#[derive(Clone)]
+struct HeldPlace {
+    started: u64,
+    pop: usize,
+    position: HeldPosition,
+    row: super::away::AwayRow,
+}
+
+fn held_places(trade: &super::trade::PlaceTrade, building: usize, job: &str) -> Vec<HeldPlace> {
+    let mut rows = Vec::new();
+    for (index, task) in trade.jobs.iter().enumerate() {
+        if let Some(hands) = &task.hands {
+            for (row_index, row) in hands.rows.iter().enumerate() {
+                if row.building.is_some_and(|value| value as usize == building)
+                    && row.job.as_deref() == Some(job)
+                {
+                    rows.push(HeldPlace {
+                        started: hands.started,
+                        pop: hands.pop as usize,
+                        position: HeldPosition::Build(index, row_index),
+                        row: row.clone(),
+                    });
+                }
+            }
+        }
+    }
+    for (trip_index, trip) in trade.expeditions.iter().enumerate() {
+        for (group_index, group) in trip.groups.iter().enumerate() {
+            for (row_index, row) in group.rows.iter().enumerate() {
+                if row.building.is_some_and(|value| value as usize == building)
+                    && row.job.as_deref() == Some(job)
+                {
+                    rows.push(HeldPlace {
+                        started: trip.left,
+                        pop: group.pop as usize,
+                        position: HeldPosition::Expedition(trip_index, group_index, row_index),
+                        row: row.clone(),
+                    });
+                }
+            }
+        }
+    }
+    rows.sort_by_key(|row| (row.started, row.pop));
+    rows
+}
+
+/// Apply the sex and held-place rule to a changed building, then try the released home workers in transfer order.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "The shared switch and pause settlement uses the complete dated building context."
+)]
+fn settle_sex_jobs(
+    rules: &Rules,
+    prices: &[u64],
+    pops: &mut [PopState],
+    building: &mut BuildingState,
+    trade: &mut super::trade::PlaceTrade,
+    definition: &BuildingType,
+    building_index: usize,
+    place_id: &str,
+    when: ck_sim::GameTime,
+    seed: u64,
+    month: u8,
+    quality: u16,
+    forecast: Option<&[num_rational::BigRational]>,
+) -> Result<(), DataError> {
+    use super::population::Sex;
+    let failure = || {
+        missing_data(
+            "employment.settlement".into(),
+            "invalid sex roster, held place or arithmetic",
+        )
+    };
+    if building.employment.len() != pops.len()
+        || building
+            .employment
+            .iter()
+            .any(|entry| !entry.sex_totals_valid())
+    {
+        return Err(failure());
+    }
+    let pools = building_job_pools(definition, &super::working_method_levels(building)?)?;
+    let ids = building
+        .employment
+        .iter()
+        .flat_map(|entry| entry.jobs.keys().cloned())
+        .collect::<std::collections::BTreeSet<_>>();
+    let mut released = Vec::<(usize, Sex)>::new();
+    for id in ids {
+        let pool = pools.iter().find(|pool| pool.job.id == id);
+        let places = pool.map_or(0, |pool| pool.places);
+        let maximum = |sex| {
+            pool.and_then(|pool| pool.job.sex_max.as_ref())
+                .map_or(1000, |max| match sex {
+                    Sex::Man => max.men,
+                    Sex::Woman => max.women,
+                })
+        };
+        let limits = super::SexCounts {
+            men: super::population::sex_capacity(places, maximum(Sex::Man)).ok_or_else(failure)?,
+            women: super::population::sex_capacity(places, maximum(Sex::Woman))
+                .ok_or_else(failure)?,
+        };
+        let rows = held_places(trade, building_index, &id);
+        let mut home = vec![super::SexCounts::default(); pops.len()];
+        for (index, entry) in building.employment.iter().enumerate() {
+            home[index] = entry.sex_jobs.get(&id).cloned().unwrap_or_default();
+        }
+        for held in &rows {
+            let target = home.get_mut(held.pop).ok_or_else(failure)?;
+            let count = held
+                .row
+                .count
+                .checked_sub(held.row.flagged)
+                .ok_or_else(failure)?;
+            let value = match held.row.sex {
+                Sex::Man => &mut target.men,
+                Sex::Woman => &mut target.women,
+            };
+            *value = value.checked_sub(count).ok_or_else(failure)?;
+        }
+        let total = home
+            .iter()
+            .try_fold(super::SexCounts::default(), |mut all, count| {
+                all.men = all.men.checked_add(count.men)?;
+                all.women = all.women.checked_add(count.women)?;
+                Some(all)
+            })
+            .ok_or_else(failure)?;
+        let away = rows.iter().map(|row| row.row.clone()).collect::<Vec<_>>();
+        let target = pool
+            .and_then(|pool| pool.job.sex_target.as_ref())
+            .map(|target| target.women);
+        let mut stream = ck_sim::Stream::new(
+            seed,
+            format!("switch.settlement:{place_id}:{building_index}:{id}"),
+            when,
+        );
+        let settlement = super::away::settle(&total, &away, places, &limits, target, || {
+            stream.draw() & 1 != 0
+        })
+        .ok_or_else(failure)?;
+        for (held, count) in rows.iter().zip(settlement.flags) {
+            if count == 0 {
+                continue;
+            }
+            let row = match held.position {
+                HeldPosition::Build(task, row) => {
+                    &mut trade.jobs[task].hands.as_mut().ok_or_else(failure)?.rows[row]
+                }
+                HeldPosition::Expedition(trip, group, row) => {
+                    &mut trade.expeditions[trip].groups[group].rows[row]
+                }
+            };
+            row.flagged = row.flagged.checked_add(count).ok_or_else(failure)?;
+            if !building.employment[held.pop].remove_sex_job(&id, held.row.sex, count) {
+                return Err(failure());
+            }
+        }
+        let men = home.iter().map(|count| count.men).collect::<Vec<_>>();
+        let women = home.iter().map(|count| count.women).collect::<Vec<_>>();
+        let mut awards = [
+            give(settlement.home_released.men, &men)?,
+            give(settlement.home_released.women, &women)?,
+        ];
+        for sex in settlement.home_order {
+            let side = usize::from(sex == Sex::Woman);
+            let pop = awards[side]
+                .iter()
+                .position(|count| *count > 0)
+                .ok_or_else(failure)?;
+            awards[side][pop] -= 1;
+            if !building.employment[pop].remove_sex_job(&id, sex, 1) {
+                return Err(failure());
+            }
+            released.push((pop, sex));
+        }
+    }
+    offer_released(
+        rules,
+        prices,
+        pops,
+        building,
+        definition,
+        month,
+        u64::from(
+            ck_sim::days_in_month(when.date().map_err(|_| failure())?.year, month)
+                .map_err(|_| failure())?,
+        ),
+        quality,
+        released,
+        forecast,
+    )?;
+    for (pop, entry) in pops.iter_mut().zip(&building.employment) {
+        pop.employment[building_index] = entry.clone();
+    }
+    super::resolve_owner_shares_for(pops, std::slice::from_mut(building), 0)?;
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Returns and switches share the dated building context."
+)]
+fn offer_released(
+    rules: &Rules,
+    prices: &[u64],
+    pops: &[PopState],
+    building: &mut BuildingState,
+    definition: &BuildingType,
+    month: u8,
+    month_days: u64,
+    quality: u16,
+    released: Vec<(usize, super::population::Sex)>,
+    forecast: Option<&[num_rational::BigRational]>,
+) -> Result<(), DataError> {
+    use super::population::Sex;
+    let failure = || {
+        missing_data(
+            "employment.settlement".into(),
+            "invalid sex roster or arithmetic",
+        )
+    };
+    let pools = building_job_pools(definition, &super::working_method_levels(building)?)?;
+    let mut snapshot = building.clone();
+    let owners = super::resolve_owner_shares_for(pops, std::slice::from_mut(&mut snapshot), 0)?;
+    let order = ranked_jobs(
+        rules, pops, prices, building, definition, &owners, month, month_days, quality, forecast,
+    )?;
+    for (pop, sex) in released {
+        for id in &order {
+            let pool = pools
+                .iter()
+                .find(|pool| pool.job.id == *id)
+                .ok_or_else(failure)?;
+            if !pool.job.pop_types.contains(&pops[pop].kind) {
+                continue;
+            }
+            let minimum =
+                super::wages::pop_minimum_wage(rules, prices, &pops[pop], &pops[pop].kind)
+                    .ok_or_else(failure)?;
+            if building.wage_offers.get(id).copied().unwrap_or(0) < minimum {
+                continue;
+            }
+            let mut total = 0_u64;
+            let mut same = 0_u64;
+            for entry in &building.employment {
+                total = total
+                    .checked_add(entry.jobs.get(id).copied().unwrap_or(0))
+                    .ok_or_else(failure)?;
+                let count = entry.sex_jobs.get(id).cloned().unwrap_or_default();
+                same = same
+                    .checked_add(match sex {
+                        Sex::Man => count.men,
+                        Sex::Woman => count.women,
+                    })
+                    .ok_or_else(failure)?;
+            }
+            let maximum = pool.job.sex_max.as_ref().map_or(1000, |max| match sex {
+                Sex::Man => max.men,
+                Sex::Woman => max.women,
+            });
+            let cap = super::population::sex_capacity(pool.places, maximum).ok_or_else(failure)?;
+            if total < pool.places && same < cap {
+                if !building.employment[pop].add_sex_job(id, sex, 1) {
+                    return Err(failure());
+                }
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Offer each returning worker whose held place was released the current building's jobs.
+pub(super) fn offer_flagged_returns(
+    rules: &Rules,
+    place: &mut PlaceState,
+    pop_index: usize,
+    rows: &[super::away::AwayRow],
+    month: u8,
+    quality: u16,
+    now: u64,
+) -> Result<(), DataError> {
+    let failure = || {
+        missing_data(
+            "employment.return".into(),
+            "invalid returning worker or building",
+        )
+    };
+    for row in rows {
+        if row.flagged == 0 {
+            continue;
+        }
+        if row.flagged > row.count {
+            return Err(failure());
+        }
+        let building_index =
+            usize::try_from(row.building.ok_or_else(failure)?).map_err(|_| failure())?;
+        let building = place
+            .buildings
+            .get_mut(building_index)
+            .ok_or_else(failure)?;
+        let definition = definition(rules, building)?;
+        if pop_index >= place.pops.len() || building.employment.len() != place.pops.len() {
+            return Err(failure());
+        }
+        for _ in 0..row.flagged {
+            offer_released(
+                rules,
+                &place.prices_milli,
+                &place.pops,
+                building,
+                definition,
+                month,
+                u64::from(
+                    ck_sim::days_in_month(
+                        ck_sim::GameTime::from_hours(now)
+                            .date()
+                            .map_err(|_| failure())?
+                            .year,
+                        month,
+                    )
+                    .map_err(|_| failure())?,
+                ),
+                quality,
+                vec![(pop_index, row.sex)],
+                None,
+            )?;
+        }
+        for (pop, entry) in place.pops.iter_mut().zip(&building.employment) {
+            pop.employment[building_index] = entry.clone();
+        }
+        super::resolve_owner_shares_for(&place.pops, std::slice::from_mut(building), 0)?;
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum TransferSex {
+    Legacy,
+    Known(super::population::Sex),
+}
+
+// A missing source split is accepted only for legacy aggregate fixtures.
+fn transfer_sex(
+    building: &BuildingState,
+    source_id: &str,
+    destination: &super::JobPool,
+    pop: usize,
+    held: &[BTreeMap<String, super::SexCounts>],
+    initialized: bool,
+) -> Result<Option<TransferSex>, DataError> {
+    use super::population::Sex;
+    let entry = &building.employment[pop];
+    let reserved = held
+        .get(pop)
+        .and_then(|jobs| jobs.get(source_id))
+        .cloned()
+        .unwrap_or_default();
+    let Some(source) = entry.sex_jobs.get(source_id) else {
+        if initialized || reserved.men > 0 || reserved.women > 0 {
+            return Err(missing_data(
+                "employment.jobs".into(),
+                "held job has no sex counts",
+            ));
+        }
+        return Ok(Some(TransferSex::Legacy));
+    };
+    if !entry.sex_totals_valid() {
+        if !initialized && reserved.men == 0 && reserved.women == 0 {
+            return Ok(Some(TransferSex::Legacy));
+        }
+        return Err(missing_data(
+            "employment.jobs".into(),
+            "inconsistent source sex counts",
+        ));
+    }
+    for sex in [Sex::Man, Sex::Woman] {
+        let (count, held_count, maximum) = match sex {
+            Sex::Man => (
+                source.men,
+                reserved.men,
+                destination.job.sex_max.as_ref().map_or(1000, |max| max.men),
+            ),
+            Sex::Woman => (
+                source.women,
+                reserved.women,
+                destination
+                    .job
+                    .sex_max
+                    .as_ref()
+                    .map_or(1000, |max| max.women),
+            ),
+        };
+        let free = count
+            .checked_sub(held_count)
+            .ok_or_else(|| missing_data("employment.jobs".into(), "held people exceed source"))?;
+        let mut occupied = 0_u64;
+        for employment in &building.employment {
+            let count = employment
+                .jobs
+                .get(&destination.job.id)
+                .copied()
+                .unwrap_or(0);
+            let split = employment.sex_jobs.get(&destination.job.id);
+            if count > 0
+                && split.is_none_or(|split| split.men.checked_add(split.women) != Some(count))
+            {
+                if !initialized && reserved.men == 0 && reserved.women == 0 {
+                    return Ok(Some(TransferSex::Legacy));
+                }
+                return Err(missing_data(
+                    "employment.jobs".into(),
+                    "inconsistent destination sex counts",
+                ));
+            }
+            let amount = split.map_or(0, |split| match sex {
+                Sex::Man => split.men,
+                Sex::Woman => split.women,
+            });
+            occupied = occupied
+                .checked_add(amount)
+                .ok_or_else(|| missing_data("employment.jobs".into(), "sex count overflow"))?;
+        }
+        let capacity = super::population::sex_capacity(destination.places, maximum)
+            .ok_or_else(|| missing_data("employment.jobs".into(), "invalid sex maximum"))?;
+        if free > 0 && occupied < capacity {
+            return Ok(Some(TransferSex::Known(sex)));
+        }
+    }
+    Ok(None)
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "Placement uses a frozen building and monthly price snapshot."
@@ -9464,6 +10635,7 @@ pub(super) fn place_internal(
     building_index: usize,
     month: u8,
     quality: u16,
+    held: &[BTreeMap<String, super::SexCounts>],
 ) -> Result<(), DataError> {
     let days = ck_sim::days_in_month(1, month)
         .map_err(|error| missing_data("employment.month".into(), &error.to_string()))?;
@@ -9477,6 +10649,7 @@ pub(super) fn place_internal(
         month,
         u64::from(days),
         quality,
+        held,
     )
 }
 
@@ -9494,6 +10667,7 @@ pub(super) fn place_internal_for_days(
     month: u8,
     month_days: u64,
     quality: u16,
+    held: &[BTreeMap<String, super::SexCounts>],
 ) -> Result<(), DataError> {
     let pools = building_job_pools(def, &super::working_method_levels(building)?)?;
     let owners = super::resolve_owner_shares_for(pops, std::slice::from_mut(building), 0)?;
@@ -9539,7 +10713,18 @@ pub(super) fn place_internal_for_days(
                             missing_data("wages.minimum".into(), "minimum wage cannot be computed")
                         })?;
                     if offer >= minimum {
-                        chosen = Some((dest_id.clone(), source_id.clone(), pop_index));
+                        let Some(sex) = transfer_sex(
+                            building,
+                            source_id,
+                            dest,
+                            pop_index,
+                            held,
+                            !pop.disease_state.diseases.is_empty(),
+                        )?
+                        else {
+                            continue;
+                        };
+                        chosen = Some((dest_id.clone(), source_id.clone(), pop_index, sex));
                         break;
                     }
                 }
@@ -9551,17 +10736,29 @@ pub(super) fn place_internal_for_days(
                 break;
             }
         }
-        let Some((dest, source, pop)) = chosen else {
+        let Some((dest, source, pop, sex)) = chosen else {
             break;
         };
         let entry = &mut building.employment[pop];
-        let remaining = entry.jobs[&source] - 1;
-        if remaining == 0 {
-            entry.jobs.remove(&source);
+        if let TransferSex::Known(sex) = sex {
+            let mut updated = entry.clone();
+            if !updated.remove_sex_job(&source, sex, 1) || !updated.add_sex_job(&dest, sex, 1) {
+                return Err(missing_data(
+                    "employment.jobs".into(),
+                    "cannot transfer sex-specific job",
+                ));
+            }
+            *entry = updated;
         } else {
-            entry.jobs.insert(source, remaining);
+            entry.sex_jobs.clear();
+            let remaining = entry.jobs[&source] - 1;
+            if remaining == 0 {
+                entry.jobs.remove(&source);
+            } else {
+                entry.jobs.insert(source, remaining);
+            }
+            *entry.jobs.entry(dest).or_default() += 1;
         }
-        *entry.jobs.entry(dest).or_default() += 1;
         pops[pop].employment[building_index] = entry.clone();
     }
     Ok(())
@@ -9574,23 +10771,40 @@ pub(super) fn monthly_pause(
     month: u8,
     quality: u16,
 ) -> Result<(), DataError> {
-    let days = ck_sim::days_in_month(1, month)
-        .map_err(|error| missing_data("pause.month".into(), &error.to_string()))?;
-    monthly_pause_for_days(rules, place, month, u64::from(days), quality, None)
+    monthly_pause_seeded(
+        rules,
+        place,
+        Date {
+            year: 1,
+            month,
+            day: 1,
+            hour: 12,
+        },
+        quality,
+        0,
+        None,
+    )
 }
 
 #[expect(
     clippy::too_many_lines,
-    reason = "Pause decisions use one frozen forecast for every record"
+    reason = "Pause decisions and the resulting settlement are one transaction."
 )]
-pub(super) fn monthly_pause_for_days(
+pub(super) fn monthly_pause_seeded(
     rules: &Rules,
     place: &mut PlaceState,
-    month: u8,
-    month_days: u64,
+    date: Date,
     quality: u16,
+    seed: u64,
     forecasts: Option<&[Vec<num_rational::BigRational>]>,
 ) -> Result<(), DataError> {
+    let month = date.month;
+    let when = ck_sim::GameTime::from_date(date)
+        .map_err(|_| missing_data("switch.date".into(), "invalid settlement date"))?;
+    let month_days = u64::from(
+        ck_sim::days_in_month(date.year, month)
+            .map_err(|error| missing_data("pause.month".into(), &error.to_string()))?,
+    );
     for building_index in 0..place.buildings.len() {
         if place.buildings[building_index].abandoned {
             continue;
@@ -9689,18 +10903,40 @@ pub(super) fn monthly_pause_for_days(
         let (suitability, grazing) = derive_level_sums(rules, def, &building.level_records)?;
         building.method_suitability = suitability;
         building.herd_grazing_sums = grazing;
-        trim_and_rank_jobs_for_days(
-            rules,
-            &place.prices_milli,
-            &mut place.pops,
-            building,
-            def,
-            building_index,
-            month,
-            month_days,
-            quality,
-            Some(&recipe_values),
-        )?;
+        if place
+            .pops
+            .iter()
+            .any(|pop| !pop.disease_state.diseases.is_empty())
+        {
+            settle_sex_jobs(
+                rules,
+                &place.prices_milli,
+                &mut place.pops,
+                building,
+                &mut place.trade,
+                def,
+                building_index,
+                &place.id,
+                when,
+                seed,
+                month,
+                quality,
+                Some(&recipe_values),
+            )?;
+        } else {
+            trim_and_rank_jobs_for_days(
+                rules,
+                &place.prices_milli,
+                &mut place.pops,
+                building,
+                def,
+                building_index,
+                month,
+                month_days,
+                quality,
+                Some(&recipe_values),
+            )?;
+        }
     }
     Ok(())
 }

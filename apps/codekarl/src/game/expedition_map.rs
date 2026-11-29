@@ -146,6 +146,7 @@ mod tests {
                 pop: 0,
                 count: 1,
                 by_building: vec![],
+                rows: vec![],
                 paid: vec![],
             }],
             vehicles: Vec::<ExpeditionVehicle>::new(),

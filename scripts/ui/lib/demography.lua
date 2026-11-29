@@ -1,0 +1,183 @@
+-- Population and health sections, rendered from the immutable economy view.
+local draw = require('lib.draw')
+local theme = require('lib.theme')
+local relations = require('lib.character_relations')
+local ui = {}
+
+local function sum(month)
+  local n = 0
+  for _, cause in ipairs(month.deaths or {}) do n = n + cause.men + cause.women end
+  return n
+end
+local function monthly_tip(month)
+  local lines = {month.label or 'month', 'births: ' .. month.birth_men .. ' men, ' .. month.birth_women .. ' women',
+    'stillbirths: ' .. month.still_men .. ' men, ' .. month.still_women .. ' women',
+    'mothers lost: ' .. month.mothers_lost}
+  for _, row in ipairs(month.deaths or {}) do
+    lines[#lines + 1] = row.cause:gsub('_', ' ') .. ': ' .. (row.men + row.women)
+  end
+  return lines
+end
+local function bar(result, group, x, y, width, value, maximum, colour)
+  draw.rect(result, group, x, y, width, 3, theme.colour('track'))
+  draw.rect(result, group, x, y, draw.bar_fill(value, math.max(1, maximum), width), 3, theme.colour(colour or 'number'))
+end
+
+function ui.people(pop, width, kit)
+  local d = pop.demography or {stages = {}, months = {}, employed_men = 0, employed_women = 0, free_men = 0, free_women = 0}
+  local stages, months = d.stages or {}, d.months or {}
+  local items = {}
+  items[#items + 1] = relations.item_of(kit, 160, function(result, group, y, _, hits)
+    kit.heading(result, group, 0, y, width, 'people')
+    local middle = width // 2
+    local side = math.max(1, middle - 25)
+    local maximum = 1
+    for _, stage in ipairs(stages) do maximum = math.max(maximum, stage.men, stage.women) end
+    for index, stage in ipairs(stages) do
+      local row_y = 12 + (index - 1) * 14
+      local men = draw.bar_fill(stage.men, maximum, side)
+      local women = draw.bar_fill(stage.women, maximum, side)
+      draw.rect(result, group, middle - 22 - men, y + row_y + 4, men, 4, theme.colour('pop_men'))
+      draw.rect(result, group, middle + 22, y + row_y + 4, women, 4, theme.colour('pop_women'))
+      draw.text(result, group, middle - draw.width(stage.stage, 'small') // 2, y + row_y, stage.stage, theme.colour('dim'), 'small')
+      hits[#hits + 1] = {x = middle - 22 - side, y = row_y, width = side, height = 11,
+        content = {stage.stage .. ' men ' .. stage.men}}
+      hits[#hits + 1] = {x = middle + 22, y = row_y, width = side, height = 11,
+        content = {stage.stage .. ' women ' .. stage.women}}
+    end
+    local men, women = 0, 0
+    for _, stage in ipairs(stages) do men, women = men + stage.men, women + stage.women end
+    local adult = stages[3] or {men = 0, women = 0}
+    local rows = {
+      {'people', men, women}, {'employed', d.employed_men or 0, d.employed_women or 0},
+      {'free to hire', d.free_men or 0, d.free_women or 0},
+      {'workers', adult.men + adult.women, men + women - adult.men - adult.women},
+    }
+    for index, row in ipairs(rows) do
+      local yy = 84 + (index - 1) * 17
+      draw.text(result, group, 0, y + yy, row[1], theme.colour('term'), 'small')
+      local total = row[2] + row[3]
+      local bx = 70; local bw = math.max(1, width - bx)
+      draw.rect(result, group, bx, y + yy + 4, bw, 3, theme.colour('track'))
+      local first = draw.bar_fill(row[2], math.max(total, 1), bw)
+      draw.rect(result, group, bx, y + yy + 4, first, 3, theme.colour('pop_men'))
+      draw.rect(result, group, bx + first, y + yy + 4, total > 0 and bw - first or 0, 3, theme.colour('pop_women'))
+      hits[#hits + 1] = {x = 0, y = yy, width = width, height = 11,
+        content = row[1] == 'workers' and {'able workers ' .. row[2], 'dependents ' .. row[3]}
+          or {'men ' .. row[2], 'women ' .. row[3]}}
+    end
+  end)
+  items[#items + 1] = relations.item_of(kit, 67, function(result, group, y, _, hits)
+    kit.heading(result, group, 0, y, width, 'births and deaths')
+    local peak, seen = 1, {}
+    for _, month in ipairs(months) do
+      peak = math.max(peak, sum(month), month.birth_men + month.birth_women)
+      for _, cause in ipairs(month.deaths or {}) do seen[cause.cause] = true end
+    end
+    local names, order = {}, {}
+    for name in pairs(seen) do names[#names + 1] = name end
+    table.sort(names); for index, name in ipairs(names) do order[name] = index end
+    local step = width / 12
+    for index = 1, 12 do
+      local month = months[13 - index]
+      if month then
+        local x = math.floor((index - 1) * step); local w = math.max(1, math.floor(step) - 2)
+        local accumulated, previous = 0, 0
+        for _, cause in ipairs(month.deaths or {}) do
+          accumulated = accumulated + cause.men + cause.women
+          local top = math.floor(38 * accumulated / peak)
+          draw.rect(result, group, x, y + 51 - top, w, top - previous,
+            theme.colour('cause_' .. ((order[cause.cause] - 1) % 6 + 1)))
+          previous = top
+        end
+        local birth_y = y + 51 - math.floor(38 * (month.birth_men + month.birth_women) / peak)
+        draw.rect(result, group, x, birth_y, w, 1, theme.colour('text'))
+        hits[#hits + 1] = {x = x, y = 12, width = w, height = 40, content = monthly_tip(month)}
+      end
+    end
+  end)
+  return items
+end
+
+function ui.health(pop, width, kit)
+  local d = pop.demography or {stages = {}, diseases = {}, months = {}, current = {deaths = {}}}
+  local stages, diseases = d.stages or {}, d.diseases or {}
+  local items = {}
+  items[#items + 1] = relations.item_of(kit, 50, function(result, group, y, _, hits)
+    kit.heading(result, group, 0, y, width, 'health')
+    local weighted, people, tip = 0, 0, {}
+    for _, stage in ipairs(stages) do
+      weighted = weighted + stage.men * stage.men_weight + stage.women * stage.women_weight
+      people = people + stage.men + stage.women
+      tip[#tip + 1] = stage.stage .. ' men ' .. (stage.men_weight // 10000) .. '%, women ' .. (stage.women_weight // 10000) .. '%'
+    end
+    tip[#tip + 1] = 'Nutrition and unmet necessities change weight over time.'
+    local weight = people == 0 and 0 or math.floor(weighted / people / 1000)
+    draw.text(result, group, 0, y + 13, 'weight', theme.colour('term'), 'small')
+    bar(result, group, 65, y + 17, width - 65, weight, 1500)
+    hits[#hits + 1] = {x = 0, y = 13, width = width, height = 11, content = tip}
+    draw.text(result, group, 0, y + 30, 'clothing', theme.colour('term'), 'small')
+    bar(result, group, 65, y + 34, width - 65, d.clothing_pm or 0, 1000)
+    local condition = d.clothing_pm or 0
+    hits[#hits + 1] = {x = 0, y = 30, width = width, height = 11,
+      content = {'condition ' .. (condition // 10) .. '%', 'held ' .. (d.clothing_tenths or 0) .. ' tenths of a person-day',
+        'lasts ' .. (d.clothing_days and (d.clothing_days .. ' days') or '—'),
+        'cold exposure factor ' .. ((1000 + 2 * (1000 - condition)) / 1000)}}
+  end)
+  items[#items + 1] = relations.item_of(kit, 16 + #diseases * 22, function(result, group, y, _, hits)
+    kit.heading(result, group, 0, y, width, 'disease and immunity')
+    draw.text(result, group, width, y, 'sick / immune', theme.colour('dim'), 'small', 'right')
+    local people = pop.workers + pop.dependents
+    for index, disease in ipairs(diseases) do
+      local yy = 13 + (index - 1) * 22
+      draw.text(result, group, 0, y + yy, disease.id:gsub('_', ' '), theme.colour('term'), 'small')
+      bar(result, group, 95, y + yy + 3, width - 95, disease.sick, people, 'number')
+      bar(result, group, 95, y + yy + 11, width - 95, disease.immune, people, 'text')
+      local deaths = 0
+      for _, cause in ipairs((d.current or {}).deaths or {}) do if cause.cause == disease.id then deaths = cause.men + cause.women end end
+      hits[#hits + 1] = {x = 0, y = yy, width = width, height = 20, content = {
+        'cases ' .. disease.sick, 'deaths this month ' .. deaths, 'immune ' .. disease.immune,
+        'work penalty ' .. (disease.work_penalty_pm // 10) .. '%', 'introduction ' .. (disease.introduction_ppm // 10000) .. '%'}}
+    end
+  end)
+  local causes, total = {}, 0
+  for _, month in ipairs(d.months or {}) do
+    for _, cause in ipairs(month.deaths or {}) do
+      local n = cause.men + cause.women; causes[cause.cause] = (causes[cause.cause] or 0) + n; total = total + n
+    end
+  end
+  local names = {}; for id in pairs(causes) do names[#names + 1] = id end; table.sort(names)
+  items[#items + 1] = relations.item_of(kit, 30 + #names * 11, function(result, group, y, _, hits)
+    kit.heading(result, group, 0, y, width, 'deaths by cause')
+    local lines, left, used = {}, 0, 0
+    draw.rect(result, group, 0, y + 15, width, 4, theme.colour('track'))
+    for index, id in ipairs(names) do
+      used = used + causes[id]; local right = math.floor(width * used / math.max(1, total))
+      local colour = theme.colour('cause_' .. ((index - 1) % 6 + 1))
+      draw.rect(result, group, left, y + 15, right - left, 4, colour)
+      draw.rect(result, group, 0, y + 26 + (index - 1) * 11, 6, 6, colour)
+      draw.text(result, group, 9, y + 24 + (index - 1) * 11, id:gsub('_', ' '), theme.colour('term'), 'small')
+      lines[#lines + 1] = id:gsub('_', ' ') .. ': ' .. causes[id]; left = right
+    end
+    if #lines == 0 then lines[1] = 'no deaths' end
+    hits[#hits + 1] = {x = 0, y = 12, width = width, height = 12, content = lines}
+  end)
+
+  return items
+end
+function ui.goods(pop, width, kit)
+  local d = pop.demography or {}
+  local rows = {{'food', pop.food_days}, {'fuel', d.fuel_days}, {'clothing', d.clothing_days}}
+  return relations.item_of(kit, 68, function(result, group, y, _, hits)
+    kit.heading(result, group, 0, y, width, 'days held')
+    for index, row in ipairs(rows) do
+      local yy = 12 + (index - 1) * 17
+      draw.text(result, group, 0, y + yy, row[1], theme.colour('term'), 'small')
+      if row[2] then bar(result, group, 65, y + yy + 4, width - 65, row[2], 365) end
+      hits[#hits + 1] = {x = 0, y = yy, width = width, height = 11,
+        content = {row[1] .. ': ' .. (row[2] and (row[2] .. ' days') or 'not available')}}
+    end
+  end)
+end
+
+return ui

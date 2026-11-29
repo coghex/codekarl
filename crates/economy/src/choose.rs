@@ -2478,6 +2478,7 @@ impl Evaluation<'_, '_> {
                     pop: *pop,
                     count: *count,
                     by_building: Vec::new(),
+                    rows: Vec::new(),
                     paid: Vec::new(),
                 })
                 .collect(),

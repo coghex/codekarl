@@ -32,7 +32,34 @@ pub struct Ages {
     pub f: u32,
 }
 
-/// `[death]`: the annual chance by age, scaled by the character's own values and the pop's conditions.
+/// `[death]`: the age cause for living characters.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LiveDeathRules {
+    /// Age when the age cause begins.
+    pub live_age_from: u32,
+    /// Annual chance at the starting age, in ppb.
+    pub live_age_ppb: u32,
+    /// Years over which the chance doubles.
+    pub live_age_doubling: u32,
+    /// Age at which a living character certainly dies.
+    pub live_certain_at: u32,
+    /// Age-cause powers in ppb, built from the live data.
+    pub live_exponent: Vec<Big>,
+}
+
+impl LiveDeathRules {
+    /// The live-character age-cause multiplier at an age, in ppb.
+    #[must_use]
+    pub fn live_age_factor(&self, age: u32) -> Big {
+        age.checked_sub(self.live_age_from)
+            .and_then(|offset| usize::try_from(offset).ok())
+            .and_then(|offset| self.live_exponent.get(offset))
+            .cloned()
+            .unwrap_or_default()
+    }
+}
+
+/// `[generation_death]`: the all-cause curve for generated historical relatives.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DeathRules {
     /// The infant term at age 0, in ppb.
@@ -295,7 +322,9 @@ pub struct NutritionRules {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LifeCycle {
     /// `[death]`.
-    pub death: DeathRules,
+    pub death: LiveDeathRules,
+    /// `[generation_death]`: the historical relative generator's all-cause curve.
+    pub generation_death: DeathRules,
     /// `[majority]`.
     pub majority: Majority,
     /// `[marriageable]`: the ages by religion.
@@ -468,11 +497,55 @@ fn complete<T>(
     Ok(out)
 }
 
-fn parse_death(source: &Source<'_>, table: &Table) -> Result<DeathRules, DataError> {
+fn parse_death(source: &Source<'_>, table: &Table) -> Result<LiveDeathRules, DataError> {
     table_keys(
         source,
         table,
         "death",
+        &[
+            "live_age_from",
+            "live_age",
+            "live_age_doubling",
+            "live_death_age",
+        ],
+    )?;
+    let from = whole(source, &table["live_age_from"], "death.live_age_from")?;
+    let age_ppb = source.ppb(&table["live_age"], "death.live_age")?;
+    let doubling = positive(
+        source,
+        &table["live_age_doubling"],
+        "death.live_age_doubling",
+    )?;
+    let certain = positive(source, &table["live_death_age"], "death.live_death_age")?;
+    if from >= certain {
+        return Err(source.error("death.live_age_from", "must be below live_certain_at"));
+    }
+    if certain > MOST_CERTAIN_AT {
+        return Err(source.error(
+            "death.live_death_age",
+            format!("must be at most {MOST_CERTAIN_AT}"),
+        ));
+    }
+    if doubling > MOST_YEARS {
+        return Err(source.error(
+            "death.live_age_doubling",
+            format!("must be at most {MOST_YEARS}"),
+        ));
+    }
+    Ok(LiveDeathRules {
+        live_age_from: from,
+        live_age_ppb: age_ppb,
+        live_age_doubling: doubling,
+        live_certain_at: certain,
+        live_exponent: death_powers(doubling, certain - from),
+    })
+}
+
+fn parse_generation_death(source: &Source<'_>, table: &Table) -> Result<DeathRules, DataError> {
+    table_keys(
+        source,
+        table,
+        "generation_death",
         &[
             "infant",
             "infant_years",
@@ -491,36 +564,45 @@ fn parse_death(source: &Source<'_>, table: &Table) -> Result<DeathRules, DataErr
             "childbirth",
         ],
     )?;
-    let at = |key: &str| format!("death.{key}");
+    let at = |key: &str| format!("generation_death.{key}");
     let milli = |key: &str| source.milli_non_negative(&table[key], &at(key));
     let death = DeathRules {
-        infant_ppb: source.ppb(&table["infant"], "death.infant")?,
-        infant_years: positive(source, &table["infant_years"], "death.infant_years")?,
-        base_ppb: source.ppb(&table["base"], "death.base")?,
-        old_ppb: source.ppb(&table["old"], "death.old")?,
-        old_from: whole(source, &table["old_from"], "death.old_from")?,
-        old_doubling: positive(source, &table["old_doubling"], "death.old_doubling")?,
-        certain_at: positive(source, &table["certain_at"], "death.certain_at")?,
+        infant_ppb: source.ppb(&table["infant"], "generation_death.infant")?,
+        infant_years: positive(
+            source,
+            &table["infant_years"],
+            "generation_death.infant_years",
+        )?,
+        base_ppb: source.ppb(&table["base"], "generation_death.base")?,
+        old_ppb: source.ppb(&table["old"], "generation_death.old")?,
+        old_from: whole(source, &table["old_from"], "generation_death.old_from")?,
+        old_doubling: positive(
+            source,
+            &table["old_doubling"],
+            "generation_death.old_doubling",
+        )?,
+        certain_at: positive(source, &table["certain_at"], "generation_death.certain_at")?,
         longevity_per_point: per_point(
             source,
             &table["longevity_per_point"],
-            "death.longevity_per_point",
+            "generation_death.longevity_per_point",
         )?,
         constitution_per_point: per_point(
             source,
             &table["constitution_per_point"],
-            "death.constitution_per_point",
+            "generation_death.constitution_per_point",
         )?,
-        use_pop_curves: source.boolean(&table["use_pop_curves"], "death.use_pop_curves")?,
+        use_pop_curves: source
+            .boolean(&table["use_pop_curves"], "generation_death.use_pop_curves")?,
         weight_low: milli("weight_low")?,
         weight_high: milli("weight_high")?,
         weight_factor: milli("weight_factor")?,
         weight_step: milli("weight_step")?,
-        childbirth_ppb: source.ppb(&table["childbirth"], "death.childbirth")?,
+        childbirth_ppb: source.ppb(&table["childbirth"], "generation_death.childbirth")?,
         tables: DeathTables::default(),
     };
     if death.old_from >= death.certain_at {
-        return Err(source.error("death.old_from", "must be below certain_at"));
+        return Err(source.error("generation_death.old_from", "must be below certain_at"));
     }
     for (key, value, most) in [
         ("certain_at", death.certain_at, MOST_CERTAIN_AT),
@@ -532,9 +614,10 @@ fn parse_death(source: &Source<'_>, table: &Table) -> Result<DeathRules, DataErr
         }
     }
     if death.weight_low >= death.weight_high {
-        return Err(source.error("death.weight_low", "must be below weight_high"));
+        return Err(source.error("generation_death.weight_low", "must be below weight_high"));
     }
-    let tables = DeathTables::build(&death).map_err(|problem| source.error("death", problem))?;
+    let tables =
+        DeathTables::build(&death).map_err(|problem| source.error("generation_death", problem))?;
     Ok(DeathRules { tables, ..death })
 }
 
@@ -1064,6 +1147,7 @@ impl LifeCycle {
         for key in root.keys() {
             if ![
                 "death",
+                "generation_death",
                 "majority",
                 "marriageable",
                 "relations",
@@ -1084,6 +1168,7 @@ impl LifeCycle {
         };
         let mut rules = Self {
             death: parse_death(&source, section("death")?)?,
+            generation_death: parse_generation_death(&source, section("generation_death")?)?,
             ..Self::default()
         };
         rules.parse_majority(&source, section("majority")?, registry)?;
@@ -1265,33 +1350,40 @@ impl DeathTables {
             let previous = infant[usize::try_from(age - 1).map_err(|e| e.to_string())?];
             infant.push(previous * e1 / one);
         }
-        let doubling = rules.old_doubling;
-        let limit = Big::new(2).mul(&Big::new(one).pow(doubling));
-        let (mut low, mut high) = (one, 2 * one);
-        while low < high {
-            let mid = low + (high - low).div_ceil(2);
-            if Big::new(mid).pow(doubling).cmp(&limit) == std::cmp::Ordering::Greater {
-                high = mid - 1;
-            } else {
-                low = mid;
-            }
-        }
-        let root = low;
-        let most = rules.old_from.max(rules.certain_at - rules.old_from);
-        // `P(k) = P(k - 1) x R / 10^9`, rounded down, in unbounded integers, and kept so: a short doubling over a long span of ages
-        // makes the powers larger than any fixed width, and the table holds them exactly.
-        let mut exponent = vec![Big::new(one)];
-        for _ in 1..=most {
-            let previous = exponent.last().cloned().unwrap_or_default();
-            let (next, _) = previous.mul(&Big::new(root)).divmod(&Big::new(one));
-            exponent.push(next);
-        }
+        let exponent = death_powers(
+            rules.old_doubling,
+            rules.old_from.max(rules.certain_at - rules.old_from),
+        );
         let infant = infant
             .into_iter()
             .map(|value| u64::try_from(value).map_err(|e| e.to_string()))
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Self { infant, exponent })
     }
+}
+
+fn death_powers(doubling: u32, most: u32) -> Vec<Big> {
+    let one = ONE;
+    let limit = Big::new(2).mul(&Big::new(one).pow(doubling));
+    let (mut low, mut high) = (one, 2 * one);
+    while low < high {
+        let mid = low + (high - low).div_ceil(2);
+        if Big::new(mid).pow(doubling).cmp(&limit) == std::cmp::Ordering::Greater {
+            high = mid - 1;
+        } else {
+            low = mid;
+        }
+    }
+    let root = low;
+    // `P(k) = P(k - 1) x R / 10^9`, rounded down, in unbounded integers, and kept so: a short doubling over a long span of ages
+    // makes the powers larger than any fixed width, and the table holds them exactly.
+    let mut exponent = vec![Big::new(one)];
+    for _ in 1..=most {
+        let previous = exponent.last().cloned().unwrap_or_default();
+        let (next, _) = previous.mul(&Big::new(root)).divmod(&Big::new(one));
+        exponent.push(next);
+    }
+    exponent
 }
 
 /// `e^(-1 / years)` in ppb, rounded down: the series `sum (-1)^n / (years^n n!)` taken exactly up to the term before the first that is

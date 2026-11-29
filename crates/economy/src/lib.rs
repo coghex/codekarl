@@ -12,12 +12,23 @@ use serde::Deserialize;
 
 use start_levels::{Candidate, StartDemand};
 
+pub mod away;
 pub mod bigint;
+pub mod births;
 mod budget;
 mod choose;
+pub mod clothing;
+pub mod cold;
+pub mod condition_opening;
+pub mod condition_seed;
+pub mod condition_start;
+pub mod conditions;
+pub mod deaths;
+pub mod disease;
+pub mod disease_data;
 pub mod events;
 mod expedition;
-mod fuel;
+pub mod fuel;
 pub mod genetics;
 mod herd;
 mod land_claims;
@@ -26,13 +37,31 @@ mod opening;
 mod opening_recipes;
 pub mod peoples;
 pub mod personality;
+pub mod place_accidents;
+pub mod place_ageing;
+pub mod place_births;
+pub mod place_death_plan;
+pub mod place_deaths;
+pub mod place_deliveries;
+pub mod place_demography;
+pub mod place_disability;
+pub mod place_disease;
+pub mod place_hiring;
+pub mod place_hour;
+pub mod place_movement;
+pub mod place_steady;
+pub mod population;
+pub mod population_transfer;
 pub mod recipe;
+pub mod roster;
+pub mod staged_assets;
 mod start_levels;
 mod swap;
 /// Read-only comparisons of production methods.
 pub mod switching;
 mod trade;
 pub mod wages;
+pub mod weight;
 pub use choose::{
     FirstLooks, Journey, LookEvent, LookObserver, LookReport, LookTrace, Modes, Paces, Party, Way,
     Ways, fastest_paces,
@@ -50,13 +79,18 @@ pub use personality::Personality;
 pub use trade::{
     Hands, Job, JobKind, Look, PlaceTrade, TradeCounters, Trip, Vehicle, VehicleAnimal,
     VehicleInput, VehicleKind, VehicleMaterials, VehicleWear, run_trade_hour,
-    run_trade_hour_with_looks, validate_trade_state, validate_trade_state_at,
+    run_trade_hour_with_looks, run_trade_hour_with_looks_and_quality, run_trade_hour_with_quality,
+    validate_trade_state, validate_trade_state_at,
 };
 
 const WAGE_HISTORY_MONTHS: usize = 12;
 
 const fn default_near_pm() -> u16 {
     125
+}
+
+const fn default_clothing_near_pm() -> u16 {
+    83
 }
 
 const fn default_hire_pm() -> u16 {
@@ -107,6 +141,9 @@ pub struct Good {
     /// Excluded from indoor storage volume, while retaining its cargo volume.
     #[serde(default)]
     pub stacked_outside: bool,
+    /// Clothing person-days supplied by one whole unit.
+    #[serde(default)]
+    pub clothing_person_days: u64,
     /// Hunger and tier values in hundredths of a person-day per unit.
     pub hunger_centi: u32,
     /// Needs value in hundredths of a person-day per unit.
@@ -157,10 +194,13 @@ pub struct PopType {
     #[serde(default)]
     pub min_wage_pm: u16,
     /// Births per 1000 workers per year.
+    #[serde(skip)]
     pub births_pm_year: u16,
     /// Deaths per 1000 workers per year.
+    #[serde(skip)]
     pub worker_deaths_pm_year: u16,
     /// Deaths per 1000 dependents per year.
+    #[serde(skip)]
     pub dependent_deaths_pm_year: u16,
     /// Necessities expectation in ‰.
     pub necessities_expectation_pm: u16,
@@ -179,10 +219,26 @@ pub struct PopType {
     pub fuel_comfort_niceties_pm: u16,
 }
 
+/// A pair of per-mille values indexed by sex.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SexShares {
+    /// Share for women.
+    pub women: u16,
+    /// Share for men.
+    pub men: u16,
+}
+
 /// One ordered kind of position offered by a production method or building.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ProductionJob {
+    /// Optional maximum share for each sex.
+    #[serde(default)]
+    pub sex_max: Option<SexShares>,
+    /// Optional target composition, summing to 1000 per-mille.
+    #[serde(default)]
+    pub sex_target: Option<SexShares>,
     /// Stable key shared by methods of a building.
     pub id: String,
     /// Positions per level.
@@ -479,6 +535,12 @@ pub struct Rules {
     /// Validated life-cycle data: death, majority, relations, conception and the name pools (CK-364).
     #[serde(skip)]
     pub lifecycle: LifeCycle,
+    /// Shared population and character death causes in stable order.
+    #[serde(skip)]
+    pub causes: deaths::Causes,
+    /// Authored infectious-disease parameters and seasonal profiles.
+    #[serde(skip)]
+    pub diseases: disease_data::Diseases,
     /// Religions present in the simulation.
     pub religions: Vec<String>,
     /// Land terrain names in the same order as the map terrain palette.
@@ -498,8 +560,20 @@ pub struct Rules {
     /// Natural makeshift shelter in thousandths of a person per land cell.
     pub shelter_pm: BTreeMap<String, u16>,
     /// Annual dependent deaths at full fuel shortage, per mille.
-    #[serde(default)]
+    #[serde(skip)]
     pub fuel_deaths_pm_year: u16,
+    /// Annual delivery and partner rules.
+    #[serde(default)]
+    pub birth_rules: births::BirthRules,
+    /// Annual steady death-cause rates and modifiers.
+    #[serde(default)]
+    pub steady_deaths: deaths::SteadyRules,
+    /// Nutrition and starvation rates for the population weight model.
+    #[serde(default)]
+    pub weight: weight::WeightRules,
+    /// Hourly cold exposure and hearth capacity.
+    #[serde(default)]
+    pub cold: cold::ColdRules,
     /// Temperature below which heating is needed, in tenths of a degree Celsius.
     #[serde(default)]
     pub fuel_heat_base_tenths: i64,
@@ -553,6 +627,9 @@ pub struct Rules {
     /// Near-term share of the 240-day fuel target, in per-mille.
     #[serde(default = "default_near_pm")]
     pub fuel_near_pm: u16,
+    /// Near-term share of the annual clothing target, in per-mille.
+    #[serde(default = "default_clothing_near_pm")]
+    pub clothing_near_pm: u16,
     /// Target-price response in per-mille.
     pub price_k_pm: u32,
     /// The most a swap's starter may lose to rounding, as a share of what it gives, in per-mille (CK-391).
@@ -586,6 +663,46 @@ fn default_method_switch_margin_pm() -> u16 {
 
 fn default_swap_loss_limit_pm() -> u16 {
     100
+}
+
+fn load_demographic_rules(rules: &mut Rules, path: &Path) -> Result<(), DataError> {
+    let cause_path = path.with_file_name("causes.toml");
+    let cause_text = fs::read_to_string(&cause_path).map_err(|error| DataError {
+        file: cause_path.display().to_string(),
+        entry: "<file>".to_owned(),
+        problem: error.to_string(),
+    })?;
+    rules.causes = deaths::Causes::parse(&cause_text).map_err(|problem| DataError {
+        file: cause_path.display().to_string(),
+        entry: "<document>".to_owned(),
+        problem,
+    })?;
+    let disease_path = path.with_file_name("diseases.toml");
+    let disease_text = fs::read_to_string(&disease_path).map_err(|error| DataError {
+        file: disease_path.display().to_string(),
+        entry: "<file>".to_owned(),
+        problem: error.to_string(),
+    })?;
+    rules.diseases = disease_data::Diseases::parse(&disease_text).map_err(|problem| DataError {
+        file: disease_path.display().to_string(),
+        entry: "<document>".to_owned(),
+        problem,
+    })?;
+    for disease in &rules.diseases.disease {
+        if !rules
+            .causes
+            .cause
+            .iter()
+            .any(|cause| cause.id == disease.id && cause.category == "infectious")
+        {
+            return Err(DataError {
+                file: disease_path.display().to_string(),
+                entry: disease.id.clone(),
+                problem: "missing infectious cause".to_owned(),
+            });
+        }
+    }
+    Ok(())
 }
 
 impl Rules {
@@ -635,6 +752,7 @@ impl Rules {
             entry: "<document>".to_owned(),
             problem: error.message().to_owned(),
         })?;
+        load_demographic_rules(&mut rules, path)?;
         rules.peoples = Peoples::load(&path.with_file_name("peoples.toml"))?;
         for religion in &rules.religions {
             if rules.peoples.liturgical_language(religion).is_none() {
@@ -703,6 +821,51 @@ impl Rules {
             entry,
             problem,
         };
+        for name in [
+            "births_food",
+            "births_crowding",
+            "births_satisfaction",
+            "births_literacy",
+        ] {
+            if !self.curves.contains_key(name) {
+                return Err(refuse(
+                    format!("curves.{name}"),
+                    "birth modifier curve is missing".to_owned(),
+                ));
+            }
+        }
+        for name in ["deaths_hunger", "deaths_comfort", "deaths_crowding"] {
+            if self.curves.contains_key(name) {
+                return Err(refuse(
+                    format!("curves.{name}"),
+                    "removed population demographic curve".to_owned(),
+                ));
+            }
+        }
+        if !self.birth_rules.valid() {
+            return Err(refuse(
+                "birth_rules".to_owned(),
+                "invalid delivery or partner rules".to_owned(),
+            ));
+        }
+        if !self.steady_deaths.valid() {
+            return Err(refuse(
+                "steady_deaths".to_owned(),
+                "invalid steady death rates".to_owned(),
+            ));
+        }
+        if !self.weight.valid() {
+            return Err(refuse(
+                "weight".to_owned(),
+                "invalid nutrition or starvation rules".to_owned(),
+            ));
+        }
+        if !self.cold.valid() {
+            return Err(refuse(
+                "cold".to_owned(),
+                "invalid cold exposure curve".to_owned(),
+            ));
+        }
         if self.method_switch_margin_pm > 1000 {
             return Err(refuse(
                 "method_switch_margin_pm".to_owned(),
@@ -760,6 +923,12 @@ impl Rules {
         )?;
         for good in &self.goods {
             let entry = format!("goods.{}.tags", good.id);
+            if good.tags.iter().any(|tag| tag == "clothing") != (good.clothing_person_days > 0) {
+                return Err(refuse(
+                    format!("goods.{}.clothing_person_days", good.id),
+                    "must be positive exactly for clothing goods".to_owned(),
+                ));
+            }
             let mut found = std::collections::BTreeSet::new();
             for tag in &good.tags {
                 let bytes = tag.as_bytes();
@@ -895,6 +1064,7 @@ impl Rules {
             ("food_near_pm", self.food_near_pm),
             ("comfort_near_pm", self.comfort_near_pm),
             ("fuel_near_pm", self.fuel_near_pm),
+            ("clothing_near_pm", self.clothing_near_pm),
             ("comfort_heat_pm", self.comfort_heat_pm),
         ] {
             if value > 1000 {
@@ -1114,6 +1284,14 @@ impl Rules {
                 if job.id.is_empty()
                     || job.places == 0
                     || job.wage_weight_pm == 0
+                    || job
+                        .sex_max
+                        .as_ref()
+                        .is_some_and(|s| s.women > 1000 || s.men > 1000)
+                    || job
+                        .sex_target
+                        .as_ref()
+                        .is_some_and(|s| u32::from(s.women) + u32::from(s.men) != 1000)
                     || (job.pop_types.is_empty() && building.id != "storehouse")
                     || job
                         .pop_types
@@ -2607,6 +2785,7 @@ fn starting_state_with_payday(
                 }
             }
             buildings.push(BuildingState {
+                hire_carries: BTreeMap::new(),
                 records_version: 0,
                 planned_move: None,
                 paused_owners: BTreeMap::new(),
@@ -2710,6 +2889,7 @@ fn starting_state_with_payday(
             let kinds = storehouse_kinds(rules, &production, store_levels);
             let accounts = empty_storehouse_accounts(rules, pops.len());
             buildings.push(BuildingState {
+                hire_carries: BTreeMap::new(),
                 records_version: 0,
                 planned_move: None,
                 paused_owners: BTreeMap::new(),
@@ -2744,6 +2924,9 @@ fn starting_state_with_payday(
             });
         }
         fill_starting_employment(rules, &mut pops, &mut buildings);
+        for vacancy in starting_vacancies(rules, &buildings)? {
+            report.push(format!("{}: {vacancy}", location.id));
+        }
         report_unstaffed_shearers(rules, &location.id, &buildings, &mut report);
         seed_unpaid_work(
             rules,
@@ -2869,6 +3052,8 @@ fn merge_into_cohort(pops: &mut Vec<PopState>, household: PopState) -> Result<()
         .dependents
         .checked_add(household.dependents)
         .ok_or_else(|| missing_data("start.household".to_owned(), "dependent count overflow"))?;
+    cohort.cells =
+        population::Population::opening(cohort.workers, cohort.dependents, cohort.kind == "monk");
     for (stock, added) in cohort.stock.iter_mut().zip(&household.stock) {
         *stock = stock
             .checked_add(*added)
@@ -3060,6 +3245,17 @@ fn make_pop(
         .get(kind)
         .ok_or_else(|| missing_data(format!("starting_needs_pm.{kind}"), "value is missing"))?;
     Ok(PopState {
+        delivery_plan: births::DeliveryPlan::default(),
+        ageing: population::Ageing::default(),
+        employment_allocations: Default::default(),
+        condition_states: None,
+        cell_weights: weight::CellWeights::default(),
+        cold_state: cold::ColdState::default(),
+        clothing_state: clothing::ClothingState::default(),
+        disease_state: disease::DiseaseStates::default(),
+        death_plans: deaths::DeathPlans::default(),
+        demography: deaths::DemographyCounters::default(),
+        cells: population::Population::opening(workers, dependents, kind == "monk"),
         id: 0,
         kind: kind.to_owned(),
         culture: culture.to_owned(),
@@ -4830,7 +5026,24 @@ fn daily_market_orders(rules: &Rules, place: &PlaceState) -> Result<DailyMarketO
                 .checked_add(u128::from(units))
                 .ok_or_else(|| missing_data("fuel.sell".to_owned(), "sell overflow"))?;
         }
+        let clothing_target = u128::from(
+            clothing::daily_need(&pop.cells)
+                .ok_or_else(|| missing_data("clothing.target".into(), "need overflow"))?,
+        ) * 365;
+        let clothing_spare = clothing::spare(
+            rules,
+            &pop.stock,
+            pop.clothing_state.balance_tenths,
+            clothing_target,
+            &place.prices_milli,
+        )?;
         for (good_index, good) in rules.goods.iter().enumerate() {
+            if good.clothing_person_days > 0 {
+                orders.sell_units[good_index] = orders.sell_units[good_index]
+                    .checked_add(u128::from(clothing_spare[good_index]))
+                    .ok_or_else(|| missing_data("clothing.sell".into(), "sell overflow"))?;
+                continue;
+            }
             if good.category_supplied("fuel", 1) > 0 {
                 continue;
             }
@@ -4853,6 +5066,8 @@ fn daily_market_orders(rules: &Rules, place: &PlaceState) -> Result<DailyMarketO
         let mut fuel_value = 0_u128;
         let mut comfort_heat = 0_u128;
         let mut comfort_value = 0_u128;
+        let mut clothing_units = 0_u128;
+        let mut clothing_value = 0_u128;
         for row in rows {
             match row.destination {
                 budget::Destination::Fuel => {
@@ -4870,6 +5085,14 @@ fn daily_market_orders(rules: &Rules, place: &PlaceState) -> Result<DailyMarketO
                     comfort_value = comfort_value
                         .checked_add(row.funded_value)
                         .ok_or_else(|| missing_data("fuel.buy".into(), "buy overflow"))?;
+                }
+                budget::Destination::Clothing => {
+                    clothing_units = clothing_units
+                        .checked_add(row.funded)
+                        .ok_or_else(|| missing_data("clothing.buy".into(), "buy overflow"))?;
+                    clothing_value = clothing_value
+                        .checked_add(row.funded_value)
+                        .ok_or_else(|| missing_data("clothing.buy".into(), "buy overflow"))?;
                 }
                 budget::Destination::Household(good)
                 | budget::Destination::Herd { good, .. }
@@ -4893,6 +5116,16 @@ fn daily_market_orders(rules: &Rules, place: &PlaceState) -> Result<DailyMarketO
             orders.buy_units[good] = orders.buy_units[good]
                 .checked_add(loads)
                 .ok_or_else(|| missing_data("fuel.buy".into(), "buy overflow"))?;
+        }
+        if let Some((good, loads)) = budget::price_clothing_order(
+            rules,
+            &place.prices_milli,
+            clothing_units,
+            clothing_value,
+        )? {
+            orders.buy_units[good] = orders.buy_units[good]
+                .checked_add(loads)
+                .ok_or_else(|| missing_data("clothing.buy".into(), "buy overflow"))?;
         }
         for (good, species) in live.iter().enumerate() {
             if let Some(species) = *species {
@@ -5679,88 +5912,541 @@ fn storehouse_kinds(rules: &Rules, production: &BTreeMap<String, u64>, levels: u
     assigned.to_vec()
 }
 
+#[derive(Clone)]
+struct OpeningTurn {
+    building: usize,
+    job: ProductionJob,
+    places: u64,
+    carry: population::HireCarry,
+}
+
+fn starting_vacancies(
+    rules: &Rules,
+    buildings: &[BuildingState],
+) -> Result<Vec<String>, DataError> {
+    let mut report = Vec::new();
+    for (index, building) in buildings.iter().enumerate() {
+        let def = rules
+            .buildings
+            .iter()
+            .find(|d| d.id == building.kind)
+            .ok_or_else(|| missing_data("employment".into(), "building missing"))?;
+        let levels = if def.methods.is_empty() {
+            vec![building.levels]
+        } else {
+            building.method_levels.clone()
+        };
+        for pool in building_job_pools(def, &levels)? {
+            let filled = building
+                .employment
+                .iter()
+                .try_fold(0_u64, |sum, entry| {
+                    sum.checked_add(entry.jobs.get(&pool.job.id).copied().unwrap_or(0))
+                })
+                .ok_or_else(|| missing_data("employment".into(), "filled count overflow"))?;
+            let missing = pool.places.saturating_sub(filled);
+            if missing > 0 {
+                report.push(format!(
+                    "building {index} ({}) job {}: {missing} vacancies",
+                    building.kind, pool.job.id
+                ));
+            }
+        }
+    }
+    Ok(report)
+}
+
+fn opening_eligible(
+    pops: &[PopState],
+    buildings: &mut [BuildingState],
+    turn: &OpeningTurn,
+) -> Vec<usize> {
+    if buildings[turn.building].kind == "storehouse" {
+        let mut eligible = vec![false; pops.len()];
+        for prior in 0..turn.building {
+            let shares =
+                resolve_owner_shares_for(pops, buildings, prior).expect("valid opening ownership");
+            for (item, share) in eligible.iter_mut().zip(shares) {
+                *item |= share > 0;
+            }
+        }
+        return eligible
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, yes)| yes.then_some(i))
+            .collect();
+    }
+    turn.job
+        .pop_types
+        .iter()
+        .flat_map(|kind| {
+            pops.iter()
+                .enumerate()
+                .filter_map(move |(i, pop)| (pop.kind == *kind).then_some(i))
+        })
+        .collect()
+}
+
+fn opening_occupied(building: &BuildingState, job: &str, sex: population::Sex) -> u64 {
+    building
+        .employment
+        .iter()
+        .map(|entry| {
+            entry.sex_jobs.get(job).map_or(0, |s| match sex {
+                population::Sex::Woman => s.women,
+                population::Sex::Man => s.men,
+            })
+        })
+        .sum()
+}
+
+fn opening_space(building: &BuildingState, turn: &OpeningTurn, sex: population::Sex) -> u64 {
+    let max = turn.job.sex_max.as_ref().map_or(1000, |shares| match sex {
+        population::Sex::Woman => shares.women,
+        population::Sex::Man => shares.men,
+    });
+    population::sex_capacity(turn.places, max)
+        .expect("validated sex maximum")
+        .saturating_sub(opening_occupied(building, &turn.job.id, sex))
+}
+
+fn opening_assign(
+    pops: &mut [PopState],
+    buildings: &mut [BuildingState],
+    available: &mut [SexCounts],
+    turn: &OpeningTurn,
+    eligible: &[usize],
+    sex: population::Sex,
+    mut count: u64,
+) {
+    for &index in eligible {
+        let free = match sex {
+            population::Sex::Woman => &mut available[index].women,
+            population::Sex::Man => &mut available[index].men,
+        };
+        let take = (*free).min(count);
+        if take == 0 {
+            continue;
+        }
+        *free -= take;
+        count -= take;
+        let entry = &mut buildings[turn.building].employment[index];
+        assert!(
+            entry.add_sex_job(&turn.job.id, sex, take),
+            "opening employment overflow"
+        );
+        pops[index].employment[turn.building] = entry.clone();
+        buildings[turn.building].abandoned = false;
+        if count == 0 {
+            break;
+        }
+    }
+}
+
+/// Release opening staff that cannot be anonymous after named characters are placed.
+///
+/// # Errors
+/// Refuses missing jobs, inconsistent employment or arithmetic overflow.
+pub fn reconcile_named_staff(
+    rules: &Rules,
+    place: &mut PlaceState,
+    pop_index: usize,
+    named: &population::Population,
+) -> Result<(), DataError> {
+    let pop = place
+        .pops
+        .get(pop_index)
+        .ok_or_else(|| missing_data("employment".into(), "pop missing"))?;
+    let limits = [
+        pop.cells.women.adults.checked_sub(named.women.adults),
+        pop.cells.men.adults.checked_sub(named.men.adults),
+    ];
+    for (sex, limit) in [population::Sex::Woman, population::Sex::Man]
+        .into_iter()
+        .zip(limits)
+    {
+        let limit =
+            limit.ok_or_else(|| missing_data("employment".into(), "named adults exceed cell"))?;
+        let mut entries = Vec::new();
+        let mut total = 0_u64;
+        for (index, building) in place.buildings.iter().enumerate() {
+            let entry = building
+                .employment
+                .get(pop_index)
+                .ok_or_else(|| missing_data("employment".into(), "pop dimension missing"))?;
+            if !entry.sex_totals_valid() {
+                return Err(missing_data("employment".into(), "sex counts disagree"));
+            }
+            let def = rules
+                .buildings
+                .iter()
+                .find(|d| d.id == building.kind)
+                .ok_or_else(|| missing_data("employment".into(), "building missing"))?;
+            let levels = if def.methods.is_empty() {
+                vec![building.levels]
+            } else {
+                building.method_levels.clone()
+            };
+            for (order, pool) in building_job_pools(def, &levels)?.into_iter().enumerate() {
+                let count = entry.sex_jobs.get(&pool.job.id).map_or(0, |s| match sex {
+                    population::Sex::Woman => s.women,
+                    population::Sex::Man => s.men,
+                });
+                total = total
+                    .checked_add(count)
+                    .ok_or_else(|| missing_data("employment".into(), "staff overflow"))?;
+                entries.push((
+                    building.wage_offers.get(&pool.job.id).copied().unwrap_or(0),
+                    index,
+                    order,
+                    pool.job.id,
+                    count,
+                ));
+            }
+        }
+        entries.sort_by(|a, b| (a.0, a.1, a.2).cmp(&(b.0, b.1, b.2)));
+        let mut excess = total.saturating_sub(limit);
+        for (_, index, _, id, count) in entries {
+            let take = count.min(excess);
+            if take == 0 {
+                continue;
+            }
+            let entry = &mut place.buildings[index].employment[pop_index];
+            if !entry.remove_sex_job(&id, sex, take) {
+                return Err(missing_data("employment".into(), "staff removal failed"));
+            }
+            place.pops[pop_index].employment[index] = entry.clone();
+            excess -= take;
+            if excess == 0 {
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn select_provisional_release(
+    rules: &Rules,
+    place: &PlaceState,
+    pop_index: usize,
+    preferred: population::Sex,
+) -> Result<Option<(usize, String, population::Sex)>, DataError> {
+    let other = if preferred == population::Sex::Woman {
+        population::Sex::Man
+    } else {
+        population::Sex::Woman
+    };
+    for sex in [preferred, other] {
+        let mut choices = Vec::new();
+        for (index, building) in place.buildings.iter().enumerate() {
+            let entry = building
+                .employment
+                .get(pop_index)
+                .ok_or_else(|| missing_data("employment".into(), "pop dimension missing"))?;
+            let definition = rules
+                .buildings
+                .iter()
+                .find(|d| d.id == building.kind)
+                .ok_or_else(|| missing_data("employment".into(), "building missing"))?;
+            let levels = if definition.methods.is_empty() {
+                vec![building.levels]
+            } else {
+                building.method_levels.clone()
+            };
+            for (order, pool) in building_job_pools(definition, &levels)?
+                .into_iter()
+                .enumerate()
+            {
+                let count = entry.sex_jobs.get(&pool.job.id).map_or(0, |s| match sex {
+                    population::Sex::Woman => s.women,
+                    population::Sex::Man => s.men,
+                });
+                let held = trade::held_job_counts(place, index, pop_index, &pool.job.id)?;
+                let reserved = match sex {
+                    population::Sex::Woman => held.women,
+                    population::Sex::Man => held.men,
+                };
+                if count.checked_sub(reserved).ok_or_else(|| {
+                    missing_data("employment".into(), "held workers exceed job sex count")
+                })? > 0
+                {
+                    choices.push((
+                        building.wage_offers.get(&pool.job.id).copied().unwrap_or(0),
+                        index,
+                        order,
+                        pool.job.id,
+                    ));
+                }
+            }
+        }
+        if let Some((_, building, _, job)) = choices.into_iter().min() {
+            return Ok(Some((building, job, sex)));
+        }
+    }
+    Ok(None)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "The two passes share one stable order and preserve each job's target carry."
+)]
 fn fill_starting_employment(rules: &Rules, pops: &mut [PopState], buildings: &mut [BuildingState]) {
+    use population::Sex;
     for pop in pops.iter_mut() {
         pop.employment = vec![Employment::default(); buildings.len()];
     }
     for building in buildings.iter_mut() {
         building.employment = vec![Employment::default(); pops.len()];
+        building.hire_carries.clear();
     }
-    let mut available: Vec<u64> = pops.iter().map(|pop| pop.workers).collect();
-    // The noble seat is filled first, preserving its reserved labourer households.
-    let names_owner_kind = |building: &BuildingState| building.kind == "demesne";
+    let mut available: Vec<SexCounts> = pops
+        .iter()
+        .map(|p| SexCounts {
+            women: p.cells.women.adults,
+            men: p.cells.men.adults,
+        })
+        .collect();
     let order = (0..buildings.len())
-        .filter(|index| names_owner_kind(&buildings[*index]))
-        .chain((0..buildings.len()).filter(|index| !names_owner_kind(&buildings[*index])))
-        .collect::<Vec<_>>();
-    for building_index in order {
-        let definition = rules
+        .filter(|&i| buildings[i].kind == "demesne")
+        .chain((0..buildings.len()).filter(|&i| buildings[i].kind != "demesne"));
+    let mut turns = Vec::new();
+    for building in order {
+        let state = &buildings[building];
+        let def = rules
             .buildings
             .iter()
-            .find(|kind| kind.id == buildings[building_index].kind)
+            .find(|d| d.id == state.kind)
             .expect("validated building");
-        let levels = if definition.methods.is_empty() {
-            vec![buildings[building_index].levels]
+        let levels = if def.methods.is_empty() {
+            vec![state.levels]
         } else {
-            buildings[building_index].method_levels.clone()
+            state.method_levels.clone()
         };
-        let pools = building_job_pools(definition, &levels).expect("validated job pools");
-        let eligible = if definition.id == "storehouse" {
-            let mut eligible = vec![false; pops.len()];
-            for prior in 0..building_index {
-                let shares = resolve_owner_shares_for(pops, buildings, prior)
-                    .expect("valid opening ownership");
-                for (item, share) in eligible.iter_mut().zip(shares) {
-                    *item |= share > 0;
-                }
+        for pool in building_job_pools(def, &levels).expect("validated job pools") {
+            turns.push(OpeningTurn {
+                building,
+                job: pool.job,
+                places: pool.places,
+                carry: population::HireCarry::default(),
+            });
+        }
+    }
+    for pass in 0..2 {
+        for turn in &mut turns {
+            if pass == 0 && turn.job.sex_target.is_none() {
+                continue;
             }
-            eligible
-        } else {
-            vec![false; pops.len()]
-        };
-        for pool in pools {
-            let mut remaining = pool.places;
-            let kinds = if definition.id == "storehouse" {
-                vec![String::new()]
-            } else {
-                pool.job.pop_types.clone()
-            };
-            for kind in kinds {
-                for index in 0..pops.len() {
-                    if remaining == 0 {
+            let eligible = opening_eligible(pops, buildings, turn);
+            loop {
+                let filled: u64 = buildings[turn.building]
+                    .employment
+                    .iter()
+                    .map(|e| e.jobs.get(&turn.job.id).copied().unwrap_or(0))
+                    .sum();
+                let open = turn.places.saturating_sub(filled);
+                if open == 0 {
+                    break;
+                }
+                let raw_free = |sex| {
+                    eligible
+                        .iter()
+                        .map(|&i| match sex {
+                            Sex::Woman => u128::from(available[i].women),
+                            Sex::Man => u128::from(available[i].men),
+                        })
+                        .sum::<u128>()
+                };
+                let free = |sex| {
+                    raw_free(sex).min(u128::from(opening_space(
+                        &buildings[turn.building],
+                        turn,
+                        sex,
+                    )))
+                };
+                if let Some(target) = &turn.job.sex_target {
+                    let called = turn.carry.called(target.women).expect("validated target");
+                    let other = if called == Sex::Woman {
+                        Sex::Man
+                    } else {
+                        Sex::Woman
+                    };
+                    let selected = if free(called) > 0 {
+                        called
+                    } else if pass == 1 && free(other) > 0 {
+                        other
+                    } else {
+                        break;
+                    };
+                    opening_assign(
+                        pops,
+                        buildings,
+                        &mut available,
+                        turn,
+                        &eligible,
+                        selected,
+                        1,
+                    );
+                    turn.carry.hired(target.women, selected);
+                } else {
+                    let women = raw_free(Sex::Woman);
+                    let total = women + raw_free(Sex::Man);
+                    if total == 0 {
                         break;
                     }
-                    if if definition.id == "storehouse" {
-                        !eligible[index]
+                    let share = u16::try_from(women * 1000 / total).expect("share at most 1000");
+                    let called = turn.carry.called(share).expect("valid share");
+                    let other = if called == Sex::Woman {
+                        Sex::Man
                     } else {
-                        pops[index].kind != kind
-                    } {
-                        continue;
-                    }
-                    let count = available[index].min(remaining);
-                    if count == 0 {
-                        continue;
-                    }
-                    available[index] -= count;
-                    remaining -= count;
-                    let entry = &mut buildings[building_index].employment[index];
-                    entry.workers += count;
-                    *entry.jobs.entry(pool.job.id.clone()).or_default() += count;
-                    pops[index].employment[building_index] = entry.clone();
-                    buildings[building_index].abandoned = false;
+                        Sex::Woman
+                    };
+                    let selected = if free(called) > 0 {
+                        called
+                    } else if free(other) > 0 {
+                        other
+                    } else {
+                        break;
+                    };
+                    opening_assign(
+                        pops,
+                        buildings,
+                        &mut available,
+                        turn,
+                        &eligible,
+                        selected,
+                        1,
+                    );
+                    turn.carry.hired(share, selected);
                 }
             }
         }
+    }
+    for turn in turns {
+        buildings[turn.building]
+            .hire_carries
+            .insert(turn.job.id, turn.carry);
+    }
+}
+
+/// Numbers of women and men employed in a job.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SexCounts {
+    /// Women in the job.
+    pub women: u64,
+    /// Men in the job.
+    pub men: u64,
+}
+
+impl Canonical for SexCounts {
+    fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
+        self.women.encode(out)?;
+        self.men.encode(out)
+    }
+    fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
+        Ok(Self {
+            women: u64::decode(input)?,
+            men: u64::decode(input)?,
+        })
     }
 }
 
 /// Employment for one pop in one building; owners are separate from producers.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Employment {
+    /// Employment per job, split by sex.
+    pub sex_jobs: BTreeMap<String, SexCounts>,
     /// Workers by job id; mirrored between the pop and building.
     pub jobs: BTreeMap<String, u64>,
     /// Paid, producing workers.
     pub workers: u64,
+}
+
+impl Employment {
+    /// Whether sex counts account for every job and every worker exactly once.
+    #[must_use]
+    pub fn sex_totals_valid(&self) -> bool {
+        if self.jobs.len() != self.sex_jobs.len() {
+            return false;
+        }
+        let mut total = 0_u64;
+        for (id, &count) in &self.jobs {
+            let Some(split) = self.sex_jobs.get(id) else {
+                return false;
+            };
+            if split.women.checked_add(split.men) != Some(count) {
+                return false;
+            }
+            let Some(next) = total.checked_add(count) else {
+                return false;
+            };
+            total = next;
+        }
+        total == self.workers
+    }
+
+    /// Add workers of one sex to a job atomically.
+    pub fn add_sex_job(&mut self, id: &str, sex: population::Sex, count: u64) -> bool {
+        if count == 0 {
+            return true;
+        }
+        let Some(workers) = self.workers.checked_add(count) else {
+            return false;
+        };
+        let Some(total) = self.jobs.get(id).copied().unwrap_or(0).checked_add(count) else {
+            return false;
+        };
+        let mut counts = self.sex_jobs.get(id).cloned().unwrap_or_default();
+        let current = match sex {
+            population::Sex::Woman => &mut counts.women,
+            population::Sex::Man => &mut counts.men,
+        };
+        let Some(value) = current.checked_add(count) else {
+            return false;
+        };
+        *current = value;
+        self.workers = workers;
+        self.jobs.insert(id.to_owned(), total);
+        self.sex_jobs.insert(id.to_owned(), counts);
+        true
+    }
+
+    /// Remove workers of one sex from a job atomically.
+    pub fn remove_sex_job(&mut self, id: &str, sex: population::Sex, count: u64) -> bool {
+        if count == 0 {
+            return true;
+        }
+        let Some(mut counts) = self.sex_jobs.get(id).cloned() else {
+            return false;
+        };
+        let current = match sex {
+            population::Sex::Woman => &mut counts.women,
+            population::Sex::Man => &mut counts.men,
+        };
+        let Some(value) = current.checked_sub(count) else {
+            return false;
+        };
+        let Some(workers) = self.workers.checked_sub(count) else {
+            return false;
+        };
+        let Some(total) = self
+            .jobs
+            .get(id)
+            .copied()
+            .and_then(|n| n.checked_sub(count))
+        else {
+            return false;
+        };
+        *current = value;
+        self.workers = workers;
+        if total == 0 {
+            self.jobs.remove(id);
+            self.sex_jobs.remove(id);
+        } else {
+            self.jobs.insert(id.to_owned(), total);
+            self.sex_jobs.insert(id.to_owned(), counts);
+        }
+        true
+    }
 }
 
 /// Monthly births, deaths and per-good production, use and overflow losses.
@@ -5834,6 +6520,18 @@ fn roll_counter_month(
         MonthlyCounters::for_goods(prices.len())
     });
     counters.closed = true;
+    Ok(())
+}
+
+fn roll_counter_month_preserving_demography(
+    counters: &mut CounterBuckets,
+    rollover_prices: Option<&[u64]>,
+) -> Result<(), DataError> {
+    let births = (counters.last.births, counters.current.births);
+    let deaths = (counters.last.deaths, counters.current.deaths);
+    roll_counter_month(counters, rollover_prices)?;
+    (counters.last.births, counters.current.births) = births;
+    (counters.last.deaths, counters.current.deaths) = deaths;
     Ok(())
 }
 
@@ -6003,6 +6701,28 @@ fn decode_place_counters(input: &mut Reader<'_>) -> Result<CounterBuckets, Canon
 /// One population in the deterministic initial state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PopState {
+    /// Saved anonymous delivery expectation and carries.
+    pub delivery_plan: births::DeliveryPlan,
+    /// Saved anonymous daily ageing carries.
+    pub ageing: population::Ageing,
+    /// Shared anonymous employment allocation carries, men then women.
+    pub employment_allocations: [population::EmploymentAllocation; 2],
+    /// Saved infectious-disease state by sex and life stage.
+    pub disease_state: disease::DiseaseStates,
+    /// Saved clothing balance and condition.
+    pub clothing_state: clothing::ClothingState,
+    /// Saved noon cold coverage and accumulated daily pressure.
+    pub cold_state: cold::ColdState,
+    /// Saved weight by sex and life stage.
+    pub cell_weights: weight::CellWeights,
+    /// Saved noninfectious condition memberships by life-stage cell.
+    pub condition_states: Option<conditions::ConditionStates>,
+    /// Saved hourly death plan for each sex and life stage.
+    pub death_plans: deaths::DeathPlans,
+    /// Birth, stillbirth and death history by sex and cause.
+    pub demography: deaths::DemographyCounters,
+    /// People by sex and life stage.
+    pub cells: population::Population,
     /// Stable identifier derived from this pop's creation serial.
     pub id: u64,
     /// Population type key.
@@ -6221,6 +6941,8 @@ impl Canonical for RecipeState {
 /// A building in the initial economy state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BuildingState {
+    /// Saved target-sex hiring carries by job.
+    pub hire_carries: BTreeMap<String, population::HireCarry>,
     /// Version of the ordered level records, incremented whenever their identities can change.
     pub records_version: u64,
     /// A decision waiting for the next month's payday.
@@ -6392,6 +7114,8 @@ pub fn building_job_pools(
                 if pool.job.pop_types != job.pop_types
                     || pool.job.wage_weight_pm != job.wage_weight_pm
                     || pool.job.manager != job.manager
+                    || pool.job.sex_max != job.sex_max
+                    || pool.job.sex_target != job.sex_target
                 {
                     return Err(missing_data(
                         format!("employment.jobs.{}", job.id),
@@ -6764,14 +7488,14 @@ fn standing_places(rules: &Rules, building: &BuildingState) -> Result<u128, Data
         .ok_or_else(|| missing_data("storage.capacity".into(), "standing places overflow"))
 }
 
-/// Volume capacity of a farm, holdings or demesne store, in millilitres, from all standing levels.
+/// Volume capacity of a farm, religious house or demesne store, in millilitres, from all standing levels.
 ///
 /// # Errors
 /// Returns an error for an invalid building definition or overflowing capacity.
 pub fn store_capacity_ml(rules: &Rules, building: &BuildingState) -> Result<u128, DataError> {
     let per_place = match building.kind.as_str() {
         "farm" => 100_000,
-        "holdings" | "demesne" => 1_170_000,
+        "holdings" | "nunnery" | "demesne" => 1_170_000,
         _ => return Ok(0),
     };
     standing_places(rules, building)?
@@ -6790,7 +7514,7 @@ fn building_good_cap(
         .ok_or_else(|| missing_data("storage.good".to_owned(), "good index is outside rules"))?;
     let days = match building.kind.as_str() {
         "farm" => 60_u128,
-        "holdings" | "demesne" => 730,
+        "holdings" | "nunnery" | "demesne" => 730,
         _ => 0,
     };
     if days == 0 {
@@ -7845,7 +8569,7 @@ fn give(capacity: u64, demands: &[u64]) -> Result<Vec<u64>, DataError> {
 }
 
 /// Canonical saved economy state; all lookup maps are represented in stable vectors.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct EconomyState {
     /// Places in scenario-file order.
     pub places: Vec<PlaceState>,
@@ -7853,6 +8577,24 @@ pub struct EconomyState {
     pub trade: TradeCounters,
     /// Serial to assign to the next committed population.
     pub next_pop_serial: u64,
+    /// True only while the opening builder is working with unsplit totals; never saved.
+    #[doc(hidden)]
+    pub provisional_opening: bool,
+}
+
+// Keep the transient builder flag out of the canonical-state diagnostic form.
+#[expect(
+    clippy::missing_fields_in_debug,
+    reason = "The unsaved builder flag is not canonical state."
+)]
+impl fmt::Debug for EconomyState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EconomyState")
+            .field("places", &self.places)
+            .field("trade", &self.trade)
+            .field("next_pop_serial", &self.next_pop_serial)
+            .finish()
+    }
 }
 
 impl Default for EconomyState {
@@ -7861,6 +8603,7 @@ impl Default for EconomyState {
             places: Vec::new(),
             trade: TradeCounters::default(),
             next_pop_serial: 1,
+            provisional_opening: false,
         }
     }
 }
@@ -8007,40 +8750,6 @@ fn drift_value(
     Ok(value.saturating_add(step).clamp(minimum, maximum))
 }
 
-fn drift_dependents(
-    dependents: u64,
-    total: u64,
-    base_pm: u16,
-    carry: &mut i64,
-) -> Result<u64, DataError> {
-    let gap = i128::from(dependents) * 1000 - i128::from(total) * i128::from(base_pm);
-    if *carry != 0 && gap.signum() != i128::from(carry.signum()) {
-        *carry = 0;
-    }
-    let numerator = gap
-        .checked_mul(10)
-        .and_then(|value| value.checked_add(i128::from(*carry)))
-        .ok_or_else(|| {
-            missing_data(
-                "demography.dependent_drift".to_owned(),
-                "drift numerator overflow",
-            )
-        })?;
-    let step = numerator / 1_000_000;
-    *carry = i64::try_from(numerator % 1_000_000).map_err(|_| {
-        missing_data(
-            "demography.dependent_drift".to_owned(),
-            "drift carry exceeds i64",
-        )
-    })?;
-    u64::try_from((i128::from(dependents) - step).clamp(0, i128::from(total))).map_err(|_| {
-        missing_data(
-            "demography.dependent_drift".to_owned(),
-            "result exceeds u64",
-        )
-    })
-}
-
 fn curve_value(points: &[[i32; 2]], x: u64) -> Result<u64, DataError> {
     let x = i64::try_from(x)
         .map_err(|_| missing_data("curves.intake_food_days".to_owned(), "input exceeds i64"))?;
@@ -8097,17 +8806,23 @@ pub fn satisfaction_equilibrium(rules: &Rules, pop: &PopState) -> Option<i64> {
         .pop_types
         .iter()
         .find(|candidate| candidate.id == pop.kind)?;
-    Some(satisfaction_baseline(
+    Some(satisfaction_with_clothing(
         kind,
         [
             pop.consumption.necessities_pm,
             pop.consumption.niceties_pm,
             pop.consumption.luxuries_pm,
         ],
+        pop.clothing_state.condition_pm,
     ))
 }
 
+#[cfg(test)]
 fn satisfaction_baseline(pop: &PopType, needs: [u16; 3]) -> i64 {
+    satisfaction_with_clothing(pop, needs, 1000)
+}
+
+fn satisfaction_with_clothing(pop: &PopType, needs: [u16; 3], condition_pm: u16) -> i64 {
     let n_gap = i64::from(pop.necessities_expectation_pm) - i64::from(needs[0]);
     let w_gap = i64::from(pop.niceties_expectation_pm) - i64::from(needs[1]);
     let l_gap = i64::from(needs[2]) - i64::from(pop.luxuries_expectation_pm);
@@ -8120,6 +8835,7 @@ fn satisfaction_baseline(pop: &PopType, needs: [u16; 3]) -> i64 {
     if l_gap >= 200 {
         baseline += 10;
     }
+    baseline -= 5 * i64::from(1000_u16.saturating_sub(condition_pm)) / 100;
     baseline.clamp(-100, 100)
 }
 
@@ -8949,6 +9665,8 @@ fn run_daily_consumption_at_prices(
                 &mut allowances,
                 place_degree_hours,
             )?;
+            clothing::draw(rules, place, index, day_prices, &owners, &mut allowances)?;
+            clothing::consume(rules, &mut place.pops[index], day_prices, &mut ledger)?;
             let intake_pm = consume_pop_tracked(rules, place, index, &mut ledger)?;
             place_intake.push(intake_pm);
             index += 1;
@@ -9772,7 +10490,7 @@ pub fn run_monthly_production_with_quality(
     date: Date,
     quality_by_place: &BTreeMap<String, u16>,
 ) -> Result<ProductionLedger, DataError> {
-    monthly_production(rules, state, date, quality_by_place, None)
+    monthly_production(rules, state, date, quality_by_place, None, 0)
 }
 
 /// The land counts of each place by id, and the place's prices as the day began, in place order: what the month's switching looks
@@ -9800,6 +10518,7 @@ pub fn run_monthly_production_switching(
         date,
         quality_by_place,
         Some((land_by_place, day_prices)),
+        0,
     )
 }
 
@@ -9813,6 +10532,7 @@ fn monthly_production(
     date: Date,
     quality_by_place: &BTreeMap<String, u16>,
     switch_inputs: Option<SwitchInputs<'_>>,
+    seed: u64,
 ) -> Result<ProductionLedger, DataError> {
     if date.day != 1 {
         return Ok(ProductionLedger::new(
@@ -9828,6 +10548,7 @@ fn monthly_production(
     }
     rules.validate("economy rules")?;
     let mut next = state.clone();
+    place_hour::prepare_counters(&mut next, date);
     let mut ledger = ProductionLedger::new(rules.goods.len(), rules.herd_species.len());
     for (place_index, place) in next.places.iter_mut().enumerate() {
         let quality_pm = quality_by_place
@@ -9835,9 +10556,16 @@ fn monthly_production(
             .copied()
             .unwrap_or(rules.fertility_reference_pm);
         prepare_place_counters(&mut place.counters, rules.goods.len())?;
-        roll_counter_month(&mut place.counters, Some(&place.prices_milli))?;
+        if place.pops.is_empty() {
+            roll_counter_month(&mut place.counters, Some(&place.prices_milli))?;
+        } else {
+            roll_counter_month_preserving_demography(
+                &mut place.counters,
+                Some(&place.prices_milli),
+            )?;
+        }
         for pop in &mut place.pops {
-            roll_counter_month(&mut pop.counters, None)?;
+            roll_counter_month_preserving_demography(&mut pop.counters, None)?;
         }
         let mut place_ledger =
             PlaceProductionLedger::new(&place.id, rules.goods.len(), rules.herd_species.len());
@@ -10342,14 +11070,7 @@ fn monthly_production(
             coming_days,
             quality_pm,
         )?;
-        switching::monthly_pause_for_days(
-            rules,
-            place,
-            date.month,
-            coming_days,
-            quality_pm,
-            Some(&forecasts),
-        )?;
+        switching::monthly_pause_seeded(rules, place, date, quality_pm, seed, Some(&forecasts))?;
         if let Some((land_by_place, day_prices)) = switch_inputs
             && let Some(land) = land_by_place.get(&place.id)
         {
@@ -10359,7 +11080,15 @@ fn monthly_production(
                     "the day's prices do not cover every place",
                 )
             })?;
-            switching::run_place_switches(rules, place, land, date, prices, &mut place_ledger)?;
+            switching::run_place_switches(
+                rules,
+                place,
+                land,
+                date,
+                prices,
+                &mut place_ledger,
+                seed,
+            )?;
         } else if switch_inputs.is_some() {
             for building in &mut place.buildings {
                 building.planned_move = None;
@@ -10626,6 +11355,35 @@ pub fn run_daily_economy_with_trade_neighbours(
     )
 }
 
+/// Set opening cold coverage from the fuel held for the first day's survival need.
+///
+/// # Errors
+/// Rejects invalid fuel data or arithmetic overflow without changing the state.
+pub fn initialize_cold_coverage(
+    rules: &Rules,
+    state: &mut EconomyState,
+    degree_hours: &BTreeMap<String, u64>,
+) -> Result<(), DataError> {
+    let coverage = state
+        .places
+        .iter()
+        .map(|place| {
+            let hours = *degree_hours.get(&place.id).unwrap_or(&0);
+            place
+                .pops
+                .iter()
+                .map(|pop| fuel::initial_cold_coverage(rules, pop, hours))
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    for (place, rows) in state.places.iter_mut().zip(coverage) {
+        for (pop, value) in place.pops.iter_mut().zip(rows) {
+            pop.cold_state.cover_pm = value;
+        }
+    }
+    Ok(())
+}
+
 /// Run the daily economy with each place's noon-to-noon heating degree-hours.
 ///
 /// # Errors
@@ -10646,12 +11404,111 @@ pub fn run_daily_economy_with_degree_hours(
     trade_by_place: &BTreeMap<String, Vec<NearbyPlace>>,
     degree_hours: &BTreeMap<String, u64>,
 ) -> Result<ProductionLedger, DataError> {
+    run_daily_economy_impl(
+        rules,
+        state,
+        date,
+        quality_by_place,
+        shelter_by_place,
+        nearby_by_place,
+        floors,
+        land_by_place,
+        trade_by_place,
+        degree_hours,
+        None,
+    )
+}
+
+/// Inputs for the joint daily economy and demographic plans.
+pub struct JointDailyInputs<'a> {
+    /// Named census by place and pop.
+    pub named: &'a BTreeMap<String, Vec<population::Population>>,
+    /// Map-derived farmland quality.
+    pub quality: &'a BTreeMap<String, u16>,
+    /// Natural shelter by place.
+    pub shelter: &'a BTreeMap<String, u64>,
+    /// Recruitment neighbours.
+    pub recruitment: &'a BTreeMap<String, Vec<NearbyPlace>>,
+    /// Disease travel neighbours.
+    pub disease_neighbours: &'a BTreeMap<String, Vec<NearbyPlace>>,
+    /// Direct map-position neighbours for sea spread.
+    pub disease_sea_neighbours: &'a BTreeMap<String, Vec<NearbyPlace>>,
+    /// Land and sea access.
+    pub land: &'a BTreeMap<String, LandCounts>,
+    /// Direct trade neighbours.
+    pub trade: &'a BTreeMap<String, Vec<NearbyPlace>>,
+    /// Full-day heating degree-hours.
+    pub degree_hours: &'a BTreeMap<String, u64>,
+    /// Master random seed.
+    pub seed: u64,
+    /// Whether religious marriage limits are enforced.
+    pub marriage_law: bool,
+}
+
+/// Run consumption, monthly hiring, weight and the joint noon demographic plans.
+///
+/// # Errors
+/// Rejects invalid inputs or failed transitions without changing the world.
+pub fn run_joint_daily_economy(
+    rules: &Rules,
+    state: &mut EconomyState,
+    date: Date,
+    input: &JointDailyInputs<'_>,
+) -> Result<ProductionLedger, DataError> {
+    run_daily_economy_impl(
+        rules,
+        state,
+        date,
+        input.quality,
+        input.shelter,
+        input.recruitment,
+        &BTreeMap::new(),
+        input.land,
+        input.trade,
+        input.degree_hours,
+        Some(input),
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "The daily phase combines production, consumption and the selected demographic path."
+)]
+fn run_daily_economy_impl(
+    rules: &Rules,
+    state: &mut EconomyState,
+    date: Date,
+    quality_by_place: &BTreeMap<String, u16>,
+    shelter_by_place: &BTreeMap<String, u64>,
+    nearby_by_place: &BTreeMap<String, Vec<NearbyPlace>>,
+    _floors: &BTreeMap<(String, usize), u64>,
+    land_by_place: &BTreeMap<String, LandCounts>,
+    trade_by_place: &BTreeMap<String, Vec<NearbyPlace>>,
+    degree_hours: &BTreeMap<String, u64>,
+    joint: Option<&JointDailyInputs<'_>>,
+) -> Result<ProductionLedger, DataError> {
+    if let Some(input) = joint {
+        for place in &state.places {
+            if input
+                .named
+                .get(&place.id)
+                .is_none_or(|rows| rows.len() != place.pops.len())
+            {
+                return Err(missing_data(
+                    "demography.named".into(),
+                    "place census dimensions do not match",
+                ));
+            }
+        }
+    }
     let day_prices: Vec<Vec<u64>> = state
         .places
         .iter()
         .map(|place| place.prices_milli.clone())
         .collect();
     let mut next = state.clone();
+    place_hour::prepare_counters(&mut next, date);
     for place in &mut next.places {
         if date.day == 1 || place.month_opening_prices_milli.is_empty() {
             place
@@ -10677,6 +11534,7 @@ pub fn run_daily_economy_with_degree_hours(
         date,
         quality_by_place,
         Some((land_by_place, &day_prices)),
+        joint.map_or(0, |input| input.seed),
     )?;
     // Each waiting job takes again what its trader has come to hold of what it lacks, before the exchange (11c.1, r5 3.4).
     let now = ck_sim::GameTime::from_date(date)
@@ -10702,42 +11560,132 @@ pub fn run_daily_economy_with_degree_hours(
     }
     let (intake_pm, daily_consumption) =
         run_daily_consumption_at_prices(rules, &mut next, date, &day_prices, degree_hours)?;
-    ledger.intake_pm = intake_pm;
-    ledger.daily_consumption = Some(daily_consumption);
     for place in &mut next.places {
         if let Some(land) = land_by_place.get(&place.id) {
-            switching::plan_place_switches(rules, place, land, date)?;
+            switching::plan_place_switches(
+                rules,
+                place,
+                land,
+                date,
+                joint.map_or(0, |input| input.seed),
+            )?;
         }
     }
-    if date.day == 1 {
-        ledger.movement_by_pop = run_monthly_demography_with_floors(
+    if let Some(input) = joint {
+        ledger.intake_pm = intake_pm;
+        ledger.daily_consumption = Some(daily_consumption);
+        if date.day == 1 {
+            place_hiring::monthly_phase(
+                rules,
+                &mut next,
+                &mut ledger,
+                &place_hiring::MonthlyInputs {
+                    date,
+                    named: input.named,
+                    shelter: shelter_by_place,
+                    nearby: nearby_by_place,
+                    prices: &committed_prices,
+                    quality: quality_by_place,
+                    degree_hours,
+                },
+            )?;
+        }
+        for place in &mut next.places {
+            for pop in &mut place.pops {
+                if !pop.cell_weights.day(
+                    &rules.weight,
+                    pop.consumption.necessities_pm,
+                    pop.consumption.luxuries_pm,
+                ) {
+                    return Err(missing_data(
+                        "weight".into(),
+                        "invalid daily nutrition or weight overflow",
+                    ));
+                }
+            }
+        }
+        let mut named = input.named.clone();
+        for place in &next.places {
+            let rows = named
+                .get_mut(&place.id)
+                .ok_or_else(|| missing_data("demography.named".into(), "place census missing"))?;
+            if rows.len() > place.pops.len() {
+                return Err(missing_data(
+                    "demography.named".into(),
+                    "too many pop censuses",
+                ));
+            }
+            rows.resize(place.pops.len(), population::Population::default());
+        }
+        let when = ck_sim::GameTime::from_date(date)
+            .map_err(|_| missing_data("calendar.date".into(), "date is outside the calendar"))?;
+        place_demography::apply(
             rules,
             &mut next,
-            shelter_by_place,
-            nearby_by_place,
-            Some((usize::from(date.month - 1), date.year, &mut ledger)),
-            floors,
-            Some((
-                date.month,
-                u64::from(days_in_month(date.year, date.month).map_err(|error| {
-                    missing_data("employment.month".into(), &error.to_string())
-                })?),
-                &committed_prices,
-                quality_by_place,
-            )),
+            &place_demography::Inputs {
+                named: &named,
+                shelter: shelter_by_place,
+                neighbours: input.disease_neighbours,
+                sea_neighbours: input.disease_sea_neighbours,
+                land: land_by_place,
+                seed: input.seed,
+                when,
+                month: date.month,
+                marriage_law: input.marriage_law,
+            },
         )?;
-        // Intake is measured before the month's demographic pass. A recruited pop did not
-        // exist during that day's consumption, so keep the ledger aligned with the new state
-        // and report zero intake for that new row.
-        for (place_index, place) in next.places.iter().enumerate() {
-            let intake = ledger.intake_pm.get_mut(place_index).ok_or_else(|| {
-                missing_data(
-                    "ledger.intake_pm".to_owned(),
-                    "place dimensions do not match",
-                )
-            })?;
-            intake.resize(place.pops.len(), 0);
+        for place in &mut next.places {
+            trade::accumulate_sick_days(rules, place)?;
         }
+        *state = next;
+        return Ok(ledger);
+    }
+    for place in &mut next.places {
+        for pop in &mut place.pops {
+            if !pop.cell_weights.day(
+                &rules.weight,
+                pop.consumption.necessities_pm,
+                pop.consumption.luxuries_pm,
+            ) {
+                return Err(missing_data(
+                    "weight".to_owned(),
+                    "invalid daily nutrition or weight overflow",
+                ));
+            }
+        }
+    }
+    for place in &mut next.places {
+        condition_start::apply_genetic_onsets(rules, place)?;
+        condition_start::apply_environmental_onsets(rules, place)?;
+        trade::accumulate_sick_days(rules, place)?;
+    }
+    ledger.intake_pm = intake_pm;
+    ledger.daily_consumption = Some(daily_consumption);
+    if date.day == 1 {
+        let census = next
+            .places
+            .iter()
+            .map(|place| {
+                (
+                    place.id.clone(),
+                    vec![population::Population::default(); place.pops.len()],
+                )
+            })
+            .collect();
+        place_hiring::monthly_phase(
+            rules,
+            &mut next,
+            &mut ledger,
+            &place_hiring::MonthlyInputs {
+                date,
+                named: &census,
+                shelter: shelter_by_place,
+                nearby: nearby_by_place,
+                prices: &committed_prices,
+                quality: quality_by_place,
+                degree_hours,
+            },
+        )?;
     }
     *state = next;
     Ok(ledger)
@@ -10777,6 +11725,30 @@ fn record_degree_hours(
     }
     place.dh_month_now = next;
     place.dh_days_now = days;
+    Ok(())
+}
+
+/// Validate saved death-plan totals against the active cause profiles.
+///
+/// # Errors
+/// Returns the place and pop containing a mismatched plan.
+pub fn validate_death_plans(rules: &Rules, state: &EconomyState) -> Result<(), DataError> {
+    for place in &state.places {
+        for (slot, pop) in place.pops.iter().enumerate() {
+            if pop
+                .death_plans
+                .cells
+                .iter()
+                .flatten()
+                .any(|plan| !plan.valid_for(&rules.causes))
+            {
+                return Err(missing_data(
+                    format!("places.{}.pops.{slot}.death_plans", place.id),
+                    "hourly totals do not match the cause table",
+                ));
+            }
+        }
+    }
     Ok(())
 }
 
@@ -10913,48 +11885,7 @@ pub struct NearbyPlace {
     pub distance_m: u32,
 }
 
-fn exact_monthly_rate(
-    pool: u64,
-    base_pm_year: u16,
-    factors: &[u64],
-    carry: &mut u64,
-    entry: &str,
-) -> Result<u64, DataError> {
-    let mut numerator = u128::from(base_pm_year);
-    for factor in factors {
-        numerator = numerator
-            .checked_mul(u128::from(*factor))
-            .ok_or_else(|| missing_data(entry.to_owned(), "monthly rate numerator overflow"))?;
-    }
-    let exponent = u32::try_from(factors.len() + 1)
-        .map_err(|_| missing_data(entry.to_owned(), "factor count exceeds u32"))?;
-    let denominator =
-        12_u128
-            .checked_mul(1000_u128.checked_pow(exponent).ok_or_else(|| {
-                missing_data(entry.to_owned(), "monthly rate denominator overflow")
-            })?)
-            .ok_or_else(|| missing_data(entry.to_owned(), "monthly rate denominator overflow"))?;
-    if u128::from(*carry) >= denominator {
-        return Err(missing_data(
-            entry.to_owned(),
-            "saved monthly rate carry is out of range",
-        ));
-    }
-    let quotient = numerator / denominator;
-    let remainder = numerator % denominator;
-    let fractional = u128::from(pool)
-        .checked_mul(remainder)
-        .and_then(|value| value.checked_add(u128::from(*carry)))
-        .ok_or_else(|| missing_data(entry.to_owned(), "monthly rate fraction overflow"))?;
-    let whole = u128::from(pool)
-        .checked_mul(quotient)
-        .and_then(|value| value.checked_add(fractional / denominator))
-        .ok_or_else(|| missing_data(entry.to_owned(), "monthly rate whole count overflow"))?;
-    *carry = u64::try_from(fractional % denominator)
-        .map_err(|_| missing_data(entry.to_owned(), "monthly rate carry exceeds u64"))?;
-    u64::try_from(whole).map_err(|_| missing_data(entry.to_owned(), "monthly rate exceeds u64"))
-}
-
+#[cfg(test)]
 fn release_excess_employment(place: &mut PlaceState) -> Result<(), DataError> {
     for pop_index in 0..place.pops.len() {
         let mut entries = Vec::new();
@@ -10966,18 +11897,23 @@ fn release_excess_employment(place: &mut PlaceState) -> Result<(), DataError> {
                 )
             })?;
             for (id, count) in &employment.jobs {
-                entries.push((building_index, id.clone(), *count));
+                entries.push((
+                    building_index,
+                    id.clone(),
+                    *count,
+                    employment.sex_jobs.get(id).cloned(),
+                ));
             }
         }
         let counts = entries
             .iter()
-            .map(|(_, _, count)| *count)
+            .map(|(_, _, count, _)| *count)
             .collect::<Vec<_>>();
         let awards = give(place.pops[pop_index].workers, &counts)?;
         for building in &mut place.buildings {
             building.employment[pop_index] = Employment::default();
         }
-        for ((building_index, id, _), count) in entries.into_iter().zip(awards) {
+        for ((building_index, id, original, sexes), count) in entries.into_iter().zip(awards) {
             if count == 0 {
                 continue;
             }
@@ -10985,6 +11921,19 @@ fn release_excess_employment(place: &mut PlaceState) -> Result<(), DataError> {
             entry.workers = entry.workers.checked_add(count).ok_or_else(|| {
                 missing_data("employment.jobs".to_owned(), "worker count overflow")
             })?;
+            if let Some(sexes) =
+                sexes.filter(|sexes| sexes.men.checked_add(sexes.women) == Some(original))
+            {
+                let shares = largest_remainder(count, &[sexes.men, sexes.women])
+                    .map_err(|error| missing_data("employment.jobs".into(), error))?;
+                entry.sex_jobs.insert(
+                    id.clone(),
+                    SexCounts {
+                        men: shares[0],
+                        women: shares[1],
+                    },
+                );
+            }
             entry.jobs.insert(id, count);
         }
         for (building_index, building) in place.buildings.iter().enumerate() {
@@ -11045,9 +11994,28 @@ fn fill_monthly_hiring(
                     missing_data("wages.minimum".into(), "minimum wage cannot be computed")
                 })?;
                 if offer < minimum {
+                    let held = trade::held_job_counts(place, building_index, pop, &pool.job.id)?;
+                    let held_total = held.men.checked_add(held.women).ok_or_else(|| {
+                        missing_data("employment.jobs".into(), "held people overflow")
+                    })?;
                     let entry = &mut place.buildings[building_index].employment[pop];
-                    entry.jobs.remove(&pool.job.id);
-                    entry.workers -= count;
+                    if held_total > 0 {
+                        let split = entry.sex_jobs.get(&pool.job.id).ok_or_else(|| {
+                            missing_data("employment.jobs".into(), "held job has no sex counts")
+                        })?;
+                        if held.men > split.men || held.women > split.women || held_total > count {
+                            return Err(missing_data(
+                                "employment.jobs".into(),
+                                "held people exceed employment",
+                            ));
+                        }
+                        entry.jobs.insert(pool.job.id.clone(), held_total);
+                        entry.sex_jobs.insert(pool.job.id.clone(), held);
+                    } else {
+                        entry.jobs.remove(&pool.job.id);
+                        entry.sex_jobs.remove(&pool.job.id);
+                    }
+                    entry.workers -= count - held_total;
                     place.pops[pop].employment[building_index] = entry.clone();
                 }
             }
@@ -11098,6 +12066,7 @@ fn hiring_cap(open: u64, hire_pm: u16) -> Result<u64, DataError> {
     Ok(scaled.max(1))
 }
 
+#[cfg(test)]
 fn unemployed_workers(place: &PlaceState, pop_index: usize) -> Result<u64, DataError> {
     let pop = &place.pops[pop_index];
     let employed = pop.employment.iter().try_fold(0_u64, |sum, job| {
@@ -11112,7 +12081,7 @@ fn unemployed_workers(place: &PlaceState, pop_index: usize) -> Result<u64, DataE
 fn opening_recipe_culture(pops: &[PopState], kind: &str) -> Option<String> {
     let owner_kind = match kind {
         "farm" => "peasant",
-        "holdings" => "monk",
+        "holdings" | "nunnery" => "monk",
         "demesne" => "noble",
         _ => "",
     };
@@ -11269,7 +12238,7 @@ fn resolve_owner_shares_for(
             .enumerate()
             .map(|(index, count)| match kind.as_str() {
                 "demesne" if pops[index].kind == "noble" => *count,
-                "holdings" if pops[index].kind == "monk" => *count,
+                "holdings" | "nunnery" if pops[index].kind == "monk" => *count,
                 "farm" if *count > 0 => employment[index].workers,
                 _ => 0,
             })
@@ -11307,6 +12276,7 @@ fn resolve_owner_shares_for(
     Ok(shares)
 }
 
+#[cfg(test)]
 fn assign_worker(
     place: &mut PlaceState,
     building_index: usize,
@@ -11326,6 +12296,7 @@ fn assign_worker(
     Ok(())
 }
 
+#[cfg(test)]
 fn assign_job(
     place: &mut PlaceState,
     building: usize,
@@ -11349,6 +12320,7 @@ fn assign_job(
     Ok(())
 }
 
+#[cfg(test)]
 fn tag_moved_job(
     place: &mut PlaceState,
     building: usize,
@@ -11431,6 +12403,17 @@ fn ensure_pop(
     }
     let index = place.pops.len();
     place.pops.push(PopState {
+        delivery_plan: births::DeliveryPlan::default(),
+        ageing: population::Ageing::default(),
+        employment_allocations: Default::default(),
+        condition_states: None,
+        cell_weights: weight::CellWeights::default(),
+        cold_state: cold::ColdState::default(),
+        clothing_state: clothing::ClothingState::default(),
+        disease_state: disease::DiseaseStates::default(),
+        death_plans: deaths::DeathPlans::default(),
+        demography: deaths::DemographyCounters::default(),
+        cells: population::Population::default(),
         id: allocate_pop_id(next)?,
         kind: kind.to_owned(),
         culture: culture.to_owned(),
@@ -11538,6 +12521,7 @@ fn weighted_average(
     clippy::too_many_lines,
     reason = "The transfer commits population, employment, goods, pantry, balances, and storehouse claims together so refusals cannot leave partial state."
 )]
+#[cfg(test)]
 fn transfer_pop(
     rules: &Rules,
     places: &mut [PlaceState],
@@ -11689,6 +12673,39 @@ fn transfer_pop(
         }
     }
 
+    transfer_movement_assets(
+        rules,
+        places,
+        source_place_index,
+        source_pop_index,
+        destination_place_index,
+        destination_pop_index,
+        &source_snapshot,
+        moved_people,
+        source_heads_removed,
+        source_size,
+    )?;
+    Ok(destination_pop_index)
+}
+
+/// Move the goods, balances and claims associated with a selected moving group.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "The original and destination accounts move together for one selected group."
+)]
+pub(crate) fn transfer_movement_assets(
+    rules: &Rules,
+    places: &mut [PlaceState],
+    source_place_index: usize,
+    source_pop_index: usize,
+    destination_place_index: usize,
+    destination_pop_index: usize,
+    source_snapshot: &PopState,
+    moved_people: u64,
+    source_heads_removed: u64,
+    source_size: u64,
+) -> Result<(), DataError> {
     transfer_wage_claims(
         &mut places[source_place_index],
         source_pop_index,
@@ -11835,7 +12852,26 @@ fn transfer_pop(
                 })?;
         }
     }
-    Ok(destination_pop_index)
+
+    let clothing = scaled_share(
+        source_snapshot.clothing_state.balance_tenths,
+        moved_people,
+        source_size,
+    )?;
+    places[source_place_index].pops[source_pop_index]
+        .clothing_state
+        .balance_tenths = places[source_place_index].pops[source_pop_index]
+        .clothing_state
+        .balance_tenths
+        .checked_sub(clothing)
+        .ok_or_else(|| missing_data("movement.clothing".into(), "source balance underflow"))?;
+    let target = &mut places[destination_place_index].pops[destination_pop_index]
+        .clothing_state
+        .balance_tenths;
+    *target = target
+        .checked_add(clothing)
+        .ok_or_else(|| missing_data("movement.clothing".into(), "destination balance overflow"))?;
+    Ok(())
 }
 
 fn transfer_wage_claims(
@@ -11926,6 +12962,7 @@ fn source_order(
     clippy::too_many_arguments,
     reason = "The function applies different monk and labourer transfer rules to one source and destination move."
 )]
+#[cfg(test)]
 fn move_recruits_with_serial(
     rules: &Rules,
     places: &mut [PlaceState],
@@ -12094,6 +13131,7 @@ fn move_open_positions(
     clippy::too_many_arguments,
     reason = "One job turn shares its budget and leave allowance across quitters and hires."
 )]
+#[cfg(test)]
 fn hire_offer_turn(
     rules: &Rules,
     place: &mut PlaceState,
@@ -12205,6 +13243,7 @@ fn hire_offer_turn(
     Ok((open, budget))
 }
 
+#[cfg(test)]
 fn hire_special_turn(
     place: &mut PlaceState,
     building: usize,
@@ -12268,6 +13307,7 @@ fn leave_allowance(workers: u64, away: u64, leave_pm: u16) -> Result<u64, DataEr
     clippy::too_many_lines,
     reason = "Destination, monk-first, local-first, then nearest-neighbour ordering is the recruitment rule and stays explicit here."
 )]
+#[cfg(test)]
 fn move_open_positions_with_serial(
     rules: &Rules,
     places: &mut [PlaceState],
@@ -12615,390 +13655,6 @@ fn move_open_positions_with_serial(
     Ok(movement_by_pop)
 }
 
-#[cfg(test)]
-fn run_monthly_demography(
-    rules: &Rules,
-    state: &mut EconomyState,
-    shelter: &BTreeMap<String, u64>,
-    nearby: &BTreeMap<String, Vec<NearbyPlace>>,
-    fee: Option<(usize, u16, &mut ProductionLedger)>,
-) -> Result<Vec<Vec<u64>>, DataError> {
-    run_monthly_demography_with_floors(rules, state, shelter, nearby, fee, &BTreeMap::new(), None)
-}
-type PlacementContext<'a> = (u8, u64, &'a [Vec<u64>], &'a BTreeMap<String, u16>);
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "The phase order is housing snapshot, births/deaths, dependent drift, hiring, then movement; keeping it together protects the monthly contract."
-)]
-fn run_monthly_demography_with_floors(
-    rules: &Rules,
-    state: &mut EconomyState,
-    shelter_by_place: &BTreeMap<String, u64>,
-    nearby_by_place: &BTreeMap<String, Vec<NearbyPlace>>,
-    mut fee_context: Option<(usize, u16, &mut ProductionLedger)>,
-    floors: &BTreeMap<(String, usize), u64>,
-    placement: Option<PlacementContext<'_>>,
-) -> Result<Vec<Vec<u64>>, DataError> {
-    if let Some((_, _, ledger)) = fee_context.as_mut() {
-        reconcile_intervening_stock(rules, state, ledger)?;
-    }
-    let mut movement_allowance = Vec::with_capacity(state.places.len());
-    for (place_index, place) in state.places.iter_mut().enumerate() {
-        let shelter = shelter_by_place.get(&place.id).copied().unwrap_or(0);
-        // The previous month's rent result takes effect for this month's fill, and so for every
-        // housing query until the next 1st; this month's rent result waits for that 1st.
-        for pop in &mut place.pops {
-            pop.housed_last = pop.short_on_rent;
-        }
-        let fill = housing_fill(rules, place, shelter)?;
-        // Rent follows the housing fill on the 1st. It needs the month's length and the place's
-        // ledger, which only the live monthly pass carries.
-        if let Some((month_index, year, ledger)) = fee_context.as_mut() {
-            let month = u8::try_from(*month_index + 1)
-                .map_err(|_| missing_data("calendar.month".to_owned(), "month is out of range"))?;
-            let days = days_in_month(*year, month)
-                .map_err(|error| missing_data("calendar.month".to_owned(), &error.to_string()))?;
-            let place_ledger = ledger
-                .places
-                .get_mut(place_index)
-                .filter(|entry| entry.place_id == place.id)
-                .ok_or_else(|| {
-                    missing_data(
-                        "ledger.places".to_owned(),
-                        "place order does not match the economy state",
-                    )
-                })?;
-            let before = place_ledger.stock_after.clone();
-            collect_monthly_rent(rules, place, &fill, u64::from(days), place_ledger)?;
-            for (((world, settlement), old), new) in ledger
-                .stock_after
-                .iter_mut()
-                .zip(&mut ledger.settlement_stock_change)
-                .zip(before)
-                .zip(&place_ledger.stock_after)
-            {
-                let change = i128::from(*new) - i128::from(old);
-                *world = u64::try_from(i128::from(*world) + change).map_err(|_| {
-                    missing_data("ledger.stock".into(), "world closing stock overflow")
-                })?;
-                *settlement = settlement.checked_add(change).ok_or_else(|| {
-                    missing_data("ledger.stock".into(), "world settlement change overflow")
-                })?;
-            }
-        }
-        for (pop_index, pop) in place.pops.iter_mut().enumerate() {
-            // Births and deaths are reckoned on the people at home: the workers away with an expedition neither breed nor die until
-            // they are back, and rejoin their pop then (r5 3.6).
-            let at_home = pop.workers.saturating_sub(place.trade.away(pop_index));
-            let pop_type = rules
-                .pop_types
-                .iter()
-                .find(|candidate| candidate.id == pop.kind)
-                .ok_or_else(|| {
-                    missing_data(format!("pop_types.{}", pop.kind), "definition is missing")
-                })?;
-            let crowding = fill.pops[pop_index].crowding_pm.unwrap_or(1000);
-            let birth_factors = [
-                curve_value(
-                    rules.curves.get("births_food").ok_or_else(|| {
-                        missing_data("curves.births_food".to_owned(), "curve is missing")
-                    })?,
-                    u64::from(pop.consumption.necessities_pm),
-                )?,
-                curve_value(
-                    rules.curves.get("births_crowding").ok_or_else(|| {
-                        missing_data("curves.births_crowding".to_owned(), "curve is missing")
-                    })?,
-                    crowding,
-                )?,
-                curve_value_signed(
-                    rules.curves.get("births_satisfaction").ok_or_else(|| {
-                        missing_data("curves.births_satisfaction".to_owned(), "curve is missing")
-                    })?,
-                    i64::from(pop.consumption.satisfaction),
-                )?,
-                curve_value(
-                    rules.curves.get("births_literacy").ok_or_else(|| {
-                        missing_data("curves.births_literacy".to_owned(), "curve is missing")
-                    })?,
-                    u64::from(pop.literacy_pm),
-                )?,
-            ];
-            let requested_births = exact_monthly_rate(
-                at_home,
-                pop_type.births_pm_year,
-                &birth_factors,
-                &mut pop.consumption.birth_carry,
-                "demography.births",
-            )?;
-            // CK-364: the births the characters already committed this month are among the pop's births, so the step adds only
-            // the rest, and the dependent deaths that follow are computed on the reduced count. The counters record both.
-            let births = requested_births.saturating_sub(pop.pending_births);
-            pop.dependents = pop.dependents.checked_add(births).ok_or_else(|| {
-                missing_data("demography.births".to_owned(), "dependent count overflow")
-            })?;
-            let counted_births = births.checked_add(pop.pending_births).ok_or_else(|| {
-                missing_data("counters.births".to_owned(), "birth counter overflow")
-            })?;
-            pop.counters.current.births = pop
-                .counters
-                .current
-                .births
-                .checked_add(counted_births)
-                .ok_or_else(|| {
-                missing_data("counters.births".to_owned(), "birth counter overflow")
-            })?;
-            place.counters.current.births = place
-                .counters
-                .current
-                .births
-                .checked_add(counted_births)
-                .ok_or_else(|| {
-                    missing_data("counters.births".to_owned(), "place birth counter overflow")
-                })?;
-
-            let worker_death_factors = death_multipliers_of(rules, pop, crowding)?;
-            let worker_deaths = exact_monthly_rate(
-                at_home,
-                pop_type.worker_deaths_pm_year,
-                &worker_death_factors,
-                &mut pop.consumption.worker_death_carry,
-                "demography.worker_deaths",
-            )?
-            .min(at_home);
-            let dependent_death_factors = [
-                worker_death_factors[0],
-                worker_death_factors[1],
-                worker_death_factors[2],
-                worker_death_factors[2],
-            ];
-            let ordinary_deaths = exact_monthly_rate(
-                pop.dependents,
-                pop_type.dependent_deaths_pm_year,
-                &dependent_death_factors,
-                &mut pop.consumption.dependent_death_carry,
-                "demography.dependent_deaths",
-            )?;
-            let need = pop.consumption.fuel_need_month;
-            let burned = pop.consumption.fuel_burned_month;
-            if burned > need {
-                return Err(missing_data(
-                    "fuel.burned_month".to_owned(),
-                    "burned exceeds need",
-                ));
-            }
-            let shortage = if need == 0 {
-                0
-            } else {
-                u64::try_from(u128::from(need - burned) * 1000 / u128::from(need))
-                    .expect("shortage <= 1000")
-            };
-            let fuel_deaths = exact_monthly_rate(
-                pop.dependents,
-                rules.fuel_deaths_pm_year,
-                &[shortage],
-                &mut pop.consumption.fuel_death_carry,
-                "demography.fuel_deaths",
-            )?;
-            pop.consumption.fuel_need_month = 0;
-            pop.consumption.fuel_burned_month = 0;
-            let dependent_deaths = ordinary_deaths
-                .saturating_add(fuel_deaths)
-                .min(pop.dependents);
-            // CK-364: the deaths the characters already committed are among the pop's deaths: dependents first, then workers.
-            let (worker_deaths, dependent_deaths) =
-                net_of_pending(worker_deaths, dependent_deaths, pop.pending_deaths);
-            let floor = floors
-                .get(&(place.id.clone(), pop_index))
-                .copied()
-                .unwrap_or(0);
-            let removable = at_home.saturating_add(pop.dependents).saturating_sub(floor);
-            let (worker_deaths, dependent_deaths) =
-                clip_deaths(worker_deaths, dependent_deaths, removable);
-            // Whatever the characters committed, the workers away are not among the dead.
-            let worker_deaths = worker_deaths.min(at_home);
-            pop.workers -= worker_deaths;
-            pop.dependents -= dependent_deaths;
-            let deaths = worker_deaths
-                .checked_add(dependent_deaths)
-                .and_then(|realised| realised.checked_add(pop.pending_deaths))
-                .ok_or_else(|| {
-                    missing_data("demography.deaths".to_owned(), "death count overflow")
-                })?;
-            // What the characters committed has now been counted: the next monthly step starts from nothing.
-            pop.pending_births = 0;
-            pop.pending_deaths = 0;
-            pop.counters.current.deaths = pop
-                .counters
-                .current
-                .deaths
-                .checked_add(deaths)
-                .ok_or_else(|| {
-                    missing_data("counters.deaths".to_owned(), "death counter overflow")
-                })?;
-            place.counters.current.deaths = place
-                .counters
-                .current
-                .deaths
-                .checked_add(deaths)
-                .ok_or_else(|| {
-                    missing_data("counters.deaths".to_owned(), "place death counter overflow")
-                })?;
-
-            let total = pop.workers.checked_add(pop.dependents).ok_or_else(|| {
-                missing_data("demography.population".to_owned(), "pop size overflow")
-            })?;
-            pop.dependents = drift_dependents(
-                pop.dependents,
-                total,
-                pop_type.dependent_pm,
-                &mut pop.consumption.dependent_drift_carry,
-            )?;
-            pop.workers = total.checked_sub(pop.dependents).ok_or_else(|| {
-                missing_data("demography.dependent_drift".to_owned(), "workers underflow")
-            })?;
-        }
-        for building in &mut place.buildings {
-            if building
-                .heir
-                .and_then(|slot| place.pops.get(slot as usize))
-                .is_some_and(|pop| pop.workers == 0 && pop.dependents == 0)
-            {
-                building.heir = None;
-            }
-            for claims in [&mut building.wage_arrears, &mut building.wage_current] {
-                claims.retain(|slot, _| {
-                    place
-                        .pops
-                        .get(*slot as usize)
-                        .is_some_and(|pop| pop.workers > 0 || pop.dependents > 0)
-                });
-            }
-        }
-        release_excess_employment(place)?;
-        if let Some((month, month_days, prices, qualities)) = placement {
-            let prices = prices.get(place_index).ok_or_else(|| {
-                missing_data("employment.prices".into(), "missing opening prices")
-            })?;
-            let quality = qualities
-                .get(&place.id)
-                .copied()
-                .unwrap_or(rules.fertility_reference_pm);
-            for index in 0..place.buildings.len() {
-                let def = rules
-                    .buildings
-                    .iter()
-                    .find(|def| def.id == place.buildings[index].kind)
-                    .ok_or_else(|| {
-                        missing_data("employment.building".into(), "missing building definition")
-                    })?;
-                if def.methods.is_empty() || place.buildings[index].abandoned {
-                    continue;
-                }
-                switching::place_internal_for_days(
-                    rules,
-                    prices,
-                    &mut place.pops,
-                    &mut place.buildings[index],
-                    def,
-                    index,
-                    month,
-                    month_days,
-                    quality,
-                )?;
-            }
-        }
-        movement_allowance.push(fill_monthly_hiring(rules, place)?);
-    }
-    let movement_by_pop = move_open_positions_with_serial(
-        rules,
-        &mut state.places,
-        &mut state.next_pop_serial,
-        nearby_by_place,
-        &movement_allowance,
-        floors,
-    )?;
-    if let Some((month_index, year, ledger)) = fee_context {
-        reconcile_intervening_stock(rules, state, ledger)?;
-        charge_storehouse_fees(rules, state, month_index, year, ledger)?;
-    }
-    for place in &mut state.places {
-        for pop in &mut place.pops {
-            let pop_type = rules
-                .pop_types
-                .iter()
-                .find(|candidate| candidate.id == pop.kind)
-                .ok_or_else(|| {
-                    missing_data(format!("pop_types.{}", pop.kind), "definition is missing")
-                })?;
-            let target = satisfaction_baseline(
-                pop_type,
-                [
-                    pop.consumption.necessities_pm,
-                    pop.consumption.niceties_pm,
-                    pop.consumption.luxuries_pm,
-                ],
-            );
-            pop.consumption.satisfaction = i16::try_from(drift_value(
-                i64::from(pop.consumption.satisfaction),
-                target,
-                100,
-                1000,
-                &mut pop.consumption.drift_carries[3],
-                -100,
-                100,
-            )?)
-            .map_err(|_| missing_data("satisfaction".to_owned(), "value exceeds i16"))?;
-        }
-    }
-    Ok(movement_by_pop)
-}
-
-/// The three multipliers on a worker's death rate in ‰ (hunger, comfort, crowding), from the pop's state and its place's crowding.
-fn death_multipliers_of(
-    rules: &Rules,
-    pop: &PopState,
-    crowding_pm: u64,
-) -> Result<[u64; 3], DataError> {
-    let comfort = (u64::from(pop.consumption.niceties_pm)
-        + u64::from(pop.consumption.luxuries_pm) / 2)
-        .min(1000);
-    let curve = |name: &str, x: u64| {
-        curve_value(
-            rules
-                .curves
-                .get(name)
-                .ok_or_else(|| missing_data(format!("curves.{name}"), "curve is missing"))?,
-            x,
-        )
-    };
-    Ok([
-        curve("deaths_hunger", u64::from(pop.consumption.necessities_pm))?,
-        curve("deaths_comfort", comfort)?,
-        curve("deaths_crowding", crowding_pm)?,
-    ])
-}
-
-/// The three death multipliers (‰: hunger, comfort, crowding) the monthly step applies to the workers of each pop of `place`, in
-/// pop order, as its pops stand now (CK-364: a character's chance of dying is scaled by them).
-///
-/// # Errors
-/// Returns a named data error for a missing curve or malformed housing rules.
-pub fn death_multipliers(
-    rules: &Rules,
-    place: &PlaceState,
-    shelter: u64,
-) -> Result<Vec<[u64; 3]>, DataError> {
-    let fill = housing_fill(rules, place, shelter)?;
-    place
-        .pops
-        .iter()
-        .zip(&fill.pops)
-        .map(|(pop, housing)| death_multipliers_of(rules, pop, housing.crowding_pm.unwrap_or(1000)))
-        .collect()
-}
-
 /// What a removed character head took from a pop, so that it can be put back if the death it belongs to does not commit (CK-364).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HeadUndo {
@@ -13010,8 +13666,11 @@ struct StagedHead {
     place: String,
     slot: usize,
     worker: bool,
+    /// Exact cell removed for a named in-play person; absent in the provisional opening.
+    person: Option<population::PersonCell>,
+    named_death: Option<(String, population::Sex)>,
     /// The building and job whose position was released.
-    release: Option<(usize, String)>,
+    release: Option<(usize, String, Option<population::Sex>)>,
     /// Heir slots cleared by the removal, restored if it is undone.
     cleared_heirs: Vec<usize>,
     /// Claims cleared by an extinction death, restored if the death is undone.
@@ -13037,6 +13696,49 @@ struct StagedMove {
 }
 
 impl EconomyState {
+    /// Enter the opening builder's unsplit population phase.
+    pub fn begin_provisional_opening(&mut self) {
+        self.provisional_opening = true;
+    }
+
+    /// End the opening phase once every population has been split into cells.
+    ///
+    /// # Errors
+    /// Refuses unsplit or inconsistent population totals.
+    pub fn finish_provisional_opening(&mut self) -> Result<(), DataError> {
+        if self.places.iter().flat_map(|place| &place.pops).any(|pop| {
+            let workers = u128::from(pop.cells.men.adults) + u128::from(pop.cells.women.adults);
+            let dependents = [&pop.cells.men, &pop.cells.women]
+                .iter()
+                .map(|s| {
+                    u128::from(s.infants)
+                        + u128::from(s.children)
+                        + u128::from(s.disabled)
+                        + u128::from(s.elders)
+                })
+                .sum::<u128>();
+            u128::from(pop.workers) != workers || u128::from(pop.dependents) != dependents
+        }) {
+            return Err(missing_data(
+                "population.provisional_opening".into(),
+                "population cells do not match the totals",
+            ));
+        }
+        self.provisional_opening = false;
+        Ok(())
+    }
+
+    fn require_provisional_opening(&self) -> Result<(), DataError> {
+        if self.provisional_opening {
+            Ok(())
+        } else {
+            Err(missing_data(
+                "population.provisional_opening".into(),
+                "aggregate operation requires the provisional opening",
+            ))
+        }
+    }
+
     fn pop_mut(&mut self, place: &str, slot: usize) -> Result<&mut PopState, DataError> {
         let place = self
             .places
@@ -13059,6 +13761,7 @@ impl EconomyState {
         slot: usize,
         count: u64,
     ) -> Result<(), DataError> {
+        self.require_provisional_opening()?;
         let pop = self.pop_mut(place, slot)?;
         let overflow = || missing_data("demography.births".to_owned(), "dependent count overflow");
         let dependents = pop.dependents.checked_add(count).ok_or_else(overflow)?;
@@ -13068,16 +13771,141 @@ impl EconomyState {
         Ok(())
     }
 
+    /// Add and count named newborns without charging anonymous delivery carries.
+    ///
+    /// # Errors
+    /// Refuses invalid cells, missing populations or counter overflow.
+    pub fn add_character_births_named(
+        &mut self,
+        place: &str,
+        slot: usize,
+        people: &[population::PersonCell],
+    ) -> Result<(), DataError> {
+        let state = self
+            .places
+            .iter_mut()
+            .find(|p| p.id == place)
+            .ok_or_else(|| missing_data("population".into(), "place missing"))?;
+        let pop = state
+            .pops
+            .get_mut(slot)
+            .ok_or_else(|| missing_data("population".into(), "pop missing"))?;
+        let mut cells = pop.cells.clone();
+        let mut demography = pop.demography.clone();
+        for &person in people {
+            if person.stage != population::Stage::Infant || !cells.add_person(person) {
+                return Err(missing_data("population.cell".into(), "invalid newborn"));
+            }
+            let value = match person.sex {
+                population::Sex::Woman => &mut demography.current.births.women,
+                population::Sex::Man => &mut demography.current.births.men,
+            };
+            *value = value
+                .checked_add(1)
+                .ok_or_else(|| missing_data("counters".into(), "birth count overflow"))?;
+        }
+        let count = u64::try_from(people.len())
+            .map_err(|_| missing_data("population".into(), "birth count overflow"))?;
+        let dependents = pop
+            .dependents
+            .checked_add(count)
+            .ok_or_else(|| missing_data("population".into(), "birth count overflow"))?;
+        let pop_births = pop
+            .counters
+            .current
+            .births
+            .checked_add(count)
+            .ok_or_else(|| missing_data("counters".into(), "birth count overflow"))?;
+        let place_births = state
+            .counters
+            .current
+            .births
+            .checked_add(count)
+            .ok_or_else(|| missing_data("counters".into(), "birth count overflow"))?;
+        pop.cells = cells;
+        pop.demography = demography;
+        pop.dependents = dependents;
+        pop.counters.current.births = pop_births;
+        state.counters.current.births = place_births;
+        Ok(())
+    }
+
+    /// Add live named newborns and count stillbirths as one atomic delivery.
+    ///
+    /// # Errors
+    /// Refuses invalid populations, newborn cells, or counter overflow without mutation.
+    pub fn add_character_delivery_named(
+        &mut self,
+        place: &str,
+        slot: usize,
+        people: &[population::PersonCell],
+        stillborn: &[population::Sex],
+    ) -> Result<(), DataError> {
+        let mut next = self.clone();
+        next.add_character_births_named(place, slot, people)?;
+        let pop = next.pop_mut(place, slot)?;
+        for &sex in stillborn {
+            if !births::commit_stillbirth(pop, sex) {
+                return Err(missing_data("counters".into(), "stillbirth count overflow"));
+            }
+        }
+        *self = next;
+        Ok(())
+    }
+
     /// Add one dependent to a pop at the start of a game (CK-370 §3 step 1, the start-only safety net): the pop would otherwise have fewer
     /// heads than characters. It is **not** a birth: nothing is counted as pending. Nothing changes on an error.
     ///
     /// # Errors
     /// A missing place or pop slot, or a dependent count that overflows.
     pub fn add_start_dependent(&mut self, place: &str, slot: usize) -> Result<(), DataError> {
+        self.require_provisional_opening()?;
         let pop = self.pop_mut(place, slot)?;
         pop.dependents = pop.dependents.checked_add(1).ok_or_else(|| {
             missing_data("start.dependents".to_owned(), "dependent count overflow")
         })?;
+        Ok(())
+    }
+
+    /// Move a named person between life stages without drawing anonymous people or employment.
+    ///
+    /// # Errors
+    /// Refuses a missing pop, invalid cells or an overflowing aggregate.
+    pub fn age_character_head(
+        &mut self,
+        place: &str,
+        slot: usize,
+        from: population::PersonCell,
+        to: population::PersonCell,
+    ) -> Result<(), DataError> {
+        if from.sex != to.sex {
+            return Err(missing_data("population.cell".into(), "ageing changes sex"));
+        }
+        let pop = self.pop_mut(place, slot)?;
+        let mut cells = pop.cells.clone();
+        if !cells.move_person(from, to) {
+            return Err(missing_data(
+                "population.cell".into(),
+                "invalid named crossing",
+            ));
+        }
+        let (workers, dependents) = match (
+            from.stage == population::Stage::Adult,
+            to.stage == population::Stage::Adult,
+        ) {
+            (false, true) => (pop.workers.checked_add(1), pop.dependents.checked_sub(1)),
+            (true, false) => (pop.workers.checked_sub(1), pop.dependents.checked_add(1)),
+            _ => (Some(pop.workers), Some(pop.dependents)),
+        };
+        let (Some(workers), Some(dependents)) = (workers, dependents) else {
+            return Err(missing_data(
+                "population.cell".into(),
+                "invalid aggregate crossing",
+            ));
+        };
+        pop.cells = cells;
+        pop.workers = workers;
+        pop.dependents = dependents;
         Ok(())
     }
 
@@ -13095,7 +13923,90 @@ impl EconomyState {
         slot: usize,
         minor: bool,
     ) -> Result<HeadUndo, DataError> {
-        self.take_character_head(place, slot, minor, true)
+        self.require_provisional_opening()?;
+        self.take_character_head(place, slot, minor, true, None, None)
+    }
+
+    /// Remove a provisional opening character and preserve the sex of any released job.
+    ///
+    /// # Errors
+    /// Refuses invalid populations, employment or arithmetic.
+    pub fn remove_character_head_provisional(
+        &mut self,
+        place: &str,
+        slot: usize,
+        minor: bool,
+        person: population::PersonCell,
+        rules: &Rules,
+    ) -> Result<HeadUndo, DataError> {
+        self.require_provisional_opening()?;
+        self.take_character_head(place, slot, minor, true, Some((rules, person)), None)
+    }
+
+    /// Remove and count a named death without touching anonymous death credit or employment.
+    ///
+    /// # Errors
+    /// Refuses invalid cells, missing populations or counter overflow.
+    pub fn remove_character_head_named(
+        &mut self,
+        place: &str,
+        slot: usize,
+        person: population::PersonCell,
+        cause: &str,
+    ) -> Result<HeadUndo, DataError> {
+        let state = self
+            .places
+            .iter()
+            .find(|p| p.id == place)
+            .ok_or_else(|| missing_data("population".into(), "place missing"))?;
+        let pop = state
+            .pops
+            .get(slot)
+            .ok_or_else(|| missing_data("population".into(), "pop missing"))?;
+        let mut next_demography = pop.demography.clone();
+        if !next_demography.death(cause, person.sex) {
+            return Err(missing_data("counters".into(), "death count overflow"));
+        }
+        if cause == "childbirth" {
+            next_demography.current.mothers_lost = next_demography
+                .current
+                .mothers_lost
+                .checked_add(1)
+                .ok_or_else(|| missing_data("counters".into(), "mother count overflow"))?;
+        }
+        let next_pop = pop
+            .counters
+            .current
+            .deaths
+            .checked_add(1)
+            .ok_or_else(|| missing_data("counters".into(), "death count overflow"))?;
+        let next_place = state
+            .counters
+            .current
+            .deaths
+            .checked_add(1)
+            .ok_or_else(|| missing_data("counters".into(), "death count overflow"))?;
+        let mut undo = self.take_character_head(
+            place,
+            slot,
+            person.stage != population::Stage::Adult,
+            true,
+            None,
+            Some(person),
+        )?;
+        let state = self
+            .places
+            .iter_mut()
+            .find(|p| p.id == place)
+            .ok_or_else(|| missing_data("population".into(), "place missing"))?;
+        let pop = &mut state.pops[slot];
+        pop.demography = next_demography;
+        pop.counters.current.deaths = next_pop;
+        state.counters.current.deaths = next_place;
+        if let Some(staged) = &mut undo.staged {
+            staged.named_death = Some((cause.to_owned(), person.sex));
+        }
+        Ok(undo)
     }
 
     /// Take the head of a character from a pop by the cohort rule of [`remove_character_head`](Self::remove_character_head),
@@ -13110,6 +14021,8 @@ impl EconomyState {
         slot: usize,
         minor: bool,
         death: bool,
+        provisional: Option<(&Rules, population::PersonCell)>,
+        named: Option<population::PersonCell>,
     ) -> Result<HeadUndo, DataError> {
         let place_state = self
             .places
@@ -13120,7 +14033,9 @@ impl EconomyState {
             .pops
             .get(slot)
             .ok_or_else(|| missing_data(format!("places.{place}.pops"), "no such pop slot"))?;
-        let worker = if minor {
+        let worker = if let Some(person) = named {
+            person.stage == population::Stage::Adult
+        } else if minor {
             pop.dependents == 0
         } else {
             pop.workers > 0
@@ -13132,7 +14047,14 @@ impl EconomyState {
                 "the pop has no head to remove",
             ));
         }
-        let pending = if death {
+        let mut cells = pop.cells.clone();
+        if named.is_some_and(|person| !cells.remove_person(person)) {
+            return Err(missing_data(
+                "population.cell".into(),
+                "named person is missing",
+            ));
+        }
+        let pending = if death && named.is_none() {
             pop.pending_deaths.checked_add(1).ok_or_else(|| {
                 missing_data("demography.deaths".to_owned(), "death count overflow")
             })?
@@ -13141,7 +14063,7 @@ impl EconomyState {
         };
         // A head leaves the building where the pop holds the most jobs, then its largest job.
         let mut release = None;
-        if worker {
+        if worker && named.is_none() {
             let employed = place_state
                 .buildings
                 .iter()
@@ -13153,32 +14075,42 @@ impl EconomyState {
                 })
                 .sum::<u64>();
             if employed >= pop.workers {
-                let selected = place_state
-                    .buildings
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, building)| {
-                        building
-                            .employment
-                            .get(slot)
-                            .filter(|entry| entry.workers > 0)
-                            .map(|entry| (index, entry))
-                    })
-                    .max_by(|(a, left), (b, right)| {
-                        left.workers.cmp(&right.workers).then_with(|| b.cmp(a))
-                    });
-                if let Some((index, entry)) = selected
-                    && let Some((id, _)) = entry
-                        .jobs
+                if let Some((rules, person)) = provisional {
+                    release = select_provisional_release(rules, place_state, slot, person.sex)?
+                        .map(|(building, id, sex)| (building, id, Some(sex)));
+                    if release.is_none() {
+                        return Err(missing_data(
+                            "employment".into(),
+                            "no sex-specific job to release",
+                        ));
+                    }
+                } else {
+                    let selected = place_state
+                        .buildings
                         .iter()
-                        .filter(|(_, count)| **count > 0)
-                        .max_by(|(a, left), (b, right)| left.cmp(right).then_with(|| b.cmp(a)))
-                {
-                    release = Some((index, id.clone()));
+                        .enumerate()
+                        .filter_map(|(index, building)| {
+                            building
+                                .employment
+                                .get(slot)
+                                .filter(|entry| entry.workers > 0)
+                                .map(|entry| (index, entry))
+                        })
+                        .max_by(|(a, left), (b, right)| {
+                            left.workers.cmp(&right.workers).then_with(|| b.cmp(a))
+                        });
+                    if let Some((index, entry)) = selected
+                        && let Some((id, _)) =
+                            entry.jobs.iter().filter(|(_, count)| **count > 0).max_by(
+                                |(a, left), (b, right)| left.cmp(right).then_with(|| b.cmp(a)),
+                            )
+                    {
+                        release = Some((index, id.clone(), None));
+                    }
                 }
             }
         }
-        if let Some((building, id)) = &release {
+        if let Some((building, id, sex)) = &release {
             let job = place_state.buildings[*building]
                 .employment
                 .get_mut(slot)
@@ -13188,18 +14120,30 @@ impl EconomyState {
                         "employment dimensions do not match",
                     )
                 })?;
-            let held = job
-                .jobs
-                .get_mut(id)
-                .ok_or_else(|| missing_data("employment.jobs".to_owned(), "job is missing"))?;
-            *held -= 1;
-            if *held == 0 {
-                job.jobs.remove(id);
+            if let Some(sex) = sex {
+                if !job.remove_sex_job(id, *sex, 1) {
+                    return Err(missing_data(
+                        "employment.jobs".into(),
+                        "sex-specific release failed",
+                    ));
+                }
+            } else {
+                let held = job
+                    .jobs
+                    .get_mut(id)
+                    .ok_or_else(|| missing_data("employment.jobs".to_owned(), "job is missing"))?;
+                *held -= 1;
+                if *held == 0 {
+                    job.jobs.remove(id);
+                }
+                job.workers -= 1;
             }
-            job.workers -= 1;
             place_state.pops[slot].employment[*building] = job.clone();
         }
         let pop = &mut place_state.pops[slot];
+        if named.is_some() {
+            pop.cells = cells;
+        }
         if worker {
             pop.workers -= 1;
         } else {
@@ -13229,16 +14173,21 @@ impl EconomyState {
                 place: place.to_owned(),
                 slot,
                 worker,
+                person: named,
                 release,
                 cleared_heirs,
                 cleared_claims,
-                counted: death,
+                counted: death && named.is_none(),
+                named_death: None,
             }),
         })
     }
 
     /// Put back what [`remove_character_head`](Self::remove_character_head) took: the head, the released position and the pending
     /// death. It undoes only the most recent removal that has not been undone, and does nothing for an empty [`HeadUndo`].
+    ///
+    /// # Panics
+    /// Panics if the previously released sex-specific job cannot be restored.
     pub fn restore_character_head(&mut self, undo: &HeadUndo) {
         let Some(staged) = &undo.staged else {
             return;
@@ -13250,11 +14199,18 @@ impl EconomyState {
         else {
             return;
         };
-        if let Some((building, id)) = &staged.release
+        if let Some((building, id, sex)) = &staged.release
             && let Some(job) = place.buildings[*building].employment.get_mut(staged.slot)
         {
-            job.workers += 1;
-            *job.jobs.entry(id.clone()).or_default() += 1;
+            if let Some(sex) = sex {
+                assert!(
+                    job.add_sex_job(id, *sex, 1),
+                    "undo restores previously held employment"
+                );
+            } else {
+                job.workers += 1;
+                *job.jobs.entry(id.clone()).or_default() += 1;
+            }
             place.pops[staged.slot].employment[*building] = job.clone();
         }
         for index in &staged.cleared_heirs {
@@ -13277,6 +14233,23 @@ impl EconomyState {
         let Some(pop) = place.pops.get_mut(staged.slot) else {
             return;
         };
+        if let Some((cause, sex)) = &staged.named_death {
+            assert!(
+                pop.demography.undo_death(cause, *sex),
+                "undo restores the named death counter"
+            );
+            if cause == "childbirth" {
+                pop.demography.current.mothers_lost -= 1;
+            }
+            pop.counters.current.deaths -= 1;
+            place.counters.current.deaths -= 1;
+        }
+        if let Some(person) = staged.person {
+            assert!(
+                pop.cells.add_person(person),
+                "undo restores a previously removed person"
+            );
+        }
         if staged.worker {
             pop.workers += 1;
         } else {
@@ -13302,6 +14275,53 @@ impl EconomyState {
         from: (&str, usize),
         to: (&str, usize),
         minor: bool,
+    ) -> Result<MoveUndo, DataError> {
+        self.require_provisional_opening()?;
+        self.move_character_head_inner(from, to, minor, None, None)
+    }
+
+    /// Move a provisional opening character while preserving the sex of any released job.
+    ///
+    /// # Errors
+    /// Refuses invalid populations, employment or arithmetic.
+    pub fn move_character_head_provisional(
+        &mut self,
+        from: (&str, usize),
+        to: (&str, usize),
+        minor: bool,
+        person: population::PersonCell,
+        rules: &Rules,
+    ) -> Result<MoveUndo, DataError> {
+        self.require_provisional_opening()?;
+        self.move_character_head_inner(from, to, minor, Some((rules, person)), None)
+    }
+
+    /// Move a named character in its exact cell, outside anonymous employment.
+    ///
+    /// # Errors
+    /// Refuses invalid cells, populations or arithmetic.
+    pub fn move_character_head_named(
+        &mut self,
+        from: (&str, usize),
+        to: (&str, usize),
+        person: population::PersonCell,
+    ) -> Result<MoveUndo, DataError> {
+        self.move_character_head_inner(
+            from,
+            to,
+            person.stage != population::Stage::Adult,
+            None,
+            Some(person),
+        )
+    }
+
+    fn move_character_head_inner(
+        &mut self,
+        from: (&str, usize),
+        to: (&str, usize),
+        minor: bool,
+        provisional: Option<(&Rules, population::PersonCell)>,
+        named: Option<population::PersonCell>,
     ) -> Result<MoveUndo, DataError> {
         let find = |places: &[PlaceState], (place, slot): (&str, usize)| {
             places
@@ -13343,9 +14363,19 @@ impl EconomyState {
         genetics
             .blend(size, &source.genetics, 1)
             .map_err(|error| missing_data("marriage.genetics".to_owned(), &error.to_string()))?;
-        let head = self.take_character_head(from.0, from.1, minor, false)?;
+        let mut destination_cells = destination.cells.clone();
+        if named.is_some_and(|person| !destination_cells.add_person(person)) {
+            return Err(missing_data(
+                "population.cell".into(),
+                "destination cell overflow or invalid mark",
+            ));
+        }
+        let head = self.take_character_head(from.0, from.1, minor, false, provisional, named)?;
         let worker = head.staged.as_ref().is_some_and(|staged| staged.worker);
         let arrived = self.pop_mut(to.0, to.1)?;
+        if named.is_some() {
+            arrived.cells = destination_cells;
+        }
         let undo = MoveUndo {
             staged: Some(StagedMove {
                 head,
@@ -13381,6 +14411,9 @@ impl EconomyState {
     /// Put back what [`move_character_head`](Self::move_character_head) did: the destination's head and genetic state and the
     /// source's head and released position. It undoes only the most recent move that has not been undone, and does nothing for an
     /// empty [`MoveUndo`].
+    ///
+    /// # Panics
+    /// Panics if the previously released sex-specific job cannot be restored.
     pub fn restore_character_move(&mut self, undo: &MoveUndo) {
         let Some(staged) = &undo.staged else {
             return;
@@ -13392,6 +14425,12 @@ impl EconomyState {
             .find(|candidate| candidate.id == *place)
             .and_then(|candidate| candidate.pops.get_mut(slot))
         {
+            if let Some(person) = staged.head.staged.as_ref().and_then(|head| head.person) {
+                assert!(
+                    pop.cells.remove_person(person),
+                    "undo removes the person just added"
+                );
+            }
             pop.genetics = staged.genetics.clone();
             if staged.worker {
                 pop.workers = pop.workers.saturating_sub(1);
@@ -13956,12 +14995,35 @@ fn gcd_u16(mut left: u16, mut right: u16) -> u16 {
 }
 
 impl Canonical for EconomyState {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The encoder follows the canonical economy field order."
+    )]
     fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
+        if self.provisional_opening {
+            return Err(CanonicalError::BadTag {
+                ty: "provisional economy",
+                tag: 1,
+            });
+        }
         encode_length(self.places.len(), out)?;
         for place in &self.places {
             place.id.encode(out)?;
             encode_length(place.pops.len(), out)?;
             for pop in &place.pops {
+                pop.delivery_plan.encode(out)?;
+                pop.ageing.encode(out)?;
+                for allocation in &pop.employment_allocations {
+                    allocation.encode(out)?;
+                }
+                pop.disease_state.encode(out)?;
+                pop.clothing_state.encode(out)?;
+                pop.cold_state.encode(out)?;
+                pop.cell_weights.encode(out)?;
+                pop.condition_states.encode(out)?;
+                pop.death_plans.encode(out)?;
+                pop.demography.encode(out)?;
+                pop.cells.encode(out)?;
                 pop.id.encode(out)?;
                 pop.kind.encode(out)?;
                 pop.culture.encode(out)?;
@@ -14015,6 +15077,7 @@ impl Canonical for EconomyState {
                 building.recipe_state.encode(out)?;
                 building.herd_product_carries.encode(out)?;
                 building.herd_grazing_sums.encode(out)?;
+                building.hire_carries.encode(out)?;
                 building.wage_offers.encode(out)?;
                 building.wage_arrears.encode(out)?;
                 building.wage_current.encode(out)?;
@@ -14054,6 +15117,20 @@ impl Canonical for EconomyState {
             let mut pops = Vec::with_capacity(count);
             for _ in 0..count {
                 pops.push(PopState {
+                    delivery_plan: births::DeliveryPlan::decode(input)?,
+                    ageing: population::Ageing::decode(input)?,
+                    employment_allocations: [
+                        population::EmploymentAllocation::decode(input)?,
+                        population::EmploymentAllocation::decode(input)?,
+                    ],
+                    disease_state: disease::DiseaseStates::decode(input)?,
+                    clothing_state: clothing::ClothingState::decode(input)?,
+                    cold_state: cold::ColdState::decode(input)?,
+                    cell_weights: weight::CellWeights::decode(input)?,
+                    condition_states: Option::<conditions::ConditionStates>::decode(input)?,
+                    death_plans: deaths::DeathPlans::decode(input)?,
+                    demography: deaths::DemographyCounters::decode(input)?,
+                    cells: population::Population::decode(input)?,
                     id: u64::decode(input)?,
                     kind: String::decode(input)?,
                     culture: String::decode(input)?,
@@ -14112,6 +15189,7 @@ impl Canonical for EconomyState {
                     recipe_state: RecipeState::decode(input)?,
                     herd_product_carries: Vec::<u64>::decode(input)?,
                     herd_grazing_sums: Vec::<u64>::decode(input)?,
+                    hire_carries: BTreeMap::decode(input)?,
                     wage_offers: BTreeMap::decode(input)?,
                     wage_arrears: BTreeMap::decode(input)?,
                     wage_current: BTreeMap::decode(input)?,
@@ -14161,6 +15239,7 @@ impl Canonical for EconomyState {
             places,
             trade: TradeCounters::decode(input)?,
             next_pop_serial: u64::decode(input)?,
+            provisional_opening: false,
         })
     }
 }
@@ -14276,6 +15355,7 @@ fn encode_employment(items: &[Employment], out: &mut Vec<u8>) -> Result<(), Cano
     for item in items {
         item.jobs.encode(out)?;
         item.workers.encode(out)?;
+        item.sex_jobs.encode(out)?;
     }
     Ok(())
 }
@@ -14287,6 +15367,7 @@ fn decode_employment(input: &mut Reader<'_>) -> Result<Vec<Employment>, Canonica
         result.push(Employment {
             jobs: BTreeMap::decode(input)?,
             workers: u64::decode(input)?,
+            sex_jobs: BTreeMap::decode(input)?,
         });
     }
     Ok(result)
@@ -14323,6 +15404,138 @@ mod trade_tests;
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn ck456_aggregate_opening_operations_refuse_initialized_pops_even_when_empty() {
+        let rules = fixtures::rules();
+        let mut opening = EconomyState {
+            places: vec![fixtures::place(&rules, 1)],
+            ..EconomyState::default()
+        };
+        opening.begin_provisional_opening();
+        opening.add_character_births("fixture", 0, 1).unwrap();
+        assert!(
+            opening.to_bytes().is_err(),
+            "an unsplit opening cannot be saved"
+        );
+        assert!(opening.finish_provisional_opening().is_err());
+        let pop = &mut opening.places[0].pops[0];
+        pop.cells = population::Population::opening(pop.workers, pop.dependents, false);
+        opening.finish_provisional_opening().unwrap();
+        let reloaded = EconomyState::from_bytes(&opening.to_bytes().unwrap()).unwrap();
+        assert!(!reloaded.provisional_opening);
+        for empty in [false, true] {
+            let mut place = fixtures::place(&rules, 1);
+            if empty {
+                place.pops[0].cells = population::Population::default();
+                place.pops[0].workers = 0;
+                place.pops[0].dependents = 0;
+            }
+            let mut state = EconomyState {
+                places: vec![place],
+                ..EconomyState::default()
+            };
+            let before = state.clone();
+            let error = state.add_character_births("fixture", 0, 1).unwrap_err();
+            assert_eq!(error.entry, "population.provisional_opening");
+            let error = state
+                .remove_character_head("fixture", 0, false)
+                .unwrap_err();
+            assert_eq!(error.entry, "population.provisional_opening");
+            let error = state
+                .move_character_head(("fixture", 0), ("fixture", 0), false)
+                .unwrap_err();
+            assert_eq!(error.entry, "population.provisional_opening");
+            assert_eq!(state, before);
+        }
+    }
+
+    #[test]
+    fn ck456_non_joint_daily_path_keeps_population_totals_equal_to_cells() {
+        let rules = fixtures::rules();
+        let mut state = EconomyState {
+            places: vec![fixtures::home_place(&rules, "home", 40, 40)],
+            ..EconomyState::default()
+        };
+        for month in 1..=12 {
+            run_daily_economy(
+                &rules,
+                &mut state,
+                Date {
+                    year: 768,
+                    month,
+                    day: 1,
+                    hour: 12,
+                },
+            )
+            .unwrap();
+            for place in &state.places {
+                for pop in &place.pops {
+                    assert_eq!(
+                        (pop.workers, pop.dependents),
+                        (pop.cells.workers(), pop.cells.dependents()),
+                        "month {month}, {}",
+                        pop.kind
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ck457_removed_fuel_death_rule_is_refused_on_load() {
+        let source = include_str!("../../../assets/game/economy.toml");
+        let without_old_key = source
+            .lines()
+            .filter(|line| !line.starts_with("fuel_deaths_pm_year="))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let old = format!("fuel_deaths_pm_year=100\n{without_old_key}");
+        let error = toml::from_str::<Rules>(&old).expect_err("removed death rule is rejected");
+        assert!(error.to_string().contains("fuel_deaths_pm_year"), "{error}");
+    }
+
+    #[test]
+    fn ck456_removed_population_rates_are_refused_on_load() {
+        let source = include_str!("../../../assets/game/economy.toml");
+        for key in [
+            "births_pm_year",
+            "worker_deaths_pm_year",
+            "dependent_deaths_pm_year",
+        ] {
+            let old = source.replacen("[[pop_types]]", &format!("[[pop_types]]\n{key}=1"), 1);
+            let error =
+                toml::from_str::<Rules>(&old).expect_err("removed population rate is rejected");
+            assert!(error.to_string().contains(key), "{error}");
+        }
+    }
+
+    #[test]
+    fn ck457_removed_population_death_curve_is_refused() {
+        let mut rules = fixtures::shipped();
+        rules
+            .curves
+            .insert("deaths_hunger".into(), vec![[0, 1000], [1000, 1000]]);
+        let error = rules
+            .validate("fixture")
+            .expect_err("removed death curve is refused");
+        assert_eq!(error.entry, "curves.deaths_hunger");
+    }
+
+    #[test]
+    fn ck456_delivery_modifier_curves_are_required_on_load() {
+        for name in [
+            "births_food",
+            "births_crowding",
+            "births_satisfaction",
+            "births_literacy",
+        ] {
+            let mut rules = fixtures::shipped();
+            rules.curves.remove(name);
+            let error = rules.validate("fixture").unwrap_err();
+            assert_eq!(error.entry, format!("curves.{name}"));
+        }
+    }
 
     #[test]
     fn natural_shelter_uses_literal_weighted_counts_across_three_terrains() {
@@ -14463,6 +15676,8 @@ pub(crate) mod tests {
     )]
     pub(crate) fn tiny_rules() -> Rules {
         Rules {
+            causes: deaths::Causes::default(),
+            diseases: disease_data::Diseases::default(),
             butcher_units_per_month: 12,
             herd_start_share: [2, 3],
             herd_standard_pm: 700,
@@ -14476,6 +15691,7 @@ pub(crate) mod tests {
                 weight_g: 1,
                 volume_ml: 1,
                 stacked_outside: false,
+                clothing_person_days: 0,
                 hunger_centi: 100,
                 necessities_centi: 100,
                 niceties_centi: 0,
@@ -14519,6 +15735,10 @@ pub(crate) mod tests {
             housing_classes: vec!["makeshift".to_owned(), "basic".to_owned()],
             shelter_pm: BTreeMap::from([("pasture".to_owned(), 50), ("bog".to_owned(), 10)]),
             fuel_deaths_pm_year: 0,
+            birth_rules: births::BirthRules::default(),
+            steady_deaths: deaths::SteadyRules::default(),
+            weight: weight::WeightRules::default(),
+            cold: cold::ColdRules::default(),
             hire_pm: 100,
             quit_margin_pm: 200,
             leave_pm: 50,
@@ -14547,6 +15767,8 @@ pub(crate) mod tests {
                     methods: vec![Method {
                         grows: false,
                         jobs: vec![ProductionJob {
+                            sex_max: None,
+                            sex_target: None,
                             id: "peasant_labour".into(),
                             places: 10,
                             pop_types: vec!["peasant".into()],
@@ -14572,6 +15794,8 @@ pub(crate) mod tests {
                 BuildingType {
                     look: LookCadence::Quarterly,
                     jobs: vec![ProductionJob {
+                        sex_max: None,
+                        sex_target: None,
                         id: "keepers".into(),
                         places: 2,
                         pop_types: Vec::new(),
@@ -14597,10 +15821,6 @@ pub(crate) mod tests {
                     .map(|key| (key.to_owned(), vec![0, 0, 0, 0, 0, 0, 0, 0, 1000, 0, 0, 0])),
             ),
             curves: BTreeMap::from([
-                (
-                    "intake_food_days".to_owned(),
-                    vec![[30, 500], [120, 800], [240, 1000]],
-                ),
                 ("births_food".to_owned(), vec![[0, 1000], [2000, 1000]]),
                 ("births_crowding".to_owned(), vec![[0, 1000], [2000, 1000]]),
                 (
@@ -14608,9 +15828,10 @@ pub(crate) mod tests {
                     vec![[-100, 1000], [100, 1000]],
                 ),
                 ("births_literacy".to_owned(), vec![[0, 1000], [1000, 1000]]),
-                ("deaths_hunger".to_owned(), vec![[0, 1000], [1000, 1000]]),
-                ("deaths_comfort".to_owned(), vec![[0, 1000], [1000, 1000]]),
-                ("deaths_crowding".to_owned(), vec![[0, 1000], [2000, 1000]]),
+                (
+                    "intake_food_days".to_owned(),
+                    vec![[30, 500], [120, 800], [240, 1000]],
+                ),
             ]),
             ticking_rates_million: BTreeMap::new(),
             diet_profiles: BTreeMap::from([(
@@ -14633,6 +15854,7 @@ pub(crate) mod tests {
             food_near_pm: 125,
             comfort_near_pm: 125,
             fuel_near_pm: 125,
+            clothing_near_pm: 83,
             fuel_heat_base_tenths: 0,
             comfort_heat_pm: 0,
             price_k_pm: 500,
@@ -15005,6 +16227,23 @@ pub(crate) mod tests {
         validate_fuel_state(&rules, &loaded).unwrap();
     }
 
+    #[test]
+    fn saved_death_plan_is_refused_when_cause_profiles_change() {
+        let (mut rules, mut state) = daily_accounting_fixture();
+        rules.causes =
+            deaths::Causes::parse(include_str!("../../../assets/game/causes.toml")).unwrap();
+        let mut expected =
+            vec![num_rational::BigRational::from_integer(0.into()); rules.causes.cause.len()];
+        expected[0] = num_rational::BigRational::from_integer(1_000_000.into());
+        let plan =
+            deaths::DayPlan::new(deaths::Ledger::new(expected.len()), expected, &rules.causes)
+                .unwrap();
+        state.places[0].pops[0].death_plans.cells[0] = Some(plan);
+        assert!(validate_death_plans(&rules, &state).is_ok());
+        rules.causes.cause[0].hours[0] += 1;
+        assert!(validate_death_plans(&rules, &state).is_err());
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "This daily fixture wires two pops, owner herds, a storehouse account and rules-indexed stocks together."
@@ -15027,6 +16266,7 @@ pub(crate) mod tests {
                 weight_g: 1,
                 volume_ml: 1,
                 stacked_outside: false,
+                clothing_person_days: 0,
                 hunger_centi: hunger,
                 necessities_centi: necessities,
                 niceties_centi: niceties,
@@ -15046,6 +16286,17 @@ pub(crate) mod tests {
         install_fixture_herds(&mut rules);
         let goods = rules.goods.len();
         let make_pop = |necessities_pm| PopState {
+            delivery_plan: births::DeliveryPlan::default(),
+            ageing: population::Ageing::default(),
+            employment_allocations: Default::default(),
+            condition_states: None,
+            cell_weights: weight::CellWeights::default(),
+            cold_state: cold::ColdState::default(),
+            clothing_state: clothing::ClothingState::default(),
+            disease_state: disease::DiseaseStates::default(),
+            death_plans: deaths::DeathPlans::default(),
+            demography: deaths::DemographyCounters::default(),
+            cells: population::Population::default(),
             id: 0,
             kind: "peasant".to_owned(),
             culture: "connachta".to_owned(),
@@ -15086,6 +16337,7 @@ pub(crate) mod tests {
         let mut drawer_account = vec![0; goods];
         drawer_account[food_index] = 1;
         let storehouse = BuildingState {
+            hire_carries: BTreeMap::new(),
             records_version: 0,
             planned_move: None,
             paused_owners: BTreeMap::new(),
@@ -15122,6 +16374,7 @@ pub(crate) mod tests {
             paid_years: vec![0; WAGE_HISTORY_MONTHS],
         };
         let farm = BuildingState {
+            hire_carries: BTreeMap::new(),
             records_version: 0,
             planned_move: None,
             paused_owners: BTreeMap::new(),
@@ -15144,6 +16397,7 @@ pub(crate) mod tests {
             employment: vec![
                 Employment::default(),
                 Employment {
+                    sex_jobs: BTreeMap::new(),
                     jobs: BTreeMap::from([("peasant_labour".into(), 1)]),
                     workers: 1,
                 },
@@ -15172,6 +16426,7 @@ pub(crate) mod tests {
         starver.employment = vec![Employment::default(), farm.employment[1].clone()];
         let state = EconomyState {
             next_pop_serial: 1,
+            provisional_opening: false,
             places: vec![PlaceState {
                 month_opening_prices_milli: Vec::new(),
                 id: "daily_fixture".to_owned(),
@@ -15228,7 +16483,7 @@ pub(crate) mod tests {
 
     /// Rebuild a fixture building's level records from its method counts, every level mature on the flat ground (forest and bog
     /// levels on their own), and its derived sums from the records.
-    fn sync_levels(rules: &Rules, building: &mut BuildingState) {
+    pub(super) fn sync_levels(rules: &Rules, building: &mut BuildingState) {
         let definition = rules
             .buildings
             .iter()
@@ -15301,6 +16556,17 @@ pub(crate) mod tests {
         let goods = rules.goods.len();
         let empty_stock = vec![0; goods];
         let pop = |kind: &str, workers, employment| PopState {
+            delivery_plan: births::DeliveryPlan::default(),
+            ageing: population::Ageing::default(),
+            employment_allocations: Default::default(),
+            condition_states: None,
+            cell_weights: weight::CellWeights::default(),
+            cold_state: cold::ColdState::default(),
+            clothing_state: clothing::ClothingState::default(),
+            disease_state: disease::DiseaseStates::default(),
+            death_plans: deaths::DeathPlans::default(),
+            demography: deaths::DemographyCounters::default(),
+            cells: population::Population::default(),
             id: 0,
             kind: kind.to_owned(),
             culture: "connachta".to_owned(),
@@ -15320,6 +16586,7 @@ pub(crate) mod tests {
         };
         EconomyState {
             next_pop_serial: 1,
+            provisional_opening: false,
             places: vec![PlaceState {
                 month_opening_prices_milli: Vec::new(),
                 id: "fixture".to_owned(),
@@ -15329,6 +16596,7 @@ pub(crate) mod tests {
                         10,
                         vec![
                             Employment {
+                                sex_jobs: BTreeMap::new(),
                                 jobs: BTreeMap::from([("peasant_labour".into(), 10)]),
 
                                 workers: 10,
@@ -15343,6 +16611,7 @@ pub(crate) mod tests {
                         vec![
                             Employment::default(),
                             Employment {
+                                sex_jobs: BTreeMap::new(),
                                 jobs: BTreeMap::from([("prior".into(), 1), ("monks".into(), 4)]),
 
                                 workers: 5,
@@ -15356,6 +16625,7 @@ pub(crate) mod tests {
                         vec![
                             Employment::default(),
                             Employment {
+                                sex_jobs: BTreeMap::new(),
                                 jobs: BTreeMap::from([("fishermen".into(), 5)]),
 
                                 workers: 5,
@@ -15366,6 +16636,7 @@ pub(crate) mod tests {
                 ],
                 buildings: vec![
                     BuildingState {
+                        hire_carries: BTreeMap::new(),
                         records_version: 0,
                         planned_move: None,
                         paused_owners: BTreeMap::new(),
@@ -15389,6 +16660,7 @@ pub(crate) mod tests {
                             .collect(),
                         employment: vec![
                             Employment {
+                                sex_jobs: BTreeMap::new(),
                                 jobs: BTreeMap::from([("peasant_labour".into(), 10)]),
 
                                 workers: 10,
@@ -15426,6 +16698,7 @@ pub(crate) mod tests {
                         paid_years: vec![0; WAGE_HISTORY_MONTHS],
                     },
                     BuildingState {
+                        hire_carries: BTreeMap::new(),
                         records_version: 0,
                         planned_move: None,
                         paused_owners: BTreeMap::new(),
@@ -15440,11 +16713,13 @@ pub(crate) mod tests {
                         employment: vec![
                             Employment::default(),
                             Employment {
+                                sex_jobs: BTreeMap::new(),
                                 jobs: BTreeMap::from([("prior".into(), 1), ("monks".into(), 4)]),
 
                                 workers: 5,
                             },
                             Employment {
+                                sex_jobs: BTreeMap::new(),
                                 jobs: BTreeMap::from([("fishermen".into(), 5)]),
 
                                 workers: 5,
@@ -15471,6 +16746,7 @@ pub(crate) mod tests {
                         paid_years: vec![0; WAGE_HISTORY_MONTHS],
                     },
                     BuildingState {
+                        hire_carries: BTreeMap::new(),
                         records_version: 0,
                         planned_move: None,
                         paused_owners: BTreeMap::new(),
@@ -15580,7 +16856,11 @@ pub(crate) mod tests {
             (1, monk_workers, monk_jobs),
             (2, labourer_workers, labour_jobs),
         ] {
-            let entry = Employment { jobs, workers };
+            let entry = Employment {
+                sex_jobs: BTreeMap::new(),
+                jobs,
+                workers,
+            };
             place.buildings[1].employment[index] = entry.clone();
             place.pops[index].employment[1] = entry;
             place.pops[index].workers = workers;
@@ -15611,7 +16891,61 @@ pub(crate) mod tests {
         place.pops[1].employment[1].workers = 4;
         place.buildings[1].employment[2].workers = 4;
         place.pops[2].employment[1].workers = 4;
+        prepare_test_people(place);
         (rules, state)
+    }
+
+    // These fixtures predate sex-specific employment. Give their
+    // existing jobs explicit people, without adding demographic events.
+    pub(crate) fn prepare_test_people(place: &mut PlaceState) {
+        for pop in &mut place.pops {
+            pop.cells = population::Population::default();
+            pop.cells.men.adults = pop.workers;
+            pop.cells.men.elders = pop.dependents;
+            let mut memberships = std::array::from_fn(|_| {
+                population::Memberships::new(0, vec![vec![0, 0, 0, 0]]).unwrap()
+            });
+            for (cell, count) in [(4, pop.workers), (8, pop.dependents)] {
+                memberships[cell] =
+                    population::Memberships::new(count, vec![vec![count, 0, 0, 0]]).unwrap();
+                pop.disease_state.plague[cell] = disease::PlagueCell::new(count, 0, 0, 0);
+            }
+            pop.condition_states = Some(
+                conditions::ConditionStates::new(vec!["pku_mark".into()], memberships).unwrap(),
+            );
+            let mut cells = std::array::from_fn(|_| disease::DiseaseCell::default());
+            cells[4] = disease::DiseaseCell::new(pop.workers, 0, 0);
+            cells[8] = disease::DiseaseCell::new(pop.dependents, 0, 0);
+            pop.disease_state.diseases.insert(
+                "smallpox".into(),
+                disease::DiseaseTrack {
+                    introduction_ppm: 0,
+                    cells,
+                },
+            );
+        }
+        for (building_index, building) in place.buildings.iter_mut().enumerate() {
+            for (pop_index, employment) in building.employment.iter_mut().enumerate() {
+                let ids = employment.jobs.keys().cloned().collect::<Vec<_>>();
+                let counts = employment.jobs.values().copied().collect::<Vec<_>>();
+                let awards = give(employment.workers, &counts).unwrap();
+                employment.jobs.clear();
+                employment.sex_jobs.clear();
+                for (id, count) in ids.into_iter().zip(awards) {
+                    if count != 0 {
+                        employment.jobs.insert(id.clone(), count);
+                        employment.sex_jobs.insert(
+                            id,
+                            SexCounts {
+                                men: count,
+                                women: 0,
+                            },
+                        );
+                    }
+                }
+                place.pops[pop_index].employment[building_index] = employment.clone();
+            }
+        }
     }
 
     #[test]
@@ -15688,6 +17022,7 @@ pub(crate) mod tests {
             pop.dependents = 0;
             pop.stock.fill(0);
             pop.employment = vec![Employment {
+                sex_jobs: BTreeMap::new(),
                 jobs: BTreeMap::from([("keepers".into(), 1)]),
                 workers: 1,
             }];
@@ -15697,6 +17032,7 @@ pub(crate) mod tests {
         building.method_levels = vec![0, 1, 0];
         building.employment = vec![
             Employment {
+                sex_jobs: BTreeMap::new(),
                 jobs: BTreeMap::from([("keepers".into(), 1)]),
                 workers: 1
             };
@@ -15714,6 +17050,7 @@ pub(crate) mod tests {
         building.fee_pending[later] = 2;
         let mut monthly = EconomyState {
             next_pop_serial: 1,
+            provisional_opening: false,
             places: vec![place.clone()],
             trade: TradeCounters::default(),
         };
@@ -15726,16 +17063,7 @@ pub(crate) mod tests {
         monthly_ledger.places[0].stock_after =
             total_stored_goods(&rules, &monthly.places[0]).unwrap();
         monthly_ledger.stock_after = monthly_ledger.places[0].stock_after.clone();
-        run_monthly_demography_with_floors(
-            &rules,
-            &mut monthly,
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            Some((0, 768, &mut monthly_ledger)),
-            &BTreeMap::new(),
-            None,
-        )
-        .unwrap();
+        charge_storehouse_fees(&rules, &mut monthly, 0, 768, &mut monthly_ledger).unwrap();
         assert_eq!(monthly.places[0].pops[1].stock[early], 1);
         assert_eq!(
             monthly.places[0].buildings[0]
@@ -15819,6 +17147,17 @@ pub(crate) mod tests {
         rules.goods[0].volume_ml = 100_000;
         rules.goods[0].pop_limit_milli = 1000;
         let mut pop = PopState {
+            delivery_plan: births::DeliveryPlan::default(),
+            ageing: population::Ageing::default(),
+            employment_allocations: Default::default(),
+            condition_states: None,
+            cell_weights: weight::CellWeights::default(),
+            cold_state: cold::ColdState::default(),
+            clothing_state: clothing::ClothingState::default(),
+            disease_state: disease::DiseaseStates::default(),
+            death_plans: deaths::DeathPlans::default(),
+            demography: deaths::DemographyCounters::default(),
+            cells: population::Population::default(),
             id: 0,
             kind: "peasant".to_owned(),
             culture: "ulaid".to_owned(),
@@ -15841,6 +17180,7 @@ pub(crate) mod tests {
 
         rules.goods[0].pop_limit_milli = 1_000_000;
         let mut farm = BuildingState {
+            hire_carries: BTreeMap::new(),
             records_version: 0,
             planned_move: None,
             paused_owners: BTreeMap::new(),
@@ -15861,6 +17201,7 @@ pub(crate) mod tests {
             }],
             herds: Vec::new(),
             employment: vec![Employment {
+                sex_jobs: BTreeMap::new(),
                 jobs: BTreeMap::new(),
 
                 workers: 1,
@@ -15893,6 +17234,7 @@ pub(crate) mod tests {
         );
 
         let mut storehouse = BuildingState {
+            hire_carries: BTreeMap::new(),
             records_version: 0,
             planned_move: None,
             paused_owners: BTreeMap::new(),
@@ -15950,6 +17292,7 @@ pub(crate) mod tests {
         definition.methods[0].jobs[0].places = 10;
         rules.buildings.push(definition);
         let mut holdings = BuildingState {
+            hire_carries: BTreeMap::new(),
             records_version: 0,
             planned_move: None,
             paused_owners: BTreeMap::new(),
@@ -15962,6 +17305,7 @@ pub(crate) mod tests {
             level_records: Vec::new(),
             herds: Vec::new(),
             employment: vec![Employment {
+                sex_jobs: BTreeMap::new(),
                 jobs: BTreeMap::new(),
 
                 workers: 10,
@@ -16008,6 +17352,17 @@ pub(crate) mod tests {
         rules.goods[0].volume_ml = 100_000;
         rules.goods[0].pop_limit_milli = 1_000_000;
         let pop = |kind: &str| PopState {
+            delivery_plan: births::DeliveryPlan::default(),
+            ageing: population::Ageing::default(),
+            employment_allocations: Default::default(),
+            condition_states: None,
+            cell_weights: weight::CellWeights::default(),
+            cold_state: cold::ColdState::default(),
+            clothing_state: clothing::ClothingState::default(),
+            disease_state: disease::DiseaseStates::default(),
+            death_plans: deaths::DeathPlans::default(),
+            demography: deaths::DemographyCounters::default(),
+            cells: population::Population::default(),
             id: 0,
             kind: kind.to_owned(),
             culture: "ulaid".to_owned(),
@@ -16027,6 +17382,7 @@ pub(crate) mod tests {
         };
         let mut pops = vec![pop("peasant"), pop("labourer")];
         let farm = BuildingState {
+            hire_carries: BTreeMap::new(),
             records_version: 0,
             planned_move: None,
             paused_owners: BTreeMap::new(),
@@ -16048,6 +17404,7 @@ pub(crate) mod tests {
             herds: Vec::new(),
             employment: vec![
                 Employment {
+                    sex_jobs: BTreeMap::new(),
                     jobs: BTreeMap::new(),
 
                     workers: 1,
@@ -16075,6 +17432,7 @@ pub(crate) mod tests {
             paid_years: vec![0; WAGE_HISTORY_MONTHS],
         };
         let storehouse = BuildingState {
+            hire_carries: BTreeMap::new(),
             records_version: 0,
             planned_move: None,
             paused_owners: BTreeMap::new(),
@@ -16144,6 +17502,17 @@ pub(crate) mod tests {
         let mut rules = tiny_rules();
         rules.goods[0].hunger_centi = 100;
         let pop = |kind: &str, food| PopState {
+            delivery_plan: births::DeliveryPlan::default(),
+            ageing: population::Ageing::default(),
+            employment_allocations: Default::default(),
+            condition_states: None,
+            cell_weights: weight::CellWeights::default(),
+            cold_state: cold::ColdState::default(),
+            clothing_state: clothing::ClothingState::default(),
+            disease_state: disease::DiseaseStates::default(),
+            death_plans: deaths::DeathPlans::default(),
+            demography: deaths::DemographyCounters::default(),
+            cells: population::Population::default(),
             id: 0,
             kind: kind.to_owned(),
             culture: "ulaid".to_owned(),
@@ -16329,6 +17698,17 @@ pub(crate) mod tests {
             .position(|good| good.id == "mead")
             .unwrap();
         let mut pop = PopState {
+            delivery_plan: births::DeliveryPlan::default(),
+            ageing: population::Ageing::default(),
+            employment_allocations: Default::default(),
+            condition_states: None,
+            cell_weights: weight::CellWeights::default(),
+            cold_state: cold::ColdState::default(),
+            clothing_state: clothing::ClothingState::default(),
+            disease_state: disease::DiseaseStates::default(),
+            death_plans: deaths::DeathPlans::default(),
+            demography: deaths::DemographyCounters::default(),
+            cells: population::Population::default(),
             id: 0,
             kind: "monk".to_owned(),
             culture: "connachta".to_owned(),
@@ -16411,6 +17791,17 @@ pub(crate) mod tests {
                 month_opening_prices_milli: Vec::new(),
                 id: "comfort_order".to_owned(),
                 pops: vec![PopState {
+                    delivery_plan: births::DeliveryPlan::default(),
+                    ageing: population::Ageing::default(),
+                    employment_allocations: Default::default(),
+                    condition_states: None,
+                    cell_weights: weight::CellWeights::default(),
+                    cold_state: cold::ColdState::default(),
+                    clothing_state: clothing::ClothingState::default(),
+                    disease_state: disease::DiseaseStates::default(),
+                    death_plans: deaths::DeathPlans::default(),
+                    demography: deaths::DemographyCounters::default(),
+                    cells: population::Population::default(),
                     id: 0,
                     kind: "monk".to_owned(),
                     culture: "connachta".to_owned(),
@@ -16458,6 +17849,17 @@ pub(crate) mod tests {
 
     fn reserve_test_pop(people: u64) -> PopState {
         PopState {
+            delivery_plan: births::DeliveryPlan::default(),
+            ageing: population::Ageing::default(),
+            employment_allocations: Default::default(),
+            condition_states: None,
+            cell_weights: weight::CellWeights::default(),
+            cold_state: cold::ColdState::default(),
+            clothing_state: clothing::ClothingState::default(),
+            disease_state: disease::DiseaseStates::default(),
+            death_plans: deaths::DeathPlans::default(),
+            demography: deaths::DemographyCounters::default(),
+            cells: population::Population::default(),
             id: 0,
             kind: "peasant".to_owned(),
             culture: "connachta".to_owned(),
@@ -16479,6 +17881,7 @@ pub(crate) mod tests {
 
     fn reserve_test_building(workers: u64, food_stock: u64) -> BuildingState {
         BuildingState {
+            hire_carries: BTreeMap::new(),
             records_version: 0,
             planned_move: None,
             paused_owners: BTreeMap::new(),
@@ -16491,6 +17894,7 @@ pub(crate) mod tests {
             level_records: Vec::new(),
             herds: Vec::new(),
             employment: vec![Employment {
+                sex_jobs: BTreeMap::new(),
                 jobs: if workers == 0 {
                     BTreeMap::new()
                 } else {
@@ -16647,6 +18051,17 @@ pub(crate) mod tests {
         };
         let physical = storehouse_physical_stock(&rules, &accounts);
         let pop = PopState {
+            delivery_plan: births::DeliveryPlan::default(),
+            ageing: population::Ageing::default(),
+            employment_allocations: Default::default(),
+            condition_states: None,
+            cell_weights: weight::CellWeights::default(),
+            cold_state: cold::ColdState::default(),
+            clothing_state: clothing::ClothingState::default(),
+            disease_state: disease::DiseaseStates::default(),
+            death_plans: deaths::DeathPlans::default(),
+            demography: deaths::DemographyCounters::default(),
+            cells: population::Population::default(),
             id: 0,
             kind: "monk".to_owned(),
             culture: "connachta".to_owned(),
@@ -16665,6 +18080,7 @@ pub(crate) mod tests {
             pending_deaths: 0,
         };
         let storehouse = BuildingState {
+            hire_carries: BTreeMap::new(),
             records_version: 0,
             planned_move: None,
             paused_owners: BTreeMap::new(),
@@ -16707,6 +18123,7 @@ pub(crate) mod tests {
             .methods
             .len();
         let farm = BuildingState {
+            hire_carries: BTreeMap::new(),
             records_version: 0,
             planned_move: None,
             paused_owners: BTreeMap::new(),
@@ -16729,6 +18146,7 @@ pub(crate) mod tests {
             }],
             herds: vec![0; 3],
             employment: vec![Employment {
+                sex_jobs: BTreeMap::new(),
                 jobs: BTreeMap::from([("peasant_labour".into(), 1)]),
                 workers: 1,
             }],
@@ -16788,6 +18206,17 @@ pub(crate) mod tests {
             month_opening_prices_milli: Vec::new(),
             id: "balanced".to_owned(),
             pops: vec![PopState {
+                delivery_plan: births::DeliveryPlan::default(),
+                ageing: population::Ageing::default(),
+                employment_allocations: Default::default(),
+                condition_states: None,
+                cell_weights: weight::CellWeights::default(),
+                cold_state: cold::ColdState::default(),
+                clothing_state: clothing::ClothingState::default(),
+                disease_state: disease::DiseaseStates::default(),
+                death_plans: deaths::DeathPlans::default(),
+                demography: deaths::DemographyCounters::default(),
+                cells: population::Population::default(),
                 id: 0,
                 kind: "peasant".to_owned(),
                 culture: "connachta".to_owned(),
@@ -16824,6 +18253,7 @@ pub(crate) mod tests {
         };
         let mut state = EconomyState {
             next_pop_serial: 1,
+            provisional_opening: false,
             places: vec![place],
             trade: TradeCounters::default(),
         };
@@ -16916,33 +18346,8 @@ pub(crate) mod tests {
                 "births_food",
                 "births_literacy",
                 "births_satisfaction",
-                "deaths_comfort",
-                "deaths_crowding",
-                "deaths_hunger",
-                "intake_food_days",
+                "intake_food_days"
             ]
-        );
-        assert_eq!(
-            rules.curves["births_food"],
-            [[300, 0], [500, 200], [800, 700], [1000, 1000]]
-        );
-        assert_eq!(
-            rules.curves["births_crowding"],
-            [[0, 1100], [1000, 1000], [1500, 700], [2000, 400]]
-        );
-        assert_eq!(
-            rules.curves["births_satisfaction"],
-            [[-100, 850], [0, 1000], [100, 1100]]
-        );
-        assert_eq!(rules.curves["births_literacy"], [[0, 1000], [1000, 1000]]);
-        assert_eq!(
-            rules.curves["deaths_hunger"],
-            [[0, 100_000], [300, 5000], [500, 1200], [800, 1000]]
-        );
-        assert_eq!(rules.curves["deaths_comfort"], [[0, 1000], [1000, 900]]);
-        assert_eq!(
-            rules.curves["deaths_crowding"],
-            [[0, 900], [1000, 1000], [1500, 1300], [2000, 1800]]
         );
         assert_eq!(
             rules.seasons["vegetables"],
@@ -17109,6 +18514,10 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The shipped farm and nunnery outputs share one seasonal witness."
+    )]
     fn linen_and_hemp_are_fixed_seasonal_farm_outputs() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/economy.toml");
         let mut rules = Rules::load(path).unwrap();
@@ -17145,9 +18554,17 @@ pub(crate) mod tests {
             for building in &rules.buildings {
                 for method in &building.methods {
                     let expected = building.id == "farm" && method.id == "mixed_farming";
+                    let nunnery =
+                        building.id == "nunnery" && method.id == "nunnery_farming" && id == "linen";
                     assert_eq!(
                         method.annual_output.get(id).copied(),
-                        expected.then_some(10),
+                        if expected {
+                            Some(10)
+                        } else if nunnery {
+                            Some(100)
+                        } else {
+                            None
+                        },
                         "{}.{} {id}",
                         building.id,
                         method.id
@@ -17169,6 +18586,7 @@ pub(crate) mod tests {
         for workers in [10, 5] {
             let mut state = shipped_production_fixture(&rules);
             let entry = Employment {
+                sex_jobs: BTreeMap::new(),
                 jobs: BTreeMap::from([("peasant_labour".into(), workers)]),
                 workers,
             };
@@ -17298,11 +18716,16 @@ pub(crate) mod tests {
                 }
             }
             let workers = jobs.values().sum();
-            building.employment[worker_pop] = Employment { jobs, workers };
+            building.employment[worker_pop] = Employment {
+                jobs,
+                workers,
+                sex_jobs: BTreeMap::new(),
+            };
             for (pop, employment) in place.pops.iter_mut().zip(&building.employment) {
                 pop.employment[building_index] = employment.clone();
             }
         }
+        prepare_test_people(place);
         let mut trace = String::new();
         let mut exercise = [[0_u64; 6]; 3];
         for year in 768..=769 {
@@ -17343,7 +18766,8 @@ pub(crate) mod tests {
                             isolated_output.push(isolated_ledger.produced);
                         }
                     }
-                    let ledger = run_daily_economy(&rules, &mut state, date).unwrap();
+                    let ledger = run_daily_economy(&rules, &mut state, date)
+                        .unwrap_or_else(|error| panic!("herd trace {date:?}: {error:?}"));
                     let place = &state.places[0];
                     // The accepted literals predate horses and fuel goods. Project the added species and goods
                     // from the output, while the full shipped rules and state drive the simulation.
@@ -17445,6 +18869,7 @@ pub(crate) mod tests {
             pop.consumption.pantry_hunger_centi = vec![0; rules.goods.len()];
             pop.consumption.ticking_carries = vec![0; rules.goods.len()];
         }
+        prepare_test_people(&mut left.places[0]);
         let mut right = left.clone();
         for month in 1..=12 {
             let date = Date {
@@ -17547,7 +18972,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn shipped_holdings_alone_are_marked_as_church_buildings() {
+    fn shipped_religious_houses_are_marked_as_church_buildings() {
         let rules = shipped_rules();
         let church = rules
             .buildings
@@ -17555,7 +18980,138 @@ pub(crate) mod tests {
             .filter(|building| building.church)
             .map(|building| building.id.as_str())
             .collect::<Vec<_>>();
-        assert_eq!(church, ["holdings"]);
+        assert_eq!(church, ["holdings", "nunnery"]);
+    }
+
+    #[test]
+    fn nunnery_and_holdings_share_a_religious_pop_with_separate_sex_specific_jobs() {
+        let rules = shipped_rules();
+        let nunnery = rules
+            .buildings
+            .iter()
+            .find(|kind| kind.id == "nunnery")
+            .unwrap();
+        let holdings = rules
+            .buildings
+            .iter()
+            .find(|kind| kind.id == "holdings")
+            .unwrap();
+        assert!(nunnery.church);
+        assert_eq!(nunnery.methods.len(), 7);
+        assert_eq!(nunnery.herds, holdings.herds);
+        for method in &nunnery.methods[1..] {
+            assert_eq!(
+                method,
+                holdings
+                    .methods
+                    .iter()
+                    .find(|other| other.id == method.id)
+                    .unwrap()
+            );
+        }
+        let farming = &nunnery.methods[0];
+        assert_eq!(farming.id, "nunnery_farming");
+        for (good, amount) in [
+            ("oats", 259),
+            ("barley", 43),
+            ("ale", 345),
+            ("mead", 34),
+            ("linen", 100),
+        ] {
+            assert_eq!(farming.annual_output[good], amount, "{good}");
+        }
+        for good in ["beef", "pork", "mutton", "dairy", "wool", "hides"] {
+            assert!(!farming.annual_output.contains_key(good), "{good}");
+        }
+        // Identical herding records on the same terrain have identical room per species.
+        let mut nunnery_room = swap_tests::building_state(&rules, "nunnery", 3, 0);
+        let mut holdings_room = swap_tests::building_state(&rules, "holdings", 3, 0);
+        for species in ["cattle", "sheep", "pigs"] {
+            for (building, definition) in
+                [(&mut nunnery_room, nunnery), (&mut holdings_room, holdings)]
+            {
+                let index = definition
+                    .methods
+                    .iter()
+                    .position(|method| method.herding.as_deref() == Some(species))
+                    .unwrap();
+                building.method_levels[index] = 1;
+            }
+        }
+        sync_levels(&rules, &mut nunnery_room);
+        sync_levels(&rules, &mut holdings_room);
+        for building in [&mut nunnery_room, &mut holdings_room] {
+            for record in &mut building.level_records {
+                record.ground = Some("pasture".into());
+            }
+        }
+        assert_eq!(
+            herd_rooms(&rules, &nunnery_room).unwrap(),
+            herd_rooms(&rules, &holdings_room).unwrap()
+        );
+        let mut place = fixtures::place(&rules, 3);
+        for pop in &mut place.pops {
+            pop.cells = population::Population::default();
+        }
+        place.pops[1].cells.men.adults = 6;
+        place.pops[1].cells.women.adults = 6;
+        place.pops[1].workers = 12;
+        place.pops[2].cells.men.adults = 10;
+        place.pops[2].workers = 10;
+        let holdings_index = swap_tests::add_building(&rules, &mut place, "holdings", 1);
+        let nunnery_index = swap_tests::add_building(&rules, &mut place, "nunnery", 1);
+        place.buildings[holdings_index].method_levels[0] = 1;
+        place.buildings[nunnery_index].method_levels[0] = 1;
+        fill_starting_employment(&rules, &mut place.pops, &mut place.buildings);
+        let monks = &place.buildings[holdings_index].employment[1].sex_jobs;
+        assert_eq!(monks["prior"], SexCounts { men: 1, women: 0 });
+        assert_eq!(monks["monks"], SexCounts { men: 5, women: 0 });
+        let nuns = &place.buildings[nunnery_index].employment[1].sex_jobs;
+        assert_eq!(nuns["abbess"], SexCounts { men: 0, women: 1 });
+        assert_eq!(nuns["nuns"], SexCounts { men: 0, women: 5 });
+        assert_eq!(
+            resolve_owner_shares(&mut place, holdings_index).unwrap(),
+            [0, 1000, 0]
+        );
+        assert_eq!(
+            resolve_owner_shares(&mut place, nunnery_index).unwrap(),
+            [0, 1000, 0]
+        );
+        assert_eq!(
+            store_capacity_ml(&rules, &place.buildings[holdings_index]).unwrap(),
+            store_capacity_ml(&rules, &place.buildings[nunnery_index]).unwrap()
+        );
+    }
+
+    #[test]
+    fn nunnery_opening_assigns_methods_with_the_normal_allocator() {
+        let rules = shipped_rules();
+        let nunnery = rules
+            .buildings
+            .iter()
+            .find(|building| building.id == "nunnery")
+            .unwrap();
+        let mut land = LandCounts {
+            land_cells: BTreeMap::from([("pasture".into(), 100), ("forest".into(), 100)]),
+            fertility_pm: BTreeMap::from([("pasture".into(), 100_000)]),
+            ..LandCounts::default()
+        };
+        let allocation = assign_building_levels(
+            &rules,
+            nunnery,
+            3,
+            &mut land,
+            &mut 0,
+            &mut StartDemand::fixture(&rules, 1_825_000, 0),
+            550,
+        )
+        .unwrap();
+        assert!(allocation.used_units > 0);
+        assert_eq!(
+            allocation.level_records.len(),
+            allocation.method_levels.iter().map(|&n| n as usize).sum()
+        );
+        assert!(allocation.used_units <= 15);
     }
 
     #[test]
@@ -17572,6 +19128,7 @@ pub(crate) mod tests {
         };
         assert_eq!(range("farm"), Some(30_000));
         assert_eq!(range("holdings"), Some(100_000));
+        assert_eq!(range("nunnery"), Some(100_000));
         assert_eq!(range("storehouse"), Some(0));
     }
 
@@ -17674,11 +19231,13 @@ pub(crate) mod tests {
         building.herds.fill(0);
         building.stock[hides] = 59;
         building.employment[0] = Employment {
+            sex_jobs: BTreeMap::new(),
             jobs: BTreeMap::new(),
 
             workers: 1,
         };
         building.employment[1] = Employment {
+            sex_jobs: BTreeMap::new(),
             jobs: BTreeMap::new(),
 
             workers: 0,
@@ -18286,12 +19845,11 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn matching_start_cohorts_keep_distinct_slots_and_floors() {
+    fn matching_start_cohorts_keep_distinct_slots_and_named_people() {
         let mut rules = tiny_rules();
         if !rules.religions.iter().any(|r| r == "irish_paganism") {
             rules.religions.push("irish_paganism".into());
         }
-        rules.pop_types[0].births_pm_year = 0;
         let mut data = tiny_start_data();
         let place = data.places.get_mut("fort").unwrap();
         place.religion = Some("irish_paganism".into());
@@ -18309,8 +19867,6 @@ pub(crate) mod tests {
             },
         };
         let (mut state, _) = starting_state(&rules, &data, &[location], 10).unwrap();
-        rules.pop_types[0].worker_deaths_pm_year = 12_000;
-        rules.pop_types[0].dependent_deaths_pm_year = 12_000;
         let p = &state.places[0].pops;
         assert_eq!(p.len(), 2);
         assert_eq!(
@@ -18324,21 +19880,16 @@ pub(crate) mod tests {
             (&p[0].kind, &p[0].culture, &p[0].religion),
             (&p[1].kind, &p[1].culture, &p[1].religion)
         );
-        let floors = BTreeMap::from([(("fort".to_owned(), 1), 5)]);
-        run_monthly_demography_with_floors(
-            &rules,
-            &mut state,
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            None,
-            &floors,
-            None,
-        )
-        .unwrap();
-        assert_eq!(
-            state.places[0].pops[1].workers + state.places[0].pops[1].dependents,
-            5
-        );
+        // Named people are excluded by their actual cells, replacing the old
+        // aggregate monthly mortality floor for the second slot.
+        let pop = &mut state.places[0].pops[1];
+        pop.cells = population::Population::opening(pop.workers, pop.dependents, false);
+        let named = pop.cells.clone();
+        let anonymous = state.places[0]
+            .trade
+            .anonymous_at_home(1, &named, &named)
+            .unwrap();
+        assert_eq!((anonymous.workers(), anonymous.dependents()), (0, 0));
         let decoded = EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
         assert_eq!(decoded.places[0].pops[1], state.places[0].pops[1]);
     }
@@ -18378,6 +19929,17 @@ pub(crate) mod tests {
                 last_market_orders: None,
                 counters: CounterBuckets::for_place(rules.goods.len()),
                 pops: vec![PopState {
+                    delivery_plan: births::DeliveryPlan::default(),
+                    ageing: population::Ageing::default(),
+                    employment_allocations: Default::default(),
+                    condition_states: None,
+                    cell_weights: weight::CellWeights::default(),
+                    cold_state: cold::ColdState::default(),
+                    clothing_state: clothing::ClothingState::default(),
+                    disease_state: disease::DiseaseStates::default(),
+                    death_plans: deaths::DeathPlans::default(),
+                    demography: deaths::DemographyCounters::default(),
+                    cells: population::Population::opening(12, 8, false),
                     id: ck_sim::pop_id(1),
                     kind: "peasant".to_owned(),
                     culture: "connachta".to_owned(),
@@ -18387,11 +19949,19 @@ pub(crate) mod tests {
                     dependents: 8,
                     employment: vec![
                         Employment {
+                            sex_jobs: BTreeMap::from([(
+                                "peasant_labour".into(),
+                                SexCounts { women: 5, men: 5 }
+                            )]),
                             jobs: BTreeMap::from([("peasant_labour".into(), 10)]),
 
                             workers: 10
                         },
                         Employment {
+                            sex_jobs: BTreeMap::from([(
+                                "keepers".into(),
+                                SexCounts { women: 1, men: 1 }
+                            )]),
                             jobs: BTreeMap::from([("keepers".into(), 2)]),
 
                             workers: 2
@@ -18413,6 +19983,10 @@ pub(crate) mod tests {
                 }],
                 buildings: vec![
                     BuildingState {
+                        hire_carries: BTreeMap::from([(
+                            "peasant_labour".into(),
+                            population::HireCarry::from_permille(437).unwrap()
+                        )]),
                         records_version: 0,
                         planned_move: None,
                         paused_owners: BTreeMap::new(),
@@ -18433,6 +20007,10 @@ pub(crate) mod tests {
                         }],
                         herds: Vec::new(),
                         employment: vec![Employment {
+                            sex_jobs: BTreeMap::from([(
+                                "peasant_labour".into(),
+                                SexCounts { women: 5, men: 5 }
+                            )]),
                             jobs: BTreeMap::from([("peasant_labour".into(), 10)]),
 
                             workers: 10
@@ -18461,6 +20039,10 @@ pub(crate) mod tests {
                         paid_years: vec![0; WAGE_HISTORY_MONTHS],
                     },
                     BuildingState {
+                        hire_carries: BTreeMap::from([(
+                            "keepers".into(),
+                            population::HireCarry::from_permille(500).unwrap()
+                        )]),
                         records_version: 0,
                         planned_move: None,
                         paused_owners: BTreeMap::new(),
@@ -18473,6 +20055,10 @@ pub(crate) mod tests {
                         level_records: Vec::new(),
                         herds: Vec::new(),
                         employment: vec![Employment {
+                            sex_jobs: BTreeMap::from([(
+                                "keepers".into(),
+                                SexCounts { women: 1, men: 1 }
+                            )]),
                             jobs: BTreeMap::from([("keepers".into(), 2)]),
 
                             workers: 2
@@ -18519,6 +20105,8 @@ pub(crate) mod tests {
             .insert("food".into(), 1200);
         rules.buildings[0].methods[0].jobs = vec![
             ProductionJob {
+                sex_max: None,
+                sex_target: None,
                 id: "manager".into(),
                 places: 1,
                 pop_types: vec!["peasant".into()],
@@ -18526,6 +20114,8 @@ pub(crate) mod tests {
                 manager: true,
             },
             ProductionJob {
+                sex_max: None,
+                sex_target: None,
                 id: "worker".into(),
                 places: 1,
                 pop_types: vec!["peasant".into()],
@@ -18796,6 +20386,7 @@ pub(crate) mod tests {
         building.wage_offers.insert("peasant_labour".into(), 8_000);
         building.employment = vec![
             Employment {
+                sex_jobs: BTreeMap::new(),
                 jobs: BTreeMap::from([("peasant_labour".into(), 1)]),
                 workers: 1,
             },
@@ -19064,6 +20655,7 @@ pub(crate) mod tests {
         place.pops[0].stock[oats] = 10_000;
         place.buildings[0].employment.truncate(1);
         place.buildings[0].employment[0] = Employment {
+            sex_jobs: BTreeMap::new(),
             jobs: BTreeMap::from([("peasant_labour".into(), 1)]),
             workers: 1,
         };
@@ -19075,6 +20667,7 @@ pub(crate) mod tests {
             .insert("fishermen".into(), 11);
         place.buildings[2].employment.truncate(1);
         place.buildings[2].employment[0] = Employment {
+            sex_jobs: BTreeMap::new(),
             jobs: BTreeMap::from([("keepers".into(), 2)]),
             workers: 2,
         };
@@ -19092,6 +20685,7 @@ pub(crate) mod tests {
         storehouse.storehouse_accounts.as_mut().unwrap().communal[oats] = 100;
         storehouse.fee_carries.truncate(2);
         storehouse.stock[oats] = 100;
+        prepare_test_people(place);
         assert_eq!(place.buildings[1].wage_offers["fishermen"], 11);
         assert_eq!(pop_wage_per_head(&rules, place, 0).unwrap(), 10);
         assert!(source_can_fill(&place.pops[0], "labourer", 11, 10));
@@ -19120,7 +20714,8 @@ pub(crate) mod tests {
         )
         .unwrap();
         let place = &state.places[0];
-        assert_eq!(ledger.movement_by_pop[0].iter().sum::<u64>(), 1);
+        // The primary and its proportional household move while hiring still reads the previous wage.
+        assert_eq!(ledger.movement_by_pop[0].iter().sum::<u64>(), 2);
         assert_eq!(place.buildings[2].wage_history[0], 50_000);
         assert_eq!(
             place.buildings[2]
@@ -19288,9 +20883,11 @@ pub(crate) mod tests {
         let storehouse = &mut place.buildings[storehouse_index];
         storehouse.wage_history[0] = 1234;
         storehouse.employment[0].workers = 1;
+        storehouse.employment[0].jobs = BTreeMap::from([("keepers".into(), 1)]);
         place.pops[0].employment[storehouse_index].workers = 1;
         storehouse.stock[0] = account_amount;
         storehouse.storehouse_accounts.as_mut().unwrap().pops[0][0] = account_amount;
+        prepare_test_people(place);
         let before = state.clone();
 
         let error = run_daily_economy(
@@ -19742,6 +21339,15 @@ pub(crate) mod tests {
             10,
         )
         .unwrap();
+        place_hour::prepare_counters(
+            &mut state,
+            Date {
+                year: 767,
+                month: 12,
+                day: 31,
+                hour: 12,
+            },
+        );
         state.places[0].counters.current.births = 7;
         state.places[0].pops[0].counters.current.losses = 3;
         let date = Date {
@@ -19808,6 +21414,17 @@ pub(crate) mod tests {
             month_opening_prices_milli: Vec::new(),
             id: "fixture".to_owned(),
             pops: vec![PopState {
+                delivery_plan: births::DeliveryPlan::default(),
+                ageing: population::Ageing::default(),
+                employment_allocations: Default::default(),
+                condition_states: None,
+                cell_weights: weight::CellWeights::default(),
+                cold_state: cold::ColdState::default(),
+                clothing_state: clothing::ClothingState::default(),
+                disease_state: disease::DiseaseStates::default(),
+                death_plans: deaths::DeathPlans::default(),
+                demography: deaths::DemographyCounters::default(),
+                cells: population::Population::default(),
                 id: 0,
                 kind: "peasant".to_owned(),
                 culture: "connachta".to_owned(),
@@ -19845,6 +21462,7 @@ pub(crate) mod tests {
         place.counters.current.produced[0] = 12;
         let mut state = EconomyState {
             next_pop_serial: 1,
+            provisional_opening: false,
             places: vec![place],
             trade: TradeCounters::default(),
         };
@@ -19902,6 +21520,338 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn saved_pop_retains_noninfectious_condition_memberships() {
+        let rules = tiny_rules();
+        let data = tiny_start_data();
+        let locations = [StartLocation {
+            id: "fort".into(),
+            kind: "ringfort".into(),
+            size: 1,
+            land: LandCounts::default(),
+        }];
+        let (mut state, _) = starting_state(&rules, &data, &locations, 10).unwrap();
+        let pop = &mut state.places[0].pops[0];
+        let people = &pop.cells;
+        let cells = std::array::from_fn(|i| {
+            let sex = if i % 2 == 0 {
+                population::Sex::Man
+            } else {
+                population::Sex::Woman
+            };
+            let life_stage = [
+                population::Stage::Infant,
+                population::Stage::Child,
+                population::Stage::Adult,
+                population::Stage::Disabled,
+                population::Stage::Elder,
+            ][i / 2];
+            let count = people.cell_count(sex, life_stage);
+            population::Memberships::new(count, vec![vec![count, 0]]).unwrap()
+        });
+        pop.condition_states =
+            Some(conditions::ConditionStates::new(vec!["cancer".into()], cells).unwrap());
+        let job = population::EmploymentJob {
+            building: 0,
+            job: "field".into(),
+            count: 1,
+        };
+        assert_eq!(
+            pop.employment_allocations[0].take(1, &[job]),
+            Some(population::EmploymentChoice::Unemployed)
+        );
+        pop.cell_weights.cells[0] = weight::Weight::new(843_667);
+        pop.cold_state.cover_pm = 400;
+        pop.cold_state.cold_day = num_rational::BigRational::new(7.into(), 13.into());
+        pop.clothing_state.condition_pm = 700;
+        pop.clothing_state.balance_tenths = 123;
+        let mut bytes = Vec::new();
+        state.encode(&mut bytes).unwrap();
+        let mut input = Reader::new(&bytes);
+        let loaded = EconomyState::decode(&mut input).unwrap();
+        input.finish().unwrap();
+        assert_eq!(loaded, state);
+    }
+
+    #[test]
+    fn daily_consumption_updates_each_cell_weight_using_that_days_needs() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let place = &mut state.places[0];
+        place.pops.truncate(1);
+        place.buildings.clear();
+        place.pops[0].employment.clear();
+        place.prices_milli = rules
+            .goods
+            .iter()
+            .map(|good| good.base_price * 1000)
+            .collect();
+        place.price_drift_carries = vec![0; rules.goods.len()];
+        for pop in &mut place.pops {
+            pop.consumption.pantry_hunger_centi = vec![0; rules.goods.len()];
+            pop.consumption.ticking_carries = vec![0; rules.goods.len()];
+            for cell in &mut pop.cell_weights.cells {
+                *cell = weight::Weight::new(800_000);
+            }
+        }
+        run_daily_economy(
+            &rules,
+            &mut state,
+            Date {
+                year: 768,
+                month: 3,
+                day: 2,
+                hour: 12,
+            },
+        )
+        .unwrap();
+        for pop in &state.places[0].pops {
+            let mut expected = weight::Weight::new(800_000);
+            assert!(expected.day(
+                &rules.weight,
+                pop.consumption.necessities_pm,
+                pop.consumption.luxuries_pm
+            ));
+            assert!(
+                pop.cell_weights
+                    .cells
+                    .iter()
+                    .all(|weight| weight == &expected)
+            );
+        }
+        let mut bytes = Vec::new();
+        state.encode(&mut bytes).unwrap();
+        let mut loaded = EconomyState::decode(&mut Reader::new(&bytes)).unwrap();
+        let tomorrow = Date {
+            year: 768,
+            month: 3,
+            day: 3,
+            hour: 12,
+        };
+        run_daily_economy(&rules, &mut state, tomorrow).unwrap();
+        run_daily_economy(&rules, &mut loaded, tomorrow).unwrap();
+        assert_eq!(loaded, state);
+    }
+
+    #[test]
+    fn opening_cold_coverage_uses_held_survival_fuel_before_first_noon() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let place = &mut state.places[0];
+        place.pops.truncate(2);
+        for pop in &mut place.pops {
+            pop.workers = 1;
+            pop.dependents = 0;
+            pop.stock.fill(0);
+            pop.consumption.hearth_milli = 0;
+        }
+        let wood = good_at(&rules, "hardwood");
+        place.pops[1].stock[wood] = 1000;
+        initialize_cold_coverage(&rules, &mut state, &BTreeMap::new()).unwrap();
+        assert_eq!(state.places[0].pops[0].cold_state.cover_pm, 0);
+        assert!(state.places[0].pops[1].cold_state.cover_pm > 0);
+        assert_eq!(state.places[0].pops[1].stock[wood], 1000);
+    }
+
+    #[test]
+    fn clothing_orders_share_one_year_target_across_goods_and_tiers() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let place = &mut state.places[0];
+        place.pops.truncate(1);
+        place.buildings.clear();
+        let pop = &mut place.pops[0];
+        pop.workers = 100;
+        pop.dependents = 0;
+        pop.cells = population::Population::default();
+        pop.cells.men.adults = 100;
+        pop.stock.fill(0);
+        pop.employment.clear();
+        place.prices_milli = rules.goods.iter().map(|g| g.base_price * 1000).collect();
+        let rows = budget::orders(&rules, place, &place.prices_milli).unwrap();
+        let clothing = rows[0]
+            .iter()
+            .filter(|row| row.destination == budget::Destination::Clothing)
+            .collect::<Vec<_>>();
+        assert_eq!(clothing.len(), 2);
+        assert_eq!((clothing[0].tier, clothing[0].units), (0, 30_295));
+        assert_eq!((clothing[1].tier, clothing[1].units), (1, 334_705));
+        assert_eq!(
+            clothing.iter().map(|row| row.value).sum::<u128>(),
+            9_125_000
+        );
+    }
+
+    #[test]
+    fn clothing_draws_owned_stock_only_below_sixty_days() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let place = &mut state.places[0];
+        place.pops.truncate(1);
+        place.buildings.truncate(1);
+        place.buildings[0].employment.truncate(1);
+        place.pops[0].workers = 100;
+        place.pops[0].dependents = 0;
+        place.pops[0].cells = population::Population::default();
+        place.pops[0].cells.men.adults = 100;
+        place.pops[0].stock.fill(0);
+        let wool = good_at(&rules, "wool");
+        place.buildings[0].stock[wool] = 1000;
+        let prices: Vec<_> = rules
+            .goods
+            .iter()
+            .map(|good| good.base_price * 1000)
+            .collect();
+        let (owners, mut allowances) = daily_ownership(place, rules.goods.len()).unwrap();
+        clothing::draw(&rules, place, 0, &prices, &owners, &mut allowances).unwrap();
+        assert_eq!(place.pops[0].stock[wool], 244);
+        assert_eq!(place.buildings[0].stock[wool], 756);
+        place.pops[0].stock[wool] = 40;
+        clothing::draw(&rules, place, 0, &prices, &owners, &mut allowances).unwrap();
+        assert_eq!(place.pops[0].stock[wool], 40);
+        place.pops[0].stock[wool] = 39;
+        clothing::draw(&rules, place, 0, &prices, &owners, &mut allowances).unwrap();
+        assert_eq!(place.pops[0].stock[wool], 244);
+    }
+
+    #[test]
+    fn daily_clothing_opens_whole_goods_and_preserves_the_balance() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let place = &mut state.places[0];
+        place.pops.truncate(1);
+        place.buildings.clear();
+        place.pops[0].employment.clear();
+        place.pops[0].workers = 1;
+        place.pops[0].dependents = 0;
+        place.pops[0].cells = population::Population::default();
+        place.pops[0].cells.men.adults = 1;
+        place.pops[0].stock.fill(0);
+        let wool = good_at(&rules, "wool");
+        place.pops[0].stock[wool] = 1;
+        place.pops[0].consumption.pantry_hunger_centi = vec![0; rules.goods.len()];
+        place.pops[0].consumption.ticking_carries = vec![0; rules.goods.len()];
+        place.prices_milli = rules
+            .goods
+            .iter()
+            .map(|good| good.base_price * 1000)
+            .collect();
+        place.price_drift_carries = vec![0; rules.goods.len()];
+        let ledger = run_daily_economy(
+            &rules,
+            &mut state,
+            Date {
+                year: 768,
+                month: 3,
+                day: 2,
+                hour: 12,
+            },
+        )
+        .unwrap();
+        assert_eq!(ledger.daily_consumption.unwrap().opened[wool], 1);
+        assert_eq!(state.places[0].pops[0].stock[wool], 0);
+        assert_eq!(state.places[0].pops[0].clothing_state.balance_tenths, 1490);
+        assert_eq!(state.places[0].pops[0].clothing_state.condition_pm, 1000);
+    }
+
+    #[test]
+    fn newborns_enter_cells_and_conditions_while_stillbirths_only_count() {
+        let rules = tiny_rules();
+        let data = tiny_start_data();
+        let locations = [StartLocation {
+            id: "fort".into(),
+            kind: "ringfort".into(),
+            size: 1,
+            land: LandCounts::default(),
+        }];
+        let (mut state, _) = starting_state(&rules, &data, &locations, 10).unwrap();
+        let pop = &mut state.places[0].pops[0];
+        let cells = std::array::from_fn(|index| {
+            let sex = if index % 2 == 0 {
+                population::Sex::Man
+            } else {
+                population::Sex::Woman
+            };
+            let life_stage = [
+                population::Stage::Infant,
+                population::Stage::Child,
+                population::Stage::Adult,
+                population::Stage::Disabled,
+                population::Stage::Elder,
+            ][index / 2];
+            let count = pop.cells.cell_count(sex, life_stage);
+            pop.disease_state.plague[index] = disease::PlagueCell::new(count, 0, 0, 0);
+            population::Memberships::new(count, vec![vec![count, 0], vec![count, 0, 0, 0]]).unwrap()
+        });
+        let disease_cells = std::array::from_fn(|index| {
+            disease::DiseaseCell::new(pop.disease_state.plague[index].susceptible, 0, 0)
+        });
+        pop.disease_state.diseases.insert(
+            "smallpox".into(),
+            disease::DiseaseTrack {
+                introduction_ppm: 0,
+                cells: disease_cells,
+            },
+        );
+        pop.condition_states = Some(
+            conditions::ConditionStates::new(vec!["bleeder".into(), "pku_mark".into()], cells)
+                .unwrap(),
+        );
+        let before = pop.cells.men.infants;
+        pop.cell_weights.cells[5] = weight::Weight::new(800_000);
+        let affected =
+            std::collections::BTreeSet::from(["bleeder".into(), "phenylketonuria".into()]);
+        assert!(births::commit_newborn(
+            &mut state.places[0],
+            0,
+            population::Sex::Man,
+            true,
+            &affected
+        ));
+        let pop = &mut state.places[0].pops[0];
+        assert_eq!(pop.cells.men.infants, before + 1);
+        assert_eq!(
+            pop.cell_weights.cells[0].value(),
+            i64::try_from((before * 1_000_000 + 800_000 + before.div_ceil(2)) / (before + 1))
+                .unwrap()
+        );
+        assert_eq!(pop.cells.men.marked_infants, 1);
+        assert_eq!(pop.demography.current.births.men, 1);
+        assert_eq!(
+            pop.disease_state.diseases["smallpox"].cells[0].susceptible,
+            before + 1
+        );
+        let rows = pop
+            .condition_states
+            .as_ref()
+            .unwrap()
+            .cell(0)
+            .unwrap()
+            .states()
+            .collect::<Vec<_>>();
+        assert_eq!(rows[0][1], 1);
+        assert_eq!(rows[1][2], 1);
+        let cells_before = pop.cells.clone();
+        assert!(births::commit_stillbirth(pop, population::Sex::Woman));
+        assert_eq!(pop.demography.current.stillbirths.women, 1);
+        assert_eq!(pop.cells, cells_before);
+        pop.dependents = u64::MAX;
+        let before = state.places[0].clone();
+        assert!(!births::commit_newborn(
+            &mut state.places[0],
+            0,
+            population::Sex::Man,
+            false,
+            &affected
+        ));
+        assert_eq!(state.places[0], before);
+    }
+
+    #[test]
     fn mixed_peasant_cultures_are_split_by_authored_per_mille_shares() {
         let mut rules = tiny_rules();
         rules.peoples.cultures.push(fixture_culture("mide_brega"));
@@ -19949,6 +21899,102 @@ pub(crate) mod tests {
                 ("peasant", "mide_brega", 6, 4),
             ]
         );
+    }
+
+    #[test]
+    fn opening_pop_stores_life_stage_cells() {
+        let rules = tiny_rules();
+        let pop = make_pop(&rules, "peasant", "test", "test", 100, &BTreeMap::new()).unwrap();
+        assert_eq!(pop.cells.workers(), pop.workers);
+        assert_eq!(pop.cells.dependents(), pop.dependents);
+        assert!(pop.cells.valid());
+    }
+
+    #[test]
+    fn job_sex_rules_validate_both_caps_and_target() {
+        let mut rules = tiny_rules();
+        let job = &mut rules.buildings[0].methods[0].jobs[0];
+        job.sex_target = Some(SexShares {
+            women: 200,
+            men: 700,
+        });
+        assert!(rules.validate("test").is_err());
+        let job = &mut rules.buildings[0].methods[0].jobs[0];
+        job.sex_target = Some(SexShares {
+            women: 200,
+            men: 800,
+        });
+        job.sex_max = Some(SexShares {
+            women: 1001,
+            men: 1000,
+        });
+        assert!(rules.validate("test").is_err());
+    }
+
+    #[test]
+    fn employment_sex_counts_round_trip() {
+        let item = Employment {
+            jobs: BTreeMap::from([("field_hands".to_owned(), 3)]),
+            workers: 3,
+            sex_jobs: BTreeMap::from([("field_hands".to_owned(), SexCounts { women: 1, men: 2 })]),
+        };
+        let mut bytes = Vec::new();
+        encode_employment(std::slice::from_ref(&item), &mut bytes).unwrap();
+        let mut input = Reader::new(&bytes);
+        assert_eq!(decode_employment(&mut input).unwrap(), vec![item]);
+    }
+
+    #[test]
+    fn employment_changes_keep_job_and_sex_totals_together() {
+        let mut entry = Employment::default();
+        assert!(entry.add_sex_job("field_hands", population::Sex::Man, 2));
+        assert!(entry.add_sex_job("field_hands", population::Sex::Woman, 1));
+        assert_eq!(entry.jobs["field_hands"], 3);
+        assert_eq!(
+            entry.sex_jobs["field_hands"],
+            SexCounts { women: 1, men: 2 }
+        );
+        assert!(!entry.remove_sex_job("field_hands", population::Sex::Woman, 2));
+        assert_eq!(entry.workers, 3);
+        assert!(entry.remove_sex_job("field_hands", population::Sex::Man, 2));
+        assert_eq!(entry.workers, 1);
+        assert_eq!(entry.jobs["field_hands"], 1);
+        assert!(entry.sex_totals_valid());
+        entry.sex_jobs.get_mut("field_hands").unwrap().men = 2;
+        assert!(!entry.sex_totals_valid());
+    }
+
+    #[test]
+    fn shipped_sex_rules_cover_each_targeted_job() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/economy.toml");
+        let rules = Rules::load(path).unwrap();
+        let expected = [
+            ("milkers", (1000, 0), None),
+            ("field_hands", (0, 1000), Some((100, 1000))),
+            ("fishermen", (100, 900), Some((100, 1000))),
+            ("herder", (0, 1000), Some((500, 1000))),
+            ("butcher", (0, 1000), Some((100, 1000))),
+            ("monks", (0, 1000), Some((0, 1000))),
+            ("prior", (0, 1000), Some((0, 1000))),
+        ];
+        for (id, target, max) in expected {
+            let jobs: Vec<_> = rules
+                .buildings
+                .iter()
+                .flat_map(|b| b.methods.iter())
+                .flat_map(|m| m.jobs.iter())
+                .filter(|j| j.id == id)
+                .collect();
+            assert!(!jobs.is_empty(), "missing {id}");
+            for job in jobs {
+                assert_eq!(
+                    job.sex_target.as_ref().map(|s| (s.women, s.men)),
+                    Some(target),
+                    "{id}"
+                );
+                assert_eq!(job.sex_max.as_ref().map(|s| (s.women, s.men)), max, "{id}");
+            }
+        }
     }
 
     #[test]
@@ -20022,6 +22068,8 @@ pub(crate) mod tests {
         );
         rules.buildings[1].methods[0].jobs = vec![
             ProductionJob {
+                sex_max: None,
+                sex_target: None,
                 id: "prior".into(),
                 places: 1,
                 pop_types: vec!["monk".into()],
@@ -20029,6 +22077,8 @@ pub(crate) mod tests {
                 manager: true,
             },
             ProductionJob {
+                sex_max: None,
+                sex_target: None,
                 id: "monks".into(),
                 places: 5,
                 pop_types: vec!["monk".into()],
@@ -20036,6 +22086,8 @@ pub(crate) mod tests {
                 manager: false,
             },
             ProductionJob {
+                sex_max: None,
+                sex_target: None,
                 id: "field_hands".into(),
                 places: 5,
                 pop_types: vec!["labourer".into()],
@@ -20106,6 +22158,213 @@ pub(crate) mod tests {
             storehouse.employment[2].workers, 0,
             "non-owner labourers do not staff it"
         );
+        // A targeted job fills men first, then may take only its capped share of women.
+        let field = &mut rules.buildings[1].methods[0].jobs[2];
+        field.sex_target = Some(SexShares {
+            women: 0,
+            men: 1000,
+        });
+        field.sex_max = Some(SexShares {
+            women: 100,
+            men: 1000,
+        });
+        let mut place = state.places[0].clone();
+        fill_starting_employment(&rules, &mut place.pops, &mut place.buildings);
+        let job = &place.buildings[0].employment[2];
+        assert_eq!(job.sex_jobs["field_hands"], SexCounts { women: 1, men: 8 });
+        assert_eq!(job.jobs["field_hands"], 9);
+        let vacancies = starting_vacancies(&rules, &place.buildings).unwrap();
+        assert!(
+            vacancies
+                .iter()
+                .any(|line| line == "building 0 (holdings) job field_hands: 6 vacancies")
+        );
+        // Targeted jobs get their first pass before an earlier untargeted job.
+        rules.buildings[1].methods[0].jobs[2].sex_max = None;
+        rules.buildings[1].methods[0].jobs.insert(
+            2,
+            ProductionJob {
+                id: "brewer".into(),
+                places: 5,
+                pop_types: vec!["labourer".into()],
+                wage_weight_pm: 1000,
+                manager: false,
+                sex_target: None,
+                sex_max: None,
+            },
+        );
+        fill_starting_employment(&rules, &mut place.pops, &mut place.buildings);
+        let jobs = &place.buildings[0].employment[2].sex_jobs;
+        assert_eq!(jobs["field_hands"], SexCounts { women: 0, men: 8 });
+        assert_eq!(jobs["brewer"], SexCounts { women: 7, men: 0 });
+        assert_eq!(
+            select_provisional_release(&rules, &place, 2, population::Sex::Woman).unwrap(),
+            Some((0, "brewer".to_owned(), population::Sex::Woman))
+        );
+        let named = population::Population {
+            men: population::Stages {
+                adults: 8,
+                ..population::Stages::default()
+            },
+            ..population::Population::default()
+        };
+        reconcile_named_staff(&rules, &mut place, 2, &named).unwrap();
+        let jobs = &place.buildings[0].employment[2].sex_jobs;
+        assert!(!jobs.contains_key("field_hands"));
+        assert_eq!(jobs["brewer"], SexCounts { women: 7, men: 0 });
+        let mut entry = Employment::default();
+        assert!(entry.add_sex_job("field_hands", population::Sex::Man, 2));
+        assert!(entry.add_sex_job("brewer", population::Sex::Man, 2));
+        place.buildings[0].employment[2] = entry.clone();
+        place.pops[2].employment[0] = entry;
+        place.buildings[0]
+            .wage_offers
+            .insert("field_hands".into(), 100);
+        place.buildings[0].wage_offers.insert("brewer".into(), 200);
+        let named = population::Population {
+            men: population::Stages {
+                adults: 6,
+                ..population::Stages::default()
+            },
+            ..population::Population::default()
+        };
+        reconcile_named_staff(&rules, &mut place, 2, &named).unwrap();
+        let jobs = &place.buildings[0].employment[2].sex_jobs;
+        assert!(!jobs.contains_key("field_hands"));
+        assert_eq!(jobs["brewer"].men, 2);
+        // A provisional named move uses its sex and the cheapest job; if that sex has no job it falls back.
+        let release = select_provisional_release(&rules, &place, 2, population::Sex::Woman)
+            .unwrap()
+            .unwrap();
+        assert_eq!(release, (0, "brewer".to_owned(), population::Sex::Man));
+        place.pops[2].workers = 2;
+        let mut economy = EconomyState {
+            places: vec![place],
+            ..EconomyState::default()
+        };
+        economy.begin_provisional_opening();
+        let before = economy.clone();
+        let person = population::PersonCell {
+            sex: population::Sex::Woman,
+            stage: population::Stage::Adult,
+            childhood_mark: false,
+        };
+        let undo = economy
+            .move_character_head_provisional(("fort", 2), ("fort", 0), false, person, &rules)
+            .unwrap();
+        assert_eq!(
+            economy.places[0].buildings[0].employment[2].sex_jobs["brewer"].men,
+            1
+        );
+        economy.restore_character_move(&undo);
+        assert_eq!(economy, before);
+        let undo = economy
+            .remove_character_head_named("fort", 2, person, "age")
+            .unwrap();
+        let pop = &economy.places[0].pops[2];
+        assert_eq!(pop.demography.current.deaths["age"].women, 1);
+        assert_eq!(pop.counters.current.deaths, 1);
+        assert_eq!(pop.pending_deaths, 0);
+        assert_eq!(
+            economy.places[0].buildings[0].employment[2].sex_jobs["brewer"].men,
+            2
+        );
+        economy.restore_character_head(&undo);
+        assert_eq!(economy, before);
+        let undo = economy
+            .remove_character_head_named("fort", 2, person, "childbirth")
+            .unwrap();
+        assert_eq!(economy.places[0].pops[2].demography.current.mothers_lost, 1);
+        assert_eq!(
+            economy.places[0].pops[2].demography.current.deaths["childbirth"].women,
+            1
+        );
+        economy.restore_character_head(&undo);
+        assert_eq!(economy, before);
+        let mut ageing = economy.clone();
+        let elder = population::PersonCell {
+            stage: population::Stage::Elder,
+            ..person
+        };
+        ageing.age_character_head("fort", 2, person, elder).unwrap();
+        assert_eq!(
+            ageing.places[0].pops[2].workers + 1,
+            before.places[0].pops[2].workers
+        );
+        assert_eq!(
+            ageing.places[0].pops[2].dependents,
+            before.places[0].pops[2].dependents + 1
+        );
+        assert_eq!(
+            ageing.places[0].buildings[0].employment,
+            before.places[0].buildings[0].employment
+        );
+        let crossed = ageing.clone();
+        let wrong_sex = population::PersonCell {
+            sex: population::Sex::Man,
+            ..elder
+        };
+        assert!(
+            ageing
+                .age_character_head("fort", 2, person, wrong_sex)
+                .is_err()
+        );
+        assert_eq!(ageing, crossed);
+        let infant = population::PersonCell {
+            stage: population::Stage::Infant,
+            ..person
+        };
+        ageing
+            .add_character_births_named("fort", 2, &[infant])
+            .unwrap();
+        assert_eq!(ageing.places[0].pops[2].demography.current.births.women, 1);
+        assert_eq!(
+            ageing.places[0].pops[2].cells.women.infants,
+            crossed.places[0].pops[2].cells.women.infants + 1
+        );
+        assert_eq!(
+            ageing.places[0].pops[2].pending_births,
+            crossed.places[0].pops[2].pending_births
+        );
+        ageing.places[0].pops[2].demography.current.stillbirths.men = u64::MAX;
+        let overflow = ageing.clone();
+        assert!(
+            ageing
+                .add_character_delivery_named("fort", 2, &[infant], &[population::Sex::Man])
+                .is_err()
+        );
+        assert_eq!(ageing, overflow);
+        ageing.places[0].pops[2].demography.current.stillbirths.men = 0;
+        ageing
+            .add_character_delivery_named("fort", 2, &[infant], &[population::Sex::Man])
+            .unwrap();
+        assert_eq!(ageing.places[0].pops[2].demography.current.births.women, 2);
+        assert_eq!(
+            ageing.places[0].pops[2].demography.current.stillbirths.men,
+            1
+        );
+        economy.places[0].pops[2].workers = 3;
+        economy.places[0].pops[2].cells = population::Population {
+            women: population::Stages {
+                adults: 1,
+                ..population::Stages::default()
+            },
+            men: population::Stages {
+                adults: 2,
+                ..population::Stages::default()
+            },
+        };
+        let before = economy.clone();
+        let undo = economy
+            .move_character_head_named(("fort", 2), ("fort", 0), person)
+            .unwrap();
+        assert_eq!(economy.places[0].pops[2].cells.women.adults, 0);
+        assert_eq!(
+            economy.places[0].buildings[0].employment[2].sex_jobs["brewer"].men,
+            2
+        );
+        economy.restore_character_move(&undo);
+        assert_eq!(economy, before);
     }
 
     #[test]
@@ -20185,6 +22444,7 @@ pub(crate) mod tests {
                 weight_g: 1,
                 volume_ml: 1,
                 stacked_outside: false,
+                clothing_person_days: 0,
                 hunger_centi: 100,
                 necessities_centi: 100,
                 niceties_centi: 0,
@@ -20200,6 +22460,7 @@ pub(crate) mod tests {
                 weight_g: 1,
                 volume_ml: 1,
                 stacked_outside: false,
+                clothing_person_days: 0,
                 hunger_centi: 100,
                 necessities_centi: 100,
                 niceties_centi: 0,
@@ -20232,6 +22493,17 @@ pub(crate) mod tests {
     fn projected_buy_units_pins_a_literal_diet_profile_projection() {
         let rules = tiny_rules();
         let pop = PopState {
+            delivery_plan: births::DeliveryPlan::default(),
+            ageing: population::Ageing::default(),
+            employment_allocations: Default::default(),
+            condition_states: None,
+            cell_weights: weight::CellWeights::default(),
+            cold_state: cold::ColdState::default(),
+            clothing_state: clothing::ClothingState::default(),
+            disease_state: disease::DiseaseStates::default(),
+            death_plans: deaths::DeathPlans::default(),
+            demography: deaths::DemographyCounters::default(),
+            cells: population::Population::default(),
             id: 0,
             kind: "peasant".to_owned(),
             culture: "connachta".to_owned(),
@@ -20272,7 +22544,10 @@ pub(crate) mod tests {
         .unwrap();
         assert_eq!(
             report,
-            ["island farm: cut levels 1 -> 0 (no method has enough land or sea)"]
+            [
+                "island farm: cut levels 1 -> 0 (no method has enough land or sea)",
+                "island: building 1 (storehouse) job keepers: 2 vacancies"
+            ]
         );
         assert_eq!(
             state.places[0].buildings[0].levels, 0,
@@ -20390,6 +22665,7 @@ pub(crate) mod tests {
             weight_g: 1,
             volume_ml: 1,
             stacked_outside: false,
+            clothing_person_days: 0,
             hunger_centi: 100,
             necessities_centi: 100,
             niceties_centi: 0,
@@ -20772,6 +23048,16 @@ pub(crate) mod tests {
         )
         .unwrap();
         let place = &state.places[0];
+        assert_eq!(
+            place.pops[0].cold_state.cover_pm,
+            cold::coverage_pm(
+                place.pops[0].consumption.fuel_need_month,
+                place.pops[0].consumption.fuel_burned_month,
+                1,
+                rules.cold.hearth_capacity_milli_day,
+            )
+            .unwrap()
+        );
         assert_eq!(place.prices_milli[peat], 7199);
         assert_eq!(place.pops[0].consumption.hearth_milli, 680);
         assert_eq!(
@@ -21015,7 +23301,9 @@ pub(crate) mod tests {
             ),
             (0, 0)
         );
-        assert_eq!(pop.consumption.fuel_death_carry, 50_000);
+        // Fuel no longer applies a monthly death rate; exposure is handled by
+        // the hourly cold plan instead.
+        assert_eq!(pop.consumption.fuel_death_carry, 0);
     }
 
     #[test]
@@ -21103,25 +23391,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn fuel_death_and_ordinary_death_are_capped_together() {
-        let mut rules = accounting_rules(0, 0);
-        rules.pop_types[0].dependent_pm = 500;
-        rules.pop_types[0].dependent_deaths_pm_year = 1;
-        rules.fuel_deaths_pm_year = 1;
-        let mut state = accounting_state(1, 1);
-        let pop = &mut state.places[0].pops[0];
-        pop.consumption.fuel_need_month = 1000;
-        pop.consumption.fuel_burned_month = 0;
-        pop.consumption.fuel_death_carry = 11_999_000;
-        pop.consumption.dependent_death_carry = 11_999_000_000_000_000;
-        run_monthly_demography(&rules, &mut state, &BTreeMap::new(), &BTreeMap::new(), None)
-            .unwrap();
-        let pop = &state.places[0].pops[0];
-        assert_eq!(pop.workers + pop.dependents, 1);
-        assert_eq!(pop.counters.current.deaths, 1);
-    }
-
-    #[test]
     fn fuel_orders_follow_price_and_abundant_fuels_settle_apart() {
         let mut rules = shipped_rules();
         flatten_pasture(&mut rules);
@@ -21165,34 +23434,6 @@ pub(crate) mod tests {
         assert!(order.buy_units[peat] > 0);
         assert!(place.prices_milli[wood] < rules.goods[wood].base_price * 1000);
         assert!(place.prices_milli[peat] < rules.goods[peat].base_price * 1000);
-    }
-
-    #[test]
-    fn combined_fuel_deaths_respect_pending_deaths_and_living_floor() {
-        let mut rules = accounting_rules(0, 0);
-        rules.pop_types[0].dependent_pm = 500;
-        rules.pop_types[0].dependent_deaths_pm_year = 12_000;
-        rules.fuel_deaths_pm_year = 12_000;
-        let mut state = accounting_state(1, 2);
-        let pop = &mut state.places[0].pops[0];
-        pop.pending_deaths = 1;
-        pop.consumption.fuel_need_month = 1000;
-        let floors = BTreeMap::from([(("owner_reserve".to_owned(), 0), 2)]);
-        run_monthly_demography_with_floors(
-            &rules,
-            &mut state,
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            None,
-            &floors,
-            None,
-        )
-        .unwrap();
-        let pop = &state.places[0].pops[0];
-        assert_eq!(
-            (pop.workers, pop.dependents, pop.counters.current.deaths),
-            (1, 1, 2)
-        );
     }
 
     #[test]
@@ -22063,10 +24304,12 @@ pub(crate) mod tests {
         farm.herds = vec![40, 0, 0, 0];
         farm.employment = vec![Employment::default(); place.pops.len()];
         farm.employment[0] = Employment {
+            sex_jobs: BTreeMap::new(),
             jobs: BTreeMap::from([("steward".into(), 3)]),
             workers: 3,
         };
         farm.employment[2] = Employment {
+            sex_jobs: BTreeMap::new(),
             jobs: BTreeMap::from([("milkers".into(), 2), ("herder".into(), 2)]),
             workers: 4,
         };
@@ -22112,6 +24355,7 @@ pub(crate) mod tests {
         farm.herds = vec![0, 2, 0, 0];
         farm.employment = vec![Employment::default(); place.pops.len()];
         farm.employment[0] = Employment {
+            sex_jobs: BTreeMap::new(),
             jobs: BTreeMap::from([("steward".into(), 1)]),
             workers: 1,
         };
@@ -22169,6 +24413,7 @@ pub(crate) mod tests {
             BTreeMap::from([("steward".into(), 1500), ("field_hands".into(), 1000)]);
         place.pops[0].workers = 2;
         place.pops[0].employment[0] = Employment {
+            sex_jobs: BTreeMap::new(),
             jobs: BTreeMap::from([("steward".into(), 1), ("field_hands".into(), 1)]),
 
             workers: 2,
@@ -22185,6 +24430,8 @@ pub(crate) mod tests {
         let definition = &mut rules.buildings[0];
         definition.methods[0].jobs = vec![
             ProductionJob {
+                sex_max: None,
+                sex_target: None,
                 id: "steward".into(),
                 places: 1,
                 pop_types: vec!["peasant".into()],
@@ -22192,6 +24439,8 @@ pub(crate) mod tests {
                 manager: true,
             },
             ProductionJob {
+                sex_max: None,
+                sex_target: None,
                 id: "field_hands".into(),
                 places: 1,
                 pop_types: vec!["peasant".into()],
@@ -22243,6 +24492,7 @@ pub(crate) mod tests {
         levels[1] = 1;
         let pools = building_job_pools(holdings, &levels).unwrap();
         let employment = Employment {
+            sex_jobs: BTreeMap::new(),
             jobs: BTreeMap::from([
                 ("prior".into(), 2),
                 ("monks".into(), 5),
@@ -23576,6 +25826,7 @@ pub(crate) mod tests {
         building.employment[0] = Employment {
             workers: 3,
             jobs: BTreeMap::from([("peasant_labour".into(), 3)]),
+            sex_jobs: BTreeMap::from([("peasant_labour".into(), SexCounts { men: 3, women: 0 })]),
         };
         let pools = building_job_pools(def, &building.method_levels).unwrap();
         let pool = pools
@@ -23886,6 +26137,8 @@ pub(crate) mod tests {
         building.employment = vec![Employment::default()];
         let mut pop = state.places[0].pops[0].clone();
         pop.workers = 1;
+        pop.cells = population::Population::default();
+        pop.cells.men.adults = 1;
         pop.employment = vec![Employment::default()];
         let mut pops = vec![pop];
         let mut buildings = vec![building];
@@ -24489,6 +26742,7 @@ pub(crate) mod tests {
             .unwrap();
         let pools = building_job_pools(definition, &building.method_levels).unwrap();
         let employment = Employment {
+            sex_jobs: BTreeMap::new(),
             jobs: BTreeMap::from([(job.id.clone(), 2)]),
             workers: 2,
         };
@@ -24595,6 +26849,8 @@ pub(crate) mod tests {
         rules.buildings[0].methods[0].annual_output = BTreeMap::from([("food".into(), 90)]);
         rules.buildings[0].methods[0].jobs = vec![
             ProductionJob {
+                sex_max: None,
+                sex_target: None,
                 id: "steward".into(),
                 places: 1,
                 pop_types: vec!["peasant".into()],
@@ -24602,6 +26858,8 @@ pub(crate) mod tests {
                 manager: true,
             },
             ProductionJob {
+                sex_max: None,
+                sex_target: None,
                 id: "field_hands".into(),
                 places: 2,
                 pop_types: vec!["peasant".into()],
@@ -24622,6 +26880,7 @@ pub(crate) mod tests {
         farm.fee_pending = vec![0; rules.goods.len()];
         farm.employment = vec![
             Employment {
+                sex_jobs: BTreeMap::new(),
                 jobs: BTreeMap::from([("steward".into(), 1), ("field_hands".into(), 2)]),
                 workers: 3,
             },
@@ -24648,6 +26907,7 @@ pub(crate) mod tests {
                 pop: 0,
                 count: 1,
                 by_building: buildings,
+                rows: Vec::new(),
                 started: 0,
                 done: 1000,
                 paid: vec![],
@@ -24701,6 +26961,7 @@ pub(crate) mod tests {
     #[test]
     fn employment_job_counts_round_trip() {
         let items = vec![Employment {
+            sex_jobs: BTreeMap::new(),
             jobs: BTreeMap::from([("field_hands".to_owned(), 3), ("steward".to_owned(), 1)]),
 
             workers: 4,
@@ -25079,6 +27340,7 @@ pub(crate) mod tests {
         farm.recipe_state.culture = Some("connachta".into());
         farm.recipe_state.fleece.insert("sheep".into(), 12_000);
         farm.employment[0] = Employment {
+            sex_jobs: BTreeMap::new(),
             workers: 8,
             jobs: BTreeMap::from([("peasant_labour".into(), 8)]),
         };
@@ -25203,6 +27465,7 @@ pub(crate) mod tests {
         place.pops[0].workers = 1000;
         let mut second = place.buildings[0].clone();
         second.employment[0] = Employment {
+            sex_jobs: BTreeMap::new(),
             jobs: BTreeMap::from([("peasant_labour".into(), 5)]),
             workers: 5,
         };
@@ -25808,6 +28071,7 @@ pub(crate) mod tests {
         building.herds = vec![0, 0, 0, 4];
         building.employment.fill(Employment::default());
         building.employment[0] = Employment {
+            sex_jobs: BTreeMap::new(),
             jobs: BTreeMap::from([("herder".into(), 2)]),
             workers: 2,
         };
@@ -26016,6 +28280,17 @@ pub(crate) mod tests {
             stock[good_at(rules, id)] = *units;
         }
         PopState {
+            delivery_plan: births::DeliveryPlan::default(),
+            ageing: population::Ageing::default(),
+            employment_allocations: Default::default(),
+            condition_states: None,
+            cell_weights: weight::CellWeights::default(),
+            cold_state: cold::ColdState::default(),
+            clothing_state: clothing::ClothingState::default(),
+            disease_state: disease::DiseaseStates::default(),
+            death_plans: deaths::DeathPlans::default(),
+            demography: deaths::DemographyCounters::default(),
+            cells: population::Population::default(),
             id: 0,
             kind: kind.to_owned(),
             culture: "connachta".to_owned(),
@@ -26158,6 +28433,7 @@ pub(crate) mod tests {
             weight_g: 1,
             volume_ml: 1,
             stacked_outside: false,
+            clothing_person_days: 0,
             hunger_centi: 100,
             necessities_centi: 100,
             niceties_centi: 0,
@@ -26240,6 +28516,7 @@ pub(crate) mod tests {
         let fish = good_at(&rules, "fish");
         let mut state = EconomyState {
             next_pop_serial: 1,
+            provisional_opening: false,
             places: vec![inland_place(
                 &rules,
                 vec![inland_pop(&rules, "peasant", 100, &[("wool", 1_000_000)])],
@@ -26271,6 +28548,7 @@ pub(crate) mod tests {
         let oats = good_at(&rules, "oats");
         let mut state = EconomyState {
             next_pop_serial: 1,
+            provisional_opening: false,
             places: vec![inland_place(
                 &rules,
                 vec![inland_pop(&rules, "peasant", 100, &[("oats", 1000)])],
@@ -26320,6 +28598,7 @@ pub(crate) mod tests {
             weight_g: 1,
             volume_ml: 1,
             stacked_outside: false,
+            clothing_person_days: 0,
             hunger_centi: 100,
             necessities_centi: 100,
             niceties_centi: 0,
@@ -26525,6 +28804,7 @@ pub(crate) mod tests {
                 weight_g: 1,
                 volume_ml,
                 stacked_outside: false,
+                clothing_person_days: 0,
                 hunger_centi: 0,
                 necessities_centi: 0,
                 niceties_centi: 0,
@@ -26569,6 +28849,7 @@ pub(crate) mod tests {
     fn canonical_economy_round_trip_is_byte_stable() {
         let state = EconomyState {
             next_pop_serial: 1,
+            provisional_opening: false,
             places: vec![PlaceState {
                 month_opening_prices_milli: Vec::new(),
                 id: "a".to_owned(),
@@ -26598,6 +28879,17 @@ pub(crate) mod tests {
                     closed: true,
                 },
                 pops: vec![PopState {
+                    delivery_plan: births::DeliveryPlan::default(),
+                    ageing: population::Ageing::default(),
+                    employment_allocations: Default::default(),
+                    condition_states: None,
+                    cell_weights: weight::CellWeights::default(),
+                    cold_state: cold::ColdState::default(),
+                    clothing_state: clothing::ClothingState::default(),
+                    disease_state: disease::DiseaseStates::default(),
+                    death_plans: deaths::DeathPlans::default(),
+                    demography: deaths::DemographyCounters::default(),
+                    cells: population::Population::default(),
                     id: 0,
                     kind: "peasant".to_owned(),
                     culture: "irish".to_owned(),
@@ -26606,6 +28898,7 @@ pub(crate) mod tests {
                     workers: 60,
                     dependents: 40,
                     employment: vec![Employment {
+                        sex_jobs: BTreeMap::new(),
                         jobs: BTreeMap::new(),
 
                         workers: 10,
@@ -26655,6 +28948,7 @@ pub(crate) mod tests {
                 }],
                 buildings: vec![
                     BuildingState {
+                        hire_carries: BTreeMap::new(),
                         records_version: 0,
                         planned_move: None,
                         paused_owners: BTreeMap::new(),
@@ -26675,6 +28969,7 @@ pub(crate) mod tests {
                         }],
                         herds: vec![9, 6, 5],
                         employment: vec![Employment {
+                            sex_jobs: BTreeMap::new(),
                             jobs: BTreeMap::new(),
 
                             workers: 10,
@@ -26700,6 +28995,7 @@ pub(crate) mod tests {
                         paid_years: vec![768; WAGE_HISTORY_MONTHS],
                     },
                     BuildingState {
+                        hire_carries: BTreeMap::new(),
                         records_version: 0,
                         planned_move: None,
                         paused_owners: BTreeMap::new(),
@@ -26881,6 +29177,7 @@ pub(crate) mod tests {
                 weight_g: 1,
                 volume_ml: 1,
                 stacked_outside: false,
+                clothing_person_days: 0,
                 hunger_centi: 0,
                 necessities_centi: 0,
                 niceties_centi: 0,
@@ -27107,6 +29404,17 @@ pub(crate) mod tests {
         rules.goods[0].volume_ml = 1;
         rules.goods[0].pop_limit_milli = 1000;
         let pop = |kind: &str, food| PopState {
+            delivery_plan: births::DeliveryPlan::default(),
+            ageing: population::Ageing::default(),
+            employment_allocations: Default::default(),
+            condition_states: None,
+            cell_weights: weight::CellWeights::default(),
+            cold_state: cold::ColdState::default(),
+            clothing_state: clothing::ClothingState::default(),
+            disease_state: disease::DiseaseStates::default(),
+            death_plans: deaths::DeathPlans::default(),
+            demography: deaths::DemographyCounters::default(),
+            cells: population::Population::default(),
             id: 0,
             kind: kind.to_owned(),
             culture: "connachta".to_owned(),
@@ -27125,6 +29433,7 @@ pub(crate) mod tests {
             pending_deaths: 0,
         };
         let farm = BuildingState {
+            hire_carries: BTreeMap::new(),
             records_version: 0,
             planned_move: None,
             paused_owners: BTreeMap::new(),
@@ -27146,6 +29455,7 @@ pub(crate) mod tests {
             herds: Vec::new(),
             employment: vec![
                 Employment {
+                    sex_jobs: BTreeMap::new(),
                     jobs: BTreeMap::from([("peasant_labour".into(), 1)]),
                     workers: 1,
                 },
@@ -27172,6 +29482,7 @@ pub(crate) mod tests {
             paid_years: vec![0; WAGE_HISTORY_MONTHS],
         };
         let storehouse = BuildingState {
+            hire_carries: BTreeMap::new(),
             records_version: 0,
             planned_move: None,
             paused_owners: BTreeMap::new(),
@@ -27222,6 +29533,7 @@ pub(crate) mod tests {
         church.employment = vec![
             Employment::default(),
             Employment {
+                sex_jobs: BTreeMap::new(),
                 jobs: BTreeMap::new(),
 
                 workers: 1,
@@ -27290,6 +29602,7 @@ pub(crate) mod tests {
         let mut owned = farm.clone();
         owned.stock[0] = 58;
         owned.employment[0] = Employment {
+            sex_jobs: BTreeMap::new(),
             jobs: BTreeMap::new(),
 
             workers: 1,
@@ -27348,6 +29661,7 @@ pub(crate) mod tests {
         for (building, workers) in workplaces.iter_mut().zip([2, 1]) {
             building.stock[0] = 0;
             building.employment[0] = Employment {
+                sex_jobs: BTreeMap::new(),
                 jobs: BTreeMap::new(),
 
                 workers,
@@ -27385,6 +29699,7 @@ pub(crate) mod tests {
             building.employment = vec![
                 Employment::default(),
                 Employment {
+                    sex_jobs: BTreeMap::new(),
                     jobs: BTreeMap::new(),
 
                     workers: 1,
@@ -27404,6 +29719,7 @@ pub(crate) mod tests {
         church.employment = vec![
             Employment::default(),
             Employment {
+                sex_jobs: BTreeMap::new(),
                 jobs: BTreeMap::new(),
 
                 workers: 1,
@@ -27515,6 +29831,7 @@ pub(crate) mod tests {
             church.employment = vec![
                 Employment::default(),
                 Employment {
+                    sex_jobs: BTreeMap::new(),
                     jobs: BTreeMap::new(),
 
                     workers: 1,
@@ -27655,6 +29972,17 @@ pub(crate) mod tests {
     fn the_equilibrium_is_the_baseline_of_the_pops_present_needs_and_none_for_an_unknown_kind() {
         let rules = tiny_rules();
         let mut pop = PopState {
+            delivery_plan: births::DeliveryPlan::default(),
+            ageing: population::Ageing::default(),
+            employment_allocations: Default::default(),
+            condition_states: None,
+            cell_weights: weight::CellWeights::default(),
+            cold_state: cold::ColdState::default(),
+            clothing_state: clothing::ClothingState::default(),
+            disease_state: disease::DiseaseStates::default(),
+            death_plans: deaths::DeathPlans::default(),
+            demography: deaths::DemographyCounters::default(),
+            cells: population::Population::default(),
             id: 0,
             kind: rules.pop_types[0].id.clone(),
             culture: "connachta".to_owned(),
@@ -27679,6 +30007,10 @@ pub(crate) mod tests {
             satisfaction_equilibrium(&rules, &pop),
             Some(satisfaction_baseline(&rules.pop_types[0], [1000, 200, 0]))
         );
+        let clothed = satisfaction_equilibrium(&rules, &pop).unwrap();
+        pop.clothing_state.condition_pm = 800;
+        assert_eq!(satisfaction_equilibrium(&rules, &pop), Some(clothed - 10));
+        pop.clothing_state.condition_pm = 1000;
         pop.consumption.necessities_pm = 0;
         assert_eq!(satisfaction_equilibrium(&rules, &pop), Some(-100));
         pop.kind = "no such kind".to_owned();
@@ -27689,6 +30021,17 @@ pub(crate) mod tests {
     fn monthly_satisfaction_drift_runs_on_day_one_only() {
         let rules = tiny_rules();
         let pop = PopState {
+            delivery_plan: births::DeliveryPlan::default(),
+            ageing: population::Ageing::default(),
+            employment_allocations: Default::default(),
+            condition_states: None,
+            cell_weights: weight::CellWeights::default(),
+            cold_state: cold::ColdState::default(),
+            clothing_state: clothing::ClothingState::default(),
+            disease_state: disease::DiseaseStates::default(),
+            death_plans: deaths::DeathPlans::default(),
+            demography: deaths::DemographyCounters::default(),
+            cells: population::Population::default(),
             id: 0,
             kind: "peasant".to_owned(),
             culture: "connachta".to_owned(),
@@ -27712,6 +30055,7 @@ pub(crate) mod tests {
         };
         let mut state = EconomyState {
             next_pop_serial: 1,
+            provisional_opening: false,
             places: vec![PlaceState {
                 month_opening_prices_milli: Vec::new(),
                 id: "empty".to_owned(),
@@ -27731,6 +30075,15 @@ pub(crate) mod tests {
             }],
             trade: TradeCounters::default(),
         };
+        let mut ragged = state.clone();
+        ragged.places[0].pops[0].clothing_state.condition_pm = 0;
+        let first_noon = Date {
+            year: 768,
+            month: 1,
+            day: 1,
+            hour: 12,
+        };
+        run_daily_economy(&rules, &mut ragged, first_noon).unwrap();
         run_daily_economy(
             &rules,
             &mut state,
@@ -27743,6 +30096,10 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert_eq!(state.places[0].pops[0].consumption.satisfaction, 6);
+        assert!(
+            ragged.places[0].pops[0].consumption.satisfaction
+                < state.places[0].pops[0].consumption.satisfaction
+        );
         run_daily_economy(
             &rules,
             &mut state,
@@ -27763,10 +30120,22 @@ pub(crate) mod tests {
         let goods = rules.goods.len();
         let mut state = EconomyState {
             next_pop_serial: 1,
+            provisional_opening: false,
             places: vec![PlaceState {
                 month_opening_prices_milli: Vec::new(),
                 id: "test".to_owned(),
                 pops: vec![PopState {
+                    delivery_plan: births::DeliveryPlan::default(),
+                    ageing: population::Ageing::default(),
+                    employment_allocations: Default::default(),
+                    condition_states: None,
+                    cell_weights: weight::CellWeights::default(),
+                    cold_state: cold::ColdState::default(),
+                    clothing_state: clothing::ClothingState::default(),
+                    disease_state: disease::DiseaseStates::default(),
+                    death_plans: deaths::DeathPlans::default(),
+                    demography: deaths::DemographyCounters::default(),
+                    cells: population::Population::default(),
                     id: 0,
                     kind: "peasant".to_owned(),
                     culture: "connachta".to_owned(),
@@ -27845,10 +30214,22 @@ pub(crate) mod tests {
         );
         let mut state = EconomyState {
             next_pop_serial: 1,
+            provisional_opening: false,
             places: vec![PlaceState {
                 month_opening_prices_milli: Vec::new(),
                 id: "test".to_owned(),
                 pops: vec![PopState {
+                    delivery_plan: births::DeliveryPlan::default(),
+                    ageing: population::Ageing::default(),
+                    employment_allocations: Default::default(),
+                    condition_states: None,
+                    cell_weights: weight::CellWeights::default(),
+                    cold_state: cold::ColdState::default(),
+                    clothing_state: clothing::ClothingState::default(),
+                    disease_state: disease::DiseaseStates::default(),
+                    death_plans: deaths::DeathPlans::default(),
+                    demography: deaths::DemographyCounters::default(),
+                    cells: population::Population::default(),
                     id: 0,
                     kind: "peasant".to_owned(),
                     culture: "connachta".to_owned(),
@@ -27914,6 +30295,7 @@ pub(crate) mod tests {
             weight_g: 1,
             volume_ml: 1,
             stacked_outside: false,
+            clothing_person_days: 0,
             hunger_centi: 0,
             necessities_centi: 0,
             niceties_centi: 10,
@@ -27924,10 +30306,22 @@ pub(crate) mod tests {
         let goods = rules.goods.len();
         let mut state = EconomyState {
             next_pop_serial: 1,
+            provisional_opening: false,
             places: vec![PlaceState {
                 month_opening_prices_milli: Vec::new(),
                 id: "test".to_owned(),
                 pops: vec![PopState {
+                    delivery_plan: births::DeliveryPlan::default(),
+                    ageing: population::Ageing::default(),
+                    employment_allocations: Default::default(),
+                    condition_states: None,
+                    cell_weights: weight::CellWeights::default(),
+                    cold_state: cold::ColdState::default(),
+                    clothing_state: clothing::ClothingState::default(),
+                    disease_state: disease::DiseaseStates::default(),
+                    death_plans: deaths::DeathPlans::default(),
+                    demography: deaths::DemographyCounters::default(),
+                    cells: population::Population::default(),
                     id: 0,
                     kind: "peasant".to_owned(),
                     culture: "connachta".to_owned(),
@@ -27991,6 +30385,7 @@ pub(crate) mod tests {
             weight_g: 1,
             volume_ml: 1,
             stacked_outside: false,
+            clothing_person_days: 0,
             hunger_centi: 0,
             necessities_centi: 0,
             niceties_centi: 10,
@@ -27999,6 +30394,17 @@ pub(crate) mod tests {
             pop_limit_milli: 1000,
         });
         let pop = PopState {
+            delivery_plan: births::DeliveryPlan::default(),
+            ageing: population::Ageing::default(),
+            employment_allocations: Default::default(),
+            condition_states: None,
+            cell_weights: weight::CellWeights::default(),
+            cold_state: cold::ColdState::default(),
+            clothing_state: clothing::ClothingState::default(),
+            disease_state: disease::DiseaseStates::default(),
+            death_plans: deaths::DeathPlans::default(),
+            demography: deaths::DemographyCounters::default(),
+            cells: population::Population::default(),
             id: 0,
             kind: "peasant".to_owned(),
             culture: "connachta".to_owned(),
@@ -28022,6 +30428,7 @@ pub(crate) mod tests {
         };
         let mut state = EconomyState {
             next_pop_serial: 1,
+            provisional_opening: false,
             places: vec![PlaceState {
                 month_opening_prices_milli: Vec::new(),
                 id: "test".to_owned(),
@@ -28065,6 +30472,17 @@ pub(crate) mod tests {
         rules.goods[0].pop_limit_milli = 100_000;
         let goods = rules.goods.len();
         let mut pop = PopState {
+            delivery_plan: births::DeliveryPlan::default(),
+            ageing: population::Ageing::default(),
+            employment_allocations: Default::default(),
+            condition_states: None,
+            cell_weights: weight::CellWeights::default(),
+            cold_state: cold::ColdState::default(),
+            clothing_state: clothing::ClothingState::default(),
+            disease_state: disease::DiseaseStates::default(),
+            death_plans: deaths::DeathPlans::default(),
+            demography: deaths::DemographyCounters::default(),
+            cells: population::Population::default(),
             id: 0,
             kind: "peasant".to_owned(),
             culture: "connachta".to_owned(),
@@ -28088,12 +30506,14 @@ pub(crate) mod tests {
         };
         pop.employment = vec![
             Employment {
+                sex_jobs: BTreeMap::new(),
                 jobs: BTreeMap::from([("peasant_labour".into(), 1)]),
                 workers: 1,
             },
             Employment::default(),
         ];
         let storehouse = BuildingState {
+            hire_carries: BTreeMap::new(),
             records_version: 0,
             planned_move: None,
             paused_owners: BTreeMap::new(),
@@ -28130,6 +30550,7 @@ pub(crate) mod tests {
             paid_years: vec![0; WAGE_HISTORY_MONTHS],
         };
         let farm = BuildingState {
+            hire_carries: BTreeMap::new(),
             records_version: 0,
             planned_move: None,
             paused_owners: BTreeMap::new(),
@@ -28150,6 +30571,7 @@ pub(crate) mod tests {
             }],
             herds: vec![0, 0, 0],
             employment: vec![Employment {
+                sex_jobs: BTreeMap::new(),
                 jobs: BTreeMap::from([("peasant_labour".into(), 1)]),
                 workers: 1,
             }],
@@ -28238,6 +30660,10 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The fixture and tier-benefit assertions form one consumption witness."
+    )]
     fn zero_hunger_tick_spends_goods_and_contributes_tier_benefits() {
         let mut rules = tiny_rules();
         rules.goods.push(Good {
@@ -28248,6 +30674,7 @@ pub(crate) mod tests {
             weight_g: 1,
             volume_ml: 1,
             stacked_outside: false,
+            clothing_person_days: 0,
             hunger_centi: 0,
             necessities_centi: 0,
             niceties_centi: 100,
@@ -28261,10 +30688,22 @@ pub(crate) mod tests {
         );
         let mut state = EconomyState {
             next_pop_serial: 1,
+            provisional_opening: false,
             places: vec![PlaceState {
                 month_opening_prices_milli: Vec::new(),
                 id: "test".to_owned(),
                 pops: vec![PopState {
+                    delivery_plan: births::DeliveryPlan::default(),
+                    ageing: population::Ageing::default(),
+                    employment_allocations: Default::default(),
+                    condition_states: None,
+                    cell_weights: weight::CellWeights::default(),
+                    cold_state: cold::ColdState::default(),
+                    clothing_state: clothing::ClothingState::default(),
+                    disease_state: disease::DiseaseStates::default(),
+                    death_plans: deaths::DeathPlans::default(),
+                    demography: deaths::DemographyCounters::default(),
+                    cells: population::Population::default(),
                     id: 0,
                     kind: "peasant".to_owned(),
                     culture: "connachta".to_owned(),
@@ -28346,6 +30785,7 @@ pub(crate) mod tests {
                 weight_g: 1,
                 volume_ml: 1,
                 stacked_outside: false,
+                clothing_person_days: 0,
                 hunger_centi: 0,
                 necessities_centi: 0,
                 niceties_centi: 0,
@@ -28356,10 +30796,22 @@ pub(crate) mod tests {
         }
         let mut state = EconomyState {
             next_pop_serial: 1,
+            provisional_opening: false,
             places: vec![PlaceState {
                 month_opening_prices_milli: Vec::new(),
                 id: "test".to_owned(),
                 pops: vec![PopState {
+                    delivery_plan: births::DeliveryPlan::default(),
+                    ageing: population::Ageing::default(),
+                    employment_allocations: Default::default(),
+                    condition_states: None,
+                    cell_weights: weight::CellWeights::default(),
+                    cold_state: cold::ColdState::default(),
+                    clothing_state: clothing::ClothingState::default(),
+                    disease_state: disease::DiseaseStates::default(),
+                    death_plans: deaths::DeathPlans::default(),
+                    demography: deaths::DemographyCounters::default(),
+                    cells: population::Population::default(),
                     id: 0,
                     kind: "peasant".to_owned(),
                     culture: "connachta".to_owned(),
@@ -28428,6 +30880,7 @@ pub(crate) mod tests {
                 weight_g: 1,
                 volume_ml: 1,
                 stacked_outside: false,
+                clothing_person_days: 0,
                 hunger_centi: hunger,
                 necessities_centi: hunger,
                 niceties_centi: 0,
@@ -28450,6 +30903,17 @@ pub(crate) mod tests {
         let make = |necessities_pm| {
             let goods = rules.goods.len();
             let pop = PopState {
+                delivery_plan: births::DeliveryPlan::default(),
+                ageing: population::Ageing::default(),
+                employment_allocations: Default::default(),
+                condition_states: None,
+                cell_weights: weight::CellWeights::default(),
+                cold_state: cold::ColdState::default(),
+                clothing_state: clothing::ClothingState::default(),
+                disease_state: disease::DiseaseStates::default(),
+                death_plans: deaths::DeathPlans::default(),
+                demography: deaths::DemographyCounters::default(),
+                cells: population::Population::default(),
                 id: 0,
                 kind: "peasant".to_owned(),
                 culture: "connachta".to_owned(),
@@ -28458,6 +30922,7 @@ pub(crate) mod tests {
                 workers: 1,
                 dependents: 0,
                 employment: vec![Employment {
+                    sex_jobs: BTreeMap::new(),
                     jobs: BTreeMap::new(),
 
                     workers: 1,
@@ -28477,6 +30942,7 @@ pub(crate) mod tests {
                 pending_deaths: 0,
             };
             let building = BuildingState {
+                hire_carries: BTreeMap::new(),
                 records_version: 0,
                 planned_move: None,
                 paused_owners: BTreeMap::new(),
@@ -28497,6 +30963,7 @@ pub(crate) mod tests {
                 }],
                 herds: vec![0, 2, 0],
                 employment: vec![Employment {
+                    sex_jobs: BTreeMap::new(),
                     jobs: BTreeMap::new(),
 
                     workers: 1,
@@ -28542,6 +31009,7 @@ pub(crate) mod tests {
         let protected = make(400);
         let mut protected_state = EconomyState {
             next_pop_serial: 1,
+            provisional_opening: false,
             places: vec![protected],
             trade: TradeCounters::default(),
         };
@@ -28565,6 +31033,7 @@ pub(crate) mod tests {
         let mut starving = make(200);
         let mut state = EconomyState {
             next_pop_serial: 1,
+            provisional_opening: false,
             places: vec![starving.clone()],
             trade: TradeCounters::default(),
         };
@@ -28608,6 +31077,7 @@ pub(crate) mod tests {
         staff.workers = 1_000;
         staff.stock.fill(0);
         staff.employment = vec![Employment {
+            sex_jobs: BTreeMap::new(),
             jobs: BTreeMap::new(),
 
             workers: 1_000,
@@ -28616,6 +31086,7 @@ pub(crate) mod tests {
             pop.stock.fill(0);
             pop.consumption.necessities_pm = 200;
             pop.employment = vec![Employment {
+                sex_jobs: BTreeMap::new(),
                 jobs: BTreeMap::new(),
 
                 workers: 0,
@@ -28624,6 +31095,7 @@ pub(crate) mod tests {
         place.pops.push(staff);
         for pop in &mut place.pops {
             pop.employment[0] = Employment {
+                sex_jobs: BTreeMap::new(),
                 jobs: BTreeMap::from([("peasant_labour".into(), 1)]),
                 workers: 1,
             };
@@ -28725,9 +31197,24 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The fixture checks ownership and slaughter in the same transaction."
+    )]
     fn emergency_butchering_skips_owned_buildings_without_herds() {
         let rules = tiny_rules();
         let pop = PopState {
+            delivery_plan: births::DeliveryPlan::default(),
+            ageing: population::Ageing::default(),
+            employment_allocations: Default::default(),
+            condition_states: None,
+            cell_weights: weight::CellWeights::default(),
+            cold_state: cold::ColdState::default(),
+            clothing_state: clothing::ClothingState::default(),
+            disease_state: disease::DiseaseStates::default(),
+            death_plans: deaths::DeathPlans::default(),
+            demography: deaths::DemographyCounters::default(),
+            cells: population::Population::default(),
             id: 0,
             kind: "peasant".to_owned(),
             culture: "connachta".to_owned(),
@@ -28736,6 +31223,7 @@ pub(crate) mod tests {
             workers: 1,
             dependents: 0,
             employment: vec![Employment {
+                sex_jobs: BTreeMap::new(),
                 jobs: BTreeMap::new(),
 
                 workers: 0,
@@ -28754,6 +31242,7 @@ pub(crate) mod tests {
             pending_deaths: 0,
         };
         let building = BuildingState {
+            hire_carries: BTreeMap::new(),
             records_version: 0,
             planned_move: None,
             paused_owners: BTreeMap::new(),
@@ -28774,6 +31263,7 @@ pub(crate) mod tests {
             }],
             herds: Vec::new(),
             employment: vec![Employment {
+                sex_jobs: BTreeMap::new(),
                 jobs: BTreeMap::new(),
 
                 workers: 0,
@@ -28832,6 +31322,17 @@ pub(crate) mod tests {
     fn housing_fill_splits_non_divisible_overflow_and_preserves_totals() {
         let rules = tiny_rules();
         let pop = PopState {
+            delivery_plan: births::DeliveryPlan::default(),
+            ageing: population::Ageing::default(),
+            employment_allocations: Default::default(),
+            condition_states: None,
+            cell_weights: weight::CellWeights::default(),
+            cold_state: cold::ColdState::default(),
+            clothing_state: clothing::ClothingState::default(),
+            disease_state: disease::DiseaseStates::default(),
+            death_plans: deaths::DeathPlans::default(),
+            demography: deaths::DemographyCounters::default(),
+            cells: population::Population::default(),
             id: 0,
             kind: "peasant".to_owned(),
             culture: "connachta".to_owned(),
@@ -28850,6 +31351,7 @@ pub(crate) mod tests {
             pending_deaths: 0,
         };
         let farm = BuildingState {
+            hire_carries: BTreeMap::new(),
             records_version: 0,
             planned_move: None,
             paused_owners: BTreeMap::new(),
@@ -28933,6 +31435,7 @@ pub(crate) mod tests {
             .iter()
             .enumerate()
             .map(|(building_index, level)| BuildingState {
+                hire_carries: BTreeMap::new(),
                 records_version: 0,
                 planned_move: None,
                 paused_owners: BTreeMap::new(),
@@ -28973,6 +31476,17 @@ pub(crate) mod tests {
             .iter()
             .zip(employment_by_pop)
             .map(|((workers, dependents), employment)| PopState {
+                delivery_plan: births::DeliveryPlan::default(),
+                ageing: population::Ageing::default(),
+                employment_allocations: Default::default(),
+                condition_states: None,
+                cell_weights: weight::CellWeights::default(),
+                cold_state: cold::ColdState::default(),
+                clothing_state: clothing::ClothingState::default(),
+                disease_state: disease::DiseaseStates::default(),
+                death_plans: deaths::DeathPlans::default(),
+                demography: deaths::DemographyCounters::default(),
+                cells: population::Population::default(),
                 id: 0,
                 kind: "peasant".to_owned(),
                 culture: "connachta".to_owned(),
@@ -29094,6 +31608,7 @@ pub(crate) mod tests {
             &[(1, 0), (9, 0)],
             &[
                 vec![Employment {
+                    sex_jobs: BTreeMap::new(),
                     jobs: BTreeMap::new(),
 
                     workers: 1,
@@ -29166,6 +31681,7 @@ pub(crate) mod tests {
             &[(10, 10), (12, 0)],
             &[
                 vec![Employment {
+                    sex_jobs: BTreeMap::new(),
                     jobs: BTreeMap::new(),
 
                     workers: 10,
@@ -29186,11 +31702,13 @@ pub(crate) mod tests {
             &[(2, 1)],
             &[vec![
                 Employment {
+                    sex_jobs: BTreeMap::new(),
                     jobs: BTreeMap::new(),
 
                     workers: 1,
                 },
                 Employment {
+                    sex_jobs: BTreeMap::new(),
                     jobs: BTreeMap::new(),
 
                     workers: 1,
@@ -29210,11 +31728,13 @@ pub(crate) mod tests {
             &[(24, 16)],
             &[vec![
                 Employment {
+                    sex_jobs: BTreeMap::new(),
                     jobs: BTreeMap::new(),
 
                     workers: 12,
                 },
                 Employment {
+                    sex_jobs: BTreeMap::new(),
                     jobs: BTreeMap::new(),
 
                     workers: 12,
@@ -29233,6 +31753,7 @@ pub(crate) mod tests {
             0,
             &[(4, 6)],
             &[vec![Employment {
+                sex_jobs: BTreeMap::new(),
                 jobs: BTreeMap::new(),
 
                 workers: 3,
@@ -29264,11 +31785,13 @@ pub(crate) mod tests {
             &[(6, 6), (4, 3)],
             &[
                 vec![Employment {
+                    sex_jobs: BTreeMap::new(),
                     jobs: BTreeMap::new(),
 
                     workers: 6,
                 }],
                 vec![Employment {
+                    sex_jobs: BTreeMap::new(),
                     jobs: BTreeMap::new(),
 
                     workers: 4,
@@ -29302,6 +31825,7 @@ pub(crate) mod tests {
             &[
                 vec![Employment::default()],
                 vec![Employment {
+                    sex_jobs: BTreeMap::new(),
                     jobs: BTreeMap::new(),
 
                     workers: 10,
@@ -29326,11 +31850,13 @@ pub(crate) mod tests {
             &[(5, 0), (5, 0), (6, 0)],
             &[
                 vec![Employment {
+                    sex_jobs: BTreeMap::new(),
                     jobs: BTreeMap::new(),
 
                     workers: 5,
                 }],
                 vec![Employment {
+                    sex_jobs: BTreeMap::new(),
                     jobs: BTreeMap::new(),
 
                     workers: 5,
@@ -29359,235 +31885,22 @@ pub(crate) mod tests {
         assert_eq!(fill.building_occupants, [14]);
     }
 
-    #[test]
-    fn monthly_demography_keeps_exact_fractional_rate_carries() {
-        let rules = tiny_rules();
-        let pop = PopState {
-            id: 0,
-            kind: "peasant".to_owned(),
-            culture: "connachta".to_owned(),
-            religion: "christianity".to_owned(),
-            literacy_pm: 0,
-            workers: 120,
-            dependents: 80,
-            employment: vec![Employment::default()],
-            stock: vec![0],
-            consumption: PopConsumption {
-                pantry_hunger_centi: vec![0],
-                ticking_carries: vec![0],
-                necessities_pm: 1000,
-                ..PopConsumption::default()
-            },
-            counters: CounterBuckets::default(),
-            short_on_rent: false,
-            housed_last: false,
-            genetics: PopGenetics::default(),
-            pending_births: 0,
-            pending_deaths: 0,
-        };
-        let farm = BuildingState {
-            records_version: 0,
-            planned_move: None,
-            paused_owners: BTreeMap::new(),
-            heir: None,
-            abandoned: false,
-            kind: "farm".to_owned(),
-            levels: 1,
-            units: 5,
-            method_levels: vec![1],
-            level_records: vec![LevelRecord {
-                paused: false,
-                number: 0,
-                method: 0,
-                ground: Some("pasture".to_owned()),
-                paydays: MATURE_PAYDAYS,
-                unpaid_work: BTreeMap::new(),
-                last_switch: None,
-            }],
-            herds: Vec::new(),
-            employment: vec![Employment::default()],
-            stock: vec![0],
-            storehouse_accounts: None,
-            production_carries: vec![vec![0]],
-            method_suitability: vec![vec![1000]],
-            herd_birth_carries: Vec::new(),
-            herd_death_carries: Vec::new(),
-            recipe_state: RecipeState::default(),
-            herd_product_carries: Vec::new(),
-            herd_grazing_sums: Vec::new(),
-            wage_offers: BTreeMap::new(),
-            wage_arrears: BTreeMap::new(),
-            wage_current: BTreeMap::new(),
-
-            fee_pending: vec![0],
-            last_made: Vec::new(),
-            fee_carries: Vec::new(),
-            wage_history: vec![0; 12],
-            paid_history: vec![0; WAGE_HISTORY_MONTHS],
-            paid_years: vec![0; WAGE_HISTORY_MONTHS],
-        };
-        let mut state = EconomyState {
-            next_pop_serial: 1,
-            places: vec![PlaceState {
-                month_opening_prices_milli: Vec::new(),
-                id: "fort".to_owned(),
-                pops: vec![pop],
-                buildings: vec![farm],
-                prices_milli: vec![0],
-                prepared_m2: 0,
-                development_pm: 1000,
-                price_drift_carries: Vec::new(),
-                dh_months: vec![0; 12],
-                dh_month_days: vec![31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31],
-                dh_month_now: 0,
-                dh_days_now: 0,
-                last_market_orders: None,
-                counters: CounterBuckets::default(),
-                trade: PlaceTrade::default(),
-            }],
-            trade: TradeCounters::default(),
-        };
-        run_monthly_demography(&rules, &mut state, &BTreeMap::new(), &BTreeMap::new(), None)
-            .unwrap();
-        let pop = &state.places[0].pops[0];
-        assert_eq!((pop.workers, pop.dependents), (120, 80));
-        assert_eq!(pop.counters.current.births, 0);
-        assert_eq!(pop.counters.current.deaths, 0);
-        assert_eq!(pop.consumption.birth_carry, 8_040_000_000_000_000);
-        assert_eq!(pop.consumption.worker_death_carry, 2_400_000_000_000);
-        assert_eq!(pop.consumption.dependent_death_carry, 4_800_000_000_000_000);
-    }
-
-    #[test]
-    fn character_floor_clips_mortality_and_books_only_actual_deaths() {
-        let mut rules = tiny_rules();
-        rules.pop_types[0].births_pm_year = 0;
-        rules.pop_types[0].worker_deaths_pm_year = 12_000;
-        rules.pop_types[0].dependent_deaths_pm_year = 12_000;
-        let pop = PopState {
-            id: 0,
-            kind: "peasant".into(),
-            culture: "connachta".into(),
-            religion: "christianity".into(),
-            literacy_pm: 0,
-            workers: 4,
-            dependents: 3,
-            employment: Vec::new(),
-            stock: vec![0],
-            consumption: PopConsumption::default(),
-            counters: CounterBuckets::default(),
-            short_on_rent: false,
-            housed_last: false,
-            genetics: PopGenetics::default(),
-            pending_births: 0,
-            pending_deaths: 0,
-        };
-        let place = PlaceState {
-            month_opening_prices_milli: Vec::new(),
-            id: "floor".into(),
-            pops: vec![pop],
-            buildings: Vec::new(),
-            prices_milli: vec![1000],
-            prepared_m2: 0,
-            development_pm: 1000,
-            price_drift_carries: Vec::new(),
-            dh_months: vec![0; 12],
-            dh_month_days: vec![31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31],
-            dh_month_now: 0,
-            dh_days_now: 0,
-            last_market_orders: None,
-            counters: CounterBuckets::default(),
-            trade: PlaceTrade::default(),
-        };
-        let mut state = EconomyState {
-            next_pop_serial: 1,
-            places: vec![place],
-            trade: TradeCounters::default(),
-        };
-        let floors = BTreeMap::from([(("floor".to_owned(), 0), 3)]);
-        run_monthly_demography_with_floors(
-            &rules,
-            &mut state,
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            None,
-            &floors,
-            None,
-        )
-        .unwrap();
-        let place = &state.places[0];
-        assert_eq!(place.pops[0].workers + place.pops[0].dependents, 3);
-        assert_eq!(place.pops[0].counters.current.deaths, 4);
-        assert_eq!(place.counters.current.deaths, 4);
-    }
-
-    #[test]
-    fn monthly_death_pins_a_1_62_rate_on_a_one_person_pool() {
-        let mut rules = tiny_rules();
-        rules.pop_types[0].births_pm_year = 0;
-        // Three 1000‰ death factors make 19,440‰/year equal 1.62 deaths this month.
-        rules.pop_types[0].worker_deaths_pm_year = 19_440;
-        let pop = PopState {
-            id: 0,
-            kind: "peasant".to_owned(),
-            culture: "connachta".to_owned(),
-            religion: "christianity".to_owned(),
-            literacy_pm: 0,
-            workers: 1,
-            dependents: 0,
-            employment: Vec::new(),
-            stock: vec![0],
-            consumption: PopConsumption::default(),
-            counters: CounterBuckets::default(),
-            short_on_rent: false,
-            housed_last: false,
-            genetics: PopGenetics::default(),
-            pending_births: 0,
-            pending_deaths: 0,
-        };
-        let mut state = EconomyState {
-            next_pop_serial: 1,
-            places: vec![PlaceState {
-                month_opening_prices_milli: Vec::new(),
-                id: "one-person-pool".to_owned(),
-                pops: vec![pop],
-                buildings: Vec::new(),
-                prices_milli: vec![1000],
-                prepared_m2: 0,
-                development_pm: 1000,
-                price_drift_carries: Vec::new(),
-                dh_months: vec![0; 12],
-                dh_month_days: vec![31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31],
-                dh_month_now: 0,
-                dh_days_now: 0,
-                last_market_orders: None,
-                counters: CounterBuckets::default(),
-                trade: PlaceTrade::default(),
-            }],
-            trade: TradeCounters::default(),
-        };
-
-        run_monthly_demography(&rules, &mut state, &BTreeMap::new(), &BTreeMap::new(), None)
-            .unwrap();
-
-        let pop = &state.places[0].pops[0];
-        assert_eq!(
-            pop.counters.current.deaths, 1,
-            "the one-person pool is capped"
-        );
-        assert_eq!(pop.workers, 0);
-        assert_eq!(pop.consumption.worker_death_carry, 7_440_000_000_000);
-    }
-
     /// A one-place state for the character accounting tests: one peasant pop of `workers` and `dependents`.
     fn accounting_state(workers: u64, dependents: u64) -> EconomyState {
         let mut state = EconomyState {
             next_pop_serial: 1,
+            provisional_opening: false,
             places: vec![reserve_test_place(reserve_test_pop(workers), Vec::new())],
             trade: TradeCounters::default(),
         };
         state.places[0].pops[0].dependents = dependents;
         state.places[0].prices_milli = vec![1000];
+        state
+    }
+
+    fn provisional_accounting_state(workers: u64, dependents: u64) -> EconomyState {
+        let mut state = accounting_state(workers, dependents);
+        state.begin_provisional_opening();
         state
     }
 
@@ -29600,102 +31913,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn monthly_fuel_deaths_keep_their_own_carry_and_do_not_kill_workers() {
-        let mut rules = accounting_rules(0, 0);
-        rules.fuel_deaths_pm_year = 100;
-        rules.pop_types[0].dependent_pm = 1000;
-        let mut state = accounting_state(0, 1200);
-        for (deaths, carry) in [(10, 0), (9, 11_000_000), (10, 9_100_000)] {
-            let pop = &mut state.places[0].pops[0];
-            let before = pop.dependents;
-            pop.consumption.fuel_need_month = 1000;
-            pop.consumption.fuel_burned_month = 0;
-            run_monthly_demography(&rules, &mut state, &BTreeMap::new(), &BTreeMap::new(), None)
-                .unwrap();
-            let pop = &state.places[0].pops[0];
-            assert_eq!(before - pop.dependents, deaths);
-            assert_eq!(pop.workers, 0);
-            assert_eq!(pop.consumption.fuel_death_carry, carry);
-            assert_eq!(
-                (
-                    pop.consumption.fuel_need_month,
-                    pop.consumption.fuel_burned_month
-                ),
-                (0, 0)
-            );
-        }
-    }
-
-    #[test]
-    fn character_births_are_among_the_monthly_births_not_added_to_them() {
-        // Four 1000‰ birth factors make 5000‰/year on 12 workers exactly 5 births this month.
-        for (pending, applied, counted) in [(0, 5, 5), (2, 3, 5), (5, 0, 5), (7, 0, 7)] {
-            let rules = accounting_rules(5000, 0);
-            let mut state = accounting_state(12, 0);
-            state.places[0].pops[0].pending_births = pending;
-            run_monthly_demography(&rules, &mut state, &BTreeMap::new(), &BTreeMap::new(), None)
-                .unwrap();
-            let pop = &state.places[0].pops[0];
-            assert_eq!(pop.workers + pop.dependents, 12 + applied, "{pending}");
-            assert_eq!(pop.counters.current.births, counted, "{pending}");
-            assert_eq!(state.places[0].counters.current.births, counted);
-            assert_eq!((pop.pending_births, pop.pending_deaths), (0, 0));
-        }
-        // Nothing from the economy and one character birth: the month has that one.
-        let rules = accounting_rules(0, 0);
-        let mut state = accounting_state(12, 0);
-        state.places[0].pops[0].pending_births = 1;
-        run_monthly_demography(&rules, &mut state, &BTreeMap::new(), &BTreeMap::new(), None)
-            .unwrap();
-        let pop = &state.places[0].pops[0];
-        assert_eq!(pop.workers + pop.dependents, 12);
-        assert_eq!(pop.counters.current.births, 1);
-    }
-
-    #[test]
-    fn character_deaths_are_among_the_monthly_deaths_and_the_floor_clips_the_rest() {
-        // Three 1000‰ death factors make 12,000‰/year on 2 workers exactly 2 requested deaths this month.
-        let rules = accounting_rules(0, 12_000);
-        let floors = BTreeMap::from([(("owner_reserve".to_owned(), 0), 1)]);
-        let run = |pending: u64, floors: &BTreeMap<(String, usize), u64>| {
-            let mut state = accounting_state(2, 0);
-            state.places[0].pops[0].pending_deaths = pending;
-            run_monthly_demography_with_floors(
-                &rules,
-                &mut state,
-                &BTreeMap::new(),
-                &BTreeMap::new(),
-                None,
-                floors,
-                None,
-            )
-            .unwrap();
-            let pop = state.places[0].pops[0].clone();
-            (
-                pop.workers + pop.dependents,
-                pop.counters.current.deaths,
-                pop.pending_deaths,
-            )
-        };
-        // 2 requested, 1 pending, 1 removable head: 2 - 1 = 1, clipped to 1, so 1 is realised; the month counts 1 + 1.
-        assert_eq!(run(1, &floors), (1, 2, 0));
-        // Nothing pending and the same floor: the floor clips 2 to 1.
-        assert_eq!(run(0, &floors), (1, 1, 0));
-        // 3 pending exceed the 2 requested: none is realised and the month counts the 3.
-        assert_eq!(run(3, &BTreeMap::new()), (2, 3, 0));
-        assert_eq!(run(0, &BTreeMap::new()), (0, 2, 0));
-    }
-
-    #[test]
-    fn pending_deaths_come_off_dependents_first() {
-        assert_eq!(net_of_pending(3, 2, 0), (3, 2));
-        assert_eq!(net_of_pending(3, 2, 1), (3, 1));
-        assert_eq!(net_of_pending(3, 2, 2), (3, 0));
-        assert_eq!(net_of_pending(3, 2, 4), (1, 0));
-        assert_eq!(net_of_pending(3, 2, 9), (0, 0));
-    }
-
-    #[test]
     fn the_pending_counts_are_saved_and_a_failing_step_leaves_them() {
         let mut state = accounting_state(12, 3);
         state.places[0].pops[0].pending_births = 4;
@@ -29704,10 +31921,11 @@ pub(crate) mod tests {
         let loaded = EconomyState::from_bytes(&bytes).unwrap();
         assert_eq!(loaded.places[0].pops[0].pending_births, 4);
         assert_eq!(loaded.places[0].pops[0].pending_deaths, 2);
-        // A step that fails (a curve is missing) returns before it commits, so the counts stay for the next step.
-        let mut rules = accounting_rules(0, 0);
-        rules.curves.remove("deaths_hunger");
+        // A malformed heating history fails before commit, preserving the saved counters.
+        let rules = accounting_rules(0, 0);
         let mut failing = state.clone();
+        failing.places[0].dh_months.clear();
+        let before = failing.clone();
         assert!(
             run_daily_economy(
                 &rules,
@@ -29721,7 +31939,7 @@ pub(crate) mod tests {
             )
             .is_err()
         );
-        assert_eq!(failing, state);
+        assert_eq!(failing, before);
     }
 
     /// A place with `workers` workers of one pop and the given job counts per building.
@@ -29744,6 +31962,7 @@ pub(crate) mod tests {
         pop.employment = buildings.iter().map(|b| b.employment[0].clone()).collect();
         EconomyState {
             next_pop_serial: 1,
+            provisional_opening: true,
             places: vec![reserve_test_place(pop, buildings)],
             trade: TradeCounters::default(),
         }
@@ -29758,8 +31977,37 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn monthly_reconciliation_retains_job_sexes_when_a_job_shrinks() {
+        let mut state = employed_place(4, &[4]);
+        let place = &mut state.places[0];
+        let split = SexCounts { men: 3, women: 1 };
+        place.buildings[0].employment[0]
+            .sex_jobs
+            .insert("peasant_labour".into(), split.clone());
+        place.pops[0].employment[0] = place.buildings[0].employment[0].clone();
+        release_excess_employment(place).unwrap();
+        assert_eq!(
+            place.buildings[0].employment[0].sex_jobs["peasant_labour"],
+            split
+        );
+        assert_eq!(
+            place.pops[0].employment[0],
+            place.buildings[0].employment[0]
+        );
+        place.pops[0].workers = 3;
+        release_excess_employment(place).unwrap();
+        let employment = &place.buildings[0].employment[0];
+        assert_eq!(
+            employment.sex_jobs["peasant_labour"],
+            SexCounts { men: 2, women: 1 }
+        );
+        assert!(employment.sex_totals_valid());
+        assert_eq!(&place.pops[0].employment[0], employment);
+    }
+
+    #[test]
     fn a_dying_character_removes_the_head_its_age_names() {
-        let mut state = accounting_state(5, 2);
+        let mut state = provisional_accounting_state(5, 2);
         // A minor takes a dependent while there is one; an adult takes a worker.
         state
             .remove_character_head("owner_reserve", 0, true)
@@ -29783,7 +32031,7 @@ pub(crate) mod tests {
         );
         assert_eq!(state.places[0].pops[0].pending_deaths, 2);
         // A minor in a pop with one worker and no dependents takes the worker; an adult in a pop of dependents takes one.
-        let mut one = accounting_state(1, 0);
+        let mut one = provisional_accounting_state(1, 0);
         one.remove_character_head("owner_reserve", 0, true).unwrap();
         assert_eq!(
             (
@@ -29792,7 +32040,7 @@ pub(crate) mod tests {
             ),
             (0, 0)
         );
-        let mut children = accounting_state(0, 3);
+        let mut children = provisional_accounting_state(0, 3);
         children
             .remove_character_head("owner_reserve", 0, false)
             .unwrap();
@@ -29804,20 +32052,20 @@ pub(crate) mod tests {
             (0, 2)
         );
         // No head: refused, nothing changed.
-        let mut empty = accounting_state(0, 0);
+        let mut empty = provisional_accounting_state(0, 0);
         assert!(
             empty
                 .remove_character_head("owner_reserve", 0, false)
                 .is_err()
         );
-        assert_eq!(empty, accounting_state(0, 0));
+        assert_eq!(empty, provisional_accounting_state(0, 0));
         assert!(empty.remove_character_head("nowhere", 0, false).is_err());
         assert!(
             empty
                 .remove_character_head("owner_reserve", 7, false)
                 .is_err()
         );
-        assert_eq!(empty, accounting_state(0, 0));
+        assert_eq!(empty, provisional_accounting_state(0, 0));
     }
 
     #[test]
@@ -29861,6 +32109,7 @@ pub(crate) mod tests {
     #[test]
     fn character_move_to_owner_writes_off_claim_and_undo_restores_it() {
         let (_, mut state) = daily_accounting_fixture();
+        state.begin_provisional_opening();
         state.places[0].buildings[1].wage_arrears.insert(0, 42);
         let before = state.clone();
         let undo = state
@@ -29884,7 +32133,7 @@ pub(crate) mod tests {
             state.restore_character_head(&undo);
             assert_eq!(state, before);
         }
-        let mut dependent = accounting_state(5, 2);
+        let mut dependent = provisional_accounting_state(5, 2);
         let before = dependent.clone();
         let undo = dependent
             .remove_character_head("owner_reserve", 0, true)
@@ -30101,7 +32350,7 @@ pub(crate) mod tests {
 
     #[test]
     fn character_births_add_dependents_and_count_pending_or_change_nothing() {
-        let mut state = accounting_state(5, 2);
+        let mut state = provisional_accounting_state(5, 2);
         state.add_character_births("owner_reserve", 0, 3).unwrap();
         let pop = &state.places[0].pops[0];
         assert_eq!((pop.workers, pop.dependents, pop.pending_births), (5, 5, 3));
@@ -30111,102 +32360,6 @@ pub(crate) mod tests {
         assert_eq!(state, before);
         assert!(state.add_character_births("nowhere", 0, 1).is_err());
         assert!(state.add_character_births("owner_reserve", 3, 1).is_err());
-    }
-
-    #[test]
-    fn the_death_multipliers_are_the_monthly_steps_own() {
-        let mut rules = tiny_rules();
-        // Curves that are not flat, so each multiplier differs from the others and from 1000.
-        rules
-            .curves
-            .insert("deaths_hunger".to_owned(), vec![[0, 5000], [1000, 1000]]);
-        rules
-            .curves
-            .insert("deaths_comfort".to_owned(), vec![[0, 1000], [1000, 600]]);
-        let mut state = accounting_state(10, 0);
-        state.places[0].pops[0].consumption.necessities_pm = 400;
-        state.places[0].pops[0].consumption.niceties_pm = 300;
-        state.places[0].pops[0].consumption.luxuries_pm = 200;
-        let place = &state.places[0];
-        let multipliers = death_multipliers(&rules, place, 0).unwrap();
-        let crowding = housing_fill(&rules, place, 0).unwrap().pops[0]
-            .crowding_pm
-            .unwrap_or(1000);
-        let at = |name: &str, x: u64| curve_value(&rules.curves[name], x).unwrap();
-        assert_eq!(
-            multipliers,
-            [[
-                at("deaths_hunger", 400),
-                at("deaths_comfort", 300 + 200 / 2),
-                at("deaths_crowding", crowding)
-            ]]
-        );
-    }
-
-    #[test]
-    fn monthly_death_uses_before_phase_crowding_when_the_pop_dies_off() {
-        let mut rules = tiny_rules();
-        rules.pop_types[0].births_pm_year = 0;
-        rules.pop_types[0].worker_deaths_pm_year = 12_000;
-        rules
-            .curves
-            .insert("deaths_crowding".to_owned(), vec![[0, 0], [2000, 1000]]);
-        let pop = PopState {
-            id: 0,
-            kind: "peasant".to_owned(),
-            culture: "connachta".to_owned(),
-            religion: "christianity".to_owned(),
-            literacy_pm: 0,
-            workers: 1,
-            dependents: 0,
-            employment: Vec::new(),
-            stock: vec![0],
-            consumption: PopConsumption::default(),
-            counters: CounterBuckets::default(),
-            short_on_rent: false,
-            housed_last: false,
-            genetics: PopGenetics::default(),
-            pending_births: 0,
-            pending_deaths: 0,
-        };
-        let mut state = EconomyState {
-            next_pop_serial: 1,
-            places: vec![PlaceState {
-                month_opening_prices_milli: Vec::new(),
-                id: "emptying-pop".to_owned(),
-                pops: vec![pop],
-                buildings: Vec::new(),
-                prices_milli: vec![1000],
-                prepared_m2: 0,
-                development_pm: 1000,
-                price_drift_carries: Vec::new(),
-                dh_months: vec![0; 12],
-                dh_month_days: vec![31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31],
-                dh_month_now: 0,
-                dh_days_now: 0,
-                last_market_orders: None,
-                counters: CounterBuckets::default(),
-                trade: PlaceTrade::default(),
-            }],
-            trade: TradeCounters::default(),
-        };
-        assert_eq!(
-            housing_fill(&rules, &state.places[0], 0)
-                .unwrap()
-                .crowding_pm,
-            2000
-        );
-
-        run_monthly_demography(&rules, &mut state, &BTreeMap::new(), &BTreeMap::new(), None)
-            .unwrap();
-
-        let place = &state.places[0];
-        assert_eq!(place.pops[0].workers, 0);
-        assert_eq!(place.pops[0].counters.current.deaths, 1);
-        assert_eq!(place.pops[0].consumption.worker_death_carry, 0);
-        let after_fill = housing_fill(&rules, place, 0).unwrap();
-        assert_eq!(after_fill.pops[0].crowding_pm, None);
-        assert_eq!(after_fill.crowding_pm, 0);
     }
 
     #[test]
@@ -30227,6 +32380,7 @@ pub(crate) mod tests {
         low.wage_offers.insert("peasant_labour".into(), 5_000);
         low.employment = vec![
             Employment {
+                sex_jobs: BTreeMap::new(),
                 jobs: BTreeMap::from([("peasant_labour".into(), 1)]),
                 workers: 1,
             },
@@ -30266,6 +32420,7 @@ pub(crate) mod tests {
         low.wage_offers.insert("peasant_labour".into(), 5_000);
         low.employment = vec![
             Employment {
+                sex_jobs: BTreeMap::new(),
                 jobs: BTreeMap::from([("peasant_labour".into(), 1)]),
                 workers: 1,
             },
@@ -30309,6 +32464,7 @@ pub(crate) mod tests {
         let mut low = place.buildings[1].clone();
         low.wage_offers.insert("peasant_labour".into(), 5_000);
         let employed = Employment {
+            sex_jobs: BTreeMap::new(),
             jobs: BTreeMap::from([("peasant_labour".into(), 1)]),
             workers: 1,
         };
@@ -30351,9 +32507,19 @@ pub(crate) mod tests {
         place.buildings[1]
             .wage_offers
             .insert("peasant_labour".into(), 0);
+        let count = place.buildings[1].employment[1].jobs["peasant_labour"];
+        place.buildings[1].employment[1].sex_jobs.insert(
+            "peasant_labour".into(),
+            SexCounts {
+                men: count,
+                women: 0,
+            },
+        );
+        place.pops[1].employment[1] = place.buildings[1].employment[1].clone();
         fill_monthly_hiring(&rules, place).unwrap();
         assert_eq!(place.buildings[1].employment[1].workers, 0);
         assert_eq!(place.pops[1].employment[1].workers, 0);
+        assert!(place.buildings[1].employment[1].sex_jobs.is_empty());
     }
 
     #[test]
@@ -30463,6 +32629,7 @@ pub(crate) mod tests {
         target.stock.fill(0);
         target.employment = vec![
             Employment {
+                sex_jobs: BTreeMap::new(),
                 jobs: BTreeMap::from([("peasant_labour".into(), 1)]),
                 workers: 1,
             },
@@ -31189,6 +33356,7 @@ pub(crate) mod tests {
         // The state is saved with the pop.
         let saved = EconomyState {
             next_pop_serial: 1,
+            provisional_opening: false,
             places,
             trade: TradeCounters::default(),
         }
@@ -31233,25 +33401,6 @@ pub(crate) mod tests {
         );
     }
 
-    #[test]
-    fn dependent_drift_keeps_a_small_share_gap_over_many_months() {
-        let mut dependents = 3;
-        let mut carry = 0;
-        for _ in 0..499 {
-            dependents = drift_dependents(dependents, 7, 400, &mut carry).unwrap();
-            assert_eq!(dependents, 3);
-        }
-        dependents = drift_dependents(dependents, 7, 400, &mut carry).unwrap();
-        assert_eq!(dependents, 2, "0.2 person of excess accumulates to one");
-        assert_eq!(carry, 0);
-        for _ in 0..124 {
-            dependents = drift_dependents(dependents, 7, 400, &mut carry).unwrap();
-            assert_eq!(dependents, 2);
-        }
-        dependents = drift_dependents(dependents, 7, 400, &mut carry).unwrap();
-        assert_eq!(dependents, 3, "the reversed 0.8 gap accumulates to one");
-    }
-
     #[expect(
         clippy::too_many_lines,
         reason = "The fixture is one literal place with every dimension of the saved state visible."
@@ -31269,6 +33418,8 @@ pub(crate) mod tests {
             look: LookCadence::Quarterly,
             jobs: vec![
                 ProductionJob {
+                    sex_max: None,
+                    sex_target: None,
                     id: "monks".into(),
                     places: 5,
                     pop_types: vec!["monk".into()],
@@ -31276,6 +33427,8 @@ pub(crate) mod tests {
                     manager: false,
                 },
                 ProductionJob {
+                    sex_max: None,
+                    sex_target: None,
                     id: "field_hands".into(),
                     places: 5,
                     pop_types: vec!["labourer".into()],
@@ -31297,6 +33450,17 @@ pub(crate) mod tests {
             methods: Vec::new(),
         });
         let pop = |kind: &str, workers: u64, job: Employment| PopState {
+            delivery_plan: births::DeliveryPlan::default(),
+            ageing: population::Ageing::default(),
+            employment_allocations: Default::default(),
+            condition_states: None,
+            cell_weights: weight::CellWeights::default(),
+            cold_state: cold::ColdState::default(),
+            clothing_state: clothing::ClothingState::default(),
+            disease_state: disease::DiseaseStates::default(),
+            death_plans: deaths::DeathPlans::default(),
+            demography: deaths::DemographyCounters::default(),
+            cells: population::Population::default(),
             id: 0,
             kind: kind.to_owned(),
             culture: "connachta".to_owned(),
@@ -31319,6 +33483,7 @@ pub(crate) mod tests {
             pending_deaths: 0,
         };
         let building = BuildingState {
+            hire_carries: BTreeMap::new(),
             records_version: 0,
             planned_move: None,
             paused_owners: BTreeMap::new(),
@@ -31333,10 +33498,12 @@ pub(crate) mod tests {
             employment: vec![
                 Employment::default(),
                 Employment {
+                    sex_jobs: BTreeMap::new(),
                     jobs: BTreeMap::from([("monks".into(), 2)]),
                     workers: 2,
                 },
                 Employment {
+                    sex_jobs: BTreeMap::new(),
                     jobs: BTreeMap::from([("field_hands".into(), 3)]),
                     workers: 3,
                 },
@@ -31370,6 +33537,7 @@ pub(crate) mod tests {
                     "monk",
                     4,
                     Employment {
+                        sex_jobs: BTreeMap::new(),
                         jobs: BTreeMap::from([("monks".into(), 2)]),
                         workers: 2,
                     },
@@ -31378,6 +33546,7 @@ pub(crate) mod tests {
                     "labourer",
                     3,
                     Employment {
+                        sex_jobs: BTreeMap::new(),
                         jobs: BTreeMap::from([("field_hands".into(), 3)]),
                         workers: 3,
                     },
@@ -31646,6 +33815,17 @@ pub(crate) mod tests {
             month_opening_prices_milli: Vec::new(),
             id: "source".to_owned(),
             pops: vec![PopState {
+                delivery_plan: births::DeliveryPlan::default(),
+                ageing: population::Ageing::default(),
+                employment_allocations: Default::default(),
+                condition_states: None,
+                cell_weights: weight::CellWeights::default(),
+                cold_state: cold::ColdState::default(),
+                clothing_state: clothing::ClothingState::default(),
+                disease_state: disease::DiseaseStates::default(),
+                death_plans: deaths::DeathPlans::default(),
+                demography: deaths::DemographyCounters::default(),
+                cells: population::Population::default(),
                 id: 0,
                 kind: "peasant".to_owned(),
                 culture: "connachta".to_owned(),
@@ -31804,11 +33984,22 @@ pub(crate) mod tests {
     #[test]
     #[expect(
         clippy::too_many_lines,
-        reason = "The fixture compares all source ordering cases together."
+        reason = "This witness compares several wage and source order cases together."
     )]
     fn wage_comparison_excludes_equal_sources_and_orders_below_posted_by_wage_per_head() {
         let rules = tiny_rules();
         let pop = |workers, job| PopState {
+            delivery_plan: births::DeliveryPlan::default(),
+            ageing: population::Ageing::default(),
+            employment_allocations: Default::default(),
+            condition_states: None,
+            cell_weights: weight::CellWeights::default(),
+            cold_state: cold::ColdState::default(),
+            clothing_state: clothing::ClothingState::default(),
+            disease_state: disease::DiseaseStates::default(),
+            death_plans: deaths::DeathPlans::default(),
+            demography: deaths::DemographyCounters::default(),
+            cells: population::Population::default(),
             id: 0,
             kind: "peasant".to_owned(),
             culture: "connachta".to_owned(),
@@ -31827,6 +34018,7 @@ pub(crate) mod tests {
             pending_deaths: 0,
         };
         let building = BuildingState {
+            hire_carries: BTreeMap::new(),
             records_version: 0,
             planned_move: None,
             paused_owners: BTreeMap::new(),
@@ -31874,6 +34066,7 @@ pub(crate) mod tests {
                 pop(
                     10,
                     Employment {
+                        sex_jobs: BTreeMap::new(),
                         jobs: BTreeMap::from([("peasant_labour".into(), 10)]),
 
                         workers: 10,
@@ -31882,6 +34075,7 @@ pub(crate) mod tests {
                 pop(
                     10,
                     Employment {
+                        sex_jobs: BTreeMap::new(),
                         jobs: BTreeMap::from([("peasant_labour".into(), 9)]),
 
                         workers: 9,
@@ -31890,6 +34084,7 @@ pub(crate) mod tests {
                 pop(
                     10,
                     Employment {
+                        sex_jobs: BTreeMap::new(),
                         jobs: BTreeMap::from([("peasant_labour".into(), 4)]),
 
                         workers: 4,
@@ -32151,6 +34346,7 @@ pub(crate) mod tests {
             derive_level_sums(rules, definition, &farm.level_records).unwrap();
         let workers = u64::from(farm.levels) * ordinary_places_per_level(definition);
         farm.employment[0] = Employment {
+            sex_jobs: BTreeMap::new(),
             jobs: if workers == 0 {
                 BTreeMap::new()
             } else {
@@ -32509,6 +34705,7 @@ pub(crate) mod tests {
         farm.herd_birth_carries.clear();
         farm.herd_death_carries.clear();
         farm.employment[0] = Employment {
+            sex_jobs: BTreeMap::new(),
             jobs: BTreeMap::from([("peasant_labour".into(), 1)]),
             workers: 1,
         };
@@ -32831,6 +35028,7 @@ pub(crate) mod tests {
             .places = 4;
         let mut partial_state = state.clone();
         partial_state.places[0].buildings[0].employment[0] = Employment {
+            sex_jobs: BTreeMap::new(),
             jobs: BTreeMap::from([("peasant_labour".into(), 3)]),
             workers: 3,
         };
@@ -34000,6 +36198,7 @@ pub(crate) mod tests {
 
         let rules = shipped_rules();
         let mut state = levels_witness_state(&rules);
+        prepare_test_people(&mut state.places[0]);
         let mut trace = String::new();
         let mut any_carry = false;
         for year in 768..=769 {
@@ -34136,13 +36335,9 @@ mod character_floor_tests {
         assert_eq!(super::recruitable(2, 2, 2, 0), 0);
         assert_eq!(super::recruitable(2, 2, 2, 4), 2);
     }
-    #[test]
-    fn mortality_prioritises_workers() {
-        assert_eq!(super::clip_deaths(4, 3, 5), (4, 1));
-        assert_eq!(super::clip_deaths(4, 3, 2), (2, 0));
-    }
 }
 
+#[cfg(test)]
 fn recruitable(requested: u64, workers: u64, dependents: u64, removable: u64) -> u64 {
     if workers == 0 {
         return 0;
@@ -34160,16 +36355,4 @@ fn recruitable(requested: u64, workers: u64, dependents: u64, removable: u64) ->
         }
     }
     low
-}
-/// The requested deaths less the deaths characters already committed: dependents first, then workers, each held at 0 (CK-364).
-fn net_of_pending(workers: u64, dependents: u64, pending: u64) -> (u64, u64) {
-    let from_dependents = pending.min(dependents);
-    (
-        workers.saturating_sub(pending - from_dependents),
-        dependents - from_dependents,
-    )
-}
-fn clip_deaths(workers: u64, dependents: u64, removable: u64) -> (u64, u64) {
-    let workers = workers.min(removable);
-    (workers, dependents.min(removable - workers))
 }

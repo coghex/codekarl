@@ -429,6 +429,8 @@ class Levels(CheckFixture):
                 "assets/game/events/",
                 "assets/game/lifecycle/",
                 "assets/game/economy.toml",
+                "assets/game/causes.toml",
+                "assets/game/diseases.toml",
                 "assets/game/weather.toml",
                 "assets/scenarios/ireland-768/economy.toml",
             ),
@@ -3513,7 +3515,8 @@ class RealToolchain(unittest.TestCase):
         for name in TOOLCHAIN_INPUTS:
             if name == "assets":
                 (copy / "assets/game").mkdir(parents=True)
-                shutil.copy2(REPO / "assets/game/weather.toml", copy / "assets/game/weather.toml")
+                for data in ("weather.toml", "causes.toml", "diseases.toml", "economy.toml"):
+                    shutil.copy2(REPO / "assets/game" / data, copy / "assets/game" / data)
                 continue
             if name == ".ck-hub":  # only worker copies have a marker; the root is the hub
                 write_hub_marker(REPO, copy)

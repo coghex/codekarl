@@ -21,6 +21,8 @@ use ck_economy::{
     lifecycle::DeathInputs,
 };
 use ck_sim::{Date, GameTime};
+use num_bigint::BigInt;
+use num_rational::BigRational;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The line of a death under two years of age (the owner checks the wording).
@@ -33,10 +35,10 @@ pub const DIED: &str = "{name} died.";
 pub const DIED_IN_OLD_AGE: &str = "{name} died in old age.";
 /// The line of a mother who dies at a delivery (the owner checks the wording).
 pub const DIED_IN_CHILDBIRTH: &str = "{name} died in childbirth.";
-/// The cause recorded for a death by the monthly roll.
+/// The cause recorded for a generated historical death by the all-cause roll.
 pub const CAUSE_NATURAL: &str = "natural";
 /// The cause recorded for a death at `certain_at`.
-pub const CAUSE_OLD_AGE: &str = "old_age";
+pub const CAUSE_OLD_AGE: &str = "age";
 /// The cause recorded for a mother's death at a delivery.
 pub const CAUSE_CHILDBIRTH: &str = "childbirth";
 
@@ -44,6 +46,122 @@ pub const CAUSE_CHILDBIRTH: &str = "childbirth";
 pub const NEUTRAL_PRESSURE: u64 = 1_000_000_000;
 /// The pressure of each pop at the start of the day's pass (CK-364 §2: read once, before the pass changes any head).
 pub type Pressure = BTreeMap<PopLocator, u64>;
+
+/// Per-character hourly death chances, in stable cause order.
+pub type HourlyDeathOdds = BTreeMap<u64, Vec<(String, BigRational)>>;
+
+fn hourly_death_cause(
+    odds: &[(String, BigRational)],
+    hit: u64,
+    choice: u64,
+) -> Result<Option<&str>, Error> {
+    let zero = BigRational::from_integer(0.into());
+    if odds.iter().any(|(_, chance)| chance < &zero) {
+        return Err(Error::Lifecycle);
+    }
+    let scale = BigInt::from(1_u8) << 64;
+    // The sum of the individually rounded-up thresholds is an upper bound on
+    // the exact hit threshold. Most rolls miss by far, so avoid constructing a
+    // large common denominator unless the draw can actually fall below it.
+    let upper: BigInt = odds
+        .iter()
+        .map(|(_, chance)| (chance.numer() * &scale + chance.denom() - 1_u8) / chance.denom())
+        .sum();
+    if BigInt::from(hit) >= upper {
+        return Ok(None);
+    }
+    let total: BigRational = odds.iter().map(|(_, chance)| chance).sum();
+    if total == zero || BigInt::from(hit) * total.denom() >= total.numer() * &scale {
+        return Ok(None);
+    }
+    let target = &total * BigRational::new(BigInt::from(choice), scale);
+    let mut accumulated = zero;
+    for (cause, chance) in odds {
+        accumulated += chance;
+        if target < accumulated {
+            return Ok(Some(cause));
+        }
+    }
+    Err(Error::Lifecycle)
+}
+
+fn named_birth_roll(
+    seed: u64,
+    mother: u64,
+    purpose: &str,
+    when: GameTime,
+    chance: &BigRational,
+) -> Result<bool, Error> {
+    if chance < &BigRational::from_integer(0.into()) {
+        return Err(Error::Lifecycle);
+    }
+    let mut stream = character_stream(seed, mother, purpose, when);
+    Ok(BigInt::from(stream.draw()) * chance.denom() < chance.numer() * (BigInt::from(1_u8) << 64))
+}
+
+fn certain_birthday(person: &Character, when: GameTime, certain_at: u32) -> Result<bool, Error> {
+    let birth = person.birth.date().map_err(|_| Error::Event)?;
+    let now = when.date().map_err(|_| Error::Event)?;
+    Ok((u32::from(now.year), now.month, now.day, now.hour)
+        >= (
+            u32::from(birth.year) + certain_at,
+            birth.month,
+            birth.day,
+            birth.hour,
+        ))
+}
+
+#[cfg(test)]
+mod hourly_death_tests {
+    use super::*;
+
+    #[test]
+    fn hit_and_cause_draws_use_the_combined_chance_and_weighted_shares() {
+        let odds = vec![
+            ("cold".into(), BigRational::new(1.into(), 8.into())),
+            ("age".into(), BigRational::new(3.into(), 8.into())),
+        ];
+        assert_eq!(hourly_death_cause(&odds, u64::MAX, 0).unwrap(), None);
+        assert_eq!(hourly_death_cause(&odds, 0, 0).unwrap(), Some("cold"));
+        assert_eq!(hourly_death_cause(&odds, 0, u64::MAX).unwrap(), Some("age"));
+        assert!(
+            hourly_death_cause(
+                &[("bad".into(), BigRational::from_integer((-1).into()))],
+                0,
+                0
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn rounded_up_hit_bound_falls_back_to_exact_chance_at_the_boundary() {
+        let denominator = BigInt::from(1_u8) << 66_usize;
+        let odds = vec![
+            (
+                "cold".into(),
+                BigRational::new(1.into(), denominator.clone()),
+            ),
+            ("age".into(), BigRational::new(1.into(), denominator)),
+        ];
+        assert_eq!(hourly_death_cause(&odds, 0, 0).unwrap(), Some("cold"));
+        assert_eq!(hourly_death_cause(&odds, 1, 0).unwrap(), None);
+        assert_eq!(hourly_death_cause(&odds, 2, 0).unwrap(), None);
+    }
+}
+
+fn add_named_births<P: Populations>(
+    populations: &P,
+    locator: &PopLocator,
+    records: &[Character],
+    today: GameTime,
+) -> Result<(), Error> {
+    let newborns = records
+        .iter()
+        .map(|child| child.population_cell(today))
+        .collect::<Result<Vec<_>, _>>()?;
+    populations.add_birth_people(locator, &newborns)
+}
 
 /// The index of a stat in a genetic attribute array.
 fn stat(name: &str) -> usize {
@@ -236,6 +354,58 @@ impl CharacterStore {
         Ok(())
     }
 
+    /// Roll independent named deaths for an hour, without touching anonymous death plans.
+    /// Each character has one hit roll and, on a hit, a cause weighted by the supplied chances.
+    /// A 105th birthday takes precedence over both rolls.
+    ///
+    /// # Errors
+    /// Rejects missing or negative odds before committing any deaths, and reports the first
+    /// archive or output failure after processing the remaining characters.
+    pub fn run_hourly_deaths<P: Populations, A: ArchiveSink, L: LogSink>(
+        &mut self,
+        world: &mut World<'_, P, A, L>,
+        when: GameTime,
+        odds: &HourlyDeathOdds,
+    ) -> Result<(), EventError> {
+        let ids: Vec<u64> = self.live.keys().copied().collect();
+        for id in &ids {
+            let person = self.live.get(id).ok_or(Error::MissingCharacter)?;
+            certain_birthday(person, when, world.lifecycle.death.live_certain_at)?;
+            let chances = odds.get(id).ok_or(Error::Lifecycle)?;
+            if chances
+                .iter()
+                .any(|(_, chance)| chance < &BigRational::from_integer(0.into()))
+            {
+                return Err(Error::Lifecycle.into());
+            }
+        }
+        let mut first: FirstError = None;
+        for id in ids {
+            let Some(person) = self.live.get(&id) else {
+                continue;
+            };
+            let age = Self::age_on(person, when)?;
+            let cause = if certain_birthday(person, when, world.lifecycle.death.live_certain_at)? {
+                Some(CAUSE_OLD_AGE)
+            } else {
+                let mut stream = character_stream(world.seed, id, "hourly.death", when);
+                let hit = stream.draw();
+                if hourly_death_cause(&odds[&id], hit, 0)?.is_some() {
+                    hourly_death_cause(&odds[&id], hit, stream.draw())?
+                } else {
+                    None
+                }
+            };
+            if let Some(cause) = cause
+                && let Err(error) =
+                    self.die_of_cause(world, id, when, cause, death_line(age), &mut first)
+            {
+                keep(&mut first, error);
+            }
+        }
+        first.map_or(Ok(()), Err)
+    }
+
     fn age_on(c: &Character, date: GameTime) -> Result<u32, Error> {
         Ok(age_years(
             c.birth.date().map_err(|_| Error::Event)?,
@@ -255,7 +425,10 @@ impl CharacterStore {
         pressure: &Pressure,
     ) -> Result<(), EventError> {
         let mut first: FirstError = None;
-        let mut parts = vec![self.run_certain_deaths(world, today)];
+        let mut parts = vec![
+            self.run_named_age_crossings(world.populations, today),
+            self.run_certain_deaths(world, today),
+        ];
         if today.date().map_err(|_| Error::Event)?.day == 1 {
             parts.push(self.run_monthly_deaths(world, today, pressure));
             parts.push(self.run_deliveries(world, today));
@@ -268,7 +441,45 @@ impl CharacterStore {
         first.map_or(Ok(()), Err)
     }
 
-    /// The certain deaths: a character alive on the day it reaches `certain_at` (or found past it) dies that day, cause `old_age`, with
+    /// Move named people on their stage-crossing day, once even if the pass is retried.
+    ///
+    /// # Errors
+    /// Rejects an invalid character or population crossing.
+    pub fn run_named_age_crossings<P: Populations>(
+        &mut self,
+        populations: &P,
+        today: GameTime,
+    ) -> Result<(), EventError> {
+        let Some(previous) = today.hours().checked_sub(24).map(GameTime::from_hours) else {
+            return Ok(());
+        };
+        let day = GameTime::from_hours(today.hours() / 24 * 24);
+        for person in self.live.values_mut() {
+            if person.life.disability.last_crossing == Some(day) {
+                continue;
+            }
+            let from = person.population_cell(previous)?;
+            let mut to = person.population_cell(today)?;
+            if from.stage == to.stage {
+                continue;
+            }
+            if from.stage == ck_economy::population::Stage::Child {
+                to.childhood_mark = false;
+                if from.childhood_mark {
+                    to.stage = ck_economy::population::Stage::Disabled;
+                }
+            }
+            populations.age_person(&person.pop, from, to)?;
+            if from.stage == ck_economy::population::Stage::Child {
+                person.life.disability.disabled |= from.childhood_mark;
+                person.life.disability.childhood_mark = false;
+            }
+            person.life.disability.last_crossing = Some(day);
+        }
+        Ok(())
+    }
+
+    /// The certain deaths: a character alive on the day it reaches `certain_at` (or found past it) dies that day, cause `age`, with
     /// no roll, in identifier order.
     ///
     /// # Errors
@@ -278,7 +489,7 @@ impl CharacterStore {
         world: &mut World<'_, P, A, L>,
         today: GameTime,
     ) -> Result<(), EventError> {
-        let certain = world.lifecycle.death.certain_at;
+        let certain = world.lifecycle.death.live_certain_at;
         let ids: Vec<u64> = self.live.keys().copied().collect();
         let mut first: FirstError = None;
         for id in ids {
@@ -302,7 +513,237 @@ impl CharacterStore {
         first.map_or(Ok(()), Err)
     }
 
-    /// The annual chance of dying of `c` in ppb on `today` (§2), under the pressure of its pop.
+    /// Commit a character delivery with individual seeded outcomes and no anonymous carries.
+    ///
+    /// # Errors
+    /// A failed preflight or population update leaves the pregnancy and all children unchanged.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The whole delivery is staged before one population commit."
+    )]
+    pub fn deliver_named<P: Populations, A: ArchiveSink, L: LogSink>(
+        &mut self,
+        world: &mut World<'_, P, A, L>,
+        mother: u64,
+        today: GameTime,
+    ) -> Result<Delivery, EventError> {
+        let m = self
+            .live
+            .get(&mother)
+            .cloned()
+            .ok_or(Error::MissingCharacter)?;
+        let father_id = m.life.pregnant_by.ok_or(Error::Lifecycle)?;
+        let father = match self.live.get(&father_id) {
+            Some(live) => live.clone(),
+            None => world
+                .archive
+                .get(father_id)
+                .map_err(|_| Error::Archive)?
+                .ok_or(Error::MissingCharacter)?,
+        };
+        let multiplier = if m.grade("twin_bearer") > 0 {
+            world.lifecycle.conception.twin_bearer_milli
+        } else {
+            1000
+        };
+        let triplets = BigRational::new(multiplier.into(), 6_400_000.into());
+        let twins = BigRational::new(multiplier.into(), 80_000.into());
+        let mut multiplicity =
+            character_stream(world.seed, mother, "named.delivery.multiplicity", today);
+        let draw = BigRational::new(BigInt::from(multiplicity.draw()), BigInt::from(1_u8) << 64);
+        let count = if draw < triplets {
+            3_u64
+        } else if draw < triplets + twins {
+            2
+        } else {
+            1
+        };
+        let base = m.base_weight(world.genetics);
+        if base <= 0 {
+            return Err(Error::Lifecycle.into());
+        }
+        let weight = BigRational::new(BigInt::from(m.shown_weight()) * 1000, base.into());
+        let hunger = ck_economy::births::stillbirth_hunger(&weight).ok_or(Error::Lifecycle)?;
+        let defect_chance =
+            (BigRational::from_integer(2.into()) + &hunger * BigInt::from(2)) / BigInt::from(1000);
+        let still_chance = &hunger * BigRational::new(BigInt::from(40 * count), 1000.into());
+        let age = Self::age_on(&m, today)?;
+        let mut mother_chance = BigRational::new(BigInt::from(12 * count), 1000.into());
+        if !(16..=40).contains(&age) {
+            mother_chance *= BigRational::new(3.into(), 2.into());
+        }
+        let mother_dies = named_birth_roll(
+            world.seed,
+            mother,
+            "named.delivery.mother",
+            today,
+            &mother_chance,
+        )?;
+        let pop_genetics = world.populations.genetics(&m.pop).unwrap_or_default();
+        let ctx = Context {
+            rules: world.genetics,
+            personality: world.personality,
+            events: world.rules,
+            lifecycle: world.lifecycle,
+            seed: world.seed,
+            tick: today,
+        };
+        let mut records = Vec::new();
+        let mut stillborn = Vec::new();
+        let mut next = self.next_id;
+        let mut chosen = BTreeSet::new();
+        let archive: &A = &*world.archive;
+        for baby in 0..count {
+            let id = next;
+            next = id.checked_add(1).ok_or(Error::Overflow)?;
+            let mut sex_stream = character_stream(
+                world.seed,
+                mother,
+                &format!("named.delivery.sex.{baby}"),
+                today,
+            );
+            let sex = if below(&mut sex_stream, 1000)? < 512 {
+                Sex::Male
+            } else {
+                Sex::Female
+            };
+            let plan = crate::names::plan(
+                &ctx,
+                self,
+                archive,
+                id,
+                sex,
+                today,
+                [Some(&father), Some(&m)],
+                &chosen,
+            )?;
+            let mut record = crate::child_record(
+                &ctx,
+                NewCharacter {
+                    name: plan.namesake.unwrap_or_default(),
+                    sex,
+                    birth: today,
+                    pop: m.pop.clone(),
+                    house: String::new(),
+                },
+                id,
+                [Some(&father), Some(&m)],
+                &pop_genetics,
+                world.populations,
+                &plan.excluded,
+            )?;
+            let defect = named_birth_roll(
+                world.seed,
+                mother,
+                &format!("named.delivery.defect.{baby}"),
+                today,
+                &defect_chance,
+            )?;
+            let affected = record
+                .genetics
+                .mendelian
+                .get("phenylketonuria")
+                .is_some_and(|pku| pku.shows);
+            record.life.disability.childhood_mark = defect || affected;
+            let dead = named_birth_roll(
+                world.seed,
+                mother,
+                &format!("named.delivery.stillbirth.{baby}"),
+                today,
+                &still_chance,
+            )?;
+            if dead {
+                stillborn.push(match sex {
+                    Sex::Male => ck_economy::population::Sex::Man,
+                    Sex::Female => ck_economy::population::Sex::Woman,
+                });
+            } else {
+                chosen.insert(record.name.clone());
+                records.push(record);
+            }
+        }
+        let newborns = records
+            .iter()
+            .map(|child| child.population_cell(today))
+            .collect::<Result<Vec<_>, _>>()?;
+        let nursing = first_after(today, world.lifecycle.conception.nursing_months)?;
+        world
+            .populations
+            .add_named_delivery(&m.pop, &newborns, &stillborn)?;
+        let children: Vec<u64> = records.iter().map(|child| child.id).collect();
+        for child in records {
+            self.put(child);
+        }
+        self.next_id = next;
+        for parent in [father_id, mother] {
+            if let Some(c) = self.live.get_mut(&parent) {
+                c.children.extend(children.iter().copied());
+            }
+        }
+        if let Some(c) = self.live.get_mut(&mother) {
+            c.life.pregnant_by = None;
+            c.life.due = None;
+            c.life.nursing_until = Some(nursing);
+        }
+        let mut first: FirstError = None;
+        for _ in &children {
+            self.emit(world, &[mother, father_id], "child_born", today, &mut first);
+        }
+        if mother_dies
+            && self.live.contains_key(&mother)
+            && let Err(error) = self.die_of_cause(
+                world,
+                mother,
+                today,
+                CAUSE_CHILDBIRTH,
+                DIED_IN_CHILDBIRTH,
+                &mut first,
+            )
+        {
+            keep(&mut first, error);
+        }
+        Ok(Delivery {
+            children,
+            output: first,
+        })
+    }
+
+    /// Run due character deliveries in identifier order during an hour.
+    ///
+    /// # Errors
+    /// Returns the first failure after attempting all due mothers.
+    pub fn run_named_deliveries<P: Populations, A: ArchiveSink, L: LogSink>(
+        &mut self,
+        world: &mut World<'_, P, A, L>,
+        today: GameTime,
+    ) -> Result<(), EventError> {
+        let mut due = Vec::new();
+        for c in self.live.values() {
+            if c.life.pregnant_by.is_some()
+                && let Some(day) = c.life.due
+                && on_or_before(day, today)?
+            {
+                due.push(c.id);
+            }
+        }
+        let mut first: FirstError = None;
+        for id in due {
+            if !self.live.contains_key(&id) {
+                continue;
+            }
+            match self.deliver_named(world, id, today) {
+                Ok(delivery) => {
+                    if let Some(error) = delivery.output {
+                        keep(&mut first, error);
+                    }
+                }
+                Err(error) => keep(&mut first, error),
+            }
+        }
+        first.map_or(Ok(()), Err)
+    }
+
+    /// The generated-relative all-cause chance in ppb on `today`, under the pressure of its pop.
     ///
     /// # Errors
     /// Refuses a date outside the calendar.
@@ -313,7 +754,7 @@ impl CharacterStore {
         pressure: &Pressure,
         today: GameTime,
     ) -> Result<u32, Error> {
-        let death = &lifecycle.death;
+        let death = &lifecycle.generation_death;
         // The shown weight against the base weight (the genetic value and a woman's offset), through the one route (CK-367 §3a).
         let weight = death.weight_multiplier(c.shown_weight(), c.base_weight(genetics));
         Ok(death.annual_ppb(&DeathInputs {
@@ -325,8 +766,32 @@ impl CharacterStore {
         }))
     }
 
-    /// The monthly mortality, on the 1st: for every live character in identifier order the monthly chance that twelve rolls reach
-    /// its annual chance, rolled on purpose `death`.
+    fn live_age_annual_ppb(
+        c: &Character,
+        lifecycle: &LifeCycle,
+        today: GameTime,
+    ) -> Result<u32, Error> {
+        let death = &lifecycle.death;
+        let age = Self::age_on(c, today)?;
+        if age < death.live_age_from {
+            return Ok(0);
+        }
+        let factor = death
+            .live_age_factor(age)
+            .to_u128()
+            .ok_or(Error::Overflow)?;
+        let longevity = (1_000_000_000_i128
+            - 50_000_i128 * (i128::from(c.genetics.value[stat("longevity")]) - 10_000))
+            .max(300_000_000);
+        let rate = u128::from(death.live_age_ppb)
+            .checked_mul(factor)
+            .and_then(|value| value.checked_mul(u128::try_from(longevity).ok()?))
+            .ok_or(Error::Overflow)?
+            / 1_000_000_000_000_000_000_u128;
+        u32::try_from(rate.min(1_000_000_000)).map_err(|_| Error::Overflow)
+    }
+
+    /// The legacy monthly age-cause roll, retained for older isolated callers. The live game uses hourly causes.
     ///
     /// # Errors
     /// The first failure, once every character has been rolled.
@@ -334,7 +799,7 @@ impl CharacterStore {
         &mut self,
         world: &mut World<'_, P, A, L>,
         today: GameTime,
-        pressure: &Pressure,
+        _pressure: &Pressure,
     ) -> Result<(), EventError> {
         let ids: Vec<u64> = self.live.keys().copied().collect();
         let mut first: FirstError = None;
@@ -343,17 +808,16 @@ impl CharacterStore {
                 continue;
             };
             // A character at or past `certain_at` belongs to the certain path, with no roll, even when its death was refused.
-            if Self::age_on(c, today).is_ok_and(|age| age >= world.lifecycle.death.certain_at) {
+            if Self::age_on(c, today).is_ok_and(|age| age >= world.lifecycle.death.live_certain_at)
+            {
                 continue;
             }
-            let rolled =
-                Self::annual_death_ppb(c, world.genetics, world.lifecycle, pressure, today)
-                    .and_then(|annual| {
-                        roll(
-                            &mut character_stream(world.seed, id, "death", today),
-                            ck_economy::lifecycle::DeathRules::monthly_ppb(annual),
-                        )
-                    });
+            let rolled = Self::live_age_annual_ppb(c, world.lifecycle, today).and_then(|annual| {
+                roll(
+                    &mut character_stream(world.seed, id, "death", today),
+                    ck_economy::lifecycle::DeathRules::monthly_ppb(annual),
+                )
+            });
             match rolled {
                 Ok(false) => {}
                 Ok(true) => {
@@ -362,7 +826,7 @@ impl CharacterStore {
                         world,
                         id,
                         today,
-                        CAUSE_NATURAL,
+                        CAUSE_OLD_AGE,
                         death_line(age),
                         &mut first,
                     ) {
@@ -509,7 +973,7 @@ impl CharacterStore {
         }
         let nursing = first_after(today, world.lifecycle.conception.nursing_months)?;
         // Everything is decided: the heads are the one step that can still refuse, and nothing has changed yet.
-        world.populations.add_births(&m.pop, count)?;
+        add_named_births(world.populations, &m.pop, &records, today)?;
         let children: Vec<u64> = records.iter().map(|child| child.id).collect();
         for child in records {
             self.put(child);
@@ -573,7 +1037,7 @@ impl CharacterStore {
         today: GameTime,
     ) -> Result<u32, Error> {
         let age = Self::age_on(mother, today)?;
-        let base = u64::from(world.lifecycle.death.childbirth_ppb);
+        let base = u64::from(world.lifecycle.generation_death.childbirth_ppb);
         let chance = if (16..=40).contains(&age) {
             base
         } else {

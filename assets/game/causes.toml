@@ -1,0 +1,340 @@
+# Relative hourly weights; each profile is normalized by its total.
+
+[[cause]]
+id = "age"
+category = "age"
+hours = [12, 12, 12, 12, 12, 12, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9]
+
+[[cause]]
+id = "childbirth"
+category = "childbirth"
+hours = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+
+[[cause]]
+id = "stillbirth"
+category = "childbirth"
+hours = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+
+[[cause]]
+id = "work"
+category = "work"
+hours = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+
+[[cause]]
+id = "smallpox"
+category = "infectious"
+hours = [12, 12, 12, 12, 12, 12, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9]
+
+[[cause]]
+id = "measles"
+category = "infectious"
+hours = [12, 12, 12, 12, 12, 12, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9]
+
+[[cause]]
+id = "influenza"
+category = "infectious"
+hours = [12, 12, 12, 12, 12, 12, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9]
+
+[[cause]]
+id = "pneumonia"
+category = "infectious"
+hours = [12, 12, 12, 12, 12, 12, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9]
+
+[[cause]]
+id = "dysentery"
+category = "infectious"
+hours = [12, 12, 12, 12, 12, 12, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9]
+
+[[cause]]
+id = "tuberculosis"
+category = "infectious"
+hours = [12, 12, 12, 12, 12, 12, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9]
+
+[[cause]]
+id = "leprosy"
+category = "infectious"
+hours = [12, 12, 12, 12, 12, 12, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9]
+
+[[cause]]
+id = "plague_bubonic"
+category = "infectious"
+hours = [12, 12, 12, 12, 12, 12, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9]
+
+[[cause]]
+id = "plague_pneumonic"
+category = "infectious"
+hours = [12, 12, 12, 12, 12, 12, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9]
+
+[[cause]]
+id = "cystic_fibrosis"
+category = "genetic"
+hours = [12, 12, 12, 12, 12, 12, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9]
+
+[[cause]]
+id = "phenylketonuria"
+category = "genetic"
+hours = [12, 12, 12, 12, 12, 12, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9]
+
+[[cause]]
+id = "haemophilia"
+category = "genetic"
+hours = [12, 12, 12, 12, 12, 12, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9]
+
+[[cause]]
+id = "haemochromatosis"
+category = "genetic"
+hours = [12, 12, 12, 12, 12, 12, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9]
+
+[[cause]]
+id = "cancer"
+category = "environmental"
+hours = [12, 12, 12, 12, 12, 12, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9]
+
+[[cause]]
+id = "smoke_lung"
+category = "environmental"
+hours = [12, 12, 12, 12, 12, 12, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9]
+
+[[cause]]
+id = "worn_joints"
+category = "environmental"
+hours = [12, 12, 12, 12, 12, 12, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9]
+
+[[cause]]
+id = "starvation"
+category = "starvation"
+hours = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+
+[[cause]]
+id = "cold"
+category = "cold"
+hours = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+
+[[cause]]
+id = "accident"
+category = "accident"
+hours = [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0]
+
+[[cause]]
+id = "suicide"
+category = "violence"
+hours = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+
+[[cause]]
+id = "homicide"
+category = "violence"
+hours = [3, 3, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 3, 3, 3, 3, 3, 3]
+
+[[cause]]
+id = "abandonment"
+category = "violence"
+hours = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+
+# Annual work casualties in parts per million, ordered men then women.
+
+[[work_risk]]
+method = "mixed_farming"
+job = "peasant_labour"
+death_ppm_year = [1000, 500]
+injury_ppm_year = [2000, 1000]
+
+[[work_risk]]
+method = "coastal_subsistence"
+job = "peasant_labour"
+death_ppm_year = [5000, 2500]
+injury_ppm_year = [10000, 5000]
+
+[[work_risk]]
+method = "wood_focus"
+job = "peasant_labour"
+death_ppm_year = [2000, 1000]
+injury_ppm_year = [4000, 2000]
+
+[[work_risk]]
+method = "turf_cutting"
+job = "peasant_labour"
+death_ppm_year = [1000, 500]
+injury_ppm_year = [2000, 1000]
+
+[[work_risk]]
+method = "monastic_farming"
+job = "prior"
+death_ppm_year = [200, 200]
+injury_ppm_year = [400, 400]
+
+[[work_risk]]
+method = "monastic_farming"
+job = "monks"
+death_ppm_year = [200, 200]
+injury_ppm_year = [400, 400]
+
+[[work_risk]]
+method = "monastic_farming"
+job = "field_hands"
+death_ppm_year = [1000, 500]
+injury_ppm_year = [2000, 1000]
+
+[[work_risk]]
+method = "monastic_fishing"
+job = "prior"
+death_ppm_year = [200, 200]
+injury_ppm_year = [400, 400]
+
+[[work_risk]]
+method = "monastic_fishing"
+job = "monks"
+death_ppm_year = [200, 200]
+injury_ppm_year = [400, 400]
+
+[[work_risk]]
+method = "monastic_fishing"
+job = "fishermen"
+death_ppm_year = [5000, 500]
+injury_ppm_year = [10000, 1000]
+
+[[work_risk]]
+method = "nunnery_farming"
+job = "abbess"
+death_ppm_year = [200, 200]
+injury_ppm_year = [400, 400]
+
+[[work_risk]]
+method = "nunnery_farming"
+job = "nuns"
+death_ppm_year = [200, 200]
+injury_ppm_year = [400, 400]
+
+[[work_risk]]
+method = "nunnery_farming"
+job = "field_hands"
+death_ppm_year = [1000, 500]
+injury_ppm_year = [2000, 1000]
+
+[[work_risk]]
+method = "demesne_farming"
+job = "steward"
+death_ppm_year = [200, 200]
+injury_ppm_year = [400, 400]
+
+[[work_risk]]
+method = "demesne_farming"
+job = "field_hands"
+death_ppm_year = [1000, 500]
+injury_ppm_year = [2000, 1000]
+
+
+
+
+[[work_risk]]
+method = "demesne_farming"
+job = "beekeeper"
+death_ppm_year = [300, 300]
+injury_ppm_year = [600, 600]
+
+[[work_risk]]
+method = "demesne_farming"
+job = "brewer"
+death_ppm_year = [1000, 1000]
+injury_ppm_year = [2000, 2000]
+
+[[work_risk]]
+method = ""
+job = "keepers"
+death_ppm_year = [300, 300]
+injury_ppm_year = [600, 600]
+
+[[work_risk]]
+method = "cattle_herding"
+job = "peasant_labour"
+death_ppm_year = [1000, 500]
+injury_ppm_year = [2000, 1000]
+
+[[work_risk]]
+method = "cattle_herding"
+job = "herder"
+death_ppm_year = [1000, 500]
+injury_ppm_year = [2000, 1000]
+
+[[work_risk]]
+method = "cattle_herding"
+job = "herders"
+death_ppm_year = [1000, 500]
+injury_ppm_year = [2000, 1000]
+
+[[work_risk]]
+method = "sheep_herding"
+job = "peasant_labour"
+death_ppm_year = [1000, 500]
+injury_ppm_year = [2000, 1000]
+
+[[work_risk]]
+method = "sheep_herding"
+job = "herder"
+death_ppm_year = [1000, 500]
+injury_ppm_year = [2000, 1000]
+
+[[work_risk]]
+method = "sheep_herding"
+job = "herders"
+death_ppm_year = [1000, 500]
+injury_ppm_year = [2000, 1000]
+
+[[work_risk]]
+method = "pig_keeping"
+job = "peasant_labour"
+death_ppm_year = [1000, 500]
+injury_ppm_year = [2000, 1000]
+
+[[work_risk]]
+method = "pig_keeping"
+job = "herder"
+death_ppm_year = [1000, 500]
+injury_ppm_year = [2000, 1000]
+
+[[work_risk]]
+method = "pig_keeping"
+job = "herders"
+death_ppm_year = [1000, 500]
+injury_ppm_year = [2000, 1000]
+
+[[work_risk]]
+method = "butchering"
+job = "peasant_labour"
+death_ppm_year = [1000, 500]
+injury_ppm_year = [2000, 1000]
+
+[[work_risk]]
+method = "butchering"
+job = "butcher"
+death_ppm_year = [1000, 500]
+injury_ppm_year = [2000, 1000]
+
+[[work_risk]]
+method = "milking"
+job = "peasant_labour"
+death_ppm_year = [300, 300]
+injury_ppm_year = [600, 600]
+
+[[work_risk]]
+method = "milking"
+job = "milkers"
+death_ppm_year = [300, 300]
+injury_ppm_year = [600, 600]
+
+[[work_risk]]
+method = "shearing"
+job = "peasant_labour"
+death_ppm_year = [300, 300]
+injury_ppm_year = [600, 600]
+
+[[work_risk]]
+method = "shearing"
+job = "shearers"
+death_ppm_year = [300, 300]
+injury_ppm_year = [600, 600]
+
+[[work_risk]]
+method = "horse_herding"
+job = "herder"
+death_ppm_year = [1000, 500]
+injury_ppm_year = [2000, 1000]

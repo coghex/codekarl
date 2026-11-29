@@ -225,11 +225,13 @@ local function methods_text(building)
 end
 
 local function building_icon(kind)
+  if kind == "nunnery" then return "holdings" end
   if kind == "farm" or kind == "holdings" or kind == "storehouse" or kind == "demesne" then return kind end
   return nil
 end
 
 local function method_texture(id)
+  if id == "nunnery_farming" then id = "monastic_farming" end
   return "ui/location/icon_method_" .. id .. ".png"
 end
 
@@ -317,7 +319,147 @@ local function building_line_layout(building, width)
   return layout
 end
 
+-- The sex and age view uses the same saved cells as the people panel.
+local function pop_person_icon(result, group, x, y, female)
+  local ink = theme.colour(female and 'pop_women' or 'pop_men')
+  put_quad(result, group, x + 2, y, 3, 3, ink)
+  put_quad(result, group, x + 2, y + 3, 3, 3, ink)
+  put_quad(result, group, x + (female and 1 or 2), y + 6, female and 5 or 3, 2, ink)
+end
+
+local function pop_body_icon(result, group, x, y, index)
+  local ink = theme.colour(index == 4 and 'over_limit' or 'number')
+  if index == 1 then -- weight
+    put_quad(result, group, x + 1, y + 2, 6, 5, ink)
+    put_quad(result, group, x + 3, y, 2, 2, ink)
+  elseif index == 2 then -- clothing
+    put_quad(result, group, x + 1, y + 2, 6, 5, ink)
+    put_quad(result, group, x, y + 2, 1, 3, ink); put_quad(result, group, x + 7, y + 2, 1, 3, ink)
+  elseif index == 3 then -- sick
+    put_quad(result, group, x + 3, y, 2, 8, ink); put_quad(result, group, x, y + 3, 8, 2, ink)
+  elseif index == 4 then -- deaths
+    put_quad(result, group, x + 3, y, 2, 8, ink); put_quad(result, group, x + 1, y + 2, 6, 2, ink)
+  else -- births
+    put_quad(result, group, x + 2, y, 4, 4, ink); put_quad(result, group, x + 1, y + 4, 6, 3, ink)
+  end
+end
+
+local function demographic_pop_card(pop, place_id, pop_index)
+  local colour, card_width = type_colour(pop.kind), nil
+  local d = pop.demography
+  local stages = d.stages or {}
+  local men, women, weighted, sick = 0, 0, 0, 0
+  for _, stage in ipairs(stages) do
+    men, women = men + stage.men, women + stage.women
+    weighted = weighted + stage.men * stage.men_weight + stage.women * stage.women_weight
+  end
+  for _, disease in ipairs(d.diseases or {}) do sick = sick + disease.sick end
+  local total = men + women
+  local weight = total > 0 and math.floor(weighted / total / 10000) or 0
+  local current = d.current or {birth_men = 0, birth_women = 0, deaths = {}}
+  local deaths = 0; for _, cause in ipairs(current.deaths or {}) do deaths = deaths + cause.men + cause.women end
+  local births = (current.birth_men or 0) + (current.birth_women or 0)
+  local sex_text = 'M ' .. men .. '  F ' .. women
+  local body = {weight .. '%', ((d.clothing_pm or 0) // 10) .. '%', tostring(sick), tostring(deaths), tostring(births)}
+  local body_x = {5, 44, 83, 119, 153}
+  return {
+    height = 73,
+    tooltip = function(x, y)
+      if not card_width then return nil end
+      if within(x, y, 5, 3, 14, 14) or within(x, y, 17, 3, 17 + font.layout(pop.kind).width, 14) then
+        return explanation_tip(pop.kind, 'kind')
+      end
+      if within(x, y, card_width - 75, 3, card_width - 5, 14) then
+        return class_tip('pop_size', place_id, 'pop', pop_index, 'size')
+      end
+      if within(x, y, card_width - font.layout(sex_text).width - 5, 14, card_width - 5, 25) then
+        return {'men ' .. men .. ', employed ' .. (d.employed_men or 0) .. ', free ' .. (d.free_men or 0),
+          'women ' .. women .. ', employed ' .. (d.employed_women or 0) .. ', free ' .. (d.free_women or 0)}, 'sexes'
+      end
+      if within(x, y, 5, 25, card_width - 5, 32) then
+        local maximum, lines = 1, {'men  |  age  |  women'}
+        for _, row in ipairs(stages) do maximum = math.max(maximum, row.men, row.women) end
+        for _, row in ipairs(stages) do
+          local left = string.rep('|', math.floor(8 * row.men / maximum))
+          local right = string.rep('|', math.floor(8 * row.women / maximum))
+          lines[#lines + 1] = left .. ' ' .. row.men .. ' ' .. row.stage .. ' ' .. row.women .. ' ' .. right
+        end
+        return lines, 'ages'
+      end
+      if within(x, y, 5, 33, 104, 44) then return class_tip('pop_food', place_id, 'pop', pop_index, 'food') end
+      if within(x, y, 105, 33, 165, 44) then return class_tip('jobs', place_id, 'pop', pop_index, 'jobs') end
+      if within(x, y, 5, 44, 70, 55) then return explanation_tip('needs', 'needs') end
+      if within(x, y, 73, 44, 130, 55) then return explanation_tip('satisfaction', 'mood') end
+      if within(x, y, 5, 57, card_width - 5, 70) then
+        local part = math.min(5, math.floor((x - 5) / 37) + 1)
+        local lines = {}
+        if part == 1 then
+          for _, row in ipairs(stages) do lines[#lines + 1] = row.stage .. ' men ' .. (row.men_weight // 10000) .. '%, women ' .. (row.women_weight // 10000) .. '%' end
+          lines[#lines + 1] = 'Nutrition and unmet necessities change weight over time.'
+        elseif part == 2 then
+          local condition = d.clothing_pm or 0
+          lines = {'condition ' .. (condition // 10) .. '%', 'held ' .. (d.clothing_tenths or 0) .. ' tenths of a person-day',
+            'lasts ' .. (d.clothing_days and (d.clothing_days .. ' days') or '—'), 'cold factor ' .. ((1000 + 2 * (1000 - condition)) / 1000)}
+        elseif part == 3 then
+          for _, disease in ipairs(d.diseases or {}) do lines[#lines + 1] = disease.id:gsub('_', ' ') .. ': ' .. disease.sick end
+        elseif part == 4 then
+          for _, cause in ipairs(current.deaths or {}) do lines[#lines + 1] = cause.cause:gsub('_', ' ') .. ': ' .. (cause.men + cause.women) end
+        else
+          lines = {'births men ' .. (current.birth_men or 0) .. ', women ' .. (current.birth_women or 0),
+            'stillbirths men ' .. (current.still_men or 0) .. ', women ' .. (current.still_women or 0),
+            'mothers lost ' .. (current.mothers_lost or 0)}
+        end
+        if #lines == 0 then lines[1] = 'none' end
+        return lines, 'body_' .. part
+      end
+      return nil
+    end,
+    draw = function(group, x, y, width)
+      card_width = width // P
+      local result, dx, dy = view(), x // P, y // P
+      local colours = theme.kind('place')
+      result:add(frame.new{x = x, y = y, width = width, height = 73 * P, cut = 3, corners = 'tl_br', fill = colours.fill, line = colours.outline, group = group})
+      put_quad(result, group, dx + 1, dy + 4, 2, 69, colour)
+      draw_icon(result, group, 'pops', dx + 5, dy + 3, colour)
+      put_term_text(result, group, dx + 17, dy + 3, {term(pop.kind)})
+      put_text(result, group, dx + card_width - 5, dy + 3, tostring(total) .. ' ' .. trend(pop.births, pop.deaths), theme.colour('text'), 'right')
+      put_term_text(result, group, dx + 17, dy + 14, {term(pop.culture), {text = ' · ', colour = theme.colour('dim')}, term(pop.religion)})
+      local sex_left = card_width - font.layout(sex_text).width - 20
+      pop_person_icon(result, group, dx + sex_left, dy + 15, false)
+      pop_person_icon(result, group, dx + sex_left + font.layout('M ' .. men .. '  ').width + 7, dy + 15, true)
+      put_text(result, group, dx + card_width - 5, dy + 14, sex_text, theme.colour('dim'), 'right')
+      for row, side in ipairs({'men', 'women'}) do
+        local left, accrued = 5, 0
+        local side_total = side == 'men' and men or women
+        for _, stage in ipairs(stages) do
+          accrued = accrued + stage[side]
+          local right = 5 + (side_total > 0 and math.floor((card_width - 10) * accrued / side_total) or 0)
+          if right > left then put_quad(result, group, dx + left, dy + 24 + row * 3, right - left, 2, theme.colour('stage_' .. stage.stage)) end
+          left = right
+        end
+      end
+      put_term_text(result, group, dx + 5, dy + 33, {term('food')})
+      draw_bar(result, group, dx + 29, dy + 38, 40, math.min(pop.food_days, 120), 120)
+      put_text(result, group, dx + 73, dy + 33, pop.food_days .. 'd', theme.colour('text'))
+      put_term_text(result, group, dx + 105, dy + 33, {term('job')})
+      draw_bar(result, group, dx + 123, dy + 38, 40, pop.employed, pop.workers)
+      put_term_text(result, group, dx + 5, dy + 44, {term('needs')})
+      for index, need in ipairs({pop.necessities, pop.niceties, pop.luxuries}) do
+        draw_bar(result, group, dx + 35 + (index - 1) * 12, dy + 49, 10, math.max(0, math.min(need, 1000)), 1000)
+      end
+      put_term_text(result, group, dx + 73, dy + 44, {term('mood')})
+      put_text(result, group, dx + 101, dy + 44, (pop.satisfaction >= 0 and '+' or '') .. pop.satisfaction, theme.colour('text'))
+      for index, value in ipairs(body) do
+        pop_body_icon(result, group, dx + body_x[index], dy + 59, index)
+        put_text(result, group, dx + body_x[index] + 9, dy + 59, value, theme.colour('text'))
+      end
+      return result
+    end,
+  }
+end
+
 local function pop_card(pop, place_id, pop_index)
+  if pop.demography then return demographic_pop_card(pop, place_id, pop_index) end
   local colour = type_colour(pop.kind)
   local card_width
   return {

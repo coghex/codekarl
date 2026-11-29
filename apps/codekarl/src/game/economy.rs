@@ -604,6 +604,21 @@ mod tests {
             .unwrap()
     }
 
+    fn demesne_vacancies(report: &[String], id: &str, building: usize) -> u64 {
+        let prefix = format!("{id}: building {building} (demesne) job ");
+        report
+            .iter()
+            .filter_map(|line| {
+                line.strip_prefix(&prefix)?
+                    .split_once(": ")?
+                    .1
+                    .strip_suffix(" vacancies")?
+                    .parse::<u64>()
+                    .ok()
+            })
+            .sum()
+    }
+
     #[test]
     #[expect(
         clippy::too_many_lines,
@@ -620,7 +635,7 @@ mod tests {
             .iter()
             .find(|item| item.id == "demesne")
             .unwrap();
-        let (state, _) = starting_economy(&assets, &directory, &scenario).unwrap();
+        let (state, report) = starting_economy(&assets, &directory, &scenario).unwrap();
         // 33 houses of the P1 start and, from CK-370, Carraig Aille (one level).
         assert_eq!(data.nobles.len(), 34);
 
@@ -714,9 +729,11 @@ mod tests {
                 "{id}: the smallest household with {jobs} workers"
             );
             heads_added += added;
+            let vacancies = demesne_vacancies(&report, id, demesne_index);
             assert_eq!(
-                demesne.employment[labourer_index].workers, jobs,
-                "{id}: every demesne job is filled"
+                demesne.employment[labourer_index].workers + vacancies,
+                jobs,
+                "{id}: vacancies account for unfilled jobs"
             );
             jobs_filled += demesne.employment[labourer_index].workers;
         }

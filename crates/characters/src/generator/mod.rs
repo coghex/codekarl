@@ -493,7 +493,7 @@ impl CharacterStore {
     ) -> Result<Option<(GameTime, &'static str)>, Error> {
         let (lower, today) = window;
         let pressure = Pressure::new();
-        let certain = dates::birthday(c.birth, world.lifecycle.death.certain_at)?;
+        let certain = dates::birthday(c.birth, world.lifecycle.generation_death.certain_at)?;
         for year in dates::date_of(lower)?.year..=dates::date_of(today)?.year {
             let january = dates::new_year(year)?;
             if january < lower || january > today {
@@ -539,7 +539,7 @@ impl CharacterStore {
             if start > end {
                 continue;
             }
-            let certain = dates::birthday(c.birth, world.lifecycle.death.certain_at)?;
+            let certain = dates::birthday(c.birth, world.lifecycle.generation_death.certain_at)?;
             if certain >= start && certain <= end {
                 return Ok(Some((certain, CAUSE_OLD_AGE)));
             }
@@ -627,13 +627,14 @@ impl CharacterStore {
         world: &mut World<'_, P, A, L>,
         txn: &mut Txn,
         record: Character,
+        today: GameTime,
     ) -> Result<(), EventError> {
         if !record.is_live_form() {
             world.archive.append(&record).map_err(EventError::Archive)?;
             txn.archived.push(record.id);
             return Ok(());
         }
-        self.check_room(&record.pop, world.populations)?;
+        self.check_person_room(&record, today, world.populations)?;
         txn.created.push(record.id);
         self.put(record);
         Ok(())
@@ -808,7 +809,7 @@ impl CharacterStore {
             }
         }
         for record in made.clone() {
-            self.place(world, txn, record)?;
+            self.place(world, txn, record, today)?;
         }
         let mut out: [Option<Character>; 2] = [None, None];
         for record in made {
@@ -1007,7 +1008,7 @@ impl CharacterStore {
         if let Some(end) = end {
             // An archived character takes no head, lives no past and has no languages to finalize (CK-370 §2).
             end.apply(&mut child);
-            self.place(world, txn, child)?;
+            self.place(world, txn, child, today)?;
         } else if request.defer_death
             && request.relative_from.is_some()
             && self.relatives_curve(world)
@@ -1017,7 +1018,7 @@ impl CharacterStore {
             self.put(child);
             self.start.pending.insert(child_id);
         } else {
-            self.check_room(&child.pop, world.populations)?;
+            self.check_person_room(&child, today, world.populations)?;
             txn.created.push(child_id);
             self.put(child);
         }

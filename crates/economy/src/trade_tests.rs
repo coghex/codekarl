@@ -15,6 +15,52 @@ use super::swap_tests::{
 };
 use super::*;
 
+/// Four-method fixture for the existing demographic transition witnesses. Animal-method integration has separate shipped-rule tests.
+fn demography_fixture_rules() -> Rules {
+    let mut rules = herd_rules();
+    let shipped = fixtures::shipped();
+    let source = shipped
+        .buildings
+        .iter()
+        .find(|building| building.id == "demesne")
+        .unwrap();
+    let farm = rules
+        .buildings
+        .iter_mut()
+        .find(|building| building.id == "farm")
+        .unwrap();
+    farm.methods.truncate(4);
+    let demesne = rules
+        .buildings
+        .iter_mut()
+        .find(|building| building.id == "demesne")
+        .unwrap();
+    let jobs = [
+        ("milking", "milkers", 2),
+        ("cattle_herding", "herder", 1),
+        ("butchering", "butcher", 1),
+    ]
+    .into_iter()
+    .map(|(method, job, places)| {
+        let mut value = source
+            .methods
+            .iter()
+            .find(|item| item.id == method)
+            .unwrap()
+            .jobs
+            .iter()
+            .find(|item| item.id == job)
+            .unwrap()
+            .clone();
+        value.places = places;
+        value
+    })
+    .collect::<Vec<_>>();
+    demesne.methods.truncate(1);
+    demesne.methods[0].jobs.extend(jobs);
+    rules
+}
+
 /// A date in March 768 at an hour.
 fn at(day: u8, hour: u8) -> Date {
     Date {
@@ -32,6 +78,7 @@ fn hours(date: Date) -> u64 {
 fn state_of(place: PlaceState) -> EconomyState {
     EconomyState {
         next_pop_serial: 1,
+        provisional_opening: false,
         places: vec![place],
         trade: TradeCounters::default(),
     }
@@ -53,6 +100,7 @@ fn only_workers(place: &mut PlaceState, only: usize, workers: u64) {
 fn farm_workers(rules: &Rules, place: &mut PlaceState, pop: usize, workers: u64) -> usize {
     let farm = add_building(rules, place, "farm", 0);
     let employment = Employment {
+        sex_jobs: BTreeMap::new(),
         jobs: if workers == 0 {
             BTreeMap::new()
         } else {
@@ -540,6 +588,146 @@ fn an_animal_on_offer_is_sold_in_the_exchange_like_a_herds() {
 }
 
 #[test]
+fn a_build_hand_carries_and_restores_its_disease_membership() {
+    let rules = herd_rules();
+    let mut place = place(&rules, 3);
+    only_workers(&mut place, PEASANT, 1);
+    place.pops[PEASANT].stock[wood(&rules)] = 4;
+    let male = deaths::DeathPlans::index(population::Sex::Man, population::Stage::Adult);
+    let mut track = disease::DiseaseTrack {
+        introduction_ppm: 900_000,
+        cells: std::array::from_fn(|_| disease::DiseaseCell::default()),
+    };
+    track.cells[male] = disease::DiseaseCell::new(0, 1, 0);
+    place.pops[PEASANT]
+        .disease_state
+        .diseases
+        .insert("smallpox".into(), track);
+    place.pops[PEASANT].disease_state.plague[male] = disease::PlagueCell::new(1, 0, 0, 0);
+    let mut cells =
+        std::array::from_fn(|_| population::Memberships::new(0, vec![vec![0, 0]]).unwrap());
+    cells[male] = population::Memberships::new(1, vec![vec![0, 1]]).unwrap();
+    place.pops[PEASANT].condition_states =
+        Some(conditions::ConditionStates::new(vec!["cancer".into()], cells).unwrap());
+    let mut state = state_of(place);
+    state
+        .order_build(&rules, 0, PEASANT, "hand_cart", hours(at(5, 6)))
+        .unwrap();
+    run_trade_hour(&rules, &mut state, at(5, 6)).unwrap();
+    let hands = state.places[0].trade.jobs[0].hands.as_ref().unwrap();
+    assert_eq!(hands.rows.len(), 1);
+    assert_eq!(hands.rows[0].disease["smallpox"], [0, 1, 0]);
+    assert_eq!(hands.rows[0].conditions["cancer"], [0, 1]);
+    let place = &state.places[0];
+    let home = place
+        .trade
+        .anonymous_at_home(
+            PEASANT,
+            &place.pops[PEASANT].cells,
+            &population::Population::default(),
+        )
+        .unwrap();
+    assert_eq!(home.men.adults + 1, place.pops[PEASANT].cells.men.adults);
+    assert_eq!(
+        state.places[0].pops[PEASANT].disease_state.diseases["smallpox"].cells[male].infected,
+        0
+    );
+    let mut bytes = Vec::new();
+    state.encode(&mut bytes).unwrap();
+    let mut loaded = EconomyState::decode(&mut Reader::new(&bytes)).unwrap();
+    run_trade_hour(&rules, &mut loaded, at(5, 10)).unwrap();
+    let place = &loaded.places[0];
+    let home = place
+        .trade
+        .anonymous_at_home(
+            PEASANT,
+            &place.pops[PEASANT].cells,
+            &population::Population::default(),
+        )
+        .unwrap();
+    assert_eq!(home, place.pops[PEASANT].cells);
+    assert_eq!(
+        loaded.places[0].pops[PEASANT].disease_state.diseases["smallpox"].cells[male].infected,
+        1
+    );
+    assert_eq!(
+        loaded.places[0].pops[PEASANT]
+            .condition_states
+            .as_ref()
+            .unwrap()
+            .cell(male)
+            .unwrap()
+            .states()
+            .next()
+            .unwrap(),
+        [0, 1]
+    );
+}
+
+#[test]
+fn a_worker_away_keeps_the_job_when_home_workers_quit_for_low_pay() {
+    let mut rules = herd_rules();
+    rules
+        .pop_types
+        .iter_mut()
+        .find(|pop| pop.id == "peasant")
+        .unwrap()
+        .min_wage_pm = 1000;
+    let mut place = place(&rules, 3);
+    only_workers(&mut place, PEASANT, 2);
+    let farm = farm_workers(&rules, &mut place, PEASANT, 2);
+    place.buildings[farm].levels = 1;
+    place.buildings[farm].method_levels[0] = 1;
+    place.buildings[farm].employment[PEASANT]
+        .sex_jobs
+        .insert("peasant_labour".into(), SexCounts { men: 2, women: 0 });
+    place.pops[PEASANT].employment[farm] = place.buildings[farm].employment[PEASANT].clone();
+    place.pops[PEASANT].stock[wood(&rules)] = 4;
+    place.pops[PEASANT].consumption.necessities_pm = 1000;
+    let male = deaths::DeathPlans::index(population::Sex::Man, population::Stage::Adult);
+    let mut track = disease::DiseaseTrack {
+        introduction_ppm: 0,
+        cells: std::array::from_fn(|_| disease::DiseaseCell::default()),
+    };
+    track.cells[male] = disease::DiseaseCell::new(2, 0, 0);
+    place.pops[PEASANT]
+        .disease_state
+        .diseases
+        .insert("smallpox".into(), track);
+    place.pops[PEASANT].disease_state.plague[male] = disease::PlagueCell::new(2, 0, 0, 0);
+    let mut state = state_of(place);
+    state
+        .order_build(&rules, 0, PEASANT, "hand_cart", hours(at(5, 6)))
+        .unwrap();
+    run_trade_hour(&rules, &mut state, at(5, 6)).unwrap();
+    assert_eq!(
+        state.places[0].trade.jobs[0].hands.as_ref().unwrap().rows[0].building,
+        Some(u32::try_from(farm).unwrap())
+    );
+    assert_eq!(
+        select_provisional_release(&rules, &state.places[0], PEASANT, population::Sex::Man)
+            .unwrap(),
+        Some((farm, "peasant_labour".into(), population::Sex::Man))
+    );
+    state.places[0].buildings[farm]
+        .wage_offers
+        .insert("peasant_labour".into(), 0);
+    fill_monthly_hiring(&rules, &mut state.places[0]).unwrap();
+    let employment = &state.places[0].buildings[farm].employment[PEASANT];
+    assert_eq!(employment.workers, 1);
+    assert_eq!(
+        employment.sex_jobs["peasant_labour"],
+        SexCounts { men: 1, women: 0 }
+    );
+    assert_eq!(state.places[0].pops[PEASANT].employment[farm], *employment);
+    assert!(
+        select_provisional_release(&rules, &state.places[0], PEASANT, population::Sex::Man)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
 fn a_hand_is_held_for_a_build_and_another_job_waits_for_it() {
     let rules = herd_rules();
     let mut place = place(&rules, 3);
@@ -567,12 +755,26 @@ fn a_hand_is_held_for_a_build_and_another_job_waits_for_it() {
 
 /// Two traders' jobs and a build that frees the one hand at home at noon of `day` of March: the place of the case.
 fn competing_hands(day: u8) -> (Rules, EconomyState) {
-    let rules = herd_rules();
+    let mut rules = herd_rules();
+    // Keep the active job and grain output, without non-cattle herd outputs
+    // whose production seasons this trade fixture does not provide.
+    let method = &mut rules
+        .buildings
+        .iter_mut()
+        .find(|building| building.id == "farm")
+        .unwrap()
+        .methods[0];
+    method.annual_output.retain(|good, _| good == "oats");
+    method.made_by.retain(|good, _| good == "oats");
     let mut place = place(&rules, 3);
     set_price(&rules, &mut place, "oats", 1);
     settle_the_rest(&rules, &mut place, &["oats", "hardwood"]);
     only_workers(&mut place, PEASANT, 1);
-    farm_workers(&rules, &mut place, PEASANT, 1);
+    let farm = farm_workers(&rules, &mut place, PEASANT, 1);
+    // The saved job must belong to an active method for the cell-aware roster.
+    place.buildings[farm].method_levels[0] = 1;
+    tests::sync_levels(&rules, &mut place.buildings[farm]);
+    place.buildings[farm].levels = 1;
     // The peasants' store is empty, so it has room for the wage whatever the day's eating and payday leave of its people.
     place.pops[PEASANT].stock.fill(0);
     for pop in [PEASANT, MONK, THIRD] {
@@ -581,6 +783,7 @@ fn competing_hands(day: u8) -> (Rules, EconomyState) {
     for pop in [MONK, THIRD] {
         spare(&rules, &mut place, pop, "oats", 5);
     }
+    tests::prepare_test_people(&mut place);
     let mut state = state_of(place);
     let start = hours(at(day, 8));
     for pop in [PEASANT, MONK, THIRD] {
@@ -710,12 +913,14 @@ fn days_away_count_a_worker_as_that_much_less_of_a_worker_at_the_payday() {
     assert_eq!(positions, 10);
     for pop in 0..2 {
         let employment = Employment {
+            sex_jobs: BTreeMap::new(),
             jobs: BTreeMap::from([("peasant_labour".into(), 5)]),
             workers: 5,
         };
         base.places[0].buildings[0].employment[pop] = employment.clone();
         base.places[0].pops[pop].employment[0] = employment;
     }
+    tests::prepare_test_people(&mut base.places[0]);
     // The first of October pays the 30 days of September, a harvest month.
     let date = Date {
         year: 768,
@@ -1017,6 +1222,7 @@ fn a_saved_trade_state_that_names_what_does_not_exist_is_refused() {
             pop: 0,
             count: 1,
             by_building: vec![(99, 1)],
+            rows: Vec::new(),
             started: 0,
             done: 4,
             paid: Vec::new(),
@@ -1111,6 +1317,7 @@ fn saved_counts_and_times_that_overflow_are_refused_and_never_panic_the_tick() {
         pop: 0,
         count: u64::MAX,
         by_building: vec![(0, u64::MAX), (1, 1)],
+        rows: Vec::new(),
         started: 0,
         done: 4,
         paid: Vec::new(),
@@ -1326,6 +1533,7 @@ fn a_worker_who_dies_after_building_leaves_a_save_that_loads_and_pays() {
     for building in &mut state.places[0].buildings {
         building.employment[PEASANT].workers = 0;
     }
+    tests::prepare_test_people(&mut state.places[0]);
     assert!(!state.places[0].trade.days_away.is_empty());
     let mut bytes = Vec::new();
     state.encode(&mut bytes).unwrap();
@@ -1473,4 +1681,5671 @@ fn recorded_needs_beyond_what_any_recipe_could_ask_are_refused_and_never_overflo
         bad.places[0].trade.jobs[0].need_goods[good(&rules, id)] = u64::MAX;
     }
     assert!(validate_trade_state(&rules, &bad).is_err());
+}
+
+#[test]
+fn home_census_excludes_named_people_and_each_away_sex_including_flagged() {
+    use crate::population::{Population, Sex};
+    let mut cells = Population::default();
+    cells.men.adults = 10;
+    cells.women.adults = 8;
+    cells.women.children = 3;
+    let mut named = Population::default();
+    named.men.adults = 2;
+    named.women.children = 1;
+    let row = |sex, count, flagged| away::AwayRow {
+        building: None,
+        job: None,
+        sex,
+        count,
+        flagged,
+        disease: BTreeMap::new(),
+        conditions: BTreeMap::new(),
+        plague: [count, 0, 0, 0],
+    };
+    let mut trade = PlaceTrade::default();
+    trade.jobs.push(Job {
+        number: 1,
+        pop: 0,
+        kind: JobKind::Build {
+            vehicle: 0,
+            trip: None,
+        },
+        made: 0,
+        need_goods: vec![],
+        need_animals: vec![],
+        stock: vec![],
+        animals: vec![],
+        fleece: BTreeMap::new(),
+        hands: Some(Hands {
+            pop: 0,
+            count: 5,
+            by_building: vec![],
+            rows: vec![row(Sex::Man, 3, 1), row(Sex::Woman, 2, 0)],
+            started: 0,
+            done: 1,
+            paid: vec![],
+        }),
+        given_up: None,
+    });
+    let home = trade.anonymous_at_home(0, &cells, &named).unwrap();
+    assert_eq!(
+        (home.men.adults, home.women.adults, home.women.children),
+        (5, 6, 2)
+    );
+    assert_eq!(
+        trade
+            .anonymous_at_home(1, &cells, &named)
+            .unwrap()
+            .men
+            .adults,
+        8
+    );
+    trade.jobs[0].hands.as_mut().unwrap().count = 6;
+    assert!(trade.anonymous_at_home(0, &cells, &named).is_none());
+}
+
+#[test]
+fn sick_person_days_survive_save_and_floor_once_at_payday() {
+    let rules = herd_rules();
+    let mut place = place(&rules, 1);
+    let building = add_building(&rules, &mut place, "farm", 1);
+    for _ in 0..6 {
+        assert!(place.trade.accrue_sick_days(building, 0, 250_000));
+    }
+    place
+        .trade
+        .days_away
+        .insert((u32::try_from(building).unwrap(), 0), 2);
+    let mut bytes = Vec::new();
+    place.trade.encode(&mut bytes).unwrap();
+    place.trade = PlaceTrade::decode(&mut Reader::new(&bytes)).unwrap();
+    assert_eq!(trade::take_days_away(&mut place, building), vec![3]);
+    assert_eq!(trade::take_days_away(&mut place, building), vec![0]);
+}
+
+#[test]
+fn daily_sick_work_combines_conditions_and_reduces_payday_days() {
+    let rules = herd_rules();
+    let mut place = place(&rules, 1);
+    only_workers(&mut place, PEASANT, 10);
+    place.pops[PEASANT].cells = population::Population::default();
+    place.pops[PEASANT].cells.men.adults = 10;
+    let building = farm_workers(&rules, &mut place, PEASANT, 10);
+    let adult = deaths::DeathPlans::index(population::Sex::Man, population::Stage::Adult);
+    let mut tb = disease::DiseaseTrack {
+        introduction_ppm: 1_000_000,
+        cells: std::array::from_fn(|_| disease::DiseaseCell::default()),
+    };
+    tb.cells[adult] = disease::DiseaseCell::new(8, 2, 0);
+    place.pops[PEASANT]
+        .disease_state
+        .diseases
+        .insert("tuberculosis".into(), tb);
+    place.pops[PEASANT].disease_state.plague[adult] = disease::PlagueCell::new(10, 0, 0, 0);
+    let mut cells = std::array::from_fn(|_| {
+        population::Memberships::new(0, vec![vec![0, 0], vec![0, 0, 0]]).unwrap()
+    });
+    cells[adult] = population::Memberships::new(10, vec![vec![9, 1], vec![9, 0, 1]]).unwrap();
+    place.pops[PEASANT].condition_states = Some(
+        conditions::ConditionStates::new(vec!["cancer".into(), "haemochromatosis".into()], cells)
+            .unwrap(),
+    );
+    let mut live = state_of(place.clone());
+    run_daily_economy(&rules, &mut live, at(2, 12)).unwrap();
+    assert_eq!(
+        live.places[0].trade.sick_days_millionths[&(u32::try_from(building).unwrap(), 0)],
+        1_706_500
+    );
+    for _ in 0..2 {
+        trade::accumulate_sick_days(&rules, &mut place).unwrap();
+    }
+    assert_eq!(
+        place.trade.sick_days_millionths[&(u32::try_from(building).unwrap(), 0)],
+        3_413_000
+    );
+    assert_eq!(trade::take_days_away(&mut place, building), vec![3]);
+    let id = u32::try_from(building).unwrap();
+    place.trade.jobs.push(Job {
+        number: 1,
+        pop: 0,
+        kind: JobKind::Build {
+            vehicle: 0,
+            trip: None,
+        },
+        made: 0,
+        need_goods: vec![],
+        need_animals: vec![],
+        stock: vec![],
+        animals: vec![],
+        fleece: BTreeMap::new(),
+        hands: Some(Hands {
+            pop: 0,
+            count: 1,
+            by_building: vec![(id, 1)],
+            rows: vec![away::AwayRow {
+                building: Some(id),
+                job: Some("field_hands".into()),
+                sex: population::Sex::Man,
+                count: 1,
+                flagged: 0,
+                disease: BTreeMap::new(),
+                conditions: BTreeMap::new(),
+                plague: [1, 0, 0, 0],
+            }],
+            started: 0,
+            done: 1,
+            paid: vec![],
+        }),
+        given_up: None,
+    });
+    trade::count_days_away(&mut place);
+    trade::accumulate_sick_days(&rules, &mut place).unwrap();
+    assert_eq!(place.trade.sick_days_millionths[&(id, 0)], 1_535_850);
+    assert_eq!(trade::take_days_away(&mut place, building), vec![2]);
+}
+
+#[test]
+fn heavy_work_uses_pooled_sex_rates_and_excludes_held_hands() {
+    let rules = demography_fixture_rules();
+    let mut place = place(&rules, 1);
+    let building = add_building(&rules, &mut place, "farm", 4);
+    place.buildings[building].method_levels = vec![1, 3, 0, 0];
+    place.buildings[building].employment[0].workers = 20;
+    place.buildings[building].employment[0]
+        .sex_jobs
+        .insert("peasant_labour".into(), SexCounts { men: 10, women: 10 });
+    let id = u32::try_from(building).unwrap();
+    place.trade.jobs.push(Job {
+        number: 1,
+        pop: 0,
+        kind: JobKind::Build {
+            vehicle: 0,
+            trip: None,
+        },
+        made: 0,
+        need_goods: vec![],
+        need_animals: vec![],
+        stock: vec![],
+        animals: vec![],
+        fleece: BTreeMap::new(),
+        hands: Some(Hands {
+            pop: 0,
+            count: 2,
+            by_building: vec![(id, 2)],
+            rows: vec![away::AwayRow {
+                building: Some(id),
+                job: Some("peasant_labour".into()),
+                sex: population::Sex::Man,
+                count: 2,
+                flagged: 1,
+                disease: BTreeMap::new(),
+                conditions: BTreeMap::new(),
+                plague: [2, 0, 0, 0],
+            }],
+            started: 0,
+            done: 1,
+            paid: vec![],
+        }),
+        given_up: None,
+    });
+    let heavy = condition_start::heavy_work_at_home(&rules, &place, 0).unwrap();
+    assert_eq!((heavy.men, heavy.women), (9, 10));
+    place.buildings[building].method_levels = vec![1, 0, 0, 0];
+    let heavy = condition_start::heavy_work_at_home(&rules, &place, 0).unwrap();
+    assert_eq!((heavy.men, heavy.women), (9, 0));
+}
+
+#[test]
+fn daily_environmental_onsets_use_home_cells_and_saved_carries() {
+    let rules = herd_rules();
+    let mut place = place(&rules, 1);
+    let male = deaths::DeathPlans::index(population::Sex::Man, population::Stage::Adult);
+    let elder = deaths::DeathPlans::index(population::Sex::Woman, population::Stage::Elder);
+    let mut cells =
+        std::array::from_fn(|_| population::Memberships::new(0, vec![vec![0, 0]; 3]).unwrap());
+    for index in [male, elder] {
+        cells[index] = population::Memberships::new(365_000, vec![vec![365_000, 0]; 3]).unwrap();
+    }
+    place.pops[0].condition_states = Some(
+        conditions::ConditionStates::new(
+            vec!["cancer".into(), "smoke_lung".into(), "worn_joints".into()],
+            cells,
+        )
+        .unwrap(),
+    );
+    let mut daily = state_of(place.clone());
+    run_daily_economy(&rules, &mut daily, at(2, 12)).unwrap();
+    assert_eq!(
+        daily.places[0].pops[0]
+            .condition_states
+            .as_ref()
+            .unwrap()
+            .cell(male)
+            .unwrap()
+            .states()
+            .next()
+            .unwrap()[1],
+        1
+    );
+    condition_start::apply_environmental_onsets(&rules, &mut place).unwrap();
+    let states = place.pops[0].condition_states.as_ref().unwrap();
+    assert_eq!(
+        states
+            .cell(male)
+            .unwrap()
+            .states()
+            .map(|s| s[1])
+            .collect::<Vec<_>>(),
+        [1, 0, 2]
+    );
+    assert_eq!(
+        states
+            .cell(elder)
+            .unwrap()
+            .states()
+            .map(|s| s[1])
+            .collect::<Vec<_>>(),
+        [9, 6, 15]
+    );
+    let mut bytes = Vec::new();
+    states.encode(&mut bytes).unwrap();
+    place.pops[0].condition_states =
+        Some(conditions::ConditionStates::decode(&mut Reader::new(&bytes)).unwrap());
+    condition_start::apply_environmental_onsets(&rules, &mut place).unwrap();
+    let states = place.pops[0].condition_states.as_ref().unwrap();
+    assert_eq!(states.cell(male).unwrap().states().nth(1).unwrap()[1], 1);
+    assert_eq!(states.cell(elder).unwrap().states().next().unwrap()[1], 19);
+}
+
+#[test]
+fn clinical_haemochromatosis_onset_includes_disabled_and_elder_cells() {
+    let rules = herd_rules();
+    let mut place = place(&rules, 1);
+    let mut cells =
+        std::array::from_fn(|_| population::Memberships::new(0, vec![vec![0, 0, 0]]).unwrap());
+    for stage in [
+        population::Stage::Adult,
+        population::Stage::Disabled,
+        population::Stage::Elder,
+    ] {
+        for sex in [population::Sex::Man, population::Sex::Woman] {
+            let index = deaths::DeathPlans::index(sex, stage);
+            cells[index] =
+                population::Memberships::new(365_000, vec![vec![0, 365_000, 0]]).unwrap();
+        }
+    }
+    place.pops[0].condition_states =
+        Some(conditions::ConditionStates::new(vec!["haemochromatosis".into()], cells).unwrap());
+    let mut daily = state_of(place.clone());
+    run_daily_economy(&rules, &mut daily, at(2, 12)).unwrap();
+    condition_start::apply_genetic_onsets(&rules, &mut place).unwrap();
+    assert_eq!(
+        daily.places[0].pops[0].condition_states,
+        place.pops[0].condition_states
+    );
+    condition_start::apply_genetic_onsets(&rules, &mut place).unwrap();
+    let state = place.pops[0].condition_states.as_ref().unwrap();
+    for stage in [
+        population::Stage::Adult,
+        population::Stage::Disabled,
+        population::Stage::Elder,
+    ] {
+        let men = deaths::DeathPlans::index(population::Sex::Man, stage);
+        let women = deaths::DeathPlans::index(population::Sex::Woman, stage);
+        assert_eq!(state.cell(men).unwrap().states().next().unwrap()[2], 11);
+        assert_eq!(state.cell(women).unwrap().states().next().unwrap()[2], 1);
+    }
+}
+
+#[test]
+fn daily_ageing_uses_home_anonymous_cells_and_releases_its_selected_job() {
+    let rules = demography_fixture_rules();
+    let mut place = place(&rules, 1);
+    let pop = &mut place.pops[0];
+    pop.cells = population::Population::default();
+    pop.cells.men.adults = 16_428;
+    pop.workers = 16_428;
+    pop.dependents = 0;
+    let male = deaths::DeathPlans::index(population::Sex::Man, population::Stage::Adult);
+    let mut track = disease::DiseaseTrack {
+        introduction_ppm: 0,
+        cells: std::array::from_fn(|_| disease::DiseaseCell::default()),
+    };
+    track.cells[male] = disease::DiseaseCell::new(16_425, 0, 0);
+    pop.disease_state
+        .diseases
+        .insert("tuberculosis".into(), track);
+    pop.disease_state.plague[male] = disease::PlagueCell::new(16_425, 0, 0, 0);
+    let building = add_building(&rules, &mut place, "farm", 1643);
+    place.buildings[building].method_levels = vec![1643, 0, 0, 0];
+    let employment = Employment {
+        workers: 16_427,
+        jobs: BTreeMap::from([("peasant_labour".into(), 16_427)]),
+        sex_jobs: BTreeMap::from([(
+            "peasant_labour".into(),
+            SexCounts {
+                men: 16_427,
+                women: 0,
+            },
+        )]),
+    };
+    place.buildings[building].employment[0] = employment.clone();
+    place.pops[0].employment[building] = employment;
+    let id = u32::try_from(building).unwrap();
+    place.trade.jobs.push(Job {
+        number: 1,
+        pop: 0,
+        kind: JobKind::Build {
+            vehicle: 0,
+            trip: None,
+        },
+        made: 0,
+        need_goods: vec![],
+        need_animals: vec![],
+        stock: vec![],
+        animals: vec![],
+        fleece: BTreeMap::new(),
+        hands: Some(Hands {
+            pop: 0,
+            count: 2,
+            by_building: vec![(id, 2)],
+            rows: vec![away::AwayRow {
+                building: Some(id),
+                job: Some("peasant_labour".into()),
+                sex: population::Sex::Man,
+                count: 2,
+                flagged: 0,
+                disease: BTreeMap::new(),
+                conditions: BTreeMap::new(),
+                plague: [2, 0, 0, 0],
+            }],
+            started: 0,
+            done: 1,
+            paid: vec![],
+        }),
+        given_up: None,
+    });
+    let mut named = population::Population::default();
+    named.men.adults = 1;
+    let before = place.clone();
+    let mut invalid = named.clone();
+    invalid.men.adults = u64::MAX;
+    assert!(place_ageing::advance(&rules, &mut place, &[invalid]).is_err());
+    assert_eq!(place, before);
+    place_ageing::advance(&rules, &mut place, &[named]).unwrap();
+    assert_eq!(
+        (
+            place.pops[0].cells.men.adults,
+            place.pops[0].cells.men.elders
+        ),
+        (16_427, 1)
+    );
+    assert_eq!(
+        (place.pops[0].workers, place.pops[0].dependents),
+        (16_427, 1)
+    );
+    assert_eq!(
+        place.buildings[building].employment[0].sex_jobs["peasant_labour"].men,
+        16_426
+    );
+    assert_eq!(
+        place.pops[0].employment[building],
+        place.buildings[building].employment[0]
+    );
+    assert_eq!(place.trade.jobs[0].hands.as_ref().unwrap().count, 2);
+    assert_eq!(
+        place.pops[0].disease_state.diseases["tuberculosis"].cells[male].susceptible,
+        16_424
+    );
+}
+
+#[test]
+fn delivery_plans_use_home_women_named_partners_and_food_held() {
+    let mut rules = herd_rules();
+    for id in [
+        "births_food",
+        "births_crowding",
+        "births_satisfaction",
+        "births_literacy",
+    ] {
+        rules
+            .curves
+            .insert(id.into(), vec![[0, 1000], [2000, 1000]]);
+    }
+    let mut place = place(&rules, 1);
+    place.pops[0].cells = population::Population::default();
+    place.pops[0].cells.men.adults = 10;
+    place.pops[0].cells.women.adults = 10;
+    place.pops[0].cells.women.disabled = 2;
+    place.pops[0].workers = 20;
+    place.pops[0].dependents = 2;
+    place.pops[0].stock.fill(0);
+    place.pops[0].consumption.pantry_hunger_centi.fill(0);
+    let oats = good(&rules, "oats");
+    let hunger = u64::from(rules.goods[oats].hunger_centi);
+    place.pops[0].stock[oats] = (22_u64 * 100 * 240).div_ceil(hunger);
+    let mut named = population::Population::default();
+    named.men.adults = 1;
+    named.women.adults = 1;
+    place_births::plan(&rules, &mut place, &[named], 0, false).unwrap();
+    assert_eq!(place.pops[0].delivery_plan.daily_millionths, 4008);
+    place.pops[0].stock[oats] = 0;
+    place_births::plan(
+        &rules,
+        &mut place,
+        &[population::Population::default()],
+        0,
+        false,
+    )
+    .unwrap();
+    assert_eq!(place.pops[0].delivery_plan.daily_millionths, 3607);
+}
+#[test]
+fn delivery_food_days_include_storehouse_accounts_and_reject_invalid_census() {
+    let mut rules = herd_rules();
+    for id in [
+        "births_food",
+        "births_crowding",
+        "births_satisfaction",
+        "births_literacy",
+    ] {
+        rules
+            .curves
+            .insert(id.into(), vec![[0, 1000], [2000, 1000]]);
+    }
+    let mut place = place(&rules, 1);
+    place.pops[0].cells = population::Population::default();
+    place.pops[0].cells.men.adults = 10;
+    place.pops[0].cells.women.adults = 10;
+    place.pops[0].workers = 20;
+    place.pops[0].dependents = 0;
+    place.pops[0].stock.fill(0);
+    place.pops[0].consumption.pantry_hunger_centi.fill(0);
+    let oats = good(&rules, "oats");
+    let house = add_building(&rules, &mut place, "farm", 1);
+    let mut accounts = empty_storehouse_accounts(&rules, 1);
+    accounts.pops[0][oats] = 120_000 / u64::from(rules.goods[oats].hunger_centi);
+    place.buildings[house].storehouse_accounts = Some(accounts);
+    place_births::plan(
+        &rules,
+        &mut place,
+        &[population::Population::default()],
+        0,
+        false,
+    )
+    .unwrap();
+    let with_account = place.pops[0].delivery_plan.daily_millionths;
+    let account = place.buildings[house].storehouse_accounts.take().unwrap();
+    place.pops[0].stock[oats] = account.pops[0][oats];
+    place_births::plan(
+        &rules,
+        &mut place,
+        &[population::Population::default()],
+        0,
+        false,
+    )
+    .unwrap();
+    assert_eq!(place.pops[0].delivery_plan.daily_millionths, with_account);
+    let before = place.clone();
+    assert!(place_births::plan(&rules, &mut place, &[], 0, false).is_err());
+    assert_eq!(place, before);
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The complete event verifies both cause pools and rollback."
+)]
+fn death_removes_the_fixed_infected_person_and_all_other_memberships() {
+    let rules = demography_fixture_rules();
+    let mut place = place(&rules, 1);
+    place.pops[0].cells = population::Population::default();
+    place.pops[0].cells.men.adults = 2;
+    place.pops[0].workers = 2;
+    place.pops[0].dependents = 0;
+    let cell = deaths::DeathPlans::index(population::Sex::Man, population::Stage::Adult);
+    let mut cells = std::array::from_fn(|_| disease::DiseaseCell::default());
+    cells[cell] = disease::DiseaseCell::new(1, 1, 0);
+    place.pops[0].disease_state.diseases.insert(
+        "smallpox".into(),
+        disease::DiseaseTrack {
+            introduction_ppm: 0,
+            cells,
+        },
+    );
+    place.pops[0].disease_state.plague[cell] = disease::PlagueCell::new(2, 0, 0, 0);
+    let mut memberships =
+        std::array::from_fn(|_| population::Memberships::new(0, vec![vec![0, 0, 0, 0]]).unwrap());
+    memberships[cell] = population::Memberships::new(2, vec![vec![2, 0, 0, 0]]).unwrap();
+    place.pops[0].condition_states =
+        Some(conditions::ConditionStates::new(vec!["pku_mark".into()], memberships).unwrap());
+    let building = add_building(&rules, &mut place, "farm", 1);
+    place.buildings[building].method_levels = vec![1, 0, 0, 0];
+    let employment = Employment {
+        workers: 2,
+        jobs: BTreeMap::from([("peasant_labour".into(), 2)]),
+        sex_jobs: BTreeMap::from([("peasant_labour".into(), SexCounts { men: 2, women: 0 })]),
+    };
+    place.buildings[building].employment[0] = employment.clone();
+    place.pops[0].employment[building] = employment;
+    let named = population::Population::default();
+    let before = place.clone();
+    assert!(
+        place_deaths::remove(
+            &rules,
+            &mut place,
+            0,
+            &named,
+            population::Sex::Man,
+            population::Stage::Adult,
+            Some(place_deaths::CausePool::Disease("smallpox", 1))
+        )
+        .is_ok()
+    );
+    assert_eq!(place.pops[0].workers, 1);
+    assert_eq!(place.pops[0].cells.men.adults, 1);
+    assert_eq!(
+        place.buildings[building].employment[0].sex_jobs["peasant_labour"].men,
+        1
+    );
+    assert_eq!(
+        place.pops[0].employment[building],
+        place.buildings[building].employment[0]
+    );
+    assert_eq!(
+        place.pops[0].disease_state.diseases["smallpox"].cells[cell].infected,
+        0
+    );
+    assert_eq!(place.pops[0].disease_state.plague[cell].susceptible, 1);
+    let after = place.clone();
+    assert!(
+        place_deaths::remove(
+            &rules,
+            &mut place,
+            0,
+            &named,
+            population::Sex::Man,
+            population::Stage::Adult,
+            Some(place_deaths::CausePool::Disease("smallpox", 1))
+        )
+        .is_err()
+    );
+    assert_eq!(place, after);
+    assert_ne!(place, before);
+    let mut genetic = before;
+    let mut memberships =
+        std::array::from_fn(|_| population::Memberships::new(0, vec![vec![0, 0, 0, 0]]).unwrap());
+    memberships[cell] = population::Memberships::new(2, vec![vec![1, 0, 0, 1]]).unwrap();
+    genetic.pops[0].condition_states =
+        Some(conditions::ConditionStates::new(vec!["pku_mark".into()], memberships).unwrap());
+    place_deaths::remove(
+        &rules,
+        &mut genetic,
+        0,
+        &named,
+        population::Sex::Man,
+        population::Stage::Adult,
+        Some(place_deaths::CausePool::Condition("pku_mark", 3)),
+    )
+    .unwrap();
+    assert_eq!(
+        genetic.pops[0]
+            .condition_states
+            .as_ref()
+            .unwrap()
+            .cell(cell)
+            .unwrap()
+            .states()
+            .next()
+            .unwrap(),
+        &[1, 0, 0, 0]
+    );
+    let mut accident = genetic.clone();
+    let jobs = place_ageing::rosters(&rules, &accident, 0).unwrap();
+    assert!(accident.pops[0].employment_allocations[0].reconcile(&jobs[0]));
+    let allocation = accident.pops[0].employment_allocations[0].clone();
+    let job = population::EmploymentChoice::Job {
+        building: u32::try_from(building).unwrap(),
+        job: "peasant_labour".into(),
+    };
+    place_deaths::remove_from_job(&rules, &mut accident, 0, &named, population::Sex::Man, &job)
+        .unwrap();
+    assert_eq!(accident.pops[0].employment_allocations[0], allocation);
+    assert_eq!(accident.buildings[building].employment[0].workers, 0);
+    let after = accident.clone();
+    assert!(
+        place_deaths::remove_from_job(&rules, &mut accident, 0, &named, population::Sex::Man, &job)
+            .is_err()
+    );
+    assert_eq!(accident, after);
+}
+
+#[test]
+// Replaces the removed monthly pending-death/floor witness: the named cell is
+// excluded from each real removal and a second removal rolls back.
+fn death_leaves_the_named_cell_and_removes_the_selected_childhood_mark() {
+    let rules = herd_rules();
+    let mut place = place(&rules, 1);
+    place.pops[0].cells = population::Population::default();
+    place.pops[0].cells.men.infants = 2;
+    place.pops[0].cells.men.marked_infants = 1;
+    place.pops[0].workers = 0;
+    place.pops[0].dependents = 2;
+    let cell = deaths::DeathPlans::index(population::Sex::Man, population::Stage::Infant);
+    let mut cells = std::array::from_fn(|_| disease::DiseaseCell::default());
+    cells[cell] = disease::DiseaseCell::new(1, 0, 0);
+    place.pops[0].disease_state.diseases.insert(
+        "smallpox".into(),
+        disease::DiseaseTrack {
+            introduction_ppm: 0,
+            cells,
+        },
+    );
+    place.pops[0].disease_state.plague[cell] = disease::PlagueCell::new(1, 0, 0, 0);
+    let mut memberships =
+        std::array::from_fn(|_| population::Memberships::new(0, vec![vec![0, 0, 0, 0]]).unwrap());
+    memberships[cell] = population::Memberships::new(1, vec![vec![0, 1, 0, 0]]).unwrap();
+    place.pops[0].condition_states =
+        Some(conditions::ConditionStates::new(vec!["pku_mark".into()], memberships).unwrap());
+    let mut named = population::Population::default();
+    named.men.infants = 1;
+    place_deaths::remove(
+        &rules,
+        &mut place,
+        0,
+        &named,
+        population::Sex::Man,
+        population::Stage::Infant,
+        None,
+    )
+    .unwrap();
+    assert_eq!(place.pops[0].cells, named);
+    assert_eq!(place.pops[0].dependents, 1);
+    let before = place.clone();
+    assert!(
+        place_deaths::remove(
+            &rules,
+            &mut place,
+            0,
+            &named,
+            population::Sex::Man,
+            population::Stage::Infant,
+            None
+        )
+        .is_err()
+    );
+    assert_eq!(place, before);
+}
+
+#[test]
+fn steady_death_expectations_use_anonymous_cells_and_cause_order() {
+    let mut rules = herd_rules();
+    rules.causes = deaths::Causes::parse(include_str!("../../../assets/game/causes.toml")).unwrap();
+    let mut place = place(&rules, 1);
+    place.pops[0].cells = population::Population::default();
+    place.pops[0].cells.men.elders = 11;
+    place.pops[0].cells.women.children = 4;
+    place.pops[0].workers = 0;
+    place.pops[0].dependents = 15;
+    place.pops[0].consumption.necessities_pm = 1000;
+    place.pops[0].consumption.satisfaction = 0;
+    let mut named = population::Population::default();
+    named.men.elders = 1;
+    named.women.children = 1;
+    let plan = place_steady::expectations(&rules, &place, &[named.clone()]).unwrap();
+    let age = rules
+        .causes
+        .cause
+        .iter()
+        .position(|c| c.id == "age")
+        .unwrap();
+    let accident = rules
+        .causes
+        .cause
+        .iter()
+        .position(|c| c.id == "accident")
+        .unwrap();
+    let cold = rules
+        .causes
+        .cause
+        .iter()
+        .position(|c| c.id == "cold")
+        .unwrap();
+    let elder = deaths::DeathPlans::index(population::Sex::Man, population::Stage::Elder);
+    let child = deaths::DeathPlans::index(population::Sex::Woman, population::Stage::Child);
+    assert_eq!(
+        plan[0][elder][age],
+        num_rational::BigRational::new(30_000.into(), 73.into())
+    );
+    assert_eq!(
+        plan[0][child][accident],
+        num_rational::BigRational::new(360.into(), 73.into())
+    );
+    assert_eq!(
+        plan[0][elder][cold],
+        num_rational::BigRational::from_integer(0.into())
+    );
+    assert!(place_steady::expectations(&rules, &place, &[]).is_err());
+    place.pops[0].cells.men.adults = 2;
+    place.pops[0].workers = 2;
+    place.trade.jobs.push(Job {
+        number: 1,
+        pop: 0,
+        kind: JobKind::Build {
+            vehicle: 0,
+            trip: None,
+        },
+        made: 0,
+        need_goods: vec![],
+        need_animals: vec![],
+        stock: vec![],
+        animals: vec![],
+        fleece: BTreeMap::new(),
+        hands: Some(Hands {
+            pop: 0,
+            count: 1,
+            by_building: vec![],
+            rows: vec![away::AwayRow {
+                building: None,
+                job: None,
+                sex: population::Sex::Man,
+                count: 1,
+                flagged: 0,
+                disease: BTreeMap::new(),
+                conditions: BTreeMap::new(),
+                plague: [1, 0, 0, 0],
+            }],
+            started: 0,
+            done: 1,
+            paid: vec![],
+        }),
+        given_up: None,
+    });
+    let plan = place_steady::expectations(&rules, &place, &[named]).unwrap();
+    let adult = deaths::DeathPlans::index(population::Sex::Man, population::Stage::Adult);
+    assert_eq!(
+        plan[0][adult][accident],
+        num_rational::BigRational::new(60.into(), 73.into())
+    );
+}
+
+#[test]
+fn condition_death_expectations_use_affected_cells_and_elder_rates() {
+    let mut rules = herd_rules();
+    rules.causes = deaths::Causes::parse(include_str!("../../../assets/game/causes.toml")).unwrap();
+    rules.diseases =
+        disease_data::Diseases::parse(include_str!("../../../assets/game/diseases.toml")).unwrap();
+    let mut place = place(&rules, 1);
+    place.pops[0].cells = population::Population::default();
+    place.pops[0].cells.men.elders = 10;
+    place.pops[0].workers = 0;
+    place.pops[0].dependents = 10;
+    let elder = deaths::DeathPlans::index(population::Sex::Man, population::Stage::Elder);
+    let mut memberships = std::array::from_fn(|_| {
+        population::Memberships::new(0, vec![vec![0, 0], vec![0, 0], vec![0, 0], vec![0, 0, 0]])
+            .unwrap()
+    });
+    memberships[elder] =
+        population::Memberships::new(10, vec![vec![8, 2], vec![7, 3], vec![9, 1], vec![9, 0, 1]])
+            .unwrap();
+    place.pops[0].condition_states = Some(
+        conditions::ConditionStates::new(
+            vec![
+                "bleeder".into(),
+                "cancer".into(),
+                "cystic_fibrosis".into(),
+                "haemochromatosis".into(),
+            ],
+            memberships,
+        )
+        .unwrap(),
+    );
+    let result =
+        place_steady::expectations(&rules, &place, &[population::Population::default()]).unwrap();
+    for (id, expected) in [
+        ("haemophilia", 16_000),
+        ("cancer", 300_000),
+        ("cystic_fibrosis", 60_000),
+        ("haemochromatosis", 20_000),
+    ] {
+        let cause = rules.causes.cause.iter().position(|c| c.id == id).unwrap();
+        assert_eq!(
+            result[0][elder][cause],
+            num_rational::BigRational::new(expected.into(), 73.into())
+        );
+    }
+    place.pops[0].cells.men.elders = 9;
+    assert!(
+        place_steady::expectations(&rules, &place, &[population::Population::default()]).is_err()
+    );
+}
+
+#[test]
+fn infection_snapshot_uses_anonymous_home_pressure_and_does_not_mutate() {
+    use num_rational::BigRational;
+    let mut rules = herd_rules();
+    rules.diseases =
+        disease_data::Diseases::parse(include_str!("../../../assets/game/diseases.toml")).unwrap();
+    rules.diseases.disease.retain(|row| row.id == "pneumonia");
+    let mut place = place(&rules, 1);
+    place.pops[0].cells = population::Population::default();
+    place.pops[0].cells.men.adults = 110;
+    place.pops[0].workers = 110;
+    place.pops[0].dependents = 0;
+    let cell = deaths::DeathPlans::index(population::Sex::Man, population::Stage::Adult);
+    let mut cells = std::array::from_fn(|_| disease::DiseaseCell::default());
+    cells[cell] = disease::DiseaseCell::new(90, 10, 0);
+    place.pops[0].disease_state.diseases.insert(
+        "pneumonia".into(),
+        disease::DiseaseTrack {
+            introduction_ppm: 0,
+            cells,
+        },
+    );
+    let mut named = population::Population::default();
+    named.men.adults = 10;
+    let before = place.clone();
+    let plan = place_disease::snapshot(
+        &rules,
+        &place,
+        &[named.clone()],
+        1,
+        &[1000],
+        &BTreeMap::new(),
+    )
+    .unwrap();
+    let entry = plan
+        .iter()
+        .find(|entry| entry.cell == cell && entry.disease == "pneumonia")
+        .unwrap();
+    assert_eq!(
+        entry.flows.infections,
+        BigRational::new(27.into(), 25.into())
+    );
+    assert_eq!(
+        entry.flows.recoveries,
+        BigRational::new(17.into(), 30.into())
+    );
+    assert_eq!(entry.deaths, BigRational::new(1.into(), 10.into()));
+    assert_eq!(place, before);
+    let imports = BTreeMap::from([("pneumonia".into(), BigRational::from_integer(10.into()))]);
+    let imported =
+        place_disease::snapshot(&rules, &place, &[named.clone()], 1, &[1000], &imports).unwrap();
+    assert_eq!(
+        imported
+            .iter()
+            .find(|entry| entry.cell == cell)
+            .unwrap()
+            .flows
+            .infections,
+        BigRational::new(54.into(), 25.into())
+    );
+    place.pops[0].cells.men.adults = 10;
+    place.pops[0].workers = 10;
+    place.pops[0]
+        .disease_state
+        .diseases
+        .get_mut("pneumonia")
+        .unwrap()
+        .cells[cell] = disease::DiseaseCell::default();
+    let empty = place_disease::snapshot(&rules, &place, &[named], 1, &[1000], &imports).unwrap();
+    assert_eq!(
+        empty
+            .iter()
+            .find(|entry| entry.cell == cell)
+            .unwrap()
+            .flows
+            .infections,
+        BigRational::from_integer(0.into())
+    );
+}
+
+#[test]
+fn infection_snapshot_plague_forms_share_susceptible_people() {
+    use num_rational::BigRational;
+    let mut rules = herd_rules();
+    rules.diseases =
+        disease_data::Diseases::parse(include_str!("../../../assets/game/diseases.toml")).unwrap();
+    rules
+        .diseases
+        .disease
+        .retain(|row| row.id.starts_with("plague_"));
+    let mut place = place(&rules, 1);
+    place.pops[0].cells = population::Population::default();
+    place.pops[0].cells.men.adults = 10;
+    place.pops[0].workers = 10;
+    place.pops[0].dependents = 0;
+    let cell = deaths::DeathPlans::index(population::Sex::Man, population::Stage::Adult);
+    place.pops[0].disease_state.plague[cell] = disease::PlagueCell::new(7, 1, 2, 0);
+    let plan = place_disease::snapshot(
+        &rules,
+        &place,
+        &[population::Population::default()],
+        1,
+        &[1000],
+        &BTreeMap::new(),
+    )
+    .unwrap();
+    let entries: Vec<_> = plan.iter().filter(|entry| entry.cell == cell).collect();
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| entry.disease.as_str())
+            .collect::<Vec<_>>(),
+        ["plague_bubonic", "plague_pneumonic"]
+    );
+    assert_eq!(
+        entries[0].flows.infections,
+        BigRational::new(63.into(), 1250.into())
+    );
+    assert_eq!(
+        entries[1].flows.infections,
+        BigRational::new(1183.into(), 1500.into())
+    );
+}
+
+#[test]
+fn disability_moves_fixed_disease_membership_and_releases_a_job() {
+    let rules = demography_fixture_rules();
+    let mut place = place(&rules, 1);
+    place.pops[0].cells = population::Population::default();
+    place.pops[0].cells.men.adults = 2;
+    place.pops[0].workers = 2;
+    place.pops[0].dependents = 0;
+    let adult = deaths::DeathPlans::index(population::Sex::Man, population::Stage::Adult);
+    let disabled = deaths::DeathPlans::index(population::Sex::Man, population::Stage::Disabled);
+    place.pops[0].cell_weights.cells[adult] = weight::Weight::new(800_000);
+    let mut cells = std::array::from_fn(|_| disease::DiseaseCell::default());
+    cells[adult] = disease::DiseaseCell::new(1, 1, 0);
+    place.pops[0].disease_state.diseases.insert(
+        "smallpox".into(),
+        disease::DiseaseTrack {
+            introduction_ppm: 0,
+            cells,
+        },
+    );
+    place.pops[0].disease_state.plague[adult] = disease::PlagueCell::new(2, 0, 0, 0);
+    let mut memberships =
+        std::array::from_fn(|_| population::Memberships::new(0, vec![vec![0, 0, 0, 0]]).unwrap());
+    memberships[adult] = population::Memberships::new(2, vec![vec![2, 0, 0, 0]]).unwrap();
+    place.pops[0].condition_states =
+        Some(conditions::ConditionStates::new(vec!["pku_mark".into()], memberships).unwrap());
+    let building = add_building(&rules, &mut place, "farm", 1);
+    place.buildings[building].method_levels = vec![1, 0, 0, 0];
+    let employment = Employment {
+        workers: 2,
+        jobs: BTreeMap::from([("peasant_labour".into(), 2)]),
+        sex_jobs: BTreeMap::from([("peasant_labour".into(), SexCounts { men: 2, women: 0 })]),
+    };
+    place.buildings[building].employment[0] = employment.clone();
+    place.pops[0].employment[building] = employment;
+    let named = population::Population::default();
+    place_disability::move_adult(
+        &rules,
+        &mut place,
+        0,
+        &named,
+        population::Sex::Man,
+        Some(place_deaths::CausePool::Disease("smallpox", 1)),
+    )
+    .unwrap();
+    assert_eq!((place.pops[0].workers, place.pops[0].dependents), (1, 1));
+    assert_eq!(
+        place.pops[0].disease_state.diseases["smallpox"].cells[disabled].infected,
+        1
+    );
+    assert_eq!(place.pops[0].disease_state.plague[disabled].susceptible, 1);
+    assert_eq!(place.pops[0].cell_weights.cells[disabled].value(), 800_000);
+    assert_eq!(place.buildings[building].employment[0].workers, 1);
+    assert_eq!(
+        place.pops[0].employment[building],
+        place.buildings[building].employment[0]
+    );
+    let before = place.clone();
+    assert!(
+        place_disability::move_adult(
+            &rules,
+            &mut place,
+            0,
+            &named,
+            population::Sex::Man,
+            Some(place_deaths::CausePool::Disease("smallpox", 1))
+        )
+        .is_err()
+    );
+    assert_eq!(place, before);
+    let jobs = place_ageing::rosters(&rules, &place, 0).unwrap();
+    assert!(place.pops[0].employment_allocations[0].reconcile(&jobs[0]));
+    let carry = place.pops[0].employment_allocations[0].clone();
+    let job = population::EmploymentChoice::Job {
+        building: u32::try_from(building).unwrap(),
+        job: "peasant_labour".into(),
+    };
+    place_disability::move_adult_from_job(
+        &rules,
+        &mut place,
+        0,
+        &named,
+        population::Sex::Man,
+        &job,
+    )
+    .unwrap();
+    assert_eq!(place.pops[0].employment_allocations[0], carry);
+    assert_eq!((place.pops[0].workers, place.pops[0].dependents), (0, 2));
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The case checks named, repeated, PKU, and rejected selections."
+)]
+fn child_disability_marks_only_anonymous_people_and_preserves_memberships() {
+    let rules = herd_rules();
+    let mut place = place(&rules, 1);
+    place.pops[0].cells = population::Population::default();
+    place.pops[0].cells.women.children = 2;
+    place.pops[0].workers = 0;
+    place.pops[0].dependents = 2;
+    let cell = deaths::DeathPlans::index(population::Sex::Woman, population::Stage::Child);
+    let mut cells = std::array::from_fn(|_| disease::DiseaseCell::default());
+    cells[cell] = disease::DiseaseCell::new(0, 0, 1);
+    place.pops[0].disease_state.diseases.insert(
+        "smallpox".into(),
+        disease::DiseaseTrack {
+            introduction_ppm: 0,
+            cells,
+        },
+    );
+    place.pops[0].disease_state.plague[cell] = disease::PlagueCell::new(1, 0, 0, 0);
+    let mut memberships =
+        std::array::from_fn(|_| population::Memberships::new(0, vec![vec![0, 0, 0, 0]]).unwrap());
+    memberships[cell] = population::Memberships::new(1, vec![vec![1, 0, 0, 0]]).unwrap();
+    place.pops[0].condition_states =
+        Some(conditions::ConditionStates::new(vec!["pku_mark".into()], memberships).unwrap());
+    let mut named = population::Population::default();
+    named.women.children = 1;
+    place_disability::mark_child(
+        &mut place,
+        0,
+        &named,
+        population::Sex::Woman,
+        population::Stage::Child,
+        Some(place_deaths::CausePool::Disease("smallpox", 2)),
+    )
+    .unwrap();
+    assert_eq!(
+        (
+            place.pops[0].cells.women.children,
+            place.pops[0].cells.women.marked_children
+        ),
+        (2, 1)
+    );
+    assert_eq!(
+        place.pops[0].disease_state.diseases["smallpox"].cells[cell].immune,
+        1
+    );
+    assert_eq!(
+        place.pops[0]
+            .condition_states
+            .as_ref()
+            .unwrap()
+            .cell(cell)
+            .unwrap()
+            .states()
+            .next()
+            .unwrap(),
+        &[0, 1, 0, 0]
+    );
+    place_disability::mark_child(
+        &mut place,
+        0,
+        &named,
+        population::Sex::Woman,
+        population::Stage::Child,
+        Some(place_deaths::CausePool::Disease("smallpox", 2)),
+    )
+    .unwrap();
+    assert_eq!(place.pops[0].cells.women.marked_children, 1);
+    let mut pku_place = place.clone();
+    let mut pku_states =
+        std::array::from_fn(|_| population::Memberships::new(0, vec![vec![0, 0, 0, 0]]).unwrap());
+    pku_states[cell] = population::Memberships::new(1, vec![vec![0, 0, 1, 0]]).unwrap();
+    pku_place.pops[0].condition_states =
+        Some(conditions::ConditionStates::new(vec!["pku_mark".into()], pku_states).unwrap());
+    place_disability::mark_child(
+        &mut pku_place,
+        0,
+        &named,
+        population::Sex::Woman,
+        population::Stage::Child,
+        Some(place_deaths::CausePool::Disease("smallpox", 2)),
+    )
+    .unwrap();
+    assert_eq!(pku_place.pops[0].cells.women.marked_children, 1);
+    assert_eq!(
+        pku_place.pops[0]
+            .condition_states
+            .as_ref()
+            .unwrap()
+            .cell(cell)
+            .unwrap()
+            .states()
+            .next()
+            .unwrap(),
+        &[0, 0, 1, 0]
+    );
+    let before = place.clone();
+    assert!(
+        place_disability::mark_child(
+            &mut place,
+            0,
+            &named,
+            population::Sex::Woman,
+            population::Stage::Child,
+            Some(place_deaths::CausePool::Disease("smallpox", 1))
+        )
+        .is_err()
+    );
+    assert_eq!(place, before);
+}
+
+#[test]
+fn daily_disease_commit_splits_disabled_survivors_before_recovery() {
+    let mut rules = demography_fixture_rules();
+    rules.diseases =
+        disease_data::Diseases::parse(include_str!("../../../assets/game/diseases.toml")).unwrap();
+    rules.diseases.disease.retain(|row| row.id == "leprosy");
+    let row = &mut rules.diseases.disease[0];
+    row.duration_days_milli = 1000;
+    row.fatal_pm = [0; 4];
+    row.disability_pm = 500;
+    let mut place = place(&rules, 1);
+    place.pops[0].cells = population::Population::default();
+    place.pops[0].cells.men.adults = 10;
+    place.pops[0].workers = 10;
+    place.pops[0].dependents = 0;
+    let adult = deaths::DeathPlans::index(population::Sex::Man, population::Stage::Adult);
+    let disabled = deaths::DeathPlans::index(population::Sex::Man, population::Stage::Disabled);
+    let mut cells = std::array::from_fn(|_| disease::DiseaseCell::default());
+    cells[adult] = disease::DiseaseCell::new(0, 10, 0);
+    place.pops[0].disease_state.diseases.insert(
+        "leprosy".into(),
+        disease::DiseaseTrack {
+            introduction_ppm: 0,
+            cells,
+        },
+    );
+    place.pops[0].disease_state.plague[adult] = disease::PlagueCell::new(10, 0, 0, 0);
+    let mut memberships =
+        std::array::from_fn(|_| population::Memberships::new(0, vec![vec![0, 0, 0, 0]]).unwrap());
+    memberships[adult] = population::Memberships::new(10, vec![vec![10, 0, 0, 0]]).unwrap();
+    place.pops[0].condition_states =
+        Some(conditions::ConditionStates::new(vec!["pku_mark".into()], memberships).unwrap());
+    let building = add_building(&rules, &mut place, "farm", 1);
+    place.buildings[building].method_levels = vec![1, 0, 0, 0];
+    let employment = Employment {
+        workers: 10,
+        jobs: BTreeMap::from([("peasant_labour".into(), 10)]),
+        sex_jobs: BTreeMap::from([("peasant_labour".into(), SexCounts { men: 10, women: 0 })]),
+    };
+    place.buildings[building].employment[0] = employment.clone();
+    place.pops[0].employment[building] = employment;
+    let named = population::Population::default();
+    let plans =
+        place_disease::apply(&rules, &mut place, &[named], 1, &[1000], &BTreeMap::new()).unwrap();
+    assert_eq!(
+        plans.iter().find(|plan| plan.cell == adult).unwrap().deaths,
+        num_rational::BigRational::from_integer(0.into())
+    );
+    assert_eq!((place.pops[0].workers, place.pops[0].dependents), (5, 5));
+    assert_eq!(
+        place.pops[0].disease_state.diseases["leprosy"].cells[adult].susceptible,
+        5
+    );
+    assert_eq!(
+        place.pops[0].disease_state.diseases["leprosy"].cells[disabled].susceptible,
+        5
+    );
+    assert_eq!(
+        place.pops[0].disease_state.diseases["leprosy"].cells[disabled].infected,
+        0
+    );
+    assert_eq!(place.buildings[building].employment[0].workers, 5);
+}
+
+#[test]
+fn daily_disease_commit_updates_introduction_from_whole_infections_and_rolls_back() {
+    let mut rules = herd_rules();
+    rules.diseases =
+        disease_data::Diseases::parse(include_str!("../../../assets/game/diseases.toml")).unwrap();
+    rules.diseases.disease.retain(|row| row.id == "pneumonia");
+    let mut place = place(&rules, 1);
+    place.pops[0].cells = population::Population::default();
+    place.pops[0].cells.men.adults = 100;
+    place.pops[0].workers = 100;
+    place.pops[0].dependents = 0;
+    let cell = deaths::DeathPlans::index(population::Sex::Man, population::Stage::Adult);
+    let mut cells = std::array::from_fn(|_| disease::DiseaseCell::default());
+    cells[cell] = disease::DiseaseCell::new(90, 10, 0);
+    place.pops[0].disease_state.diseases.insert(
+        "pneumonia".into(),
+        disease::DiseaseTrack {
+            introduction_ppm: 0,
+            cells,
+        },
+    );
+    place.pops[0].cold_state.cold_day = num_rational::BigRational::new(1.into(), 2.into());
+    let named = population::Population::default();
+    let before = place.clone();
+    assert!(
+        place_disease::apply(
+            &rules,
+            &mut place,
+            std::slice::from_ref(&named),
+            1,
+            &[],
+            &BTreeMap::new()
+        )
+        .is_err()
+    );
+    assert_eq!(place, before);
+    place_disease::apply(&rules, &mut place, &[named], 1, &[1000], &BTreeMap::new()).unwrap();
+    let track = &place.pops[0].disease_state.diseases["pneumonia"];
+    assert_eq!(
+        (track.cells[cell].susceptible, track.cells[cell].infected),
+        (89, 11)
+    );
+    assert_eq!(track.introduction_ppm, 20_000);
+    assert_eq!(
+        place.pops[0].cold_state.cold_day,
+        num_rational::BigRational::from_integer(0.into())
+    );
+}
+
+#[test]
+fn daily_plague_commit_splits_whole_bubonic_survivors() {
+    let mut rules = herd_rules();
+    rules.diseases =
+        disease_data::Diseases::parse(include_str!("../../../assets/game/diseases.toml")).unwrap();
+    rules
+        .diseases
+        .disease
+        .retain(|row| row.id.starts_with("plague_"));
+    rules.diseases.disease[0].duration_days_milli = 1000;
+    rules.diseases.disease[0].fatal_pm = [0; 4];
+    let mut place = place(&rules, 1);
+    place.pops[0].cells = population::Population::default();
+    place.pops[0].cells.men.adults = 10;
+    place.pops[0].workers = 10;
+    place.pops[0].dependents = 0;
+    let cell = deaths::DeathPlans::index(population::Sex::Man, population::Stage::Adult);
+    place.pops[0].disease_state.plague[cell] = disease::PlagueCell::new(0, 10, 0, 0);
+    place_disease::apply(
+        &rules,
+        &mut place,
+        &[population::Population::default()],
+        1,
+        &[1000],
+        &BTreeMap::new(),
+    )
+    .unwrap();
+    let plague = &place.pops[0].disease_state.plague[cell];
+    assert_eq!((plague.bubonic, plague.pneumonic, plague.immune), (0, 1, 9));
+}
+
+#[test]
+fn daily_disease_commit_marks_distinct_child_survivors_and_keeps_named_child() {
+    let mut rules = herd_rules();
+    rules.diseases =
+        disease_data::Diseases::parse(include_str!("../../../assets/game/diseases.toml")).unwrap();
+    rules.diseases.disease.retain(|row| row.id == "smallpox");
+    let row = &mut rules.diseases.disease[0];
+    row.duration_days_milli = 1000;
+    row.fatal_pm = [0; 4];
+    row.disability_pm = 1000;
+    let mut place = place(&rules, 1);
+    place.pops[0].cells = population::Population::default();
+    place.pops[0].cells.women.children = 3;
+    place.pops[0].cells.women.marked_children = 1;
+    place.pops[0].workers = 0;
+    place.pops[0].dependents = 3;
+    let cell = deaths::DeathPlans::index(population::Sex::Woman, population::Stage::Child);
+    let mut cells = std::array::from_fn(|_| disease::DiseaseCell::default());
+    cells[cell] = disease::DiseaseCell::new(0, 2, 0);
+    place.pops[0].disease_state.diseases.insert(
+        "smallpox".into(),
+        disease::DiseaseTrack {
+            introduction_ppm: 0,
+            cells,
+        },
+    );
+    place.pops[0].disease_state.plague[cell] = disease::PlagueCell::new(2, 0, 0, 0);
+    let mut memberships =
+        std::array::from_fn(|_| population::Memberships::new(0, vec![vec![0, 0, 0, 0]]).unwrap());
+    memberships[cell] = population::Memberships::new(2, vec![vec![1, 1, 0, 0]]).unwrap();
+    place.pops[0].condition_states =
+        Some(conditions::ConditionStates::new(vec!["pku_mark".into()], memberships).unwrap());
+    let mut named = population::Population::default();
+    named.women.children = 1;
+    place_disease::apply(&rules, &mut place, &[named], 1, &[1000], &BTreeMap::new()).unwrap();
+    assert_eq!(
+        (
+            place.pops[0].cells.women.children,
+            place.pops[0].cells.women.marked_children
+        ),
+        (3, 2)
+    );
+    let disease = &place.pops[0].disease_state.diseases["smallpox"].cells[cell];
+    assert_eq!((disease.infected, disease.immune), (0, 2));
+}
+#[test]
+fn two_diseases_cannot_disable_the_same_person_twice() {
+    let mut rules = herd_rules();
+    rules.diseases =
+        disease_data::Diseases::parse(include_str!("../../../assets/game/diseases.toml")).unwrap();
+    rules
+        .diseases
+        .disease
+        .retain(|row| row.id == "smallpox" || row.id == "measles");
+    for row in &mut rules.diseases.disease {
+        row.duration_days_milli = 1000;
+        row.fatal_pm = [0; 4];
+        row.disability_pm = 1000;
+    }
+    let mut place = place(&rules, 1);
+    place.pops[0].cells = population::Population::default();
+    place.pops[0].cells.men.adults = 1;
+    place.pops[0].workers = 1;
+    place.pops[0].dependents = 0;
+    let adult = deaths::DeathPlans::index(population::Sex::Man, population::Stage::Adult);
+    let disabled = deaths::DeathPlans::index(population::Sex::Man, population::Stage::Disabled);
+    for id in ["smallpox", "measles"] {
+        let mut cells = std::array::from_fn(|_| disease::DiseaseCell::default());
+        cells[adult] = disease::DiseaseCell::new(0, 1, 0);
+        place.pops[0].disease_state.diseases.insert(
+            id.into(),
+            disease::DiseaseTrack {
+                introduction_ppm: 0,
+                cells,
+            },
+        );
+    }
+    place.pops[0].disease_state.plague[adult] = disease::PlagueCell::new(1, 0, 0, 0);
+    let mut memberships =
+        std::array::from_fn(|_| population::Memberships::new(0, vec![vec![0, 0, 0, 0]]).unwrap());
+    memberships[adult] = population::Memberships::new(1, vec![vec![1, 0, 0, 0]]).unwrap();
+    place.pops[0].condition_states =
+        Some(conditions::ConditionStates::new(vec!["pku_mark".into()], memberships).unwrap());
+    place_disease::apply(
+        &rules,
+        &mut place,
+        &[population::Population::default()],
+        1,
+        &[1000],
+        &BTreeMap::new(),
+    )
+    .unwrap();
+    assert_eq!((place.pops[0].workers, place.pops[0].dependents), (0, 1));
+    let first = &place.pops[0].disease_state.diseases["smallpox"].cells[disabled];
+    let second = &place.pops[0].disease_state.diseases["measles"].cells[disabled];
+    assert_eq!((first.infected, first.immune), (0, 1));
+    assert_eq!((second.infected, second.immune), (1, 0));
+}
+
+#[test]
+fn disease_imports_use_distance_sea_access_and_one_link_per_pair() {
+    use num_rational::BigRational;
+    let mut rules = herd_rules();
+    rules.diseases =
+        disease_data::Diseases::parse(include_str!("../../../assets/game/diseases.toml")).unwrap();
+    rules
+        .diseases
+        .disease
+        .retain(|row| matches!(row.id.as_str(), "smallpox" | "influenza" | "pneumonia"));
+    let mut first = place(&rules, 1);
+    first.id = "a".into();
+    let mut state = state_of(first.clone());
+    let cell = deaths::DeathPlans::index(population::Sex::Man, population::Stage::Adult);
+    for (id, infected) in [("b", 100), ("c", 200), ("d", 300)] {
+        let mut other = first.clone();
+        other.id = id.into();
+        for disease in ["smallpox", "influenza", "pneumonia"] {
+            let mut cells = std::array::from_fn(|_| disease::DiseaseCell::default());
+            cells[cell] = disease::DiseaseCell::new(0, infected, 0);
+            other.pops[0].disease_state.diseases.insert(
+                disease.into(),
+                disease::DiseaseTrack {
+                    introduction_ppm: 0,
+                    cells,
+                },
+            );
+        }
+        state.places.push(other);
+    }
+    let neighbours = vec![
+        NearbyPlace {
+            id: "b".into(),
+            distance_m: 30_001,
+        },
+        NearbyPlace {
+            id: "b".into(),
+            distance_m: 30_000,
+        },
+        NearbyPlace {
+            id: "c".into(),
+            distance_m: 250_000,
+        },
+        NearbyPlace {
+            id: "d".into(),
+            distance_m: 200_001,
+        },
+    ];
+    let seas = vec![
+        NearbyPlace {
+            id: "b".into(),
+            distance_m: 20_000,
+        },
+        NearbyPlace {
+            id: "c".into(),
+            distance_m: 200_000,
+        },
+        NearbyPlace {
+            id: "d".into(),
+            distance_m: 200_001,
+        },
+    ];
+    let mut land: BTreeMap<_, _> = ["a", "b", "c", "d"]
+        .into_iter()
+        .map(|id| {
+            (
+                id.to_owned(),
+                LandCounts {
+                    sea: 1,
+                    ..LandCounts::default()
+                },
+            )
+        })
+        .collect();
+    let imports = place_disease::imports(&rules, &state, "a", &neighbours, &seas, &land).unwrap();
+    assert_eq!(imports["smallpox"], BigRational::new(3.into(), 2.into()));
+    assert_eq!(imports["influenza"], BigRational::from_integer(2.into()));
+    assert_eq!(imports["pneumonia"], BigRational::from_integer(0.into()));
+    land.get_mut("a").unwrap().sea = 0;
+    let inland = place_disease::imports(&rules, &state, "a", &neighbours, &seas, &land).unwrap();
+    assert_eq!(inland["smallpox"], BigRational::new(1.into(), 2.into()));
+}
+
+#[test]
+fn seeded_reintroduction_uses_live_susceptibles_and_counts_for_introduction() {
+    let mut rules = herd_rules();
+    rules.diseases =
+        disease_data::Diseases::parse(include_str!("../../../assets/game/diseases.toml")).unwrap();
+    rules.diseases.disease.retain(|row| row.id == "influenza");
+    let mut place = place(&rules, 1);
+    place.pops[0].cells = population::Population::default();
+    place.pops[0].cells.men.adults = 3;
+    place.pops[0].cells.women.adults = 7;
+    place.pops[0].workers = 10;
+    place.pops[0].dependents = 0;
+    let man = deaths::DeathPlans::index(population::Sex::Man, population::Stage::Adult);
+    let woman = deaths::DeathPlans::index(population::Sex::Woman, population::Stage::Adult);
+    let mut cells = std::array::from_fn(|_| disease::DiseaseCell::default());
+    cells[man] = disease::DiseaseCell::new(3, 0, 0);
+    cells[woman] = disease::DiseaseCell::new(7, 0, 0);
+    place.pops[0].disease_state.diseases.insert(
+        "influenza".into(),
+        disease::DiseaseTrack {
+            introduction_ppm: 0,
+            cells,
+        },
+    );
+    let when = GameTime::from_date(at(2, 12)).unwrap();
+    let name = format!("disease.reintroduction:{}:influenza", place.id);
+    let seed = (0..10_000)
+        .find(|seed| ck_sim::Stream::new(*seed, &name, when).below(730).unwrap() == 0)
+        .unwrap();
+    let mut stream = ck_sim::Stream::new(seed, &name, when);
+    assert_eq!(stream.below(730).unwrap(), 0);
+    let chosen = if stream.below(10).unwrap() < 3 {
+        man
+    } else {
+        woman
+    };
+    let original = place.clone();
+    let options = place_disease::Reintroduction {
+        seed,
+        when,
+        sea_access: false,
+    };
+    let plans = place_disease::apply_with_reintroduction(
+        &rules,
+        &mut place,
+        &[population::Population::default()],
+        1,
+        &[1000],
+        &BTreeMap::new(),
+        &options,
+    )
+    .unwrap();
+    let track = &place.pops[0].disease_state.diseases["influenza"];
+    assert_eq!(track.cells[chosen].infected, 1);
+    assert_eq!(track.introduction_ppm, 200_000);
+    assert!(
+        plans
+            .iter()
+            .all(|plan| plan.deaths == num_rational::BigRational::from_integer(0.into()))
+    );
+    let mut replay = original;
+    place_disease::apply_with_reintroduction(
+        &rules,
+        &mut replay,
+        &[population::Population::default()],
+        1,
+        &[1000],
+        &BTreeMap::new(),
+        &options,
+    )
+    .unwrap();
+    assert_eq!(replay, place);
+}
+
+#[test]
+fn plague_reintroduction_requires_sea_and_selects_the_largest_susceptible_pop() {
+    let mut rules = herd_rules();
+    rules.diseases =
+        disease_data::Diseases::parse(include_str!("../../../assets/game/diseases.toml")).unwrap();
+    rules
+        .diseases
+        .disease
+        .retain(|row| row.id.starts_with("plague_"));
+    rules.diseases.disease[0].reintroduction_years = 1;
+    let mut place = place(&rules, 2);
+    let man = deaths::DeathPlans::index(population::Sex::Man, population::Stage::Adult);
+    let woman = deaths::DeathPlans::index(population::Sex::Woman, population::Stage::Adult);
+    for pop in &mut place.pops {
+        pop.cells = population::Population::default();
+        pop.workers = 0;
+        pop.dependents = 0;
+    }
+    place.pops[0].cells.men.adults = 1;
+    place.pops[0].workers = 1;
+    place.pops[0].disease_state.plague[man] = disease::PlagueCell::new(1, 0, 0, 0);
+    place.pops[1].cells.women.adults = 3;
+    place.pops[1].workers = 3;
+    place.pops[1].disease_state.plague[woman] = disease::PlagueCell::new(3, 0, 0, 0);
+    let when = GameTime::from_date(at(2, 12)).unwrap();
+    let name = format!("disease.reintroduction:{}:plague_bubonic", place.id);
+    let seed = (0..10_000)
+        .find(|seed| ck_sim::Stream::new(*seed, &name, when).below(365).unwrap() == 0)
+        .unwrap();
+    let named = [
+        population::Population::default(),
+        population::Population::default(),
+    ];
+    let mut inland = place.clone();
+    let options = place_disease::Reintroduction {
+        seed,
+        when,
+        sea_access: false,
+    };
+    place_disease::apply_with_reintroduction(
+        &rules,
+        &mut inland,
+        &named,
+        1,
+        &[1000, 1000],
+        &BTreeMap::new(),
+        &options,
+    )
+    .unwrap();
+    assert_eq!(inland.pops[1].disease_state.plague[woman].bubonic, 0);
+    let options = place_disease::Reintroduction {
+        sea_access: true,
+        ..options
+    };
+    place_disease::apply_with_reintroduction(
+        &rules,
+        &mut place,
+        &named,
+        1,
+        &[1000, 1000],
+        &BTreeMap::new(),
+        &options,
+    )
+    .unwrap();
+    assert_eq!(place.pops[0].disease_state.plague[man].bubonic, 0);
+    assert_eq!(place.pops[1].disease_state.plague[woman].bubonic, 1);
+    assert_eq!(place.pops[1].disease_state.plague[woman].pneumonic, 0);
+    assert_eq!(
+        place.pops[1].disease_state.plague_introduction_ppm[0],
+        666_667
+    );
+    inland.pops[0].cells.men.adults = 3;
+    inland.pops[0].workers = 3;
+    inland.pops[0].disease_state.plague[man] = disease::PlagueCell::new(3, 0, 0, 0);
+    place_disease::apply_with_reintroduction(
+        &rules,
+        &mut inland,
+        &named,
+        1,
+        &[1000, 1000],
+        &BTreeMap::new(),
+        &options,
+    )
+    .unwrap();
+    assert_eq!(inland.pops[0].disease_state.plague[man].bubonic, 1);
+    assert_eq!(inland.pops[1].disease_state.plague[woman].bubonic, 0);
+}
+#[test]
+fn daily_disease_world_freezes_import_pressure_before_any_place_changes() {
+    let mut rules = herd_rules();
+    rules.diseases =
+        disease_data::Diseases::parse(include_str!("../../../assets/game/diseases.toml")).unwrap();
+    rules.diseases.disease.retain(|row| row.id == "influenza");
+    let row = &mut rules.diseases.disease[0];
+    row.reintroduction_years = 0;
+    row.duration_days_milli = 1000;
+    row.r0_milli = 100_000;
+    row.fatal_pm = [0; 4];
+    let mut a = place(&rules, 1);
+    a.id = "a".into();
+    let mut b = place(&rules, 1);
+    b.id = "b".into();
+    let cell = deaths::DeathPlans::index(population::Sex::Man, population::Stage::Adult);
+    for (place, people, susceptible, infected) in [(&mut a, 1, 0, 1), (&mut b, 100, 100, 0)] {
+        place.pops[0].cells = population::Population::default();
+        place.pops[0].cells.men.adults = people;
+        place.pops[0].workers = people;
+        place.pops[0].dependents = 0;
+        let mut cells = std::array::from_fn(|_| disease::DiseaseCell::default());
+        cells[cell] = disease::DiseaseCell::new(susceptible, infected, 0);
+        place.pops[0].disease_state.diseases.insert(
+            "influenza".into(),
+            disease::DiseaseTrack {
+                introduction_ppm: 0,
+                cells,
+            },
+        );
+    }
+    let mut state = state_of(a);
+    state.places.push(b);
+    let named = ["a", "b"]
+        .into_iter()
+        .map(|id| (id.to_owned(), vec![population::Population::default()]))
+        .collect();
+    let crowding = ["a", "b"]
+        .into_iter()
+        .map(|id| (id.to_owned(), vec![1000]))
+        .collect();
+    let neighbours = BTreeMap::from([
+        (
+            "a".into(),
+            vec![NearbyPlace {
+                id: "b".into(),
+                distance_m: 1000,
+            }],
+        ),
+        (
+            "b".into(),
+            vec![NearbyPlace {
+                id: "a".into(),
+                distance_m: 1000,
+            }],
+        ),
+    ]);
+    let land = BTreeMap::new();
+    let options = place_disease::WorldInputs {
+        named: &named,
+        crowding_pm: &crowding,
+        neighbours: &neighbours,
+        sea_neighbours: &neighbours,
+        land: &land,
+        seed: 42,
+        when: GameTime::from_date(at(2, 12)).unwrap(),
+        month: 1,
+    };
+    let incomplete = BTreeMap::from([("a".to_owned(), vec![1000])]);
+    let invalid = place_disease::WorldInputs {
+        crowding_pm: &incomplete,
+        ..options
+    };
+    let before = state.clone();
+    assert!(place_disease::apply_world(&rules, &mut state, &invalid).is_err());
+    assert_eq!(state, before);
+    let options = place_disease::WorldInputs {
+        crowding_pm: &crowding,
+        ..invalid
+    };
+    place_disease::apply_world(&rules, &mut state, &options).unwrap();
+    assert_eq!(
+        state.places[0].pops[0].disease_state.diseases["influenza"].cells[cell].infected,
+        0
+    );
+    assert_eq!(
+        state.places[1].pops[0].disease_state.diseases["influenza"].cells[cell].infected,
+        3
+    );
+}
+
+#[test]
+fn noon_death_plans_use_live_home_pools_and_snapshot_disease_deaths() {
+    use num_rational::BigRational;
+    use population::{Population, Sex, Stage};
+    let mut rules = herd_rules();
+    rules.causes = deaths::Causes::parse(include_str!("../../../assets/game/causes.toml")).unwrap();
+    let mut place = place(&rules, 1);
+    place.pops[0].cells = Population::default();
+    place.pops[0].cells.men.elders = 10;
+    place.pops[0].workers = 0;
+    place.pops[0].dependents = 10;
+    let cell = deaths::DeathPlans::index(Sex::Man, Stage::Elder);
+    let mut named = Population::default();
+    named.men.elders = 1;
+    let mut cells = std::array::from_fn(|_| disease::DiseaseCell::default());
+    cells[cell] = disease::DiseaseCell::new(6, 3, 0);
+    place.pops[0].disease_state.diseases.insert(
+        "pneumonia".into(),
+        disease::DiseaseTrack {
+            introduction_ppm: 0,
+            cells,
+        },
+    );
+    place.pops[0].disease_state.plague[cell] = disease::PlagueCell::new(8, 1, 0, 0);
+    let mut memberships =
+        std::array::from_fn(|_| population::Memberships::new(0, vec![vec![0, 0, 0, 0]]).unwrap());
+    memberships[cell] = population::Memberships::new(9, vec![vec![7, 0, 0, 2]]).unwrap();
+    place.pops[0].condition_states =
+        Some(conditions::ConditionStates::new(vec!["pku_mark".into()], memberships).unwrap());
+    let index = |id: &str| rules.causes.cause.iter().position(|c| c.id == id).unwrap();
+    let eligible =
+        place_death_plan::eligible_counts(&rules, &place, 0, &named, Sex::Man, Stage::Elder)
+            .unwrap();
+    assert_eq!(eligible[index("age")], 9);
+    assert_eq!(eligible[index("pneumonia")], 3);
+    assert_eq!(eligible[index("plague_bubonic")], 1);
+    assert_eq!(eligible[index("phenylketonuria")], 2);
+    let zero = BigRational::from_integer(0.into());
+    let disease = place_disease::CellPlan {
+        pop: 0,
+        cell,
+        disease: "pneumonia".into(),
+        flows: disease::DailyFlows {
+            infections: zero.clone(),
+            recoveries: zero.clone(),
+            waning: zero.clone(),
+            immunity: false,
+        },
+        deaths: BigRational::from_integer(2.into()),
+    };
+    place_death_plan::plan(&rules, &mut place, &[named.clone()], &[disease]).unwrap();
+    let before = place.clone();
+    assert!(place_death_plan::plan(&rules, &mut place, &[named.clone()], &[]).is_err());
+    assert_eq!(place, before);
+    for plan in place.pops[0].death_plans.cells.iter_mut().flatten() {
+        for _ in 0..24 {
+            assert!(plan.hour(&rules.causes, index("cold"), &zero));
+        }
+    }
+    let plan = place.pops[0].death_plans.cells[cell].as_mut().unwrap();
+    let allowed: Vec<_> = eligible.iter().map(|n| *n > 0).collect();
+    assert_eq!(plan.take(&rules.causes, &allowed), Some(index("pneumonia")));
+    place_death_plan::plan(&rules, &mut place, &[named], &[]).unwrap();
+}
+
+#[test]
+fn hourly_deaths_take_the_live_infected_pool_and_count_once() {
+    use num_rational::BigRational;
+    use population::{Population, Sex, Stage};
+    let mut rules = herd_rules();
+    rules.causes = deaths::Causes::parse(include_str!("../../../assets/game/causes.toml")).unwrap();
+    let mut place = place(&rules, 1);
+    place.pops[0].cells = Population::default();
+    place.pops[0].cells.men.adults = 2;
+    place.pops[0].workers = 2;
+    place.pops[0].dependents = 0;
+    let cell = deaths::DeathPlans::index(Sex::Man, Stage::Adult);
+    let mut cells = std::array::from_fn(|_| disease::DiseaseCell::default());
+    cells[cell] = disease::DiseaseCell::new(1, 1, 0);
+    place.pops[0].disease_state.diseases.insert(
+        "smallpox".into(),
+        disease::DiseaseTrack {
+            introduction_ppm: 0,
+            cells,
+        },
+    );
+    place.pops[0].disease_state.plague[cell] = disease::PlagueCell::new(2, 0, 0, 0);
+    let mut members =
+        std::array::from_fn(|_| population::Memberships::new(0, vec![vec![0, 0, 0, 0]]).unwrap());
+    members[cell] = population::Memberships::new(2, vec![vec![2, 0, 0, 0]]).unwrap();
+    place.pops[0].condition_states =
+        Some(conditions::ConditionStates::new(vec!["pku_mark".into()], members).unwrap());
+    let named = Population::default();
+    let zero = BigRational::from_integer(0.into());
+    let disease = place_disease::CellPlan {
+        pop: 0,
+        cell,
+        disease: "smallpox".into(),
+        flows: disease::DailyFlows {
+            infections: zero.clone(),
+            recoveries: zero.clone(),
+            waning: zero.clone(),
+            immunity: true,
+        },
+        deaths: BigRational::from_integer(1.into()),
+    };
+    place_death_plan::plan(&rules, &mut place, std::slice::from_ref(&named), &[disease]).unwrap();
+    let cold = [std::array::from_fn(|_| zero.clone())];
+    for _ in 0..24 {
+        place_death_plan::hour(&rules, &mut place, std::slice::from_ref(&named), &cold).unwrap();
+    }
+    assert_eq!(place.pops[0].cells.men.adults, 1);
+    assert_eq!(
+        place.pops[0].disease_state.diseases["smallpox"].cells[cell].infected,
+        0
+    );
+    assert_eq!(place.pops[0].demography.current.deaths["smallpox"].men, 1);
+    assert_eq!(place.pops[0].counters.current.deaths, 1);
+    assert_eq!(place.counters.current.deaths, 1);
+    let before = place.clone();
+    assert!(place_death_plan::hour(&rules, &mut place, &[named], &cold).is_err());
+    assert_eq!(place, before);
+}
+#[test]
+fn opening_cold_hour_preserves_first_morning_and_cover() {
+    use population::Population;
+    let mut rules = herd_rules();
+    rules.causes = deaths::Causes::parse(include_str!("../../../assets/game/causes.toml")).unwrap();
+    let mut cold = place(&rules, 1);
+    cold.pops[0].cells = Population::default();
+    cold.pops[0].cells.men.elders = 1;
+    cold.pops[0].workers = 0;
+    cold.pops[0].dependents = 1;
+    cold.pops[0].disease_state.plague[8] = disease::PlagueCell::new(1, 0, 0, 0);
+    let mut warm = cold.clone();
+    warm.pops[0].cold_state.cover_pm = 1000;
+    place_death_plan::opening(&rules, &mut cold, 0).unwrap();
+    place_death_plan::opening(&rules, &mut warm, 0).unwrap();
+    let named = [Population::default()];
+    for _ in 0..12 {
+        place_death_plan::hour_at_temperature(&rules, &mut cold, &named, -100).unwrap();
+        place_death_plan::hour_at_temperature(&rules, &mut warm, &named, -100).unwrap();
+    }
+    assert!(cold.pops[0].cold_state.cold_day > warm.pops[0].cold_state.cold_day);
+    assert!(warm.pops[0].cold_state.cold_day > num_rational::BigRational::from_integer(0.into()));
+    place_death_plan::plan(&rules, &mut cold, &named, &[]).unwrap();
+    place_death_plan::plan(&rules, &mut warm, &named, &[]).unwrap();
+}
+
+#[test]
+fn hourly_deliveries_exclude_named_mothers_and_commit_live_babies() {
+    use population::{Population, Sex, Stage};
+    let mut rules = herd_rules();
+    rules.genetics = Genetics::default();
+    let mut place = place(&rules, 1);
+    place.pops[0].cells = Population::default();
+    place.pops[0].cells.women.adults = 2;
+    place.pops[0].workers = 2;
+    place.pops[0].dependents = 0;
+    let cell = deaths::DeathPlans::index(Sex::Woman, Stage::Adult);
+    let mut tracks = std::array::from_fn(|_| disease::DiseaseCell::default());
+    tracks[cell] = disease::DiseaseCell::new(1, 0, 0);
+    place.pops[0].disease_state.diseases.insert(
+        "smallpox".into(),
+        disease::DiseaseTrack {
+            introduction_ppm: 0,
+            cells: tracks,
+        },
+    );
+    place.pops[0].disease_state.plague[cell] = disease::PlagueCell::new(1, 0, 0, 0);
+    let mut members =
+        std::array::from_fn(|_| population::Memberships::new(0, vec![vec![0, 0, 0, 0]]).unwrap());
+    members[cell] = population::Memberships::new(1, vec![vec![1, 0, 0, 0]]).unwrap();
+    place.pops[0].condition_states =
+        Some(conditions::ConditionStates::new(vec!["pku_mark".into()], members).unwrap());
+    let mut named = Population::default();
+    named.women.adults = 1;
+    assert!(rules.genetics.is_empty());
+    assert!(births::commit_newborn(
+        &mut place.clone(),
+        0,
+        Sex::Woman,
+        false,
+        &std::collections::BTreeSet::new()
+    ));
+    place.pops[0].delivery_plan.plan_day(24_000_000);
+    place_deliveries::hour(&rules, &mut place, std::slice::from_ref(&named)).unwrap();
+    assert_eq!(place.pops[0].cells.women.infants, 1);
+    assert_eq!(place.pops[0].dependents, 1);
+    assert_eq!(place.pops[0].demography.current.births.women, 1);
+    assert_eq!(place.pops[0].counters.current.births, 1);
+    assert_eq!(place.counters.current.births, 1);
+    let infant = deaths::DeathPlans::index(Sex::Woman, Stage::Infant);
+    assert_eq!(
+        place.pops[0].disease_state.diseases["smallpox"].cells[infant].susceptible,
+        1
+    );
+    let mut genetic = place.clone();
+    let real_rules = herd_rules();
+    genetic.pops[0].genetics = real_rules.genetics.seed_pop("ulaid").unwrap();
+    let conditions = genetic.pops[0].condition_states.as_mut().unwrap();
+    for id in [
+        "bleeder",
+        "cystic_fibrosis",
+        "g6pd_deficiency",
+        "haemochromatosis",
+        "sickle_cell",
+        "thalassaemia",
+    ] {
+        let counts = std::array::from_fn(|i| {
+            let people = u64::from(i == cell || i == infant);
+            if id == "haemochromatosis" {
+                vec![people, 0, 0]
+            } else {
+                vec![people, 0]
+            }
+        });
+        assert!(conditions.insert_condition(id.into(), counts));
+    }
+    place_deliveries::hour(&real_rules, &mut genetic, std::slice::from_ref(&named)).unwrap();
+    assert_eq!(genetic.pops[0].cells.men.infants, 1);
+    let before = place.clone();
+    assert!(place_deliveries::hour(&rules, &mut place, &[]).is_err());
+    assert_eq!(place, before);
+    let mut none = before;
+    named.women.adults = 2;
+    none.pops[0]
+        .disease_state
+        .diseases
+        .get_mut("smallpox")
+        .unwrap()
+        .cells[cell] = disease::DiseaseCell::default();
+    none.pops[0].disease_state.plague[cell] = disease::PlagueCell::default();
+    let mut members =
+        std::array::from_fn(|_| population::Memberships::new(0, vec![vec![0, 0, 0, 0]]).unwrap());
+    members[infant] = population::Memberships::new(1, vec![vec![1, 0, 0, 0]]).unwrap();
+    none.pops[0].condition_states =
+        Some(conditions::ConditionStates::new(vec!["pku_mark".into()], members).unwrap());
+    place_deliveries::hour(&rules, &mut none, &[named]).unwrap();
+    assert_eq!(none.pops[0].dependents, 1);
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The roster fixture checks both outcomes and away workers."
+)]
+fn hourly_work_accidents_select_distinct_rostered_workers() {
+    use population::{Population, Sex, Stage};
+    let mut rules = demography_fixture_rules();
+    rules.causes = deaths::Causes::parse(include_str!("../../../assets/game/causes.toml")).unwrap();
+    for row in &mut rules.causes.work_risk {
+        if row.job == "peasant_labour" {
+            row.death_ppm_year = [u32::MAX; 2];
+            row.injury_ppm_year = [0; 2];
+        }
+    }
+    let mut place = place(&rules, 1);
+    place.pops[0].cells = Population::default();
+    place.pops[0].cells.men.adults = 2;
+    place.pops[0].workers = 2;
+    place.pops[0].dependents = 0;
+    let cell = deaths::DeathPlans::index(Sex::Man, Stage::Adult);
+    let mut cells = std::array::from_fn(|_| disease::DiseaseCell::default());
+    cells[cell] = disease::DiseaseCell::new(2, 0, 0);
+    place.pops[0].disease_state.diseases.insert(
+        "smallpox".into(),
+        disease::DiseaseTrack {
+            introduction_ppm: 0,
+            cells,
+        },
+    );
+    place.pops[0].disease_state.plague[cell] = disease::PlagueCell::new(2, 0, 0, 0);
+    let mut members =
+        std::array::from_fn(|_| population::Memberships::new(0, vec![vec![0, 0, 0, 0]]).unwrap());
+    members[cell] = population::Memberships::new(2, vec![vec![2, 0, 0, 0]]).unwrap();
+    place.pops[0].condition_states =
+        Some(conditions::ConditionStates::new(vec!["pku_mark".into()], members).unwrap());
+    let building = add_building(&rules, &mut place, "farm", 1);
+    place.buildings[building].method_levels = vec![1, 0, 0, 0];
+    let employment = Employment {
+        workers: 2,
+        jobs: BTreeMap::from([("peasant_labour".into(), 2)]),
+        sex_jobs: BTreeMap::from([("peasant_labour".into(), SexCounts { men: 2, women: 0 })]),
+    };
+    place.buildings[building].employment[0] = employment.clone();
+    place.pops[0].employment[building] = employment;
+    let named = [Population::default()];
+    let at = |hour| {
+        GameTime::from_date(Date {
+            year: 768,
+            month: 1,
+            day: 1,
+            hour,
+        })
+        .unwrap()
+    };
+    let mut night = place.clone();
+    place_accidents::hour(&rules, &mut night, &named, 42, at(5)).unwrap();
+    assert_eq!(night, place);
+    let mut away = place.clone();
+    away.pops[0]
+        .disease_state
+        .diseases
+        .get_mut("smallpox")
+        .unwrap()
+        .cells[cell] = disease::DiseaseCell::new(1, 0, 0);
+    away.pops[0].disease_state.plague[cell] = disease::PlagueCell::new(1, 0, 0, 0);
+    let mut home =
+        std::array::from_fn(|_| population::Memberships::new(0, vec![vec![0, 0, 0, 0]]).unwrap());
+    home[cell] = population::Memberships::new(1, vec![vec![1, 0, 0, 0]]).unwrap();
+    away.pops[0].condition_states =
+        Some(conditions::ConditionStates::new(vec!["pku_mark".into()], home).unwrap());
+    away.trade.jobs.push(Job {
+        number: 1,
+        pop: 0,
+        kind: JobKind::Build {
+            vehicle: 0,
+            trip: None,
+        },
+        made: 0,
+        need_goods: vec![],
+        need_animals: vec![],
+        stock: vec![],
+        animals: vec![],
+        fleece: BTreeMap::new(),
+        hands: Some(Hands {
+            pop: 0,
+            count: 1,
+            by_building: vec![],
+            rows: vec![away::AwayRow {
+                building: Some(u32::try_from(building).unwrap()),
+                job: Some("peasant_labour".into()),
+                sex: Sex::Man,
+                count: 1,
+                flagged: 0,
+                disease: BTreeMap::new(),
+                conditions: BTreeMap::new(),
+                plague: [1, 0, 0, 0],
+            }],
+            started: 0,
+            done: 1,
+            paid: vec![],
+        }),
+        given_up: None,
+    });
+    place_accidents::hour(&rules, &mut away, &named, 42, at(6)).unwrap();
+    assert_eq!(away.pops[0].cells.men.adults, 1);
+    assert_eq!(away.trade.jobs[0].hands.as_ref().unwrap().count, 1);
+    assert_eq!(away.buildings[building].employment[0].workers, 1);
+    let mut repeat = place.clone();
+    place_accidents::hour(&rules, &mut repeat, &named, 42, at(6)).unwrap();
+    let mut killed = place.clone();
+    place_accidents::hour(&rules, &mut killed, &named, 42, at(6)).unwrap();
+    assert_eq!(killed, repeat);
+    let deaths = 2 - killed.pops[0].cells.men.adults;
+    assert!((1..=2).contains(&deaths));
+    assert_eq!(killed.pops[0].demography.current.deaths["work"].men, deaths);
+    assert_eq!(killed.pops[0].counters.current.deaths, deaths);
+    assert_eq!(killed.buildings[building].employment[0].workers, 2 - deaths);
+    let mut keeper = place.clone();
+    keeper.buildings[building].employment[0] = Employment::default();
+    keeper.pops[0].employment[building] = Employment::default();
+    let storehouse = add_building(&rules, &mut keeper, "storehouse", 1);
+    let keepers = Employment {
+        workers: 2,
+        jobs: BTreeMap::from([("keepers".into(), 2)]),
+        sex_jobs: BTreeMap::from([("keepers".into(), SexCounts { men: 2, women: 0 })]),
+    };
+    keeper.buildings[storehouse].employment[0] = keepers.clone();
+    keeper.pops[0].employment[storehouse] = keepers;
+    for row in &mut rules.causes.work_risk {
+        if row.job == "keepers" {
+            row.death_ppm_year = [u32::MAX; 2];
+            row.injury_ppm_year = [0; 2];
+        }
+    }
+    place_accidents::hour(&rules, &mut keeper, &named, 42, at(6)).unwrap();
+    assert!(keeper.pops[0].cells.men.adults < 2);
+    assert_eq!(
+        keeper.buildings[storehouse].employment[0].workers,
+        keeper.pops[0].cells.men.adults
+    );
+    for row in &mut rules.causes.work_risk {
+        if row.job == "peasant_labour" {
+            row.injury_ppm_year = [u32::MAX; 2];
+            row.death_ppm_year = [0; 2];
+        }
+    }
+    place_accidents::hour(&rules, &mut place, &named, 42, at(6)).unwrap();
+    assert_eq!(place.pops[0].cells.men.disabled, deaths);
+    assert_eq!(place.pops[0].cells.men.adults, 2 - deaths);
+    assert_eq!(place.buildings[building].employment[0].workers, 2 - deaths);
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The shared fixture exercises target, caps and untargeted turns."
+)]
+fn monthly_target_hiring_keeps_blocked_carry_and_excludes_named_people() {
+    let rules = demography_fixture_rules();
+    let mut place = place(&rules, 1);
+    place.pops[0].cells = population::Population::default();
+    place.pops[0].cells.men.adults = 3;
+    place.pops[0].cells.women.adults = 4;
+    place.pops[0].workers = 7;
+    place.pops[0].dependents = 0;
+    let building = add_building(&rules, &mut place, "farm", 1);
+    place.buildings[building].method_levels = vec![1, 0, 0, 0];
+    let definition = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
+    let mut job = building_job_pools(definition, &[1, 0, 0, 0])
+        .unwrap()
+        .into_iter()
+        .find(|p| p.job.id == "peasant_labour")
+        .unwrap()
+        .job;
+    job.sex_target = Some(SexShares {
+        women: 600,
+        men: 400,
+    });
+    let mut named = population::Population::default();
+    named.men.adults = 1;
+    let mut capped = place.clone();
+    let mut restricted = job.clone();
+    restricted.sex_max = Some(SexShares {
+        women: 200,
+        men: 1000,
+    });
+    let count = place_hiring::unemployed_turn(
+        &rules,
+        &mut capped,
+        std::slice::from_ref(&named),
+        building,
+        &restricted,
+        10,
+        10,
+        1,
+        &[true],
+    )
+    .unwrap();
+    assert_eq!(count, 4);
+    let count = place_hiring::unemployed_turn(
+        &rules,
+        &mut capped,
+        std::slice::from_ref(&named),
+        building,
+        &restricted,
+        10,
+        6,
+        2,
+        &[true],
+    )
+    .unwrap();
+    assert_eq!(count, 0);
+    let mut only_men = place.clone();
+    let mut capped_untargeted = job.clone();
+    capped_untargeted.sex_target = None;
+    capped_untargeted.sex_max = Some(SexShares {
+        women: 0,
+        men: 1000,
+    });
+    assert_eq!(
+        place_hiring::unemployed_turn(
+            &rules,
+            &mut only_men,
+            std::slice::from_ref(&named),
+            building,
+            &capped_untargeted,
+            10,
+            2,
+            2,
+            &[true]
+        )
+        .unwrap(),
+        2
+    );
+    assert_eq!(
+        only_men.buildings[building].hire_carries["peasant_labour"],
+        population::HireCarry::default()
+    );
+    let mut proportional = place.clone();
+    let mut untargeted = job.clone();
+    untargeted.sex_target = None;
+    let count = place_hiring::unemployed_turn(
+        &rules,
+        &mut proportional,
+        std::slice::from_ref(&named),
+        building,
+        &untargeted,
+        10,
+        3,
+        2,
+        &[true],
+    )
+    .unwrap();
+    assert_eq!(count, 3);
+    let split = &proportional.buildings[building].employment[0].sex_jobs["peasant_labour"];
+    assert_eq!((split.men, split.women), (1, 2));
+    let count = place_hiring::unemployed_turn(
+        &rules,
+        &mut place,
+        std::slice::from_ref(&named),
+        building,
+        &job,
+        10,
+        10,
+        1,
+        &[true],
+    )
+    .unwrap();
+    assert_eq!(count, 5);
+    let staff = &place.buildings[building].employment[0].sex_jobs["peasant_labour"];
+    assert_eq!((staff.men, staff.women), (2, 3));
+    let carry = place.buildings[building].hire_carries["peasant_labour"].clone();
+    let count = place_hiring::unemployed_turn(
+        &rules,
+        &mut place,
+        std::slice::from_ref(&named),
+        building,
+        &job,
+        10,
+        5,
+        2,
+        &[true],
+    )
+    .unwrap();
+    assert_eq!(count, 1);
+    let staff = &place.buildings[building].employment[0].sex_jobs["peasant_labour"];
+    assert_eq!((staff.men, staff.women), (2, 4));
+    assert_eq!(
+        place.buildings[building].hire_carries["peasant_labour"],
+        carry
+    );
+    let before = place.clone();
+    assert!(
+        place_hiring::unemployed_turn(&rules, &mut place, &[], building, &job, 10, 1, 2, &[true])
+            .is_err()
+    );
+    assert_eq!(place, before);
+}
+
+#[test]
+fn unemployed_hiring_respects_job_pop_type_order() {
+    let rules = demography_fixture_rules();
+    let mut place = place(&rules, 2);
+    for pop in &mut place.pops {
+        pop.cells = population::Population::default();
+        pop.cells.men.adults = 1;
+        pop.workers = 1;
+        pop.dependents = 0;
+    }
+    let building = add_building(&rules, &mut place, "farm", 1);
+    place.buildings[building].method_levels = vec![1, 0, 0, 0];
+    let definition = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
+    let mut job = building_job_pools(definition, &[1, 0, 0, 0])
+        .unwrap()
+        .into_iter()
+        .find(|p| p.job.id == "peasant_labour")
+        .unwrap()
+        .job;
+    job.pop_types = vec![place.pops[1].kind.clone(), place.pops[0].kind.clone()];
+    job.sex_target = Some(SexShares {
+        women: 0,
+        men: 1000,
+    });
+    let named = [
+        population::Population::default(),
+        population::Population::default(),
+    ];
+    assert_eq!(
+        place_hiring::unemployed_turn(
+            &rules,
+            &mut place,
+            &named,
+            building,
+            &job,
+            10,
+            1,
+            1,
+            &[true, true]
+        )
+        .unwrap(),
+        1
+    );
+    assert_eq!(place.buildings[building].employment[0].workers, 0);
+    assert_eq!(place.buildings[building].employment[1].workers, 1);
+}
+
+#[test]
+fn monthly_hiring_calls_a_sex_across_all_sources_then_uses_source_order() {
+    let mut carry = population::HireCarry::default();
+    let mut sources = [
+        SexCounts { men: 1, women: 0 },
+        SexCounts { men: 0, women: 1 },
+        SexCounts { men: 0, women: 3 },
+    ];
+    let room = SexCounts { men: 10, women: 10 };
+    let first = place_hiring::choose(&carry, None, 2, &sources, &room).unwrap();
+    assert_eq!(
+        (first.sex, first.source, first.women_share),
+        (population::Sex::Man, 0, 800)
+    );
+    assert!(carry.hired(first.women_share, first.sex));
+    sources[0].men -= 1;
+    let second = place_hiring::choose(&carry, None, 2, &sources, &room).unwrap();
+    assert_eq!(
+        (second.sex, second.source, second.women_share),
+        (population::Sex::Woman, 1, 1000)
+    );
+    assert!(carry.hired(second.women_share, second.sex));
+}
+
+#[test]
+fn a_remaining_sex_capacity_slot_allows_the_entire_eligible_pool_into_the_share() {
+    let carry = population::HireCarry::default();
+    let sources = [
+        SexCounts { men: 1, women: 100 },
+        SexCounts::default(),
+        SexCounts::default(),
+    ];
+    let room = SexCounts { men: 1, women: 1 };
+    let choice = place_hiring::choose(&carry, None, 2, &sources, &room).unwrap();
+    assert_eq!(choice.women_share, 990);
+    let no_women_room = SexCounts { men: 1, women: 0 };
+    let choice = place_hiring::choose(&carry, None, 2, &sources, &no_women_room).unwrap();
+    assert_eq!((choice.sex, choice.women_share), (population::Sex::Man, 0));
+}
+
+#[test]
+fn pass_two_protects_each_target_share_and_allows_fallback_surplus() {
+    let target = SexShares {
+        women: 600,
+        men: 400,
+    };
+    assert_eq!(
+        place_hiring::quitter_surplus(Some(&target), population::Sex::Woman, 10, 6, 2),
+        Some(0)
+    );
+    assert_eq!(
+        place_hiring::quitter_surplus(Some(&target), population::Sex::Woman, 10, 8, 2),
+        Some(2)
+    );
+    assert_eq!(
+        place_hiring::quitter_surplus(Some(&target), population::Sex::Man, 10, 5, 2),
+        Some(1)
+    );
+    assert_eq!(
+        place_hiring::quitter_surplus(Some(&target), population::Sex::Man, 10, 5, 1),
+        Some(5)
+    );
+    let fishermen = SexShares {
+        women: 100,
+        men: 900,
+    };
+    assert_eq!(
+        place_hiring::quitter_surplus(Some(&fishermen), population::Sex::Woman, 5, 1, 2),
+        Some(0)
+    );
+    assert_eq!(
+        place_hiring::quitter_surplus(Some(&fishermen), population::Sex::Man, 5, 5, 2),
+        Some(0)
+    );
+    let dairy = SexShares {
+        women: 1000,
+        men: 0,
+    };
+    assert_eq!(
+        place_hiring::quitter_surplus(Some(&dairy), population::Sex::Man, 5, 1, 2),
+        Some(1)
+    );
+}
+
+#[test]
+fn moving_one_person_transfers_mark_and_all_memberships() {
+    use population::{Population, Sex, Stage};
+    let rules = herd_rules();
+    let place = place(&rules, 2);
+    let mut source = place.pops[0].clone();
+    let mut destination = place.pops[1].clone();
+    source.cells = Population::default();
+    source.cells.women.children = 2;
+    source.cells.women.marked_children = 1;
+    source.workers = 0;
+    source.dependents = 2;
+    destination.cells = Population::default();
+    destination.workers = 0;
+    destination.dependents = 0;
+    let cell = deaths::DeathPlans::index(Sex::Woman, Stage::Child);
+    let mut disease_cells = std::array::from_fn(|_| disease::DiseaseCell::default());
+    disease_cells[cell] = disease::DiseaseCell::new(0, 1, 0);
+    source.disease_state.diseases.insert(
+        "smallpox".into(),
+        disease::DiseaseTrack {
+            introduction_ppm: 200_000,
+            cells: disease_cells,
+        },
+    );
+    source.disease_state.plague[cell] = disease::PlagueCell::new(0, 1, 0, 0);
+    destination.disease_state.diseases.insert(
+        "smallpox".into(),
+        disease::DiseaseTrack {
+            introduction_ppm: 800_000,
+            cells: std::array::from_fn(|_| disease::DiseaseCell::default()),
+        },
+    );
+    let mut cells = std::array::from_fn(|_| {
+        population::Memberships::new(0, vec![vec![0; 4], vec![0; 2]]).unwrap()
+    });
+    cells[cell] = population::Memberships::new(1, vec![vec![0, 0, 1, 0], vec![0, 1]]).unwrap();
+    let ids = vec!["pku_mark".into(), "smoke_lung".into()];
+    source.condition_states = Some(conditions::ConditionStates::new(ids.clone(), cells).unwrap());
+    let cells = std::array::from_fn(|_| {
+        population::Memberships::new(0, vec![vec![0; 4], vec![0; 2]]).unwrap()
+    });
+    destination.condition_states = Some(conditions::ConditionStates::new(ids, cells).unwrap());
+    let mut new_source = source.clone();
+    let mut new_destination = destination.clone();
+    new_destination.condition_states = None;
+    new_destination.disease_state = disease::DiseaseStates::default();
+    assert!(population_transfer::move_one(
+        &mut new_source,
+        &mut new_destination,
+        Sex::Woman,
+        Stage::Child
+    ));
+    assert_eq!(
+        new_destination.disease_state.diseases["smallpox"].cells[cell].infected,
+        1
+    );
+    assert_eq!(
+        new_destination
+            .condition_states
+            .as_ref()
+            .unwrap()
+            .cell(cell)
+            .unwrap()
+            .people(),
+        1
+    );
+    assert!(population_transfer::move_one(
+        &mut source,
+        &mut destination,
+        Sex::Woman,
+        Stage::Child
+    ));
+    assert_eq!(source.cells.women.children, 1);
+    assert_eq!(source.cells.women.marked_children, 0);
+    assert_eq!(destination.cells.women.children, 1);
+    assert_eq!(destination.cells.women.marked_children, 1);
+    assert_eq!(
+        destination.disease_state.diseases["smallpox"].cells[cell].infected,
+        1
+    );
+    assert_eq!(destination.disease_state.plague[cell].bubonic, 1);
+    assert_eq!(
+        destination
+            .condition_states
+            .as_ref()
+            .unwrap()
+            .cell(cell)
+            .unwrap()
+            .states()
+            .collect::<Vec<_>>(),
+        vec![&[0, 0, 1, 0][..], &[0, 1][..]]
+    );
+    let before = (source.clone(), destination.clone());
+    assert!(!population_transfer::move_one(
+        &mut source,
+        &mut destination,
+        Sex::Woman,
+        Stage::Child
+    ));
+    assert_eq!((source, destination), before);
+}
+
+#[test]
+fn arriving_group_blends_introduction_clothing_and_population_traits_once() {
+    let rules = herd_rules();
+    let place = place(&rules, 2);
+    let mut source = place.pops[0].clone();
+    let mut destination = place.pops[1].clone();
+    source.genetics = rules.genetics.seed_pop("ulaid").unwrap();
+    destination.genetics = source.genetics.clone();
+    source.genetics.mean[0] = 200;
+    destination.genetics.mean[0] = 100;
+    source.literacy_pm = 200;
+    destination.literacy_pm = 1000;
+    source.consumption.necessities_pm = 200;
+    destination.consumption.necessities_pm = 1000;
+    source.consumption.satisfaction = -40;
+    destination.consumption.satisfaction = 40;
+    source.clothing_state.condition_pm = 200;
+    destination.clothing_state.condition_pm = 1000;
+    let tracks = || std::array::from_fn(|_| disease::DiseaseCell::default());
+    source.disease_state.diseases.insert(
+        "smallpox".into(),
+        disease::DiseaseTrack {
+            introduction_ppm: 200_000,
+            cells: tracks(),
+        },
+    );
+    destination.disease_state.diseases.insert(
+        "smallpox".into(),
+        disease::DiseaseTrack {
+            introduction_ppm: 800_000,
+            cells: tracks(),
+        },
+    );
+    source.disease_state.plague_introduction_ppm = [100_000, 200_000];
+    destination.disease_state.plague_introduction_ppm = [900_000, 800_000];
+    source.cold_state.cover_pm = 0;
+    destination.cold_state.cover_pm = 1000;
+    let old_source = source.clone();
+    assert!(population_transfer::blend_arrival(
+        &source,
+        &mut destination,
+        3,
+        1
+    ));
+    assert_eq!(source, old_source);
+    assert_eq!(destination.genetics.mean[0], 125);
+    assert_eq!(destination.literacy_pm, 800);
+    assert_eq!(destination.consumption.necessities_pm, 800);
+    assert_eq!(destination.consumption.satisfaction, 20);
+    assert_eq!(destination.clothing_state.condition_pm, 800);
+    assert_eq!(
+        destination.disease_state.diseases["smallpox"].introduction_ppm,
+        650_000
+    );
+    assert_eq!(
+        destination.disease_state.plague_introduction_ppm,
+        [700_000, 650_000]
+    );
+    assert_eq!(destination.cold_state.cover_pm, 1000);
+    let before = destination.clone();
+    let mut invalid = source;
+    invalid.disease_state.diseases.clear();
+    assert!(!population_transfer::blend_arrival(
+        &invalid,
+        &mut destination,
+        3,
+        1
+    ));
+    assert_eq!(destination, before);
+}
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The fixture compares staged and immediate group transfers and rollback."
+)]
+fn moving_group_blends_once_and_rolls_back_when_a_person_is_unavailable() {
+    use population::{Population, Sex, Stage};
+    let rules = herd_rules();
+    let place = place(&rules, 2);
+    let mut source = place.pops[0].clone();
+    let mut destination = place.pops[1].clone();
+    source.cells = Population::default();
+    source.cells.men.adults = 2;
+    source.workers = 2;
+    source.dependents = 0;
+    destination.cells = Population::default();
+    destination.cells.men.adults = 1;
+    destination.workers = 1;
+    destination.dependents = 0;
+    let cell = deaths::DeathPlans::index(Sex::Man, Stage::Adult);
+    let mut from_cells = std::array::from_fn(|_| disease::DiseaseCell::default());
+    from_cells[cell] = disease::DiseaseCell::new(0, 2, 0);
+    source.disease_state.diseases.insert(
+        "smallpox".into(),
+        disease::DiseaseTrack {
+            introduction_ppm: 0,
+            cells: from_cells,
+        },
+    );
+    source.disease_state.plague[cell] = disease::PlagueCell::new(2, 0, 0, 0);
+    let mut to_cells = std::array::from_fn(|_| disease::DiseaseCell::default());
+    to_cells[cell] = disease::DiseaseCell::new(1, 0, 0);
+    destination.disease_state.diseases.insert(
+        "smallpox".into(),
+        disease::DiseaseTrack {
+            introduction_ppm: 1,
+            cells: to_cells,
+        },
+    );
+    destination.disease_state.plague[cell] = disease::PlagueCell::new(1, 0, 0, 0);
+    let mut from =
+        std::array::from_fn(|_| population::Memberships::new(0, vec![vec![0; 4]]).unwrap());
+    from[cell] = population::Memberships::new(2, vec![vec![2, 0, 0, 0]]).unwrap();
+    source.condition_states =
+        Some(conditions::ConditionStates::new(vec!["pku_mark".into()], from).unwrap());
+    let mut to =
+        std::array::from_fn(|_| population::Memberships::new(0, vec![vec![0; 4]]).unwrap());
+    to[cell] = population::Memberships::new(1, vec![vec![1, 0, 0, 0]]).unwrap();
+    destination.condition_states =
+        Some(conditions::ConditionStates::new(vec!["pku_mark".into()], to).unwrap());
+    source.cell_weights.cells[cell] = weight::Weight::new(0);
+    destination.cell_weights.cells[cell] = weight::Weight::new(1);
+    let (mut original, mut receiving) = (source.clone(), destination.clone());
+    let mut incoming = population_transfer::MembershipStage::new(&receiving);
+    assert!(incoming.move_person(&mut original, &mut receiving, Sex::Man, Stage::Adult));
+    assert_eq!(receiving.cells.men.adults, 2);
+    assert_eq!(
+        receiving.disease_state.diseases["smallpox"].cells[cell].infected,
+        0
+    );
+    let mut elsewhere = destination.clone();
+    elsewhere.cells = Population::default();
+    elsewhere.workers = 0;
+    elsewhere.disease_state = disease::DiseaseStates::default();
+    elsewhere.condition_states = None;
+    let mut outgoing = population_transfer::MembershipStage::new(&elsewhere);
+    assert!(outgoing.move_person(&mut receiving, &mut elsewhere, Sex::Man, Stage::Adult));
+    assert!(incoming.merge(&mut receiving));
+    assert!(outgoing.merge(&mut elsewhere));
+    assert_eq!(
+        receiving.disease_state.diseases["smallpox"].cells[cell].infected,
+        1
+    );
+    assert_eq!(
+        elsewhere.disease_state.diseases["smallpox"].cells[cell].infected,
+        0
+    );
+    assert_eq!(
+        elsewhere.disease_state.diseases["smallpox"].cells[cell].susceptible,
+        1
+    );
+    let (mut staged_source, mut staged_destination) = (source.clone(), destination.clone());
+    assert!(population_transfer::move_one_unblended(
+        &mut staged_source,
+        &mut staged_destination,
+        Sex::Man,
+        Stage::Adult,
+    ));
+    assert_eq!(staged_destination.cells.men.adults, 2);
+    assert_eq!(staged_destination.cell_weights.cells[cell].value(), 1);
+    assert_eq!(
+        staged_destination.disease_state.diseases["smallpox"].cells[cell].infected,
+        1
+    );
+    assert_eq!(
+        staged_destination.disease_state.diseases["smallpox"].introduction_ppm,
+        1
+    );
+    assert!(population_transfer::move_one_unblended(
+        &mut staged_source,
+        &mut staged_destination,
+        Sex::Man,
+        Stage::Adult,
+    ));
+    let mut residents = [0; 10];
+    let mut arrivals = [0; 10];
+    residents[cell] = 1;
+    arrivals[cell] = 2;
+    assert!(population_transfer::blend_pair(
+        &source,
+        &mut staged_destination,
+        residents,
+        arrivals
+    ));
+    assert_eq!(staged_destination.cell_weights.cells[cell].value(), 0);
+    assert_eq!(
+        staged_destination.disease_state.diseases["smallpox"].introduction_ppm,
+        0
+    );
+    let mut counts = [0; 10];
+    counts[cell] = 3;
+    let before = (source.clone(), destination.clone());
+    assert!(!population_transfer::move_group(
+        &mut source,
+        &mut destination,
+        counts
+    ));
+    assert_eq!((source.clone(), destination.clone()), before);
+    counts[cell] = 2;
+    assert!(population_transfer::move_group(
+        &mut source,
+        &mut destination,
+        counts
+    ));
+    assert_eq!(source.cells.men.adults, 0);
+    assert_eq!(destination.cells.men.adults, 3);
+    assert_eq!(destination.cell_weights.cells[cell].value(), 0);
+    assert_eq!(
+        destination.disease_state.diseases["smallpox"].cells[cell].infected,
+        2
+    );
+    assert_eq!(
+        destination.disease_state.diseases["smallpox"].introduction_ppm,
+        0
+    );
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The shared fixture checks source protection and a committed move."
+)]
+fn quitter_pools_keep_targeted_workers_and_count_both_sexes_with_one_leave_slot() {
+    use population::{Population, Sex};
+    let mut rules = demography_fixture_rules();
+    let farm = rules.buildings.iter_mut().find(|b| b.id == "farm").unwrap();
+    for method in &mut farm.methods {
+        for job in &mut method.jobs {
+            if job.id == "peasant_labour" {
+                job.sex_target = Some(SexShares {
+                    women: 600,
+                    men: 400,
+                });
+            }
+        }
+    }
+    let mut place = place(&rules, 1);
+    place.pops[0].cells = Population::default();
+    place.pops[0].cells.men.adults = 5;
+    place.pops[0].cells.women.adults = 5;
+    place.pops[0].workers = 10;
+    place.pops[0].dependents = 0;
+    let source = add_building(&rules, &mut place, "farm", 1);
+    let destination = add_building(&rules, &mut place, "farm", 1);
+    place.buildings[source].method_levels = vec![1, 0, 0, 0];
+    place.buildings[destination].method_levels = vec![1, 0, 0, 0];
+    place.buildings[source]
+        .wage_offers
+        .insert("peasant_labour".into(), 1);
+    let staff = Employment {
+        workers: 10,
+        jobs: BTreeMap::from([("peasant_labour".into(), 10)]),
+        sex_jobs: BTreeMap::from([("peasant_labour".into(), SexCounts { men: 5, women: 5 })]),
+    };
+    place.buildings[source].employment[0] = staff.clone();
+    place.pops[0].employment[source] = staff;
+    let named = [Population::default()];
+    let leave = [1];
+    let eligible = [true];
+    let input = place_hiring::QuitterInputs {
+        named: &named,
+        destination_building: destination,
+        offer: 100,
+        leave: &leave,
+        eligible: &eligible,
+        pass: 1,
+    };
+    let first = place_hiring::quitters(&rules, &place, &input).unwrap();
+    assert_eq!(first.iter().find(|c| c.sex == Sex::Man).unwrap().count, 5);
+    assert_eq!(first.iter().find(|c| c.sex == Sex::Woman).unwrap().count, 5);
+    let second = place_hiring::QuitterInputs { pass: 2, ..input };
+    let fallback = place_hiring::quitters(&rules, &place, &second).unwrap();
+    assert_eq!(fallback.len(), 1);
+    assert_eq!((fallback[0].sex, fallback[0].count), (Sex::Man, 5));
+    let mut moved = place.clone();
+    let mut remaining = 1;
+    assert!(
+        place_hiring::move_quitter(
+            &rules,
+            &mut moved,
+            &named[0],
+            &fallback[0],
+            destination,
+            "peasant_labour",
+            &mut remaining
+        )
+        .is_ok()
+    );
+    assert_eq!(remaining, 0);
+    assert_eq!(
+        moved.buildings[source].employment[0].sex_jobs["peasant_labour"].men,
+        4
+    );
+    assert_eq!(
+        moved.buildings[destination].employment[0].sex_jobs["peasant_labour"].men,
+        1
+    );
+    assert_eq!(
+        moved.pops[0].employment[source],
+        moved.buildings[source].employment[0]
+    );
+    assert_eq!(
+        moved.pops[0].employment[destination],
+        moved.buildings[destination].employment[0]
+    );
+    let before = moved.clone();
+    assert!(
+        place_hiring::move_quitter(
+            &rules,
+            &mut moved,
+            &named[0],
+            &fallback[0],
+            destination,
+            "peasant_labour",
+            &mut remaining
+        )
+        .is_err()
+    );
+    assert_eq!(moved, before);
+    let zero = [0];
+    let blocked = place_hiring::QuitterInputs {
+        leave: &zero,
+        ..second
+    };
+    assert!(
+        place_hiring::quitters(&rules, &place, &blocked)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn one_target_surplus_counts_eligible_workers_from_each_pop_until_taken() {
+    use population::{Population, Sex};
+    let mut rules = demography_fixture_rules();
+    let farm = rules.buildings.iter_mut().find(|b| b.id == "farm").unwrap();
+    for method in &mut farm.methods {
+        for job in &mut method.jobs {
+            if job.id == "peasant_labour" {
+                job.sex_target = Some(SexShares {
+                    women: 600,
+                    men: 400,
+                });
+            }
+        }
+    }
+    let mut place = place(&rules, 2);
+    for pop in &mut place.pops {
+        pop.cells = Population::default();
+        pop.kind = "peasant".into();
+    }
+    place.pops[0].cells.men.adults = 4;
+    place.pops[0].cells.women.adults = 5;
+    place.pops[0].workers = 9;
+    place.pops[0].dependents = 0;
+    place.pops[1].cells.men.adults = 1;
+    place.pops[1].workers = 1;
+    place.pops[1].dependents = 0;
+    let source = add_building(&rules, &mut place, "farm", 1);
+    let destination = add_building(&rules, &mut place, "farm", 1);
+    place.buildings[source].method_levels = vec![1, 0, 0, 0];
+    place.buildings[destination].method_levels = vec![1, 0, 0, 0];
+    place.buildings[source]
+        .wage_offers
+        .insert("peasant_labour".into(), 1);
+    for (pop, men, women) in [(0, 4, 5), (1, 1, 0)] {
+        let staff = Employment {
+            workers: men + women,
+            jobs: BTreeMap::from([("peasant_labour".into(), men + women)]),
+            sex_jobs: BTreeMap::from([("peasant_labour".into(), SexCounts { women, men })]),
+        };
+        place.buildings[source].employment[pop] = staff.clone();
+        place.pops[pop].employment[source] = staff;
+    }
+    let named = [Population::default(), Population::default()];
+    let leave = [1, 1];
+    let eligible = [true, true];
+    let input = place_hiring::QuitterInputs {
+        named: &named,
+        destination_building: destination,
+        offer: 100,
+        leave: &leave,
+        eligible: &eligible,
+        pass: 2,
+    };
+    let available = place_hiring::quitters(&rules, &place, &input).unwrap();
+    assert_eq!(
+        available
+            .iter()
+            .map(|entry| (entry.pop, entry.sex, entry.count))
+            .collect::<Vec<_>>(),
+        vec![(0, Sex::Man, 4), (1, Sex::Man, 1)]
+    );
+    let mut remaining = 1;
+    place_hiring::move_quitter(
+        &rules,
+        &mut place,
+        &named[0],
+        &available[0],
+        destination,
+        "peasant_labour",
+        &mut remaining,
+    )
+    .unwrap();
+    assert!(
+        place_hiring::quitters(&rules, &place, &input)
+            .unwrap()
+            .is_empty()
+    );
+}
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The fixture checks group movement, an unaccompanied mover and rollback."
+)]
+fn selected_worker_and_household_move_with_memberships_and_job() {
+    use population::{EmploymentChoice, Population, Sex, Stage};
+    let rules = demography_fixture_rules();
+    let mut place = place(&rules, 2);
+    for pop in &mut place.pops {
+        pop.cells = Population::default();
+        pop.workers = 0;
+        pop.dependents = 0;
+    }
+    place.pops[0].cells.men.adults = 2;
+    place.pops[0].cells.men.children = 2;
+    place.pops[0].cells.men.marked_children = 1;
+    place.pops[0].workers = 2;
+    place.pops[0].dependents = 2;
+    let oats = good(&rules, "oats");
+    place.pops[0].stock[oats] = 8;
+    place.pops[1].clothing_state.balance_tenths = 0;
+    place.pops[1].consumption.necessities_centi = 0;
+    place.pops[0].clothing_state.balance_tenths = 12;
+    place.pops[0].consumption.necessities_centi = 20;
+    let adult = deaths::DeathPlans::index(Sex::Man, Stage::Adult);
+    let child = deaths::DeathPlans::index(Sex::Man, Stage::Child);
+    let mut cells = std::array::from_fn(|_| disease::DiseaseCell::default());
+    cells[adult] = disease::DiseaseCell::new(1, 1, 0);
+    cells[child] = disease::DiseaseCell::new(2, 0, 0);
+    place.pops[0].disease_state.diseases.insert(
+        "smallpox".into(),
+        disease::DiseaseTrack {
+            introduction_ppm: 400_000,
+            cells,
+        },
+    );
+    place.pops[0].disease_state.plague[adult] = disease::PlagueCell::new(2, 0, 0, 0);
+    place.pops[0].disease_state.plague[child] = disease::PlagueCell::new(2, 0, 0, 0);
+    let mut conditions =
+        std::array::from_fn(|_| population::Memberships::new(0, vec![vec![0; 4]]).unwrap());
+    conditions[adult] = population::Memberships::new(2, vec![vec![2, 0, 0, 0]]).unwrap();
+    conditions[child] = population::Memberships::new(2, vec![vec![1, 0, 1, 0]]).unwrap();
+    place.pops[0].condition_states =
+        Some(conditions::ConditionStates::new(vec!["pku_mark".into()], conditions).unwrap());
+    let source = add_building(&rules, &mut place, "farm", 1);
+    let target = add_building(&rules, &mut place, "farm", 1);
+    place.buildings[source].method_levels = vec![1, 0, 0, 0];
+    place.buildings[target].method_levels = vec![1, 0, 0, 0];
+    let staff = Employment {
+        workers: 1,
+        jobs: BTreeMap::from([("peasant_labour".into(), 1)]),
+        sex_jobs: BTreeMap::from([("peasant_labour".into(), SexCounts { women: 0, men: 1 })]),
+    };
+    place.buildings[source].employment[0] = staff.clone();
+    place.pops[0].employment[source] = staff;
+    let mut alone = place.clone();
+    let unemployed = [place_movement::Primary {
+        sex: Sex::Man,
+        employment: EmploymentChoice::Unemployed,
+    }];
+    let named = Population::default();
+    let single = place_movement::LocalMove {
+        source_pop: 0,
+        destination_pop: 1,
+        destination_building: target,
+        destination_job: "peasant_labour",
+        named: &named,
+        primaries: &unemployed,
+        alone: true,
+    };
+    let mut staged = place.clone();
+    let mut staged_ledger =
+        place_movement::StagedLedger::snapshot_world(&rules, &state_of(place.clone())).unwrap();
+    assert_eq!(
+        place_movement::move_local_primary_deferred(
+            &rules,
+            &mut staged,
+            0,
+            &single,
+            &mut staged_ledger
+        )
+        .unwrap(),
+        1
+    );
+    assert_eq!(staged.pops[0].cells.men.adults, 1);
+    assert_eq!(staged.pops[1].cells.men.adults, 1);
+    assert_eq!(staged.pops[0].stock[oats], 8);
+    assert_eq!(staged.pops[1].stock[oats], 0);
+    assert_eq!(staged.pops[0].clothing_state.balance_tenths, 12);
+    assert_eq!(staged.pops[1].clothing_state.balance_tenths, 0);
+    let mut ledger = place_movement::StagedLedger::default();
+    let mut staged_economy = state_of(place.clone());
+    ledger
+        .begin_source(&rules, &staged_economy, (0, 0))
+        .unwrap();
+    place_movement::move_local_primary_deferred(
+        &rules,
+        &mut staged_economy.places[0],
+        0,
+        &single,
+        &mut ledger,
+    )
+    .unwrap();
+    ledger
+        .settle(
+            &rules,
+            &mut staged_economy,
+            &[vec![Population::default(); 2]],
+        )
+        .unwrap();
+    assert_eq!(staged_economy.places[0].pops[0].stock[oats], 6);
+    assert_eq!(staged_economy.places[0].pops[1].stock[oats], 2);
+    assert_eq!(
+        staged_economy.places[0].pops[0]
+            .clothing_state
+            .balance_tenths,
+        9
+    );
+    assert_eq!(
+        staged_economy.places[0].pops[1]
+            .clothing_state
+            .balance_tenths,
+        3
+    );
+    let mut grouped = state_of(place.clone());
+    let mut group_ledger = place_movement::StagedLedger::default();
+    group_ledger.begin_source(&rules, &grouped, (0, 0)).unwrap();
+    let group_single = place_movement::LocalMove {
+        alone: false,
+        ..single
+    };
+    place_movement::move_local_primary_deferred(
+        &rules,
+        &mut grouped.places[0],
+        0,
+        &group_single,
+        &mut group_ledger,
+    )
+    .unwrap();
+    let employed = [place_movement::Primary {
+        sex: Sex::Man,
+        employment: EmploymentChoice::Job {
+            building: u32::try_from(source).unwrap(),
+            job: "peasant_labour".into(),
+        },
+    }];
+    let employed_request = place_movement::LocalMove {
+        primaries: &employed,
+        ..group_single
+    };
+    place_movement::move_local_primary_deferred(
+        &rules,
+        &mut grouped.places[0],
+        0,
+        &employed_request,
+        &mut group_ledger,
+    )
+    .unwrap();
+    assert_eq!(
+        group_ledger
+            .settle(&rules, &mut grouped, &[vec![Population::default(); 2]])
+            .unwrap(),
+        2
+    );
+    assert_eq!(grouped.places[0].pops[1].cells.men.adults, 2);
+    assert_eq!(grouped.places[0].pops[1].cells.men.children, 2);
+    assert_eq!(grouped.places[0].pops[1].stock[oats], 8);
+    let mut split = state_of(place.clone());
+    let third = ensure_pop(
+        &mut split.places[0],
+        "labourer",
+        "gaelic",
+        "christianity",
+        &mut split.next_pop_serial,
+    )
+    .unwrap();
+    let mut split_ledger = place_movement::StagedLedger::default();
+    split_ledger.begin_source(&rules, &split, (0, 0)).unwrap();
+    place_movement::move_local_primary_deferred(
+        &rules,
+        &mut split.places[0],
+        0,
+        &group_single,
+        &mut split_ledger,
+    )
+    .unwrap();
+    let second_target = place_movement::LocalMove {
+        destination_pop: third,
+        ..employed_request
+    };
+    place_movement::move_local_primary_deferred(
+        &rules,
+        &mut split.places[0],
+        0,
+        &second_target,
+        &mut split_ledger,
+    )
+    .unwrap();
+    assert_eq!(
+        split_ledger
+            .settle(&rules, &mut split, &[vec![Population::default(); 3]])
+            .unwrap(),
+        2
+    );
+    assert_eq!(split.places[0].pops[1].cells.men.children, 1);
+    assert_eq!(split.places[0].pops[third].cells.men.children, 1);
+    assert_eq!(split.places[0].pops[1].stock[oats], 4);
+    assert_eq!(split.places[0].pops[third].stock[oats], 4);
+    assert_eq!(
+        place_movement::move_local(&rules, &mut alone, &single).unwrap(),
+        1
+    );
+    assert_eq!(alone.pops[0].cells.men.adults, 1);
+    assert_eq!(alone.pops[0].cells.men.children, 2);
+    assert_eq!(alone.pops[1].cells.men.adults, 1);
+    assert_eq!(alone.pops[1].cells.men.children, 0);
+    assert_eq!(alone.buildings[source].employment[0].workers, 1);
+    let selected = [place_movement::Primary {
+        sex: Sex::Man,
+        employment: EmploymentChoice::Job {
+            building: u32::try_from(source).unwrap(),
+            job: "peasant_labour".into(),
+        },
+    }];
+    let request = place_movement::LocalMove {
+        source_pop: 0,
+        destination_pop: 1,
+        destination_building: target,
+        destination_job: "peasant_labour",
+        named: &Population::default(),
+        primaries: &selected,
+        alone: false,
+    };
+    let mut restricted_rules = rules.clone();
+    let farm = restricted_rules
+        .buildings
+        .iter_mut()
+        .find(|b| b.id == "farm")
+        .unwrap();
+    for method in &mut farm.methods {
+        for job in &mut method.jobs {
+            if job.id == "peasant_labour" {
+                job.sex_max = Some(SexShares {
+                    women: 1000,
+                    men: 0,
+                });
+            }
+        }
+    }
+    let unchanged = place.clone();
+    assert!(place_movement::move_local(&restricted_rules, &mut place, &request).is_err());
+    assert_eq!(place, unchanged);
+    assert_eq!(
+        place_movement::move_local(&rules, &mut place, &request).unwrap(),
+        3
+    );
+    assert_eq!(place.pops[0].cells.men.adults, 0);
+    assert_eq!(place.pops[1].cells.men.adults, 2);
+    assert_eq!(place.pops[1].cells.men.children, 1);
+    assert_eq!(place.pops[1].cells.men.marked_children, 0);
+    assert_eq!(place.pops[0].cells.men.marked_children, 1);
+    assert_eq!(place.pops[0].stock[oats], 2);
+    assert_eq!(place.pops[1].stock[oats], 6);
+    assert_eq!(place.pops[0].clothing_state.balance_tenths, 3);
+    assert_eq!(place.pops[1].clothing_state.balance_tenths, 9);
+    assert_eq!(place.pops[0].consumption.necessities_centi, 5);
+    assert_eq!(place.pops[1].consumption.necessities_centi, 15);
+    assert_eq!(
+        place.pops[1].disease_state.diseases["smallpox"].cells[adult].infected,
+        1
+    );
+    assert_eq!(
+        place.pops[1].disease_state.diseases["smallpox"].introduction_ppm,
+        400_000
+    );
+    assert_eq!(place.buildings[source].employment[0].workers, 0);
+    assert_eq!(
+        place.buildings[target].employment[1].sex_jobs["peasant_labour"].men,
+        1
+    );
+    let before = place.clone();
+    assert!(place_movement::move_local(&rules, &mut place, &request).is_err());
+    assert_eq!(place, before);
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The fixture checks pop creation, household state and rollback."
+)]
+fn remote_household_creates_destination_pop_and_preserves_memberships() {
+    use population::{EmploymentChoice, Population, Sex, Stage};
+    let rules = demography_fixture_rules();
+    let mut source = place(&rules, 1);
+    source.id = "source".into();
+    source.pops[0].cells = Population::default();
+    source.pops[0].cells.men.adults = 2;
+    source.pops[0].cells.men.children = 2;
+    source.pops[0].cells.men.marked_children = 1;
+    source.pops[0].workers = 2;
+    source.pops[0].dependents = 2;
+    source.pops[0].clothing_state.balance_tenths = 12;
+    let adult = deaths::DeathPlans::index(Sex::Man, Stage::Adult);
+    let child = deaths::DeathPlans::index(Sex::Man, Stage::Child);
+    let mut cells = std::array::from_fn(|_| disease::DiseaseCell::default());
+    cells[adult] = disease::DiseaseCell::new(1, 1, 0);
+    cells[child] = disease::DiseaseCell::new(2, 0, 0);
+    source.pops[0].disease_state.diseases.insert(
+        "smallpox".into(),
+        disease::DiseaseTrack {
+            introduction_ppm: 400_000,
+            cells,
+        },
+    );
+    source.pops[0].disease_state.plague[adult] = disease::PlagueCell::new(2, 0, 0, 0);
+    source.pops[0].disease_state.plague[child] = disease::PlagueCell::new(2, 0, 0, 0);
+    let mut states =
+        std::array::from_fn(|_| population::Memberships::new(0, vec![vec![0; 4]]).unwrap());
+    states[adult] = population::Memberships::new(2, vec![vec![2, 0, 0, 0]]).unwrap();
+    states[child] = population::Memberships::new(2, vec![vec![1, 0, 1, 0]]).unwrap();
+    source.pops[0].condition_states =
+        Some(conditions::ConditionStates::new(vec!["pku_mark".into()], states).unwrap());
+    let old_building = add_building(&rules, &mut source, "farm", 1);
+    source.buildings[old_building].method_levels = vec![1, 0, 0, 0];
+    let staff = Employment {
+        workers: 1,
+        jobs: BTreeMap::from([("peasant_labour".into(), 1)]),
+        sex_jobs: BTreeMap::from([("peasant_labour".into(), SexCounts { women: 0, men: 1 })]),
+    };
+    source.buildings[old_building].employment[0] = staff.clone();
+    source.pops[0].employment[old_building] = staff;
+    let mut destination = place(&rules, 0);
+    destination.id = "destination".into();
+    let target = add_building(&rules, &mut destination, "farm", 1);
+    destination.buildings[target].method_levels = vec![1, 0, 0, 0];
+    let mut economy = EconomyState {
+        places: vec![source, destination],
+        ..EconomyState::default()
+    };
+    let selected = [place_movement::Primary {
+        sex: Sex::Man,
+        employment: EmploymentChoice::Job {
+            building: u32::try_from(old_building).unwrap(),
+            job: "peasant_labour".into(),
+        },
+    }];
+    let named = Population::default();
+    let request = place_movement::RemoteMove {
+        source_place: 0,
+        source_pop: 0,
+        destination_place: 1,
+        destination_kind: "peasant",
+        destination_building: target,
+        destination_job: "peasant_labour",
+        named: &named,
+        primaries: &selected,
+        alone: false,
+        degree_hours: 0,
+    };
+    let mut deferred = economy.clone();
+    let mut deferred_ledger =
+        place_movement::StagedLedger::snapshot_world(&rules, &economy).unwrap();
+    assert_eq!(
+        place_movement::move_remote_primary_deferred(
+            &rules,
+            &mut deferred,
+            &request,
+            &mut deferred_ledger
+        )
+        .unwrap(),
+        (1, 0, true)
+    );
+    assert_eq!(deferred.places[0].pops[0].cells.men.adults, 1);
+    assert_eq!(deferred.places[1].pops[0].cells.men.adults, 1);
+    assert_eq!(deferred.places[0].pops[0].clothing_state.balance_tenths, 12);
+    assert_eq!(deferred.places[1].pops[0].clothing_state.balance_tenths, 0);
+    let mut staged = economy.clone();
+    let mut ledger = place_movement::StagedLedger::default();
+    ledger.begin_source(&rules, &staged, (0, 0)).unwrap();
+    let alone_request = place_movement::RemoteMove {
+        alone: true,
+        ..request
+    };
+    place_movement::move_remote_primary_deferred(&rules, &mut staged, &alone_request, &mut ledger)
+        .unwrap();
+    ledger
+        .settle(
+            &rules,
+            &mut staged,
+            &[vec![Population::default()], vec![Population::default()]],
+        )
+        .unwrap();
+    assert_eq!(staged.places[1].pops[0].clothing_state.balance_tenths, 3);
+    assert_eq!(staged.places[0].pops[0].clothing_state.balance_tenths, 9);
+    assert_eq!(
+        staged.places[1].pops[0].cold_state.cover_pm,
+        fuel::initial_cold_coverage(&rules, &staged.places[1].pops[0], 0).unwrap()
+    );
+    let mut multi = economy.clone();
+    let other = ensure_pop(
+        &mut multi.places[0],
+        "labourer",
+        "gaelic",
+        "christianity",
+        &mut multi.next_pop_serial,
+    )
+    .unwrap();
+    let other_id = multi.places[0].pops[other].id;
+    let mut copied = multi.places[0].pops[0].clone();
+    copied.id = other_id;
+    copied.kind = "labourer".into();
+    let hardwood = good(&rules, "hardwood");
+    copied.stock[hardwood] = 4;
+    multi.places[0].pops[other] = copied;
+    let other_staff = multi.places[0].buildings[old_building].employment[0].clone();
+    multi.places[0].buildings[old_building].employment[other] = other_staff;
+    let mut multi_ledger = place_movement::StagedLedger::snapshot_world(&rules, &multi).unwrap();
+    place_movement::move_remote_primary_deferred(
+        &rules,
+        &mut multi,
+        &alone_request,
+        &mut multi_ledger,
+    )
+    .unwrap();
+    let other_request = place_movement::RemoteMove {
+        source_pop: other,
+        ..alone_request
+    };
+    place_movement::move_remote_primary_deferred(
+        &rules,
+        &mut multi,
+        &other_request,
+        &mut multi_ledger,
+    )
+    .unwrap();
+    multi_ledger
+        .settle(
+            &rules,
+            &mut multi,
+            &[vec![Population::default(); 2], vec![Population::default()]],
+        )
+        .unwrap();
+    let target_pop_state = &multi.places[1].pops[0];
+    assert!(target_pop_state.stock[hardwood] > 0);
+    assert!(target_pop_state.cold_state.cover_pm > 0);
+    assert_eq!(
+        target_pop_state.cold_state.cover_pm,
+        fuel::initial_cold_coverage(&rules, target_pop_state, 0).unwrap()
+    );
+    let mut existing = economy.clone();
+    let culture = existing.places[0].pops[0].culture.clone();
+    let religion = existing.places[0].pops[0].religion.clone();
+    let slot = ensure_pop(
+        &mut existing.places[1],
+        "peasant",
+        &culture,
+        &religion,
+        &mut existing.next_pop_serial,
+    )
+    .unwrap();
+    existing.places[1].pops[slot].cold_state.cover_pm = 500;
+    existing.places[1].pops[slot].cold_state.cold_day =
+        num_rational::BigRational::new(1.into(), 2.into());
+    place_death_plan::opening_pop(&rules, &mut existing.places[1].pops[slot], 12).unwrap();
+    place_movement::move_remote(&rules, &mut existing, &request).unwrap();
+    assert_eq!(existing.places[1].pops[slot].cold_state.cover_pm, 500);
+    assert_eq!(
+        existing.places[1].pops[slot].cold_state.cold_day,
+        num_rational::BigRational::new(1.into(), 2.into())
+    );
+    let (moved, target_pop) = place_movement::move_remote(&rules, &mut economy, &request).unwrap();
+    assert_eq!((moved, target_pop), (3, 0));
+    assert_eq!(economy.places[0].pops[0].cells.men.adults, 0);
+    assert_eq!(economy.places[0].pops[0].cells.men.marked_children, 1);
+    let arrived = &economy.places[1].pops[target_pop];
+    assert_eq!(
+        (
+            arrived.cells.men.adults,
+            arrived.cells.men.children,
+            arrived.cells.men.marked_children
+        ),
+        (2, 1, 0)
+    );
+    assert_eq!(
+        arrived.disease_state.diseases["smallpox"].cells[adult].infected,
+        1
+    );
+    assert_eq!(
+        arrived.disease_state.diseases["smallpox"].introduction_ppm,
+        400_000
+    );
+    assert_eq!(arrived.clothing_state.balance_tenths, 9);
+    assert_eq!(arrived.cold_state.cover_pm, 0);
+    assert_eq!(
+        arrived.cold_state.cold_day,
+        num_rational::BigRational::from_integer(0.into())
+    );
+    assert!(arrived.death_plans.cells.iter().all(Option::is_none));
+    assert_eq!(
+        economy.places[1].buildings[target].employment[target_pop].sex_jobs["peasant_labour"].men,
+        1
+    );
+    place_death_plan::plan(
+        &rules,
+        &mut economy.places[1],
+        &[Population::default()],
+        &[],
+    )
+    .unwrap();
+    assert!(
+        economy.places[1].pops[target_pop]
+            .death_plans
+            .cells
+            .iter()
+            .all(Option::is_some)
+    );
+    let before = economy.clone();
+    assert!(place_movement::move_remote(&rules, &mut economy, &request).is_err());
+    assert_eq!(economy, before);
+}
+
+#[test]
+fn movement_primary_selection_respects_unemployment_job_order_and_managers() {
+    use population::{EmploymentChoice, Population, Sex};
+    let mut rules = demography_fixture_rules();
+    let farm = rules.buildings.iter_mut().find(|b| b.id == "farm").unwrap();
+    let method = &mut farm.methods[0];
+    let mut manager = method.jobs[0].clone();
+    manager.id = "manager_test".into();
+    manager.manager = true;
+    let mut other = method.jobs[0].clone();
+    other.id = "other_test".into();
+    method.jobs.extend([manager, other]);
+    let mut place = place(&rules, 1);
+    place.pops[0].cells = Population::default();
+    place.pops[0].cells.men.adults = 4;
+    place.pops[0].cells.women.adults = 1;
+    place.pops[0].workers = 5;
+    let first = add_building(&rules, &mut place, "farm", 1);
+    let second = add_building(&rules, &mut place, "farm", 1);
+    for i in [first, second] {
+        place.buildings[i].method_levels = vec![1, 0, 0, 0];
+    }
+    let first_staff = Employment {
+        workers: 2,
+        jobs: BTreeMap::from([("peasant_labour".into(), 1), ("manager_test".into(), 1)]),
+        sex_jobs: BTreeMap::from([
+            ("peasant_labour".into(), SexCounts { men: 1, women: 0 }),
+            ("manager_test".into(), SexCounts { men: 0, women: 1 }),
+        ]),
+    };
+    let second_staff = Employment {
+        workers: 2,
+        jobs: BTreeMap::from([("peasant_labour".into(), 1), ("other_test".into(), 1)]),
+        sex_jobs: BTreeMap::from([
+            ("peasant_labour".into(), SexCounts { men: 1, women: 0 }),
+            ("other_test".into(), SexCounts { men: 1, women: 0 }),
+        ]),
+    };
+    for (i, staff) in [(first, first_staff), (second, second_staff)] {
+        place.buildings[i].employment[0] = staff.clone();
+        place.pops[0].employment[i] = staff;
+    }
+    place.buildings[second]
+        .wage_offers
+        .insert("peasant_labour".into(), 20);
+    place.buildings[second]
+        .wage_offers
+        .insert("other_test".into(), 10);
+    let named = Population::default();
+    assert_eq!(
+        place_movement::select_primary(&rules, &place, 0, &named, Sex::Man).unwrap(),
+        Some(EmploymentChoice::Unemployed)
+    );
+    place.pops[0].cells.men.adults -= 1;
+    place.pops[0].workers -= 1;
+    assert_eq!(
+        place_movement::select_primary(&rules, &place, 0, &named, Sex::Man).unwrap(),
+        Some(EmploymentChoice::Job {
+            building: u32::try_from(second).unwrap(),
+            job: "other_test".into()
+        })
+    );
+    assert_eq!(
+        place_movement::select_primary(&rules, &place, 0, &named, Sex::Woman).unwrap(),
+        None
+    );
+    for i in [first, second] {
+        let e = &mut place.buildings[i].employment[0];
+        e.jobs.retain(|job, _| job == "manager_test");
+        e.sex_jobs.retain(|job, _| job == "manager_test");
+        e.workers = u64::from(i == first);
+        place.pops[0].employment[i] = e.clone();
+    }
+    place.pops[0].cells.men.adults = 0;
+    place.pops[0].workers = 1;
+    assert_eq!(
+        place_movement::select_primary(&rules, &place, 0, &named, Sex::Woman).unwrap(),
+        Some(EmploymentChoice::Job {
+            building: u32::try_from(first).unwrap(),
+            job: "manager_test".into()
+        })
+    );
+}
+
+#[test]
+fn deferred_household_uses_the_monthly_earner_snapshot_and_excludes_named_people() {
+    use population::{Population, Sex, Stage};
+    let rules = demography_fixture_rules();
+    let mut place = place(&rules, 2);
+    for pop in &mut place.pops {
+        pop.cells = Population::default();
+        pop.workers = 0;
+        pop.dependents = 0;
+    }
+    place.pops[0].cells.men.adults = 5;
+    place.pops[0].cells.men.children = 4;
+    place.pops[0].workers = 5;
+    place.pops[0].dependents = 4;
+    let adult = deaths::DeathPlans::index(Sex::Man, Stage::Adult);
+    let child = deaths::DeathPlans::index(Sex::Man, Stage::Child);
+    let mut disease_cells = std::array::from_fn(|_| disease::DiseaseCell::default());
+    disease_cells[adult] = disease::DiseaseCell::new(5, 0, 0);
+    disease_cells[child] = disease::DiseaseCell::new(3, 0, 0);
+    place.pops[0].disease_state.diseases.insert(
+        "smallpox".into(),
+        disease::DiseaseTrack {
+            introduction_ppm: 0,
+            cells: disease_cells,
+        },
+    );
+    place.pops[0].disease_state.plague[adult] = disease::PlagueCell::new(5, 0, 0, 0);
+    place.pops[0].disease_state.plague[child] = disease::PlagueCell::new(3, 0, 0, 0);
+    let mut cells =
+        std::array::from_fn(|_| population::Memberships::new(0, vec![vec![0; 4]]).unwrap());
+    cells[adult] = population::Memberships::new(5, vec![vec![5, 0, 0, 0]]).unwrap();
+    cells[child] = population::Memberships::new(3, vec![vec![3, 0, 0, 0]]).unwrap();
+    place.pops[0].condition_states =
+        Some(conditions::ConditionStates::new(vec!["pku_mark".into()], cells).unwrap());
+    let farm = add_building(&rules, &mut place, "farm", 1);
+    place.buildings[farm].method_levels = vec![1, 0, 0, 0];
+    let staff = Employment {
+        workers: 5,
+        jobs: BTreeMap::from([("peasant_labour".into(), 5)]),
+        sex_jobs: BTreeMap::from([("peasant_labour".into(), SexCounts { men: 5, women: 0 })]),
+    };
+    place.buildings[farm].employment[0] = staff.clone();
+    place.pops[0].employment[farm] = staff;
+    let mut named = Population::default();
+    named.men.children = 1;
+    let mut economy = state_of(place);
+    let request = place_movement::HouseholdMove {
+        source_place: 0,
+        source_pop: 0,
+        destination_place: 0,
+        destination_pop: 1,
+        named: &named,
+        primaries: 5,
+        earners: 10,
+    };
+    assert_eq!(
+        place_movement::move_household(&rules, &mut economy, &request).unwrap(),
+        2
+    );
+    assert_eq!(economy.places[0].pops[0].cells.men.children, 2);
+    assert_eq!(economy.places[0].pops[1].cells.men.children, 2);
+    assert_eq!(economy.places[0].buildings[farm].employment[0].workers, 5);
+}
+
+#[test]
+fn staged_assets_floor_each_share_and_last_originals_take_only_the_remainder() {
+    let rules = herd_rules();
+    let mut place = place(&rules, 3);
+    let oats = good(&rules, "oats");
+    place.pops[0].workers = 4;
+    place.pops[0].dependents = 0;
+    place.pops[0].stock[oats] = 5;
+    place.pops[0].clothing_state.balance_tenths = 5;
+    place.pops[1].clothing_state.balance_tenths = 0;
+    place.pops[2].clothing_state.balance_tenths = 0;
+    let fish = good(&rules, "fish");
+    let house = add_building(&rules, &mut place, "storehouse", 1);
+    let mut accounts = empty_storehouse_accounts(&rules, 3);
+    accounts.pops[0][fish] = 5;
+    place.buildings[house].stock[fish] = 5;
+    place.buildings[house].storehouse_accounts = Some(accounts);
+    place.buildings[house].wage_arrears.insert(0, 5);
+    let mut snapshot = staged_assets::Snapshot::capture(&place, 0).unwrap();
+    let mut economy = state_of(place);
+    let before = economy.clone();
+    assert!(
+        staged_assets::transfer(&rules, &mut economy, (0, 0), (0, 1), &mut snapshot, 5).is_err()
+    );
+    assert_eq!(economy, before);
+    staged_assets::transfer(&rules, &mut economy, (0, 0), (0, 1), &mut snapshot, 2).unwrap();
+    assert_eq!(economy.places[0].pops[0].stock[oats], 3);
+    assert_eq!(economy.places[0].pops[1].stock[oats], 2);
+    assert_eq!(economy.places[0].pops[1].clothing_state.balance_tenths, 2);
+    assert_eq!(economy.places[0].pops[1].stock[fish], 2);
+    assert_eq!(
+        economy.places[0].buildings[house].wage_arrears.get(&0),
+        Some(&3)
+    );
+    economy.places[0].pops[0].stock[oats] += 4;
+    staged_assets::transfer(&rules, &mut economy, (0, 0), (0, 2), &mut snapshot, 2).unwrap();
+    assert_eq!(economy.places[0].pops[0].stock[oats], 4);
+    assert_eq!(economy.places[0].pops[2].stock[oats], 3);
+    assert_eq!(economy.places[0].pops[2].stock[fish], 3);
+    assert!(
+        !economy.places[0].buildings[house]
+            .wage_arrears
+            .contains_key(&0)
+    );
+    assert_eq!(economy.places[0].pops[0].clothing_state.balance_tenths, 0);
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The fixture follows an arrival and an original resident through two moves."
+)]
+fn monthly_arrival_memberships_cannot_be_selected_as_outgoing_people() {
+    use population::{EmploymentChoice, Population, Sex, Stage};
+    let rules = demography_fixture_rules();
+    let mut place = place(&rules, 3);
+    for pop in &mut place.pops {
+        pop.cells = Population::default();
+        pop.workers = 0;
+        pop.dependents = 0;
+    }
+    let adult = deaths::DeathPlans::index(Sex::Man, Stage::Adult);
+    let child = deaths::DeathPlans::index(Sex::Man, Stage::Child);
+    for i in 0..2 {
+        place.pops[i].cells.men.adults = 1;
+        place.pops[i].cells.men.children = 1;
+        place.pops[i].workers = 1;
+        place.pops[i].dependents = 1;
+        let mut cells = std::array::from_fn(|_| disease::DiseaseCell::default());
+        cells[adult] = if i == 0 {
+            disease::DiseaseCell::new(0, 1, 0)
+        } else {
+            disease::DiseaseCell::new(1, 0, 0)
+        };
+        cells[child] = cells[adult].clone();
+        place.pops[i].disease_state.diseases.insert(
+            "smallpox".into(),
+            disease::DiseaseTrack {
+                introduction_ppm: 0,
+                cells,
+            },
+        );
+        place.pops[i].disease_state.plague[adult] = disease::PlagueCell::new(1, 0, 0, 0);
+        place.pops[i].disease_state.plague[child] = disease::PlagueCell::new(1, 0, 0, 0);
+        let mut memberships =
+            std::array::from_fn(|_| population::Memberships::new(0, vec![vec![0; 4]]).unwrap());
+        memberships[adult] = population::Memberships::new(1, vec![vec![1, 0, 0, 0]]).unwrap();
+        memberships[child] = population::Memberships::new(1, vec![vec![1, 0, 0, 0]]).unwrap();
+        place.pops[i].condition_states =
+            Some(conditions::ConditionStates::new(vec!["pku_mark".into()], memberships).unwrap());
+    }
+    let first = add_building(&rules, &mut place, "farm", 1);
+    let second = add_building(&rules, &mut place, "farm", 1);
+    for i in [first, second] {
+        place.buildings[i].method_levels = vec![1, 0, 0, 0];
+    }
+    let mut economy = state_of(place);
+    let mut ledger = place_movement::StagedLedger::snapshot_world(&rules, &economy).unwrap();
+    let primary = [place_movement::Primary {
+        sex: Sex::Man,
+        employment: EmploymentChoice::Unemployed,
+    }];
+    let named = Population::default();
+    let first_move = place_movement::LocalMove {
+        source_pop: 0,
+        destination_pop: 1,
+        destination_building: first,
+        destination_job: "peasant_labour",
+        named: &named,
+        primaries: &primary,
+        alone: false,
+    };
+    place_movement::move_local_primary_deferred(
+        &rules,
+        &mut economy.places[0],
+        0,
+        &first_move,
+        &mut ledger,
+    )
+    .unwrap();
+    let mut local = economy.clone();
+    let mut local_ledger = ledger.clone();
+    let staff = &mut local.places[0].buildings[first].employment[1];
+    assert!(staff.add_sex_job("peasant_labour", Sex::Man, 1));
+    let staff = staff.clone();
+    local.places[0].pops[1].employment[first] = staff;
+    local.places[0].buildings[first]
+        .wage_offers
+        .insert("peasant_labour".into(), 1);
+    let named_all = vec![Population::default(); 3];
+    let leave_all = [0, 2, 0];
+    let eligibility = [false, true, false];
+    let input = place_hiring::QuitterInputs {
+        named: &named_all,
+        destination_building: second,
+        offer: 100,
+        leave: &leave_all,
+        eligible: &eligibility,
+        pass: 1,
+    };
+    let quitter = place_hiring::quitters(&rules, &local.places[0], &input)
+        .unwrap()
+        .into_iter()
+        .find(|q| q.pop == 1 && q.building == first && q.sex == Sex::Man)
+        .unwrap();
+    let mut leave = 2;
+    local_ledger
+        .move_local_quitter(
+            &rules,
+            &mut local.places[0],
+            0,
+            &named,
+            &quitter,
+            second,
+            "peasant_labour",
+            &mut leave,
+        )
+        .unwrap();
+    assert_eq!(
+        place_movement::select_primary_for_month(
+            &rules,
+            &local.places[0],
+            0,
+            1,
+            &named,
+            Sex::Man,
+            &local_ledger
+        )
+        .unwrap(),
+        Some(EmploymentChoice::Job {
+            building: u32::try_from(second).unwrap(),
+            job: "peasant_labour".into()
+        })
+    );
+    local_ledger
+        .move_local_quitter(
+            &rules,
+            &mut local.places[0],
+            0,
+            &named,
+            &quitter,
+            second,
+            "peasant_labour",
+            &mut leave,
+        )
+        .unwrap();
+    let both = vec![
+        place_movement::Primary {
+            sex: Sex::Man,
+            employment: EmploymentChoice::Job {
+                building: u32::try_from(second).unwrap(),
+                job: "peasant_labour".into()
+            }
+        };
+        2
+    ];
+    let too_many = place_movement::LocalMove {
+        source_pop: 1,
+        destination_pop: 2,
+        destination_building: first,
+        primaries: &both,
+        ..first_move
+    };
+    assert!(
+        place_movement::move_local_primary_deferred(
+            &rules,
+            &mut local.places[0],
+            0,
+            &too_many,
+            &mut local_ledger
+        )
+        .is_err()
+    );
+    let forbidden = [place_movement::Primary {
+        sex: Sex::Man,
+        employment: EmploymentChoice::Job {
+            building: u32::try_from(first).unwrap(),
+            job: "peasant_labour".into(),
+        },
+    }];
+    let forbidden_move = place_movement::LocalMove {
+        source_pop: 1,
+        destination_pop: 2,
+        destination_building: second,
+        primaries: &forbidden,
+        ..first_move
+    };
+    let before = economy.clone();
+    assert!(
+        place_movement::move_local_primary_deferred(
+            &rules,
+            &mut economy.places[0],
+            0,
+            &forbidden_move,
+            &mut ledger
+        )
+        .is_err()
+    );
+    assert_eq!(economy, before);
+    assert_eq!(
+        place_movement::select_primary_for_month(
+            &rules,
+            &economy.places[0],
+            0,
+            1,
+            &named,
+            Sex::Man,
+            &ledger
+        )
+        .unwrap(),
+        Some(EmploymentChoice::Unemployed)
+    );
+    assert_eq!(
+        place_movement::movement_pool(&rules, &economy.places[0], 0, 1, &named, &ledger).unwrap(),
+        SexCounts { men: 1, women: 0 }
+    );
+    let second_move = place_movement::LocalMove {
+        source_pop: 1,
+        destination_pop: 2,
+        destination_building: second,
+        ..first_move
+    };
+    place_movement::move_local_primary_deferred(
+        &rules,
+        &mut economy.places[0],
+        0,
+        &second_move,
+        &mut ledger,
+    )
+    .unwrap();
+    assert_eq!(
+        place_movement::select_primary_for_month(
+            &rules,
+            &economy.places[0],
+            0,
+            1,
+            &named,
+            Sex::Man,
+            &ledger
+        )
+        .unwrap(),
+        None
+    );
+    assert_eq!(
+        place_movement::movement_pool(&rules, &economy.places[0], 0, 1, &named, &ledger).unwrap(),
+        SexCounts::default()
+    );
+    ledger
+        .settle(&rules, &mut economy, &[vec![Population::default(); 3]])
+        .unwrap();
+    assert_eq!(economy.places[0].pops[1].cells.men.children, 1);
+    assert_eq!(economy.places[0].pops[2].cells.men.children, 1);
+    assert_eq!(
+        economy.places[0].pops[1].disease_state.diseases["smallpox"].cells[child].infected,
+        1
+    );
+    assert_eq!(
+        economy.places[0].pops[2].disease_state.diseases["smallpox"].cells[child].susceptible,
+        1
+    );
+    assert_eq!(
+        economy.places[0].pops[1].disease_state.diseases["smallpox"].cells[adult].infected,
+        1
+    );
+    assert_eq!(
+        economy.places[0].pops[2].disease_state.diseases["smallpox"].cells[adult].susceptible,
+        1
+    );
+    assert_eq!(
+        economy.places[0].pops[2].disease_state.diseases["smallpox"].cells[adult].infected,
+        0
+    );
+}
+
+#[test]
+fn selected_unemployed_hire_uses_the_home_pool_without_changing_the_carry() {
+    use population::{Population, Sex};
+    let rules = demography_fixture_rules();
+    let mut place = place(&rules, 1);
+    place.pops[0].cells = Population::default();
+    place.pops[0].cells.men.adults = 2;
+    place.pops[0].cells.women.adults = 1;
+    place.pops[0].workers = 3;
+    place.pops[0].dependents = 0;
+    let building = add_building(&rules, &mut place, "farm", 1);
+    place.buildings[building].method_levels = vec![1, 0, 0, 0];
+    let definition = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
+    let pool = building_job_pools(definition, &[1, 0, 0, 0])
+        .unwrap()
+        .into_iter()
+        .find(|p| p.job.id == "peasant_labour")
+        .unwrap();
+    let mut named = Population::default();
+    named.men.adults = 1;
+    let pools = place_hiring::unemployed_pools(
+        &rules,
+        &place,
+        std::slice::from_ref(&named),
+        &pool.job,
+        &[true],
+    )
+    .unwrap();
+    assert_eq!(pools[0].people, SexCounts { men: 1, women: 1 });
+    place_hiring::hire_unemployed(
+        &rules,
+        &mut place,
+        &named,
+        0,
+        building,
+        &pool.job,
+        pool.places,
+        Sex::Woman,
+    )
+    .unwrap();
+    assert!(place.buildings[building].hire_carries.is_empty());
+    let remaining = place_hiring::unemployed_pools(
+        &rules,
+        &place,
+        std::slice::from_ref(&named),
+        &pool.job,
+        &[true],
+    )
+    .unwrap();
+    assert_eq!(remaining[0].people, SexCounts { men: 1, women: 0 });
+    let before = place.clone();
+    assert!(
+        place_hiring::hire_unemployed(
+            &rules,
+            &mut place,
+            &named,
+            0,
+            building,
+            &pool.job,
+            pool.places,
+            Sex::Woman
+        )
+        .is_err()
+    );
+    assert_eq!(place, before);
+}
+
+#[test]
+fn next_hire_chooses_once_across_quitters_unemployment_and_movement() {
+    use population::{Population, Sex};
+    let rules = demography_fixture_rules();
+    let mut place = place(&rules, 1);
+    place.pops[0].cells = Population::default();
+    place.pops[0].cells.men.adults = 1;
+    place.pops[0].cells.women.adults = 1;
+    place.pops[0].workers = 2;
+    place.pops[0].dependents = 0;
+    let source = add_building(&rules, &mut place, "farm", 1);
+    let target = add_building(&rules, &mut place, "farm", 1);
+    for i in [source, target] {
+        place.buildings[i].method_levels = vec![1, 0, 0, 0];
+    }
+    place.buildings[source]
+        .wage_offers
+        .insert("peasant_labour".into(), 1);
+    let entry = &mut place.buildings[source].employment[0];
+    assert!(entry.add_sex_job("peasant_labour", Sex::Man, 1));
+    let copy = entry.clone();
+    place.pops[0].employment[source] = copy;
+    let definition = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
+    let mut pool = building_job_pools(definition, &[1, 0, 0, 0])
+        .unwrap()
+        .into_iter()
+        .find(|p| p.job.id == "peasant_labour")
+        .unwrap();
+    pool.job.sex_target = None;
+    pool.job.sex_max = None;
+    let named = [Population::default()];
+    let eligible = [true];
+    let leave = [1];
+    let movement = [place_hiring::MovementPool {
+        source_place: 1,
+        source_pop: 0,
+        people: SexCounts { men: 0, women: 3 },
+    }];
+    let carry = population::HireCarry::default();
+    let input = place_hiring::NextInputs {
+        named: &named,
+        eligible: &eligible,
+        leave: &leave,
+        movement: &movement,
+        building: target,
+        job: &pool.job,
+        places: pool.places,
+        offer: 100,
+        pass: 2,
+        carry: &carry,
+    };
+    let selected = place_hiring::next_hire(&rules, &place, &input)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (selected.choice.sex, selected.choice.women_share),
+        (Sex::Man, 800)
+    );
+    let place_hiring::HireSource::Quitter(quitter) = selected.source else {
+        panic!("quitter goes first");
+    };
+    let mut remaining = 1;
+    place_hiring::move_quitter(
+        &rules,
+        &mut place,
+        &named[0],
+        &quitter,
+        target,
+        &pool.job.id,
+        &mut remaining,
+    )
+    .unwrap();
+    let mut next_carry = carry.clone();
+    assert!(next_carry.hired(selected.choice.women_share, selected.choice.sex));
+    let next_leave = [remaining];
+    let next = place_hiring::NextInputs {
+        carry: &next_carry,
+        leave: &next_leave,
+        ..input
+    };
+    let selected = place_hiring::next_hire(&rules, &place, &next)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (selected.choice.sex, selected.choice.women_share),
+        (Sex::Woman, 1000)
+    );
+    assert!(matches!(
+        selected.source,
+        place_hiring::HireSource::Unemployed(0)
+    ));
+}
+
+#[test]
+fn movement_candidates_follow_local_then_nearby_range_and_leave_limits() {
+    use population::Population;
+    let rules = demography_fixture_rules();
+    let mut source = place(&rules, 1);
+    source.id = "near".into();
+    let mut distant = place(&rules, 1);
+    distant.id = "far".into();
+    let mut destination = place(&rules, 1);
+    destination.id = "destination".into();
+    for state in [&mut source, &mut distant, &mut destination] {
+        state.pops[0].cells = Population::default();
+        state.pops[0].cells.men.adults = 2;
+        state.pops[0].cells.women.adults = 1;
+        state.pops[0].workers = 3;
+        state.pops[0].dependents = 0;
+    }
+    let building = add_building(&rules, &mut destination, "demesne", 1);
+    destination.buildings[building].method_levels = vec![1];
+    let economy = EconomyState {
+        places: vec![source, distant, destination],
+        ..EconomyState::default()
+    };
+    let ledger = place_movement::StagedLedger::snapshot_world(&rules, &economy).unwrap();
+    let definition = rules.buildings.iter().find(|b| b.id == "demesne").unwrap();
+    let job = building_job_pools(definition, &[1])
+        .unwrap()
+        .into_iter()
+        .find(|p| p.job.id == "milkers")
+        .unwrap()
+        .job;
+    let named = vec![vec![Population::default()]; 3];
+    let leave = vec![vec![1], vec![1], vec![1]];
+    let nearby = BTreeMap::from([(
+        "destination".into(),
+        vec![
+            NearbyPlace {
+                id: "near".into(),
+                distance_m: 30_000,
+            },
+            NearbyPlace {
+                id: "far".into(),
+                distance_m: 30_001,
+            },
+        ],
+    )]);
+    let input = place_hiring::MovementInputs {
+        named: &named,
+        leave: &leave,
+        nearby: &nearby,
+        ledger: &ledger,
+        destination_place: 2,
+        destination_building: building,
+        job: &job,
+        offer: 100_000,
+    };
+    let candidates = place_hiring::movement_candidates(&rules, &economy, &input).unwrap();
+    assert_eq!(
+        candidates
+            .iter()
+            .map(|p| p.source_place)
+            .collect::<Vec<_>>(),
+        vec![2, 0]
+    );
+    assert_eq!(candidates[0].people, SexCounts { men: 2, women: 1 });
+    assert_eq!(candidates[1].people, SexCounts { men: 2, women: 1 });
+    let no_local_leave = vec![vec![1], vec![1], vec![0]];
+    let restricted = place_hiring::MovementInputs {
+        leave: &no_local_leave,
+        ..input
+    };
+    let candidates = place_hiring::movement_candidates(&rules, &economy, &restricted).unwrap();
+    assert_eq!(
+        candidates
+            .iter()
+            .map(|p| p.source_place)
+            .collect::<Vec<_>>(),
+        vec![0]
+    );
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The fixture checks quitter, unemployed hire, shared carry and rollback."
+)]
+fn chosen_hires_commit_source_leave_and_carry_only_after_success() {
+    use population::{Population, Sex};
+    let mut rules = demography_fixture_rules();
+    let farm = rules.buildings.iter_mut().find(|b| b.id == "farm").unwrap();
+    for method in &mut farm.methods {
+        for job in &mut method.jobs {
+            if job.id == "peasant_labour" {
+                job.sex_target = None;
+                job.sex_max = None;
+            }
+        }
+    }
+    let mut place = place(&rules, 1);
+    place.pops[0].cells = Population::default();
+    place.pops[0].cells.men.adults = 1;
+    place.pops[0].cells.women.adults = 1;
+    place.pops[0].workers = 2;
+    place.pops[0].dependents = 0;
+    let source = add_building(&rules, &mut place, "farm", 1);
+    let destination = add_building(&rules, &mut place, "farm", 1);
+    for index in [source, destination] {
+        place.buildings[index].method_levels = vec![1, 0, 0, 0];
+    }
+    place.buildings[source]
+        .wage_offers
+        .insert("peasant_labour".into(), 1);
+    let staff = &mut place.buildings[source].employment[0];
+    assert!(staff.add_sex_job("peasant_labour", Sex::Man, 1));
+    place.pops[0].employment[source] = staff.clone();
+    let definition = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
+    let pool = building_job_pools(definition, &[1, 0, 0, 0])
+        .unwrap()
+        .into_iter()
+        .find(|p| p.job.id == "peasant_labour")
+        .unwrap();
+    let mut economy = state_of(place);
+    let mut ledger = place_movement::StagedLedger::snapshot_world(&rules, &economy).unwrap();
+    let mut named = vec![vec![Population::default()]];
+    let mut leave = vec![vec![1]];
+    let eligible = [true];
+    let movement = [place_hiring::MovementPool {
+        source_place: 1,
+        source_pop: 0,
+        people: SexCounts { men: 0, women: 3 },
+    }];
+    let carry = population::HireCarry::default();
+    let input = place_hiring::NextInputs {
+        named: &named[0],
+        eligible: &eligible,
+        leave: &leave[0],
+        movement: &movement,
+        building: destination,
+        job: &pool.job,
+        places: pool.places,
+        offer: 100,
+        pass: 2,
+        carry: &carry,
+    };
+    let selected = place_hiring::next_hire(&rules, &economy.places[0], &input)
+        .unwrap()
+        .unwrap();
+    let commit = place_hiring::CommitInputs {
+        destination_place: 0,
+        destination_building: destination,
+        job: &pool.job,
+        places: pool.places,
+        selected: &selected,
+        degree_hours: 0,
+    };
+    place_hiring::commit_hire(
+        &rules,
+        &mut economy,
+        &mut ledger,
+        &mut named,
+        &mut leave,
+        &commit,
+    )
+    .unwrap();
+    assert_eq!(leave[0][0], 0);
+    assert_eq!(
+        economy.places[0].buildings[destination].employment[0].sex_jobs["peasant_labour"].men,
+        1
+    );
+    let carry = economy.places[0].buildings[destination].hire_carries["peasant_labour"].clone();
+    assert_eq!(carry, population::HireCarry::from_permille(800).unwrap());
+    let input = place_hiring::NextInputs {
+        named: &named[0],
+        eligible: &eligible,
+        leave: &leave[0],
+        movement: &movement,
+        building: destination,
+        job: &pool.job,
+        places: pool.places,
+        offer: 100,
+        pass: 2,
+        carry: &carry,
+    };
+    let selected = place_hiring::next_hire(&rules, &economy.places[0], &input)
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        selected.source,
+        place_hiring::HireSource::Unemployed(0)
+    ));
+    let commit = place_hiring::CommitInputs {
+        selected: &selected,
+        ..commit
+    };
+    place_hiring::commit_hire(
+        &rules,
+        &mut economy,
+        &mut ledger,
+        &mut named,
+        &mut leave,
+        &commit,
+    )
+    .unwrap();
+    assert_eq!(
+        economy.places[0].buildings[destination].employment[0].sex_jobs["peasant_labour"].women,
+        1
+    );
+    assert_eq!(
+        economy.places[0].buildings[destination].hire_carries["peasant_labour"],
+        carry
+    );
+    let before = economy.clone();
+    assert!(
+        place_hiring::commit_hire(
+            &rules,
+            &mut economy,
+            &mut ledger,
+            &mut named,
+            &mut leave,
+            &commit
+        )
+        .is_err()
+    );
+    assert_eq!(economy, before);
+}
+
+#[test]
+fn chosen_movement_creates_a_local_destination_and_settles_it() {
+    use population::{Population, Sex, Stage};
+    let rules = herd_rules();
+    let mut place = place(&rules, 1);
+    place.pops[0].cells = Population::default();
+    place.pops[0].cells.men.adults = 1;
+    place.pops[0].workers = 1;
+    place.pops[0].dependents = 0;
+    let adult = deaths::DeathPlans::index(Sex::Man, Stage::Adult);
+    let mut cells = std::array::from_fn(|_| disease::DiseaseCell::default());
+    cells[adult] = disease::DiseaseCell::new(0, 1, 0);
+    place.pops[0].disease_state.diseases.insert(
+        "smallpox".into(),
+        disease::DiseaseTrack {
+            introduction_ppm: 0,
+            cells,
+        },
+    );
+    place.pops[0].disease_state.plague[adult] = disease::PlagueCell::new(1, 0, 0, 0);
+    let mut memberships =
+        std::array::from_fn(|_| population::Memberships::new(0, vec![vec![0; 4]]).unwrap());
+    memberships[adult] = population::Memberships::new(1, vec![vec![1, 0, 0, 0]]).unwrap();
+    place.pops[0].condition_states =
+        Some(conditions::ConditionStates::new(vec!["pku_mark".into()], memberships).unwrap());
+    let destination = add_building(&rules, &mut place, "demesne", 1);
+    place.buildings[destination].method_levels = vec![1];
+    let definition = rules.buildings.iter().find(|b| b.id == "demesne").unwrap();
+    let pool = building_job_pools(definition, &[1])
+        .unwrap()
+        .into_iter()
+        .find(|p| p.job.id == "field_hands")
+        .unwrap();
+    let mut economy = state_of(place);
+    let mut ledger = place_movement::StagedLedger::snapshot_world(&rules, &economy).unwrap();
+    let mut named = vec![vec![Population::default()]];
+    let mut leave = vec![vec![1]];
+    let selected = place_hiring::NextHire {
+        choice: place_hiring::Choice {
+            sex: Sex::Man,
+            source: 2,
+            women_share: 0,
+        },
+        source: place_hiring::HireSource::Movement {
+            source_place: 0,
+            source_pop: 0,
+        },
+    };
+    let input = place_hiring::CommitInputs {
+        destination_place: 0,
+        destination_building: destination,
+        job: &pool.job,
+        places: pool.places,
+        selected: &selected,
+        degree_hours: 0,
+    };
+    assert_eq!(
+        place_hiring::commit_hire(
+            &rules,
+            &mut economy,
+            &mut ledger,
+            &mut named,
+            &mut leave,
+            &input
+        )
+        .unwrap(),
+        Some(1)
+    );
+    assert_eq!(named[0].len(), 2);
+    assert_eq!(leave[0], vec![0, 0]);
+    ledger.settle(&rules, &mut economy, &named).unwrap();
+    assert_eq!(economy.places[0].pops[1].kind, "labourer");
+    assert_eq!(
+        economy.places[0].pops[1].disease_state.diseases["smallpox"].cells[adult].infected,
+        1
+    );
+    assert_eq!(
+        economy.places[0].pops[1].cold_state.cover_pm,
+        fuel::initial_cold_coverage(&rules, &economy.places[0].pops[1], 0).unwrap()
+    );
+}
+
+#[test]
+fn hiring_turn_spends_one_budget_and_keeps_blocked_target_carry() {
+    use population::Population;
+    let mut rules = demography_fixture_rules();
+    let farm = rules.buildings.iter_mut().find(|b| b.id == "farm").unwrap();
+    for method in &mut farm.methods {
+        for job in &mut method.jobs {
+            if job.id == "peasant_labour" {
+                job.sex_target = Some(SexShares {
+                    women: 600,
+                    men: 400,
+                });
+                job.sex_max = None;
+            }
+        }
+    }
+    let mut place = place(&rules, 1);
+    place.pops[0].cells = Population::default();
+    place.pops[0].cells.women.adults = 1;
+    place.pops[0].workers = 1;
+    place.pops[0].dependents = 0;
+    let building = add_building(&rules, &mut place, "farm", 1);
+    place.buildings[building].method_levels = vec![1, 0, 0, 0];
+    let definition = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
+    let pool = building_job_pools(definition, &[1, 0, 0, 0])
+        .unwrap()
+        .into_iter()
+        .find(|p| p.job.id == "peasant_labour")
+        .unwrap();
+    let mut economy = state_of(place);
+    let mut ledger = place_movement::StagedLedger::snapshot_world(&rules, &economy).unwrap();
+    let mut named = vec![vec![Population::default()]];
+    let mut leave = vec![vec![1]];
+    let nearby = BTreeMap::new();
+    let input = place_hiring::TurnInputs {
+        destination_place: 0,
+        destination_building: building,
+        job: &pool.job,
+        places: pool.places,
+        offer: 100_000,
+        pass: 1,
+        budget: 1,
+        nearby: &nearby,
+        degree_hours: 0,
+    };
+    let first = place_hiring::run_turn(
+        &rules,
+        &mut economy,
+        &mut ledger,
+        &mut named,
+        &mut leave,
+        &input,
+    )
+    .unwrap();
+    assert_eq!(first.hired, 0);
+    let second_input = place_hiring::TurnInputs {
+        pass: 2,
+        budget: input.budget - first.hired,
+        ..input
+    };
+    let second = place_hiring::run_turn(
+        &rules,
+        &mut economy,
+        &mut ledger,
+        &mut named,
+        &mut leave,
+        &second_input,
+    )
+    .unwrap();
+    assert_eq!(second.hired, 1);
+    assert_eq!(
+        economy.places[0].buildings[building].employment[0].sex_jobs["peasant_labour"].women,
+        1
+    );
+    assert_eq!(
+        economy.places[0].buildings[building].hire_carries["peasant_labour"],
+        population::HireCarry::default()
+    );
+}
+
+#[test]
+fn keeper_turn_hires_only_unemployed_owners_without_quitting() {
+    use population::{Population, Sex};
+    let rules = demography_fixture_rules();
+    let mut place = place(&rules, 2);
+    for pop in &mut place.pops {
+        pop.cells = Population::default();
+        pop.cells.men.adults = 1;
+        pop.workers = 1;
+        pop.dependents = 0;
+    }
+    place.pops[0].cells.men.adults = 2;
+    place.pops[0].workers = 2;
+    let farm = add_building(&rules, &mut place, "farm", 1);
+    place.buildings[farm].method_levels = vec![1, 0, 0, 0];
+    let entry = &mut place.buildings[farm].employment[0];
+    assert!(entry.add_sex_job("peasant_labour", Sex::Man, 1));
+    let entry = entry.clone();
+    place.pops[0].employment[farm] = entry;
+    let storehouse = add_building(&rules, &mut place, "storehouse", 1);
+    let definition = rules
+        .buildings
+        .iter()
+        .find(|b| b.id == "storehouse")
+        .unwrap();
+    let pool = building_job_pools(definition, &[1])
+        .unwrap()
+        .into_iter()
+        .find(|p| p.job.id == "keepers")
+        .unwrap();
+    let mut economy = state_of(place);
+    let mut ledger = place_movement::StagedLedger::snapshot_world(&rules, &economy).unwrap();
+    let mut named = vec![vec![Population::default(); 2]];
+    let mut leave = vec![vec![2, 1]];
+    let nearby = BTreeMap::new();
+    let input = place_hiring::TurnInputs {
+        destination_place: 0,
+        destination_building: storehouse,
+        job: &pool.job,
+        places: pool.places,
+        offer: 0,
+        pass: 2,
+        budget: 2,
+        nearby: &nearby,
+        degree_hours: 0,
+    };
+    let result = place_hiring::run_turn(
+        &rules,
+        &mut economy,
+        &mut ledger,
+        &mut named,
+        &mut leave,
+        &input,
+    )
+    .unwrap();
+    assert_eq!(result.hired, 1);
+    assert_eq!(
+        economy.places[0].buildings[storehouse].employment[0].workers,
+        1
+    );
+    assert_eq!(
+        economy.places[0].buildings[storehouse].employment[1].workers,
+        0
+    );
+    assert_eq!(economy.places[0].buildings[farm].employment[0].workers, 1);
+    assert_eq!(leave[0], vec![2, 1]);
+}
+
+#[test]
+fn monthly_fill_runs_targeted_pass_before_better_paid_untargeted_job() {
+    use population::Population;
+    let mut rules = demography_fixture_rules();
+    let mut targeted = rules
+        .buildings
+        .iter()
+        .find(|b| b.id == "farm")
+        .unwrap()
+        .clone();
+    targeted.id = "targeted_farm".into();
+    for method in &mut targeted.methods {
+        for job in &mut method.jobs {
+            if job.id == "peasant_labour" {
+                job.sex_target = Some(SexShares {
+                    women: 1000,
+                    men: 0,
+                });
+                job.sex_max = None;
+            }
+        }
+    }
+    for method in &mut rules
+        .buildings
+        .iter_mut()
+        .find(|b| b.id == "farm")
+        .unwrap()
+        .methods
+    {
+        for job in &mut method.jobs {
+            if job.id == "peasant_labour" {
+                job.sex_target = None;
+                job.sex_max = None;
+            }
+        }
+    }
+    rules.buildings.push(targeted);
+    let mut place = place(&rules, 1);
+    place.pops[0].cells = Population::default();
+    place.pops[0].cells.women.adults = 1;
+    place.pops[0].workers = 1;
+    place.pops[0].dependents = 0;
+    let high = add_building(&rules, &mut place, "farm", 1);
+    let low = add_building(&rules, &mut place, "targeted_farm", 1);
+    for i in [high, low] {
+        place.buildings[i].method_levels = vec![1, 0, 0, 0];
+    }
+    place.buildings[high]
+        .wage_offers
+        .insert("peasant_labour".into(), 100_000);
+    place.buildings[low]
+        .wage_offers
+        .insert("peasant_labour".into(), 10_000);
+    let mut economy = state_of(place);
+    let named = BTreeMap::from([("fixture".into(), vec![Population::default()])]);
+    let nearby = BTreeMap::new();
+    let degree_hours = BTreeMap::new();
+    let input = place_hiring::FillInputs {
+        named: &named,
+        nearby: &nearby,
+        degree_hours: &degree_hours,
+        placement: None,
+    };
+    place_hiring::fill_places(&rules, &mut economy, &input).unwrap();
+    assert_eq!(economy.places[0].buildings[high].employment[0].workers, 0);
+    assert_eq!(
+        economy.places[0].buildings[low].employment[0].sex_jobs["peasant_labour"].women,
+        1
+    );
+}
+
+#[test]
+fn monthly_fill_recruits_a_nearby_adult_and_settles_the_new_pop() {
+    use population::{Population, Sex, Stage};
+    let mut rules = herd_rules();
+    rules.hire_pm = 1000;
+    rules.leave_pm = 1000;
+    let mut source = place(&rules, 1);
+    source.id = "source".into();
+    source.pops[0].cells = Population::default();
+    source.pops[0].cells.men.adults = 1;
+    source.pops[0].workers = 1;
+    source.pops[0].dependents = 0;
+    let adult = deaths::DeathPlans::index(Sex::Man, Stage::Adult);
+    let mut cells = std::array::from_fn(|_| disease::DiseaseCell::default());
+    cells[adult] = disease::DiseaseCell::new(0, 1, 0);
+    source.pops[0].disease_state.diseases.insert(
+        "smallpox".into(),
+        disease::DiseaseTrack {
+            introduction_ppm: 0,
+            cells,
+        },
+    );
+    source.pops[0].disease_state.plague[adult] = disease::PlagueCell::new(1, 0, 0, 0);
+    let mut memberships =
+        std::array::from_fn(|_| population::Memberships::new(0, vec![vec![0; 4]]).unwrap());
+    memberships[adult] = population::Memberships::new(1, vec![vec![1, 0, 0, 0]]).unwrap();
+    source.pops[0].condition_states =
+        Some(conditions::ConditionStates::new(vec!["pku_mark".into()], memberships).unwrap());
+    let oats = good(&rules, "oats");
+    source.pops[0].stock[oats] = 4;
+    let mut destination = place(&rules, 0);
+    destination.id = "destination".into();
+    let building = add_building(&rules, &mut destination, "demesne", 1);
+    destination.buildings[building].method_levels = vec![1];
+    destination.buildings[building]
+        .wage_offers
+        .insert("field_hands".into(), 100_000);
+    let mut economy = EconomyState {
+        places: vec![source, destination],
+        ..EconomyState::default()
+    };
+    let named = BTreeMap::from([
+        ("source".into(), vec![Population::default()]),
+        ("destination".into(), Vec::new()),
+    ]);
+    let nearby = BTreeMap::from([(
+        "destination".into(),
+        vec![NearbyPlace {
+            id: "source".into(),
+            distance_m: 30_000,
+        }],
+    )]);
+    let degree_hours = BTreeMap::new();
+    let input = place_hiring::FillInputs {
+        named: &named,
+        nearby: &nearby,
+        degree_hours: &degree_hours,
+        placement: None,
+    };
+    let movement = place_hiring::fill_places(&rules, &mut economy, &input).unwrap();
+    assert_eq!(movement, vec![vec![0], vec![1]]);
+    let arrived = &economy.places[1].pops[0];
+    assert_eq!(arrived.kind, "labourer");
+    assert_eq!(arrived.cells.men.adults, 1);
+    assert_eq!(
+        arrived.disease_state.diseases["smallpox"].cells[adult].infected,
+        1
+    );
+    assert_eq!(arrived.stock[oats], 4);
+    assert_eq!(
+        economy.places[1].buildings[building].employment[0].sex_jobs["field_hands"].men,
+        1
+    );
+}
+
+#[test]
+fn ck456_monastery_hires_a_man_when_a_christian_source_has_leave() {
+    use population::{Population, Sex, Stage};
+    let rules = herd_rules();
+    assert_eq!(rules.leave_pm, 50);
+    assert_eq!(leave_allowance(20, 0, rules.leave_pm).unwrap(), 1);
+    let mut source = place(&rules, 1);
+    source.id = "source".into();
+    source.pops[0].workers = 20;
+    source.pops[0].dependents = 0;
+    source.pops[0].cells = Population::default();
+    source.pops[0].cells.men.adults = 10;
+    source.pops[0].cells.women.adults = 10;
+    let mut disease_cells = std::array::from_fn(|_| disease::DiseaseCell::default());
+    let mut memberships =
+        std::array::from_fn(|_| population::Memberships::new(0, vec![vec![0; 4]]).unwrap());
+    for sex in [Sex::Man, Sex::Woman] {
+        let cell = deaths::DeathPlans::index(sex, Stage::Adult);
+        disease_cells[cell] = disease::DiseaseCell::new(10, 0, 0);
+        source.pops[0].disease_state.plague[cell] = disease::PlagueCell::new(10, 0, 0, 0);
+        memberships[cell] = population::Memberships::new(10, vec![vec![10, 0, 0, 0]]).unwrap();
+    }
+    source.pops[0].disease_state.diseases.insert(
+        "smallpox".into(),
+        disease::DiseaseTrack {
+            introduction_ppm: 0,
+            cells: disease_cells,
+        },
+    );
+    source.pops[0].condition_states =
+        Some(conditions::ConditionStates::new(vec!["pku_mark".into()], memberships).unwrap());
+    let mut destination = place(&rules, 0);
+    destination.id = "monastery".into();
+    let building = add_building(&rules, &mut destination, "holdings", 1);
+    destination.buildings[building].method_levels = vec![1, 0];
+    for job in ["prior", "monks"] {
+        destination.buildings[building]
+            .wage_offers
+            .insert(job.into(), 100_000);
+    }
+    let mut economy = EconomyState {
+        places: vec![source, destination],
+        ..EconomyState::default()
+    };
+    let named = BTreeMap::from([
+        ("source".into(), vec![Population::default()]),
+        ("monastery".into(), Vec::new()),
+    ]);
+    let nearby = BTreeMap::from([(
+        "monastery".into(),
+        vec![NearbyPlace {
+            id: "source".into(),
+            distance_m: 100_000,
+        }],
+    )]);
+    let degree_hours = BTreeMap::new();
+    let movement = place_hiring::fill_places(
+        &rules,
+        &mut economy,
+        &place_hiring::FillInputs {
+            named: &named,
+            nearby: &nearby,
+            degree_hours: &degree_hours,
+            placement: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(movement, vec![vec![0], vec![1]]);
+    let arrived = &economy.places[1].pops[0];
+    assert_eq!(arrived.kind, "monk");
+    assert_eq!(
+        (arrived.cells.men.adults, arrived.cells.women.adults),
+        (1, 0)
+    );
+    let source = &economy.places[0].pops[0];
+    assert_eq!(
+        (source.cells.men.adults, source.cells.women.adults),
+        (9, 10)
+    );
+    assert_eq!(
+        economy.places[1].buildings[building].employment[0].sex_jobs["prior"].men,
+        1
+    );
+}
+
+#[test]
+fn monthly_fill_shares_a_jobs_intake_budget_across_both_passes() {
+    use population::Population;
+    let mut rules = demography_fixture_rules();
+    rules.hire_pm = 100;
+    for method in &mut rules
+        .buildings
+        .iter_mut()
+        .find(|b| b.id == "farm")
+        .unwrap()
+        .methods
+    {
+        for job in &mut method.jobs {
+            if job.id == "peasant_labour" {
+                job.sex_target = Some(SexShares {
+                    women: 600,
+                    men: 400,
+                });
+                job.sex_max = None;
+            }
+        }
+    }
+    let mut place = place(&rules, 1);
+    place.pops[0].cells = Population::default();
+    place.pops[0].cells.men.adults = 1;
+    place.pops[0].cells.women.adults = 1;
+    place.pops[0].workers = 2;
+    place.pops[0].dependents = 0;
+    let building = add_building(&rules, &mut place, "farm", 1);
+    place.buildings[building].method_levels = vec![1, 0, 0, 0];
+    place.buildings[building]
+        .wage_offers
+        .insert("peasant_labour".into(), 100_000);
+    let mut economy = state_of(place);
+    let named = BTreeMap::from([("fixture".into(), vec![Population::default()])]);
+    let nearby = BTreeMap::new();
+    let degree_hours = BTreeMap::new();
+    let input = place_hiring::FillInputs {
+        named: &named,
+        nearby: &nearby,
+        degree_hours: &degree_hours,
+        placement: None,
+    };
+    place_hiring::fill_places(&rules, &mut economy, &input).unwrap();
+    let entry = &economy.places[0].buildings[building].employment[0];
+    assert_eq!(entry.workers, 1);
+    assert_eq!(
+        entry.sex_jobs["peasant_labour"],
+        SexCounts { men: 1, women: 0 }
+    );
+    assert_eq!(
+        economy.places[0].buildings[building].hire_carries["peasant_labour"],
+        population::HireCarry::from_permille(600).unwrap()
+    );
+}
+
+#[test]
+fn monthly_nonvital_phase_keeps_cells_and_fills_jobs_without_legacy_births_or_deaths() {
+    use population::Population;
+    let rules = demography_fixture_rules();
+    let mut place = place(&rules, 1);
+    place.pops[0].cells = Population::default();
+    place.pops[0].cells.men.adults = 1;
+    place.pops[0].cells.women.adults = 1;
+    place.pops[0].workers = 2;
+    place.pops[0].dependents = 0;
+    let building = add_building(&rules, &mut place, "farm", 1);
+    place.buildings[building].method_levels = vec![1, 0, 0, 0];
+    place.buildings[building]
+        .wage_offers
+        .insert("peasant_labour".into(), 100_000);
+    let before = place.pops[0].cells.clone();
+    let prices = vec![place.prices_milli.clone()];
+    let mut economy = state_of(place);
+    let mut production = ProductionLedger::new(rules.goods.len(), rules.herd_species.len());
+    production.places.push(PlaceProductionLedger::new(
+        "fixture",
+        rules.goods.len(),
+        rules.herd_species.len(),
+    ));
+    production.intake_pm = vec![vec![1000]];
+    let named = BTreeMap::from([("fixture".into(), vec![Population::default()])]);
+    let shelter = BTreeMap::new();
+    let nearby = BTreeMap::new();
+    let quality = BTreeMap::new();
+    let degree_hours = BTreeMap::new();
+    let input = place_hiring::MonthlyInputs {
+        date: at(1, 12),
+        named: &named,
+        shelter: &shelter,
+        nearby: &nearby,
+        prices: &prices,
+        quality: &quality,
+        degree_hours: &degree_hours,
+    };
+    place_hiring::monthly_phase(&rules, &mut economy, &mut production, &input).unwrap();
+    assert_eq!(economy.places[0].pops[0].cells, before);
+    assert_eq!(economy.places[0].pops[0].workers, 2);
+    assert_eq!(economy.places[0].pops[0].dependents, 0);
+    assert_eq!(
+        economy.places[0].buildings[building].employment[0].workers,
+        1
+    );
+    assert_eq!(economy.places[0].pops[0].counters.current.births, 0);
+    assert_eq!(economy.places[0].pops[0].counters.current.deaths, 0);
+}
+
+#[test]
+fn displayed_workforce_excludes_named_and_away_people_by_sex() {
+    use population::Sex;
+    let rules = herd_rules();
+    let mut place = place(&rules, 1);
+    place.pops[0].cells.men.adults = 5;
+    place.pops[0].cells.women.adults = 4;
+    place.pops[0].workers = 9;
+    let building = add_building(&rules, &mut place, "farm", 1);
+    place.buildings[building].method_levels[0] = 1;
+    let entry = &mut place.buildings[building].employment[0];
+    assert!(entry.add_sex_job("peasant_labour", Sex::Man, 2));
+    assert!(entry.add_sex_job("peasant_labour", Sex::Woman, 2));
+    place.pops[0].employment[building] = entry.clone();
+    let row = |sex, flagged| away::AwayRow {
+        building: Some(u32::try_from(building).unwrap()),
+        job: Some("peasant_labour".into()),
+        sex,
+        count: 1,
+        flagged,
+        disease: BTreeMap::new(),
+        conditions: BTreeMap::new(),
+        plague: [1, 0, 0, 0],
+    };
+    place.trade.jobs.push(Job {
+        number: 1,
+        pop: 0,
+        kind: JobKind::Held { origin: vec![] },
+        made: 0,
+        need_goods: vec![],
+        need_animals: vec![],
+        stock: vec![],
+        animals: vec![],
+        fleece: BTreeMap::new(),
+        hands: Some(Hands {
+            pop: 0,
+            count: 2,
+            by_building: vec![(u32::try_from(building).unwrap(), 2)],
+            rows: vec![row(Sex::Man, 1), row(Sex::Woman, 0)],
+            started: 0,
+            done: 100,
+            paid: vec![],
+        }),
+        given_up: None,
+    });
+    let mut named = population::Population::default();
+    named.men.adults = 1;
+    let (employed, free) = place_ageing::home_workforce(&rules, &place, 0, &named).unwrap();
+    assert_eq!(employed, SexCounts { men: 2, women: 1 });
+    assert_eq!(free, SexCounts { men: 1, women: 2 });
+}
+
+#[test]
+fn displayed_fuel_days_walk_seasonal_need_and_include_the_pop_account() {
+    let mut rules = herd_rules();
+    let mut place = place(&rules, 1);
+    place.pops[0].workers = 1;
+    place.pops[0].dependents = 0;
+    place.pops[0].stock.fill(0);
+    place.pops[0].consumption.hearth_milli = 2_500;
+    place.pops[0].consumption.comfort_milli = 1_000;
+    let kind = rules
+        .pop_types
+        .iter_mut()
+        .find(|kind| kind.id == place.pops[0].kind)
+        .unwrap();
+    kind.fuel_need_milli_day = 100;
+    kind.fuel_heat_micro_per_degree_day = 2_400_000;
+    place.dh_month_days = vec![30; 12];
+    place.dh_months = vec![0; 12];
+    place.dh_months[1] = 300;
+    let storehouse = add_building(&rules, &mut place, "storehouse", 1);
+    let mut stock = vec![0; rules.goods.len()];
+    stock[good(&rules, "hardwood")] = 4;
+    place.buildings[storehouse].storehouse_accounts = Some(StorehouseAccounts {
+        pops: vec![stock],
+        communal: vec![0; rules.goods.len()],
+    });
+    // 5,500 survival heat pays 3,000 for the first month, then 2,500/6,000 of 30 days.
+    assert_eq!(fuel::holding_days(&rules, &place, 0), Some(42));
+    place.pops[0].consumption.comfort_milli = 0;
+    assert_eq!(fuel::holding_days(&rules, &place, 0), Some(47));
+}
+
+#[test]
+fn displayed_clothing_holding_includes_the_pop_account() {
+    let rules = herd_rules();
+    let mut place = place(&rules, 1);
+    place.pops[0].stock.fill(0);
+    place.pops[0].clothing_state.balance_tenths = 15;
+    let (index, garment) = rules
+        .goods
+        .iter()
+        .enumerate()
+        .find(|(_, good)| good.clothing_person_days > 0)
+        .unwrap();
+    let storehouse = add_building(&rules, &mut place, "storehouse", 1);
+    let mut stock = vec![0; rules.goods.len()];
+    stock[index] = 2;
+    place.buildings[storehouse].storehouse_accounts = Some(StorehouseAccounts {
+        pops: vec![stock],
+        communal: vec![0; rules.goods.len()],
+    });
+    assert_eq!(
+        clothing::holding_with_accounts(&rules, &place, 0).unwrap(),
+        15 + u128::from(garment.clothing_person_days) * 20
+    );
+}
+
+#[test]
+fn hourly_world_transaction_matches_atomic_place_phases_and_rolls_back() {
+    let mut rules = herd_rules();
+    rules.causes = deaths::Causes::parse(include_str!("../../../assets/game/causes.toml")).unwrap();
+    let mut initial = place(&rules, 1);
+    initial.pops[0].cells = population::Population::default();
+    initial.pops[0].cells.men.elders = 1;
+    initial.pops[0].workers = 0;
+    initial.pops[0].dependents = 1;
+    initial.pops[0].disease_state.plague[8] = disease::PlagueCell::new(1, 0, 0, 0);
+    place_death_plan::opening(&rules, &mut initial, 0).unwrap();
+    let named = vec![population::Population::default()];
+    let when = GameTime::from_date(at(1, 0)).unwrap();
+    let mut expected = initial.clone();
+    expected.pops[0].demography.prepare_month(768, 3);
+    place_accidents::hour(&rules, &mut expected, &named, 42, when).unwrap();
+    place_deliveries::hour(&rules, &mut expected, &named).unwrap();
+    place_death_plan::hour_at_temperature(&rules, &mut expected, &named, -100).unwrap();
+    let mut world = state_of(initial.clone());
+    let census_by_place = BTreeMap::from([(initial.id.clone(), named)]);
+    let temperatures = BTreeMap::from([(initial.id.clone(), -100)]);
+    let inputs = place_hour::Inputs {
+        named: &census_by_place,
+        temperature: &temperatures,
+        seed: 42,
+        when,
+    };
+    place_hour::apply(&rules, &mut world, &inputs).unwrap();
+    assert_eq!(world.places[0], expected);
+
+    let mut second = initial.clone();
+    second.id = "missing".into();
+    let mut world = state_of(initial);
+    world.places.push(second);
+    let before = world.clone();
+    assert!(place_hour::apply(&rules, &mut world, &inputs).is_err());
+    assert_eq!(world, before);
+}
+
+#[test]
+fn hourly_world_transaction_matches_place_phases_when_a_death_is_due() {
+    let mut rules = herd_rules();
+    rules.causes = deaths::Causes::parse(include_str!("../../../assets/game/causes.toml")).unwrap();
+    let mut initial = place(&rules, 1);
+    initial.pops[0].cells = population::Population::default();
+    initial.pops[0].cells.men.elders = 1;
+    initial.pops[0].workers = 0;
+    initial.pops[0].dependents = 1;
+    initial.pops[0].disease_state.plague[8] = disease::PlagueCell::new(1, 0, 0, 0);
+    let mut disease_cells = std::array::from_fn(|_| disease::DiseaseCell::default());
+    disease_cells[8] = disease::DiseaseCell::new(1, 0, 0);
+    initial.pops[0].disease_state.diseases.insert(
+        "smallpox".into(),
+        disease::DiseaseTrack {
+            introduction_ppm: 0,
+            cells: disease_cells,
+        },
+    );
+    let mut memberships =
+        std::array::from_fn(|_| population::Memberships::new(0, vec![vec![0, 0, 0, 0]]).unwrap());
+    memberships[8] = population::Memberships::new(1, vec![vec![1, 0, 0, 0]]).unwrap();
+    initial.pops[0].condition_states =
+        Some(conditions::ConditionStates::new(vec!["pku_mark".into()], memberships).unwrap());
+    place_death_plan::opening(&rules, &mut initial, 12).unwrap();
+    let mut expected_deaths =
+        vec![num_rational::BigRational::from_integer(0.into()); rules.causes.cause.len()];
+    expected_deaths[0] = num_rational::BigRational::from_integer(30_000_000.into());
+    initial.pops[0].death_plans.cells[8] = Some(
+        deaths::DayPlan::new(
+            deaths::Ledger::new(rules.causes.cause.len()),
+            expected_deaths,
+            &rules.causes,
+        )
+        .unwrap(),
+    );
+    let named = vec![population::Population::default()];
+    let when = GameTime::from_date(at(1, 12)).unwrap();
+    let mut expected = initial.clone();
+    expected.pops[0].demography.prepare_month(768, 3);
+    place_accidents::hour(&rules, &mut expected, &named, 42, when).unwrap();
+    place_deliveries::hour(&rules, &mut expected, &named).unwrap();
+    place_death_plan::hour_at_temperature(&rules, &mut expected, &named, 140).unwrap();
+    assert_eq!(expected.pops[0].dependents, 0);
+    let census = BTreeMap::from([(initial.id.clone(), named)]);
+    let temperatures = BTreeMap::from([(initial.id.clone(), 140)]);
+    let mut world = state_of(initial);
+    place_hour::apply(
+        &rules,
+        &mut world,
+        &place_hour::Inputs {
+            named: &census,
+            temperature: &temperatures,
+            seed: 42,
+            when,
+        },
+    )
+    .unwrap();
+    assert_eq!(world.places[0], expected);
+}
+
+#[test]
+fn ck457_a_three_am_death_on_the_first_belongs_to_the_new_month_after_reload() {
+    let mut rules = herd_rules();
+    rules.causes = deaths::Causes::parse(include_str!("../../../assets/game/causes.toml")).unwrap();
+    rules.causes.cause[0].hours = vec![0; 24];
+    rules.causes.cause[0].hours[3] = 1;
+    let mut initial = place(&rules, 1);
+    let pop = &mut initial.pops[0];
+    pop.cells = population::Population::default();
+    pop.cells.men.elders = 1;
+    pop.workers = 0;
+    pop.dependents = 1;
+    pop.disease_state.plague[8] = disease::PlagueCell::new(1, 0, 0, 0);
+    let mut disease_cells = std::array::from_fn(|_| disease::DiseaseCell::default());
+    disease_cells[8] = disease::DiseaseCell::new(1, 0, 0);
+    pop.disease_state.diseases.insert(
+        "smallpox".into(),
+        disease::DiseaseTrack {
+            introduction_ppm: 0,
+            cells: disease_cells,
+        },
+    );
+    let mut memberships =
+        std::array::from_fn(|_| population::Memberships::new(0, vec![vec![0, 0, 0, 0]]).unwrap());
+    memberships[8] = population::Memberships::new(1, vec![vec![1, 0, 0, 0]]).unwrap();
+    pop.condition_states =
+        Some(conditions::ConditionStates::new(vec!["pku_mark".into()], memberships).unwrap());
+    pop.demography.prepare_month(768, 2);
+    assert!(pop.demography.death("age", population::Sex::Man));
+    pop.counters.current.deaths = 1;
+    initial.counters.current.deaths = 1;
+    initial.counters.current.produced[0] = 3;
+    place_death_plan::opening(&rules, &mut initial, 0).unwrap();
+    let mut expected =
+        vec![num_rational::BigRational::from_integer(0.into()); rules.causes.cause.len()];
+    expected[0] = num_rational::BigRational::from_integer(1_000_000.into());
+    let mut plan = deaths::DayPlan::new(
+        deaths::Ledger::new(rules.causes.cause.len()),
+        expected,
+        &rules.causes,
+    )
+    .unwrap();
+    let cold = rules
+        .causes
+        .cause
+        .iter()
+        .position(|cause| cause.id == "cold")
+        .unwrap();
+    let zero = num_rational::BigRational::from_integer(0.into());
+    for _ in 0..12 {
+        assert!(plan.hour(&rules.causes, cold, &zero));
+    }
+    initial.pops[0].death_plans.cells[8] = Some(plan);
+    let id = initial.id.clone();
+    let mut world = state_of(initial);
+    let named = BTreeMap::from([(id.clone(), vec![population::Population::default()])]);
+    let temperatures = BTreeMap::from([(id, 140)]);
+    for hour in 0..=3 {
+        let when = GameTime::from_date(at(1, hour)).unwrap();
+        place_hour::apply(
+            &rules,
+            &mut world,
+            &place_hour::Inputs {
+                named: &named,
+                temperature: &temperatures,
+                seed: 42,
+                when,
+            },
+        )
+        .unwrap();
+    }
+    let mut restored = EconomyState::from_bytes(&world.to_bytes().unwrap()).unwrap();
+    assert_eq!(restored.places[0].pops[0].counters.last.deaths, 1);
+    assert_eq!(restored.places[0].pops[0].counters.current.deaths, 1);
+    assert_eq!(restored.places[0].counters.last.deaths, 1);
+    assert_eq!(restored.places[0].counters.current.deaths, 1);
+    assert_eq!(restored.places[0].counters.current.produced[0], 3);
+    assert_eq!(restored.places[0].counters.last.produced[0], 0);
+    let counters = &mut restored.places[0].pops[0].demography;
+    assert_eq!(counters.months[0].deaths["age"].men, 1);
+    assert_eq!(counters.current.deaths["age"].men, 1);
+    counters.prepare_month(768, 3);
+    assert_eq!(
+        counters.current.deaths["age"].men, 1,
+        "noon must not roll a second time"
+    );
+    assert_eq!(counters.months.len(), 1);
+    run_monthly_production(&rules, &mut restored, at(1, 12)).unwrap();
+    assert_eq!(restored.places[0].pops[0].counters.last.deaths, 1);
+    assert_eq!(restored.places[0].pops[0].counters.current.deaths, 1);
+    assert_eq!(restored.places[0].counters.last.deaths, 1);
+    assert_eq!(restored.places[0].counters.current.deaths, 1);
+    assert_eq!(restored.places[0].counters.last.produced[0], 3);
+    assert_eq!(restored.places[0].counters.current.produced[0], 0);
+}
+
+#[test]
+fn ck456_r9_household_share_uses_all_anonymous_able_adults_at_home() {
+    use population::{EmploymentChoice, Population, Sex};
+    let rules = demography_fixture_rules();
+    for (adults, employed, dependents, named_adults, hires, expected_household) in [
+        (1_000, 0, 400, 0, 1, 1),
+        (10, 8, 4, 0, 2, 1),
+        (3, 0, 4, 0, 3, 4),
+        (5, 0, 4, 2, 1, 2),
+    ] {
+        let mut place = place(&rules, 2);
+        for pop in &mut place.pops {
+            pop.cells = Population::default();
+            pop.workers = 0;
+            pop.dependents = 0;
+        }
+        place.pops[0].cells.men.adults = adults;
+        place.pops[0].cells.men.children = dependents;
+        place.pops[0].workers = adults;
+        place.pops[0].dependents = dependents;
+        let adult = deaths::DeathPlans::index(Sex::Man, population::Stage::Adult);
+        let child = deaths::DeathPlans::index(Sex::Man, population::Stage::Child);
+        let mut cells =
+            std::array::from_fn(|_| population::Memberships::new(0, vec![vec![0; 4]]).unwrap());
+        cells[adult] = population::Memberships::new(
+            adults - named_adults,
+            vec![vec![adults - named_adults, 0, 0, 0]],
+        )
+        .unwrap();
+        cells[child] =
+            population::Memberships::new(dependents, vec![vec![dependents, 0, 0, 0]]).unwrap();
+        place.pops[0].condition_states =
+            Some(conditions::ConditionStates::new(vec!["pku_mark".into()], cells).unwrap());
+        let mut disease_cells = std::array::from_fn(|_| disease::DiseaseCell::default());
+        disease_cells[adult] = disease::DiseaseCell::new(adults - named_adults, 0, 0);
+        disease_cells[child] = disease::DiseaseCell::new(dependents, 0, 0);
+        place.pops[0].disease_state.diseases.insert(
+            "smallpox".into(),
+            disease::DiseaseTrack {
+                introduction_ppm: 0,
+                cells: disease_cells,
+            },
+        );
+        place.pops[0].disease_state.plague[adult] =
+            disease::PlagueCell::new(adults - named_adults, 0, 0, 0);
+        place.pops[0].disease_state.plague[child] = disease::PlagueCell::new(dependents, 0, 0, 0);
+        let source = add_building(&rules, &mut place, "farm", 1);
+        let target = add_building(&rules, &mut place, "farm", 1);
+        place.buildings[source].method_levels = vec![1, 0, 0, 0];
+        place.buildings[target].method_levels = vec![1, 0, 0, 0];
+        if employed > 0 {
+            let staff = Employment {
+                workers: employed,
+                jobs: BTreeMap::from([("peasant_labour".into(), employed)]),
+                sex_jobs: BTreeMap::from([(
+                    "peasant_labour".into(),
+                    SexCounts {
+                        men: employed,
+                        women: 0,
+                    },
+                )]),
+            };
+            place.buildings[source].employment[0] = staff.clone();
+            place.pops[0].employment[source] = staff;
+        }
+        let mut state = state_of(place);
+        let mut named = Population::default();
+        named.men.adults = named_adults;
+        let census = vec![vec![named.clone(), Population::default()]];
+        let mut ledger =
+            place_movement::StagedLedger::snapshot_world_with_named(&rules, &state, &census)
+                .unwrap();
+        let primaries = (0..hires)
+            .map(|_| place_movement::Primary {
+                sex: Sex::Man,
+                employment: EmploymentChoice::Unemployed,
+            })
+            .collect::<Vec<_>>();
+        place_movement::move_local_primary_deferred(
+            &rules,
+            &mut state.places[0],
+            0,
+            &place_movement::LocalMove {
+                source_pop: 0,
+                destination_pop: 1,
+                destination_building: target,
+                destination_job: "peasant_labour",
+                named: &named,
+                primaries: &primaries,
+                alone: false,
+            },
+            &mut ledger,
+        )
+        .unwrap_or_else(|error| {
+            panic!("{adults} adults, {employed} employed, {hires} hires: {error:?}")
+        });
+        let moved = ledger.settle(&rules, &mut state, &census).unwrap();
+        assert_eq!(
+            moved, expected_household,
+            "{adults} adults, {employed} employed, {hires} hires"
+        );
+    }
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Each real animal job and building uses the same hiring fixture."
+)]
+fn animal_method_jobs_keep_their_sex_rules_after_the_move() {
+    let rules = fixtures::shipped();
+    for (kind, method, job_id, women_max) in [
+        ("demesne", "cattle_herding", "herder", 10),
+        ("holdings", "cattle_herding", "herders", 10),
+        ("nunnery", "cattle_herding", "herders", 10),
+        ("demesne", "butchering", "butcher", 2),
+        ("holdings", "butchering", "butcher", 2),
+        ("nunnery", "butchering", "butcher", 2),
+    ] {
+        let mut place = place(&rules, 1);
+        place.pops[0].kind = "labourer".into();
+        place.pops[0].workers = 20;
+        place.pops[0].dependents = 0;
+        place.pops[0].cells = population::Population::default();
+        place.pops[0].cells.women.adults = 20;
+        let building = add_building(&rules, &mut place, kind, 10);
+        let def = rules.buildings.iter().find(|def| def.id == kind).unwrap();
+        let index = def
+            .methods
+            .iter()
+            .position(|item| item.id == method)
+            .unwrap();
+        place.buildings[building].method_levels[index] = 10;
+        let job = def.methods[index]
+            .jobs
+            .iter()
+            .find(|job| job.id == job_id)
+            .unwrap();
+        let hired = place_hiring::unemployed_turn(
+            &rules,
+            &mut place,
+            &[population::Population::default()],
+            building,
+            job,
+            20,
+            20,
+            2,
+            &[true],
+        )
+        .unwrap();
+        assert_eq!(hired, women_max, "{kind} {method} {job_id}");
+        assert_eq!(
+            place.buildings[building].employment[0].sex_jobs[job_id].women,
+            women_max
+        );
+    }
+    {
+        let mut place = place(&rules, 1);
+        place.pops[0].kind = "labourer".into();
+        place.pops[0].workers = 10;
+        place.pops[0].dependents = 0;
+        place.pops[0].cells = population::Population::default();
+        place.pops[0].cells.women.adults = 10;
+        let building = add_building(&rules, &mut place, "nunnery", 5);
+        let def = rules
+            .buildings
+            .iter()
+            .find(|def| def.id == "nunnery")
+            .unwrap();
+        let index = def
+            .methods
+            .iter()
+            .position(|method| method.id == "butchering")
+            .unwrap();
+        place.buildings[building].method_levels[index] = 5;
+        let job = &def.methods[index].jobs[0];
+        let hired = place_hiring::unemployed_turn(
+            &rules,
+            &mut place,
+            &[population::Population::default()],
+            building,
+            job,
+            10,
+            10,
+            2,
+            &[true],
+        )
+        .unwrap();
+        assert_eq!(hired, 1);
+        assert_eq!(10 - hired, 9);
+    }
+    for kind in ["demesne", "holdings", "nunnery"] {
+        let mut place = place(&rules, 1);
+        place.pops[0].kind = "labourer".into();
+        place.pops[0].workers = 4;
+        place.pops[0].dependents = 0;
+        place.pops[0].cells = population::Population::default();
+        place.pops[0].cells.women.adults = 2;
+        place.pops[0].cells.men.adults = 2;
+        let building = add_building(&rules, &mut place, kind, 1);
+        let def = rules.buildings.iter().find(|def| def.id == kind).unwrap();
+        let index = def
+            .methods
+            .iter()
+            .position(|item| item.id == "milking")
+            .unwrap();
+        place.buildings[building].method_levels[index] = 1;
+        let job = &def.methods[index].jobs[0];
+        assert_eq!(job.id, "milkers");
+        let hired = place_hiring::unemployed_turn(
+            &rules,
+            &mut place,
+            &[population::Population::default()],
+            building,
+            job,
+            2,
+            2,
+            1,
+            &[true],
+        )
+        .unwrap();
+        assert_eq!(hired, 2, "{kind} milking");
+        assert_eq!(
+            place.buildings[building].employment[0].sex_jobs["milkers"],
+            SexCounts { women: 2, men: 0 }
+        );
+    }
+}
+
+#[test]
+fn full_milkers_budget_stays_zero_when_a_fallback_man_quits_in_pass_two() {
+    use population::{Population, Sex};
+    let mut rules = fixtures::shipped();
+    rules.leave_pm = 1000;
+    let brewer = rules
+        .buildings
+        .iter_mut()
+        .find(|item| item.id == "demesne")
+        .unwrap()
+        .methods[0]
+        .jobs
+        .iter_mut()
+        .find(|job| job.id == "brewer")
+        .unwrap();
+    brewer.sex_max = Some(SexShares {
+        women: 0,
+        men: 1000,
+    });
+    let mut place = place(&rules, 1);
+    place.pops[0].kind = "labourer".into();
+    place.pops[0].workers = 3;
+    place.pops[0].dependents = 0;
+    place.pops[0].cells = Population::default();
+    place.pops[0].cells.men.adults = 1;
+    place.pops[0].cells.women.adults = 2;
+    let building = add_building(&rules, &mut place, "demesne", 1);
+    let brewery = add_building(&rules, &mut place, "demesne", 1);
+    let def = rules
+        .buildings
+        .iter()
+        .find(|item| item.id == "demesne")
+        .unwrap();
+    for method in ["demesne_farming", "milking"] {
+        let index = def
+            .methods
+            .iter()
+            .position(|item| item.id == method)
+            .unwrap();
+        place.buildings[if method == "milking" {
+            building
+        } else {
+            brewery
+        }]
+        .method_levels[index] = 1;
+    }
+    let entry = &mut place.buildings[building].employment[0];
+    assert!(entry.add_sex_job("milkers", Sex::Man, 1));
+    assert!(entry.add_sex_job("milkers", Sex::Woman, 1));
+    place.pops[0].employment[building] = entry.clone();
+    place.buildings[building]
+        .wage_offers
+        .insert("milkers".into(), 100_000);
+    place.buildings[brewery]
+        .wage_offers
+        .insert("brewer".into(), 200_000);
+    place.buildings[brewery]
+        .wage_offers
+        .insert("field_hands".into(), 0);
+    place.buildings[brewery]
+        .wage_offers
+        .insert("steward".into(), 0);
+    place.buildings[brewery]
+        .wage_offers
+        .insert("beekeeper".into(), 0);
+    let mut economy = state_of(place);
+    let named = BTreeMap::from([("fixture".into(), vec![Population::default()])]);
+    let nearby = BTreeMap::new();
+    let degree_hours = BTreeMap::new();
+    place_hiring::fill_places(
+        &rules,
+        &mut economy,
+        &place_hiring::FillInputs {
+            named: &named,
+            nearby: &nearby,
+            degree_hours: &degree_hours,
+            placement: None,
+        },
+    )
+    .unwrap();
+    let e = &economy.places[0].buildings[building].employment[0];
+    assert_eq!(
+        economy.places[0].buildings[brewery].employment[0].sex_jobs["brewer"],
+        SexCounts { men: 1, women: 0 }
+    );
+    assert_eq!(e.sex_jobs["milkers"], SexCounts { men: 0, women: 1 });
+    assert_eq!(economy.places[0].pops[0].cells.women.adults, 2);
+}
+
+#[test]
+fn nunnery_offices_refuse_men_but_animal_jobs_can_use_fallback_hires() {
+    let rules = fixtures::shipped();
+    let def = rules
+        .buildings
+        .iter()
+        .find(|item| item.id == "nunnery")
+        .unwrap();
+    let mut monastery = place(&rules, 1);
+    monastery.pops[0].kind = "monk".into();
+    monastery.pops[0].workers = 10;
+    monastery.pops[0].dependents = 0;
+    monastery.pops[0].cells = population::Population::default();
+    monastery.pops[0].cells.men.adults = 10;
+    let building = add_building(&rules, &mut monastery, "nunnery", 1);
+    monastery.buildings[building].method_levels[0] = 1;
+    for job in def.methods[0]
+        .jobs
+        .iter()
+        .filter(|job| ["abbess", "nuns"].contains(&job.id.as_str()))
+    {
+        for pass in [1, 2] {
+            assert_eq!(
+                place_hiring::unemployed_turn(
+                    &rules,
+                    &mut monastery,
+                    &[population::Population::default()],
+                    building,
+                    job,
+                    u64::from(job.places),
+                    10,
+                    pass,
+                    &[true]
+                )
+                .unwrap(),
+                0
+            );
+        }
+    }
+    let mut dairy = place(&rules, 1);
+    dairy.pops[0].kind = "labourer".into();
+    dairy.pops[0].workers = 2;
+    dairy.pops[0].dependents = 0;
+    dairy.pops[0].cells = population::Population::default();
+    dairy.pops[0].cells.men.adults = 2;
+    let building = add_building(&rules, &mut dairy, "nunnery", 1);
+    let index = def
+        .methods
+        .iter()
+        .position(|method| method.id == "milking")
+        .unwrap();
+    dairy.buildings[building].method_levels[index] = 1;
+    let job = &def.methods[index].jobs[0];
+    assert_eq!(
+        place_hiring::unemployed_turn(
+            &rules,
+            &mut dairy,
+            &[population::Population::default()],
+            building,
+            job,
+            2,
+            2,
+            1,
+            &[true]
+        )
+        .unwrap(),
+        0
+    );
+    assert_eq!(
+        place_hiring::unemployed_turn(
+            &rules,
+            &mut dairy,
+            &[population::Population::default()],
+            building,
+            job,
+            2,
+            2,
+            2,
+            &[true]
+        )
+        .unwrap(),
+        2
+    );
+    assert_eq!(
+        dairy.buildings[building].employment[0].sex_jobs["milkers"],
+        SexCounts { men: 2, women: 0 }
+    );
+}
+
+#[test]
+fn a_milker_death_after_the_last_turn_waits_until_next_month() {
+    use population::{EmploymentChoice, Population, Sex, Stage};
+    let mut rules = fixtures::shipped();
+    rules.hire_pm = 1000;
+    let mut place = place(&rules, 1);
+    place.pops[0].kind = "labourer".into();
+    place.pops[0].workers = 3;
+    place.pops[0].dependents = 0;
+    place.pops[0].cells = Population::default();
+    place.pops[0].cells.women.adults = 3;
+    let cell = deaths::DeathPlans::index(Sex::Woman, Stage::Adult);
+    place.pops[0].disease_state.plague[cell] = disease::PlagueCell::new(3, 0, 0, 0);
+    let mut disease_cells = std::array::from_fn(|_| disease::DiseaseCell::default());
+    disease_cells[cell] = disease::DiseaseCell::new(3, 0, 0);
+    place.pops[0].disease_state.diseases.insert(
+        "smallpox".into(),
+        disease::DiseaseTrack {
+            introduction_ppm: 0,
+            cells: disease_cells,
+        },
+    );
+    let mut memberships =
+        std::array::from_fn(|_| population::Memberships::new(0, vec![vec![0, 0, 0, 0]]).unwrap());
+    memberships[cell] = population::Memberships::new(3, vec![vec![3, 0, 0, 0]]).unwrap();
+    place.pops[0].condition_states =
+        Some(conditions::ConditionStates::new(vec!["pku_mark".into()], memberships).unwrap());
+    let building = add_building(&rules, &mut place, "nunnery", 1);
+    let def = rules
+        .buildings
+        .iter()
+        .find(|item| item.id == "nunnery")
+        .unwrap();
+    let index = def
+        .methods
+        .iter()
+        .position(|method| method.id == "milking")
+        .unwrap();
+    place.buildings[building].method_levels[index] = 1;
+    place.buildings[building]
+        .wage_offers
+        .insert("milkers".into(), 100_000);
+    let mut economy = state_of(place);
+    let named = BTreeMap::from([("fixture".into(), vec![Population::default()])]);
+    let nearby = BTreeMap::new();
+    let degree_hours = BTreeMap::new();
+    let input = place_hiring::FillInputs {
+        named: &named,
+        nearby: &nearby,
+        degree_hours: &degree_hours,
+        placement: None,
+    };
+    place_hiring::fill_places(&rules, &mut economy, &input).unwrap();
+    assert_eq!(
+        economy.places[0].buildings[building].employment[0].workers,
+        2
+    );
+    let job = EmploymentChoice::Job {
+        building: u32::try_from(building).unwrap(),
+        job: "milkers".into(),
+    };
+    place_deaths::remove_from_job(
+        &rules,
+        &mut economy.places[0],
+        0,
+        &Population::default(),
+        Sex::Woman,
+        &job,
+    )
+    .unwrap();
+    assert_eq!(
+        economy.places[0].buildings[building].employment[0].workers,
+        1
+    );
+    run_daily_economy(&rules, &mut economy, at(2, 12)).unwrap();
+    assert_eq!(
+        economy.places[0].buildings[building].employment[0].workers,
+        1
+    );
+    place_hiring::fill_places(&rules, &mut economy, &input).unwrap();
+    assert_eq!(
+        economy.places[0].buildings[building].employment[0].workers,
+        2
+    );
 }

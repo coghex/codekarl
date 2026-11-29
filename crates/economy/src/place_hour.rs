@@ -1,0 +1,245 @@
+//! Anonymous hourly work, delivery, cold and death phases.
+
+use crate::{DataError, EconomyState, Rules, missing_data, population::Population};
+use std::collections::BTreeMap;
+fn fail() -> DataError {
+    missing_data(
+        "demography.hour".into(),
+        "missing place input or invalid opening",
+    )
+}
+
+fn prepare_place_counters(place: &mut crate::PlaceState, date: ck_sim::Date) {
+    let month = u64::from(date.year) * 12 + u64::from(date.month);
+    let must_roll = |open: Option<u64>| open.is_some_and(|old| old != month);
+    // Pop slots persist, so the first slot's saved month also marks the place's
+    // aggregate counters. A place with no slots has no demographic events.
+    if place
+        .pops
+        .first()
+        .is_some_and(|pop| must_roll(pop.demography.open_month))
+    {
+        roll_births_and_deaths(&mut place.counters);
+    }
+    for pop in &mut place.pops {
+        if must_roll(pop.demography.open_month) {
+            roll_births_and_deaths(&mut pop.counters);
+        }
+        pop.demography.prepare_month(date.year, date.month);
+    }
+}
+
+fn roll_births_and_deaths(counters: &mut crate::CounterBuckets) {
+    counters.last.births = std::mem::take(&mut counters.current.births);
+    counters.last.deaths = std::mem::take(&mut counters.current.deaths);
+}
+
+/// Prepare calendar-month birth and death counters before the hour's events.
+/// Production and price counters continue to close at noon.
+pub fn prepare_counters(economy: &mut EconomyState, date: ck_sim::Date) {
+    for place in &mut economy.places {
+        prepare_place_counters(place, date);
+    }
+}
+
+/// Inputs fixed at an hour boundary after named-character events.
+pub struct Inputs<'a> {
+    /// Named characters in place and pop order.
+    pub named: &'a BTreeMap<String, Vec<Population>>,
+    /// Place temperature in tenths of a degree Celsius.
+    pub temperature: &'a BTreeMap<String, i64>,
+    /// Master game seed.
+    pub seed: u64,
+    /// The current game hour.
+    pub when: ck_sim::GameTime,
+}
+
+/// Set up empty noon-to-noon death plans for the first hours of a new game.
+///
+/// # Errors
+/// Rejects inconsistent or already-initialized plans without changing the world.
+pub fn opening(rules: &Rules, economy: &mut EconomyState, clock_hour: u8) -> Result<(), DataError> {
+    let mut next = economy.clone();
+    for place in &mut next.places {
+        crate::place_death_plan::opening(rules, place, clock_hour)?;
+    }
+    *economy = next;
+    Ok(())
+}
+
+/// Run all anonymous phases in hour order, atomically across the world.
+///
+/// # Errors
+/// Rejects missing inputs or inconsistent state without changing the world.
+pub fn apply(
+    rules: &Rules,
+    economy: &mut EconomyState,
+    inputs: &Inputs<'_>,
+) -> Result<(), DataError> {
+    enum Staged {
+        Events(Box<crate::PlaceState>),
+        Quiet(Vec<QuietPop>),
+    }
+    let date = inputs.when.date().map_err(|_| fail())?;
+    let mut staged = Vec::with_capacity(economy.places.len());
+    for place in &economy.places {
+        let named = inputs.named.get(&place.id).ok_or_else(fail)?;
+        let temperature = *inputs.temperature.get(&place.id).ok_or_else(fail)?;
+        let quiet_work =
+            crate::place_accidents::quiet(rules, place, named, inputs.seed, inputs.when)?;
+        let quiet = if quiet_work {
+            quiet_populations(rules, place, named, temperature)?
+        } else {
+            None
+        };
+        if let Some(pops) = quiet {
+            staged.push(Staged::Quiet(pops));
+        } else {
+            let mut next = place.clone();
+            prepare_place_counters(&mut next, date);
+            crate::place_accidents::hour_in_place(
+                rules,
+                &mut next,
+                named,
+                inputs.seed,
+                inputs.when,
+            )?;
+            crate::place_deliveries::hour_in_place(rules, &mut next, named)?;
+            crate::place_death_plan::hour_at_temperature_in_place(
+                rules,
+                &mut next,
+                named,
+                temperature,
+            )?;
+            staged.push(Staged::Events(Box::new(next)));
+        }
+    }
+    for (place, changes) in economy.places.iter_mut().zip(staged) {
+        match changes {
+            Staged::Events(next) => *place = *next,
+            Staged::Quiet(pops) => {
+                prepare_place_counters(place, date);
+                for (pop, change) in place.pops.iter_mut().zip(pops) {
+                    pop.delivery_plan = change.delivery;
+                    pop.cold_state = change.cold;
+                    pop.death_plans = change.deaths;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+struct QuietPop {
+    delivery: crate::births::DeliveryPlan,
+    cold: crate::cold::ColdState,
+    deaths: crate::deaths::DeathPlans,
+}
+
+/// Prepare the small hourly changes. An event needs a full place transaction instead.
+fn quiet_populations(
+    rules: &Rules,
+    place: &crate::PlaceState,
+    named: &[Population],
+    temperature: i64,
+) -> Result<Option<Vec<QuietPop>>, DataError> {
+    use crate::population::{Sex, Stage};
+    use num_bigint::BigInt;
+    if named.len() != place.pops.len() {
+        return Err(crate::place_deliveries::fail());
+    }
+    let mut changes = Vec::with_capacity(named.len());
+    // The real phase completes every delivery check before accruing any cold.
+    for (index, census) in named.iter().enumerate() {
+        let pop = &place.pops[index];
+        let mut delivery = pop.delivery_plan.clone();
+        if !delivery.accrue_hour() {
+            return Err(crate::place_deliveries::fail());
+        }
+        let home = place
+            .trade
+            .anonymous_at_home(index, &pop.cells, census)
+            .ok_or_else(crate::place_deliveries::fail)?;
+        let eligible = home
+            .women
+            .adults
+            .checked_add(home.women.disabled)
+            .ok_or_else(crate::place_deliveries::fail)?;
+        if delivery.take_delivery(eligible > 0) {
+            return Ok(None);
+        }
+        changes.push(QuietPop {
+            delivery,
+            cold: pop.cold_state.clone(),
+            deaths: pop.death_plans.clone(),
+        });
+    }
+    let mut amounts = Vec::with_capacity(named.len());
+    for (index, census) in named.iter().enumerate() {
+        let pop = &place.pops[index];
+        let home = place
+            .trade
+            .anonymous_at_home(index, &pop.cells, census)
+            .ok_or_else(crate::place_death_plan::fail)?;
+        let pressure = changes[index]
+            .cold
+            .hour(&rules.cold, temperature)
+            .ok_or_else(crate::place_death_plan::fail)?;
+        let mut values: [num_rational::BigRational; 10] =
+            std::array::from_fn(|_| num_rational::BigRational::from_integer(0.into()));
+        for stage in [
+            Stage::Infant,
+            Stage::Child,
+            Stage::Adult,
+            Stage::Disabled,
+            Stage::Elder,
+        ] {
+            for sex in [Sex::Man, Sex::Woman] {
+                let cell = crate::deaths::DeathPlans::index(sex, stage);
+                values[cell] = crate::cold::expected_deaths(
+                    &rules.cold,
+                    home.cell_count(sex, stage),
+                    stage,
+                    &pressure,
+                    pop.clothing_state.condition_pm,
+                )
+                .ok_or_else(crate::place_death_plan::fail)?
+                    * BigInt::from(1_000_000);
+            }
+        }
+        amounts.push(values);
+    }
+    let cold_index = rules
+        .causes
+        .cause
+        .iter()
+        .position(|c| c.id == "cold")
+        .ok_or_else(crate::place_death_plan::fail)?;
+    for (index, census) in named.iter().enumerate() {
+        for stage in [
+            Stage::Infant,
+            Stage::Child,
+            Stage::Adult,
+            Stage::Disabled,
+            Stage::Elder,
+        ] {
+            for sex in [Sex::Man, Sex::Woman] {
+                let cell = crate::deaths::DeathPlans::index(sex, stage);
+                let plan = changes[index].deaths.cells[cell]
+                    .as_mut()
+                    .ok_or_else(crate::place_death_plan::fail)?;
+                if !plan.hour(&rules.causes, cold_index, &amounts[index][cell]) {
+                    return Err(crate::place_death_plan::fail());
+                }
+                let counts = crate::place_death_plan::eligible_counts(
+                    rules, place, index, census, sex, stage,
+                )?;
+                let allowed = counts.iter().map(|&n| n > 0).collect::<Vec<_>>();
+                if plan.take(&rules.causes, &allowed).is_some() {
+                    return Ok(None);
+                }
+            }
+        }
+    }
+    Ok(Some(changes))
+}

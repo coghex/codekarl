@@ -676,9 +676,17 @@ fn the_rules_hash_changes_when_a_building_footprint_changes() {
     let with_weather = hashes::rules_hash(&dir.0).unwrap();
     fs::remove_file(dir.0.join("game/weather.toml")).unwrap();
     assert_ne!(hashes::rules_hash(&dir.0).unwrap(), with_weather);
+    let before_cause_change = hashes::rules_hash(&dir.0).unwrap();
+    fs::write(dir.0.join("game/causes.toml"), "changed causes").unwrap();
+    assert_ne!(hashes::rules_hash(&dir.0).unwrap(), before_cause_change);
+    let before_disease_change = hashes::rules_hash(&dir.0).unwrap();
+    fs::write(dir.0.join("game/diseases.toml"), "changed diseases").unwrap();
+    assert_ne!(hashes::rules_hash(&dir.0).unwrap(), before_disease_change);
 }
 
 fn write_genetics(root: &Path, haplogroups: &str, traits: &str) {
+    fs::write(root.join("game/causes.toml"), "causes").unwrap();
+    fs::write(root.join("game/diseases.toml"), "diseases").unwrap();
     fs::write(root.join("game/weather.toml"), "weather").unwrap();
     let genetics = root.join("game/genetics");
     fs::create_dir_all(&genetics).unwrap();
@@ -706,6 +714,33 @@ fn write_genetics(root: &Path, haplogroups: &str, traits: &str) {
     fs::write(root.join("game/lifecycle/generator.toml"), "generator").unwrap();
     // And the travel rules (CK-433).
     fs::write(root.join("game/travel.toml"), "travel").unwrap();
+}
+
+#[test]
+fn prepared_people_key_tracks_job_pool_rules_but_not_trade_limits() {
+    let dir = Dir::new();
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let snapshot = crate::game::prepared::Snapshot::new(&assets, &dir.0).unwrap();
+    let root = snapshot.root();
+    let path = root.join("game/economy.toml");
+    let original = fs::read_to_string(&path).unwrap();
+    let before = hashes::character_rules_hash(root).unwrap();
+    let jobs = original.replacen(
+        "sex_max={ women=500, men=1000 }",
+        "sex_max={ women=400, men=1000 }",
+        1,
+    );
+    assert_ne!(jobs, original);
+    fs::write(&path, jobs).unwrap();
+    assert_ne!(hashes::character_rules_hash(root).unwrap(), before);
+    let trade = original.replacen(
+        "limit_hours = { peasant = 48,",
+        "limit_hours = { peasant = 49,",
+        1,
+    );
+    assert_ne!(trade, original);
+    fs::write(&path, trade).unwrap();
+    assert_eq!(hashes::character_rules_hash(root).unwrap(), before);
 }
 
 #[test]

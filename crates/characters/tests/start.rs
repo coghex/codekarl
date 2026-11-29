@@ -2172,7 +2172,7 @@ fn a_spouse_a_slot_names_does_not_roll_and_an_unslotted_generated_wife_dies_at_h
     // Every delivery kills the wife: the ruler's wife (named by the slot, made by his household) must live, and an unslotted man's wife dies at
     // her first delivery, on its day, with no later birth.
     let lifecycle = certain(|l| {
-        l.death.childbirth_ppb = ck_economy::genetics::PPB;
+        l.generation_death.childbirth_ppb = ck_economy::genetics::PPB;
     });
     let mut figures = men_of("plain", "fort", "m", 20, 738);
     figures.push(Fig {
@@ -2242,7 +2242,7 @@ fn a_spouse_a_slot_names_does_not_roll_and_an_unslotted_generated_wife_dies_at_h
 fn a_father_who_dies_after_conceiving_still_has_the_child_and_a_mother_who_dies_pregnant_loses_it()
 {
     // Women of the court with no husband named: their husbands are generated and die on their 26th birthday (a forced draw).
-    let lifecycle = certain(|l| l.death.certain_at = 26);
+    let lifecycle = certain(|l| l.generation_death.certain_at = 26);
     let s = started_with(
         "father",
         1,
@@ -2278,7 +2278,7 @@ fn a_father_who_dies_after_conceiving_still_has_the_child_and_a_mother_who_dies_
         "a child delivered after its father died: {posthumous} of {checked}"
     );
     // Wives made for men of the court die on their 30th birthday: no child of theirs is born after it.
-    let lifecycle = certain(|l| l.death.certain_at = 30);
+    let lifecycle = certain(|l| l.generation_death.certain_at = 30);
     let s = started_with(
         "mother",
         1,
@@ -2330,7 +2330,7 @@ fn a_generated_spouses_death_rolls_start_on_the_first_of_january_after_the_weddi
     // A forced death on the 20th birthday: a wife wed at 14 or 15 would die on it, and only if it falls after the 1 January that follows the
     // wedding. One wed in the year before it is never killed on a birthday that falls before that January.
     let lifecycle = certain(|l| {
-        l.death.certain_at = 20;
+        l.generation_death.certain_at = 20;
         for ages in l.marriageable.values_mut() {
             ages.m = 14;
             ages.f = 14;
@@ -2566,7 +2566,7 @@ fn a_spouse_who_dies_before_the_opening_never_charges_a_head_and_one_who_lives_d
     // pop has one head and one resident, and must stay so); a wife who lives takes the head the pop has to be raised for.
     let dies = certain(|l| {
         l.conception.monthly_ppb = 0;
-        l.death.certain_at = 16;
+        l.generation_death.certain_at = 16;
         for ages in l.marriageable.values_mut() {
             ages.m = 14;
             ages.f = 14;
@@ -2642,7 +2642,7 @@ fn a_spouse_who_dies_before_the_opening_never_charges_a_head_and_one_who_lives_d
     );
     // A fatal delivery is the same: the wife who dies at it never took the head; only the child, who lives, did.
     let fatal = certain(|l| {
-        l.death.childbirth_ppb = ck_economy::genetics::PPB;
+        l.generation_death.childbirth_ppb = ck_economy::genetics::PPB;
         l.conception.twins_ppb = 0;
         for ages in l.marriageable.values_mut() {
             ages.m = 14;
@@ -2872,7 +2872,7 @@ sex = "f"
         ..fig("abbot", "hermit", "monk", "m", 738)
     }];
     let lifecycle = certain(|l| {
-        l.death.childbirth_ppb = 0;
+        l.generation_death.childbirth_ppb = 0;
         l.conception.monthly_ppb = 0;
     });
     for seed in 1..=6 {

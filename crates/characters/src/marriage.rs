@@ -577,7 +577,12 @@ impl CharacterStore {
             None
         } else {
             let minor = Self::is_minor(world, mover, today)?;
-            let undo = world.populations.move_head(&mover.pop, &stays.pop, minor)?;
+            let undo = world.populations.move_head_person(
+                &mover.pop,
+                &stays.pop,
+                minor,
+                mover.population_cell(today)?,
+            )?;
             // Each pop's heads must still cover its characters once the mover has left one and joined the other.
             let leaves = self.pop_count(&mover.pop).saturating_sub(1);
             let joins = self.pop_count(&stays.pop) + 1;

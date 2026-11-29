@@ -94,7 +94,7 @@ fn refused_names(from: &str, to: &str, entry: &str, problem: &str) {
 fn the_shipped_files_load_with_what_they_state() {
     let data = &shipped_rules().lifecycle;
     assert_eq!(&parse(life_text(), names_text()).expect("shipped"), data);
-    let death = &data.death;
+    let death = &data.generation_death;
     assert_eq!(
         (
             death.infant_ppb,
@@ -235,31 +235,31 @@ fn death_scales_must_be_positive_whole_numbers() {
     refused_life(
         "infant_years = 2",
         "infant_years = 0",
-        "death.infant_years",
+        "generation_death.infant_years",
         "positive",
     );
     refused_life(
         "infant_years = 2",
         "infant_years = 1.5",
-        "death.infant_years",
+        "generation_death.infant_years",
         "integer",
     );
     refused_life(
         "old_doubling = 8 ",
         "old_doubling = 0 ",
-        "death.old_doubling",
+        "generation_death.old_doubling",
         "positive",
     );
     refused_life(
         "certain_at = 105",
         "certain_at = 20",
-        "death.old_from",
+        "generation_death.old_from",
         "below certain_at",
     );
     refused_life(
         "weight_low = 0.80",
         "weight_low = 1.30",
-        "death.weight_low",
+        "generation_death.weight_low",
         "below weight_high",
     );
 }
@@ -352,7 +352,7 @@ use crate::{
 };
 
 fn death() -> &'static DeathRules {
-    &shipped_rules().lifecycle.death
+    &shipped_rules().lifecycle.generation_death
 }
 fn neutral(age: u32) -> DeathInputs {
     DeathInputs {
@@ -402,6 +402,27 @@ fn the_tables_and_the_annual_chance_match_independently_computed_values() {
         ..neutral(104)
     };
     assert_eq!(rules.annual_ppb(&hungry), 1_000_000_000, "capped at 1");
+}
+
+#[test]
+fn live_age_curve_is_authored_and_independent_of_historical_generation() {
+    let live = &shipped_rules().lifecycle.death;
+    assert_eq!(
+        (
+            live.live_age_from,
+            live.live_age_ppb,
+            live.live_age_doubling,
+            live.live_certain_at
+        ),
+        (60, 5_000_000, 8, 105)
+    );
+    assert_eq!(live.live_age_factor(59), Big::default());
+    assert_eq!(live.live_age_factor(60), Big::new(1_000_000_000));
+    let mut historical = death().clone();
+    historical.old_doubling = 4;
+    historical.tables = crate::lifecycle::DeathTables::build(&historical).unwrap();
+    assert!((1_999_999_970..=2_000_000_000).contains(&live.live_age_factor(68).to_u128().unwrap()));
+    assert_ne!(historical.old_age_factor(60), death().old_age_factor(60));
 }
 
 #[test]
@@ -528,19 +549,19 @@ fn the_death_scales_are_bounded_so_the_tables_stay_small() {
     refused_life(
         "certain_at = 105",
         "certain_at = 201",
-        "death.certain_at",
+        "generation_death.certain_at",
         "at most",
     );
     refused_life(
         "infant_years = 2",
         "infant_years = 1001",
-        "death.infant_years",
+        "generation_death.infant_years",
         "at most",
     );
     refused_life(
         "old_doubling = 8 ",
         "old_doubling = 1001 ",
-        "death.old_doubling",
+        "generation_death.old_doubling",
         "at most",
     );
 }
@@ -550,7 +571,7 @@ fn a_doubling_of_one_year_loads_with_exact_powers_of_any_width() {
     // R = 2: the powers are 2^k ppb-scaled, beyond 64 bits from k = 34 and beyond 128 from k = 99.
     let life = edit(life_text(), "old_doubling = 8 ", "old_doubling = 1 ");
     let rules = parse(&life, names_text()).expect("a doubling of one year is permitted");
-    let death = &rules.death;
+    let death = &rules.generation_death;
     let power = |k: u32| Big::new(1_000_000_000).mul(&Big::new(2).pow(k));
     assert_eq!(death.tables.exponent[10], power(10));
     assert_eq!(death.tables.exponent[85], power(85));
@@ -572,7 +593,7 @@ fn a_doubling_of_one_year_loads_with_exact_powers_of_any_width() {
     // A terminal age of 120 puts 2^99 x 10^9 in the table (above 128 bits), and it loads and is used exactly.
     let long = edit(&life, "certain_at = 105", "certain_at = 120");
     let rules = parse(&long, names_text()).expect("a long span of ages loads");
-    let death = &rules.death;
+    let death = &rules.generation_death;
     assert!(power(99).to_u128().is_none(), "the case is beyond 128 bits");
     assert_eq!(death.tables.exponent[99], power(99));
     assert_eq!(death.old_age_factor(119), power(99));
@@ -586,7 +607,7 @@ fn a_doubling_of_one_year_loads_with_exact_powers_of_any_width() {
     );
     let death = &parse(&longest, names_text())
         .expect("the widest span loads")
-        .death;
+        .generation_death;
     assert_eq!(death.old_age_factor(199), power(199));
     assert_eq!(death.annual_ppb(&neutral(199)), 1_000_000_000);
 }

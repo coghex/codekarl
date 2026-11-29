@@ -121,10 +121,16 @@ impl Error for SchedulerError {}
 pub struct Tick<'a> {
     time: GameTime,
     date: Date,
+    seed: u64,
     streams: &'a mut [Stream],
 }
 
 impl Tick<'_> {
+    /// The simulation's master seed for deterministic entity streams.
+    #[must_use]
+    pub const fn seed(&self) -> u64 {
+        self.seed
+    }
     /// The hour being run.
     #[must_use]
     pub const fn time(&self) -> GameTime {
@@ -276,6 +282,7 @@ impl<S> Scheduler<S> {
                 let mut tick = Tick {
                     time,
                     date,
+                    seed,
                     streams: &mut registered.streams,
                 };
                 if let Err(error) = (registered.run)(state, &mut tick) {

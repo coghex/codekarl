@@ -582,7 +582,12 @@ impl CharacterStore {
         cause: &str,
     ) -> Result<(), EventError> {
         let minor = Self::is_minor(world, dead, date)?;
-        let undo = world.populations.remove_head(&dead.pop, minor)?;
+        let undo = world.populations.remove_head_person(
+            &dead.pop,
+            minor,
+            dead.population_cell(date)?,
+            cause,
+        )?;
         if let Err(error) = self.bury(dead.clone(), date, Some(cause), world.archive) {
             world.populations.restore_head(&undo);
             return Err(EventError::Archive(error));

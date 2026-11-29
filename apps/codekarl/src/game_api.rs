@@ -1145,8 +1145,142 @@ fn stock_table(stock: &[crate::game::view::StockView]) -> ConfigValue {
     )
 }
 
+fn demographic_month(
+    value: &ck_economy::deaths::DemographyMonth,
+    period: Option<u64>,
+) -> ConfigValue {
+    let label = period.map_or_else(
+        || "unknown month".to_owned(),
+        |period| {
+            let adjusted = period.saturating_sub(1);
+            format!("{:04}-{:02}", adjusted / 12, adjusted % 12 + 1)
+        },
+    );
+    table([
+        ("label", text(&label)),
+        ("birth_men", integer(value.births.men)),
+        ("birth_women", integer(value.births.women)),
+        ("still_men", integer(value.stillbirths.men)),
+        ("still_women", integer(value.stillbirths.women)),
+        ("mothers_lost", integer(value.mothers_lost)),
+        (
+            "deaths",
+            ConfigValue::Array(
+                value
+                    .deaths
+                    .iter()
+                    .map(|(cause, counts)| {
+                        table([
+                            ("cause", text(cause)),
+                            ("men", integer(counts.men)),
+                            ("women", integer(counts.women)),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
+    ])
+}
+
+fn demography_table(value: &crate::game::view::DemographyView) -> ConfigValue {
+    use ck_economy::population::{Sex, Stage};
+    let stages = [
+        ("infant", Stage::Infant),
+        ("child", Stage::Child),
+        ("adult", Stage::Adult),
+        ("disabled", Stage::Disabled),
+        ("elder", Stage::Elder),
+    ];
+    table([
+        (
+            "stages",
+            ConfigValue::Array(
+                stages
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (name, stage))| {
+                        table([
+                            ("stage", text(name)),
+                            ("men", integer(value.cells.cell_count(Sex::Man, *stage))),
+                            ("women", integer(value.cells.cell_count(Sex::Woman, *stage))),
+                            ("men_weight", ConfigValue::Integer(value.weights[i * 2])),
+                            (
+                                "women_weight",
+                                ConfigValue::Integer(value.weights[i * 2 + 1]),
+                            ),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
+        ("employed_men", integer(value.employed.men)),
+        ("employed_women", integer(value.employed.women)),
+        ("free_men", integer(value.free.men)),
+        ("free_women", integer(value.free.women)),
+        ("clothing_pm", integer(u64::from(value.clothing_pm))),
+        ("clothing_tenths", integer(value.clothing_tenths)),
+        (
+            "clothing_days",
+            value
+                .clothing_days
+                .map_or(ConfigValue::Bool(false), integer),
+        ),
+        (
+            "fuel_days",
+            value.fuel_days.map_or(ConfigValue::Bool(false), integer),
+        ),
+        (
+            "diseases",
+            ConfigValue::Array(
+                value
+                    .diseases
+                    .iter()
+                    .map(|disease| {
+                        table([
+                            ("id", text(&disease.id)),
+                            ("sick", integer(disease.sick)),
+                            ("immune", integer(disease.immune)),
+                            (
+                                "introduction_ppm",
+                                integer(u64::from(disease.introduction_ppm)),
+                            ),
+                            (
+                                "work_penalty_pm",
+                                integer(u64::from(disease.work_penalty_pm)),
+                            ),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
+        (
+            "current",
+            demographic_month(&value.current, value.open_month),
+        ),
+        (
+            "months",
+            ConfigValue::Array(
+                value
+                    .months
+                    .iter()
+                    .enumerate()
+                    .map(|(i, month)| {
+                        demographic_month(
+                            month,
+                            value
+                                .open_month
+                                .and_then(|period| period.checked_sub(u64::try_from(i + 1).ok()?)),
+                        )
+                    })
+                    .collect(),
+            ),
+        ),
+    ])
+}
+
 fn pop_table(pop: &PopView) -> ConfigValue {
     table([
+        ("demography", demography_table(&pop.demography)),
         ("stock", stock_table(&pop.stock)),
         ("room_ml", integer(pop.room_ml)),
         ("kind", text(&pop.kind)),
@@ -2858,6 +2992,7 @@ mod tests {
             makeshift_housing_occupants: 2,
             crowding_pm: 2000,
             pops: vec![PopView {
+                demography: crate::game::view::DemographyView::default(),
                 jobs: Vec::new(),
                 stock: Vec::new(),
                 room_ml: 0,

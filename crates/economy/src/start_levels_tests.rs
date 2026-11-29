@@ -37,6 +37,7 @@ fn good(id: &str, hunger: u32, niceties: u32, base_price: u64, fuel: bool) -> Go
         weight_g: 1,
         volume_ml: 1,
         stacked_outside: false,
+        clothing_person_days: 0,
         hunger_centi: hunger,
         necessities_centi: hunger,
         niceties_centi: niceties,
@@ -107,6 +108,8 @@ fn turf() -> Method {
 
 fn building(id: &str, mut methods: Vec<Method>) -> BuildingType {
     let job = |id: &str, places, kinds: &[&str], manager| ProductionJob {
+        sex_max: None,
+        sex_target: None,
         id: id.into(),
         places,
         pop_types: kinds.iter().map(|kind| (*kind).to_owned()).collect(),

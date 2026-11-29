@@ -1,0 +1,329 @@
+//! Snapshot and settle assets once per monthly movement pair.
+
+use crate::{DataError, EconomyState, PlaceState, PopState, Rules, missing_data};
+
+fn fail() -> DataError {
+    missing_data(
+        "movement.assets".into(),
+        "invalid snapshot, transfer, or arithmetic",
+    )
+}
+
+/// A source pop's assets and whole-pop size before its first monthly primary leaves.
+#[derive(Clone, Debug)]
+pub struct Snapshot {
+    pub(crate) pop: PopState,
+    remaining: PopState,
+    size: u64,
+    people_remaining: u64,
+    accounts: Vec<Option<Vec<u64>>>,
+    accounts_remaining: Vec<Option<Vec<u64>>>,
+    claims: Vec<(u64, u64)>,
+    claims_remaining: Vec<(u64, u64)>,
+}
+
+impl Snapshot {
+    /// Capture the source population and its building-held assets.
+    ///
+    /// # Errors
+    /// Rejects a missing or empty source population and arithmetic overflow.
+    pub fn capture(place: &PlaceState, pop: usize) -> Result<Self, DataError> {
+        let source = place.pops.get(pop).ok_or_else(fail)?;
+        let size = source
+            .workers
+            .checked_add(source.dependents)
+            .ok_or_else(fail)?;
+        if size == 0 {
+            return Err(fail());
+        }
+        let slot = u32::try_from(pop).map_err(|_| fail())?;
+        let accounts: Vec<Option<Vec<u64>>> = place
+            .buildings
+            .iter()
+            .map(|building| {
+                building
+                    .storehouse_accounts
+                    .as_ref()
+                    .and_then(|accounts| accounts.pops.get(pop))
+                    .cloned()
+            })
+            .collect();
+        let claims: Vec<(u64, u64)> = place
+            .buildings
+            .iter()
+            .map(|building| {
+                (
+                    building.wage_arrears.get(&slot).copied().unwrap_or(0),
+                    building.wage_current.get(&slot).copied().unwrap_or(0),
+                )
+            })
+            .collect();
+        Ok(Self {
+            pop: source.clone(),
+            remaining: source.clone(),
+            size,
+            people_remaining: size,
+            accounts_remaining: accounts.clone(),
+            accounts,
+            claims_remaining: claims.clone(),
+            claims,
+        })
+    }
+}
+
+fn share(amount: u64, remaining: u64, count: u64, size: u64, held: u64, last: bool) -> Option<u64> {
+    if size == 0 {
+        return None;
+    }
+    let value = if last {
+        remaining
+    } else {
+        u64::try_from(u128::from(amount) * u128::from(count) / u128::from(size)).ok()?
+    };
+    Some(value.min(held).min(remaining))
+}
+
+/// Settle one pair's share from the original snapshot, capped at the source's live holdings.
+///
+/// # Errors
+/// Rejects invalid slots, arithmetic or destination capacity without mutation.
+#[expect(
+    clippy::too_many_lines,
+    reason = "The snapshot settles each kind of holding and claim as one atomic transfer."
+)]
+pub fn transfer(
+    rules: &Rules,
+    economy: &mut EconomyState,
+    source: (usize, usize),
+    destination: (usize, usize),
+    snapshot: &mut Snapshot,
+    people: u64,
+) -> Result<(), DataError> {
+    if source == destination
+        || source.0 >= economy.places.len()
+        || destination.0 >= economy.places.len()
+        || source.1 >= economy.places[source.0].pops.len()
+        || destination.1 >= economy.places[destination.0].pops.len()
+        || snapshot.pop.stock.len() != rules.goods.len()
+        || people == 0
+        || snapshot.people_remaining < people
+        || snapshot.accounts.len() != economy.places[source.0].buildings.len()
+        || snapshot.claims.len() != economy.places[source.0].buildings.len()
+    {
+        return Err(fail());
+    }
+    let mut next = economy.clone();
+    let mut next_snapshot = snapshot.clone();
+    let last = people == snapshot.people_remaining;
+    for good in 0..rules.goods.len() {
+        let held = next.places[source.0].pops[source.1].stock[good];
+        let offered = share(
+            snapshot.pop.stock[good],
+            snapshot.remaining.stock[good],
+            people,
+            snapshot.size,
+            held,
+            last,
+        )
+        .ok_or_else(fail)?;
+        let remainder = crate::receive_pop(
+            rules,
+            &mut next.places[destination.0].pops[destination.1],
+            good,
+            offered,
+        )?;
+        let taken = offered - remainder;
+        next.places[source.0].pops[source.1].stock[good] -= taken;
+        next_snapshot.remaining.stock[good] -= taken;
+        let held = next.places[source.0].pops[source.1]
+            .consumption
+            .pantry_hunger_centi[good];
+        let offered = share(
+            snapshot.pop.consumption.pantry_hunger_centi[good],
+            snapshot.remaining.consumption.pantry_hunger_centi[good],
+            people,
+            snapshot.size,
+            held,
+            last,
+        )
+        .ok_or_else(fail)?;
+        if crate::receive_pantry_share(
+            rules,
+            &mut next.places[destination.0].pops[destination.1],
+            good,
+            offered,
+        )? {
+            next.places[source.0].pops[source.1]
+                .consumption
+                .pantry_hunger_centi[good] -= offered;
+            next_snapshot.remaining.consumption.pantry_hunger_centi[good] -= offered;
+        }
+    }
+    for field in 0..4 {
+        let snap = &snapshot.pop;
+        let live = &next.places[source.0].pops[source.1];
+        let (amount, remaining, held) = match field {
+            0 => (
+                snap.consumption.necessities_centi,
+                snapshot.remaining.consumption.necessities_centi,
+                live.consumption.necessities_centi,
+            ),
+            1 => (
+                snap.consumption.niceties_centi,
+                snapshot.remaining.consumption.niceties_centi,
+                live.consumption.niceties_centi,
+            ),
+            2 => (
+                snap.consumption.luxuries_centi,
+                snapshot.remaining.consumption.luxuries_centi,
+                live.consumption.luxuries_centi,
+            ),
+            _ => (
+                snap.clothing_state.balance_tenths,
+                snapshot.remaining.clothing_state.balance_tenths,
+                live.clothing_state.balance_tenths,
+            ),
+        };
+        let moved = share(amount, remaining, people, snapshot.size, held, last).ok_or_else(fail)?;
+        let source_pop = &mut next.places[source.0].pops[source.1];
+        match field {
+            0 => {
+                source_pop.consumption.necessities_centi -= moved;
+                next_snapshot.remaining.consumption.necessities_centi -= moved;
+            }
+            1 => {
+                source_pop.consumption.niceties_centi -= moved;
+                next_snapshot.remaining.consumption.niceties_centi -= moved;
+            }
+            2 => {
+                source_pop.consumption.luxuries_centi -= moved;
+                next_snapshot.remaining.consumption.luxuries_centi -= moved;
+            }
+            _ => {
+                source_pop.clothing_state.balance_tenths -= moved;
+                next_snapshot.remaining.clothing_state.balance_tenths -= moved;
+            }
+        }
+        let destination_pop = &mut next.places[destination.0].pops[destination.1];
+        let target = match field {
+            0 => &mut destination_pop.consumption.necessities_centi,
+            1 => &mut destination_pop.consumption.niceties_centi,
+            2 => &mut destination_pop.consumption.luxuries_centi,
+            _ => &mut destination_pop.clothing_state.balance_tenths,
+        };
+        *target = target.checked_add(moved).ok_or_else(fail)?;
+    }
+    for (building_index, saved) in snapshot.accounts.iter().enumerate() {
+        let Some(saved) = saved else {
+            continue;
+        };
+        if saved.len() != rules.goods.len() {
+            return Err(fail());
+        }
+        for (good, &amount) in saved.iter().enumerate() {
+            let held = next.places[source.0].buildings[building_index]
+                .storehouse_accounts
+                .as_ref()
+                .and_then(|a| a.pops.get(source.1))
+                .and_then(|a| a.get(good))
+                .copied()
+                .ok_or_else(fail)?;
+            let remaining = snapshot.accounts_remaining[building_index]
+                .as_ref()
+                .and_then(|a| a.get(good))
+                .copied()
+                .ok_or_else(fail)?;
+            let offered =
+                share(amount, remaining, people, snapshot.size, held, last).ok_or_else(fail)?;
+            let remainder = crate::receive_pop(
+                rules,
+                &mut next.places[destination.0].pops[destination.1],
+                good,
+                offered,
+            )?;
+            let taken = offered - remainder;
+            let building = &mut next.places[source.0].buildings[building_index];
+            let account = building
+                .storehouse_accounts
+                .as_mut()
+                .and_then(|a| a.pops.get_mut(source.1))
+                .and_then(|a| a.get_mut(good))
+                .ok_or_else(fail)?;
+            *account = account.checked_sub(taken).ok_or_else(fail)?;
+            let remaining = next_snapshot.accounts_remaining[building_index]
+                .as_mut()
+                .and_then(|a| a.get_mut(good))
+                .ok_or_else(fail)?;
+            *remaining = remaining.checked_sub(taken).ok_or_else(fail)?;
+            building.stock[good] = building.stock[good].checked_sub(taken).ok_or_else(fail)?;
+        }
+    }
+    let source_slot = u32::try_from(source.1).map_err(|_| fail())?;
+    let destination_slot = u32::try_from(destination.1).map_err(|_| fail())?;
+    let mut ownership = next.places[source.0].buildings.clone();
+    for (index, &(arrears, current)) in snapshot.claims.iter().enumerate() {
+        if arrears == 0 && current == 0 {
+            continue;
+        }
+        let destination_owns = if source.0 == destination.0 {
+            crate::resolve_owner_shares_for(&next.places[source.0].pops, &mut ownership, index)?
+                .get(destination.1)
+                .copied()
+                .unwrap_or(0)
+                > 0
+        } else {
+            false
+        };
+        let building = &mut next.places[source.0].buildings[index];
+        let remaining_claims = &mut next_snapshot.claims_remaining[index];
+        for (claims, amount, remaining) in [
+            (&mut building.wage_arrears, arrears, &mut remaining_claims.0),
+            (&mut building.wage_current, current, &mut remaining_claims.1),
+        ] {
+            let held = claims.get(&source_slot).copied().unwrap_or(0);
+            let moved =
+                share(amount, *remaining, people, snapshot.size, held, last).ok_or_else(fail)?;
+            *remaining = remaining.checked_sub(moved).ok_or_else(fail)?;
+            if moved == held {
+                claims.remove(&source_slot);
+            } else {
+                claims.insert(source_slot, held - moved);
+            }
+            if source.0 == destination.0 && !destination_owns && moved > 0 {
+                let target = claims.entry(destination_slot).or_default();
+                *target = target.checked_add(moved).ok_or_else(fail)?;
+            }
+        }
+    }
+    let held = next.places[source.0].pops[source.1]
+        .consumption
+        .comfort_milli;
+    let moved = share(
+        snapshot.pop.consumption.comfort_milli,
+        snapshot.remaining.consumption.comfort_milli,
+        people,
+        snapshot.size,
+        held,
+        last,
+    )
+    .ok_or_else(fail)?;
+    next.places[source.0].pops[source.1]
+        .consumption
+        .comfort_milli -= moved;
+    next_snapshot.remaining.consumption.comfort_milli -= moved;
+    let target = &mut next.places[destination.0].pops[destination.1]
+        .consumption
+        .comfort_milli;
+    *target = target.checked_add(moved).ok_or_else(fail)?;
+    for (place, pop) in [source, destination] {
+        let pop = &mut next.places[place].pops[pop];
+        let fuel = crate::fuel::fuel_holding(rules, &pop.stock, pop.consumption.hearth_milli)?;
+        pop.consumption.comfort_milli =
+            u64::try_from(u128::from(pop.consumption.comfort_milli).min(fuel))
+                .map_err(|_| fail())?;
+    }
+    next_snapshot.people_remaining -= people;
+    *snapshot = next_snapshot;
+    *economy = next;
+    Ok(())
+}

@@ -72,7 +72,17 @@ fn refused_attributes(from: &str, to: &str, entry: &str, problem: &str) {
 #[test]
 fn the_shipped_files_load_with_what_they_state() {
     let rules = parse(events_text(), attributes_text()).expect("shipped events");
-    assert_eq!(rules.catalog.len(), 57);
+    assert_eq!(rules.catalog.len(), 63);
+    for id in [
+        "haemochromatosis",
+        "cystic_fibrosis",
+        "phenylketonuria",
+        "sickle_cell",
+        "thalassaemia",
+        "g6pd_deficiency",
+    ] {
+        assert!(rules.catalog.contains_key(id), "missing {id}");
+    }
     assert_eq!(rules.events.len(), 56);
     assert_eq!(rules.events[0].id, "birth_of_child_joy");
     assert_eq!(
@@ -413,7 +423,7 @@ fn the_catalog_is_checked_against_itself_and_genetics() {
 #[test]
 fn precedence_scans_in_the_authored_catalog_order() {
     let rules = parse(events_text(), attributes_text()).expect("shipped events");
-    assert_eq!(rules.catalog_order.len(), 57);
+    assert_eq!(rules.catalog_order.len(), 63);
     assert_eq!(rules.catalog_order[0], "beauty");
     let order: Vec<&str> = rules
         .keep_while
@@ -525,7 +535,7 @@ fn a_quoted_catalog_key_reads_in_the_same_order() {
             "rigfennid"
         ]
     );
-    assert_eq!(rules.catalog.len(), 57);
+    assert_eq!(rules.catalog.len(), 63);
 }
 
 #[test]

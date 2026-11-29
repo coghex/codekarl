@@ -219,11 +219,16 @@ tooltip.define("pop_size", function(args)
   local place = place_view(args.place, args.revision)
   local pop = place ~= nil and place.pops[args.pop] or nil
   if pop == nil then return nil end
-  return {
+  local lines = {
     {term("worker", "workers"), " ", number(pop.workers)},
     {term("dependent", "dependents"), " ", number(pop.dependents)},
     {"births ", number(pop.births), ", deaths ", number(pop.deaths)},
   }
+  if pop.demography then
+    lines[#lines + 1] = {"housing ", number(pop.basic_housing or 0), " basic, ", number(pop.makeshift_housing or 0), " makeshift"}
+    lines[#lines + 1] = {"crowding ", pop.crowding_pm and pop.crowding_pm ~= false and (pop.crowding_pm // 10 .. "%") or "—"}
+  end
+  return lines
 end)
 
 local function pop_view(args)

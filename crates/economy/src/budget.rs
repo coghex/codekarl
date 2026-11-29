@@ -10,6 +10,7 @@ pub(super) enum Destination {
     Household(usize),
     Fuel,
     ComfortFuel,
+    Clothing,
     Herd {
         building: usize,
         species: usize,
@@ -92,6 +93,41 @@ pub(super) fn price_fuel_order(
     Ok(None)
 }
 
+pub(super) fn price_clothing_order(
+    rules: &Rules,
+    prices: &[u64],
+    units: u128,
+    value: u128,
+) -> Result<Option<(usize, u128)>, DataError> {
+    if prices.len() != rules.goods.len() {
+        return Err(overflow());
+    }
+    let mut goods = rules
+        .goods
+        .iter()
+        .enumerate()
+        .filter_map(|(i, good)| (good.clothing_person_days > 0).then_some(i))
+        .collect::<Vec<_>>();
+    goods.sort_by(|&a, &b| {
+        (u128::from(prices[a]) * u128::from(rules.goods[b].clothing_person_days))
+            .cmp(&(u128::from(prices[b]) * u128::from(rules.goods[a].clothing_person_days)))
+            .then_with(|| a.cmp(&b))
+    });
+    for good in goods {
+        let definition = &rules.goods[good];
+        let loads = fuel_loads(
+            units,
+            value,
+            u128::from(definition.clothing_person_days) * 10,
+            definition.base_price,
+        );
+        if loads > 0 {
+            return Ok(Some((good, loads)));
+        }
+    }
+    Ok(None)
+}
+
 /// A receipt is planned against the funded rows and destination room before either party pays.
 #[derive(Debug)]
 pub(super) struct Route {
@@ -107,7 +143,7 @@ pub(super) struct Route {
 pub(super) fn route<F>(
     rows: &[Want],
     good: usize,
-    supply: u128,
+    supply: (u128, u128),
     base: u64,
     limit: u128,
     household_room: u128,
@@ -122,7 +158,7 @@ where
     let mut deliveries = Vec::new();
     let mut left = limit;
     let mut house = household_room;
-    let mut fuel_done = [false; 2];
+    let mut fuel_done = [false; 3];
     for tier in 0..6 {
         for index in 0..rows.len() {
             if left == 0 {
@@ -132,11 +168,24 @@ where
             if rows[index].tier != tier {
                 continue;
             }
-            if matches!(destination, Destination::Fuel | Destination::ComfortFuel) {
+            if matches!(
+                destination,
+                Destination::Fuel | Destination::ComfortFuel | Destination::Clothing
+            ) {
                 if fuel_round == 1 && destination == Destination::ComfortFuel {
                     continue;
                 }
-                let fuel_kind = usize::from(destination == Destination::ComfortFuel);
+                let fuel_kind = match destination {
+                    Destination::Fuel => 0,
+                    Destination::ComfortFuel => 1,
+                    Destination::Clothing => 2,
+                    _ => unreachable!(),
+                };
+                let supply = if destination == Destination::Clothing {
+                    supply.1
+                } else {
+                    supply.0
+                };
                 if fuel_done[fuel_kind] || supply == 0 {
                     continue;
                 }
@@ -174,7 +223,7 @@ where
                 Destination::Herd { good: g, .. } | Destination::Job { good: g, .. } => {
                     g == good && !building_payment
                 }
-                Destination::Fuel | Destination::ComfortFuel => false,
+                Destination::Fuel | Destination::ComfortFuel | Destination::Clothing => false,
             };
             if !matching {
                 continue;
@@ -262,6 +311,15 @@ fn surplus_value(
             .ok_or_else(overflow)?,
         prices,
     )?;
+    let clothing_target =
+        u128::from(crate::clothing::daily_need(&pop.cells).ok_or_else(overflow)?) * 365;
+    let clothing_spare = crate::clothing::spare(
+        rules,
+        &pop.stock,
+        pop.clothing_state.balance_tenths,
+        clothing_target,
+        prices,
+    )?;
     let live = live_species(rules);
     let mut value = 0_u128;
     for (good, item) in rules.goods.iter().enumerate() {
@@ -270,6 +328,12 @@ fn surplus_value(
         }
         if item.category_supplied("fuel", 1) > 0 {
             add_value(&mut value, u128::from(fuel_spare[good]), item.base_price)?;
+        } else if item.clothing_person_days > 0 {
+            add_value(
+                &mut value,
+                u128::from(clothing_spare[good]),
+                item.base_price,
+            )?;
         } else if live[good].is_none() {
             let held = pop_market_holding(place, pop_index, good)?;
             let target = pop_target_units(rules, &pop.kind, people, good)?;
@@ -314,6 +378,15 @@ pub(super) fn orders(
             (u128::from(rules.goods[*a].base_price) * *sb)
                 .cmp(&(u128::from(rules.goods[*b].base_price) * *sa))
         });
+    let clothing_reference = rules
+        .goods
+        .iter()
+        .enumerate()
+        .filter(|(_, good)| good.clothing_person_days > 0)
+        .min_by(|(_, a), (_, b)| {
+            (u128::from(a.base_price) * u128::from(b.clothing_person_days))
+                .cmp(&(u128::from(b.base_price) * u128::from(a.clothing_person_days)))
+        });
     let mut result = Vec::with_capacity(place.pops.len());
     for (pop_index, pop) in place.pops.iter().enumerate() {
         let people = pop
@@ -326,7 +399,7 @@ pub(super) fn orders(
         let budget = surplus_value(rules, place, pop_index, prices, &parts[pop_index])?;
         let mut rows = Vec::new();
         for (g, good) in rules.goods.iter().enumerate() {
-            if good.category_supplied("fuel", 1) > 0 {
+            if good.category_supplied("fuel", 1) > 0 || good.clothing_person_days > 0 {
                 continue;
             }
             if live[g].is_some() {
@@ -351,6 +424,35 @@ pub(super) fn orders(
                 (5, total.saturating_sub(need).saturating_sub(near_comfort)),
             ] {
                 push_good(&mut rows, tier, units, g, Destination::Household(g), rules)?;
+            }
+        }
+        if let Some((_, reference_good)) = clothing_reference {
+            let target =
+                u128::from(crate::clothing::daily_need(&pop.cells).ok_or_else(overflow)?) * 365;
+            let held =
+                crate::clothing::holding(rules, &pop.stock, pop.clothing_state.balance_tenths)?;
+            let near = mul_div_floor(target, u128::from(rules.clothing_near_pm), 1000)
+                .ok_or_else(overflow)?
+                .saturating_sub(held);
+            let short = target.saturating_sub(held);
+            let supply = u128::from(reference_good.clothing_person_days) * 10;
+            for (tier, units) in [(0, near), (1, short.saturating_sub(near))] {
+                if units == 0 {
+                    continue;
+                }
+                let value = units
+                    .checked_mul(u128::from(reference_good.base_price))
+                    .and_then(|v| v.checked_mul(1000))
+                    .ok_or_else(overflow)?
+                    .div_ceil(supply);
+                rows.push(Want {
+                    tier,
+                    units,
+                    value,
+                    funded: 0,
+                    funded_value: 0,
+                    destination: Destination::Clothing,
+                });
             }
         }
         if let Some((reference_good, supply)) = reference {
@@ -479,10 +581,10 @@ mod tests {
                 destination: job,
             },
         ];
-        let full = route(&rows, 0, 0, 1, 10, 0, false, 0, |_| 4).unwrap();
+        let full = route(&rows, 0, (0, 0), 1, 10, 0, false, 0, |_| 4).unwrap();
         assert_eq!(full.units, 2);
         assert_eq!(full.deliveries, [(job, 2)]);
-        let partial = route(&rows, 0, 0, 1, 10, 1, false, 0, |_| 4).unwrap();
+        let partial = route(&rows, 0, (0, 0), 1, 10, 1, false, 0, |_| 4).unwrap();
         assert_eq!(partial.units, 3);
         assert_eq!(
             partial.deliveries,
@@ -525,7 +627,7 @@ mod tests {
                 destination: job,
             },
         ];
-        let plan = route(&rows, 0, 700, 6, 1, 10, false, 0, |_| 1).unwrap();
+        let plan = route(&rows, 0, (700, 0), 6, 1, 10, false, 0, |_| 1).unwrap();
         assert_eq!(plan.deliveries, [(Destination::Fuel, 1)]);
         assert_eq!(plan.rows[0].funded + plan.rows[1].funded, 0);
         assert_eq!(plan.rows[2].funded, 1);
@@ -551,14 +653,14 @@ mod tests {
                 destination: Destination::ComfortFuel,
             },
         ];
-        let first = route(&rows, 0, 1000, 10, 1, 2, false, 0, |_| 0).unwrap();
+        let first = route(&rows, 0, (1000, 0), 10, 1, 2, false, 0, |_| 0).unwrap();
         assert_eq!(first.deliveries, [(Destination::Fuel, 1)]);
         assert_eq!((first.rows[0].funded, first.rows[1].funded), (0, 700));
-        let second = route(&first.rows, 1, 700, 6, 1, 2, false, 0, |_| 0).unwrap();
+        let second = route(&first.rows, 1, (700, 0), 6, 1, 2, false, 0, |_| 0).unwrap();
         assert_eq!(second.deliveries, [(Destination::ComfortFuel, 1)]);
         assert_eq!((second.rows[1].funded, second.rows[1].funded_value), (0, 0));
         assert_eq!(
-            route(&rows, 1, 700, 6, 2, 2, false, 1, |_| 0)
+            route(&rows, 1, (700, 0), 6, 2, 2, false, 1, |_| 0)
                 .unwrap()
                 .deliveries,
             [(Destination::Fuel, 1)]
@@ -595,12 +697,74 @@ mod tests {
                 destination: job,
             },
         ];
-        let plan = route(&rows, 1, 0, 1, 1, 10, false, 0, |_| 1).unwrap();
+        let plan = route(&rows, 1, (0, 0), 1, 1, 10, false, 0, |_| 1).unwrap();
         assert_eq!(plan.deliveries, [(herd, 1)]);
         assert_eq!(plan.rows[1].funded, 1);
         assert_eq!(
-            route(&rows, 1, 0, 1, 2, 10, true, 0, |_| 1).unwrap().units,
+            route(&rows, 1, (0, 0), 1, 2, 10, true, 0, |_| 1)
+                .unwrap()
+                .units,
             0
+        );
+    }
+
+    #[test]
+    fn funded_clothing_routes_one_shared_need_and_uses_cheapest_person_days() {
+        let rows = [
+            Want {
+                tier: 0,
+                units: 1000,
+                value: 40_000,
+                funded: 1000,
+                funded_value: 40_000,
+                destination: Destination::Clothing,
+            },
+            Want {
+                tier: 1,
+                units: 5000,
+                value: 160_000,
+                funded: 5000,
+                funded_value: 160_000,
+                destination: Destination::Clothing,
+            },
+        ];
+        let plan = route(&rows, 0, (0, 1500), 40, 10, 10, false, 0, |_| 0).unwrap();
+        assert_eq!(plan.deliveries, [(Destination::Clothing, 4)]);
+        assert_eq!(plan.rows.iter().map(|row| row.funded).sum::<u128>(), 0);
+        assert_eq!(
+            route(&rows, 0, (1000, 0), 40, 10, 10, false, 0, |_| 0)
+                .unwrap()
+                .units,
+            0
+        );
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/economy.toml");
+        let rules = Rules::load(path).unwrap();
+        let wool = rules
+            .goods
+            .iter()
+            .position(|good| good.id == "wool")
+            .unwrap();
+        let linen = rules
+            .goods
+            .iter()
+            .position(|good| good.id == "linen")
+            .unwrap();
+        let mut prices = rules
+            .goods
+            .iter()
+            .map(|good| good.base_price * 1000)
+            .collect::<Vec<_>>();
+        prices[linen] = 1;
+        assert_eq!(
+            price_clothing_order(&rules, &prices, 6000, 1_000_000).unwrap(),
+            Some((linen, 5))
+        );
+        prices[linen] = 500_000;
+        prices[wool] = 1;
+        assert_eq!(
+            price_clothing_order(&rules, &prices, 6000, 1_000_000).unwrap(),
+            Some((wool, 4))
         );
     }
 

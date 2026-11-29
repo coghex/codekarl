@@ -314,6 +314,8 @@ pub struct Hands {
     /// The building each hand works in, as `(building, hands)` in building order: the building that employs most of the pop's
     /// ordinary workers takes the next hand, ties by building order; managers are used only when no ordinary job is held.
     pub by_building: Vec<(u32, u64)>,
+    /// Sex, held job and condition memberships of these hands.
+    pub rows: Vec<crate::away::AwayRow>,
     /// The hour the job started.
     pub started: u64,
     /// The hour the build is done.
@@ -395,6 +397,8 @@ pub struct PlaceTrade {
     /// Person-days away from the work of a building, by `(building, pop)`, counted at each noon a hand is on a build and cleared by
     /// the building's payday (r5 3.6). Saved.
     pub days_away: BTreeMap<(u32, u32), u64>,
+    /// Accumulated lost sick-work person-days, in millionths, by building and pop.
+    pub sick_days_millionths: BTreeMap<(u32, u32), u64>,
     /// The expeditions of the place's pops that are away, in the order they were made (CK-432). Saved.
     pub expeditions: Vec<Expedition>,
     /// When each pop last looked at the places it might trade with, by the pop's slot; a pop with no entry has never looked (CK-433).
@@ -403,6 +407,77 @@ pub struct PlaceTrade {
 }
 
 impl PlaceTrade {
+    /// Add sick-work loss in millionths, returning false without mutation on overflow.
+    pub fn accrue_sick_days(&mut self, building: usize, pop: usize, amount: u64) -> bool {
+        let (Ok(building), Ok(pop)) = (u32::try_from(building), u32::try_from(pop)) else {
+            return false;
+        };
+        if amount == 0 {
+            return true;
+        }
+        let key = (building, pop);
+        let Some(next) = self
+            .sick_days_millionths
+            .get(&key)
+            .copied()
+            .unwrap_or(0)
+            .checked_add(amount)
+        else {
+            return false;
+        };
+        self.sick_days_millionths.insert(key, next);
+        true
+    }
+
+    /// Anonymous people in each cell who are physically home, excluding named people and all away hands.
+    /// Returns none when a census or saved away roster is inconsistent.
+    #[must_use]
+    pub fn anonymous_at_home(
+        &self,
+        pop: usize,
+        cells: &crate::population::Population,
+        named: &crate::population::Population,
+    ) -> Option<crate::population::Population> {
+        use crate::population::Sex;
+        let mut home = cells.without(named)?;
+        let mut men = 0_u64;
+        let mut women = 0_u64;
+        let mut add = |count: u64, rows: &[crate::away::AwayRow]| -> Option<()> {
+            let mut total = 0_u64;
+            for row in rows {
+                if row.flagged > row.count {
+                    return None;
+                }
+                total = total.checked_add(row.count)?;
+                let value = match row.sex {
+                    Sex::Man => &mut men,
+                    Sex::Woman => &mut women,
+                };
+                *value = value.checked_add(row.count)?;
+            }
+            (total == count).then_some(())
+        };
+        for hands in self
+            .jobs
+            .iter()
+            .filter_map(|job| job.hands.as_ref())
+            .filter(|hands| hands.pop as usize == pop)
+        {
+            add(hands.count, &hands.rows)?;
+        }
+        for group in self
+            .expeditions
+            .iter()
+            .flat_map(|expedition| &expedition.groups)
+            .filter(|group| group.pop as usize == pop)
+        {
+            add(group.count, &group.rows)?;
+        }
+        home.men.adults = home.men.adults.checked_sub(men)?;
+        home.women.adults = home.women.adults.checked_sub(women)?;
+        Some(home)
+    }
+
     /// The hands of started jobs and the people of expeditions held from a pop, who cannot be hired by another job.
     pub(crate) fn held(&self, pop: usize) -> u64 {
         self.jobs
@@ -955,6 +1030,181 @@ pub(crate) fn hand_buildings(
         .collect()
 }
 
+/// The anonymous adults at home; older test fixtures without disease state use the aggregate pool.
+pub(crate) fn free_hand_count(place: &PlaceState, pop: usize) -> Result<u64, DataError> {
+    let state = &place.pops[pop];
+    if let Some(free) = state
+        .disease_state
+        .home_adults()
+        .map_err(|e| missing_data("trade.hands".into(), &e))?
+    {
+        free.men
+            .checked_add(free.women)
+            .ok_or_else(|| missing_data("trade.hands".into(), "free count overflow"))
+    } else {
+        Ok(state.workers.saturating_sub(place.trade.held(pop)))
+    }
+}
+
+type ReservedHands = (Vec<(u32, u64)>, Vec<crate::away::AwayRow>);
+
+/// Unflagged places this pop's away hands still hold in one job.
+pub(crate) fn held_job_counts(
+    place: &PlaceState,
+    building: usize,
+    pop: usize,
+    job: &str,
+) -> Result<crate::SexCounts, DataError> {
+    let rows = place
+        .trade
+        .jobs
+        .iter()
+        .filter_map(|job| job.hands.as_ref())
+        .filter(|hands| hands.pop as usize == pop)
+        .flat_map(|hands| &hands.rows)
+        .chain(
+            place
+                .trade
+                .expeditions
+                .iter()
+                .flat_map(|trip| &trip.groups)
+                .filter(|group| group.pop as usize == pop)
+                .flat_map(|group| &group.rows),
+        );
+    let mut held = crate::SexCounts::default();
+    for row in rows.filter(|row| {
+        row.building.is_some_and(|index| index as usize == building)
+            && row.job.as_deref() == Some(job)
+    }) {
+        let count = row
+            .count
+            .checked_sub(row.flagged)
+            .ok_or_else(|| missing_data("trade.hands".into(), "flags exceed held people"))?;
+        let total = match row.sex {
+            crate::population::Sex::Man => &mut held.men,
+            crate::population::Sex::Woman => &mut held.women,
+        };
+        *total = total
+            .checked_add(count)
+            .ok_or_else(|| missing_data("trade.hands".into(), "held people overflow"))?;
+    }
+    Ok(held)
+}
+
+/// Select and reserve anonymous hands, moving their condition states into saved away rows.
+#[expect(
+    clippy::too_many_lines,
+    reason = "Selection checks held and home employment before reserving complete memberships."
+)]
+pub(crate) fn reserve_hands(
+    rules: &Rules,
+    place: &mut PlaceState,
+    pop: usize,
+    count: u64,
+) -> Result<ReservedHands, DataError> {
+    use crate::population::Sex;
+    let Some(free) = place.pops[pop]
+        .disease_state
+        .home_adults()
+        .map_err(|e| missing_data("trade.hands".into(), &e))?
+    else {
+        return Ok((hand_buildings(rules, place, pop, count), Vec::new()));
+    };
+    let held = place
+        .trade
+        .jobs
+        .iter()
+        .filter_map(|job| job.hands.as_ref())
+        .filter(|hands| hands.pop as usize == pop)
+        .flat_map(|hands| &hands.rows)
+        .chain(
+            place
+                .trade
+                .expeditions
+                .iter()
+                .flat_map(|trip| &trip.groups)
+                .filter(|group| group.pop as usize == pop)
+                .flat_map(|group| &group.rows),
+        );
+    let mut away = BTreeMap::<(u32, String, u8), u64>::new();
+    for row in held {
+        if let (Some(building), Some(job)) = (row.building, &row.job) {
+            let key = (building, job.clone(), u8::from(row.sex == Sex::Woman));
+            let value = away.entry(key).or_default();
+            *value = value
+                .checked_add(row.count.checked_sub(row.flagged).ok_or_else(|| {
+                    missing_data("trade.hands".into(), "flags exceed held people")
+                })?)
+                .ok_or_else(|| missing_data("trade.hands".into(), "away count overflow"))?;
+        }
+    }
+    let mut jobs = Vec::new();
+    for (building_index, building) in place.buildings.iter().enumerate() {
+        let definition = rules
+            .buildings
+            .iter()
+            .find(|def| def.id == building.kind)
+            .ok_or_else(|| missing_data("trade.hands".into(), "building missing"))?;
+        let levels = if definition.methods.is_empty() {
+            vec![building.levels]
+        } else {
+            building.method_levels.clone()
+        };
+        let employment = building
+            .employment
+            .get(pop)
+            .ok_or_else(|| missing_data("trade.hands".into(), "employment missing"))?;
+        for (order, pool) in crate::building_job_pools(definition, &levels)?
+            .into_iter()
+            .enumerate()
+        {
+            let Some(occupied) = employment.sex_jobs.get(&pool.job.id) else {
+                continue;
+            };
+            let building_id = convert(building_index);
+            let men_away = away
+                .get(&(building_id, pool.job.id.clone(), 0))
+                .copied()
+                .unwrap_or(0);
+            let women_away = away
+                .get(&(building_id, pool.job.id.clone(), 1))
+                .copied()
+                .unwrap_or(0);
+            let people = crate::SexCounts {
+                men: occupied.men.checked_sub(men_away).ok_or_else(|| {
+                    missing_data("trade.hands".into(), "held men exceed occupancy")
+                })?,
+                women: occupied.women.checked_sub(women_away).ok_or_else(|| {
+                    missing_data("trade.hands".into(), "held women exceed occupancy")
+                })?,
+            };
+            jobs.push(crate::roster::AvailableJob {
+                building: building_id,
+                job: pool.job.id.clone(),
+                order: convert(order),
+                offer: building.wage_offers.get(&pool.job.id).copied().unwrap_or(0),
+                manager: pool.job.manager,
+                people,
+            });
+        }
+    }
+    let selected = crate::roster::select(&free, &jobs, count)
+        .ok_or_else(|| missing_data("trade.hands".into(), "inconsistent anonymous roster"))?;
+    let mut by_building = BTreeMap::<u32, u64>::new();
+    for row in &selected {
+        if let Some((building, _)) = &row.job {
+            let entry = by_building.entry(*building).or_default();
+            *entry = entry
+                .checked_add(row.count)
+                .ok_or_else(|| missing_data("trade.hands".into(), "building count overflow"))?;
+        }
+    }
+    let pop = &mut place.pops[pop];
+    let rows = crate::away::depart(&mut pop.disease_state, &mut pop.condition_states, &selected)
+        .ok_or_else(|| missing_data("trade.hands".into(), "disease membership is inconsistent"))?;
+    Ok((by_building.into_iter().collect(), rows))
+}
+
 /// What the trader pays a hired pop and in what goods: the fewest whole units of one good worth at least the wage, from the goods the
 /// hired pop has buy orders for, the biggest deficit first, then any food, in the first of which the trader holds enough and the hired
 /// pop's store takes all of it (r5 3.4). `None` when nothing can pay it.
@@ -1079,9 +1329,7 @@ fn try_start(
     let days = u128::from(kind.build_hours.div_ceil(24).max(1));
     let mut options: Vec<(u128, usize)> = Vec::new();
     for pop in 0..place.pops.len() {
-        let home = place.pops[pop]
-            .workers
-            .saturating_sub(place.trade.held(pop));
+        let home = free_hand_count(place, pop)?;
         if home < count {
             continue;
         }
@@ -1113,11 +1361,12 @@ fn try_start(
             }
             paid.push((convert(good), units));
         }
-        let by_building = hand_buildings(rules, place, pop, count);
+        let (by_building, rows) = reserve_hands(rules, place, pop, count)?;
         place.trade.jobs[index].hands = Some(Hands {
             pop: convert(pop),
             count,
             by_building,
+            rows,
             started: now,
             done: now.saturating_add(u64::from(kind.build_hours)),
             paid,
@@ -1187,6 +1436,107 @@ fn count_job(place: &mut PlaceState, index: usize, counted: &mut BTreeMap<(u32, 
     }
 }
 
+/// Accumulate today's lost anonymous person-days for each staffed building.
+/// Away people are already charged as absences and do not add a sick loss.
+pub(crate) fn accumulate_sick_days(rules: &Rules, place: &mut PlaceState) -> Result<(), DataError> {
+    use crate::population::{Sex, Stage};
+    let fail = || {
+        missing_data(
+            "sick_work".into(),
+            "inconsistent condition, roster, or arithmetic overflow",
+        )
+    };
+    let mut away = BTreeMap::<(u32, u32), u64>::new();
+    let mut add_rows = |pop: u32, rows: &[crate::away::AwayRow]| -> Result<(), DataError> {
+        for row in rows {
+            if let Some(building) = row.building {
+                let count = row.count.checked_sub(row.flagged).ok_or_else(fail)?;
+                let value = away.entry((building, pop)).or_default();
+                *value = value.checked_add(count).ok_or_else(fail)?;
+            }
+        }
+        Ok(())
+    };
+    for hands in place.trade.jobs.iter().filter_map(|job| job.hands.as_ref()) {
+        add_rows(hands.pop, &hands.rows)?;
+    }
+    for group in place.trade.expeditions.iter().flat_map(|trip| &trip.groups) {
+        add_rows(group.pop, &group.rows)?;
+    }
+    let mut next = place.trade.clone();
+    for (pop_index, pop) in place.pops.iter().enumerate() {
+        let Some(home) = pop.disease_state.home_adults().map_err(|_| fail())? else {
+            continue;
+        };
+        let adults = home.men.checked_add(home.women).ok_or_else(fail)?;
+        let male = crate::deaths::DeathPlans::index(Sex::Man, Stage::Adult);
+        let female = crate::deaths::DeathPlans::index(Sex::Woman, Stage::Adult);
+        let mut factors = Vec::new();
+        for row in &rules.diseases.disease {
+            if row.work_penalty_pm == 0 {
+                continue;
+            }
+            if let Some(track) = pop.disease_state.diseases.get(&row.id) {
+                let sick = track.cells[male]
+                    .infected
+                    .checked_add(track.cells[female].infected)
+                    .ok_or_else(fail)?;
+                factors.push((sick, row.work_penalty_pm));
+            }
+        }
+        if let Some(conditions) = &pop.condition_states {
+            let affected = |id: &str, state: usize| -> Result<Option<u64>, DataError> {
+                let Ok(index) = conditions
+                    .ids()
+                    .binary_search_by(|item| item.as_str().cmp(id))
+                else {
+                    return Ok(None);
+                };
+                let count = |cell: usize| -> Option<u64> {
+                    conditions
+                        .cell(cell)?
+                        .states()
+                        .nth(index)?
+                        .get(state)
+                        .copied()
+                };
+                Ok(Some(
+                    count(male)
+                        .and_then(|a| count(female).and_then(|b| a.checked_add(b)))
+                        .ok_or_else(fail)?,
+                ))
+            };
+            if let Some(sick) = affected("haemochromatosis", 2)? {
+                factors.push((sick, rules.diseases.haemochromatosis_work_penalty_pm));
+            }
+            for row in &rules.diseases.environmental {
+                if row.work_penalty_pm > 0
+                    && let Some(sick) = affected(&row.id, 1)?
+                {
+                    factors.push((sick, row.work_penalty_pm));
+                }
+            }
+        }
+        let share = crate::disease::work_share_ppm(adults, &factors).ok_or_else(fail)?;
+        for (building_index, building) in place.buildings.iter().enumerate() {
+            let workers = building.employment.get(pop_index).ok_or_else(fail)?.workers;
+            let held = away
+                .get(&(convert(building_index), convert(pop_index)))
+                .copied()
+                .unwrap_or(0);
+            let working = workers.checked_sub(held).ok_or_else(fail)?;
+            let loss = working
+                .checked_mul(u64::from(1_000_000 - share))
+                .ok_or_else(fail)?;
+            if !next.accrue_sick_days(building_index, pop_index, loss) {
+                return Err(fail());
+            }
+        }
+    }
+    place.trade = next;
+    Ok(())
+}
+
 /// Counts the noon just spent on every started build (the daily step, after the day's starts).
 pub(crate) fn count_days_away(place: &mut PlaceState) {
     for index in 0..place.trade.jobs.len() {
@@ -1202,6 +1552,9 @@ type Completed = (BTreeMap<(u32, u32), u64>, Vec<u32>);
 /// then on, and the job ends (r5 3.4, 11b.2 rule 4). Returns the hands released, by pop, and the pops whose builds are done, which look
 /// again at once (11b.4 rule 14).
 fn complete_builds(
+    rules: &Rules,
+    month: u8,
+    quality: u16,
     place: &mut PlaceState,
     counters: &mut TradeCounters,
     now: u64,
@@ -1225,6 +1578,28 @@ fn complete_builds(
         counters.vehicles = number;
         let job = place.trade.jobs.remove(index);
         if let Some(hands) = &job.hands {
+            let pop = &mut place.pops[hands.pop as usize];
+            if !hands.rows.is_empty()
+                && !crate::away::return_home(
+                    &mut pop.disease_state,
+                    &mut pop.condition_states,
+                    &hands.rows,
+                )
+            {
+                return Err(missing_data(
+                    "trade.hands".into(),
+                    "cannot restore disease memberships",
+                ));
+            }
+            crate::switching::offer_flagged_returns(
+                rules,
+                place,
+                hands.pop as usize,
+                &hands.rows,
+                month,
+                quality,
+                now,
+            )?;
             for (building, count) in &hands.by_building {
                 let held: &mut u64 = released.entry((*building, hands.pop)).or_insert(0);
                 *held = held.saturating_add(*count);
@@ -1369,7 +1744,20 @@ pub fn run_trade_hour(
     state: &mut EconomyState,
     date: Date,
 ) -> Result<(), DataError> {
-    run_hour(rules, state, date).map(|_| ())
+    run_hour(rules, state, date, None).map(|_| ())
+}
+
+/// Run one trade hour with the map's place qualities for returning worker transfers.
+///
+/// # Errors
+/// Rejects malformed saved trade state without changing the economy.
+pub fn run_trade_hour_with_quality(
+    rules: &Rules,
+    state: &mut EconomyState,
+    date: Date,
+    quality: &BTreeMap<String, u16>,
+) -> Result<(), DataError> {
+    run_hour(rules, state, date, Some(quality)).map(|_| ())
 }
 
 /// One game hour of the trade systems as [`run_trade_hour`] has it, followed by the hour's looks (CK-433, 11b.2 rule 4 step 6): every
@@ -1387,7 +1775,22 @@ pub fn run_trade_hour_with_looks(
     ways: &mut dyn crate::choose::Ways,
     observer: &mut dyn crate::choose::LookObserver,
 ) -> Result<(), DataError> {
-    let built = run_hour(rules, state, date)?;
+    run_trade_hour_with_looks_and_quality(rules, state, date, ways, observer, None)
+}
+
+/// Run trade and looks with the map's place qualities for returning worker transfers.
+///
+/// # Errors
+/// Rejects malformed saved trade state or a route the network cannot provide.
+pub fn run_trade_hour_with_looks_and_quality(
+    rules: &Rules,
+    state: &mut EconomyState,
+    date: Date,
+    ways: &mut dyn crate::choose::Ways,
+    observer: &mut dyn crate::choose::LookObserver,
+    quality: Option<&BTreeMap<String, u16>>,
+) -> Result<(), DataError> {
+    let built = run_hour(rules, state, date, quality)?;
     if !rules.expedition.looks {
         return Ok(());
     }
@@ -1402,6 +1805,7 @@ fn run_hour(
     rules: &Rules,
     state: &mut EconomyState,
     date: Date,
+    quality: Option<&BTreeMap<String, u16>>,
 ) -> Result<Vec<(usize, u32)>, DataError> {
     let now = GameTime::from_date(date)
         .map_err(|_| missing_data("trade.hour".to_owned(), "the date is outside the calendar"))?
@@ -1415,7 +1819,17 @@ fn run_hour(
             continue;
         }
         let mut place = original.clone();
-        for pop in hour_of_place(rules, &mut place, &mut counters, date, now)? {
+        for pop in hour_of_place(
+            rules,
+            &mut place,
+            &mut counters,
+            date,
+            now,
+            quality
+                .and_then(|q| q.get(&original.id))
+                .copied()
+                .unwrap_or(1000),
+        )? {
             built.push((index, pop));
         }
         worked.push((index, place));
@@ -1433,11 +1847,13 @@ fn hour_of_place(
     counters: &mut TradeCounters,
     date: Date,
     now: u64,
+    quality: u16,
 ) -> Result<Vec<u32>, DataError> {
-    let (mut released, built) = complete_builds(place, counters, now)?;
+    let (mut released, built) = complete_builds(rules, date.month, quality, place, counters, now)?;
     // Expeditions move one hour, arrive and unload, before the day's jobs start (11c.1 rule 2), so the people and vehicles that come
     // home this hour can be hired and reserved by a job that starts in it.
-    let came_home = crate::expedition::move_expeditions(rules, place, counters, now)?;
+    let came_home =
+        crate::expedition::move_expeditions(rules, place, counters, now, date.month, quality)?;
     for (key, count) in came_home {
         let held: &mut u64 = released.entry(key).or_insert(0);
         *held = held.saturating_add(count);
@@ -1501,10 +1917,27 @@ pub(crate) fn take_days_away(place: &mut PlaceState, building: usize) -> Vec<u64
             *slot = days;
         }
     }
+    let sick_keys: Vec<_> = place
+        .trade
+        .sick_days_millionths
+        .range((convert(building), 0)..=(convert(building), u32::MAX))
+        .map(|(key, _)| *key)
+        .collect();
+    for key in sick_keys {
+        if let Some(millionths) = place.trade.sick_days_millionths.remove(&key)
+            && let Some(slot) = away.get_mut(key.1 as usize)
+        {
+            *slot = slot.saturating_add(millionths / 1_000_000);
+        }
+    }
     away
 }
 
 impl Canonical for PlaceTrade {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The trade save writes each state field in canonical order."
+    )]
     fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
         encode_length(self.vehicles.len(), out)?;
         for vehicle in &self.vehicles {
@@ -1564,6 +1997,7 @@ impl Canonical for PlaceTrade {
                         building.encode(out)?;
                         count.encode(out)?;
                     }
+                    hands.rows.encode(out)?;
                     hands.started.encode(out)?;
                     hands.done.encode(out)?;
                     encode_length(hands.paid.len(), out)?;
@@ -1587,6 +2021,12 @@ impl Canonical for PlaceTrade {
             building.encode(out)?;
             pop.encode(out)?;
             days.encode(out)?;
+        }
+        encode_length(self.sick_days_millionths.len(), out)?;
+        for ((building, pop), amount) in &self.sick_days_millionths {
+            building.encode(out)?;
+            pop.encode(out)?;
+            amount.encode(out)?;
         }
         self.expeditions.encode(out)?;
         encode_length(self.looks.len(), out)?;
@@ -1667,6 +2107,7 @@ impl Canonical for PlaceTrade {
                 for _ in 0..buildings {
                     by_building.push((u32::decode(input)?, u64::decode(input)?));
                 }
+                let rows = Vec::<crate::away::AwayRow>::decode(input)?;
                 let started = u64::decode(input)?;
                 let done = u64::decode(input)?;
                 let paid_len = input.length()?;
@@ -1678,6 +2119,7 @@ impl Canonical for PlaceTrade {
                     pop,
                     count,
                     by_building,
+                    rows,
                     started,
                     done,
                     paid,
@@ -1710,6 +2152,20 @@ impl Canonical for PlaceTrade {
             let key = (u32::decode(input)?, u32::decode(input)?);
             days_away.insert(key, u64::decode(input)?);
         }
+        let count = input.length()?;
+        let mut sick_days_millionths = BTreeMap::new();
+        for _ in 0..count {
+            let key = (u32::decode(input)?, u32::decode(input)?);
+            if sick_days_millionths
+                .insert(key, u64::decode(input)?)
+                .is_some()
+            {
+                return Err(CanonicalError::BadTag {
+                    ty: "PlaceTrade.sick_days_millionths",
+                    tag: 0,
+                });
+            }
+        }
         let expeditions = Vec::<Expedition>::decode(input)?;
         let count = input.length()?;
         let mut looks = BTreeMap::new();
@@ -1732,6 +2188,7 @@ impl Canonical for PlaceTrade {
             vehicles,
             jobs,
             days_away,
+            sick_days_millionths,
             expeditions,
             looks,
         })
@@ -2020,6 +2477,13 @@ pub fn validate_trade_state_at(
                     || held.is_none_or(|held| held > hands.count)
                     || !ordered
                     || !placed
+                    || !crate::away::valid_rows(
+                        &place.pops[hands.pop as usize].disease_state,
+                        place.pops[hands.pop as usize].condition_states.as_ref(),
+                        &hands.rows,
+                        hands.count,
+                        &hands.by_building,
+                    )
                     || hands
                         .by_building
                         .iter()
@@ -2072,6 +2536,18 @@ pub fn validate_trade_state_at(
                 return Err(refuse(
                     "days_away".to_owned(),
                     "names a building or pop that does not exist, or more days than any population could have been away",
+                ));
+            }
+        }
+        for ((building, pop), amount) in &place.trade.sick_days_millionths {
+            if *building as usize >= buildings
+                || *pop as usize >= pops
+                || *amount == 0
+                || *amount > MOST_DAYS_AWAY * 1_000_000
+            {
+                return Err(refuse(
+                    "sick_days_millionths".to_owned(),
+                    "names an invalid building or pop, or has an invalid loss",
                 ));
             }
         }

@@ -21,6 +21,7 @@ pub mod genetics;
 pub mod life;
 mod log_source;
 pub mod marriage;
+pub mod mortality;
 pub(crate) mod names;
 pub mod personality;
 pub mod skills;
@@ -53,6 +54,33 @@ pub struct PopLocator {
 }
 /// Read population sizes by stable location.
 pub trait Populations {
+    /// Whether in-play character creation checks populated cells.
+    fn has_cells(&self) -> bool {
+        false
+    }
+    /// Anonymous people at home for in-play character generation; provisional openings may omit cells.
+    ///
+    /// # Errors
+    /// Refuses an inconsistent pop or named census.
+    fn anonymous_cells(
+        &self,
+        _locator: &PopLocator,
+        _named: &ck_economy::population::Population,
+    ) -> Result<Option<ck_economy::population::Population>, Error> {
+        Ok(None)
+    }
+    /// Move a named character between its exact age cells.
+    ///
+    /// # Errors
+    /// Refuses an invalid population crossing.
+    fn age_person(
+        &self,
+        _locator: &PopLocator,
+        _from: ck_economy::population::PersonCell,
+        _to: ck_economy::population::PersonCell,
+    ) -> Result<(), Error> {
+        Ok(())
+    }
     /// Return the current head count, or `None` when the place or slot does not exist.
     fn heads(&self, locator: &PopLocator) -> Option<u64>;
     /// Return the culture key of the pop, or `None` when the place or slot does not exist. A character is created with the
@@ -115,6 +143,32 @@ pub trait Populations {
     fn add_births(&self, _locator: &PopLocator, _count: u64) -> Result<(), Error> {
         Ok(())
     }
+    /// Add named newborns in their sex-specific cells.
+    ///
+    /// # Errors
+    /// Refuses an invalid pop or newborn count.
+    fn add_birth_people(
+        &self,
+        locator: &PopLocator,
+        people: &[ck_economy::population::PersonCell],
+    ) -> Result<(), Error> {
+        self.add_births(
+            locator,
+            u64::try_from(people.len()).map_err(|_| Error::Lifecycle)?,
+        )
+    }
+    /// Commit live named newborns and stillborn babies from one delivery.
+    ///
+    /// # Errors
+    /// Refuses invalid populations or overflowing counts without mutation.
+    fn add_named_delivery(
+        &self,
+        locator: &PopLocator,
+        people: &[ck_economy::population::PersonCell],
+        _stillborn: &[ck_economy::population::Sex],
+    ) -> Result<(), Error> {
+        self.add_birth_people(locator, people)
+    }
     /// Remove the head of a dying character from the pop, counted as a pending death (CK-364): see
     /// [`ck_economy::EconomyState::remove_character_head`]. A source with no ledger has nothing to change. Nothing changes on an
     /// error.
@@ -123,6 +177,19 @@ pub trait Populations {
     /// Refuses a missing pop or one with no head to remove.
     fn remove_head(&self, _locator: &PopLocator, _minor: bool) -> Result<HeadUndo, Error> {
         Ok(HeadUndo::default())
+    }
+    /// Remove a named character using its exact population cell.
+    ///
+    /// # Errors
+    /// Refuses a missing pop or an invalid removal.
+    fn remove_head_person(
+        &self,
+        locator: &PopLocator,
+        minor: bool,
+        _person: ck_economy::population::PersonCell,
+        _cause: &str,
+    ) -> Result<HeadUndo, Error> {
+        self.remove_head(locator, minor)
     }
     /// Put back a head removed by [`remove_head`](Self::remove_head) whose death did not commit (CK-364). A source with no ledger has
     /// nothing to put back.
@@ -160,6 +227,19 @@ pub trait Populations {
     /// Refuses a missing pop, one with no head to take, a source that cannot write the pops, or a move the economy cannot make.
     fn move_head(&self, from: &PopLocator, to: &PopLocator, minor: bool)
     -> Result<MoveUndo, Error>;
+    /// Move a named character using its exact population cell.
+    ///
+    /// # Errors
+    /// Refuses a missing pop or an invalid move.
+    fn move_head_person(
+        &self,
+        from: &PopLocator,
+        to: &PopLocator,
+        minor: bool,
+        _person: ck_economy::population::PersonCell,
+    ) -> Result<MoveUndo, Error> {
+        self.move_head(from, to, minor)
+    }
     /// Put back a move made by [`move_head`](Self::move_head) whose marriage did not commit (CK-366). A source with no ledger has
     /// nothing to put back. There is no default.
     fn restore_move(&self, undo: &MoveUndo);
@@ -246,6 +326,7 @@ impl Populations for ck_economy::EconomyState {
 #[derive(Debug)]
 pub struct Ledger<'a> {
     economy: RefCell<&'a mut ck_economy::EconomyState>,
+    economy_rules: Option<&'a ck_economy::Rules>,
     places: BTreeMap<String, usize>,
     /// The places within reach of each place, nearest first, for the marriage pool (CK-366); none known without a map.
     nearby: Option<&'a BTreeMap<String, Vec<NearbyPlace>>>,
@@ -280,6 +361,7 @@ impl<'a> Ledger<'a> {
         let places = Self::place_index(economy);
         Self {
             economy: RefCell::new(economy),
+            economy_rules: None,
             places,
             nearby: None,
             place_names: None,
@@ -295,6 +377,7 @@ impl<'a> Ledger<'a> {
         let places = Self::place_index(economy);
         Self {
             economy: RefCell::new(economy),
+            economy_rules: None,
             places,
             nearby: Some(nearby),
             place_names: None,
@@ -308,10 +391,17 @@ impl<'a> Ledger<'a> {
         self.place_names = Some(names);
         self
     }
+    /// Give the ledger the economy rules for sex-specific job releases.
+    #[must_use]
+    pub fn with_economy_rules(mut self, rules: &'a ck_economy::Rules) -> Self {
+        self.economy_rules = Some(rules);
+        self
+    }
     /// Turn on the start's safety net (CK-370 §3 step 1): a pop that would hold fewer heads than characters is raised by one dependent
     /// instead of refusing the character, and each addition is counted ([`raised`](Self::raised)). For the 768 start only.
     #[must_use]
     pub fn with_start_safety_net(self) -> Self {
+        self.economy.borrow_mut().begin_provisional_opening();
         *self.raised.borrow_mut() = Some(BTreeMap::new());
         self
     }
@@ -331,6 +421,42 @@ impl<'a> Ledger<'a> {
     }
 }
 impl Populations for Ledger<'_> {
+    fn has_cells(&self) -> bool {
+        self.raised.borrow().is_none()
+    }
+    fn anonymous_cells(
+        &self,
+        locator: &PopLocator,
+        named: &ck_economy::population::Population,
+    ) -> Result<Option<ck_economy::population::Population>, Error> {
+        if self.raised.borrow().is_some() {
+            return Ok(None);
+        }
+        let economy = self.economy.borrow();
+        let place = economy
+            .places
+            .iter()
+            .find(|place| place.id == locator.place)
+            .ok_or(Error::MissingPop)?;
+        let index = locator.slot as usize;
+        let pop = place.pops.get(index).ok_or(Error::MissingPop)?;
+        place
+            .trade
+            .anonymous_at_home(index, &pop.cells, named)
+            .map(Some)
+            .ok_or(Error::Lifecycle)
+    }
+    fn age_person(
+        &self,
+        locator: &PopLocator,
+        from: ck_economy::population::PersonCell,
+        to: ck_economy::population::PersonCell,
+    ) -> Result<(), Error> {
+        self.economy
+            .borrow_mut()
+            .age_character_head(&locator.place, locator.slot as usize, from, to)
+            .map_err(|_| Error::MissingPop)
+    }
     fn target_name(&self, kind: &str, key: &str) -> Option<String> {
         if kind == "place"
             && let Some(name) = self.place_names.and_then(|names| names.get(key))
@@ -391,6 +517,33 @@ impl Populations for Ledger<'_> {
             .add_character_births(&locator.place, locator.slot as usize, count)
             .map_err(|_| Error::MissingPop)
     }
+    fn add_birth_people(
+        &self,
+        locator: &PopLocator,
+        people: &[ck_economy::population::PersonCell],
+    ) -> Result<(), Error> {
+        if self.raised.borrow().is_some() {
+            return self.add_births(
+                locator,
+                u64::try_from(people.len()).map_err(|_| Error::Lifecycle)?,
+            );
+        }
+        self.economy
+            .borrow_mut()
+            .add_character_births_named(&locator.place, locator.slot as usize, people)
+            .map_err(|_| Error::MissingPop)
+    }
+    fn add_named_delivery(
+        &self,
+        locator: &PopLocator,
+        people: &[ck_economy::population::PersonCell],
+        stillborn: &[ck_economy::population::Sex],
+    ) -> Result<(), Error> {
+        self.economy
+            .borrow_mut()
+            .add_character_delivery_named(&locator.place, locator.slot as usize, people, stillborn)
+            .map_err(|_| Error::MissingPop)
+    }
     fn make_room(&self, locator: &PopLocator) -> Result<bool, Error> {
         let mut raised = self.raised.borrow_mut();
         let Some(counts) = raised.as_mut() else {
@@ -407,6 +560,32 @@ impl Populations for Ledger<'_> {
         self.economy
             .borrow_mut()
             .remove_character_head(&locator.place, locator.slot as usize, minor)
+            .map_err(|_| Error::MissingPop)
+    }
+    fn remove_head_person(
+        &self,
+        locator: &PopLocator,
+        minor: bool,
+        person: ck_economy::population::PersonCell,
+        cause: &str,
+    ) -> Result<HeadUndo, Error> {
+        if self.raised.borrow().is_none() {
+            return self
+                .economy
+                .borrow_mut()
+                .remove_character_head_named(&locator.place, locator.slot as usize, person, cause)
+                .map_err(|_| Error::MissingPop);
+        }
+        let rules = self.economy_rules.ok_or(Error::Lifecycle)?;
+        self.economy
+            .borrow_mut()
+            .remove_character_head_provisional(
+                &locator.place,
+                locator.slot as usize,
+                minor,
+                person,
+                rules,
+            )
             .map_err(|_| Error::MissingPop)
     }
     fn restore_head(&self, undo: &HeadUndo) {
@@ -443,6 +622,39 @@ impl Populations for Ledger<'_> {
         if self.raised.borrow().is_some() {
             self.moved.borrow_mut().push((from.clone(), to.clone()));
         }
+        Ok(undo)
+    }
+    fn move_head_person(
+        &self,
+        from: &PopLocator,
+        to: &PopLocator,
+        minor: bool,
+        person: ck_economy::population::PersonCell,
+    ) -> Result<MoveUndo, Error> {
+        if self.raised.borrow().is_none() {
+            return self
+                .economy
+                .borrow_mut()
+                .move_character_head_named(
+                    (&from.place, from.slot as usize),
+                    (&to.place, to.slot as usize),
+                    person,
+                )
+                .map_err(|_| Error::MissingPop);
+        }
+        let rules = self.economy_rules.ok_or(Error::Lifecycle)?;
+        let undo = self
+            .economy
+            .borrow_mut()
+            .move_character_head_provisional(
+                (&from.place, from.slot as usize),
+                (&to.place, to.slot as usize),
+                minor,
+                person,
+                rules,
+            )
+            .map_err(|_| Error::MissingPop)?;
+        self.moved.borrow_mut().push((from.clone(), to.clone()));
         Ok(undo)
     }
     fn restore_move(&self, undo: &MoveUndo) {
@@ -553,6 +765,28 @@ pub struct Character {
     pub ties: Box<Ties>,
 }
 impl Character {
+    /// The population cell occupied by this character on a date.
+    ///
+    /// # Errors
+    /// Refuses an invalid birth or current date.
+    pub fn population_cell(
+        &self,
+        when: GameTime,
+    ) -> Result<ck_economy::population::PersonCell, Error> {
+        let age = events::age_on(
+            self.birth.date().map_err(|_| Error::Event)?,
+            when.date().map_err(|_| Error::Event)?,
+        );
+        let sex = match self.sex {
+            Sex::Female => ck_economy::population::Sex::Woman,
+            Sex::Male => ck_economy::population::Sex::Man,
+        };
+        Ok(ck_economy::population::PersonCell {
+            sex,
+            stage: ck_economy::population::stage_for_age(age, self.life.disability.disabled),
+            childhood_mark: self.life.disability.childhood_mark,
+        })
+    }
     /// Whether this record is one the archive holds (CK-370 §2): exactly one of a dated death, an unknown death or an **abroad** state
     /// ([`Departure`]). A live record is none of them, and a record that is two at once is not canonical. An **abroad** record has **no pop**
     /// on the map: its place is empty (`generator::figure::no_pop`), so it names no pop of the economy.
@@ -1048,6 +1282,20 @@ impl CharacterStore {
         self.unindex(id, &old.pop, &old.life.house);
         Some(old)
     }
+    /// Retain only live people in these places for a test fixture, keeping the saved seed and indexes.
+    #[cfg(feature = "test-fixtures")]
+    pub fn retain_test_places(&mut self, places: &BTreeSet<String>) {
+        let removed = self
+            .live
+            .values()
+            .filter(|person| !places.contains(&person.pop.place))
+            .map(|person| person.id)
+            .collect::<Vec<_>>();
+        for id in removed {
+            self.take(id);
+        }
+    }
+
     /// Set the house of the live character `id`, keeping the house index current.
     pub(crate) fn set_house(&mut self, id: u64, house: &str) {
         let Some(mut record) = self.live.get(&id).cloned() else {
@@ -1151,6 +1399,33 @@ impl CharacterStore {
     pub fn iter(&self) -> impl Iterator<Item = &Character> {
         self.live.values()
     }
+    /// Count living named people by pop, sex and exact life stage.
+    ///
+    /// # Errors
+    /// Refuses an invalid character cell or an overflowing census.
+    pub fn population_census(
+        &self,
+        when: GameTime,
+    ) -> Result<BTreeMap<PopLocator, ck_economy::population::Population>, Error> {
+        let mut census = BTreeMap::<PopLocator, ck_economy::population::Population>::new();
+        for character in self.live.values() {
+            if !census
+                .entry(character.pop.clone())
+                .or_default()
+                .add_person(character.population_cell(when)?)
+            {
+                return Err(Error::Lifecycle);
+            }
+        }
+        Ok(census)
+    }
+    /// Mark opening cells as already reconciled on the start date.
+    pub fn mark_opening_population_cells(&mut self, start: GameTime) {
+        let day = GameTime::from_hours(start.hours() / 24 * 24);
+        for character in self.live.values_mut() {
+            character.life.disability.last_crossing = Some(day);
+        }
+    }
     /// Number of live characters attached to a pop.
     #[must_use]
     pub fn pop_count(&self, pop: &PopLocator) -> usize {
@@ -1177,6 +1452,29 @@ impl CharacterStore {
             return Err(Error::PopFull);
         }
         Ok(())
+    }
+    fn check_person_room(
+        &self,
+        person: &Character,
+        when: GameTime,
+        populations: &impl Populations,
+    ) -> Result<(), Error> {
+        self.check_room(&person.pop, populations)?;
+        if !populations.has_cells() {
+            return Ok(());
+        }
+        let named = self
+            .population_census(when)?
+            .remove(&person.pop)
+            .unwrap_or_default();
+        let Some(mut anonymous) = populations.anonymous_cells(&person.pop, &named)? else {
+            return Ok(());
+        };
+        if anonymous.remove_person(person.population_cell(when)?) {
+            Ok(())
+        } else {
+            Err(Error::PopFull)
+        }
     }
     /// Create a founder: a character with no live or archived parents, whose genetics come from the pop's genetic state
     /// (haplogroups from its share sets, values from its baseline, copies from its carrier rates, graded levels from its
@@ -1207,6 +1505,7 @@ impl CharacterStore {
         let ties = connections::make_ties(ctx, id, new.sex, [None, None])?;
         let mut record = new.into_record(id, UNKNOWN, UNKNOWN, genetics, personality, life, ties);
         Self::start_body(ctx, &mut record, populations)?;
+        self.check_person_room(&record, ctx.tick, populations)?;
         self.put(record);
         self.next_id = next;
         Ok(id)
@@ -1270,6 +1569,7 @@ impl CharacterStore {
             populations,
             &excluded,
         )?;
+        self.check_person_room(&record, ctx.tick, populations)?;
         // Everything above is validated and computed, so the writes below cannot fail. A child can only add a
         // qualification (a live ruler's child is full at once, by `tier`'s derivation), never remove one, so no grace
         // period is started.

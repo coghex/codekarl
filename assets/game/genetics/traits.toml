@@ -85,11 +85,48 @@ dominance = "recessive"
 penetrance = 1.0
 allele = 0.01
 
-[mendelian.bleeder]         # ~1 in 2,000 men; women carry
+[mendelian.bleeder]         # Irish starting allele frequency, 0.2 per thousand
 mode = "x"
 dominance = "recessive"
 penetrance = 1.0
-allele = 0.0005
+allele = 0.0002
+
+[mendelian.haemochromatosis]
+mode = "ordinary"
+dominance = "recessive"
+penetrance = 1.0
+allele = 0.110
+
+[mendelian.cystic_fibrosis]
+mode = "ordinary"
+dominance = "recessive"
+penetrance = 1.0
+allele = 0.020
+
+[mendelian.phenylketonuria]
+mode = "ordinary"
+dominance = "recessive"
+penetrance = 1.0
+allele = 0.015
+
+# Irish starting frequencies are zero until the regional tables are added.
+[mendelian.sickle_cell]
+mode = "ordinary"
+dominance = "recessive"
+penetrance = 1.0
+allele = 0.0
+
+[mendelian.thalassaemia]
+mode = "ordinary"
+dominance = "recessive"
+penetrance = 1.0
+allele = 0.0
+
+[mendelian.g6pd_deficiency]
+mode = "x"
+dominance = "recessive"
+penetrance = 1.0
+allele = 0.0
 
 [mendelian.stammer]         # ~1%
 mode = "ordinary"

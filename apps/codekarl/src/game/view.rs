@@ -43,9 +43,36 @@ pub(crate) struct StockView {
     pub(crate) outside: bool,
 }
 
+/// Demographic state captured at the same revision as the rest of a pop view.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DemographyView {
+    pub(crate) cells: ck_economy::population::Population,
+    pub(crate) weights: [i64; 10],
+    pub(crate) employed: ck_economy::SexCounts,
+    pub(crate) free: ck_economy::SexCounts,
+    pub(crate) clothing_pm: u16,
+    pub(crate) clothing_tenths: u64,
+    pub(crate) clothing_days: Option<u64>,
+    pub(crate) fuel_days: Option<u64>,
+    pub(crate) diseases: Vec<DiseaseView>,
+    pub(crate) open_month: Option<u64>,
+    pub(crate) current: ck_economy::deaths::DemographyMonth,
+    pub(crate) months: Vec<ck_economy::deaths::DemographyMonth>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DiseaseView {
+    pub(crate) id: String,
+    pub(crate) sick: u64,
+    pub(crate) immune: u64,
+    pub(crate) introduction_ppm: u32,
+    pub(crate) work_penalty_pm: u16,
+}
+
 /// One pop, as the Pops tab shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PopView {
+    pub(crate) demography: DemographyView,
     pub(crate) stock: Vec<StockView>,
     pub(crate) room_ml: u64,
     pub(crate) kind: String,
@@ -246,6 +273,7 @@ pub(crate) fn build(
     build_with_land(rules, state, place_ids, &BTreeMap::new(), date)
 }
 
+#[cfg(test)]
 pub(crate) fn build_with_land(
     rules: Option<&Rules>,
     state: &EconomyState,
@@ -253,12 +281,29 @@ pub(crate) fn build_with_land(
     land_by_place: &BTreeMap<String, LandCounts>,
     date: Date,
 ) -> EconomyView {
+    build_with_census(rules, state, place_ids, land_by_place, date, None)
+}
+
+pub(crate) fn build_with_census(
+    rules: Option<&Rules>,
+    state: &EconomyState,
+    place_ids: &[String],
+    land_by_place: &BTreeMap<String, LandCounts>,
+    date: Date,
+    census: Option<&BTreeMap<String, Vec<ck_economy::population::Population>>>,
+) -> EconomyView {
     let places = place_ids
         .iter()
         .map(|id| {
             let row = state.places.iter().find(|place| &place.id == id);
             match (rules, row) {
-                (Some(rules), Some(row)) => place_view(rules, row, land_by_place.get(id), date),
+                (Some(rules), Some(row)) => place_view(
+                    rules,
+                    row,
+                    land_by_place.get(id),
+                    date,
+                    census.and_then(|all| all.get(id)).map(Vec::as_slice),
+                ),
                 _ => PlaceView {
                     id: id.clone(),
                     ..PlaceView::default()
@@ -346,6 +391,7 @@ fn pop_view(
     place: &PlaceState,
     index: usize,
     housing: Option<&ck_economy::PopHousing>,
+    named: Option<&ck_economy::population::Population>,
 ) -> PopView {
     let pop = &place.pops[index];
     let employed = place
@@ -379,7 +425,20 @@ fn pop_view(
             }
         }
     }
+    let demography = demographic_view(rules, place, index, named);
+    let (employed, unemployed) = if named.is_some() {
+        (
+            demography
+                .employed
+                .men
+                .saturating_add(demography.employed.women),
+            demography.free.men.saturating_add(demography.free.women),
+        )
+    } else {
+        (employed, pop.workers.saturating_sub(employed))
+    };
     PopView {
+        demography,
         stock: stock_view(rules, &pop.stock),
         room_ml: size_of(pop).saturating_mul(POP_STORE_ML_PER_PERSON),
         kind: pop.kind.clone(),
@@ -389,7 +448,7 @@ fn pop_view(
         dependents: pop.dependents,
         employed,
         jobs,
-        unemployed: pop.workers.saturating_sub(employed),
+        unemployed,
         food_days: days_of(food_centi(rules, place, index), size_of(pop)),
         food: food_view(rules, pop),
         necessities: u64::from(pop.consumption.necessities_pm),
@@ -404,6 +463,124 @@ fn pop_view(
         makeshift_housing: housing.map_or(0, |housing| housing.makeshift),
         crowding_pm: housing.and_then(|housing| housing.crowding_pm),
     }
+}
+
+fn demographic_view(
+    rules: &Rules,
+    place: &PlaceState,
+    index: usize,
+    named: Option<&ck_economy::population::Population>,
+) -> DemographyView {
+    let pop = &place.pops[index];
+    let (employed, free) = named
+        .and_then(|named| ck_economy::place_ageing::home_workforce(rules, place, index, named))
+        .unwrap_or_default();
+    let diseases = disease_views(rules, place, index);
+    let clothing_held = ck_economy::clothing::holding_with_accounts(rules, place, index).ok();
+    let clothing_days = clothing_held
+        .zip(pop.workers.checked_add(pop.dependents))
+        .and_then(|(held, people)| {
+            (people > 0)
+                .then(|| u64::try_from((held / (u128::from(people) * 10)).min(365)).ok())
+                .flatten()
+        });
+    DemographyView {
+        cells: pop.cells.clone(),
+        weights: std::array::from_fn(|i| pop.cell_weights.cells[i].value()),
+        employed,
+        free,
+        clothing_pm: pop.clothing_state.condition_pm,
+        clothing_tenths: clothing_held.map_or(0, |n| u64::try_from(n).unwrap_or(u64::MAX)),
+        clothing_days,
+        fuel_days: ck_economy::fuel::holding_days(rules, place, index),
+        diseases,
+        open_month: pop.demography.open_month,
+        current: pop.demography.current.clone(),
+        months: pop.demography.months.clone(),
+    }
+}
+
+fn disease_views(rules: &Rules, place: &PlaceState, index: usize) -> Vec<DiseaseView> {
+    let pop = &place.pops[index];
+    let rows = place
+        .trade
+        .jobs
+        .iter()
+        .filter_map(|job| job.hands.as_ref())
+        .filter(|hands| hands.pop as usize == index)
+        .flat_map(|hands| &hands.rows)
+        .chain(
+            place
+                .trade
+                .expeditions
+                .iter()
+                .flat_map(|trip| &trip.groups)
+                .filter(|group| group.pop as usize == index)
+                .flat_map(|group| &group.rows),
+        );
+    let away = rows.collect::<Vec<_>>();
+    rules
+        .diseases
+        .disease
+        .iter()
+        .map(|rule| {
+            let plague = rule.id == "plague_bubonic" || rule.id == "plague_pneumonic";
+            let (sick, immune, introduction_ppm) = if plague {
+                let sick = pop
+                    .disease_state
+                    .plague
+                    .iter()
+                    .map(|cell| {
+                        if rule.id == "plague_bubonic" {
+                            cell.bubonic
+                        } else {
+                            cell.pneumonic
+                        }
+                    })
+                    .sum::<u64>()
+                    + away
+                        .iter()
+                        .map(|row| row.plague[if rule.id == "plague_bubonic" { 1 } else { 2 }])
+                        .sum::<u64>();
+                let immune = pop
+                    .disease_state
+                    .plague
+                    .iter()
+                    .map(|cell| cell.immune)
+                    .sum::<u64>()
+                    + away.iter().map(|row| row.plague[3]).sum::<u64>();
+                (
+                    sick,
+                    immune,
+                    pop.disease_state.plague_introduction_ppm
+                        [usize::from(rule.id == "plague_pneumonic")],
+                )
+            } else if let Some(track) = pop.disease_state.diseases.get(&rule.id) {
+                let sick = track.cells.iter().map(|cell| cell.infected).sum::<u64>()
+                    + away
+                        .iter()
+                        .filter_map(|row| row.disease.get(&rule.id))
+                        .map(|row| row[1])
+                        .sum::<u64>();
+                let immune = track.cells.iter().map(|cell| cell.immune).sum::<u64>()
+                    + away
+                        .iter()
+                        .filter_map(|row| row.disease.get(&rule.id))
+                        .map(|row| row[2])
+                        .sum::<u64>();
+                (sick, immune, track.introduction_ppm)
+            } else {
+                (0, 0, 0)
+            };
+            DiseaseView {
+                id: rule.id.clone(),
+                sick,
+                immune,
+                introduction_ppm,
+                work_penalty_pm: rule.work_penalty_pm,
+            }
+        })
+        .collect()
 }
 
 fn food_view(rules: &Rules, pop: &PopState) -> Vec<FoodView> {
@@ -680,6 +857,7 @@ fn place_view(
     place: &PlaceState,
     land: Option<&LandCounts>,
     date: Date,
+    named: Option<&[ck_economy::population::Population]>,
 ) -> PlaceView {
     let mean_fertility_pm = land
         .and_then(|land| ck_economy::mean_fertility(land).ok())
@@ -695,6 +873,7 @@ fn place_view(
                 place,
                 index,
                 housing.as_ref().and_then(|fill| fill.pops.get(index)),
+                named.and_then(|rows| rows.get(index)),
             )
         })
         .collect();
@@ -928,6 +1107,17 @@ mod tests {
             id: "fixture".to_owned(),
             counters: CounterBuckets::default(),
             pops: vec![PopState {
+                delivery_plan: ck_economy::births::DeliveryPlan::default(),
+                ageing: ck_economy::population::Ageing::default(),
+                employment_allocations: Default::default(),
+                condition_states: None,
+                cell_weights: ck_economy::weight::CellWeights::default(),
+                cold_state: ck_economy::cold::ColdState::default(),
+                clothing_state: ck_economy::clothing::ClothingState::default(),
+                disease_state: ck_economy::disease::DiseaseStates::default(),
+                death_plans: ck_economy::deaths::DeathPlans::default(),
+                demography: ck_economy::deaths::DemographyCounters::default(),
+                cells: ck_economy::population::Population::default(),
                 id: 0,
                 kind: "peasant".to_owned(),
                 culture: "ulaid".to_owned(),
@@ -937,6 +1127,7 @@ mod tests {
                 dependents: 40,
                 employment: vec![
                     Employment {
+                        sex_jobs: BTreeMap::new(),
                         jobs: std::collections::BTreeMap::from([("peasant_labour".into(), 25)]),
                         workers: 25,
                     },
@@ -961,6 +1152,7 @@ mod tests {
             }],
             buildings: vec![
                 BuildingState {
+                    hire_carries: BTreeMap::new(),
                     records_version: 0,
                     planned_move: None,
                     paused_owners: std::collections::BTreeMap::new(),
@@ -973,6 +1165,7 @@ mod tests {
                     level_records: Vec::new(),
                     herds: vec![27, 18, 15, 0],
                     employment: vec![Employment {
+                        sex_jobs: BTreeMap::new(),
                         jobs: std::collections::BTreeMap::from([("peasant_labour".into(), 25)]),
                         workers: 25,
                     }],
@@ -1000,6 +1193,7 @@ mod tests {
                     paid_years: vec![0; 12],
                 },
                 BuildingState {
+                    hire_carries: BTreeMap::new(),
                     records_version: 0,
                     planned_move: None,
                     paused_owners: std::collections::BTreeMap::new(),
@@ -1054,6 +1248,7 @@ mod tests {
         place.id = "fixture".to_owned();
         let state = EconomyState {
             next_pop_serial: 1,
+            provisional_opening: false,
             places: vec![place],
             trade: TradeCounters::default(),
         };
@@ -1085,6 +1280,7 @@ mod tests {
             Some(rules),
             &EconomyState {
                 next_pop_serial: 1,
+                provisional_opening: false,
                 places: vec![place],
                 trade: TradeCounters::default(),
             },
@@ -1270,6 +1466,7 @@ mod tests {
         let make = |date| {
             let state = EconomyState {
                 next_pop_serial: 1,
+                provisional_opening: false,
                 places: vec![place.clone()],
                 trade: TradeCounters::default(),
             };
@@ -1354,23 +1551,6 @@ mod tests {
         let mut rules = shipped_rules();
         rules.hire_pm = 1000;
         rules.leave_pm = 1000;
-        let peasant = rules
-            .pop_types
-            .iter_mut()
-            .find(|kind| kind.id == "peasant")
-            .expect("the peasant rule exists");
-        peasant.births_pm_year = 0;
-        peasant.worker_deaths_pm_year = 10_000;
-        for curve_name in ["deaths_hunger", "deaths_comfort", "deaths_crowding"] {
-            for point in rules
-                .curves
-                .get_mut(curve_name)
-                .expect("the death curve exists")
-            {
-                point[1] = 1_200;
-            }
-        }
-
         let goods = rules.goods.len();
         let mut dying = fixture(&rules);
         dying.id = "dying-place".to_owned();
@@ -1388,6 +1568,7 @@ mod tests {
         dying.pops[0].counters.last.deaths = 97;
         dying.pops[0].counters.current.births = 4;
         dying.pops[0].counters.current.deaths = 2;
+        dying.pops[0].demography.prepare_month(767, 12);
 
         let mut source = fixture(&rules);
         source.id = "source-place".to_owned();
@@ -1454,9 +1635,18 @@ mod tests {
 
         let mut state = EconomyState {
             next_pop_serial: 1,
+            provisional_opening: false,
             places: vec![dying, source, destination],
             trade: TradeCounters::default(),
         };
+        for pop in state.places.iter_mut().flat_map(|place| &mut place.pops) {
+            pop.genetics.carrier = rules
+                .genetics
+                .mendelian()
+                .keys()
+                .map(|id| (id.clone(), 0))
+                .collect();
+        }
         let nearby = BTreeMap::from([(
             "destination-place".to_owned(),
             vec![NearbyPlace {
@@ -1470,6 +1660,25 @@ mod tests {
             day: 1,
             hour: 12,
         };
+        let time = GameTime::from_date(date).unwrap();
+        let characters = ck_characters::CharacterStore::default();
+        super::super::setup::initialize_character_cells(
+            &rules,
+            &mut state,
+            &characters,
+            time,
+            &mut |_, _| {},
+        )
+        .unwrap();
+        super::super::setup::seed_disease_with_ports(
+            &rules,
+            &BTreeMap::new(),
+            &mut state,
+            &characters,
+            42,
+            time,
+        )
+        .unwrap();
         let ledger = run_daily_economy_with_context(
             &rules,
             &mut state,
@@ -1479,6 +1688,25 @@ mod tests {
             &nearby,
         )
         .expect("the day-one economy tick completes");
+        let dying = &mut state.places[0];
+        let sex = if dying.pops[0].cells.men.adults > 0 {
+            ck_economy::population::Sex::Man
+        } else {
+            ck_economy::population::Sex::Woman
+        };
+        ck_economy::place_deaths::remove(
+            &rules,
+            dying,
+            0,
+            &ck_economy::population::Population::default(),
+            sex,
+            ck_economy::population::Stage::Adult,
+            None,
+        )
+        .unwrap();
+        assert!(dying.pops[0].demography.death("age", sex));
+        dying.pops[0].counters.current.deaths += 1;
+        dying.counters.current.deaths += 1;
         (rules, state, ledger.movement_by_pop, date)
     }
 
@@ -1662,6 +1890,7 @@ mod tests {
             Some(&rules),
             &EconomyState {
                 next_pop_serial: 1,
+                provisional_opening: false,
                 places: vec![place],
                 trade: TradeCounters::default(),
             },
@@ -1741,6 +1970,7 @@ mod tests {
                 Some(&rules),
                 &EconomyState {
                     next_pop_serial: 1,
+                    provisional_opening: false,
                     places: vec![place.clone()],
                     trade: TradeCounters::default(),
                 },
@@ -1855,6 +2085,7 @@ mod tests {
         let rules = shipped_rules();
         let state = EconomyState {
             next_pop_serial: 1,
+            provisional_opening: false,
             places: vec![fixture(&rules)],
             trade: TradeCounters::default(),
         };
@@ -1977,6 +2208,7 @@ mod tests {
         farm.pops.clear();
         farm.buildings.truncate(1);
         farm.buildings[0].employment = vec![Employment {
+            sex_jobs: BTreeMap::new(),
             jobs: std::collections::BTreeMap::new(),
 
             workers: 10,
@@ -2008,6 +2240,7 @@ mod tests {
         ];
         holdings.buildings[0].method_levels[0] = 3;
         holdings.buildings[0].employment = vec![Employment {
+            sex_jobs: BTreeMap::new(),
             jobs: std::collections::BTreeMap::new(),
 
             workers: 10,
@@ -2021,6 +2254,7 @@ mod tests {
         owners_only.pops.clear();
         owners_only.buildings.truncate(1);
         owners_only.buildings[0].employment = vec![Employment {
+            sex_jobs: BTreeMap::new(),
             jobs: std::collections::BTreeMap::new(),
 
             workers: 0,
@@ -2043,6 +2277,7 @@ mod tests {
         saturating.pops.clear();
         saturating.buildings.truncate(1);
         saturating.buildings[0].employment = vec![Employment {
+            sex_jobs: BTreeMap::new(),
             jobs: std::collections::BTreeMap::new(),
 
             workers: u64::MAX,
@@ -2057,11 +2292,13 @@ mod tests {
         invalid_worker_total.buildings.truncate(1);
         invalid_worker_total.buildings[0].employment = vec![
             Employment {
+                sex_jobs: BTreeMap::new(),
                 jobs: std::collections::BTreeMap::new(),
 
                 workers: u64::MAX,
             },
             Employment {
+                sex_jobs: BTreeMap::new(),
                 jobs: std::collections::BTreeMap::new(),
 
                 workers: 1,
@@ -2154,6 +2391,7 @@ mod tests {
         empty.buildings.clear();
         let state = EconomyState {
             next_pop_serial: 1,
+            provisional_opening: false,
             places: vec![empty],
             trade: TradeCounters::default(),
         };
@@ -2255,6 +2493,7 @@ mod tests {
         change(&mut place.buildings[0]);
         let state = EconomyState {
             next_pop_serial: 1,
+            provisional_opening: false,
             places: vec![place],
             trade: TradeCounters::default(),
         };
@@ -2264,6 +2503,7 @@ mod tests {
     fn yield_with_fertility(rules: &Rules, place: PlaceState, fertility_pm: Option<u16>) -> u64 {
         let state = EconomyState {
             next_pop_serial: 1,
+            provisional_opening: false,
             places: vec![place],
             trade: TradeCounters::default(),
         };
@@ -2500,6 +2740,7 @@ mod tests {
             Some(&rules),
             &EconomyState {
                 next_pop_serial: 1,
+                provisional_opening: false,
                 places: vec![rich, poor],
                 trade: TradeCounters::default(),
             },
@@ -2618,5 +2859,70 @@ mod tests {
             view_at_save,
             "a loaded state's derived housing fields match the view at the save boundary"
         );
+    }
+    #[test]
+    fn demographic_view_includes_away_disease_members_and_months() {
+        use ck_economy::{
+            Hands, Job, JobKind,
+            away::AwayRow,
+            disease::{DiseaseCell, DiseaseTrack},
+            population::Sex,
+        };
+        let rules = shipped_rules();
+        let mut place = fixture(&rules);
+        let mut track = DiseaseTrack {
+            introduction_ppm: 450_000,
+            cells: std::array::from_fn(|_| DiseaseCell::default()),
+        };
+        track.cells[0] = DiseaseCell::new(0, 3, 4);
+        place.pops[0]
+            .disease_state
+            .diseases
+            .insert("measles".into(), track);
+        place.pops[0].demography.prepare_month(768, 10);
+        place.pops[0].demography.death("measles", Sex::Man);
+        place.pops[0].demography.prepare_month(768, 11);
+        place.trade.jobs.push(Job {
+            number: 1,
+            pop: 0,
+            kind: JobKind::Held { origin: vec![] },
+            made: 0,
+            need_goods: vec![],
+            need_animals: vec![],
+            stock: vec![],
+            animals: vec![],
+            fleece: BTreeMap::new(),
+            hands: Some(Hands {
+                pop: 0,
+                count: 3,
+                by_building: vec![],
+                rows: vec![AwayRow {
+                    building: None,
+                    job: None,
+                    sex: Sex::Man,
+                    count: 3,
+                    flagged: 0,
+                    disease: BTreeMap::from([("measles".into(), [0, 1, 2])]),
+                    conditions: BTreeMap::new(),
+                    plague: [3, 0, 0, 0],
+                }],
+                started: 0,
+                done: 10,
+                paid: vec![],
+            }),
+            given_up: None,
+        });
+        let view = demographic_view(&rules, &place, 0, None);
+        let measles = view
+            .diseases
+            .iter()
+            .find(|row| row.id == "measles")
+            .unwrap();
+        assert_eq!(
+            (measles.sick, measles.immune, measles.introduction_ppm),
+            (4, 6, 450_000)
+        );
+        assert_eq!(view.open_month, Some(768 * 12 + 11));
+        assert_eq!(view.months[0].deaths["measles"].men, 1);
     }
 }

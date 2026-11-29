@@ -47,6 +47,59 @@ pub(super) fn shipped(seed: u64) -> (Dir, Prepared, Vec<(Level, String)>) {
 }
 
 #[test]
+fn prepared_people_and_opening_preserve_initialized_demography() {
+    let dir = Dir::new();
+    let config = GameConfig {
+        scenario: assets().join("scenarios/ireland-768"),
+        saves: dir.0.join("saves"),
+        events_fixture: None,
+    };
+    let start = || {
+        let mut log = Vec::new();
+        let game = prepare(
+            &Request {
+                game: &config,
+                vms: &[],
+                load: None,
+                seed: Some(42),
+            },
+            || Ok(42),
+            &mut |_, text| log.push(text),
+        )
+        .unwrap();
+        (game, log)
+    };
+    let (built, first) = start();
+    let (loaded, second) = start();
+    assert!(
+        first
+            .iter()
+            .any(|line| line.starts_with("prepared people: built again"))
+    );
+    assert!(second.iter().any(|line| line == "prepared people: used"));
+    assert!(second.iter().any(|line| line == "prepared opening: used"));
+    let pops = built
+        .simulation
+        .state()
+        .economy
+        .places
+        .iter()
+        .flat_map(|place| &place.pops)
+        .collect::<Vec<_>>();
+    assert!(!pops.is_empty());
+    assert!(
+        pops.iter()
+            .all(|pop| pop.workers == pop.cells.workers()
+                && pop.dependents == pop.cells.dependents())
+    );
+    assert!(
+        pops.iter()
+            .all(|pop| !pop.disease_state.diseases.is_empty() && pop.condition_states.is_some())
+    );
+    assert_eq!(built.simulation.state(), loaded.simulation.state());
+}
+
+#[test]
 #[expect(
     clippy::too_many_lines,
     reason = "One private shipped scenario witnesses prepared parts and their invalidation together."
@@ -113,6 +166,24 @@ fn shipped_prepared_parts_match_generated_fallback_and_rebuild_changed_inputs() 
             .iter()
             .any(|(level, line)| *level == Level::Warn
                 && line.starts_with("prepared opening: built and not kept"))
+    );
+    let pops = built
+        .simulation
+        .state()
+        .economy
+        .places
+        .iter()
+        .flat_map(|place| &place.pops)
+        .collect::<Vec<_>>();
+    assert!(!pops.is_empty());
+    assert!(
+        pops.iter()
+            .all(|pop| pop.workers == pop.cells.workers()
+                && pop.dependents == pop.cells.dependents())
+    );
+    assert!(
+        pops.iter()
+            .all(|pop| !pop.disease_state.diseases.is_empty() && pop.condition_states.is_some())
     );
     assert_eq!(built.simulation.state(), loaded.simulation.state());
     assert_eq!(built.simulation.state(), fallback.simulation.state());
@@ -304,6 +375,14 @@ fn heads(economy: &EconomyState) -> u64 {
         .flat_map(|place| &place.pops)
         .map(|pop| pop.workers + pop.dependents)
         .sum()
+}
+
+fn clear_opening_death_plans(economy: &mut EconomyState) {
+    for place in &mut economy.places {
+        for pop in &mut place.pops {
+            pop.death_plans = ck_economy::deaths::DeathPlans::default();
+        }
+    }
 }
 
 /// A character of the state or the archive called `name` for whom `keep` holds.
@@ -791,6 +870,131 @@ fn a_new_game_of_the_768_scenario_starts_with_its_real_figures_and_families() {
     let storage = prepared.storage.path.clone();
     let archive = Archive::open(storage.join("ARCH")).unwrap();
 
+    // Every character occupies its sex and age cell, and all cell totals agree with the pop.
+    let today = prepared.simulation.time().date().unwrap();
+    let mut named =
+        std::collections::BTreeMap::<(String, usize), ck_economy::population::Population>::new();
+    for character in state.characters.iter() {
+        let cells = named
+            .entry((character.pop.place.clone(), character.pop.slot as usize))
+            .or_default();
+        let stages = match character.sex {
+            ck_characters::Sex::Female => &mut cells.women,
+            ck_characters::Sex::Male => &mut cells.men,
+        };
+        match ck_characters::events::age_on(character.birth.date().unwrap(), today) {
+            0..=5 => stages.infants += 1,
+            6..=14 => stages.children += 1,
+            15..=59 => stages.adults += 1,
+            _ => stages.elders += 1,
+        }
+    }
+    for place in &state.economy.places {
+        for (slot, pop) in place.pops.iter().enumerate() {
+            assert_eq!(pop.cells.workers(), pop.workers);
+            assert_eq!(pop.cells.dependents(), pop.dependents);
+            let home = pop.disease_state.home_adults().unwrap().unwrap();
+            let rows = place
+                .trade
+                .jobs
+                .iter()
+                .filter_map(|job| job.hands.as_ref())
+                .filter(|hands| hands.pop as usize == slot)
+                .flat_map(|hands| &hands.rows)
+                .chain(
+                    place
+                        .trade
+                        .expeditions
+                        .iter()
+                        .flat_map(|trip| &trip.groups)
+                        .filter(|group| group.pop as usize == slot)
+                        .flat_map(|group| &group.rows),
+                );
+            let mut away = ck_economy::SexCounts::default();
+            for row in rows {
+                match row.sex {
+                    ck_economy::population::Sex::Man => away.men += row.count,
+                    ck_economy::population::Sex::Woman => away.women += row.count,
+                }
+            }
+            let empty = ck_economy::population::Population::default();
+            let known = named.get(&(place.id.clone(), slot)).unwrap_or(&empty);
+            assert_eq!(
+                home.men + away.men,
+                pop.cells.men.adults - known.men.adults,
+                "{} pop {slot}: anonymous men",
+                place.id
+            );
+            assert_eq!(
+                home.women + away.women,
+                pop.cells.women.adults - known.women.adults,
+                "{} pop {slot}: anonymous women",
+                place.id
+            );
+            assert_eq!(
+                pop.disease_state.diseases.len(),
+                7,
+                "{} pop {slot}",
+                place.id
+            );
+            for sex in [
+                ck_economy::population::Sex::Man,
+                ck_economy::population::Sex::Woman,
+            ] {
+                let child = ck_economy::deaths::DeathPlans::index(
+                    sex,
+                    ck_economy::population::Stage::Child,
+                );
+                assert_eq!(
+                    pop.disease_state.diseases["tuberculosis"].cells[child].infected,
+                    0
+                );
+            }
+            for employment in &pop.employment {
+                assert!(
+                    employment.sex_totals_valid(),
+                    "{} pop {slot}: {employment:?}",
+                    place.id
+                );
+            }
+            if let Some(known) = named.get(&(place.id.clone(), slot)) {
+                let women_employed: u64 = pop
+                    .employment
+                    .iter()
+                    .flat_map(|e| e.sex_jobs.values())
+                    .map(|s| s.women)
+                    .sum();
+                let men_employed: u64 = pop
+                    .employment
+                    .iter()
+                    .flat_map(|e| e.sex_jobs.values())
+                    .map(|s| s.men)
+                    .sum();
+                assert!(
+                    women_employed <= pop.cells.women.adults - known.women.adults,
+                    "{} pop {slot}: women overstaffed",
+                    place.id
+                );
+                assert!(
+                    men_employed <= pop.cells.men.adults - known.men.adults,
+                    "{} pop {slot}: men overstaffed",
+                    place.id
+                );
+                for (all, chars) in [
+                    (&pop.cells.women, &known.women),
+                    (&pop.cells.men, &known.men),
+                ] {
+                    assert!(
+                        all.infants >= chars.infants
+                            && all.children >= chars.children
+                            && all.adults >= chars.adults
+                            && all.elders >= chars.elders
+                    );
+                }
+            }
+        }
+    }
+
     // The start log reports the totals and each pop the safety net raised.
     let lines: Vec<&str> = log.iter().map(|(_, line)| line.as_str()).collect();
     assert!(
@@ -946,10 +1150,22 @@ fn a_new_game_of_the_768_scenario_starts_with_its_real_figures_and_families() {
         named > 0,
         "the safety net raised some pops: its additions are reported"
     );
+    let stage_raises: u64 = lines
+        .iter()
+        .filter_map(|line| {
+            line.strip_prefix("characters stages: pop ")?
+                .split("raised by ")
+                .nth(1)?
+                .split(' ')
+                .next()?
+                .parse::<u64>()
+                .ok()
+        })
+        .sum();
     assert_eq!(
         heads(&state.economy),
-        heads(&before) + raised_total,
-        "heads conserved but for the net's additions"
+        heads(&before) + raised_total + stage_raises,
+        "heads conserved but for the reported character floor additions"
     );
     state
         .characters
@@ -1016,7 +1232,7 @@ fn a_new_game_of_the_768_scenario_starts_with_its_real_figures_and_families() {
         assert!(
             !lines
                 .iter()
-                .any(|line| line.contains(&format!("pop {place}/"))),
+                .any(|line| line.starts_with(&format!("characters start: pop {place}/"))),
             "{place} is raised by the safety net"
         );
         let nearest = reach[place]
@@ -1088,6 +1304,67 @@ fn a_new_game_of_the_768_scenario_starts_with_its_real_figures_and_families() {
     assert!(archive.ids().all(|id| state.characters.get(id).is_none()));
 }
 
+fn assert_opening_conditions(prepared: &Prepared) {
+    let pops = prepared
+        .simulation
+        .state()
+        .economy
+        .places
+        .iter()
+        .flat_map(|place| &place.pops);
+    assert!(pops.clone().all(|pop| pop.condition_states.is_some()));
+    assert!(
+        pops.clone()
+            .map(|pop| {
+                pop.cells.men.marked_infants
+                    + pop.cells.men.marked_children
+                    + pop.cells.women.marked_infants
+                    + pop.cells.women.marked_children
+            })
+            .sum::<u64>()
+            > 0,
+        "opening children include disability marks"
+    );
+    let cancer_cases = pops
+        .clone()
+        .map(|pop| {
+            let conditions = pop.condition_states.as_ref().unwrap();
+            let index = conditions
+                .ids()
+                .iter()
+                .position(|id| id == "cancer")
+                .unwrap();
+            (0..10)
+                .map(|cell| conditions.cell(cell).unwrap().states().nth(index).unwrap()[1])
+                .sum::<u64>()
+        })
+        .sum::<u64>();
+    assert!(
+        cancer_cases > 0,
+        "opening adults and elders include cancer cases"
+    );
+    let two_copies = pops
+        .map(|pop| {
+            let conditions = pop.condition_states.as_ref().unwrap();
+            let index = conditions
+                .ids()
+                .iter()
+                .position(|id| id == "haemochromatosis")
+                .unwrap();
+            (0..10)
+                .map(|cell| {
+                    let row = conditions.cell(cell).unwrap().states().nth(index).unwrap();
+                    row[1] + row[2]
+                })
+                .sum::<u64>()
+        })
+        .sum::<u64>();
+    assert!(
+        two_copies > 0,
+        "opening includes haemochromatosis genotypes"
+    );
+}
+
 #[test]
 fn two_new_games_on_one_seed_are_the_same_and_another_seed_differs_and_the_start_saves_and_loads() {
     let digest = |prepared: &Prepared| {
@@ -1099,6 +1376,7 @@ fn two_new_games_on_one_seed_are_the_same_and_another_seed_differs_and_the_start
     let (_a_dir, a, a_log) = shipped(21);
     let (_b_dir, b, b_log) = shipped(21);
     let (_c_dir, c, _) = shipped(22);
+    assert_opening_conditions(&a);
     assert_eq!(
         digest(&a),
         digest(&b),
@@ -1338,6 +1616,7 @@ fn the_safety_net_report_reconciles_each_pop_with_its_head_moves_and_the_rest_of
     let (report, raised, moved, characters) = {
         let ledger = ck_characters::Ledger::with_nearby(&mut economy, &reach)
             .with_place_names(&names)
+            .with_economy_rules(&rules)
             .with_start_safety_net();
         let mut world = ck_characters::World {
             rules: &rules.events,
@@ -1377,6 +1656,38 @@ fn the_safety_net_report_reconciles_each_pop_with_its_head_moves_and_the_rest_of
         logged, ours,
         "the start log names the same pops with the same increments"
     );
+    let before_stage_reconciliation = economy.clone();
+    let mut stage_raises = std::collections::BTreeMap::new();
+    crate::game::setup::initialize_character_cells(
+        &rules,
+        &mut economy,
+        &characters,
+        start,
+        &mut |_, line| {
+            if let Some(rest) = line.strip_prefix("characters stages: pop ") {
+                let (pop, rest) = rest.split_once(" raised by ").unwrap();
+                let (place, slot) = pop.split_once('/').unwrap();
+                let by: u64 = rest.split(' ').next().unwrap().parse().unwrap();
+                stage_raises.insert((place.to_owned(), slot.parse::<u32>().unwrap()), by);
+            }
+        },
+    )
+    .unwrap();
+    crate::game::setup::seed_disease_opening(
+        &rules,
+        &scenario,
+        &mut economy,
+        &characters,
+        scenario.start_seed,
+        start,
+    )
+    .unwrap();
+    let weather = crate::game::setup::WeatherData::load(&assets(), &scenario).unwrap();
+    let degree_hours =
+        crate::game::setup::degree_hours_for(Some(&weather), &rules, start.date().unwrap())
+            .unwrap();
+    ck_economy::initialize_cold_coverage(&rules, &mut economy, &degree_hours).unwrap();
+    ck_economy::place_hour::opening(&rules, &mut economy, start.date().unwrap().hour).unwrap();
     assert_eq!(
         prepared.simulation.state().economy,
         economy,
@@ -1386,11 +1697,22 @@ fn the_safety_net_report_reconciles_each_pop_with_its_head_moves_and_the_rest_of
     for (place_after, place_before) in economy.places.iter().zip(&before.places) {
         assert_eq!(place_after.id, place_before.id);
         for (slot, (after, was)) in place_after.pops.iter().zip(&place_before.pops).enumerate() {
+            let prior = &before_stage_reconciliation
+                .places
+                .iter()
+                .find(|p| p.id == place_after.id)
+                .unwrap()
+                .pops[slot];
+            let stage_staff_changed = after.employment != prior.employment;
             let pop = PopLocator {
                 place: place_after.id.clone(),
                 slot: u32::try_from(slot).unwrap(),
             };
             let added = ours
+                .get(&(pop.place.clone(), pop.slot))
+                .copied()
+                .unwrap_or(0);
+            let stage_added = stage_raises
                 .get(&(pop.place.clone(), pop.slot))
                 .copied()
                 .unwrap_or(0);
@@ -1402,7 +1724,7 @@ fn the_safety_net_report_reconciles_each_pop_with_its_head_moves_and_the_rest_of
             );
             assert_eq!(
                 final_heads,
-                initial + added + moved_in - moved_out,
+                initial + added + stage_added + moved_in - moved_out,
                 "{}/{}",
                 pop.place,
                 pop.slot
@@ -1419,15 +1741,45 @@ fn the_safety_net_report_reconciles_each_pop_with_its_head_moves_and_the_rest_of
                 (&was.kind, &was.culture, &was.religion)
             );
             // A pop nothing touched is exactly as it opened.
-            if added == 0 && moved_in == 0 && moved_out == 0 {
-                assert_eq!(after, was, "{}/{} was not touched", pop.place, pop.slot);
+            if added == 0 && stage_added == 0 && moved_in == 0 && moved_out == 0 {
+                let mut expected = was.clone();
+                expected.cells = after.cells.clone();
+                expected.disease_state = after.disease_state.clone();
+                expected.condition_states = after.condition_states.clone();
+                expected.cold_state = after.cold_state.clone();
+                ck_economy::place_death_plan::opening_pop(
+                    &rules,
+                    &mut expected,
+                    start.date().unwrap().hour,
+                )
+                .unwrap();
+                if stage_staff_changed {
+                    expected.employment = after.employment.clone();
+                }
+                assert_eq!(
+                    after, &expected,
+                    "{}/{} was not touched apart from its cell split and disease seeding",
+                    pop.place, pop.slot
+                );
             }
         }
         // Whatever else a place holds is as it opened. A head that moved releases the employed position it held (the cohort rule of a death), so
         // in the places a head moved through only the buildings' employment may differ; everywhere else the whole place but its pops is the same.
         let touched = moved
             .iter()
-            .any(|(from, to)| from.place == place_after.id || to.place == place_after.id);
+            .any(|(from, to)| from.place == place_after.id || to.place == place_after.id)
+            || place_after
+                .buildings
+                .iter()
+                .zip(
+                    &before_stage_reconciliation
+                        .places
+                        .iter()
+                        .find(|p| p.id == place_after.id)
+                        .unwrap()
+                        .buildings,
+                )
+                .any(|(after, before)| after.employment != before.employment);
         let (mut after, mut was) = (place_after.clone(), place_before.clone());
         (after.pops, was.pops) = (Vec::new(), Vec::new());
         if touched {
@@ -1485,6 +1837,37 @@ fn weather_is_present_for_every_shipped_place() {
     );
     assert_eq!(view.places.len(), prepared.scenario.locations.len());
     assert!(view.places.iter().all(|place| place.temperature.is_some()));
+}
+
+#[test]
+fn shipped_population_view_uses_the_same_named_census_as_hiring() {
+    let (_dir, prepared, _) = shipped(1);
+    let state = prepared.simulation.state();
+    let date = prepared.simulation.date().unwrap();
+    let when = ck_sim::GameTime::from_date(date).unwrap();
+    let census = state.characters.population_census(when).unwrap();
+    let view = crate::game::setup::view_builder(prepared.view_wiring())(state, date);
+    let rules = ck_economy::Rules::load(assets().join("game/economy.toml")).unwrap();
+    let mut named_pops = 0;
+    for place in &state.economy.places {
+        let shown = view.place(&place.id).unwrap();
+        for (index, pop) in place.pops.iter().enumerate() {
+            let key = PopLocator {
+                place: place.id.clone(),
+                slot: u32::try_from(index).unwrap(),
+            };
+            let named = census.get(&key).cloned().unwrap_or_default();
+            named_pops += usize::from(census.contains_key(&key));
+            let (working, free) =
+                ck_economy::place_ageing::home_workforce(&rules, place, index, &named).unwrap();
+            let displayed = &shown.pops[index];
+            assert_eq!(displayed.demography.cells, pop.cells);
+            assert_eq!(displayed.demography.employed, working);
+            assert_eq!(displayed.demography.free, free);
+            assert_eq!(displayed.unemployed, free.men + free.women);
+        }
+    }
+    assert!(named_pops > 0);
 }
 
 #[test]
@@ -1755,10 +2138,674 @@ fn a_save_made_with_a_fixture_loads_without_it_and_restores_log_choices() {
     assert_eq!(loaded.log_choices, choices);
     assert!(loaded.events.at(loaded.simulation.time()).is_empty());
 }
+#[test]
+fn opening_population_can_advance_anonymous_ageing_without_moving_named_people() {
+    let (_dir, prepared, _) = shipped(42);
+    let state = prepared.simulation.state();
+    let census = state
+        .characters
+        .population_census(prepared.simulation.time())
+        .unwrap();
+    let rules = ck_economy::Rules::load(assets().join("game/economy.toml")).unwrap();
+    for original in &state.economy.places {
+        let mut place = original.clone();
+        let named = (0..place.pops.len())
+            .map(|slot| {
+                let key = PopLocator {
+                    place: place.id.clone(),
+                    slot: u32::try_from(slot).unwrap(),
+                };
+                census.get(&key).cloned().unwrap_or_default()
+            })
+            .collect::<Vec<_>>();
+        ck_economy::place_ageing::advance(&rules, &mut place, &named)
+            .unwrap_or_else(|error| panic!("{}: {error}", place.id));
+        for (pop, named) in place.pops.iter().zip(named) {
+            assert!(pop.cells.without(&named).is_some(), "{}", place.id);
+            assert_eq!(pop.workers, pop.cells.workers());
+            assert_eq!(pop.dependents, pop.cells.dependents());
+        }
+    }
+}
+#[test]
+fn opening_population_can_plan_deliveries_from_named_and_anonymous_census() {
+    let (_dir, prepared, _) = shipped(42);
+    let state = prepared.simulation.state();
+    let census = state
+        .characters
+        .population_census(prepared.simulation.time())
+        .unwrap();
+    let rules = ck_economy::Rules::load(assets().join("game/economy.toml")).unwrap();
+    for original in &state.economy.places {
+        let mut place = original.clone();
+        let named = (0..place.pops.len())
+            .map(|slot| {
+                let key = PopLocator {
+                    place: place.id.clone(),
+                    slot: u32::try_from(slot).unwrap(),
+                };
+                census.get(&key).cloned().unwrap_or_default()
+            })
+            .collect::<Vec<_>>();
+        ck_economy::place_births::plan(&rules, &mut place, &named, 0, false)
+            .unwrap_or_else(|error| panic!("{}: {error}", place.id));
+    }
+}
+#[test]
+fn opening_population_runs_joint_noon_demography() {
+    let (_dir, prepared, _) = shipped(42);
+    let state = prepared.simulation.state();
+    let when = prepared.simulation.time();
+    let census = state.characters.population_census(when).unwrap();
+    let rules = ck_economy::Rules::load(assets().join("game/economy.toml")).unwrap();
+    let mut economy = state.economy.clone();
+    clear_opening_death_plans(&mut economy);
+    let named: std::collections::BTreeMap<_, _> = economy
+        .places
+        .iter()
+        .map(|place| {
+            let rows = (0..place.pops.len())
+                .map(|slot| {
+                    let key = PopLocator {
+                        place: place.id.clone(),
+                        slot: u32::try_from(slot).unwrap(),
+                    };
+                    census.get(&key).cloned().unwrap_or_default()
+                })
+                .collect::<Vec<_>>();
+            (place.id.clone(), rows)
+        })
+        .collect();
+    let shelter = economy.places.iter().map(|p| (p.id.clone(), 0)).collect();
+    let neighbours = economy
+        .places
+        .iter()
+        .map(|p| (p.id.clone(), Vec::new()))
+        .collect();
+    let land = economy
+        .places
+        .iter()
+        .map(|p| (p.id.clone(), ck_economy::LandCounts::default()))
+        .collect();
+    let inputs = ck_economy::place_demography::Inputs {
+        named: &named,
+        shelter: &shelter,
+        neighbours: &neighbours,
+        sea_neighbours: &neighbours,
+        land: &land,
+        seed: 42,
+        when,
+        month: 1,
+        marriage_law: false,
+    };
+    let before = economy.clone();
+    let mut incomplete = named.clone();
+    incomplete.remove(&economy.places.last().unwrap().id);
+    let bad = ck_economy::place_demography::Inputs {
+        named: &incomplete,
+        ..inputs
+    };
+    assert!(ck_economy::place_demography::apply(&rules, &mut economy, &bad).is_err());
+    assert_eq!(economy, before);
+    let inputs = ck_economy::place_demography::Inputs {
+        named: &named,
+        ..bad
+    };
+    ck_economy::place_demography::apply(&rules, &mut economy, &inputs).unwrap();
+    for place in &economy.places {
+        for (pop, named) in place.pops.iter().zip(&named[&place.id]) {
+            assert!(pop.cells.without(named).is_some(), "{}", place.id);
+            assert!(pop.death_plans.cells.iter().all(Option::is_some));
+        }
+    }
+}
+
+#[test]
+fn opening_population_runs_anonymous_hour_in_work_delivery_cold_order() {
+    let (_dir, prepared, _) = shipped(42);
+    let state = prepared.simulation.state();
+    let when = ck_sim::GameTime::from_hours(prepared.simulation.time().hours() + 6);
+    let census = state.characters.population_census(when).unwrap();
+    let rules = ck_economy::Rules::load(assets().join("game/economy.toml")).unwrap();
+    let mut economy = state.economy.clone();
+    let named: std::collections::BTreeMap<_, _> = economy
+        .places
+        .iter()
+        .map(|place| {
+            let rows = (0..place.pops.len())
+                .map(|slot| {
+                    let key = PopLocator {
+                        place: place.id.clone(),
+                        slot: u32::try_from(slot).unwrap(),
+                    };
+                    census.get(&key).cloned().unwrap_or_default()
+                })
+                .collect::<Vec<_>>();
+            (place.id.clone(), rows)
+        })
+        .collect();
+    let temperature: std::collections::BTreeMap<_, _> = economy
+        .places
+        .iter()
+        .map(|p| (p.id.clone(), -100))
+        .collect();
+    clear_opening_death_plans(&mut economy);
+    ck_economy::place_hour::opening(&rules, &mut economy, 6).unwrap();
+    let before = economy.clone();
+    let mut incomplete = temperature.clone();
+    incomplete.remove(&economy.places.last().unwrap().id);
+    let bad = ck_economy::place_hour::Inputs {
+        named: &named,
+        temperature: &incomplete,
+        seed: 42,
+        when,
+    };
+    assert!(ck_economy::place_hour::apply(&rules, &mut economy, &bad).is_err());
+    assert_eq!(economy, before);
+    let inputs = ck_economy::place_hour::Inputs {
+        temperature: &temperature,
+        ..bad
+    };
+    ck_economy::place_hour::apply(&rules, &mut economy, &inputs).unwrap();
+    assert!(
+        economy
+            .places
+            .iter()
+            .flat_map(|p| &p.pops)
+            .any(|p| p.cold_state.cold_day > num_rational::BigRational::from_integer(0.into()))
+    );
+    for place in &economy.places {
+        for (pop, census) in place.pops.iter().zip(&named[&place.id]) {
+            assert!(pop.cells.without(census).is_some(), "{}", place.id);
+        }
+    }
+}
+
+#[test]
+fn opening_place_runs_monthly_sex_aware_hiring_without_losing_people() {
+    let (_dir, prepared, _) = shipped(42);
+    let state = prepared.simulation.state();
+    let when = prepared.simulation.time();
+    let census = state.characters.population_census(when).unwrap();
+    let rules = ck_economy::Rules::load(assets().join("game/economy.toml")).unwrap();
+    let mut economy = state.economy.clone();
+    let index = economy
+        .places
+        .iter()
+        .position(|place| !place.pops.is_empty() && !place.buildings.is_empty())
+        .unwrap();
+    let place = economy.places.remove(index);
+    economy.places = vec![place];
+    let place = &economy.places[0];
+    let named = std::collections::BTreeMap::from([(
+        place.id.clone(),
+        (0..place.pops.len())
+            .map(|slot| {
+                let key = PopLocator {
+                    place: place.id.clone(),
+                    slot: u32::try_from(slot).unwrap(),
+                };
+                census.get(&key).cloned().unwrap_or_default()
+            })
+            .collect::<Vec<_>>(),
+    )]);
+    let count = |economy: &EconomyState| {
+        economy
+            .places
+            .iter()
+            .flat_map(|p| &p.pops)
+            .map(|p| p.workers + p.dependents)
+            .sum::<u64>()
+    };
+    let before = count(&economy);
+    let nearby = std::collections::BTreeMap::new();
+    let degree_hours = std::collections::BTreeMap::new();
+    let input = ck_economy::place_hiring::FillInputs {
+        named: &named,
+        nearby: &nearby,
+        degree_hours: &degree_hours,
+        placement: None,
+    };
+    ck_economy::place_hiring::fill_places(&rules, &mut economy, &input).unwrap();
+    assert_eq!(count(&economy), before);
+    for building in &economy.places[0].buildings {
+        assert!(
+            building
+                .employment
+                .iter()
+                .all(ck_economy::Employment::sex_totals_valid)
+        );
+    }
+}
+
+#[test]
+fn opening_world_runs_monthly_sex_aware_hiring_without_losing_people() {
+    let (_dir, prepared, _) = shipped(42);
+    let state = prepared.simulation.state();
+    let census = state
+        .characters
+        .population_census(prepared.simulation.time())
+        .unwrap();
+    let rules = ck_economy::Rules::load(assets().join("game/economy.toml")).unwrap();
+    let mut economy = state.economy.clone();
+    let named = economy
+        .places
+        .iter()
+        .map(|place| {
+            let rows = (0..place.pops.len())
+                .map(|slot| {
+                    let key = PopLocator {
+                        place: place.id.clone(),
+                        slot: u32::try_from(slot).unwrap(),
+                    };
+                    census.get(&key).cloned().unwrap_or_default()
+                })
+                .collect::<Vec<_>>();
+            (place.id.clone(), rows)
+        })
+        .collect();
+    let count = |economy: &EconomyState| {
+        economy
+            .places
+            .iter()
+            .flat_map(|p| &p.pops)
+            .map(|p| p.workers + p.dependents)
+            .sum::<u64>()
+    };
+    let before = count(&economy);
+    let nearby = std::collections::BTreeMap::new();
+    let degree_hours = std::collections::BTreeMap::new();
+    let input = ck_economy::place_hiring::FillInputs {
+        named: &named,
+        nearby: &nearby,
+        degree_hours: &degree_hours,
+        placement: None,
+    };
+    ck_economy::place_hiring::fill_places(&rules, &mut economy, &input).unwrap();
+    assert_eq!(count(&economy), before);
+    assert!(
+        economy
+            .places
+            .iter()
+            .flat_map(|p| &p.buildings)
+            .flat_map(|b| &b.employment)
+            .all(ck_economy::Employment::sex_totals_valid)
+    );
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercise exact and bounded odds against the same shipped snapshot."
+)]
+fn named_hourly_odds_use_exact_age_and_the_characters_genetic_condition() {
+    let (_dir, prepared, _) = shipped(42);
+    let state = prepared.simulation.state();
+    let when = prepared.simulation.time();
+    let rules = ck_economy::Rules::load(assets().join("game/economy.toml")).unwrap();
+    let census = state.characters.population_census(when).unwrap();
+    let economy = &state.economy;
+    let mut person = state.characters.iter().next().unwrap().clone();
+    let place = economy
+        .places
+        .iter()
+        .find(|p| p.id == person.pop.place)
+        .unwrap();
+    let named: Vec<_> = (0..place.pops.len())
+        .map(|slot| {
+            census
+                .get(&locator(&place.id, slot))
+                .cloned()
+                .unwrap_or_default()
+        })
+        .collect();
+    let date = |year| {
+        ck_sim::GameTime::from_date(ck_sim::Date {
+            year,
+            month: 10,
+            day: 9,
+            hour: 0,
+        })
+        .unwrap()
+    };
+    person.birth = date(708);
+    let odds = |person: &Character| {
+        ck_characters::mortality::hourly_odds(&rules, place, &named, person, when, 100, None)
+            .unwrap()
+    };
+    let age_index = rules
+        .causes
+        .cause
+        .iter()
+        .position(|cause| cause.id == "age")
+        .unwrap();
+    let genetic_index = rules
+        .causes
+        .cause
+        .iter()
+        .position(|cause| cause.id == "cystic_fibrosis")
+        .unwrap();
+    let mut cache = ck_characters::mortality::PopulationRates::default();
+    let cached = |person: &Character, cache: &mut ck_characters::mortality::PopulationRates| {
+        ck_characters::mortality::hourly_odds_cached(
+            &rules, place, &named, person, when, 100, None, cache,
+        )
+        .unwrap()
+    };
+    assert_eq!(cached(&person, &mut cache), odds(&person));
+    assert_eq!(cached(&person, &mut cache), odds(&person));
+    let sixty = odds(&person);
+    // Starvation now follows the person's weight in the hourly cause model,
+    // replacing the old aggregate monthly hunger-pressure multiplier.
+    let starvation = rules
+        .causes
+        .cause
+        .iter()
+        .position(|cause| cause.id == "starvation")
+        .unwrap();
+    let original_weight = person.life.weight;
+    let base_weight = person.base_weight(&rules.genetics);
+    person.life.weight = base_weight;
+    let fed = odds(&person)[starvation].1.clone();
+    person.life.weight = base_weight * 6 / 10;
+    let hungry = odds(&person)[starvation].1.clone();
+    assert!(hungry > fed);
+    person.life.weight = original_weight;
+    person.birth = date(700);
+    let sixty_eight = odds(&person);
+    assert!(sixty_eight[age_index].1 > sixty[age_index].1);
+    person.genetics.mendelian.insert(
+        "cystic_fibrosis".into(),
+        ck_characters::genetics::Mendel {
+            copies: 2,
+            shows: true,
+        },
+    );
+    let affected = odds(&person);
+    assert_eq!(cached(&person, &mut cache), affected);
+    // The fast rejection is conservative for every stage, both sexes, severe
+    // hunger, and a showing genetic condition, across deterministic streams.
+    let mut fast_rejections = 0;
+    for year in [768, 762, 753, 709, 708, 664] {
+        for sex in [ck_characters::Sex::Male, ck_characters::Sex::Female] {
+            let mut sample = person.clone();
+            sample.birth = date(year);
+            sample.sex = sex;
+            sample.life.weight = 0;
+            for seed in 0..16 {
+                let mut fast_cache = ck_characters::mortality::PopulationRates::default();
+                if ck_characters::mortality::provably_misses(
+                    &rules,
+                    place,
+                    &named,
+                    &sample,
+                    when,
+                    100,
+                    seed,
+                    &mut fast_cache,
+                ) {
+                    fast_rejections += 1;
+                    let total: num_rational::BigRational =
+                        odds(&sample).into_iter().map(|(_, chance)| chance).sum();
+                    assert!(total < num_rational::BigRational::new(1.into(), 8.into()));
+                    let hit =
+                        ck_characters::character_stream(seed, sample.id, "hourly.death", when)
+                            .draw();
+                    assert!(
+                        num_bigint::BigInt::from(hit) * total.denom()
+                            >= total.numer() * (num_bigint::BigInt::from(1_u8) << 64)
+                    );
+                }
+            }
+        }
+    }
+    assert!(
+        fast_rejections > 0,
+        "the conservative path must be exercised"
+    );
+    assert!(affected[genetic_index].1 > sixty_eight[genetic_index].1);
+}
+
+#[test]
+fn shipped_game_runs_joint_demography_across_two_noons() {
+    let (dir, mut prepared, _) = shipped(42);
+    for hour in 0..37 {
+        let errors = prepared.simulation.step().unwrap();
+        assert!(errors.is_empty(), "hour {hour}: {errors:?}");
+    }
+    let state = prepared.simulation.state();
+    let named = state
+        .characters
+        .population_census(prepared.simulation.time())
+        .unwrap();
+    for place in &state.economy.places {
+        for (slot, pop) in place.pops.iter().enumerate() {
+            let empty = ck_economy::population::Population::default();
+            let census = named.get(&locator(&place.id, slot)).unwrap_or(&empty);
+            assert!(pop.cells.without(census).is_some());
+            assert!(pop.death_plans.cells.iter().all(Option::is_some));
+            assert_eq!(pop.cells.workers(), pop.workers);
+            assert_eq!(pop.cells.dependents(), pop.dependents);
+        }
+    }
+    let save_path = dir.0.join("demography-save.ck");
+    let save = prepared.simulation.save(prepared.identity.meta(42));
+    let mut archive = fs::File::open(prepared.storage.path.join("ARCH")).unwrap();
+    let mut logs = fs::File::open(prepared.storage.path.join("LOGS")).unwrap();
+    let archive_length = archive.metadata().unwrap().len();
+    let log_length = logs.metadata().unwrap().len();
+    save.write_with_sections(
+        &mut fs::File::create(&save_path).unwrap(),
+        &mut [
+            (*b"ARCH", archive_length, &mut archive),
+            (*b"LOGS", log_length, &mut logs),
+        ],
+    )
+    .unwrap();
+    let game = GameConfig {
+        scenario: assets().join("scenarios/ireland-768"),
+        saves: dir.0.join("reloaded-saves"),
+        events_fixture: None,
+    };
+    let mut reloaded = prepare(
+        &Request {
+            game: &game,
+            vms: &[],
+            load: Some(&save_path),
+            seed: None,
+        },
+        || Ok(42),
+        &mut |_, _| {},
+    )
+    .unwrap();
+    assert_eq!(
+        reloaded.simulation.digest().unwrap(),
+        prepared.simulation.digest().unwrap()
+    );
+    assert!(prepared.simulation.step().unwrap().is_empty());
+    assert!(reloaded.simulation.step().unwrap().is_empty());
+    assert_eq!(
+        reloaded.simulation.digest().unwrap(),
+        prepared.simulation.digest().unwrap()
+    );
+}
+
+#[test]
+fn shipped_first_of_month_runs_live_hiring_before_noon_plans() {
+    let (_dir, prepared, _) = shipped(42);
+    let mut state = prepared.simulation.state().clone();
+    for day in 10..=31 {
+        let when = ck_sim::GameTime::from_date(ck_sim::Date {
+            year: 768,
+            month: 10,
+            day,
+            hour: 0,
+        })
+        .unwrap();
+        let populations = ck_characters::Ledger::new(&mut state.economy);
+        state
+            .characters
+            .run_named_age_crossings(&populations, when)
+            .unwrap();
+    }
+    let start = ck_sim::GameTime::from_date(ck_sim::Date {
+        year: 768,
+        month: 11,
+        day: 1,
+        hour: 0,
+    })
+    .unwrap();
+    let scheduler = super::super::setup::scheduler_for_demography_test(&prepared);
+    let mut game =
+        ck_sim::Simulation::<GameState, GameCommand>::new(start, 42, state, scheduler, apply);
+    for hour in 0..13 {
+        let errors = game.step().unwrap();
+        assert!(errors.is_empty(), "hour {hour}: {errors:?}");
+    }
+    for place in &game.state().economy.places {
+        for pop in &place.pops {
+            assert_eq!(pop.cells.workers(), pop.workers);
+            assert_eq!(pop.cells.dependents(), pop.dependents);
+            assert!(pop.death_plans.cells.iter().all(Option::is_some));
+        }
+    }
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The shipped fixture checks ordinary noon, month start, rollback and hour 12."
+)]
+fn opening_world_runs_joint_noon_after_consumption() {
+    let (_dir, prepared, _) = shipped(42);
+    let state = prepared.simulation.state();
+    let start = prepared.simulation.time();
+    let census = state.characters.population_census(start).unwrap();
+    let rules = ck_economy::Rules::load(assets().join("game/economy.toml")).unwrap();
+    let mut economy = state.economy.clone();
+    clear_opening_death_plans(&mut economy);
+    let named = economy
+        .places
+        .iter()
+        .map(|place| {
+            let rows = (0..place.pops.len())
+                .map(|slot| {
+                    let key = PopLocator {
+                        place: place.id.clone(),
+                        slot: u32::try_from(slot).unwrap(),
+                    };
+                    census.get(&key).cloned().unwrap_or_default()
+                })
+                .collect::<Vec<_>>();
+            (place.id.clone(), rows)
+        })
+        .collect();
+    let shelter = economy
+        .places
+        .iter()
+        .map(|place| (place.id.clone(), 0))
+        .collect();
+    let neighbours = economy
+        .places
+        .iter()
+        .map(|place| (place.id.clone(), Vec::new()))
+        .collect();
+    let land = economy
+        .places
+        .iter()
+        .map(|place| (place.id.clone(), ck_economy::LandCounts::default()))
+        .collect();
+    let quality = std::collections::BTreeMap::new();
+    let degree_hours = std::collections::BTreeMap::new();
+    let mut date = start.date().unwrap();
+    date.hour = 12;
+    let input = ck_economy::JointDailyInputs {
+        named: &named,
+        quality: &quality,
+        shelter: &shelter,
+        recruitment: &neighbours,
+        disease_neighbours: &neighbours,
+        disease_sea_neighbours: &neighbours,
+        land: &land,
+        trade: &neighbours,
+        degree_hours: &degree_hours,
+        seed: 42,
+        marriage_law: false,
+    };
+    let mut incomplete = named.clone();
+    incomplete.remove(&economy.places[0].id);
+    let invalid = ck_economy::JointDailyInputs {
+        named: &incomplete,
+        ..input
+    };
+    let unchanged = economy.clone();
+    assert!(ck_economy::run_joint_daily_economy(&rules, &mut economy, date, &invalid).is_err());
+    assert_eq!(economy, unchanged);
+    ck_economy::run_joint_daily_economy(&rules, &mut economy, date, &input).unwrap();
+    for place in &economy.places {
+        for pop in &place.pops {
+            assert!(
+                pop.death_plans.cells.iter().all(Option::is_some),
+                "{}",
+                place.id
+            );
+        }
+    }
+    let mut first_of_month = state.economy.clone();
+    clear_opening_death_plans(&mut first_of_month);
+    let before = first_of_month
+        .places
+        .iter()
+        .flat_map(|place| &place.pops)
+        .map(|pop| pop.workers + pop.dependents)
+        .sum::<u64>();
+    date.day = 1;
+    ck_economy::run_joint_daily_economy(&rules, &mut first_of_month, date, &input).unwrap();
+    let after = first_of_month
+        .places
+        .iter()
+        .flat_map(|place| &place.pops)
+        .map(|pop| pop.workers + pop.dependents)
+        .sum::<u64>();
+    assert_eq!(after, before);
+    assert!(
+        first_of_month
+            .places
+            .iter()
+            .flat_map(|place| &place.pops)
+            .all(|pop| pop.death_plans.cells.iter().all(Option::is_some))
+    );
+    let mut after_named = named.clone();
+    for place in &first_of_month.places {
+        after_named.get_mut(&place.id).unwrap().resize(
+            place.pops.len(),
+            ck_economy::population::Population::default(),
+        );
+    }
+    let temperature = first_of_month
+        .places
+        .iter()
+        .map(|place| (place.id.clone(), 100_i64))
+        .collect();
+    let hour = ck_economy::place_hour::Inputs {
+        named: &after_named,
+        temperature: &temperature,
+        seed: 42,
+        when: ck_sim::GameTime::from_date(date).unwrap(),
+    };
+    ck_economy::place_hour::apply(&rules, &mut first_of_month, &hour).unwrap();
+    for place in &first_of_month.places {
+        for (pop, named) in place.pops.iter().zip(&after_named[&place.id]) {
+            assert!(pop.cells.without(named).is_some(), "{}", place.id);
+        }
+    }
+}
 
 #[test]
 fn ck467_accepted_seed_768_reference() {
     let (_dir, mut game, _) = shipped(768);
+    let mut actuals = Vec::new();
+    let mut references = Vec::new();
     for day in [0, 60] {
         if day == 60 {
             for _ in 0..60 * 24 {
@@ -1769,30 +2816,29 @@ fn ck467_accepted_seed_768_reference() {
         let logs = fs::read(game.storage.path.join("LOGS")).unwrap();
         let expected = if day == 0 {
             (
-                3_391_987,
-                0xa85b_0c01_264b_016e,
+                3_661_603,
+                0x282e_7858_5c69_d2d0,
                 2_109_804,
                 0x517b_7d07_06a5_e866,
-                0xeb7b_0707_6494_b17e,
+                0x5de5_4e91_44ee_b173,
             )
         } else {
             (
-                3_422_577,
-                0xecd0_e4a3_8f69_c932,
-                2_130_427,
-                0xd88c_5f78_4abd_637d,
-                0xb8e8_2e88_d15b_5388,
+                3_688_991,
+                0x0868_c4fb_0817_2707,
+                2_130_573,
+                0x93a1_c623_08d8_cc3c,
+                0x35ba_9d22_58f6_cef7,
             )
         };
-        assert_eq!(
-            (
-                archive.len(),
-                ck_sim::fnv1a(&archive),
-                logs.len(),
-                ck_sim::fnv1a(&logs),
-                economy_digest(&game.simulation.state().economy)
-            ),
-            expected
-        );
+        actuals.push((
+            archive.len(),
+            ck_sim::fnv1a(&archive),
+            logs.len(),
+            ck_sim::fnv1a(&logs),
+            economy_digest(&game.simulation.state().economy),
+        ));
+        references.push(expected);
     }
+    assert_eq!(actuals, references);
 }

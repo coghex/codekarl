@@ -139,6 +139,8 @@ pub(crate) fn rules_hash(asset_root: &Path) -> Result<String, String> {
     };
     Ok(content_hash(vec![
         read(asset_root, "game/economy.toml")?,
+        read(asset_root, "game/causes.toml")?,
+        read(asset_root, "game/diseases.toml")?,
         weather,
         read(asset_root, "game/peoples.toml")?,
         read(asset_root, "game/genetics/haplogroups.toml")?,
@@ -196,6 +198,28 @@ pub(crate) fn character_rules_hash(asset_root: &Path) -> Result<String, String> 
     files.push((
         "character registries".into(),
         format!("{types:?}\n{religions:?}").into_bytes(),
+    ));
+    // The provisional character opening and named-staff reconciliation use each building's job pools.
+    // Keep these inputs separate from trade settings so a trade-only edit can still reuse the people part.
+    let building_jobs = parsed
+        .get("buildings")
+        .and_then(toml::Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|building| {
+            let methods = building
+                .get("methods")
+                .and_then(toml::Value::as_array)
+                .into_iter()
+                .flatten()
+                .map(|method| (method.get("id"), method.get("jobs")))
+                .collect::<Vec<_>>();
+            (building.get("id"), building.get("jobs"), methods)
+        })
+        .collect::<Vec<_>>();
+    files.push((
+        "character job pools".into(),
+        format!("{building_jobs:?}").into_bytes(),
     ));
     Ok(content_hash(files))
 }
