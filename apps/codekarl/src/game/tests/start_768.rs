@@ -599,6 +599,66 @@ fn app_long_a_year_of_the_shipped_game_with_seeded_herds_and_levels_that_switch(
 }
 
 #[test]
+fn shipped_sheep_buildings_place_shearers_or_report_the_shortfall() {
+    let directory = assets().join("scenarios/ireland-768");
+    let scenario = ck_map::load_scenario(&directory).unwrap();
+    let (economy, report) = starting_economy(&assets(), &directory, &scenario).unwrap();
+    let rules = ck_economy::Rules::load(assets().join("game/economy.toml")).unwrap();
+    let sheep = rules
+        .herd_species
+        .iter()
+        .position(|species| species.animal == "sheep")
+        .unwrap();
+    let mut placed = 0;
+    for place in &economy.places {
+        for building in &place.buildings {
+            let Some(definition) = rules
+                .buildings
+                .iter()
+                .find(|definition| definition.id == building.kind)
+            else {
+                continue;
+            };
+            let Some(shearing) = definition
+                .methods
+                .iter()
+                .position(|method| method.id == "shearing")
+            else {
+                continue;
+            };
+            let count = building.method_levels[shearing];
+            assert!(count <= 1, "{} {}", place.id, building.kind);
+            if count > 0 {
+                placed += count;
+                assert!(building.herds[sheep] > 0, "{} {}", place.id, building.kind);
+                let producer = definition.methods[shearing].producer.as_ref().unwrap();
+                let staffed = building
+                    .employment
+                    .iter()
+                    .any(|entry| entry.jobs.get(producer).copied().unwrap_or(0) > 0);
+                let record = building
+                    .level_records
+                    .iter()
+                    .find(|record| record.method as usize == shearing)
+                    .unwrap();
+                let message = format!(
+                    "{} {} level {}: shearers not staffed",
+                    place.id, building.kind, record.number
+                );
+                assert_eq!(report.contains(&message), !staffed, "{message}");
+            } else if building.herds.get(sheep).copied().unwrap_or(0) > 0 {
+                let expected = format!(
+                    "{} {}: sheep without shearers: no unit left",
+                    place.id, building.kind
+                );
+                assert!(report.contains(&expected), "missing report: {expected}");
+            }
+        }
+    }
+    assert!(placed > 0, "the shipped opening places shearing levels");
+}
+
+#[test]
 fn shipped_start_keeps_a_mature_record_for_every_level_and_they_add_up() {
     let directory = assets().join("scenarios/ireland-768");
     let scenario = ck_map::load_scenario(&directory).unwrap();
@@ -1713,7 +1773,7 @@ fn ck467_accepted_seed_768_reference() {
                 0xa85b_0c01_264b_016e,
                 2_109_804,
                 0x517b_7d07_06a5_e866,
-                0xd513_590f_06a6_9d80,
+                0xeb7b_0707_6494_b17e,
             )
         } else {
             (
@@ -1721,7 +1781,7 @@ fn ck467_accepted_seed_768_reference() {
                 0xecd0_e4a3_8f69_c932,
                 2_130_427,
                 0xd88c_5f78_4abd_637d,
-                0xfa86_2961_405e_ad70,
+                0xb8e8_2e88_d15b_5388,
             )
         };
         assert_eq!(
