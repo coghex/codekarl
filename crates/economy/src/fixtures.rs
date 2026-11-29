@@ -71,6 +71,7 @@ pub fn place(rules: &Rules, pops: usize) -> PlaceState {
     let goods = rules.goods.len();
     let kinds = ["peasant", "monk", "labourer"];
     PlaceState {
+        month_opening_prices_milli: Vec::new(),
         id: "fixture".to_owned(),
         pops: (0..pops)
             .map(|index| PopState {

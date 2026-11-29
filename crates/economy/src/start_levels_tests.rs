@@ -128,6 +128,7 @@ fn building(id: &str, mut methods: Vec<Method>) -> BuildingType {
         };
     }
     BuildingType {
+        look: LookCadence::Quarterly,
         jobs: if id == "storehouse" {
             vec![job("keepers", 2, &[], false)]
         } else {

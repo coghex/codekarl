@@ -74,6 +74,7 @@ fn economy(broken: bool) -> EconomyState {
         next_pop_serial: 1,
         places: if broken {
             vec![PlaceState {
+                month_opening_prices_milli: Vec::new(),
                 id: "fixture".to_owned(),
                 pops: Vec::new(),
                 buildings: Vec::new(),

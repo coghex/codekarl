@@ -370,12 +370,28 @@ pub struct BuildingType {
     /// Whether this building receives local surplus as a church building.
     #[serde(default)]
     pub church: bool,
+    /// Calendar window in which this building considers a method change.
+    #[serde(default)]
+    pub look: LookCadence,
     /// Species kept by this building, keyed by animal good.
     #[serde(default)]
     pub herds: BTreeMap<String, HerdCapacity>,
     /// Ordered methods; their order resolves equal estimates.
     #[serde(default)]
     pub methods: Vec<Method>,
+}
+
+/// Decision windows for production method switching.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum LookCadence {
+    /// Once in each calendar quarter.
+    #[default]
+    Quarterly,
+    /// Once between November and January.
+    Winter,
+    /// No automatic method changes.
+    None,
 }
 
 #[cfg(test)]
@@ -2568,6 +2584,8 @@ fn starting_state_with_payday(
                 }
             }
             buildings.push(BuildingState {
+                records_version: 0,
+                planned_move: None,
                 paused_owners: BTreeMap::new(),
                 heir: None,
                 abandoned: false,
@@ -2669,6 +2687,8 @@ fn starting_state_with_payday(
             let kinds = storehouse_kinds(rules, &production, store_levels);
             let accounts = empty_storehouse_accounts(rules, pops.len());
             buildings.push(BuildingState {
+                records_version: 0,
+                planned_move: None,
                 paused_owners: BTreeMap::new(),
                 heir: None,
                 abandoned: false,
@@ -2746,6 +2766,7 @@ fn starting_state_with_payday(
             pop.id = allocate_pop_id(&mut state.next_pop_serial)?;
         }
         state.places.push(PlaceState {
+            month_opening_prices_milli: prices_milli.clone(),
             id: location.id.clone(),
             pops,
             buildings,
@@ -6095,6 +6116,10 @@ impl Canonical for RecipeState {
 /// A building in the initial economy state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BuildingState {
+    /// Version of the ordered level records, incremented whenever their identities can change.
+    pub records_version: u64,
+    /// A decision waiting for the next month's payday.
+    pub planned_move: Option<PlannedMove>,
     /// Owner shares retained by an unstaffed farm after its last working level pauses.
     pub paused_owners: BTreeMap<u32, u64>,
     /// Saved inheriting pop slot.
@@ -6154,6 +6179,64 @@ pub struct BuildingState {
     pub paid_history: Vec<u64>,
     /// Year of the payday that last wrote each calendar-month slot, zero while seeded.
     pub paid_years: Vec<u16>,
+}
+
+/// A source record as identified when the building decided to move.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlannedSource {
+    /// Stable record number at the decision.
+    pub number: u32,
+    /// Source method index at the decision.
+    pub method: u32,
+    /// Source ground at the decision.
+    pub ground: Option<String>,
+}
+
+/// A move saved between its decision day and the next first of the month.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlannedMove {
+    /// The building's record version at the decision.
+    pub records_version: u64,
+    /// The source records selected for replacement.
+    pub sources: Vec<PlannedSource>,
+    /// The destination method index.
+    pub target: u32,
+    /// Destination ground for each new level.
+    pub grounds: Vec<Option<String>>,
+}
+
+impl Canonical for PlannedSource {
+    fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
+        self.number.encode(out)?;
+        self.method.encode(out)?;
+        self.ground.encode(out)
+    }
+
+    fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
+        Ok(Self {
+            number: u32::decode(input)?,
+            method: u32::decode(input)?,
+            ground: Option::<String>::decode(input)?,
+        })
+    }
+}
+
+impl Canonical for PlannedMove {
+    fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
+        self.records_version.encode(out)?;
+        self.sources.encode(out)?;
+        self.target.encode(out)?;
+        self.grounds.encode(out)
+    }
+
+    fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
+        Ok(Self {
+            records_version: u64::decode(input)?,
+            sources: Vec::<PlannedSource>::decode(input)?,
+            target: u32::decode(input)?,
+            grounds: Vec::<Option<String>>::decode(input)?,
+        })
+    }
 }
 
 /// A building-wide pool of positions with a shared job id.
@@ -7149,6 +7232,8 @@ fn settle_overflow(
 /// A location's economy state and saved local prices.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlaceState {
+    /// Prices as the current month opened, in good order.
+    pub month_opening_prices_milli: Vec<u64>,
     /// Scenario-local location key.
     pub id: String,
     /// Pop slots are append-only: existing indices never move or disappear.
@@ -10152,6 +10237,10 @@ fn monthly_production(
                 )
             })?;
             switching::run_place_switches(rules, place, land, date, prices, &mut place_ledger)?;
+        } else if switch_inputs.is_some() {
+            for building in &mut place.buildings {
+                building.planned_move = None;
+            }
         }
         place_ledger.stock_after = total_stored_goods(rules, place)?;
         place_ledger.herds_after = total_herds(place, rules.herd_species.len())?;
@@ -10435,6 +10524,11 @@ pub fn run_daily_economy_with_degree_hours(
         .collect();
     let mut next = state.clone();
     for place in &mut next.places {
+        if date.day == 1 || place.month_opening_prices_milli.is_empty() {
+            place
+                .month_opening_prices_milli
+                .clone_from(&place.prices_milli);
+        }
         record_degree_hours(
             place,
             date.day == 1,
@@ -10481,6 +10575,11 @@ pub fn run_daily_economy_with_degree_hours(
         run_daily_consumption_at_prices(rules, &mut next, date, &day_prices, degree_hours)?;
     ledger.intake_pm = intake_pm;
     ledger.daily_consumption = Some(daily_consumption);
+    for place in &mut next.places {
+        if let Some(land) = land_by_place.get(&place.id) {
+            switching::plan_place_switches(rules, place, land, date)?;
+        }
+    }
     if date.day == 1 {
         ledger.movement_by_pop = run_monthly_demography_with_floors(
             rules,
@@ -13651,6 +13750,8 @@ impl Canonical for EconomyState {
             }
             encode_length(place.buildings.len(), out)?;
             for building in &place.buildings {
+                building.records_version.encode(out)?;
+                building.planned_move.encode(out)?;
                 building.heir.encode(out)?;
                 building.abandoned.encode(out)?;
                 building.paused_owners.encode(out)?;
@@ -13694,6 +13795,7 @@ impl Canonical for EconomyState {
                 building.paid_history.encode(out)?;
                 building.paid_years.encode(out)?;
             }
+            place.month_opening_prices_milli.encode(out)?;
             place.prices_milli.encode(out)?;
             place.prepared_m2.encode(out)?;
             place.development_pm.encode(out)?;
@@ -13742,6 +13844,8 @@ impl Canonical for EconomyState {
             let count = input.length()?;
             let mut buildings = Vec::with_capacity(count);
             for _ in 0..count {
+                let records_version = u64::decode(input)?;
+                let planned_move = Option::<PlannedMove>::decode(input)?;
                 let heir = Option::<u32>::decode(input)?;
                 let abandoned = bool::decode(input)?;
                 let paused_owners = BTreeMap::decode(input)?;
@@ -13749,6 +13853,8 @@ impl Canonical for EconomyState {
                 let producing = bool::decode(input)?;
                 let capacity = u32::decode(input)?;
                 let mut building = BuildingState {
+                    records_version,
+                    planned_move,
                     paused_owners,
                     heir,
                     abandoned,
@@ -13803,6 +13909,7 @@ impl Canonical for EconomyState {
                 buildings.push(building);
             }
             places.push(PlaceState {
+                month_opening_prices_milli: Vec::<u64>::decode(input)?,
                 id,
                 pops,
                 buildings,
@@ -14193,6 +14300,7 @@ pub(crate) mod tests {
             fertility_reference_pm: 550,
             buildings: vec![
                 BuildingType {
+                    look: LookCadence::Quarterly,
                     jobs: Vec::new(),
                     id: "farm".to_owned(),
                     church: false,
@@ -14231,6 +14339,7 @@ pub(crate) mod tests {
                     }],
                 },
                 BuildingType {
+                    look: LookCadence::Quarterly,
                     jobs: vec![ProductionJob {
                         id: "keepers".into(),
                         places: 2,
@@ -14746,6 +14855,8 @@ pub(crate) mod tests {
         let mut drawer_account = vec![0; goods];
         drawer_account[food_index] = 1;
         let storehouse = BuildingState {
+            records_version: 0,
+            planned_move: None,
             paused_owners: BTreeMap::new(),
             heir: None,
             abandoned: false,
@@ -14780,6 +14891,8 @@ pub(crate) mod tests {
             paid_years: vec![0; WAGE_HISTORY_MONTHS],
         };
         let farm = BuildingState {
+            records_version: 0,
+            planned_move: None,
             paused_owners: BTreeMap::new(),
             heir: None,
             abandoned: false,
@@ -14829,6 +14942,7 @@ pub(crate) mod tests {
         let state = EconomyState {
             next_pop_serial: 1,
             places: vec![PlaceState {
+                month_opening_prices_milli: Vec::new(),
                 id: "daily_fixture".to_owned(),
                 pops: vec![drawer, starver],
                 buildings: vec![storehouse, farm],
@@ -14976,6 +15090,7 @@ pub(crate) mod tests {
         EconomyState {
             next_pop_serial: 1,
             places: vec![PlaceState {
+                month_opening_prices_milli: Vec::new(),
                 id: "fixture".to_owned(),
                 pops: vec![
                     pop(
@@ -15020,6 +15135,8 @@ pub(crate) mod tests {
                 ],
                 buildings: vec![
                     BuildingState {
+                        records_version: 0,
+                        planned_move: None,
                         paused_owners: BTreeMap::new(),
                         heir: None,
                         abandoned: false,
@@ -15078,6 +15195,8 @@ pub(crate) mod tests {
                         paid_years: vec![0; WAGE_HISTORY_MONTHS],
                     },
                     BuildingState {
+                        records_version: 0,
+                        planned_move: None,
                         paused_owners: BTreeMap::new(),
                         heir: None,
                         abandoned: false,
@@ -15121,6 +15240,8 @@ pub(crate) mod tests {
                         paid_years: vec![0; WAGE_HISTORY_MONTHS],
                     },
                     BuildingState {
+                        records_version: 0,
+                        planned_move: None,
                         paused_owners: BTreeMap::new(),
                         heir: None,
                         abandoned: false,
@@ -15480,6 +15601,8 @@ pub(crate) mod tests {
 
         rules.goods[0].pop_limit_milli = 1_000_000;
         let mut farm = BuildingState {
+            records_version: 0,
+            planned_move: None,
             paused_owners: BTreeMap::new(),
             heir: None,
             abandoned: false,
@@ -15530,6 +15653,8 @@ pub(crate) mod tests {
         );
 
         let mut storehouse = BuildingState {
+            records_version: 0,
+            planned_move: None,
             paused_owners: BTreeMap::new(),
             heir: None,
             abandoned: false,
@@ -15585,6 +15710,8 @@ pub(crate) mod tests {
         definition.methods[0].jobs[0].places = 10;
         rules.buildings.push(definition);
         let mut holdings = BuildingState {
+            records_version: 0,
+            planned_move: None,
             paused_owners: BTreeMap::new(),
             heir: None,
             abandoned: false,
@@ -15660,6 +15787,8 @@ pub(crate) mod tests {
         };
         let mut pops = vec![pop("peasant"), pop("labourer")];
         let farm = BuildingState {
+            records_version: 0,
+            planned_move: None,
             paused_owners: BTreeMap::new(),
             heir: None,
             abandoned: false,
@@ -15706,6 +15835,8 @@ pub(crate) mod tests {
             paid_years: vec![0; WAGE_HISTORY_MONTHS],
         };
         let storehouse = BuildingState {
+            records_version: 0,
+            planned_move: None,
             paused_owners: BTreeMap::new(),
             heir: None,
             abandoned: false,
@@ -15977,6 +16108,7 @@ pub(crate) mod tests {
         };
         pop.stock[good_at(&rules, "wool")] = 1_000_000;
         let place = PlaceState {
+            month_opening_prices_milli: Vec::new(),
             id: "luxury_market".to_owned(),
             pops: vec![pop],
             buildings: Vec::new(),
@@ -16036,6 +16168,7 @@ pub(crate) mod tests {
             stock[good_at(&rules, "wool")] = 1_000_000;
             stock[oats] = u64::try_from(oats_target + 7).unwrap();
             PlaceState {
+                month_opening_prices_milli: Vec::new(),
                 id: "comfort_order".to_owned(),
                 pops: vec![PopState {
                     id: 0,
@@ -16106,6 +16239,8 @@ pub(crate) mod tests {
 
     fn reserve_test_building(workers: u64, food_stock: u64) -> BuildingState {
         BuildingState {
+            records_version: 0,
+            planned_move: None,
             paused_owners: BTreeMap::new(),
             heir: None,
             abandoned: false,
@@ -16147,6 +16282,7 @@ pub(crate) mod tests {
 
     fn reserve_test_place(pop: PopState, buildings: Vec<BuildingState>) -> PlaceState {
         PlaceState {
+            month_opening_prices_milli: Vec::new(),
             id: "owner_reserve".to_owned(),
             pops: vec![pop],
             buildings,
@@ -16289,6 +16425,8 @@ pub(crate) mod tests {
             pending_deaths: 0,
         };
         let storehouse = BuildingState {
+            records_version: 0,
+            planned_move: None,
             paused_owners: BTreeMap::new(),
             heir: None,
             abandoned: false,
@@ -16329,6 +16467,8 @@ pub(crate) mod tests {
             .methods
             .len();
         let farm = BuildingState {
+            records_version: 0,
+            planned_move: None,
             paused_owners: BTreeMap::new(),
             heir: None,
             abandoned: false,
@@ -16376,6 +16516,7 @@ pub(crate) mod tests {
         pop.stock[index("wool")] = 1_000_000;
         pop.employment[1] = farm.employment[0].clone();
         let place = PlaceState {
+            month_opening_prices_milli: Vec::new(),
             id: "market_fixture".to_owned(),
             pops: vec![pop],
             buildings: vec![storehouse, farm],
@@ -16404,6 +16545,7 @@ pub(crate) mod tests {
         let target = food_target_units(&rules, "peasant", 1, 0, 240).unwrap();
         assert_eq!(target, 240);
         let place = PlaceState {
+            month_opening_prices_milli: Vec::new(),
             id: "balanced".to_owned(),
             pops: vec![PopState {
                 id: 0,
@@ -17986,6 +18128,7 @@ pub(crate) mod tests {
         assert_eq!(
             state.places,
             vec![PlaceState {
+                month_opening_prices_milli: vec![100_000],
                 id: "fort".to_owned(),
                 price_drift_carries: vec![0],
                 dh_months: vec![0; 12],
@@ -18030,6 +18173,8 @@ pub(crate) mod tests {
                 }],
                 buildings: vec![
                     BuildingState {
+                        records_version: 0,
+                        planned_move: None,
                         paused_owners: BTreeMap::new(),
                         heir: None,
                         abandoned: false,
@@ -18076,6 +18221,8 @@ pub(crate) mod tests {
                         paid_years: vec![0; WAGE_HISTORY_MONTHS],
                     },
                     BuildingState {
+                        records_version: 0,
+                        planned_move: None,
                         paused_owners: BTreeMap::new(),
                         heir: None,
                         abandoned: false,
@@ -19357,6 +19504,7 @@ pub(crate) mod tests {
     fn first_of_month_rollover_uses_the_price_updated_by_that_days_market() {
         let rules = tiny_rules();
         let mut place = PlaceState {
+            month_opening_prices_milli: Vec::new(),
             id: "fixture".to_owned(),
             pops: vec![PopState {
                 id: 0,
@@ -19555,6 +19703,7 @@ pub(crate) mod tests {
         rules.buildings.insert(
             1,
             BuildingType {
+                look: LookCadence::Quarterly,
                 jobs: Vec::new(),
                 id: "holdings".to_owned(),
                 church: false,
@@ -25044,6 +25193,7 @@ pub(crate) mod tests {
             }
         }
         PlaceState {
+            month_opening_prices_milli: Vec::new(),
             id: "inland".to_owned(),
             pops,
             buildings,
@@ -25389,6 +25539,7 @@ pub(crate) mod tests {
         rules.buildings.insert(
             1,
             BuildingType {
+                look: LookCadence::Quarterly,
                 jobs: Vec::new(),
                 id: "holdings".to_owned(),
                 church: false,
@@ -25557,6 +25708,7 @@ pub(crate) mod tests {
         let state = EconomyState {
             next_pop_serial: 1,
             places: vec![PlaceState {
+                month_opening_prices_milli: Vec::new(),
                 id: "a".to_owned(),
                 price_drift_carries: vec![-321],
                 dh_months: vec![0; 12],
@@ -25641,6 +25793,8 @@ pub(crate) mod tests {
                 }],
                 buildings: vec![
                     BuildingState {
+                        records_version: 0,
+                        planned_move: None,
                         paused_owners: BTreeMap::new(),
                         heir: None,
                         abandoned: false,
@@ -25684,6 +25838,8 @@ pub(crate) mod tests {
                         paid_years: vec![768; WAGE_HISTORY_MONTHS],
                     },
                     BuildingState {
+                        records_version: 0,
+                        planned_move: None,
                         paused_owners: BTreeMap::new(),
                         heir: None,
                         abandoned: false,
@@ -26107,6 +26263,8 @@ pub(crate) mod tests {
             pending_deaths: 0,
         };
         let farm = BuildingState {
+            records_version: 0,
+            planned_move: None,
             paused_owners: BTreeMap::new(),
             heir: None,
             abandoned: false,
@@ -26152,6 +26310,8 @@ pub(crate) mod tests {
             paid_years: vec![0; WAGE_HISTORY_MONTHS],
         };
         let storehouse = BuildingState {
+            records_version: 0,
+            planned_move: None,
             paused_owners: BTreeMap::new(),
             heir: None,
             abandoned: false,
@@ -26691,6 +26851,7 @@ pub(crate) mod tests {
         let mut state = EconomyState {
             next_pop_serial: 1,
             places: vec![PlaceState {
+                month_opening_prices_milli: Vec::new(),
                 id: "empty".to_owned(),
                 pops: vec![pop],
                 buildings: Vec::new(),
@@ -26741,6 +26902,7 @@ pub(crate) mod tests {
         let mut state = EconomyState {
             next_pop_serial: 1,
             places: vec![PlaceState {
+                month_opening_prices_milli: Vec::new(),
                 id: "test".to_owned(),
                 pops: vec![PopState {
                     id: 0,
@@ -26822,6 +26984,7 @@ pub(crate) mod tests {
         let mut state = EconomyState {
             next_pop_serial: 1,
             places: vec![PlaceState {
+                month_opening_prices_milli: Vec::new(),
                 id: "test".to_owned(),
                 pops: vec![PopState {
                     id: 0,
@@ -26900,6 +27063,7 @@ pub(crate) mod tests {
         let mut state = EconomyState {
             next_pop_serial: 1,
             places: vec![PlaceState {
+                month_opening_prices_milli: Vec::new(),
                 id: "test".to_owned(),
                 pops: vec![PopState {
                     id: 0,
@@ -26997,6 +27161,7 @@ pub(crate) mod tests {
         let mut state = EconomyState {
             next_pop_serial: 1,
             places: vec![PlaceState {
+                month_opening_prices_milli: Vec::new(),
                 id: "test".to_owned(),
                 pops: vec![pop.clone()],
                 buildings: Vec::new(),
@@ -27067,6 +27232,8 @@ pub(crate) mod tests {
             Employment::default(),
         ];
         let storehouse = BuildingState {
+            records_version: 0,
+            planned_move: None,
             paused_owners: BTreeMap::new(),
             heir: None,
             abandoned: false,
@@ -27101,6 +27268,8 @@ pub(crate) mod tests {
             paid_years: vec![0; WAGE_HISTORY_MONTHS],
         };
         let farm = BuildingState {
+            records_version: 0,
+            planned_move: None,
             paused_owners: BTreeMap::new(),
             heir: None,
             abandoned: false,
@@ -27143,6 +27312,7 @@ pub(crate) mod tests {
             paid_years: vec![0; WAGE_HISTORY_MONTHS],
         };
         let mut place = PlaceState {
+            month_opening_prices_milli: Vec::new(),
             id: "test".to_owned(),
             pops: vec![pop],
             buildings: vec![farm, storehouse],
@@ -27230,6 +27400,7 @@ pub(crate) mod tests {
         let mut state = EconomyState {
             next_pop_serial: 1,
             places: vec![PlaceState {
+                month_opening_prices_milli: Vec::new(),
                 id: "test".to_owned(),
                 pops: vec![PopState {
                     id: 0,
@@ -27324,6 +27495,7 @@ pub(crate) mod tests {
         let mut state = EconomyState {
             next_pop_serial: 1,
             places: vec![PlaceState {
+                month_opening_prices_milli: Vec::new(),
                 id: "test".to_owned(),
                 pops: vec![PopState {
                     id: 0,
@@ -27443,6 +27615,8 @@ pub(crate) mod tests {
                 pending_deaths: 0,
             };
             let building = BuildingState {
+                records_version: 0,
+                planned_move: None,
                 paused_owners: BTreeMap::new(),
                 heir: None,
                 abandoned: false,
@@ -27486,6 +27660,7 @@ pub(crate) mod tests {
                 paid_years: vec![0; WAGE_HISTORY_MONTHS],
             };
             PlaceState {
+                month_opening_prices_milli: Vec::new(),
                 id: "test".to_owned(),
                 pops: vec![pop],
                 buildings: vec![building],
@@ -27717,6 +27892,8 @@ pub(crate) mod tests {
             pending_deaths: 0,
         };
         let building = BuildingState {
+            records_version: 0,
+            planned_move: None,
             paused_owners: BTreeMap::new(),
             heir: None,
             abandoned: false,
@@ -27760,6 +27937,7 @@ pub(crate) mod tests {
             paid_years: vec![0; WAGE_HISTORY_MONTHS],
         };
         let mut place = PlaceState {
+            month_opening_prices_milli: Vec::new(),
             id: "test".to_owned(),
             pops: vec![pop],
             buildings: vec![building],
@@ -27810,6 +27988,8 @@ pub(crate) mod tests {
             pending_deaths: 0,
         };
         let farm = BuildingState {
+            records_version: 0,
+            planned_move: None,
             paused_owners: BTreeMap::new(),
             heir: None,
             abandoned: false,
@@ -27849,6 +28029,7 @@ pub(crate) mod tests {
             paid_years: vec![0; WAGE_HISTORY_MONTHS],
         };
         let place = PlaceState {
+            month_opening_prices_milli: Vec::new(),
             id: "fort".to_owned(),
             pops: vec![pop],
             buildings: vec![farm],
@@ -27890,6 +28071,8 @@ pub(crate) mod tests {
             .iter()
             .enumerate()
             .map(|(building_index, level)| BuildingState {
+                records_version: 0,
+                planned_move: None,
                 paused_owners: BTreeMap::new(),
                 heir: None,
                 abandoned: false,
@@ -27947,6 +28130,7 @@ pub(crate) mod tests {
             })
             .collect();
         PlaceState {
+            month_opening_prices_milli: Vec::new(),
             id: "housing-fixture".to_owned(),
             pops,
             buildings,
@@ -28340,6 +28524,8 @@ pub(crate) mod tests {
             pending_deaths: 0,
         };
         let farm = BuildingState {
+            records_version: 0,
+            planned_move: None,
             paused_owners: BTreeMap::new(),
             heir: None,
             abandoned: false,
@@ -28381,6 +28567,7 @@ pub(crate) mod tests {
         let mut state = EconomyState {
             next_pop_serial: 1,
             places: vec![PlaceState {
+                month_opening_prices_milli: Vec::new(),
                 id: "fort".to_owned(),
                 pops: vec![pop],
                 buildings: vec![farm],
@@ -28434,6 +28621,7 @@ pub(crate) mod tests {
             pending_deaths: 0,
         };
         let place = PlaceState {
+            month_opening_prices_milli: Vec::new(),
             id: "floor".into(),
             pops: vec![pop],
             buildings: Vec::new(),
@@ -28498,6 +28686,7 @@ pub(crate) mod tests {
         let mut state = EconomyState {
             next_pop_serial: 1,
             places: vec![PlaceState {
+                month_opening_prices_milli: Vec::new(),
                 id: "one-person-pool".to_owned(),
                 pops: vec![pop],
                 buildings: Vec::new(),
@@ -29121,6 +29310,7 @@ pub(crate) mod tests {
         let mut state = EconomyState {
             next_pop_serial: 1,
             places: vec![PlaceState {
+                month_opening_prices_milli: Vec::new(),
                 id: "emptying-pop".to_owned(),
                 pops: vec![pop],
                 buildings: Vec::new(),
@@ -30214,6 +30404,7 @@ pub(crate) mod tests {
         rules.leave_pm = 1000;
         rules.hire_pm = 100;
         rules.buildings.push(BuildingType {
+            look: LookCadence::Quarterly,
             jobs: vec![
                 ProductionJob {
                     id: "monks".into(),
@@ -30266,6 +30457,8 @@ pub(crate) mod tests {
             pending_deaths: 0,
         };
         let building = BuildingState {
+            records_version: 0,
+            planned_move: None,
             paused_owners: BTreeMap::new(),
             heir: None,
             abandoned: false,
@@ -30307,6 +30500,7 @@ pub(crate) mod tests {
             paid_years: vec![0; WAGE_HISTORY_MONTHS],
         };
         let place = PlaceState {
+            month_opening_prices_milli: Vec::new(),
             id: "holdings-fixture".to_owned(),
             pops: vec![
                 pop("peasant", 30, Employment::default()),
@@ -30511,6 +30705,7 @@ pub(crate) mod tests {
             place
         };
         let source = PlaceState {
+            month_opening_prices_milli: Vec::new(),
             id: "source".to_owned(),
             pops: vec![PopState {
                 id: 0,
@@ -30694,6 +30889,8 @@ pub(crate) mod tests {
             pending_deaths: 0,
         };
         let building = BuildingState {
+            records_version: 0,
+            planned_move: None,
             paused_owners: BTreeMap::new(),
             heir: None,
             abandoned: false,
@@ -30733,6 +30930,7 @@ pub(crate) mod tests {
             paid_years: vec![0; WAGE_HISTORY_MONTHS],
         };
         let place = PlaceState {
+            month_opening_prices_milli: Vec::new(),
             id: "wage-fixture".to_owned(),
             pops: vec![
                 pop(
@@ -32013,6 +32211,7 @@ pub(crate) mod tests {
         let place = &mut state.places[0];
         place.buildings.truncate(1);
         place.buildings[0].herds.fill(0);
+        place.buildings[0].level_records[1].last_switch = Some((768, 12));
         for pop in &mut place.pops {
             pop.workers = 0;
             pop.dependents = 0;
@@ -32025,12 +32224,13 @@ pub(crate) mod tests {
             sea: 1,
         };
         let jobs = BTreeMap::from([("oats".into(), 120)]);
-        let result = switching::look_with_test_offers(
+        let result = switching::look_in_year_with_test_offers(
             &rules,
             &state.places[0],
             &land,
             0,
             12,
+            Some(768),
             &vec![1; rules.goods.len()],
             &jobs,
         )

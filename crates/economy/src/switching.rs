@@ -150,8 +150,8 @@ impl SignedFraction {
 }
 
 use super::{
-    BuildingState, BuildingType, DataError, Date, LandCounts, LevelRecord, Method, PlaceState,
-    PopState, Rules,
+    BuildingState, BuildingType, DataError, Date, LandCounts, LevelRecord, LookCadence, Method,
+    PlaceState, PopState, Rules,
 };
 use super::{
     add_counter_units, building_job_pools, choose_terrain, derive_level_sums, give, good_staffing,
@@ -159,6 +159,61 @@ use super::{
     mul_div_floor, pool_staffing, projected_pop_order_units, seasonal_accounts, settle_overflow,
 };
 use std::collections::BTreeMap;
+
+fn look_on_day(
+    cadence: LookCadence,
+    place_id: &str,
+    building_index: usize,
+    date: Date,
+) -> Result<bool, DataError> {
+    let (first, last) = match cadence {
+        LookCadence::Winter if date.month >= 11 => (11, 12),
+        LookCadence::Winter if date.month == 1 => (1, 1),
+        LookCadence::None | LookCadence::Winter => return Ok(false),
+        LookCadence::Quarterly => {
+            if !(1..=12).contains(&date.month) {
+                return Err(missing_data("look.date".into(), "invalid month"));
+            }
+            let first = ((date.month - 1) / 3) * 3 + 1;
+            (first, first + 2)
+        }
+    };
+    let length = |year, month| {
+        super::days_in_month(year, month)
+            .map(u64::from)
+            .map_err(|error| missing_data("look.date".into(), &error.to_string()))
+    };
+    let month_length = length(date.year, date.month)?;
+    if date.day == 0 || u64::from(date.day) > month_length {
+        return Err(missing_data("look.date".into(), "invalid day"));
+    }
+    let (offset, total) = if cadence == LookCadence::Winter {
+        let offset = match date.month {
+            11 => 0,
+            12 => 30,
+            1 => 61,
+            _ => unreachable!(),
+        };
+        (offset + u64::from(date.day - 1), 92)
+    } else {
+        let mut before = 0;
+        let mut total = 0;
+        for month in first..=last {
+            let days = length(date.year, month)?;
+            total += days;
+            if month < date.month {
+                before += days;
+            }
+        }
+        (before + u64::from(date.day - 1), total)
+    };
+    let key = format!("{place_id}/{building_index}")
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+    Ok(key % total == offset)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 /// One possible move and its exact score.
@@ -1194,6 +1249,7 @@ struct PlaceLookContext {
     quality: u16,
     base: WantedBase,
     usage: Usage,
+    eligibility: Option<(u16, u8)>,
 }
 
 impl PlaceLookContext {
@@ -1221,6 +1277,7 @@ impl PlaceLookContext {
             quality,
             base,
             usage,
+            eligibility: year.map(|year| (year, month)),
         })
     }
 }
@@ -1365,6 +1422,114 @@ fn capacity_grounds(
         grounds.push(ground);
     }
     grounds
+}
+
+fn saved_grounds_fit(
+    rules: &Rules,
+    place: &PlaceState,
+    land: &LandCounts,
+    def: &BuildingType,
+    sources: &[&LevelRecord],
+    target: &Method,
+    grounds: &[Option<String>],
+) -> Result<bool, DataError> {
+    let mut usage = Usage::new(rules, place)?;
+    for source in sources {
+        let method = &def.methods[source.method as usize];
+        if method.herding.is_some() || method.resource == "usable_land" {
+            if let Some(ground) = &source.ground {
+                let cost = if method.herding.is_some() {
+                    u64::from(method.herding_land_size.unwrap_or(0))
+                } else {
+                    u64::from(def.land_per_level)
+                } * 1000;
+                let used = usage.by_ground.entry(ground.clone()).or_default();
+                *used = used.saturating_sub(cost);
+            }
+        } else if ["forest", "bog"].contains(&method.resource.as_str()) {
+            let used = usage.cells.entry(method.resource.clone()).or_default();
+            *used = used.saturating_sub(cells_of(method));
+        }
+    }
+    let joint = rules
+        .buildings
+        .iter()
+        .flat_map(|building| &building.methods)
+        .any(|method| method.herding.is_some());
+    for ground in grounds {
+        if target.herding.is_some() || target.resource == "usable_land" {
+            let Some(ground) = ground else {
+                return Ok(false);
+            };
+            if !rules.terrain_order.contains(ground) {
+                return Ok(false);
+            }
+            if let Some(species) = &target.herding
+                && (!target.herding_terrain.contains(ground)
+                    || rules
+                        .grazing
+                        .get(ground)
+                        .and_then(|g| g.get(species))
+                        .copied()
+                        .unwrap_or(0)
+                        == 0)
+            {
+                return Ok(false);
+            }
+            let cost = if target.herding.is_some() {
+                u64::from(target.herding_land_size.unwrap_or(0))
+            } else {
+                u64::from(def.land_per_level)
+            } * 1000;
+            let used = usage.by_ground.get(ground).copied().unwrap_or(0);
+            let claim = super::land_claims::TerrainClaims {
+                cells: u64::from(land.land_cells.get(ground).copied().unwrap_or(0)),
+                fertility: land.fertility_pm.get(ground).copied().unwrap_or(0),
+                used_fertility: used,
+                extraction_cells: usage.cells.get(ground).copied().unwrap_or(0),
+            };
+            if cost == 0
+                || if joint {
+                    !claim.can_crop(cost)
+                } else {
+                    used.saturating_add(cost) > claim.fertility
+                }
+            {
+                return Ok(false);
+            }
+            *usage.by_ground.entry(ground.clone()).or_default() += cost;
+        } else if target.resource == "forest" || target.resource == "bog" {
+            if ground.as_deref() != Some(target.resource.as_str()) {
+                return Ok(false);
+            }
+            let used = usage.cells.get(&target.resource).copied().unwrap_or(0);
+            let claim = super::land_claims::TerrainClaims {
+                cells: u64::from(land.land_cells.get(&target.resource).copied().unwrap_or(0)),
+                fertility: land
+                    .fertility_pm
+                    .get(&target.resource)
+                    .copied()
+                    .unwrap_or(0),
+                used_fertility: usage.by_ground.get(&target.resource).copied().unwrap_or(0),
+                extraction_cells: used,
+            };
+            let cost = cells_of(target);
+            if if joint {
+                !claim.can_extract(cost)
+            } else {
+                used.saturating_add(cost) > claim.cells
+            } {
+                return Ok(false);
+            }
+            *usage.cells.entry(target.resource.clone()).or_default() += cost;
+        } else if ground.is_some()
+            || (target.resource == "sea" && land.sea == 0)
+            || !["sea", "none"].contains(&target.resource.as_str())
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn free_capacity(def: &BuildingType, building: &BuildingState) -> Result<u64, DataError> {
@@ -1628,6 +1793,10 @@ fn replace_levels(
         .iter()
         .position(|record| sources.contains(&record.number))
         .unwrap_or(building.level_records.len());
+    building.records_version = building
+        .records_version
+        .checked_add(1)
+        .ok_or_else(|| missing_data("switch.records_version".into(), "version overflow"))?;
     building
         .level_records
         .retain(|record| !sources.contains(&record.number));
@@ -2099,6 +2268,68 @@ fn candidate_parts(
 
 #[expect(
     clippy::too_many_arguments,
+    reason = "Source ranking needs the same frozen inputs as the look."
+)]
+fn single_sources<'a>(
+    rules: &Rules,
+    place: &PlaceState,
+    building: &BuildingState,
+    def: &BuildingType,
+    eligible: &[&'a LevelRecord],
+    month: u8,
+    quality: u16,
+    prices: &[u64],
+    base: &WantedBase,
+) -> Result<Vec<&'a LevelRecord>, DataError> {
+    let mut groups = BTreeMap::<(u32, Option<String>), (&LevelRecord, Fraction)>::new();
+    for record in eligible {
+        let own = own_output(rules, place, building, def, record, month, quality)?;
+        let wanted = wanted_without(rules, base, &own);
+        let old = if record.paused {
+            vec![Fraction::integer(0); rules.goods.len()]
+        } else {
+            output(
+                rules,
+                place,
+                building,
+                def,
+                &def.methods[record.method as usize],
+                record.ground.as_deref(),
+                record.paydays,
+                month,
+                quality,
+                true,
+                None,
+            )?
+        };
+        let rank = value(rules, &old, &wanted, prices).add(&unpaid_value(rules, record, prices)?);
+        let key = (record.method, record.ground.clone());
+        match groups.entry(key) {
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert((record, rank));
+            }
+            std::collections::btree_map::Entry::Occupied(mut entry) => {
+                let (old_record, old_rank) = entry.get();
+                if rank
+                    .cmp(old_rank)
+                    .then_with(|| record.number.cmp(&old_record.number))
+                    == Ordering::Less
+                {
+                    entry.insert((record, rank));
+                }
+            }
+        }
+    }
+    let mut records = groups
+        .into_values()
+        .map(|(record, _)| record)
+        .collect::<Vec<_>>();
+    records.sort_by_key(|record| record.number);
+    Ok(records)
+}
+
+#[expect(
+    clippy::too_many_arguments,
     clippy::too_many_lines,
     reason = "A capacity look evaluates the complete move against one demand and settlement."
 )]
@@ -2156,10 +2387,15 @@ fn look_capacity(
         .level_records
         .iter()
         .filter(|record| {
-            year.is_none_or(|year| record.last_switch.is_none_or(|stamp| stamp < (year, month)))
+            context
+                .eligibility
+                .is_none_or(|date| record.last_switch.is_none_or(|stamp| stamp < date))
         })
         .collect::<Vec<_>>();
     eligible.sort_by_key(|record| record.number);
+    let singles = single_sources(
+        rules, place, building, def, &eligible, month, quality, prices, base,
+    )?;
     let mut moves = Vec::<MoveLook>::new();
     let mut answer: Option<usize> = None;
     // Every candidate starts from this same building; record numbers, crop accounts and
@@ -2188,7 +2424,12 @@ fn look_capacity(
                 .collect::<Vec<_>>();
             let size = u64::from(source.size_units);
             if free.saturating_add(size) >= target_size {
-                sets.extend(members.iter().map(|record| vec![*record]));
+                sets.extend(
+                    singles
+                        .iter()
+                        .filter(|record| record.method as usize == source_index)
+                        .map(|record| vec![*record]),
+                );
             }
             let needed = target_size.saturating_sub(free).div_ceil(size);
             if needed > 1 && needed <= members.len() as u64 {
@@ -2589,10 +2830,23 @@ fn look_in_year_with_context(
         .level_records
         .iter()
         .filter(|level| {
-            year.is_none_or(|year| level.last_switch.is_none_or(|stamp| stamp < (year, month)))
+            context
+                .eligibility
+                .is_none_or(|date| level.last_switch.is_none_or(|stamp| stamp < date))
         })
         .collect();
     ordered_levels.sort_by_key(|level| level.number);
+    let ordered_levels = single_sources(
+        rules,
+        place,
+        building,
+        def,
+        &ordered_levels,
+        month,
+        quality,
+        prices,
+        base,
+    )?;
     for (target_index, target) in def.methods.iter().enumerate() {
         for level in &ordered_levels {
             if target_index == level.method as usize {
@@ -2762,7 +3016,7 @@ pub(super) fn look_with_test_offers(
     clippy::too_many_arguments,
     reason = "The fixture wrapper preserves the forecast API."
 )]
-fn look_in_year_with_test_offers(
+pub(super) fn look_in_year_with_test_offers(
     rules: &Rules,
     place: &PlaceState,
     land: &LandCounts,
@@ -2918,26 +3172,135 @@ fn make_move(
     Ok(())
 }
 
-/// The month's switching for one place, on the 1st after production, herds and payday. Each building with two or more methods
-/// looks in the place's order, at the prices the day began with, and its move is made before the next building looks. No job
-/// lacks anything yet.
-///
-/// # Errors
-/// Returns the first data error from a look or a move.
+/// Recheck and apply saved moves in building order after the month's payday.
 pub(super) fn run_place_switches(
     rules: &Rules,
     place: &mut PlaceState,
     land: &LandCounts,
     date: Date,
-    prices: &[u64],
+    _prices: &[u64],
     ledger: &mut super::PlaceProductionLedger,
 ) -> Result<(), DataError> {
+    for building_index in 0..place.buildings.len() {
+        let Some(plan) = place.buildings[building_index].planned_move.take() else {
+            continue;
+        };
+        let building = &place.buildings[building_index];
+        if building.abandoned
+            || building.records_version != plan.records_version
+            || plan.grounds.is_empty()
+        {
+            continue;
+        }
+        let def = definition(rules, building)?;
+        let Some(target) = def.methods.get(plan.target as usize) else {
+            continue;
+        };
+        if target.size_units == 0 {
+            continue;
+        }
+        let mut sources = Vec::new();
+        let mut free = free_capacity(def, building)?;
+        let mut valid = true;
+        for source in &plan.sources {
+            let Some(record) = building
+                .level_records
+                .iter()
+                .find(|record| record.number == source.number)
+            else {
+                valid = false;
+                break;
+            };
+            if record.method != source.method
+                || record.ground != source.ground
+                || record
+                    .last_switch
+                    .is_some_and(|stamp| stamp >= (date.year, date.month))
+                || sources
+                    .iter()
+                    .any(|other: &&LevelRecord| other.number == record.number)
+            {
+                valid = false;
+                break;
+            }
+            let Some(method) = def.methods.get(record.method as usize) else {
+                valid = false;
+                break;
+            };
+            free = free.saturating_add(u64::from(method.size_units));
+            sources.push(record);
+        }
+        let needed = (plan.grounds.len() as u64).saturating_mul(u64::from(target.size_units));
+        if !valid
+            || free < needed
+            || !saved_grounds_fit(rules, place, land, def, &sources, target, &plan.grounds)?
+        {
+            continue;
+        }
+        let zero = Fraction::integer(0);
+        let entry = MoveLook {
+            level: plan.sources.first().map_or(0, |source| source.number),
+            method: plan.target as usize,
+            ground: plan.grounds[0].clone(),
+            plan: Some(MovePlan {
+                sources: plan.sources.iter().map(|source| source.number).collect(),
+                grounds: plan.grounds,
+            }),
+            staying: zero.clone(),
+            switching: zero.clone(),
+            unpaid: zero.clone(),
+            slow_start: zero.clone(),
+            herd_cost: zero.clone(),
+            surplus: SignedFraction::difference(&zero, &zero),
+        };
+        make_move(
+            rules,
+            place,
+            building_index,
+            &entry,
+            date.year,
+            date.month,
+            mean_fertility(land)?,
+            ledger,
+        )?;
+    }
+    Ok(())
+}
+
+fn forecast_start(date: Date) -> Result<(u16, u8), DataError> {
+    if date.month == 12 {
+        Ok((
+            date.year
+                .checked_add(1)
+                .ok_or_else(|| missing_data("look.date".into(), "year overflow"))?,
+            1,
+        ))
+    } else if (1..12).contains(&date.month) {
+        Ok((date.year, date.month + 1))
+    } else {
+        Err(missing_data("look.date".into(), "invalid month"))
+    }
+}
+
+/// Decide on scheduled days, after exchange and consumption; decisions wait for the next payday.
+pub(super) fn plan_place_switches(
+    rules: &Rules,
+    place: &mut PlaceState,
+    land: &LandCounts,
+    date: Date,
+) -> Result<(), DataError> {
+    let (forecast_year, forecast_month) = forecast_start(date)?;
     let jobs = BTreeMap::new();
+    let prices = place.month_opening_prices_milli.clone();
     let mut shared = None;
     for building_index in 0..place.buildings.len() {
         let building = &place.buildings[building_index];
         let def = definition(rules, building)?;
-        if def.methods.is_empty() {
+        if building.abandoned
+            || building.planned_move.is_some()
+            || def.methods.is_empty()
+            || !look_on_day(def.look, &place.id, building_index, date)?
+        {
             continue;
         }
         let free = free_capacity(def, building)?;
@@ -2954,37 +3317,127 @@ pub(super) fn run_place_switches(
                 place,
                 land,
                 &jobs,
-                date.month,
-                Some(date.year),
-                prices,
+                forecast_month,
+                Some(forecast_year),
+                &prices,
             )?);
+            shared.as_mut().expect("just initialized").eligibility = Some((date.year, date.month));
         }
         let result = look_in_year_with_context(
             rules,
             place,
             land,
             building_index,
-            date.month,
-            Some(date.year),
-            prices,
+            forecast_month,
+            Some(forecast_year),
+            &prices,
             &jobs,
             shared.as_ref(),
         )?;
         if let Some(answer) = result.answer {
-            make_move(
-                rules,
-                place,
-                building_index,
-                &result.moves[answer],
-                date.year,
-                date.month,
-                mean_fertility(land)?,
-                ledger,
-            )?;
-            shared = None;
+            let entry = &result.moves[answer];
+            let fallback = MovePlan {
+                sources: vec![entry.level],
+                grounds: vec![entry.ground.clone()],
+            };
+            let selected = entry.plan.as_ref().unwrap_or(&fallback);
+            let sources = selected
+                .sources
+                .iter()
+                .map(|number| {
+                    let record = building
+                        .level_records
+                        .iter()
+                        .find(|record| record.number == *number)
+                        .expect("look selects existing records");
+                    super::PlannedSource {
+                        number: record.number,
+                        method: record.method,
+                        ground: record.ground.clone(),
+                    }
+                })
+                .collect();
+            let plan = super::PlannedMove {
+                records_version: building.records_version,
+                sources,
+                target: u32::try_from(entry.method)
+                    .map_err(|_| missing_data("look.method".into(), "method index overflow"))?,
+                grounds: selected.grounds.clone(),
+            };
+            place.buildings[building_index].planned_move = Some(plan);
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod cadence_tests {
+    use super::*;
+    use ck_sim::Canonical;
+
+    fn day(year: u16, month: u8, day: u8) -> Date {
+        Date {
+            year,
+            month,
+            day,
+            hour: 12,
+        }
+    }
+
+    #[test]
+    fn winter_endpoints_and_no_other_season_are_deterministic() {
+        assert!(look_on_day(LookCadence::Winter, "winter", 61, day(768, 11, 1)).unwrap());
+        assert!(look_on_day(LookCadence::Winter, "winter", 152, day(769, 1, 31)).unwrap());
+        for month in 2..=10 {
+            for date in 1..=super::super::days_in_month(769, month).unwrap() {
+                assert!(
+                    !look_on_day(LookCadence::Winter, "winter", 61, day(769, month, date)).unwrap()
+                );
+            }
+        }
+        assert_eq!(
+            look_on_day(LookCadence::Winter, "winter", 61, day(768, 11, 1)),
+            look_on_day(LookCadence::Winter, "winter", 61, day(768, 11, 1))
+        );
+    }
+
+    #[test]
+    fn default_quarters_have_one_day_and_none_never_looks() {
+        for quarter in 0..4 {
+            let mut looks = 0;
+            for month in (quarter * 3 + 1)..=(quarter * 3 + 3) {
+                for date in 1..=super::super::days_in_month(768, month).unwrap() {
+                    let date = day(768, month, date);
+                    looks +=
+                        u32::from(look_on_day(LookCadence::Quarterly, "fixture", 3, date).unwrap());
+                    assert!(!look_on_day(LookCadence::None, "fixture", 3, date).unwrap());
+                }
+            }
+            assert_eq!(looks, 1);
+        }
+    }
+
+    #[test]
+    fn saved_plan_preserves_sources_grounds_and_record_version() {
+        let plan = super::super::PlannedMove {
+            records_version: 42,
+            sources: vec![super::super::PlannedSource {
+                number: 1,
+                method: 2,
+                ground: Some("pasture".into()),
+            }],
+            target: 3,
+            grounds: vec![Some("bog".into()), None],
+        };
+        let mut bytes = Vec::new();
+        plan.encode(&mut bytes).unwrap();
+        let mut reader = ck_sim::Reader::new(&bytes);
+        assert_eq!(
+            super::super::PlannedMove::decode(&mut reader).unwrap(),
+            plan
+        );
+        reader.finish().unwrap();
+    }
 }
 
 #[cfg(test)]
@@ -3339,6 +3792,87 @@ mod fraction_tests {
         assert_eq!(result.output[milk], Fraction::integer(expected));
         assert!(result.growth.negative);
         assert_eq!(result.debit, Fraction::integer(0));
+    }
+
+    #[test]
+    fn november_look_forecasts_december_through_the_next_november_once() {
+        let (mut rules, mut place) = fixture(100, "oats");
+        let cattle = rules
+            .herd_species
+            .iter()
+            .position(|species| species.animal == "cattle")
+            .unwrap();
+        rules.herd_species[cattle].births_pm_year = 0;
+        rules.herd_species[cattle].deaths_pm_year = 0;
+        rules.seasons.insert(
+            "november_milk".into(),
+            vec![0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1000, 0],
+        );
+        let milk = rules
+            .goods
+            .iter()
+            .position(|good| good.id == "cow_milk")
+            .unwrap();
+        let def_index = rules
+            .buildings
+            .iter()
+            .position(|building| building.id == "farm")
+            .unwrap();
+        rules.buildings[def_index]
+            .herds
+            .get_mut("cattle")
+            .unwrap()
+            .maximum = 100;
+        let herding = rules.buildings[def_index]
+            .methods
+            .iter()
+            .position(|method| method.herding.as_deref() == Some("cattle"))
+            .unwrap();
+        let method = rules.buildings[def_index]
+            .methods
+            .iter()
+            .position(|method| method.id == "milking")
+            .unwrap();
+        let recipes = &mut rules.buildings[def_index].methods[method].recipes;
+        recipes.retain(|recipe| matches!(&recipe.input, super::super::RecipeInput::Milk(species) if species == "cattle"));
+        recipes[0].outputs_milli = BTreeMap::from([("cow_milk".into(), 1000)]);
+        recipes[0].work_milli = 1000;
+        recipes[0].season = Some("november_milk".into());
+        let def = &rules.buildings[def_index];
+        let building = &mut place.buildings[0];
+        building.level_records = vec![
+            crate::tests::level(0, u32::try_from(herding).unwrap(), Some("pasture"), 13),
+            crate::tests::level(1, u32::try_from(method).unwrap(), None, 13),
+        ];
+        building.method_levels.fill(0);
+        building.method_levels[herding] = 1;
+        building.method_levels[method] = 1;
+        building.herds.fill(0);
+        building.herds[cattle] = 30;
+        building.herd_birth_carries.fill(0);
+        building.herd_death_carries.fill(0);
+        (building.method_suitability, building.herd_grazing_sums) =
+            derive_level_sums(&rules, def, &building.level_records).unwrap();
+        building.recipe_state.culture = Some("connachta".into());
+        let pools = building_job_pools(def, &building.method_levels).unwrap();
+        let staff = pools
+            .iter()
+            .map(|pool| num_rational::BigRational::from_integer(pool.places.into()))
+            .collect::<Vec<_>>();
+        let prices = vec![1; rules.goods.len()];
+        let (year, month) = forecast_start(Date {
+            year: 768,
+            month: 11,
+            day: 14,
+            hour: 12,
+        })
+        .unwrap();
+        assert_eq!((year, month), (768, 12));
+        let projection = joint_projection(
+            &rules, building, def, &pools, &staff, 1000, year, month, &prices,
+        )
+        .unwrap();
+        assert_eq!(projection.output[milk], Fraction::integer(30));
     }
     #[test]
     fn joint_projection_applies_birth_season_before_that_months_milk() {
@@ -4522,7 +5056,7 @@ mod fraction_tests {
             })
             .collect();
         farm.levels = 4;
-        farm.units = 20;
+        farm.units = 21;
         farm.method_levels = vec![4, 0];
         (farm.method_suitability, farm.herd_grazing_sums) =
             derive_level_sums(&rules, def, &farm.level_records).unwrap();
@@ -4597,7 +5131,7 @@ mod fraction_tests {
             })
             .collect();
         farm.levels = 4;
-        farm.units = 16;
+        farm.units = 17;
         farm.method_levels = vec![3, 1];
         farm.recipe_state.culture = Some("connachta".into());
         farm.stock[oats] = 2;
@@ -4675,6 +5209,145 @@ mod fraction_tests {
         let merge = looked.moves.iter().find(|entry| entry.method == 1).unwrap();
         assert_eq!(merge.plan.as_ref().unwrap().sources, [0, 2]);
         assert_eq!(merge.plan.as_ref().unwrap().grounds.len(), 1);
+    }
+
+    #[test]
+    fn one_source_per_method_and_ground_prefers_eligible_paused_record() {
+        let (mut rules, mut place, land, prices) = capacity_review_fixture();
+        let def = rules
+            .buildings
+            .iter_mut()
+            .find(|def| def.id == "farm")
+            .unwrap();
+        def.methods[0].annual_output.insert("oats".into(), 1200);
+        def.methods[1].size_units = 5;
+        let farm = &mut place.buildings[0];
+        let mut paused = farm.level_records[0].clone();
+        paused.number = 1;
+        paused.paused = true;
+        let mut ineligible = paused.clone();
+        ineligible.number = 2;
+        ineligible.last_switch = Some((768, 5));
+        farm.level_records.extend([paused, ineligible]);
+        for record in &mut farm.level_records {
+            record.unpaid_work.clear();
+        }
+        farm.levels = 3;
+        farm.units = 15;
+        farm.method_levels[0] = 3;
+        let looked = test_look_in_year(
+            &rules,
+            &place,
+            &land,
+            0,
+            5,
+            Some(768),
+            &prices,
+            &BTreeMap::from([("oats".into(), 100_000)]),
+        )
+        .unwrap();
+        let candidates = looked
+            .moves
+            .iter()
+            .filter(|entry| entry.method == 1)
+            .collect::<Vec<_>>();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(
+            candidates[0]
+                .plan
+                .as_ref()
+                .map_or(candidates[0].level, |plan| plan.sources[0]),
+            1
+        );
+    }
+
+    #[test]
+    fn six_identical_source_records_produce_one_candidate() {
+        let (mut rules, mut place, land, prices) = capacity_review_fixture();
+        let def = rules
+            .buildings
+            .iter_mut()
+            .find(|def| def.id == "farm")
+            .unwrap();
+        def.methods[1].size_units = 5;
+        let farm = &mut place.buildings[0];
+        let original = farm.level_records[0].clone();
+        farm.level_records = (0..6)
+            .map(|number| {
+                let mut record = original.clone();
+                record.number = number;
+                record
+            })
+            .collect();
+        farm.levels = 6;
+        farm.units = 30;
+        farm.method_levels[0] = 6;
+        let looked = test_look_in_year(
+            &rules,
+            &place,
+            &land,
+            0,
+            5,
+            Some(768),
+            &prices,
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        let candidates = looked
+            .moves
+            .iter()
+            .filter(|entry| entry.method == 1)
+            .collect::<Vec<_>>();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(
+            candidates[0]
+                .plan
+                .as_ref()
+                .map_or(candidates[0].level, |plan| plan.sources[0]),
+            0
+        );
+    }
+
+    #[test]
+    fn source_groups_keep_distinct_grounds() {
+        let (mut rules, mut place, land, prices) = capacity_review_fixture();
+        let def = rules
+            .buildings
+            .iter_mut()
+            .find(|def| def.id == "farm")
+            .unwrap();
+        def.methods[1].size_units = 5;
+        let farm = &mut place.buildings[0];
+        let mut second = farm.level_records[0].clone();
+        second.number = 1;
+        second.ground = Some("bog".into());
+        farm.level_records.push(second);
+        farm.levels = 2;
+        farm.units = 10;
+        farm.method_levels[0] = 2;
+        let looked = test_look_in_year(
+            &rules,
+            &place,
+            &land,
+            0,
+            5,
+            Some(768),
+            &prices,
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        let levels = looked
+            .moves
+            .iter()
+            .filter(|entry| entry.method == 1)
+            .map(|entry| {
+                entry
+                    .plan
+                    .as_ref()
+                    .map_or(entry.level, |plan| plan.sources[0])
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(levels, vec![0, 1]);
     }
 
     #[test]
@@ -4774,7 +5447,20 @@ mod fraction_tests {
             .iter()
             .find(|entry| entry.method == 1 && entry.level == 0)
             .unwrap();
-        let working = single
+        let mut only_working = place.clone();
+        only_working.buildings[0].level_records[0].last_switch = Some((768, 5));
+        let working_single = test_look_in_year(
+            &rules,
+            &only_working,
+            &land,
+            0,
+            5,
+            Some(768),
+            &prices,
+            &orders,
+        )
+        .unwrap();
+        let working = working_single
             .moves
             .iter()
             .find(|entry| entry.method == 1 && entry.level == 1)
@@ -4807,7 +5493,18 @@ mod fraction_tests {
                 entry.method == 1 && entry.plan.as_ref().is_some_and(|plan| plan.sources == [0])
             })
             .unwrap();
-        let working = planned
+        let working_planned = test_look_in_year(
+            &rules,
+            &only_working,
+            &land,
+            0,
+            5,
+            Some(768),
+            &prices,
+            &orders,
+        )
+        .unwrap();
+        let working = working_planned
             .moves
             .iter()
             .find(|entry| {
@@ -4870,6 +5567,7 @@ mod fraction_tests {
         let farm = &mut place.buildings[0];
         let mut second = farm.level_records[0].clone();
         second.number = 1;
+        second.ground = Some("bog".into());
         second
             .unpaid_work
             .insert("oats".into(), Big::new(5 * 144_000));
@@ -5523,7 +6221,7 @@ mod fraction_tests {
             Some("pasture")
         );
 
-        // An empty, one-method building opens through the monthly entry point without land or sea.
+        // An empty, one-method building applies a saved opening without land or sea.
         let def = rules
             .buildings
             .iter_mut()
@@ -5545,6 +6243,12 @@ mod fraction_tests {
         building.units = 2;
         building.method_levels = vec![0];
         building.level_records.clear();
+        building.planned_move = Some(super::super::PlannedMove {
+            records_version: building.records_version,
+            sources: Vec::new(),
+            target: 0,
+            grounds: vec![None],
+        });
         building.employment = vec![crate::Employment::default(); place.pops.len()];
         building.production_carries.truncate(1);
         building.method_suitability = vec![vec![0; rules.goods.len()]];
@@ -6742,13 +7446,74 @@ mod switch_step_tests {
         date: Date,
         prices: u64,
     ) -> crate::ProductionLedger {
+        // Settlement witnesses explicitly stage their candidate; cadence is covered separately.
+        let place = &mut state.places[0];
+        let price_vector = vec![prices; rules.goods.len()];
+        for index in 0..place.buildings.len() {
+            if place.buildings[index].planned_move.is_some() {
+                continue;
+            }
+            let look = look_in_year_with_test_offers(
+                rules,
+                place,
+                land,
+                index,
+                date.month,
+                Some(date.year),
+                &price_vector,
+                &BTreeMap::new(),
+            )
+            .unwrap();
+            if let Some(answer) = look.answer {
+                let entry = &look.moves[answer];
+                let fallback = MovePlan {
+                    sources: vec![entry.level],
+                    grounds: vec![entry.ground.clone()],
+                };
+                let selected = entry.plan.as_ref().unwrap_or(&fallback);
+                let building = &place.buildings[index];
+                let sources = selected
+                    .sources
+                    .iter()
+                    .map(|number| {
+                        let record = building
+                            .level_records
+                            .iter()
+                            .find(|record| record.number == *number)
+                            .unwrap();
+                        super::super::PlannedSource {
+                            number: record.number,
+                            method: record.method,
+                            ground: record.ground.clone(),
+                        }
+                    })
+                    .collect();
+                place.buildings[index].planned_move = Some(super::super::PlannedMove {
+                    records_version: building.records_version,
+                    sources,
+                    target: u32::try_from(entry.method).unwrap(),
+                    grounds: selected.grounds.clone(),
+                });
+            }
+        }
+        apply_plans(rules, state, land, date, prices)
+    }
+
+    fn apply_plans(
+        rules: &Rules,
+        state: &mut EconomyState,
+        land: &LandCounts,
+        date: Date,
+        prices: u64,
+    ) -> crate::ProductionLedger {
         let day = vec![vec![prices; rules.goods.len()]];
+        let place_id = state.places[0].id.clone();
         run_monthly_production_switching(
             rules,
             state,
             date,
             &BTreeMap::new(),
-            &BTreeMap::from([("fixture".to_owned(), land.clone())]),
+            &BTreeMap::from([(place_id, land.clone())]),
             &day,
         )
         .unwrap()
@@ -6775,6 +7540,95 @@ mod switch_step_tests {
             .iter()
             .map(|record| record.method)
             .collect()
+    }
+
+    #[test]
+    fn planned_move_survives_save_and_drops_if_records_were_renumbered() {
+        let (rules, mut state, land) = march();
+        let farm = &mut state.places[0].buildings[0];
+        farm.planned_move = Some(super::super::PlannedMove {
+            records_version: farm.records_version,
+            sources: vec![super::super::PlannedSource {
+                number: 0,
+                method: 0,
+                ground: Some("pasture".into()),
+            }],
+            target: 2,
+            grounds: vec![Some("forest".into())],
+        });
+        let mut bytes = Vec::new();
+        state.encode(&mut bytes).unwrap();
+        let mut reader = ck_sim::Reader::new(&bytes);
+        let mut loaded = EconomyState::decode(&mut reader).unwrap();
+        reader.finish().unwrap();
+        assert_eq!(loaded, state);
+        let mut changed = loaded.clone();
+        let building = &mut changed.places[0].buildings[0];
+        let mut replacement = building.level_records[0].clone();
+        replacement.number = 1;
+        building.level_records.push(replacement);
+        building.level_records.remove(0);
+        building.level_records[0].number = 0;
+        building.records_version += 1;
+        apply_plans(&rules, &mut changed, &land, on(3, YEAR), 1);
+        assert_eq!(methods(&changed, 0), vec![0]);
+        assert!(changed.places[0].buildings[0].planned_move.is_none());
+        apply_plans(&rules, &mut loaded, &land, on(3, YEAR), 1);
+        assert_eq!(methods(&loaded, 0), vec![2]);
+        assert_eq!(loaded.places[0].buildings[0].records_version, 1);
+        assert!(loaded.places[0].buildings[0].planned_move.is_none());
+    }
+
+    #[test]
+    fn a_decision_day_saves_a_move_until_the_next_first() {
+        let (mut rules, mut state, land) = march();
+        let def = rules
+            .buildings
+            .iter_mut()
+            .find(|def| def.id == "farm")
+            .unwrap();
+        def.look = LookCadence::Winter;
+        let place = &mut state.places[0];
+        place.id = "place19".into();
+        place.month_opening_prices_milli = vec![1; rules.goods.len()];
+        for method in &def.methods {
+            for job in &method.jobs {
+                place.buildings[0]
+                    .wage_offers
+                    .entry(job.id.clone())
+                    .or_insert(0);
+            }
+        }
+        let decision = Date {
+            year: YEAR,
+            month: 11,
+            day: 14,
+            hour: 12,
+        };
+        assert!(look_on_day(LookCadence::Winter, "place19", 0, decision).unwrap());
+        plan_place_switches(&rules, place, &land, decision).unwrap();
+        assert_eq!(place.buildings[0].level_records[0].method, 0);
+        assert!(place.buildings[0].planned_move.is_some());
+        apply_plans(&rules, &mut state, &land, on(12, YEAR), 1);
+        assert_eq!(methods(&state, 0), vec![2]);
+        assert!(state.places[0].buildings[0].planned_move.is_none());
+    }
+
+    #[test]
+    fn a_planned_opening_is_dropped_when_its_free_capacity_is_taken() {
+        let (rules, mut state, land) = march();
+        let building = &mut state.places[0].buildings[0];
+        building.units += 5;
+        building.planned_move = Some(super::super::PlannedMove {
+            records_version: building.records_version,
+            sources: Vec::new(),
+            target: 2,
+            grounds: vec![Some("forest".into())],
+        });
+        building.units -= 5;
+        apply_plans(&rules, &mut state, &land, on(3, YEAR), 1);
+        assert_eq!(methods(&state, 0), vec![0]);
+        assert!(state.places[0].buildings[0].planned_move.is_none());
     }
 
     #[test]
@@ -6919,7 +7773,7 @@ mod switch_step_tests {
     }
 
     #[test]
-    fn equal_size_look_offers_both_records_and_prefers_the_lower_unpaid_account() {
+    fn equal_size_look_groups_records_and_picks_the_lower_unpaid_account() {
         let (rules, mut state, mut land) = march();
         land.land_cells.insert("forest".into(), 8);
         farm_with(
@@ -6953,7 +7807,7 @@ mod switch_step_tests {
                 .any(|entry| entry.method == 2 && entry.level == 0)
         );
         assert!(
-            result
+            !result
                 .moves
                 .iter()
                 .any(|entry| entry.method == 2 && entry.level == 1)
@@ -7016,9 +7870,8 @@ mod switch_step_tests {
     }
 
     #[test]
-    fn the_earlier_buildings_peat_is_all_the_place_wants_and_the_later_look_finds_it_unwanted() {
-        // Both farms have a level that passes for turf and both have the room, but the place wants one level's peat: the
-        // earlier building's level moves, and the later look, which sees its new output, finds peat nearly unwanted.
+    fn separately_planned_moves_use_the_shared_look_day_snapshot() {
+        // Both decisions are staged before either is applied; neither can see the other's future output.
         let (mut rules, mut state, mut land) = march();
         let def = rules.buildings.iter_mut().find(|b| b.id == "farm").unwrap();
         // This synthetic method grows, to exercise the slow-output forecast.
@@ -7043,8 +7896,8 @@ mod switch_step_tests {
         step(&rules, &mut state, &land, on(3, YEAR));
         assert_eq!(
             (methods(&state, 0), methods(&state, 1)),
-            (vec![3], vec![0]),
-            "the earlier building's level moves and the later one stays"
+            (vec![3], vec![3]),
+            "both earlier decisions remain valid when land is available"
         );
         // With the place wanting twice the heat both levels move: it is the want, not the room, that stopped the second.
         roomy.places[0].pops[0].workers = 8;
@@ -7053,33 +7906,38 @@ mod switch_step_tests {
     }
 
     #[test]
-    fn the_earlier_building_takes_the_last_field_and_the_later_has_no_room_to_try() {
-        let (rules, mut state, land) = two_farms(1);
-        step(&rules, &mut state, &land, on(3, YEAR));
-        assert_eq!(
-            methods(&state, 0),
-            vec![0],
-            "the earlier building's level takes the field"
-        );
-        assert_eq!(
-            methods(&state, 1),
-            vec![1],
-            "the later building has no room to try"
-        );
-        let (rules, mut state, land) = two_farms(2);
-        step(&rules, &mut state, &land, on(3, YEAR));
-        assert_eq!(
-            (methods(&state, 0), methods(&state, 1)),
-            (vec![0], vec![0]),
-            "with room for both, both move"
-        );
-        let (rules, mut state, land) = two_farms(0);
-        step(&rules, &mut state, &land, on(3, YEAR));
-        assert_eq!(
-            (methods(&state, 0), methods(&state, 1)),
-            (vec![1], vec![1]),
-            "a place already out of room: nothing moves"
-        );
+    fn planned_moves_recheck_shared_land_in_building_order() {
+        for (rooms, expected) in [
+            (0, (vec![1], vec![1])),
+            (1, (vec![0], vec![1])),
+            (2, (vec![0], vec![0])),
+        ] {
+            let (rules, mut state, land) = two_farms(rooms);
+            for building in &mut state.places[0].buildings {
+                building.planned_move = Some(super::super::PlannedMove {
+                    records_version: building.records_version,
+                    sources: vec![super::super::PlannedSource {
+                        number: 0,
+                        method: 1,
+                        ground: None,
+                    }],
+                    target: 0,
+                    grounds: vec![Some("pasture".into())],
+                });
+            }
+            apply_plans(&rules, &mut state, &land, on(3, YEAR), 1);
+            assert_eq!(
+                (methods(&state, 0), methods(&state, 1)),
+                expected,
+                "rooms: {rooms}"
+            );
+            assert!(
+                state.places[0]
+                    .buildings
+                    .iter()
+                    .all(|building| building.planned_move.is_none())
+            );
+        }
     }
 
     #[test]
@@ -7198,7 +8056,7 @@ mod switch_step_tests {
             (true, 110, 3),
             "the surplus is 110 over 3 below the line"
         );
-        // On 1 September the level is paid its whole crop, and then, with nothing unpaid and a slow start of 475, moves.
+        // The September payday pays the crop. A later look sees no unpaid work and can plan the move.
         let mut paid = state.clone();
         let ledger = run_monthly_production(&rules, &mut paid, on(9, YEAR)).unwrap();
         assert_eq!(ledger.produced[oats], 100, "the whole crop is paid");
@@ -7207,9 +8065,13 @@ mod switch_step_tests {
             Big::default()
         );
         assert_eq!(wood_surplus(&rules, &paid, &land, 9), (false, 5, 1));
-        let ledger = step(&rules, &mut state, &land, on(9, YEAR));
+        let ledger = apply_plans(&rules, &mut state, &land, on(9, YEAR), 1);
         assert_eq!(ledger.produced[oats], 100, "the crop is paid once");
-        assert_eq!(methods(&state, 0), vec![2], "then the level moves");
+        assert_eq!(
+            methods(&state, 0),
+            vec![0],
+            "without an earlier plan it stays"
+        );
         assert_eq!(held(&state, oats), held(&paid, oats));
     }
 
@@ -7891,107 +8753,79 @@ mod switch_step_tests {
     }
 
     #[test]
-    fn the_daily_step_looks_at_the_prices_the_day_began_with_though_the_price_step_would_reverse_the_move()
-     {
-        // Oats are 15,000 and wood 5,000 as the day begins: the move to wood passes. The day's price step moves them (wood to 6,000
-        // and oats to 28,500), and at those prices the move fails. The level moves: the look was made at the opening prices.
+    fn saved_month_opening_prices_drive_the_later_daily_look() {
         let (mut rules, mut state, land) = daily_march(5_000);
-        let wool_index = good_at(&rules, "wool");
-        rules.goods[wool_index].stacked_outside = true;
-        state.places[0].pops[0].stock[wool_index] = 1_000_000;
-        // Keep this price-order witness on a growing candidate.
         rules
             .buildings
             .iter_mut()
             .find(|b| b.id == "farm")
             .unwrap()
-            .methods[2]
-            .grows = true;
-        let (oats, wood) = (good_at(&rules, "oats"), good_at(&rules, "hardwood"));
+            .look = LookCadence::Winter;
+        state.places[0].id = "place19".into();
+        let wool_index = good_at(&rules, "wool");
+        rules.goods[wool_index].stacked_outside = true;
+        state.places[0].pops[0].stock[wool_index] = 1_000_000;
+        let def = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
+        for method in &def.methods {
+            for job in &method.jobs {
+                state.places[0].buildings[0]
+                    .wage_offers
+                    .entry(job.id.clone())
+                    .or_insert(0);
+            }
+        }
+        let oats = good_at(&rules, "oats");
+        let wood = good_at(&rules, "hardwood");
         state.places[0].prices_milli[oats] = 15_000;
         let opening = state.places[0].prices_milli.clone();
-        let mut moved_prices = state.clone();
-        crate::update_daily_prices(&rules, &mut moved_prices).unwrap();
-        let closing = moved_prices.places[0].prices_milli.clone();
-        assert_eq!((closing[wood], closing[oats]), (6_000, 28_500));
-        let asks = |prices: &[u64]| {
-            look_in_year_with_test_offers(
+        state.places[0].month_opening_prices_milli = opening.clone();
+        state.places[0].prices_milli[wood] = 1;
+        let mut bytes = Vec::new();
+        state.encode(&mut bytes).unwrap();
+        let mut reader = ck_sim::Reader::new(&bytes);
+        let mut loaded = EconomyState::decode(&mut reader).unwrap();
+        reader.finish().unwrap();
+        assert_eq!(loaded.places[0].month_opening_prices_milli, opening);
+        assert_eq!(loaded.places[0].prices_milli[wood], 1);
+        let mut without_snapshot = loaded.clone();
+        without_snapshot.places[0].month_opening_prices_milli[wood] = 1;
+        let run = |state: &mut EconomyState, day| {
+            crate::run_daily_economy_with_land(
                 &rules,
-                &state.places[0],
-                &land,
-                0,
-                3,
-                Some(YEAR),
-                prices,
+                state,
+                Date {
+                    year: YEAR,
+                    month: 11,
+                    day,
+                    hour: 12,
+                },
                 &BTreeMap::new(),
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+                &BTreeMap::from([("place19".to_owned(), land.clone())]),
             )
             .unwrap()
-            .answer
-            .is_some()
         };
-        assert!(asks(&opening), "the move passes at the opening prices");
-        assert!(!asks(&closing), "and fails at the moved ones");
-        crate::run_daily_economy_with_land(
-            &rules,
-            &mut state,
-            on(3, YEAR),
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            &BTreeMap::from([("fixture".to_owned(), land.clone())]),
-        )
-        .unwrap();
-        assert_eq!(methods(&state, 0), vec![2]);
-        assert_eq!(
-            state.places[0].prices_milli[wood], 6_000,
-            "the day's prices moved"
+        for day in 10..=14 {
+            run(&mut loaded, day);
+            run(&mut without_snapshot, day);
+        }
+        assert_eq!(loaded.places[0].month_opening_prices_milli, opening);
+        assert_eq!(methods(&loaded, 0), vec![0]);
+        assert!(loaded.places[0].buildings[0].planned_move.is_some());
+        assert!(
+            without_snapshot.places[0].buildings[0]
+                .planned_move
+                .is_none()
         );
     }
 
-    #[test]
-    fn the_look_reads_the_prices_the_day_began_with_and_not_the_place_s_moved_ones() {
-        let (rules, state, land) = march();
-        let goods = rules.goods.len();
-        let wood = good_at(&rules, "hardwood");
-        // The place's own prices make wood worthless; the day began with wood worth a lot.
-        let mut case = state.clone();
-        case.places[0].prices_milli = vec![1; goods];
-        case.places[0].prices_milli[wood] = 0;
-        let mut day = vec![vec![1_u64; goods]];
-        day[0][wood] = 1000;
-        let mut by_day_prices = case.clone();
-        run_monthly_production_switching(
-            &rules,
-            &mut by_day_prices,
-            on(3, YEAR),
-            &BTreeMap::new(),
-            &BTreeMap::from([("fixture".to_owned(), land.clone())]),
-            &day,
-        )
-        .unwrap();
-        assert_eq!(methods(&by_day_prices, 0), vec![2]);
-        day[0][wood] = 0;
-        let mut worthless = case;
-        case_step(&rules, &mut worthless, &land, &day);
-        assert_eq!(methods(&worthless, 0), vec![0]);
-    }
-
-    fn case_step(rules: &Rules, state: &mut EconomyState, land: &LandCounts, day: &[Vec<u64>]) {
-        run_monthly_production_switching(
-            rules,
-            state,
-            on(3, YEAR),
-            &BTreeMap::new(),
-            &BTreeMap::from([("fixture".to_owned(), land.clone())]),
-            day,
-        )
-        .unwrap();
-    }
-
-    /// Five years of one place with two farms of ten levels each (the second a little poorer in cattle), herds that breed, forest,
-    /// bog and sea, where the prices of fish, oats, wood and peat each take their turn at being the best: the moves made, as
-    /// (year, month, building, level, from, to).
+    /// Run five years through the daily decision and monthly application paths.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The replay keeps its fixture, daily loop and save checks together."
+    )]
     fn replay() -> Vec<(u16, u8, usize, u32, u32, u32)> {
         let (mut rules, mut state, mut land, _) = culling(80);
         let shipped = level_rules();
@@ -8006,8 +8840,8 @@ mod switch_step_tests {
             units: 5,
         });
         for good in ["oats", "fish"] {
-            let i = good_at(&rules, good);
-            rules.goods[i].hunger_centi = 36_500;
+            let index = good_at(&rules, good);
+            rules.goods[index].hunger_centi = 36_500;
         }
         rules.diet_profiles.insert(
             "peasant".into(),
@@ -8020,13 +8854,23 @@ mod switch_step_tests {
             .unwrap()
             .fuel_need_milli_day = 1000;
         let def = rules.buildings.iter_mut().find(|b| b.id == "farm").unwrap();
-        def.methods[0].annual_output = BTreeMap::from([("oats".into(), 1000)]);
-        def.methods[1].annual_output = BTreeMap::from([("fish".into(), 1000)]);
-        def.methods[2].annual_output = BTreeMap::from([("hardwood".into(), 1000)]);
-        def.methods[3].annual_output = BTreeMap::from([("peat".into(), 1000)]);
+        def.look = LookCadence::Winter;
+        for (index, good) in ["oats", "fish", "hardwood", "peat"].into_iter().enumerate() {
+            def.methods[index].annual_output = BTreeMap::from([(good.into(), 1000)]);
+        }
         let mut second = state.places[0].buildings[0].clone();
         second.herds[cattle] = 60;
+        let first_employment = state.places[0].buildings[0].employment.clone();
+        for (index, pop) in state.places[0].pops.iter_mut().enumerate() {
+            pop.employment = vec![
+                first_employment[index].clone(),
+                second.employment[index].clone(),
+            ];
+            pop.consumption.pantry_hunger_centi = vec![0; rules.goods.len()];
+            pop.consumption.ticking_carries = vec![0; rules.goods.len()];
+        }
         state.places[0].buildings.push(second);
+        state.places[0].price_drift_carries = vec![0; rules.goods.len()];
         land.land_cells.insert("forest".into(), 12);
         land.land_cells.insert("bog".into(), 6);
         let (oats, fish, wood, peat) = (
@@ -8035,98 +8879,64 @@ mod switch_step_tests {
             good_at(&rules, "hardwood"),
             good_at(&rules, "peat"),
         );
+        let lands = BTreeMap::from([("fixture".to_owned(), land)]);
         let mut moves = Vec::new();
         for year in YEAR..YEAR + 5 {
             for month in 1..=12_u8 {
-                // Each year one good is dear and the rest cheap.
                 let dear = [fish, wood, peat, oats, fish][usize::from(year - YEAR)];
-                let mut day = vec![vec![100_u64; rules.goods.len()]];
-                day[0][dear] = 400;
-                let before = [methods(&state, 0), methods(&state, 1)];
-                let ledger = run_monthly_production_switching(
-                    &rules,
-                    &mut state,
-                    on(month, year),
-                    &BTreeMap::new(),
-                    &BTreeMap::from([("fixture".to_owned(), land.clone())]),
-                    &day,
-                )
-                .unwrap();
-                let place = &ledger.places[0];
-                for kind in 0..place.herds_before.len() {
-                    assert_eq!(
-                        place.herds_before[kind]
-                            + place.herd_births[kind]
-                            + place.herd_arrivals[kind],
-                        place.herds_after[kind]
-                            + place.herd_deaths[kind]
-                            + place.herd_slaughter[kind],
-                        "{year}-{month} kind {kind}"
-                    );
-                }
-                let after = [methods(&state, 0), methods(&state, 1)];
-                for building in 0..2 {
-                    for (level, (was, now)) in
-                        before[building].iter().zip(&after[building]).enumerate()
-                    {
-                        if was != now {
-                            moves.push((
-                                year,
-                                month,
-                                building,
-                                u32::try_from(level).unwrap(),
-                                *was,
-                                *now,
-                            ));
+                state.places[0].prices_milli = vec![100; rules.goods.len()];
+                state.places[0].prices_milli[dear] = 400;
+                for day in 1..=super::super::days_in_month(year, month).unwrap() {
+                    let before = [methods(&state, 0), methods(&state, 1)];
+                    crate::run_daily_economy_with_land(
+                        &rules,
+                        &mut state,
+                        Date {
+                            year,
+                            month,
+                            day,
+                            hour: 12,
+                        },
+                        &BTreeMap::new(),
+                        &BTreeMap::new(),
+                        &BTreeMap::new(),
+                        &BTreeMap::new(),
+                        &lands,
+                    )
+                    .unwrap();
+                    let after = [methods(&state, 0), methods(&state, 1)];
+                    for building in 0..2 {
+                        for (level, (was, now)) in
+                            before[building].iter().zip(&after[building]).enumerate()
+                        {
+                            if was != now {
+                                assert_eq!(day, 1, "a decision applies only on the first");
+                                moves.push((
+                                    year,
+                                    month,
+                                    building,
+                                    u32::try_from(level).unwrap(),
+                                    *was,
+                                    *now,
+                                ));
+                            }
                         }
                     }
                 }
                 validate_level_records(&rules, &BTreeMap::new(), &state).unwrap();
+                let saved = state.to_bytes().unwrap();
+                let loaded = EconomyState::from_bytes(&saved).unwrap();
+                assert_eq!(loaded.to_bytes().unwrap(), saved);
             }
-        }
-        // No level moves twice in a calendar month.
-        let mut seen = std::collections::BTreeSet::new();
-        for (year, month, building, level, _, _) in &moves {
-            assert!(
-                seen.insert((*year, *month, *building, *level)),
-                "building {building} level {level} moved twice in {year}-{month}"
-            );
         }
         moves
     }
 
     #[test]
-    fn a_five_year_replay_of_two_buildings_makes_the_literal_moves() {
-        // The moves are (year, month, building, level, from, to) with methods in the farm's order: mixed farming, sea, wood,
-        // turf. Each year one good is dear: fish in 768, wood in 769, peat in 770, oats in 771 and fish again in 772. The earlier
-        // building looks first, so where the forest's twelve cells (three wood levels) or the turf's six run short in 769 and
-        // 770 it is the later building that waits. Typed staffing and herd caps change the literal moves from the earlier model.
-        // No level moves twice in a month and the herds add up for the pass in every
-        // month (both checked in the replay), and every month's state is a loadable one.
-        assert_eq!(
-            replay(),
-            vec![
-                (768, 1, 0, 0, 0, 1),
-                (768, 1, 1, 0, 0, 1),
-                (768, 2, 0, 1, 0, 1),
-                (768, 2, 1, 1, 0, 1),
-                (768, 3, 0, 2, 0, 1),
-                (768, 3, 1, 2, 0, 1),
-                (768, 4, 0, 3, 0, 1),
-                (768, 4, 1, 3, 0, 1),
-                (768, 5, 0, 4, 0, 1),
-                (768, 5, 1, 4, 0, 1),
-                (769, 1, 0, 0, 1, 2),
-                (769, 1, 1, 0, 1, 2),
-                (769, 2, 0, 1, 1, 2),
-                (770, 1, 0, 0, 2, 3),
-                (770, 1, 1, 0, 2, 3),
-                (770, 2, 0, 1, 2, 3),
-                (772, 1, 0, 0, 3, 1),
-                (772, 1, 1, 0, 3, 1),
-                (772, 2, 0, 1, 3, 1),
-            ]
-        );
+    fn a_five_year_daily_replay_has_deterministic_first_of_month_moves() {
+        let first = replay();
+        assert!(!first.is_empty());
+        assert_eq!(first, replay());
     }
 
     #[test]

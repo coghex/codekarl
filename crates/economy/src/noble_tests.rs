@@ -1132,6 +1132,8 @@ fn building_state(rules: &Rules, kind: &str, levels: u32, pops: usize) -> Buildi
         *first = levels;
     }
     BuildingState {
+        records_version: 0,
+        planned_move: None,
         paused_owners: std::collections::BTreeMap::new(),
         heir: None,
         abandoned: false,
@@ -1173,6 +1175,7 @@ fn place_of(
 ) -> PlaceState {
     let goods = rules.goods.len();
     let mut place = PlaceState {
+        month_opening_prices_milli: Vec::new(),
         id: "fixture".to_owned(),
         pops: Vec::new(),
         buildings: buildings

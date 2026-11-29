@@ -1451,6 +1451,7 @@ fn pop(workers: u64, dependents: u64, mean: i64) -> PopState {
 }
 fn place(id: &str, pop: PopState) -> PlaceState {
     PlaceState {
+        month_opening_prices_milli: Vec::new(),
         id: id.to_owned(),
         pops: vec![pop],
         buildings: Vec::new(),

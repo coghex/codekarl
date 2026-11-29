@@ -53,6 +53,8 @@ pub(crate) fn building_state(rules: &Rules, kind: &str, levels: u32, pops: usize
         .methods
         .len();
     BuildingState {
+        records_version: 0,
+        planned_move: None,
         paused_owners: std::collections::BTreeMap::new(),
         heir: None,
         abandoned: false,

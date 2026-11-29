@@ -517,6 +517,7 @@ noble=[1000,700,300]   # start content, at their expectations
 
 [[buildings]]
 id="farm"
+look="winter"
 labour_share_pm=400
 herds={ cattle={maximum=25}, pigs={maximum=30}, sheep={maximum=150} }
 land_per_level=2
@@ -616,6 +617,7 @@ jobs=[{ id="peasant_labour", places=2, pop_types=["peasant"], wage_weight_pm=100
 recipes=[{input={kind="shear",id="sheep"}, work_milli=50, outputs_milli={wool=1500}}]
 [[buildings]]
 id="holdings"
+look="none"
 labour_share_pm=400
 church=true
 herds={ cattle={maximum=25}, pigs={maximum=30}, sheep={maximum=150} }
@@ -698,6 +700,7 @@ jobs=[{ id="shearers", places=2, pop_types=["labourer"], wage_weight_pm=1000, ma
 recipes=[{input={kind="shear",id="sheep"}, work_milli=50, outputs_milli={wool=1500}}]
 [[buildings]]
 id="demesne"
+look="winter"
 labour_share_pm=400
 herds={ cattle={maximum=25}, pigs={maximum=30}, sheep={maximum=150}, horses={maximum=20} }
 land_per_level=2

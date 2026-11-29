@@ -924,6 +924,7 @@ mod tests {
             communal: vec![0; goods],
         };
         PlaceState {
+            month_opening_prices_milli: Vec::new(),
             id: "fixture".to_owned(),
             counters: CounterBuckets::default(),
             pops: vec![PopState {
@@ -960,6 +961,8 @@ mod tests {
             }],
             buildings: vec![
                 BuildingState {
+                    records_version: 0,
+                    planned_move: None,
                     paused_owners: std::collections::BTreeMap::new(),
                     heir: None,
                     abandoned: false,
@@ -997,6 +1000,8 @@ mod tests {
                     paid_years: vec![0; 12],
                 },
                 BuildingState {
+                    records_version: 0,
+                    planned_move: None,
                     paused_owners: std::collections::BTreeMap::new(),
                     heir: None,
                     abandoned: false,
