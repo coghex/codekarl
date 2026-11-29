@@ -15,7 +15,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use ck_economy::{Journey, NearbyPlace, Paces, Party, Way, Ways};
+use ck_economy::{Journey, Modes, NearbyPlace, Paces, Party, Way, Ways};
 use ck_sim::travel::{TravelProfile, TravelRules, WayState};
 use num_rational::BigRational;
 
@@ -708,10 +708,10 @@ impl Ways for NetworkWays {
         home: &str,
         other: &str,
         party: &Party,
-        paces: Paces,
+        modes: Modes,
         way: Way,
     ) -> Result<Option<Journey>, String> {
-        self.way(home, other, party, paces, way, false)
+        self.way(home, other, party, modes.usual_paces(), way, false)
     }
 
     fn freeze(
@@ -719,10 +719,10 @@ impl Ways for NetworkWays {
         home: &str,
         other: &str,
         party: &Party,
-        paces: Paces,
+        modes: Modes,
         way: Way,
     ) -> Result<Option<Journey>, String> {
-        self.way(home, other, party, paces, way, true)
+        self.way(home, other, party, modes.usual_paces(), way, true)
     }
 
     fn clipped_hours(
@@ -1000,7 +1000,7 @@ mod tests {
         let hours_to =
             |ways: &mut NetworkWays, other: &str| ways.clipped_hours("tara", other, &cart).unwrap();
         let journey = ways
-            .journey("tara", "armagh", &cart, Paces::uniform(1000), Way::Out)
+            .journey("tara", "armagh", &cart, Modes::BOTH, Way::Out)
             .unwrap()
             .unwrap();
         assert_eq!(
@@ -1099,7 +1099,9 @@ mod tests {
         }
     }
 
-    /// The clipped round trip of a place at paces, the hours of its two ways, or `None` when it has no way (a neighbour, or no road).
+    /// The clipped round trip of a place at paces, the hours of its two ways, or `None` when it has no way (a neighbour, or no road): the
+    /// usual routes of the kind of travel the paces allow (CK-465), each leg at the pace of its own mode. A route with a leg of a mode that
+    /// has no pace gives none, as the chooser gives no way for a load that cannot travel it.
     fn round_trip(
         ways: &mut NetworkWays,
         home: &str,
@@ -1107,9 +1109,172 @@ mod tests {
         party: &Party,
         paces: Paces,
     ) -> Option<BigRational> {
-        let out = ways.journey(home, other, party, paces, Way::Out).ok()??;
-        let back = ways.journey(home, other, party, paces, Way::Back).ok()??;
+        let modes = Modes {
+            land: paces.land != 0,
+            water: paces.water != 0,
+        };
+        let out = ways.journey(home, other, party, modes, Way::Out).ok()??;
+        let back = ways.journey(home, other, party, modes, Way::Back).ok()??;
+        if out
+            .legs
+            .iter()
+            .chain(&back.legs)
+            .any(|leg| paces.on(leg.mode) == 0)
+        {
+            return None;
+        }
         Some(out.hours(paces) + back.hours(paces))
+    }
+
+    /// The clipped round trip of the way that is quickest at the paces themselves, which a search that followed the load would have given
+    /// before CK-465: the screen bounds it too, since it bounds every clipped way.
+    fn quickest_round_trip(
+        ways: &mut NetworkWays,
+        home: &str,
+        other: &str,
+        party: &Party,
+        paces: Paces,
+    ) -> Option<BigRational> {
+        let out = ways
+            .way(home, other, party, paces, Way::Out, false)
+            .ok()??;
+        let back = ways
+            .way(home, other, party, paces, Way::Back, false)
+            .ok()??;
+        Some(out.hours(paces) + back.hours(paces))
+    }
+
+    /// CK-465 rule 3: a load changes the hours of a route and never which route it is. Clonmacnoise to Lusk is a pair the accepted search
+    /// gives one way at a slow pace and another at a fast pace (the case asserts it, so the pair is known to tell them apart). Both parties
+    /// are given the usual route, the way at walking pace, and each one's hours are that route's at its own pace.
+    #[test]
+    fn a_load_changes_the_hours_of_the_usual_route_and_never_which_route_it_is() {
+        let (mut ways, _, _) = network_ways();
+        let cart = party("cart", false);
+        let (home, other) = ("clonmacnoise", "lusk");
+        let (slow, fast) = (on_land(300), on_land(1300));
+        let at = |ways: &mut NetworkWays, paces: Paces| {
+            ways.way(home, other, &cart, paces, Way::Out, false)
+                .unwrap()
+                .expect("a way")
+        };
+        let (at_slow, at_fast) = (at(&mut ways, slow), at(&mut ways, fast));
+        assert_ne!(
+            at_slow.legs, at_fast.legs,
+            "the search at a slow pace and the search at a fast pace take different ways"
+        );
+        let walking = at(&mut ways, on_land(1000));
+        let usual = |ways: &mut NetworkWays| {
+            ways.journey(home, other, &cart, Modes::LAND, Way::Out)
+                .unwrap()
+                .expect("a usual route")
+        };
+        let (for_the_slow_load, for_the_fast_load) = (usual(&mut ways), usual(&mut ways));
+        assert_eq!(for_the_slow_load, for_the_fast_load, "one route for both");
+        assert_eq!(
+            for_the_slow_load.legs, walking.legs,
+            "the usual route is the way at walking pace"
+        );
+        assert_eq!(
+            for_the_slow_load.hours(slow),
+            hours(&for_the_slow_load, 300)
+        );
+        assert_eq!(
+            for_the_fast_load.hours(fast),
+            hours(&for_the_fast_load, 1300)
+        );
+        assert!(
+            for_the_slow_load.hours(slow) > for_the_fast_load.hours(fast),
+            "the slow load takes longer on the same route"
+        );
+        // The change the owner agreed to: the search that followed the load found a way at least as quick at the load's own pace.
+        assert!(at_slow.hours(slow) <= for_the_slow_load.hours(slow));
+    }
+
+    /// CK-465 rule 4, the limit edge: the clipped round trip of the way that is quickest at the fastest paces can be longer than the usual
+    /// route's (the search chooses by the whole time and the clip then removes what lies inside the visiting radii), so a screen that
+    /// read the first would leave out a place the usual route reaches within the limit. Cork to Naas for the currach is such a pair: the
+    /// limit is set between the two, and the screen keeps the place.
+    #[test]
+    fn the_screen_keeps_a_place_whose_usual_route_fits_the_limit_though_the_quickest_way_at_the_fastest_paces_does_not()
+     {
+        let (mut ways, _, _) = network_ways();
+        let currach = party("currach", false);
+        let (home, place) = ("cork", "naas");
+        let usual = round_trip(&mut ways, home, place, &currach, fastest()).expect("a usual route");
+        let quickest =
+            quickest_round_trip(&mut ways, home, place, &currach, fastest()).expect("a way");
+        assert!(
+            usual < quickest,
+            "the usual route keeps less after the clip: {usual} against {quickest}"
+        );
+        let limit = u64::try_from(usual.ceil().to_integer()).unwrap();
+        let limit_hours = BigRational::from_integer(limit.into());
+        assert!(
+            usual <= limit_hours && limit_hours < quickest,
+            "{usual} <= {limit} < {quickest}"
+        );
+        let kept = ways
+            .candidates(home, &currach, fastest(), limit)
+            .unwrap()
+            .expect("a bound");
+        assert!(
+            kept.contains(&place.to_owned()),
+            "the place whose usual route fits {limit} hours is kept"
+        );
+    }
+
+    /// CK-465 rule 5: a usual route is kept while no stretch changes and dropped when one does. With the roads' condition lowered, some
+    /// pair is given another route, and it is the route a network built afresh on the new states gives.
+    #[test]
+    fn a_stretch_that_changes_gives_the_next_request_the_other_route() {
+        let (mut ways, _, states) = network_ways();
+        let cart = party("cart", false);
+        let mut worn = states.clone();
+        for way in worn.values_mut().filter(|way| way.road) {
+            way.condition = 300;
+        }
+        let fresh = |states: &BTreeMap<u64, WayState>| {
+            let (mut plain, _, _) = network_ways();
+            plain.begin(states.clone());
+            plain
+        };
+        let mut found = None;
+        let mut before = fresh(&states);
+        let mut after = fresh(&worn);
+        'search: for home in ["tara", "clonmacnoise", "armagh"] {
+            for place in before.destinations(home, &cart).unwrap() {
+                let one = before
+                    .journey(home, &place, &cart, Modes::LAND, Way::Out)
+                    .unwrap();
+                let other = after
+                    .journey(home, &place, &cart, Modes::LAND, Way::Out)
+                    .unwrap();
+                if let (Some(one), Some(other)) = (one, other)
+                    && one.legs != other.legs
+                {
+                    found = Some((home, place, one, other));
+                    break 'search;
+                }
+            }
+        }
+        let (home, place, one, other) = found.expect("a pair whose usual route the wear changes");
+        // The network that has kept the route is given the new states: the next request is given the other route, as a fresh network gives it.
+        let kept = ways
+            .journey(home, &place, &cart, Modes::LAND, Way::Out)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            kept, one,
+            "the route kept while the stretches are as they were"
+        );
+        ways.begin(worn);
+        let next = ways
+            .journey(home, &place, &cart, Modes::LAND, Way::Out)
+            .unwrap()
+            .unwrap();
+        assert_eq!(next, other, "the next request is given the other route");
+        assert_ne!(next.legs, kept.legs);
     }
 
     /// CK-460 section 1: a look is given the places a plan to can be within its limit, not every place the network reaches, and the
@@ -1187,7 +1352,7 @@ mod tests {
         };
         ways.begin(states.clone());
         ways.candidates("tara", &cart, fastest(), limit).unwrap();
-        ways.journey("tara", "clonmacnoise", &cart, fastest(), Way::Out)
+        ways.journey("tara", "clonmacnoise", &cart, Modes::BOTH, Way::Out)
             .unwrap();
         assert_eq!(
             {
@@ -1369,15 +1534,20 @@ mod tests {
                     .expect("a bound");
                 for paces in [fastest(), on_land(1000), on_land(600)] {
                     for place in &reached {
-                        let Some(round) = round_trip(&mut ways, home, place, &cart, paces) else {
-                            continue;
-                        };
-                        if round <= BigRational::from_integer(limit.into()) {
-                            assert!(
-                                kept.contains(place),
-                                "{home} to {place}: a round trip of {round} hours at {paces:?} fits {limit} but the place was left out"
-                            );
-                            checked += 1;
+                        for round in [
+                            round_trip(&mut ways, home, place, &cart, paces),
+                            quickest_round_trip(&mut ways, home, place, &cart, paces),
+                        ]
+                        .into_iter()
+                        .flatten()
+                        {
+                            if round <= BigRational::from_integer(limit.into()) {
+                                assert!(
+                                    kept.contains(place),
+                                    "{home} to {place}: a round trip of {round} hours at {paces:?} fits {limit} but the place was left out"
+                                );
+                                checked += 1;
+                            }
                         }
                     }
                 }
@@ -1590,10 +1760,10 @@ mod tests {
             })
             .expect("a place beyond the frontier");
         let grown = bounded
-            .journey("tara", &far, &cart, on_land(1000), Way::Out)
+            .journey("tara", &far, &cart, Modes::LAND, Way::Out)
             .unwrap();
         let exact = complete
-            .journey("tara", &far, &cart, on_land(1000), Way::Out)
+            .journey("tara", &far, &cart, Modes::LAND, Way::Out)
             .unwrap();
         assert!(grown.is_some() && grown == exact);
         assert!(watch.lock().unwrap().grown > 0, "the kept search was grown");
@@ -1604,11 +1774,11 @@ mod tests {
         let (mut ways, _, _) = network_ways();
         let cart = party("cart", false);
         let out = ways
-            .journey("tara", "clonmacnoise", &cart, on_land(1000), Way::Out)
+            .journey("tara", "clonmacnoise", &cart, Modes::LAND, Way::Out)
             .unwrap()
             .expect("a way out");
         let back = ways
-            .journey("tara", "clonmacnoise", &cart, on_land(1000), Way::Back)
+            .journey("tara", "clonmacnoise", &cart, Modes::LAND, Way::Back)
             .unwrap()
             .expect("a way back");
         // The unclipped trips: centre to centre, by a forward search from each end.
@@ -1643,7 +1813,7 @@ mod tests {
         assert!(hours(&back, 1000) > BigRational::from_integer(0.into()));
         // Places with no way between them for a party have none, which is not an error.
         let island = ways
-            .journey("tara", "killeany", &cart, on_land(1000), Way::Out)
+            .journey("tara", "killeany", &cart, Modes::LAND, Way::Out)
             .unwrap();
         assert!(island.is_none(), "a cart cannot reach an island");
     }
@@ -1785,8 +1955,8 @@ mod tests {
         let mut ways = NetworkWays::new(network, None);
         ways.begin(states);
         let party = party("cart", false);
-        // At walking pace on land, as a look's first search is.
-        let pace = on_land(1000);
+        // The usual route on land: walking pace, as a look's first search is.
+        let pace = Modes::LAND;
         assert!(
             ways.destinations("a", &party)
                 .unwrap()
@@ -1828,7 +1998,7 @@ mod tests {
             ways
         };
         let cart = party("cart", false);
-        let pace = on_land(1000);
+        let pace = Modes::LAND;
         let mut complete = make();
         let out = complete
             .journey("a", "b", &cart, pace, Way::Out)
@@ -1927,7 +2097,7 @@ mod tests {
         let mut ways = NetworkWays::new(network, None);
         ways.begin(states);
         let journey = ways
-            .journey("a", "b", &party("currach", false), on_land(1000), Way::Out)
+            .journey("a", "b", &party("currach", false), Modes::LAND, Way::Out)
             .unwrap();
         assert!(journey.is_some());
     }
@@ -1943,6 +2113,19 @@ mod tests {
         date: ck_sim::Date,
         limit: u64,
     ) -> Option<ck_economy::Plan> {
+        looks_for(scenario, rules, states, economy, state, (date, limit), true)
+    }
+
+    /// The same look, with the screens (`bounded`) or without them (the reference that asks the unscreened network for every place).
+    fn looks_for(
+        scenario: &ck_map::Scenario,
+        rules: &TravelRules,
+        states: &BTreeMap<u64, WayState>,
+        economy: &ck_economy::Rules,
+        state: &ck_economy::EconomyState,
+        (date, limit): (ck_sim::Date, u64),
+        bounded: bool,
+    ) -> Option<ck_economy::Plan> {
         let mut economy = economy.clone();
         economy
             .expedition
@@ -1956,9 +2139,23 @@ mod tests {
         });
         let mut ways = NetworkWays::new(network, None);
         ways.begin(states.clone());
+        if bounded {
+            look_with(&mut ways, &economy, state, date)
+        } else {
+            look_with(&mut Unbounded(&mut ways), &economy, state, date)
+        }
+    }
+
+    /// The look of `date` over `ways` for the trader of pop 0 of place 0, and the plan it chose.
+    fn look_with(
+        ways: &mut dyn Ways,
+        economy: &ck_economy::Rules,
+        state: &ck_economy::EconomyState,
+        date: ck_sim::Date,
+    ) -> Option<ck_economy::Plan> {
         let mut state = state.clone();
         let mut report = ck_economy::LookReport::default();
-        ck_economy::run_trade_hour_with_looks(&economy, &mut state, date, &mut ways, &mut report)
+        ck_economy::run_trade_hour_with_looks(economy, &mut state, date, ways, &mut report)
             .unwrap();
         let place = &state.places[0];
         // The peasant's trip: the trader of pop 0.
@@ -1979,6 +2176,85 @@ mod tests {
                     .find(|expedition| expedition.trader == 0)
                     .map(|expedition| expedition.plan.clone())
             })
+    }
+
+    /// What a look froze: the routes the plans it chose carry, with the kind of travel each was asked for.
+    struct Froze {
+        party: Party,
+        modes: Modes,
+        way: Way,
+        journey: Option<Journey>,
+    }
+
+    /// The screened network, recording each route frozen into a plan (the look's own choices, the way it asks for them).
+    struct Spy<'a> {
+        ways: &'a mut NetworkWays,
+        froze: Vec<Froze>,
+    }
+
+    impl Ways for Spy<'_> {
+        fn neighbours(&self, a: &str, b: &str) -> bool {
+            self.ways.neighbours(a, b)
+        }
+        fn destinations(&mut self, home: &str, party: &Party) -> Result<Vec<String>, String> {
+            self.ways.destinations(home, party)
+        }
+        fn candidates(
+            &mut self,
+            home: &str,
+            party: &Party,
+            fastest: Paces,
+            limit_hours: u64,
+        ) -> Result<Option<Vec<String>>, String> {
+            self.ways.candidates(home, party, fastest, limit_hours)
+        }
+        fn journey(
+            &mut self,
+            home: &str,
+            other: &str,
+            party: &Party,
+            modes: Modes,
+            way: Way,
+        ) -> Result<Option<Journey>, String> {
+            self.ways.journey(home, other, party, modes, way)
+        }
+        fn freeze(
+            &mut self,
+            home: &str,
+            other: &str,
+            party: &Party,
+            modes: Modes,
+            way: Way,
+        ) -> Result<Option<Journey>, String> {
+            let journey = self.ways.freeze(home, other, party, modes, way)?;
+            self.froze.push(Froze {
+                party: party.clone(),
+                modes,
+                way,
+                journey: journey.clone(),
+            });
+            Ok(journey)
+        }
+        fn clipped_hours(
+            &mut self,
+            home: &str,
+            other: &str,
+            party: &Party,
+        ) -> Result<Option<BigRational>, String> {
+            self.ways.clipped_hours(home, other, party)
+        }
+        fn farther_than(
+            &mut self,
+            home: &str,
+            other: &str,
+            party: &Party,
+            hours: &BigRational,
+        ) -> Result<bool, String> {
+            self.ways.farther_than(home, other, party, hours)
+        }
+        fn island(&self, place: &str) -> bool {
+            self.ways.island(place)
+        }
     }
 
     /// CK-434, through the real adapter: the opening's first look of the peasant of `a` finds the trip to `b` on the fixture network, makes
@@ -2035,6 +2311,15 @@ mod tests {
 
     /// The network with its bounds left out: every place is given and every producer's way is made, as the accepted code did (CK-460's
     /// reference for the cases).
+    /// The usual route's paces as the definition states them (CK-465), written out here and not taken from `Modes::usual_paces`: walking
+    /// pace, 1000, on each mode the kind of travel allows and none on the others.
+    fn explicit_paces(modes: Modes) -> Paces {
+        Paces {
+            land: if modes.land { 1000 } else { 0 },
+            water: if modes.water { 1000 } else { 0 },
+        }
+    }
+
     struct Unbounded<'a>(&'a mut NetworkWays);
 
     impl Ways for Unbounded<'_> {
@@ -2049,20 +2334,22 @@ mod tests {
             home: &str,
             other: &str,
             party: &Party,
-            paces: Paces,
+            modes: Modes,
             way: Way,
         ) -> Result<Option<Journey>, String> {
-            self.0.journey(home, other, party, paces, way)
+            self.0
+                .way(home, other, party, explicit_paces(modes), way, false)
         }
         fn freeze(
             &mut self,
             home: &str,
             other: &str,
             party: &Party,
-            paces: Paces,
+            modes: Modes,
             way: Way,
         ) -> Result<Option<Journey>, String> {
-            self.0.freeze(home, other, party, paces, way)
+            self.0
+                .way(home, other, party, explicit_paces(modes), way, true)
         }
         fn clipped_hours(
             &mut self,
@@ -2105,15 +2392,7 @@ mod tests {
             neighbours,
             radius_m: 2000,
         });
-        let mut state = ck_economy::fixtures::world(vec![
-            ck_economy::fixtures::home_place(&economy, "armagh", 4000, 4000),
-            ck_economy::fixtures::dest_place(&economy, "clogher", 8000, 1500),
-            ck_economy::fixtures::dest_place(&economy, "clones", 3000, 1500),
-            ck_economy::fixtures::home_place(&economy, "dromore", 2500, 2500),
-            ck_economy::fixtures::dest_place(&economy, "dunleer", 1000, 500),
-            ck_economy::fixtures::dest_place(&economy, "dromiskin", 5000, 1200),
-            ck_economy::fixtures::dest_place(&economy, "connor", 2000, 900),
-        ]);
+        let mut state = fixture_look_state(&economy);
         let mut date = ck_sim::Date {
             year: 768,
             month: 3,
@@ -2437,6 +2716,185 @@ mod tests {
         );
     }
 
+    /// CK-465 reviews 1 and 2, through the real adapter and a funded look on the shipped network: a trader of Cork with a wagon and a currach
+    /// (loads that do not slow, so the paces it travels at are the fastest the rules give) and a profitable trip to Naas. The look is
+    /// asked at the least whole limit at which the unscreened reference chooses a trip. The trip it chooses is read from the routes it
+    /// froze into the plan: its party and the kind of travel of each direction (here the out way on land and water and the way home
+    /// on land alone, so the two directions are different kinds). For exactly that party and those kinds the usual routes are made
+    /// independently and the plan's legs are those routes, whose clipped round trip at the fastest paces is within the limit, while the
+    /// quickest ways of the same kinds at the same paces are over it: the screen has to keep the place and the chooser has to take the
+    /// usual route. With the screens the look chooses the same trip as without; one hour less, neither does.
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "One funded look, read back leg by leg."
+    )]
+    fn a_funded_look_at_the_limit_where_the_usual_route_fits_and_the_quickest_way_does_not_chooses_the_trip_with_and_without_the_screen()
+     {
+        let (scenario, rules, states) = world();
+        let mut economy = ck_economy::fixtures::rules_with(&["covered_wagon", "currach"]);
+        economy.vehicles[0].carried_ml = Some(2_000_000);
+        economy.expedition.foot_people = 0;
+        economy.expedition.full_load_slowing_pm = 0;
+        economy.expedition.short_crew_slowing_pm = 0;
+        for item in &mut economy.goods {
+            if item.id == "barley" {
+                item.weight_g = 500;
+            }
+        }
+        let mut home = ck_economy::fixtures::home_place(&economy, "cork", 40, 40);
+        home.trade.vehicles.push(ck_economy::Vehicle {
+            number: 2,
+            kind: 1,
+            pop: u32::try_from(ck_economy::fixtures::PEASANT).unwrap(),
+            free: true,
+            materials: None,
+        });
+        let mut state = ck_economy::fixtures::world(vec![
+            home,
+            ck_economy::fixtures::dest_place(&economy, "naas", 100, 100),
+        ]);
+        state.trade.vehicles = 2;
+        let date = ck_sim::Date {
+            year: 768,
+            month: 3,
+            day: 10,
+            hour: 2,
+        };
+        let paces = ck_economy::fastest_paces(&economy);
+        assert_eq!(paces, fastest(), "the load does not slow the pair");
+        let chosen = |limit: u64, bounded: bool| {
+            looks_for(
+                &scenario,
+                &rules,
+                &states,
+                &economy,
+                &state,
+                (date, limit),
+                bounded,
+            )
+        };
+        // The least whole limit at which the reference with no screen chooses a trip, looked for from the usual round trip of the party on
+        // land and water (a window to search in, nothing is claimed of it).
+        let (mut ways, _, _) = network_ways();
+        let currach = party("currach", false);
+        let window = round_trip(&mut ways, "cork", "naas", &currach, paces).expect("a usual route");
+        let first = u64::try_from(window.floor().to_integer()).unwrap().max(1);
+        let limit = (first..first + 40)
+            .find(|limit| chosen(*limit, false).is_some())
+            .expect("the reference chooses a trip within the window");
+        // At that limit both choose, and the same trip; one hour less, neither.
+        let reference = chosen(limit, false).expect("the reference chooses the trip");
+        let screened = chosen(limit, true).expect("the look with the screens chooses the trip");
+        assert_eq!(
+            screened, reference,
+            "the same trip with and without the screen"
+        );
+        assert_eq!(reference.destination, 1);
+        assert!(chosen(limit - 1, false).is_none() && chosen(limit - 1, true).is_none());
+        // The trip's party and kinds, read from the routes the look froze into the plan (the screened look, watched).
+        let network = Arc::new(TradeNetwork {
+            scenario: scenario.clone(),
+            rules: rules.clone(),
+            neighbours: BTreeMap::new(),
+            radius_m: 2000,
+        });
+        let mut watched = NetworkWays::new(network, None);
+        watched.begin(states.clone());
+        let mut spy = Spy {
+            ways: &mut watched,
+            froze: Vec::new(),
+        };
+        let mut limited = economy.clone();
+        limited
+            .expedition
+            .limit_hours
+            .insert("peasant".to_owned(), limit);
+        let plan = look_with(&mut spy, &limited, &state, date).expect("the look chooses the trip");
+        assert_eq!(plan, reference, "the watched look is the look");
+        let frozen = |way: Way, legs: &[ck_economy::Leg]| {
+            spy.froze
+                .iter()
+                .find(|froze| {
+                    froze.way == way
+                        && froze
+                            .journey
+                            .as_ref()
+                            .is_some_and(|journey| journey.legs == legs)
+                })
+                .expect("the look froze this route for the plan")
+        };
+        let (out, back) = (frozen(Way::Out, &plan.out), frozen(Way::Back, &plan.back));
+        assert_eq!(out.party, back.party, "one party goes and returns");
+        let party = out.party.clone();
+        let at = |modes: Modes| Paces {
+            land: if modes.land { paces.land } else { 0 },
+            water: if modes.water { paces.water } else { 0 },
+        };
+        // The same party and kinds, made independently: the usual routes and the quickest ways, each way at its own kind's paces.
+        let (mut fresh, _, _) = network_ways();
+        let mut usual = BigRational::from_integer(0.into());
+        let mut quickest = BigRational::from_integer(0.into());
+        // (A way is asked for between home and the other place; the way back is the one from the other place to home.)
+        for (froze, legs) in [(out, &plan.out), (back, &plan.back)] {
+            let (from, to) = ("cork", "naas");
+            let route = fresh
+                .journey(from, to, &party, froze.modes, froze.way)
+                .unwrap()
+                .expect("the usual route of the kind");
+            let kinds = |legs: &[ck_economy::Leg]| {
+                legs.iter()
+                    .map(|leg| (leg.key, leg.mode))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(
+                kinds(&route.legs),
+                kinds(legs),
+                "the plan's {:?} legs are the usual route of its kind {:?}",
+                froze.way,
+                froze.modes
+            );
+            let hours = |legs: &[ck_economy::Leg]| {
+                legs.iter()
+                    .fold(BigRational::from_integer(0.into()), |sum, leg| {
+                        sum + leg.hours(1000)
+                    })
+            };
+            assert_eq!(
+                hours(&route.legs),
+                hours(legs),
+                "and take as long at walking pace"
+            );
+            usual += route.hours(at(froze.modes));
+            quickest += fresh
+                .way(from, to, &party, at(froze.modes), froze.way, false)
+                .unwrap()
+                .expect("a quickest way of the kind")
+                .hours(at(froze.modes));
+        }
+        let limit_hours = BigRational::from_integer(limit.into());
+        assert!(
+            usual <= limit_hours && limit_hours < quickest,
+            "the usual round trip {usual} fits {limit} h and the quickest {quickest} does not, for the party and kinds the plan was made with"
+        );
+        // The legs frozen into the plan, at the paces of the load, take no more than the limit, and more than an hour less.
+        let travel = plan
+            .out
+            .iter()
+            .chain(&plan.back)
+            .fold(BigRational::from_integer(0.into()), |hours, leg| {
+                hours + leg.hours(paces.on(leg.mode))
+            });
+        assert!(
+            travel <= limit_hours,
+            "the trip's legs take {travel} h at the paces of its load, over the limit {limit}"
+        );
+        assert!(
+            travel > BigRational::from_integer((limit - 1).into()),
+            "{travel} h is the edge of the limit {limit}"
+        );
+    }
+
     /// CK-433 spec 12 part D, through the real adapter and the look: the isle's strait is drawn 300 km across and stored 8 km long, and
     /// the isle's own water landings are shut so that the strait is its only way off (a fixture with the isle's other landings open
     /// has the trader board there instead). A trader of the isle goes to `shore` with a wagon and a currach (no one walks): the trip is
@@ -2524,7 +2982,11 @@ mod tests {
     /// hours after it, the roads' condition changing twice (at hours 18 and 30, so what an hour's cache kept must not be read after), and
     /// a digest of the economy after each day.
     fn fixture_look_trace() -> String {
-        let (scenario, rules, mut states) = world();
+        fixture_look_trace_with(false).0
+    }
+
+    /// The economy of the recorded fixture trace.
+    fn fixture_look_economy() -> ck_economy::Rules {
         let mut economy = ck_economy::fixtures::rules_with(&["hand_cart"]);
         economy.expedition.looks = true;
         economy.expedition.look_hours = 7;
@@ -2541,6 +3003,28 @@ mod tests {
                 .limit_hours
                 .insert(kind.to_owned(), limit);
         }
+        economy
+    }
+
+    /// The fixture's places.
+    fn fixture_look_state(economy: &ck_economy::Rules) -> ck_economy::EconomyState {
+        ck_economy::fixtures::world(vec![
+            ck_economy::fixtures::home_place(economy, "armagh", 4000, 4000),
+            ck_economy::fixtures::dest_place(economy, "clogher", 8000, 1500),
+            ck_economy::fixtures::dest_place(economy, "clones", 3000, 1500),
+            ck_economy::fixtures::home_place(economy, "dromore", 2500, 2500),
+            ck_economy::fixtures::dest_place(economy, "dunleer", 1000, 500),
+            ck_economy::fixtures::dest_place(economy, "dromiskin", 5000, 1200),
+            ck_economy::fixtures::dest_place(economy, "connor", 2000, 900),
+        ])
+    }
+
+    /// The same trace; with `plain` the network is a reference: built afresh each hour on that hour's states, with no screen, no kept search
+    /// and no cache from an earlier hour, so every way is the accepted complete search at walking pace on the modes it is asked for
+    /// (CK-465, the definition of the usual route).
+    fn fixture_look_trace_with(plain: bool) -> (String, ck_economy::OpeningReport) {
+        let (scenario, rules, mut states) = world();
+        let economy = fixture_look_economy();
         let neighbours = super::super::setup::trade_neighbours(&scenario);
         let network = Arc::new(TradeNetwork {
             scenario,
@@ -2548,15 +3032,7 @@ mod tests {
             neighbours,
             radius_m: 2000,
         });
-        let mut state = ck_economy::fixtures::world(vec![
-            ck_economy::fixtures::home_place(&economy, "armagh", 4000, 4000),
-            ck_economy::fixtures::dest_place(&economy, "clogher", 8000, 1500),
-            ck_economy::fixtures::dest_place(&economy, "clones", 3000, 1500),
-            ck_economy::fixtures::home_place(&economy, "dromore", 2500, 2500),
-            ck_economy::fixtures::dest_place(&economy, "dunleer", 1000, 500),
-            ck_economy::fixtures::dest_place(&economy, "dromiskin", 5000, 1200),
-            ck_economy::fixtures::dest_place(&economy, "connor", 2000, 900),
-        ]);
+        let mut state = fixture_look_state(&economy);
         let mut date = ck_sim::Date {
             year: 768,
             month: 3,
@@ -2567,7 +3043,19 @@ mod tests {
         let mut ways = NetworkWays::new(Arc::clone(&network), None);
         let mut watcher = ck_economy::LookTrace::default();
         ways.begin(states.clone());
-        ck_economy::run_opening(&economy, &mut state, start, 42, &mut ways, &mut watcher).unwrap();
+        let opening = if plain {
+            ck_economy::run_opening(
+                &economy,
+                &mut state,
+                start,
+                42,
+                &mut Unbounded(&mut ways),
+                &mut watcher,
+            )
+        } else {
+            ck_economy::run_opening(&economy, &mut state, start, 42, &mut ways, &mut watcher)
+        }
+        .unwrap();
         writeln!(
             watcher.text,
             "opening digest {:016x}",
@@ -2586,14 +3074,26 @@ mod tests {
                     way.condition = condition;
                 }
             }
-            ways.begin(states.clone());
-            ck_economy::run_trade_hour_with_looks(
-                &economy,
-                &mut state,
-                date,
-                &mut ways,
-                &mut watcher,
-            )
+            if plain {
+                let mut fresh = NetworkWays::new(Arc::clone(&network), None);
+                fresh.begin(states.clone());
+                ck_economy::run_trade_hour_with_looks(
+                    &economy,
+                    &mut state,
+                    date,
+                    &mut Unbounded(&mut fresh),
+                    &mut watcher,
+                )
+            } else {
+                ways.begin(states.clone());
+                ck_economy::run_trade_hour_with_looks(
+                    &economy,
+                    &mut state,
+                    date,
+                    &mut ways,
+                    &mut watcher,
+                )
+            }
             .unwrap();
             if date.hour == 23 {
                 writeln!(
@@ -2612,7 +3112,23 @@ mod tests {
                 date.day += 1;
             }
         }
-        watcher.text
+        (watcher.text, opening)
+    }
+
+    /// CK-465: the look trace the shipped adapter gives (the screens, the kept searches, the cache across hours) is the one a plain reference
+    /// network gives, built afresh each hour with no screen, while the roads' condition changes at hours 18 and 30.
+    #[test]
+    fn the_fixture_looks_are_those_of_a_plain_reference_network_while_the_roads_change() {
+        let (trace, opening) = fixture_look_trace_with(false);
+        let (plain_trace, plain_opening) = fixture_look_trace_with(true);
+        assert_eq!(
+            opening, plain_opening,
+            "the opening report is the one of a network with no screen, asked for the usual route at walking pace on the modes of each kind"
+        );
+        assert!(
+            trace == plain_trace,
+            "the looks and the economy's digests are those of a network with no screen and no kept search, the roads' condition changing at hours 18 and 30"
+        );
     }
 
     /// CK-455 section 1: the fixture's reference trace. CK-451 changes the opening economy and goods, so its trace is refreshed;
