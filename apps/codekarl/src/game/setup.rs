@@ -5114,7 +5114,7 @@ mod stretch_save_tests {
         assert_eq!(
             hashes::rules_hash(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"))
                 .unwrap(),
-            "c8475c97c516ee35"
+            "7259e23090595e65"
         );
         let mut save = source.simulation.save(source.identity.meta(42));
         let weather = source.weather.as_ref().unwrap();
@@ -5516,7 +5516,7 @@ mod stretch_save_tests {
                 let moved = a
                     .level_records
                     .iter()
-                    .any(|r| r.method != 1 && r.last_switch == Some((768, 11)));
+                    .any(|r| r.method != 1 && r.last_switch == Some((768, 12)));
                 if moved && b.herds.iter().all(|h| *h == 0) && a.herds.iter().any(|h| *h > 0) {
                     found.push((now.id.clone(), index));
                 }
@@ -5537,14 +5537,14 @@ mod stretch_save_tests {
             events_fixture: None,
         };
         let mut unbroken = engineered_start(&dir.0);
-        // The first 1st: save around the move. Each farm has an empty herd and a milker ready, so a profitable herding move
-        // can introduce cattle founders.
-        step_to(&mut unbroken, 11, 1, 11);
+        // November decisions apply on 1 December. Each farm has an empty herd and a milker ready, so a profitable herding
+        // move can introduce cattle founders.
+        step_to(&mut unbroken, 12, 1, 11);
         let mut checkpoints = vec![load_both_ways(
             &dir.0,
             &game,
             &unbroken,
-            "11:00 on the first 1st",
+            "11:00 on 1 December",
         )];
         for _ in 0..2 {
             unbroken.simulation.step().unwrap();
@@ -5564,7 +5564,7 @@ mod stretch_save_tests {
             &dir.0,
             &game,
             &unbroken,
-            "13:00 on the first 1st",
+            "13:00 on 1 December",
         ));
         // Both loads preserve the new method, founders, paydays and switch stamp.
         for loaded in &checkpoints[1..] {
@@ -5590,7 +5590,7 @@ mod stretch_save_tests {
                         got.buildings[*index]
                             .level_records
                             .iter()
-                            .any(|r| { r.method != 1 && r.last_switch == Some((768, 11)) })
+                            .any(|r| { r.method != 1 && r.last_switch == Some((768, 12)) })
                     );
                 }
             }
@@ -5970,7 +5970,7 @@ mod switch_replay_tests {
     }
 
     /// One fort of 400 peasants and 20 monks, with a farm of fourteen levels and holdings of four, every level at sea and no animals:
-    /// the place wants oats, so levels of both buildings move to farming from the first look, and founders arrive.
+    /// the place wants oats, so the farm can switch after its winter look while the holdings remain authored.
     fn fort(rules: &Rules) -> ck_economy::EconomyState {
         let data = ScenarioEconomy {
             horses_always: Vec::new(),
@@ -6304,9 +6304,30 @@ mod switch_replay_tests {
         assert!(moves.len() >= 5, "{moves:?}");
         let years: std::collections::BTreeSet<_> = moves.iter().map(|m| m.0.year).collect();
         assert!(years.len() >= 2, "{years:?}");
-        // Both productive buildings moved levels, so the compare tells them apart.
+        // Holdings do not look until the church system exists; only the farm moves.
         let buildings: std::collections::BTreeSet<_> = moves.iter().map(|m| m.1).collect();
-        assert_eq!(buildings.len(), 2, "{moves:?}");
+        let place = &unbroken.state().economy.places[0];
+        let farm = place
+            .buildings
+            .iter()
+            .position(|building| building.kind == "farm")
+            .unwrap();
+        let holdings = place
+            .buildings
+            .iter()
+            .find(|building| building.kind == "holdings")
+            .unwrap();
+        assert_eq!(
+            buildings,
+            std::collections::BTreeSet::from([farm]),
+            "{moves:?}"
+        );
+        assert!(
+            holdings
+                .level_records
+                .iter()
+                .all(|record| record.method == 1)
+        );
         // Each loaded game holds the unbroken game's levels (method and lock) at the end, as the compare each tick implies.
         for branch in &branches {
             assert_eq!(methods(branch.started.state()), methods(unbroken.state()));

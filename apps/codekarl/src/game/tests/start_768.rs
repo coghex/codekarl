@@ -1721,7 +1721,7 @@ fn ck467_accepted_seed_768_reference() {
                 0xecd0_e4a3_8f69_c932,
                 2_130_427,
                 0xd88c_5f78_4abd_637d,
-                0xda13_6ba5_e2bf_41fd,
+                0xfa86_2961_405e_ad70,
             )
         };
         assert_eq!(
