@@ -1266,16 +1266,19 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
     neighbours, that no plan is **proved** unable to reach within the trader's limit: a place is left out only when a lower bound on the
     clipped hours of its two ways (the noon wait counted as nothing, so the bound holds whether or not the limit counts it), at paces no
     faster than the fastest any plan gets (`fastest_paces`: the greatest base pace of a land vehicle, a walker or a driven species on land,
-    and walking pace on water), is over the limit. The bound is made of the network's own charged hours, never of map distances (a strait's
+    and walking pace on water), is over the limit. The bound is on every route between the two places, so it holds for the **usual route**
+    (below, CK-465) of any kind of travel, which is the one a plan is worked on. The bound is made of the network's own charged hours, never of map distances (a strait's
     charged length is not tied to its drawn span): the quickest time at the fastest paces to a node a transition touching the disc of the
     place leaves, less what the clipper can remove at home's end, and the way back by the triangle inequality on the reverse search. The
     clipper removes the part of each way within the visiting radius of its first place and the part after the first point within the
     radius of its last, so the bound allows for a prefix that winds in the departure disc, a landing or boarding outside the kept part, the
     row-specific radii and a departure sample at or outside its disc (the proof is in `trade_bounds`). The searches are one forward and one
-    reverse single-source search from home for each effective profile (the party's profile with every speed scaled by the pace, rounded
-    down, at least 1, rule 6), stopped at a frontier: a kept search records how far it reaches, and a request for a place it does not
+    reverse single-source search from home for each **kind of travel** (CK-465): the party's profile (and whether it is a boat alone) with the
+    modes its shape allows in that direction (land, water or both, fixed by the plan's shape before any load is known), every allowed mode
+    at pace 1000, so the profile's own speeds; the **usual route** to a place is the clipped quickest way of its kind of travel, the same
+    whatever the load, stopped at a frontier: a kept search records how far it reaches, and a request for a place it does not
     reach grows it, never reading it as "not reachable", so a way is always the one a complete search gives. They are shared by every
-    trader with the same effective profile and kept while the network, the rules and every stretch's state are unchanged; the
+    trader with the same kind of travel and kept while the network, the rules and every stretch's state are unchanged; the
     application's `trade_ways` makes the reverse search by turning every transition of the forward search round, with the same
     exact-time order and fixed tie order, so the way home is reckoned in its own direction and a place's time home is the time a forward
     search from it takes (a test). A look whose screen leaves no place keeps its reason: "no destination" when the network reaches no
@@ -1293,11 +1296,11 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
     are found by a fixed point (11d.2 rule 4): the supplies for the bare trip, then the trip's duration with those aboard and the
     supplies that needs (food for every noon it eats at, the cheapest food for its hunger at home prices, and each vehicle's wear), until
     what is needed is no more than what is aboard, at most eight times; the quantity dispatched is that last one and every check uses it:
-    both ways' itineraries (each searched at the pace its first leg's load gives, each leg timed at its own mode's pace), the arrival hour and
+    both ways' itineraries (the usual route of the plan's kind of travel, never searched again for a load: each leg is timed at the pace the load gives on its own mode, and a load that cannot be carried on a mode the route has a leg of leaves the plan without a way, never moved to the route of another kind), the arrival hour and
     the noon cut-off (arriving at 12:00 waits for the next day's noon), the round-trip limit (the clipped way out, the wait, the clipped way
     back), and weight and space on every leg. The exchange at the destination is worked forward on a copy of the place (the real exchange
     with the trader as its visitor), and when several goods are wanted the worth received is divided among them in the ratio of their
-    deficits and the exchange worked again; the way back is searched at the pace of what it really carries. People are the trader's own
+    deficits and the exchange worked again; the way back is the usual route home of its kind, timed at the pace of what it really carries. People are the trader's own
     first, the rest hired from the cheapest pop with enough at home at the wage the job would pay.
   - **The gain and the choice (items 7, 8, 10; rule 13).** The gain is the worth at home of what it receives less the worth at home of what
     it gives up (swapped, given away or thrown away; cargo that comes back counts for nothing) less the running cost (the supplies at
