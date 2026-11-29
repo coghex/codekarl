@@ -1374,7 +1374,13 @@ mod tests {
             1,
         )
         .expect("the non-starving herd fixture starts with its authored levels");
-        assert!(report.is_empty(), "{report:?}");
+        assert_eq!(
+            report,
+            [
+                "herd_fixture holdings: sheep without shearers: no unit left",
+                "herd_fixture farm: sheep without shearers: no unit left",
+            ]
+        );
         let output = simulate(
             &rules,
             state,

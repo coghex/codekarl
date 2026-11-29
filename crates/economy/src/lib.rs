@@ -2503,7 +2503,7 @@ fn starting_state_with_payday(
                 })
                 .map(str::to_owned)
                 .collect::<std::collections::BTreeSet<_>>();
-            let assignment = assign_building_levels_with_budget(
+            let mut assignment = assign_building_levels_with_budget(
                 rules,
                 building,
                 wanted,
@@ -2517,6 +2517,43 @@ fn starting_state_with_payday(
                 reserved_horse,
                 Some(&excluded_species),
             )?;
+            let herds = opening_herds(
+                rules,
+                &assignment.method_levels,
+                building,
+                &assignment.herd_grazing_sums,
+                seed,
+                &location.id,
+                noble.map_or(0, |n| n.people),
+                if uses_herding_methods && kind == "demesne" {
+                    reserved_horse.is_some()
+                } else {
+                    data.horses_always.contains(&location.id)
+                },
+            )?;
+            let sheep = rules
+                .herd_species
+                .iter()
+                .position(|species| species.animal == "sheep")
+                .is_some_and(|index| herds[index] > 0);
+            place_opening_shearing(
+                rules,
+                building,
+                &mut assignment,
+                wanted.saturating_mul(5),
+                sheep,
+            )?;
+            let has_shearer = building
+                .methods
+                .iter()
+                .position(|method| method.id == "shearing")
+                .is_some_and(|index| assignment.method_levels[index] > 0);
+            if sheep && !has_shearer {
+                report.push(format!(
+                    "{} {kind}: sheep without shearers: no unit left",
+                    location.id
+                ));
+            }
             let actual = assignment.method_levels.iter().sum();
             if assignment.used_units < wanted.saturating_mul(5) {
                 let reason = if assignment.cut_for_room == Some(false) {
@@ -2546,20 +2583,6 @@ fn starting_state_with_payday(
                     problem: "annual supply overflow".to_owned(),
                 })?;
             }
-            let herds = opening_herds(
-                rules,
-                &assignment.method_levels,
-                building,
-                &assignment.herd_grazing_sums,
-                seed,
-                &location.id,
-                noble.map_or(0, |n| n.people),
-                if uses_herding_methods && kind == "demesne" {
-                    reserved_horse.is_some()
-                } else {
-                    data.horses_always.contains(&location.id)
-                },
-            )?;
             if kind == "demesne"
                 && data.horses_always.contains(&location.id)
                 && rules
@@ -2721,6 +2744,7 @@ fn starting_state_with_payday(
             });
         }
         fill_starting_employment(rules, &mut pops, &mut buildings);
+        report_unstaffed_shearers(rules, &location.id, &buildings, &mut report);
         seed_unpaid_work(
             rules,
             &pops,
@@ -3082,6 +3106,87 @@ struct BuildingAssignment {
     /// Why the building's levels were cut, when they were: no method had room (`Some(true)`), or a method had room and none
     /// served food or an unmet need (`Some(false)`).
     cut_for_room: Option<bool>,
+}
+
+fn report_unstaffed_shearers(
+    rules: &Rules,
+    place: &str,
+    buildings: &[BuildingState],
+    report: &mut Vec<String>,
+) {
+    for building in buildings {
+        let Some(definition) = rules
+            .buildings
+            .iter()
+            .find(|definition| definition.id == building.kind)
+        else {
+            continue;
+        };
+        for record in &building.level_records {
+            let method = &definition.methods[record.method as usize];
+            if method.id != "shearing" {
+                continue;
+            }
+            let Some(producer) = &method.producer else {
+                continue;
+            };
+            let staffed = building
+                .employment
+                .iter()
+                .any(|entry| entry.jobs.get(producer).copied().unwrap_or(0) > 0);
+            if !staffed {
+                report.push(format!(
+                    "{place} {} level {}: shearers not staffed",
+                    building.kind, record.number
+                ));
+            }
+        }
+    }
+}
+
+/// Add the non-food processor only after the allocator has made every food pick.
+fn place_opening_shearing(
+    rules: &Rules,
+    building: &BuildingType,
+    assignment: &mut BuildingAssignment,
+    capacity: u32,
+    has_sheep: bool,
+) -> Result<(), DataError> {
+    if !has_sheep {
+        return Ok(());
+    }
+    let Some(index) = building
+        .methods
+        .iter()
+        .position(|method| method.id == "shearing")
+    else {
+        return Ok(());
+    };
+    let method = &building.methods[index];
+    if assignment.method_levels[index] != 0
+        || capacity.saturating_sub(assignment.used_units) < method.size_units
+    {
+        return Ok(());
+    }
+    assignment.used_units = assignment
+        .used_units
+        .checked_add(method.size_units)
+        .ok_or_else(|| missing_data("projection.shearing".into(), "unit count overflow"))?;
+    assignment.method_levels[index] = 1;
+    assignment.level_records.push(LevelRecord {
+        paused: false,
+        number: u32::try_from(assignment.level_records.len())
+            .map_err(|_| missing_data("projection.shearing".into(), "level count overflow"))?,
+        method: u32::try_from(index)
+            .map_err(|_| missing_data("projection.shearing".into(), "method index overflow"))?,
+        ground: None,
+        paydays: MATURE_PAYDAYS,
+        unpaid_work: seasonal_accounts(rules, building, method),
+        last_switch: None,
+    });
+    (assignment.method_suitability, assignment.herd_grazing_sums) =
+        derive_level_sums(rules, building, &assignment.level_records)?;
+    Ok(())
 }
 
 /// The methods of `building` that have room for one more level, each with what that level makes.
@@ -23357,6 +23462,567 @@ pub(crate) mod tests {
         grazing[cattle] = 2000;
         let herds = opening_herds(&rules, &levels, farm, &grazing, 1, "fixture", 0, false).unwrap();
         assert_eq!(herds[cattle], 33);
+    }
+
+    #[test]
+    fn opening_shearer_uses_only_units_left_after_all_food_picks() {
+        let rules = shipped_rules();
+        let farm = rules
+            .buildings
+            .iter()
+            .find(|building| building.id == "farm")
+            .unwrap();
+        let index = |id: &str| {
+            farm.methods
+                .iter()
+                .position(|method| method.id == id)
+                .unwrap()
+        };
+        let sheep = farm
+            .methods
+            .iter()
+            .position(|method| method.herding.as_deref() == Some("sheep"))
+            .unwrap();
+        let food = [sheep, index("butchering"), index("milking")];
+        let mut levels = vec![0; farm.methods.len()];
+        let records = food
+            .iter()
+            .enumerate()
+            .map(|(number, &method)| {
+                levels[method] += 1;
+                level(
+                    u32::try_from(number).unwrap(),
+                    u32::try_from(method).unwrap(),
+                    farm.methods[method].herding.as_ref().map(|_| "pasture"),
+                    MATURE_PAYDAYS,
+                )
+            })
+            .collect::<Vec<_>>();
+        let used = food
+            .iter()
+            .map(|&method| farm.methods[method].size_units)
+            .sum::<u32>();
+        let assignment = || BuildingAssignment {
+            method_levels: levels.clone(),
+            level_records: records.clone(),
+            method_suitability: vec![vec![0; rules.goods.len()]; farm.methods.len()],
+            herd_grazing_sums: vec![0; rules.herd_species.len()],
+            used_land: 0,
+            used_sea: 0,
+            used_units: used,
+            output: BTreeMap::new(),
+            cut_for_room: Some(false),
+        };
+        let mut no_room = assignment();
+        place_opening_shearing(&rules, farm, &mut no_room, used, true).unwrap();
+        assert_eq!(no_room.level_records, records);
+        assert_eq!(no_room.used_units, used);
+        let mut one_unit = assignment();
+        place_opening_shearing(&rules, farm, &mut one_unit, used + 1, true).unwrap();
+        assert_eq!(&one_unit.level_records[..records.len()], &records);
+        assert_eq!(one_unit.method_levels[index("shearing")], 1);
+        assert_eq!(one_unit.used_units, used + 1);
+        place_opening_shearing(&rules, farm, &mut one_unit, used + 2, true).unwrap();
+        assert_eq!(one_unit.method_levels[index("shearing")], 1);
+        let mut two_flocks = assignment();
+        let mut another = two_flocks.level_records[0].clone();
+        another.number = u32::try_from(two_flocks.level_records.len()).unwrap();
+        two_flocks.level_records.push(another);
+        two_flocks.method_levels[sheep] += 1;
+        two_flocks.used_units += farm.methods[sheep].size_units;
+        let capacity = two_flocks.used_units + 2;
+        place_opening_shearing(&rules, farm, &mut two_flocks, capacity, true).unwrap();
+        assert_eq!(two_flocks.method_levels[index("shearing")], 1);
+        assert_eq!(two_flocks.used_units, capacity - 1);
+    }
+
+    #[test]
+    fn opening_shearing_uses_the_shared_pool_and_reports_only_an_empty_pool() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let def = rules
+            .buildings
+            .iter()
+            .find(|building| building.id == "farm")
+            .unwrap();
+        let sheep = def
+            .methods
+            .iter()
+            .position(|method| method.herding.as_deref() == Some("sheep"))
+            .unwrap();
+        let shearing = def
+            .methods
+            .iter()
+            .position(|method| method.id == "shearing")
+            .unwrap();
+        let building = &mut state.places[0].buildings[0];
+        building.level_records = vec![
+            level(
+                0,
+                u32::try_from(sheep).unwrap(),
+                Some("pasture"),
+                MATURE_PAYDAYS,
+            ),
+            level(1, u32::try_from(shearing).unwrap(), None, MATURE_PAYDAYS),
+        ];
+        building.levels = 2;
+        building.method_levels.fill(0);
+        building.method_levels[sheep] = 1;
+        building.method_levels[shearing] = 1;
+        for entry in &mut building.employment {
+            *entry = Employment::default();
+        }
+        building.employment[0] = Employment {
+            workers: 3,
+            jobs: BTreeMap::from([("peasant_labour".into(), 3)]),
+        };
+        let pools = building_job_pools(def, &building.method_levels).unwrap();
+        let pool = pools
+            .iter()
+            .position(|pool| pool.job.id == "peasant_labour")
+            .unwrap();
+        assert_eq!(pools[pool].places, 4);
+        let staffed = pool_staffing(
+            &pools,
+            &building.employment,
+            &vec![0; building.employment.len()],
+            30,
+        )
+        .unwrap();
+        assert_eq!(staffed[pool], 90);
+        let attribution =
+            attributed_job_days(def, building, &pools, &staffed, "peasant_labour").unwrap();
+        assert_eq!(
+            attribution[1],
+            num_rational::BigRational::from_integer(45.into())
+        );
+        let mut report = Vec::new();
+        report_unstaffed_shearers(
+            &rules,
+            "fixture",
+            std::slice::from_ref(building),
+            &mut report,
+        );
+        assert!(report.is_empty());
+        building.employment[0] = Employment::default();
+        report_unstaffed_shearers(
+            &rules,
+            "fixture",
+            std::slice::from_ref(building),
+            &mut report,
+        );
+        assert_eq!(report, ["fixture farm level 1: shearers not staffed"]);
+    }
+
+    fn october_sheep_opening(
+        workers: u64,
+        include_shearing: bool,
+        fill_food: bool,
+    ) -> (Rules, EconomyState, Vec<String>) {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        if workers == 1 {
+            rules
+                .pop_types
+                .iter_mut()
+                .find(|pop| pop.id == "peasant")
+                .unwrap()
+                .dependent_pm = 1000;
+        }
+        rules.herd_start_share = [1, 1];
+        rules.herd_opening.keep_pm = 1000;
+        rules.herd_opening.spread = [1000, 1000];
+        let sheep = rules
+            .herd_species
+            .iter_mut()
+            .find(|species| species.animal == "sheep")
+            .unwrap();
+        sheep.births_pm_year = 0;
+        sheep.deaths_pm_year = 0;
+        let farm = rules
+            .buildings
+            .iter_mut()
+            .find(|building| building.id == "farm")
+            .unwrap();
+        farm.herds.get_mut("sheep").unwrap().maximum = 100;
+        farm.methods.retain(|method| {
+            method.herding.as_deref() == Some("sheep")
+                || ["butchering", "milking", "shearing"].contains(&method.id.as_str())
+        });
+        if !include_shearing {
+            farm.methods.retain(|method| method.id != "shearing");
+        }
+        if fill_food {
+            let mut food = farm
+                .methods
+                .iter()
+                .find(|method| method.herding.as_deref() == Some("sheep"))
+                .unwrap()
+                .clone();
+            food.id = "last_food".into();
+            food.herding = None;
+            food.herding_terrain.clear();
+            food.herding_land_size = None;
+            food.resource = "none".into();
+            food.size_units = 1;
+            food.annual_output = BTreeMap::from([("oats".into(), 1)]);
+            food.score_share_pm = BTreeMap::from([("oats".into(), 1000)]);
+            food.serves = "food".into();
+            farm.methods.push(food);
+        }
+        let mut data = tiny_start_data();
+        let defaults = data
+            .defaults
+            .get_mut("ringfort")
+            .unwrap()
+            .get_mut("1")
+            .unwrap();
+        defaults.peasants = workers;
+        defaults.storehouse_levels = 0;
+        defaults.pop_stock.clear();
+        defaults.building_stock.clear();
+        let location = StartLocation {
+            id: "fort".into(),
+            kind: "ringfort".into(),
+            size: 1,
+            land: LandCounts {
+                land_cells: BTreeMap::from([("pasture".into(), 2)]),
+                fertility_pm: BTreeMap::from([("pasture".into(), 2000)]),
+                fertile_cells: 2,
+                fertile_cells_by_terrain: BTreeMap::from([("pasture".into(), 2)]),
+                sea: 0,
+            },
+        };
+        let (state, report) = starting_state_at_seed(
+            &rules,
+            &data,
+            &[location],
+            Date {
+                year: 768,
+                month: 10,
+                day: 9,
+                hour: 0,
+            },
+            42,
+        )
+        .unwrap();
+        (rules, state, report)
+    }
+
+    #[test]
+    fn october_opening_seeds_fleece_and_first_july_clips_it() {
+        let (rules, mut state, _) = october_sheep_opening(100, true, false);
+        let sheep = rules
+            .herd_species
+            .iter()
+            .position(|species| species.animal == "sheep")
+            .unwrap();
+        let wool = rules
+            .goods
+            .iter()
+            .position(|good| good.id == "wool")
+            .unwrap();
+        let farm = &state.places[0].buildings[0];
+        assert_eq!(farm.herds[sheep], 100);
+        assert_eq!(farm.recipe_state.fleece["sheep"], 300_000);
+        let definition = rules
+            .buildings
+            .iter()
+            .find(|building| building.id == "farm")
+            .unwrap();
+        let shearing = definition
+            .methods
+            .iter()
+            .position(|method| method.id == "shearing")
+            .unwrap();
+        assert_eq!(farm.method_levels[shearing], 1);
+        for (year, month) in [
+            (768, 11),
+            (768, 12),
+            (769, 1),
+            (769, 2),
+            (769, 3),
+            (769, 4),
+            (769, 5),
+            (769, 6),
+            (769, 7),
+        ] {
+            run_monthly_production(
+                &rules,
+                &mut state,
+                Date {
+                    year,
+                    month,
+                    day: 1,
+                    hour: 12,
+                },
+            )
+            .unwrap();
+        }
+        let farm = &state.places[0].buildings[0];
+        assert_eq!(farm.last_made[wool], 150);
+        assert_eq!(
+            farm.recipe_state.fleece.get("sheep").copied().unwrap_or(0),
+            0
+        );
+    }
+
+    #[test]
+    fn opening_shearing_leaves_the_full_food_pick_sequence_unchanged() {
+        let (with_rules, with, _) = october_sheep_opening(100, true, false);
+        let (without_rules, without, _) = october_sheep_opening(100, false, false);
+        let names = |rules: &Rules, state: &EconomyState| {
+            let farm = &state.places[0].buildings[0];
+            let definition = rules
+                .buildings
+                .iter()
+                .find(|building| building.id == "farm")
+                .unwrap();
+            farm.level_records
+                .iter()
+                .filter_map(|record| {
+                    let id = &definition.methods[record.method as usize].id;
+                    (id != "shearing").then(|| id.clone())
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&with_rules, &with), names(&without_rules, &without));
+        assert_eq!(
+            with.places[0].buildings[0].units,
+            without.places[0].buildings[0].units + 1
+        );
+        assert_eq!(
+            with.places[0].prepared_m2,
+            without.places[0].prepared_m2
+                + u64::try_from(with_rules.footprint_m2_per_unit["farm"]).unwrap()
+        );
+    }
+
+    #[test]
+    fn the_last_food_pick_takes_priority_over_shearing() {
+        let (with_rules, with, report) = october_sheep_opening(100, true, true);
+        let (without_rules, without, _) = october_sheep_opening(100, false, true);
+        let names = |rules: &Rules, state: &EconomyState| {
+            let farm = &state.places[0].buildings[0];
+            let def = rules
+                .buildings
+                .iter()
+                .find(|building| building.id == "farm")
+                .unwrap();
+            farm.level_records
+                .iter()
+                .map(|record| def.methods[record.method as usize].id.clone())
+                .collect::<Vec<_>>()
+        };
+        let food = names(&with_rules, &with);
+        assert_eq!(food, names(&without_rules, &without));
+        assert_eq!(food.last().map(String::as_str), Some("last_food"));
+        assert!(!food.iter().any(|method| method == "shearing"));
+        assert_eq!(with.places[0].buildings[0].units, 5);
+        assert!(
+            report
+                .iter()
+                .any(|line| line == "fort farm: sheep without shearers: no unit left")
+        );
+    }
+
+    #[test]
+    fn october_opening_reports_a_shearing_pool_with_no_workers() {
+        let (rules, state, report) = october_sheep_opening(1, true, false);
+        let definition = rules
+            .buildings
+            .iter()
+            .find(|building| building.id == "farm")
+            .unwrap();
+        let shearing = definition
+            .methods
+            .iter()
+            .position(|method| method.id == "shearing")
+            .unwrap();
+        let farm = &state.places[0].buildings[0];
+        assert_eq!(farm.method_levels[shearing], 1);
+        assert!(
+            farm.employment.iter().all(|entry| entry
+                .jobs
+                .get("peasant_labour")
+                .copied()
+                .unwrap_or(0)
+                == 0)
+        );
+        assert!(
+            report
+                .iter()
+                .any(|line| line.starts_with("fort farm level ")
+                    && line.ends_with("shearers not staffed"))
+        );
+    }
+
+    #[test]
+    fn a_dedicated_shearing_job_leaves_its_unfilled_place_vacant() {
+        let (mut rules, state, _) = october_sheep_opening(100, true, false);
+        let definition = rules
+            .buildings
+            .iter_mut()
+            .find(|building| building.id == "farm")
+            .unwrap();
+        let shearing = definition
+            .methods
+            .iter()
+            .position(|method| method.id == "shearing")
+            .unwrap();
+        definition.methods[shearing].producer = Some("shearers".into());
+        definition.methods[shearing].jobs[0].id = "shearers".into();
+        let mut building = state.places[0].buildings[0].clone();
+        building.level_records = vec![level(
+            0,
+            u32::try_from(shearing).unwrap(),
+            None,
+            MATURE_PAYDAYS,
+        )];
+        building.method_levels.fill(0);
+        building.method_levels[shearing] = 1;
+        building.levels = 1;
+        building.employment = vec![Employment::default()];
+        let mut pop = state.places[0].pops[0].clone();
+        pop.workers = 1;
+        pop.employment = vec![Employment::default()];
+        let mut pops = vec![pop];
+        let mut buildings = vec![building];
+        fill_starting_employment(&rules, &mut pops, &mut buildings);
+        assert_eq!(buildings[0].employment[0].jobs.get("shearers"), Some(&1));
+        let definition = rules
+            .buildings
+            .iter()
+            .find(|building| building.id == "farm")
+            .unwrap();
+        let pools = building_job_pools(definition, &buildings[0].method_levels).unwrap();
+        assert_eq!(
+            pools
+                .iter()
+                .find(|pool| pool.job.id == "shearers")
+                .unwrap()
+                .places,
+            2
+        );
+        let mut report = Vec::new();
+        report_unstaffed_shearers(&rules, "fort", &buildings, &mut report);
+        assert!(report.is_empty());
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Both openings share the complete noble-seat fixture and compare its actual household."
+    )]
+    fn noble_household_sizing_counts_the_added_shearing_places() {
+        let open = |include_shearing: bool| {
+            let mut rules = shipped_rules();
+            flatten_pasture(&mut rules);
+            rules.herd_start_share = [1, 1];
+            rules.herd_opening.keep_pm = 1000;
+            rules.herd_opening.spread = [1000, 1000];
+            let def = rules
+                .buildings
+                .iter_mut()
+                .find(|building| building.id == "demesne")
+                .unwrap();
+            def.herds.get_mut("sheep").unwrap().maximum = 100;
+            def.methods.retain(|method| {
+                method.herding.as_deref() == Some("sheep")
+                    || ["butchering", "milking", "shearing"].contains(&method.id.as_str())
+            });
+            if !include_shearing {
+                def.methods.retain(|method| method.id != "shearing");
+            }
+            let mut data = tiny_start_data();
+            let defaults = data
+                .defaults
+                .get_mut("ringfort")
+                .unwrap()
+                .get_mut("1")
+                .unwrap();
+            defaults.peasants = 100;
+            defaults.farm_levels = 0;
+            defaults.storehouse_levels = 0;
+            defaults.pop_stock.clear();
+            defaults.building_stock.clear();
+            data.nobles.insert(
+                "fort".into(),
+                NobleStart {
+                    culture: "connachta".into(),
+                    religion: "christianity".into(),
+                    people: 20,
+                    demesne_levels: 1,
+                },
+            );
+            let location = StartLocation {
+                id: "fort".into(),
+                kind: "ringfort".into(),
+                size: 1,
+                land: LandCounts {
+                    land_cells: BTreeMap::from([("pasture".into(), 2)]),
+                    fertility_pm: BTreeMap::from([("pasture".into(), 2000)]),
+                    fertile_cells: 2,
+                    fertile_cells_by_terrain: BTreeMap::from([("pasture".into(), 2)]),
+                    sea: 0,
+                },
+            };
+            let (state, _) = starting_state_at_seed(
+                &rules,
+                &data,
+                &[location],
+                Date {
+                    year: 768,
+                    month: 10,
+                    day: 9,
+                    hour: 0,
+                },
+                42,
+            )
+            .unwrap();
+            (rules, state)
+        };
+        let (with_rules, with) = open(true);
+        let (without_rules, without) = open(false);
+        let jobs = |rules: &Rules, state: &EconomyState| {
+            let building = state.places[0]
+                .buildings
+                .iter()
+                .find(|building| building.kind == "demesne")
+                .unwrap();
+            let def = rules
+                .buildings
+                .iter()
+                .find(|def| def.id == "demesne")
+                .unwrap();
+            def.methods
+                .iter()
+                .zip(&building.method_levels)
+                .map(|(method, count)| {
+                    u64::from(*count)
+                        * method
+                            .jobs
+                            .iter()
+                            .filter(|job| !job.manager)
+                            .map(|job| u64::from(job.places))
+                            .sum::<u64>()
+                })
+                .sum::<u64>()
+        };
+        let with_jobs = jobs(&with_rules, &with);
+        let without_jobs = jobs(&without_rules, &without);
+        assert_eq!(with_jobs, without_jobs + 2);
+        let labourers = |state: &EconomyState| {
+            state.places[0]
+                .pops
+                .iter()
+                .filter(|pop| pop.kind == "labourer")
+                .map(|pop| pop.workers)
+                .sum::<u64>()
+        };
+        assert_eq!(labourers(&with), with_jobs);
+        assert_eq!(labourers(&without), without_jobs);
     }
 
     #[test]

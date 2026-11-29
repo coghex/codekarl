@@ -290,7 +290,10 @@ fn a_noble_house_starts_with_its_pop_a_demesne_and_labourers_on_the_demesne_leve
     let rules = rules();
     let data = start_data(Some(house("dal_riatan", 40, 2)), 0, 0, 0);
     let (state, report) = start(&rules, &data, pasture(40, 600)).unwrap();
-    assert!(report.is_empty(), "{report:?}");
+    assert_eq!(
+        report,
+        ["fort demesne: sheep without shearers: no unit left"]
+    );
     let place = &state.places[0];
 
     let nobles = &place.pops[kind_index(place, "noble")];
@@ -638,7 +641,10 @@ fn the_start_household_joins_the_places_existing_labourer_pop_as_one_cohort() {
     // 20 labourers already live here: 12 workers and 8 dependents. They are not the demesne's.
     let data = start_data(Some(house("ulaid", 40, 2)), 20, 1, 0);
     let (state, report) = start(&rules, &data, pasture(40, 600)).unwrap();
-    assert!(report.is_empty(), "{report:?}");
+    assert_eq!(
+        report,
+        ["fort demesne: sheep without shearers: no unit left"]
+    );
     let place = &state.places[0];
     let cohorts = place
         .pops
