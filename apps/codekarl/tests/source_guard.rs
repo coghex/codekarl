@@ -88,10 +88,16 @@ fn no_source_names_a_gpu_crate_except_the_backend_modules() {
 // CK-132: every process and anonymous-pipe creation is covered by the executable's spawn guard
 // ---------------------------------------------------------------------------------------------
 
-const SPAWN_GUARD_FILES: [&str; 7] = [
+const SPAWN_GUARD_FILES: [&str; 12] = [
     "src/boundary.rs",
     "src/signals.rs",
     "src/vulkan/tests.rs",
+    // CK-479: the other tests of the executable that create a process, so that none forks while a test holds a descriptor of a lock.
+    "src/game/history.rs",
+    "src/theme.rs",
+    "src/ui_link/group_tests.rs",
+    "src/ui_link/location_tests/characters.rs",
+    "src/vulkan/quad_tests.rs",
     "tests/supervisor/mod.rs",
     "tests/common/mod.rs",
     "tests/runtime.rs",

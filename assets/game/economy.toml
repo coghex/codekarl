@@ -884,7 +884,9 @@ rest_hours = 12
 visit_radius_m = 2000
 foot_people = 4
 year_hours = 8760
-limit_hours = { peasant = 168, labourer = 168, monk = 720, noble = 720 }
+# The travel limit of a round trip, the clipped way out plus the clipped way back, the wait for the noon exchange not counted (CK-461): a day each
+# way for peasants and labourers, three days each way for monks and nobles (the owner's r176 to r178).
+limit_hours = { peasant = 48, labourer = 48, monk = 144, noble = 144 }
 
 # The opening (CK-434, trade spec section 10; every number a placeholder the owner tunes, r22). Each pop is given, free, a seeded share
 # (500 to 1000 per-mille) of 30 days of its 240-day target of each good it wants that its place does not make and another does, times

@@ -216,8 +216,8 @@ fn goods_the_place_does_not_make_come_by_the_nearness_of_a_producer_and_an_unrea
         .both("home", "far", 100);
     let seed = 42;
     let report = run_opening(&rules, &mut state, start(), seed, &mut net, &mut ()).unwrap();
-    // The peasant (limit 168) is given fish by the producer 12 hours away; the monk (limit 720) by the nearest of the two, also 12.
-    let limits = [(PEASANT, 168_u64), (MONK, 720)];
+    // The peasant (limit 48) is given fish by the producer 12 hours away; the monk (limit 144) by the nearest of the two, also 12.
+    let limits = [(PEASANT, 48_u64), (MONK, 144)];
     for (pop, limit) in limits {
         let share = rules.expedition.opening.share_pm[0]
             + herd_draw(seed, &["home", &pop.to_string(), "opening-share", "fish"])
@@ -257,9 +257,9 @@ fn a_producer_too_far_for_a_pop_gives_it_nothing_while_a_pop_with_a_longer_limit
         settle_the_rest(&rules, item, &["fish"]);
     }
     let mut state = world(vec![home, far]);
-    let mut net = Net::default().both("home", "far", 90);
+    let mut net = Net::default().both("home", "far", 40);
     run_opening(&rules, &mut state, start(), 7, &mut net, &mut ()).unwrap();
-    // 90 hours is past half the peasant's 168-hour limit (84) and well within half the monk's 720.
+    // 40 hours is past half the peasant's 48-hour limit (24) and well within half the monk's 144 (72).
     assert_eq!(given(&state, 0, PEASANT, "fish", &rules), 0);
     assert!(given(&state, 0, MONK, "fish", &rules) > 0);
 }
@@ -735,7 +735,7 @@ fn a_save_before_the_first_tick_advanced_past_the_first_noon_equals_the_unbroken
         goods
     };
     let before = totals(&state);
-    let mut net = Net::default().both("home", "dest", 30);
+    let mut net = Net::default().both("home", "dest", 12);
     let report = run_opening(&rules, &mut state, start(), 5, &mut net, &mut ()).unwrap();
     assert!(report.looks.jobs >= 1);
     // Nothing is made or lost by the opening but what it gave and what the hours already travelled ate and wore: goods that are neither
@@ -788,12 +788,12 @@ fn the_grant_follows_the_clipped_hours_where_they_cross_half_the_limit_and_the_c
         let mut state = world(vec![home, far]);
         let mut net = Net {
             clip,
-            ..Net::default().both("home", "far", 84)
+            ..Net::default().both("home", "far", 24)
         };
         run_opening(&rules, &mut state, start(), 7, &mut net, &mut ()).unwrap();
         given(&state, 0, PEASANT, "fish", &rules)
     };
-    // 84 hours centre to centre is half the peasant's 168-hour limit: nothing. Clipped by 2 hours it is 82, and the grant is made.
+    // 24 hours centre to centre is half the peasant's 48-hour limit: nothing. Clipped by 2 hours it is 22, and the grant is made.
     assert_eq!(build(0), 0);
     assert!(build(2) > 0);
 }
@@ -838,10 +838,10 @@ fn a_producer_that_overtakes_an_earlier_one_after_clipping_is_the_nearest() {
         settle_the_rest(&rules, item, &["fish"]);
     }
     let mut state = world(vec![home, first, second]);
-    // `first` is 85 hours centre to centre and stays 85 (past half the limit: nothing); `second` is 88 and clips to 80.
+    // `first` is 25 hours centre to centre and stays 25 (past half the limit: nothing); `second` is 28 and clips to 20.
     let mut net = Net::default()
-        .both("home", "first", 85)
-        .both("home", "second", 88);
+        .both("home", "first", 25)
+        .both("home", "second", 28);
     net.clips.insert("second".to_owned(), 8);
     let seed = 42;
     run_opening(&rules, &mut state, start(), seed, &mut net, &mut ()).unwrap();
@@ -853,7 +853,7 @@ fn a_producer_that_overtakes_an_earlier_one_after_clipping_is_the_nearest() {
     let target = u128::from(target(&rules, &state.places[0], PEASANT, "fish"));
     assert_eq!(
         given(&state, 0, PEASANT, "fish", &rules),
-        opening_amount(&rules.expedition.opening, target, share, &whole(80), 168)
+        opening_amount(&rules.expedition.opening, target, share, &whole(20), 48)
     );
     assert!(given(&state, 0, PEASANT, "fish", &rules) > 0);
 }

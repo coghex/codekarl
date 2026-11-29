@@ -419,6 +419,7 @@ mod tests {
     use ck_resources::Image;
 
     use super::*;
+    use crate::boundary::supervisor::{output_guarded, status_guarded};
 
     fn assets() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets")
@@ -438,12 +439,13 @@ mod tests {
     }
 
     fn goods_check(script: &Path) -> std::process::Output {
-        std::process::Command::new("python3")
-            .arg("-I")
-            .arg(script)
-            .arg("--check")
-            .output()
-            .expect("python3 runs the goods art check")
+        output_guarded(
+            std::process::Command::new("python3")
+                .arg("-I")
+                .arg(script)
+                .arg("--check"),
+        )
+        .expect("python3 runs the goods art check")
     }
 
     fn shipped_text() -> String {
@@ -752,12 +754,13 @@ mod tests {
             "ui/goods/make_goods.py",
             "ui/characters/make_characters.py",
         ] {
-            let output = std::process::Command::new("python3")
-                .arg("-I")
-                .arg(assets().join(script))
-                .arg("--check")
-                .output()
-                .expect("python3 runs the art script");
+            let output = output_guarded(
+                std::process::Command::new("python3")
+                    .arg("-I")
+                    .arg(assets().join(script))
+                    .arg("--check"),
+            )
+            .expect("python3 runs the art script");
             assert!(
                 output.status.success(),
                 "{script} --check: {}",
@@ -769,13 +772,14 @@ mod tests {
     #[test]
     fn goods_icons_match_the_generator_and_the_fixed_ui_list() {
         let generator = assets().join("ui/goods/make_goods.py");
-        let output = std::process::Command::new("python3")
-            .arg("-I")
-            .arg("-c")
-            .arg("import runpy,sys; print('\\n'.join(sorted(runpy.run_path(sys.argv[1])['ART'])))")
-            .arg(&generator)
-            .output()
-            .expect("python3 reads the goods generator ids");
+        let output = output_guarded(
+            std::process::Command::new("python3")
+                .arg("-I")
+                .arg("-c")
+                .arg("import runpy,sys; print('\\n'.join(sorted(runpy.run_path(sys.argv[1])['ART'])))")
+                .arg(&generator),
+        )
+        .expect("python3 reads the goods generator ids");
         assert!(
             output.status.success(),
             "reading goods ids: {}",
@@ -860,11 +864,9 @@ mod tests {
             !goods_check(&script).status.success(),
             "a missing fallback is rejected"
         );
-        let generated = std::process::Command::new("python3")
-            .arg("-I")
-            .arg(&script)
-            .status()
-            .expect("python3 regenerates the fixture art");
+        let generated =
+            status_guarded(std::process::Command::new("python3").arg("-I").arg(&script))
+                .expect("python3 regenerates the fixture art");
         assert!(generated.success(), "regenerate the exact fallback art");
 
         let mut bytes = fs::read(&fallback).expect("the generated fallback");
@@ -875,11 +877,9 @@ mod tests {
             !goods_check(&script).status.success(),
             "changed fallback pixels are rejected"
         );
-        let generated = std::process::Command::new("python3")
-            .arg("-I")
-            .arg(&script)
-            .status()
-            .expect("python3 restores the fixture art");
+        let generated =
+            status_guarded(std::process::Command::new("python3").arg("-I").arg(&script))
+                .expect("python3 restores the fixture art");
         assert!(generated.success(), "restore the exact fallback art");
 
         fs::write(goods.join("fallback/extra.png"), b"extra").expect("add unlisted fallback art");

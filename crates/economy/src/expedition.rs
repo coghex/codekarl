@@ -68,7 +68,8 @@ pub struct ExpeditionRules {
     /// The hours after an expedition has unloaded at which its trader looks (r158, section 3.3: 12).
     #[serde(default = "default_rest_hours")]
     pub rest_hours: u64,
-    /// The round-trip travel limit of each pop type, in hours (r137, section 3.3): a type with none does not trade.
+    /// The travel limit of each pop type, in hours (r137, section 3.3; CK-461): the clipped way out plus the clipped way back, the wait for the
+    /// noon exchange not counted. A type with none does not trade.
     #[serde(default)]
     pub limit_hours: BTreeMap<String, u64>,
     /// The visiting radius, in metres (r154, r155: 2 km): an expedition leaves home from the first point this far from its centre and
