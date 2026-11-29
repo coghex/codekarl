@@ -1431,6 +1431,17 @@ fn pop(workers: u64, dependents: u64, mean: i64) -> PopState {
     genetics.paternal.insert("p".to_owned(), 1000);
     genetics.maternal.insert("m".to_owned(), 1000);
     PopState {
+        delivery_plan: ck_economy::births::DeliveryPlan::default(),
+        ageing: ck_economy::population::Ageing::default(),
+        employment_allocations: Default::default(),
+        condition_states: None,
+        cell_weights: ck_economy::weight::CellWeights::default(),
+        cold_state: ck_economy::cold::ColdState::default(),
+        clothing_state: ck_economy::clothing::ClothingState::default(),
+        disease_state: ck_economy::disease::DiseaseStates::default(),
+        death_plans: ck_economy::deaths::DeathPlans::default(),
+        demography: ck_economy::deaths::DemographyCounters::default(),
+        cells: ck_economy::population::Population::opening(workers, dependents, false),
         id: 0,
         kind: "noble".to_owned(),
         culture: "ulaid".to_owned(),
@@ -1471,6 +1482,7 @@ fn place(id: &str, pop: PopState) -> PlaceState {
 fn economy(source: PopState, destination: PopState) -> EconomyState {
     EconomyState {
         next_pop_serial: 1,
+        provisional_opening: false,
         places: vec![place("a", destination), place("b", source)],
         trade: TradeCounters::default(),
     }
@@ -1512,9 +1524,16 @@ fn a_marriage_through_the_economy_moves_the_wifes_worker_head_and_blends_the_gen
 }
 
 #[test]
-fn a_marriageable_minor_bride_in_a_pop_of_one_worker_and_no_dependents_moves_that_worker() {
-    // A bride of 12 (a minor under the Gaelic 14) in a pop of one worker and no dependents, and a destination at its floor.
-    let mut state = economy(pop(1, 0, 8000), pop(1, 0, 2000));
+fn a_marriageable_minor_bride_moves_her_child_cell() {
+    // A bride of 12 is a child, even if the old aggregate cohort rule would have taken a worker.
+    let mut state = economy(pop(0, 1, 8000), pop(1, 0, 2000));
+    state.places[1].pops[0].cells = ck_economy::population::Population {
+        women: ck_economy::population::Stages {
+            children: 1,
+            ..ck_economy::population::Stages::default()
+        },
+        ..ck_economy::population::Population::default()
+    };
     let mut store = store_of(vec![man(1, 25, "a"), woman(2, 12, "b")]);
     let mut env = Env::new("economy-minor");
     let ledger = Ledger::new(&mut state);
@@ -1535,7 +1554,7 @@ fn a_marriageable_minor_bride_in_a_pop_of_one_worker_and_no_dependents_moves_tha
     );
     wedding.expect("marriage");
     assert!(married(&store, 1, 2));
-    assert_eq!((heads_in(&state, 0), heads_in(&state, 1)), ((2, 0), (0, 0)));
+    assert_eq!((heads_in(&state, 0), heads_in(&state, 1)), ((1, 1), (0, 0)));
 }
 
 #[test]

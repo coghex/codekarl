@@ -75,6 +75,25 @@ pub fn place(rules: &Rules, pops: usize) -> PlaceState {
         id: "fixture".to_owned(),
         pops: (0..pops)
             .map(|index| PopState {
+                delivery_plan: crate::births::DeliveryPlan::default(),
+                ageing: crate::population::Ageing::default(),
+                employment_allocations: Default::default(),
+                condition_states: None,
+                cell_weights: crate::weight::CellWeights::default(),
+                cold_state: crate::cold::ColdState::default(),
+                clothing_state: {
+                    let mut clothing = crate::clothing::ClothingState::default();
+                    clothing.balance_tenths = crate::clothing::daily_need(
+                        &crate::population::Population::opening(600, 400, kinds[index] == "monk"),
+                    )
+                    .unwrap()
+                        * 365;
+                    clothing
+                },
+                disease_state: crate::disease::DiseaseStates::default(),
+                death_plans: crate::deaths::DeathPlans::default(),
+                demography: crate::deaths::DemographyCounters::default(),
+                cells: crate::population::Population::opening(600, 400, kinds[index] == "monk"),
                 id: 0,
                 kind: kinds[index].to_owned(),
                 culture: "gaelic".to_owned(),
@@ -148,6 +167,8 @@ pub fn settle_the_rest(rules: &Rules, place: &mut PlaceState, set: &[&str]) {
         .iter()
         .any(|item| item.category_supplied("fuel", 1) > 0 && set.contains(&item.id.as_str()));
     for pop in 0..place.pops.len() {
+        place.pops[pop].clothing_state.balance_tenths =
+            crate::clothing::daily_need(&place.pops[pop].cells).unwrap() * 365;
         for item in &rules.goods {
             if !set.contains(&item.id.as_str()) {
                 place.pops[pop].stock[good(rules, &item.id)] = target(rules, place, pop, &item.id);
@@ -284,5 +305,6 @@ pub fn world(places: Vec<PlaceState>) -> EconomyState {
             ..TradeCounters::default()
         },
         next_pop_serial: 1,
+        provisional_opening: false,
     }
 }

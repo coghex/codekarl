@@ -72,6 +72,7 @@ fn store_of(characters: Vec<Character>) -> CharacterStore {
 fn economy(broken: bool) -> EconomyState {
     EconomyState {
         next_pop_serial: 1,
+        provisional_opening: false,
         places: if broken {
             vec![PlaceState {
                 month_opening_prices_milli: Vec::new(),
@@ -300,6 +301,17 @@ fn the_monthly_recovery_has_already_run_when_the_birthday_pass_fails() {
 fn economy_with_a_noble_pop() -> EconomyState {
     let mut state = economy(true);
     state.places[0].pops.push(ck_economy::PopState {
+        delivery_plan: ck_economy::births::DeliveryPlan::default(),
+        ageing: ck_economy::population::Ageing::default(),
+        employment_allocations: Default::default(),
+        condition_states: None,
+        cell_weights: ck_economy::weight::CellWeights::default(),
+        cold_state: ck_economy::cold::ColdState::default(),
+        clothing_state: ck_economy::clothing::ClothingState::default(),
+        disease_state: ck_economy::disease::DiseaseStates::default(),
+        death_plans: ck_economy::deaths::DeathPlans::default(),
+        demography: ck_economy::deaths::DemographyCounters::default(),
+        cells: ck_economy::population::Population::default(),
         id: 0,
         kind: "noble".to_owned(),
         culture: "ulaid".to_owned(),

@@ -525,7 +525,7 @@ impl CharacterStore {
         record.death = Some(day);
         record.life.death_cause = Some(cause.to_owned());
         txn.created.retain(|made| *made != id);
-        self.place(world, txn, record)
+        self.place(world, txn, record, day)
     }
 
     /// The completion of CK-369 §7 inside a transaction.

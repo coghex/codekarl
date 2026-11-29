@@ -320,7 +320,12 @@ impl CharacterStore {
         self.fix_tongue(world, id)?;
         if c.pop != request.court {
             let minor = Self::is_minor(world, &c, request.today)?;
-            let undo = world.populations.move_head(&c.pop, &request.court, minor)?;
+            let undo = world.populations.move_head_person(
+                &c.pop,
+                &request.court,
+                minor,
+                c.population_cell(request.today)?,
+            )?;
             txn.moved(undo);
             // Each pop's heads must still cover its characters once the mover has left one and joined the other.
             let leaves = self.pop_count(&c.pop).saturating_sub(1);

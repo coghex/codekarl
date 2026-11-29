@@ -1,4 +1,3 @@
-fuel_deaths_pm_year=100
 herd_start_share = [2, 3]
 herd_standard_pm = 700
 butcher_units_per_month = 12
@@ -13,6 +12,7 @@ held_animal_hours = 720
 food_near_pm = 125
 comfort_near_pm = 125
 fuel_near_pm = 83
+clothing_near_pm = 83
 fuel_heat_base_tenths = 140
 comfort_heat_pm = 500
 price_k_pm = 500
@@ -80,6 +80,7 @@ storehouse = 200
 [footprint_m2_per_unit]
 farm = 400
 holdings = 800
+nunnery = 800
 demesne = 800
 
 [housing_per_level]
@@ -88,11 +89,13 @@ storehouse = 3
 [housing_milli_per_unit]
 farm = 3400
 holdings = 2800
+nunnery = 2800
 demesne = 7400
 
 [housing_class]
 farm = "basic"
 holdings = "basic"
+nunnery = "basic"
 demesne = "basic"
 storehouse = "basic"
 
@@ -315,6 +318,7 @@ base_price=100
 pop_limit_milli=1000
 [[goods]]
 id="wool"
+clothing_person_days=150
 tags=["clothing"]
 unit="pound fleece"
 weight_g=450
@@ -338,6 +342,7 @@ base_price=150
 pop_limit_milli=2000
 [[goods]]
 id="hides"
+clothing_person_days=800
 tags=["clothing", "fabric"]
 supplies={ fabric=8000 }
 unit="hide dried"
@@ -351,6 +356,7 @@ base_price=200
 pop_limit_milli=1000
 [[goods]]
 id="linen"
+clothing_person_days=120
 tags=["clothing", "fabric"]
 unit="pound of cloth"
 weight_g=450
@@ -460,9 +466,6 @@ fuel_comfort_niceties_pm=50
 id="peasant"
 min_wage_pm=250
 dependent_pm=400
-births_pm_year=67
-worker_deaths_pm_year=20
-dependent_deaths_pm_year=60
 necessities_expectation_pm=1000
 niceties_expectation_pm=0
 luxuries_expectation_pm=0
@@ -473,9 +476,6 @@ fuel_comfort_niceties_pm=50
 id="labourer"
 min_wage_pm=500
 dependent_pm=400
-births_pm_year=67
-worker_deaths_pm_year=20
-dependent_deaths_pm_year=60
 necessities_expectation_pm=1000
 niceties_expectation_pm=300
 luxuries_expectation_pm=0
@@ -486,13 +486,10 @@ fuel_comfort_niceties_pm=50
 id="monk"
 min_wage_pm=0
 dependent_pm=120
-births_pm_year=0
-worker_deaths_pm_year=25
-dependent_deaths_pm_year=75
 necessities_expectation_pm=1000
 niceties_expectation_pm=500
 luxuries_expectation_pm=100
-# The noble pop: the lords' households. Births and deaths at the peasant rates, expectations 1000 / 700 / 300 (owner, r188).
+# The noble pop: the lords' households. expectations 1000 / 700 / 300 (owner, r188).
 # Source: p1-noble-economy-r1.toml (ck-designer-1, 2026-11-19), approved by the owner (r190).
 [[pop_types]]
 fuel_need_milli_day=20
@@ -501,9 +498,6 @@ fuel_comfort_niceties_pm=50
 id="noble"
 min_wage_pm=3000
 dependent_pm=400
-births_pm_year=67
-worker_deaths_pm_year=20
-dependent_deaths_pm_year=60
 necessities_expectation_pm=1000
 niceties_expectation_pm=700
 luxuries_expectation_pm=300
@@ -629,7 +623,7 @@ market_capacity_ml_per_unit=20000
 size_units=5
 id="monastic_farming"
 grows=true
-jobs=[{ id="prior", places=1, pop_types=["monk"], wage_weight_pm=1500, manager=true }, { id="monks", places=5, pop_types=["monk"], wage_weight_pm=1000, manager=false }, { id="field_hands", places=5, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="prior", sex_target={ women=0, men=1000 }, sex_max={ women=0, men=1000 }, places=1, pop_types=["monk"], wage_weight_pm=1500, manager=true }, { id="monks", sex_target={ women=0, men=1000 }, sex_max={ women=0, men=1000 }, places=5, pop_types=["monk"], wage_weight_pm=1000, manager=false }, { id="field_hands", sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=5, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
 made_by={ vegetables="monks", herbs="monks", beeswax="monks", honey="monks", mead="monks", ale="monks", apples="monks", oats="field_hands", barley="field_hands", peas_beans="field_hands" }
 resource="usable_land"
 suitability="crops"
@@ -638,7 +632,7 @@ score_share_pm={ oats=515, barley=80, peas_beans=20, vegetables=50, ale=120, hon
 [[buildings.methods]]
 size_units=5
 id="monastic_fishing"
-jobs=[{ id="prior", places=1, pop_types=["monk"], wage_weight_pm=1500, manager=true }, { id="monks", places=5, pop_types=["monk"], wage_weight_pm=1000, manager=false }, { id="fishermen", places=5, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="prior", sex_target={ women=0, men=1000 }, sex_max={ women=0, men=1000 }, places=1, pop_types=["monk"], wage_weight_pm=1500, manager=true }, { id="monks", sex_target={ women=0, men=1000 }, sex_max={ women=0, men=1000 }, places=5, pop_types=["monk"], wage_weight_pm=1000, manager=false }, { id="fishermen", sex_target={ women=100, men=900 }, sex_max={ women=100, men=1000 }, places=5, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
 made_by={ vegetables="monks", herbs="monks", fish="fishermen", seabirds="fishermen" }
 resource="sea"
 suitability="sea"
@@ -653,7 +647,7 @@ herding="cattle"
 herding_terrain=["pasture", "marsh", "bog"]
 herding_land_size=2
 producer="herders"
-jobs=[{ id="herders", places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="herders", sex_target={ women=0, men=1000 }, sex_max={ women=500, men=1000 }, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
 [[buildings.methods]]
 id="sheep_herding"
 size_units=1
@@ -663,7 +657,7 @@ herding="sheep"
 herding_terrain=["pasture", "mountain"]
 herding_land_size=2
 producer="herders"
-jobs=[{ id="herders", places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="herders", sex_target={ women=0, men=1000 }, sex_max={ women=500, men=1000 }, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
 [[buildings.methods]]
 id="pig_keeping"
 size_units=1
@@ -673,14 +667,14 @@ herding="pigs"
 herding_terrain=["forest"]
 herding_land_size=2
 producer="herders"
-jobs=[{ id="herders", places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="herders", sex_target={ women=0, men=1000 }, sex_max={ women=500, men=1000 }, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
 [[buildings.methods]]
 id="butchering"
 size_units=1
 resource="none"
 suitability="none"
 producer="butcher"
-jobs=[{ id="butcher", places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="butcher", sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
 recipes=[{input={kind="butcher",id="cattle"}, work_milli=2000, outputs_milli={beef=220000,hides=1000}}, {input={kind="butcher",id="pigs"}, work_milli=800, outputs_milli={pork=88000}}, {input={kind="butcher",id="sheep"}, work_milli=300, outputs_milli={mutton=33000}}]
 [[buildings.methods]]
 id="milking"
@@ -688,7 +682,80 @@ size_units=1
 resource="none"
 suitability="none"
 producer="milkers"
-jobs=[{ id="milkers", places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="milkers", sex_target={ women=1000, men=0 }, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+recipes=[{input={kind="milk",id="cattle"}, work_milli=2400, outputs_milli={cow_milk=120000}, season="cow_milk"}, {input={kind="milk",id="sheep"}, work_milli=750, outputs_milli={sheep_milk=12000}, season="sheep_milk"}]
+[[buildings.methods]]
+id="shearing"
+size_units=1
+resource="none"
+suitability="none"
+producer="shearers"
+jobs=[{ id="shearers", places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+recipes=[{input={kind="shear",id="sheep"}, work_milli=50, outputs_milli={wool=1500}}]
+[[buildings]]
+id="nunnery"
+labour_share_pm=400
+church=true
+herds={ cattle={maximum=25}, pigs={maximum=30}, sheep={maximum=150} }
+land_per_level=2
+penalty_pm=500
+recruit_range_m=100000
+market_capacity_ml_per_unit=20000
+[[buildings.methods]]
+size_units=5
+id="nunnery_farming"
+grows=true
+jobs=[{ id="abbess", sex_target={ women=1000, men=0 }, sex_max={ women=1000, men=0 }, places=1, pop_types=["monk"], wage_weight_pm=1500, manager=true }, { id="nuns", sex_target={ women=1000, men=0 }, sex_max={ women=1000, men=0 }, places=5, pop_types=["monk"], wage_weight_pm=1000, manager=false }, { id="field_hands", sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=5, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+made_by={ vegetables="nuns", herbs="nuns", beeswax="nuns", honey="nuns", mead="nuns", ale="nuns", apples="nuns", linen="nuns", oats="field_hands", barley="field_hands", peas_beans="field_hands" }
+resource="usable_land"
+suitability="crops"
+annual_output={ oats=259, barley=43, peas_beans=5, vegetables=28, ale=345, honey=34, mead=34, apples=26, herbs=17, beeswax=9, linen=100 }
+score_share_pm={ oats=465, barley=80, peas_beans=20, vegetables=50, ale=120, honey=30, mead=60, apples=60, herbs=50, beeswax=15, linen=50 }
+[[buildings.methods]]
+id="cattle_herding"
+size_units=1
+resource="usable_land"
+suitability="none"
+herding="cattle"
+herding_terrain=["pasture", "marsh", "bog"]
+herding_land_size=2
+producer="herders"
+jobs=[{ id="herders", sex_target={ women=0, men=1000 }, sex_max={ women=500, men=1000 }, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+[[buildings.methods]]
+id="sheep_herding"
+size_units=1
+resource="usable_land"
+suitability="none"
+herding="sheep"
+herding_terrain=["pasture", "mountain"]
+herding_land_size=2
+producer="herders"
+jobs=[{ id="herders", sex_target={ women=0, men=1000 }, sex_max={ women=500, men=1000 }, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+[[buildings.methods]]
+id="pig_keeping"
+size_units=1
+resource="forest"
+suitability="none"
+herding="pigs"
+herding_terrain=["forest"]
+herding_land_size=2
+producer="herders"
+jobs=[{ id="herders", sex_target={ women=0, men=1000 }, sex_max={ women=500, men=1000 }, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+[[buildings.methods]]
+id="butchering"
+size_units=1
+resource="none"
+suitability="none"
+producer="butcher"
+jobs=[{ id="butcher", sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+recipes=[{input={kind="butcher",id="cattle"}, work_milli=2000, outputs_milli={beef=220000,hides=1000}}, {input={kind="butcher",id="pigs"}, work_milli=800, outputs_milli={pork=88000}}, {input={kind="butcher",id="sheep"}, work_milli=300, outputs_milli={mutton=33000}}]
+[[buildings.methods]]
+id="milking"
+size_units=1
+resource="none"
+suitability="none"
+producer="milkers"
+jobs=[{ id="milkers", sex_target={ women=1000, men=0 }, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
 recipes=[{input={kind="milk",id="cattle"}, work_milli=2400, outputs_milli={cow_milk=120000}, season="cow_milk"}, {input={kind="milk",id="sheep"}, work_milli=750, outputs_milli={sheep_milk=12000}, season="sheep_milk"}]
 [[buildings.methods]]
 id="shearing"
@@ -711,7 +778,7 @@ market_capacity_ml_per_unit=20000
 size_units=5
 id="demesne_farming"
 grows=true
-jobs=[{ id="steward", places=1, pop_types=["noble","labourer"], wage_weight_pm=1500, manager=true }, { id="field_hands", places=4, pop_types=["labourer"], wage_weight_pm=1000, manager=false }, { id="beekeeper", places=1, pop_types=["labourer"], wage_weight_pm=1000, manager=false }, { id="brewer", places=1, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="steward", places=1, pop_types=["noble","labourer"], wage_weight_pm=1500, manager=true }, { id="field_hands", sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=4, pop_types=["labourer"], wage_weight_pm=1000, manager=false }, { id="beekeeper", places=1, pop_types=["labourer"], wage_weight_pm=1000, manager=false }, { id="brewer", places=1, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
 made_by={ oats="field_hands", barley="field_hands", peas_beans="field_hands", vegetables="field_hands", apples="field_hands", honey="beekeeper", ale="brewer", mead="brewer" }
 resource="usable_land"
 suitability="crops"
@@ -727,7 +794,7 @@ herding="cattle"
 herding_terrain=["pasture", "marsh", "bog"]
 herding_land_size=2
 producer="herder"
-jobs=[{ id="herder", places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="herder", sex_target={ women=0, men=1000 }, sex_max={ women=500, men=1000 }, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
 [[buildings.methods]]
 id="sheep_herding"
 size_units=1
@@ -737,7 +804,7 @@ herding="sheep"
 herding_terrain=["pasture", "mountain"]
 herding_land_size=2
 producer="herder"
-jobs=[{ id="herder", places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="herder", sex_target={ women=0, men=1000 }, sex_max={ women=500, men=1000 }, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
 [[buildings.methods]]
 id="pig_keeping"
 size_units=1
@@ -747,7 +814,7 @@ herding="pigs"
 herding_terrain=["forest"]
 herding_land_size=2
 producer="herder"
-jobs=[{ id="herder", places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="herder", sex_target={ women=0, men=1000 }, sex_max={ women=500, men=1000 }, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
 [[buildings.methods]]
 id="horse_herding"
 size_units=1
@@ -757,14 +824,14 @@ herding="horses"
 herding_terrain=["pasture"]
 herding_land_size=2
 producer="herder"
-jobs=[{ id="herder", places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="herder", sex_target={ women=0, men=1000 }, sex_max={ women=500, men=1000 }, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
 [[buildings.methods]]
 id="butchering"
 size_units=1
 resource="none"
 suitability="none"
 producer="butcher"
-jobs=[{ id="butcher", places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="butcher", sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
 recipes=[{input={kind="butcher",id="cattle"}, work_milli=2000, outputs_milli={beef=220000,hides=1000}}, {input={kind="butcher",id="pigs"}, work_milli=800, outputs_milli={pork=88000}}, {input={kind="butcher",id="sheep"}, work_milli=300, outputs_milli={mutton=33000}}]
 [[buildings.methods]]
 id="milking"
@@ -772,7 +839,7 @@ size_units=1
 resource="none"
 suitability="none"
 producer="milkers"
-jobs=[{ id="milkers", places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+jobs=[{ id="milkers", sex_target={ women=1000, men=0 }, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
 recipes=[{input={kind="milk",id="cattle"}, work_milli=2400, outputs_milli={cow_milk=120000}, season="cow_milk"}, {input={kind="milk",id="sheep"}, work_milli=750, outputs_milli={sheep_milk=12000}, season="sheep_milk"}]
 [[buildings.methods]]
 id="shearing"
@@ -814,9 +881,6 @@ births_food=[[300,0],[500,200],[800,700],[1000,1000]]
 births_crowding=[[0,1100],[1000,1000],[1500,700],[2000,400]]
 births_satisfaction=[[-100,850],[0,1000],[100,1100]]
 births_literacy=[[0,1000],[1000,1000]]
-deaths_hunger=[[0,100000],[300,5000],[500,1200],[800,1000]]
-deaths_comfort=[[0,1000],[1000,900]]
-deaths_crowding=[[0,900],[1000,1000],[1500,1300],[2000,1800]]
 intake_food_days=[[30,500],[120,800],[240,1000]]
 
 [ticking_rates_million.herbs]
@@ -1092,3 +1156,36 @@ barge = "simple_barge"
 sea = "currach"
 monastic = "ox_cart"
 monastic_island = "currach"
+
+[weight]
+loss = [[0, 0], [500, 40], [700, 70], [1000, 250]]
+starvation = [[600, 6000], [700, 500], [750, 20], [800, 5], [850, 0]]
+recovery_pm_month = 40
+luxury_target_pm = 100
+relaxation_days = 365
+starvation_stage_pm = [2000, 1500, 1000, 1500, 2000]
+starvation_men_pm = 1200
+
+[cold]
+rate_pm_year = [250, 50, 20, 50, 200]
+exposure = [[-1000, 3000000], [-600, 300000], [-400, 80000], [-200, 20000], [-100, 8000], [0, 2500], [50, 1000], [100, 400], [140, 0]]
+hearth_capacity_milli_day = 555
+
+[birth_rules]
+base_pm_year = { peasant = 133, labourer = 133, noble = 146, monk = 1 }
+default_women_per_man_pm = 1200
+culture_women_per_man_pm = { norse = 1300 }
+religion_caps_pm = { christianity = 1000, islam = 4000 }
+culture_pm = 1000
+religion_pm = 1000
+
+[steady_deaths]
+elder_age_ppm = 15000
+accident_ppm = [1500, 800, 300, 800]
+child_accident_sex_pm = [1250, 750]
+suicide_ppm = [[0, 5, 100, 150], [0, 5, 30, 50]]
+homicide_ppm = [[0, 50, 600, 200], [0, 50, 70, 50]]
+abandonment_ppm = 1000
+genetic_ppm = { cystic_fibrosis = [600000, 300000, 300000, 300000], haemophilia = [50000, 60000, 40000, 40000], haemochromatosis = [0, 0, 100000, 100000] }
+satisfaction = [[-100, 2000], [0, 1000], [100, 700]]
+hunger = [[0, 6000], [500, 3000], [1000, 1000]]

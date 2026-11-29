@@ -213,6 +213,7 @@ pub(crate) fn prepare(
         .any(|vm| vm.name == GAMEPLAY_VM)
         .then(|| Gameplay::new(0));
     let place_names = place_names(&scenario);
+    let joint_maps = Arc::new(JointMaps::new(&scenario));
     let trade_network = trade_network(
         &scenario,
         asset_root,
@@ -236,6 +237,7 @@ pub(crate) fn prepare(
             weather.clone(),
             Some(Arc::clone(&characters_io)),
             trade_network.clone(),
+            Some(Arc::clone(&joint_maps)),
         )
     };
     let storage_parent = request.game.saves.parent().unwrap_or(Path::new("."));
@@ -256,6 +258,8 @@ pub(crate) fn prepare(
         .map_err(|e| format!("save {}: {e}", path.display()))?;
         let storage = super::character_storage::Storage::at(staging, None, None, None);
         if let Some(rules) = economy_rules.as_deref() {
+            ck_economy::validate_death_plans(rules, &save.state.economy)
+                .map_err(|e| e.to_string())?;
             ck_economy::validate_fuel_state(rules, &save.state.economy)
                 .map_err(|e| e.to_string())?;
             ck_economy::validate_wage_state(rules, &save.state.economy)
@@ -425,6 +429,23 @@ pub(crate) fn prepare(
                 (state, storage)
             }
         };
+        // The cached people part is the character opening; disease and cold use the current rules and seeded weather.
+        // Initialize them after loading or building people, before hashing or generating the prepared trade opening.
+        if let Some(rules) = economy_rules.as_deref() {
+            seed_disease_opening(
+                rules,
+                &scenario,
+                &mut state.economy,
+                &state.characters,
+                scenario.start_seed,
+                start_time,
+            )?;
+            let degree_hours = degree_hours_for(weather.as_deref(), rules, start)?;
+            ck_economy::initialize_cold_coverage(rules, &mut state.economy, &degree_hours)
+                .map_err(|error| error.to_string())?;
+            ck_economy::place_hour::opening(rules, &mut state.economy, start.hour)
+                .map_err(|error| error.to_string())?;
+        }
         let opening_record = (|| -> Result<super::prepared::Record, String> {
             if cache_dir.is_none() {
                 return Err("input snapshot unavailable or invalid scenario id".into());
@@ -557,6 +578,161 @@ pub(crate) fn prepare(
         archive_cell,
         log_cell,
     })
+}
+
+pub(crate) fn seed_disease_opening(
+    rules: &Rules,
+    scenario: &ck_map::Scenario,
+    economy: &mut ck_economy::EconomyState,
+    characters: &ck_characters::CharacterStore,
+    seed: u64,
+    start: GameTime,
+) -> Result<(), String> {
+    let land = economy::land_counts(scenario, &rules.terrain_order)?;
+    let ports: BTreeMap<&str, bool> = scenario
+        .locations
+        .iter()
+        .zip(land)
+        .map(|(location, land)| (location.id.as_str(), land.sea > 0))
+        .collect();
+    seed_disease_with_ports(rules, &ports, economy, characters, seed, start)
+}
+
+pub(crate) fn seed_disease_with_ports(
+    rules: &Rules,
+    ports: &BTreeMap<&str, bool>,
+    economy: &mut ck_economy::EconomyState,
+    characters: &ck_characters::CharacterStore,
+    seed: u64,
+    start: GameTime,
+) -> Result<(), String> {
+    let census = characters
+        .population_census(start)
+        .map_err(|e| e.to_string())?;
+    for place in &mut economy.places {
+        let mut anonymous = Vec::with_capacity(place.pops.len());
+        let mut total = 0_u64;
+        for (slot, pop) in place.pops.iter().enumerate() {
+            let locator = ck_characters::PopLocator {
+                place: place.id.clone(),
+                slot: u32::try_from(slot).map_err(|e| e.to_string())?,
+            };
+            let empty = ck_economy::population::Population::default();
+            let named = census.get(&locator).unwrap_or(&empty);
+            anonymous.push(
+                pop.cells.without(named).ok_or_else(|| {
+                    format!("{} pop {slot}: named census exceeds cells", place.id)
+                })?,
+            );
+            total = total
+                .checked_add(pop.workers)
+                .and_then(|n| n.checked_add(pop.dependents))
+                .ok_or("opening population overflow")?;
+        }
+        let mut stream = ck_sim::Stream::new(seed, format!("disease.opening.{}", place.id), start);
+        let states = ck_economy::disease::seed_place(
+            &rules.diseases.disease,
+            &anonymous,
+            &mut stream,
+            total > 1000 || ports.get(place.id.as_str()).copied().unwrap_or(false),
+        )?;
+        for (pop, disease_state) in place.pops.iter_mut().zip(states) {
+            pop.disease_state = disease_state;
+        }
+        let alleles = place
+            .pops
+            .iter()
+            .map(|pop| {
+                pop.genetics
+                    .carrier
+                    .get("phenylketonuria")
+                    .copied()
+                    .ok_or_else(|| format!("{}: missing PKU allele", place.id))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let pku_draw = u32::try_from(stream.below(1_000_000).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+        let mark_draw = u32::try_from(stream.below(1_000_000).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+        let mut conditions =
+            ck_economy::condition_seed::seed_pku(&anonymous, &alleles, pku_draw, mark_draw)
+                .ok_or_else(|| format!("{}: invalid opening PKU memberships", place.id))?;
+        let draws = rules
+            .diseases
+            .environmental
+            .iter()
+            .map(|_| {
+                u32::try_from(stream.below(1_000_000).map_err(|e| e.to_string())?)
+                    .map_err(|e| e.to_string())
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        ck_economy::condition_seed::seed_environmental(
+            &anonymous,
+            &rules.diseases.environmental,
+            &draws,
+            &mut conditions,
+        )
+        .ok_or_else(|| format!("{}: invalid opening environmental memberships", place.id))?;
+        seed_inherited_opening(rules, place, &anonymous, &mut stream, &mut conditions)?;
+        for (pop, conditions) in place.pops.iter_mut().zip(conditions) {
+            let pku = conditions
+                .ids()
+                .binary_search_by(|id| id.as_str().cmp("pku_mark"))
+                .map_err(|_| "missing opening PKU condition")?;
+            let marks = |index| -> Result<u64, String> {
+                let counts = conditions
+                    .cell(index)
+                    .and_then(|cell| cell.states().nth(pku))
+                    .ok_or("missing opening PKU states")?;
+                counts[1]
+                    .checked_add(counts[2])
+                    .ok_or_else(|| "opening marks overflow".into())
+            };
+            pop.cells.men.marked_infants = marks(0)?;
+            pop.cells.women.marked_infants = marks(1)?;
+            pop.cells.men.marked_children = marks(2)?;
+            pop.cells.women.marked_children = marks(3)?;
+            pop.condition_states = Some(conditions);
+        }
+    }
+    Ok(())
+}
+
+fn seed_inherited_opening(
+    rules: &Rules,
+    place: &ck_economy::PlaceState,
+    anonymous: &[ck_economy::population::Population],
+    stream: &mut ck_sim::Stream,
+    conditions: &mut [ck_economy::conditions::ConditionStates],
+) -> Result<(), String> {
+    let genetic_alleles = place
+        .pops
+        .iter()
+        .map(|pop| pop.genetics.carrier.clone())
+        .collect::<Vec<_>>();
+    let genetic_draws = (0..7)
+        .map(|_| {
+            u32::try_from(stream.below(1_000_000).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    ck_economy::condition_seed::seed_genetic(
+        anonymous,
+        &genetic_alleles,
+        &genetic_draws[..5],
+        &mut *conditions,
+    )
+    .ok_or_else(|| format!("{}: invalid opening inherited memberships", place.id))?;
+    ck_economy::condition_seed::seed_haemochromatosis(
+        anonymous,
+        &genetic_alleles,
+        rules.diseases.haemochromatosis_onset_ppm_year,
+        genetic_draws[5],
+        genetic_draws[6],
+        &mut *conditions,
+    )
+    .ok_or_else(|| format!("{}: invalid opening haemochromatosis memberships", place.id))?;
+    Ok(())
 }
 
 pub(crate) struct WeatherData {
@@ -750,6 +926,55 @@ impl WeatherData {
             .collect()
     }
 
+    pub(crate) fn temperatures(&self, date: Date) -> BTreeMap<String, i64> {
+        self.hourly(&super::lows::Lows::default(), date)
+            .into_iter()
+            .map(|(id, (temperature, _))| (id, temperature))
+            .collect()
+    }
+
+    pub(crate) fn soak_temperatures(
+        &self,
+        date: Date,
+        places: &std::collections::BTreeSet<String>,
+    ) -> Result<BTreeMap<String, i64>, String> {
+        let day = ck_sim::weather::julian_day(
+            i64::from(date.year),
+            i64::from(date.month),
+            i64::from(date.day),
+        ) - ck_sim::weather::julian_day(1, 1, 1);
+        self.places
+            .iter()
+            .filter(|(id, _, _)| places.contains(id))
+            .map(|(id, place, _)| {
+                Ok((
+                    id.clone(),
+                    place.hour(&self.rules, day, i64::from(date.hour))?,
+                ))
+            })
+            .collect()
+    }
+
+    pub(crate) fn soak_degree_hours(
+        &self,
+        date: Date,
+        places: &std::collections::BTreeSet<String>,
+        base: i64,
+    ) -> Result<BTreeMap<String, u64>, String> {
+        let day = ck_sim::weather::julian_day(
+            i64::from(date.year),
+            i64::from(date.month),
+            i64::from(date.day),
+        ) - ck_sim::weather::julian_day(1, 1, 1);
+        self.places
+            .iter()
+            .filter(|(id, _, _)| places.contains(id))
+            .map(|(id, place, _)| {
+                Ok((id.clone(), place.noon_degree_hours(&self.rules, day, base)?))
+            })
+            .collect()
+    }
+
     fn hourly(&self, lows: &super::lows::Lows, date: Date) -> super::slot::HourlyWeather {
         let day = ck_sim::weather::julian_day(
             i64::from(date.year),
@@ -922,12 +1147,16 @@ fn validate_weather_list(
 /// the live records and the archive as published now (CK-377 §1).
 pub(super) fn view_builder(wiring: ViewWiring) -> super::core::ViewBuilder<GameState> {
     Box::new(move |state: &GameState, date| {
-        let mut view = view::build_with_land(
+        let census = GameTime::from_date(date)
+            .ok()
+            .and_then(|when| named_census_rows(state, when).ok());
+        let mut view = view::build_with_census(
             wiring.rules.as_deref(),
             &state.economy,
             &wiring.place_ids,
             &wiring.land_by_place,
             date,
+            census.as_ref(),
         );
         if let Some(weather) = &wiring.weather {
             weather.add_to_view(&mut view, date);
@@ -1069,6 +1298,7 @@ fn core_over(
         super::stretch::validate(&state.stretches, &stretch_ids)?;
         level_validation(state, date)?;
         if let Some(rules) = fuel_rules.as_deref() {
+            ck_economy::validate_death_plans(rules, &state.economy).map_err(|e| e.to_string())?;
             ck_economy::validate_fuel_state(rules, &state.economy).map_err(|e| e.to_string())?;
             ck_economy::validate_trade_state_at(rules, &state.economy, hours_of(date)?)
                 .map_err(|e| e.to_string())?;
@@ -1117,6 +1347,7 @@ struct SchedulerInputs {
     weather: Option<Arc<WeatherData>>,
     characters_io: super::character_storage::Handle,
     trade_network: Option<Arc<super::trade_ways::TradeNetwork>>,
+    joint_maps: Arc<JointMaps>,
 }
 
 impl SchedulerInputs {
@@ -1153,6 +1384,7 @@ impl SchedulerInputs {
             weather: wiring.weather.clone(),
             characters_io: Arc::clone(&prepared.characters_io),
             trade_network: prepared.trade_network.clone(),
+            joint_maps: Arc::new(JointMaps::new(&prepared.scenario)),
             shelter_by_place: prepared.shelter_by_place.clone(),
             rules,
             quality_by_place,
@@ -1174,8 +1406,14 @@ impl SchedulerInputs {
             self.weather.clone(),
             Some(Arc::clone(&self.characters_io)),
             self.trade_network.clone(),
+            Some(Arc::clone(&self.joint_maps)),
         )
     }
+}
+
+#[cfg(test)]
+pub(crate) fn scheduler_for_demography_test(prepared: &Prepared) -> Scheduler<GameState> {
+    SchedulerInputs::new(prepared).scheduler()
 }
 
 /// Wires `prepared` to the run: `wake` wakes the main thread whenever the owner publishes.
@@ -1268,6 +1506,8 @@ pub(crate) fn connect(prepared: Prepared, wake: Arc<dyn Fn() + Send + Sync>) -> 
                 super::stretch::validate(&state.stretches, &stretch_ids)?;
                 level_validation(state, date)?;
                 if let Some(rules) = fuel_rules.as_deref() {
+                    ck_economy::validate_death_plans(rules, &state.economy)
+                        .map_err(|e| e.to_string())?;
                     ck_economy::validate_fuel_state(rules, &state.economy)
                         .map_err(|e| e.to_string())?;
                     ck_economy::validate_wage_state(rules, &state.economy)
@@ -1302,6 +1542,138 @@ fn hours_of(date: Date) -> Result<u64, String> {
         .map_err(|_| "the date is outside the calendar".to_owned())
 }
 
+/// Distance inputs for the two independent disease travel links.
+pub(crate) struct JointMaps {
+    pub(crate) roads: BTreeMap<String, Vec<ck_economy::NearbyPlace>>,
+    pub(crate) seas: BTreeMap<String, Vec<ck_economy::NearbyPlace>>,
+}
+impl JointMaps {
+    pub(crate) fn new(scenario: &ck_map::Scenario) -> Self {
+        let active: std::collections::BTreeSet<&str> = scenario
+            .locations
+            .iter()
+            .filter(|location| !location.abandoned)
+            .map(|location| location.id.as_str())
+            .collect();
+        let filter = |mut table: BTreeMap<String, Vec<ck_economy::NearbyPlace>>| {
+            table.retain(|id, _| active.contains(id.as_str()));
+            for neighbours in table.values_mut() {
+                neighbours.retain(|place| active.contains(place.id.as_str()));
+            }
+            table
+        };
+        Self {
+            roads: filter(nearby_places(scenario, 30_000)),
+            seas: filter(sea_neighbours(scenario, 200_000)),
+        }
+    }
+}
+
+/// Wire the shared noon plan and its character-first hourly application.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The scheduler receives the scenario's immutable economy tables."
+)]
+fn register_joint_demography(
+    scheduler: &mut Scheduler<GameState>,
+    rules: Arc<Rules>,
+    quality: BTreeMap<String, u16>,
+    land: BTreeMap<String, ck_economy::LandCounts>,
+    shelter: BTreeMap<String, u64>,
+    recruitment: BTreeMap<String, Vec<ck_economy::NearbyPlace>>,
+    reach: BTreeMap<String, Vec<ck_economy::NearbyPlace>>,
+    trade: BTreeMap<String, Vec<ck_economy::NearbyPlace>>,
+    names: BTreeMap<String, String>,
+    weather: Option<Arc<WeatherData>>,
+    storage: Option<super::character_storage::Handle>,
+    maps: Arc<JointMaps>,
+) {
+    let hour_rules = Arc::clone(&rules);
+    let hour_weather = weather.clone();
+    let hour_storage = storage.clone();
+    let hour_names = names.clone();
+    scheduler
+        .register("demography.hour", Cadence::Hourly, move |state, tick| {
+            let temperature = match &hour_weather {
+                Some(weather) => weather
+                    .hourly(&state.lows, tick.date())
+                    .into_iter()
+                    .map(|(id, (temperature, _))| (id, temperature))
+                    .collect(),
+                None => state
+                    .economy
+                    .places
+                    .iter()
+                    .map(|place| (place.id.clone(), 140))
+                    .collect(),
+            };
+            run_named_hour(
+                &hour_rules,
+                state,
+                tick.time(),
+                tick.seed(),
+                &temperature,
+                &hour_names,
+                hour_storage.as_ref(),
+            )?;
+            let census = named_census_rows(state, tick.time())?;
+            ck_economy::place_hour::apply(
+                &hour_rules,
+                &mut state.economy,
+                &ck_economy::place_hour::Inputs {
+                    named: &census,
+                    temperature: &temperature,
+                    seed: tick.seed(),
+                    when: tick.time(),
+                },
+            )
+            .map_err(io::Error::other)?;
+            Ok(())
+        })
+        .expect("demography hour name is unique");
+    scheduler
+        .register_with_streams(
+            "economy.daily",
+            Cadence::Daily { hour: ECONOMY_HOUR },
+            &[CHARACTER_STREAM],
+            move |state, tick| {
+                let degree_hours = degree_hours_for(weather.as_deref(), &rules, tick.date())
+                    .map_err(io::Error::other)?;
+                let census = named_census_rows(state, tick.time())?;
+                ck_economy::run_joint_daily_economy(
+                    &rules,
+                    &mut state.economy,
+                    tick.date(),
+                    &ck_economy::JointDailyInputs {
+                        named: &census,
+                        quality: &quality,
+                        shelter: &shelter,
+                        recruitment: &recruitment,
+                        disease_neighbours: &maps.roads,
+                        disease_sea_neighbours: &maps.seas,
+                        land: &land,
+                        trade: &trade,
+                        degree_hours: &degree_hours,
+                        seed: tick.seed(),
+                        marriage_law: false,
+                    },
+                )
+                .map_err(io::Error::other)?;
+                let seed = tick.stream(CHARACTER_STREAM)?.draw();
+                run_character_passes(
+                    &rules,
+                    state,
+                    tick.time(),
+                    seed,
+                    &reach,
+                    &names,
+                    storage.as_ref(),
+                )
+            },
+        )
+        .expect("economy day name is unique");
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "the rules and each place table the daily pass reads, the place names and the storage handle"
@@ -1319,6 +1691,7 @@ fn gameplay_scheduler_with_rules(
     weather: Option<Arc<WeatherData>>,
     characters_io: Option<super::character_storage::Handle>,
     trade_network: Option<Arc<super::trade_ways::TradeNetwork>>,
+    joint_maps: Option<Arc<JointMaps>>,
 ) -> Scheduler<GameState> {
     let mut scheduler = Scheduler::<GameState>::new();
     if let Some(weather) = weather.clone() {
@@ -1330,19 +1703,57 @@ fn gameplay_scheduler_with_rules(
             .expect("weather system name is unique");
     }
     if let Some(rules) = rules {
-        register_trade_hourly(&mut scheduler, Arc::clone(&rules), trade_network);
-        register_economy_callback_with_context(
+        let trade_quality = quality_by_place.clone();
+        scheduler
+            .register(
+                "characters.population_ageing",
+                Cadence::Daily { hour: 0 },
+                |state, tick| {
+                    let populations = ck_characters::Ledger::new(&mut state.economy);
+                    state
+                        .characters
+                        .run_named_age_crossings(&populations, tick.time())
+                        .map_err(|error| {
+                            Box::new(error) as Box<dyn std::error::Error + Send + Sync>
+                        })
+                },
+            )
+            .expect("character population ageing system name is unique");
+        if let Some(maps) = joint_maps {
+            register_joint_demography(
+                &mut scheduler,
+                Arc::clone(&rules),
+                quality_by_place,
+                land_by_place,
+                shelter_by_place,
+                nearby_by_place,
+                reach_by_place,
+                trade_by_place,
+                place_names,
+                weather,
+                characters_io,
+                maps,
+            );
+        } else {
+            register_economy_callback_with_context(
+                &mut scheduler,
+                Arc::clone(&rules),
+                quality_by_place,
+                land_by_place,
+                shelter_by_place,
+                nearby_by_place,
+                reach_by_place,
+                trade_by_place,
+                place_names,
+                weather,
+                characters_io,
+            );
+        }
+        register_trade_hourly(
             &mut scheduler,
-            rules,
-            quality_by_place,
-            land_by_place,
-            shelter_by_place,
-            nearby_by_place,
-            reach_by_place,
-            trade_by_place,
-            place_names,
-            weather,
-            characters_io,
+            Arc::clone(&rules),
+            trade_network,
+            trade_quality,
         );
     } else {
         scheduler
@@ -1425,6 +1836,7 @@ pub(crate) fn register_trade_hourly(
     scheduler: &mut Scheduler<GameState>,
     rules: Arc<Rules>,
     network: Option<Arc<super::trade_ways::TradeNetwork>>,
+    quality: BTreeMap<String, u16>,
 ) {
     // The traders' looks (CK-433, part D) run after the hour's jobs when the rules have them on and the game has a network to look at;
     // the searches they share are kept in `ways` while no stretch's state changes.
@@ -1436,15 +1848,21 @@ pub(crate) fn register_trade_hourly(
             let result = match ways.as_mut() {
                 Some(ways) => {
                     ways.begin(super::travel::current_way_states(&state.stretches));
-                    ck_economy::run_trade_hour_with_looks(
+                    ck_economy::run_trade_hour_with_looks_and_quality(
                         &rules,
                         &mut state.economy,
                         tick.date(),
                         ways,
                         &mut (),
+                        Some(&quality),
                     )
                 }
-                None => ck_economy::run_trade_hour(&rules, &mut state.economy, tick.date()),
+                None => ck_economy::run_trade_hour_with_quality(
+                    &rules,
+                    &mut state.economy,
+                    tick.date(),
+                    &quality,
+                ),
             };
             result
                 .map_err(io::Error::other)
@@ -1622,6 +2040,12 @@ fn register_economy_callback_with_context(
                 // The characters' draws are keyed by this tick's draw of the system's own stream: deterministic under the master
                 // seed, and drawn once for all three phases of the day.
                 let seed = tick.stream(CHARACTER_STREAM)?.draw();
+                for place in &mut state.economy.places {
+                    for pop in &mut place.pops {
+                        pop.demography
+                            .prepare_month(tick.date().year, tick.date().month);
+                    }
+                }
                 // Phase A, before the economy's step: the certain deaths and, on the 1st, the monthly mortality and the
                 // deliveries. What it commits stays committed whatever the economy's step does next (CK-364 §4).
                 let before = run_pre_economy_passes(
@@ -1674,44 +2098,7 @@ fn register_economy_callback_with_context(
 /// The name of the economy system's stream the character events' seed comes from.
 const CHARACTER_STREAM: &str = "characters.events";
 
-/// The product of the three death multipliers (‰ each: hunger, comfort, crowding) of every pop that has a live character, as the economy
-/// computes them for the pop's workers from its state **now** (CK-364 §2): the pressure the day's mortality pass reads, taken once at
-/// its start, before the pass changes any head.
-///
-/// # Errors
-/// A missing curve or malformed housing rules.
-pub(crate) fn death_pressure(
-    rules: &Rules,
-    economy: &ck_economy::EconomyState,
-    characters: &ck_characters::CharacterStore,
-    shelter_by_place: &BTreeMap<String, u64>,
-) -> Result<ck_characters::cycle::Pressure, ck_economy::DataError> {
-    let mut pressure = ck_characters::cycle::Pressure::new();
-    for place in &economy.places {
-        if !characters.iter().any(|c| c.pop.place == place.id) {
-            continue;
-        }
-        let shelter = shelter_by_place.get(&place.id).copied().unwrap_or(0);
-        for (slot, multipliers) in ck_economy::death_multipliers(rules, place, shelter)?
-            .into_iter()
-            .enumerate()
-        {
-            pressure.insert(
-                ck_characters::PopLocator {
-                    place: place.id.clone(),
-                    slot: u32::try_from(slot).unwrap_or(u32::MAX),
-                },
-                multipliers
-                    .iter()
-                    .fold(1_u64, |all, m| all.saturating_mul(*m)),
-            );
-        }
-    }
-    Ok(pressure)
-}
-
-/// Phase A of a day (CK-364 §4), run inside the economy's daily system **before** its step: the certain deaths and, on the 1st, the
-/// monthly mortality and then the deliveries, with the death multipliers of each pop read once, at the start of the pass.
+/// Run named age crossings and deliveries before the economy's daily step.
 ///
 /// With no characters, or without a storage handle (the unit fixtures that exercise only the shell), nothing is opened and nothing
 /// happens: a death needs the archive.
@@ -1720,7 +2107,7 @@ pub(crate) fn run_pre_economy_passes(
     state: &mut GameState,
     tick: GameTime,
     seed: u64,
-    shelter_by_place: &BTreeMap<String, u64>,
+    _shelter_by_place: &BTreeMap<String, u64>,
     place_names: &BTreeMap<String, String>,
     storage: Option<&super::character_storage::Handle>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -1731,7 +2118,6 @@ pub(crate) fn run_pre_economy_passes(
         return Ok(());
     }
     state.characters.fix_seed(seed);
-    let pressure = death_pressure(rules, &state.economy, &state.characters, shelter_by_place)?;
     let mut archive = open_archive(&path);
     let mut logs = open_logs(&path);
     let ledger = ck_characters::Ledger::new(&mut state.economy).with_place_names(place_names);
@@ -1749,12 +2135,125 @@ pub(crate) fn run_pre_economy_passes(
     // change it (CK-368 §9); a failure keeps its saved window for the next pass and is returned after the pass has run.
     state.characters.begin_ancestry_scope();
     let backfilled = state.characters.backfill_promotions(&mut world, tick);
-    let passes = state
+    let ages = state
         .characters
-        .run_pre_economy(&mut world, tick, &pressure);
+        .run_named_age_crossings(world.populations, tick);
+    let deliveries = state.characters.run_named_deliveries(&mut world, tick);
     state.characters.end_ancestry_scope();
-    passes?;
+    ages?;
+    deliveries?;
     backfilled?;
+    logs.finish_scope()?;
+    Ok(())
+}
+
+/// Build the named census in the same place and pop order as the economy.
+fn named_census_rows(
+    state: &GameState,
+    when: GameTime,
+) -> Result<
+    BTreeMap<String, Vec<ck_economy::population::Population>>,
+    Box<dyn std::error::Error + Send + Sync>,
+> {
+    let census = state.characters.population_census(when)?;
+    state
+        .economy
+        .places
+        .iter()
+        .map(|place| {
+            let rows = (0..place.pops.len())
+                .map(|slot| {
+                    let key = ck_characters::PopLocator {
+                        place: place.id.clone(),
+                        slot: u32::try_from(slot).map_err(io::Error::other)?,
+                    };
+                    Ok(census.get(&key).cloned().unwrap_or_default())
+                })
+                .collect::<Result<Vec<_>, io::Error>>()?;
+            Ok((place.id.clone(), rows))
+        })
+        .collect()
+}
+
+/// Named deaths and deliveries, first in the hour's demographic order.
+pub(crate) fn run_named_hour(
+    rules: &Rules,
+    state: &mut GameState,
+    when: GameTime,
+    seed: u64,
+    temperatures: &BTreeMap<String, i64>,
+    names: &BTreeMap<String, String>,
+    storage: Option<&super::character_storage::Handle>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let Some(path) = storage.and_then(|cell| cell.lock().ok()?.clone()) else {
+        return Ok(());
+    };
+    if state.characters.iter().next().is_none() {
+        return Ok(());
+    }
+    let date = when.date()?;
+    ck_economy::place_hour::prepare_counters(&mut state.economy, date);
+    let census = named_census_rows(state, when)?;
+    let mut odds = ck_characters::cycle::HourlyDeathOdds::new();
+    let mut population_rates = BTreeMap::<String, ck_characters::mortality::PopulationRates>::new();
+    for person in state.characters.iter() {
+        let place = state
+            .economy
+            .places
+            .iter()
+            .find(|place| place.id == person.pop.place)
+            .ok_or_else(|| io::Error::other("named character's place is missing"))?;
+        let place_census = census
+            .get(&place.id)
+            .ok_or_else(|| io::Error::other("named census is missing"))?;
+        let temperature = *temperatures
+            .get(&place.id)
+            .ok_or_else(|| io::Error::other("temperature is missing"))?;
+        let rates = population_rates.entry(place.id.clone()).or_default();
+        let chances = if ck_characters::mortality::provably_misses(
+            rules,
+            place,
+            place_census,
+            person,
+            when,
+            temperature,
+            seed,
+            rates,
+        ) {
+            Vec::new()
+        } else {
+            ck_characters::mortality::hourly_odds_cached(
+                rules,
+                place,
+                place_census,
+                person,
+                when,
+                temperature,
+                None,
+                rates,
+            )?
+        };
+        odds.insert(person.id, chances);
+    }
+    let mut archive = DeferredArchive::new(&path);
+    let mut logs = DeferredLog::new(&path);
+    let populations = ck_characters::Ledger::new(&mut state.economy).with_place_names(names);
+    let mut world = ck_characters::World {
+        rules: &rules.events,
+        personality: &rules.personality,
+        genetics: &rules.genetics,
+        lifecycle: &rules.lifecycle,
+        seed,
+        populations: &populations,
+        archive: &mut archive,
+        logs: &mut logs,
+    };
+    state.characters.begin_ancestry_scope();
+    let backfill = state.characters.backfill_promotions(&mut world, when);
+    let deaths = state.characters.run_hourly_deaths(&mut world, when, &odds);
+    let births = state.characters.run_named_deliveries(&mut world, when);
+    state.characters.end_ancestry_scope();
+    backfill.and(deaths).and(births)?;
     logs.finish_scope()?;
     Ok(())
 }
@@ -1853,6 +2352,12 @@ fn open_logs(path: &Path) -> Logged {
     }
 }
 
+// The five-place test can resolve excluded living relatives as read-only references. They are not archive entries or live people.
+#[cfg(test)]
+thread_local! {
+    static TEST_ARCHIVE_REFERENCES: std::cell::RefCell<BTreeMap<u64, ck_characters::Character>> = const { std::cell::RefCell::new(BTreeMap::new()) };
+}
+
 /// The archive of the character storage, or the reason it cannot be opened (every append then fails).
 enum Archived {
     Open(ck_characters::Archive),
@@ -1873,7 +2378,14 @@ impl ck_characters::ArchiveSink for Archived {
     }
     fn get(&self, id: u64) -> io::Result<Option<ck_characters::Character>> {
         match self {
-            Self::Open(archive) => archive.get(id),
+            Self::Open(archive) => {
+                let found = archive.get(id)?;
+                #[cfg(test)]
+                let found = found.or_else(|| {
+                    TEST_ARCHIVE_REFERENCES.with(|refs| refs.borrow().get(&id).cloned())
+                });
+                Ok(found)
+            }
             Self::Down(reason) => Err(io::Error::other(reason.clone())),
         }
     }
@@ -1922,6 +2434,71 @@ impl ck_characters::LogSink for Logged {
     }
 }
 
+/// Open hourly storage only when an event actually reads or writes it.
+struct DeferredArchive {
+    path: PathBuf,
+    opened: std::cell::OnceCell<Archived>,
+}
+impl DeferredArchive {
+    fn new(path: &Path) -> Self {
+        Self {
+            path: path.to_owned(),
+            opened: std::cell::OnceCell::new(),
+        }
+    }
+    fn archive(&self) -> &Archived {
+        self.opened.get_or_init(|| open_archive(&self.path))
+    }
+    fn archive_mut(&mut self) -> &mut Archived {
+        self.opened.get_or_init(|| open_archive(&self.path));
+        self.opened.get_mut().expect("archive initialized")
+    }
+}
+impl ck_characters::ArchiveSink for DeferredArchive {
+    fn revision(&self) -> Option<u64> {
+        ck_characters::ArchiveSink::revision(self.archive())
+    }
+    fn append(&mut self, record: &ck_characters::Character) -> io::Result<()> {
+        ck_characters::ArchiveSink::append(self.archive_mut(), record)
+    }
+    fn get(&self, id: u64) -> io::Result<Option<ck_characters::Character>> {
+        ck_characters::ArchiveSink::get(self.archive(), id)
+    }
+    fn children_of(&self, parent: u64) -> io::Result<Vec<u64>> {
+        ck_characters::ArchiveSink::children_of(self.archive(), parent)
+    }
+    fn house_in_use(&self, house: &str) -> io::Result<bool> {
+        ck_characters::ArchiveSink::house_in_use(self.archive(), house)
+    }
+    fn append_all(&mut self, records: &[ck_characters::Character]) -> io::Result<()> {
+        if records.is_empty() {
+            return Ok(());
+        }
+        ck_characters::ArchiveSink::append_all(self.archive_mut(), records)
+    }
+}
+struct DeferredLog {
+    path: PathBuf,
+    opened: Option<Logged>,
+}
+impl DeferredLog {
+    fn new(path: &Path) -> Self {
+        Self {
+            path: path.to_owned(),
+            opened: None,
+        }
+    }
+    fn finish_scope(&mut self) -> Result<(), ck_characters::EventError> {
+        self.opened.as_mut().map_or(Ok(()), Logged::finish_scope)
+    }
+}
+impl ck_characters::LogSink for DeferredLog {
+    fn append(&mut self, id: u64, date: GameTime, text: &str) -> io::Result<()> {
+        let log = self.opened.get_or_insert_with(|| open_logs(&self.path));
+        ck_characters::LogSink::append(log, id, date, text)
+    }
+}
+
 /// The characters of a new game (CK-370): a scenario that ships its real figures (the research and load files [`hashes::figure_files`] names) starts with them, their families, the slots' people and the fifteen years of the burn-in, on its economy: the safety net may
 /// raise a pop's dependents, which the start log reports. Any other scenario starts with none.
 ///
@@ -1943,7 +2520,11 @@ fn new_game_characters(
 ) -> Result<ck_characters::CharacterStore, String> {
     let figures = hashes::figure_files(directory).map_err(|error| format!("[game] {error}"))?;
     let Some([research, load, houses]) = figures else {
-        return Ok(ck_characters::CharacterStore::default());
+        let characters = ck_characters::CharacterStore::default();
+        if let Some(rules) = rules {
+            initialize_character_cells(rules, economy, &characters, start, log)?;
+        }
+        return Ok(characters);
     };
     let rules = rules.ok_or_else(|| {
         format!(
@@ -1967,6 +2548,7 @@ fn new_game_characters(
     let mut logs = open_logs(storage);
     let ledger = ck_characters::Ledger::with_nearby(economy, &reach)
         .with_place_names(&names)
+        .with_economy_rules(rules)
         .with_start_safety_net();
     let mut world = ck_characters::World {
         rules: &rules.events,
@@ -1987,7 +2569,63 @@ fn new_game_characters(
     for line in report.lines() {
         log(Level::Info, line);
     }
+    initialize_character_cells(rules, economy, &characters, start, log)?;
+    characters.mark_opening_population_cells(start);
     Ok(characters)
+}
+
+pub(crate) fn initialize_character_cells(
+    rules: &Rules,
+    economy: &mut ck_economy::EconomyState,
+    characters: &ck_characters::CharacterStore,
+    start: GameTime,
+    log: &mut dyn FnMut(Level, String),
+) -> Result<(), String> {
+    let character_cells = characters
+        .population_census(start)
+        .map_err(|error| format!("[game] character cell: {error}"))?;
+    for place in &mut economy.places {
+        for slot in 0..place.pops.len() {
+            let pop = &mut place.pops[slot];
+            let empty = ck_economy::population::Population::default();
+            let people = character_cells
+                .get(&ck_characters::PopLocator {
+                    place: place.id.clone(),
+                    slot: u32::try_from(slot)
+                        .map_err(|_| "[game] pop slot exceeds u32".to_owned())?,
+                })
+                .unwrap_or(&empty);
+            if people.workers() > pop.workers || people.dependents() > pop.dependents {
+                let extra = people
+                    .workers()
+                    .saturating_sub(pop.workers)
+                    .checked_add(people.dependents().saturating_sub(pop.dependents))
+                    .ok_or_else(|| "[game] character population overflow".to_owned())?;
+                log(
+                    Level::Info,
+                    format!(
+                        "characters stages: pop {}/{} raised by {} for its characters",
+                        place.id, slot, extra
+                    ),
+                );
+            }
+            pop.cells = ck_economy::population::Population::opening_with_named(
+                pop.workers,
+                pop.dependents,
+                pop.kind == "monk",
+                people,
+            )
+            .ok_or_else(|| "[game] character population overflow".to_owned())?;
+            pop.workers = pop.cells.workers();
+            pop.dependents = pop.cells.dependents();
+            ck_economy::reconcile_named_staff(rules, place, slot, people)
+                .map_err(|error| format!("[game] opening staff: {error}"))?;
+        }
+    }
+    economy
+        .finish_provisional_opening()
+        .map_err(|error| error.to_string())?;
+    Ok(())
 }
 
 /// The house names of the scenario (`houses.toml`, CK-375), for a new game and a loaded one alike: a scenario that ships no figures has none.
@@ -2058,6 +2696,57 @@ pub(crate) fn nearby_places(
         .map(|location| (location.id.clone(), location.cell))
         .collect::<Vec<_>>();
     nearby_places_for_locations(&locations, max_range_m)
+}
+
+/// Direct projected map distances between authored positions, through an inclusive metre limit.
+fn sea_neighbours(
+    scenario: &ck_map::Scenario,
+    limit_m: u32,
+) -> BTreeMap<String, Vec<ck_economy::NearbyPlace>> {
+    let locations = scenario
+        .locations
+        .iter()
+        .map(|p| (p.id.clone(), p.position))
+        .collect::<Vec<_>>();
+    sea_neighbours_for_positions(&locations, limit_m)
+}
+
+fn sea_neighbours_for_positions(
+    locations: &[(String, ck_map::FixedPoint)],
+    limit_m: u32,
+) -> BTreeMap<String, Vec<ck_economy::NearbyPlace>> {
+    let bound = u128::from(limit_m) * 32_768;
+    let bound_squared = bound * bound;
+    let mut result = BTreeMap::new();
+    for (index, (id, point)) in locations.iter().enumerate() {
+        let mut neighbours = Vec::new();
+        for (other_index, (other_id, other)) in locations.iter().enumerate() {
+            if index == other_index {
+                continue;
+            }
+            let dx = i128::from(point.x) - i128::from(other.x);
+            let dy = i128::from(point.y) - i128::from(other.y);
+            let square =
+                u128::try_from(dx * dx + dy * dy).expect("squared map distance is nonnegative");
+            if square * 839_u128.pow(2) <= bound_squared {
+                let metres = square.isqrt() * 839 / 32_768;
+                neighbours.push((metres, other_index, other_id.clone()));
+            }
+        }
+        neighbours.sort_by_key(|(distance, index, _)| (*distance, *index));
+        result.insert(
+            id.clone(),
+            neighbours
+                .into_iter()
+                .map(|(metres, _, id)| ck_economy::NearbyPlace {
+                    id,
+                    distance_m: u32::try_from(metres)
+                        .expect("distance is within the u32 metre limit"),
+                })
+                .collect(),
+        );
+    }
+    result
 }
 
 pub(crate) fn max_recruit_range_m(rules: &Rules) -> u32 {
@@ -2202,9 +2891,31 @@ pub(crate) fn register_gameplay_lua_callbacks(
 
 #[cfg(test)]
 mod nearby_place_tests {
-    use super::{ground_distance_m, marriage_reach, nearby_places, nearby_places_for_locations};
+    use super::{
+        ground_distance_m, marriage_reach, nearby_places, nearby_places_for_locations,
+        sea_neighbours_for_positions,
+    };
     use ck_map::Cell;
     use std::{collections::BTreeMap, path::Path};
+
+    #[test]
+    fn sea_neighbours_use_exact_authored_positions_and_an_inclusive_limit() {
+        let positions = vec![
+            ("a".to_owned(), ck_map::FixedPoint { x: 0, y: 0 }),
+            ("b".to_owned(), ck_map::FixedPoint { x: 32_768, y: 0 }),
+            ("c".to_owned(), ck_map::FixedPoint { x: 32_769, y: 0 }),
+        ];
+        let sea = sea_neighbours_for_positions(&positions, 839);
+        assert_eq!(
+            sea["a"]
+                .iter()
+                .map(|p| (p.id.as_str(), p.distance_m))
+                .collect::<Vec<_>>(),
+            [("b", 839)]
+        );
+        assert_eq!(sea["b"][0].id, "c");
+        assert_eq!(sea["b"][1].id, "a");
+    }
 
     #[test]
     fn the_scenarios_place_names_reach_the_character_passes_by_id() {
@@ -4371,6 +5082,7 @@ mod stretch_save_tests {
                 data,
                 None,
                 None,
+                None,
             )
         };
         let mut baseline = Simulation::<GameState, GameCommand>::new(
@@ -4418,6 +5130,7 @@ mod stretch_save_tests {
             BTreeMap::new(),
             None,
             prepared.storage.handle.clone(),
+            None,
             None,
         );
         let mut game = Simulation::<GameState, GameCommand>::new(
@@ -4541,6 +5254,342 @@ mod stretch_save_tests {
         .unwrap()
     }
 
+    /// Replay the authored start with the real characters and weather in the islands and their observed recruitment sources.
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The fixture keeps its real game setup, the reduced scheduler and all monthly observations together."
+    )]
+    fn ten_year_authored_islands_record_death_causes() {
+        use std::collections::BTreeSet;
+        let dir = crate::testing::Dir::new();
+        let prepared = shipped_start(&dir.0, None);
+        let included: BTreeSet<String> = [
+            "skellig_michael",
+            "inishmurray",
+            "locha_lein",
+            "devenish",
+            "ardfert",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        let map = &prepared.scenario;
+        let rules = Arc::clone(prepared.economy_rules.as_ref().unwrap());
+        let mut state = prepared.simulation.state().clone();
+        state
+            .economy
+            .places
+            .retain(|place| included.contains(&place.id));
+        let named_before = state
+            .characters
+            .iter()
+            .filter(|c| included.contains(&c.pop.place))
+            .count();
+        assert!(
+            named_before > 0,
+            "the authored five places contain named characters"
+        );
+        // The real archive only accepts dead or abroad records. Supply one-step external relatives through its read-only lookup,
+        // unchanged: none is added to a pop or run by the scheduler.
+        let related_ids: BTreeSet<u64> = state
+            .characters
+            .iter()
+            .filter(|c| included.contains(&c.pop.place))
+            .flat_map(|c| {
+                [c.father, c.mother]
+                    .into_iter()
+                    .chain(c.spouses.iter().copied())
+                    .chain(c.children.iter().copied())
+                    .chain(c.life.pregnant_by)
+            })
+            .filter(|id| *id != ck_characters::UNKNOWN)
+            .collect();
+        let references: BTreeMap<_, _> = state
+            .characters
+            .iter()
+            .filter(|c| !included.contains(&c.pop.place) && related_ids.contains(&c.id))
+            .map(|c| (c.id, c.clone()))
+            .collect();
+        assert!(
+            references.contains_key(&634),
+            "Muirenn's father of the expected baby is a reference"
+        );
+        let reference_ids: BTreeSet<_> = references.keys().copied().collect();
+        TEST_ARCHIVE_REFERENCES.with(|rows| *rows.borrow_mut() = references);
+        state.characters.retain_test_places(&included);
+        assert_eq!(state.characters.iter().count(), named_before);
+        assert!(
+            state
+                .characters
+                .iter()
+                .all(|c| !reference_ids.contains(&c.id))
+        );
+        assert_eq!(state.economy.places.len(), 5);
+        let mut tables = DayTables::build(map, Some(&rules)).unwrap();
+        let filter = |table: &mut BTreeMap<String, Vec<ck_economy::NearbyPlace>>| {
+            table.retain(|id, _| included.contains(id));
+            for neighbours in table.values_mut() {
+                neighbours.retain(|n| included.contains(&n.id));
+            }
+        };
+        filter(&mut tables.nearby_by_place);
+        filter(&mut tables.trade_by_place);
+        let mut reach = marriage_reach(map, rules.lifecycle.marriage.pool.far_m);
+        filter(&mut reach);
+        let mut maps = JointMaps::new(map);
+        filter(&mut maps.roads);
+        filter(&mut maps.seas);
+        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+        let mut weather = WeatherData::load(&assets, map).unwrap();
+        let keep: Vec<_> = weather
+            .places
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (id, _, _))| included.contains(id).then_some(i))
+            .collect();
+        weather.places = keep.iter().map(|&i| weather.places[i].clone()).collect();
+        weather.winds = keep.iter().map(|&i| weather.winds[i]).collect();
+        weather.cells = keep.iter().map(|&i| weather.cells[i]).collect();
+        let scheduler = gameplay_scheduler_with_rules(
+            None,
+            Some(Arc::clone(&rules)),
+            tables.quality_by_place,
+            tables.land_by_place,
+            tables.shelter_by_place,
+            tables.nearby_by_place,
+            reach,
+            tables.trade_by_place,
+            place_names(map),
+            Some(Arc::new(weather)),
+            Some(Arc::clone(&prepared.characters_io)),
+            None,
+            Some(Arc::new(maps)),
+        );
+        let mut simulation = Simulation::new(
+            prepared.simulation.time(),
+            prepared.simulation.seed(),
+            state,
+            scheduler,
+            apply,
+        );
+        let end = GameTime::from_date(Date {
+            year: map.start.year + 10,
+            month: map.start.month,
+            day: map.start.day,
+            hour: map.start.hour,
+        })
+        .unwrap();
+        ck_economy::place_movement::test_trace::start();
+        let mut island_events = Vec::new();
+        let mut saw_death = false;
+        while simulation.time() < end {
+            let date = simulation.date().unwrap();
+            let tick = simulation.time();
+            let errors = simulation.step().unwrap();
+            assert!(errors.is_empty(), "{date:?}: {errors:?}");
+            if date.hour == 12 {
+                let census = named_census_rows(simulation.state(), tick).unwrap();
+                for place in &simulation.state().economy.places {
+                    for (slot, (pop, named)) in
+                        place.pops.iter().zip(&census[&place.id]).enumerate()
+                    {
+                        assert!(
+                            pop.cells.without(named).is_some(),
+                            "{date:?}: {} pop {slot} cannot hold its named census",
+                            place.id
+                        );
+                    }
+                }
+            }
+            if date.hour != 12 || date.day != 1 {
+                continue;
+            }
+            let economy = &simulation.state().economy;
+            for place in &economy.places {
+                for pop in &place.pops {
+                    let deaths = |month: &ck_economy::deaths::DemographyMonth| {
+                        month.deaths.values().map(|v| v.men + v.women).sum::<u64>()
+                    };
+                    assert_eq!(
+                        deaths(&pop.demography.current),
+                        pop.counters.current.deaths,
+                        "{date:?} {} {}",
+                        place.id,
+                        pop.kind
+                    );
+                    if let Some(previous) = pop.demography.months.first() {
+                        assert_eq!(
+                            deaths(previous),
+                            pop.counters.last.deaths,
+                            "{date:?} {} {}",
+                            place.id,
+                            pop.kind
+                        );
+                    }
+                }
+            }
+            for id in ["inishmurray", "skellig_michael"] {
+                let place = economy.places.iter().find(|p| p.id == id).unwrap();
+                let people: u64 = place.pops.iter().map(|p| p.workers + p.dependents).sum();
+                let causes: BTreeMap<String, u64> = place
+                    .pops
+                    .iter()
+                    .flat_map(|p| {
+                        p.demography
+                            .months
+                            .first()
+                            .into_iter()
+                            .flat_map(|m| m.deaths.iter())
+                    })
+                    .fold(BTreeMap::new(), |mut totals, (cause, count)| {
+                        *totals.entry(cause.clone()).or_default() += count.men + count.women;
+                        totals
+                    });
+                saw_death |= causes.values().any(|count| *count > 0);
+                island_events.push(format!(
+                    "{date:?} {id}: people={people}, previous-month deaths={causes:?}"
+                ));
+            }
+        }
+        let households = ck_economy::place_movement::test_trace::finish();
+        assert!(
+            !households.is_empty(),
+            "the authored replay must move at least one household"
+        );
+        for movement in &households {
+            let able = movement.original_adults.iter().copied().sum::<u64>();
+            assert_eq!(
+                movement.denominator, able,
+                "the share uses original anonymous adults at home"
+            );
+            assert!(
+                movement.primaries <= able && able > 0,
+                "the moving share is at most one"
+            );
+            let free: u128 = movement.free.iter().map(|&n| u128::from(n)).sum();
+            let moved: u128 = movement.moved.iter().map(|&n| u128::from(n)).sum();
+            let expected =
+                (free * u128::from(movement.primaries) + u128::from(able) / 2) / u128::from(able);
+            assert_eq!(
+                moved, expected,
+                "the household is the exact total quota rounded half up"
+            );
+            assert!(moved <= free);
+            assert!(
+                movement
+                    .moved
+                    .iter()
+                    .zip(movement.free)
+                    .all(|(&n, available)| n <= available)
+            );
+        }
+        eprintln!("CK456_AUTHORED_HOUSEHOLDS_CHECKED {}", households.len());
+        assert!(
+            simulation
+                .state()
+                .characters
+                .iter()
+                .all(|c| !reference_ids.contains(&c.id)),
+            "reference-only people never enter the live scheduler"
+        );
+        let log = ck_characters::LifeLog::open(prepared.storage.path.join("LOGS")).unwrap();
+        log.visit(|line| {
+            assert!(
+                !reference_ids.contains(&line.id) || line.date < prepared.simulation.time(),
+                "reference-only person ran an event"
+            );
+            Ok(())
+        })
+        .unwrap();
+        TEST_ARCHIVE_REFERENCES.with(|rows| rows.borrow_mut().clear());
+        eprintln!("CK456_AUTHORED_ISLAND_EVENTS {island_events:#?}");
+        assert!(saw_death, "the replay exercises at least one caused death");
+    }
+
+    #[test]
+    fn ck456_a_quiet_named_hour_does_not_open_the_archive_or_log() {
+        let dir = crate::testing::Dir::new();
+        let prepared = shipped_start(&dir.0, None);
+        let mut state = prepared.simulation.state().clone();
+        let rules = prepared.economy_rules.as_ref().unwrap();
+        let temperature = state
+            .economy
+            .places
+            .iter()
+            .map(|place| (place.id.clone(), 140))
+            .collect();
+        let names = place_names(&prepared.scenario);
+        let empty = dir.0.join("quiet-hour");
+        fs::create_dir_all(&empty).unwrap();
+        let handle = std::sync::Arc::new(Mutex::new(Some(empty.clone())));
+        run_named_hour(
+            rules,
+            &mut state,
+            prepared.simulation.time(),
+            42,
+            &temperature,
+            &names,
+            Some(&handle),
+        )
+        .unwrap();
+        assert!(
+            !empty.join("ARCH").exists(),
+            "a quiet hour does not open the archive"
+        );
+        assert!(
+            !empty.join("LOGS").exists(),
+            "a quiet hour does not open the log"
+        );
+    }
+
+    #[test]
+    fn ck456_opening_without_figures_splits_the_population_cells() {
+        let dir = crate::testing::Dir::new();
+        fs::write(
+            dir.0.join("scenario.toml"),
+            "id='fixture'\nmap='ireland'\nlocations='locations.toml'\n",
+        )
+        .unwrap();
+        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+        let scenario_dir = assets.join("scenarios/ireland-768");
+        let scenario = ck_map::load_scenario(&scenario_dir).unwrap();
+        let rules = Rules::load(assets.join("game/economy.toml")).unwrap();
+        let (mut economy, _) = economy::starting_economy_seeded(
+            &assets,
+            &scenario_dir,
+            &scenario,
+            scenario.start_seed,
+        )
+        .unwrap();
+        let start = GameTime::from_date(Date {
+            year: scenario.start.year,
+            month: scenario.start.month,
+            day: scenario.start.day,
+            hour: scenario.start.hour,
+        })
+        .unwrap();
+        let characters = new_game_characters(
+            &dir.0,
+            &scenario,
+            Some(&rules),
+            &mut economy,
+            &dir.0,
+            scenario.start_seed,
+            start,
+            &mut |_, _| {},
+        )
+        .unwrap();
+        assert_eq!(characters.iter().count(), 0);
+        assert!(!economy.provisional_opening);
+        for pop in economy.places.iter().flat_map(|place| &place.pops) {
+            assert_eq!(
+                (pop.workers, pop.dependents),
+                (pop.cells.workers(), pop.cells.dependents())
+            );
+        }
+    }
+
     #[test]
     fn ck467_play_seeds_diverge_and_save_replays_after_sixty_days() {
         let dir = crate::testing::Dir::new();
@@ -4566,6 +5615,11 @@ mod stretch_save_tests {
         let mut a = make(42);
         let mut b = make(42);
         let mut c = make(100);
+        assert_eq!(
+            a.simulation.state().economy,
+            c.simulation.state().economy,
+            "opening disease and every other starting economy detail use the scenario seed"
+        );
         let locks = fs::read_dir(game.saves.join("history/locks"))
             .unwrap()
             .count();
@@ -5114,7 +6168,7 @@ mod stretch_save_tests {
         assert_eq!(
             hashes::rules_hash(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"))
                 .unwrap(),
-            "7259e23090595e65"
+            "bfc438c704cb0a8b"
         );
         let mut save = source.simulation.save(source.identity.meta(42));
         let weather = source.weather.as_ref().unwrap();
@@ -5462,6 +6516,7 @@ mod stretch_save_tests {
             .position(|method| method.id == "milking")
             .unwrap();
         let mut save = source.simulation.save(source.identity.meta(42));
+        let census = named_census_rows(&save.state, save.time).unwrap();
         for place in &mut save.state.economy.places {
             // A ready milker makes a new herd valuable to the whole building.
             place.prices_milli[milk] = rules.goods[milk].base_price * 5_000;
@@ -5494,6 +6549,53 @@ mod stretch_save_tests {
                 farm.herds.fill(0);
                 farm.recipe_state.fleece.clear();
                 fix_sums(&rules, farm);
+            }
+            // CK-456 forecasts the jobs actually staffed by sex. Give the
+            // engineered milking level real anonymous women rather than only
+            // adding the method record and assuming it has workers.
+            let named = &census[&place.id];
+            for index in 0..place.buildings.len() {
+                if place.buildings[index].kind != "farm"
+                    || place.buildings[index].level_records.is_empty()
+                {
+                    continue;
+                }
+                let mut need = 2_u64;
+                for (pop_index, named_pop) in named.iter().enumerate() {
+                    let pop = &place.pops[pop_index];
+                    if pop.kind != "peasant" {
+                        continue;
+                    }
+                    let home = place
+                        .trade
+                        .anonymous_at_home(pop_index, &pop.cells, named_pop)
+                        .unwrap();
+                    let employed = pop
+                        .employment
+                        .iter()
+                        .flat_map(|entry| entry.sex_jobs.values())
+                        .map(|counts| counts.women)
+                        .sum::<u64>();
+                    let take = need.min(home.women.adults.saturating_sub(employed));
+                    if take == 0 {
+                        continue;
+                    }
+                    let building = &mut place.buildings[index];
+                    assert!(building.employment[pop_index].add_sex_job(
+                        "peasant_labour",
+                        ck_economy::population::Sex::Woman,
+                        take
+                    ));
+                    assert!(place.pops[pop_index].employment[index].add_sex_job(
+                        "peasant_labour",
+                        ck_economy::population::Sex::Woman,
+                        take
+                    ));
+                    need -= take;
+                    if need == 0 {
+                        break;
+                    }
+                }
             }
         }
         let path = super::super::saves::quicksave_path(&dir.join("engineered"));
@@ -6039,6 +7141,19 @@ mod switch_replay_tests {
         state
     }
 
+    fn initialized_fort(rules: &Rules, start: GameTime) -> ck_economy::EconomyState {
+        let mut state = fort(rules);
+        initialize_fort(rules, &mut state, start);
+        state
+    }
+
+    fn initialize_fort(rules: &Rules, state: &mut ck_economy::EconomyState, start: GameTime) {
+        let characters = ck_characters::CharacterStore::default();
+        initialize_character_cells(rules, state, &characters, start, &mut |_, _| {}).unwrap();
+        seed_disease_with_ports(rules, &BTreeMap::new(), state, &characters, 42, start).unwrap();
+        ck_economy::place_hour::opening(rules, state, start.date().unwrap().hour).unwrap();
+    }
+
     /// The scheduler the running game builds, for this one place.
     fn scheduler_source(rules: &Arc<Rules>) -> Arc<dyn Fn() -> Scheduler<GameState> + Send + Sync> {
         let rules = Arc::clone(rules);
@@ -6066,6 +7181,7 @@ mod switch_replay_tests {
                 None,
                 None,
                 None,
+                None,
             )
         })
     }
@@ -6074,17 +7190,18 @@ mod switch_replay_tests {
         rules: &Arc<Rules>,
         make: &Arc<dyn Fn() -> Scheduler<GameState> + Send + Sync>,
     ) -> Simulation<GameState, GameCommand> {
+        let start = GameTime::from_date(Date {
+            year: 768,
+            month: 1,
+            day: 2,
+            hour: 0,
+        })
+        .unwrap();
         Simulation::new(
-            GameTime::from_date(Date {
-                year: 768,
-                month: 1,
-                day: 2,
-                hour: 0,
-            })
-            .unwrap(),
+            start,
             42,
             GameState {
-                economy: fort(rules),
+                economy: initialized_fort(rules, start),
                 characters: ck_characters::CharacterStore::default(),
                 stretches: BTreeMap::new(),
                 lows: crate::game::lows::Lows::default(),
@@ -6359,6 +7476,14 @@ mod switch_replay_tests {
         };
         let start_hour = GameTime::from_date(start).unwrap();
         let mut economy = fort(&rules);
+        // This witness counts lost paid person-days, so its available
+        // peasants hold jobs before the three build hands are chosen.
+        economy.places[0].pops[0].workers = economy.places[0].pops[0]
+            .employment
+            .iter()
+            .map(|employment| employment.workers)
+            .sum();
+        initialize_fort(&rules, &mut economy, start_hour);
         let good = |id: &str| rules.goods.iter().position(|g| g.id == id).unwrap();
         assert_eq!(economy.places[0].pops[0].kind, "peasant");
         economy.places[0].pops[0].stock[good("hardwood")] += 8;
@@ -6476,7 +7601,7 @@ mod switch_replay_tests {
             hour: 8,
         };
         let start_hour = GameTime::from_date(start).unwrap();
-        let mut economy = fort(&rules);
+        let mut economy = initialized_fort(&rules, start_hour);
         let good = |id: &str| rules.goods.iter().position(|g| g.id == id).unwrap();
         // A second place for the trip to go to, of the same make, and an ox-cart of the peasants' own.
         let mut destination = economy.places[0].clone();

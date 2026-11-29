@@ -52,9 +52,22 @@ impl Canonical for Departure {
     }
 }
 
+/// A character's saved population disability state.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Disability {
+    /// Whether an adult belongs to the disabled population cell.
+    pub disabled: bool,
+    /// Whether a child enters the disabled cell on reaching adulthood.
+    pub childhood_mark: bool,
+    /// Day of the last committed named age crossing, for retry safety.
+    pub last_crossing: Option<GameTime>,
+}
+
 /// The state slice 4 adds to a character.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LifeRecord {
+    /// Disability and childhood mark used by the population cells.
+    pub disability: Disability,
     /// The level (1..=6) of every other graded key held, and 1 for an ungraded key held; a key not held is absent.
     pub grades: BTreeMap<String, u8>,
     /// The deed counters, which never decrease.
@@ -163,7 +176,10 @@ impl Canonical for LifeRecord {
         self.byname_importance.encode(out)?;
         self.genitive.encode(out)?;
         self.patronymic.encode(out)?;
-        self.figure.encode(out)
+        self.figure.encode(out)?;
+        self.disability.disabled.encode(out)?;
+        self.disability.childhood_mark.encode(out)?;
+        self.disability.last_crossing.encode(out)
     }
     fn decode(r: &mut Reader<'_>) -> Result<Self, CanonicalError> {
         Ok(Self {
@@ -199,6 +215,11 @@ impl Canonical for LifeRecord {
             genitive: String::decode(r)?,
             patronymic: String::decode(r)?,
             figure: String::decode(r)?,
+            disability: Disability {
+                disabled: bool::decode(r)?,
+                childhood_mark: bool::decode(r)?,
+                last_crossing: Option::decode(r)?,
+            },
         })
     }
 }
@@ -288,4 +309,21 @@ pub(crate) fn make(
         }
     }
     Ok(record)
+}
+
+#[cfg(test)]
+mod disability_tests {
+    use super::*;
+
+    #[test]
+    fn disability_flags_default_to_false_and_survive_save() {
+        let mut life = LifeRecord::default();
+        assert!(!life.disability.disabled && !life.disability.childhood_mark);
+        life.disability.disabled = true;
+        life.disability.childhood_mark = true;
+        let mut bytes = Vec::new();
+        life.encode(&mut bytes).unwrap();
+        let mut input = Reader::new(&bytes);
+        assert_eq!(LifeRecord::decode(&mut input).unwrap(), life);
+    }
 }

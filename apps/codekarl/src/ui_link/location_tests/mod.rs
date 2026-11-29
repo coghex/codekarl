@@ -1427,6 +1427,65 @@ note('pop_open ' .. tostring(panel_detail:is_open()))",
 }
 
 #[test]
+fn demographic_card_and_tabs_show_cells_health_and_monthly_history() {
+    let mut rig = rig(&[r"
+local pop = VIEWS[1].cards.pops[1]
+pop.demography = {
+  stages = {
+    {stage='infant', men=2, women=3, men_weight=1000000, women_weight=1000000},
+    {stage='child', men=5, women=6, men_weight=990000, women_weight=980000},
+    {stage='adult', men=12, women=15, men_weight=960000, women_weight=950000},
+    {stage='disabled', men=1, women=2, men_weight=900000, women_weight=900000},
+    {stage='elder', men=3, women=4, men_weight=940000, women_weight=930000},
+  }, employed_men=8, employed_women=9, free_men=3, free_women=4,
+  clothing_pm=800, clothing_tenths=1000, clothing_days=15, fuel_days=30,
+  diseases={{id='measles', sick=2, immune=8, introduction_ppm=500000, work_penalty_pm=600}},
+  current={birth_men=1, birth_women=2, still_men=0, still_women=1, mothers_lost=0,
+    deaths={{cause='measles', men=1, women=0}}},
+  months={{label='0768-09', birth_men=2, birth_women=1, still_men=0, still_women=1, mothers_lost=1,
+    deaths={{cause='measles', men=1, women=1}}}},
+}
+time(1, 1); select_place('cards', 'Cards'); tabs_by_title.Cards:select('pops', true)
+local card = card_object.items[1]
+local age, part = card.tooltip(10, 27)
+note('demo_card ' .. card.height .. ' ' .. part .. ' ' .. table.concat(age, ';'))
+panel_detail = require('lib.location_detail').new{view={width=1800,height=900}, top=function() return 0 end,
+  open_character=function() end, on_go=function() end}
+panel_detail:open('pop', 'cards', 'Cards', 1, 1, 1, 0)
+note('demo_first ' .. panel_detail.tabs.selected .. ' ' .. #panel_detail.stack.items)
+panel_detail.tabs:select('people', true)
+local item = panel_detail.stack.items[1]
+local width = panel_detail.window.content_width // require('lib.ui').P - require('lib.scrollbar').RESERVE // require('lib.ui').P
+local middle = width // 2
+local tip = item.tooltip(middle - 23, 41)
+note('demo_people ' .. panel_detail.tabs.selected .. ' ' .. table.concat(tip or {}, '|'))
+local chart = panel_detail.stack.items[2]
+local month = chart.tooltip(math.floor(11 * width / 12), 20)
+note('demo_month ' .. table.concat(month or {}, '|'))
+panel_detail.tabs:select('health', true)
+local disease = panel_detail.stack.items[2].tooltip(5, 14)
+note('demo_health ' .. panel_detail.tabs.selected .. ' ' .. table.concat(disease or {}, '|'))
+panel_detail.tabs:select('goods', true)
+note('demo_goods ' .. panel_detail.tabs.selected)
+"]);
+    rig.opened();
+    let captured = notes(&rig);
+    for expected in [
+        "demo_card 73 ages men  |  age  |  women;| 2 infant 3 |;|| 5 child 6 |||;|||||| 12 adult 15 ||||||||; 1 disabled 2 |;| 3 elder 4 ||",
+        "demo_first item 4",
+        "demo_people people adult men 12",
+        "demo_month 0768-09|births: 2 men, 1 women|stillbirths: 0 men, 1 women|mothers lost: 1|measles: 2",
+        "demo_health health cases 2|deaths this month 1|immune 8|work penalty 60%|introduction 50%",
+        "demo_goods goods",
+    ] {
+        assert!(
+            captured.iter().any(|line| line == expected),
+            "{expected}: {captured:?}"
+        );
+    }
+}
+
+#[test]
 fn narrow_building_detail_wraps_herds_and_keeps_method_targets_inside() {
     let mut rig = rig(&[r"local farm = VIEWS[1].cards.buildings[1]
 farm.kind = 'demesne'

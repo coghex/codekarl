@@ -530,6 +530,7 @@ fn quicksave_then_quickload_continues_to_the_uninterrupted_digest() {
 fn same_build_saves_and_digests_ignore_derived_daily_market_orders() {
     let economy = ck_economy::EconomyState {
         next_pop_serial: 1,
+        provisional_opening: false,
         places: vec![ck_economy::PlaceState {
             month_opening_prices_milli: Vec::new(),
             id: "fixture".to_owned(),
@@ -1255,6 +1256,17 @@ fn character_archive_logs_and_live_state_survive_streamed_save() {
         month_opening_prices_milli: Vec::new(),
         id: "p".into(),
         pops: vec![ck_economy::PopState {
+            delivery_plan: ck_economy::births::DeliveryPlan::default(),
+            ageing: ck_economy::population::Ageing::default(),
+            employment_allocations: Default::default(),
+            condition_states: None,
+            cell_weights: ck_economy::weight::CellWeights::default(),
+            cold_state: ck_economy::cold::ColdState::default(),
+            clothing_state: ck_economy::clothing::ClothingState::default(),
+            disease_state: ck_economy::disease::DiseaseStates::default(),
+            death_plans: ck_economy::deaths::DeathPlans::default(),
+            demography: ck_economy::deaths::DemographyCounters::default(),
+            cells: ck_economy::population::Population::default(),
             id: 0,
             kind: "peasant".into(),
             culture: "c".into(),

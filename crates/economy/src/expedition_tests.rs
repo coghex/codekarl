@@ -407,6 +407,7 @@ pub(crate) fn two_places(rules: &mut Rules) -> EconomyState {
     });
     EconomyState {
         next_pop_serial: 1,
+        provisional_opening: false,
         places: vec![home, dest],
         trade: TradeCounters {
             vehicles: 1,
@@ -486,6 +487,18 @@ fn an_expedition_that_arrives_at_11_trades_that_noon_starts_back_and_unloads_in_
  {
     let mut rules = herd_rules();
     let mut state = two_places(&mut rules);
+    let adult_index = deaths::DeathPlans::index(population::Sex::Man, population::Stage::Adult);
+    let mut track = disease::DiseaseTrack {
+        introduction_ppm: 900_000,
+        cells: std::array::from_fn(|_| disease::DiseaseCell::default()),
+    };
+    track.cells[adult_index] = disease::DiseaseCell::new(1, 1, 0);
+    state.places[0].pops[PEASANT]
+        .disease_state
+        .diseases
+        .insert("smallpox".into(), track);
+    state.places[0].pops[PEASANT].disease_state.plague[adult_index] =
+        disease::PlagueCell::new(2, 0, 0, 0);
     let (barley, fish, oats) = (
         good(&rules, "barley"),
         good(&rules, "fish"),
@@ -504,6 +517,17 @@ fn an_expedition_that_arrives_at_11_trades_that_noon_starts_back_and_unloads_in_
     tick(&rules, &mut state, at(10, 5));
     assert!(state.places[0].trade.jobs.is_empty());
     assert_eq!(state.places[0].trade.held(PEASANT), 2);
+    assert_eq!(
+        trip_expedition(&state).groups[0]
+            .rows
+            .iter()
+            .map(|row| row.disease["smallpox"][1])
+            .sum::<u64>(),
+        1
+    );
+    let mut bytes = Vec::new();
+    state.encode(&mut bytes).unwrap();
+    state = EconomyState::decode(&mut Reader::new(&bytes)).unwrap();
     assert_eq!(trip_expedition(&state).phase, Phase::Outbound);
     assert_eq!(trip_expedition(&state).left, made);
     // Six hours of travel: it arrives in the step of 11:00, a whole hour before the noon step.
@@ -548,6 +572,11 @@ fn an_expedition_that_arrives_at_11_trades_that_noon_starts_back_and_unloads_in_
         0,
         "its people are home"
     );
+    assert_eq!(
+        state.places[0].pops[PEASANT].disease_state.diseases["smallpox"].cells[adult_index]
+            .infected,
+        1
+    );
     assert!(
         state.places[0].trade.vehicles[0].free,
         "and its vehicle free that hour"
@@ -559,6 +588,63 @@ fn an_expedition_that_arrives_at_11_trades_that_noon_starts_back_and_unloads_in_
     );
     assert!(state.places[0].pops[PEASANT].stock[oats] > 0);
     validate_trade_state(&rules, &state).unwrap();
+}
+
+#[test]
+fn returning_expedition_offers_a_flagged_worker_a_place() {
+    let mut rules = herd_rules();
+    let mut state = two_places(&mut rules);
+    let farm = add_building(&rules, &mut state.places[0], "farm", 1);
+    let farm_slot = u32::try_from(farm).unwrap();
+    state.places[0].buildings[farm].method_levels[0] = 1;
+    state.places[0].buildings[farm]
+        .level_records
+        .push(LevelRecord {
+            paused: false,
+            number: 0,
+            method: 0,
+            ground: None,
+            paydays: 0,
+            unpaid_work: BTreeMap::new(),
+            last_switch: None,
+        });
+    state.places[0].buildings[farm]
+        .wage_offers
+        .insert("peasant_labour".into(), 1_000_000);
+    state
+        .order_trade(&rules, 0, PEASANT, the_plan(&rules, 6, 5), hours(at(10, 5)))
+        .unwrap();
+    tick(&rules, &mut state, at(10, 5));
+    let group = &mut state.places[0].trade.expeditions[0].groups[0];
+    assert_eq!(group.count, 2);
+    let row = |building, job, flagged| away::AwayRow {
+        building,
+        job,
+        sex: population::Sex::Man,
+        count: 1,
+        flagged,
+        disease: BTreeMap::new(),
+        conditions: BTreeMap::new(),
+        plague: [1, 0, 0, 0],
+    };
+    group.rows = vec![
+        row(Some(farm_slot), Some("peasant_labour".into()), 1),
+        row(None, None, 0),
+    ];
+    group.by_building = vec![(farm_slot, 1)];
+    for hour in 6..=16 {
+        tick(&rules, &mut state, at(10, hour));
+    }
+    let place = &state.places[0];
+    assert!(place.trade.expeditions.is_empty());
+    assert_eq!(
+        place.buildings[farm].employment[PEASANT].sex_jobs["peasant_labour"].men,
+        1
+    );
+    assert_eq!(
+        place.pops[PEASANT].employment[farm],
+        place.buildings[farm].employment[PEASANT]
+    );
 }
 
 #[test]
@@ -978,6 +1064,10 @@ fn a_visiting_expedition_takes_its_share_of_a_scarce_good_like_any_pop() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The full trip witnesses departure, census, wages and daily away accounting."
+)]
 fn hired_hands_are_paid_when_the_trip_starts_held_while_away_and_counted_as_days_away_at_each_noon()
 {
     let mut rules = herd_rules();
@@ -1008,6 +1098,38 @@ fn hired_hands_are_paid_when_the_trip_starts_held_while_away_and_counted_as_days
     tick(&rules, &mut state, at(10, 5));
     let expedition = trip_expedition(&state);
     assert_eq!(expedition.groups.len(), 2);
+    // This older fixture has no disease states and therefore uses the legacy empty-row departure path.
+    // Give a clone the sex rows that the new roster-aware departure saves, then verify expedition accounting.
+    let mut with_rows = state.places[0].clone();
+    for trip in &mut with_rows.trade.expeditions {
+        for group in &mut trip.groups {
+            group.rows = vec![away::AwayRow {
+                building: None,
+                job: None,
+                sex: population::Sex::Man,
+                count: group.count,
+                flagged: 0,
+                disease: BTreeMap::new(),
+                conditions: BTreeMap::new(),
+                plague: [group.count, 0, 0, 0],
+            }];
+        }
+    }
+    for group in &with_rows.trade.expeditions[0].groups {
+        let slot = group.pop as usize;
+        let home = with_rows
+            .trade
+            .anonymous_at_home(
+                slot,
+                &with_rows.pops[slot].cells,
+                &population::Population::default(),
+            )
+            .unwrap();
+        assert_eq!(
+            home.men.adults + group.count,
+            with_rows.pops[slot].cells.men.adults
+        );
+    }
     assert!(
         expedition.groups[0].paid.is_empty(),
         "the trader's own people are not paid"
@@ -1618,17 +1740,24 @@ fn workers_who_return_at_noon_and_leave_again_in_the_same_hour_are_charged_one_n
 }
 
 #[test]
-fn workers_away_on_an_expedition_do_not_die_or_move_at_the_monthly_step() {
+fn workers_away_on_an_expedition_are_excluded_from_hourly_death_pools() {
     let mut rules = herd_rules();
     let mut state = two_places(&mut rules);
-    let kind_id = state.places[0].pops[PEASANT].kind.clone();
-    rules
-        .pop_types
-        .iter_mut()
-        .find(|pop| pop.id == kind_id)
-        .unwrap()
-        .worker_deaths_pm_year = 60_000;
     state.places[0].pops[PEASANT].workers = 2;
+    state.places[0].pops[PEASANT].dependents = 0;
+    state.places[0].pops[PEASANT].cells = population::Population::default();
+    state.places[0].pops[PEASANT].cells.men.adults = 2;
+    let pop = &mut state.places[0].pops[PEASANT];
+    pop.disease_state.plague[4] = disease::PlagueCell::new(2, 0, 0, 0);
+    let mut cells = std::array::from_fn(|_| disease::DiseaseCell::default());
+    cells[4] = disease::DiseaseCell::new(2, 0, 0);
+    pop.disease_state.diseases.insert(
+        "smallpox".into(),
+        disease::DiseaseTrack {
+            introduction_ppm: 0,
+            cells,
+        },
+    );
     state
         .order_trade(
             &rules,
@@ -1640,10 +1769,36 @@ fn workers_away_on_an_expedition_do_not_die_or_move_at_the_monthly_step() {
         .unwrap();
     tick(&rules, &mut state, at(10, 5));
     assert_eq!(state.places[0].trade.away(PEASANT), 2);
-    run_monthly_demography(&rules, &mut state, &BTreeMap::new(), &BTreeMap::new(), None).unwrap();
+    let named = population::Population::default();
+    let place = &state.places[0];
+    let home = place
+        .trade
+        .anonymous_at_home(PEASANT, &place.pops[PEASANT].cells, &named)
+        .unwrap_or_else(|| {
+            panic!(
+                "cells={:?}; trade={:?}",
+                place.pops[PEASANT].cells, place.trade
+            )
+        });
+    assert_eq!(
+        home.workers(),
+        0,
+        "home={home:?}; pop={:?}",
+        place.pops[PEASANT].cells
+    );
+    let eligible = place_death_plan::eligible_counts(
+        &rules,
+        &state.places[0],
+        PEASANT,
+        &named,
+        population::Sex::Man,
+        population::Stage::Adult,
+    )
+    .unwrap();
+    assert!(eligible.iter().all(|&count| count == 0));
     assert_eq!(
         state.places[0].pops[PEASANT].workers, 2,
-        "the away workers survive the month"
+        "the away workers remain in their pop"
     );
     assert_eq!(state.places[0].trade.away(PEASANT), 2);
 }

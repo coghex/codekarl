@@ -187,6 +187,12 @@ harelip = { kind = "inherited_trait", graded = false }
 dwarfism = { kind = "inherited_trait", graded = false }
 albino = { kind = "inherited_trait", graded = false }
 bleeder = { kind = "inherited_trait", graded = false }
+haemochromatosis = { kind = "inherited_trait", graded = false }
+cystic_fibrosis = { kind = "inherited_trait", graded = false }
+phenylketonuria = { kind = "inherited_trait", graded = false }
+sickle_cell = { kind = "inherited_trait", graded = false }
+thalassaemia = { kind = "inherited_trait", graded = false }
+g6pd_deficiency = { kind = "inherited_trait", graded = false }
 stammer = { kind = "inherited_trait", graded = false }
 deaf = { kind = "inherited_trait", graded = false }
 blind = { kind = "inherited_trait", graded = false }

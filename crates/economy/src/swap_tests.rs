@@ -40,6 +40,9 @@ pub(crate) fn small(place: &mut PlaceState, people: u64) {
     for pop in &mut place.pops {
         pop.workers = people;
         pop.dependents = 0;
+        pop.cells = population::Population::default();
+        pop.cells.men.adults = people;
+        pop.clothing_state.balance_tenths = people * 10 * 365;
     }
 }
 
@@ -53,6 +56,7 @@ pub(crate) fn building_state(rules: &Rules, kind: &str, levels: u32, pops: usize
         .methods
         .len();
     BuildingState {
+        hire_carries: BTreeMap::new(),
         records_version: 0,
         planned_move: None,
         paused_owners: std::collections::BTreeMap::new(),
@@ -149,6 +153,7 @@ fn position(rules: &Rules, place: &PlaceState, pop: usize, id: &str) -> (u128, u
 pub(crate) fn exchange(rules: &Rules, place: &mut PlaceState) {
     let mut state = EconomyState {
         next_pop_serial: 1,
+        provisional_opening: false,
         places: vec![place.clone()],
         trade: TradeCounters::default(),
     };
@@ -1694,6 +1699,7 @@ fn the_price_step_sees_a_pops_spare_wool_as_a_sell_order() {
     place.prices_milli[wool] = 40_000;
     let mut state = EconomyState {
         next_pop_serial: 1,
+        provisional_opening: false,
         places: vec![place],
         trade: TradeCounters::default(),
     };
@@ -1861,7 +1867,8 @@ fn goods_paid_on_the_first_are_swapped_that_noon_and_not_before_the_payday() {
         .find(|item| item.id == "demesne")
         .unwrap()
         .market_capacity_ml_per_unit = 1_000_000_000_000;
-    let state = fort(&rules);
+    let mut state = fort(&rules);
+    tests::prepare_test_people(&mut state.places[0]);
     let (labourers, nobles) = (
         kind_of(&state.places[0], "labourer"),
         kind_of(&state.places[0], "noble"),
@@ -1878,7 +1885,6 @@ fn goods_paid_on_the_first_are_swapped_that_noon_and_not_before_the_payday() {
         paid.places[0].pops[nobles].stock[oats] - state.places[0].pops[nobles].stock[oats];
     // The labourers hold exactly their target of oats before the payday, so the pay is all spare after it; the nobles want a few bushels
     // of it and have fish above their target, which the labourers want.
-    let mut state = state;
     let place = &mut state.places[0];
     for pop in 0..place.pops.len() {
         place.pops[pop].stock = vec![0; rules.goods.len()];
@@ -1930,6 +1936,7 @@ fn rule_20_the_price_after_the_first_noon_is_the_literal_the_formula_gives_for_t
     set_price(&rules, &mut place, "wool", 40);
     let mut state = EconomyState {
         next_pop_serial: 1,
+        provisional_opening: false,
         places: vec![place],
         trade: TradeCounters::default(),
     };
@@ -2106,6 +2113,7 @@ fn nothing_to_swap() -> (Rules, EconomyState) {
         rules,
         EconomyState {
             next_pop_serial: 1,
+            provisional_opening: false,
             places: vec![place],
             trade: TradeCounters::default(),
         },
@@ -2517,6 +2525,31 @@ fn fuel_orders_are_unchanged_by_its_participation_in_exchange() {
 }
 
 #[test]
+fn funded_clothing_order_buys_cheapest_available_good_in_the_exchange() {
+    let mut rules = rules();
+    for good in &mut rules.goods {
+        good.stacked_outside = true;
+    }
+    let mut place = place(&rules, 2);
+    small(&mut place, 100);
+    settle_the_rest(&rules, &mut place, &["oats", "wool", "linen"]);
+    place.pops[PEASANT].clothing_state.balance_tenths = 0;
+    spare(&rules, &mut place, PEASANT, "oats", 1000);
+    want(&rules, &mut place, MONK, "oats", 100);
+    spare(&rules, &mut place, MONK, "wool", 1000);
+    spare(&rules, &mut place, MONK, "linen", 1000);
+    set_price(&rules, &mut place, "wool", 40);
+    set_price(&rules, &mut place, "linen", 1000);
+    capacity(&mut rules, &mut place, PEASANT, 100_000_000);
+    capacity(&mut rules, &mut place, MONK, 100_000_000);
+    let wool = good(&rules, "wool");
+    let linen = good(&rules, "linen");
+    exchange(&rules, &mut place);
+    assert!(place.pops[PEASANT].stock[wool] > 0);
+    assert_eq!(place.pops[PEASANT].stock[linen], 0);
+}
+
+#[test]
 fn fuel_for_oats_moves_whole_loads_and_leaves_hearth_untouched() {
     let mut rules = rules();
     let mut place = place(&rules, 2);
@@ -2824,6 +2857,7 @@ fn opening_fuel_prices_rank_the_swap_but_moved_prices_value_it() {
     let before = place.pops[PEASANT].stock[oats];
     let mut state = EconomyState {
         next_pop_serial: 1,
+        provisional_opening: false,
         places: vec![place],
         trade: TradeCounters::default(),
     };
@@ -2862,6 +2896,7 @@ fn a_month_without_fuel_offers_preserves_the_nonfuel_day() {
     }
     let mut actual = EconomyState {
         next_pop_serial: 1,
+        provisional_opening: false,
         places: vec![place],
         trade: TradeCounters::default(),
     };
@@ -2958,6 +2993,7 @@ fn the_real_price_step_can_reverse_the_fuel_ranking() {
     let opening = place.prices_milli.clone();
     let mut state = EconomyState {
         next_pop_serial: 1,
+        provisional_opening: false,
         places: vec![place],
         trade: TradeCounters::default(),
     };
@@ -3231,6 +3267,7 @@ fn the_want_for_an_animal_is_a_buy_order_that_moves_the_places_price() {
     let base = place.prices_milli[cattle];
     let mut state = EconomyState {
         next_pop_serial: 1,
+        provisional_opening: false,
         places: vec![place],
         trade: TradeCounters::default(),
     };
@@ -3467,6 +3504,7 @@ fn neighbour_exchange_uses_each_sellers_price_and_does_not_cross_a_chain() {
     let c_before = c.clone();
     let mut state = EconomyState {
         next_pop_serial: 1,
+        provisional_opening: false,
         places: vec![a, b, c],
         trade: TradeCounters::default(),
     };
@@ -3522,6 +3560,7 @@ fn neighbour_herd_sale_pays_its_building_and_delivers_the_head() {
     let before = stock(&rules, &buyer, 0, "oats");
     let mut state = EconomyState {
         next_pop_serial: 1,
+        provisional_opening: false,
         places: vec![seller, buyer],
         trade: TradeCounters::default(),
     };
@@ -3579,6 +3618,7 @@ fn neighbour_scarcity_remainder_goes_to_the_wealthier_claimant_across_pairs() {
     capacity(&mut rules, &mut b, 0, 100_000_000);
     let mut state = EconomyState {
         next_pop_serial: 1,
+        provisional_opening: false,
         places: vec![a, b, c],
         trade: TradeCounters::default(),
     };
@@ -3665,6 +3705,7 @@ fn neighbour_relation_is_strict_and_not_transitive() {
         };
         let mut state = EconomyState {
             next_pop_serial: 1,
+            provisional_opening: false,
             places: vec![a, b, c],
             trade: TradeCounters::default(),
         };
@@ -3757,6 +3798,7 @@ fn neighbour_worked_sheep_example_uses_one_share_and_the_starters_capacity() {
     let before_c = c.pops[0].stock[good(&rules, "barley")];
     let mut state = EconomyState {
         next_pop_serial: 1,
+        provisional_opening: false,
         places: vec![a, b, c],
         trade: TradeCounters::default(),
     };
@@ -3824,6 +3866,7 @@ fn local_then_neighbour_pairs_spend_one_shared_capacity() {
     capacity(&mut rules, &mut b, 0, 2 * load);
     let mut state = EconomyState {
         next_pop_serial: 1,
+        provisional_opening: false,
         places: vec![a, b, c],
         trade: TradeCounters::default(),
     };
@@ -3890,6 +3933,7 @@ fn second_pass_reallocates_an_unspent_local_share_to_a_neighbour() {
     capacity(&mut rules, &mut b, 0, 1_000_000);
     let mut state = EconomyState {
         next_pop_serial: 1,
+        provisional_opening: false,
         places: vec![a, b],
         trade: TradeCounters::default(),
     };

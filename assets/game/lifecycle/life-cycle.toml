@@ -4,6 +4,13 @@
 
 # ======== Death (characters-r8: moderate at birth, falling, rising with age, certain just over 100) ========
 [death]
+# Live-character age cause (other causes are calculated separately).
+live_age_from = 60
+live_age = 0.005
+live_age_doubling = 8
+live_death_age = 105
+# The all-cause curve is used only for generated historical relatives.
+[generation_death]
 # yearly chance at age a: infant + base + old * 2^((a - old_from) / old_doubling), capped at 1; certain from `certain_at`
 infant = 0.2            # x e^(-a / infant_years)
 infant_years = 2

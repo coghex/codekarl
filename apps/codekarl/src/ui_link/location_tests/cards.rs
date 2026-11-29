@@ -886,7 +886,7 @@ stack:destroy()
 }
 
 #[test]
-fn building_cards_draw_the_selected_method_and_demesne_icons() {
+fn building_cards_draw_the_selected_method_and_building_icons() {
     let mut rig = rig(&[r"
 local building = VIEWS[1].cards.buildings[1]
 building.kind = 'demesne'
@@ -897,7 +897,7 @@ local texture_names, seen = {}, {}
 ui.texture = function(name) local token = real_texture(name); texture_names[token] = name; return token end
 render.create_quad = function(spec)
   local name = texture_names[spec.texture]
-  if name and name:find('ui/location/icon_', 1, true) then seen[name] = (seen[name] or 0) + 1 end
+  if name and (name:find('ui/location/icon_', 1, true) or name:find('ui/theme/icon_', 1, true)) then seen[name] = (seen[name] or 0) + 1 end
   return real_quad(spec)
 end
 local function draw(item)
@@ -916,6 +916,12 @@ local storehouse = draw(card_object.items[3])
 for name in pairs(storehouse) do assert(not name:find('icon_method_', 1, true), 'storehouse has no method icon') end
 local demesne = draw(card_object.items[1])
 assert(demesne['ui/location/icon_demesne.png'] == 1, 'demesne kind icon')
+building.kind = 'nunnery'
+building.methods = {{id='nunnery_farming', levels=1}}
+time(2, 2)
+local nunnery = draw(card_object.items[1])
+assert(nunnery['ui/theme/icon_holdings.png'] == 1, 'nunnery kind icon')
+assert(nunnery['ui/location/icon_method_monastic_farming.png'] == 1, 'nunnery method icon')
 "]);
     rig.opened();
 }

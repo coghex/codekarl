@@ -11,6 +11,7 @@ local draw = require("lib.draw")
 local pointer = require("lib.pointer")
 local relations = require("lib.character_relations")
 local pop_tab = require("lib.character_pop")
+local demographics = require("lib.demography")
 local P = ui.P
 local detail = {}
 detail.__index = detail
@@ -245,11 +246,33 @@ function detail:refresh(revision, events_revision, world)
     if not got_members then return end
     local kit = {section = section, heading = heading, subject = {}, standalone = true,
       open = function(id) pointer.defer(function() if self:is_open() then self.open_character(id, self.world) end end) end}
-    items = pop_tab.sections({pop = item, place = self.place, place_name = self.name, slot = self.index - 1,
-      revision = revision, characters = members}, width, kit)
-    local stock = stock_section(item.stock, item.room_ml, "room", self.blights, width, self)
-    if stock ~= nil then items[#items + 1] = stock end
-    if game.pop_trade ~= nil then
+    local selected, modern = self.tabs.selected, item.demography ~= nil
+    if selected == 'people' then
+      items = demographics.people(item, width, kit)
+    elseif selected == 'health' then
+      items = demographics.health(item, width, kit)
+    elseif selected == 'goods' then
+      items = {}
+      local stock = stock_section(item.stock, item.room_ml, "room", self.blights, width, self)
+      if stock ~= nil then items[#items + 1] = stock end
+      items[#items + 1] = demographics.goods(item, width, kit)
+    else
+      items = pop_tab.sections({pop = item, place = self.place, place_name = self.name, slot = self.index - 1,
+        revision = revision, characters = members}, width, kit)
+      if modern then
+        -- The reused character-pop section includes an old people summary;
+        -- the standalone panel keeps those figures on its people tab.
+        table.remove(items, 2)
+        table.insert(items, 1, section(width, function(result, group, y)
+          draw.rect(result, group, 0, y, width, width, theme.colour('track'))
+          draw.text(result, group, 4, y + 4, 'pop art', theme.colour('dim'), 'small')
+        end))
+      else
+        local stock = stock_section(item.stock, item.room_ml, "room", self.blights, width, self)
+        if stock ~= nil then items[#items + 1] = stock end
+      end
+    end
+    if (not modern or selected == 'goods') and game.pop_trade ~= nil then
       local got_trade, trade = pcall(game.pop_trade, self.place, self.index - 1, tostring(self.world))
       if got_trade and trade then
         if #trade.vehicles > 0 then
@@ -306,9 +329,17 @@ function detail:open(kind, place, name, index, revision, events_revision, world)
   self.window = created
   created:set_title("")
   local label = "    " .. item.kind
-  self.tabs = tabs.new{window = created, align = "left", items = {{key = "item", label = label, short = label, tiny = label}},
-    selected = "item", on_select = function() end}
+  local choices = {{key = "item", label = label, short = label, tiny = label}}
+  if kind == 'pop' and item.demography ~= nil then
+    choices = {{key = 'item', label = label, short = item.kind, tiny = 'pop'},
+      {key = 'people', label = 'people', short = 'people', tiny = 'ppl'},
+      {key = 'health', label = 'health', short = 'health', tiny = 'hp'},
+      {key = 'goods', label = 'goods', short = 'goods', tiny = 'g'}}
+  end
+  self.tabs = tabs.new{window = created, align = "left", items = choices,
+    selected = "item", on_select = function() if self:is_open() then self:refresh(self.revision, self.events_revision, self.world) end end}
   local icon_name = kind == "pop" and "pops" or item.kind
+  if icon_name == "nunnery" then icon_name = "holdings" end
   if icon_name == "farm" or icon_name == "holdings" or icon_name == "demesne" or icon_name == "storehouse" or icon_name == "pops" then
     local path = icon_name == "demesne" and "ui/location/icon_demesne.png" or "ui/theme/icon_" .. icon_name .. ".png"
     local quad = render.create_quad{texture = ui.texture(path), x = 0, y = 0, width = 9 * P, height = 11 * P,

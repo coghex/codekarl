@@ -51,9 +51,9 @@ fn the_noble_pop_type_loads_at_exactly_the_approved_values() {
         .find(|pop| pop.id == "noble")
         .expect("the noble pop type");
     assert_eq!(noble.dependent_pm, 400);
-    assert_eq!(noble.births_pm_year, 67);
-    assert_eq!(noble.worker_deaths_pm_year, 20);
-    assert_eq!(noble.dependent_deaths_pm_year, 60);
+    // The former worker birth and aggregate death rates are replaced by the joint model.
+    assert_eq!(rules.birth_rules.base_pm_year["noble"], 146);
+    assert!(rules.steady_deaths.valid());
     assert_eq!(noble.necessities_expectation_pm, 1000);
     assert_eq!(noble.niceties_expectation_pm, 700);
     assert_eq!(noble.luxuries_expectation_pm, 300);
@@ -292,7 +292,10 @@ fn a_noble_house_starts_with_its_pop_a_demesne_and_labourers_on_the_demesne_leve
     let (state, report) = start(&rules, &data, pasture(40, 600)).unwrap();
     assert_eq!(
         report,
-        ["fort demesne: sheep without shearers: no unit left"]
+        [
+            "fort demesne: sheep without shearers: no unit left",
+            "fort: building 0 (demesne) job butcher: 2 vacancies"
+        ]
     );
     let place = &state.places[0];
 
@@ -341,12 +344,13 @@ fn a_noble_house_starts_with_its_pop_a_demesne_and_labourers_on_the_demesne_leve
     assert_eq!(
         demesne.employment[kind_index(place, "noble")],
         Employment {
+            sex_jobs: BTreeMap::from([("steward".into(), SexCounts { women: 0, men: 1 })]),
             jobs: BTreeMap::from([("steward".into(), u64::from(demesne.method_levels[0]))]),
             workers: u64::from(demesne.method_levels[0]),
         }
     );
     assert_eq!(
-        demesne.employment[kind_index(place, "labourer")].workers,
+        demesne.employment[kind_index(place, "labourer")].workers + 2,
         workers
     );
     assert_eq!(
@@ -383,6 +387,9 @@ fn the_demesne_takes_land_after_holdings_and_before_the_farm() {
         [
             "fort demesne: cut units 10 -> 6 (no method has enough land or sea)",
             "fort farm: cut units 20 -> 0 (no method has enough land or sea)",
+            "fort: building 0 (holdings) job prior: 1 vacancies",
+            "fort: building 0 (holdings) job monks: 5 vacancies",
+            "fort: building 0 (holdings) job field_hands: 4 vacancies",
         ]
     );
     assert_eq!(
@@ -403,7 +410,10 @@ fn a_demesne_cut_to_the_land_adds_fewer_labourers_and_reports_the_cut() {
     let (state, report) = start(&rules, &data, pasture(9, 500)).unwrap();
     assert_eq!(
         report,
-        ["fort demesne: cut units 15 -> 6 (no method has enough land or sea)"]
+        [
+            "fort demesne: cut units 15 -> 6 (no method has enough land or sea)",
+            "fort: building 0 (demesne) job herder: 1 vacancies"
+        ]
     );
     let place = &state.places[0];
     let demesne = &place.buildings[building_index(place, "demesne")];
@@ -417,7 +427,8 @@ fn a_demesne_cut_to_the_land_adds_fewer_labourers_and_reports_the_cut() {
     );
     assert_eq!(
         place.buildings[building_index(place, "demesne")].employment[kind_index(place, "labourer")]
-            .workers,
+            .workers
+            + 1,
         workers
     );
     assert_eq!(
@@ -643,7 +654,12 @@ fn the_start_household_joins_the_places_existing_labourer_pop_as_one_cohort() {
     let (state, report) = start(&rules, &data, pasture(40, 600)).unwrap();
     assert_eq!(
         report,
-        ["fort demesne: sheep without shearers: no unit left"]
+        [
+            "fort demesne: sheep without shearers: no unit left",
+            "fort: building 0 (holdings) job prior: 1 vacancies",
+            "fort: building 0 (holdings) job monks: 5 vacancies",
+            "fort: building 0 (holdings) job field_hands: 3 vacancies"
+        ]
     );
     let place = &state.places[0];
     let cohorts = place
@@ -675,8 +691,8 @@ fn the_start_household_joins_the_places_existing_labourer_pop_as_one_cohort() {
         "exactly the demesne's positions"
     );
     assert_eq!(
-        holdings.employment[index].workers, 5,
-        "the holdings' own labourer positions"
+        holdings.employment[index].workers, 2,
+        "the holdings' eligible labourer positions"
     );
 }
 
@@ -1138,6 +1154,7 @@ fn building_state(rules: &Rules, kind: &str, levels: u32, pops: usize) -> Buildi
         *first = levels;
     }
     BuildingState {
+        hire_carries: BTreeMap::new(),
         records_version: 0,
         planned_move: None,
         paused_owners: std::collections::BTreeMap::new(),
@@ -1222,6 +1239,7 @@ fn place_of(
                 _ => ("field_hands", *workers),
             };
             employment[*building_index] = Employment {
+                sex_jobs: BTreeMap::new(),
                 jobs: if count == 0 {
                     BTreeMap::new()
                 } else {
@@ -1233,6 +1251,17 @@ fn place_of(
                 employment[*building_index].clone();
         }
         place.pops.push(PopState {
+            delivery_plan: births::DeliveryPlan::default(),
+            ageing: population::Ageing::default(),
+            employment_allocations: Default::default(),
+            condition_states: None,
+            cell_weights: weight::CellWeights::default(),
+            cold_state: cold::ColdState::default(),
+            clothing_state: clothing::ClothingState::default(),
+            disease_state: disease::DiseaseStates::default(),
+            death_plans: deaths::DeathPlans::default(),
+            demography: deaths::DemographyCounters::default(),
+            cells: population::Population::default(),
             id: 0,
             kind: tenant.kind.to_owned(),
             culture: tenant.culture.to_owned(),
@@ -1649,14 +1678,27 @@ fn intervening_store_receipt_is_reconciled_before_a_lost_rent() {
     );
     let before_rent = total_stored_goods(&rules, &state.places[0]).unwrap();
     assert_eq!(before_rent[ale], 200);
-    run_monthly_demography_with_floors(
+    tests::prepare_test_people(&mut state.places[0]);
+    ledger.intake_pm = vec![vec![0; state.places[0].pops.len()]];
+    let id = state.places[0].id.clone();
+    let named = BTreeMap::from([(
+        id,
+        vec![population::Population::default(); state.places[0].pops.len()],
+    )]);
+    let prices = vec![state.places[0].prices_milli.clone()];
+    place_hiring::monthly_phase(
         &rules,
         &mut state,
-        &BTreeMap::new(),
-        &BTreeMap::new(),
-        Some((0, 768, &mut ledger)),
-        &BTreeMap::new(),
-        None,
+        &mut ledger,
+        &place_hiring::MonthlyInputs {
+            date,
+            named: &named,
+            shelter: &BTreeMap::new(),
+            nearby: &BTreeMap::new(),
+            prices: &prices,
+            quality: &BTreeMap::new(),
+            degree_hours: &BTreeMap::new(),
+        },
     )
     .unwrap();
     let entry = &ledger.places[0];
@@ -1829,6 +1871,7 @@ fn the_rent_counters_roll_with_the_existing_counters_on_the_first_and_are_saved(
     // They are saved with the flag, byte for byte.
     let state = EconomyState {
         next_pop_serial: 1,
+        provisional_opening: false,
         places: vec![place.clone()],
         trade: TradeCounters::default(),
     };
@@ -1929,7 +1972,10 @@ fn rent_total(state: &EconomyState) -> u64 {
 fn a_two_month_run_with_rent_is_the_same_twice_and_a_save_load_in_the_middle_changes_nothing() {
     let rules = rules();
     let data = start_data(Some(house("ulaid", 40, 2)), 20, 1, 3);
-    let (start_state, _) = start(&rules, &data, pasture(60, 600)).unwrap();
+    let (mut start_state, _) = start(&rules, &data, pasture(60, 600)).unwrap();
+    for place in &mut start_state.places {
+        tests::prepare_test_people(place);
+    }
     let from = Date {
         year: 768,
         month: 8,
@@ -2007,9 +2053,11 @@ fn the_live_housing_read_keeps_the_months_priority_until_the_next_first_and_surv
     place.buildings[0].level_records = vec![tests::level(0, 0, Some("pasture"), 13)];
     let mut state = EconomyState {
         next_pop_serial: 1,
+        provisional_opening: false,
         places: vec![place],
         trade: TradeCounters::default(),
     };
+    tests::prepare_test_people(&mut state.places[0]);
     let shelter = BTreeMap::from([("fixture".to_owned(), 5)]);
     let tick = |state: &mut EconomyState, month: u8| {
         let date = Date {

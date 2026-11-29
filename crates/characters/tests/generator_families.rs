@@ -425,6 +425,62 @@ fn kin_of_the_courts_house_weigh_three_times_the_others() {
 }
 
 #[test]
+fn a_marriage_candidate_is_refused_by_an_all_male_monk_pop() {
+    let mut pops = Pops::new().pop("tara", 0, "monk", "ulaid", 100);
+    let mut cells = ck_economy::population::Population::default();
+    cells.men.children = 1;
+    cells.men.adults = 99;
+    pops.cells = Some(cells);
+    let mut env = Env::new("candidate-cell");
+    let mut store = store_of(vec![aged(1, Sex::Male, 14, "tara", 0, "house")]);
+    let made = store
+        .top_up_pool(&mut world(shipped(), &mut env, &pops, 3), 1, today())
+        .unwrap();
+    assert!(made.made.is_empty());
+    assert_eq!(store.iter().count(), 1);
+}
+
+#[test]
+fn a_marriage_candidate_is_refused_when_the_only_matching_person_is_away() {
+    let mut pops = Pops::new().pop("tara", 0, "monk", "ulaid", 101);
+    let mut cells = ck_economy::population::Population::default();
+    cells.men.children = 1;
+    cells.men.adults = 99;
+    cells.women.adults = 1;
+    pops.cells = Some(cells);
+    pops.away.women.adults = 1;
+    let mut env = Env::new("candidate-cell-away");
+    let mut store = store_of(vec![aged(1, Sex::Male, 14, "tara", 0, "house")]);
+    let made = store
+        .top_up_pool(&mut world(shipped(), &mut env, &pops, 3), 1, today())
+        .unwrap();
+    assert!(made.made.is_empty());
+    assert_eq!(store.iter().count(), 1);
+}
+
+#[test]
+fn a_marriage_candidate_can_use_an_available_person_in_her_cell() {
+    let mut pops = Pops::new().pop("tara", 0, "noble", "ulaid", 1_000_000);
+    let mut cells = ck_economy::population::Population::default();
+    cells.men.children = 100;
+    cells.men.adults = 100;
+    cells.men.elders = 100;
+    cells.women.children = 100;
+    cells.women.adults = 100;
+    cells.women.elders = 100;
+    pops.cells = Some(cells);
+    let mut env = Env::new("candidate-cell-available");
+    let mut store = store_of(vec![aged(1, Sex::Male, 14, "tara", 0, "house")]);
+    let made = store
+        .top_up_pool(&mut world(shipped(), &mut env, &pops, 3), 1, today())
+        .unwrap();
+    assert_eq!(
+        made.made.len(),
+        shipped().marriage.pool.min_candidates as usize
+    );
+}
+
+#[test]
 fn a_top_up_generates_candidates_of_marriageable_age_in_new_minor_houses_with_distinct_keys() {
     let pops = Pops::new().pop("tara", 0, "noble", "ulaid", 1_000_000);
     let mut env = Env::new("candidates");

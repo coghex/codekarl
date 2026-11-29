@@ -17,10 +17,8 @@ use ck_sim::{Canonical, Date, GameTime, Scheduler, Simulation};
 
 use super::date;
 use crate::game::{
-    GameCommand, GameState, apply,
-    character_storage::Handle,
-    economy,
-    setup::{death_pressure, register_economy_callback_with_storage},
+    GameCommand, GameState, apply, character_storage::Handle, economy,
+    setup::register_economy_callback_with_storage,
 };
 
 fn at(year: u16, month: u8, day: u8, hour: u8) -> GameTime {
@@ -78,6 +76,11 @@ fn character(id: u64, born: GameTime, pop: &PopLocator, sex: Sex) -> Character {
     for stat in 0..9 {
         genetics.value[stat] = 10_000;
     }
+    genetics.value[1] = 68_000;
+    let life = ck_characters::life::LifeRecord {
+        weight: if sex == Sex::Female { 58_000 } else { 68_000 },
+        ..ck_characters::life::LifeRecord::default()
+    };
     Character {
         id,
         name: format!("c{id}"),
@@ -93,7 +96,7 @@ fn character(id: u64, born: GameTime, pop: &PopLocator, sex: Sex) -> Character {
         full_until: None,
         genetics: Box::new(genetics),
         personality: PersonalityRecord::default(),
-        life: Box::default(),
+        life: Box::new(life),
         ties: Box::default(),
     }
 }
@@ -127,7 +130,7 @@ impl Game {
 
     fn with_economy(
         rules: Rules,
-        economy: EconomyState,
+        mut economy: EconomyState,
         characters: Vec<Character>,
         from: GameTime,
         tag: &str,
@@ -137,9 +140,28 @@ impl Game {
         std::fs::remove_dir_all(&directory).ok();
         std::fs::create_dir_all(&directory).unwrap();
         let handle: Handle = Arc::new(Mutex::new(Some(directory.clone())));
+        let characters = store_of(characters);
+        super::super::setup::initialize_character_cells(
+            &rules,
+            &mut economy,
+            &characters,
+            from,
+            &mut |_, _| {},
+        )
+        .unwrap();
+        super::super::setup::seed_disease_with_ports(
+            &rules,
+            &BTreeMap::new(),
+            &mut economy,
+            &characters,
+            42,
+            from,
+        )
+        .unwrap();
+        ck_economy::place_hour::opening(&rules, &mut economy, from.date().unwrap().hour).unwrap();
         let state = GameState {
             economy,
-            characters: store_of(characters),
+            characters,
             stretches: BTreeMap::new(),
             lows: crate::game::lows::Lows::default(),
         };
@@ -167,6 +189,35 @@ impl Game {
         let now = GameTime::from_date(self.simulation.date().unwrap()).unwrap();
         let state = self.simulation.state().clone();
         self.simulation = Self::simulate(rules, &self.handle, state, now);
+    }
+
+    /// Run the real named hourly phase at a boundary in an isolated legacy scheduler fixture.
+    fn named_hour(&mut self, rules: &Rules, when: GameTime) {
+        let mut state = self.state().clone();
+        let temperatures = state
+            .economy
+            .places
+            .iter()
+            .map(|place| (place.id.clone(), 140))
+            .collect();
+        let names = state
+            .economy
+            .places
+            .iter()
+            .map(|place| (place.id.clone(), place.id.clone()))
+            .collect();
+        super::super::setup::run_named_hour(
+            rules,
+            &mut state,
+            when,
+            42,
+            &temperatures,
+            &names,
+            Some(&self.handle),
+        )
+        .unwrap();
+        let now = self.simulation.time();
+        self.simulation = Self::simulate(rules.clone(), &self.handle, state, now);
     }
 
     /// Run every tick up to and including the economy's noon system of `day`; the economy system's failures are returned.
@@ -308,28 +359,41 @@ fn noon(year: u16, month: u8, day: u8) -> Date {
 }
 
 #[test]
-fn surplus_after_monthly_death_survives_saves_on_both_sides_of_noon() {
+fn surplus_after_death_survives_saves_on_both_sides_of_noon() {
     let (base_rules, initial) = start();
     let mut rules = base_rules.clone();
     let mut economy = initial.clone();
     economy.places.truncate(1);
     let place = &mut economy.places[0];
     place.pops.truncate(1);
-    let kind = place.pops[0].kind.clone();
-    let pop_type = rules.pop_types.iter_mut().find(|p| p.id == kind).unwrap();
-    pop_type.births_pm_year = 0;
-    pop_type.worker_deaths_pm_year = 1;
-    pop_type.dependent_deaths_pm_year = 0;
-    let hides = rules.goods.iter().position(|g| g.id == "hides").unwrap();
-    rules.goods[hides].pop_limit_milli = 1_000;
+    let hemp = rules.goods.iter().position(|g| g.id == "hemp").unwrap();
+    rules.goods[hemp].pop_limit_milli = 1_000;
     let pop = &mut place.pops[0];
     pop.workers = 2;
     pop.dependents = 0;
     pop.stock.fill(0);
-    pop.stock[hides] = 2;
+    pop.stock[hemp] = 2;
     pop.employment.clear();
-    pop.consumption.worker_death_carry = 11_999_999_999_999;
     place.buildings.clear();
+    let when = at(768, 2, 1, 11);
+    let characters = CharacterStore::default();
+    super::super::setup::initialize_character_cells(
+        &rules,
+        &mut economy,
+        &characters,
+        when,
+        &mut |_, _| {},
+    )
+    .unwrap();
+    super::super::setup::seed_disease_with_ports(
+        &rules,
+        &BTreeMap::new(),
+        &mut economy,
+        &characters,
+        42,
+        when,
+    )
+    .unwrap();
     for hour in [11, 13] {
         let mut game = Game::with_economy(
             rules.clone(),
@@ -340,8 +404,27 @@ fn surplus_after_monthly_death_survives_saves_on_both_sides_of_noon() {
         );
         let failures = game.through(noon(768, 2, 1));
         assert!(failures.is_empty(), "{failures:?}");
+        let mut after = game.state().clone();
+        let place = &mut after.economy.places[0];
+        let sex = if place.pops[0].cells.men.adults > 0 {
+            ck_economy::population::Sex::Man
+        } else {
+            ck_economy::population::Sex::Woman
+        };
+        ck_economy::place_deaths::remove(
+            &rules,
+            place,
+            0,
+            &ck_economy::population::Population::default(),
+            sex,
+            ck_economy::population::Stage::Adult,
+            None,
+        )
+        .unwrap();
+        let now = game.simulation.time();
+        game.simulation = Game::simulate(rules.clone(), &game.handle, after, now);
         assert_eq!(game.state().economy.places[0].pops[0].workers, 1);
-        assert_eq!(game.state().economy.places[0].pops[0].stock[hides], 2);
+        assert_eq!(game.state().economy.places[0].pops[0].stock[hemp], 2);
         while game.simulation.date().unwrap() < date(768, 2, 2, hour) {
             assert!(game.simulation.step().unwrap().is_empty());
         }
@@ -361,7 +444,7 @@ fn surplus_after_monthly_death_survives_saves_on_both_sides_of_noon() {
             assert!(resumed.step().unwrap().is_empty());
         }
         assert_eq!(resumed.state().economy, game.state().economy);
-        assert_eq!(resumed.state().economy.places[0].pops[0].stock[hides], 1);
+        assert_eq!(resumed.state().economy.places[0].pops[0].stock[hemp], 1);
     }
 }
 
@@ -622,19 +705,78 @@ fn the_shipped_scenario_runs_a_year_from_its_seeded_opening() {
 }
 
 #[test]
+fn ck457_named_death_at_three_am_stays_in_the_new_month_across_save_and_noon() {
+    let (rules, source) = start();
+    let pop = the_pop(source);
+    let mut economy = source.clone();
+    for person in economy.places.iter_mut().flat_map(|place| &mut place.pops) {
+        person.demography.prepare_month(768, 2);
+    }
+    let place = economy
+        .places
+        .iter_mut()
+        .find(|place| place.id == pop.place)
+        .unwrap();
+    let person = &mut place.pops[pop.slot as usize];
+    assert!(
+        person
+            .demography
+            .death("age", ck_economy::population::Sex::Man)
+    );
+    person.counters.current.deaths = 1;
+    place.counters.current.deaths = 1;
+    let old = character(1, at(663, 3, 1, 3), &pop, Sex::Male);
+    let mut game = Game::with_economy(
+        rules.clone(),
+        economy,
+        vec![old],
+        at(768, 3, 1, 2),
+        "midnight-counter",
+    );
+    assert!(game.simulation.step().unwrap().is_empty());
+    game.named_hour(rules, at(768, 3, 1, 3));
+    let saved = game
+        .simulation
+        .save(super::identity("aa").meta(42))
+        .to_bytes()
+        .unwrap();
+    let decoded =
+        ck_sim::Save::<GameState>::from_bytes(&saved, &super::identity("aa").expected()).unwrap();
+    let person = pop_of(&decoded.state.economy, &pop);
+    assert_eq!(person.demography.months[0].deaths["age"].men, 1);
+    assert_eq!(person.demography.current.deaths["age"].men, 1);
+    assert_eq!(
+        (person.counters.last.deaths, person.counters.current.deaths),
+        (1, 1)
+    );
+    assert!(game.through(noon(768, 3, 1)).is_empty());
+    let person = pop_of(&game.state().economy, &pop);
+    assert_eq!(
+        (person.counters.last.deaths, person.counters.current.deaths),
+        (1, 1)
+    );
+    assert_eq!(person.demography.current.deaths["age"].men, 1);
+}
+
+#[test]
 fn a_certain_death_before_the_step_on_the_1st_counts_in_that_months_deaths_and_clears_the_pending_count()
  {
     let (rules, economy) = start();
     let pop = the_pop(economy);
     let before = heads(economy, &pop);
-    // 105 on 768-2-1: the certain death of the pre-economy phase.
+    // The hourly age rule makes this character die exactly on turning 105.
     let old = character(1, at(663, 2, 1, 0), &pop, Sex::Male);
     let mut game = Game::new(rules.clone(), vec![old], at(768, 1, 31, 0), "certain-first");
+    assert!(game.through(noon(768, 1, 31)).is_empty());
+    while game.simulation.time() < at(768, 2, 1, 0) {
+        assert!(game.simulation.step().unwrap().is_empty());
+    }
+    game.named_hour(rules, at(768, 2, 1, 0));
     let failures = game.through(noon(768, 2, 1));
     assert!(failures.is_empty(), "{failures:?}");
     assert!(game.state().characters.get(1).is_none());
     let record = game.archived(1).expect("archived");
-    assert_eq!(record.life.death_cause.as_deref(), Some("old_age"));
+    assert_eq!(record.life.death_cause.as_deref(), Some("age"));
     let pop_state = pop_of(&game.state().economy, &pop);
     assert_eq!(
         (pop_state.pending_births, pop_state.pending_deaths),
@@ -651,7 +793,7 @@ fn a_certain_death_before_the_step_on_the_1st_counts_in_that_months_deaths_and_c
         after.0 + after.1 < before.0 + before.1,
         "{before:?} -> {after:?}"
     );
-    // Against the same month with no character: the character's death is one of the month's deaths, not one more.
+    // The named death is counted once, independently of anonymous deaths.
     let mut control = Game::new(
         rules.clone(),
         Vec::new(),
@@ -665,13 +807,13 @@ fn a_certain_death_before_the_step_on_the_1st_counts_in_that_months_deaths_and_c
         .deaths;
     assert_eq!(
         pop_state.counters.current.deaths,
-        control_deaths.max(1),
-        "the month's deaths: the economy's, with the character's counted among them"
+        control_deaths + 1,
+        "the named death is counted once"
     );
 }
 
 #[test]
-fn a_death_on_a_later_day_waits_in_the_pending_count_for_the_next_monthly_step_once() {
+fn a_named_death_on_a_later_day_counts_immediately_and_once() {
     let (rules, economy) = start();
     let pop = the_pop(economy);
     let before = heads(economy, &pop);
@@ -681,46 +823,58 @@ fn a_death_on_a_later_day_waits_in_the_pending_count_for_the_next_monthly_step_o
     assert!(game.through(noon(768, 2, 4)).is_empty());
     assert!(game.state().characters.get(1).is_some());
     assert_eq!(pop_of(&game.state().economy, &pop).pending_deaths, 0);
+    while game.simulation.time() < at(768, 2, 5, 0) {
+        assert!(game.simulation.step().unwrap().is_empty());
+    }
+    game.named_hour(rules, at(768, 2, 5, 0));
     assert!(game.through(noon(768, 2, 5)).is_empty());
     assert!(game.state().characters.get(1).is_none());
     let pop_state = pop_of(&game.state().economy, &pop);
-    assert_eq!(pop_state.pending_deaths, 1, "committed, not yet counted");
+    assert_eq!(pop_state.pending_deaths, 0);
+    assert_eq!(pop_state.demography.current.deaths["age"].women, 1);
     let removed = heads(&game.state().economy, &pop);
     assert_eq!(
         removed.0 + removed.1,
         before.0 + before.1 - 1,
         "the head left the pop at once"
     );
-    // The next monthly step counts it among that month's deaths and clears it.
+    // The next month keeps the death in February's closed bucket.
     assert!(game.through(noon(768, 3, 1)).is_empty());
     let pop_state = pop_of(&game.state().economy, &pop);
     assert_eq!(pop_state.pending_deaths, 0);
-    assert!(pop_state.counters.current.deaths >= 1);
+    assert_eq!(pop_state.demography.months[0].deaths["age"].women, 1);
 }
 
 #[test]
-fn a_failing_economy_step_leaves_what_phase_a_committed_and_the_pending_counts() {
+fn a_failing_economy_step_leaves_the_named_death_and_its_counter() {
     let (rules, economy) = start();
     let pop = the_pop(economy);
     let before = heads(economy, &pop);
-    // The monthly step needs the births curve: without it the 1st's step fails, and every other day's does not.
+    // Break the daily weight rules after the prior noon, so the 1st fails.
     let mut broken = rules.clone();
-    broken.curves.remove("births_food");
+    broken.weight.relaxation_days = 0;
     let old = character(1, at(663, 2, 1, 0), &pop, Sex::Male);
-    let mut game = Game::new(broken, vec![old], at(768, 1, 31, 0), "failing-step");
+    let mut game = Game::new(rules.clone(), vec![old], at(768, 1, 31, 0), "failing-step");
+    assert!(game.through(noon(768, 1, 31)).is_empty());
+    while game.simulation.time() < at(768, 2, 1, 0) {
+        assert!(game.simulation.step().unwrap().is_empty());
+    }
+    game.named_hour(rules, at(768, 2, 1, 0));
+    game.swap_rules(broken);
     let failures = game.through(noon(768, 2, 1));
     assert_eq!(failures.len(), 1, "{failures:?}");
-    // The death committed in phase A stands: archived, its head removed, and still pending for the next successful step.
+    // The death committed in phase A stands, including its immediate cause counter.
     assert!(game.state().characters.get(1).is_none());
     assert!(game.archived(1).is_some());
     let pop_state = pop_of(&game.state().economy, &pop);
-    assert_eq!(pop_state.pending_deaths, 1);
+    assert_eq!(pop_state.pending_deaths, 0);
+    assert_eq!(pop_state.demography.current.deaths["age"].men, 1);
     let after = heads(&game.state().economy, &pop);
     assert_eq!(after.0 + after.1, before.0 + before.1 - 1);
 }
 
 #[test]
-fn a_delivery_before_the_step_adds_its_dependent_counts_pending_and_is_counted_by_the_step() {
+fn a_delivery_before_the_step_counts_the_newborn_immediately() {
     let (rules, economy) = start();
     let pop = the_pop(economy);
     let before = heads(economy, &pop);
@@ -735,19 +889,30 @@ fn a_delivery_before_the_step_adds_its_dependent_counts_pending_and_is_counted_b
         "irish".clone_into(&mut father.life.pool);
         vec![mother, father]
     };
-    // The step fails: the delivery still stands, with its dependent and its pending birth.
+    // The step fails: the delivery and its immediate birth counter still stand.
     let mut broken = rules.clone();
-    broken.curves.remove("births_food");
-    let mut failing = Game::new(broken, pregnant(), at(768, 1, 31, 0), "birth-failing");
+    broken.weight.relaxation_days = 0;
+    let mut failing = Game::new(
+        rules.clone(),
+        pregnant(),
+        at(768, 1, 31, 0),
+        "birth-failing",
+    );
+    assert!(failing.through(noon(768, 1, 31)).is_empty());
+    failing.swap_rules(broken);
     assert_eq!(failing.through(noon(768, 2, 1)).len(), 1);
     let state = failing.state();
     let child = state.characters.get(3).expect("the child");
     assert_eq!((child.father, child.mother), (2, 1));
     assert_eq!(child.pop, pop);
     let pop_state = pop_of(&state.economy, &pop);
-    assert_eq!(pop_state.pending_births, 1);
+    assert_eq!(pop_state.pending_births, 0);
+    assert_eq!(
+        pop_state.demography.current.births.women + pop_state.demography.current.births.men,
+        1
+    );
     assert_eq!(heads(&state.economy, &pop), (before.0, before.1 + 1));
-    // The step succeeds: the birth is counted among the month's births and cleared.
+    // The successful step does not count the named delivery a second time.
     let mut game = Game::new(
         without_births(rules),
         pregnant(),
@@ -759,8 +924,9 @@ fn a_delivery_before_the_step_adds_its_dependent_counts_pending_and_is_counted_b
     let pop_state = pop_of(&game.state().economy, &pop);
     assert_eq!(pop_state.pending_births, 0);
     assert_eq!(
-        pop_state.counters.current.births, 1,
-        "the economy's births are none: the month's are the child alone"
+        pop_state.demography.current.births.women + pop_state.demography.current.births.men,
+        1,
+        "the child's birth is counted once"
     );
     // The mother is no longer pregnant and nurses for a year.
     let mother = game.state().characters.get(1).expect("the mother lives");
@@ -827,9 +993,9 @@ fn a_newborns_birth_sample_is_the_pops_necessities_after_the_days_step_and_the_c
     );
     // The step fails on the 1st: the delivery stands with the sample taken at creation, one sample of the value it saw.
     let mut broken = rules.clone();
-    broken.curves.remove("births_food");
+    broken.weight.relaxation_days = 0;
     let mut failing = Game::with_economy(
-        broken,
+        rules.clone(),
         hungry,
         pregnant(),
         at(768, 1, 31, 0),
@@ -837,6 +1003,7 @@ fn a_newborns_birth_sample_is_the_pops_necessities_after_the_days_step_and_the_c
     );
     assert!(failing.through(noon(768, 1, 31)).is_empty());
     let seen = necessities(&failing);
+    failing.swap_rules(broken);
     assert_eq!(failing.through(noon(768, 2, 1)).len(), 1);
     let child = failing.state().characters.get(3).expect("the child");
     assert_eq!(
@@ -845,52 +1012,11 @@ fn a_newborns_birth_sample_is_the_pops_necessities_after_the_days_step_and_the_c
     );
 }
 
-#[test]
-fn the_death_pressure_is_the_economys_own_multipliers_of_the_pop_as_it_stands() {
-    let (rules, economy) = start();
-    let pop = the_pop(economy);
-    let characters = store_of(vec![character(1, at(740, 1, 1, 0), &pop, Sex::Male)]);
-    let shelter = BTreeMap::new();
-    let pressure = death_pressure(rules, economy, &characters, &shelter).unwrap();
-    // Only pops of places with characters, and every pop of such a place.
-    let place = economy.places.iter().find(|p| p.id == pop.place).unwrap();
-    assert_eq!(pressure.len(), place.pops.len());
-    assert!(pressure.keys().all(|locator| locator.place == pop.place));
-    let multipliers = ck_economy::death_multipliers(rules, place, 0).unwrap();
-    for (slot, multiplier) in multipliers.iter().enumerate() {
-        let key = PopLocator {
-            place: pop.place.clone(),
-            slot: u32::try_from(slot).unwrap(),
-        };
-        assert_eq!(
-            pressure[&key],
-            multiplier[0] * multiplier[1] * multiplier[2]
-        );
-    }
-    // A pop that starves is under a greater pressure than one that eats.
-    let mut hungry = economy.clone();
-    let mut fed = economy.clone();
-    for (state, necessities) in [(&mut hungry, 0), (&mut fed, 1000)] {
-        let place = state
-            .places
-            .iter_mut()
-            .find(|place| place.id == pop.place)
-            .unwrap();
-        place.pops[pop.slot as usize].consumption.necessities_pm = necessities;
-    }
-    let of =
-        |state: &EconomyState| death_pressure(rules, state, &characters, &shelter).unwrap()[&pop];
-    assert!(of(&hungry) > of(&fed), "{} vs {}", of(&hungry), of(&fed));
-    // No characters, no pops to read.
-    let none = death_pressure(rules, economy, &CharacterStore::default(), &shelter).unwrap();
-    assert!(none.is_empty());
-}
-
 /// The shipped rules with no births from the economy, so that the month's births are the characters' alone.
 fn without_births(rules: &Rules) -> Rules {
     let mut rules = rules.clone();
-    for kind in &mut rules.pop_types {
-        kind.births_pm_year = 0;
+    for rate in rules.birth_rules.base_pm_year.values_mut() {
+        *rate = 0;
     }
     rules
 }
@@ -929,7 +1055,7 @@ fn a_fatal_event_in_phase_c_of_the_1st_and_the_next_months_step_count_it_once() 
     let before = heads(economy, &pop);
     // 30 on 768-2-1: the birthday pass, after the economy's step, kills it.
     let doomed = character(1, at(738, 2, 1, 0), &pop, Sex::Male);
-    let mut game = Game::new(rules.clone(), vec![doomed], at(768, 1, 31, 0), "phase-c");
+    let mut game = Game::new(rules, vec![doomed], at(768, 1, 31, 0), "phase-c");
     assert!(game.through(noon(768, 2, 1)).is_empty());
     assert!(game.state().characters.get(1).is_none());
     assert_eq!(
@@ -937,106 +1063,42 @@ fn a_fatal_event_in_phase_c_of_the_1st_and_the_next_months_step_count_it_once() 
         Some("fever")
     );
     let february = pop_of(&game.state().economy, &pop);
-    assert_eq!(
-        february.pending_deaths, 1,
-        "after the step: it waits for the next one"
-    );
+    assert_eq!(february.pending_deaths, 0);
+    assert_eq!(february.demography.current.deaths["fever"].men, 1);
     let after = heads(&game.state().economy, &pop);
     assert!(after.0 + after.1 < before.0 + before.1);
-    // The next monthly step counts it among that month's deaths, once, and clears it.
+    // The next month keeps that death in the February bucket.
     assert!(game.through(noon(768, 3, 1)).is_empty());
     let march = pop_of(&game.state().economy, &pop);
     assert_eq!(march.pending_deaths, 0);
-    let mut control = Game::new(rules, Vec::new(), at(768, 1, 31, 0), "phase-c-control");
-    assert!(control.through(noon(768, 3, 1)).is_empty());
-    let economys = pop_of(&control.state().economy, &pop)
-        .counters
-        .current
-        .deaths;
-    assert_eq!(
-        march.counters.current.deaths,
-        economys.max(1),
-        "the character's death is among March's, not one more"
-    );
+    assert_eq!(march.demography.months[0].deaths["fever"].men, 1);
 }
 
 #[test]
-fn a_pending_death_and_a_binding_floor_realise_one_death_from_two_requested() {
-    let (rules, economy) = start();
-    let pop = the_pop(economy);
-    // Four workers and nothing else in the pop; the month requests exactly 2 deaths (6,000 per mille a year on flat curves), and three
-    // live characters are its floor: one head is removable.
-    let mut rules = without_births(rules);
-    for kind in &mut rules.pop_types {
-        kind.worker_deaths_pm_year = 6_000;
-        kind.dependent_deaths_pm_year = 0;
-    }
-    for curve in ["deaths_hunger", "deaths_comfort", "deaths_crowding"] {
-        rules
-            .curves
-            .insert(curve.to_owned(), vec![[0, 1000], [2000, 1000]]);
-    }
-    let month = |pending: u64, tag: &str| {
-        let mut economy = economy.clone();
-        let place = economy
-            .places
-            .iter_mut()
-            .find(|p| p.id == pop.place)
-            .unwrap();
-        for building in &mut place.buildings {
-            building.employment[pop.slot as usize] = ck_economy::Employment::default();
-        }
-        let state = &mut place.pops[pop.slot as usize];
-        state.workers = 4;
-        state.dependents = 0;
-        state.pending_deaths = pending;
-        state.employment = vec![ck_economy::Employment::default(); state.employment.len()];
-        let survivors = (1..=3)
-            .map(|id| character(id, at(738, 6, 1, 0), &pop, Sex::Male))
-            .collect::<Vec<_>>();
-        let mut game =
-            Game::with_economy(rules.clone(), economy, survivors, at(768, 1, 31, 0), tag);
-        let failures = game.through(noon(768, 2, 1));
-        assert!(failures.is_empty(), "{failures:?}");
-        assert_eq!(game.state().characters.iter().count(), 3, "the floor lives");
-        let state = pop_of(&game.state().economy, &pop);
-        assert_eq!(state.pending_deaths, 0);
-        state.counters.current.deaths
-    };
-    // 2 requested, 1 removable above the floor of 3: one death is realised.
-    assert_eq!(month(0, "floor-plain"), 1);
-    // The same with one death already pending: 2 - 1 = 1 realised, and the month counts 1 + 1.
-    assert_eq!(month(1, "floor-pending"), 2);
-}
-
-#[test]
-fn a_retained_debit_is_consumed_once_by_the_next_successful_step() {
+fn a_named_death_survives_a_failed_step_without_a_debit() {
     let (rules, economy) = start();
     let pop = the_pop(economy);
     let mut broken = rules.clone();
-    broken.curves.remove("births_food");
-    let run = |characters: Vec<Character>, tag: &str| {
-        let mut game = Game::new(broken.clone(), characters, at(768, 1, 31, 0), tag);
-        assert_eq!(game.through(noon(768, 2, 1)).len(), 1, "the 1st fails");
-        let kept = pop_of(&game.state().economy, &pop).pending_deaths;
-        game.swap_rules(rules.clone());
-        assert!(game.through(noon(768, 3, 1)).is_empty(), "repaired");
-        let march = pop_of(&game.state().economy, &pop);
-        assert_eq!(march.pending_deaths, 0);
-        let counted = march.counters.current.deaths;
-        // And it is not counted again the month after.
-        assert!(game.through(noon(768, 4, 1)).is_empty());
-        assert_eq!(pop_of(&game.state().economy, &pop).pending_deaths, 0);
-        (kept, counted)
-    };
+    broken.weight.relaxation_days = 0;
     let old = character(1, at(663, 2, 1, 0), &pop, Sex::Male);
-    let (kept, counted) = run(vec![old], "debit");
-    assert_eq!(kept, 1, "the failing step left it");
-    let (none, economys) = run(Vec::new(), "debit-control");
-    assert_eq!(none, 0);
+    let mut game = Game::new(rules.clone(), vec![old], at(768, 1, 31, 0), "debit");
+    assert!(game.through(noon(768, 1, 31)).is_empty());
+    while game.simulation.time() < at(768, 2, 1, 0) {
+        assert!(game.simulation.step().unwrap().is_empty());
+    }
+    game.named_hour(rules, at(768, 2, 1, 0));
+    game.swap_rules(broken);
+    assert_eq!(game.through(noon(768, 2, 1)).len(), 1);
+    let february = pop_of(&game.state().economy, &pop);
+    assert_eq!(february.pending_deaths, 0);
+    assert_eq!(february.demography.current.deaths["age"].men, 1);
+    game.swap_rules(rules.clone());
+    assert!(game.through(noon(768, 3, 1)).is_empty());
+    let march = pop_of(&game.state().economy, &pop);
+    assert_eq!(march.demography.months[0].deaths["age"].men, 1);
+    assert!(game.through(noon(768, 4, 1)).is_empty());
     assert_eq!(
-        counted,
-        economys.max(1),
-        "once: the economy's own, with it among them"
+        pop_of(&game.state().economy, &pop).demography.months[1].deaths["age"].men,
+        1
     );
 }

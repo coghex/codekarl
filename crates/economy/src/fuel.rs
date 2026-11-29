@@ -52,6 +52,45 @@ pub(super) fn fuel_holding(rules: &Rules, stock: &[u64], hearth: u64) -> Result<
         })
 }
 
+/// Whole days of survival fuel through the saved months, starting with the oldest month.
+///
+/// Includes the pop's storehouse accounts, interpolates within the month that exhausts
+/// the holding, and caps the result at 365. Returns none for invalid data or an empty pop.
+#[must_use]
+pub fn holding_days(rules: &Rules, place: &PlaceState, pop_index: usize) -> Option<u64> {
+    let pop = place.pops.get(pop_index)?;
+    if pop.workers.checked_add(pop.dependents)? == 0
+        || place.dh_months.len() != 12
+        || place.dh_month_days.len() != 12
+    {
+        return None;
+    }
+    let mut holding = fuel_holding(rules, &pop.stock, pop.consumption.hearth_milli).ok()?;
+    for account in place
+        .buildings
+        .iter()
+        .filter_map(|building| building.storehouse_accounts.as_ref())
+    {
+        holding =
+            holding.checked_add(fuel_holding(rules, account.pops.get(pop_index)?, 0).ok()?)?;
+    }
+    holding = holding.saturating_sub(u128::from(pop.consumption.comfort_milli));
+    let mut elapsed = 0_u64;
+    for (&heat, &days) in place.dh_months.iter().zip(&place.dh_month_days) {
+        let need = fuel_year_need(rules, pop, u64::from(days), heat).ok()?;
+        if holding < need {
+            let partial = u64::try_from(holding.checked_mul(u128::from(days))? / need).ok()?;
+            return Some(elapsed.saturating_add(partial).min(365));
+        }
+        holding -= need;
+        elapsed = elapsed.saturating_add(u64::from(days));
+        if elapsed >= 365 {
+            return Some(365);
+        }
+    }
+    Some(elapsed.min(365))
+}
+
 pub(super) fn debit_comfort_first(rules: &Rules, pop: &mut PopState, good: usize, units: u64) {
     let heat = rules.goods[good].category_supplied("fuel", u128::from(units));
     let debit = heat.min(u128::from(pop.consumption.comfort_milli));
@@ -96,6 +135,26 @@ fn fuel_daily_need_at(rules: &Rules, pop: &PopState, degree_hours: u64) -> Resul
         u128::from(kind.fuel_heat_micro_per_degree_day),
         u128::from(degree_hours),
     )
+}
+
+pub(super) fn initial_cold_coverage(
+    rules: &Rules,
+    pop: &PopState,
+    degree_hours: u64,
+) -> Result<u16, DataError> {
+    let need = fuel_daily_need_at(rules, pop, degree_hours)?;
+    let held = fuel_holding(rules, &pop.stock, pop.consumption.hearth_milli)?;
+    let burned = held.min(need);
+    let need = u64::try_from(need)
+        .map_err(|_| missing_data("cold.need".to_owned(), "need exceeds u64"))?;
+    let burned = u64::try_from(burned)
+        .map_err(|_| missing_data("cold.burn".to_owned(), "burn exceeds u64"))?;
+    let people = pop
+        .workers
+        .checked_add(pop.dependents)
+        .ok_or_else(|| missing_data("cold.people".to_owned(), "population overflow"))?;
+    crate::cold::coverage_pm(need, burned, people, rules.cold.hearth_capacity_milli_day)
+        .ok_or_else(|| missing_data("cold.coverage".to_owned(), "invalid opening coverage"))
 }
 
 // Degree-hours are in tenths; heat is in millionths per degree-day.
@@ -329,6 +388,13 @@ pub(super) fn draw_and_burn_with_owners(
         .map_err(|_| missing_data("fuel.need".to_owned(), "need exceeds u64"))?;
     let burned = u64::try_from(burned)
         .map_err(|_| missing_data("fuel.burn".to_owned(), "burned exceeds u64"))?;
+    let people = pop
+        .workers
+        .checked_add(pop.dependents)
+        .ok_or_else(|| missing_data("cold.people".to_owned(), "population overflow"))?;
+    pop.cold_state.cover_pm =
+        crate::cold::coverage_pm(need, burned, people, rules.cold.hearth_capacity_milli_day)
+            .ok_or_else(|| missing_data("cold.coverage".to_owned(), "invalid noon coverage"))?;
     pop.consumption.fuel_need_month = pop
         .consumption
         .fuel_need_month

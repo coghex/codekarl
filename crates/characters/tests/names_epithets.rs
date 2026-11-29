@@ -221,7 +221,7 @@ fn reloaded(store: &CharacterStore) -> CharacterStore {
 /// The shipped life-cycle data with `edit` applied, no risk of dying at a delivery and single births.
 fn lifecycle_with(edit: impl FnOnce(&mut LifeCycle)) -> LifeCycle {
     let mut lifecycle = rules().lifecycle.clone();
-    lifecycle.death.childbirth_ppb = 0;
+    lifecycle.generation_death.childbirth_ppb = 0;
     // One child at a delivery unless a case asks for more.
     lifecycle.conception.twins_ppb = 0;
     lifecycle.conception.triplets_ppb = 0;

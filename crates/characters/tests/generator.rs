@@ -815,7 +815,7 @@ fn a_mother_is_not_archived_on_the_day_her_child_is_born_when_that_is_today() {
     let mut store = CharacterStore::default();
     // Every character is certain to die from its first year: a roll in an empty window would archive her.
     let mut lifecycle = shipped().clone();
-    lifecycle.death.certain_at = 1;
+    lifecycle.generation_death.certain_at = 1;
     let asked = GenerateRequest::new(
         locator("tara", 0),
         Sex::Male,

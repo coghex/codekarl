@@ -59,6 +59,8 @@ pub(crate) struct PopInfo {
 
 /// The pops: each place/slot has a kind, a culture and a number of heads; places are a given distance apart (none known unless named).
 pub(crate) struct Pops {
+    pub(crate) cells: Option<ck_economy::population::Population>,
+    pub(crate) away: ck_economy::population::Population,
     by_slot: RefCell<BTreeMap<(String, u32), PopInfo>>,
     apart: BTreeMap<(String, String), u64>,
     /// The head moves made and not undone, in order.
@@ -78,6 +80,8 @@ pub(crate) struct Pops {
 impl Pops {
     pub(crate) fn new() -> Self {
         Self {
+            cells: None,
+            away: ck_economy::population::Population::default(),
             by_slot: RefCell::new(BTreeMap::new()),
             apart: BTreeMap::new(),
             moves: RefCell::new(Vec::new()),
@@ -133,6 +137,24 @@ fn genetics_of(culture: &str) -> PopGenetics {
         .expect("a culture with a start set")
 }
 impl Populations for Pops {
+    fn has_cells(&self) -> bool {
+        self.cells.is_some()
+    }
+    fn anonymous_cells(
+        &self,
+        _: &PopLocator,
+        named: &ck_economy::population::Population,
+    ) -> Result<Option<ck_economy::population::Population>, Error> {
+        self.cells
+            .as_ref()
+            .map(|cells| {
+                cells
+                    .without(named)
+                    .and_then(|free| free.without(&self.away))
+                    .ok_or(Error::Lifecycle)
+            })
+            .transpose()
+    }
     fn heads(&self, locator: &PopLocator) -> Option<u64> {
         self.info(locator).map(|pop| pop.heads)
     }

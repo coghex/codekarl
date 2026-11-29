@@ -146,6 +146,7 @@ fn first_shipped_month_reconciles_every_place_and_world_stock() {
         day: scenario.start.day,
         hour: 12,
     };
+    initialize_switching_economy(&rules, &mut state, &scenario, date);
     loop {
         let ledger = ck_economy::run_daily_economy_with_land(
             &rules,
@@ -219,6 +220,34 @@ fn first_shipped_month_reconciles_every_place_and_world_stock() {
     }
 }
 
+// Hiring moves anonymous cells and their memberships, so seed the economy-only replay before its first noon.
+fn initialize_switching_economy(
+    rules: &Rules,
+    state: &mut EconomyState,
+    scenario: &ck_map::Scenario,
+    date: Date,
+) {
+    let opening = ck_sim::GameTime::from_date(date).unwrap();
+    let characters = ck_characters::CharacterStore::default();
+    crate::game::setup::initialize_character_cells(
+        rules,
+        state,
+        &characters,
+        opening,
+        &mut |_, _| {},
+    )
+    .unwrap();
+    crate::game::setup::seed_disease_opening(
+        rules,
+        scenario,
+        state,
+        &characters,
+        scenario.start_seed,
+        opening,
+    )
+    .unwrap();
+}
+
 /// Runs the shipped scenario's economy through `years` years from its start, day by day, as the game's daily system does but
 /// without the characters.
 pub(super) fn run_shipped(years: u16) -> Run {
@@ -237,6 +266,7 @@ pub(super) fn run_shipped(years: u16) -> Run {
         day: scenario.start.day,
         hour: 12,
     };
+    initialize_switching_economy(&rules, &mut state, &scenario, date);
     let last_year = scenario.start.year + years;
     let mut moves = Vec::new();
     let mut arrivals = Vec::new();
@@ -406,6 +436,10 @@ fn app_long_the_shipped_economy_runs_ten_years_with_levels_that_switch_without_a
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The card witness initializes the population and compares the before and after views."
+)]
 fn a_card_lists_a_moved_level_under_its_new_method_from_that_day() {
     let Shipped {
         rules,
@@ -426,6 +460,25 @@ fn a_card_lists_a_moved_level_under_its_new_method_from_that_day() {
         day: scenario.start.day,
         hour: 12,
     };
+    let opening = ck_sim::GameTime::from_date(date).unwrap();
+    let characters = ck_characters::CharacterStore::default();
+    crate::game::setup::initialize_character_cells(
+        &rules,
+        &mut state,
+        &characters,
+        opening,
+        &mut |_, _| {},
+    )
+    .unwrap();
+    crate::game::setup::seed_disease_opening(
+        &rules,
+        &scenario,
+        &mut state,
+        &characters,
+        scenario.start_seed,
+        opening,
+    )
+    .unwrap();
     let start = card(&state, date);
     // Through the first 1st that has a move in it.
     loop {

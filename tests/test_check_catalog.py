@@ -841,6 +841,8 @@ class CK263Links(unittest.TestCase):
         for path in (
             "assets/game/economy.toml",
             "assets/game/weather.toml",
+            "assets/game/causes.toml",
+            "assets/game/diseases.toml",
             "assets/scenarios/ireland-768/economy.toml",
         ):
             with self.subTest(path=path):
@@ -1641,6 +1643,7 @@ class MethodsYearGroup(unittest.TestCase):
         command = step.commands()[0]
         self.assertIn("shipped_yearly_monthly_looks_report_passing_moves", command)
         self.assertIn("the_shipped_game_runs_ten_years_without_an_error", command)
+        self.assertNotIn("fifty_year_island_soak_keeps_monks_alive_and_labourers_fed", command)
         self.assertIn("--ignored", command)
         self.assertIn("--nocapture", command)
         source = (REPO / "apps/codekarl/src/game/setup.rs").read_text()
@@ -1652,6 +1655,9 @@ class MethodsYearGroup(unittest.TestCase):
             (REPO / "apps/codekarl/src/game/tests/switch_run.rs").read_text(),
             r'#\[ignore = "[^"\n]+"\]\s*fn the_shipped_game_runs_ten_years_without_an_error',
         )
+        soak = (REPO / "apps/codekarl/src/economy_soak.rs").read_text()
+        self.assertIn("fn ten_year_authored_islands_record_death_causes", source)
+        self.assertNotIn("fn fifty_year_island_soak_keeps_monks_alive_and_labourers_fed", soak)
 
 
 class OptionalScaleGroup(unittest.TestCase):
@@ -2485,6 +2491,7 @@ GUARDS: tuple[Guard, ...] = (
             "crates/log/src/lib.rs",
             "crates/gpu-vulkan/build.rs",
             "apps/codekarl/src/main.rs",
+            "apps/codekarl/src/economy_soak.rs",
             "apps/codekarl/src/game/setup.rs",
             "apps/codekarl/src/game/tests/switch_run.rs",
             *TOOLCHAIN_FILES[:2],
@@ -2776,6 +2783,7 @@ GUARDS: tuple[Guard, ...] = (
         "economy.core",
         (
             "assets/game/economy.toml",
+            "assets/game/causes.toml",
             "assets/game/weather.toml",
             "assets/scenarios/ireland-768/economy.toml",
         ),
@@ -2957,6 +2965,20 @@ GUARDS: tuple[Guard, ...] = (
         "economy.core",
         ("assets/game/economy.toml", "assets/scenarios/ireland-768/economy.toml"),
     ),
+    # CK-456/457: these demographic tests read their shipped data directly.
+    Guard("crates/economy/src/births.rs", "economy.core", ("assets/game/economy.toml",)),
+    Guard("crates/economy/src/clothing.rs", "economy.core", ("assets/game/economy.toml",)),
+    Guard("crates/economy/src/cold.rs", "economy.core", ("assets/game/economy.toml",)),
+    Guard("crates/economy/src/condition_seed.rs", "economy.core", ("assets/game/diseases.toml",)),
+    Guard("crates/economy/src/condition_start.rs", "economy.core", ("assets/game/diseases.toml",)),
+    Guard(
+        "crates/economy/src/deaths.rs",
+        "economy.core",
+        ("assets/game/causes.toml", "assets/game/economy.toml"),
+    ),
+    Guard("crates/economy/src/disease.rs", "economy.core", ("assets/game/diseases.toml",)),
+    Guard("crates/economy/src/disease_data.rs", "economy.core", ("assets/game/diseases.toml",)),
+    Guard("crates/economy/src/weight.rs", "economy.core", ("assets/game/economy.toml",)),
     # CK-445: budget tests exercise the shipped near-tier rules.
     Guard("crates/economy/src/budget.rs", "economy.core", ("assets/game/economy.toml",)),
     # CK-398: fuel ordering tests read the shipped economy rules.
@@ -2986,7 +3008,7 @@ GUARDS: tuple[Guard, ...] = (
     Guard(
         "crates/economy/src/trade_tests.rs",
         "economy.core",
-        ("assets/game/economy.toml",),
+        ("assets/game/economy.toml", "assets/game/causes.toml", "assets/game/diseases.toml"),
     ),
     # CK-391: the game-boundary witness of the swap loads the same shipped rules and runs the game's own noon step.
     Guard(

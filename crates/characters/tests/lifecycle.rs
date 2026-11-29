@@ -90,6 +90,18 @@ impl Pops {
     }
 }
 impl Populations for Pops {
+    fn age_person(
+        &self,
+        _: &PopLocator,
+        from: ck_economy::population::PersonCell,
+        to: ck_economy::population::PersonCell,
+    ) -> Result<(), ck_characters::Error> {
+        self.calls.borrow_mut().push(format!(
+            "age {:?} {:?} {}",
+            from.stage, to.stage, from.childhood_mark
+        ));
+        Ok(())
+    }
     fn heads(&self, _: &PopLocator) -> Option<u64> {
         Some(self.heads)
     }
@@ -125,6 +137,22 @@ impl Populations for Pops {
         self.calls
             .borrow_mut()
             .push(format!("births {} {count}", locator.place));
+        Ok(())
+    }
+    fn add_named_delivery(
+        &self,
+        locator: &PopLocator,
+        people: &[ck_economy::population::PersonCell],
+        stillborn: &[ck_economy::population::Sex],
+    ) -> Result<(), ck_characters::Error> {
+        self.add_birth_people(locator, people)?;
+        if !stillborn.is_empty() {
+            self.calls.borrow_mut().push(format!(
+                "stillborn {} {}",
+                locator.place,
+                stillborn.len()
+            ));
+        }
         Ok(())
     }
     fn remove_head(
@@ -241,9 +269,81 @@ fn person(id: u64, birth: GameTime, place: &str, sex: Sex) -> Character {
     character.life.weight = character.base_weight(&rules().genetics);
     character
 }
+
+#[test]
+fn character_population_cell_uses_exact_age_sex_and_disability() {
+    use ck_economy::population::{Sex as PopSex, Stage};
+    let mut c = person(1, date(753, 10, 10), "home", Sex::Female);
+    assert_eq!(
+        c.population_cell(date(768, 10, 9)).unwrap().stage,
+        Stage::Child
+    );
+    c.life.disability.disabled = true;
+    let cell = c.population_cell(date(768, 10, 10)).unwrap();
+    assert_eq!(cell.sex, PopSex::Woman);
+    assert_eq!(cell.stage, Stage::Disabled);
+}
+
+#[test]
+fn census_counts_named_cells_by_pop_and_sex() {
+    let mut child = person(1, date(760, 1, 1), "a", Sex::Female);
+    child.life.disability.childhood_mark = true;
+    let adult = person(2, date(740, 1, 1), "a", Sex::Male);
+    let elder = person(3, date(700, 1, 1), "b", Sex::Female);
+    let census = store_of(vec![child, adult, elder])
+        .population_census(date(768, 1, 1))
+        .unwrap();
+    assert_eq!(census[&locator("a")].women.children, 1);
+    assert_eq!(census[&locator("a")].women.marked_children, 1);
+    assert_eq!(census[&locator("a")].men.adults, 1);
+    assert_eq!(census[&locator("b")].women.elders, 1);
+}
 fn store_of(characters: Vec<Character>) -> CharacterStore {
     let next = characters.iter().map(|c| c.id).max().unwrap_or(0) + 1;
     store_with_next(characters, next)
+}
+
+#[test]
+fn marked_named_child_crosses_once_and_remains_disabled_after_reload() {
+    let mut child = person(1, date(753, 10, 10), "a", Sex::Female);
+    child.life.disability.childhood_mark = true;
+    let mut store = store_of(vec![child]);
+    let pops = Pops::new();
+    let mut env = Env::new("age-crossing");
+    let day = date(768, 10, 10);
+    store.run_named_age_crossings(&pops, day).unwrap();
+    assert_eq!(pops.calls(), ["age Child Disabled true"]);
+    let c = get(&store, 1);
+    assert!(c.life.disability.disabled);
+    assert!(!c.life.disability.childhood_mark);
+    let mut bytes = Vec::new();
+    store.encode(&mut bytes).unwrap();
+    let mut restored = CharacterStore::from_bytes(&bytes).unwrap();
+    restored
+        .run_pre_economy(
+            &mut world(quiet(), &rules().lifecycle, &mut env, &pops),
+            day,
+            &Pressure::new(),
+        )
+        .unwrap();
+    assert_eq!(pops.calls(), ["age Child Disabled true"]);
+}
+
+#[test]
+fn opening_cells_do_not_cross_again_on_the_opening_birthday() {
+    let mut store = store_of(vec![person(1, date(753, 10, 10), "a", Sex::Female)]);
+    let day = date(768, 10, 10);
+    store.mark_opening_population_cells(day);
+    let pops = Pops::new();
+    let mut env = Env::new("opening-crossing");
+    store
+        .run_pre_economy(
+            &mut world(quiet(), &rules().lifecycle, &mut env, &pops),
+            day,
+            &Pressure::new(),
+        )
+        .unwrap();
+    assert!(pops.calls().is_empty());
 }
 fn store_with_next(characters: Vec<Character>, next: u64) -> CharacterStore {
     let live: BTreeMap<u64, Character> = characters.into_iter().map(|c| (c.id, c)).collect();
@@ -359,7 +459,7 @@ fn death_is_certain_at_the_105th_birthday_once_before_the_monthly_roll_and_for_a
     for id in [1, 2] {
         let record = env.archive.get(id).expect("read").expect("archived");
         assert_eq!(record.death, Some(date(805, 3, 1)));
-        assert_eq!(record.life.death_cause.as_deref(), Some("old_age"));
+        assert_eq!(record.life.death_cause.as_deref(), Some("age"));
     }
     assert_eq!(env.lines(1), ["Alpha died in old age."], "once");
     assert_eq!(env.lines(2), ["c2 died in old age."]);
@@ -368,9 +468,11 @@ fn death_is_certain_at_the_105th_birthday_once_before_the_monthly_roll_and_for_a
 }
 
 #[test]
-fn the_monthly_roll_kills_with_the_line_of_the_age_at_death() {
-    let lifecycle = &rules().lifecycle;
-    // Ages 1, 10, 40 and 70 on 800-1-1; a pressure so high that the annual chance is capped at 1 and every monthly roll succeeds.
+fn the_monthly_age_roll_does_not_use_the_historical_all_cause_curve() {
+    let mut lifecycle = rules().lifecycle.clone();
+    lifecycle.death.live_age_ppb = 1_000_000_000;
+    // Ages 1, 10, 40 and 70. The live age cause only applies to the last person,
+    // even under pressure that would have made the historical all-cause curve fatal.
     let mut store = store_of(vec![
         person(1, date(798, 6, 1), "a", Sex::Female),
         person(2, date(789, 6, 1), "a", Sex::Male),
@@ -382,36 +484,25 @@ fn the_monthly_roll_kills_with_the_line_of_the_age_at_death() {
     let pressure = Pressure::from([(locator("a"), 1_000_000_000_000_000)]);
     store
         .run_monthly_deaths(
-            &mut world(quiet(), lifecycle, &mut env, &pops),
+            &mut world(quiet(), &lifecycle, &mut env, &pops),
             date(800, 1, 1),
             &pressure,
         )
         .expect("the monthly roll");
-    assert_eq!(store.iter().count(), 0);
-    assert_eq!(env.lines(1), ["c1 died in infancy."]);
-    assert_eq!(env.lines(2), ["c2 died young."]);
-    assert_eq!(env.lines(3), ["c3 died."]);
+    assert_eq!(store.iter().count(), 3);
+    assert!(env.lines(1).is_empty() && env.lines(2).is_empty() && env.lines(3).is_empty());
     assert_eq!(env.lines(4), ["c4 died in old age."]);
     assert_eq!(
         env.archive
-            .get(3)
+            .get(4)
             .unwrap()
             .unwrap()
             .life
             .death_cause
             .as_deref(),
-        Some("natural")
+        Some("age")
     );
-    // Minors (under the Irish 14 and 17) take a dependent first; adults a worker.
-    assert_eq!(
-        pops.calls(),
-        [
-            "death a minor",
-            "death a minor",
-            "death a adult",
-            "death a adult"
-        ]
-    );
+    assert_eq!(pops.calls(), ["death a adult"]);
 }
 
 #[test]
@@ -491,6 +582,104 @@ fn an_archive_failure_refuses_a_death_with_nothing_changed_and_the_next_pass_tri
         .expect("the next pass");
     assert!(store.get(1).is_none());
     assert_eq!(pops.calls(), ["death a adult", "restored", "death a adult"]);
+}
+
+#[test]
+fn hourly_deaths_use_the_birth_hour_and_record_the_selected_cause_once() {
+    let birth = GameTime::from_date(Date {
+        year: 695,
+        month: 1,
+        day: 1,
+        hour: 8,
+    })
+    .unwrap();
+    let mut store = store_of(vec![person(1, birth, "a", Sex::Male)]);
+    let pops = Pops::new();
+    let mut logs = LifeLog::open(path("hourly-death-logs")).unwrap();
+    let mut archive = Archive::open(path("hourly-death-archive")).unwrap();
+    let mut world = World {
+        rules: quiet(),
+        personality: &rules().personality,
+        genetics: &rules().genetics,
+        lifecycle: &rules().lifecycle,
+        seed: 7,
+        populations: &pops,
+        archive: &mut archive,
+        logs: &mut logs,
+    };
+    let odds = BTreeMap::from([(1, vec![])]);
+    let hour = |hour| {
+        GameTime::from_date(Date {
+            year: 800,
+            month: 1,
+            day: 1,
+            hour,
+        })
+        .unwrap()
+    };
+    store.run_hourly_deaths(&mut world, hour(7), &odds).unwrap();
+    assert!(store.get(1).is_some());
+    store.run_hourly_deaths(&mut world, hour(8), &odds).unwrap();
+    assert!(store.get(1).is_none());
+    assert_eq!(
+        world
+            .archive
+            .get(1)
+            .unwrap()
+            .unwrap()
+            .life
+            .death_cause
+            .as_deref(),
+        Some("age")
+    );
+    assert_eq!(pops.calls(), ["death a adult"]);
+}
+
+#[test]
+fn hourly_cause_is_archived_and_missing_odds_refuse_the_whole_pass() {
+    let mut store = store_of(vec![person(1, date(780, 1, 1), "a", Sex::Male)]);
+    let pops = Pops::new();
+    let mut logs = LifeLog::open(path("hourly-cause-logs")).unwrap();
+    let mut archive = Archive::open(path("hourly-cause-archive")).unwrap();
+    let mut world = World {
+        rules: quiet(),
+        personality: &rules().personality,
+        genetics: &rules().genetics,
+        lifecycle: &rules().lifecycle,
+        seed: 7,
+        populations: &pops,
+        archive: &mut archive,
+        logs: &mut logs,
+    };
+    assert!(
+        store
+            .run_hourly_deaths(&mut world, date(800, 1, 1), &BTreeMap::new())
+            .is_err()
+    );
+    assert!(store.get(1).is_some());
+    assert!(pops.calls().is_empty());
+    let odds = BTreeMap::from([(
+        1,
+        vec![(
+            "cold".into(),
+            num_rational::BigRational::from_integer(1.into()),
+        )],
+    )]);
+    store
+        .run_hourly_deaths(&mut world, date(800, 1, 1), &odds)
+        .unwrap();
+    assert_eq!(
+        world
+            .archive
+            .get(1)
+            .unwrap()
+            .unwrap()
+            .life
+            .death_cause
+            .as_deref(),
+        Some("cold")
+    );
+    assert_eq!(pops.calls(), ["death a adult"]);
 }
 
 /// An archive whose append fails while `armed`.
@@ -784,6 +973,124 @@ fn deliver(
 }
 
 #[test]
+fn named_delivery_counts_stillbirth_without_making_a_child_and_is_retry_safe() {
+    let when = date(768, 10, 1);
+    let seed = (0..100_000_u64)
+        .find(|&seed| {
+            let mut multiple =
+                ck_characters::character_stream(seed, 1, "named.delivery.multiplicity", when);
+            let mut still =
+                ck_characters::character_stream(seed, 1, "named.delivery.stillbirth.0", when);
+            let mut mother =
+                ck_characters::character_stream(seed, 1, "named.delivery.mother", when);
+            multiple.draw() > u64::MAX / 10
+                && still.draw() < u64::MAX / 25
+                && mother.draw() > u64::MAX / 10
+        })
+        .unwrap();
+    let mut store = store_of(expecting("a"));
+    let mut env = Env::new("named-stillbirth");
+    let mut pops = Pops::new();
+    pops.refuse_births = true;
+    let mut context = world(quiet(), &rules().lifecycle, &mut env, &pops);
+    context.seed = seed;
+    assert!(store.deliver_named(&mut context, 1, when).is_err());
+    assert_eq!(get(&store, 1).life.pregnant_by, Some(2));
+    assert!(pops.calls().is_empty());
+    pops.refuse_births = false;
+    let mut context = world(quiet(), &rules().lifecycle, &mut env, &pops);
+    context.seed = seed;
+    let delivery = store.deliver_named(&mut context, 1, when).unwrap();
+    assert!(delivery.children.is_empty());
+    assert_eq!(pops.calls(), ["births a 0", "stillborn a 1"]);
+    assert!(get(&store, 1).children.is_empty());
+    assert_eq!(get(&store, 1).life.pregnant_by, None);
+}
+
+#[test]
+fn named_live_birth_inherits_the_parents_and_marks_an_affected_infant() {
+    let when = date(768, 10, 1);
+    let seed = (0..100_000_u64)
+        .find(|&seed| {
+            [
+                "named.delivery.multiplicity",
+                "named.delivery.stillbirth.0",
+                "named.delivery.mother",
+            ]
+            .into_iter()
+            .all(|purpose| {
+                ck_characters::character_stream(seed, 1, purpose, when).draw() > u64::MAX / 10
+            })
+        })
+        .unwrap();
+    let mut parents = expecting("a");
+    for parent in &mut parents {
+        parent.genetics.mendelian.insert(
+            "phenylketonuria".into(),
+            Mendel {
+                copies: 2,
+                shows: true,
+            },
+        );
+    }
+    let mut store = store_of(parents);
+    let mut env = Env::new("named-live-birth");
+    let pops = Pops::new();
+    let mut context = world(quiet(), &rules().lifecycle, &mut env, &pops);
+    context.seed = seed;
+    let delivery = store.deliver_named(&mut context, 1, when).unwrap();
+    assert_eq!(delivery.children.len(), 1);
+    let baby = get(&store, delivery.children[0]);
+    assert!(baby.genetics.mendelian["phenylketonuria"].shows);
+    assert!(baby.life.disability.childhood_mark);
+    let boy = ck_characters::character_stream(seed, 1, "named.delivery.sex.0", when)
+        .below(1000)
+        .unwrap()
+        < 512;
+    assert_eq!(baby.sex == Sex::Male, boy);
+    assert_eq!(pops.calls(), ["births a 1"]);
+}
+
+#[test]
+fn named_mother_dies_once_after_the_delivery_when_her_roll_hits() {
+    let when = date(768, 10, 1);
+    let seed = (0..100_000_u64)
+        .find(|&seed| {
+            let mut multiple =
+                ck_characters::character_stream(seed, 1, "named.delivery.multiplicity", when);
+            let mut mother =
+                ck_characters::character_stream(seed, 1, "named.delivery.mother", when);
+            multiple.draw() > u64::MAX / 10 && mother.draw() < u64::MAX / 100
+        })
+        .unwrap();
+    let mut store = store_of(expecting("a"));
+    let mut env = Env::new("named-maternal-death");
+    let pops = Pops::new();
+    let mut context = world(quiet(), &rules().lifecycle, &mut env, &pops);
+    context.seed = seed;
+    store.deliver_named(&mut context, 1, when).unwrap();
+    assert!(store.get(1).is_none());
+    assert_eq!(
+        context
+            .archive
+            .get(1)
+            .unwrap()
+            .unwrap()
+            .life
+            .death_cause
+            .as_deref(),
+        Some("childbirth")
+    );
+    assert_eq!(
+        pops.calls()
+            .iter()
+            .filter(|call| call.starts_with("death "))
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn a_delivery_makes_the_child_into_the_mothers_pop_with_a_drawn_name_and_clears_the_pregnancy() {
     let lifecycle = &rules().lifecycle;
     let mut store = store_of(expecting("a"));
@@ -815,7 +1122,7 @@ fn a_delivery_makes_the_child_into_the_mothers_pop_with_a_drawn_name_and_clears_
 #[test]
 fn a_delivery_with_an_archived_father_and_after_the_mother_moved_pop() {
     let mut risk_free = rules().lifecycle.clone();
-    risk_free.death.childbirth_ppb = 0;
+    risk_free.generation_death.childbirth_ppb = 0;
     let lifecycle = &risk_free;
     // The father died and is archived; the mother lives in pop `m` now.
     let mut pair = expecting("m");
@@ -869,7 +1176,7 @@ fn the_number_of_children_is_one_roll_with_twin_bearer_tripling_the_chances() {
     let mut lifecycle = rules().lifecycle.clone();
     lifecycle.conception.twins_ppb = 300_000_000;
     lifecycle.conception.triplets_ppb = 100_000_000;
-    lifecycle.death.childbirth_ppb = 0;
+    lifecycle.generation_death.childbirth_ppb = 0;
     let count = |bearer: bool| {
         let mut store = many_mothers(240, bearer);
         let pops = Pops::new();
@@ -904,7 +1211,7 @@ fn the_roll_decides_the_count_at_its_thresholds() {
         let mut lifecycle = lifecycle.clone();
         lifecycle.conception.triplets_ppb = triplets;
         lifecycle.conception.twins_ppb = twins;
-        lifecycle.death.childbirth_ppb = 0;
+        lifecycle.generation_death.childbirth_ppb = 0;
         let mut store = store_of(expecting("a"));
         deliver(&mut store, &lifecycle, &Pops::new(), "threshold").expect("delivery");
         get(&store, 1).children.len()
@@ -927,7 +1234,7 @@ fn the_childbirth_risk_is_rolled_once_per_delivery_and_is_greater_under_16_and_o
     // Twins always: one risk for the delivery, not one per child.
     lifecycle.conception.twins_ppb = 1_000_000_000;
     lifecycle.conception.triplets_ppb = 0;
-    lifecycle.death.childbirth_ppb = 1_000_000_000;
+    lifecycle.generation_death.childbirth_ppb = 1_000_000_000;
     let mut store = store_of(expecting("a"));
     let pops = Pops::new();
     let mut env = Env::new("risk-once");
@@ -964,7 +1271,7 @@ fn the_childbirth_risk_is_rolled_once_per_delivery_and_is_greater_under_16_and_o
         let mut lifecycle = rules().lifecycle.clone();
         lifecycle.conception.twins_ppb = 0;
         lifecycle.conception.triplets_ppb = 0;
-        lifecycle.death.childbirth_ppb = base;
+        lifecycle.generation_death.childbirth_ppb = base;
         let mut pair = expecting("a");
         pair[0].birth = born;
         let mut store = store_of(pair);
@@ -1075,7 +1382,7 @@ fn a_failing_log_after_a_twin_delivery_leaves_both_children_committed_and_report
     let mut lifecycle = rules().lifecycle.clone();
     lifecycle.conception.twins_ppb = 1_000_000_000;
     lifecycle.conception.triplets_ppb = 0;
-    lifecycle.death.childbirth_ppb = 1_000_000_000;
+    lifecycle.generation_death.childbirth_ppb = 1_000_000_000;
     let mut store = store_of(expecting("a"));
     let pops = Pops::new();
     let mut env = Env::new("flaky-log");
@@ -1308,7 +1615,7 @@ fn an_archived_record_keeps_the_pool_the_pregnancy_and_the_cause_across_a_reopen
     assert_eq!(record.life.pregnant_by, Some(2));
     assert_eq!(record.life.due, Some(date(768, 10, 1)));
     assert_eq!(record.life.nursing_until, Some(date(769, 1, 1)));
-    assert_eq!(record.life.death_cause.as_deref(), Some("old_age"));
+    assert_eq!(record.life.death_cause.as_deref(), Some("age"));
     let reopened = Archive::open(existing("readback-arch")).expect("reopen");
     assert_eq!(reopened.get(1).unwrap().unwrap(), record);
 }
@@ -1411,7 +1718,10 @@ fn the_live_chance_reads_the_shown_weight_against_the_base_weight() {
 
 #[test]
 fn a_refused_head_change_leaves_the_character_whole_on_every_death_path() {
-    let lifecycle = &rules().lifecycle;
+    let mut lifecycle = rules().lifecycle.clone();
+    lifecycle.death.live_age_ppb = 1_000_000_000;
+    lifecycle.death.live_age_from = 0;
+    lifecycle.death.live_exponent = vec![ck_economy::bigint::Big::new(1_000_000_000); 106];
     let refusing = Pops {
         refuse_heads: true,
         ..Pops::new()
@@ -1427,7 +1737,7 @@ fn a_refused_head_change_leaves_the_character_whole_on_every_death_path() {
         let before = store.to_bytes().expect("encode");
         let mut env = Env::new(&format!("refused-head-{tag}"));
         let events = if path == 2 { &fatal } else { quiet() };
-        let mut world = world(events, lifecycle, &mut env, &refusing);
+        let mut world = world(events, &lifecycle, &mut env, &refusing);
         let today = date(800, 1, 1);
         let result = match path {
             0 => store.run_certain_deaths(&mut world, today),

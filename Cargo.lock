@@ -71,6 +71,8 @@ dependencies = [
  "ck-characters",
  "ck-economy",
  "ck-sim",
+ "num-bigint",
+ "num-rational",
  "toml",
 ]
 

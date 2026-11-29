@@ -726,6 +726,8 @@ pub struct Group {
     pub count: u64,
     /// The building each is taken from, as in [`crate::trade::Hands`]: their absence is counted against it.
     pub by_building: Vec<(u32, u64)>,
+    /// Sex, held job and condition memberships of these people.
+    pub rows: Vec<crate::away::AwayRow>,
     /// What the pop was paid, as `(good, units)`, empty for the trader's own people.
     pub paid: Vec<(u32, u64)>,
 }
@@ -1422,6 +1424,7 @@ impl Canonical for Expedition {
                 building.encode(out)?;
                 count.encode(out)?;
             }
+            group.rows.encode(out)?;
             encode_length(group.paid.len(), out)?;
             for (good, units) in &group.paid {
                 good.encode(out)?;
@@ -1468,6 +1471,7 @@ impl Canonical for Expedition {
             for _ in 0..buildings {
                 by_building.push((u32::decode(input)?, u64::decode(input)?));
             }
+            let rows = Vec::<crate::away::AwayRow>::decode(input)?;
             let paid_len = input.length()?;
             let mut paid = Vec::with_capacity(paid_len.min(input.remaining()));
             for _ in 0..paid_len {
@@ -1477,6 +1481,7 @@ impl Canonical for Expedition {
                 pop,
                 count: people,
                 by_building,
+                rows,
                 paid,
             });
         }
@@ -1885,7 +1890,7 @@ pub(crate) fn start_trade(
     let mut groups = Vec::with_capacity(plan.people.len());
     for (pop, count) in &plan.people {
         let pop = *pop as usize;
-        let home = work.pops[pop].workers.saturating_sub(work.trade.held(pop));
+        let home = trade::free_hand_count(&work, pop)?;
         if home < *count {
             return Ok(false);
         }
@@ -1908,10 +1913,12 @@ pub(crate) fn start_trade(
             }
             paid.push((trade::convert(good), units));
         }
+        let (by_building, rows) = trade::reserve_hands(rules, &mut work, pop, *count)?;
         groups.push(Group {
             pop: trade::convert(pop),
             count: *count,
-            by_building: trade::hand_buildings(rules, &work, pop, *count),
+            by_building,
+            rows,
             paid,
         });
     }
@@ -2007,6 +2014,8 @@ pub(crate) fn move_expeditions(
     place: &mut PlaceState,
     counters: &mut TradeCounters,
     now: u64,
+    month: u8,
+    quality: u16,
 ) -> Result<BTreeMap<(u32, u32), u64>, DataError> {
     let mut released = BTreeMap::new();
     let mut index = 0;
@@ -2014,6 +2023,28 @@ pub(crate) fn move_expeditions(
         if step(rules, &mut place.trade.expeditions[index], now)? {
             let expedition = place.trade.expeditions.remove(index);
             for group in &expedition.groups {
+                let pop = &mut place.pops[group.pop as usize];
+                if !group.rows.is_empty()
+                    && !crate::away::return_home(
+                        &mut pop.disease_state,
+                        &mut pop.condition_states,
+                        &group.rows,
+                    )
+                {
+                    return Err(missing_data(
+                        "trade.hands".into(),
+                        "cannot restore disease memberships",
+                    ));
+                }
+                crate::switching::offer_flagged_returns(
+                    rules,
+                    place,
+                    group.pop as usize,
+                    &group.rows,
+                    month,
+                    quality,
+                    now,
+                )?;
                 for (building, count) in &group.by_building {
                     let held: &mut u64 = released.entry((*building, group.pop)).or_insert(0);
                     *held = held.saturating_add(*count);
@@ -2773,6 +2804,13 @@ pub(crate) fn validate_expeditions(
                 .try_fold(0_u64, |sum, (_, count)| sum.checked_add(*count));
             let paid_ok = (group.pop == expedition.trader) == group.paid.is_empty();
             if held.is_none_or(|held| held > group.count)
+                || !crate::away::valid_rows(
+                    &place.pops[group.pop as usize].disease_state,
+                    place.pops[group.pop as usize].condition_states.as_ref(),
+                    &group.rows,
+                    group.count,
+                    &group.by_building,
+                )
                 || group
                     .by_building
                     .windows(2)

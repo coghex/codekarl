@@ -73,7 +73,7 @@ fn both_files_load_as_shipped_with_every_culture_mapped() {
     }
     assert_eq!(rules.peoples.cultures.len(), 21);
     assert_eq!(genetics.graded().len(), 6);
-    assert_eq!(genetics.mendelian().len(), 12);
+    assert_eq!(genetics.mendelian().len(), 18);
     let defaults = genetics.graded()["beauty"];
     assert_eq!(
         (
@@ -100,8 +100,27 @@ fn both_files_load_as_shipped_with_every_culture_mapped() {
 fn rare_rates_are_held_exactly_in_parts_per_billion() {
     let genetics = shipped_rules().genetics;
     assert_eq!(genetics.mendelian()["dwarfism"].allele, 100_000);
-    assert_eq!(genetics.mendelian()["bleeder"].allele, 500_000);
+    assert_eq!(genetics.mendelian()["bleeder"].allele, 200_000);
     assert_eq!(genetics.mendelian()["bleeder"].mode, Mode::X);
+    for (id, allele) in [
+        ("haemochromatosis", 110_000_000),
+        ("cystic_fibrosis", 20_000_000),
+        ("phenylketonuria", 15_000_000),
+        ("sickle_cell", 0),
+        ("thalassaemia", 0),
+    ] {
+        let rule = genetics.mendelian()[id];
+        assert_eq!(
+            (rule.mode, rule.dominance, rule.penetrance, rule.allele),
+            (Mode::Ordinary, Dominance::Recessive, PPB, allele),
+            "{id}"
+        );
+    }
+    let g6pd = genetics.mendelian()["g6pd_deficiency"];
+    assert_eq!(
+        (g6pd.mode, g6pd.dominance, g6pd.penetrance, g6pd.allele),
+        (Mode::X, Dominance::Recessive, PPB, 0)
+    );
     assert_eq!(genetics.mendelian()["twin_bearer"].shows_in, ShowsIn::Women);
     assert_eq!(genetics.mendelian()["twin_bearer"].penetrance, PPB);
     for weak in ["deaf", "blind"] {

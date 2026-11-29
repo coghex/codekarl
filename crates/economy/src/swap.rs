@@ -265,7 +265,7 @@ pub(crate) fn pop_position(
         .goods
         .get(good_index)
         .ok_or_else(|| missing_data("swap.good".to_owned(), "good index is outside rules"))?;
-    if good.category_supplied("fuel", 1) > 0 {
+    if good.category_supplied("fuel", 1) > 0 || good.clothing_person_days > 0 {
         return Ok(Book::new(rules, place, &place.prices_milli)?.position(pop_index, good_index));
     }
     let pop = place
@@ -364,17 +364,24 @@ fn want_order_at_prices(rules: &Rules, prices_milli: &[u64], opening: &[u64]) ->
                 0
             } else if g.category_supplied("fuel", 1) > 0 {
                 1
+            } else if g.clothing_person_days > 0 {
+                2
             } else if live[index].is_some() {
                 // A herd's want for an animal ranks after food and fuel and before the comforts (CK-430, r163).
-                2
-            } else {
                 3
+            } else {
+                4
             }
         };
         let food = group(a, left).cmp(&group(b, right));
         if group(a, left) == 1 && group(b, right) == 1 {
             return (u128::from(opening[left]) * b.category_supplied("fuel", 1))
                 .cmp(&(u128::from(opening[right]) * a.category_supplied("fuel", 1)))
+                .then(left.cmp(&right));
+        }
+        if group(a, left) == 2 && group(b, right) == 2 {
+            return (u128::from(opening[left]) * u128::from(b.clothing_person_days))
+                .cmp(&(u128::from(opening[right]) * u128::from(a.clothing_person_days)))
                 .then(left.cmp(&right));
         }
         // volume_a / price_a against volume_b / price_b, cross-multiplied.
@@ -399,6 +406,7 @@ pub(crate) struct Book {
     fuel_prices: Vec<u64>,
     funded: Option<Vec<Vec<crate::budget::Want>>>,
     fuel_data: Vec<(u128, u64)>,
+    clothing_data: Vec<(u128, u64)>,
     /// Whether each good is a live animal: a pop's want for one is its herds' shortfall, it holds none, and what it receives joins a
     /// herd (CK-430).
     live: Vec<bool>,
@@ -427,6 +435,7 @@ impl Book {
             fuel_prices: Vec::new(),
             funded: None,
             fuel_data: Vec::new(),
+            clothing_data: Vec::new(),
             hungry,
             live,
             communal: vec![vec![0; target_width]; target_height],
@@ -461,6 +470,11 @@ impl Book {
                 .goods
                 .iter()
                 .map(|g| (g.category_supplied("fuel", 1), g.base_price))
+                .collect(),
+            clothing_data: rules
+                .goods
+                .iter()
+                .map(|g| (u128::from(g.clothing_person_days) * 10, g.base_price))
                 .collect(),
             live: live_species(rules).iter().map(Option::is_some).collect(),
             communal: vec![vec![0; rules.goods.len()]; rows],
@@ -573,6 +587,30 @@ impl Book {
                 })
             })
             .collect();
+        let clothing_target = u128::from(
+            crate::clothing::daily_need(&pop.cells)
+                .ok_or_else(|| missing_data("clothing.target".into(), "need overflow"))?,
+        ) * 365;
+        let clothing_holding =
+            crate::clothing::holding(rules, &pop.stock, pop.clothing_state.balance_tenths)?;
+        let clothing_spare = crate::clothing::spare(
+            rules,
+            &pop.stock,
+            pop.clothing_state.balance_tenths,
+            clothing_target,
+            &self.fuel_prices,
+        )?;
+        for (i, good) in rules.goods.iter().enumerate() {
+            if good.clothing_person_days > 0 {
+                let supply = u128::from(good.clothing_person_days) * 10;
+                self.fuel[pop_index][i] = Some(Position {
+                    spare: u128::from(clothing_spare[i]),
+                    want: clothing_target
+                        .saturating_sub(clothing_holding)
+                        .div_ceil(supply),
+                });
+            }
+        }
         Ok(())
     }
 
@@ -599,10 +637,14 @@ impl Book {
             return old;
         };
         let (supply, base) = self.fuel_data[good];
+        let (clothing_supply, clothing_base) =
+            self.clothing_data.get(good).copied().unwrap_or((0, 0));
         let mut heat = 0_u128;
         let mut value = 0_u128;
         let mut comfort_heat = 0_u128;
         let mut comfort_value = 0_u128;
+        let mut clothing_units = 0_u128;
+        let mut clothing_value = 0_u128;
         let mut want = 0_u128;
         for row in rows {
             match row.destination {
@@ -613,6 +655,10 @@ impl Book {
                 crate::budget::Destination::ComfortFuel if supply > 0 && self.fuel_round != 1 => {
                     comfort_heat = comfort_heat.saturating_add(row.funded);
                     comfort_value = comfort_value.saturating_add(row.funded_value);
+                }
+                crate::budget::Destination::Clothing if clothing_supply > 0 => {
+                    clothing_units = clothing_units.saturating_add(row.funded);
+                    clothing_value = clothing_value.saturating_add(row.funded_value);
                 }
                 crate::budget::Destination::Household(g)
                 | crate::budget::Destination::Herd { good: g, .. }
@@ -633,6 +679,12 @@ impl Book {
                     comfort_value,
                     supply,
                     base,
+                ))
+                .saturating_add(crate::budget::fuel_loads(
+                    clothing_units,
+                    clothing_value,
+                    clothing_supply,
+                    clothing_base,
                 )),
         }
     }
@@ -1457,7 +1509,10 @@ impl Exchange<'_> {
         let route = crate::budget::route(
             rows,
             good,
-            data.category_supplied("fuel", 1),
+            (
+                data.category_supplied("fuel", 1),
+                u128::from(data.clothing_person_days) * 10,
+            ),
             data.base_price,
             limit,
             room,
@@ -1559,6 +1614,7 @@ impl Exchange<'_> {
             match destination {
                 crate::budget::Destination::Fuel
                 | crate::budget::Destination::ComfortFuel
+                | crate::budget::Destination::Clothing
                 | crate::budget::Destination::Household(_) => {
                     if carried != 0 {
                         return Err(missing_data(
@@ -2652,6 +2708,8 @@ impl PlaceDay {
         self.book.deliver(resident, visitor_gives, delivered);
         if rules.goods[visitor_gives].category_supplied("fuel", 1) > 0
             || rules.goods[visitor_gets].category_supplied("fuel", 1) > 0
+            || rules.goods[visitor_gives].clothing_person_days > 0
+            || rules.goods[visitor_gets].clothing_person_days > 0
         {
             self.book.refresh_fuel(rules, place, resident)?;
         }
@@ -3303,6 +3361,8 @@ fn neighbour_turn(
                                 + u128::from(get) * prices.get_volume;
                             if rules.goods[give_good].category_supplied("fuel", 1) > 0
                                 || rules.goods[get_good].category_supplied("fuel", 1) > 0
+                                || rules.goods[give_good].clothing_person_days > 0
+                                || rules.goods[get_good].clothing_person_days > 0
                             {
                                 starter_day
                                     .book
@@ -3410,6 +3470,8 @@ impl Turn<'_> {
                         book.deliver(partner, give_good, delivered[1]);
                         if rules.goods[give_good].category_supplied("fuel", 1) > 0
                             || rules.goods[self.get_good].category_supplied("fuel", 1) > 0
+                            || rules.goods[give_good].clothing_person_days > 0
+                            || rules.goods[self.get_good].clothing_person_days > 0
                         {
                             book.refresh_fuel(rules, place, self.starter)?;
                             book.refresh_fuel(rules, place, partner)?;
