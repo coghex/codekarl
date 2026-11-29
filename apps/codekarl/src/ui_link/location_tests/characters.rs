@@ -877,13 +877,14 @@ fn every_icon_the_screen_draws_is_in_the_approved_set_and_shipped_with_its_prove
     let portraits = names("portraits ");
     // The approved set the generator holds: the names the screen draws are exactly its drawings (nothing used is outside it, nothing shipped
     // is unused), each written as a PNG beside it.
-    let output = std::process::Command::new("python3")
-        .arg("-I")
-        .arg("-c")
-        .arg("import runpy,sys; print('\\n'.join(sorted(runpy.run_path(sys.argv[1])['ART'])))")
-        .arg(assets_dir().join("ui/characters/make_characters.py"))
-        .output()
-        .expect("python3 reads the generator");
+    let output = crate::boundary::supervisor::output_guarded(
+        std::process::Command::new("python3")
+            .arg("-I")
+            .arg("-c")
+            .arg("import runpy,sys; print('\\n'.join(sorted(runpy.run_path(sys.argv[1])['ART'])))")
+            .arg(assets_dir().join("ui/characters/make_characters.py")),
+    )
+    .expect("python3 reads the generator");
     assert!(
         output.status.success(),
         "{}",

@@ -2735,6 +2735,9 @@ mod stretch_save_tests {
             core.dispatch(Message::Save(action, tx), Duration::ZERO);
             assert!(matches!(rx.recv().unwrap(), SaveReply::Finished(Ok(()))));
         }
+        // No process is created from the opening of the first campaign's lock until the last folder is collected: a fork of another
+        // test would keep a copy of a lock descriptor past its drop, and the collection would skip that campaign (CK-479 review 3).
+        let quiet = crate::boundary::supervisor::spawn_guard();
         let dir = crate::testing::Dir::new();
         let (game, prepared) = fixture(&dir.0);
         let outputs = || Outputs {
@@ -2803,6 +2806,7 @@ mod stretch_save_tests {
         let mut next_core = None;
         watched(|| next_core = Some(test_core_running(next, game.saves.clone(), outputs())));
         assert!(!own_folder.exists());
+        drop(quiet);
         drop(next_core);
     }
 
@@ -4916,7 +4920,7 @@ mod stretch_save_tests {
         assert_eq!(
             hashes::rules_hash(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"))
                 .unwrap(),
-            "304b28ef48ddfaa0"
+            "02a11bfb592e5599"
         );
         let mut save = source.simulation.save(source.identity.meta(42));
         let weather = source.weather.as_ref().unwrap();

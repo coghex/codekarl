@@ -1683,14 +1683,19 @@ struct Evaluation<'a, 'b> {
     available: Option<&'a Available>,
 }
 
-/// The timing of a trip with a load (11d.2 rule 4): its two ways, the hours of its round trip for the limit, the tick it is home, the
-/// noons it eats at, and the hours it moves on land and on water (for the wear).
+/// The timing of a trip with a load (11d.2 rule 4): its two ways, the hours of its round trip, the hours it travels for the limit, the tick
+/// it is home, the noons it eats at, and the hours it moves on land and on water (for the wear).
 struct Timing {
     out: Journey,
     back: Journey,
     /// The paces the two ways were searched at.
     paces: (Paces, Paces),
+    /// The hours of the round trip with the wait for the noon exchange: what the supplies, the days away, the ties between destinations,
+    /// the trace and the trips a year read (CK-461 rule 3).
     hours: Hours,
+    /// The hours the trip travels: the clipped way out plus the clipped way back, each at the pace its load gives, the wait not counted.
+    /// This is what the trader's limit measures (CK-461 rule 2).
+    travel: Hours,
     home_tick: u64,
     land: Hours,
     water: Hours,
@@ -1828,7 +1833,8 @@ impl Evaluation<'_, '_> {
         let home_tick = noon
             .saturating_add(ticks_of(&back_hours).unwrap_or(u64::MAX))
             .saturating_sub(1);
-        let hours = &out_hours + whole(noon - arrival) + &back_hours;
+        let travel = &out_hours + &back_hours;
+        let hours = &travel + whole(noon - arrival);
         let (mut land, mut water) = (whole(0), whole(0));
         let mut pace_cache: BTreeMap<(bool, u8), u32> = BTreeMap::new();
         for (is_out, journey, load) in [(true, &out, cargo), (false, &back, wanted)] {
@@ -1854,6 +1860,7 @@ impl Evaluation<'_, '_> {
             back,
             paces: (out_pace, back_pace),
             hours,
+            travel,
             home_tick,
             land,
             water,
@@ -2003,8 +2010,8 @@ impl Evaluation<'_, '_> {
                 self.looker.observer.observe(LookEvent::Refused);
                 return Ok(None);
             };
-            // The round trip is within the limit, the noon wait included (rule 17).
-            if settled.timing.hours > whole(self.limit) {
+            // The travel is within the limit, the wait for the noon exchange not counted (CK-461 rule 2).
+            if settled.timing.travel > whole(self.limit) {
                 self.looker.observer.observe(LookEvent::Refused);
                 return Ok(None);
             }
@@ -2048,7 +2055,7 @@ impl Evaluation<'_, '_> {
         else {
             return Ok(None);
         };
-        if timing.hours > whole(self.limit) {
+        if timing.travel > whole(self.limit) {
             return Ok(None);
         }
         let Some(need) = self.supplies_for(&timing, &vehicles, people) else {

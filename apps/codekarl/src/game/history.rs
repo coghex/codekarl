@@ -177,6 +177,16 @@ impl CampaignLock {
         Ok(Self { _file: file })
     }
 
+    /// A second descriptor of the same open file description, which keeps the lock as a forked child's copy would (CK-479's witness).
+    #[cfg(test)]
+    #[expect(
+        clippy::used_underscore_binding,
+        reason = "the field is named for being held, and the witness is the one place that reads it"
+    )]
+    fn duplicate_descriptor(&self) -> std::io::Result<std::fs::File> {
+        self._file.try_clone()
+    }
+
     pub(super) fn exclusive(saves: &std::path::Path, campaign: u64) -> std::io::Result<Self> {
         let locks = saves.join("history").join("locks");
         std::fs::read_dir(&locks)?;
@@ -232,6 +242,8 @@ mod lock_tests {
 
     #[test]
     fn shared_games_exclude_collector_and_prefix_is_bounded() {
+        // CK-479: no process is created while this test holds a lock descriptor open (see `loading_waits_for_real_collection_then_finds_listed_year`).
+        let _quiet = crate::boundary::supervisor::spawn_guard();
         let dir = std::env::temp_dir().join(format!("ck-history-lock-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let first = CampaignLock::shared(&dir, 42).unwrap();
@@ -691,6 +703,8 @@ mod recorder_tests {
     #[test]
     fn changed_trailer_after_prefix_is_a_gap() {
         use std::io::{Seek, SeekFrom};
+        // CK-479: no process is created while this test holds a lock descriptor open (see `loading_waits_for_real_collection_then_finds_listed_year`).
+        let _quiet = crate::boundary::supervisor::spawn_guard();
         let dir = crate::testing::Dir::new();
         let path = dir.0.join("save");
         let mut index = Index {
@@ -760,6 +774,8 @@ mod recorder_tests {
 
     #[test]
     fn december_writes_a_content_addressed_year_and_save_waits() {
+        // CK-479: no process is created while this test holds a lock descriptor open (see `loading_waits_for_real_collection_then_finds_listed_year`).
+        let _quiet = crate::boundary::supervisor::spawn_guard();
         let dir = std::env::temp_dir().join(format!("ck-history-year-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut recorder = Recorder::new(&dir, 42, (768, 10));
@@ -791,6 +807,8 @@ mod recorder_tests {
     #[test]
     fn detached_new_recorders_preserve_each_unavailable_lock_store_and_recover() {
         use std::os::unix::fs::PermissionsExt;
+        // CK-479: no process is created while this test holds a lock descriptor open (see `loading_waits_for_real_collection_then_finds_listed_year`).
+        let _quiet = crate::boundary::supervisor::spawn_guard();
         for case in 0..3 {
             let dir = crate::testing::Dir::new();
             let root = dir.0.join("history");
@@ -846,6 +864,8 @@ mod recorder_tests {
 
     #[test]
     fn detached_recorder_never_writes_a_year() {
+        // CK-479: no process is created while this test holds a lock descriptor open (see `loading_waits_for_real_collection_then_finds_listed_year`).
+        let _quiet = crate::boundary::supervisor::spawn_guard();
         let dir = std::env::temp_dir().join(format!("ck-history-detached-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -864,6 +884,8 @@ mod recorder_tests {
 
     #[test]
     fn a_failed_year_write_is_retried_before_the_next_save() {
+        // CK-479: no process is created while this test holds a lock descriptor open (see `loading_waits_for_real_collection_then_finds_listed_year`).
+        let _quiet = crate::boundary::supervisor::spawn_guard();
         let dir = std::env::temp_dir().join(format!("ck-history-retry-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut recorder = Recorder::new(&dir, 42, (768, 12));
@@ -886,6 +908,8 @@ mod recorder_tests {
     #[test]
     fn older_save_restores_unfinished_months_and_branches_immutable_years() {
         use std::io::{Seek, SeekFrom, Write};
+        // CK-479: no process is created while this test holds a lock descriptor open (see `loading_waits_for_real_collection_then_finds_listed_year`).
+        let _quiet = crate::boundary::supervisor::spawn_guard();
         let dir = std::env::temp_dir().join(format!("ck-history-branch-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut original = Recorder::new(&dir, 42, (768, 10));
@@ -1087,7 +1111,17 @@ pub(super) fn save_references(saves: &std::path::Path) -> Option<Vec<Index>> {
     Some(indices)
 }
 
-fn collect(saves: &std::path::Path, start: std::time::SystemTime) -> Option<()> {
+/// What a collection did (CK-479): the campaigns whose folders it went through while holding their exclusive lock, and the ones it left
+/// alone because that lock could not be taken without waiting (a game holds it shared, or a descriptor of it is still open
+/// somewhere), which is the rule of CK-440 r6 18 and 18a and is no failure. A collection that cannot establish the references stops
+/// instead (`None`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Collected {
+    collected: usize,
+    skipped: usize,
+}
+
+fn collect(saves: &std::path::Path, start: std::time::SystemTime) -> Option<Collected> {
     let root = saves.join("history");
     std::fs::read_dir(root.join("locks")).ok()?;
     let folders = std::fs::read_dir(&root)
@@ -1095,6 +1129,10 @@ fn collect(saves: &std::path::Path, start: std::time::SystemTime) -> Option<()> 
         .collect::<Result<Vec<_>, _>>()
         .ok()?;
     save_references(saves)?;
+    let mut done = Collected {
+        collected: 0,
+        skipped: 0,
+    };
     for folder in folders {
         let name = folder.file_name().into_string().ok()?;
         if name.len() != 16
@@ -1107,8 +1145,10 @@ fn collect(saves: &std::path::Path, start: std::time::SystemTime) -> Option<()> 
         }
         let campaign = u64::from_str_radix(&name, 16).ok()?;
         let Ok(_lock) = CampaignLock::exclusive(saves, campaign) else {
+            done.skipped += 1;
             continue;
         };
+        done.collected += 1;
         #[cfg(test)]
         COLLECTION_LOCKED.with(|hook| {
             if let Some(hook) = hook.borrow_mut().take() {
@@ -1145,7 +1185,7 @@ fn collect(saves: &std::path::Path, start: std::time::SystemTime) -> Option<()> 
             let _ = std::fs::remove_dir(&folder_path);
         }
     }
-    Some(())
+    Some(done)
 }
 
 #[cfg(test)]
@@ -1167,6 +1207,8 @@ mod collection_tests {
     #[test]
     fn collection_keeps_references_and_stops_on_unknown_history() {
         use std::os::unix::fs::MetadataExt;
+        // CK-479: no process is created while this test holds a lock descriptor open (see `loading_waits_for_real_collection_then_finds_listed_year`).
+        let _quiet = crate::boundary::supervisor::spawn_guard();
         let dir = std::env::temp_dir().join(format!("ck-history-collect-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let game = Recorder::new(&dir, 42, (768, 10));
@@ -1232,6 +1274,143 @@ mod process_tests {
     use super::*;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+
+    use crate::boundary::supervisor::{SpawnGuard, spawn_guard, spawn_locked};
+
+    /// CK-479, the deterministic witness: a descriptor of a campaign's lock that is still open somewhere (here a duplicate of the
+    /// recorder's, as a forked child holds until it execs) keeps the lock after the recorder is dropped, so the collector, which takes
+    /// the exclusive lock without waiting (CK-440 r6 rule 18), skips the campaign and says so: it neither reaches its collection nor
+    /// reports a failure. When the last copy is closed the next collection takes the lock and collects.
+    #[test]
+    fn a_collector_that_finds_a_campaign_lock_still_held_skips_it_and_reports_the_skip() {
+        // Held until the second collection has taken the lock: a fork of a sibling test would keep a copy of either descriptor.
+        let _quiet = spawn_guard();
+        let dir = crate::testing::Dir::new();
+        let recorder = Recorder::new(&dir.0, 42, (768, 12));
+        let held = recorder
+            .lock
+            .as_ref()
+            .expect("the shared lock")
+            .duplicate_descriptor()
+            .expect("a second descriptor of the same lock");
+        drop(recorder);
+        // The campaign has a folder, as it has once a year is written.
+        std::fs::create_dir_all(dir.0.join("history").join(format!("{:016x}", 42))).unwrap();
+        let reached = std::rc::Rc::new(std::cell::Cell::new(false));
+        let seen = std::rc::Rc::clone(&reached);
+        COLLECTION_LOCKED.with(|hook| *hook.borrow_mut() = Some(Box::new(move || seen.set(true))));
+        assert_eq!(
+            collect(&dir.0, std::time::SystemTime::now()),
+            Some(Collected {
+                collected: 0,
+                skipped: 1
+            }),
+            "the campaign is skipped, not collected and not a stop"
+        );
+        assert!(!reached.get(), "the collection was never reached");
+        drop(held);
+        assert_eq!(
+            collect(&dir.0, std::time::SystemTime::now()),
+            Some(Collected {
+                collected: 1,
+                skipped: 0
+            }),
+            "with the last descriptor closed the lock is taken"
+        );
+        assert!(reached.get());
+    }
+
+    /// The rounds of `contention_rounds`: a lock is taken shared and dropped, and the exclusive lock is then tried at once, as the
+    /// collector does, while other threads create processes. Returns how many rounds found the exclusive lock refused.
+    fn contention_rounds(rounds: u32, guarded: bool) -> u32 {
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let spawners: Vec<_> = (0..4)
+            .map(|_| {
+                let stop = std::sync::Arc::clone(&stop);
+                std::thread::spawn(move || {
+                    while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                        let mut command = Command::new("/usr/bin/true");
+                        let child = spawn_locked(&spawn_guard(), &mut command).unwrap();
+                        let _ = child.wait_with_output();
+                    }
+                })
+            })
+            .collect();
+        let dir = crate::testing::Dir::new();
+        let mut refused = 0;
+        for _ in 0..rounds {
+            let quiet = guarded.then(spawn_guard);
+            let recorder = Recorder::new(&dir.0, 42, (768, 12));
+            drop(recorder);
+            if CampaignLock::exclusive(&dir.0, 42).is_err() {
+                refused += 1;
+            }
+            drop(quiet);
+        }
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        for spawner in spawners {
+            spawner.join().unwrap();
+        }
+        refused
+    }
+
+    /// The stress runs in a process of its own (the test binary run on `contention_child`), so that its spawning threads add no
+    /// fork pressure to the other tests of the ordinary run, whose lock-release checks a stray fork could fail. Returns how many
+    /// rounds found the exclusive lock refused.
+    fn contention_in_own_process(rounds: u32, guarded: bool) -> u32 {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                "game::history::process_tests::contention_child",
+                "--nocapture",
+            ])
+            .env("CK_HISTORY_CONTENTION_ROUNDS", rounds.to_string())
+            .env(
+                "CK_HISTORY_CONTENTION_GUARDED",
+                u8::from(guarded).to_string(),
+            )
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped());
+        let child = spawn_locked(&spawn_guard(), &mut command).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success(), "the contention child failed");
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .find_map(|line| line.strip_prefix("CONTENTION_REFUSED "))
+            .expect("the child reports its count")
+            .trim()
+            .parse()
+            .unwrap()
+    }
+
+    /// The child of `contention_in_own_process`: does nothing unless it was started for it.
+    #[test]
+    fn contention_child() {
+        let Some(rounds) = std::env::var_os("CK_HISTORY_CONTENTION_ROUNDS") else {
+            return;
+        };
+        let rounds: u32 = rounds.to_string_lossy().parse().unwrap();
+        let guarded =
+            std::env::var_os("CK_HISTORY_CONTENTION_GUARDED").is_some_and(|value| value == "1");
+        println!("CONTENTION_REFUSED {}", contention_rounds(rounds, guarded));
+    }
+
+    /// CK-479: with the executable's spawn guard held from the taking of a lock to the trying of the exclusive one, no process is
+    /// created in between, so no forked child holds a copy of the descriptor, and the exclusive lock is never refused.
+    #[test]
+    fn a_dropped_campaign_lock_is_free_at_once_while_the_spawn_guard_is_held() {
+        assert_eq!(contention_in_own_process(5_000, true), 0);
+    }
+
+    /// The negative control of the case above (run on request): without the guard, other threads' process creation keeps copies of the
+    /// descriptor and refuses the exclusive lock in a few rounds in a hundred (2,676 of 60,000 with four spawning threads).
+    #[test]
+    #[ignore = "the negative control of CK-479: the contention is the point and is not deterministic"]
+    fn without_the_spawn_guard_a_forked_child_holds_a_dropped_lock_for_a_moment() {
+        assert!(contention_in_own_process(60_000, false) > 0);
+    }
 
     #[test]
     fn lock_child() {
@@ -1328,11 +1507,15 @@ mod process_tests {
         std::io::stdin().read_exact(&mut byte).unwrap();
     }
 
-    fn child(dir: &std::path::Path) -> (Child, ChildStdin, BufReader<ChildStdout>) {
-        child_mode(dir, false)
+    fn child(
+        held: &SpawnGuard,
+        dir: &std::path::Path,
+    ) -> (Child, ChildStdin, BufReader<ChildStdout>) {
+        child_mode(held, dir, false)
     }
 
     fn child_mode(
+        held: &SpawnGuard,
         dir: &std::path::Path,
         load: bool,
     ) -> (Child, ChildStdin, BufReader<ChildStdout>) {
@@ -1349,17 +1532,19 @@ mod process_tests {
         if load {
             command.env("CK_HISTORY_LOAD_CHILD", "1");
         }
-        let mut child = command.spawn().unwrap();
+        let mut child = spawn_locked(held, &mut command).unwrap();
         let stdin = child.stdin.take().unwrap();
         let stdout = BufReader::new(child.stdout.take().unwrap());
         (child, stdin, stdout)
     }
 
     fn swap_child(
+        held: &SpawnGuard,
         dir: &std::path::Path,
         initial: u64,
     ) -> (Child, ChildStdin, BufReader<ChildStdout>) {
-        let mut child = Command::new(std::env::current_exe().unwrap())
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
             .args([
                 "--exact",
                 "game::history::process_tests::lock_child",
@@ -1368,9 +1553,8 @@ mod process_tests {
             .env("CK_HISTORY_CHILD_DIR", dir)
             .env("CK_HISTORY_SWAP_CHILD", initial.to_string())
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
+            .stdout(Stdio::piped());
+        let mut child = spawn_locked(held, &mut command).unwrap();
         let stdin = child.stdin.take().unwrap();
         let stdout = BufReader::new(child.stdout.take().unwrap());
         (child, stdin, stdout)
@@ -1379,6 +1563,8 @@ mod process_tests {
     #[test]
     fn games_swap_campaigns_across_processes_and_collectors_skip_new_locks() {
         let dir = crate::testing::Dir::new();
+        // Held from the first recorder until both children exist: a fork in between would keep a copy of a dropped recorder's lock.
+        let quiet = spawn_guard();
         for campaign in [42, 43] {
             let mut recorder = Recorder::new(&dir.0, campaign, (768, 12));
             recorder.record(MonthRecord {
@@ -1397,8 +1583,9 @@ mod process_tests {
             let folder = dir.0.join("history").join(format!("{campaign:016x}"));
             std::fs::write(folder.join("orphan.ckhist"), b"orphan").unwrap();
         }
-        let (mut a, mut a_in, mut a_out) = swap_child(&dir.0, 42);
-        let (mut b, mut b_in, mut b_out) = swap_child(&dir.0, 43);
+        let (mut a, mut a_in, mut a_out) = swap_child(&quiet, &dir.0, 42);
+        let (mut b, mut b_in, mut b_out) = swap_child(&quiet, &dir.0, 43);
+        drop(quiet);
         until(&mut a_out, "HISTORY_READY");
         until(&mut b_out, "HISTORY_READY");
         a_in.write_all(b"x").unwrap();
@@ -1425,6 +1612,10 @@ mod process_tests {
     #[test]
     fn loading_waits_for_real_collection_then_finds_listed_year() {
         let dir = crate::testing::Dir::new();
+        // No process is created while this test holds a descriptor of the campaign's lock open and until its collector holds the
+        // exclusive lock: a fork of another test would keep a copy of the descriptor, and so the lock, until its child execs, and the
+        // collector would find it held and skip the campaign (CK-479).
+        let quiet = spawn_guard();
         let mut recorder = Recorder::new(&dir.0, 42, (768, 12));
         recorder.record(MonthRecord {
             year: 768,
@@ -1445,19 +1636,36 @@ mod process_tests {
         let collector = std::thread::spawn(move || {
             COLLECTION_LOCKED.with(|hook| {
                 *hook.borrow_mut() = Some(Box::new(move || {
-                    locked_tx.send(()).unwrap();
-                    release_rx.recv().unwrap();
+                    // A late collector (after the test gave up) must be able to leave: neither call may wait for the test.
+                    let _ = locked_tx.send(());
+                    let _ = release_rx.recv();
                 }));
             });
             collect(&root, std::time::SystemTime::now())
         });
-        locked_rx
-            .recv_timeout(std::time::Duration::from_secs(10))
-            .unwrap();
-        let (mut process, mut stdin, mut stdout) = child_mode(&dir.0, true);
+        match locked_rx.recv_timeout(std::time::Duration::from_secs(10)) {
+            Ok(()) => {}
+            // The sender is gone, so the collector is done or going: it ended without holding the lock, and says what it did.
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => panic!(
+                "the collector never held the campaign's exclusive lock; it reported {:?}",
+                collector.join().unwrap()
+            ),
+            // Not joined: a collector that reaches the hook late finds the release sender dropped by the unwind and leaves.
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                panic!("the collector did not reach the campaign's exclusive lock within 10 s")
+            }
+        }
+        let (mut process, mut stdin, mut stdout) = child_mode(&quiet, &dir.0, true);
+        drop(quiet);
         until(&mut stdout, "HISTORY_WAITING");
         release_tx.send(()).unwrap();
-        assert!(collector.join().unwrap().is_some());
+        assert_eq!(
+            collector.join().unwrap(),
+            Some(Collected {
+                collected: 1,
+                skipped: 0
+            })
+        );
         until(&mut stdout, "HISTORY_LOADED");
         assert!(CampaignLock::exclusive(&dir.0, 42).is_err());
         stdin.write_all(b"x").unwrap();
@@ -1480,10 +1688,13 @@ mod process_tests {
 
     #[test]
     fn locks_coordinate_running_games_and_collectors_across_processes() {
+        // Held throughout: the parent's lock descriptors are open across the children's runs, and a fork of another test would keep a
+        // copy of one past its drop and fail the exclusive tries below (CK-479 review 2).
+        let quiet = spawn_guard();
         let dir = std::env::temp_dir().join(format!("ck-history-process-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let first = CampaignLock::shared(&dir, 42).unwrap();
-        let (mut process, mut stdin, mut stdout) = child(&dir);
+        let (mut process, mut stdin, mut stdout) = child(&quiet, &dir);
         until(&mut stdout, "HISTORY_WAITING");
         until(&mut stdout, "HISTORY_LOCKED");
         assert!(CampaignLock::exclusive(&dir, 42).is_err());
@@ -1492,7 +1703,7 @@ mod process_tests {
         stdin.write_all(b"x").unwrap();
         assert!(process.wait().unwrap().success());
         let collector = CampaignLock::exclusive(&dir, 42).unwrap();
-        let (mut process, mut stdin, mut stdout) = child(&dir);
+        let (mut process, mut stdin, mut stdout) = child(&quiet, &dir);
         until(&mut stdout, "HISTORY_WAITING");
         drop(collector);
         until(&mut stdout, "HISTORY_LOCKED");

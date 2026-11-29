@@ -32,6 +32,14 @@ fn fixed(hours: u64) -> Leg {
     }
 }
 
+/// A way of `hundredths` hundredths of an hour at every pace, on land (2350 is 23.5 hours).
+fn fixed_hours(hundredths: u64) -> Leg {
+    Leg {
+        fixed: ratio(u128::from(hundredths), 100),
+        ..fixed(0)
+    }
+}
+
 /// A way whose time depends on the pace: `work` hours at walking pace.
 fn paced(work: u64) -> Leg {
     Leg {
@@ -385,13 +393,14 @@ fn neighbours_are_never_destinations_and_every_other_reachable_place_is_evaluate
     assert!(report.destinations >= 2);
     assert!(
         the_job(&state, 0).is_none(),
-        "both are beyond a peasant's 168 hours"
+        "both are beyond a peasant's 48 hours"
     );
 }
 
-/// The hours a trip takes by the plan's own legs at the paces its loads give, with the noon wait, worked by the case from the pieces the
-/// plan holds and not by the chooser: the round trip of the limit (rule 17) for a look at hour `now`.
-fn round_trip(rules: &Rules, state: &EconomyState, plan: &Plan, now: u64) -> Hours {
+/// The hours a trip takes by the plan's own legs at the paces its loads give, worked by the case from the pieces the plan holds and not by
+/// the chooser, for a look at hour `now`: the travel hours (the clipped way out plus the clipped way back, which the limit measures, CK-461
+/// rule 2) and the round trip with the wait for the noon exchange (what the supplies and the trips a year read, rule 3).
+fn trip_hours(rules: &Rules, state: &EconomyState, plan: &Plan, now: u64) -> (Hours, Hours) {
     let place = &state.places[0];
     let vehicles: Vec<ExpeditionVehicle> = plan
         .vehicles
@@ -440,49 +449,160 @@ fn round_trip(rules: &Rules, state: &EconomyState, plan: &Plan, now: u64) -> Hou
     } else {
         (day + 1) * 24 + 12
     };
-    out + ratio(u128::from(noon - arrival), 1) + back
+    let travel = &out + &back;
+    let with_wait = &travel + ratio(u128::from(noon - arrival), 1);
+    (travel, with_wait)
 }
 
+fn travel_hours(rules: &Rules, state: &EconomyState, plan: &Plan, now: u64) -> Hours {
+    trip_hours(rules, state, plan, now).0
+}
+
+/// A look at noon of day 10 (hour 12), so that the first tick is 13:00: the clean clock of CK-461's coverage.
 #[test]
-fn a_round_trip_exactly_at_the_limit_is_kept_and_the_noon_wait_counts_against_it() {
+fn the_travel_at_the_limit_is_kept_and_the_noon_wait_is_not_counted_against_it() {
     let rules = rules();
-    // A peasant's limit is 168 hours (r137). Looking at 02:00, a way out of nine hours arrives at 11:00 and trades at that noon after
-    // a wait of one hour; one of ten arrives at 12:00 and waits for the next day's noon, 24 hours.
-    let kept = |out: u64, back: u64| {
+    // A peasant's limit is 48 travel hours (CK-461). It looks at noon, so its first tick is 13:00; a way out of 23.5 hours ends in the
+    // tick of 12:00 the next day, too late for that noon's exchange (only an arrival before noon trades that day), so it trades at the
+    // noon after, 24 hours on: the trip with its wait is 72 hours and is home on the third day after the look.
+    let tried = |out: u64, back: u64| {
         let mut state = world(vec![
             home_place(&rules, "home", 40, 40),
             dest_place(&rules, "dest", 100, 100),
         ]);
-        let mut ways = Table::default().both("home", "dest", vec![fixed(out)], vec![fixed(back)]);
-        look(&rules, &mut state, &mut ways, at(10, 2));
+        let mut ways = Table::default().both(
+            "home",
+            "dest",
+            vec![fixed_hours(out)],
+            vec![fixed_hours(back)],
+        );
+        look(&rules, &mut state, &mut ways, at(10, 12));
         let plan = the_job(&state, 0).cloned();
         if let Some(plan) = &plan {
+            let (travel, with_wait) = trip_hours(&rules, &state, plan, hours(at(10, 12)));
             assert!(
-                round_trip(&rules, &state, plan, hours(at(10, 2))) <= ratio(168, 1),
-                "a kept plan is within the limit"
+                travel <= ratio(48, 1),
+                "a kept plan travels within the limit: {travel}"
+            );
+            assert!(
+                with_wait > ratio(48, 1),
+                "its trip with the wait is longer than the limit, which does not count it: {with_wait}"
             );
         }
-        plan.is_some()
+        plan
     };
-    assert!(kept(9, 158), "9 + 1 + 158 = 168, exactly the limit");
-    assert!(!kept(9, 159), "an hour over");
-    assert!(!kept(10, 158), "12:00 misses the cut-off: 10 + 24 + 158");
-    assert!(kept(10, 134), "10 + 24 + 134 = 168");
-    assert!(!kept(10, 135));
+    // 23.5 out + 24.5 back = 48 travel hours: kept, though the trip with the wait is far over 48.
+    let plan = tried(2350, 2450).expect("exactly the limit is kept");
+    // Its supplies are for the three noons it eats at (the look is at noon of day 10; it is away through the noons of days 11, 12 and 13):
+    // the people's food for three days, as many units of the food that costs least for its hunger as that takes, rounded up.
+    let state = world(vec![
+        home_place(&rules, "home", 40, 40),
+        dest_place(&rules, "dest", 100, 100),
+    ]);
+    let people: u64 = plan.people.iter().map(|(_, count)| count).sum();
+    let need_centi = 3 * people * rules.expedition.daily_hunger_centi;
+    let (food, hunger) = rules
+        .goods
+        .iter()
+        .enumerate()
+        .filter(|(index, item)| item.hunger_centi > 0 && state.places[0].prices_milli[*index] > 0)
+        .min_by_key(|(index, item)| {
+            u128::from(state.places[0].prices_milli[*index]) * 1_000_000
+                / u128::from(item.hunger_centi)
+        })
+        .map(|(index, item)| (index, item.hunger_centi))
+        .expect("a food with a price");
+    assert_eq!(
+        plan.supplies[food],
+        need_centi.div_ceil(u64::from(hunger)),
+        "{people} people eat three days from the food that costs least for its hunger"
+    );
+    // 48.25: refused, whatever the clock.
+    assert!(tried(2350, 2475).is_none(), "a quarter of an hour over");
+    assert!(tried(2375, 2450).is_none(), "the way out over, the same");
+    // A way out of 9 hours looked at 02:00 arrives by 11:00 and waits one hour: the wait is not counted, only 9 + 39 = 48 travel.
+    let mut state = world(vec![
+        home_place(&rules, "home", 40, 40),
+        dest_place(&rules, "dest", 100, 100),
+    ]);
+    let mut ways = Table::default().both("home", "dest", vec![fixed(9)], vec![fixed(39)]);
+    look(&rules, &mut state, &mut ways, at(10, 2));
+    assert!(the_job(&state, 0).is_some(), "9 + 39 travel hours");
+    let mut state = world(vec![
+        home_place(&rules, "home", 40, 40),
+        dest_place(&rules, "dest", 100, 100),
+    ]);
+    let mut ways = Table::default().both("home", "dest", vec![fixed(9)], vec![fixed(40)]);
+    look(&rules, &mut state, &mut ways, at(10, 2));
+    assert!(the_job(&state, 0).is_none(), "9 + 40 is over");
 }
 
+/// CK-461 rule 1: the shipped rules load with the limits of a day each way for peasants and labourers and three days each way for monks and
+/// nobles, as round trips.
 #[test]
-fn a_destination_whose_centre_to_centre_trip_is_over_the_limit_is_evaluated_and_chosen_when_its_clipped_trip_is_within_it()
- {
-    // The network hands the look the clipped legs; there is no cut-off in the search it asks for, and nothing here drops a place for a
-    // time before it is worked. A destination 167 hours round trip is within 168 whatever its centres' distance was.
+fn the_shipped_rules_hold_the_limits_of_a_day_and_three_days_each_way() {
+    // The fixtures' rules are the shipped economy rules, loaded as the game loads them.
+    let rules = rules();
+    let limits: Vec<(&str, u64)> = rules
+        .expedition
+        .limit_hours
+        .iter()
+        .map(|(kind, hours)| (kind.as_str(), *hours))
+        .collect();
+    assert_eq!(
+        limits,
+        [
+            ("labourer", 48),
+            ("monk", 144),
+            ("noble", 144),
+            ("peasant", 48)
+        ]
+    );
+}
+
+/// CK-461 rule 3: the duration with the wait is kept for everything but the limit. A trip of 48 travel hours and a 24-hour wait is a
+/// trip of 72 hours in the trace and in the trips a year (121 in 8,760 hours, not the 182 the travel alone would give).
+#[test]
+fn the_trip_with_its_wait_is_what_the_trace_and_the_trips_a_year_read_not_the_travel() {
+    assert_eq!(trips_in_a_year(8760, &ratio(72, 1), &[(1_000_000, 1)]), 121);
+    assert_eq!(trips_in_a_year(8760, &ratio(48, 1), &[(1_000_000, 1)]), 182);
     let rules = rules();
     let mut state = world(vec![
         home_place(&rules, "home", 40, 40),
         dest_place(&rules, "dest", 100, 100),
     ]);
-    // 6 hours out + the wait to noon of 4 hours + 157 back = 167.
-    let mut ways = Table::default().both("home", "dest", vec![fixed(6)], vec![fixed(157)]);
+    let mut ways = Table::default().both(
+        "home",
+        "dest",
+        vec![fixed_hours(2350)],
+        vec![fixed_hours(2450)],
+    );
+    let mut trace = LookTrace::default();
+    run_trade_hour_with_looks(&rules, &mut state, at(10, 12), &mut ways, &mut trace).unwrap();
+    let plan = the_job(&state, 0).expect("48 travel hours are kept");
+    let (travel, with_wait) = trip_hours(&rules, &state, plan, hours(at(10, 12)));
+    assert_eq!((travel, with_wait), (ratio(48, 1), ratio(72, 1)));
+    assert!(
+        trace.text.contains(" hours=72 "),
+        "the chosen plan's trace holds the trip with its wait: {}",
+        trace.text
+    );
+}
+
+/// The way back with the load really carried is checked against the same travel limit: a return load that slows the way back over it
+/// refuses the plan (the fixed-point test below holds the supplies' weight; here the way back is what is long).
+#[test]
+fn a_destination_whose_centre_to_centre_trip_is_over_the_limit_is_evaluated_and_chosen_when_its_clipped_trip_is_within_it()
+ {
+    // The network hands the look the clipped legs; there is no cut-off in the search it asks for, and nothing here drops a place for a
+    // time before it is worked. A destination 47 hours round trip is within 48 whatever its centres' distance was.
+    let rules = rules();
+    let mut state = world(vec![
+        home_place(&rules, "home", 40, 40),
+        dest_place(&rules, "dest", 100, 100),
+    ]);
+    // 6 hours out + 41 back = 47 travel hours (the wait for noon is not counted).
+    let mut ways = Table::default().both("home", "dest", vec![fixed(6)], vec![fixed(41)]);
     let report = look(&rules, &mut state, &mut ways, at(10, 2));
     assert!(the_job(&state, 0).is_some());
     assert!(report.destinations >= 1);
@@ -514,11 +634,11 @@ fn the_supplies_are_found_by_a_fixed_point_and_the_dispatched_load_decides_again
     let (rules_big, state_big, plan) = attempt(10_000);
     let plan = plan.expect("a trip within a very long limit");
     assert!(plan.vehicles.len() == 1, "the cart makes it");
-    let hours_with_supplies = round_trip(&rules_big, &state_big, &plan, hours(at(10, 2)));
+    let hours_with_supplies = travel_hours(&rules_big, &state_big, &plan, hours(at(10, 2)));
     // The trip without the supplies' own weight would go faster: the dispatched load is what every check uses.
     let mut bare = plan.clone();
     bare.supplies = vec![0; rules.goods.len()];
-    let bare_hours = round_trip(&rules_big, &state_big, &bare, hours(at(10, 2)));
+    let bare_hours = travel_hours(&rules_big, &state_big, &bare, hours(at(10, 2)));
     assert!(
         bare_hours < hours_with_supplies,
         "{bare_hours} < {hours_with_supplies}"
@@ -538,6 +658,58 @@ fn the_supplies_are_found_by_a_fixed_point_and_the_dispatched_load_decides_again
         "over the limit by its supplies' weight"
     );
     assert!(attempt(limit_up).2.is_some(), "within it");
+}
+
+/// CK-461 rule 2, the way back with the load really carried: a return load that slows the cart takes the travel over the limit, which only
+/// the load the exchange really gave shows (the plan is first settled with the load of the round before).
+#[test]
+fn a_return_load_that_slows_the_cart_takes_the_travel_over_the_limit() {
+    let mut rules = rules_with(&["hand_cart"]);
+    for item in &mut rules.goods {
+        if item.id == "fish" {
+            item.weight_g = 20_000;
+        }
+    }
+    rules.expedition.foot_people = 1;
+    let attempt = |limit: u64| {
+        let mut rules = rules.clone();
+        rules
+            .expedition
+            .limit_hours
+            .insert("peasant".to_owned(), limit);
+        let home = home_place(&rules, "home", 40, 40);
+        let mut state = world(vec![home, dest_place(&rules, "dest", 100, 100)]);
+        let mut ways = Table::default().both("home", "dest", vec![paced(20)], vec![paced(20)]);
+        let report = look(&rules, &mut state, &mut ways, at(10, 2));
+        let plan = the_job(&state, 0).cloned();
+        (rules, state, plan, report)
+    };
+    let (rules_big, state_big, plan, _) = attempt(10_000);
+    let plan = plan.expect("a trip within a very long limit");
+    let carried = travel_hours(&rules_big, &state_big, &plan, hours(at(10, 2)));
+    // The same trip with nothing carried back goes faster: what the exchange gave home is what slows the way back.
+    let mut empty = plan.clone();
+    empty.wanted = vec![0; rules.goods.len()];
+    let bare = travel_hours(&rules_big, &state_big, &empty, hours(at(10, 2)));
+    assert!(&bare + ratio(2, 1) < carried, "{bare} against {carried}");
+    let down = u64::try_from(carried.floor().to_integer()).unwrap();
+    let up = u64::try_from(carried.ceil().to_integer()).unwrap();
+    assert!(
+        ratio(u128::from(down), 1) >= bare.clone(),
+        "the limit is above what the trip needs with nothing carried back"
+    );
+    // At a limit between them the plan passes the settlement (it is worked in full: `plans` counts it) and is refused by the way back
+    // with the load really carried, which no refusal at the settlement counts.
+    let (_, _, refused, report) = attempt(down);
+    assert!(refused.is_none(), "over the limit by the load carried back");
+    assert!(
+        report.plans > 0,
+        "the plan was worked in full before it was refused: {report:?}"
+    );
+    // The positive control: a limit that holds the carried load keeps the plan, with the same load.
+    let (_, _, kept, _) = attempt(up);
+    let kept = kept.expect("within the limit with the load carried");
+    assert_eq!(kept.wanted, plan.wanted);
 }
 
 /// Every pop of every place has looked at hour `last`, with nothing pending.
@@ -782,6 +954,11 @@ fn two_traders_in_one_hour_the_first_ones_forecast_changes_the_seconds_choice() 
 #[test]
 fn a_plan_on_foot_is_chosen_over_a_cart_when_it_costs_less_to_run() {
     let mut rules = rules();
+    // The case is about what the trip costs, not the limit: a peasant's limit here is the 168 hours it was written for.
+    rules
+        .expedition
+        .limit_hours
+        .insert("peasant".to_owned(), 168);
     // The cart takes four people and eats for them all; a few on foot do the same trade for less food.
     for vehicle in &mut rules.vehicles {
         vehicle.crew_full = 4;
@@ -1218,6 +1395,11 @@ fn a_party_on_land_and_water_gets_the_quickest_way_at_the_pace_it_has_on_each_no
     // on the water. At the cart's pace on every leg the first is the shorter (41 against 49 hours of walking); at the paces each leg is
     // really travelled at the second is the quicker by far, and it is the only one that gets the round trip under the peasant's 168 hours.
     let mut rules = rules_with(&["covered_wagon", "currach"]);
+    // The case is about paces, not the limit: a peasant's limit here is the 168 hours it was written for.
+    rules
+        .expedition
+        .limit_hours
+        .insert("peasant".to_owned(), 168);
     // A slow wagon (the only land vehicle with room for the currach), and light barley, so what it carries is not what limits the trade.
     rules.vehicles[0].land_pace_pm = Some(500);
     // Each carries the other: the currach rides in the wagon on land and the wagon, made smaller, rides in the currach on water.
@@ -1253,7 +1435,7 @@ fn a_party_on_land_and_water_gets_the_quickest_way_at_the_pace_it_has_on_each_no
     );
     assert_eq!(plan.out, mostly_water);
     assert_eq!(plan.back, mostly_water);
-    assert!(round_trip(&rules, &state, plan, hours(at(10, 2))) <= ratio(168, 1));
+    assert!(travel_hours(&rules, &state, plan, hours(at(10, 2))) <= ratio(168, 1));
     // What the case set up: the paces the way was asked at differ by mode, a search at the land pace alone prefers the other way, and
     // that way is over the limit.
     let (_, _, paces) = ways
@@ -1270,7 +1452,7 @@ fn a_party_on_land_and_water_gets_the_quickest_way_at_the_pace_it_has_on_each_no
     let mut slower = plan.clone();
     slower.out = mostly_land.clone();
     slower.back = mostly_land;
-    assert!(round_trip(&rules, &state, &slower, hours(at(10, 2))) > ratio(168, 1));
+    assert!(travel_hours(&rules, &state, &slower, hours(at(10, 2))) > ratio(168, 1));
 }
 
 #[test]

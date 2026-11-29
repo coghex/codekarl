@@ -737,13 +737,14 @@ fn both_backend_map_selection_bodies_start_and_receive_pointer_events_in_a_real_
 fn assert_both_backend_fixture_vms(child: &str, windowed: &str, vulkan: &str, test_name: &str) {
     for (selected, other) in [(windowed, vulkan), (vulkan, windowed)] {
         let markers = crate::testing::Dir::new();
-        let output = Command::new(std::env::current_exe().expect("the current test binary"))
-            .args(["--exact", test_name, "--nocapture"])
-            .env(child, "1")
-            .env(selected, &markers.0)
-            .env_remove(other)
-            .output()
-            .expect("the isolated real-VM fixture test");
+        let output = crate::boundary::supervisor::output_guarded(
+            Command::new(std::env::current_exe().expect("the current test binary"))
+                .args(["--exact", test_name, "--nocapture"])
+                .env(child, "1")
+                .env(selected, &markers.0)
+                .env_remove(other),
+        )
+        .expect("the isolated real-VM fixture test");
         assert!(
             output.status.success(),
             "the real-VM fixture test with {selected} failed:\n{}\n{}",

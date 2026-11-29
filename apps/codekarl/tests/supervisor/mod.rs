@@ -51,8 +51,24 @@ pub(crate) fn spawn_guard() -> SpawnGuard {
 
 /// The only raw `Command::spawn` call in this executable.
 pub(crate) fn spawn_locked(_held: &SpawnGuard, command: &mut Command) -> io::Result<Child> {
-    let _ = pipe_locked;
+    let _ = (pipe_locked, output_guarded, status_guarded);
     command.spawn()
+}
+
+/// `Command::output` with the process created under the guard (CK-479): the guard is held across the creation only, not the child's run.
+pub(crate) fn output_guarded(command: &mut Command) -> io::Result<std::process::Output> {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let child = spawn_locked(&spawn_guard(), command)?;
+    child.wait_with_output()
+}
+
+/// `Command::status` with the process created under the guard (CK-479).
+pub(crate) fn status_guarded(command: &mut Command) -> io::Result<ExitStatus> {
+    let mut child = spawn_locked(&spawn_guard(), command)?;
+    child.wait()
 }
 
 /// The only raw `std::io::pipe` call in this executable.

@@ -1455,6 +1455,41 @@ mod tests {
         );
     }
 
+    /// CK-461 with CK-460's screen: the limit measures the travel hours and not the wait for the noon exchange, and the screen counted the
+    /// wait as nothing already: a place whose clipped round trip at the fastest paces is within the limit is admitted when the trip with a
+    /// day's wait added would not be, and a limit under the travel (by a quarter of an hour) admits nothing it must not.
+    #[test]
+    fn the_screen_admits_a_place_whose_travel_is_within_the_limit_though_the_trip_with_its_wait_is_not()
+     {
+        let (mut ways, _, _) = network_ways();
+        let cart = party("cart", false);
+        let reached = ways.destinations("tara", &cart).unwrap();
+        let mut witnesses = 0;
+        for place in &reached {
+            let Some(travel) = round_trip(&mut ways, "tara", place, &cart, fastest()) else {
+                continue;
+            };
+            let limit = u64::try_from(travel.ceil().to_integer()).unwrap();
+            // Within 48 travel hours, with a wait of a day the trip would be over the limit it is held to.
+            if limit == 0 || limit > 48 || travel <= BigRational::from_integer(24.into()) {
+                continue;
+            }
+            let kept = ways
+                .candidates("tara", &cart, fastest(), limit)
+                .unwrap()
+                .expect("a bound");
+            assert!(
+                kept.contains(place),
+                "{place}: {travel} travel hours fit {limit} and the wait is not counted"
+            );
+            witnesses += 1;
+        }
+        assert!(
+            witnesses > 0,
+            "a place between 24 and 48 travel hours from Tara"
+        );
+    }
+
     /// CK-460 section 1.1: a full-crew fast wagon (1300 per mille on land) can make a round trip that a walker cannot, and the screen
     /// at the fastest paces keeps the place; a place whose round trip is exactly the limit is kept.
     #[test]
@@ -2211,9 +2246,145 @@ mod tests {
         );
     }
 
+    /// A look at noon through the real adapter at a limit of 48 hours, with the cart's speeds all `speed` metres an hour: the trace of the
+    /// look, so that what it chose is read as the chooser wrote it.
+    fn traced_look_at_48(speed: u64) -> String {
+        let (scenario, mut rules, states) = world();
+        let cart = rules.profiles.get_mut("cart").unwrap();
+        cart.path = Some([speed; 6]);
+        cart.road = Some([speed; 6]);
+        let mut economy = ck_economy::fixtures::rules_with(&["hand_cart"]);
+        economy
+            .expedition
+            .limit_hours
+            .insert("peasant".to_owned(), 48);
+        let state = ck_economy::fixtures::world(vec![
+            ck_economy::fixtures::home_place(&economy, "tara", 40, 40),
+            ck_economy::fixtures::dest_place(&economy, "clonmacnoise", 100, 100),
+        ]);
+        let neighbours = super::super::setup::trade_neighbours(&scenario);
+        let network = Arc::new(TradeNetwork {
+            scenario,
+            rules,
+            neighbours,
+            radius_m: 2000,
+        });
+        let mut ways = NetworkWays::new(network, None);
+        ways.begin(states);
+        let mut state = state;
+        let mut trace = ck_economy::LookTrace::default();
+        let date = ck_sim::Date {
+            year: 768,
+            month: 3,
+            day: 10,
+            hour: 12,
+        };
+        ck_economy::run_trade_hour_with_looks(&economy, &mut state, date, &mut ways, &mut trace)
+            .unwrap();
+        trace
+            .text
+            .lines()
+            .find(|line| line.contains("place=tara pop=0 "))
+            .expect("the peasant of Tara looked")
+            .to_owned()
+    }
+
+    fn rational(text: &str) -> BigRational {
+        let (numer, denom) = text.split_once('/').unwrap_or((text, "1"));
+        BigRational::new(numer.parse().unwrap(), denom.parse().unwrap())
+    }
+
+    /// The trip a chosen plan's trace line holds: its travel hours (the legs of both ways) and its hours with the wait.
+    fn trip_of(line: &str) -> Option<(BigRational, BigRational)> {
+        if !line.contains("outcome=trade ") {
+            return None;
+        }
+        let list = |key: &str| -> BigRational {
+            let rest = &line[line.find(key).unwrap() + key.len()..];
+            rest[..rest.find(']').unwrap()]
+                .split(',')
+                .filter(|part| !part.is_empty())
+                .map(rational)
+                .fold(BigRational::from_integer(0.into()), |sum, hours| {
+                    sum + hours
+                })
+        };
+        let with_wait = rational(
+            line.split(' ')
+                .find_map(|part| part.strip_prefix("hours="))
+                .expect("the trace holds the trip's hours"),
+        );
+        Some((list("out-hours=[") + list("back-hours=["), with_wait))
+    }
+
+    /// CK-461 through the real adapter, CK-460's screen and the chooser, at one limit of 48 hours: the cart's speed is set so that the
+    /// clipped trip to Clonmacnoise is just under 48 travel hours, and one metre an hour slower just over. The first is kept by the screen and
+    /// chosen though its trip with the wait (a look at noon, the way out ending after the cut-off) is far over 48; the second gets no plan.
+    #[test]
+    fn the_real_adapter_and_chooser_keep_a_trip_just_within_48_travel_hours_and_refuse_one_just_over_it()
+     {
+        let kept = |speed: u64| trip_of(&traced_look_at_48(speed));
+        // The least speed that keeps the trip: the trip gets longer as the speed falls.
+        let (mut slow, mut fast) = (1_u64, 100_000_u64);
+        assert!(kept(fast).is_some(), "a fast cart keeps the trip");
+        while fast - slow > 1 {
+            let middle = u64::midpoint(slow, fast);
+            if kept(middle).is_some() {
+                fast = middle;
+            } else {
+                slow = middle;
+            }
+        }
+        let (travel, with_wait) = kept(fast).expect("the least speed that keeps it");
+        let limit = BigRational::from_integer(48.into());
+        assert!(travel <= limit, "{travel} travel hours");
+        assert!(
+            limit.clone() - &travel < BigRational::from_integer(1.into()),
+            "just within the limit: {travel}"
+        );
+        assert!(
+            with_wait > limit,
+            "the trip with its wait is over the limit that does not count it: {with_wait} against {travel}"
+        );
+        // One metre an hour slower: no plan, for no destination gains within the limit (screen or chooser).
+        let over = traced_look_at_48(slow);
+        assert!(
+            over.contains("outcome=no plan: no destination gains within the time limit"),
+            "{over}"
+        );
+        // The screen at the fastest paces admits the first and does not have to refuse the second.
+        let (scenario, mut rules, states) = world();
+        let cart = rules.profiles.get_mut("cart").unwrap();
+        cart.path = Some([fast; 6]);
+        cart.road = Some([fast; 6]);
+        let economy = ck_economy::fixtures::rules_with(&["hand_cart"]);
+        let neighbours = super::super::setup::trade_neighbours(&scenario);
+        let network = Arc::new(TradeNetwork {
+            scenario,
+            rules,
+            neighbours,
+            radius_m: 2000,
+        });
+        let mut ways = NetworkWays::new(network, None);
+        ways.begin(states);
+        let admitted = ways
+            .candidates(
+                "tara",
+                &party("cart", false),
+                ck_economy::fastest_paces(&economy),
+                48,
+            )
+            .unwrap()
+            .expect("a bound");
+        assert!(
+            admitted.contains(&"clonmacnoise".to_owned()),
+            "the 48-hour trip is admitted"
+        );
+    }
+
     /// CK-433 spec 12 part D, through the real adapter and the look: a trader of `a` whose trip to `b` is over the limit centre to
     /// centre and within it clipped is given the trip, and chooses it at the cap, to the hour: the cap that keeps it is the clipped round
-    /// trip with the noon wait, and one hour less refuses it.
+    /// travel (the clipped way out plus the clipped way back, the noon wait not counted, CK-461), and one hour less refuses it.
     #[test]
     fn a_profitable_trip_over_the_limit_centre_to_centre_is_chosen_at_the_cap_when_its_clipped_trip_fits()
      {
@@ -2232,26 +2403,19 @@ mod tests {
             };
             looks(&scenario, &rules, &states, &economy, &state, date, limit).is_some()
         };
-        // The cap that just keeps the trip, at the hour of the day with the shortest noon wait.
-        let tightest = |hour: u8| {
-            let (mut low, mut high) = (0_u64, 400_u64);
-            assert!(chosen(hour, high), "the trip is chosen with room to spare");
-            while high - low > 1 {
-                let middle = u64::midpoint(low, high);
-                if chosen(hour, middle) {
-                    high = middle;
-                } else {
-                    low = middle;
-                }
-            }
-            high
-        };
-        let cap = (0..24).map(tightest).min().unwrap();
-        assert!((0..24).any(|hour| chosen(hour, cap)), "chosen at the cap");
-        assert!(
-            !(0..24).any(|hour| chosen(hour, cap - 1)),
-            "refused an hour under it"
-        );
+        // The cap that just keeps the trip at an hour of the day: the least whole limit at which it is chosen. The limit measures the
+        // travel hours alone and the wait for the noon exchange is not counted (CK-461): the fixture's two places are a few kilometres
+        // apart, so the clipped trip is a fraction of an hour, and the cap is no more than a whole hour at every hour of the day (with
+        // the wait counted it was the hours to the next noon, up to 24 more).
+        let caps: Vec<u64> = (0..24)
+            .map(|hour| {
+                (0..400)
+                    .find(|limit| chosen(hour, *limit))
+                    .expect("the trip is chosen with room to spare")
+            })
+            .collect();
+        let cap = *caps.iter().max().unwrap();
+        assert!(cap <= 2, "the cap does not carry the wait: {caps:?}");
         // The centre-to-centre round trip is over that cap.
         let cart = rules.profiles["cart"].clone();
         let planner = TravelPlanner::new(&scenario, &cart, &rules).unwrap();
@@ -2276,7 +2440,7 @@ mod tests {
     /// CK-433 spec 12 part D, through the real adapter and the look: the isle's strait is drawn 300 km across and stored 8 km long, and
     /// the isle's own water landings are shut so that the strait is its only way off (a fixture with the isle's other landings open
     /// has the trader board there instead). A trader of the isle goes to `shore` with a wagon and a currach (no one walks): the trip is
-    /// chosen at the peasant's limit of 168 hours, noon wait included, its way out begins with the strait, and that leg takes the
+    /// chosen at a limit of 168 hours (the wait not counted), its way out begins with the strait, and that leg takes the
     /// time of the stored 8 km (under 41 hours), not of the drawn 300 km.
     #[test]
     fn a_profitable_trip_across_the_strait_drawn_300_km_and_stored_8_km_is_chosen_at_168_hours() {
@@ -2364,6 +2528,19 @@ mod tests {
         let mut economy = ck_economy::fixtures::rules_with(&["hand_cart"]);
         economy.expedition.looks = true;
         economy.expedition.look_hours = 7;
+        // The reference was recorded with the limits of r137, which the fixture's places (30 to 60 hours apart) need: a peasant's 168
+        // hours and a monk's 720. The shipped limits are shorter now (CK-461), so this case sets its own.
+        for (kind, limit) in [
+            ("peasant", 168),
+            ("labourer", 168),
+            ("monk", 720),
+            ("noble", 720),
+        ] {
+            economy
+                .expedition
+                .limit_hours
+                .insert(kind.to_owned(), limit);
+        }
         let neighbours = super::super::setup::trade_neighbours(&scenario);
         let network = Arc::new(TradeNetwork {
             scenario,
