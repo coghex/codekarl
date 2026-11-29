@@ -174,7 +174,10 @@ pub(super) fn run_shipped(years: u16) -> Run {
             }
             let after = snapshot(&rules, &state);
             for (key, (kind, method, _)) in &after {
-                let (_, was, _) = &before[key];
+                let Some((_, was, _)) = before.get(key) else {
+                    // A move from a larger method can create additional smaller records.
+                    continue;
+                };
                 if was != method {
                     assert_ne!(
                         moved_in.insert(key.clone(), (date.year, date.month)),

@@ -188,6 +188,37 @@ pub fn herd_rules() -> Rules {
         .unwrap()
         .herds
         .insert("cattle".to_owned(), HerdCapacity { maximum: 10 });
+    for building in &mut rules.buildings {
+        let herds = &building.herds;
+        for method in &mut building.methods {
+            method.recipes.retain(|recipe| match &recipe.input {
+                super::RecipeInput::Good(_) => true,
+                super::RecipeInput::Butcher(species)
+                | super::RecipeInput::Milk(species)
+                | super::RecipeInput::Shear(species) => herds.contains_key(species),
+            });
+        }
+        building.methods.retain(|method| {
+            method
+                .herding
+                .as_ref()
+                .is_none_or(|species| herds.contains_key(species))
+                && (!method.annual_output.is_empty()
+                    || method.herding.is_some()
+                    || !method.recipes.is_empty())
+        });
+    }
+    // Trade cases give this fixture's cattle farm 100 hands and the store room that follows them.
+    let cattle = rules
+        .buildings
+        .iter_mut()
+        .find(|building| building.id == "farm")
+        .unwrap()
+        .methods
+        .iter_mut()
+        .find(|method| method.herding.as_deref() == Some("cattle"))
+        .unwrap();
+    cattle.jobs[0].places = 100;
     rules.validate("fixture").unwrap();
     rules
 }

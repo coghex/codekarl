@@ -452,6 +452,7 @@ pub(super) fn orders(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
 
     #[test]
     fn route_skips_a_full_household_and_uses_only_a_funded_job() {
@@ -801,6 +802,7 @@ mod tests {
             need_animals: vec![0; rules.herd_species.len()],
             stock: vec![0; rules.goods.len()],
             animals: vec![0; rules.herd_species.len()],
+            fleece: BTreeMap::default(),
             hands: None,
             given_up: None,
         });

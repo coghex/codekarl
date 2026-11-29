@@ -47,23 +47,16 @@ fn good(id: &str, hunger: u32, niceties: u32, base_price: u64, fuel: bool) -> Go
 }
 
 /// A method whose yearly output, as the start works it out, is `outputs`. The fixture's land has
-/// quality 4/3 of the reference, so a land method authors three quarters of each crop, rounded up
-/// (the startup estimate scales herd goods by three quarters) and a sea
-/// method its output as it is.
+/// quality 4/3 of the reference, so a land method authors three quarters of each output,
+/// rounded up, and a sea method its output as it is.
 fn method(id: &str, resource: &str, serves: &str, outputs: &[(&str, u64)]) -> Method {
     let land = resource == "usable_land";
     let annual_output = outputs
         .iter()
         .map(|(good, units)| {
-            // The startup estimate scales a herd good by three quarters: on land the 4/3 of the fixture's quality
-            // cancels it, so it is authored as it is; at sea it has no quality, so it is authored a third more.
-            let authored = if land && *good != "beef" {
+            let authored = if land {
                 let authored = (units * 3).div_ceil(4);
                 assert_eq!(authored * 4 / 3, *units, "{id}: {good} cannot be authored");
-                authored
-            } else if !land && *good == "beef" {
-                let authored = (units * 4).div_ceil(3);
-                assert_eq!(authored * 3 / 4, *units, "{id}: {good} cannot be authored");
                 authored
             } else {
                 *units
@@ -75,6 +68,11 @@ fn method(id: &str, resource: &str, serves: &str, outputs: &[(&str, u64)]) -> Me
         grows: false,
         jobs: Vec::new(),
         made_by: BTreeMap::new(),
+        producer: None,
+        herding: None,
+        herding_terrain: Vec::new(),
+        herding_land_size: None,
+        recipes: Vec::new(),
         id: id.to_owned(),
         size_units: 5,
         resource: resource.to_owned(),
@@ -145,7 +143,7 @@ fn building(id: &str, mut methods: Vec<Method>) -> BuildingType {
         labour_share_pm: 400,
         recruit_range_m: Some(30_000),
         market_capacity_ml_per_unit: 0,
-        // The land buildings keep cattle, so the startup estimate applies the herd-good factor to beef.
+        // These fixtures keep cattle but produce the listed goods directly.
         herds: if id == "storehouse" {
             BTreeMap::new()
         } else {
@@ -176,7 +174,7 @@ fn pop_type(id: &str, fuel_need_milli_day: u64) -> PopType {
 fn rules_with(buildings: Vec<BuildingType>, fuel_need_milli_day: u64) -> Rules {
     let mut rules = tiny_rules();
     rules.seasons.remove("food");
-    for key in ["fish", "hardwood", "peat", "ale"] {
+    for key in ["fish", "beef", "hardwood", "peat", "ale"] {
         rules
             .seasons
             .insert(key.to_owned(), vec![0, 0, 0, 0, 0, 0, 0, 0, 1000, 0, 0, 0]);
@@ -193,6 +191,7 @@ fn rules_with(buildings: Vec<BuildingType>, fuel_need_milli_day: u64) -> Rules {
     rules.herd_species = vec![HerdSpecies {
         head_per_herder: 40,
         carcass_units: 6,
+        shearing_months: Vec::new(),
         animal: "cattle".to_owned(),
         births_pm_year: 0,
         deaths_pm_year: 0,
@@ -347,7 +346,6 @@ impl Place {
                         religion: "christianity".to_owned(),
                         people: self.house.unwrap_or(12),
                         demesne_levels: self.demesne,
-                        labourers: u64::from(self.demesne) * 10,
                     },
                 )])
             },
@@ -1190,10 +1188,18 @@ fn the_shipped_rules_start_every_level_on_a_method_or_cut_and_report_it() {
         farm: 10,
         ..Place::new(50)
     };
-    // With no sea cell only the land method has room.
+    // With no sea cell the fishing method has no room; land can also hold herds.
     let counts = place.levels(&rules);
     assert_eq!(farm.methods[0].id, "mixed_farming");
-    assert_eq!(counts["farm"][..2], [10, 0]);
+    assert_eq!(counts["farm"][1], 0);
+    assert_eq!(
+        counts["farm"]
+            .iter()
+            .zip(&farm.methods)
+            .map(|(count, method)| count * method.size_units)
+            .sum::<u32>(),
+        50
+    );
 }
 
 #[test]
@@ -1236,8 +1242,21 @@ fn resource_free_method_uses_no_ground_or_cells() {
         method_suitability_pm(&rules, &rules.buildings[0], method, "oats", None),
         1000
     );
-    let candidates =
-        level_candidates(&rules, &rules.buildings[0], &land(0, 0), 0, 1000, &[0]).unwrap();
+    let candidates = level_candidates(
+        &rules,
+        &rules.buildings[0],
+        &land(0, 0),
+        0,
+        1000,
+        &[0],
+        None,
+        5,
+        &[],
+        None,
+        (1, 1),
+        None,
+    )
+    .unwrap();
     assert_eq!(candidates.len(), 1);
     assert_eq!(candidates[0].terrain, None);
     let shipped =
@@ -1250,7 +1269,7 @@ fn resource_free_method_uses_no_ground_or_cells() {
         .unwrap();
     let mut no_resource = farm.methods[0].clone();
     no_resource.resource = "none".into();
-    assert!(herd_supplies(&shipped, farm, "beef"));
+    assert!(!herd_supplies(&shipped, farm, "beef"));
     assert_eq!(
         method_suitability_pm(&shipped, farm, &no_resource, "beef", None),
         1000

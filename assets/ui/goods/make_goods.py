@@ -98,7 +98,18 @@ ART = {
         "..RRRrr..",
         "...rrr...",
     ],
-    "dairy": [
+    "cow_milk": [
+        ".........",
+        "......AA.",
+        "....AAAA.",
+        "..AAAyAA.",
+        "AAAAAAAA.",
+        "AYYYYYYY.",
+        "AYyYYYyY.",
+        "AYYYYYYY.",
+        ".........",
+    ],
+    "sheep_milk": [
         ".........",
         "......AA.",
         "....AAAA.",

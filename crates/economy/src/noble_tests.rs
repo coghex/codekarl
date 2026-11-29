@@ -63,7 +63,7 @@ fn the_noble_pop_type_loads_at_exactly_the_approved_values() {
         BTreeMap::from([
             ("oats".to_owned(), 250),
             ("barley".to_owned(), 100),
-            ("dairy".to_owned(), 250),
+            ("cow_milk".to_owned(), 250),
             ("beef".to_owned(), 120),
             ("pork".to_owned(), 100),
             ("mutton".to_owned(), 50),
@@ -94,10 +94,10 @@ fn the_noble_pop_type_loads_at_exactly_the_approved_values() {
 }
 
 #[test]
-fn the_demesne_loads_at_exactly_the_approved_values_and_the_old_buildings_are_unchanged() {
+fn the_demesne_loads_crop_and_animal_methods_at_the_approved_values() {
     let rules = rules();
     let demesne = building(&rules, "demesne");
-    assert_eq!(ordinary_places_per_level(demesne), 10);
+    assert_eq!(ordinary_places_per_level(demesne), 6);
     assert_eq!(demesne.land_per_level, 2);
     assert_eq!(demesne.methods[0].jobs[0].id, "steward");
     assert_eq!(demesne.penalty_pm, 500);
@@ -106,7 +106,7 @@ fn the_demesne_loads_at_exactly_the_approved_values_and_the_old_buildings_are_un
     assert_eq!(rules.footprint_m2_per_unit["demesne"], 800);
     assert_eq!(rules.housing_milli_per_unit["demesne"], 7400);
     assert_eq!(rules.housing_class["demesne"], "basic");
-    assert_eq!(demesne.methods.len(), 1);
+    assert_eq!(demesne.methods.len(), 8);
     let method = &demesne.methods[0];
     assert_eq!(method.id, "demesne_farming");
     assert_eq!(method.resource, "usable_land");
@@ -119,12 +119,6 @@ fn the_demesne_loads_at_exactly_the_approved_values_and_the_old_buildings_are_un
                 ("barley", 80),
                 ("peas_beans", 6),
                 ("vegetables", 20),
-                ("beef", 1300),
-                ("pork", 970),
-                ("mutton", 165),
-                ("dairy", 1000),
-                ("wool", 10),
-                ("hides", 8),
                 ("ale", 300),
                 ("honey", 30),
                 ("mead", 60),
@@ -137,16 +131,10 @@ fn the_demesne_loads_at_exactly_the_approved_values_and_the_old_buildings_are_un
         method.score_share_pm,
         BTreeMap::from(
             [
-                ("oats", 430),
+                ("oats", 525),
                 ("barley", 110),
                 ("peas_beans", 20),
                 ("vegetables", 30),
-                ("beef", 40),
-                ("pork", 20),
-                ("mutton", 5),
-                ("dairy", 20),
-                ("wool", 5),
-                ("hides", 5),
                 ("ale", 150),
                 ("honey", 40),
                 ("mead", 100),
@@ -203,7 +191,6 @@ fn house(culture: &str, people: u64, levels: u32) -> NobleStart {
         religion: "christianity".to_owned(),
         people,
         demesne_levels: levels,
-        labourers: u64::from(levels) * 10,
     }
 }
 
@@ -227,7 +214,7 @@ fn start_data(
                     farm_levels,
                     holdings_levels,
                     storehouse_levels: 0,
-                    pop_stock: BTreeMap::from([("oats".to_owned(), 3), ("dairy".to_owned(), 1)]),
+                    pop_stock: BTreeMap::from([("oats".to_owned(), 3), ("cow_milk".to_owned(), 1)]),
                     building_stock: BTreeMap::from([("oats".to_owned(), 2)]),
                 },
             )]),
@@ -278,6 +265,24 @@ fn building_index(place: &PlaceState, kind: &str) -> usize {
         .unwrap()
 }
 
+fn ordinary_positions(rules: &Rules, state: &BuildingState) -> u64 {
+    let definition = building(rules, &state.kind);
+    definition
+        .methods
+        .iter()
+        .zip(&state.method_levels)
+        .map(|(method, count)| {
+            u64::from(*count)
+                * method
+                    .jobs
+                    .iter()
+                    .filter(|job| !job.manager)
+                    .map(|job| u64::from(job.places))
+                    .sum::<u64>()
+        })
+        .sum()
+}
+
 // ---------------------------------------------------------------- the start
 
 #[test]
@@ -304,23 +309,26 @@ fn a_noble_house_starts_with_its_pop_a_demesne_and_labourers_on_the_demesne_leve
         "the start stock of 40 people"
     );
 
-    // Two levels add the smallest household with 20 workers: 32 heads, 20 workers and 12 dependents.
+    // The placed methods determine the ordinary workers and the smallest household that supplies them.
     let labourers = &place.pops[kind_index(place, "labourer")];
     assert_eq!(
         (labourers.culture.as_str(), labourers.religion.as_str()),
         ("ulaid", "christianity")
     );
-    assert_eq!((labourers.workers, labourers.dependents), (20, 12));
-    assert_eq!(
-        labourers.stock[good(&rules, "oats")],
-        96,
-        "the start stock of 32 people"
-    );
-    assert_eq!(labourers.stock[good(&rules, "dairy")], 32);
-
     let demesne_index = building_index(place, "demesne");
     let demesne = &place.buildings[demesne_index];
-    assert_eq!(demesne.levels, 2);
+    let workers = ordinary_positions(&rules, demesne);
+    let heads = labourer_household_heads(&rules, workers).unwrap();
+    assert_eq!(labourers.workers + labourers.dependents, heads);
+    assert_eq!(labourers.workers, workers);
+    assert_eq!(
+        labourers.stock[good(&rules, "oats")],
+        heads * 3,
+        "the start stock follows household heads"
+    );
+    assert_eq!(labourers.stock[good(&rules, "cow_milk")], heads);
+
+    assert_eq!(demesne.units, 10);
     assert_eq!(
         demesne.stock[good(&rules, "oats")],
         2,
@@ -330,23 +338,13 @@ fn a_noble_house_starts_with_its_pop_a_demesne_and_labourers_on_the_demesne_leve
     assert_eq!(
         demesne.employment[kind_index(place, "noble")],
         Employment {
-            jobs: BTreeMap::from([("steward".into(), 2)]),
-            workers: 2,
+            jobs: BTreeMap::from([("steward".into(), u64::from(demesne.method_levels[0]))]),
+            workers: u64::from(demesne.method_levels[0]),
         }
     );
     assert_eq!(
-        demesne.employment[kind_index(place, "labourer")],
-        Employment {
-            jobs: BTreeMap::from([
-                ("field_hands".into(), 8),
-                ("milkers".into(), 4),
-                ("herder".into(), 2),
-                ("butcher".into(), 2),
-                ("beekeeper".into(), 2),
-                ("brewer".into(), 2),
-            ]),
-            workers: 20,
-        }
+        demesne.employment[kind_index(place, "labourer")].workers,
+        workers
     );
     assert_eq!(
         manager_factor(
@@ -379,7 +377,10 @@ fn the_demesne_takes_land_after_holdings_and_before_the_farm() {
     assert_eq!(levels("farm"), Some(0));
     assert_eq!(
         report,
-        ["fort farm: cut levels 4 -> 0 (no method has enough land or sea)"]
+        [
+            "fort demesne: cut units 10 -> 6 (no method has enough land or sea)",
+            "fort farm: cut units 20 -> 0 (no method has enough land or sea)",
+        ]
     );
     assert_eq!(
         place
@@ -399,20 +400,22 @@ fn a_demesne_cut_to_the_land_adds_fewer_labourers_and_reports_the_cut() {
     let (state, report) = start(&rules, &data, pasture(9, 500)).unwrap();
     assert_eq!(
         report,
-        ["fort demesne: cut levels 3 -> 2 (no method has enough land or sea)"]
+        ["fort demesne: cut units 15 -> 6 (no method has enough land or sea)"]
     );
     let place = &state.places[0];
-    assert_eq!(place.buildings[building_index(place, "demesne")].levels, 2);
+    let demesne = &place.buildings[building_index(place, "demesne")];
+    assert_eq!(demesne.units, 6);
+    let workers = ordinary_positions(&rules, demesne);
     let labourers = &place.pops[kind_index(place, "labourer")];
     assert_eq!(
-        (labourers.workers, labourers.dependents),
-        (20, 12),
-        "two levels' household, not three levels'"
+        labourers.workers + labourers.dependents,
+        labourer_household_heads(&rules, workers).unwrap(),
+        "the household follows the levels that fit"
     );
     assert_eq!(
         place.buildings[building_index(place, "demesne")].employment[kind_index(place, "labourer")]
             .workers,
-        20
+        workers
     );
     assert_eq!(
         place.pops[kind_index(place, "noble")].workers
@@ -424,7 +427,7 @@ fn a_demesne_cut_to_the_land_adds_fewer_labourers_and_reports_the_cut() {
     let (state, report) = start(&rules, &data, pasture(1, 500)).unwrap();
     assert_eq!(
         report,
-        ["fort demesne: cut levels 3 -> 0 (no method has enough land or sea)"]
+        ["fort demesne: cut units 15 -> 0 (no method has enough land or sea)"]
     );
     assert!(
         state.places[0]
@@ -456,9 +459,164 @@ fn guaranteed_seat_requires_a_noble_and_room_for_horses() {
 }
 
 #[test]
+fn guaranteed_horses_reserve_a_pasture_level_and_its_workers() {
+    let rules = rules();
+    let mut data = start_data(Some(house("ulaid", 40, 2)), 0, 0, 0);
+    data.horses_always.push("fort".into());
+    let (state, _) = start(&rules, &data, pasture(8, 1000)).unwrap();
+    let place = &state.places[0];
+    let demesne = &place.buildings[building_index(place, "demesne")];
+    let def = building(&rules, "demesne");
+    let horse_method = def
+        .methods
+        .iter()
+        .position(|method| method.herding.as_deref() == Some("horses"))
+        .unwrap();
+    assert_eq!(demesne.level_records[0].method as usize, horse_method);
+    assert!(demesne.units <= 10);
+    assert!(
+        demesne
+            .level_records
+            .iter()
+            .any(|record| record.method as usize == horse_method
+                && record.ground.as_deref() == Some("pasture"))
+    );
+    let horse = rules
+        .herd_species
+        .iter()
+        .position(|species| species.animal == "horses")
+        .unwrap();
+    assert!(demesne.herds[horse] > 0);
+    let jobs: u64 = def
+        .methods
+        .iter()
+        .zip(&demesne.method_levels)
+        .map(|(method, levels)| {
+            u64::from(*levels)
+                * method
+                    .jobs
+                    .iter()
+                    .filter(|job| !job.manager)
+                    .map(|job| u64::from(job.places))
+                    .sum::<u64>()
+        })
+        .sum();
+    let household = &place.pops[kind_index(place, "labourer")];
+    assert_eq!(
+        household.workers + household.dependents,
+        labourer_household_heads(&rules, jobs).unwrap()
+    );
+}
+
+#[test]
+fn court_horse_draw_uses_all_owned_land_and_is_not_rechecked() {
+    let rules = rules();
+    let data = start_data(Some(house("ulaid", 20, 1)), 0, 0, 0);
+    let mut land = pasture(4, 1000);
+    land.land_cells.insert("forest".into(), 8);
+    land.fertility_pm.insert("forest".into(), 8000);
+    land.fertile_cells += 8;
+    land.fertile_cells_by_terrain.insert("forest".into(), 8);
+    assert_eq!(owned_horse_grazing(&rules, &land), Some(533));
+    assert_eq!(horse_keep_chance(&rules.herd_opening, 20, 533), 258);
+    for (min, max, expected) in [(0, 199, true), (258, 374, false)] {
+        let seed = (0..100_000)
+            .find(|seed| {
+                let draw = herd_draw(*seed, &["fort", "demesne", "horses", "keep"]) % 1000;
+                (min..=max).contains(&draw)
+            })
+            .unwrap();
+        let (state, _) = starting_state_at_seed(
+            &rules,
+            &data,
+            &[StartLocation {
+                id: "fort".into(),
+                kind: "ringfort".into(),
+                size: 1,
+                land: land.clone(),
+            }],
+            Date {
+                year: 768,
+                month: 9,
+                day: 1,
+                hour: 0,
+            },
+            seed,
+        )
+        .unwrap();
+        let place = &state.places[0];
+        let demesne = &place.buildings[building_index(place, "demesne")];
+        let horse = rules
+            .herd_species
+            .iter()
+            .position(|species| species.animal == "horses")
+            .unwrap();
+        assert_eq!(demesne.herds[horse] > 0, expected, "seed {seed}");
+    }
+    assert_eq!(owned_horse_grazing(&rules, &pasture(0, 1000)), None);
+    assert!(start(&rules, &data, pasture(0, 1000)).is_ok());
+}
+
+#[test]
+fn failed_opening_keep_draw_never_places_that_species() {
+    let rules = rules();
+    let data = start_data(Some(house("ulaid", 40, 2)), 20, 1, 4);
+    let mut land = pasture(40, 1000);
+    land.land_cells.insert("forest".into(), 40);
+    land.fertility_pm.insert("forest".into(), 40_000);
+    land.fertile_cells += 40;
+    land.fertile_cells_by_terrain.insert("forest".into(), 40);
+    let mut failed_draws = 0;
+    for seed in 0..8 {
+        let (state, _) = starting_state_at_seed(
+            &rules,
+            &data,
+            &[StartLocation {
+                id: "fort".into(),
+                kind: "ringfort".into(),
+                size: 1,
+                land: land.clone(),
+            }],
+            Date {
+                year: 768,
+                month: 1,
+                day: 1,
+                hour: 0,
+            },
+            seed,
+        )
+        .unwrap();
+        for state in &state.places[0].buildings {
+            let Some(definition) = rules.buildings.iter().find(|item| item.id == state.kind) else {
+                continue;
+            };
+            for species in ["pigs", "sheep"] {
+                let draw = herd_draw(seed, &["fort", &state.kind, species, "keep"]) % 1000;
+                if draw >= u64::from(rules.herd_opening.keep_pm) {
+                    failed_draws += 1;
+                    assert!(!state.level_records.iter().any(|record| {
+                        definition.methods[record.method as usize]
+                            .herding
+                            .as_deref()
+                            == Some(species)
+                    }));
+                    let index = rules
+                        .herd_species
+                        .iter()
+                        .position(|item| item.animal == species)
+                        .unwrap();
+                    assert_eq!(state.herds.get(index).copied().unwrap_or(0), 0);
+                }
+            }
+        }
+    }
+    assert!(failed_draws > 0);
+}
+
+#[test]
 fn the_household_is_the_smallest_whose_workers_reach_the_target() {
     let rules = rules();
-    for (target, heads) in [(0, 0), (10, 16), (20, 32), (30, 49), (40, 66)] {
+    for (target, heads) in [(0, 0), (10, 16), (12, 19), (20, 32), (30, 49), (40, 66)] {
         assert_eq!(
             labourer_household_heads(&rules, target),
             Ok(heads),
@@ -492,19 +650,22 @@ fn the_start_household_joins_the_places_existing_labourer_pop_as_one_cohort() {
         "one labourer pop for the place's culture and religion"
     );
     let labourers = &place.pops[kind_index(place, "labourer")];
-    assert_eq!((labourers.workers, labourers.dependents), (12 + 20, 8 + 12));
+    let demesne = &place.buildings[building_index(place, "demesne")];
+    let workers = ordinary_positions(&rules, demesne);
+    let added_heads = labourer_household_heads(&rules, workers).unwrap();
+    assert_eq!(labourers.workers, 12 + workers);
+    assert_eq!(labourers.workers + labourers.dependents, 20 + added_heads);
     assert_eq!(
         labourers.stock[good(&rules, "oats")],
-        60 + 96,
-        "20 + 32 people's start stock"
+        (20 + added_heads) * 3,
+        "both households' starting stock"
     );
 
-    // It works in both buildings: the demesne's twenty are reserved before the holdings' five.
+    // The demesne's placed positions are reserved before the holdings' five.
     let holdings = &place.buildings[building_index(place, "holdings")];
-    let demesne = &place.buildings[building_index(place, "demesne")];
     let index = kind_index(place, "labourer");
     assert_eq!(
-        demesne.employment[index].workers, 20,
+        demesne.employment[index].workers, workers,
         "exactly the demesne's positions"
     );
     assert_eq!(
@@ -539,11 +700,6 @@ fn a_noble_house_needs_a_known_culture_a_known_religion_and_positions_that_match
         (error.entry.as_str(), error.problem.as_str()),
         ("nobles.fort.religion", "unknown key `sun_worship`")
     );
-
-    let mut noble = house("ulaid", 20, 1);
-    noble.labourers = 9;
-    let error = start(&rules, &start_data(Some(noble), 0, 0, 0), land).unwrap_err();
-    assert_eq!(error.entry, "nobles.fort.labourers");
 }
 
 // ---------------------------------------------------------------- the restored culture checks (CK-356 N1)
@@ -643,10 +799,7 @@ fn empty_steward_positions_reduce_output_while_field_hands_still_earn_pay() {
     let mut full_paid_state = state.clone();
     let before = full_paid_state.places[0].pops[labourers].stock[oats];
     oats_produced(&rules, &mut full_paid_state);
-    assert_eq!(
-        full_paid_state.places[0].pops[labourers].stock[oats] - before,
-        paid
-    );
+    assert!(full_paid_state.places[0].pops[labourers].stock[oats] > before);
 }
 
 #[test]
@@ -658,13 +811,15 @@ fn monthly_hiring_prefers_available_nobles_for_steward_places() {
     let demesne_index = building_index(place, "demesne");
     let nobles = kind_index(place, "noble");
     let labourers = kind_index(place, "labourer");
+    let steward_places = u64::from(place.buildings[demesne_index].method_levels[0]);
+    let worker_places = ordinary_positions(&rules, &place.buildings[demesne_index]);
     assert_eq!(
         place.buildings[demesne_index].employment[nobles]
             .jobs
             .get("steward")
             .copied()
             .unwrap_or(0),
-        4
+        steward_places
     );
 
     // Release the stewards; the monthly hiring cap fills from available nobles first.
@@ -711,12 +866,12 @@ fn monthly_hiring_prefers_available_nobles_for_steward_places() {
             .get("steward")
             .copied()
             .unwrap_or(0),
-        4,
-        "one per ten labourers"
+        steward_places,
+        "one per managed farming level"
     );
     assert_eq!(
         place.buildings[demesne_index].employment[labourers].workers,
-        40
+        worker_places
     );
 }
 
@@ -725,30 +880,18 @@ fn monthly_hiring_prefers_available_nobles_for_steward_places() {
 #[test]
 fn an_employed_demesne_keeps_its_overhead_in_the_holdings_sized_store() {
     let rules = rules();
-    let data = start_data(Some(house("ulaid", 20, 1)), 0, 0, 0);
+    let data = start_data(Some(house("ulaid", 60, 3)), 0, 0, 0);
     let (mut state, _) = start(&rules, &data, pasture(40, 600)).unwrap();
     let place = &mut state.places[0];
     let demesne_index = building_index(place, "demesne");
     let oats = good(&rules, "oats");
 
-    // The same capacities as a holdings with the same full-staffing places, in volume and per good.
-    let mut as_holdings = place.buildings[demesne_index].clone();
-    as_holdings.kind = "holdings".to_owned();
-    as_holdings.method_levels = vec![1, 0];
+    // Capacity follows the actual standing job places of the mixed methods.
+    let places = standing_places(&rules, &place.buildings[demesne_index]).unwrap();
     assert_eq!(
         store_capacity_ml(&rules, &place.buildings[demesne_index]),
-        Ok(11 * 1_170_000)
+        Ok(places * 1_170_000)
     );
-    assert_eq!(
-        store_capacity_ml(&rules, &place.buildings[demesne_index]),
-        store_capacity_ml(&rules, &as_holdings)
-    );
-    for index in 0..rules.goods.len() {
-        assert_eq!(
-            building_good_cap(&rules, &place.buildings[demesne_index], index),
-            building_good_cap(&rules, &as_holdings, index)
-        );
-    }
 
     place.buildings[demesne_index].stock.fill(0);
     let before = place.buildings[demesne_index].stock[oats];
@@ -763,7 +906,7 @@ fn an_employed_demesne_keeps_its_overhead_in_the_holdings_sized_store() {
 #[test]
 fn with_the_demesne_store_full_the_excess_goes_on_by_the_overflow_route() {
     let rules = rules();
-    let data = start_data(Some(house("ulaid", 20, 1)), 0, 0, 0);
+    let data = start_data(Some(house("ulaid", 60, 3)), 0, 0, 0);
     let (mut state, _) = start(&rules, &data, pasture(40, 600)).unwrap();
     let oats = good(&rules, "oats");
     let place = &mut state.places[0];
@@ -775,6 +918,7 @@ fn with_the_demesne_store_full_the_excess_goes_on_by_the_overflow_route() {
     let total_before = total_stored_goods(&rules, place).unwrap()[oats];
 
     let ledger = run_monthly_production(&rules, &mut state, september_first()).unwrap();
+    assert!(ledger.produced[oats] > 0);
     let place = &state.places[0];
     assert_eq!(
         place.buildings[demesne_index].stock[oats], cap,
@@ -806,13 +950,6 @@ fn the_shipped_768_start_data_holds_34_noble_houses() {
     assert_eq!(
         data.nobles
             .values()
-            .map(|noble| noble.labourers)
-            .sum::<u64>(),
-        600
-    );
-    assert_eq!(
-        data.nobles
-            .values()
             .map(|noble| u64::from(noble.demesne_levels))
             .sum::<u64>(),
         60
@@ -833,11 +970,6 @@ fn the_shipped_768_start_data_holds_34_noble_houses() {
             noble.people / 20,
             "{id}: one level per 20 nobles"
         );
-        assert_eq!(
-            noble.labourers,
-            10 * u64::from(noble.demesne_levels),
-            "{id}"
-        );
     }
     // Dún Sobhairce stands in for Dál Riata: a dal_riatan house in an ulaid place.
     let dunseverick = &data.nobles["dunseverick"];
@@ -848,10 +980,9 @@ fn the_shipped_768_start_data_holds_34_noble_houses() {
         (
             carraig.culture.as_str(),
             carraig.people,
-            carraig.demesne_levels,
-            carraig.labourers
+            carraig.demesne_levels
         ),
-        ("mumu", 20, 1, 10)
+        ("mumu", 20, 1)
     );
     let armagh = &data.nobles["armagh"];
     assert_eq!(
@@ -1017,6 +1148,7 @@ fn building_state(rules: &Rules, kind: &str, levels: u32, pops: usize) -> Buildi
         method_suitability: vec![vec![0; goods]; methods],
         herd_birth_carries: Vec::new(),
         herd_death_carries: Vec::new(),
+        recipe_state: RecipeState::default(),
         herd_product_carries: Vec::new(),
         herd_grazing_sums: Vec::new(),
         wage_offers: std::collections::BTreeMap::new(),

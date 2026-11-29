@@ -153,9 +153,8 @@ pub(crate) struct PlaceView {
     pub(crate) last_month: LastMonthView,
     /// Goods lost to overflow in the month completed by the last counter rollover.
     pub(crate) overflow_lost: u64,
-    /// The projected annual food of the land, the sea and the dairy herd (design §3.22, the yield map mode): every food good a method
-    /// makes from the land's suitability (crops, fish, the garden) over a full year at the levels the place has, and the cattle's
-    /// dairy at 72 pounds a cow, in hundredths of a person-day. Full staffing and coverage are assumed, and the meats do not count.
+    /// Projected annual crop, fish and milk food, in hundredths of a person-day,
+    /// at full staffing and the building's current herd.
     pub(crate) projected_yield: u64,
     /// Whether the place has an economy at all: pops or buildings. A place of nobody has nothing for a map mode to show.
     pub(crate) has_economy: bool,
@@ -446,11 +445,14 @@ fn building_capacity_ml(rules: &Rules, building: &BuildingState) -> u64 {
         .unwrap_or_default()
 }
 
-/// A building's projected annual food, in hundredths of a person-day: for each method with levels, each food good that is not a herd's
-/// at its annual output scaled by the land's suitability (`method_suitability` is the sum over the levels, in ‰ of the output at
-/// suitability 1000), with farmland fertility applied to non-sea methods, and the dairy of the building's cattle (72 pounds a cow a
-/// year). The meats do not count.
-fn projected_yield(rules: &Rules, building: &BuildingState, mean_fertility_pm: u16) -> u64 {
+/// A building's projected annual crop, fish and milk food at full staffing,
+/// in hundredths of a person-day.
+fn projected_yield(
+    rules: &Rules,
+    building: &BuildingState,
+    mean_fertility_pm: u16,
+    date: Date,
+) -> u64 {
     let Some(definition) = rules
         .buildings
         .iter()
@@ -501,21 +503,10 @@ fn projected_yield(rules: &Rules, building: &BuildingState, mean_fertility_pm: u
             total = total.saturating_add(units * u128::from(good.hunger_centi));
         }
     }
-    for (species, head) in rules.herd_species.iter().zip(&building.herds) {
-        if !definition.herds.contains_key(&species.animal) {
-            continue;
-        }
-        for product in &species.products {
-            if let Some(good) = rules.goods.iter().find(|good| good.id == product.good) {
-                total = total.saturating_add(
-                    u128::from(*head)
-                        .saturating_mul(u128::from(product.amount_milli.unwrap_or(0)))
-                        .saturating_mul(u128::from(good.hunger_centi))
-                        / 1000,
-                );
-            }
-        }
-    }
+    total = total.saturating_add(u128::from(
+        ck_economy::recipe::projected_milk_food(rules, building, date.year, date.month)
+            .unwrap_or(0),
+    ));
     u64::try_from(total).unwrap_or(u64::MAX)
 }
 
@@ -817,7 +808,7 @@ fn place_view(
         last_month,
         overflow_lost: place.counters.last.losses,
         projected_yield: place.buildings.iter().fold(0_u64, |sum, building| {
-            sum.saturating_add(projected_yield(rules, building, mean_fertility_pm))
+            sum.saturating_add(projected_yield(rules, building, mean_fertility_pm, date))
         }),
         has_economy: !place.pops.is_empty() || !place.buildings.is_empty(),
         footprint_m2: ck_economy::building_footprint(rules, &place.buildings).unwrap_or_default(),
@@ -912,6 +903,15 @@ mod tests {
     )]
     fn fixture(rules: &Rules) -> PlaceState {
         let goods = rules.goods.len();
+        let methods = rules
+            .buildings
+            .iter()
+            .find(|item| item.id == "farm")
+            .unwrap()
+            .methods
+            .len();
+        let mut farm_levels = vec![0; methods];
+        farm_levels[0] = 3;
         let mut stock = vec![0; goods];
         stock[index_of(rules, "oats")] = 1_000;
         stock[index_of(rules, "ale")] = 10;
@@ -966,7 +966,7 @@ mod tests {
                     kind: "farm".to_owned(),
                     levels: 3,
                     units: 15,
-                    method_levels: vec![3, 0, 0, 0],
+                    method_levels: farm_levels,
                     level_records: Vec::new(),
                     herds: vec![27, 18, 15, 0],
                     employment: vec![Employment {
@@ -975,10 +975,11 @@ mod tests {
                     }],
                     stock: farm_stock,
                     storehouse_accounts: None,
-                    production_carries: vec![vec![0; goods]; 4],
-                    method_suitability: vec![vec![0; goods]; 4],
+                    production_carries: vec![vec![0; goods]; methods],
+                    method_suitability: vec![vec![0; goods]; methods],
                     herd_birth_carries: vec![0; 4],
                     herd_death_carries: vec![0; 4],
+                    recipe_state: ck_economy::RecipeState::default(),
                     herd_product_carries: vec![0; 2],
                     herd_grazing_sums: vec![0; 4],
                     wage_offers: std::collections::BTreeMap::from([(
@@ -1012,6 +1013,7 @@ mod tests {
                     method_suitability: Vec::new(),
                     herd_birth_carries: Vec::new(),
                     herd_death_carries: Vec::new(),
+                    recipe_state: ck_economy::RecipeState::default(),
                     herd_product_carries: Vec::new(),
                     herd_grazing_sums: Vec::new(),
                     wage_offers: std::collections::BTreeMap::new(),
@@ -1404,7 +1406,17 @@ mod tests {
             .expect("the fixture has a building");
         holdings.kind = "holdings".to_owned();
         holdings.levels = 1;
-        holdings.method_levels = vec![1, 0];
+        holdings.method_levels = vec![
+            0;
+            rules
+                .buildings
+                .iter()
+                .find(|b| b.id == "holdings")
+                .unwrap()
+                .methods
+                .len()
+        ];
+        holdings.method_levels[0] = 1;
         holdings.level_records = vec![ck_economy::LevelRecord {
             paused: false,
             number: 0,
@@ -1417,13 +1429,20 @@ mod tests {
         holdings.herds = vec![0; 4];
         holdings.employment.clear();
         holdings.stock = vec![0; goods];
-        holdings.production_carries = vec![vec![0; goods]; 2];
+        holdings.production_carries = vec![vec![0; goods]; holdings.method_levels.len()];
         let definition = rules.buildings.iter().find(|b| b.id == "holdings").unwrap();
         (holdings.method_suitability, holdings.herd_grazing_sums) =
             ck_economy::derive_level_sums(&rules, definition, &holdings.level_records).unwrap();
         holdings.herd_birth_carries = vec![0; 4];
         holdings.herd_death_carries = vec![0; 4];
-        holdings.herd_product_carries = vec![0; 2];
+        holdings.herd_product_carries = vec![
+            0;
+            rules
+                .herd_species
+                .iter()
+                .map(|species| species.products.len())
+                .sum()
+        ];
         holdings.fee_pending = vec![0; goods];
         holdings.fee_carries.clear();
         holdings.wage_history = vec![100; 12];
@@ -1921,17 +1940,17 @@ mod tests {
                 HerdView {
                     species: "cattle".to_owned(),
                     head: 27,
-                    maximum: 36
+                    maximum: 0
                 },
                 HerdView {
                     species: "pigs".to_owned(),
                     head: 18,
-                    maximum: 24
+                    maximum: 0
                 },
                 HerdView {
                     species: "sheep".to_owned(),
                     head: 15,
-                    maximum: 21
+                    maximum: 0
                 },
             ]
         );
@@ -1972,7 +1991,17 @@ mod tests {
         holdings.pops.clear();
         holdings.buildings.truncate(1);
         holdings.buildings[0].kind = "holdings".to_owned();
-        holdings.buildings[0].method_levels = vec![3, 0];
+        holdings.buildings[0].method_levels = vec![
+            0;
+            rules
+                .buildings
+                .iter()
+                .find(|b| b.id == "holdings")
+                .unwrap()
+                .methods
+                .len()
+        ];
+        holdings.buildings[0].method_levels[0] = 3;
         holdings.buildings[0].employment = vec![Employment {
             jobs: std::collections::BTreeMap::new(),
 
@@ -2259,97 +2288,71 @@ mod tests {
     }
 
     #[test]
-    fn herd_yield_saturates_for_large_authored_amounts_and_counts() {
+    fn crop_yield_saturates_for_large_authored_amounts() {
         let mut rules = shipped_rules();
-        rules.herd_species[0].products[0].amount_milli = Some(u64::MAX);
+        let farm = rules
+            .buildings
+            .iter_mut()
+            .find(|item| item.id == "farm")
+            .unwrap();
+        farm.methods[0].annual_output = BTreeMap::from([("oats".into(), u64::MAX / 1000)]);
         let mut place = fixture(&rules);
-        place.buildings[0].herds[0] = u64::MAX;
-        assert_eq!(projected_yield(&rules, &place.buildings[0], 550), u64::MAX);
+        place.buildings[0].method_suitability[0][index_of(&rules, "oats")] = 1000;
+        assert_eq!(
+            projected_yield(&rules, &place.buildings[0], 550, test_date()),
+            u64::MAX
+        );
     }
 
     #[test]
-    fn herd_rows_and_food_yield_follow_each_buildings_species() {
-        let mut rules = shipped_rules();
-        let mut goat = rules
-            .goods
-            .iter()
-            .find(|g| g.id == "cattle")
-            .unwrap()
-            .clone();
-        goat.id = "goats".into();
-        rules.goods.push(goat);
-        rules.herd_species.push(ck_economy::HerdSpecies {
-            head_per_herder: 40,
-            carcass_units: 6,
-            animal: "goats".into(),
-            births_pm_year: 0,
-            deaths_pm_year: 0,
-            emergency_order: 3,
-            yields: vec![ck_economy::HerdYield {
-                good: "hides".into(),
-                units: 1,
-            }],
-            products: vec![ck_economy::HerdProduct {
-                good: "oats".into(),
-                amount_milli: Some(2500),
-                season: None,
-                month: Some(6),
-            }],
-        });
-        let farm_definition = rules.buildings.iter_mut().find(|b| b.id == "farm").unwrap();
-        farm_definition.herds.retain(|id, _| id == "sheep");
-        farm_definition
-            .herds
-            .insert("goats".into(), ck_economy::HerdCapacity { maximum: 13 });
-        farm_definition.methods[0].annual_output =
-            BTreeMap::from([("dairy".into(), 860), ("oats".into(), 100)]);
+    fn herd_rows_show_roomless_heads_and_method_capacity() {
+        let rules = shipped_rules();
         let mut place = fixture(&rules);
         let farm = &mut place.buildings[0];
-        farm.method_levels = vec![1, 0, 0, 0];
-        farm.herds = vec![0, 0, 3, 0, 2];
-        farm.method_suitability[0][index_of(&rules, "dairy")] = 700;
-        farm.method_suitability[0][index_of(&rules, "oats")] = 1000;
-        let view = building_view(&rules, farm, 0, test_date());
+        let before = building_view(&rules, farm, 0, test_date());
         assert_eq!(
-            view.herds,
-            [
-                HerdView {
-                    species: "sheep".into(),
-                    head: 3,
-                    maximum: 7
-                },
-                HerdView {
-                    species: "goats".into(),
-                    head: 2,
-                    maximum: 13
-                }
-            ]
+            before
+                .herds
+                .iter()
+                .map(|row| (row.species.as_str(), row.head, row.maximum))
+                .collect::<Vec<_>>(),
+            [("cattle", 27, 0), ("pigs", 18, 0), ("sheep", 15, 0)]
         );
-        let dairy = u64::from(rules.goods[index_of(&rules, "dairy")].hunger_centi);
-        let oats = u64::from(rules.goods[index_of(&rules, "oats")].hunger_centi);
-        assert_eq!(projected_yield(&rules, farm, 550), 602 * dairy + 5 * oats);
-        let mut holdings = farm.clone();
-        holdings.kind = "holdings".into();
-        holdings.method_levels = vec![1, 0];
-        holdings.herds = vec![4, 0, 0, 0, 0];
-        let other = building_view(&rules, &holdings, 0, test_date());
-        assert_eq!(
-            other.herds[0],
-            HerdView {
-                species: "cattle".into(),
-                head: 4,
-                maximum: 12
-            }
-        );
-        assert_eq!(other.herds.len(), 3);
+        let def = rules
+            .buildings
+            .iter()
+            .find(|item| item.id == "farm")
+            .unwrap();
+        let method = def
+            .methods
+            .iter()
+            .position(|item| item.herding.as_deref() == Some("cattle"))
+            .unwrap();
+        farm.method_levels.fill(0);
+        farm.method_levels[method] = 1;
+        farm.level_records = vec![ck_economy::LevelRecord {
+            number: 0,
+            method: u32::try_from(method).unwrap(),
+            ground: Some("pasture".into()),
+            paydays: 13,
+            unpaid_work: BTreeMap::new(),
+            last_switch: None,
+            paused: false,
+        }];
+        (farm.method_suitability, farm.herd_grazing_sums) =
+            ck_economy::derive_level_sums(&rules, def, &farm.level_records).unwrap();
+        farm.employment[0].jobs.insert("peasant_labour".into(), 2);
+        let after = building_view(&rules, farm, 0, test_date());
+        assert!(after.herds[0].maximum > 0);
+        assert_eq!(after.herds[1].maximum, 0);
     }
 
     #[test]
     fn a_places_projected_yield_is_its_crops_and_fish_a_year_at_the_lands_suitability() {
         let rules = shipped_rules();
         let hunger = |good: &str| u64::from(rules.goods[index_of(&rules, good)].hunger_centi);
-        // The fixture farm's herd is 27 cattle: its dairy is the whole yield while the land gives nothing.
-        let dairy_only = 27 * 72 * hunger("dairy");
+        // Herds produce no milk without a milking method.
+        let dairy_only = 0;
         assert_eq!(yield_with(&rules, |_| {}), dairy_only);
         // Two levels of oats at full suitability and one of barley at half.
         let crops = |farm: &mut BuildingState| {
@@ -2419,7 +2422,7 @@ mod tests {
             "floor once: 1 × 999 × 825 ÷ (1000 × 550) = 1"
         );
 
-        // Sea output keeps its suitability-only rule; dairy stays tied to the herd at either quality.
+        // Sea output keeps its suitability-only rule; cow_milk stays tied to the herd at either quality.
         rules
             .buildings
             .iter_mut()
@@ -2438,8 +2441,7 @@ mod tests {
         place.buildings[0].method_levels = vec![1, 1];
         place.buildings[0].method_suitability[1][index_of(&rules, "oats")] = 1_000;
         place.buildings[0].herds[0] = 12;
-        let dairy_hunger = u64::from(rules.goods[index_of(&rules, "dairy")].hunger_centi);
-        let unchanged = 1_000 * oats_hunger + 12 * 72 * dairy_hunger;
+        let unchanged = 1_000 * oats_hunger;
         assert_eq!(
             yield_with_fertility(&rules, place.clone(), Some(825)),
             1_500 * oats_hunger + unchanged
@@ -2504,32 +2506,11 @@ mod tests {
     }
 
     #[test]
-    fn dairy_counts_at_seventy_two_pounds_a_cow_a_year_and_follows_the_herd_not_the_land() {
+    fn herds_without_milking_do_not_add_projected_food() {
         let rules = shipped_rules();
-        let hunger = u64::from(rules.goods[index_of(&rules, "dairy")].hunger_centi);
-        assert!(hunger > 0, "dairy is food");
-        // One cow gives 72 pounds; the yield scales with the cattle and with nothing else of the herd.
-        assert_eq!(
-            yield_with(&rules, |farm| farm.herds = vec![1, 0, 0]),
-            72 * hunger
-        );
-        assert_eq!(
-            yield_with(&rules, |farm| farm.herds = vec![10, 18, 15]),
-            720 * hunger
-        );
-        assert_eq!(
-            yield_with(&rules, |farm| farm.herds = vec![0, 18, 15]),
-            0,
-            "pigs and sheep give no dairy"
-        );
-        // The land's suitability for dairy does not change it: the herd sets the dairy.
-        assert_eq!(
-            yield_with(&rules, |farm| {
-                farm.herds = vec![5, 0, 0];
-                farm.method_suitability[0][index_of(&rules, "dairy")] = 9_000;
-            }),
-            5 * 72 * hunger
-        );
+        for herds in [vec![1, 0, 0, 0], vec![10, 18, 15, 0], vec![0, 18, 15, 0]] {
+            assert_eq!(yield_with(&rules, |farm| farm.herds.clone_from(&herds)), 0);
+        }
     }
 
     #[test]

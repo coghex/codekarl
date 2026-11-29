@@ -150,6 +150,7 @@ mod tests {
             }],
             vehicles: Vec::<ExpeditionVehicle>::new(),
             cargo: vec![0; n],
+            fleece: std::collections::BTreeMap::default(),
             supplies: vec![0; n],
             pantry_centi: 0,
             gone: false,

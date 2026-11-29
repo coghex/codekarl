@@ -69,6 +69,7 @@ pub(crate) fn building_state(rules: &Rules, kind: &str, levels: u32, pops: usize
         method_suitability: vec![vec![0; goods]; methods],
         herd_birth_carries: Vec::new(),
         herd_death_carries: Vec::new(),
+        recipe_state: RecipeState::default(),
         herd_product_carries: Vec::new(),
         herd_grazing_sums: Vec::new(),
         wage_offers: std::collections::BTreeMap::new(),
@@ -1759,7 +1760,6 @@ fn fort(rules: &Rules) -> EconomyState {
                 religion: "christianity".to_owned(),
                 people: 40,
                 demesne_levels: 2,
-                labourers: 20,
             },
         )]),
     };
@@ -1901,13 +1901,14 @@ fn goods_paid_on_the_first_are_swapped_that_noon_and_not_before_the_payday() {
     let gained = |after: &EconomyState, pop: usize, index: usize| {
         i128::from(after.places[0].pops[pop].stock[index])
     };
-    assert_eq!(
-        gained(&day, nobles, oats) - gained(&idle, nobles, oats),
-        i128::from(wanted)
-    );
+    let payday_want = target(&rules, &idle.places[0], nobles, "oats")
+        .saturating_sub(idle.places[0].pops[nobles].stock[oats]);
+    assert!(payday_want > 0);
+    let oats_moved = gained(&day, nobles, oats) - gained(&idle, nobles, oats);
+    assert!(oats_moved > 0 && oats_moved <= i128::from(payday_want));
     assert_eq!(
         gained(&idle, labourers, oats) - gained(&day, labourers, oats),
-        i128::from(wanted)
+        oats_moved
     );
     // The fish went the other way, from the nobles to the labourers, in whole units.
     let moved = gained(&day, labourers, fish) - gained(&idle, labourers, fish);
@@ -2169,13 +2170,14 @@ const ACCEPTED_MONKS: [(&str, u64); 6] = [
     ("herbs", 11994),
     ("hardwood", 7280),
 ];
-const ACCEPTED_PRICES: [(&str, u64); 22] = [
+const ACCEPTED_PRICES: [(&str, u64); 23] = [
     ("oats", 95_000),
     ("barley", 120_000),
     ("peas_beans", 120_000),
     ("vegetables", 40_000),
     ("apples", 150_000),
-    ("dairy", 40_000),
+    ("cow_milk", 60_000),
+    ("sheep_milk", 100_000),
     ("beef", 10_000),
     ("pork", 9_000),
     ("mutton", 8_000),
@@ -3001,19 +3003,39 @@ pub(crate) fn cattle_farm(
     let farming = definition
         .methods
         .iter()
-        .position(|method| method.resource != "sea")
+        .position(|method| method.herding.as_deref() == Some("cattle"))
         .unwrap();
     let farm = &mut place.buildings[building];
     farm.method_levels[farming] = 1;
+    farm.level_records = vec![LevelRecord {
+        paused: false,
+        number: 0,
+        method: u32::try_from(farming).unwrap(),
+        ground: Some("pasture".into()),
+        paydays: MATURE_PAYDAYS,
+        unpaid_work: BTreeMap::new(),
+        last_switch: None,
+    }];
     farm.herds = vec![0; rules.herd_species.len()];
     farm.herds[0] = head;
+    farm.herd_birth_carries = vec![0; rules.herd_species.len()];
+    farm.herd_death_carries = vec![0; rules.herd_species.len()];
+    (farm.method_suitability, farm.herd_grazing_sums) =
+        derive_level_sums(rules, definition, &farm.level_records).unwrap();
     for &(pop, positions) in owners {
         own(place, building, pop, positions);
     }
-    let hands = 100 / u64::try_from(owners.len()).unwrap();
-    for &(pop, _) in owners {
+    let total_positions: u64 = owners.iter().map(|(_, positions)| positions).sum();
+    for &(pop, positions) in owners {
+        let hands = 100 * positions / total_positions;
         place.buildings[building].employment[pop].workers = hands;
+        place.buildings[building].employment[pop]
+            .jobs
+            .insert("peasant_labour".into(), hands);
         place.pops[pop].employment[building].workers = hands;
+        place.pops[pop].employment[building]
+            .jobs
+            .insert("peasant_labour".into(), hands);
     }
     building
 }
@@ -3036,14 +3058,6 @@ fn all_cattle(rules: &Rules, place: &PlaceState) -> u64 {
 /// One buyer (THIRD, with a day's capacity) of a cow for 24 bushels (cattle 24, oats 1) from the seller herd's owners, who want oats.
 fn cattle_case(seller_head: u64, seller_owners: &[(usize, u64)]) -> (Rules, PlaceState, usize) {
     let mut rules = herd_rules();
-    rules
-        .buildings
-        .iter_mut()
-        .find(|building| building.id == "farm")
-        .unwrap()
-        .methods[0]
-        .jobs[0]
-        .places = 100;
     let mut place = place(&rules, 3);
     set_price(&rules, &mut place, "cattle", 24);
     set_price(&rules, &mut place, "oats", 1);
@@ -3484,6 +3498,7 @@ fn neighbour_exchange_uses_each_sellers_price_and_does_not_cross_a_chain() {
 #[test]
 fn neighbour_herd_sale_pays_its_building_and_delivers_the_head() {
     let mut rules = herd_rules();
+    rules.herd_species[0].shearing_months = vec![6];
     let mut seller = place(&rules, 1);
     seller.id = "a".into();
     let mut buyer = place(&rules, 1);
@@ -3497,6 +3512,10 @@ fn neighbour_herd_sale_pays_its_building_and_delivers_the_head() {
     spare(&rules, &mut buyer, 0, "oats", 1000);
     let source = cattle_farm(&rules, &mut seller, 8, &[(0, 1)]);
     let destination = cattle_farm(&rules, &mut buyer, 6, &[(0, 1)]);
+    seller.buildings[source]
+        .recipe_state
+        .fleece
+        .insert("cattle".into(), 8 * 12_000);
     capacity(&mut rules, &mut buyer, 0, 100_000_000);
     let before = stock(&rules, &buyer, 0, "oats");
     let mut state = EconomyState {
@@ -3519,6 +3538,14 @@ fn neighbour_herd_sale_pays_its_building_and_delivers_the_head() {
     swap::run_neighbour_swaps_at_prices(&rules, &mut state, &opening, &adjacent).unwrap();
     assert_eq!(head(&state.places[0], source), 7);
     assert_eq!(head(&state.places[1], destination), 7);
+    assert_eq!(
+        state.places[0].buildings[source].recipe_state.fleece["cattle"],
+        7 * 12_000
+    );
+    assert_eq!(
+        state.places[1].buildings[destination].recipe_state.fleece["cattle"],
+        12_000
+    );
     assert_eq!(stock(&rules, &state.places[1], 0, "oats"), before - 24);
     assert_eq!(
         state.places[0].buildings[source].stock[good(&rules, "oats")],
@@ -3653,12 +3680,25 @@ fn neighbour_relation_is_strict_and_not_transitive() {
 }
 
 #[test]
+#[expect(clippy::too_many_lines, reason = "Test scenario stays together")]
 fn neighbour_worked_sheep_example_uses_one_share_and_the_starters_capacity() {
     let mut rules = herd_rules();
+    let mut sheep_method = shipped()
+        .buildings
+        .into_iter()
+        .find(|building| building.id == "farm")
+        .unwrap()
+        .methods
+        .into_iter()
+        .find(|method| method.herding.as_deref() == Some("sheep"))
+        .unwrap();
+    sheep_method.jobs[0].places = 100;
     let farm = rules.buildings.iter_mut().find(|b| b.id == "farm").unwrap();
     farm.herds.clear();
     farm.herds
         .insert("sheep".into(), HerdCapacity { maximum: 10 });
+    farm.methods.retain(|method| method.herding.is_none());
+    farm.methods.push(sheep_method);
     farm.market_capacity_ml_per_unit = 2_000_000;
     let sheep = rules
         .herd_species
@@ -3692,9 +3732,18 @@ fn neighbour_worked_sheep_example_uses_one_share_and_the_starters_capacity() {
             .unwrap()
             .methods
             .iter()
-            .position(|m| m.resource != "sea")
+            .position(|m| m.herding.as_deref() == Some("sheep"))
             .unwrap();
         p.buildings[building].method_levels[method] = 1;
+        p.buildings[building].level_records = vec![LevelRecord {
+            paused: false,
+            number: 0,
+            method: u32::try_from(method).unwrap(),
+            ground: Some("pasture".into()),
+            paydays: MATURE_PAYDAYS,
+            unpaid_work: BTreeMap::new(),
+            last_switch: None,
+        }];
         p.buildings[building].herds = vec![0; rules.herd_species.len()];
         p.buildings[building].herds[sheep] = count;
         own(p, building, 0, 1);
@@ -3871,13 +3920,20 @@ fn second_pass_reallocates_an_unspent_local_share_to_a_neighbour() {
 #[test]
 fn funded_herds_barter_live_animals_for_live_animals() {
     let mut rules = herd_rules();
-    rules
+    let sheep_method = shipped()
         .buildings
-        .iter_mut()
-        .find(|b| b.id == "farm")
+        .into_iter()
+        .find(|building| building.id == "farm")
         .unwrap()
-        .herds
+        .methods
+        .into_iter()
+        .find(|method| method.herding.as_deref() == Some("sheep"))
+        .unwrap();
+    let farm = rules.buildings.iter_mut().find(|b| b.id == "farm").unwrap();
+    farm.herds
         .insert("sheep".into(), HerdCapacity { maximum: 10 });
+    let sheep_method_index = farm.methods.len();
+    farm.methods.push(sheep_method);
     let cattle = good(&rules, "cattle");
     let sheep = good(&rules, "sheep");
     rules.goods[sheep].base_price = rules.goods[cattle].base_price;
@@ -3893,6 +3949,21 @@ fn funded_herds_barter_live_animals_for_live_animals() {
     capacity(&mut rules, &mut place, PEASANT, 100_000_000);
     let a = cattle_farm(&rules, &mut place, 8, &[(PEASANT, 1)]);
     let b = cattle_farm(&rules, &mut place, 6, &[(MONK, 1)]);
+    for index in [a, b] {
+        let farm = &mut place.buildings[index];
+        farm.method_levels[sheep_method_index] = 1;
+        farm.units += 1;
+        farm.levels += 1;
+        farm.level_records.push(LevelRecord {
+            paused: false,
+            number: 1,
+            method: u32::try_from(sheep_method_index).unwrap(),
+            ground: Some("pasture".into()),
+            paydays: MATURE_PAYDAYS,
+            unpaid_work: BTreeMap::new(),
+            last_switch: None,
+        });
+    }
     place.buildings[a].herds[sheep_index] = 6;
     place.buildings[b].herds[sheep_index] = 8;
     let building_stocks = (

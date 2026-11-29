@@ -2,6 +2,8 @@
 subgroups = ["gaelic", "english", "brittonic", "pictish"]
 supercultures = ["isles"]
 families = ["indo_european"]
+milked_species = { isles = ["cattle", "sheep"] }
+eaten_species = { isles = ["cattle", "pigs", "sheep"] }
 
 [[supergroups]]
 id = "celtic"

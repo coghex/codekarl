@@ -4,6 +4,8 @@
 //! each way, in whole units, in near-equal value at the place's prices. A pop's market capacity comes from the buildings it owns, and
 //! a swap spends the starter's. Nothing here is saved: spare, want and capacity are worked out afresh at each exchange.
 
+use std::collections::BTreeMap;
+
 use crate::expedition::Expedition;
 use crate::{
     DataError, EconomyState, PlaceState, Rules, building_good_cap, building_market_holding,
@@ -37,13 +39,7 @@ pub(crate) fn run_daily_swaps_at_prices(
     prices: &[Vec<u64>],
 ) -> Result<(), DataError> {
     let mut visits = vec![Vec::new(); state.places.len()];
-    exchange_phases(
-        rules,
-        state,
-        prices,
-        &std::collections::BTreeMap::new(),
-        &mut visits,
-    )
+    exchange_phases(rules, state, prices, &BTreeMap::new(), &mut visits)
 }
 
 /// Runs both exchange phases over one set of opening books and market capacities.
@@ -52,7 +48,7 @@ pub(crate) fn run_neighbour_swaps_at_prices(
     rules: &Rules,
     state: &mut EconomyState,
     prices: &[Vec<u64>],
-    neighbours: &std::collections::BTreeMap<String, Vec<crate::NearbyPlace>>,
+    neighbours: &BTreeMap<String, Vec<crate::NearbyPlace>>,
 ) -> Result<(), DataError> {
     let mut visits = vec![Vec::new(); state.places.len()];
     exchange_phases(rules, state, prices, neighbours, &mut visits)
@@ -64,7 +60,7 @@ pub(crate) fn run_noon_exchange(
     rules: &Rules,
     state: &mut EconomyState,
     prices: &[Vec<u64>],
-    neighbours: &std::collections::BTreeMap<String, Vec<crate::NearbyPlace>>,
+    neighbours: &BTreeMap<String, Vec<crate::NearbyPlace>>,
     now: u64,
 ) -> Result<(), DataError> {
     let mut visits = take_visits(rules, state, now)?;
@@ -119,7 +115,7 @@ fn exchange_phases(
     rules: &Rules,
     state: &mut EconomyState,
     prices: &[Vec<u64>],
-    neighbours: &std::collections::BTreeMap<String, Vec<crate::NearbyPlace>>,
+    neighbours: &BTreeMap<String, Vec<crate::NearbyPlace>>,
     visits: &mut [Vec<Visit>],
 ) -> Result<(), DataError> {
     if prices.len() != state.places.len() {
@@ -1515,6 +1511,10 @@ impl Exchange<'_> {
         clippy::too_many_arguments,
         reason = "The fixed route names the book, place, receipt and destination together."
     )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The funded receipt keeps its routing and fleece transfer together"
+    )]
     fn receive_funded(
         &self,
         place: &mut PlaceState,
@@ -1523,12 +1523,19 @@ impl Exchange<'_> {
         pop: usize,
         good: usize,
         units: u64,
+        fleece: u64,
         to_building: Option<usize>,
         route: Option<crate::budget::Route>,
     ) -> Result<u64, DataError> {
         let Some(route) = route else {
-            return self.receive(place, herds, pop, good, units, to_building);
+            return self.receive(place, herds, pop, good, units, fleece, to_building);
         };
+        if self.live(good).is_none() && fleece != 0 {
+            return Err(missing_data(
+                "swap.fleece".into(),
+                "fleece accompanies a non-animal good",
+            ));
+        }
         if route.units != u128::from(units) {
             return Err(missing_data(
                 "swap.route".into(),
@@ -1536,13 +1543,29 @@ impl Exchange<'_> {
             ));
         }
         let mut job_goods = 0_u64;
+        let mut remaining_heads = units;
+        let mut remaining_fleece = fleece;
         for (destination, amount) in route.deliveries {
             let amount = u64::try_from(amount)
                 .map_err(|_| missing_data("swap.route".into(), "receipt exceeds u64"))?;
+            let carried = if self.live(good).is_some() {
+                let carried = crate::herd::fleece_share(remaining_fleece, remaining_heads, amount)?;
+                remaining_heads -= amount;
+                remaining_fleece -= carried;
+                carried
+            } else {
+                0
+            };
             match destination {
                 crate::budget::Destination::Fuel
                 | crate::budget::Destination::ComfortFuel
                 | crate::budget::Destination::Household(_) => {
+                    if carried != 0 {
+                        return Err(missing_data(
+                            "swap.fleece".into(),
+                            "live animal routed to a household store",
+                        ));
+                    }
                     let rejected = if let Some(building) = to_building {
                         receive_building(self.rules, &mut place.buildings[building], good, amount)?
                     } else {
@@ -1568,6 +1591,13 @@ impl Exchange<'_> {
                 crate::budget::Destination::Job { job, good, species } => {
                     let job = &mut place.trade.jobs[job];
                     if let Some(species) = species {
+                        if carried > 0 {
+                            let name = &self.rules.herd_species[species].animal;
+                            let total = job.fleece.entry(name.clone()).or_default();
+                            *total = total.checked_add(carried).ok_or_else(|| {
+                                missing_data("swap.fleece".into(), "fleece overflow")
+                            })?;
+                        }
                         job.animals[species] =
                             job.animals[species].checked_add(amount).ok_or_else(|| {
                                 missing_data("swap.route".into(), "job animals overflow")
@@ -1584,6 +1614,17 @@ impl Exchange<'_> {
                 crate::budget::Destination::Herd {
                     building, species, ..
                 } => {
+                    if carried > 0 {
+                        let name = &self.rules.herd_species[species].animal;
+                        let total = place.buildings[building]
+                            .recipe_state
+                            .fleece
+                            .entry(name.clone())
+                            .or_default();
+                        *total = total
+                            .checked_add(carried)
+                            .ok_or_else(|| missing_data("swap.fleece".into(), "fleece overflow"))?;
+                    }
                     place.buildings[building].herds[species] = place.buildings[building].herds
                         [species]
                         .checked_add(amount)
@@ -1593,6 +1634,12 @@ impl Exchange<'_> {
                         .ok_or_else(|| missing_data("swap.route".into(), "herd want underflow"))?;
                 }
             }
+        }
+        if self.live(good).is_some() && (remaining_heads != 0 || remaining_fleece != 0) {
+            return Err(missing_data(
+                "swap.fleece".into(),
+                "animal route did not deliver the whole hold",
+            ));
         }
         book.funded.as_mut().expect("funded route has a book")[pop] = route.rows;
         Ok(job_goods)
@@ -1668,8 +1715,10 @@ impl Exchange<'_> {
         pop: usize,
         good: usize,
         units: u64,
-    ) -> Result<(), DataError> {
+    ) -> Result<u64, DataError> {
         if let Some(species) = self.live(good) {
+            let name = &self.rules.herd_species[species].animal;
+            let mut fleece = 0_u64;
             if source == 0 {
                 // An animal the pop's given-up jobs have on offer, the oldest job's first (11b.1).
                 let mut left = units;
@@ -1679,7 +1728,17 @@ impl Exchange<'_> {
                     } else {
                         0
                     };
-                    job.animals[species] -= taken;
+                    if taken > 0 {
+                        if let Some(total) = job.fleece.get_mut(name) {
+                            let carried =
+                                crate::herd::fleece_share(*total, job.animals[species], taken)?;
+                            *total -= carried;
+                            fleece = fleece.checked_add(carried).ok_or_else(|| {
+                                missing_data("swap.fleece".into(), "fleece overflow")
+                            })?;
+                        }
+                        job.animals[species] -= taken;
+                    }
                     left -= taken;
                 }
                 if left != 0 {
@@ -1688,26 +1747,34 @@ impl Exchange<'_> {
                         "a pop offers an animal no given-up job holds",
                     ));
                 }
-                return Ok(());
+                return Ok(fleece);
             }
             // An animal given leaves its herd, which only a building holds; the herd keeps the head count.
-            let herd = source
+            let building = source
                 .checked_sub(1)
                 .and_then(|building| place.buildings.get_mut(building))
-                .and_then(|building| building.herds.get_mut(species))
                 .ok_or_else(|| {
                     missing_data(
                         "swap.pair".to_owned(),
                         "a pop gives an animal it has no herd for",
                     )
                 })?;
-            *herd = herd.checked_sub(units).ok_or_else(|| {
+            let heads = *building
+                .herds
+                .get(species)
+                .ok_or_else(|| missing_data("swap.parts".into(), "missing herd"))?;
+            if let Some(total) = building.recipe_state.fleece.get_mut(name) {
+                fleece = crate::herd::fleece_share(*total, heads, units)?;
+                *total -= fleece;
+            }
+            building.herds[species] = heads.checked_sub(units).ok_or_else(|| {
                 missing_data("swap.parts".to_owned(), "herd head count underflow")
             })?;
-            return Ok(());
+            return Ok(fleece);
         }
         if source == 0 {
-            return self.pay(place, pop, good, units);
+            self.pay(place, pop, good, units)?;
+            return Ok(0);
         }
         let building = &mut place.buildings[source - 1];
         if let Some(accounts) = &mut building.storehouse_accounts {
@@ -1718,7 +1785,7 @@ impl Exchange<'_> {
         building.stock[good] = building.stock[good]
             .checked_sub(units)
             .ok_or_else(|| missing_data("swap.parts".to_owned(), "building stock underflow"))?;
-        Ok(())
+        Ok(0)
     }
 
     /// Makes a swap: both loads leave their pops, and what each pop receives goes into its own store and nowhere else (rule 13).
@@ -1747,14 +1814,14 @@ impl Exchange<'_> {
         )?;
         Self::ensure_route(starter_route.as_ref(), trade.get_units)?;
         Self::ensure_route(partner_route.as_ref(), trade.give_units)?;
-        self.pay_source(
+        let starter_fleece = self.pay_source(
             place,
             trade.starter_source,
             trade.starter,
             trade.give_good,
             trade.give_units,
         )?;
-        self.pay_source(
+        let partner_fleece = self.pay_source(
             place,
             trade.partner_source,
             trade.partner,
@@ -1768,6 +1835,7 @@ impl Exchange<'_> {
             trade.starter,
             trade.get_good,
             trade.get_units,
+            partner_fleece,
             trade.get_to_building,
             starter_route,
         )?;
@@ -1778,6 +1846,7 @@ impl Exchange<'_> {
             trade.partner,
             trade.give_good,
             trade.give_units,
+            starter_fleece,
             trade.give_to_building,
             partner_route,
         )?;
@@ -1786,6 +1855,10 @@ impl Exchange<'_> {
 
     /// Receives one side of a trade at that side's place. What the pop gets for its jobs goes straight to the oldest job that lacks it
     /// (r5 3.4), past its store; the rest goes to the store. Returns the units that went to jobs.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The receipt carries its destination and proportional fleece together"
+    )]
     fn receive(
         &self,
         place: &mut PlaceState,
@@ -1793,11 +1866,18 @@ impl Exchange<'_> {
         pop: usize,
         good: usize,
         units: u64,
+        fleece: u64,
         to_building: Option<usize>,
     ) -> Result<u64, DataError> {
         if let Some(species) = self.live(good) {
-            Self::receive_head(place, herds, pop, species, units)?;
+            Self::receive_head(self.rules, place, herds, pop, species, units, fleece)?;
             return Ok(0);
+        }
+        if fleece != 0 {
+            return Err(missing_data(
+                "swap.fleece".into(),
+                "fleece accompanies a non-animal good",
+            ));
         }
         let mut delivered = 0;
         let unaccepted = if let Some(building) = to_building {
@@ -1818,17 +1898,26 @@ impl Exchange<'_> {
     /// Adds `units` animals of a species that a pop received to the herds it wants them for: the first herd, in the buildings' order,
     /// where the pop's want is not spent (11b.1). A head is never lost or duplicated, and no herd goes past its standard level.
     fn receive_head(
+        rules: &Rules,
         place: &mut PlaceState,
         herds: &mut HerdWants,
         pop: usize,
         species: usize,
         units: u64,
+        mut fleece: u64,
     ) -> Result<(), DataError> {
         // A head goes first to the trader's oldest job that still lacks the species (11b.1 rule 1).
         let mut left = units;
+        let name = &rules.herd_species[species].animal;
         for job in &mut place.trade.jobs {
             let taken = job.animal_lack(species).min(left);
             if job.pop as usize == pop && taken > 0 {
+                let carried = crate::herd::fleece_share(fleece, left, taken)?;
+                fleece -= carried;
+                let total = job.fleece.entry(name.clone()).or_default();
+                *total = total
+                    .checked_add(carried)
+                    .ok_or_else(|| missing_data("swap.fleece".into(), "fleece overflow"))?;
                 job.animals[species] += taken;
                 left -= taken;
             }
@@ -1841,6 +1930,16 @@ impl Exchange<'_> {
             if taken == 0 {
                 continue;
             }
+            let carried = crate::herd::fleece_share(fleece, left, taken)?;
+            fleece -= carried;
+            let total = building
+                .recipe_state
+                .fleece
+                .entry(name.clone())
+                .or_default();
+            *total = total
+                .checked_add(carried)
+                .ok_or_else(|| missing_data("swap.fleece".into(), "fleece overflow"))?;
             let herd = building.herds.get_mut(species).ok_or_else(|| {
                 missing_data("swap.pair".to_owned(), "a want has no herd to receive it")
             })?;
@@ -2100,8 +2199,12 @@ pub(crate) struct Visit {
     pub(crate) expedition: Expedition,
     /// What it still has to trade, in rules order: its cargo less what it has given.
     cargo: Vec<u64>,
+    /// Fleece on unsold live cargo.
+    cargo_fleece: BTreeMap<String, u64>,
     /// What it has traded for so far, in rules order, which is what it will bring home.
     received: Vec<u64>,
+    /// Fleece on animals acquired by this visit.
+    received_fleece: BTreeMap<String, u64>,
     /// What its pop holds at home and it holds aboard, by good, for its wealth at this place's prices.
     holds: Vec<u128>,
     /// The people of its pop at home, for its wealth for each of them.
@@ -2185,11 +2288,14 @@ impl Visit {
             );
         }
         let cargo = expedition.cargo.clone();
+        let cargo_fleece = expedition.fleece.clone();
         Ok(Self {
             home,
             expedition,
             cargo,
+            cargo_fleece,
             received: vec![0; rules.goods.len()],
+            received_fleece: BTreeMap::new(),
             holds,
             people,
         })
@@ -2497,7 +2603,18 @@ impl PlaceDay {
             to_building,
         )?;
         Exchange::ensure_route(route.as_ref(), give)?;
-        exchange.pay_source(place, resident_source, resident, visitor_gets, get)?;
+        let received_fleece =
+            exchange.pay_source(place, resident_source, resident, visitor_gets, get)?;
+        let offered_fleece = if exchange.live(visitor_gives).is_some() {
+            let visit = &mut self.visitors[visitor];
+            let name = &rules.goods[visitor_gives].id;
+            let total = visit.cargo_fleece.get(name).copied().unwrap_or(0);
+            let carried = crate::herd::fleece_share(total, visit.cargo[visitor_gives], give)?;
+            visit.cargo_fleece.insert(name.clone(), total - carried);
+            carried
+        } else {
+            0
+        };
         let delivered = exchange.receive_funded(
             place,
             &mut self.book,
@@ -2505,12 +2622,22 @@ impl PlaceDay {
             resident,
             visitor_gives,
             give,
+            offered_fleece,
             to_building,
             route,
         )?;
         let visit = &mut self.visitors[visitor];
         visit.cargo[visitor_gives] -= give;
         visit.received[visitor_gets] += get;
+        if received_fleece > 0 {
+            let total = visit
+                .received_fleece
+                .entry(rules.goods[visitor_gets].id.clone())
+                .or_default();
+            *total = total
+                .checked_add(received_fleece)
+                .ok_or_else(|| missing_data("swap.fleece".into(), "fleece overflow"))?;
+        }
         self.book
             .settle_side(row, visitor_gives, give, true, visitor_gets, get, false);
         self.book.settle_side(
@@ -2543,7 +2670,8 @@ impl PlaceDay {
         place: &mut PlaceState,
         good: usize,
         mut left: u64,
-    ) -> Result<u64, DataError> {
+        mut fleece: u64,
+    ) -> Result<(u64, u64), DataError> {
         let mut takers: Vec<(u128, usize)> = (0..self.book.pops)
             .filter_map(|pop| {
                 let want = self.book.raw_position(pop, good).want;
@@ -2558,10 +2686,16 @@ impl PlaceDay {
                 continue;
             }
             let give = u64::try_from(give).unwrap_or(0);
-            exchange.receive(place, &mut self.herds, pop, good, give, None)?;
+            let carried = if exchange.live(good).is_some() {
+                crate::herd::fleece_share(fleece, left, give)?
+            } else {
+                0
+            };
+            exchange.receive(place, &mut self.herds, pop, good, give, carried, None)?;
+            fleece -= carried;
             left -= give;
         }
-        Ok(left)
+        Ok((left, fleece))
     }
 
     /// After the exchange each visitor loads for home and turns back, in the same noon step (r5 3.6): what it traded for is already
@@ -2603,6 +2737,17 @@ impl PlaceDay {
                     expedition.assigns_home(rules, &trial)
                 });
                 let take = u64::try_from(low).unwrap_or(0);
+                if exchange.live(good).is_some() {
+                    let visit = &mut self.visitors[visitor];
+                    let name = &rules.goods[good].id;
+                    let total = visit.cargo_fleece.get(name).copied().unwrap_or(0);
+                    let carried = crate::herd::fleece_share(total, visit.cargo[good], take)?;
+                    visit.cargo_fleece.insert(name.clone(), total - carried);
+                    let received = visit.received_fleece.entry(name.clone()).or_default();
+                    *received = received
+                        .checked_add(carried)
+                        .ok_or_else(|| missing_data("swap.fleece".into(), "fleece overflow"))?;
+                }
                 loaded[good] += take;
                 self.visitors[visitor].cargo[good] -= take;
             }
@@ -2611,7 +2756,11 @@ impl PlaceDay {
                 if left == 0 {
                     continue;
                 }
-                left = self.give_unsold(&exchange, place, good, left)?;
+                let fleece = self.visitors[visitor]
+                    .cargo_fleece
+                    .remove(&rules.goods[good].id)
+                    .unwrap_or(0);
+                (left, _) = self.give_unsold(&exchange, place, good, left, fleece)?;
                 if left > 0 {
                     place.counters.current.losses = place
                         .counters
@@ -2636,6 +2785,7 @@ impl PlaceDay {
             }
             let visit = &mut self.visitors[visitor];
             visit.expedition.cargo = loaded;
+            visit.expedition.fleece = std::mem::take(&mut visit.received_fleece);
             visit.expedition.traded = true;
             visit.expedition.start_back(rules)?;
         }
@@ -2739,6 +2889,13 @@ pub(crate) fn take_spoken(
                     continue;
                 };
                 let taken = left.min(offer).min(*herd);
+                if let Some(total) = building
+                    .recipe_state
+                    .fleece
+                    .get_mut(&rules.herd_species[species].animal)
+                {
+                    *total -= crate::herd::fleece_share(*total, *herd, taken)?;
+                }
                 *herd -= taken;
                 left -= taken;
             }
@@ -2749,6 +2906,9 @@ pub(crate) fn take_spoken(
                 .filter(|job| job.given_up.is_some())
             {
                 let taken = left.min(job.animals[species]);
+                if let Some(total) = job.fleece.get_mut(&rules.herd_species[species].animal) {
+                    *total -= crate::herd::fleece_share(*total, job.animals[species], taken)?;
+                }
                 job.animals[species] -= taken;
                 left -= taken;
             }
@@ -3073,8 +3233,10 @@ fn neighbour_turn(
                             )?;
                             Exchange::ensure_route(starter_route.as_ref(), get)?;
                             Exchange::ensure_route(partner_route.as_ref(), give)?;
-                            se.pay_source(starter_place, ss, starter, give_good, give)?;
-                            pe.pay_source(partner_place, ps, partner, get_good, get)?;
+                            let starter_fleece =
+                                se.pay_source(starter_place, ss, starter, give_good, give)?;
+                            let partner_fleece =
+                                pe.pay_source(partner_place, ps, partner, get_good, get)?;
                             let starter_delivered = se.receive_funded(
                                 starter_place,
                                 &mut starter_day.book,
@@ -3082,6 +3244,7 @@ fn neighbour_turn(
                                 starter,
                                 get_good,
                                 get,
+                                partner_fleece,
                                 gb,
                                 starter_route,
                             )?;
@@ -3092,6 +3255,7 @@ fn neighbour_turn(
                                 partner,
                                 give_good,
                                 give,
+                                starter_fleece,
                                 pb,
                                 partner_route,
                             )?;
@@ -3277,6 +3441,40 @@ mod share_tests {
     use crate::swap_tests;
 
     #[test]
+    fn partial_resale_takes_the_held_animals_proportional_fleece() {
+        let rules = swap_tests::herd_rules();
+        let mut place = swap_tests::place(&rules, 1);
+        let mut animals = vec![0; rules.herd_species.len()];
+        animals[0] = 10;
+        place.trade.jobs.push(crate::Job {
+            number: 1,
+            pop: 0,
+            kind: crate::JobKind::Held {
+                origin: animals.clone(),
+            },
+            made: 0,
+            need_goods: vec![0; rules.goods.len()],
+            need_animals: vec![0; rules.herd_species.len()],
+            stock: vec![0; rules.goods.len()],
+            animals,
+            fleece: BTreeMap::from([("cattle".into(), 60_000)]),
+            hands: None,
+            given_up: Some(0),
+        });
+        let exchange = Exchange {
+            rules: &rules,
+            house: None,
+        };
+        let cattle = swap_tests::good(&rules, "cattle");
+        assert_eq!(
+            exchange.pay_source(&mut place, 0, 0, cattle, 5).unwrap(),
+            30_000
+        );
+        assert_eq!(place.trade.jobs[0].animals[0], 5);
+        assert_eq!(place.trade.jobs[0].fleece["cattle"], 30_000);
+    }
+
+    #[test]
     fn comfort_fuel_paid_into_building_only_enters_set_aside_when_drawn() {
         let rules = swap_tests::rules();
         let mut place = swap_tests::place(&rules, 1);
@@ -3317,6 +3515,7 @@ mod share_tests {
                 0,
                 peat,
                 1,
+                0,
                 Some(building),
                 route,
             )
@@ -3631,7 +3830,10 @@ mod visit_tests {
                 rules: &rules,
                 house: None,
             };
-            assert_eq!(day.give_unsold(&exchange, &mut place, fish, 3).unwrap(), 0);
+            assert_eq!(
+                day.give_unsold(&exchange, &mut place, fish, 3, 0).unwrap(),
+                (0, 0)
+            );
             assert_eq!(place.pops[0].stock[fish], 3);
             assert_eq!(funded(&day.book), before, "a gift spends no funded rows");
         }

@@ -173,11 +173,6 @@ fn shipped_herds_follow_seed_and_respect_capacity() {
     let state = make(42);
     assert_eq!(state, make(42));
     assert_ne!(state, make(43));
-    let cattle = rules
-        .herd_species
-        .iter()
-        .position(|s| s.animal == "cattle")
-        .unwrap();
     let horses = rules
         .herd_species
         .iter()
@@ -185,27 +180,16 @@ fn shipped_herds_follow_seed_and_respect_capacity() {
         .unwrap();
     for place in &state.places {
         for building in &place.buildings {
-            let definition = rules
-                .buildings
-                .iter()
-                .find(|b| b.id == building.kind)
-                .unwrap();
-            let levels: u64 = definition
-                .methods
-                .iter()
-                .zip(&building.method_levels)
-                .filter(|(m, _)| m.resource != "sea")
-                .map(|(_, n)| u64::from(*n))
-                .sum();
-            for (species, head) in rules.herd_species.iter().zip(&building.herds) {
-                let maximum = definition
-                    .herds
-                    .get(&species.animal)
-                    .map_or(0, |c| c.maximum * levels);
-                assert!(*head <= maximum, "{} {}", place.id, species.animal);
-            }
-            if definition.herds.contains_key("cattle") && levels > 0 {
-                assert!(building.herds[cattle] > 0);
+            let maxima = ck_economy::herd_rooms(&rules, building).unwrap();
+            for ((species, head), maximum) in
+                rules.herd_species.iter().zip(&building.herds).zip(maxima)
+            {
+                assert!(
+                    *head <= maximum.unwrap_or(0),
+                    "{} {}",
+                    place.id,
+                    species.animal
+                );
             }
         }
     }
@@ -484,7 +468,13 @@ fn the_shipped_figures_join_the_scenarios_places_and_pops_before_any_generation(
 fn a_new_game_of_the_768_scenario_starts_with_its_real_figures_and_families() {
     let directory = assets().join("scenarios/ireland-768");
     let scenario = ck_map::load_scenario(&directory).unwrap();
-    let (before, _) = starting_economy(&assets(), &directory, &scenario).unwrap();
+    let (before, _) = super::super::economy::starting_economy_seeded(
+        &assets(),
+        &directory,
+        &scenario,
+        scenario.start_seed,
+    )
+    .unwrap();
     let (_dir, prepared, log) = shipped(7);
     let state = prepared.simulation.state();
     let storage = prepared.storage.path.clone();
@@ -1472,7 +1462,7 @@ fn ck467_accepted_seed_768_reference() {
                 0xa85b_0c01_264b_016e,
                 2_109_804,
                 0x517b_7d07_06a5_e866,
-                0x54df_e850_4ffb_1afb,
+                0xd513_590f_06a6_9d80,
             )
         } else {
             (
@@ -1480,7 +1470,7 @@ fn ck467_accepted_seed_768_reference() {
                 0xecd0_e4a3_8f69_c932,
                 2_130_427,
                 0xd88c_5f78_4abd_637d,
-                0xffcc_710e_d811_d06d,
+                0xda13_6ba5_e2bf_41fd,
             )
         };
         assert_eq!(

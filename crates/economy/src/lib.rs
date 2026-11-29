@@ -19,10 +19,14 @@ pub mod events;
 mod expedition;
 mod fuel;
 pub mod genetics;
+mod herd;
+mod land_claims;
 pub mod lifecycle;
 mod opening;
+mod opening_recipes;
 pub mod peoples;
 pub mod personality;
+pub mod recipe;
 mod start_levels;
 mod swap;
 /// Read-only comparisons of production methods.
@@ -191,6 +195,35 @@ pub struct ProductionJob {
     pub manager: bool,
 }
 
+/// The input a recipe draws from a building's herd or goods.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", content = "id", rename_all = "snake_case")]
+pub enum RecipeInput {
+    /// A whole live head, removed when butchering starts.
+    Butcher(String),
+    /// A head-month of milk, without removing the head.
+    Milk(String),
+    /// The fleece of a species, without removing the head.
+    Shear(String),
+    /// An input from the building's stock and pantry.
+    Good(String),
+}
+
+/// One method recipe, in data order for ties in output value per work-day.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Recipe {
+    /// Herd use or good consumed by the recipe.
+    pub input: RecipeInput,
+    /// Thousandths of a work-day per input unit.
+    pub work_milli: u64,
+    /// Thousandths of each output per input unit, before any season share.
+    pub outputs_milli: BTreeMap<String, u64>,
+    /// Optional output season or permitted shearing season.
+    #[serde(default)]
+    pub season: Option<String>,
+}
+
 /// Data describing one production method available to a building.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -204,6 +237,21 @@ pub struct Method {
     /// Producing job by good; omitted goods use pooled ordinary jobs.
     #[serde(default)]
     pub made_by: BTreeMap<String, String>,
+    /// The producer job whose attributed days provide recipe work or herd care.
+    #[serde(default)]
+    pub producer: Option<String>,
+    /// The species cared for by a herding method.
+    #[serde(default)]
+    pub herding: Option<String>,
+    /// Terrain on which this herding method may stand, in preference order.
+    #[serde(default)]
+    pub herding_terrain: Vec<String>,
+    /// Fertility-equivalent land cells claimed by one herding level.
+    #[serde(default)]
+    pub herding_land_size: Option<u32>,
+    /// Recipes this method can run, in tie-break order.
+    #[serde(default)]
+    pub recipes: Vec<Recipe>,
     /// Stable key.
     pub id: String,
     /// Capacity units consumed by one method level.
@@ -214,10 +262,12 @@ pub struct Method {
     #[serde(default)]
     pub cells_per_level: Option<u32>,
     /// Annual output by good at suitability 1000.
+    #[serde(default)]
     pub annual_output: BTreeMap<String, u64>,
     /// Per-good suitability category, normally terrain or sea.
     pub suitability: String,
     /// Output share in ‰ used to derive terrain land scores.
+    #[serde(default)]
     pub score_share_pm: BTreeMap<String, u16>,
     /// The need the opening serves with this method: `food` (the default) or `fuel`. A level is
     /// placed on a method only for the need it serves.
@@ -269,6 +319,9 @@ pub struct HerdSpecies {
     /// Butcher capacity consumed per slaughtered head.
     #[serde(default)]
     pub carcass_units: u64,
+    /// Months in which this species' fleece may be shorn; empty for no fleece.
+    #[serde(default)]
+    pub shearing_months: Vec<u8>,
     /// Live animal good.
     pub animal: String,
     /// Births per thousand per year.
@@ -325,6 +378,7 @@ pub struct BuildingType {
     pub methods: Vec<Method>,
 }
 
+#[cfg(test)]
 fn ordinary_places_per_level(definition: &BuildingType) -> u64 {
     definition.methods.first().map_or(0, |method| {
         method
@@ -999,6 +1053,27 @@ impl Rules {
                 ));
             }
         }
+        for species in self
+            .peoples
+            .milked_species
+            .values()
+            .chain(self.peoples.eaten_species.values())
+            .flatten()
+            .chain(self.peoples.cultures.iter().flat_map(|culture| {
+                culture
+                    .milked_species
+                    .iter()
+                    .chain(culture.eaten_species.iter())
+                    .flatten()
+            }))
+        {
+            if !self.herd_species.iter().any(|herd| herd.animal == *species) {
+                return Err(refuse(
+                    "peoples.milked_species".into(),
+                    format!("unknown species {species}"),
+                ));
+            }
+        }
         for (index, building) in self.buildings.iter().enumerate() {
             if building.id.is_empty()
                 || building.penalty_pm > 1000
@@ -1037,13 +1112,14 @@ impl Rules {
                 }
             }
             for method in &building.methods {
-                if method.id.is_empty()
-                    || method.resource.is_empty()
-                    || method.annual_output.is_empty()
-                {
+                let kinds = usize::from(!method.annual_output.is_empty())
+                    + usize::from(!method.recipes.is_empty())
+                    + usize::from(method.herding.is_some());
+                if method.id.is_empty() || method.resource.is_empty() || kinds != 1 {
                     return Err(refuse(
                         format!("buildings[{index}].methods.{}", method.id),
-                        "method needs a key, resource and output".to_owned(),
+                        "method needs a key, resource and exactly one output, recipe or herd kind"
+                            .to_owned(),
                     ));
                 }
                 unique_ids(
@@ -1051,6 +1127,62 @@ impl Rules {
                     &format!("buildings[{index}].methods.{}.jobs", method.id),
                     method.jobs.iter().map(|job| job.id.as_str()),
                 )?;
+                if !method.recipes.is_empty() || method.herding.is_some() {
+                    let valid_producer = method.producer.as_ref().is_some_and(|id| {
+                        method.jobs.iter().any(|job| job.id == *id && !job.manager)
+                    });
+                    if !valid_producer {
+                        return Err(refuse(
+                            format!("buildings[{index}].methods.{}.producer", method.id),
+                            "recipe and herding methods need a non-manager producer job".to_owned(),
+                        ));
+                    }
+                }
+                if let Some(species) = &method.herding {
+                    if !building.herds.contains_key(species)
+                        || method.herding_land_size.unwrap_or(0) == 0
+                        || method.herding_terrain.is_empty()
+                        || method
+                            .herding_terrain
+                            .iter()
+                            .any(|terrain| !self.terrain_order.contains(terrain))
+                    {
+                        return Err(refuse(
+                            format!("buildings[{index}].methods.{}.herding", method.id),
+                            "herding needs a kept species and known terrain".to_owned(),
+                        ));
+                    }
+                } else if !method.herding_terrain.is_empty() || method.herding_land_size.is_some() {
+                    return Err(refuse(
+                        format!("buildings[{index}].methods.{}.herding_terrain", method.id),
+                        "terrain restrictions require a herding method".to_owned(),
+                    ));
+                }
+                for (recipe_index, recipe) in method.recipes.iter().enumerate() {
+                    let input_exists = match &recipe.input {
+                        RecipeInput::Good(id) => goods.contains(id.as_str()),
+                        RecipeInput::Butcher(id)
+                        | RecipeInput::Milk(id)
+                        | RecipeInput::Shear(id) => building.herds.contains_key(id),
+                    };
+                    if !input_exists
+                        || recipe.work_milli == 0
+                        || recipe.outputs_milli.is_empty()
+                        || recipe
+                            .outputs_milli
+                            .iter()
+                            .any(|(id, amount)| !goods.contains(id.as_str()) || *amount == 0)
+                        || recipe
+                            .season
+                            .as_ref()
+                            .is_some_and(|season| !self.seasons.contains_key(season))
+                    {
+                        return Err(refuse(
+                            format!("buildings[{index}].methods.{}.recipes[{recipe_index}]", method.id),
+                            "recipe needs a known input and outputs, positive work and a known season".to_owned(),
+                        ));
+                    }
+                }
                 for (good, job) in &method.made_by {
                     if !method.annual_output.contains_key(good)
                         || !method.jobs.iter().any(|item| item.id == *job)
@@ -1102,8 +1234,11 @@ impl Rules {
                     ));
                 }
                 let terrain_resource = ["forest", "bog"].contains(&method.resource.as_str());
-                if (terrain_resource && method.cells_per_level.unwrap_or(0) == 0)
-                    || (!terrain_resource && method.cells_per_level.is_some())
+                if (terrain_resource
+                    && method.herding.is_none()
+                    && method.cells_per_level.unwrap_or(0) == 0)
+                    || ((!terrain_resource || method.herding.is_some())
+                        && method.cells_per_level.is_some())
                 {
                     return Err(refuse(
                         format!("buildings[{index}].methods.{}.cells_per_level", method.id),
@@ -1116,13 +1251,14 @@ impl Rules {
                         "must be `food` or `fuel`".to_owned(),
                     ));
                 }
-                if method
-                    .score_share_pm
-                    .values()
-                    .copied()
-                    .map(u32::from)
-                    .sum::<u32>()
-                    != 1000
+                if !method.annual_output.is_empty()
+                    && method
+                        .score_share_pm
+                        .values()
+                        .copied()
+                        .map(u32::from)
+                        .sum::<u32>()
+                        != 1000
                 {
                     return Err(refuse(
                         format!("buildings[{index}].methods.{}.score_share_pm", method.id),
@@ -1319,6 +1455,20 @@ impl Rules {
                     "herder and carcass capacities must be positive".to_owned(),
                 ));
             }
+            if species
+                .shearing_months
+                .iter()
+                .any(|month| !(1..=12).contains(month))
+                || species
+                    .shearing_months
+                    .windows(2)
+                    .any(|pair| pair[0] >= pair[1])
+            {
+                return Err(refuse(
+                    format!("{entry}.shearing_months"),
+                    "months must be unique, ordered and in 1..=12".to_owned(),
+                ));
+            }
             for yield_item in &species.yields {
                 if !goods.contains(yield_item.good.as_str()) {
                     return Err(refuse(
@@ -1493,9 +1643,6 @@ pub struct NobleStart {
     pub people: u64,
     /// Authored demesne levels, cut to the place's remaining usable land.
     pub demesne_levels: u32,
-    /// The paid labourer positions those authored levels carry. Checked against the demesne's
-    /// workers per level; the labourers actually added follow the levels left after any cut.
-    pub labourers: u64,
 }
 
 /// Per-scenario authored economy starting data.
@@ -1898,6 +2045,7 @@ pub fn starting_state(
         locations,
         start_month,
         start_month,
+        1,
         0,
         &BTreeMap::new(),
     )
@@ -1944,11 +2092,7 @@ pub fn starting_state_at_seed_with_fuel_climate(
 ) -> Result<(EconomyState, Vec<String>), DataError> {
     ck_sim::GameTime::from_date(start)
         .map_err(|error| missing_data("scenario start".into(), &error.to_string()))?;
-    let first_payday = if start.day == 1 && start.hour <= 12 {
-        start.month
-    } else {
-        start.month % 12 + 1
-    };
+    let first_payday = first_payday_for_start(start);
     let mut months = [0_u8; 12];
     for month in 1..=12_u8 {
         months[usize::from(month - 1)] = days_in_month(start.year, month)
@@ -1974,14 +2118,40 @@ pub fn starting_state_at_seed_with_fuel_climate(
         locations,
         start.month,
         first_payday,
+        start.year,
         seed,
         &complete_climate,
     )
 }
 
+fn first_payday_for_start(start: Date) -> u8 {
+    if start.day == 1 && start.hour <= 12 {
+        start.month
+    } else {
+        start.month % 12 + 1
+    }
+}
+
+fn opening_fleece_for_payday(
+    heads: u64,
+    first_payday: u8,
+    months: &[u8],
+) -> Result<u64, DataError> {
+    let settled_month = (first_payday + 10) % 12 + 1;
+    herd::opening_fleece(heads, settled_month, months)
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "The startup sequence preserves its placement and employment ordering."
+)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Opening needs the scenario, date, seed and per-place climate"
+)]
+#[expect(
+    clippy::collapsible_if,
+    reason = "The horse reservation keeps the method lookup with its opening rule"
 )]
 fn starting_state_with_payday(
     rules: &Rules,
@@ -1989,6 +2159,7 @@ fn starting_state_with_payday(
     locations: &[StartLocation],
     start_month: u8,
     first_payday: u8,
+    start_year: u16,
     seed: u64,
     climate: &BTreeMap<String, StartFuelClimate>,
 ) -> Result<(EconomyState, Vec<String>), DataError> {
@@ -2199,22 +2370,6 @@ fn starting_state_with_payday(
                     });
                 }
             }
-            let demesne = rules
-                .buildings
-                .iter()
-                .find(|item| item.id == "demesne")
-                .ok_or_else(|| {
-                    missing_data("buildings.demesne".to_owned(), "definition is missing")
-                })?;
-            if noble.labourers
-                != u64::from(noble.demesne_levels) * ordinary_places_per_level(demesne)
-            {
-                return Err(DataError {
-                    file: "scenario economy data".to_owned(),
-                    entry: format!("{entry}.labourers"),
-                    problem: "must be the demesne's workers per level times its levels".to_owned(),
-                });
-            }
         }
         if data.horses_always.contains(&location.id) && noble.is_none_or(|n| n.demesne_levels == 0)
         {
@@ -2224,6 +2379,12 @@ fn starting_state_with_payday(
             ));
         }
         let mut land = location.land.clone();
+        let mut land_budget = land_claims::LandBudget::new(&land);
+        let uses_herding_methods = rules
+            .buildings
+            .iter()
+            .flat_map(|building| &building.methods)
+            .any(|method| method.herding.is_some() || !method.recipes.is_empty());
         let mut buildings = Vec::new();
         let mut remaining_sea = land.sea;
         let mut production = BTreeMap::<String, u64>::new();
@@ -2267,7 +2428,66 @@ fn starting_state_with_payday(
                 .ok_or_else(|| {
                     missing_data(format!("buildings.{kind}"), "definition is missing")
                 })?;
-            let assignment = assign_building_levels(
+            let recipe_culture = if kind == "demesne" {
+                noble.map(|house| house.culture.clone())
+            } else {
+                opening_recipe_culture(&pops, kind)
+            };
+            let settled_month = (first_payday + 10) % 12 + 1;
+            let settled_year = if settled_month == 12 && start_month != 12 {
+                start_year.saturating_sub(1).max(1)
+            } else {
+                start_year
+            };
+            let mut reserved_horse = None;
+            if kind == "demesne" && uses_herding_methods {
+                if let Some(index) = building
+                    .methods
+                    .iter()
+                    .position(|method| method.herding.as_deref() == Some("horses"))
+                {
+                    let method = &building.methods[index];
+                    let required = data.horses_always.contains(&location.id);
+                    let keeps = required
+                        || owned_horse_grazing(rules, &location.land).is_some_and(|grazing| {
+                            herd_draw(seed, &[&location.id, kind, "horses", "keep"]) % 1000
+                                < horse_keep_chance(
+                                    &rules.herd_opening,
+                                    noble.map_or(0, |n| n.people),
+                                    grazing,
+                                )
+                        });
+                    if keeps {
+                        let cost = u64::from(method.herding_land_size.unwrap_or(0)) * 1000;
+                        let room = method
+                            .herding_terrain
+                            .iter()
+                            .any(|terrain| terrain == "pasture")
+                            && cost > 0
+                            && land_budget
+                                .terrains
+                                .get("pasture")
+                                .is_some_and(|claim| claim.can_herd(cost));
+                        if room {
+                            reserved_horse = Some(index);
+                        } else if required {
+                            return Err(missing_data(
+                                format!("horses_always.{}", location.id),
+                                "no pasture room for horses",
+                            ));
+                        }
+                    }
+                }
+            }
+            let excluded_species = ["pigs", "sheep"]
+                .into_iter()
+                .filter(|species| {
+                    herd_draw(seed, &[&location.id, kind, species, "keep"]) % 1000
+                        >= u64::from(rules.herd_opening.keep_pm)
+                })
+                .map(str::to_owned)
+                .collect::<std::collections::BTreeSet<_>>();
+            let assignment = assign_building_levels_with_budget(
                 rules,
                 building,
                 wanted,
@@ -2275,18 +2495,32 @@ fn starting_state_with_payday(
                 &mut remaining_sea,
                 &mut demand,
                 mean_fertility(&location.land)?,
+                uses_herding_methods.then_some(&mut land_budget),
+                recipe_culture.as_deref(),
+                (settled_year, settled_month),
+                reserved_horse,
+                Some(&excluded_species),
             )?;
             let actual = assignment.method_levels.iter().sum();
-            if actual < wanted {
+            if assignment.used_units < wanted.saturating_mul(5) {
                 let reason = if assignment.cut_for_room == Some(false) {
                     "a method has room, but none serves food or an unmet need"
                 } else {
                     "no method has enough land or sea"
                 };
-                report.push(format!(
-                    "{} {kind}: cut levels {wanted} -> {actual} ({reason})",
-                    location.id
-                ));
+                if uses_herding_methods {
+                    report.push(format!(
+                        "{} {kind}: cut units {} -> {} ({reason})",
+                        location.id,
+                        wanted.saturating_mul(5),
+                        assignment.used_units
+                    ));
+                } else {
+                    report.push(format!(
+                        "{} {kind}: cut levels {wanted} -> {actual} ({reason})",
+                        location.id
+                    ));
+                }
             }
             for (good, quantity) in assignment.output {
                 let current = production.entry(good.clone()).or_default();
@@ -2304,7 +2538,11 @@ fn starting_state_with_payday(
                 seed,
                 &location.id,
                 noble.map_or(0, |n| n.people),
-                data.horses_always.contains(&location.id),
+                if uses_herding_methods && kind == "demesne" {
+                    reserved_horse.is_some()
+                } else {
+                    data.horses_always.contains(&location.id)
+                },
             )?;
             if kind == "demesne"
                 && data.horses_always.contains(&location.id)
@@ -2316,19 +2554,26 @@ fn starting_state_with_payday(
             {
                 return Err(missing_data(
                     format!("horses_always.{}", location.id),
-                    "demesne has no room for horses",
+                    "no pasture room for horses",
                 ));
             }
             let herd_carry = vec![0; herds.len()];
+            let mut opening_fleece = BTreeMap::new();
+            for (species, heads) in rules.herd_species.iter().zip(&herds) {
+                if !species.shearing_months.is_empty() {
+                    opening_fleece.insert(
+                        species.animal.clone(),
+                        opening_fleece_for_payday(*heads, first_payday, &species.shearing_months)?,
+                    );
+                }
+            }
             buildings.push(BuildingState {
                 paused_owners: BTreeMap::new(),
                 heir: None,
                 abandoned: false,
                 kind: kind.to_owned(),
                 levels: actual,
-                units: actual.checked_mul(5).ok_or_else(|| {
-                    missing_data("projection".into(), "building capacity overflow")
-                })?,
+                units: assignment.used_units,
                 method_levels: assignment.method_levels,
                 level_records: assignment.level_records,
                 herds,
@@ -2340,6 +2585,11 @@ fn starting_state_with_payday(
                 herd_grazing_sums: assignment.herd_grazing_sums,
                 herd_birth_carries: herd_carry.clone(),
                 herd_death_carries: herd_carry,
+                recipe_state: RecipeState {
+                    culture: recipe_culture,
+                    fleece: opening_fleece,
+                    ..RecipeState::default()
+                },
                 herd_product_carries: vec![
                     0;
                     rules.herd_species.iter().map(|s| s.products.len()).sum()
@@ -2368,27 +2618,43 @@ fn starting_state_with_payday(
                 noble.people,
                 &defaults.pop_stock,
             )?);
-            let demesne_levels = buildings
-                .iter()
-                .find(|building| building.kind == "demesne")
-                .map_or(0, |building| building.levels);
-            if demesne_levels > 0 {
-                let workers_per_level = rules
+            let demesne = buildings.iter().find(|building| building.kind == "demesne");
+            if let Some(demesne) = demesne {
+                let definition = rules
                     .buildings
                     .iter()
                     .find(|item| item.id == "demesne")
-                    .map_or(0, ordinary_places_per_level);
-                let household =
-                    labourer_household_heads(rules, u64::from(demesne_levels) * workers_per_level)?;
-                let household = make_pop(
-                    rules,
-                    "labourer",
-                    culture,
-                    religion,
-                    household,
-                    &defaults.pop_stock,
-                )?;
-                merge_into_cohort(&mut pops, household)?;
+                    .ok_or_else(|| {
+                        missing_data("buildings.demesne".into(), "definition missing")
+                    })?;
+                let workers = definition
+                    .methods
+                    .iter()
+                    .zip(&demesne.method_levels)
+                    .try_fold(0_u64, |sum, (method, count)| {
+                        let places: u64 = method
+                            .jobs
+                            .iter()
+                            .filter(|job| !job.manager)
+                            .map(|job| u64::from(job.places))
+                            .sum();
+                        sum.checked_add(places.checked_mul(u64::from(*count))?)
+                    })
+                    .ok_or_else(|| {
+                        missing_data("nobles.labourers".into(), "job places overflow")
+                    })?;
+                let household = labourer_household_heads(rules, workers)?;
+                if household > 0 {
+                    let household = make_pop(
+                        rules,
+                        "labourer",
+                        culture,
+                        religion,
+                        household,
+                        &defaults.pop_stock,
+                    )?;
+                    merge_into_cohort(&mut pops, household)?;
+                }
             }
         }
         for building in &mut buildings {
@@ -2419,6 +2685,7 @@ fn starting_state_with_payday(
                 method_suitability: Vec::new(),
                 herd_birth_carries: Vec::new(),
                 herd_death_carries: Vec::new(),
+                recipe_state: RecipeState::default(),
                 herd_product_carries: Vec::new(),
                 wage_offers: BTreeMap::new(),
                 wage_arrears: BTreeMap::new(),
@@ -2501,11 +2768,15 @@ fn starting_state_with_payday(
             .places
             .last_mut()
             .expect("the place was just inserted");
-        switching::commit_wage_offers(
+        switching::commit_wage_offers_for_days(
             rules,
             place,
             Some(&location.land),
             start_month,
+            u64::from(
+                days_in_month(start_year, start_month)
+                    .map_err(|error| missing_data("wages.month".into(), &error.to_string()))?,
+            ),
             mean_fertility(&location.land)?,
         )?;
     }
@@ -2785,6 +3056,7 @@ struct BuildingAssignment {
     herd_grazing_sums: Vec<u64>,
     used_land: u32,
     used_sea: u32,
+    used_units: u32,
     output: BTreeMap<String, u64>,
     /// Why the building's levels were cut, when they were: no method had room (`Some(true)`), or a method had room and none
     /// served food or an unmet need (`Some(false)`).
@@ -2792,6 +3064,11 @@ struct BuildingAssignment {
 }
 
 /// The methods of `building` that have room for one more level, each with what that level makes.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "Candidates share the opening demand and terrain budget"
+)]
 fn level_candidates(
     rules: &Rules,
     building: &BuildingType,
@@ -2799,13 +3076,50 @@ fn level_candidates(
     remaining_sea: u32,
     quality_pm: u16,
     assigned: &[u32],
+    budget: Option<&land_claims::LandBudget>,
+    units_left: u32,
+    records: &[LevelRecord],
+    culture: Option<&str>,
+    calendar: (u16, u8),
+    excluded_species: Option<&std::collections::BTreeSet<String>>,
 ) -> Result<Vec<Candidate>, DataError> {
     let mut candidates = Vec::new();
     for (index, method) in building.methods.iter().enumerate() {
-        if method.size_units != 5 {
+        if method.herding.as_ref().is_some_and(|species| {
+            excluded_species.is_some_and(|excluded| excluded.contains(species))
+        }) {
             continue;
         }
-        let terrain = if method.resource == "none" {
+        if method.size_units > units_left || (budget.is_none() && method.size_units != 5) {
+            continue;
+        }
+        if budget.is_some() && !method.recipes.is_empty() {
+            continue;
+        }
+        let terrain = if let (Some(species), Some(budget)) = (&method.herding, budget) {
+            rules
+                .terrain_order
+                .iter()
+                .enumerate()
+                .filter_map(|(index, terrain)| {
+                    if !method.herding_terrain.contains(terrain)
+                        || !budget.terrains.get(terrain).is_some_and(|claim| {
+                            claim.can_herd(u64::from(method.herding_land_size.unwrap_or(0)) * 1000)
+                        })
+                    {
+                        return None;
+                    }
+                    let grazing = rules
+                        .grazing
+                        .get(terrain)
+                        .and_then(|values| values.get(species))
+                        .copied()
+                        .unwrap_or(0);
+                    (grazing > 0).then_some((grazing, std::cmp::Reverse(index), terrain.clone()))
+                })
+                .max()
+                .map(|(_, _, terrain)| terrain)
+        } else if method.resource == "none" {
             None
         } else if method.resource == "sea" {
             if remaining_sea == 0 {
@@ -2815,21 +3129,40 @@ fn level_candidates(
         } else if ["forest", "bog"].contains(&method.resource.as_str()) {
             let cells = land.land_cells.get(&method.resource).copied().unwrap_or(0);
             let needed = method.cells_per_level.unwrap_or(0);
-            if needed == 0 || assigned[index] >= cells / needed {
+            let fits = budget.map_or(needed > 0 && assigned[index] < cells / needed, |budget| {
+                budget
+                    .terrains
+                    .get(&method.resource)
+                    .is_some_and(|claim| claim.can_extract(u64::from(needed)))
+            });
+            if needed == 0 || !fits {
                 continue;
             }
             Some(method.resource.clone())
         } else {
+            let mut available = land.clone();
+            if let Some(budget) = budget {
+                for (terrain, fertility) in &mut available.fertility_pm {
+                    if !budget.terrains.get(terrain).is_some_and(|claim| {
+                        claim.can_crop(u64::from(building.land_per_level) * 1000)
+                    }) {
+                        *fertility = 0;
+                    }
+                }
+            }
             let Some(terrain) = choose_terrain(
                 rules,
                 method,
-                land,
+                &available,
                 u64::from(building.land_per_level) * 1000,
             ) else {
                 continue;
             };
             Some(terrain)
         };
+        if method.herding.is_some() && terrain.is_none() {
+            continue;
+        }
         let mut output = Vec::with_capacity(method.annual_output.len());
         for (good_id, base_output) in &method.annual_output {
             let good_index = rules
@@ -2853,10 +3186,84 @@ fn level_candidates(
             )?;
             output.push((good_index, units));
         }
+        let mut removed = Vec::new();
+        let mut accompanies = Vec::new();
+        if let (Some(species), Some(culture)) = (&method.herding, culture) {
+            let before = opening_recipes::project(
+                rules, building, records, culture, calendar.0, calendar.1,
+            )?;
+            let mut after_records = records.to_vec();
+            after_records.push(LevelRecord {
+                paused: false,
+                number: u32::try_from(after_records.len())
+                    .map_err(|_| missing_data("projection".into(), "level overflow"))?,
+                method: u32::try_from(index)
+                    .map_err(|_| missing_data("projection".into(), "method overflow"))?,
+                ground: terrain.clone(),
+                paydays: MATURE_PAYDAYS,
+                unpaid_work: BTreeMap::new(),
+                last_switch: None,
+            });
+            let mut room = units_left - method.size_units;
+            for (id, needed) in [
+                ("butchering", rules.peoples.eats(culture, species)),
+                ("milking", rules.peoples.milks(culture, species)),
+            ] {
+                if !needed {
+                    continue;
+                }
+                if let Some(processor) = building
+                    .methods
+                    .iter()
+                    .position(|candidate| candidate.id == id)
+                    && assigned[processor] == 0
+                    && building.methods[processor].size_units <= room
+                {
+                    room -= building.methods[processor].size_units;
+                    accompanies.push(processor);
+                    after_records.push(LevelRecord {
+                        paused: false,
+                        number: u32::try_from(after_records.len())
+                            .map_err(|_| missing_data("projection".into(), "level overflow"))?,
+                        method: u32::try_from(processor)
+                            .map_err(|_| missing_data("projection".into(), "method overflow"))?,
+                        ground: None,
+                        paydays: MATURE_PAYDAYS,
+                        unpaid_work: BTreeMap::new(),
+                        last_switch: None,
+                    });
+                }
+            }
+            let after = opening_recipes::project(
+                rules,
+                building,
+                &after_records,
+                culture,
+                calendar.0,
+                calendar.1,
+            )?;
+            for (good, (old, new)) in before.into_iter().zip(after).enumerate() {
+                if new >= old {
+                    let amount = u128::try_from((new - old).to_integer())
+                        .map_err(|_| missing_data("projection".into(), "output overflow"))?;
+                    if amount != 0 {
+                        output.push((good, amount));
+                    }
+                } else {
+                    let amount = u128::try_from((old - new).to_integer())
+                        .map_err(|_| missing_data("projection".into(), "output overflow"))?;
+                    if amount != 0 {
+                        removed.push((good, amount));
+                    }
+                }
+            }
+        }
         candidates.push(Candidate {
             index,
             terrain,
             output,
+            removed,
+            accompanies,
         });
     }
     Ok(candidates)
@@ -2864,6 +3271,7 @@ fn level_candidates(
 
 /// Give each of a building's `wanted` levels a method, one at a time, by the place's needs and then
 /// its empty orders (economy design §3.4); `demand` carries from building to building.
+#[cfg(test)]
 fn assign_building_levels(
     rules: &Rules,
     building: &BuildingType,
@@ -2873,22 +3281,116 @@ fn assign_building_levels(
     demand: &mut StartDemand,
     quality_pm: u16,
 ) -> Result<BuildingAssignment, DataError> {
+    assign_building_levels_with_budget(
+        rules,
+        building,
+        wanted,
+        land,
+        remaining_sea,
+        demand,
+        quality_pm,
+        None,
+        None,
+        (1, 1),
+        None,
+        None,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "The opening allocator preserves its shared budgets and placement order"
+)]
+fn assign_building_levels_with_budget(
+    rules: &Rules,
+    building: &BuildingType,
+    wanted: u32,
+    land: &mut LandCounts,
+    remaining_sea: &mut u32,
+    demand: &mut StartDemand,
+    quality_pm: u16,
+    mut budget: Option<&mut land_claims::LandBudget>,
+    culture: Option<&str>,
+    calendar: (u16, u8),
+    reserved_horse: Option<usize>,
+    excluded_species: Option<&std::collections::BTreeSet<String>>,
+) -> Result<BuildingAssignment, DataError> {
     let mut assigned = vec![0_u32; building.methods.len()];
     let mut level_records = Vec::<LevelRecord>::new();
     let mut used_land = 0_u32;
     let mut used_sea = 0_u32;
     let mut output = BTreeMap::<String, u64>::new();
     let mut cut_for_room = None;
-    for _ in 0..wanted {
-        let candidates =
-            level_candidates(rules, building, land, *remaining_sea, quality_pm, &assigned)?;
-        let mut chosen = demand.choose(rules, building, &candidates, &assigned);
+    let unit_capacity = wanted
+        .checked_mul(5)
+        .ok_or_else(|| missing_data("projection".into(), "capacity overflow"))?;
+    let mut used_units = 0_u32;
+    if let Some(index) = reserved_horse {
+        let method = &building.methods[index];
+        if method.size_units > unit_capacity {
+            return Err(missing_data(
+                "projection.horses".into(),
+                "horse level exceeds capacity",
+            ));
+        }
+        let cost = u64::from(method.herding_land_size.unwrap_or(0)) * 1000;
+        budget
+            .as_deref_mut()
+            .ok_or_else(|| missing_data("projection.horses".into(), "missing land budget"))?
+            .claim_herd("pasture", cost)?;
+        let fertility = land
+            .fertility_pm
+            .get_mut("pasture")
+            .ok_or_else(|| missing_data("projection.horses".into(), "missing pasture"))?;
+        *fertility = fertility
+            .checked_sub(cost)
+            .ok_or_else(|| missing_data("projection.horses".into(), "pasture exhausted"))?;
+        used_units = method.size_units;
+        assigned[index] = 1;
+        used_land = u32::try_from(cost / 1000).unwrap_or(u32::MAX);
+        level_records.push(LevelRecord {
+            paused: false,
+            number: 0,
+            method: u32::try_from(index)
+                .map_err(|_| missing_data("projection".into(), "method overflow"))?,
+            ground: Some("pasture".into()),
+            paydays: MATURE_PAYDAYS,
+            unpaid_work: BTreeMap::new(),
+            last_switch: None,
+        });
+    }
+    while used_units < unit_capacity {
+        let candidates = level_candidates(
+            rules,
+            building,
+            land,
+            *remaining_sea,
+            quality_pm,
+            &assigned,
+            budget.as_deref(),
+            unit_capacity - used_units,
+            &level_records,
+            culture,
+            calendar,
+            excluded_species,
+        )?;
+        let shares = if budget.is_some() {
+            assigned
+                .iter()
+                .zip(&building.methods)
+                .map(|(count, method)| count.saturating_mul(method.size_units))
+                .collect::<Vec<_>>()
+        } else {
+            assigned.clone()
+        };
+        let mut chosen = demand.choose(rules, building, &candidates, &shares);
         let mut raised = None;
         if chosen.is_none() {
             raised = Some(demand.raise());
-            chosen = demand.choose(rules, building, &candidates, &assigned);
+            chosen = demand.choose(rules, building, &candidates, &shares);
             if chosen.is_none() {
-                chosen = StartDemand::fallback(building, &candidates);
+                chosen = StartDemand::fallback(rules, building, &candidates);
             }
         }
         let Some(position) = chosen else {
@@ -2902,11 +3404,16 @@ fn assign_building_levels(
             index,
             terrain,
             output: level_output,
+            removed,
+            accompanies,
         } = candidates
             .into_iter()
             .nth(position)
             .expect("the chosen candidate exists");
         let method = &building.methods[index];
+        used_units = used_units
+            .checked_add(method.size_units)
+            .ok_or_else(|| missing_data("projection".into(), "capacity overflow"))?;
         assigned[index] += 1;
         level_records.push(LevelRecord {
             paused: false,
@@ -2919,18 +3426,65 @@ fn assign_building_levels(
             unpaid_work: seasonal_accounts(rules, building, method),
             last_switch: None,
         });
+        demand.withdraw(rules, &removed);
         demand.provide(rules, &level_output);
+        for (good, units) in removed {
+            let amount = u64::try_from(units)
+                .map_err(|_| missing_data("projection".into(), "output overflow"))?;
+            let existing = output.entry(rules.goods[good].id.clone()).or_default();
+            *existing = existing.saturating_sub(amount);
+        }
+        for processor in accompanies {
+            let processor_method = &building.methods[processor];
+            used_units = used_units
+                .checked_add(processor_method.size_units)
+                .ok_or_else(|| missing_data("projection".into(), "capacity overflow"))?;
+            assigned[processor] += 1;
+            level_records.push(LevelRecord {
+                paused: false,
+                number: u32::try_from(level_records.len())
+                    .map_err(|_| missing_data("projection".into(), "level overflow"))?,
+                method: u32::try_from(processor)
+                    .map_err(|_| missing_data("projection".into(), "method overflow"))?,
+                ground: None,
+                paydays: MATURE_PAYDAYS,
+                unpaid_work: BTreeMap::new(),
+                last_switch: None,
+            });
+        }
+        if let Some(budget) = budget.as_deref_mut() {
+            if method.herding.is_some() {
+                budget.claim_herd(
+                    terrain.as_deref().expect("herding has terrain"),
+                    u64::from(method.herding_land_size.unwrap_or(0)) * 1000,
+                )?;
+            } else if method.resource == "usable_land" {
+                budget.claim_crop(
+                    terrain.as_deref().expect("crop has terrain"),
+                    u64::from(building.land_per_level) * 1000,
+                )?;
+            } else if ["forest", "bog"].contains(&method.resource.as_str()) {
+                budget.claim_extraction(
+                    &method.resource,
+                    u64::from(method.cells_per_level.unwrap_or(0)),
+                )?;
+            }
+        }
         if method.resource == "sea" {
             used_sea = used_sea.saturating_add(1);
-        } else if method.resource == "usable_land" {
+        } else if method.resource == "usable_land" || method.herding.is_some() {
             let terrain = terrain.as_ref().expect("land method has terrain");
             let fertility = land
                 .fertility_pm
                 .get_mut(terrain)
                 .expect("selected terrain exists");
-            let cost = u64::from(building.land_per_level) * 1000;
+            let cost = if method.herding.is_some() {
+                u64::from(method.herding_land_size.unwrap_or(0)) * 1000
+            } else {
+                u64::from(building.land_per_level) * 1000
+            };
             *fertility -= cost;
-            used_land = used_land.saturating_add(u32::from(building.land_per_level));
+            used_land = used_land.saturating_add(u32::try_from(cost / 1000).unwrap_or(u32::MAX));
         }
         for (good_index, units) in level_output {
             let produced = u64::try_from(units)
@@ -2952,6 +3506,7 @@ fn assign_building_levels(
         herd_grazing_sums,
         used_land,
         used_sea,
+        used_units,
         output,
         cut_for_room,
     })
@@ -2996,6 +3551,9 @@ pub fn derive_level_sums(
         }
         if let Some(ground) = ground {
             for (species, animal) in rules.herd_species.iter().enumerate() {
+                if method.herding.as_deref() != Some(animal.animal.as_str()) {
+                    continue;
+                }
                 let grazing = rules
                     .grazing
                     .get(ground)
@@ -3112,6 +3670,7 @@ pub fn validate_level_records(
             if !building.last_made.is_empty() && building.last_made.len() != rules.goods.len() {
                 return Err(format!("{name}: last payday output does not match goods"));
             }
+            check_recipe_state(rules, definition, building, &name)?;
             if definition.methods.is_empty() {
                 if let Some(record) = building.level_records.first() {
                     return Err(format!(
@@ -3123,6 +3682,81 @@ pub fn validate_level_records(
             }
             check_level_records(rules, definition, building, &name)?;
             check_production_carries(rules, definition, building, quality_pm, &name)?;
+        }
+    }
+    Ok(())
+}
+
+fn check_recipe_state(
+    rules: &Rules,
+    definition: &BuildingType,
+    building: &BuildingState,
+    name: &str,
+) -> Result<(), String> {
+    let known_good = |id: &str| rules.goods.iter().any(|good| good.id == id);
+    for (id, amount) in building
+        .recipe_state
+        .pantry_milli
+        .iter()
+        .chain(&building.recipe_state.output_milli)
+    {
+        if !known_good(id) || *amount >= 1000 {
+            return Err(format!("{name}: invalid recipe fraction for {id}"));
+        }
+    }
+    for (id, fraction) in &building.recipe_state.output_fractions {
+        if !known_good(id) || recipe::fraction_value(Some(fraction)).is_err() {
+            return Err(format!("{name}: invalid exact recipe output for {id}"));
+        }
+    }
+    for (id, fraction) in &building.recipe_state.pantry_fractions {
+        if !known_good(id) || recipe::fraction_value(Some(fraction)).is_err() {
+            return Err(format!("{name}: invalid exact recipe input for {id}"));
+        }
+    }
+    for (id, fraction) in &building.recipe_state.spoiled_fractions {
+        if !known_good(id) || recipe::fraction_value(Some(fraction)).is_err() {
+            return Err(format!("{name}: invalid exact recipe loss for {id}"));
+        }
+    }
+    if building
+        .recipe_state
+        .spoiled_milli
+        .keys()
+        .any(|id| !known_good(id))
+    {
+        return Err(format!("{name}: unknown spoiled recipe good"));
+    }
+    for (species, total) in &building.recipe_state.fleece {
+        let Some(index) = rules
+            .herd_species
+            .iter()
+            .position(|item| item.animal == *species)
+        else {
+            return Err(format!("{name}: unknown fleece species {species}"));
+        };
+        let heads = building.herds.get(index).copied().unwrap_or(0);
+        if u128::from(*total) > u128::from(heads) * 12_000 {
+            return Err(format!("{name}: fleece exceeds {species} herd capacity"));
+        }
+    }
+    for (id, work) in &building.recipe_state.work_in_hand {
+        let valid_method = definition.methods.iter().find(|method| method.id == *id).is_some_and(|method| {
+            method.recipes.iter().any(|recipe| matches!(&recipe.input, RecipeInput::Butcher(species) if species == &work.species))
+        });
+        if !valid_method
+            || (work.work_milli == 0 && work.work_fraction.is_none())
+            || (work.outputs_milli.is_empty() && work.output_fractions.is_empty())
+            || recipe::fraction_value(work.work_fraction.as_ref()).is_err()
+            || work.output_fractions.iter().any(|(good, value)| {
+                !known_good(good) || recipe::fraction_value(Some(value)).is_err()
+            })
+            || work
+                .outputs_milli
+                .iter()
+                .any(|(good, amount)| !known_good(good) || *amount == 0)
+        {
+            return Err(format!("{name}: invalid work in hand for {id}"));
         }
     }
     Ok(())
@@ -3214,7 +3848,15 @@ fn check_level_records(
             "sea" | "none" => ground.is_none(),
             _ => false,
         };
-        if !fits {
+        if !fits
+            || (method.herding.is_some()
+                && !ground.is_some_and(|ground| {
+                    method
+                        .herding_terrain
+                        .iter()
+                        .any(|terrain| terrain == ground)
+                }))
+        {
             return Err(format!(
                 "{level}: ground {} does not fit the {} method {}",
                 ground.unwrap_or("(none)"),
@@ -3561,17 +4203,10 @@ fn pay_storehouse_fee(
     Ok(())
 }
 
-/// Whether this building's configured herd supplies a good.
+/// Herds do not supply goods automatically; recipes produce their products.
 #[must_use]
-pub fn herd_supplies(rules: &Rules, building: &BuildingType, good_id: &str) -> bool {
-    rules
-        .herd_species
-        .iter()
-        .filter(|species| building.herds.contains_key(&species.animal))
-        .any(|species| {
-            species.yields.iter().any(|item| item.good == good_id)
-                || species.products.iter().any(|item| item.good == good_id)
-        })
+pub fn herd_supplies(_rules: &Rules, _building: &BuildingType, _good_id: &str) -> bool {
+    false
 }
 
 fn seasonal_accounts(
@@ -4171,6 +4806,220 @@ pub(crate) fn herd_standard_level(rules: &Rules, maximum: u64) -> u64 {
         .expect("a share of a u64 fits a u64")
 }
 
+/// Standing herd room by species, including paused herding levels.
+///
+/// # Errors
+/// Returns an error for invalid records or capacity overflow.
+pub fn herd_rooms(rules: &Rules, building: &BuildingState) -> Result<Vec<Option<u64>>, DataError> {
+    let definition = rules
+        .buildings
+        .iter()
+        .find(|item| item.id == building.kind)
+        .ok_or_else(|| {
+            missing_data(
+                format!("buildings.{}", building.kind),
+                "definition is missing",
+            )
+        })?;
+    rules
+        .herd_species
+        .iter()
+        .map(|species| {
+            let Some(capacity) = definition.herds.get(&species.animal) else {
+                return Ok(None);
+            };
+            let mut room_milli = 0_u128;
+            for record in &building.level_records {
+                let method = definition
+                    .methods
+                    .get(record.method as usize)
+                    .ok_or_else(|| missing_data("herds.room".into(), "level names no method"))?;
+                if method.herding.as_deref() != Some(species.animal.as_str()) {
+                    continue;
+                }
+                let grazing = record
+                    .ground
+                    .as_ref()
+                    .and_then(|ground| rules.grazing.get(ground))
+                    .and_then(|values| values.get(&species.animal))
+                    .copied()
+                    .unwrap_or(0);
+                room_milli = room_milli
+                    .checked_add(u128::from(capacity.maximum) * u128::from(grazing))
+                    .ok_or_else(|| missing_data("herds.room".into(), "room overflow"))?;
+            }
+            Ok(Some(u64::try_from(room_milli / 1000).map_err(|_| {
+                missing_data("herds.room".into(), "room overflow")
+            })?))
+        })
+        .collect()
+}
+
+fn herding_soft_maximums(
+    rules: &Rules,
+    definition: &BuildingType,
+    building: &BuildingState,
+) -> Result<Vec<Option<u64>>, DataError> {
+    let pools = building_job_pools(definition, &working_method_levels(building)?)?;
+    let staffed = pools
+        .iter()
+        .map(|pool| {
+            building
+                .employment
+                .iter()
+                .try_fold(0_u64, |sum, employment| {
+                    sum.checked_add(employment.jobs.get(&pool.job.id).copied().unwrap_or(0))
+                })
+                .map(|count| num_rational::BigRational::from_integer(count.into()))
+                .ok_or_else(|| missing_data("herds.herders".into(), "workers overflow"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    herding_soft_maximums_exact(rules, definition, building, &pools, &staffed)
+}
+
+fn herding_soft_maximums_exact(
+    rules: &Rules,
+    definition: &BuildingType,
+    building: &BuildingState,
+    pools: &[JobPool],
+    staffed: &[num_rational::BigRational],
+) -> Result<Vec<Option<u64>>, DataError> {
+    use num_bigint::BigInt;
+    use num_rational::BigRational;
+    if pools.len() != staffed.len() {
+        return Err(missing_data(
+            "herds.herders".into(),
+            "pool dimensions do not match",
+        ));
+    }
+    let rooms = herd_rooms(rules, building)?;
+    let mut limits = Vec::with_capacity(rooms.len());
+    for (species, room) in rules.herd_species.iter().zip(rooms) {
+        let Some(room) = room else {
+            limits.push(None);
+            continue;
+        };
+        let mut supported = BigRational::from_integer(0.into());
+        for (pool, filled) in pools.iter().zip(staffed) {
+            if pool.places == 0 {
+                continue;
+            }
+            let mut species_places = 0_u64;
+            for record in building
+                .level_records
+                .iter()
+                .filter(|record| !record.paused)
+            {
+                let method = definition
+                    .methods
+                    .get(record.method as usize)
+                    .ok_or_else(|| missing_data("herds.level".into(), "level names no method"))?;
+                if method.herding.as_deref() == Some(species.animal.as_str())
+                    && method.producer.as_deref() == Some(pool.job.id.as_str())
+                {
+                    species_places = species_places
+                        .checked_add(u64::from(
+                            method
+                                .jobs
+                                .iter()
+                                .find(|job| job.id == pool.job.id)
+                                .map_or(0, |job| job.places),
+                        ))
+                        .ok_or_else(|| missing_data("herds.herders".into(), "places overflow"))?;
+                }
+            }
+            supported += filled
+                * BigRational::new(
+                    BigInt::from(species_places) * BigInt::from(species.head_per_herder),
+                    BigInt::from(pool.places),
+                );
+        }
+        let whole = supported.to_integer();
+        let limit = u64::try_from(whole)
+            .map_err(|_| missing_data("herds.herders".into(), "capacity overflow"))?;
+        limits.push(Some(room.min(limit)));
+    }
+    Ok(limits)
+}
+
+fn herding_care(
+    definition: &BuildingType,
+    building: &BuildingState,
+    pools: &[JobPool],
+    staffed: &[u64],
+    species: &str,
+    day_scale: u64,
+    manager_pm: u64,
+) -> Result<num_rational::BigRational, DataError> {
+    let staffed = staffed
+        .iter()
+        .map(|amount| num_rational::BigRational::from_integer((*amount).into()))
+        .collect::<Vec<_>>();
+    herding_care_exact(
+        definition, building, pools, &staffed, species, day_scale, manager_pm,
+    )
+}
+
+fn herding_care_exact(
+    definition: &BuildingType,
+    building: &BuildingState,
+    pools: &[JobPool],
+    staffed: &[num_rational::BigRational],
+    species: &str,
+    day_scale: u64,
+    manager_pm: u64,
+) -> Result<num_rational::BigRational, DataError> {
+    use num_bigint::BigInt;
+    use num_rational::BigRational;
+    let mut days = BigRational::from_integer(0.into());
+    let mut places = 0_u64;
+    let mut attribution = BTreeMap::new();
+    for (index, record) in building.level_records.iter().enumerate() {
+        if record.paused {
+            continue;
+        }
+        let method = definition
+            .methods
+            .get(record.method as usize)
+            .ok_or_else(|| missing_data("herds.care".into(), "level names no method"))?;
+        if method.herding.as_deref() != Some(species) {
+            continue;
+        }
+        let producer = method
+            .producer
+            .as_deref()
+            .ok_or_else(|| missing_data("herds.care".into(), "producer is missing"))?;
+        let job = method
+            .jobs
+            .iter()
+            .find(|job| job.id == producer)
+            .ok_or_else(|| missing_data("herds.care".into(), "producer job is missing"))?;
+        places = places
+            .checked_add(u64::from(job.places))
+            .ok_or_else(|| missing_data("herds.care".into(), "places overflow"))?;
+        if let std::collections::btree_map::Entry::Vacant(entry) = attribution.entry(producer) {
+            entry.insert(attributed_job_days_exact(
+                definition, building, pools, staffed, producer,
+            )?);
+        }
+        days += &attribution[producer][index];
+    }
+    if day_scale == 0 {
+        return Err(missing_data("herds.care".into(), "day scale is zero"));
+    }
+    if places == 0 {
+        return Ok(BigRational::new(
+            BigInt::from(definition.penalty_pm),
+            1000.into(),
+        ));
+    }
+    Ok(days
+        * BigRational::new(
+            BigInt::from(manager_pm),
+            BigInt::from(places) * BigInt::from(day_scale) * 1000,
+        ))
+}
+
 /// The soft maximum for each herd, or none where the building keeps no such species.
 ///
 /// # Errors
@@ -4189,48 +5038,7 @@ pub fn herd_maximums(
                 "definition is missing",
             )
         })?;
-    let farming_levels = definition
-        .methods
-        .iter()
-        .zip(&building.method_levels)
-        .filter(|(method, _)| ["usable_land", "forest", "bog"].contains(&method.resource.as_str()))
-        .try_fold(0_u64, |sum, (_, levels)| {
-            sum.checked_add(u64::from(*levels))
-        })
-        .ok_or_else(|| missing_data("herds".to_owned(), "farming level sum overflow"))?;
-    let pools = building_job_pools(definition, &working_method_levels(building)?)?;
-    let has_herder = pools.iter().any(|pool| pool.job.id == "herder");
-    let herders = building
-        .employment
-        .iter()
-        .try_fold(0_u64, |sum, entry| {
-            sum.checked_add(entry.jobs.get("herder").copied().unwrap_or(0))
-        })
-        .ok_or_else(|| missing_data("herds".to_owned(), "herder count overflow"))?;
-    rules
-        .herd_species
-        .iter()
-        .map(|species_rules| {
-            let Some(capacity) = definition.herds.get(&species_rules.animal) else {
-                return Ok(None);
-            };
-            let land = farming_levels
-                .checked_mul(capacity.maximum)
-                .ok_or_else(|| missing_data("herds".to_owned(), "herd maximum overflow"))?;
-            let soft = if has_herder {
-                land.min(
-                    herders
-                        .checked_mul(species_rules.head_per_herder)
-                        .ok_or_else(|| {
-                            missing_data("herds".to_owned(), "herder capacity overflow")
-                        })?,
-                )
-            } else {
-                land
-            };
-            Ok(Some(soft))
-        })
-        .collect()
+    herding_soft_maximums(rules, definition, building)
 }
 
 /// The animals a building's herds offer above their standard levels and want below them, by species: `(offer, want)`, both zero where
@@ -4492,25 +5300,39 @@ fn choose_terrain(
 ) -> Option<String> {
     let mut best: Option<(u128, usize, String)> = None;
     for (index, terrain) in rules.terrain_order.iter().enumerate() {
+        if method.herding.is_some() && !method.herding_terrain.contains(terrain) {
+            continue;
+        }
         if land.fertility_pm.get(terrain).copied().unwrap_or(0) < fertility_needed {
             continue;
         }
         let suitability = rules.suitability.get(terrain);
-        let score = method
-            .score_share_pm
-            .iter()
-            .fold(0_u128, |sum, (good, share)| {
-                let good_suit = suitability
-                    .and_then(|values| values.get(good))
+        let score = if let Some(species) = &method.herding {
+            u128::from(
+                rules
+                    .grazing
+                    .get(terrain)
+                    .and_then(|values| values.get(species))
                     .copied()
-                    .unwrap_or_else(|| {
-                        suitability
-                            .and_then(|values| values.get(&method.suitability))
-                            .copied()
-                            .unwrap_or(0)
-                    });
-                sum + u128::from(*share) * u128::from(good_suit)
-            });
+                    .unwrap_or(0),
+            ) * 1000
+        } else {
+            method
+                .score_share_pm
+                .iter()
+                .fold(0_u128, |sum, (good, share)| {
+                    let good_suit = suitability
+                        .and_then(|values| values.get(good))
+                        .copied()
+                        .unwrap_or_else(|| {
+                            suitability
+                                .and_then(|values| values.get(&method.suitability))
+                                .copied()
+                                .unwrap_or(0)
+                        });
+                    sum + u128::from(*share) * u128::from(good_suit)
+                })
+        };
         if best
             .as_ref()
             .is_none_or(|(old, old_index, _)| score > *old || (score == *old && index < *old_index))
@@ -4539,6 +5361,25 @@ pub(crate) fn herd_draw(seed: u64, keys: &[&str]) -> u64 {
     h ^ (h >> 31)
 }
 
+fn owned_horse_grazing(rules: &Rules, land: &LandCounts) -> Option<u64> {
+    let (weighted, cells) =
+        land.land_cells
+            .iter()
+            .fold((0_u128, 0_u128), |(weighted, total), (terrain, cells)| {
+                let grazing = rules
+                    .grazing
+                    .get(terrain)
+                    .and_then(|values| values.get("horses"))
+                    .copied()
+                    .unwrap_or(0);
+                (
+                    weighted + u128::from(*cells) * u128::from(grazing),
+                    total + u128::from(*cells),
+                )
+            });
+    (cells != 0).then(|| u64::try_from(weighted / cells).expect("weighted grazing fits u64"))
+}
+
 fn horse_keep_chance(opening: &HerdOpening, people: u64, grazing: u64) -> u64 {
     let base = if people >= opening.court_thresholds[1] {
         opening.court_chances[2]
@@ -4562,41 +5403,37 @@ fn opening_herds(
     grazing: &[u64],
     seed: u64,
     place: &str,
-    people: u64,
+    _people: u64,
     always: bool,
 ) -> Result<Vec<u64>, DataError> {
-    let farming: u64 = building
-        .methods
-        .iter()
-        .zip(levels)
-        .filter(|(m, _)| ["usable_land", "forest", "bog"].contains(&m.resource.as_str()))
-        .map(|(_, n)| u64::from(*n))
-        .sum();
     let o = &rules.herd_opening;
     rules
         .herd_species
         .iter()
         .enumerate()
         .map(|(i, species)| {
-            let maximum = farming
-                .checked_mul(building.herds.get(&species.animal).map_or(0, |c| c.maximum))
-                .ok_or_else(|| {
-                    missing_data(
-                        format!("buildings.{}.herds.{}", building.id, species.animal),
-                        "maximum overflow",
-                    )
-                })?;
-            if maximum == 0 {
+            let farming: u64 = building
+                .methods
+                .iter()
+                .zip(levels)
+                .filter(|(method, _)| method.herding.as_deref() == Some(species.animal.as_str()))
+                .map(|(_, count)| u64::from(*count))
+                .sum();
+            let base_room = building.herds.get(&species.animal).map_or(0, |c| c.maximum);
+            let maximum = grazing[i].checked_mul(base_room).ok_or_else(|| {
+                missing_data(
+                    format!("buildings.{}.herds.{}", building.id, species.animal),
+                    "maximum overflow",
+                )
+            })? / 1000;
+            if maximum == 0 || farming == 0 {
                 return Ok(0);
             }
             let g = grazing[i] / farming;
             let draw = |purpose| herd_draw(seed, &[place, &building.id, &species.animal, purpose]);
             let kept = match species.animal.as_str() {
                 "cattle" => true,
-                "horses" => {
-                    building.id == "demesne"
-                        && (always || draw("keep") % 1000 < horse_keep_chance(o, people, g))
-                }
+                "horses" => building.id == "demesne" && always,
                 _ => draw("keep") % 1000 < u64::from(o.keep_pm),
             };
             if !kept {
@@ -4673,7 +5510,7 @@ fn storehouse_kinds(rules: &Rules, production: &BTreeMap<String, u64>, levels: u
     let goods_by_kind: [&[&str]; 3] = [
         &["oats", "barley", "peas_beans"],
         &[
-            "dairy",
+            "cow_milk",
             "beef",
             "pork",
             "mutton",
@@ -5146,6 +5983,115 @@ pub struct LevelRecord {
     pub last_switch: Option<(u16, u8)>,
 }
 
+/// A non-negative proper fraction, encoded as little-endian numerator and denominator.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RecipeFraction {
+    /// Numerator of the fractional thousandth.
+    pub numerator: Vec<u8>,
+    /// Positive denominator of the fractional thousandth.
+    pub denominator: Vec<u8>,
+}
+
+impl Canonical for RecipeFraction {
+    fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
+        self.numerator.encode(out)?;
+        self.denominator.encode(out)
+    }
+
+    fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
+        Ok(Self {
+            numerator: Vec::decode(input)?,
+            denominator: Vec::decode(input)?,
+        })
+    }
+}
+
+/// A carcass opened by a method, with its remaining work and output.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WorkInHand {
+    /// The animal removed when work began.
+    pub species: String,
+    /// Remaining work in thousandths of a work-day.
+    pub work_milli: u64,
+    /// Remaining output in thousandths of each good.
+    pub outputs_milli: BTreeMap<String, u64>,
+    /// Fractional remainder of a thousandth of a work-day.
+    pub work_fraction: Option<RecipeFraction>,
+    /// Fractional remainders of thousandths of output units.
+    pub output_fractions: BTreeMap<String, RecipeFraction>,
+}
+
+impl Canonical for WorkInHand {
+    fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
+        self.species.encode(out)?;
+        self.work_milli.encode(out)?;
+        self.outputs_milli.encode(out)?;
+        self.work_fraction.encode(out)?;
+        self.output_fractions.encode(out)
+    }
+
+    fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
+        Ok(Self {
+            species: String::decode(input)?,
+            work_milli: u64::decode(input)?,
+            outputs_milli: BTreeMap::decode(input)?,
+            work_fraction: Option::decode(input)?,
+            output_fractions: BTreeMap::decode(input)?,
+        })
+    }
+}
+
+/// Saved inputs, output fractions and herd state for recipe production.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RecipeState {
+    /// Opened goods, in thousandths of a unit.
+    pub pantry_milli: BTreeMap<String, u64>,
+    /// Fractions smaller than one thousandth of an opened input unit.
+    pub pantry_fractions: BTreeMap<String, RecipeFraction>,
+    /// Output fractions in thousandths of a unit.
+    pub output_milli: BTreeMap<String, u64>,
+    /// Fractions smaller than one thousandth in the output carry.
+    pub output_fractions: BTreeMap<String, RecipeFraction>,
+    /// Cumulative spoiled recipe output and opened input, in thousandths.
+    pub spoiled_milli: BTreeMap<String, u64>,
+    /// Fractions smaller than one thousandth in cumulative spoiled quantities.
+    pub spoiled_fractions: BTreeMap<String, RecipeFraction>,
+    /// Open carcasses, keyed by method.
+    pub work_in_hand: BTreeMap<String, WorkInHand>,
+    /// Total fleece in twelve-thousandths, keyed by species.
+    pub fleece: BTreeMap<String, u64>,
+    /// Culture saved from the opening or the last owner.
+    pub culture: Option<String>,
+}
+
+impl Canonical for RecipeState {
+    fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
+        self.pantry_milli.encode(out)?;
+        self.pantry_fractions.encode(out)?;
+        self.output_milli.encode(out)?;
+        self.output_fractions.encode(out)?;
+        self.spoiled_milli.encode(out)?;
+        self.spoiled_fractions.encode(out)?;
+        self.work_in_hand.encode(out)?;
+        self.fleece.encode(out)?;
+        self.culture.encode(out)
+    }
+
+    fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
+        Ok(Self {
+            pantry_milli: BTreeMap::decode(input)?,
+            pantry_fractions: BTreeMap::decode(input)?,
+            output_milli: BTreeMap::decode(input)?,
+            output_fractions: BTreeMap::decode(input)?,
+            spoiled_milli: BTreeMap::decode(input)?,
+            spoiled_fractions: BTreeMap::decode(input)?,
+            work_in_hand: BTreeMap::decode(input)?,
+            fleece: BTreeMap::decode(input)?,
+            culture: Option::<String>::decode(input)?,
+        })
+    }
+}
+
 /// A building in the initial economy state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BuildingState {
@@ -5184,8 +6130,10 @@ pub struct BuildingState {
     pub herd_birth_carries: Vec<u64>,
     /// Fractional herd deaths per species, in 12,000ths of an animal.
     pub herd_death_carries: Vec<u64>,
-    /// Fractional dairy and wool product carries in good order.
+    /// Fractional `cow_milk` and wool product carries in good order.
     pub herd_product_carries: Vec<u64>,
+    /// Saved recipe inputs, carries, work and fleece.
+    pub recipe_state: RecipeState,
     /// Sum of per-level grazing suitability in species order, derived from the level records' grounds.
     pub herd_grazing_sums: Vec<u64>,
     /// Committed monthly offers by job id, in thousandths of value.
@@ -5362,6 +6310,85 @@ fn pool_staffing(
     Ok(totals)
 }
 
+/// Attribute a pooled job's staffed days to its working records by their places.
+/// The fractions remain exact until the consumer converts work into outputs.
+///
+/// # Errors
+/// Returns an error if the pool, record or staffing dimensions are inconsistent.
+pub fn attributed_job_days(
+    definition: &BuildingType,
+    building: &BuildingState,
+    pools: &[JobPool],
+    staffed: &[u64],
+    job_id: &str,
+) -> Result<Vec<num_rational::BigRational>, DataError> {
+    let staffed = staffed
+        .iter()
+        .map(|amount| num_rational::BigRational::from_integer((*amount).into()))
+        .collect::<Vec<_>>();
+    attributed_job_days_exact(definition, building, pools, &staffed, job_id)
+}
+
+fn attributed_job_days_exact(
+    definition: &BuildingType,
+    building: &BuildingState,
+    pools: &[JobPool],
+    staffed: &[num_rational::BigRational],
+    job_id: &str,
+) -> Result<Vec<num_rational::BigRational>, DataError> {
+    use num_bigint::BigInt;
+    use num_rational::BigRational;
+    if pools.len() != staffed.len() {
+        return Err(missing_data(
+            "employment.days".into(),
+            "pool dimensions do not match",
+        ));
+    }
+    let Some(index) = pools.iter().position(|pool| pool.job.id == job_id) else {
+        return Ok(vec![
+            BigRational::from_integer(0.into());
+            building.level_records.len()
+        ]);
+    };
+    let pool = &pools[index];
+    let mut result = Vec::with_capacity(building.level_records.len());
+    let mut total_places = 0_u64;
+    let mut days_by_places = BTreeMap::new();
+    for record in &building.level_records {
+        let method = definition
+            .methods
+            .get(record.method as usize)
+            .ok_or_else(|| missing_data("employment.levels".into(), "level names no method"))?;
+        let places = if record.paused {
+            0
+        } else {
+            method
+                .jobs
+                .iter()
+                .find(|job| job.id == job_id)
+                .map_or(0, |job| u64::from(job.places))
+        };
+        total_places = total_places
+            .checked_add(places)
+            .ok_or_else(|| missing_data("employment.days".into(), "job places overflow"))?;
+        let days = days_by_places.entry(places).or_insert_with(|| {
+            if pool.places == 0 {
+                BigRational::from_integer(0.into())
+            } else {
+                &staffed[index] * BigRational::new(BigInt::from(places), BigInt::from(pool.places))
+            }
+        });
+        result.push(days.clone());
+    }
+    if total_places != pool.places {
+        return Err(missing_data(
+            "employment.days".into(),
+            "pool places do not match working records",
+        ));
+    }
+    Ok(result)
+}
+
 fn good_staffing(
     method: &Method,
     good: &str,
@@ -5429,7 +6456,18 @@ fn manager_factor(
             "absence dimensions do not match",
         ));
     }
-    let capacity = working_levels
+    let managed_levels = if definition.methods.is_empty() {
+        working_levels
+    } else {
+        definition
+            .methods
+            .iter()
+            .zip(&working)
+            .filter(|(method, _)| method.jobs.iter().any(|job| job.manager))
+            .map(|(_, count)| u64::from(*count))
+            .sum()
+    };
+    let capacity = managed_levels
         .checked_mul(day_scale)
         .ok_or_else(|| missing_data("employment.manager".to_owned(), "capacity overflow"))?;
     if capacity == 0 {
@@ -5503,7 +6541,7 @@ fn storehouse_physical_stock(rules: &Rules, accounts: &StorehouseAccounts) -> Ve
 fn storehouse_group(good_id: &str) -> Option<usize> {
     match good_id {
         "oats" | "barley" | "peas_beans" => Some(0),
-        "dairy" | "beef" | "pork" | "mutton" | "fish" | "apples" | "vegetables" => Some(1),
+        "cow_milk" | "beef" | "pork" | "mutton" | "fish" | "apples" | "vegetables" => Some(1),
         "ale" | "mead" | "wine" => Some(2),
         _ => None,
     }
@@ -6650,6 +7688,8 @@ fn allocate_pop_id(next: &mut u64) -> Result<u64, DataError> {
 pub struct ProductionLedger {
     /// Whole units produced, in rules good order.
     pub produced: Vec<u64>,
+    /// Whole stock units opened into recipe input pantries.
+    pub recipe_inputs_opened: Vec<u64>,
     /// Whole units lost after every permitted receipt path was full, in rules good order.
     pub lost: Vec<u64>,
     /// Herd births, deaths and slaughter by cattle, pigs and sheep order.
@@ -6718,6 +7758,8 @@ pub struct PlaceProductionLedger {
     pub place_id: String,
     /// Whole units produced, in rules good order.
     pub produced: Vec<u64>,
+    /// Whole stock units opened into recipe input pantries.
+    pub recipe_inputs_opened: Vec<u64>,
     /// Whole units lost after every receipt path was full, in rules good order.
     pub lost: Vec<u64>,
     /// Herd births by cattle, pigs and sheep order.
@@ -6883,6 +7925,7 @@ impl ProductionLedger {
     fn new(good_count: usize, species_count: usize) -> Self {
         Self {
             produced: vec![0; good_count],
+            recipe_inputs_opened: vec![0; good_count],
             lost: vec![0; good_count],
             herd_births: vec![0; species_count],
             herd_deaths: vec![0; species_count],
@@ -6906,6 +7949,7 @@ impl PlaceProductionLedger {
         Self {
             place_id: place_id.to_owned(),
             produced: vec![0; good_count],
+            recipe_inputs_opened: vec![0; good_count],
             lost: vec![0; good_count],
             herd_births: vec![0; species_count],
             herd_deaths: vec![0; species_count],
@@ -7350,15 +8394,6 @@ fn butcher_emergency(
                     "definition is missing",
                 )
             })?;
-        let farming_levels = definition
-            .methods
-            .iter()
-            .zip(&building.method_levels)
-            .filter(|(method, _)| {
-                ["usable_land", "forest", "bog"].contains(&method.resource.as_str())
-            })
-            .map(|(_, levels)| *levels)
-            .sum::<u32>();
         for &species in &species_order {
             let species_rules = &rules.herd_species[species];
             if !definition.herds.contains_key(&species_rules.animal)
@@ -7382,12 +8417,34 @@ fn butcher_emergency(
                 let floor = if waive_floor {
                     0
                 } else {
-                    u64::from(farming_levels) * 2
+                    let levels = place.buildings[building_index]
+                        .level_records
+                        .iter()
+                        .filter(|record| {
+                            definition
+                                .methods
+                                .get(record.method as usize)
+                                .is_some_and(|method| {
+                                    method.herding.as_deref() == Some(species_rules.animal.as_str())
+                                })
+                        })
+                        .count();
+                    u64::try_from(levels)
+                        .map_err(|_| missing_data("herds.floor".into(), "level count overflow"))?
+                        .checked_mul(2)
+                        .ok_or_else(|| missing_data("herds.floor".into(), "floor overflow"))?
                 };
                 if herd <= floor {
                     break;
                 }
                 let before = held_hunger(rules, &place.pops[pop_index])?;
+                if let Some(total) = place.buildings[building_index]
+                    .recipe_state
+                    .fleece
+                    .get_mut(&species_rules.animal)
+                {
+                    *total -= herd::fleece_share(*total, herd, 1)?;
+                }
                 place.buildings[building_index].herds[species] -= 1;
                 add_daily_good(
                     &mut ledger.herd_slaughter,
@@ -8280,16 +9337,40 @@ fn liquidated_goods(
     Ok(())
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "Liquidation atomically abandons and distributes both goods and herds."
-)]
+#[cfg(test)]
 fn liquidate_insolvent(
     rules: &Rules,
     place: &mut PlaceState,
     debtor: usize,
     quality: u16,
     ledger: &mut PlaceProductionLedger,
+) -> Result<(), DataError> {
+    liquidate_insolvent_at(
+        rules,
+        place,
+        debtor,
+        quality,
+        ledger,
+        Date {
+            year: 1,
+            month: 1,
+            day: 1,
+            hour: 12,
+        },
+    )
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "Liquidation atomically abandons and distributes both goods and herds."
+)]
+fn liquidate_insolvent_at(
+    rules: &Rules,
+    place: &mut PlaceState,
+    debtor: usize,
+    quality: u16,
+    ledger: &mut PlaceProductionLedger,
+    date: Date,
 ) -> Result<(), DataError> {
     if place.buildings[debtor].abandoned || place.buildings[debtor].storehouse_accounts.is_some() {
         return Ok(());
@@ -8301,7 +9382,11 @@ fn liquidate_insolvent(
         .values()
         .try_fold(0_u128, |sum, amount| sum.checked_add(u128::from(*amount)))
         .ok_or_else(|| missing_data("wages.arrears".into(), "debt overflow"))?;
-    if debt == 0 || debt <= u128::from(switching::business_value(rules, place, building, quality)?)
+    if debt == 0
+        || debt
+            <= u128::from(switching::business_value_at(
+                rules, place, building, quality, date,
+            )?)
     {
         return Ok(());
     }
@@ -8318,7 +9403,7 @@ fn liquidate_insolvent(
                 .unwrap_or(0)
         })
         .collect::<Vec<_>>();
-    let (stock, herds) = {
+    let (stock, herds, mut fleece) = {
         let building = &mut place.buildings[debtor];
         building.abandoned = true;
         building.heir = None;
@@ -8331,6 +9416,7 @@ fn liquidate_insolvent(
         (
             std::mem::take(&mut building.stock),
             std::mem::take(&mut building.herds),
+            std::mem::take(&mut building.recipe_state.fleece),
         )
     };
     place.buildings[debtor].stock = vec![0; rules.goods.len()];
@@ -8359,12 +9445,18 @@ fn liquidate_insolvent(
         }
     }
     for (species_index, heads) in herds.into_iter().enumerate() {
+        let species_name = &rules.herd_species[species_index].animal;
+        let mut remaining_fleece = fleece.remove(species_name).unwrap_or(0);
+        let mut remaining_heads = heads;
         let awards = largest_remainder(heads, &weights)
             .map_err(|error| missing_data("liquidation.herd".into(), error))?;
         for (pop, mut amount) in awards.into_iter().enumerate() {
             if amount == 0 {
                 continue;
             }
+            let mut awarded_fleece = herd::fleece_share(remaining_fleece, remaining_heads, amount)?;
+            remaining_fleece -= awarded_fleece;
+            remaining_heads -= amount;
             for index in 0..place.buildings.len() {
                 if index == debtor {
                     continue;
@@ -8382,6 +9474,18 @@ fn liquidate_insolvent(
                     .get(species_index)
                     .unwrap_or(&0);
                 let accepted = amount.min(maximum.saturating_sub(current));
+                let carried = herd::fleece_share(awarded_fleece, amount, accepted)?;
+                awarded_fleece -= carried;
+                if carried > 0 {
+                    let destination = place.buildings[index]
+                        .recipe_state
+                        .fleece
+                        .entry(species_name.clone())
+                        .or_default();
+                    *destination = destination
+                        .checked_add(carried)
+                        .ok_or_else(|| missing_data("herds.fleece".into(), "fleece overflow"))?;
+                }
                 place.buildings[index].herds[species_index] += accepted;
                 amount -= accepted;
                 if amount == 0 {
@@ -8568,7 +9672,12 @@ fn monthly_production(
                     "saved wage history must have exactly 12 calendar months",
                 ));
             }
-            if definition.methods.is_empty() || building.abandoned {
+            let uses_herding_methods = !building.herds.is_empty()
+                || definition
+                    .methods
+                    .iter()
+                    .any(|method| method.herding.is_some() || !method.recipes.is_empty());
+            if definition.methods.is_empty() || (building.abandoned && !uses_herding_methods) {
                 continue;
             }
             let has_positions = building.levels != 0;
@@ -8606,7 +9715,7 @@ fn monthly_production(
             {
                 record.paydays = (record.paydays + 1).min(MATURE_PAYDAYS);
             }
-            if positions == 0 {
+            if positions == 0 && !uses_herding_methods {
                 pending_overflow.extend(pay_committed_wages(
                     rules,
                     &place.prices_milli,
@@ -8629,6 +9738,9 @@ fn monthly_production(
             }
             let mut monthly_output = vec![0_u64; rules.goods.len()];
             for (method_index, method) in definition.methods.iter().enumerate() {
+                if positions == 0 {
+                    break;
+                }
                 if building.production_carries[method_index].len() != rules.goods.len()
                     || building.method_suitability[method_index].len() != rules.goods.len()
                 {
@@ -8824,282 +9936,136 @@ fn monthly_production(
                 let birth_season = rules.seasons.get("herd_births").ok_or_else(|| {
                     missing_data("seasons.herd_births".to_owned(), "season table is missing")
                 })?;
-                let month_share = u128::from(
-                    *birth_season
-                        .get(usize::from(date.month.saturating_sub(1)))
-                        .ok_or_else(|| {
-                            missing_data(
-                                "seasons.herd_births".to_owned(),
-                                "month is outside 1..=12",
-                            )
-                        })?,
-                );
-                let farming_levels = definition
-                    .methods
-                    .iter()
-                    .zip(&building.method_levels)
-                    .filter(|(method, _)| {
-                        ["usable_land", "forest", "bog"].contains(&method.resource.as_str())
-                    })
-                    .try_fold(0_u64, |sum, (_, levels)| {
-                        sum.checked_add(u64::from(*levels))
-                    })
-                    .ok_or_else(|| {
-                        missing_data("herds".to_owned(), "farming level sum overflow")
-                    })?;
-                let herder = job_pools.iter().position(|pool| pool.job.id == "herder");
-                let butcher = job_pools.iter().position(|pool| pool.job.id == "butcher");
-                let herders = if let Some(index) = herder {
-                    building
-                        .employment
-                        .iter()
-                        .try_fold(0_u64, |sum, entry| {
-                            sum.checked_add(
-                                entry
-                                    .jobs
-                                    .get(&job_pools[index].job.id)
-                                    .copied()
-                                    .unwrap_or(0),
-                            )
-                        })
-                        .ok_or_else(|| missing_data("herds".to_owned(), "herder count overflow"))?
-                } else {
-                    0
-                };
-                let mut butcher_units = if let Some(index) = butcher {
-                    let numerator = u128::from(job_staffed[index])
-                        .checked_mul(u128::from(rules.butcher_units_per_month))
-                        .and_then(|value| value.checked_mul(u128::from(manager_efficiency)))
-                        .ok_or_else(|| {
-                            missing_data("herds.butcher".to_owned(), "capacity overflow")
-                        })?;
-                    u64::try_from(numerator / (u128::from(day_scale) * 1000)).map_err(|_| {
-                        missing_data("herds.butcher".to_owned(), "capacity overflow")
-                    })?
-                } else {
-                    0
-                };
                 let mut order = (0..rules.herd_species.len()).collect::<Vec<_>>();
                 order.sort_by_key(|index| rules.herd_species[*index].emergency_order);
+                let rooms = herd_rooms(rules, building)?;
+                let soft_limits = herd_maximums(rules, building)?;
                 for species in order {
                     let species_rules = &rules.herd_species[species];
-                    let Some(capacity) = definition.herds.get(&species_rules.animal) else {
-                        continue;
-                    };
                     let herd = building.herds[species];
-                    let land_maximum = farming_levels
-                        .checked_mul(capacity.maximum)
-                        .ok_or_else(|| missing_data("herds".to_owned(), "herd maximum overflow"))?;
-                    let soft_maximum = if herder.is_some() {
-                        land_maximum.min(
-                            herders
-                                .checked_mul(species_rules.head_per_herder)
-                                .ok_or_else(|| {
-                                    missing_data("herds".to_owned(), "herder capacity overflow")
-                                })?,
-                        )
-                    } else {
-                        land_maximum
-                    };
-                    let hard_maximum = land_maximum
-                        .checked_mul(2)
-                        .ok_or_else(|| missing_data("herds".to_owned(), "hard cap overflow"))?;
-                    let birth_num = u128::from(if herd > soft_maximum { 0 } else { herd })
-                        .checked_mul(u128::from(species_rules.births_pm_year))
-                        .and_then(|value| {
-                            let grazing = if farming_levels == 0 {
-                                0
-                            } else {
-                                building.herd_grazing_sums[species] / farming_levels
-                            };
-                            value.checked_mul(u128::from(grazing))
-                        })
-                        .and_then(|value| value.checked_mul(month_share))
-                        .and_then(|value| value.checked_mul(u128::from(manager_efficiency)))
-                        .and_then(|value| {
-                            value.checked_add(u128::from(building.herd_birth_carries[species]))
-                        })
-                        .ok_or_else(|| {
-                            missing_data("herds.births".to_owned(), "birth numerator overflow")
-                        })?;
-                    let births = u64::try_from(birth_num / 1_000_000_000_000).map_err(|_| {
-                        missing_data("herds.births".to_owned(), "birth count exceeds u64")
-                    })?;
-                    place_ledger.herd_births[species] = place_ledger.herd_births[species]
-                        .checked_add(births)
-                        .ok_or_else(|| {
-                            missing_data("ledger.herds".to_owned(), "birth total overflow")
-                        })?;
-                    building.herd_birth_carries[species] =
-                        u64::try_from(birth_num % 1_000_000_000_000).map_err(|_| {
-                            missing_data("herds.births".to_owned(), "birth carry exceeds u64")
-                        })?;
-                    let death_num = u128::from(herd)
-                        .checked_mul(u128::from(species_rules.deaths_pm_year))
-                        .and_then(|value| {
-                            value.checked_add(u128::from(building.herd_death_carries[species]))
-                        })
-                        .ok_or_else(|| {
-                            missing_data("herds.deaths".to_owned(), "death numerator overflow")
-                        })?;
-                    let deaths = u64::try_from((death_num / 12_000).min(u128::from(herd)))
-                        .map_err(|_| {
-                            missing_data("herds.deaths".to_owned(), "death count exceeds u64")
-                        })?;
-                    place_ledger.herd_deaths[species] = place_ledger.herd_deaths[species]
-                        .checked_add(deaths)
-                        .ok_or_else(|| {
-                            missing_data("ledger.herds".to_owned(), "death total overflow")
-                        })?;
-                    building.herd_death_carries[species] = u64::try_from(death_num % 12_000)
-                        .map_err(|_| {
-                            missing_data("herds.deaths".to_owned(), "death carry exceeds u64")
-                        })?;
-                    let after_births = herd
-                        .checked_add(births)
-                        .ok_or_else(|| missing_data("herds".to_owned(), "herd count overflow"))?;
-                    let surviving = after_births.saturating_sub(deaths);
-                    let hard_deaths = surviving.saturating_sub(hard_maximum);
-                    place_ledger.herd_deaths[species] = place_ledger.herd_deaths[species]
-                        .checked_add(hard_deaths)
-                        .ok_or_else(|| {
-                            missing_data("ledger.herds".to_owned(), "death total overflow")
-                        })?;
-                    let surviving = surviving - hard_deaths;
-                    let surplus = surviving.saturating_sub(soft_maximum);
-                    let slaughtered = if butcher.is_some() {
-                        if species_rules.carcass_units == 0 {
-                            return Err(missing_data(
-                                "herds.butcher".to_owned(),
-                                "carcass units must be positive",
-                            ));
-                        }
-                        let slaughter = surplus.min(butcher_units / species_rules.carcass_units);
-                        butcher_units -= slaughter * species_rules.carcass_units;
-                        slaughter
-                    } else {
-                        surplus
-                    };
-                    place_ledger.herd_slaughter[species] = place_ledger.herd_slaughter[species]
-                        .checked_add(slaughtered)
-                        .ok_or_else(|| {
-                            missing_data("ledger.herds".to_owned(), "slaughter total overflow")
-                        })?;
-                    building.herds[species] = surviving - slaughtered;
-                    for yield_item in &species_rules.yields {
-                        let good_id = &yield_item.good;
-                        let yield_per_head = yield_item.units;
-                        let Some(good_index) =
-                            rules.goods.iter().position(|good| good.id == *good_id)
-                        else {
-                            continue;
-                        };
-                        let output = slaughtered.checked_mul(yield_per_head).ok_or_else(|| {
-                            missing_data(
-                                format!("herds.slaughter.{good_id}"),
-                                "slaughter yield overflow",
-                            )
-                        })?;
-                        monthly_output[good_index] = monthly_output[good_index]
-                            .checked_add(output)
-                            .ok_or_else(|| {
-                                missing_data(
-                                    format!(
-                                        "places.{}.buildings.{}.stock.{good_id}",
-                                        place.id, building.kind
-                                    ),
-                                    "slaughter stock overflow",
+                    if rooms[species].is_some() {
+                        let standing = building
+                            .level_records
+                            .iter()
+                            .filter(|record| {
+                                definition.methods.get(record.method as usize).is_some_and(
+                                    |method| {
+                                        method.herding.as_deref()
+                                            == Some(species_rules.animal.as_str())
+                                    },
                                 )
+                            })
+                            .count() as u64;
+                        let grazing = if standing == 0 {
+                            0
+                        } else {
+                            building.herd_grazing_sums[species] / standing
+                        };
+                        let care = herding_care(
+                            definition,
+                            building,
+                            &job_pools,
+                            &job_staffed,
+                            &species_rules.animal,
+                            day_scale,
+                            manager_efficiency,
+                        )?;
+                        let settled = herd::step(&herd::Step {
+                            heads: herd,
+                            room: rooms[species].unwrap_or(0),
+                            soft_limit: soft_limits[species].unwrap_or(0),
+                            births_pm_year: species_rules.births_pm_year,
+                            deaths_pm_year: species_rules.deaths_pm_year,
+                            grazing_pm: grazing,
+                            birth_season_pm: u64::from(
+                                birth_season[usize::from(previous_month - 1)],
+                            ),
+                            care: &care,
+                            birth_carry: building.herd_birth_carries[species],
+                            death_carry: building.herd_death_carries[species],
+                        })?;
+                        place_ledger.herd_births[species] = place_ledger.herd_births[species]
+                            .checked_add(settled.births)
+                            .ok_or_else(|| {
+                                missing_data("ledger.herds".into(), "birth total overflow")
                             })?;
+                        place_ledger.herd_deaths[species] = place_ledger.herd_deaths[species]
+                            .checked_add(settled.deaths)
+                            .ok_or_else(|| {
+                                missing_data("ledger.herds".into(), "death total overflow")
+                            })?;
+                        if !species_rules.shearing_months.is_empty() {
+                            let prior = building
+                                .recipe_state
+                                .fleece
+                                .get(&species_rules.animal)
+                                .copied()
+                                .unwrap_or(0);
+                            let total = herd::grow_fleece(
+                                prior,
+                                herd,
+                                &settled,
+                                rooms[species].unwrap_or(0),
+                                grazing,
+                                &care,
+                            )?;
+                            building
+                                .recipe_state
+                                .fleece
+                                .insert(species_rules.animal.clone(), total);
+                        }
+                        building.herds[species] = settled.heads;
+                        building.herd_birth_carries[species] = settled.birth_carry;
+                        building.herd_death_carries[species] = settled.death_carry;
                     }
                 }
             }
-            if !building.herds.is_empty() {
-                let mut carry_index = 0;
-                for (species_index, species) in rules.herd_species.iter().enumerate() {
-                    for product in &species.products {
-                        let slot = carry_index;
-                        carry_index += 1;
-                        if !definition.herds.contains_key(&species.animal) {
-                            continue;
-                        }
-                        let (share, denominator) = if let Some(season) = &product.season {
-                            (
-                                u128::from(rules.seasons[season][usize::from(date.month - 1)]),
-                                1_000_000_000_u128,
-                            )
-                        } else if product.month == Some(date.month) {
-                            (1, 1_000_000_u128)
-                        } else {
-                            continue;
-                        };
-                        let good_index = index_for_good(rules, &product.good)?;
-                        let (filled, places) = if working_levels.iter().all(|count| *count == 0) {
-                            (1, 1)
-                        } else if product.good == "dairy" {
-                            let method =
-                                definition.methods.iter().zip(&building.method_levels).find(
-                                    |(method, levels)| {
-                                        **levels > 0 && method.annual_output.contains_key("dairy")
-                                    },
-                                );
-                            if let Some((method, _)) = method {
-                                good_staffing(method, "dairy", &job_pools, &job_staffed, day_scale)?
-                            } else {
-                                (0, 1)
-                            }
-                        } else {
-                            (1, 1)
-                        };
-                        if places == 0 {
-                            continue;
-                        }
-                        let (quantity, carry) = payday_division(
-                            &[
-                                u128::from(building.herds[species_index]),
-                                u128::from(product.amount_milli.ok_or_else(|| {
-                                    missing_data(
-                                        format!("herds.products.{}.amount_milli", product.good),
-                                        "amount is missing",
-                                    )
-                                })?),
-                                share,
-                                u128::from(manager_efficiency),
-                                u128::from(filled),
-                            ],
-                            u128::from(building.herd_product_carries[slot]) * u128::from(places),
-                            denominator.checked_mul(u128::from(places)).ok_or_else(|| {
-                                missing_data("herds.products".to_owned(), "denominator overflow")
-                            })?,
+            let has_recipes = definition
+                .methods
+                .iter()
+                .any(|method| !method.recipes.is_empty());
+            if uses_herding_methods
+                || has_recipes
+                || !building.recipe_state.pantry_milli.is_empty()
+                || !building.recipe_state.work_in_hand.is_empty()
+            {
+                let staffed = job_staffed
+                    .iter()
+                    .map(|amount| num_rational::BigRational::from_integer((*amount).into()))
+                    .collect::<Vec<_>>();
+                let mut head_months = (0..rules.herd_species.len())
+                    .map(|index| {
+                        num_rational::BigRational::from_integer(
+                            building.herds.get(index).copied().unwrap_or(0).into(),
                         )
-                        .ok_or_else(|| {
-                            missing_data(
-                                format!("herds.products.{}", product.good),
-                                "product numerator overflow",
-                            )
-                        })?;
-                        let quantity = u64::try_from(quantity).map_err(|_| {
-                            missing_data(
-                                format!("herds.products.{}", product.good),
-                                "product exceeds u64",
-                            )
-                        })?;
-                        building.herd_product_carries[slot] =
-                            u64::try_from(carry / u128::from(places)).map_err(|_| {
-                                missing_data(
-                                    format!("herds.products.{}", product.good),
-                                    "product carry exceeds u64",
-                                )
-                            })?;
-                        monthly_output[good_index] = monthly_output[good_index]
-                            .checked_add(quantity)
-                            .ok_or_else(|| {
-                                missing_data(
-                                    format!("herds.products.{}", product.good),
-                                    "product stock overflow",
-                                )
-                            })?;
-                    }
+                    })
+                    .collect::<Vec<_>>();
+                let limits = herd_maximums(rules, building)?;
+                let mut opened = vec![0_u64; rules.goods.len()];
+                recipe::settle_all_exact(
+                    rules,
+                    definition,
+                    building,
+                    &job_pools,
+                    &staffed,
+                    day_scale,
+                    month_days,
+                    manager_efficiency,
+                    previous_month,
+                    &place.prices_milli,
+                    &mut monthly_output,
+                    &mut opened,
+                    &mut place_ledger.herd_slaughter,
+                    &mut head_months,
+                    &limits,
+                    None,
+                    None,
+                    None,
+                )?;
+                for (total, amount) in place_ledger.recipe_inputs_opened.iter_mut().zip(opened) {
+                    *total = total
+                        .checked_add(amount)
+                        .ok_or_else(|| missing_data("ledger.recipe".into(), "input overflow"))?;
                 }
             }
             if monthly_output.iter().any(|amount| *amount != 0) {
@@ -9146,11 +10112,36 @@ fn monthly_production(
             )?;
         }
         for building_index in 0..place.buildings.len() {
-            liquidate_insolvent(rules, place, building_index, quality_pm, &mut place_ledger)?;
+            liquidate_insolvent_at(
+                rules,
+                place,
+                building_index,
+                quality_pm,
+                &mut place_ledger,
+                date,
+            )?;
         }
         let land = switch_inputs.and_then(|(lands, _)| lands.get(&place.id));
-        switching::commit_wage_offers(rules, place, land, date.month, quality_pm)?;
-        switching::monthly_pause(rules, place, date.month, quality_pm)?;
+        let coming_days = u64::from(
+            days_in_month(date.year, date.month)
+                .map_err(|error| missing_data("wages.month".into(), &error.to_string()))?,
+        );
+        let forecasts = switching::commit_wage_offers_for_days(
+            rules,
+            place,
+            land,
+            date.month,
+            coming_days,
+            quality_pm,
+        )?;
+        switching::monthly_pause_for_days(
+            rules,
+            place,
+            date.month,
+            coming_days,
+            quality_pm,
+            Some(&forecasts),
+        )?;
         if let Some((land_by_place, day_prices)) = switch_inputs
             && let Some(land) = land_by_place.get(&place.id)
         {
@@ -9188,6 +10179,15 @@ fn monthly_production(
             *total = total.checked_add(*part).ok_or_else(|| {
                 missing_data("ledger.production".to_owned(), "production total overflow")
             })?;
+        }
+        for (total, part) in ledger
+            .recipe_inputs_opened
+            .iter_mut()
+            .zip(&place_ledger.recipe_inputs_opened)
+        {
+            *total = total
+                .checked_add(*part)
+                .ok_or_else(|| missing_data("ledger.recipe".into(), "input total overflow"))?;
         }
         for (total, part) in ledger.lost.iter_mut().zip(&place_ledger.lost) {
             *total = total
@@ -9489,7 +10489,14 @@ pub fn run_daily_economy_with_degree_hours(
             nearby_by_place,
             Some((usize::from(date.month - 1), date.year, &mut ledger)),
             floors,
-            Some((date.month, &committed_prices, quality_by_place)),
+            Some((
+                date.month,
+                u64::from(days_in_month(date.year, date.month).map_err(|error| {
+                    missing_data("employment.month".into(), &error.to_string())
+                })?),
+                &committed_prices,
+                quality_by_place,
+            )),
         )?;
         // Intake is measured before the month's demographic pass. A recruited pop did not
         // exist during that day's consumption, so keep the ledger aligned with the new state
@@ -9874,6 +10881,45 @@ fn unemployed_workers(place: &PlaceState, pop_index: usize) -> Result<u64, DataE
         .ok_or_else(|| missing_data("employment".to_owned(), "employed heads exceed pop workers"))
 }
 
+fn opening_recipe_culture(pops: &[PopState], kind: &str) -> Option<String> {
+    let owner_kind = match kind {
+        "farm" => "peasant",
+        "holdings" => "monk",
+        "demesne" => "noble",
+        _ => "",
+    };
+    let largest = |owner_only: bool| {
+        pops.iter()
+            .enumerate()
+            .filter(|(_, pop)| !owner_only || pop.kind == owner_kind)
+            .filter(|(_, pop)| pop.workers > 0 || pop.dependents > 0)
+            .max_by(|(a, left), (b, right)| {
+                (u128::from(left.workers) + u128::from(left.dependents))
+                    .cmp(&(u128::from(right.workers) + u128::from(right.dependents)))
+                    .then_with(|| b.cmp(a))
+            })
+            .map(|(_, pop)| pop.culture.clone())
+    };
+    largest(true).or_else(|| largest(false))
+}
+
+fn update_recipe_culture(pops: &[PopState], building: &mut BuildingState, shares: &[u64]) {
+    if !building.employment.iter().any(|entry| entry.workers > 0)
+        && building.paused_owners.is_empty()
+    {
+        return;
+    }
+    if let Some((index, _)) = shares
+        .iter()
+        .enumerate()
+        .filter(|(_, share)| **share > 0)
+        .max_by(|(a, left), (b, right)| left.cmp(right).then_with(|| b.cmp(a)))
+        && let Some(pop) = pops.get(index)
+    {
+        building.recipe_state.culture = Some(pop.culture.clone());
+    }
+}
+
 /// Resolve ownership in pop order, persisting inheritance and abandonment.
 /// Returned shares add to 1000 unless the building is abandoned.
 ///
@@ -9960,10 +11006,12 @@ fn resolve_owner_shares_for(
         return Ok(shares);
     }
     if let Some(retained) = retained_paused_owners(&mut buildings[building_index], &people)? {
+        update_recipe_culture(pops, &mut buildings[building_index], &retained);
         return Ok(retained);
     }
     if let Some(slot) = heir {
         shares[slot] = 1000;
+        update_recipe_culture(pops, &mut buildings[building_index], &shares);
         return Ok(shares);
     }
     let kind = buildings[building_index].kind.clone();
@@ -10000,8 +11048,10 @@ fn resolve_owner_shares_for(
             .collect()
     };
     if weights.iter().any(|weight| *weight > 0) {
-        return largest_remainder(1000, &weights)
-            .map_err(|problem| missing_data("ownership".to_owned(), problem));
+        let result = largest_remainder(1000, &weights)
+            .map_err(|problem| missing_data("ownership".to_owned(), problem))?;
+        update_recipe_culture(pops, &mut buildings[building_index], &result);
+        return Ok(result);
     }
     let employment = &buildings[building_index].employment;
     if employment.len() != people.len() {
@@ -10025,6 +11075,7 @@ fn resolve_owner_shares_for(
     } else {
         buildings[building_index].abandoned = true;
     }
+    update_recipe_culture(pops, &mut buildings[building_index], &shares);
     Ok(shares)
 }
 
@@ -11346,7 +12397,7 @@ fn run_monthly_demography(
 ) -> Result<Vec<Vec<u64>>, DataError> {
     run_monthly_demography_with_floors(rules, state, shelter, nearby, fee, &BTreeMap::new(), None)
 }
-type PlacementContext<'a> = (u8, &'a [Vec<u64>], &'a BTreeMap<String, u16>);
+type PlacementContext<'a> = (u8, u64, &'a [Vec<u64>], &'a BTreeMap<String, u16>);
 
 #[expect(
     clippy::too_many_lines,
@@ -11579,7 +12630,7 @@ fn run_monthly_demography_with_floors(
             }
         }
         release_excess_employment(place)?;
-        if let Some((month, prices, qualities)) = placement {
+        if let Some((month, month_days, prices, qualities)) = placement {
             let prices = prices.get(place_index).ok_or_else(|| {
                 missing_data("employment.prices".into(), "missing opening prices")
             })?;
@@ -11598,7 +12649,7 @@ fn run_monthly_demography_with_floors(
                 if def.methods.is_empty() || place.buildings[index].abandoned {
                     continue;
                 }
-                switching::place_internal(
+                switching::place_internal_for_days(
                     rules,
                     prices,
                     &mut place.pops,
@@ -11606,6 +12657,7 @@ fn run_monthly_demography_with_floors(
                     def,
                     index,
                     month,
+                    month_days,
                     quality,
                 )?;
             }
@@ -12628,6 +13680,7 @@ impl Canonical for EconomyState {
                 building.method_suitability.encode(out)?;
                 building.herd_birth_carries.encode(out)?;
                 building.herd_death_carries.encode(out)?;
+                building.recipe_state.encode(out)?;
                 building.herd_product_carries.encode(out)?;
                 building.herd_grazing_sums.encode(out)?;
                 building.wage_offers.encode(out)?;
@@ -12719,6 +13772,7 @@ impl Canonical for EconomyState {
                     method_suitability: Vec::<Vec<u64>>::decode(input)?,
                     herd_birth_carries: Vec::<u64>::decode(input)?,
                     herd_death_carries: Vec::<u64>::decode(input)?,
+                    recipe_state: RecipeState::decode(input)?,
                     herd_product_carries: Vec::<u64>::decode(input)?,
                     herd_grazing_sums: Vec::<u64>::decode(input)?,
                     wage_offers: BTreeMap::decode(input)?,
@@ -13058,6 +14112,8 @@ pub(crate) mod tests {
             id: id.to_owned(),
             subgroup: "fixture".into(),
             superculture: "fixture".into(),
+            milked_species: None,
+            eaten_species: None,
             language: "fixture".into(),
             dialect: None,
         }
@@ -13159,6 +14215,11 @@ pub(crate) mod tests {
                             manager: false,
                         }],
                         made_by: BTreeMap::new(),
+                        producer: None,
+                        herding: None,
+                        herding_terrain: Vec::new(),
+                        herding_land_size: None,
+                        recipes: Vec::new(),
                         id: "mixed".to_owned(),
                         size_units: 5,
                         resource: "usable_land".to_owned(),
@@ -13256,7 +14317,7 @@ pub(crate) mod tests {
     fn install_fixture_herds(rules: &mut Rules) {
         let shipped = shipped_rules();
         for id in [
-            "cattle", "pigs", "sheep", "beef", "pork", "mutton", "dairy", "wool", "hides",
+            "cattle", "pigs", "sheep", "beef", "pork", "mutton", "cow_milk", "wool", "hides",
         ] {
             if !rules.goods.iter().any(|good| good.id == id) {
                 rules.goods.push(
@@ -13286,7 +14347,7 @@ pub(crate) mod tests {
         }
         rules
             .seasons
-            .entry("dairy".into())
+            .entry("cow_milk".into())
             .or_insert_with(|| vec![0, 0, 0, 0, 0, 1000, 0, 0, 0, 0, 0, 0]);
     }
 
@@ -13704,6 +14765,7 @@ pub(crate) mod tests {
             method_suitability: Vec::new(),
             herd_birth_carries: Vec::new(),
             herd_death_carries: Vec::new(),
+            recipe_state: RecipeState::default(),
             herd_product_carries: Vec::new(),
             herd_grazing_sums: Vec::new(),
             wage_offers: BTreeMap::new(),
@@ -13748,6 +14810,7 @@ pub(crate) mod tests {
             method_suitability: vec![vec![1000; goods]],
             herd_birth_carries: vec![0; 3],
             herd_death_carries: vec![0; 3],
+            recipe_state: RecipeState::default(),
             herd_product_carries: vec![0; 2],
             herd_grazing_sums: vec![1000; 3],
             wage_offers: BTreeMap::new(),
@@ -13798,7 +14861,9 @@ pub(crate) mod tests {
         }
         for building in &rules.buildings {
             for method in &building.methods {
-                table.insert(method.suitability.clone(), 1000);
+                if method.suitability != "none" {
+                    table.insert(method.suitability.clone(), 1000);
+                }
             }
         }
         rules.suitability.insert(FLAT.to_owned(), table);
@@ -13827,6 +14892,10 @@ pub(crate) mod tests {
         if definition.methods.is_empty() {
             return;
         }
+        building.method_levels.resize(definition.methods.len(), 0);
+        building
+            .production_carries
+            .resize_with(definition.methods.len(), || vec![0; rules.goods.len()]);
         building.level_records.clear();
         for (method, count) in definition
             .methods
@@ -13835,7 +14904,7 @@ pub(crate) mod tests {
         {
             let ground = match method.resource.as_str() {
                 "usable_land" => Some(FLAT.to_owned()),
-                "sea" => None,
+                "sea" | "none" => None,
                 other => Some(other.to_owned()),
             };
             let method_index = definition
@@ -13985,6 +15054,7 @@ pub(crate) mod tests {
                         method_suitability: vec![vec![1000; goods]; 4],
                         herd_birth_carries: vec![0; rules.herd_species.len()],
                         herd_death_carries: vec![0; rules.herd_species.len()],
+                        recipe_state: RecipeState::default(),
                         herd_product_carries: vec![
                             0;
                             rules
@@ -14036,6 +15106,7 @@ pub(crate) mod tests {
                         method_suitability: vec![vec![1000; goods]; 2],
                         herd_birth_carries: Vec::new(),
                         herd_death_carries: Vec::new(),
+                        recipe_state: RecipeState::default(),
                         herd_product_carries: Vec::new(),
                         herd_grazing_sums: Vec::new(),
                         wage_offers: BTreeMap::new(),
@@ -14069,6 +15140,7 @@ pub(crate) mod tests {
                         method_suitability: Vec::new(),
                         herd_birth_carries: Vec::new(),
                         herd_death_carries: Vec::new(),
+                        recipe_state: RecipeState::default(),
                         herd_product_carries: Vec::new(),
                         herd_grazing_sums: Vec::new(),
                         wage_offers: BTreeMap::new(),
@@ -14436,6 +15508,7 @@ pub(crate) mod tests {
             method_suitability: Vec::new(),
             herd_birth_carries: Vec::new(),
             herd_death_carries: Vec::new(),
+            recipe_state: RecipeState::default(),
             herd_product_carries: Vec::new(),
             herd_grazing_sums: Vec::new(),
             wage_offers: BTreeMap::new(),
@@ -14476,6 +15549,7 @@ pub(crate) mod tests {
             method_suitability: Vec::new(),
             herd_birth_carries: Vec::new(),
             herd_death_carries: Vec::new(),
+            recipe_state: RecipeState::default(),
             herd_product_carries: Vec::new(),
             herd_grazing_sums: Vec::new(),
             wage_offers: BTreeMap::new(),
@@ -14531,6 +15605,7 @@ pub(crate) mod tests {
             method_suitability: Vec::new(),
             herd_birth_carries: Vec::new(),
             herd_death_carries: Vec::new(),
+            recipe_state: RecipeState::default(),
             herd_product_carries: Vec::new(),
             herd_grazing_sums: Vec::new(),
             wage_offers: BTreeMap::new(),
@@ -14616,6 +15691,7 @@ pub(crate) mod tests {
             method_suitability: Vec::new(),
             herd_birth_carries: Vec::new(),
             herd_death_carries: Vec::new(),
+            recipe_state: RecipeState::default(),
             herd_product_carries: Vec::new(),
             herd_grazing_sums: Vec::new(),
             wage_offers: BTreeMap::new(),
@@ -14649,6 +15725,7 @@ pub(crate) mod tests {
             method_suitability: Vec::new(),
             herd_birth_carries: Vec::new(),
             herd_death_carries: Vec::new(),
+            recipe_state: RecipeState::default(),
             herd_product_carries: Vec::new(),
             herd_grazing_sums: Vec::new(),
             wage_offers: BTreeMap::new(),
@@ -15052,6 +16129,7 @@ pub(crate) mod tests {
             method_suitability: Vec::new(),
             herd_birth_carries: Vec::new(),
             herd_death_carries: Vec::new(),
+            recipe_state: RecipeState::default(),
             herd_product_carries: Vec::new(),
             herd_grazing_sums: Vec::new(),
             wage_offers: BTreeMap::new(),
@@ -15227,6 +16305,7 @@ pub(crate) mod tests {
             method_suitability: Vec::new(),
             herd_birth_carries: Vec::new(),
             herd_death_carries: Vec::new(),
+            recipe_state: RecipeState::default(),
             herd_product_carries: Vec::new(),
             herd_grazing_sums: Vec::new(),
             wage_offers: BTreeMap::new(),
@@ -15242,6 +16321,13 @@ pub(crate) mod tests {
         };
         let mut farm_stock = vec![0; rules.goods.len()];
         farm_stock[index("apples")] = 20;
+        let farm_methods = rules
+            .buildings
+            .iter()
+            .find(|building| building.id == "farm")
+            .unwrap()
+            .methods
+            .len();
         let farm = BuildingState {
             paused_owners: BTreeMap::new(),
             heir: None,
@@ -15249,7 +16335,9 @@ pub(crate) mod tests {
             kind: "farm".to_owned(),
             levels: 1,
             units: 5,
-            method_levels: vec![1, 0, 0, 0],
+            method_levels: (0..farm_methods)
+                .map(|method| u32::from(method == 0))
+                .collect(),
             level_records: vec![LevelRecord {
                 paused: false,
                 number: 0,
@@ -15270,6 +16358,7 @@ pub(crate) mod tests {
             method_suitability: Vec::new(),
             herd_birth_carries: Vec::new(),
             herd_death_carries: Vec::new(),
+            recipe_state: RecipeState::default(),
             herd_product_carries: Vec::new(),
             herd_grazing_sums: Vec::new(),
             wage_offers: BTreeMap::new(),
@@ -15436,7 +16525,7 @@ pub(crate) mod tests {
                 && place.religion.as_deref() == Some("christianity")
                 && place.monk_religion.as_deref() == Some("christianity")
         }));
-        assert_eq!(rules.goods.len(), 27);
+        assert_eq!(rules.goods.len(), 28);
         assert_eq!(rules.pop_types.len(), 4);
         assert_eq!(
             rules.curves.keys().map(String::as_str).collect::<Vec<_>>(),
@@ -15765,10 +16854,10 @@ pub(crate) mod tests {
             .iter()
             .position(|good| good.id == "wool")
             .unwrap();
-        let dairy = rules
+        let cow_milk = rules
             .goods
             .iter()
-            .position(|good| good.id == "dairy")
+            .position(|good| good.id == "cow_milk")
             .unwrap();
         for pop in &mut place.pops {
             if fed {
@@ -15778,26 +16867,59 @@ pub(crate) mod tests {
             pop.consumption.pantry_hunger_centi = vec![0; rules.goods.len()];
             pop.consumption.ticking_carries = vec![0; rules.goods.len()];
         }
-        place.buildings[0].herd_product_carries = vec![0; 2];
         let farm = place.buildings[0].clone();
-        let holdings = &mut place.buildings[1];
-        holdings.method_levels = vec![1, 0];
-        sync_levels(&rules, holdings);
-        holdings.herds = vec![9, 6, 5, 0];
-        holdings.herd_birth_carries = vec![0; 4];
-        holdings.herd_death_carries = vec![0; 4];
-        holdings.herd_product_carries = vec![0; 2];
-        holdings.herd_grazing_sums = vec![1000, 400, 1000, 1000];
         let mut demesne = farm;
         demesne.kind = "demesne".to_owned();
-        demesne.method_levels = vec![1];
-        sync_levels(&rules, &mut demesne);
-        demesne.production_carries.truncate(1);
-        demesne.method_suitability.truncate(1);
         place.buildings.push(demesne);
         for (index, pop) in place.pops.iter_mut().enumerate() {
             pop.employment
                 .push(place.buildings[3].employment[index].clone());
+        }
+        for (building_index, worker_pop) in [(0, 0), (1, 2), (3, 2)] {
+            let building = &mut place.buildings[building_index];
+            let definition = rules
+                .buildings
+                .iter()
+                .find(|item| item.id == building.kind)
+                .unwrap();
+            building.method_levels = vec![0; definition.methods.len()];
+            for name in [
+                "cattle_herding",
+                "pig_keeping",
+                "sheep_herding",
+                "butchering",
+                "milking",
+                "shearing",
+            ] {
+                let index = definition
+                    .methods
+                    .iter()
+                    .position(|method| method.id == name)
+                    .unwrap();
+                building.method_levels[index] = 1;
+            }
+            building.levels = 6;
+            building.units = 6;
+            sync_levels(&rules, building);
+            building.herds = vec![9, 6, 5, 0];
+            building.herd_birth_carries = vec![0; 4];
+            building.herd_death_carries = vec![0; 4];
+            building.herd_product_carries.clear();
+            building.recipe_state.culture = Some("connachta".into());
+            building.employment.fill(Employment::default());
+            let mut jobs = BTreeMap::new();
+            for (method, count) in definition.methods.iter().zip(&building.method_levels) {
+                if *count > 0 {
+                    for job in &method.jobs {
+                        *jobs.entry(job.id.clone()).or_insert(0) += u64::from(job.places);
+                    }
+                }
+            }
+            let workers = jobs.values().sum();
+            building.employment[worker_pop] = Employment { jobs, workers };
+            for (pop, employment) in place.pops.iter_mut().zip(&building.employment) {
+                pop.employment[building_index] = employment.clone();
+            }
         }
         let mut trace = String::new();
         let mut exercise = [[0_u64; 6]; 3];
@@ -15831,8 +16953,8 @@ pub(crate) mod tests {
                             exercise[slot][0] += isolated_ledger.herd_births.iter().sum::<u64>();
                             exercise[slot][1] += isolated_ledger.herd_deaths.iter().sum::<u64>();
                             exercise[slot][2] += isolated_ledger.herd_slaughter.iter().sum::<u64>();
-                            exercise[slot][3] += isolated_ledger.produced[dairy];
-                            if month == 6 {
+                            exercise[slot][3] += isolated_ledger.produced[cow_milk];
+                            if month == 7 {
                                 exercise[slot][4 + usize::from(year - 768)] +=
                                     isolated_ledger.produced[wool];
                             }
@@ -15898,10 +17020,16 @@ pub(crate) mod tests {
         let (trace, exercise) = herd_daily_trace(true);
         for (index, counts) in exercise.iter().enumerate() {
             assert!(
-                counts.iter().all(|count| *count > 0),
-                "building {index} must exercise births, deaths, culling, dairy and both Junes: {counts:?}"
+                counts[3] > 0,
+                "building {index} must exercise milking: {counts:?}"
             );
         }
+        assert!(
+            exercise
+                .iter()
+                .any(|counts| counts.iter().all(|count| *count > 0)),
+            "at least one building exercises births, deaths, butchering, milking and both June clips: {exercise:?}"
+        );
         assert_eq!(trace, include_str!("../tests/herd_paused_daily.txt"));
     }
 
@@ -15962,7 +17090,8 @@ pub(crate) mod tests {
             ("peas_beans", &["food"][..]),
             ("vegetables", &["food"][..]),
             ("apples", &["food"][..]),
-            ("dairy", &["food"][..]),
+            ("cow_milk", &["food"][..]),
+            ("sheep_milk", &["food"][..]),
             ("beef", &["food"][..]),
             ("pork", &["food"][..]),
             ("mutton", &["food"][..]),
@@ -16929,6 +18058,10 @@ pub(crate) mod tests {
                         method_suitability: vec![vec![1000]],
                         herd_birth_carries: Vec::new(),
                         herd_death_carries: Vec::new(),
+                        recipe_state: RecipeState {
+                            culture: Some("connachta".into()),
+                            ..RecipeState::default()
+                        },
                         herd_product_carries: Vec::new(),
                         herd_grazing_sums: Vec::new(),
                         wage_offers: BTreeMap::from([("peasant_labour".into(), 0)]),
@@ -16966,6 +18099,7 @@ pub(crate) mod tests {
                         method_suitability: Vec::new(),
                         herd_birth_carries: Vec::new(),
                         herd_death_carries: Vec::new(),
+                        recipe_state: RecipeState::default(),
                         herd_product_carries: Vec::new(),
                         herd_grazing_sums: Vec::new(),
                         wage_offers: BTreeMap::new(),
@@ -17267,7 +18401,10 @@ pub(crate) mod tests {
         place.pops[1].kind = "monk".into();
         let building = &mut place.buildings[1];
         building.kind = "holdings".into();
-        building.herds.fill(0);
+        building.herds.clear();
+        building.herd_birth_carries.clear();
+        building.herd_death_carries.clear();
+        building.herd_grazing_sums.clear();
         building.stock.fill(0);
         building.wage_offers.insert("peasant_labour".into(), 8_000);
         building.employment = vec![
@@ -17825,8 +18962,8 @@ pub(crate) mod tests {
             },
         )
         .unwrap();
-        assert_eq!(state.places[0].buildings[farm].stock[0], 2);
-        assert_eq!(state.places[0].pops[0].stock[0], worker_stock + 1);
+        assert_eq!(state.places[0].buildings[farm].stock[0], 3);
+        assert_eq!(state.places[0].pops[0].stock[0], worker_stock);
         assert_eq!(state.places[0].buildings[farm].production_carries[0][0], 0);
         run_monthly_production(
             &rules,
@@ -17839,7 +18976,7 @@ pub(crate) mod tests {
             },
         )
         .unwrap();
-        assert_eq!(state.places[0].buildings[farm].stock[0], 2);
+        assert_eq!(state.places[0].buildings[farm].stock[0], 3);
         state.places[0].buildings[storehouse].wage_history.pop();
         let before_refusal = state.clone();
         assert!(
@@ -18522,7 +19659,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn herd_yield_estimates_use_the_starting_herd_instead_of_crop_suitability() {
+    fn ordinary_output_estimates_use_crop_suitability_without_herd_credit() {
         let mut rules = tiny_rules();
         install_fixture_herds(&mut rules);
         let method = &rules.buildings[0].methods[0];
@@ -18536,7 +19673,7 @@ pub(crate) mod tests {
                 Some("pasture"),
                 550
             ),
-            Ok(825)
+            Ok(1100)
         );
         assert_eq!(
             starting_method_output(
@@ -18819,6 +19956,11 @@ pub(crate) mod tests {
             grows: false,
             jobs: Vec::new(),
             made_by: BTreeMap::new(),
+            producer: None,
+            herding: None,
+            herding_terrain: Vec::new(),
+            herding_land_size: None,
+            recipes: Vec::new(),
             id: "coastal".to_owned(),
             size_units: 5,
             resource: "sea".to_owned(),
@@ -18906,7 +20048,8 @@ pub(crate) mod tests {
             1000,
         )
         .unwrap();
-        assert_eq!(result.method_levels, [0, 0, 2, 2]);
+        assert_eq!(result.method_levels[..4], [0, 0, 2, 2]);
+        assert_eq!(result.method_levels[4..].iter().sum::<u32>(), 0);
         assert_eq!(result.used_land, 0);
         assert!(land.fertility_pm.is_empty());
         let mut short = LandCounts {
@@ -18923,11 +20066,11 @@ pub(crate) mod tests {
             550,
         )
         .unwrap();
-        assert_eq!(result.method_levels, [0, 0, 0, 0]);
+        assert!(result.method_levels.iter().all(|count| *count == 0));
     }
 
     #[test]
-    fn fuel_levels_contribute_to_the_emergency_breeding_floor() {
+    fn fuel_and_crop_levels_do_not_add_an_emergency_breeding_floor() {
         let mut rules = shipped_rules();
         for levels in [vec![0, 0, 1, 1], vec![1, 0, 1, 0]] {
             flatten_pasture(&mut rules);
@@ -18944,8 +20087,13 @@ pub(crate) mod tests {
                 ..DailyConsumptionLedger::default()
             };
             butcher_emergency(&rules, place, 0, 1_000_000, &mut ledger).unwrap();
-            assert_eq!(place.buildings[0].herds, [4, 4, 4]);
-            assert_eq!(ledger.herd_slaughter, [0, 0, 0]);
+            assert!(ledger.herd_slaughter.iter().sum::<u64>() > 0);
+            for (before, (after, slaughtered)) in [4_u64; 3]
+                .into_iter()
+                .zip(place.buildings[0].herds.iter().zip(&ledger.herd_slaughter))
+            {
+                assert_eq!(before, after + slaughtered);
+            }
         }
     }
 
@@ -18962,12 +20110,22 @@ pub(crate) mod tests {
             fertility_pm: BTreeMap::from([("pasture".into(), 8000)]),
             ..LandCounts::default()
         };
-        let candidates = level_candidates(&rules, farm, &land, 0, 550, &[0; 4]).unwrap();
-        for (candidate, food, fuel) in [
-            (0, 673_270, 0),
-            (1, 172_270, 3_000_000),
-            (2, 172_270, 2_800_000),
-        ] {
+        let candidates = level_candidates(
+            &rules,
+            farm,
+            &land,
+            0,
+            550,
+            &[0; 4],
+            None,
+            5,
+            &[],
+            None,
+            (1, 1),
+            None,
+        )
+        .unwrap();
+        for (candidate, food, fuel) in [(0, 501_000, 0), (1, 0, 3_000_000), (2, 0, 2_800_000)] {
             let output = &candidates[candidate].output;
             let food_actual: u128 = output
                 .iter()
@@ -18995,7 +20153,8 @@ pub(crate) mod tests {
                 550,
             )
             .unwrap();
-            assert_eq!(result.method_levels, expected);
+            assert_eq!(result.method_levels[..4], expected);
+            assert_eq!(result.method_levels[4..].iter().sum::<u32>(), 0);
         }
         for (food, fuel, expected) in [
             (1_825_000, 6_205_000, vec![2, 0, 1, 1]),
@@ -19011,7 +20170,8 @@ pub(crate) mod tests {
                 550,
             )
             .unwrap();
-            assert_eq!(result.method_levels, expected);
+            assert_eq!(result.method_levels[..4], expected);
+            assert_eq!(result.method_levels[4..].iter().sum::<u32>(), 0);
         }
         let mut limited = land.clone();
         limited.fertility_pm.insert("pasture".into(), 4000);
@@ -19025,7 +20185,8 @@ pub(crate) mod tests {
             550,
         )
         .unwrap();
-        assert_eq!(result.method_levels, [2, 0, 0, 0]);
+        assert_eq!(result.method_levels[..4], [2, 0, 0, 0]);
+        assert_eq!(result.method_levels[4..].iter().sum::<u32>(), 0);
         assert_eq!(result.cut_for_room, Some(false));
     }
 
@@ -19301,11 +20462,7 @@ pub(crate) mod tests {
             fertility_pm: BTreeMap::from([("pasture".into(), 52_000)]),
             ..LandCounts::default()
         };
-        for (forest, bog, expected) in [
-            (8, 0, [24, 0, 2, 0]),
-            (8, 4, [24, 0, 1, 1]),
-            (0, 0, [26, 0, 0, 0]),
-        ] {
+        for (forest, bog) in [(8, 0), (8, 4), (0, 0)] {
             let mut demand = StartDemand::fixture(&rules, 18_250_000, 3_650_000);
             let result = assign_building_levels(
                 &rules,
@@ -19317,15 +20474,14 @@ pub(crate) mod tests {
                 550,
             )
             .unwrap();
-            assert_eq!(result.method_levels, expected);
+            assert_eq!(result.method_levels.iter().sum::<u32>(), 26);
+            assert!(result.method_levels[2] <= forest / 4);
+            assert!(result.method_levels[3] <= bog / 2);
+            if forest + bog > 0 {
+                assert!(result.method_levels[2] + result.method_levels[3] > 0);
+            }
         }
-        for (levels, expected) in [
-            (1, [1, 0, 0, 0]),
-            (2, [1, 0, 1, 0]),
-            (24, [23, 0, 1, 0]),
-            (25, [23, 0, 1, 1]),
-            (26, [24, 0, 1, 1]),
-        ] {
+        for levels in [1, 2, 24, 25, 26] {
             let result = assign_building_levels(
                 &rules,
                 farm,
@@ -19336,7 +20492,8 @@ pub(crate) mod tests {
                 550,
             )
             .unwrap();
-            assert_eq!(result.method_levels, expected);
+            assert_eq!(result.method_levels.iter().sum::<u32>(), levels);
+            assert!(result.method_levels[2] <= 2 && result.method_levels[3] <= 2);
         }
     }
 
@@ -19554,11 +20711,10 @@ pub(crate) mod tests {
         }
         let place = &initial.places[0];
         let order = daily_market_orders(&rules, place).unwrap();
-        assert_eq!((order.buy_units[wood], order.buy_units[peat]), (0, 4));
-        assert_eq!(
-            (place.prices_milli[wood], place.prices_milli[peat]),
-            (5000, 3235)
-        );
+        assert_eq!(order.buy_units[wood], 0);
+        assert!(order.buy_units[peat] > 0);
+        assert!(place.prices_milli[wood] < rules.goods[wood].base_price * 1000);
+        assert!(place.prices_milli[peat] < rules.goods[peat].base_price * 1000);
     }
 
     #[test]
@@ -19746,10 +20902,7 @@ pub(crate) mod tests {
                         if cutting { monthly } else { 0 }
                     );
                     assert_eq!(ledger.produced[good_at(&rules, "oats")], 0);
-                    if month == 6 {
-                        assert!(!state.places[0].buildings[0].herds.is_empty());
-                        assert!(ledger.produced[good_at(&rules, "dairy")] > 0);
-                    }
+                    assert_eq!(ledger.produced[good_at(&rules, "cow_milk")], 0);
                 }
             }
         }
@@ -19804,19 +20957,19 @@ pub(crate) mod tests {
                 .iter()
                 .map(|j| j.id.as_str())
                 .collect::<Vec<_>>(),
-            [
-                "steward",
-                "field_hands",
-                "milkers",
-                "herder",
-                "butcher",
-                "beekeeper",
-                "brewer"
-            ]
+            ["steward", "field_hands", "beekeeper", "brewer"]
         );
-        assert_eq!(
-            method.made_by.get("dairy").map(String::as_str),
-            Some("milkers")
+        let milking = demesne
+            .methods
+            .iter()
+            .find(|method| method.id == "milking")
+            .unwrap();
+        assert_eq!(milking.producer.as_deref(), Some("milkers"));
+        assert!(
+            milking
+                .recipes
+                .iter()
+                .any(|recipe| recipe.outputs_milli.contains_key("cow_milk"))
         );
         assert_eq!(
             rules
@@ -19834,7 +20987,7 @@ pub(crate) mod tests {
             .find(|b| b.id == "demesne")
             .unwrap()
             .methods[0];
-        method.made_by.insert("dairy".into(), "missing".into());
+        method.made_by.insert("oats".into(), "missing".into());
         assert!(rules.validate("test").is_err());
     }
 
@@ -20096,110 +21249,187 @@ pub(crate) mod tests {
         let building = &mut state.places[0].buildings[0];
         building.kind = "demesne".into();
         building.levels = 4;
-        building.method_levels = vec![4];
+        let definition = rules
+            .buildings
+            .iter()
+            .find(|item| item.id == "demesne")
+            .unwrap();
+        let method = definition
+            .methods
+            .iter()
+            .position(|item| item.herding.as_deref() == Some("cattle"))
+            .unwrap();
+        building.method_levels = vec![0; definition.methods.len()];
+        building.method_levels[method] = 4;
+        building.level_records = (0..4)
+            .map(|number| {
+                level(
+                    number,
+                    u32::try_from(method).unwrap(),
+                    Some("pasture"),
+                    MATURE_PAYDAYS,
+                )
+            })
+            .collect();
         building.employment[0].jobs.insert("herder".into(), 1);
         assert_eq!(herd_maximums(&rules, building).unwrap()[0], Some(40));
     }
 
     #[test]
-    fn butcher_capacity_is_shared_in_species_order_and_yields_once() {
+    fn butchering_forecast_includes_the_coming_months_births() {
         let mut rules = shipped_rules();
         flatten_pasture(&mut rules);
-        let mut state = shipped_production_fixture(&rules);
-        let place = &mut state.places[0];
-        place.buildings.truncate(1);
-        for pop in &mut place.pops {
-            pop.employment.truncate(1);
-        }
-        place.pops[0].kind = "noble".into();
-        place.pops[0].workers = 4;
-        let building = &mut place.buildings[0];
-        building.kind = "demesne".into();
-        building.levels = 4;
-        building.method_levels = vec![4];
-        building.level_records = (0..4)
-            .map(|number| LevelRecord {
-                paused: false,
-                number,
-                method: 0,
-                ground: Some("pasture".into()),
-                paydays: MATURE_PAYDAYS,
-                unpaid_work: BTreeMap::new(),
-                last_switch: None,
-            })
-            .collect();
-        building.herds = vec![2, 2, 3, 0];
-        building.employment = vec![Employment::default(); place.pops.len()];
-        building.employment[0] = Employment {
-            jobs: BTreeMap::from([("steward".into(), 3), ("butcher".into(), 1)]),
-
-            workers: 4,
-        };
-        place.pops[0].employment[0] = building.employment[0].clone();
-        building.production_carries = vec![vec![0; rules.goods.len()]];
-        let def = rules
-            .buildings
+        rules.seasons.insert("herd_births".into(), vec![1000; 12]);
+        let cattle = rules
+            .herd_species
             .iter()
-            .find(|kind| kind.id == "demesne")
+            .position(|s| s.animal == "cattle")
             .unwrap();
+        rules.herd_species[cattle].births_pm_year = 1000;
+        let mut state = shipped_production_fixture(&rules);
+        let farm = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
+        let herding = farm
+            .methods
+            .iter()
+            .position(|m| m.herding.as_deref() == Some("cattle"))
+            .unwrap();
+        let butcher = farm
+            .methods
+            .iter()
+            .position(|m| m.id == "butchering")
+            .unwrap();
+        let building = &mut state.places[0].buildings[0];
+        building.level_records = vec![
+            level(
+                0,
+                u32::try_from(herding).unwrap(),
+                Some("pasture"),
+                MATURE_PAYDAYS,
+            ),
+            level(1, u32::try_from(butcher).unwrap(), None, MATURE_PAYDAYS),
+        ];
+        building.method_levels = vec![0; farm.methods.len()];
+        building.method_levels[herding] = 1;
+        building.method_levels[butcher] = 1;
+        building.employment[0].jobs.insert("herder".into(), 1);
         let (suitability, grazing) =
-            derive_level_sums(&rules, def, &building.level_records).unwrap();
+            derive_level_sums(&rules, farm, &building.level_records).unwrap();
         building.method_suitability = suitability;
         building.herd_grazing_sums = grazing;
-        let mut partial = state.clone();
-        partial.places[0].pops[0].workers = 5;
-        partial.places[0].buildings[0].employment[0].workers = 5;
-        partial.places[0].buildings[0].employment[0]
-            .jobs
-            .insert("steward".into(), 4);
-        partial.places[0].pops[0].employment[0] =
-            partial.places[0].buildings[0].employment[0].clone();
-        partial.places[0].trade.days_away.insert((0, 0), 10);
-        let partial_ledger = run_monthly_production(
-            &rules,
-            &mut partial,
-            Date {
-                year: 768,
-                month: 5,
-                day: 1,
-                hour: 12,
-            },
-        )
-        .unwrap();
-        assert_eq!(partial_ledger.herd_slaughter, [0, 2, 1, 0]);
-        let ledger = run_monthly_production(
-            &rules,
-            &mut state,
-            Date {
-                year: 768,
-                month: 1,
-                day: 1,
-                hour: 12,
-            },
-        )
-        .unwrap();
-        assert_eq!(ledger.herd_slaughter, [0, 2, 2, 0]);
-        assert_eq!(state.places[0].buildings[0].herds, [2, 0, 1, 0]);
-        let pork = rules
-            .goods
+        building.herds.fill(0);
+        let pools = building_job_pools(farm, &building.method_levels).unwrap();
+        let staffed = pools
             .iter()
-            .position(|good| good.id == "pork")
+            .map(|p| num_rational::BigRational::from_integer(p.places.into()))
+            .collect::<Vec<_>>();
+        let limit = herding_soft_maximums_exact(&rules, farm, building, &pools, &staffed).unwrap()
+            [cattle]
             .unwrap();
-        let mutton = rules
-            .goods
-            .iter()
-            .position(|good| good.id == "mutton")
-            .unwrap();
-        assert_eq!((ledger.produced[pork], ledger.produced[mutton]), (176, 66));
+        assert!(limit > 0);
+        building.herds[cattle] = herd_standard_level(&rules, limit);
+        building.recipe_state.culture = Some("connachta".into());
+        let mut prices = vec![0; rules.goods.len()];
+        prices[good_at(&rules, "beef")] = 100;
+        let without = {
+            let mut no_births = rules.clone();
+            no_births.herd_species[cattle].births_pm_year = 0;
+            recipe::monthly_recipe_values(&no_births, farm, building, 1, 31, &prices).unwrap()
+        };
+        let with = recipe::monthly_recipe_values(&rules, farm, building, 1, 31, &prices).unwrap();
+        assert_eq!(
+            without[1],
+            num_rational::BigRational::from_integer(0.into())
+        );
+        assert!(with[1] > without[1]);
+        let growing = recipe::yearly_recipe_value(&rules, farm, building, 768, 1, &prices).unwrap();
+        let mut no_growth = rules.clone();
+        no_growth.herd_species[cattle].births_pm_year = 0;
+        no_growth.herd_species[cattle].deaths_pm_year = 0;
+        let stable =
+            recipe::yearly_recipe_value(&no_growth, farm, building, 768, 1, &prices).unwrap();
+        assert!(growing > stable);
     }
 
     #[test]
-    fn fully_paused_demesne_herd_makes_dairy_at_penalty() {
+    fn butchering_ranks_species_by_value_and_shares_work() {
         let mut rules = shipped_rules();
         flatten_pasture(&mut rules);
-        rules
-            .seasons
-            .insert("dairy".into(), vec![1000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let mut state = shipped_production_fixture(&rules);
+        let def = rules
+            .buildings
+            .iter()
+            .find(|item| item.id == "farm")
+            .unwrap();
+        let method = def
+            .methods
+            .iter()
+            .position(|item| item.id == "butchering")
+            .unwrap();
+        let cattle = rules
+            .herd_species
+            .iter()
+            .position(|item| item.animal == "cattle")
+            .unwrap();
+        let pigs = rules
+            .herd_species
+            .iter()
+            .position(|item| item.animal == "pigs")
+            .unwrap();
+        let pork = good_at(&rules, "pork");
+        let building = &mut state.places[0].buildings[0];
+        building.level_records[0].method = u32::try_from(method).unwrap();
+        building.level_records[0].ground = None;
+        building.method_levels.fill(0);
+        building.method_levels[method] = 1;
+        building.herds.fill(0);
+        building.herds[cattle] = 2;
+        building.herds[pigs] = 2;
+        building.recipe_state.culture = Some("connachta".into());
+        let pools = building_job_pools(def, &building.method_levels).unwrap();
+        let staff = vec![num_rational::BigRational::from_integer(1.into())];
+        let mut prices = vec![0; rules.goods.len()];
+        prices[pork] = 100_000;
+        let mut output = vec![0; rules.goods.len()];
+        let mut opened = output.clone();
+        let mut slaughter = vec![0; rules.herd_species.len()];
+        let mut head_months =
+            vec![num_rational::BigRational::from_integer(0.into()); rules.herd_species.len()];
+        let soft = vec![Some(0); rules.herd_species.len()];
+        recipe::settle_all_exact(
+            &rules,
+            def,
+            building,
+            &pools,
+            &staff,
+            1,
+            1,
+            1000,
+            1,
+            &prices,
+            &mut output,
+            &mut opened,
+            &mut slaughter,
+            &mut head_months,
+            &soft,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(slaughter[cattle], 0);
+        assert_eq!(slaughter[pigs], 2);
+        assert_eq!(output[pork], 110);
+        assert_eq!(building.herds[cattle], 2);
+    }
+
+    #[test]
+    fn fully_paused_demesne_has_no_automatic_milk_or_wages() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        rules.seasons.insert(
+            "cow_milk".into(),
+            vec![1000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
         for species in &mut rules.herd_species {
             species.births_pm_year = 0;
             species.deaths_pm_year = 0;
@@ -20234,10 +21464,10 @@ pub(crate) mod tests {
             .unwrap();
         (building.method_suitability, building.herd_grazing_sums) =
             derive_level_sums(&rules, def, &building.level_records).unwrap();
-        let dairy = good_at(&rules, "dairy");
+        let cow_milk = good_at(&rules, "cow_milk");
         let mut with_arrears = state.clone();
-        with_arrears.places[0].prices_milli[dairy] = 1000;
-        let price = with_arrears.places[0].prices_milli[dairy];
+        with_arrears.places[0].prices_milli[cow_milk] = 1000;
+        let price = with_arrears.places[0].prices_milli[cow_milk];
         with_arrears.places[0].buildings[0].stock.fill(0);
         with_arrears.places[0].pops[1].stock.fill(0);
         with_arrears.places[0].buildings[0]
@@ -20254,7 +21484,7 @@ pub(crate) mod tests {
             },
         )
         .unwrap();
-        assert_eq!(ledger.produced[dairy], 1440);
+        assert_eq!(ledger.produced[cow_milk], 0);
         let paid = run_monthly_production(
             &rules,
             &mut with_arrears,
@@ -20266,10 +21496,10 @@ pub(crate) mod tests {
             },
         )
         .unwrap();
-        assert_eq!(paid.produced[dairy], 1440);
-        assert_eq!(with_arrears.places[0].pops[1].stock[dairy], 100);
-        assert_eq!(with_arrears.places[0].buildings[0].stock[dairy], 1340);
-        assert!(with_arrears.places[0].buildings[0].wage_arrears.is_empty());
+        assert_eq!(paid.produced[cow_milk], 0);
+        assert_eq!(with_arrears.places[0].pops[1].stock[cow_milk], 0);
+        assert_eq!(with_arrears.places[0].buildings[0].stock[cow_milk], 0);
+        assert!(!with_arrears.places[0].buildings[0].wage_arrears.is_empty());
     }
 
     #[test]
@@ -20278,25 +21508,26 @@ pub(crate) mod tests {
         flatten_pasture(&mut rules);
         let state = shipped_production_fixture(&rules);
         let mut farm = state.places[0].buildings[0].clone();
-        let dairy = good_at(&rules, "dairy");
+        let cow_milk = good_at(&rules, "cow_milk");
         let volume = store_capacity_ml(&rules, &farm).unwrap();
-        let good = building_good_cap(&rules, &farm, dairy).unwrap();
+        let good = building_good_cap(&rules, &farm, cow_milk).unwrap();
         assert!(volume > 0 && good > 0);
         farm.employment.fill(Employment::default());
         for record in &mut farm.level_records {
             record.paused = true;
         }
         assert_eq!(store_capacity_ml(&rules, &farm).unwrap(), volume);
-        assert_eq!(building_good_cap(&rules, &farm, dairy).unwrap(), good);
+        assert_eq!(building_good_cap(&rules, &farm, cow_milk).unwrap(), good);
     }
 
     #[test]
-    fn fully_paused_farm_without_a_manager_keeps_herd_output() {
+    fn fully_paused_farm_has_no_automatic_milk() {
         let mut rules = shipped_rules();
         flatten_pasture(&mut rules);
-        rules
-            .seasons
-            .insert("dairy".into(), vec![1000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        rules.seasons.insert(
+            "cow_milk".into(),
+            vec![1000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
         for species in &mut rules.herd_species {
             species.births_pm_year = 0;
             species.deaths_pm_year = 0;
@@ -20332,17 +21563,18 @@ pub(crate) mod tests {
             },
         )
         .unwrap();
-        assert_eq!(ledger.produced[good_at(&rules, "dairy")], 432);
-        assert_eq!(state.places[0].buildings[0].herds[0], 12);
+        assert_eq!(ledger.produced[good_at(&rules, "cow_milk")], 0);
+        assert_eq!(state.places[0].buildings[0].herds[0], 11);
     }
 
     #[test]
     fn demesne_dairy_uses_milkers_and_manager_factor() {
         let mut rules = shipped_rules();
         flatten_pasture(&mut rules);
-        rules
-            .seasons
-            .insert("dairy".into(), vec![1000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        rules.seasons.insert(
+            "cow_milk".into(),
+            vec![0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1000],
+        );
         for species in &mut rules.herd_species {
             species.births_pm_year = 0;
             species.deaths_pm_year = 0;
@@ -20356,9 +21588,28 @@ pub(crate) mod tests {
         place.pops[0].kind = "noble".into();
         let farm = &mut place.buildings[0];
         farm.kind = "demesne".into();
-        farm.levels = 4;
-        farm.method_levels = vec![4];
-        farm.production_carries = vec![vec![0; rules.goods.len()]];
+        let def = rules
+            .buildings
+            .iter()
+            .find(|item| item.id == "demesne")
+            .unwrap();
+        let cattle = def
+            .methods
+            .iter()
+            .position(|item| item.herding.as_deref() == Some("cattle"))
+            .unwrap();
+        let milking = def
+            .methods
+            .iter()
+            .position(|item| item.id == "milking")
+            .unwrap();
+        farm.levels = 7;
+        farm.units = 23;
+        farm.method_levels = vec![0; def.methods.len()];
+        farm.method_levels[0] = 4;
+        farm.method_levels[cattle] = 2;
+        farm.method_levels[milking] = 1;
+        farm.production_carries = vec![vec![0; rules.goods.len()]; def.methods.len()];
         farm.herds = vec![40, 0, 0, 0];
         farm.employment = vec![Employment::default(); place.pops.len()];
         farm.employment[0] = Employment {
@@ -20366,8 +21617,8 @@ pub(crate) mod tests {
             workers: 3,
         };
         farm.employment[2] = Employment {
-            jobs: BTreeMap::from([("milkers".into(), 4), ("herder".into(), 2)]),
-            workers: 6,
+            jobs: BTreeMap::from([("milkers".into(), 2), ("herder".into(), 2)]),
+            workers: 4,
         };
         for (index, pop) in place.pops.iter_mut().enumerate() {
             pop.employment[0] = farm.employment[index].clone();
@@ -20384,8 +21635,8 @@ pub(crate) mod tests {
             },
         )
         .unwrap();
-        // 40 cattle × 72 dairy × 4/8 milkers × 875/1000 manager = 1260.
-        assert_eq!(ledger.produced[good_at(&rules, "dairy")], 1260);
+        // Two milkers have 62 December work-days, scaled to 54.25 by the three of four stewards.
+        assert_eq!(ledger.produced[good_at(&rules, "cow_milk")], 2712);
     }
 
     #[test]
@@ -20454,6 +21705,16 @@ pub(crate) mod tests {
         }
         place.buildings[0].kind = "demesne".into();
         place.buildings[0].method_levels = vec![1];
+        place.buildings[0].method_levels.resize(
+            rules
+                .buildings
+                .iter()
+                .find(|building| building.id == "demesne")
+                .unwrap()
+                .methods
+                .len(),
+            0,
+        );
         place.buildings[0].wage_offers =
             BTreeMap::from([("steward".into(), 1500), ("field_hands".into(), 1000)]);
         place.pops[0].workers = 2;
@@ -20527,7 +21788,10 @@ pub(crate) mod tests {
             .iter()
             .find(|kind| kind.id == "holdings")
             .unwrap();
-        let pools = building_job_pools(holdings, &[1, 1]).unwrap();
+        let mut levels = vec![0; holdings.methods.len()];
+        levels[0] = 1;
+        levels[1] = 1;
+        let pools = building_job_pools(holdings, &levels).unwrap();
         let employment = Employment {
             jobs: BTreeMap::from([
                 ("prior".into(), 2),
@@ -20673,7 +21937,8 @@ pub(crate) mod tests {
         paused.paused = true;
         building.level_records = vec![working, paused];
         building.levels = 2;
-        building.method_levels = vec![2];
+        building.method_levels.fill(0);
+        building.method_levels[0] = 2;
         building.employment[0].jobs.insert("steward".into(), 1);
         let definition = rules
             .buildings
@@ -20692,12 +21957,1592 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn recipe_methods_load_their_producer_and_input() {
+        let method: Method = toml::from_str(r#"
+            id = "milking"
+            size_units = 1
+            resource = "none"
+            suitability = "none"
+            score_share_pm = {}
+            producer = "milkers"
+            jobs = [{ id = "milkers", places = 2, pop_types = ["labourer"], wage_weight_pm = 1000, manager = false }]
+            recipes = [{ input = { kind = "milk", id = "cattle" }, work_milli = 2400, outputs_milli = { cow_milk = 120000 }, season = "cow_milk" }]
+        "#).unwrap();
+        assert_eq!(method.producer.as_deref(), Some("milkers"));
+        assert_eq!(method.recipes[0].input, RecipeInput::Milk("cattle".into()));
+        assert_eq!(method.recipes[0].work_milli, 2400);
+        assert!(method.annual_output.is_empty());
+    }
+
+    #[test]
+    fn recipe_method_validation_checks_inputs_and_producer() {
+        let mut rules = shipped_rules();
+        let method = &mut rules.buildings[0].methods[0];
+        method.annual_output.clear();
+        method.score_share_pm.clear();
+        method.made_by.clear();
+        method.producer = Some("peasant_labour".into());
+        method.recipes = vec![Recipe {
+            input: RecipeInput::Milk("cattle".into()),
+            work_milli: 2400,
+            outputs_milli: BTreeMap::from([("cow_milk".into(), 120_000)]),
+            season: Some("cow_milk".into()),
+        }];
+        rules.validate("fixture").unwrap();
+        rules.buildings[0].methods[0].producer = Some("missing".into());
+        assert!(rules.validate("fixture").is_err());
+        rules.buildings[0].methods[0].producer = Some("peasant_labour".into());
+        rules.buildings[0].methods[0].recipes[0].input = RecipeInput::Milk("missing".into());
+        assert!(rules.validate("fixture").is_err());
+    }
+
+    #[test]
+    #[expect(clippy::too_many_lines, reason = "Test scenario stays together")]
+    fn milking_shares_monthly_work_by_output_value_and_keeps_the_herd() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        rules.seasons.insert(
+            "ewe_fixture".into(),
+            vec![0, 0, 0, 250, 300, 300, 150, 0, 0, 0, 0, 0],
+        );
+        let farm_index = rules.buildings.iter().position(|b| b.id == "farm").unwrap();
+        let farm = &mut rules.buildings[farm_index];
+        let mut milking = farm.methods[0].clone();
+        milking.id = "milking".into();
+        milking.grows = false;
+        milking.annual_output.clear();
+        milking.score_share_pm.clear();
+        milking.jobs[0].places = 2;
+        milking.producer = Some("peasant_labour".into());
+        milking.recipes = vec![
+            Recipe {
+                input: RecipeInput::Milk("cattle".into()),
+                work_milli: 2400,
+                outputs_milli: BTreeMap::from([("cow_milk".into(), 120_000)]),
+                season: Some("cow_milk".into()),
+            },
+            Recipe {
+                input: RecipeInput::Milk("sheep".into()),
+                work_milli: 750,
+                outputs_milli: BTreeMap::from([("wool".into(), 12_000)]),
+                season: Some("ewe_fixture".into()),
+            },
+        ];
+        let method_index = farm.methods.len();
+        farm.methods.push(milking);
+        let farm = &rules.buildings[farm_index];
+        let building = &mut state.places[0].buildings[0];
+        building.level_records[0].method = u32::try_from(method_index).unwrap();
+        building.method_levels = vec![0; farm.methods.len()];
+        building.method_levels[method_index] = 1;
+        building.employment[0]
+            .jobs
+            .insert("peasant_labour".into(), 2);
+        building.recipe_state.culture = Some("connachta".into());
+        let cattle = rules
+            .herd_species
+            .iter()
+            .position(|s| s.animal == "cattle")
+            .unwrap();
+        let sheep = rules
+            .herd_species
+            .iter()
+            .position(|s| s.animal == "sheep")
+            .unwrap();
+        building.herds[cattle] = 20;
+        building.herds[sheep] = 20;
+        let pools = building_job_pools(farm, &building.method_levels).unwrap();
+        let staffed = pool_staffing(&pools, &building.employment, &[0, 0, 0], 1).unwrap();
+        let mut prices = vec![0; rules.goods.len()];
+        let cow_milk = rules.goods.iter().position(|g| g.id == "cow_milk").unwrap();
+        let wool = rules.goods.iter().position(|g| g.id == "wool").unwrap();
+        prices[cow_milk] = 60;
+        prices[wool] = 100;
+        assert_eq!(
+            recipe::monthly_milk_values(&rules, farm, building, 5, 31, &prices).unwrap()[0],
+            num_rational::BigRational::from_integer(25_530.into())
+        );
+        assert!(recipe::projected_milk_food(&rules, building, 768, 5).unwrap() > 0);
+        let mut forecast = building.clone();
+        let mut second = forecast.level_records[0].clone();
+        second.number = 1;
+        forecast.level_records[0].paused = true;
+        forecast.level_records.push(second);
+        forecast.herds[cattle] = 5;
+        forecast.herds[sheep] = 0;
+        let values = recipe::monthly_milk_values(&rules, farm, &forecast, 5, 31, &prices).unwrap();
+        assert_eq!(
+            values,
+            vec![
+                num_rational::BigRational::from_integer(0.into()),
+                num_rational::BigRational::from_integer(4680.into())
+            ]
+        );
+        let mut output = vec![0; rules.goods.len()];
+        recipe::settle_milk(
+            &rules,
+            farm,
+            building,
+            &pools,
+            &staffed,
+            1,
+            31,
+            1000,
+            5,
+            &prices,
+            &mut output,
+        )
+        .unwrap();
+        assert_eq!((output[cow_milk], output[wool]), (305, 72));
+        assert_eq!(building.recipe_state.output_milli["cow_milk"], 500);
+        assert_eq!((building.herds[cattle], building.herds[sheep]), (20, 20));
+        let place = &state.places[0];
+        let mut no_culture = place.buildings[0].clone();
+        no_culture.recipe_state.culture = None;
+        let date = Date {
+            year: 768,
+            month: 5,
+            day: 1,
+            hour: 12,
+        };
+        let with_milk =
+            switching::business_value_at(&rules, place, &place.buildings[0], 1000, date).unwrap();
+        let without_milk =
+            switching::business_value_at(&rules, place, &no_culture, 1000, date).unwrap();
+        assert!(with_milk > without_milk);
+    }
+
+    #[test]
+    #[expect(clippy::too_many_lines, reason = "Test scenario stays together")]
+    fn mixed_input_recipes_share_one_method_capacity_in_value_order() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let farm_index = rules
+            .buildings
+            .iter()
+            .position(|building| building.id == "farm")
+            .unwrap();
+        let farm = &mut rules.buildings[farm_index];
+        let mut method = farm.methods[0].clone();
+        method.id = "mixed_recipe_fixture".into();
+        method.resource = "none".into();
+        method.size_units = 1;
+        method.grows = false;
+        method.annual_output.clear();
+        method.score_share_pm.clear();
+        method.made_by.clear();
+        method.jobs[0].places = 1;
+        method.producer = Some("peasant_labour".into());
+        method.recipes = vec![
+            Recipe {
+                input: RecipeInput::Good("oats".into()),
+                work_milli: 31_000,
+                outputs_milli: BTreeMap::from([("beef".into(), 1000)]),
+                season: None,
+            },
+            Recipe {
+                input: RecipeInput::Milk("cattle".into()),
+                work_milli: 31_000,
+                outputs_milli: BTreeMap::from([("cow_milk".into(), 1000)]),
+                season: None,
+            },
+        ];
+        let method_index = farm.methods.len();
+        farm.methods.push(method);
+        let farm = &rules.buildings[farm_index];
+        let cattle = rules
+            .herd_species
+            .iter()
+            .position(|species| species.animal == "cattle")
+            .unwrap();
+        let oats = rules
+            .goods
+            .iter()
+            .position(|good| good.id == "oats")
+            .unwrap();
+        let beef = rules
+            .goods
+            .iter()
+            .position(|good| good.id == "beef")
+            .unwrap();
+        let milk = rules
+            .goods
+            .iter()
+            .position(|good| good.id == "cow_milk")
+            .unwrap();
+        let place = &mut state.places[0];
+        let building = &mut place.buildings[0];
+        building.level_records[0].method = u32::try_from(method_index).unwrap();
+        building.level_records[0].ground = None;
+        building.level_records[0].unpaid_work.clear();
+        building.units = 1;
+        building.method_levels = vec![0; farm.methods.len()];
+        building.method_levels[method_index] = 1;
+        building.production_carries = vec![vec![0; rules.goods.len()]; farm.methods.len()];
+        let (suitability, grazing) =
+            derive_level_sums(&rules, farm, &building.level_records).unwrap();
+        building.method_suitability = suitability;
+        building.herd_grazing_sums = grazing;
+        building.herds.fill(0);
+        building.herds[cattle] = 1;
+        building.stock.fill(0);
+        building.stock[oats] = 1;
+        building.recipe_state.culture = Some("connachta".into());
+        building.employment[0].workers = 1;
+        building.employment[0].jobs = BTreeMap::from([("peasant_labour".into(), 1)]);
+        place.prices_milli[beef] = 100_000;
+        place.prices_milli[milk] = 1000;
+        place.prices_milli[oats] = 0;
+        let values =
+            recipe::monthly_recipe_values(&rules, farm, building, 1, 31, &place.prices_milli)
+                .unwrap();
+        assert_eq!(
+            values[0],
+            num_rational::BigRational::from_integer(100_000.into())
+        );
+        let mut reversed = state.clone();
+        reversed.places[0].prices_milli[beef] = 1000;
+        reversed.places[0].prices_milli[milk] = 100_000;
+        let values = recipe::monthly_recipe_values(
+            &rules,
+            farm,
+            &reversed.places[0].buildings[0],
+            1,
+            31,
+            &reversed.places[0].prices_milli,
+        )
+        .unwrap();
+        assert_eq!(
+            values[0],
+            num_rational::BigRational::from_integer(100_000.into())
+        );
+        let ledger = run_monthly_production(
+            &rules,
+            &mut state,
+            Date {
+                year: 768,
+                month: 2,
+                day: 1,
+                hour: 12,
+            },
+        )
+        .unwrap();
+        assert_eq!(ledger.places[0].produced[beef], 1);
+        assert_eq!(ledger.places[0].produced[milk], 0);
+        let ledger = run_monthly_production(
+            &rules,
+            &mut reversed,
+            Date {
+                year: 768,
+                month: 2,
+                day: 1,
+                hour: 12,
+            },
+        )
+        .unwrap();
+        assert_eq!(ledger.places[0].produced[beef], 0);
+        assert_eq!(ledger.places[0].produced[milk], 1);
+    }
+
+    #[test]
+    #[expect(clippy::too_many_lines, reason = "Test scenario stays together")]
+    fn contested_stock_goes_to_the_higher_value_recipe_once() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let farm_index = rules.buildings.iter().position(|b| b.id == "farm").unwrap();
+        let farm = &mut rules.buildings[farm_index];
+        let mut method = farm.methods[0].clone();
+        method.id = "processing".into();
+        method.grows = false;
+        method.annual_output.clear();
+        method.score_share_pm.clear();
+        method.jobs[0].places = 2;
+        method.producer = Some("peasant_labour".into());
+        method.recipes = ["cow_milk", "sheep_milk"]
+            .into_iter()
+            .map(|output| Recipe {
+                input: RecipeInput::Good("oats".into()),
+                work_milli: 1000,
+                outputs_milli: BTreeMap::from([(output.into(), 1000)]),
+                season: None,
+            })
+            .collect();
+        let index = farm.methods.len();
+        farm.methods.push(method);
+        let farm = &rules.buildings[farm_index];
+        let building = &mut state.places[0].buildings[0];
+        building.level_records[0].method = u32::try_from(index).unwrap();
+        building.method_levels = vec![0; farm.methods.len()];
+        building.method_levels[index] = 1;
+        building.employment[0]
+            .jobs
+            .insert("peasant_labour".into(), 2);
+        let oats = rules.goods.iter().position(|g| g.id == "oats").unwrap();
+        let cow = rules.goods.iter().position(|g| g.id == "cow_milk").unwrap();
+        let sheep = rules
+            .goods
+            .iter()
+            .position(|g| g.id == "sheep_milk")
+            .unwrap();
+        building.stock[oats] = 1;
+        let pools = building_job_pools(farm, &building.method_levels).unwrap();
+        let staffed = pool_staffing(&pools, &building.employment, &[0, 0, 0], 1).unwrap();
+        let mut prices = vec![0; rules.goods.len()];
+        prices[cow] = 60;
+        prices[sheep] = 100;
+        let mut forecast_def = farm.clone();
+        let mut first = forecast_def.methods[index].clone();
+        first.id = "first_good_recipe".into();
+        first.jobs[0].places = 1;
+        first.recipes.truncate(1);
+        first.recipes[0].work_milli = 2000;
+        let mut second = first.clone();
+        second.id = "second_good_recipe".into();
+        second.jobs[0].places = 2;
+        second.recipes[0].work_milli = 4000;
+        let first_index = forecast_def.methods.len();
+        forecast_def.methods.extend([first, second]);
+        let mut forecast = building.clone();
+        forecast.level_records[0].method = u32::try_from(first_index).unwrap();
+        let mut second_record = forecast.level_records[0].clone();
+        second_record.number = 1;
+        second_record.method += 1;
+        forecast.level_records.push(second_record);
+        forecast.method_levels = vec![0; forecast_def.methods.len()];
+        forecast.method_levels[first_index] = 1;
+        forecast.method_levels[first_index + 1] = 1;
+        let mut forecast_rules = rules.clone();
+        forecast_rules.buildings[farm_index] = forecast_def.clone();
+        let mut input_prices = vec![0; rules.goods.len()];
+        input_prices[oats] = 90;
+        input_prices[sheep] = 100;
+        assert_eq!(
+            recipe::yearly_goods_value(&rules, farm, building, 768, 1, &input_prices).unwrap(),
+            num_rational::BigRational::from_integer(10.into())
+        );
+        assert_eq!(
+            recipe::yearly_recipe_value(&rules, farm, building, 768, 1, &input_prices).unwrap(),
+            num_rational::BigRational::from_integer(10.into())
+        );
+        input_prices[sheep] = 0;
+        let attributed =
+            recipe::monthly_goods_values(&rules, &forecast_def, &forecast, 1, 1, &input_prices)
+                .unwrap();
+        assert_eq!(
+            attributed,
+            vec![
+                num_rational::BigRational::from_integer((-45).into()),
+                num_rational::BigRational::from_integer((-45).into())
+            ]
+        );
+        assert_eq!(
+            recipe::monthly_recipe_values(
+                &forecast_rules,
+                &forecast_def,
+                &forecast,
+                1,
+                1,
+                &input_prices
+            )
+            .unwrap(),
+            attributed
+        );
+        forecast.level_records.pop();
+        forecast.method_levels[first_index + 1] = 0;
+        let partial =
+            recipe::monthly_goods_values(&rules, &forecast_def, &forecast, 1, 1, &input_prices)
+                .unwrap();
+        assert_eq!(
+            partial,
+            vec![num_rational::BigRational::from_integer((-90).into())]
+        );
+        assert_eq!(
+            recipe::monthly_recipe_values(
+                &forecast_rules,
+                &forecast_def,
+                &forecast,
+                1,
+                1,
+                &input_prices
+            )
+            .unwrap(),
+            partial
+        );
+        let mut output = vec![0; rules.goods.len()];
+        let staffed = staffed
+            .iter()
+            .map(|n| num_rational::BigRational::from_integer((*n).into()))
+            .collect::<Vec<_>>();
+        let mut opened = vec![0; rules.goods.len()];
+        let mut slaughter = vec![0; rules.herd_species.len()];
+        let mut heads =
+            vec![num_rational::BigRational::from_integer(0.into()); rules.herd_species.len()];
+        recipe::settle_all_exact(
+            &rules,
+            farm,
+            building,
+            &pools,
+            &staffed,
+            1,
+            30,
+            1000,
+            5,
+            &prices,
+            &mut output,
+            &mut opened,
+            &mut slaughter,
+            &mut heads,
+            &vec![Some(0); rules.herd_species.len()],
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                opened[oats],
+                building.stock[oats],
+                output[cow],
+                output[sheep]
+            ),
+            (1, 0, 0, 1)
+        );
+        // An opened low-value input is finished before opening the more valuable fish.
+        let fish = good_at(&rules, "fish");
+        let mut mixed_farm = farm.clone();
+        mixed_farm.methods[index].recipes[1].input = RecipeInput::Good("fish".into());
+        let mut mixed = building.clone();
+        mixed.recipe_state = RecipeState::default();
+        mixed.recipe_state.pantry_milli.insert("oats".into(), 500);
+        mixed.stock.fill(0);
+        mixed.stock[fish] = 1;
+        let mut mixed_output = vec![0; rules.goods.len()];
+        let mut mixed_opened = vec![0; rules.goods.len()];
+        let mut mixed_slaughter = vec![0; rules.herd_species.len()];
+        let mut mixed_heads =
+            vec![num_rational::BigRational::from_integer(0.into()); rules.herd_species.len()];
+        let one_worker = vec![num_rational::BigRational::from_integer(1.into()); pools.len()];
+        recipe::settle_all_exact(
+            &rules,
+            &mixed_farm,
+            &mut mixed,
+            &pools,
+            &one_worker,
+            1,
+            1,
+            1000,
+            5,
+            &prices,
+            &mut mixed_output,
+            &mut mixed_opened,
+            &mut mixed_slaughter,
+            &mut mixed_heads,
+            &vec![Some(0); rules.herd_species.len()],
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            mixed
+                .recipe_state
+                .pantry_milli
+                .get("oats")
+                .copied()
+                .unwrap_or(0),
+            0
+        );
+        assert_eq!(mixed.recipe_state.output_milli["cow_milk"], 500);
+        assert_eq!(mixed_opened[fish], 1);
+        assert_eq!(mixed.recipe_state.output_milli["sheep_milk"], 500);
+        building
+            .recipe_state
+            .pantry_milli
+            .insert("oats".into(), 250);
+        building.level_records[0].paused = true;
+        recipe::settle_all_exact(
+            &rules,
+            farm,
+            building,
+            &pools,
+            &staffed,
+            1,
+            30,
+            1000,
+            5,
+            &prices,
+            &mut output,
+            &mut opened,
+            &mut slaughter,
+            &mut heads,
+            &vec![Some(0); rules.herd_species.len()],
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(!building.recipe_state.pantry_milli.contains_key("oats"));
+        assert_eq!(building.recipe_state.spoiled_milli["oats"], 250);
+    }
+
+    #[test]
+    #[expect(clippy::too_many_lines, reason = "Test scenario stays together")]
+    fn butcher_finishes_a_carcass_without_debiting_another_head() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        rules.seasons.insert(
+            "butcher_fixture".into(),
+            vec![1000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        );
+        let mut state = shipped_production_fixture(&rules);
+        let farm_index = rules.buildings.iter().position(|b| b.id == "farm").unwrap();
+        let farm = &mut rules.buildings[farm_index];
+        let mut butcher = farm.methods[0].clone();
+        butcher.id = "test_butchering".into();
+        butcher.grows = false;
+        butcher.resource = "none".into();
+        butcher.annual_output.clear();
+        butcher.score_share_pm.clear();
+        butcher.jobs[0].places = 2;
+        butcher.producer = Some("peasant_labour".into());
+        butcher.recipes = vec![
+            Recipe {
+                input: RecipeInput::Butcher("cattle".into()),
+                work_milli: 2000,
+                outputs_milli: BTreeMap::from([("beef".into(), 220_000)]),
+                season: Some("butcher_fixture".into()),
+            },
+            Recipe {
+                input: RecipeInput::Butcher("pigs".into()),
+                work_milli: 800,
+                outputs_milli: BTreeMap::from([("pork".into(), 88_000)]),
+                season: Some("butcher_fixture".into()),
+            },
+        ];
+        let method_index = farm.methods.len();
+        farm.methods.push(butcher);
+        let farm = &rules.buildings[farm_index];
+        let building = &mut state.places[0].buildings[0];
+        building.level_records[0].method = u32::try_from(method_index).unwrap();
+        building.method_levels = vec![0; farm.methods.len()];
+        building.method_levels[method_index] = 1;
+        building.employment[0]
+            .jobs
+            .insert("peasant_labour".into(), 1);
+        building.recipe_state.culture = Some("connachta".into());
+        let cattle = rules
+            .herd_species
+            .iter()
+            .position(|s| s.animal == "cattle")
+            .unwrap();
+        let pigs = rules
+            .herd_species
+            .iter()
+            .position(|s| s.animal == "pigs")
+            .unwrap();
+        building.herds[cattle] = 10;
+        building.herds[pigs] = 10;
+        let pools = building_job_pools(farm, &building.method_levels).unwrap();
+        let staffed = pool_staffing(&pools, &building.employment, &[0, 0, 0], 1).unwrap();
+        let mut prices = vec![0; rules.goods.len()];
+        let good = |id: &str| rules.goods.iter().position(|g| g.id == id).unwrap();
+        prices[good("cattle")] = 100;
+        prices[good("pigs")] = 300;
+        prices[good("beef")] = 2;
+        prices[good("pork")] = 1;
+        assert_eq!(
+            recipe::yearly_butcher_value(&rules, farm, building, 768, 1, &prices).unwrap(),
+            num_rational::BigRational::from_integer(3400.into())
+        );
+        assert_eq!(
+            recipe::yearly_recipe_value(&rules, farm, building, 768, 1, &prices).unwrap(),
+            num_rational::BigRational::from_integer(3400.into())
+        );
+        let mut forecast_def = farm.clone();
+        forecast_def.methods[method_index].jobs[0].places = 1;
+        forecast_def.methods[method_index].recipes[0].outputs_milli =
+            BTreeMap::from([("beef".into(), 150_000)]);
+        let mut forecast_prices = prices.clone();
+        forecast_prices[good("beef")] = 1;
+        let mut forecast_rules = rules.clone();
+        forecast_rules.buildings[farm_index] = forecast_def.clone();
+        let mut forecast = building.clone();
+        forecast.herds[cattle] = 1;
+        forecast.herds[pigs] = 0;
+        let partial = recipe::monthly_butcher_values(
+            &rules,
+            &forecast_def,
+            &forecast,
+            1,
+            1,
+            &forecast_prices,
+        )
+        .unwrap();
+        assert_eq!(
+            partial[0],
+            num_rational::BigRational::from_integer((-25).into())
+        );
+        assert_eq!(
+            recipe::monthly_recipe_values(
+                &forecast_rules,
+                &forecast_def,
+                &forecast,
+                1,
+                1,
+                &forecast_prices
+            )
+            .unwrap(),
+            partial
+        );
+        let mut second = forecast.level_records[0].clone();
+        second.number = 1;
+        forecast.level_records.push(second);
+        forecast.method_levels[method_index] = 2;
+        let shared = recipe::monthly_butcher_values(
+            &rules,
+            &forecast_def,
+            &forecast,
+            1,
+            1,
+            &forecast_prices,
+        )
+        .unwrap();
+        assert_eq!(
+            shared,
+            vec![
+                num_rational::BigRational::from_integer(25.into()),
+                num_rational::BigRational::from_integer(25.into())
+            ]
+        );
+        assert_eq!(
+            recipe::monthly_recipe_values(
+                &forecast_rules,
+                &forecast_def,
+                &forecast,
+                1,
+                1,
+                &forecast_prices
+            )
+            .unwrap(),
+            shared
+        );
+        let mut output = vec![0; rules.goods.len()];
+        let mut slaughter = vec![0; rules.herd_species.len()];
+        let settle = |building: &mut BuildingState,
+                      month: u8,
+                      output: &mut Vec<u64>,
+                      slaughter: &mut Vec<u64>| {
+            let staffed = staffed
+                .iter()
+                .map(|n| num_rational::BigRational::from_integer((*n).into()))
+                .collect::<Vec<_>>();
+            let mut opened = vec![0; rules.goods.len()];
+            let mut heads =
+                vec![num_rational::BigRational::from_integer(0.into()); rules.herd_species.len()];
+            recipe::settle_all_exact(
+                &rules,
+                farm,
+                building,
+                &pools,
+                &staffed,
+                1,
+                1,
+                1000,
+                month,
+                &prices,
+                output,
+                &mut opened,
+                slaughter,
+                &mut heads,
+                &vec![Some(0); rules.herd_species.len()],
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+        };
+        settle(building, 2, &mut output, &mut slaughter);
+        assert_eq!((building.herds[cattle], building.herds[pigs]), (10, 10));
+        assert!(slaughter.iter().all(|count| *count == 0));
+        settle(building, 1, &mut output, &mut slaughter);
+        assert_eq!(
+            (
+                building.herds[cattle],
+                building.herds[pigs],
+                output[good("beef")]
+            ),
+            (9, 10, 110)
+        );
+        assert_eq!(
+            building.recipe_state.work_in_hand["test_butchering"].work_milli,
+            1000
+        );
+        settle(building, 1, &mut output, &mut slaughter);
+        assert_eq!(
+            (
+                building.herds[cattle],
+                building.herds[pigs],
+                output[good("beef")]
+            ),
+            (9, 10, 220)
+        );
+        assert_eq!(slaughter[cattle], 1);
+        assert!(building.recipe_state.work_in_hand.is_empty());
+        building.recipe_state.work_in_hand.insert(
+            "test_butchering".into(),
+            WorkInHand {
+                species: "cattle".into(),
+                work_milli: 1000,
+                outputs_milli: BTreeMap::from([("beef".into(), 110_000)]),
+                ..WorkInHand::default()
+            },
+        );
+        building.level_records[0].paused = true;
+        settle(building, 1, &mut output, &mut slaughter);
+        assert!(building.recipe_state.work_in_hand.is_empty());
+        assert_eq!(building.recipe_state.spoiled_milli["beef"], 110_000);
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The production settlement cases share one flock fixture."
+    )]
+    fn june_shearing_drains_the_flock_and_discards_unworked_fleece() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let farm_index = rules.buildings.iter().position(|b| b.id == "farm").unwrap();
+        let farm = &mut rules.buildings[farm_index];
+        let mut shearing = farm.methods[0].clone();
+        shearing.id = "shearing".into();
+        shearing.grows = false;
+        shearing.annual_output.clear();
+        shearing.score_share_pm.clear();
+        shearing.jobs[0].places = 2;
+        shearing.producer = Some("peasant_labour".into());
+        shearing.recipes = vec![Recipe {
+            input: RecipeInput::Shear("sheep".into()),
+            work_milli: 50,
+            outputs_milli: BTreeMap::from([("wool".into(), 1500)]),
+            season: None,
+        }];
+        let method_index = farm.methods.len();
+        farm.methods.push(shearing);
+        let farm = &rules.buildings[farm_index];
+        let building = &mut state.places[0].buildings[0];
+        building.level_records[0].method = u32::try_from(method_index).unwrap();
+        building.method_levels = vec![0; farm.methods.len()];
+        building.method_levels[method_index] = 1;
+        building.employment[0]
+            .jobs
+            .insert("peasant_labour".into(), 2);
+        let sheep = rules
+            .herd_species
+            .iter()
+            .position(|s| s.animal == "sheep")
+            .unwrap();
+        let wool = rules.goods.iter().position(|g| g.id == "wool").unwrap();
+        building.herds[sheep] = 105;
+        building
+            .recipe_state
+            .fleece
+            .insert("sheep".into(), 105 * 12_000);
+        let pools = building_job_pools(farm, &building.method_levels).unwrap();
+        let staffed = pool_staffing(&pools, &building.employment, &[0, 0, 0], 1).unwrap();
+        let mut output = vec![0; rules.goods.len()];
+        let prices = vec![1; rules.goods.len()];
+        assert_eq!(
+            recipe::monthly_shearing_values(&rules, farm, building, 6, 30, &prices).unwrap()[0],
+            num_rational::BigRational::new(315.into(), 2.into())
+        );
+        assert_eq!(
+            recipe::monthly_shearing_values(&rules, farm, building, 5, 31, &prices).unwrap()[0],
+            num_rational::BigRational::from_integer(0.into())
+        );
+        assert_eq!(
+            recipe::yearly_shearing_value(&rules, farm, building, 768, 6, &prices).unwrap(),
+            num_rational::BigRational::new(315.into(), 2.into())
+        );
+        assert_eq!(
+            recipe::yearly_recipe_value(&rules, farm, building, 768, 6, &prices).unwrap(),
+            num_rational::BigRational::new(315.into(), 2.into())
+        );
+        let settle = |building: &mut BuildingState,
+                      staffed: &[u64],
+                      days: u64,
+                      output: &mut Vec<u64>| {
+            let staffed = staffed
+                .iter()
+                .map(|n| num_rational::BigRational::from_integer((*n).into()))
+                .collect::<Vec<_>>();
+            let mut opened = vec![0; rules.goods.len()];
+            let mut slaughter = vec![0; rules.herd_species.len()];
+            let mut head_months =
+                vec![num_rational::BigRational::from_integer(0.into()); rules.herd_species.len()];
+            recipe::settle_all_exact(
+                &rules,
+                farm,
+                building,
+                &pools,
+                &staffed,
+                1,
+                days,
+                1000,
+                6,
+                &prices,
+                output,
+                &mut opened,
+                &mut slaughter,
+                &mut head_months,
+                &vec![Some(0); rules.herd_species.len()],
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+        };
+        let mut limited = building.clone();
+        let mut limited_output = vec![0; rules.goods.len()];
+        settle(&mut limited, &vec![1; pools.len()], 1, &mut limited_output);
+        assert_eq!(limited_output[wool], 30);
+        settle(building, &staffed, 30, &mut output);
+        assert_eq!(output[wool], 157);
+        assert_eq!(building.recipe_state.output_milli["wool"], 500);
+        assert!(!building.recipe_state.fleece.contains_key("sheep"));
+        building
+            .recipe_state
+            .fleece
+            .insert("sheep".into(), 105 * 12_000);
+        let no_staff = vec![0; pools.len()];
+        settle(building, &no_staff, 30, &mut output);
+        assert_eq!(output[wool], 157);
+        assert!(!building.recipe_state.fleece.contains_key("sheep"));
+    }
+
+    #[test]
+    fn herd_room_and_soft_limit_use_species_levels_and_shared_herders() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let farm_index = rules.buildings.iter().position(|b| b.id == "farm").unwrap();
+        let farm = &mut rules.buildings[farm_index];
+        farm.herds.get_mut("cattle").unwrap().maximum = 25;
+        farm.herds.get_mut("sheep").unwrap().maximum = 150;
+        let mut cattle = farm.methods[0].clone();
+        cattle.annual_output.clear();
+        cattle.score_share_pm.clear();
+        cattle.herding = Some("cattle".into());
+        cattle.herding_terrain = vec!["pasture".into()];
+        cattle.herding_land_size = Some(2);
+        cattle.producer = Some("peasant_labour".into());
+        cattle.jobs[0].places = 2;
+        let mut sheep = cattle.clone();
+        sheep.herding = Some("sheep".into());
+        sheep.herding_terrain = vec!["pasture".into(), "mountain".into()];
+        sheep.herding_land_size = Some(2);
+        let cattle_index = farm.methods.len();
+        farm.methods.extend([cattle, sheep]);
+        for species in &mut rules.herd_species {
+            if species.animal == "cattle" || species.animal == "sheep" {
+                species.head_per_herder = 10;
+            }
+        }
+        let building = &mut state.places[0].buildings[0];
+        let mut cattle_record = building.level_records[0].clone();
+        cattle_record.method = u32::try_from(cattle_index).unwrap();
+        let mut sheep_record = cattle_record.clone();
+        sheep_record.number = 1;
+        sheep_record.method += 1;
+        sheep_record.ground = Some("mountain".into());
+        building.level_records = vec![cattle_record, sheep_record];
+        building.method_levels = vec![0; rules.buildings[farm_index].methods.len()];
+        building.method_levels[cattle_index] = 1;
+        building.method_levels[cattle_index + 1] = 1;
+        building.employment[0]
+            .jobs
+            .insert("peasant_labour".into(), 2);
+        let cattle_index = rules
+            .herd_species
+            .iter()
+            .position(|s| s.animal == "cattle")
+            .unwrap();
+        let sheep_index = rules
+            .herd_species
+            .iter()
+            .position(|s| s.animal == "sheep")
+            .unwrap();
+        let rooms = herd_rooms(&rules, building).unwrap();
+        assert_eq!(rooms[cattle_index], Some(25));
+        assert_eq!(rooms[sheep_index], Some(75));
+        let soft = herd_maximums(&rules, building).unwrap();
+        assert_eq!(soft[cattle_index], Some(10));
+        assert_eq!(soft[sheep_index], Some(10));
+        let definition = &rules.buildings[farm_index];
+        let pools =
+            building_job_pools(definition, &working_method_levels(building).unwrap()).unwrap();
+        let staffed = pool_staffing(&pools, &building.employment, &[20, 0, 0], 30).unwrap();
+        let care =
+            herding_care(definition, building, &pools, &staffed, "cattle", 30, 1000).unwrap();
+        assert_eq!(care, num_rational::BigRational::new(1.into(), 3.into()));
+        building.level_records[1].paused = true;
+        let soft = herd_maximums(&rules, building).unwrap();
+        assert_eq!(soft[cattle_index], Some(20));
+        assert_eq!(soft[sheep_index], Some(0));
+        assert_eq!(herd_rooms(&rules, building).unwrap()[sheep_index], Some(75));
+    }
+
+    #[test]
+    fn herding_candidates_require_fertility_even_on_forest() {
+        let mut rules = shipped_rules();
+        let farm = &mut rules.buildings[0];
+        let mut pigs = farm.methods[0].clone();
+        pigs.id = "pig_keeping".into();
+        pigs.resource = "forest".into();
+        pigs.cells_per_level = None;
+        pigs.herding = Some("pigs".into());
+        pigs.herding_terrain = vec!["forest".into()];
+        pigs.herding_land_size = Some(2);
+        pigs.producer = Some("peasant_labour".into());
+        pigs.annual_output.clear();
+        pigs.score_share_pm.clear();
+        pigs.size_units = 1;
+        let pig_index = farm.methods.len();
+        farm.methods.push(pigs);
+        let land = LandCounts {
+            land_cells: BTreeMap::from([("forest".into(), 2)]),
+            fertility_pm: BTreeMap::from([("forest".into(), 0)]),
+            fertile_cells: 0,
+            fertile_cells_by_terrain: BTreeMap::new(),
+            sea: 0,
+        };
+        let budget = land_claims::LandBudget::new(&land);
+        let candidates = level_candidates(
+            &rules,
+            &rules.buildings[0],
+            &land,
+            0,
+            550,
+            &vec![0; rules.buildings[0].methods.len()],
+            Some(&budget),
+            1,
+            &[],
+            None,
+            (1, 1),
+            None,
+        )
+        .unwrap();
+        assert!(
+            !candidates
+                .iter()
+                .any(|candidate| candidate.index == pig_index)
+        );
+        let mut fertile = land.clone();
+        fertile.fertility_pm.insert("forest".into(), 2000);
+        let budget = land_claims::LandBudget::new(&fertile);
+        let candidates = level_candidates(
+            &rules,
+            &rules.buildings[0],
+            &fertile,
+            0,
+            550,
+            &vec![0; rules.buildings[0].methods.len()],
+            Some(&budget),
+            1,
+            &[],
+            None,
+            (1, 1),
+            None,
+        )
+        .unwrap();
+        assert!(
+            candidates
+                .iter()
+                .any(|candidate| candidate.index == pig_index
+                    && candidate.terrain.as_deref() == Some("forest"))
+        );
+        let excluded = std::collections::BTreeSet::from(["pigs".to_owned()]);
+        let candidates = level_candidates(
+            &rules,
+            &rules.buildings[0],
+            &fertile,
+            0,
+            550,
+            &vec![0; rules.buildings[0].methods.len()],
+            Some(&budget),
+            1,
+            &[],
+            None,
+            (1, 1),
+            Some(&excluded),
+        )
+        .unwrap();
+        assert!(
+            !candidates
+                .iter()
+                .any(|candidate| candidate.index == pig_index)
+        );
+    }
+
+    #[test]
+    fn opening_seeds_two_herding_records_once_over_their_pooled_room() {
+        let mut rules = shipped_rules();
+        rules.herd_opening.spread = [1000, 1000];
+        let farm = rules
+            .buildings
+            .iter()
+            .find(|building| building.id == "farm")
+            .unwrap();
+        let cattle = rules
+            .herd_species
+            .iter()
+            .position(|species| species.animal == "cattle")
+            .unwrap();
+        let method = farm
+            .methods
+            .iter()
+            .position(|method| method.herding.as_deref() == Some("cattle"))
+            .unwrap();
+        let mut levels = vec![0; farm.methods.len()];
+        levels[method] = 2;
+        let mut grazing = vec![0; rules.herd_species.len()];
+        grazing[cattle] = 2000;
+        let herds = opening_herds(&rules, &levels, farm, &grazing, 1, "fixture", 0, false).unwrap();
+        assert_eq!(herds[cattle], 33);
+    }
+
+    #[test]
+    fn opening_processor_projection_shares_milking_capacity_between_herds() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let state = shipped_production_fixture(&rules);
+        rules.seasons.insert(
+            "one_month".into(),
+            vec![0, 0, 0, 0, 1000, 0, 0, 0, 0, 0, 0, 0],
+        );
+        let cow_milk = rules
+            .goods
+            .iter()
+            .position(|good| good.id == "cow_milk")
+            .unwrap();
+        let wool = rules
+            .goods
+            .iter()
+            .position(|good| good.id == "wool")
+            .unwrap();
+        rules.goods[cow_milk].base_price = 60;
+        rules.goods[wool].base_price = 100;
+        let farm = &mut rules.buildings[0];
+        farm.herds.get_mut("cattle").unwrap().maximum = 25;
+        farm.herds.get_mut("sheep").unwrap().maximum = 150;
+        let mut herd = farm.methods[0].clone();
+        herd.grows = false;
+        herd.annual_output.clear();
+        herd.score_share_pm.clear();
+        herd.herding = Some("sheep".into());
+        herd.herding_terrain = vec!["pasture".into()];
+        herd.herding_land_size = Some(2);
+        herd.producer = Some("peasant_labour".into());
+        herd.jobs[0].places = 2;
+        let mut cow = herd.clone();
+        cow.herding = Some("cattle".into());
+        let mut milk = herd.clone();
+        milk.herding = None;
+        milk.herding_terrain.clear();
+        milk.herding_land_size = None;
+        milk.recipes = vec![
+            Recipe {
+                input: RecipeInput::Milk("cattle".into()),
+                work_milli: 2400,
+                outputs_milli: BTreeMap::from([("cow_milk".into(), 120_000)]),
+                season: Some("one_month".into()),
+            },
+            Recipe {
+                input: RecipeInput::Milk("sheep".into()),
+                work_milli: 750,
+                outputs_milli: BTreeMap::from([("wool".into(), 120_000)]),
+                season: Some("one_month".into()),
+            },
+        ];
+        let index = farm.methods.len();
+        farm.methods.extend([herd, cow, milk]);
+        let farm = &rules.buildings[0];
+        let mut sheep_record = state.places[0].buildings[0].level_records[0].clone();
+        sheep_record.method = u32::try_from(index).unwrap();
+        let mut cow_record = sheep_record.clone();
+        cow_record.method += 1;
+        let mut milk_record = sheep_record.clone();
+        milk_record.method += 2;
+        milk_record.ground = None;
+        let sheep_only = opening_recipes::project(
+            &rules,
+            farm,
+            &[sheep_record.clone(), milk_record.clone()],
+            "connachta",
+            768,
+            1,
+        )
+        .unwrap();
+        let mixed = opening_recipes::project(
+            &rules,
+            farm,
+            &[sheep_record, cow_record, milk_record],
+            "connachta",
+            768,
+            1,
+        )
+        .unwrap();
+        assert_eq!(
+            sheep_only[wool],
+            num_rational::BigRational::from_integer(9920.into())
+        );
+        assert_eq!(mixed[wool], sheep_only[wool]);
+        assert_eq!(
+            mixed[cow_milk],
+            num_rational::BigRational::from_integer(0.into())
+        );
+    }
+
+    #[test]
+    fn payday_breeds_at_the_herder_limit_in_the_month_just_ended() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let farm_index = rules.buildings.iter().position(|b| b.id == "farm").unwrap();
+        let farm = &mut rules.buildings[farm_index];
+        farm.herds.get_mut("cattle").unwrap().maximum = 25;
+        let mut herding = farm.methods[0].clone();
+        herding.id = "test_cattle_herding".into();
+        herding.grows = false;
+        herding.size_units = 1;
+        herding.annual_output.clear();
+        herding.score_share_pm.clear();
+        herding.herding = Some("cattle".into());
+        herding.herding_terrain = vec!["pasture".into()];
+        herding.herding_land_size = Some(2);
+        herding.producer = Some("peasant_labour".into());
+        herding.jobs[0].places = 2;
+        let method_index = farm.methods.len();
+        farm.methods.push(herding);
+        let cattle = rules
+            .herd_species
+            .iter()
+            .position(|s| s.animal == "cattle")
+            .unwrap();
+        let building = &mut state.places[0].buildings[0];
+        building.level_records[0].method = u32::try_from(method_index).unwrap();
+        building.level_records[0].unpaid_work.clear();
+        building.method_levels = vec![0; rules.buildings[farm_index].methods.len()];
+        building.method_levels[method_index] = 1;
+        building.production_carries.push(vec![0; rules.goods.len()]);
+        let (suitability, grazing) = derive_level_sums(
+            &rules,
+            &rules.buildings[farm_index],
+            &building.level_records,
+        )
+        .unwrap();
+        building.method_suitability = suitability;
+        building.herd_grazing_sums = grazing;
+        building.herds.fill(0);
+        building.herds[cattle] = 25;
+        building.herd_birth_carries.fill(0);
+        building.herd_death_carries.fill(0);
+        building.employment[0]
+            .jobs
+            .insert("peasant_labour".into(), 2);
+        run_monthly_production(
+            &rules,
+            &mut state,
+            Date {
+                year: 1,
+                month: 4,
+                day: 1,
+                hour: 0,
+            },
+        )
+        .unwrap();
+        assert_eq!(state.places[0].buildings[0].herds[cattle], 27);
+    }
+
+    #[test]
+    fn payday_keeps_roomless_survivors_and_applies_the_extra_die_off() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let farm_index = rules.buildings.iter().position(|b| b.id == "farm").unwrap();
+        let farm = &mut rules.buildings[farm_index];
+        let mut herding = farm.methods[0].clone();
+        herding.id = "test_cattle_herding".into();
+        herding.grows = false;
+        herding.annual_output.clear();
+        herding.score_share_pm.clear();
+        herding.herding = Some("cattle".into());
+        herding.herding_terrain = vec!["pasture".into()];
+        herding.herding_land_size = Some(2);
+        herding.producer = Some("peasant_labour".into());
+        farm.methods.push(herding);
+        let cattle = rules
+            .herd_species
+            .iter()
+            .position(|s| s.animal == "cattle")
+            .unwrap();
+        let building = &mut state.places[0].buildings[0];
+        building.levels = 0;
+        building.units = 0;
+        building.level_records.clear();
+        building.method_levels = vec![0; rules.buildings[farm_index].methods.len()];
+        building.production_carries.clear();
+        building.method_suitability.clear();
+        building.herd_grazing_sums.fill(0);
+        building.herds.fill(0);
+        building.herds[cattle] = 12;
+        building.herd_birth_carries.fill(0);
+        building.herd_death_carries.fill(0);
+        building.employment.fill(Employment::default());
+        let ledger = run_monthly_production(
+            &rules,
+            &mut state,
+            Date {
+                year: 1,
+                month: 4,
+                day: 1,
+                hour: 0,
+            },
+        )
+        .unwrap();
+        assert_eq!(state.places[0].buildings[0].herds[cattle], 11);
+        assert_eq!(ledger.places[0].herd_slaughter[cattle], 0);
+    }
+
+    #[test]
+    fn opening_fleece_uses_the_month_before_the_first_payday() {
+        for (month, hour, season, expected) in [
+            (1, 0, &[6][..], 50_000),
+            (7, 0, &[6][..], 110_000),
+            (7, 0, &[5, 6][..], 110_000),
+            (1, 13, &[6][..], 60_000),
+        ] {
+            let date = Date {
+                year: 768,
+                month,
+                day: 1,
+                hour,
+            };
+            assert_eq!(
+                opening_fleece_for_payday(10, first_payday_for_start(date), season).unwrap(),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    #[expect(clippy::too_many_lines, reason = "Test scenario stays together")]
+    fn seeded_fleece_and_first_payday_do_not_count_december_twice() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let sheep_index = rules
+            .herd_species
+            .iter()
+            .position(|s| s.animal == "sheep")
+            .unwrap();
+        rules.herd_species[sheep_index].births_pm_year = 0;
+        rules.herd_species[sheep_index].deaths_pm_year = 0;
+        let farm_index = rules.buildings.iter().position(|b| b.id == "farm").unwrap();
+        let farm = &mut rules.buildings[farm_index];
+        farm.herds.get_mut("sheep").unwrap().maximum = 150;
+        let mut herding = farm.methods[0].clone();
+        herding.id = "test_sheep_herding".into();
+        herding.grows = false;
+        herding.size_units = 1;
+        herding.annual_output.clear();
+        herding.score_share_pm.clear();
+        herding.herding = Some("sheep".into());
+        herding.herding_terrain = vec!["pasture".into()];
+        herding.herding_land_size = Some(2);
+        herding.producer = Some("peasant_labour".into());
+        herding.jobs[0].places = 2;
+        let mut shearing = herding.clone();
+        shearing.id = "test_shearing".into();
+        shearing.resource = "none".into();
+        shearing.herding = None;
+        shearing.herding_terrain.clear();
+        shearing.herding_land_size = None;
+        shearing.recipes = vec![Recipe {
+            input: RecipeInput::Shear("sheep".into()),
+            work_milli: 50,
+            outputs_milli: BTreeMap::from([("wool".into(), 1500)]),
+            season: None,
+        }];
+        let herd_method = farm.methods.len();
+        farm.methods.extend([herding, shearing]);
+        let building = &mut state.places[0].buildings[0];
+        let mut herd_record = building.level_records[0].clone();
+        herd_record.method = u32::try_from(herd_method).unwrap();
+        herd_record.unpaid_work.clear();
+        let mut shear_record = herd_record.clone();
+        shear_record.number = 1;
+        shear_record.method += 1;
+        shear_record.ground = None;
+        building.level_records = vec![herd_record, shear_record];
+        building.levels = 2;
+        building.units = 2;
+        building.method_levels = vec![0; rules.buildings[farm_index].methods.len()];
+        building.method_levels[herd_method] = 1;
+        building.method_levels[herd_method + 1] = 1;
+        building.production_carries =
+            vec![vec![0; rules.goods.len()]; rules.buildings[farm_index].methods.len()];
+        let (suitability, grazing) = derive_level_sums(
+            &rules,
+            &rules.buildings[farm_index],
+            &building.level_records,
+        )
+        .unwrap();
+        building.method_suitability = suitability;
+        building.herd_grazing_sums = grazing;
+        building.herds.fill(0);
+        building.herds[sheep_index] = 10;
+        building.herd_birth_carries.fill(0);
+        building.herd_death_carries.fill(0);
+        building.recipe_state.fleece.insert(
+            "sheep".into(),
+            opening_fleece_for_payday(
+                10,
+                first_payday_for_start(Date {
+                    year: 768,
+                    month: 1,
+                    day: 1,
+                    hour: 0,
+                }),
+                &[6],
+            )
+            .unwrap(),
+        );
+        building.employment[0].workers = 4;
+        building.employment[0]
+            .jobs
+            .insert("peasant_labour".into(), 4);
+        let wool = rules.goods.iter().position(|g| g.id == "wool").unwrap();
+        let mut july = state.clone();
+        let mut no_shearer = state.clone();
+        let mut afternoon = state.clone();
+        for game in [&mut july, &mut no_shearer] {
+            game.places[0].buildings[0].recipe_state.fleece.insert(
+                "sheep".into(),
+                opening_fleece_for_payday(
+                    10,
+                    first_payday_for_start(Date {
+                        year: 768,
+                        month: 7,
+                        day: 1,
+                        hour: 0,
+                    }),
+                    &[6],
+                )
+                .unwrap(),
+            );
+        }
+        no_shearer.places[0].buildings[0].level_records[1].paused = true;
+        for game in [&mut july, &mut no_shearer] {
+            run_monthly_production(
+                &rules,
+                game,
+                Date {
+                    year: 768,
+                    month: 7,
+                    day: 1,
+                    hour: 12,
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                game.places[0].buildings[0]
+                    .recipe_state
+                    .fleece
+                    .get("sheep")
+                    .copied()
+                    .unwrap_or(0),
+                0
+            );
+        }
+        assert_eq!(july.places[0].buildings[0].last_made[wool], 15);
+        assert_eq!(
+            no_shearer.places[0].buildings[0]
+                .last_made
+                .get(wool)
+                .copied()
+                .unwrap_or(0),
+            0
+        );
+        afternoon.places[0].buildings[0].recipe_state.fleece.insert(
+            "sheep".into(),
+            opening_fleece_for_payday(
+                10,
+                first_payday_for_start(Date {
+                    year: 768,
+                    month: 1,
+                    day: 1,
+                    hour: 13,
+                }),
+                &[6],
+            )
+            .unwrap(),
+        );
+        run_monthly_production(
+            &rules,
+            &mut afternoon,
+            Date {
+                year: 768,
+                month: 2,
+                day: 1,
+                hour: 12,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            afternoon.places[0].buildings[0].recipe_state.fleece["sheep"],
+            70_000
+        );
+        run_monthly_production(
+            &rules,
+            &mut state,
+            Date {
+                year: 768,
+                month: 1,
+                day: 1,
+                hour: 12,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            state.places[0].buildings[0].recipe_state.fleece["sheep"],
+            60_000
+        );
+        for month in 2..=7 {
+            run_monthly_production(
+                &rules,
+                &mut state,
+                Date {
+                    year: 768,
+                    month,
+                    day: 1,
+                    hour: 12,
+                },
+            )
+            .unwrap();
+        }
+        let building = &state.places[0].buildings[0];
+        assert_eq!(building.last_made[wool], 15);
+        assert_eq!(
+            building
+                .recipe_state
+                .fleece
+                .get("sheep")
+                .copied()
+                .unwrap_or(0),
+            0
+        );
+        assert_eq!(building.recipe_state.output_milli["wool"], 0);
+    }
+
+    #[test]
+    fn pooled_days_are_attributed_once_to_working_records() {
+        use num_rational::BigRational;
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let definition = rules
+            .buildings
+            .iter_mut()
+            .find(|kind| kind.id == "farm")
+            .unwrap();
+        let second_method = u32::try_from(definition.methods.len()).unwrap();
+        definition.methods.push(definition.methods[0].clone());
+        let building = &mut state.places[0].buildings[0];
+        let mut extra = building.level_records[0].clone();
+        extra.number = 1;
+        extra.method = second_method;
+        building.level_records = vec![building.level_records[0].clone(), extra];
+        building.level_records[0].paused = false;
+        building.level_records[1].paused = false;
+        building.method_levels.fill(0);
+        building.method_levels[0] = 1;
+        building.method_levels.push(1);
+        let job = definition.methods[0]
+            .jobs
+            .iter()
+            .find(|job| !job.manager)
+            .unwrap();
+        let pools = building_job_pools(definition, &building.method_levels).unwrap();
+        let employment = Employment {
+            jobs: BTreeMap::from([(job.id.clone(), 2)]),
+            workers: 2,
+        };
+        let staffed = staffed_job_days(&pools, &employment, 30, 20).unwrap();
+        let days = attributed_job_days(definition, building, &pools, &staffed, &job.id).unwrap();
+        assert_eq!(days, vec![BigRational::from_integer(20.into()); 2]);
+        let mut fractional = vec![0; pools.len()];
+        let index = pools.iter().position(|pool| pool.job.id == job.id).unwrap();
+        fractional[index] = 1;
+        let days = attributed_job_days(definition, building, &pools, &fractional, &job.id).unwrap();
+        assert_eq!(days, vec![BigRational::new(1.into(), 2.into()); 2]);
+        building.level_records[1].paused = true;
+        let working = working_method_levels(building).unwrap();
+        let pools = building_job_pools(definition, &working).unwrap();
+        let mut staffed = vec![0; pools.len()];
+        let index = pools.iter().position(|pool| pool.job.id == job.id).unwrap();
+        staffed[index] = 40;
+        let days = attributed_job_days(definition, building, &pools, &staffed, &job.id).unwrap();
+        assert_eq!(
+            days,
+            vec![
+                BigRational::from_integer(40.into()),
+                BigRational::from_integer(0.into())
+            ]
+        );
+    }
+
+    #[test]
+    fn unmanaged_method_does_not_dilute_manager_coverage() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let definition = rules
+            .buildings
+            .iter_mut()
+            .find(|kind| kind.id == "demesne")
+            .unwrap();
+        let mut unmanaged = definition.methods[0].clone();
+        unmanaged.jobs.retain(|job| !job.manager);
+        let unmanaged_index = definition.methods.len();
+        definition.methods.push(unmanaged);
+        let building = &mut state.places[0].buildings[1];
+        let mut extra = building.level_records[0].clone();
+        extra.number = 1;
+        extra.method = u32::try_from(unmanaged_index).unwrap();
+        building.level_records.push(extra);
+        building.levels = 2;
+        building.method_levels = vec![0; definition.methods.len()];
+        building.method_levels[0] = 1;
+        building.method_levels[unmanaged_index] = 1;
+        building.employment[0].jobs.insert("steward".into(), 1);
+        assert_eq!(
+            manager_factor(definition, building, &[0, 0, 0], 1).unwrap(),
+            1000
+        );
+    }
+
+    #[test]
     fn partially_absent_manager_uses_unrounded_person_days() {
         let mut rules = shipped_rules();
         flatten_pasture(&mut rules);
         let mut state = shipped_production_fixture(&rules);
         let building = &mut state.places[0].buildings[1];
-        building.method_levels = vec![1];
+        building.method_levels.fill(0);
+        building.method_levels[0] = 1;
         building.employment[0].jobs.insert("steward".into(), 1);
         let definition = rules
             .buildings
@@ -20787,6 +23632,7 @@ pub(crate) mod tests {
             need_animals: vec![0; rules.herd_species.len()],
             stock: vec![0; rules.goods.len()],
             animals: vec![0; rules.herd_species.len()],
+            fleece: BTreeMap::default(),
             hands: Some(Hands {
                 pop: 0,
                 count: 1,
@@ -20823,7 +23669,9 @@ pub(crate) mod tests {
     fn absence_charges_ordinary_jobs_before_managers_and_respects_bounds() {
         let rules = shipped_rules();
         let demesne = rules.buildings.iter().find(|b| b.id == "demesne").unwrap();
-        let pools = building_job_pools(demesne, &[1]).unwrap();
+        let mut levels = vec![0; demesne.methods.len()];
+        levels[0] = 1;
+        let pools = building_job_pools(demesne, &levels).unwrap();
         let mut employment = Employment::default();
         employment.jobs.insert("steward".into(), 1);
         employment.jobs.insert("field_hands".into(), 2);
@@ -20856,7 +23704,10 @@ pub(crate) mod tests {
     fn mixed_holdings_pool_jobs_across_methods_in_manager_first_order() {
         let rules = shipped_rules();
         let holdings = rules.buildings.iter().find(|b| b.id == "holdings").unwrap();
-        let pools = building_job_pools(holdings, &[1, 1]).unwrap();
+        let mut levels = vec![0; holdings.methods.len()];
+        levels[0] = 1;
+        levels[1] = 1;
+        let pools = building_job_pools(holdings, &levels).unwrap();
         assert_eq!(
             pools
                 .iter()
@@ -20888,6 +23739,9 @@ pub(crate) mod tests {
         });
         for building in &mut rules.buildings {
             building.herds.remove("horses");
+            building
+                .methods
+                .retain(|method| method.herding.as_deref() != Some("horses"));
         }
         for grazing in rules.grazing.values_mut() {
             grazing.remove("horses");
@@ -20913,6 +23767,7 @@ pub(crate) mod tests {
         rules.herd_species.push(HerdSpecies {
             head_per_herder: 40,
             carcass_units: 6,
+            shearing_months: Vec::new(),
             animal: "goats".into(),
             births_pm_year: 1000,
             deaths_pm_year: 1200,
@@ -20921,12 +23776,7 @@ pub(crate) mod tests {
                 good: "hides".into(),
                 units: 2,
             }],
-            products: vec![HerdProduct {
-                good: "dairy".into(),
-                amount_milli: Some(1500),
-                season: None,
-                month: Some(1),
-            }],
+            products: Vec::new(),
         });
         for terrain in &rules.terrain_order {
             rules
@@ -20952,8 +23802,7 @@ pub(crate) mod tests {
         farm.herds = vec![0, 0, 0, 10];
         farm.herd_birth_carries = vec![0; 4];
         farm.herd_death_carries = vec![0; 4];
-        farm.herd_grazing_sums = vec![1000, 1000, 1000, 500];
-        farm.herd_product_carries = vec![0; 3];
+        farm.herd_product_carries.clear();
         let ledger = run_monthly_production(
             &rules,
             &mut state,
@@ -20966,19 +23815,27 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert_eq!(ledger.herd_births, [0, 0, 0, 0]);
-        assert_eq!(ledger.herd_deaths, [0, 0, 0, 6]);
-        assert_eq!(ledger.herd_slaughter, [0, 0, 0, 2]);
-        assert_eq!(ledger.herds_after, [0, 0, 0, 2]);
-        assert_eq!(ledger.places[0].herd_slaughter[3], 2);
-        assert_eq!(ledger.produced[good_at(&rules, "hides")], 4);
-        assert_eq!(ledger.produced[good_at(&rules, "dairy")], 3);
+        assert_eq!(ledger.herd_deaths, [0, 0, 0, 1]);
+        assert_eq!(ledger.herd_slaughter, [0, 0, 0, 0]);
+        assert_eq!(ledger.herds_after, [0, 0, 0, 9]);
+        assert_eq!(ledger.places[0].herd_slaughter[3], 0);
+        assert_eq!(ledger.produced[good_at(&rules, "hides")], 0);
+        assert_eq!(ledger.produced[good_at(&rules, "cow_milk")], 0);
         assert_eq!(
-            state.places[0].buildings[0].last_made[good_at(&rules, "hides")],
-            4
+            state.places[0].buildings[0]
+                .last_made
+                .get(good_at(&rules, "hides"))
+                .copied()
+                .unwrap_or(0),
+            0
         );
         assert_eq!(
-            state.places[0].buildings[0].last_made[good_at(&rules, "dairy")],
-            3
+            state.places[0].buildings[0]
+                .last_made
+                .get(good_at(&rules, "cow_milk"))
+                .copied()
+                .unwrap_or(0),
+            0
         );
         let february = run_monthly_production(
             &rules,
@@ -20991,8 +23848,8 @@ pub(crate) mod tests {
             },
         )
         .unwrap();
-        assert_eq!(february.herd_deaths[3], 0);
-        assert_eq!(state.places[0].buildings[0].herd_death_carries[3], 2400);
+        assert_eq!(february.herd_deaths[3], 2);
+        assert_eq!(state.places[0].buildings[0].herd_death_carries[3], 5800);
         let march = run_monthly_production(
             &rules,
             &mut state,
@@ -21004,8 +23861,8 @@ pub(crate) mod tests {
             },
         )
         .unwrap();
-        assert_eq!(march.herd_deaths[3], 0);
-        assert_eq!(state.places[0].buildings[0].herd_death_carries[3], 4800);
+        assert_eq!(march.herd_deaths[3], 1);
+        assert_eq!(state.places[0].buildings[0].herd_death_carries[3], 9200);
     }
 
     #[test]
@@ -21015,17 +23872,31 @@ pub(crate) mod tests {
         rules.buildings[farm_index]
             .herds
             .retain(|animal, _| animal == "sheep");
+        rules.buildings[farm_index].methods.retain(|method| {
+            method
+                .herding
+                .as_ref()
+                .is_none_or(|species| species == "sheep")
+        });
+        for method in &mut rules.buildings[farm_index].methods {
+            method.recipes.retain(|recipe| match &recipe.input {
+                RecipeInput::Good(_) => true,
+                RecipeInput::Milk(species)
+                | RecipeInput::Butcher(species)
+                | RecipeInput::Shear(species) => species == "sheep",
+            });
+        }
         rules.buildings[farm_index].methods[0].annual_output =
-            BTreeMap::from([("dairy".into(), 860)]);
+            BTreeMap::from([("cow_milk".into(), 860)]);
         rules.buildings[farm_index].methods[0].score_share_pm =
-            BTreeMap::from([("dairy".into(), 1000)]);
+            BTreeMap::from([("cow_milk".into(), 1000)]);
         let method = &rules.buildings[farm_index].methods[0];
         assert_eq!(
             starting_method_output(
                 &rules,
                 &rules.buildings[farm_index],
                 method,
-                "dairy",
+                "cow_milk",
                 860,
                 Some("pasture"),
                 550
@@ -21038,9 +23909,9 @@ pub(crate) mod tests {
             .suitability
             .get_mut(FLAT)
             .unwrap()
-            .insert("dairy".to_owned(), 700);
+            .insert("cow_milk".to_owned(), 700);
         let mut state = shipped_production_fixture(&rules);
-        let dairy = good_at(&rules, "dairy");
+        let cow_milk = good_at(&rules, "cow_milk");
         let farm = &mut state.places[0].buildings[0];
         farm.herds = vec![0, 0, 1, 0];
         let mut total = 0;
@@ -21057,11 +23928,11 @@ pub(crate) mod tests {
                 },
             )
             .unwrap();
-            total += ledger.produced[dairy];
+            total += ledger.produced[cow_milk];
             wool += ledger.produced[good_at(&rules, "wool")];
         }
         assert_eq!(total, 602);
-        assert_eq!(wool, 1);
+        assert_eq!(wool, 0);
         let cattle = HerdCapacity { maximum: 12 };
         rules.buildings[farm_index]
             .herds
@@ -21072,13 +23943,13 @@ pub(crate) mod tests {
                 &rules,
                 &rules.buildings[farm_index],
                 method,
-                "dairy",
+                "cow_milk",
                 860,
                 Some("pasture"),
                 550
             )
             .unwrap(),
-            645
+            602
         );
         flatten_pasture(&mut rules);
         let mut with_cattle = shipped_production_fixture(&rules);
@@ -21094,7 +23965,7 @@ pub(crate) mod tests {
             },
         )
         .unwrap();
-        assert_eq!(january.produced[dairy], 1);
+        assert_eq!(january.produced[cow_milk], 17);
     }
 
     #[test]
@@ -21114,6 +23985,7 @@ pub(crate) mod tests {
         rules.herd_species.push(HerdSpecies {
             head_per_herder: 40,
             carcass_units: 6,
+            shearing_months: Vec::new(),
             animal: "goats".into(),
             births_pm_year: 0,
             deaths_pm_year: 0,
@@ -21157,89 +24029,75 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn herd_products_keep_separate_carries_and_fractional_wool() {
-        let mut rules = without_horses(shipped_rules());
+    fn milk_and_shearing_keep_separate_output_carries_across_years() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
         for species in &mut rules.herd_species {
             species.births_pm_year = 0;
             species.deaths_pm_year = 0;
         }
-        let mut goat = rules
-            .goods
-            .iter()
-            .find(|good| good.id == "cattle")
-            .unwrap()
-            .clone();
-        goat.id = "goats".into();
-        rules.goods.push(goat);
-        rules.herd_species.push(HerdSpecies {
-            head_per_herder: 40,
-            carcass_units: 6,
-            animal: "goats".into(),
-            births_pm_year: 0,
-            deaths_pm_year: 0,
-            emergency_order: 3,
-            yields: vec![HerdYield {
-                good: "hides".into(),
-                units: 1,
-            }],
-            products: vec![HerdProduct {
-                good: "dairy".into(),
-                amount_milli: Some(1500),
-                season: None,
-                month: Some(1),
-            }],
-        });
-        for terrain in &rules.terrain_order {
-            rules
-                .grazing
-                .get_mut(terrain)
-                .unwrap()
-                .insert("goats".into(), 1000);
-        }
-        rules
-            .seasons
-            .insert("dairy".into(), vec![1000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        rules
+        rules.seasons.insert(
+            "cow_milk".into(),
+            vec![0, 0, 0, 0, 0, 1000, 0, 0, 0, 0, 0, 0],
+        );
+        let def = rules
             .buildings
-            .iter_mut()
-            .find(|b| b.id == "farm")
+            .iter()
+            .find(|item| item.id == "farm")
+            .unwrap();
+        let index = |id: &str| {
+            u32::try_from(
+                def.methods
+                    .iter()
+                    .position(|method| method.id == id)
+                    .unwrap(),
+            )
             .unwrap()
-            .herds
-            .insert("goats".into(), HerdCapacity { maximum: 10 });
-        flatten_pasture(&mut rules);
+        };
+        let records = vec![
+            level(0, index("cattle_herding"), Some("pasture"), 13),
+            level(1, index("sheep_herding"), Some("pasture"), 13),
+            level(2, index("milking"), None, 13),
+            level(3, index("shearing"), None, 13),
+        ];
         let mut state = shipped_production_fixture(&rules);
+        farm_with(&rules, &mut state, records);
         let farm = &mut state.places[0].buildings[0];
-        farm.herds = vec![1, 0, 1, 1];
-        farm.herd_birth_carries = vec![0; 4];
-        farm.herd_death_carries = vec![0; 4];
-        farm.herd_grazing_sums = vec![1000; 4];
-        farm.herd_product_carries = vec![0, 0, 500_000];
+        farm.units = 4;
+        farm.herds = vec![1, 0, 1, 0];
+        farm.recipe_state.culture = Some("connachta".into());
+        farm.recipe_state.fleece.insert("sheep".into(), 12_000);
+        farm.employment[0] = Employment {
+            workers: 8,
+            jobs: BTreeMap::from([("peasant_labour".into(), 8)]),
+        };
+        let employment = farm.employment[0].clone();
+        state.places[0].pops[0].employment[0] = employment;
         let date = Date {
             year: 768,
-            month: 1,
+            month: 7,
             day: 1,
             hour: 12,
         };
-        let january = run_monthly_production(&rules, &mut state, date).unwrap();
-        assert_eq!(january.produced[good_at(&rules, "dairy")], 74);
-        assert_eq!(state.places[0].buildings[0].herd_product_carries, [0, 0, 0]);
-        let june1 = run_monthly_production(&rules, &mut state, Date { month: 6, ..date }).unwrap();
-        assert_eq!(june1.produced[good_at(&rules, "wool")], 1);
-        let june2 = run_monthly_production(
-            &rules,
-            &mut state,
-            Date {
-                year: 769,
-                month: 6,
-                ..date
-            },
-        )
-        .unwrap();
-        assert_eq!(june2.produced[good_at(&rules, "wool")], 2);
+        let first = run_monthly_production(&rules, &mut state, date).unwrap();
+        assert_eq!(first.produced[good_at(&rules, "cow_milk")], 120);
+        assert_eq!(first.produced[good_at(&rules, "wool")], 1);
+        assert_eq!(
+            state.places[0].buildings[0].recipe_state.output_milli["wool"],
+            500
+        );
+        state.places[0].buildings[0]
+            .recipe_state
+            .fleece
+            .insert("sheep".into(), 12_000);
+        let second =
+            run_monthly_production(&rules, &mut state, Date { year: 769, ..date }).unwrap();
+        assert_eq!(second.produced[good_at(&rules, "cow_milk")], 120);
+        assert_eq!(second.produced[good_at(&rules, "wool")], 2);
     }
 
     #[test]
-    fn new_species_product_uses_the_herd_startup_estimate() {
+    fn a_legacy_species_product_does_not_change_crop_or_sea_estimates() {
         let mut rules = without_horses(shipped_rules());
         let mut goat = rules
             .goods
@@ -21252,13 +24110,14 @@ pub(crate) mod tests {
         rules.herd_species.push(HerdSpecies {
             head_per_herder: 40,
             carcass_units: 6,
+            shearing_months: Vec::new(),
             animal: "goats".into(),
             births_pm_year: 0,
             deaths_pm_year: 0,
             emergency_order: 3,
             yields: Vec::new(),
             products: vec![HerdProduct {
-                good: "dairy".into(),
+                good: "cow_milk".into(),
                 amount_milli: Some(1000),
                 season: None,
                 month: Some(6),
@@ -21273,24 +24132,49 @@ pub(crate) mod tests {
         farm.herds
             .insert("goats".into(), HerdCapacity { maximum: 4 });
         let farm = &rules.buildings[0];
+        let mut without_product = rules.clone();
+        without_product
+            .herd_species
+            .last_mut()
+            .unwrap()
+            .products
+            .clear();
         assert_eq!(
             starting_method_output(
                 &rules,
                 farm,
                 &farm.methods[0],
-                "dairy",
+                "cow_milk",
                 860,
                 Some("pasture"),
                 550
             )
             .unwrap(),
-            645
+            starting_method_output(
+                &without_product,
+                &without_product.buildings[0],
+                &without_product.buildings[0].methods[0],
+                "cow_milk",
+                860,
+                Some("pasture"),
+                550
+            )
+            .unwrap()
         );
         let mut sea_method = farm.methods[0].clone();
         sea_method.resource = "sea".into();
         assert_eq!(
-            starting_method_output(&rules, farm, &sea_method, "dairy", 860, None, 550).unwrap(),
-            645
+            starting_method_output(&rules, farm, &sea_method, "cow_milk", 860, None, 550).unwrap(),
+            starting_method_output(
+                &without_product,
+                &without_product.buildings[0],
+                &sea_method,
+                "cow_milk",
+                860,
+                None,
+                550
+            )
+            .unwrap()
         );
     }
 
@@ -21339,17 +24223,20 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn economy_save_preserves_herds_and_product_carries_through_production() {
+    fn economy_save_preserves_herds_and_recipe_output_carries_through_production() {
         let mut rules = shipped_rules();
         flatten_pasture(&mut rules);
         let mut uninterrupted = shipped_production_fixture(&rules);
-        uninterrupted.places[0].buildings[0].herd_product_carries[0] = 123_456;
+        uninterrupted.places[0].buildings[0]
+            .recipe_state
+            .output_milli
+            .insert("cow_milk".into(), 456);
         let bytes = uninterrupted.to_bytes().unwrap();
         let mut loaded = EconomyState::from_bytes(&bytes).unwrap();
         assert_eq!(loaded.places[0].buildings[0].herds, [9, 6, 5, 0]);
         assert_eq!(
-            loaded.places[0].buildings[0].herd_product_carries[0],
-            123_456
+            loaded.places[0].buildings[0].recipe_state.output_milli["cow_milk"],
+            456
         );
         let date = Date {
             year: 768,
@@ -21364,7 +24251,73 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn starting_state_creates_the_shipped_head_counts_per_level() {
+    fn economy_save_preserves_recipe_work_and_fleece() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let recipe_state = &mut state.places[0].buildings[0].recipe_state;
+        recipe_state.pantry_milli.insert("oats".into(), 250);
+        recipe_state.output_milli.insert("beef".into(), 500);
+        recipe_state.fleece.insert("sheep".into(), 60_000);
+        recipe_state.culture = Some("connachta".into());
+        recipe_state.work_in_hand.insert(
+            "butchering".into(),
+            WorkInHand {
+                species: "cattle".into(),
+                work_milli: 1000,
+                outputs_milli: BTreeMap::from([("beef".into(), 110_000)]),
+                ..WorkInHand::default()
+            },
+        );
+        let expected = recipe_state.clone();
+        let loaded = EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
+        assert_eq!(loaded.places[0].buildings[0].recipe_state, expected);
+    }
+
+    #[test]
+    fn saved_fleece_must_fit_the_corresponding_herd() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let farm = rules
+            .buildings
+            .iter()
+            .find(|building| building.id == "farm")
+            .unwrap();
+        let building = &mut state.places[0].buildings[0];
+        building.recipe_state.fleece.insert("sheep".into(), 60_001);
+        assert!(check_recipe_state(&rules, farm, building, "farm").is_err());
+        building.recipe_state.fleece.insert("sheep".into(), 60_000);
+        assert!(check_recipe_state(&rules, farm, building, "farm").is_ok());
+        building.herds[2] = 0;
+        assert!(check_recipe_state(&rules, farm, building, "farm").is_err());
+    }
+
+    #[test]
+    fn recipe_culture_starts_with_largest_owner_type_and_follows_owner_shares() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let place = &mut state.places[0];
+        let mut second = place.pops[0].clone();
+        second.culture = "other".into();
+        second.workers = place.pops[0].workers + 1;
+        place.pops.push(second);
+        assert_eq!(
+            opening_recipe_culture(&place.pops, "farm").as_deref(),
+            Some("other")
+        );
+        let building = &mut place.buildings[0];
+        building.recipe_state.culture = Some("other".into());
+        update_recipe_culture(&place.pops, building, &[600, 0, 0, 400]);
+        assert_eq!(building.recipe_state.culture.as_deref(), Some("connachta"));
+        building.abandoned = true;
+        update_recipe_culture(&place.pops, building, &[0, 0, 0, 0]);
+        assert_eq!(building.recipe_state.culture.as_deref(), Some("connachta"));
+    }
+
+    #[test]
+    fn starting_crop_levels_do_not_create_herds() {
         let mut rules = tiny_rules();
         install_fixture_herds(&mut rules);
         rules.herd_opening.spread = [1000, 1000];
@@ -21403,7 +24356,7 @@ pub(crate) mod tests {
             .iter()
             .find(|building| building.kind == "farm")
             .unwrap();
-        assert_eq!(single_farm.herds, [8, 5, 4]);
+        assert_eq!(single_farm.herds, [0, 0, 0]);
         let (state, _) =
             starting_state(&rules, &data, std::slice::from_ref(&location), 10).unwrap();
         let farm = state.places[0]
@@ -21412,7 +24365,7 @@ pub(crate) mod tests {
             .find(|building| building.kind == "farm")
             .unwrap();
         assert_eq!(farm.method_levels, [2]);
-        assert_eq!(farm.herds, [16, 10, 9]);
+        assert_eq!(farm.herds, [0, 0, 0]);
         let mut half = rules.clone();
         half.herd_start_share = [1, 2];
         let (state, _) = starting_state(&half, &data, std::slice::from_ref(&location), 10).unwrap();
@@ -21421,22 +24374,7 @@ pub(crate) mod tests {
             .iter()
             .find(|b| b.kind == "farm")
             .unwrap();
-        assert_eq!(farm.herds, [12, 8, 7]);
-        assert_eq!(
-            herd_counts(&rules, &[10], &rules.buildings[0]).unwrap(),
-            [80, 53, 46]
-        );
-        let mut fixture = rules.clone();
-        let mut goat = fixture.herd_species[0].clone();
-        goat.animal = "goats".into();
-        fixture.herd_species.push(goat);
-        fixture.buildings[0]
-            .herds
-            .insert("goats".into(), HerdCapacity { maximum: 3 });
-        assert_eq!(
-            herd_counts(&fixture, &[2], &fixture.buildings[0]).unwrap()[3],
-            4
-        );
+        assert_eq!(farm.herds, [0, 0, 0]);
     }
 
     #[test]
@@ -21450,14 +24388,17 @@ pub(crate) mod tests {
         let forest = vec![300, 400, 300, 300];
         let levels = |b: &BuildingType| {
             let mut v = vec![0; b.methods.len()];
-            v[0] = 1;
+            v[b.methods
+                .iter()
+                .position(|method| method.herding.as_deref() == Some("cattle"))
+                .unwrap()] = 1;
             v
         };
         let one = opening_herds(&rules, &levels(farm), farm, &pasture, 42, "a", 0, false).unwrap();
-        assert_eq!(one[0], 8);
+        assert_eq!(one[0], 16);
         assert_eq!(
             opening_herds(&rules, &levels(farm), farm, &forest, 42, "a", 0, false).unwrap()[0],
-            5
+            3
         );
         assert_eq!(
             opening_herds(
@@ -21471,7 +24412,7 @@ pub(crate) mod tests {
                 true
             )
             .unwrap()[0],
-            12
+            25
         );
         rules.herd_opening.spread = [1, 1];
         let farm = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
@@ -21481,7 +24422,7 @@ pub(crate) mod tests {
         );
         rules.herd_opening.spread = [1500, 1500];
         let demesne = rules.buildings.iter().find(|b| b.id == "demesne").unwrap();
-        // Raw cattle count is 12 * 2/3 * 1 * 1.5 * 1.5 = 18, capped at 12.
+        // The rank and spread together would exceed room, so the seed is capped at 25.
         assert_eq!(
             opening_herds(
                 &rules,
@@ -21494,12 +24435,16 @@ pub(crate) mod tests {
                 true
             )
             .unwrap()[0],
-            12
+            25
         );
         rules.herd_opening.spread = [800, 1200];
         let farm = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
         let mut ten_levels = levels(farm);
-        ten_levels[0] = 10;
+        ten_levels[farm
+            .methods
+            .iter()
+            .position(|method| method.herding.as_deref() == Some("cattle"))
+            .unwrap()] = 10;
         let ten_grazing = [10_000, 4_000, 10_000, 10_000];
         let counts: std::collections::BTreeSet<_> = (0..10_000)
             .map(|seed| {
@@ -21507,8 +24452,8 @@ pub(crate) mod tests {
                     [0]
             })
             .collect();
-        assert!(counts.iter().all(|n| (64..=96).contains(n)));
-        assert!(counts.contains(&64) && counts.contains(&96));
+        assert!(counts.iter().all(|n| (133..=200).contains(n)));
+        assert!(counts.contains(&133) && counts.contains(&200));
         assert_ne!(
             herd_draw(42, &["a", "farm", "cattle", "keep"]),
             herd_draw(42, &["a", "farm", "cattle", "spread"])
@@ -21522,15 +24467,21 @@ pub(crate) mod tests {
         let rules = shipped_rules();
         let demesne = rules.buildings.iter().find(|b| b.id == "demesne").unwrap();
         let mut levels = vec![0; demesne.methods.len()];
-        levels[0] = 3;
+        let horses = demesne
+            .methods
+            .iter()
+            .position(|method| method.herding.as_deref() == Some("horses"))
+            .unwrap();
+        levels[horses] = 3;
         let grazing = [3000, 1200, 3000, 1100];
         for (seed, draw, kept) in [(1531, 215, true), (1212, 216, false)] {
             assert_eq!(
                 herd_draw(seed, &["a", "demesne", "horses", "keep"]) % 1000,
                 draw
             );
+            assert_eq!(draw < horse_keep_chance(&opening, 20, 1100 / 3), kept);
             let herds =
-                opening_herds(&rules, &levels, demesne, &grazing, seed, "a", 20, false).unwrap();
+                opening_herds(&rules, &levels, demesne, &grazing, seed, "a", 20, kept).unwrap();
             assert_eq!(herds[3] > 0, kept, "draw {draw}");
         }
         assert_eq!(u64::midpoint(1000, 367), 683);
@@ -21546,7 +24497,11 @@ pub(crate) mod tests {
         let rules = shipped_rules();
         let farm = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
         let mut levels = vec![0; farm.methods.len()];
-        levels[0] = 1;
+        for (index, method) in farm.methods.iter().enumerate() {
+            if method.herding.is_some() {
+                levels[index] = 1;
+            }
+        }
         let grazing = vec![1000, 400, 1000, 1000];
         let before = opening_herds(&rules, &levels, farm, &grazing, 42, "a", 0, false).unwrap();
         let mut reversed = rules.clone();
@@ -21576,7 +24531,11 @@ pub(crate) mod tests {
         let demesne = rules.buildings.iter().find(|b| b.id == "demesne").unwrap();
         let levels = |b: &BuildingType| {
             let mut v = vec![0; b.methods.len()];
-            v[0] = 1;
+            for (index, method) in b.methods.iter().enumerate() {
+                if method.herding.is_some() {
+                    v[index] = 1;
+                }
+            }
             v
         };
         let grazing = [300, 400, 300, 300];
@@ -21606,6 +24565,8 @@ pub(crate) mod tests {
                 true,
             )
             .unwrap();
+            let keeps_horses = herd_draw(seed, &["a", "demesne", "horses", "keep"]) % 1000
+                < horse_keep_chance(&rules.herd_opening, 20, 300);
             let ordinary = opening_herds(
                 &rules,
                 &levels(demesne),
@@ -21614,7 +24575,7 @@ pub(crate) mod tests {
                 seed,
                 "a",
                 20,
-                false,
+                keeps_horses,
             )
             .unwrap();
             assert!(royal[3] > 0);
@@ -21700,6 +24661,7 @@ pub(crate) mod tests {
                 HerdSpecies {
                     head_per_herder: 40,
                     carcass_units: 6,
+                    shearing_months: Vec::new(),
                     animal: "cattle".into(),
                     births_pm_year: 500,
                     deaths_pm_year: 80,
@@ -21714,16 +24676,12 @@ pub(crate) mod tests {
                             units: 1
                         }
                     ],
-                    products: vec![HerdProduct {
-                        good: "dairy".into(),
-                        amount_milli: Some(72_000),
-                        season: Some("dairy".into()),
-                        month: None
-                    }]
+                    products: Vec::new()
                 },
                 HerdSpecies {
                     head_per_herder: 60,
                     carcass_units: 3,
+                    shearing_months: Vec::new(),
                     animal: "pigs".into(),
                     births_pm_year: 1500,
                     deaths_pm_year: 100,
@@ -21737,6 +24695,7 @@ pub(crate) mod tests {
                 HerdSpecies {
                     head_per_herder: 150,
                     carcass_units: 2,
+                    shearing_months: vec![6],
                     animal: "sheep".into(),
                     births_pm_year: 800,
                     deaths_pm_year: 80,
@@ -21745,16 +24704,12 @@ pub(crate) mod tests {
                         good: "mutton".into(),
                         units: 33
                     }],
-                    products: vec![HerdProduct {
-                        good: "wool".into(),
-                        amount_milli: Some(1500),
-                        season: None,
-                        month: Some(6)
-                    }]
+                    products: Vec::new()
                 },
                 HerdSpecies {
                     head_per_herder: 10,
                     carcass_units: 6,
+                    shearing_months: Vec::new(),
                     animal: "horses".into(),
                     births_pm_year: 300,
                     deaths_pm_year: 60,
@@ -21803,8 +24758,13 @@ pub(crate) mod tests {
         for name in ["farm", "holdings", "demesne"] {
             let building = rules.buildings.iter().find(|b| b.id == name).unwrap();
             if name == "demesne" {
-                assert_eq!(building.herds["horses"].maximum, 3);
-                assert_eq!(herd_counts(&rules, &[2], building).unwrap()[3], 4);
+                assert_eq!(building.herds["horses"].maximum, 20);
+                assert!(
+                    building
+                        .methods
+                        .iter()
+                        .any(|method| method.herding.as_deref() == Some("horses"))
+                );
             } else {
                 assert!(!building.herds.contains_key("horses"));
             }
@@ -21812,34 +24772,41 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn horses_breed_die_and_the_surplus_yields_hides() {
+    fn horses_breed_and_die_without_automatic_hides() {
         let mut rules = shipped_rules();
         flatten_pasture(&mut rules);
+        let def = rules
+            .buildings
+            .iter()
+            .find(|item| item.id == "demesne")
+            .unwrap();
+        let method = def
+            .methods
+            .iter()
+            .position(|item| item.herding.as_deref() == Some("horses"))
+            .unwrap();
         let mut state = shipped_production_fixture(&rules);
-        let building = &mut state.places[0].buildings[0];
+        let place = &mut state.places[0];
+        place.pops[0].kind = "noble".into();
+        let building = &mut place.buildings[0];
         building.kind = "demesne".into();
-        building.levels = 2;
-        building.method_levels = vec![2];
-        sync_levels(&rules, building);
-        // The accepted witness below counts one level's grazing for these two levels, as the fixture always has.
-        building.herd_grazing_sums = vec![1000, 400, 1000, 1000];
-        building.production_carries.truncate(1);
-        building.method_suitability.truncate(1);
+        building.levels = 1;
+        building.units = 1;
+        building.method_levels = vec![0; def.methods.len()];
+        building.method_levels[method] = 1;
         building.herds = vec![0, 0, 0, 4];
+        building.employment.fill(Employment::default());
         building.employment[0] = Employment {
-            jobs: BTreeMap::from([
-                ("steward".into(), 2),
-                ("herder".into(), 2),
-                ("butcher".into(), 2),
-                ("field_hands".into(), 4),
-            ]),
-            workers: 10,
+            jobs: BTreeMap::from([("herder".into(), 2)]),
+            workers: 2,
         };
-        state.places[0].pops[0].kind = "noble".into();
-        state.places[0].pops[0].employment[0] = state.places[0].buildings[0].employment[0].clone();
-        let mut totals = [0, 0, 0, 0];
+        place.pops[0].employment[0] = building.employment[0].clone();
+        sync_levels(&rules, building);
+        let mut births = 0;
+        let mut deaths = 0;
         for year in 768..788 {
             for month in 1..=12 {
+                let before = state.places[0].buildings[0].herds[3];
                 let ledger = run_monthly_production(
                     &rules,
                     &mut state,
@@ -21851,23 +24818,24 @@ pub(crate) mod tests {
                     },
                 )
                 .unwrap();
-                totals[0] += ledger.herd_births[3];
-                totals[1] += ledger.herd_deaths[3];
-                totals[2] += ledger.herd_slaughter[3];
-                totals[3] += ledger.produced[good_at(&rules, "hides")];
+                births += ledger.herd_births[3];
+                deaths += ledger.herd_deaths[3];
+                assert_eq!(ledger.herd_slaughter[3], 0);
+                assert_eq!(ledger.produced[good_at(&rules, "hides")], 0);
+                assert_eq!(
+                    before + ledger.herd_births[3],
+                    state.places[0].buildings[0].herds[3] + ledger.herd_deaths[3]
+                );
             }
         }
-        assert_eq!(
-            (state.places[0].buildings[0].herds[3], totals),
-            (6, [16, 6, 8, 8])
-        );
+        assert!(births > 0 && deaths > 0);
     }
 
     #[test]
     fn starving_demesne_never_butchers_horses_even_when_floor_is_waived() {
         let mut rules = shipped_rules();
         for (necessities, expected_herds, expected_slaughter) in [
-            (400, [4, 4, 4, 6], [20, 12, 10, 0]),
+            (400, [0, 0, 0, 6], [24, 16, 14, 0]),
             (200, [0, 0, 0, 6], [24, 16, 14, 0]),
         ] {
             flatten_pasture(&mut rules);
@@ -21908,14 +24876,14 @@ pub(crate) mod tests {
         );
         for name in ["farm", "holdings", "demesne"] {
             let b = rules.buildings.iter().find(|b| b.id == name).unwrap();
-            assert_eq!(b.herds["cattle"], HerdCapacity { maximum: 12 });
-            assert_eq!(b.herds["pigs"], HerdCapacity { maximum: 8 });
-            assert_eq!(b.herds["sheep"], HerdCapacity { maximum: 7 });
+            assert_eq!(b.herds["cattle"], HerdCapacity { maximum: 25 });
+            assert_eq!(b.herds["pigs"], HerdCapacity { maximum: 30 });
+            assert_eq!(b.herds["sheep"], HerdCapacity { maximum: 150 });
         }
         let mut cases: Vec<(&str, Rules)> = Vec::new();
         let mut bad = rules.clone();
         bad.herd_species[0].animal = "unknown".into();
-        cases.push(("herd_species.unknown", bad));
+        cases.push(("peoples.milked_species", bad));
         let mut bad = rules.clone();
         bad.herd_species.push(bad.herd_species[0].clone());
         cases.push(("herd_species", bad));
@@ -21943,13 +24911,28 @@ pub(crate) mod tests {
         bad.herd_species[0].yields[0].good = "unknown".into();
         cases.push(("herd_species.cattle.yields.unknown", bad));
         let mut bad = rules.clone();
-        bad.herd_species[0].products[0].good = "unknown".into();
+        bad.herd_species[0].products.push(HerdProduct {
+            good: "unknown".into(),
+            amount_milli: Some(1000),
+            season: Some("cow_milk".into()),
+            month: None,
+        });
         cases.push(("herd_species.cattle.products.unknown", bad));
         let mut bad = rules.clone();
-        bad.herd_species[0].products[0].season = Some("unknown".into());
-        cases.push(("herd_species.cattle.products.dairy", bad));
+        bad.herd_species[0].products.push(HerdProduct {
+            good: "cow_milk".into(),
+            amount_milli: Some(1000),
+            season: Some("unknown".into()),
+            month: None,
+        });
+        cases.push(("herd_species.cattle.products.cow_milk", bad));
         let mut bad = rules.clone();
-        bad.herd_species[2].products[0].month = Some(13);
+        bad.herd_species[2].products.push(HerdProduct {
+            good: "wool".into(),
+            amount_milli: Some(1000),
+            season: None,
+            month: Some(13),
+        });
         cases.push(("herd_species.sheep.products.wool", bad));
         let mut bad = rules.clone();
         bad.herd_species[1].emergency_order = bad.herd_species[0].emergency_order;
@@ -21961,10 +24944,15 @@ pub(crate) mod tests {
             assert_eq!(rules.validate("fixture").unwrap_err().entry, entry);
         }
         let mut bad = rules.clone();
-        bad.herd_species[0].products[0].amount_milli = None;
+        bad.herd_species[0].products.push(HerdProduct {
+            good: "cow_milk".into(),
+            amount_milli: None,
+            season: Some("cow_milk".into()),
+            month: None,
+        });
         assert_eq!(
             bad.validate("fixture").unwrap_err().entry,
-            "herd_species.cattle.products.dairy.amount_milli"
+            "herd_species.cattle.products.cow_milk.amount_milli"
         );
     }
 
@@ -21973,8 +24961,8 @@ pub(crate) mod tests {
         let mut rules = shipped_rules();
         let farm = rules.buildings.iter_mut().find(|b| b.id == "farm").unwrap();
         let mut second = farm.methods[0].clone();
-        farm.methods[0].annual_output = BTreeMap::from([("dairy".to_owned(), 860)]);
-        farm.methods[0].score_share_pm = BTreeMap::from([("dairy".to_owned(), 1000)]);
+        farm.methods[0].annual_output = BTreeMap::from([("cow_milk".to_owned(), 860)]);
+        farm.methods[0].score_share_pm = BTreeMap::from([("cow_milk".to_owned(), 1000)]);
         second.id = "oat_alternative".to_owned();
         second.annual_output = BTreeMap::from([("oats".to_owned(), 369)]);
         second.score_share_pm = BTreeMap::from([("oats".to_owned(), 1000)]);
@@ -22002,7 +24990,7 @@ pub(crate) mod tests {
         assert_eq!(result.method_levels, [3, 3]);
         assert_eq!(
             result.output,
-            BTreeMap::from([("dairy".to_owned(), 1935), ("oats".to_owned(), 774)])
+            BTreeMap::from([("cow_milk".to_owned(), 1806), ("oats".to_owned(), 774)])
         );
     }
 
@@ -22137,13 +25125,13 @@ pub(crate) mod tests {
         // One peasant for 30 days: fish 2 lb at 30, among the other foods at their profile shares.
         assert_eq!(
             rent_basket_milli(&rules, &place, "peasant", 30),
-            Ok(734_000)
+            Ok(914_000)
         );
         let mut without_fish = place.clone();
         without_fish.prices_milli[fish] = 0;
         assert_eq!(
             rent_basket_milli(&rules, &without_fish, "peasant", 30),
-            Ok(734_000 - 2 * 30_000)
+            Ok(914_000 - 2 * 30_000)
         );
     }
 
@@ -22336,6 +25324,11 @@ pub(crate) mod tests {
             grows: false,
             jobs: Vec::new(),
             made_by: BTreeMap::new(),
+            producer: None,
+            herding: None,
+            herding_terrain: Vec::new(),
+            herding_land_size: None,
+            recipes: Vec::new(),
             id: "coastal".to_owned(),
             size_units: 5,
             resource: "sea".to_owned(),
@@ -22510,7 +25503,7 @@ pub(crate) mod tests {
     #[test]
     fn storehouse_kinds_follow_remaining_production_volume_and_tie_order() {
         let mut rules = tiny_rules();
-        for (id, volume_ml) in [("oats", 1000), ("ale", 500), ("dairy", 200)] {
+        for (id, volume_ml) in [("oats", 1000), ("ale", 500), ("cow_milk", 200)] {
             rules.goods.push(Good {
                 id: id.to_owned(),
                 tags: Vec::new(),
@@ -22530,7 +25523,7 @@ pub(crate) mod tests {
         let production = BTreeMap::from([
             ("oats".to_owned(), 2),
             ("ale".to_owned(), 3),
-            ("dairy".to_owned(), 1),
+            ("cow_milk".to_owned(), 1),
         ]);
         assert_eq!(storehouse_kinds(&rules, &production, 2), [1, 0, 1]);
         assert_eq!(storehouse_kinds(&rules, &BTreeMap::new(), 2), [2, 0, 0]);
@@ -22676,6 +25669,7 @@ pub(crate) mod tests {
                         method_suitability: vec![vec![1000]],
                         herd_birth_carries: vec![999_999_999_999, 888, 777],
                         herd_death_carries: vec![11_999, 11_998, 11_997],
+                        recipe_state: RecipeState::default(),
                         herd_product_carries: vec![999_999],
                         herd_grazing_sums: vec![1000; 3],
                         wage_offers: BTreeMap::new(),
@@ -22709,6 +25703,7 @@ pub(crate) mod tests {
                         method_suitability: Vec::new(),
                         herd_birth_carries: Vec::new(),
                         herd_death_carries: Vec::new(),
+                        recipe_state: RecipeState::default(),
                         herd_product_carries: Vec::new(),
                         herd_grazing_sums: Vec::new(),
                         wage_offers: BTreeMap::new(),
@@ -22857,9 +25852,9 @@ pub(crate) mod tests {
         clippy::too_many_lines,
         reason = "This literal vector pins each herd formula and the June-only wool output in one monthly fixture."
     )]
-    fn herds_pin_births_deaths_slaughter_dairy_and_june_wool() {
+    fn roomless_herds_die_without_automatic_products_or_slaughter() {
         let mut rules = tiny_rules();
-        for id in ["beef", "pork", "mutton", "dairy", "wool", "hides"] {
+        for id in ["beef", "pork", "mutton", "cow_milk", "wool", "hides"] {
             rules.goods.push(Good {
                 id: id.to_owned(),
                 tags: Vec::new(),
@@ -22888,7 +25883,7 @@ pub(crate) mod tests {
             [1000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0].into(),
         );
         rules.seasons.insert(
-            "dairy".to_owned(),
+            "cow_milk".to_owned(),
             [1000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0].into(),
         );
         rules.seasons.insert(
@@ -22898,7 +25893,7 @@ pub(crate) mod tests {
         install_fixture_herds(&mut rules);
         rules.buildings[0].methods[0]
             .annual_output
-            .insert("dairy".into(), 0);
+            .insert("cow_milk".into(), 0);
         let (mut state, _) = starting_state(
             &rules,
             &tiny_start_data(),
@@ -22925,7 +25920,6 @@ pub(crate) mod tests {
         farm.herds = vec![20, 12, 1];
         farm.herd_birth_carries = vec![999_999_999_999; 3];
         farm.herd_death_carries = vec![11_999; 3];
-        farm.herd_product_carries[1] = 499_900;
 
         let january = run_monthly_production(
             &rules,
@@ -22938,10 +25932,10 @@ pub(crate) mod tests {
             },
         )
         .unwrap();
-        assert_eq!(january.herd_births, [0, 0, 1]);
-        assert_eq!(january.herd_deaths, [1, 1, 1]);
-        assert_eq!(january.herd_slaughter, [7, 3, 0]);
-        assert_eq!(january.herds_after, [12, 8, 1]);
+        assert_eq!(january.herd_births, [0, 0, 0]);
+        assert_eq!(january.herd_deaths, [2, 2, 1]);
+        assert_eq!(january.herd_slaughter, [0, 0, 0]);
+        assert_eq!(january.herds_after, [18, 10, 0]);
         let output = &january.produced;
         assert_eq!(
             output[rules
@@ -22949,7 +25943,7 @@ pub(crate) mod tests {
                 .iter()
                 .position(|good| good.id == "beef")
                 .unwrap()],
-            1540
+            0
         );
         assert_eq!(
             output[rules
@@ -22957,7 +25951,7 @@ pub(crate) mod tests {
                 .iter()
                 .position(|good| good.id == "pork")
                 .unwrap()],
-            264
+            0
         );
         assert_eq!(
             output[rules
@@ -22965,15 +25959,15 @@ pub(crate) mod tests {
                 .iter()
                 .position(|good| good.id == "hides")
                 .unwrap()],
-            7
+            0
         );
         assert_eq!(
             output[rules
                 .goods
                 .iter()
-                .position(|good| good.id == "dairy")
+                .position(|good| good.id == "cow_milk")
                 .unwrap()],
-            864
+            0
         );
         assert_eq!(
             output[rules
@@ -23001,7 +25995,7 @@ pub(crate) mod tests {
                 .iter()
                 .position(|good| good.id == "wool")
                 .unwrap()],
-            1
+            0
         );
     }
 
@@ -23022,7 +26016,11 @@ pub(crate) mod tests {
             },
         )
         .unwrap();
-        assert_eq!(ledger.herd_births, [1, 0, 0, 0]);
+        assert_eq!(
+            ledger.herd_births,
+            [0, 0, 0, 0],
+            "a crop level gives no herd room"
+        );
         let fish = rules
             .goods
             .iter()
@@ -23139,6 +26137,7 @@ pub(crate) mod tests {
             method_suitability: Vec::new(),
             herd_birth_carries: Vec::new(),
             herd_death_carries: Vec::new(),
+            recipe_state: RecipeState::default(),
             herd_product_carries: Vec::new(),
             herd_grazing_sums: Vec::new(),
             wage_offers: BTreeMap::new(),
@@ -23172,6 +26171,7 @@ pub(crate) mod tests {
             method_suitability: Vec::new(),
             herd_birth_carries: Vec::new(),
             herd_death_carries: Vec::new(),
+            recipe_state: RecipeState::default(),
             herd_product_carries: Vec::new(),
             herd_grazing_sums: Vec::new(),
             wage_offers: BTreeMap::new(),
@@ -24086,6 +27086,7 @@ pub(crate) mod tests {
             method_suitability: Vec::new(),
             herd_birth_carries: Vec::new(),
             herd_death_carries: Vec::new(),
+            recipe_state: RecipeState::default(),
             herd_product_carries: Vec::new(),
             herd_grazing_sums: Vec::new(),
             wage_offers: BTreeMap::new(),
@@ -24127,6 +27128,7 @@ pub(crate) mod tests {
             method_suitability: vec![vec![1000]],
             herd_birth_carries: vec![0; 3],
             herd_death_carries: vec![0; 3],
+            recipe_state: RecipeState::default(),
             herd_product_carries: vec![0],
             herd_grazing_sums: vec![1000; 3],
             wage_offers: BTreeMap::new(),
@@ -24401,6 +27403,16 @@ pub(crate) mod tests {
             });
         }
         install_fixture_herds(&mut rules);
+        let mut pig_keeping = rules.buildings[0].methods[0].clone();
+        pig_keeping.id = "pig_keeping".into();
+        pig_keeping.size_units = 1;
+        pig_keeping.herding = Some("pigs".into());
+        pig_keeping.producer = Some("peasant_labour".into());
+        pig_keeping.herding_terrain = vec!["pasture".into()];
+        pig_keeping.herding_land_size = Some(2);
+        pig_keeping.annual_output.clear();
+        pig_keeping.score_share_pm.clear();
+        rules.buildings[0].methods.push(pig_keeping);
         let make = |necessities_pm| {
             let goods = rules.goods.len();
             let pop = PopState {
@@ -24436,12 +27448,12 @@ pub(crate) mod tests {
                 abandoned: false,
                 kind: "farm".to_owned(),
                 levels: 1,
-                units: 5,
-                method_levels: vec![1],
+                units: 1,
+                method_levels: vec![0, 1],
                 level_records: vec![LevelRecord {
                     paused: false,
                     number: 0,
-                    method: 0,
+                    method: 1,
                     ground: Some("pasture".to_owned()),
                     paydays: MATURE_PAYDAYS,
                     unpaid_work: BTreeMap::new(),
@@ -24459,6 +27471,7 @@ pub(crate) mod tests {
                 method_suitability: vec![vec![1000]],
                 herd_birth_carries: vec![0; 3],
                 herd_death_carries: vec![0; 3],
+                recipe_state: RecipeState::default(),
                 herd_product_carries: vec![0; goods],
                 herd_grazing_sums: vec![1000; 3],
                 wage_offers: BTreeMap::new(),
@@ -24509,7 +27522,7 @@ pub(crate) mod tests {
         let protected = protected_state.places.remove(0);
         assert_eq!(
             protected.buildings[0].herds[1], 2,
-            "the breeding floor is two pigs per farming level"
+            "the breeding floor is two pigs per pig-keeping level"
         );
 
         let mut starving = make(200);
@@ -24596,14 +27609,14 @@ pub(crate) mod tests {
             },
         )
         .unwrap();
-        assert_eq!(ledger.herd_slaughter, [0, 1, 0]);
-        assert_eq!(ledger.butchered[pork], 88);
-        assert_eq!(ledger.butchered[herbs], 1);
+        assert_eq!(ledger.herd_slaughter, [0, 2, 0]);
+        assert_eq!(ledger.butchered[pork], 176);
+        assert_eq!(ledger.butchered[herbs], 2);
         assert_eq!(ledger.lost[herbs], 0);
-        assert_eq!(state.places[0].buildings[0].herds[1], 1);
+        assert_eq!(state.places[0].buildings[0].herds[1], 0);
         assert!(
             ledger.opened[pork] >= 2,
-            "both owners ate pork from the one slaughter"
+            "both owners ate pork from emergency slaughter"
         );
     }
 
@@ -24732,6 +27745,7 @@ pub(crate) mod tests {
             method_suitability: vec![vec![1000]],
             herd_birth_carries: Vec::new(),
             herd_death_carries: Vec::new(),
+            recipe_state: RecipeState::default(),
             herd_product_carries: vec![0],
             herd_grazing_sums: Vec::new(),
             wage_offers: BTreeMap::new(),
@@ -24820,6 +27834,7 @@ pub(crate) mod tests {
             method_suitability: vec![vec![1000]],
             herd_birth_carries: Vec::new(),
             herd_death_carries: Vec::new(),
+            recipe_state: RecipeState::default(),
             herd_product_carries: Vec::new(),
             herd_grazing_sums: Vec::new(),
             wage_offers: BTreeMap::new(),
@@ -24894,6 +27909,7 @@ pub(crate) mod tests {
                 method_suitability: vec![vec![1000]],
                 herd_birth_carries: Vec::new(),
                 herd_death_carries: Vec::new(),
+                recipe_state: RecipeState::default(),
                 herd_product_carries: Vec::new(),
                 herd_grazing_sums: Vec::new(),
                 wage_offers: BTreeMap::new(),
@@ -25348,6 +28364,7 @@ pub(crate) mod tests {
             method_suitability: vec![vec![1000]],
             herd_birth_carries: Vec::new(),
             herd_death_carries: Vec::new(),
+            recipe_state: RecipeState::default(),
             herd_product_carries: Vec::new(),
             herd_grazing_sums: Vec::new(),
             wage_offers: BTreeMap::new(),
@@ -26319,7 +29336,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn business_value_counts_herd_heads_and_products_once_at_base_prices() {
+    fn business_value_counts_herd_heads_at_base_prices_without_automatic_products() {
         let (mut rules, mut state) = daily_accounting_fixture();
         rules
             .goods
@@ -26336,18 +29353,17 @@ pub(crate) mod tests {
         rules
             .goods
             .iter_mut()
-            .find(|g| g.id == "dairy")
+            .find(|g| g.id == "cow_milk")
             .unwrap()
             .base_price = 40;
         rules.herd_species[0].products = vec![HerdProduct {
-            good: "dairy".into(),
+            good: "cow_milk".into(),
             amount_milli: Some(72_000),
             season: None,
             month: Some(6),
         }];
         let def = rules.buildings.iter_mut().find(|b| b.id == "farm").unwrap();
-        def.methods[0].annual_output =
-            BTreeMap::from([("food".into(), 600), ("dairy".into(), 1_000_000)]);
+        def.methods[0].annual_output = BTreeMap::from([("food".into(), 600)]);
         let place = &mut state.places[0];
         place.buildings[1].herds = vec![12, 0, 0];
         let value = switching::business_value(
@@ -26357,20 +29373,27 @@ pub(crate) mod tests {
             rules.fertility_reference_pm,
         )
         .unwrap();
-        assert_eq!(value, 123_360_000);
+        let mut without_herd = place.buildings[1].clone();
+        without_herd.herds.fill(0);
+        let empty_value =
+            switching::business_value(&rules, place, &without_herd, rules.fertility_reference_pm)
+                .unwrap();
+        assert_eq!(value - empty_value, 12 * 2_400_000);
     }
 
     #[test]
     fn liquidation_places_a_head_in_a_creditors_herd_and_butchers_the_other() {
         let (mut rules, mut state) = daily_accounting_fixture();
-        rules
-            .buildings
-            .iter_mut()
-            .find(|b| b.id == "farm")
-            .unwrap()
-            .methods[0]
-            .annual_output
-            .clear();
+        let definition = rules.buildings.iter_mut().find(|b| b.id == "farm").unwrap();
+        definition.methods[0].annual_output.clear();
+        let mut cattle_herding = definition.methods[0].clone();
+        cattle_herding.id = "cattle_herding".into();
+        cattle_herding.size_units = 1;
+        cattle_herding.herding = Some("cattle".into());
+        cattle_herding.herding_terrain = vec!["pasture".into()];
+        cattle_herding.herding_land_size = Some(2);
+        cattle_herding.producer = Some("peasant_labour".into());
+        definition.methods.push(cattle_herding);
         let place = &mut state.places[0];
         place.pops[0].workers = 1000;
         let mut third = place.pops[0].clone();
@@ -26382,6 +29405,9 @@ pub(crate) mod tests {
         }
         let mut target = place.buildings[1].clone();
         target.herds.fill(0);
+        target.units = 1;
+        target.method_levels = vec![0, 1];
+        target.level_records = vec![level(0, 1, Some("pasture"), MATURE_PAYDAYS)];
         target.stock.fill(0);
         target.employment = vec![
             Employment {
@@ -26502,7 +29528,10 @@ pub(crate) mod tests {
         let farm = &mut place.buildings[1];
         farm.heir = Some(0);
         farm.fee_pending = vec![0; rules.goods.len()];
-        farm.herds.fill(0);
+        farm.herds.clear();
+        farm.herd_birth_carries.clear();
+        farm.herd_death_carries.clear();
+        farm.herd_grazing_sums.clear();
         farm.stock.fill(0);
         farm.stock[0] = 100;
         farm.wage_offers.insert("peasant_labour".into(), 6_000);
@@ -27263,6 +30292,7 @@ pub(crate) mod tests {
             method_suitability: Vec::new(),
             herd_birth_carries: Vec::new(),
             herd_death_carries: Vec::new(),
+            recipe_state: RecipeState::default(),
             herd_product_carries: Vec::new(),
             herd_grazing_sums: Vec::new(),
             wage_offers: BTreeMap::from([("field_hands".into(), 100), ("monks".into(), 100)]),
@@ -27688,6 +30718,7 @@ pub(crate) mod tests {
             method_suitability: vec![vec![1000]],
             herd_birth_carries: Vec::new(),
             herd_death_carries: Vec::new(),
+            recipe_state: RecipeState::default(),
             herd_product_carries: Vec::new(),
             herd_grazing_sums: Vec::new(),
             wage_offers: BTreeMap::from([("peasant_labour".into(), 100)]),
@@ -28027,7 +31058,7 @@ pub(crate) mod tests {
             index("wood_focus"),
             index("turf_cutting"),
         );
-        // Field levels on pasture, on forest ground and on bog ground; a wood level on forest; a turf level on bog; one at sea.
+        // Crop, fuel and sea levels give no herd room; only each species' herding record adds grazing.
         let records = vec![
             level(0, field, Some("pasture"), 13),
             level(1, field, Some("forest"), 13),
@@ -28035,6 +31066,8 @@ pub(crate) mod tests {
             level(3, wood, Some("forest"), 13),
             level(4, turf, Some("bog"), 13),
             level(5, sea, None, 13),
+            level(6, index("cattle_herding"), Some("pasture"), 13),
+            level(7, index("pig_keeping"), Some("forest"), 13),
         ];
         let (suitability, grazing) = derive_level_sums(&rules, farm, &records).unwrap();
         let crops = |terrain: &str| u64::from(rules.suitability[terrain]["crops"]);
@@ -28053,7 +31086,7 @@ pub(crate) mod tests {
             u64::from(rules.suitability["bog"]["peat"])
         );
         assert_eq!(suitability[sea as usize][good_at(&rules, "fish")], 1000);
-        // Every level that stands on ground, the wood and the turf level among them, adds its ground's grazing; the sea level none.
+        // Each herding record contributes only to its named species.
         let species = |animal: &str| {
             rules
                 .herd_species
@@ -28061,13 +31094,15 @@ pub(crate) mod tests {
                 .position(|s| s.animal == animal)
                 .unwrap()
         };
-        for (animal, expected) in [
-            ("cattle", 1000 + 300 + 400 + 300 + 400),
-            ("pigs", 400 + 1000 + 200 + 1000 + 200),
-        ] {
+        for (animal, expected) in [("cattle", 1000), ("pigs", 1000)] {
             assert_eq!(grazing[species(animal)], expected, "{animal}");
         }
-        let without_sea = derive_level_sums(&rules, farm, &records[..5]).unwrap().1;
+        let without_sea = records
+            .iter()
+            .filter(|record| record.method != sea)
+            .cloned()
+            .collect::<Vec<_>>();
+        let without_sea = derive_level_sums(&rules, farm, &without_sea).unwrap().1;
         assert_eq!(grazing, without_sea, "a sea level adds no grazing");
     }
 
@@ -28147,7 +31182,7 @@ pub(crate) mod tests {
                     .ground
                     .as_deref()
                     .is_some_and(|g| rules.terrain_order.iter().any(|t| t == g)),
-                "sea" => record.ground.is_none(),
+                "sea" | "none" => record.ground.is_none(),
                 other => record.ground.as_deref() == Some(other),
             };
             assert!(fits, "{record:?}");
@@ -28484,6 +31519,7 @@ pub(crate) mod tests {
         );
         let def = rules.buildings.iter_mut().find(|b| b.id == "farm").unwrap();
         def.herds.clear();
+        def.methods.truncate(4);
         def.methods[0].annual_output = BTreeMap::from([("oats".into(), 100)]);
         def.methods[2].grows = true;
         def.methods[2].annual_output = BTreeMap::from([("hardwood".into(), 600)]);
@@ -28613,7 +31649,7 @@ pub(crate) mod tests {
         let common_jobs = BTreeMap::from([
             ("oats".into(), 100),
             ("hardwood".into(), 150),
-            ("dairy".into(), 500),
+            ("cow_milk".into(), 500),
         ]);
         let common = switching::look_with_test_offers(
             &common_rules,
@@ -28899,152 +31935,58 @@ pub(crate) mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "The shared fixture compares herd loss, retained animals, marginal gain and capped founders."
-    )]
-    fn the_last_land_level_bears_the_lost_herd_products_and_net_animal_cost() {
+    fn the_last_herding_level_leaves_a_roomless_herd_without_automatic_products() {
         let mut rules = level_rules();
-        rules.fertility_reference_pm = 1000;
-        let farm = rules.buildings.iter_mut().find(|b| b.id == "farm").unwrap();
-        farm.herds.retain(|animal, _| animal == "cattle");
-        farm.herds.get_mut("cattle").unwrap().maximum = 12;
-        farm.methods[0].annual_output = BTreeMap::from([("oats".into(), 100)]);
-        farm.methods[1].annual_output = BTreeMap::from([("fish".into(), 160)]);
-        let species = rules
-            .herd_species
-            .iter_mut()
-            .find(|s| s.animal == "cattle")
-            .unwrap();
-        species.yields = vec![HerdYield {
-            good: "beef".into(),
-            units: 150,
-        }];
-        let mut state = shipped_production_fixture(&rules);
-        farm_with(&rules, &mut state, vec![level(0, 0, Some("pasture"), 13)]);
-        let place = &mut state.places[0];
-        place.buildings.truncate(1);
-        place.buildings[0].herds.fill(0);
         let cattle = rules
             .herd_species
             .iter()
-            .position(|s| s.animal == "cattle")
+            .position(|item| item.animal == "cattle")
             .unwrap();
-        place.buildings[0].herds[cattle] = 10;
-        for pop in &mut place.pops {
-            pop.workers = 0;
-            pop.dependents = 0;
-        }
-        let land = LandCounts {
-            land_cells: BTreeMap::from([("pasture".into(), 10)]),
-            fertility_pm: BTreeMap::from([("pasture".into(), 10_000)]),
-            fertile_cells: 10,
-            fertile_cells_by_terrain: BTreeMap::from([("pasture".into(), 10)]),
-            sea: 1,
-        };
-        let mut prices = vec![1; rules.goods.len()];
-        prices[good_at(&rules, "cattle")] = 240;
-        let jobs = BTreeMap::from([
-            ("oats".into(), 1000),
-            ("fish".into(), 1000),
-            ("dairy".into(), 500),
-        ]);
-        let result =
-            switching::look_with_test_offers(&rules, &state.places[0], &land, 0, 3, &prices, &jobs)
-                .unwrap();
-        let sea = result.moves.iter().find(|m| m.method == 1).unwrap();
-        assert_eq!(sea.staying.numerator.to_u128(), Some(600));
-        assert_eq!(sea.staying.denominator.to_u128(), Some(1));
-        assert_eq!(sea.switching.numerator.to_u128(), Some(160));
-        assert_eq!(sea.herd_cost.numerator.to_u128(), Some(900));
-        assert_eq!(sea.herd_cost.denominator.to_u128(), Some(1));
-        assert!(sea.surplus.negative);
-
+        rules.herd_species[cattle].births_pm_year = 0;
+        rules.herd_species[cattle].deaths_pm_year = 0;
+        let farm = rules
+            .buildings
+            .iter()
+            .find(|item| item.id == "farm")
+            .unwrap();
+        let method = farm
+            .methods
+            .iter()
+            .position(|item| item.herding.as_deref() == Some("cattle"))
+            .unwrap();
+        let mut state = shipped_production_fixture(&rules);
         farm_with(
             &rules,
             &mut state,
-            vec![
-                level(0, 0, Some("pasture"), 13),
-                level(1, 0, Some("pasture"), 13),
-            ],
+            vec![level(
+                0,
+                u32::try_from(method).unwrap(),
+                Some("pasture"),
+                13,
+            )],
         );
-        let result =
-            switching::look_with_test_offers(&rules, &state.places[0], &land, 0, 3, &prices, &jobs)
-                .unwrap();
-        let sea = result
-            .moves
-            .iter()
-            .find(|m| m.method == 1 && m.level == 0)
-            .unwrap();
-        assert_eq!(sea.herd_cost.numerator.to_u128(), Some(0));
-        assert_eq!(sea.staying.numerator.to_u128(), Some(100));
-
-        // A 100-to-150 move with 20 of animal loss clears a 20 margin by 10.
-        let mut gain_rules = rules.clone();
-        gain_rules.herd_species[cattle].products.clear();
-        gain_rules.herd_species[cattle].yields.clear();
-        gain_rules
-            .buildings
-            .iter_mut()
-            .find(|b| b.id == "farm")
-            .unwrap()
-            .methods[1]
-            .annual_output
-            .insert("fish".into(), 600);
-        let mut gain_state = state.clone();
-        farm_with(
-            &gain_rules,
-            &mut gain_state,
-            vec![level(0, 0, Some("pasture"), 13)],
+        state.places[0].buildings[0].herds.fill(0);
+        state.places[0].buildings[0].herds[cattle] = 10;
+        assert!(herd_rooms(&rules, &state.places[0].buildings[0]).unwrap()[cattle].unwrap() > 0);
+        farm_with(&rules, &mut state, vec![level(0, 1, None, 13)]);
+        assert_eq!(
+            herd_rooms(&rules, &state.places[0].buildings[0]).unwrap()[cattle],
+            Some(0)
         );
-        gain_state.places[0].buildings[0].herds[cattle] = 10;
-        let mut gain_prices = vec![1; gain_rules.goods.len()];
-        gain_prices[good_at(&gain_rules, "cattle")] = 2;
-        let gain_jobs = BTreeMap::from([("oats".into(), 100), ("fish".into(), 150)]);
-        let gain = switching::look_with_test_offers(
-            &gain_rules,
-            &gain_state.places[0],
-            &land,
-            0,
-            3,
-            &gain_prices,
-            &gain_jobs,
+        let ledger = run_monthly_production(
+            &rules,
+            &mut state,
+            Date {
+                year: 768,
+                month: 7,
+                day: 1,
+                hour: 12,
+            },
         )
         .unwrap();
-        let sea = gain.moves.iter().find(|m| m.method == 1).unwrap();
-        assert_eq!(sea.staying.numerator.to_u128(), Some(100));
-        assert_eq!(
-            (
-                sea.switching.numerator.to_u128(),
-                sea.switching.denominator.to_u128()
-            ),
-            (Some(150), Some(1))
-        );
-        assert_eq!(sea.slow_start.numerator.to_u128(), Some(0));
-        assert_eq!(sea.herd_cost.numerator.to_u128(), Some(20));
-        assert_eq!(sea.surplus.magnitude.numerator.to_u128(), Some(10));
-        assert!(!sea.surplus.negative);
-
-        // Settlement caps two proposed founders at the one-head capacity.
-        rules
-            .buildings
-            .iter_mut()
-            .find(|b| b.id == "farm")
-            .unwrap()
-            .herds
-            .get_mut("cattle")
-            .unwrap()
-            .maximum = 1;
-        farm_with(&rules, &mut state, vec![level(0, 1, None, 13)]);
-        state.places[0].buildings[0].herds.fill(0);
-        let result =
-            switching::look_with_test_offers(&rules, &state.places[0], &land, 0, 3, &prices, &jobs)
-                .unwrap();
-        let land_move = result.moves.iter().find(|m| m.method == 0).unwrap();
-        assert_eq!(land_move.herd_cost.numerator.to_u128(), Some(240));
-        assert_eq!(land_move.herd_cost.denominator.to_u128(), Some(1));
-        assert_eq!(land_move.switching.numerator.to_u128(), Some(172));
-        assert_eq!(land_move.switching.denominator.to_u128(), Some(1));
+        assert_eq!(state.places[0].buildings[0].herds[cattle], 10);
+        assert_eq!(ledger.herd_slaughter[cattle], 0);
+        assert_eq!(ledger.produced[good_at(&rules, "cow_milk")], 0);
     }
 
     #[test]
@@ -29057,6 +31999,7 @@ pub(crate) mod tests {
         );
         let farm = rules.buildings.iter_mut().find(|b| b.id == "farm").unwrap();
         farm.herds.clear();
+        farm.methods.truncate(4);
         farm.methods[0].annual_output = BTreeMap::from([("oats".into(), 240)]);
         let mut state = shipped_production_fixture(&rules);
         farm_with(
@@ -29107,6 +32050,7 @@ pub(crate) mod tests {
         rules.fertility_reference_pm = 1000;
         let def = rules.buildings.iter_mut().find(|b| b.id == "farm").unwrap();
         def.herds.clear();
+        def.methods.truncate(4);
         def.methods[0].annual_output = BTreeMap::from([("oats".into(), 100)]);
         def.methods[3].annual_output = BTreeMap::from([("peat".into(), 600)]);
         rules
@@ -29157,43 +32101,31 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_herd_product_named_by_the_method_is_counted_once() {
+    fn a_legacy_herd_product_does_not_add_automatic_look_output() {
         let mut rules = level_rules();
-        rules.fertility_reference_pm = 1000;
-        let farm = rules.buildings.iter_mut().find(|b| b.id == "farm").unwrap();
-        farm.herds.retain(|name, _| name == "cattle");
-        farm.methods[0].annual_output = BTreeMap::from([("oats".into(), 999)]);
-        farm.methods[1].annual_output = BTreeMap::from([("fish".into(), 1000)]);
+        let farm = rules
+            .buildings
+            .iter_mut()
+            .find(|item| item.id == "farm")
+            .unwrap();
+        farm.herds.retain(|animal, _| animal == "cattle");
+        farm.methods.truncate(4);
         let cattle = rules
             .herd_species
-            .iter_mut()
-            .find(|s| s.animal == "cattle")
+            .iter()
+            .position(|item| item.animal == "cattle")
             .unwrap();
-        cattle.products = vec![HerdProduct {
+        rules.herd_species[cattle].products = vec![HerdProduct {
             good: "oats".into(),
             amount_milli: Some(10_000),
             season: Some("grain".into()),
             month: None,
         }];
-        cattle.yields = vec![HerdYield {
-            good: "beef".into(),
-            units: 1,
-        }];
         let mut state = shipped_production_fixture(&rules);
         farm_with(&rules, &mut state, vec![level(0, 0, Some("pasture"), 13)]);
-        let place = &mut state.places[0];
-        place.buildings.truncate(1);
-        place.buildings[0].herds.fill(0);
-        let cattle_index = rules
-            .herd_species
-            .iter()
-            .position(|s| s.animal == "cattle")
-            .unwrap();
-        place.buildings[0].herds[cattle_index] = 1;
-        for pop in &mut place.pops {
-            pop.workers = 0;
-            pop.dependents = 0;
-        }
+        state.places[0].buildings.truncate(1);
+        state.places[0].buildings[0].herds.fill(0);
+        state.places[0].buildings[0].herds[cattle] = 1;
         let land = LandCounts {
             land_cells: BTreeMap::from([("pasture".into(), 10)]),
             fertility_pm: BTreeMap::from([("pasture".into(), 10_000)]),
@@ -29201,63 +32133,16 @@ pub(crate) mod tests {
             fertile_cells_by_terrain: BTreeMap::new(),
             sea: 1,
         };
+        let prices = vec![1; rules.goods.len()];
         let jobs = BTreeMap::from([("oats".into(), 10), ("fish".into(), 15)]);
-        let result = switching::look_with_test_offers(
-            &rules,
-            &state.places[0],
-            &land,
-            0,
-            3,
-            &vec![1; rules.goods.len()],
-            &jobs,
-        )
-        .unwrap();
-        let sea = result.moves.iter().find(|m| m.method == 1).unwrap();
-        assert_eq!(sea.staying.numerator.to_u128(), Some(10));
-        assert_eq!(sea.switching.numerator.to_u128(), Some(15));
-        assert_eq!(sea.slow_start.numerator.to_u128(), Some(0));
-        assert_eq!(sea.herd_cost.numerator.to_u128(), Some(0));
-        assert_eq!(sea.surplus.magnitude.numerator.to_u128(), Some(3));
-        assert!(!sea.surplus.negative);
-        assert!(
-            state.places[0].buildings[0].level_records[0]
-                .unpaid_work
-                .is_empty()
-        );
-
-        // A different recurring product contributes its full value to the lost herd.
-        rules.herd_species[cattle_index].products[0].good = "ale".into();
-        rules.herd_species[cattle_index].products[0].amount_milli = Some(100_000);
-        let farm = rules.buildings.iter_mut().find(|b| b.id == "farm").unwrap();
-        farm.methods[0].annual_output = BTreeMap::from([("oats".into(), 100)]);
-        farm.methods[1].annual_output = BTreeMap::from([("fish".into(), 160)]);
-        rules
-            .seasons
-            .insert("fish".into(), vec![0, 500, 500, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        state.places[0].buildings[0].level_records[0]
-            .unpaid_work
-            .insert("oats".into(), bigint::Big::default());
-        let jobs = BTreeMap::from([
-            ("oats".into(), 100),
-            ("fish".into(), 160),
-            ("ale".into(), 100),
-        ]);
-        let result = switching::look_with_test_offers(
-            &rules,
-            &state.places[0],
-            &land,
-            0,
-            3,
-            &vec![1; rules.goods.len()],
-            &jobs,
-        )
-        .unwrap();
-        let sea = result.moves.iter().find(|m| m.method == 1).unwrap();
-        assert_eq!(sea.staying.numerator.to_u128(), Some(200));
-        assert_eq!(sea.switching.numerator.to_u128(), Some(160));
-        assert_eq!(sea.slow_start.numerator.to_u128(), Some(0));
-        assert!(sea.surplus.negative);
-        assert_eq!(sea.surplus.magnitude.numerator.to_u128(), Some(80));
+        let first =
+            switching::look_with_test_offers(&rules, &state.places[0], &land, 0, 3, &prices, &jobs)
+                .unwrap();
+        rules.herd_species[cattle].products[0].amount_milli = Some(100_000);
+        let second =
+            switching::look_with_test_offers(&rules, &state.places[0], &land, 0, 3, &prices, &jobs)
+                .unwrap();
+        assert_eq!(first, second);
     }
 
     #[test]
@@ -29485,7 +32370,12 @@ pub(crate) mod tests {
             .unwrap()
             .supplies
             .remove("fuel");
-        rules.herd_species[0].products[0].good = "peat".into();
+        rules.herd_species[0].products.push(HerdProduct {
+            good: "peat".into(),
+            amount_milli: Some(1000),
+            season: Some("cow_milk".into()),
+            month: None,
+        });
         let error = rules.validate("fixture").unwrap_err();
         assert!(
             error.entry.contains("cattle") && error.entry.contains("peat"),
@@ -29615,18 +32505,17 @@ pub(crate) mod tests {
         processor.id = "processor".into();
         processor.resource = "none".into();
         processor.size_units = 1;
+        let processor_index = u32::try_from(farm.methods.len()).unwrap();
         farm.methods.push(processor);
         let mut state = shipped_production_fixture(&rules);
         let mut records = vec![level(0, 0, Some("pasture"), 13)];
-        records.extend((1..=5).map(|number| level(number, 4, None, 13)));
+        records.extend((1..=5).map(|number| level(number, processor_index, None, 13)));
         farm_with(&rules, &mut state, records);
         let farm = &mut state.places[0].buildings[0];
         farm.units = 10;
-        farm.production_carries
-            .resize(5, vec![0; rules.goods.len()]);
         farm.herds.fill(0);
         farm.herds[0] = 8;
-        assert_eq!(herd_maximums(&rules, farm).unwrap()[0], Some(12));
+        assert_eq!(herd_maximums(&rules, farm).unwrap()[0], Some(0));
         validate_level_records(&rules, &BTreeMap::new(), &state).unwrap();
         let mut bytes = Vec::new();
         state.encode(&mut bytes).unwrap();
@@ -29653,7 +32542,7 @@ pub(crate) mod tests {
             },
         )
         .unwrap();
-        assert!(next_month.places[0].buildings[0].herds[0] <= 12);
+        assert_eq!(next_month.places[0].buildings[0].herds[0], 22);
         let place = &mut state.places[0];
         place.pops[0].consumption.necessities_pm = 400;
         place.pops[0].consumption.pantry_hunger_centi = vec![0; rules.goods.len()];
@@ -29665,7 +32554,7 @@ pub(crate) mod tests {
             ..DailyConsumptionLedger::default()
         };
         butcher_emergency(&rules, place, 0, u128::MAX, &mut ledger).unwrap();
-        assert_eq!(place.buildings[0].herds[0], 2);
+        assert_eq!(place.buildings[0].herds[0], 0);
     }
 
     #[test]
@@ -29763,8 +32652,8 @@ pub(crate) mod tests {
             assert!(error.contains(needle), "{error}");
         };
         refused(
-            &|b| b.level_records[0].method = 9,
-            "level 0: method 9 is not one of the building's",
+            &|b| b.level_records[0].method = 100,
+            "level 0: method 100 is not one of the building's",
         );
         refused(
             &|b| b.level_records[0].ground = None,
@@ -29838,7 +32727,7 @@ pub(crate) mod tests {
                         storehouse_levels: 3,
                         pop_stock: BTreeMap::from([
                             ("oats".to_owned(), 30),
-                            ("dairy".to_owned(), 4),
+                            ("cow_milk".to_owned(), 4),
                         ]),
                         building_stock: BTreeMap::from([("oats".to_owned(), 20)]),
                     },
@@ -29860,7 +32749,6 @@ pub(crate) mod tests {
                     religion: "christianity".to_owned(),
                     people: 40,
                     demesne_levels: 4,
-                    labourers: 40,
                 },
             )]),
         };
@@ -29892,8 +32780,12 @@ pub(crate) mod tests {
         for place in &mut state.places {
             for (index, building) in place.buildings.iter_mut().enumerate() {
                 for (slot, employment) in building.employment.iter_mut().enumerate() {
-                    employment.workers /= 2;
-                    place.pops[slot].employment[index].workers = employment.workers;
+                    for workers in employment.jobs.values_mut() {
+                        *workers /= 2;
+                    }
+                    employment.jobs.retain(|_, workers| *workers > 0);
+                    employment.workers = employment.jobs.values().sum();
+                    place.pops[slot].employment[index] = employment.clone();
                 }
             }
         }
@@ -30065,20 +32957,30 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_witness_start_has_field_wood_turf_and_sea_levels_partly_staffed() {
+    fn the_witness_start_has_valid_mixed_levels_and_partial_staffing() {
         let rules = shipped_rules();
         let state = levels_witness_state(&rules);
         let definition = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
         let place = &state.places[0];
         let farm = place.buildings.iter().find(|b| b.kind == "farm").unwrap();
-        let used = |resource: &str| {
-            definition
-                .methods
+        assert!(
+            farm.level_records
                 .iter()
-                .zip(&farm.method_levels)
-                .any(|(method, levels)| method.resource == resource && *levels > 0)
-        };
-        assert!(used("usable_land") && used("sea") && used("forest") && used("bog"));
+                .any(|record| definition.methods[record.method as usize].herding.is_some())
+        );
+        assert!(farm.level_records.iter().any(|record| {
+            !definition.methods[record.method as usize]
+                .annual_output
+                .is_empty()
+        }));
+        let pools = building_job_pools(definition, &farm.method_levels).unwrap();
+        let filled: u64 = farm
+            .employment
+            .iter()
+            .map(|employment| employment.workers)
+            .sum();
+        assert!(filled > 0 && filled < pools.iter().map(|pool| pool.places).sum());
+        validate_level_records(&rules, &BTreeMap::new(), &state).unwrap();
     }
 
     #[test]

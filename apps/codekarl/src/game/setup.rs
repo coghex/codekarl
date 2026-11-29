@@ -4665,6 +4665,7 @@ mod stretch_save_tests {
                 need_animals: Vec::new(),
                 stock: vec![0; goods],
                 animals: Vec::new(),
+                fleece: std::collections::BTreeMap::default(),
                 hands: None,
                 given_up: None,
             });
@@ -4920,7 +4921,7 @@ mod stretch_save_tests {
         assert_eq!(
             hashes::rules_hash(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"))
                 .unwrap(),
-            "02a11bfb592e5599"
+            "c8475c97c516ee35"
         );
         let mut save = source.simulation.save(source.identity.meta(42));
         let weather = source.weather.as_ref().unwrap();
@@ -5021,8 +5022,13 @@ mod stretch_save_tests {
         let scenario_dir =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/scenarios/ireland-768");
         let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
-        let (original, _) =
-            economy::starting_economy(&assets, &scenario_dir, &game.scenario).unwrap();
+        let (original, _) = economy::starting_economy_seeded(
+            &assets,
+            &scenario_dir,
+            &game.scenario,
+            game.scenario.start_seed,
+        )
+        .unwrap();
         for (built, installed) in original
             .places
             .iter()
@@ -5244,8 +5250,7 @@ mod stretch_save_tests {
         );
     }
 
-    /// A start in which every farm has all its levels at sea and no animals, so that the first look moves levels to farming and
-    /// founders arrive.
+    /// Empty herds with a milker ready and spare sea levels, so a profitable herding move can introduce founders.
     fn engineered_start(dir: &Path) -> Prepared {
         let source = shipped_start(dir, None);
         let rules = Rules::load(
@@ -5253,8 +5258,20 @@ mod stretch_save_tests {
         )
         .unwrap();
         let definition = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
+        let milk = rules
+            .goods
+            .iter()
+            .position(|good| good.id == "cow_milk")
+            .unwrap();
+        let milking = definition
+            .methods
+            .iter()
+            .position(|method| method.id == "milking")
+            .unwrap();
         let mut save = source.simulation.save(source.identity.meta(42));
         for place in &mut save.state.economy.places {
+            // A ready milker makes a new herd valuable to the whole building.
+            place.prices_milli[milk] = rules.goods[milk].base_price * 5_000;
             for farm in place
                 .buildings
                 .iter_mut()
@@ -5265,9 +5282,24 @@ mod stretch_save_tests {
                     record.ground = None;
                     record.unpaid_work.clear();
                 }
+                let mut milk_record = farm.level_records[0].clone();
+                milk_record.number = farm
+                    .level_records
+                    .iter()
+                    .map(|record| record.number)
+                    .max()
+                    .unwrap()
+                    + 1;
+                milk_record.method = u32::try_from(milking).unwrap();
+                farm.level_records.push(milk_record);
                 farm.method_levels = vec![0; definition.methods.len()];
                 farm.method_levels[1] = farm.levels;
+                farm.method_levels[milking] = 1;
+                farm.units = farm.levels * definition.methods[1].size_units
+                    + definition.methods[milking].size_units;
+                farm.levels += 1;
                 farm.herds.fill(0);
+                farm.recipe_state.fleece.clear();
                 fix_sums(&rules, farm);
             }
         }
@@ -5312,8 +5344,8 @@ mod stretch_save_tests {
             events_fixture: None,
         };
         let mut unbroken = engineered_start(&dir.0);
-        // The first 1st: saved at 11:00 and at 13:00 through the move. Every farm began at sea with no animals, so levels move to
-        // farming and founders arrive in the places that look to it.
+        // The first 1st: save around the move. Each farm has an empty herd and a milker ready, so a profitable herding move
+        // can introduce cattle founders.
         step_to(&mut unbroken, 11, 1, 11);
         let mut checkpoints = vec![load_both_ways(
             &dir.0,
@@ -5805,7 +5837,9 @@ mod switch_replay_tests {
             }
             building.method_levels = vec![0; definition.methods.len()];
             building.method_levels[1] = building.levels;
+            building.units = building.levels * definition.methods[1].size_units;
             building.herds.fill(0);
+            building.recipe_state.fleece.clear();
             (building.method_suitability, building.herd_grazing_sums) =
                 ck_economy::derive_level_sums(rules, definition, &building.level_records).unwrap();
         }
@@ -6450,6 +6484,7 @@ mod switch_replay_tests {
             need_animals: vec![0; species],
             stock: vec![0; goods],
             animals,
+            fleece: BTreeMap::default(),
             hands: None,
             given_up: Some(start_hour.hours()),
         });
