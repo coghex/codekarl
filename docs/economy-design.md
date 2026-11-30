@@ -1262,30 +1262,52 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
   - **What it wants (item 1).** Its deficits against its targets, less what the plans under way will bring it, necessities first (food
     and fuel), the biggest share of the target first; a trader holding under 60 days of food plans for food only (T6). A trader
     considers only places within its type's travel limit (`limit_hours`, CK-461: peasant and labourer 48, monk and noble 144, a day each way and three days each way). The limit measures the **travel hours**, the clipped way out plus the clipped way back, each at the pace its load gives; the wait for the noon exchange is not counted. The trip with its wait is kept beside it for the supplies, the days away, the ties between destinations, the trace and the trips a year. A type with none does not trade.
-  - **The time screen (11d.2 rule 3; CK-460).** The destinations are the places the network reaches from home, other than home and its
-    neighbours, that no plan is **proved** unable to reach within the trader's limit: a place is left out only when a lower bound on the
-    clipped hours of its two ways (the noon wait counted as nothing, so the bound holds whether or not the limit counts it), at paces no
-    faster than the fastest any plan gets (`fastest_paces`: the greatest base pace of a land vehicle, a walker or a driven species on land,
-    and walking pace on water), is over the limit. The bound is on every route between the two places, so it holds for the **usual route**
-    (below, CK-465) of any kind of travel, which is the one a plan is worked on. The bound is made of the network's own charged hours, never of map distances (a strait's
-    charged length is not tied to its drawn span): the quickest time at the fastest paces to a node a transition touching the disc of the
-    place leaves, less what the clipper can remove at home's end, and the way back by the triangle inequality on the reverse search. The
-    clipper removes the part of each way within the visiting radius of its first place and the part after the first point within the
-    radius of its last, so the bound allows for a prefix that winds in the departure disc, a landing or boarding outside the kept part, the
-    row-specific radii and a departure sample at or outside its disc (the proof is in `trade_bounds`). The searches are one forward and one
-    reverse single-source search from home for each **kind of travel** (CK-465): the party's profile (and whether it is a boat alone) with the
-    modes its shape allows in that direction (land, water or both, fixed by the plan's shape before any load is known), every allowed mode
-    at pace 1000, so the profile's own speeds; the **usual route** to a place is the clipped quickest way of its kind of travel, the same
-    whatever the load, stopped at a frontier: a kept search records how far it reaches, and a request for a place it does not
-    reach grows it, never reading it as "not reachable", so a way is always the one a complete search gives. They are shared by every
-    trader with the same kind of travel and kept while the network, the rules and every stretch's state are unchanged; the
-    application's `trade_ways` makes the reverse search by turning every transition of the forward search round, with the same
-    exact-time order and fixed tie order, so the way home is reckoned in its own direction and a place's time home is the time a forward
-    search from it takes (a test). A look whose screen leaves no place keeps its reason: "no destination" when the network reaches no
-    place but a neighbour, "no destination gains within the time limit" when it reaches one that was left out (the places the network
-    reaches are found by a walk over its transitions, which a test holds equal to the places a complete forward and a complete reverse
-    search both reach). Each destination left is
-    then worked exactly for each plan. A look's outcome is exactly what it was with no screen (a test, and the shipped trace).
+  - **The neighbourhood and the routes (11d.2 rule 3; CK-465, CK-478).** The destinations of a home are the places of its
+    **neighbourhood**: those other than home and its neighbours within `reach_km` of it (`travel.toml`, a placeholder of 250 that the owner
+    sets) by the ground distance the game measures between two places (`ground_distance_m`), the same in both directions, that the network
+    joins to it for the kind of travel. The reach is **a rule of the game for every reader of the routes**, a look and the opening's
+    nearness alike, and not a screen to be proved: a place beyond it is not a destination of that home, also where a trip to it would fit a
+    trader's limit (at 250 km none does under CK-461's limits: the shortest round trip beyond it takes 377 hours at walking pace and the
+    longest limit is 144). Within the neighbourhood every reader's own test decides from the trimmed route's hours, as before. No rule ties
+    `reach_km` to the traders' limits and nothing is refused at load: the two are separate limits, one on which places a home deals with and
+    one on how long a trip may take.
+    The route to a place is the **usual route** of its **kind of travel** (CK-465: the party's profile, whether it is a boat alone and the
+    modes its shape allows in that direction), chosen on **whole-number times**: each transition's time at pace 1000 on the stretches'
+    states of the moment is rounded once to a whole number of seconds (halves up; a transition of no time stays 0) and the search adds
+    whole numbers (`ck_sim::route_search`). Ties are broken by the search's existing order after the time (the number of legs, the legs'
+    keys in the order travelled, the water steps, then the state and transition it ends with; trade4 11b.3 rule 10), so the choice is the
+    same on every machine and every run. This is the one permitted difference in which route is chosen: it is the exact search's route
+    except where two ways are within the rounding of each other (a test holds it to the exact quickest plus a second for each
+    transition). The search of a home, in each direction, goes on until the route of every place of its neighbourhood is final, or the
+    network has no more to give: it stops at no travel time and is not kept inside the circle (a route may leave it and come back), so a
+    place of the neighbourhood gets exactly the route a search of the whole network gives, and settles no more than that needs. The way
+    back is turned round as before, so a way is reckoned in its own direction. The times are whole seconds in a `u128`, and a graph whose
+    seconds together would not fit one (rules that admit delays beyond 10^38 seconds) is searched with the same rounded weights as integers
+    of any size, so the same route is chosen by the same order. A home's search out works every place of its neighbourhood the network
+    reaches from it, and its search into it every place that reaches it (the opening reads the way out alone).
+    **The quick first test** (CK-478 rule 8; `screen_margin_hours` in `travel.toml`, a placeholder of 6 that the owner sets) leaves a place
+    out before any way is trimmed, by one whole-number comparison on the store's seconds, centre to centre and untrimmed. A **look** with a
+    limit of `L` hours is given, for a party, the places the network joins to home both ways whose round trip, the least stored seconds out
+    plus the least back over the party's kinds of travel, satisfies `(out + back) x 1000 <= (L + margin) x 3600 x U` (`U` the greater of the
+    fastest paces; the noon wait counts as nothing). The **opening's nearness** leaves a party's way out to a producer out when its stored
+    seconds are over `ceil(F x 3600) + margin x 3600` (`F` the greatest clipped time the opening gives a share for at that home), each party by
+    itself, and a producer every party of which is left out gives nothing. It is **a rule of the game and not a bound to be proved**: a place
+    left out is not a destination of that look, also where its trimmed way would have fitted (the stored time runs centre to centre and a trim
+    is shorter by what lies within the two visiting radii, which the margin allows for); a place it keeps is worked exactly as before.
+    **One store** (`game::route_store`, in memory and not saved): every route the game holds is in it, of one type, in two sorts. The
+    **usual** routes are worked for **every place** of the scenario as a home, whether or not it has a trader, for every kind of travel
+    the rules can make, in both directions, **side by side on all the processor's cores** (Rayon: each item reads the network and writes
+    only its own result, draws no random number and touches nothing shared; the results are gathered in the order of the homes and kinds,
+    never in the order they finished, so the store is the same whatever the number of threads), before the opening's first looks, after a
+    load, and again when a stretch's state changes (a request never sees routes of two states). A way is **trimmed** (the clip at the
+    visiting radius of each place, rule 10) once, the first time it is asked for, and kept until the usual routes are next worked again.
+    **Temporary** routes belong to the caller that asks for one (point to point, for a kind of travel): the store adds one when it is asked
+    for and deletes it when it is given up, and it stays as it was worked out through any working again of the usual routes; nothing in the
+    game asks for one yet. A chosen plan holds its own copy of its legs (the route evaluated is the route frozen), saved with the game, and
+    never refers into the store. A look with no place left keeps its reason: "no destination" when the network joins home to no place but a neighbour, "no
+    destination gains within the time limit" when it joins one that the quick first test left out. A loaded game's routes are worked from
+    its saved stretches beside the running game's and put in place only when the load commits (a refused load leaves the running routes as
+    they were). The application's `trade_ways` reads the store (`NetworkWays::prepare` works every place; the game's trade hour and the opening prepare as soon as a stretch changes).
   - **The plans tried (rule 12).** On foot with 1 to 4 people (`foot_people`); or one land vehicle of each kind the trader has free (the
     lower number of two equal ones) or could build, alone or with one boat of each kind it has free or could build, each with its full
     crew or its fewest; and a boat alone, whose way must have no land leg (11c.3 rule 10). A plan that needs a vehicle the trader lacks
@@ -1337,7 +1359,7 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
        never a live animal), `floor(target x 30 / 240) x share x nearness` whole units, the units rounded down: the pop's 240-day target, a seeded share
        of 500 to 1000 per-mille, and the whole per-mille `floor(1000 - 2000 x t / limit)` (none if not above 0) for the nearest producer `t` hours away (the
        clipped one-way way at walking pace by the quickest of the cart, barge and currach profiles) and the pop's round-trip limit. A producer half the limit
-       away or farther, or none reachable, gives none. Goods are filled in the data order, each as far as the store takes it. The numbers are
+       away or farther, one beyond the place's neighbourhood (`reach_km`, trade 11d.2 rule 3) or none reachable, gives none. Goods are filled in the data order, each as far as the store takes it. The numbers are
        `[expedition.opening]` in `economy.toml`.
     2. **Fleets (r141, r142).** Each noble pop gets a covered wagon if its demesne's horses are above the standard level, else an ox-cart,
        and a simple barge if its place has a landing a barge can use (a boat-only barge party reaches another place from it), else a
@@ -1356,9 +1378,10 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
        done as the unbroken game would have done them (a test runs both). Any other job starts the game gathering.
     5. **Last looks (rule 25).** A trader whose first look made no job gets a last look `k` hours before the start, `k` drawn in 0 to 719, so
        its next look is in the first 30 days; a trader whose first look made a job has its last look at the first tick's hour.
-    The nearest producer is found by the exact clipped hours of the way to every producer (`Ways::clipped_hours`; a way wholly within the
-    visiting radius of home takes none), asked once for each place and producer; nothing is pruned, because no bound on how much clipping
-    shortens a way is proved, so this is part of what makes the opening slow (the look profile). A first look that makes a job saves
+    The nearest producer is found by the exact clipped hours of the way to every producer within the neighbourhood (`Ways::clipped_hours`; a
+    way wholly within the visiting radius of home takes none), asked once for each place and producer, so the opening trims a usual route
+    for each producer a place's pops look at that the quick first test (11d.2 rule 3) keeps: a producer's way out whose stored seconds are over
+    the cut-off is left out untrimmed (`runtime-m55/ck478-numbers-r5.md`). A first look that makes a job saves
     its last look at the first tick's hour, and the trips it stages are put back from the hour before it. The opening refuses a scenario
     that starts less than a look timer after the calendar's first hour.
 - **Later:** butchers turn live cattle into more meat than slaughter does, and buildings with room in their herds buy animals (Firm
