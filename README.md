@@ -29,12 +29,9 @@ Accepted so far, each milestone with its design (the [documentation index](docs/
   between them yet. Land has footprints, fertility and a computed climate. A location panel shows a place's
   economy, the map has a new look, and three map modes colour it by stockpile, expected yield or elevation. New render features
   land on native Metal only; their Vulkan port is parked (CK-239).
-- **Rivers, in progress** ([docs/map-design.md](docs/map-design.md) §13): `ck-map` and the game can load and draw a connected
-  river network (`rivers.toml` with `format = 2`): each river at its real width, as dark water with a bank where it is wide and
-  a blue line where it is narrow, ending at the lough shore, with the smaller rivers appearing as the view zooms in. Ireland's
-  own rivers are still the earlier one-pixel lines until its water data is redone. A tool that drafts that data from public
-  river, lough and tidal surveys is in (`assets/map/ireland/import_waters.py`, §13.8); it changes none of the committed map
-  yet. Fertility's drainage now passes through loughs (§12.1).
+- **Rivers in the Ireland pilot** ([docs/map-design.md](docs/map-design.md) §13). The map draws a surveyed network of 106 rivers.
+  Zoom in and smaller tributaries appear. Where a stretch is wide enough at the current zoom, it shows as dark water with a bank.
+  Where it would be narrower than one and a half map pixels, a single blue line traces its course. Rivers meet loughs at the shore.
 
 ## Run it
 
@@ -54,12 +51,12 @@ tools/ck cargo run --features metal -- --metal-smoke
 tools/ck cargo run --release --bin economy-soak -- --years 10   # the economy, headless, as CSV (below)
 tools/ck check --changed # the groups your change affects (and why); the usual check, and what a batch runs
 tools/ck check --quick   # fmt, Ruff, ShellCheck: while editing
-tools/ck check           # full: every non-optional group, Metal and native windows included (once per milestone)
+tools/ck check           # full milestone check, including native Metal, travel.scale and methods.year
 tools/ck status
 ```
 
-The package has two programs, `codekarl` and `economy-soak`; `cargo run` runs `codekarl` (its `default-run`), and the other needs
-`--bin economy-soak`.
+The package builds five binaries. `cargo run` starts `codekarl` by default. Use `--bin NAME` for
+`economy-soak`, `weather-trial`, `travel-times`, or `colour-sheet-data`.
 
 The Metal probe compiles a shader during the Cargo build, dispatches it on the
 GPU, and checks all 64 results in Rust. Full checks require the Metal compiler and

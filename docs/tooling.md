@@ -99,13 +99,16 @@ A group's class covers every command it starts, nested checks included.
   Metal. Their Vulkan port is one catch-up issue per milestone (CK-239 for milestone 9), and the owner has parked it and all Linux work
   until they say so.
 - **`ck check`** (full): every floor and affected group once, except `app.ui-witness`, which is in no level: the full and fast levels
-  run `app.native-window`, which holds its two cases, so they never run twice. The optional groups (the scale runs, the GLFW focus cases
-  and the Vulkan GPU and window groups) still run only when named. The full level sets `CK_REQUIRE_FULL_SPEC=1` for the all-features
+  run `app.native-window`, which includes those cases. Full also selects two groups that are optional in a changed-path plan:
+  `travel.scale` checks reachability from every place in Ireland, and `methods.year` runs the yearly method checks and a
+  ten-year simulation. The rendering scale runs, GLFW focus cases, and Vulkan GPU and window groups run only when requested
+  by name. The full level sets `CK_REQUIRE_FULL_SPEC=1` for the all-features
   Rust groups, so a skipped or unavailable Metal case fails. The manager runs this level once at milestone completion. If no eligible
   submission remains, keep the existing empty-batch refusal and run `tools/ck check` on a clean accepted copy, retaining the log as
   milestone evidence.
-- `--quick` runs formatting, Ruff and ShellCheck; `--fast` runs the full level's groups without the build slot and without
+- `--fast` omits `travel.scale` and `methods.year`. It runs the other full-level groups without the build slot or
   `CK_REQUIRE_FULL_SPEC`.
+- `--quick` runs formatting, Ruff and ShellCheck.
 
 Each step has a 45-minute watchdog, kept at least 10 times the slowest step measured in a batch log; when it fires the check kills the
 step's process group and exits 75, which the gate treats as an infrastructure failure rather than a patch failure. The exact catalog

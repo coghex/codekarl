@@ -9,8 +9,8 @@ addendum, and `design-review-ck-reviewer-2.md`) and the owner's decisions on it.
 non-blocking notes; it changes no design. Milestone 6 (§10) was then implemented and accepted. §12 records the milestone 9 land,
 climate and look, which are accepted on native Metal (slices 9a, 10a and 10b: CK-234, CK-235 and CK-236); the Vulkan catch-up is
 parked. §13 records the river redesign (owner-signed, 2026-11-16): the river network's format, checks, look and drawing are
-accepted (CK-347, CK-349), and so is the tool that drafts Ireland's water from the public surveys (CK-348, §13.8). Ireland's own
-rivers stay the earlier lines until its water data is redone (CK-350, not accepted).
+accepted (CK-347, CK-349). The survey import tool (CK-348, §13.8) produced Ireland’s shipped river network and water mask
+from the approved water data (CK-350).
 
 **Firm** marks owner decisions, with their date. **Proposal** marks designer recommendations. **Open** marks decisions that still need an
 answer. A Firm item that the owner chose by reacting to a mock-up says so. Times are UTC on 2026-11-02 unless stated.
@@ -81,10 +81,9 @@ verdict on the second: "that looks good".
 
 ### 3.4 Rivers, places and buildings
 
-> Since the river redesign (owner, 2026-11-16) a river has its real width, stops at the lough shore, and only the largest rivers
-> show zoomed out (§13). The engine draws such a network (CK-347, CK-349); Ireland's own file is still the lines described here
-> until its water data is redone (CK-350). **The river sentence below is superseded for a river network (owner, 2026-11-16): see
-> §13.**
+> Ireland uses the river network in §13. A visible stretch uses its width at the current zoom. Below one and a half map pixels
+> it draws as a single blue line. Wider stretches show dark water and a bank. Only the largest rivers show fully zoomed out.
+> The following river rule records the original milestone 6 design.
 
 - **Firm.** Rivers have their own blue, drawn over everything, at every zoom. Only major, practically useful waterways are mapped, not every stream.
 - **Firm (13:55Z).** Fully zoomed out the map is a geographic picture only. Closer in, places appear as markers; closer still they become
@@ -558,7 +557,7 @@ near 50%):
     by as much. The drained area where the Shannon leaves Lough Ree went from 0.25 km² to 2,933 km², and where it leaves Lough
     Derg from 11 km² to 10,236 km². Seven places' catchments moved by 10 per mille or more in mean fertility (Inisfallen by
     101).
-  - **To come:** the river redesign's data slice (CK-350, §13.1) changes the loughs and regenerates fertility again by this rule.
+  - CK-350 (§13.1) redrew Ireland's loughs and regenerated fertility using this drainage rule.
 - **The slope factor:** 1000 at ≤ 3% ground slope, falling to 0 at 20% (FAO agro-ecological zoning rates suitability by slope class).
 - **The climate factor** = warmth × dryness × wetness:
   - **warmth:** 0 at ≤ 600 growing degree-days (above 5 °C), rising to 1000 at ≥ 1,400;
@@ -828,15 +827,10 @@ then says "the owner chose" and quotes the option's label.
   - **CK-347** (slice 1): the river network's file format, its load checks, the widths, the pixels at each step and the reference
     colours, in `ck-map` (§13.2 to §13.4), with the preview tool;
   - **CK-349** (slice 2): the game draws a river network through the map pass (§13.5).
-- **Built and accepted, as tooling:**
-  - **CK-348** (slice 3): the import tool that turns the public surveys into drafts of Ireland's water data (§13.8). It changes
-    none of Ireland's committed map data.
-- **Not built yet:**
-  - **Ireland's water** (slice 4, CK-350, not accepted; work on it began on 2026-11-19): the owner-approved river and lough
-    lists, the surveyed river network built from them, the redrawn and added loughs, the tidal sea cells and the regenerated
-    layers. **Until it is accepted, `assets/map/ireland/rivers.toml` is the earlier file of 15 river lines, so the game's rivers
-    look as before:** one-pixel lines that cross the loughs (§3.4, §9.4 rule 7);
-  - the owner's hand check of the running map (slice 5).
+- **Ireland’s water data and tooling (accepted).** CK-348 added the survey import tool (§13.8). CK-350 used the approved
+  `waters.toml` to build the shipped network of 106 rivers and 424 stretches, redraw the loughs and tidal sea cells, and
+  regenerate the affected layers. The source record is in [Ireland’s water](../assets/map/ireland/SOURCES.md).
+- The owner’s visual check of the running map is slice 5.
 - **Vulkan** is compile-only (§12.6): it is handed the same two lists, and no Vulkan test was added.
 
 ### 13.2 The river network file (`format = 2`)
@@ -982,8 +976,8 @@ outside their tests and no shader changed.
 
 ### 13.7 Disclosed, not designed for
 
-- **The cost on Ireland is not measured.** There is no Ireland-sized river network until CK-350, so load time, the cost of
-  preparing a tile and the 60 frames a second while moving (§4) are judged on that data, in the owner's hand check.
+- The performance target in §4 applies to the shipped Ireland network. The owner’s hand check covers load time, tile preparation
+  and the target of 60 frames a second while moving.
 - A tile that comes into reach is prepared on that frame.
 - **Position along a stretch is `|dx| + |dy|`,** not distance, so the width grows up to 41 % faster along a diagonal run than along
   one that follows the grid.
@@ -1000,8 +994,8 @@ outside their tests and no shader changed.
 ### 13.8 The survey import tool (CK-348)
 
 `assets/map/ireland/import_waters.py` turns the public river, lough and tidal surveys into drafts of Ireland's water data (D4,
-D6, D8 to D11 and D13 of §13.1). **It changes none of Ireland's committed map data.** Slice 4 (CK-350) uses it: the owner
-approves the lists, the mask is applied and the result is recorded (D14). `assets/map/ireland/SOURCES.md` ("Water import") holds
+D6, D8 to D11 and D13 of §13.1). The proposal is reviewed by hand. CK-350 applied the approved list and water mask to the
+shipped map. `assets/map/ireland/SOURCES.md` ("Water import" and "Ireland's water") records
 the commands, each layer's address and the evidence for its licence.
 
 **The commands.** There are three, run by hand from a checkout like the map's other scripts:
@@ -1020,7 +1014,7 @@ python3 assets/map/ireland/import_waters.py build   --source DIR --out DIR [--ma
 - **`propose`** writes a first `waters.toml`, the hand-kept list, for the owner to cut and add to.
 - **`build`** reads the list, the cache and the map's `map.toml`, `terrain.toml`, `terrain.png` and `elevation.png`, and writes
   `rivers.toml` (a river network, §13.2), `water.png` and `waters-report.md`. **The same inputs give the same bytes.**
-  - `--waters` names the list. Its default is `waters.toml` in the map directory, and Ireland has none until slice 4 records it.
+  - `--waters` names the list. Its default is `waters.toml` in the map directory, where Ireland keeps its approved list.
   - `--locations` names a scenario's `locations.toml`: each location's cell keeps its terrain, and the report names each
     location on or beside new water.
 - `fetch` needs `numpy` and reading the map's images needs `Pillow`, which the project's own Python does not have. The rules

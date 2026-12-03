@@ -432,20 +432,21 @@ monastery's holdings, both, or neither. The kind-and-size tables of §3.12–3.1
   levels are storage kinds, not producing levels and have no records. Usable-land methods keep their chosen terrain (including forest and bog); wood and turf keep forest and bog
   respectively; sea methods have no ground. Levels cut at the start have no record. Herds count every non-sea level (§3.14).
 - **Paydays:** every level starts mature at 13 completed paydays. A payday uses `min(completed + 1, 13)`, then stores that count;
-  seasonal output uses `(count − 1) / 12`. Herd products follow the herd and do not use this fraction. Nothing switches in this slice.
-- **Unpaid work and the monthly look (CK-408, pending code acceptance):** each level keeps an account in 144,000ths of a unit
+  seasonal output uses `(count − 1) / 12`. Herd products follow the herd and do not use this fraction. CK-406 introduced these accounts. The switching rule follows below.
+- **Unpaid work (CK-408).** each level keeps an account in 144,000ths of a unit
   for each seasonal good its method pays, excluding goods supplied by its building's herd. Each payday adds that month's work at
   the yield and staffing used that day and subtracts the exact seasonal output before the building's carry; the account rounds down
   and cannot become negative. Mature starting levels open with twelve months of this calculation. Both save-load paths require
   exactly the accounts the method needs, with nonnegative balances of any size.
-- The **look** is read-only and is not yet called by the game. After a payday it compares each level's present method with each
-  alternative that has room, using opening-of-day prices. It counts each level's next twelve paydays only up to the place's remaining
-  yearly orders and heat need, after other levels and herds supply them; fuel fills job shortages before heat. A method makes at
-  most one fuel, and a recurring herd product cannot be fuel. The herd contribution is the difference in recurring products the
-  building would keep or lose, rather than the common herd value on both sides. The cost includes unpaid work, the new method's
-  slow first year, and the net cost of animals lost or capped founders. A move passes only when its gain exceeds those costs plus
-  `method_switch_margin_pm` of the staying value (200‰ initially); the largest exact surplus wins, with method order and level
-  number breaking ties. No level moves in this slice.
+- **Choosing a method (CK-451, CK-483).** On its decision day the building compares the value of staying with the value of each
+  eligible change over the next twelve paydays under those alternatives. It values goods up to the place's remaining demand.
+  A switch must cover unpaid work, the new method's slow start, any herd costs and a margin over the value of staying
+  (`method_switch_margin_pm`, 200‰ in the shipped rules). The building saves the move with the largest positive surplus.
+  If none passes, it keeps its current method.
+- **What the building knows.** The forecast uses the building's staffing, levels, stock, herds and work in hand on the decision
+  day, after the day's exchange and consumption. It values goods at the place's saved opening prices for that month. In a
+  partial first month it uses the starting prices. Wage offers are those in force. A price change since the start of the
+  month therefore does not reprice the forecast.
 - **Staffing per method (exact):** there is no integer `staffed_m`. Let `weighted_g` be the sum, over the method's levels, of each
   level's own suitability for the good times its payday count less one. Each month's output is the quotient of
   `annual_g × weighted_g × season_pm_g[month] × staffed × cov × quality + carry_g` over
@@ -464,10 +465,15 @@ monastery's holdings, both, or neither. The kind-and-size tables of §3.12–3.1
   A building whose every level was cut has no records and carries of nothing, written or left out, and is a good save.
   - Staffing is conserved and never rounded; only whole goods are floored.
   - Coverage applies to the whole building.
-- **Methods change in play (CK-409; the owner's rules of 2026-11-09, S5 to S7, and r111, r112).** Once a month, on the 1st at noon,
-  after the month's production, herds and payday and before the place's exchange, every building with two or more methods takes its
-  look at its levels (the holdings, the demesne, then the farm of a place), at the prices the day began with, and moves **at most one
-  level** to another method when that would earn clearly more. Each move is made before the next building looks.
+- **When methods change in play (CK-483).** Each farm and demesne has a fixed decision day between 1 November and 31 January.
+  Monastic holdings have automatic decisions disabled. The default for other eligible buildings is one decision day per calendar
+  quarter. Spreading the forecasts across days lets farms plan after harvest without running every forecast on payday.
+- **When the plan takes effect.** The building works its current method through the next payday. On the 1st, after payday and
+  the monthly pause decisions, it rechecks the saved move against the building's levels, free capacity and available ground.
+  A valid plan takes effect then. An invalid plan is dropped. There is no second profitability forecast. For example, a farm
+  choosing a move on 14 November settles November under its old method on 1 December before it switches.
+- **Original CK-409 rules (historical).** CK-409 introduced switches in play. Its original monthly decision schedule and
+  calendar-year lock belong to that milestone. CK-483's schedule and saved plans are described above.
   - **cost (S5):** the level gives up what it had worked for and not been paid (its accounts are dropped and nothing is paid for them),
     and starts its new method with no completed paydays, so its next payday pays it nothing;
   - **lock (S6):** a level that has switched is left out of every look for the rest of the calendar year, and is tried again on the first

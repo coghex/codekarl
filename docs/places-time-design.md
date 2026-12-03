@@ -164,7 +164,7 @@ The Firm rule is: cells within the radius; the nearest location takes an overlap
     one-pixel river line last. So river water and the river line still draw over houses and glyphs, and a house or glyph draws
     over a bank. Whether river water should lie under places is deferred by the owner to the location drawing (2026-11-16,
     `.pipeline/coordination/rivers-design/owner-direction-designer-r6.md`); keeping rivers after places until then is the
-    designer's reading. Ireland's own rivers are still the earlier lines, so the shipped map draws as the line above says;
+    designer's reading. The shipped Ireland map uses this network drawing order.
   - the reference colour function gains the same rule, so readback fixtures still compare byte for byte.
 - Names are never drawn into the map; they are UI (§7). Roads stay out.
 
