@@ -185,6 +185,24 @@ impl<'a> JourneyBuilder<'a> {
         reversed: bool,
         geometry: bool,
     ) -> Result<Journey, String> {
+        self.way_cut(routes, from, to, reversed, geometry, None)
+            .map(|(journey, _)| journey)
+    }
+
+    /// [`Self::way_in`] with the cut of the way given (`None`: found now), and the cut it was made with returned, so that a caller that
+    /// makes the way again, with its geometry frozen, cuts it once (CK-478 rule 3).
+    ///
+    /// # Errors
+    /// As [`Self::way_in`].
+    pub(crate) fn way_cut(
+        &self,
+        routes: &Routes,
+        from: u64,
+        to: u64,
+        reversed: bool,
+        geometry: bool,
+        cut: Option<&Cut>,
+    ) -> Result<(Journey, Cut), String> {
         let n = self
             .scenario
             .network
@@ -226,8 +244,13 @@ impl<'a> JourneyBuilder<'a> {
             tables: self.tables,
             water: std::cell::RefCell::default(),
         };
-        let start = clipper.first_outside(&home, &leave_radius)?;
-        let end = clipper.first_inside(&away, &arrive_radius, &start)?;
+        let (start, end) = if let Some(cut) = cut {
+            (cut.start.clone(), cut.end.clone())
+        } else {
+            let start = clipper.first_outside(&home, &leave_radius)?;
+            let end = clipper.first_inside(&away, &arrive_radius, &start)?;
+            (start, end)
+        };
         let mut legs: Vec<Leg> = Vec::new();
         for (index, leg) in trip.iter().enumerate() {
             let length = &leg.length_mm;
@@ -261,27 +284,13 @@ impl<'a> JourneyBuilder<'a> {
             i64::try_from((value + ratio(1, 2)).floor().to_integer())
                 .map_err(|_| "a point is outside the map".to_owned())
         };
-        Ok(Journey {
-            legs,
-            arrival: [round(&x)?, round(&y)?],
-        })
-    }
-
-    /// The hours, at the paces given, of the part `[from, to]` (millimetres along it) of a leg, as a clip that keeps that part times it
-    /// (CK-460: the bound of [`super::trade_bounds`] times the part a clip removes from the start of a way).
-    ///
-    /// # Errors
-    /// A message when the leg is not one of the network's.
-    pub(crate) fn part_hours(
-        &self,
-        leg: &TripLeg,
-        routes: &Routes,
-        from: &BigRational,
-        to: &BigRational,
-        paces: ck_economy::Paces,
-    ) -> Result<BigRational, String> {
-        let part = self.model(leg, routes, from, to)?;
-        Ok(part.hours(paces.on(part.mode)))
+        Ok((
+            Journey {
+                legs,
+                arrival: [round(&x)?, round(&y)?],
+            },
+            Cut { start, end },
+        ))
     }
 
     /// Fixed-point units in a millimetre of ground, at the smallest cell side (so a leg's length in units is never understated).
@@ -539,9 +548,19 @@ fn adopt_neighbouring_modes(legs: &mut [Leg]) {
 }
 
 /// A point along the CK-402 legs: the leg and the distance along it in millimetres.
+#[derive(Clone)]
 struct Along {
     leg: usize,
     along: BigRational,
+}
+
+/// Where a way is cut at the visiting radius of its two places (CK-478): the first point outside the radius of the first place and the
+/// first point inside the radius of the last, found once for a way whatever is then made of it (its legs, with the geometry frozen or
+/// not), so that a way that is evaluated and then frozen is cut once.
+#[derive(Clone)]
+pub(crate) struct Cut {
+    start: Along,
+    end: Along,
 }
 
 /// The distances along a leg where its path bends, as the exact rationals or as whole micrometres (the same distances, kept as
@@ -712,48 +731,6 @@ fn chord_entry(
     let t = (dot / &length_squared).max(whole(0)).min(whole(1));
     let nearest = (&from.1.0 + &dx * &t, &from.1.1 + &dy * &t);
     (distance_squared(&nearest, centre) <= *limit).then(|| &from.0 + (&to.0 - &from.0) * t)
-}
-
-/// Where a way that leaves the centre of a place along the land or tidal leg `leg` first comes `radius` or more from it, in millimetres
-/// along the leg (CK-460, the bound of [`super::trade_bounds`]): found by the clipper on the leg alone, since a clip tests every sample of
-/// every leg from the leg's own start, so a leg gives the same cut whatever precedes it. `None` when the whole leg lies within the
-/// radius, which removes all of it.
-///
-/// # Errors
-/// A message when a point of the leg cannot be placed.
-pub(crate) fn land_leg_cut(
-    scenario: &ck_map::Scenario,
-    ways: &[LandWay],
-    tables: Option<&StretchTables>,
-    routes: &Routes,
-    leg: &TripLeg,
-    centre: &Point,
-    radius: &BigRational,
-) -> Result<Option<BigRational>, String> {
-    let network = scenario.network.as_ref().ok_or("scenario has no network")?;
-    let side = network
-        .cell_side_mm
-        .iter()
-        .copied()
-        .min()
-        .ok_or("the network has no cell sides")?;
-    let clipper = Clipper {
-        scenario,
-        ways,
-        routes,
-        trip: std::slice::from_ref(leg),
-        units_per_mm: ratio(
-            CELL_UNITS,
-            i64::try_from(side).map_err(|_| "cell side too large")?,
-        ),
-        tables,
-        water: std::cell::RefCell::default(),
-    };
-    match clipper.first_outside(centre, radius) {
-        Ok(cut) => Ok(Some(cut.along)),
-        Err(problem) if problem == WITHIN_RADIUS => Ok(None),
-        Err(problem) => Err(problem),
-    }
 }
 
 impl Clipper<'_> {

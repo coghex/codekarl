@@ -12,6 +12,13 @@ use std::{
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TravelRules {
+    /// How far from a home its destinations are, in kilometres of ground distance between places (CK-478): the places a home deals with.
+    /// A rule of the game for every reader of the routes, not a screen: a place beyond it is not a destination of that home.
+    pub reach_km: u64,
+    /// The margin of the quick first test, in hours (CK-478 rule 8): a look, and the opening's nearness, leave a place out when the
+    /// stored whole seconds of its centre-to-centre round trip (or way out) are over the limit by more than this. The stored time runs
+    /// centre to centre and a trimmed way is shorter by what lies within the two visiting radii, which the margin covers.
+    pub screen_margin_hours: u64,
     /// Climb slowing in thousandths per thousandth of rise over length.
     pub climb_thousandths: u32,
     /// Level-zero terrain slowing, in thousandths.

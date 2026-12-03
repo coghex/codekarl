@@ -72,7 +72,7 @@ pub(crate) struct Prepared {
     /// Where the scheduler's daily system finds the character storage (CK-363).
     characters_io: super::character_storage::Handle,
     /// The travel network the traders' looks read, when the rules have looks on (CK-433); none otherwise.
-    trade_network: Option<Arc<super::trade_ways::TradeNetwork>>,
+    trade_routes: Option<Arc<super::trade_ways::TradeRoutes>>,
 }
 
 /// Eight bytes from the operating system, as a seed.
@@ -214,7 +214,7 @@ pub(crate) fn prepare(
         .then(|| Gameplay::new(0));
     let place_names = place_names(&scenario);
     let joint_maps = Arc::new(JointMaps::new(&scenario));
-    let trade_network = trade_network(
+    let trade_routes = trade_routes(
         &scenario,
         asset_root,
         economy_rules.as_deref(),
@@ -236,7 +236,7 @@ pub(crate) fn prepare(
             place_names.clone(),
             weather.clone(),
             Some(Arc::clone(&characters_io)),
-            trade_network.clone(),
+            trade_routes.clone(),
             Some(Arc::clone(&joint_maps)),
         )
     };
@@ -271,6 +271,18 @@ pub(crate) fn prepare(
             .into_keys()
             .collect();
         super::stretch::validate(&save.state.stretches, &expected)?;
+        // The routes of a loaded game are worked from the stretches the save holds, before the game is built on it (CK-478 rule 6).
+        if let Some(routes) = &trade_routes {
+            routes
+                .lock()
+                .begin(super::travel::current_way_states(&save.state.stretches))
+                .map_err(|error| {
+                    format!(
+                        "save {}: the routes of its stretches: {error}",
+                        path.display()
+                    )
+                })?;
+        }
         if let Some(rules) = economy_rules.as_deref() {
             ck_economy::validate_level_records(rules, &quality_by_place, &save.state.economy)
                 .map_err(|error| format!("save {}: {error}", path.display()))?;
@@ -484,6 +496,13 @@ pub(crate) fn prepare(
             (Err(reason), _) => Err(reason.clone()),
             _ => Err("prepared directory unavailable".into()),
         };
+        // The routes of a new game are worked from its starting stretches, whether its opening is built or read from the prepared start.
+        if let Some(routes) = &trade_routes {
+            routes
+                .lock()
+                .begin(super::trade_ways::starting_states(&scenario))
+                .map_err(|error| format!("[game] the routes of the new game: {error}"))?;
+        }
         match loaded_opening {
             Ok((loaded, loaded_storage)) => {
                 log(Level::Info, "prepared opening: used".into());
@@ -494,7 +513,7 @@ pub(crate) fn prepare(
                 let started = std::time::Instant::now();
                 open_trade(
                     economy_rules.as_deref(),
-                    trade_network.as_ref(),
+                    trade_routes.as_ref(),
                     &scenario,
                     &mut state.economy,
                     start_time,
@@ -570,7 +589,7 @@ pub(crate) fn prepare(
         houses,
         slots,
         shelter_by_place,
-        trade_network,
+        trade_routes,
         saves: request.game.saves.clone(),
         history,
         storage,
@@ -1247,6 +1266,8 @@ fn core_over(
     let expedition_rules = prepared.economy_rules.clone();
     let trade_panel_rules = prepared.economy_rules.clone();
     let history_rules = prepared.economy_rules.clone();
+    let load_routes = prepared.trade_routes.clone();
+    let commit_routes = prepared.trade_routes.clone();
     let stretch_ids = prepared
         .simulation
         .state()
@@ -1270,7 +1291,11 @@ fn core_over(
         identity_saves,
         Rebuild {
             scheduler: Box::new(scheduler),
-            reset: Box::new(|_| {}),
+            reset: Box::new(move |_| {
+                if let Some(routes) = &commit_routes {
+                    routes.install_staged();
+                }
+            }),
             apply,
         },
         outputs,
@@ -1297,6 +1322,11 @@ fn core_over(
     .with_state_validation(move |state: &GameState, date| {
         super::stretch::validate(&state.stretches, &stretch_ids)?;
         level_validation(state, date)?;
+        // A load's routes are worked from the stretches it holds, beside the running game's, and put in place when the load commits
+        // (CK-478 rule 6).
+        if let Some(routes) = &load_routes {
+            routes.stage(super::travel::current_way_states(&state.stretches))?;
+        }
         if let Some(rules) = fuel_rules.as_deref() {
             ck_economy::validate_death_plans(rules, &state.economy).map_err(|e| e.to_string())?;
             ck_economy::validate_fuel_state(rules, &state.economy).map_err(|e| e.to_string())?;
@@ -1346,7 +1376,7 @@ struct SchedulerInputs {
     place_names: BTreeMap<String, String>,
     weather: Option<Arc<WeatherData>>,
     characters_io: super::character_storage::Handle,
-    trade_network: Option<Arc<super::trade_ways::TradeNetwork>>,
+    trade_routes: Option<Arc<super::trade_ways::TradeRoutes>>,
     joint_maps: Arc<JointMaps>,
 }
 
@@ -1383,7 +1413,7 @@ impl SchedulerInputs {
             place_names: place_names(&prepared.scenario),
             weather: wiring.weather.clone(),
             characters_io: Arc::clone(&prepared.characters_io),
-            trade_network: prepared.trade_network.clone(),
+            trade_routes: prepared.trade_routes.clone(),
             joint_maps: Arc::new(JointMaps::new(&prepared.scenario)),
             shelter_by_place: prepared.shelter_by_place.clone(),
             rules,
@@ -1405,7 +1435,7 @@ impl SchedulerInputs {
             self.place_names.clone(),
             self.weather.clone(),
             Some(Arc::clone(&self.characters_io)),
-            self.trade_network.clone(),
+            self.trade_routes.clone(),
             Some(Arc::clone(&self.joint_maps)),
         )
     }
@@ -1426,6 +1456,8 @@ pub(crate) fn connect(prepared: Prepared, wake: Arc<dyn Fn() + Send + Sync>) -> 
     let level_validation = wiring.level_validation();
     let hourly_weather = wiring.weather.clone();
     let scheduler_inputs = SchedulerInputs::new(&prepared);
+    let load_routes = prepared.trade_routes.clone();
+    let commit_routes = prepared.trade_routes.clone();
     let stretch_ids = prepared
         .simulation
         .state()
@@ -1473,6 +1505,10 @@ pub(crate) fn connect(prepared: Prepared, wake: Arc<dyn Fn() + Send + Sync>) -> 
                         if let Some(runtime) = &reset_runtime {
                             runtime.set_seed(seed);
                         }
+                        // The load commits: its routes take the place of the running game's (CK-478 rule 6).
+                        if let Some(routes) = &commit_routes {
+                            routes.install_staged();
+                        }
                     }),
                     apply,
                 },
@@ -1505,6 +1541,11 @@ pub(crate) fn connect(prepared: Prepared, wake: Arc<dyn Fn() + Send + Sync>) -> 
             .with_state_validation(move |state: &GameState, date| {
                 super::stretch::validate(&state.stretches, &stretch_ids)?;
                 level_validation(state, date)?;
+                // A load's routes are worked from the stretches it holds, beside the running game's, and put in place when the load commits
+                // (CK-478 rule 6).
+                if let Some(routes) = &load_routes {
+                    routes.stage(super::travel::current_way_states(&state.stretches))?;
+                }
                 if let Some(rules) = fuel_rules.as_deref() {
                     ck_economy::validate_death_plans(rules, &state.economy)
                         .map_err(|e| e.to_string())?;
@@ -1690,7 +1731,7 @@ fn gameplay_scheduler_with_rules(
     place_names: BTreeMap<String, String>,
     weather: Option<Arc<WeatherData>>,
     characters_io: Option<super::character_storage::Handle>,
-    trade_network: Option<Arc<super::trade_ways::TradeNetwork>>,
+    trade_routes: Option<Arc<super::trade_ways::TradeRoutes>>,
     joint_maps: Option<Arc<JointMaps>>,
 ) -> Scheduler<GameState> {
     let mut scheduler = Scheduler::<GameState>::new();
@@ -1752,7 +1793,7 @@ fn gameplay_scheduler_with_rules(
         register_trade_hourly(
             &mut scheduler,
             Arc::clone(&rules),
-            trade_network,
+            trade_routes,
             trade_quality,
         );
     } else {
@@ -1770,14 +1811,14 @@ fn gameplay_scheduler_with_rules(
     scheduler
 }
 
-/// The travel network the traders' looks read (CK-433): loaded only when the rules have looks on, which the shipped rules do not until
+/// The routes the traders' looks read (CK-433, CK-478): the game's one store over the travel network, made only when the rules have looks on, which the shipped rules do not until
 /// part F opens a game with its first looks, so a game without them reads no travel rules and holds no copy of the map.
-fn trade_network(
+fn trade_routes(
     scenario: &ck_map::Scenario,
     asset_root: &Path,
     rules: Option<&Rules>,
     neighbours: &BTreeMap<String, Vec<ck_economy::NearbyPlace>>,
-) -> Result<Option<Arc<super::trade_ways::TradeNetwork>>, String> {
+) -> Result<Option<Arc<super::trade_ways::TradeRoutes>>, String> {
     let Some(rules) = rules.filter(|rules| rules.expedition.looks) else {
         return Ok(None);
     };
@@ -1786,13 +1827,15 @@ fn trade_network(
     }
     let travel = std::fs::read_to_string(asset_root.join("game/travel.toml"))
         .map_err(|error| format!("[game] game/travel.toml: {error}"))?;
-    Ok(Some(Arc::new(super::trade_ways::TradeNetwork {
-        scenario: scenario.clone(),
-        rules: ck_sim::travel::TravelRules::parse(&travel)
-            .map_err(|error| format!("[game] game/travel.toml: {error}"))?,
-        neighbours: neighbours.clone(),
-        radius_m: rules.expedition.visit_radius_m,
-    })))
+    Ok(Some(super::trade_ways::TradeRoutes::new(Arc::new(
+        super::trade_ways::TradeNetwork {
+            scenario: scenario.clone(),
+            rules: ck_sim::travel::TravelRules::parse(&travel)
+                .map_err(|error| format!("[game] game/travel.toml: {error}"))?,
+            neighbours: neighbours.clone(),
+            radius_m: rules.expedition.visit_radius_m,
+        },
+    ))))
 }
 
 /// Opens a new game with trade under way (CK-434, trade spec part F): after the herds are set and the people made, before the first tick,
@@ -1800,22 +1843,24 @@ fn trade_network(
 /// have no looks, or whose scenario has no network, opens as before. A saved game is never opened again: its state already holds it.
 fn open_trade(
     rules: Option<&Rules>,
-    network: Option<&Arc<super::trade_ways::TradeNetwork>>,
+    network: Option<&Arc<super::trade_ways::TradeRoutes>>,
     scenario: &ck_map::Scenario,
     economy: &mut ck_economy::EconomyState,
     start: GameTime,
     seed: u64,
     log: &mut dyn FnMut(Level, String),
 ) -> Result<(), String> {
-    let (Some(rules), Some(network)) = (rules, network) else {
+    let (Some(rules), Some(routes)) = (rules, network) else {
         return Ok(());
     };
     if !rules.expedition.looks {
         return Ok(());
     }
-    let mut ways = super::trade_ways::NetworkWays::new(Arc::clone(network), None);
-    ways.begin(super::trade_ways::starting_states(scenario));
-    let report = ck_economy::run_opening(rules, economy, start.hours(), seed, &mut ways, &mut ())
+    // The game's own routes: worked here for the new game's stretches and read by the hourly trade system afterwards.
+    let mut ways = routes.lock();
+    ways.begin(super::trade_ways::starting_states(scenario))
+        .map_err(|error| format!("[game] the routes of the opening of trade: {error}"))?;
+    let report = ck_economy::run_opening(rules, economy, start.hours(), seed, &mut *ways, &mut ())
         .map_err(|error| format!("[game] the opening of trade: {error}"))?;
     log(
         Level::Info,
@@ -1835,27 +1880,33 @@ fn open_trade(
 pub(crate) fn register_trade_hourly(
     scheduler: &mut Scheduler<GameState>,
     rules: Arc<Rules>,
-    network: Option<Arc<super::trade_ways::TradeNetwork>>,
+    routes: Option<Arc<super::trade_ways::TradeRoutes>>,
     quality: BTreeMap<String, u16>,
 ) {
     // The traders' looks (CK-433, part D) run after the hour's jobs when the rules have them on and the game has a network to look at;
-    // the searches they share are kept in `ways` while no stretch's state changes.
-    let mut ways = network
-        .filter(|_| rules.expedition.looks)
-        .map(|network| super::trade_ways::NetworkWays::new(network, None));
+    // the routes they read are the game's own (the opening worked them) and are kept while no stretch's state changes.
+    let routes = routes.filter(|_| rules.expedition.looks);
     scheduler
         .register("economy.trade", Cadence::Hourly, move |state, tick| {
-            let result = match ways.as_mut() {
-                Some(ways) => {
-                    ways.begin(super::travel::current_way_states(&state.stretches));
-                    ck_economy::run_trade_hour_with_looks_and_quality(
-                        &rules,
-                        &mut state.economy,
-                        tick.date(),
-                        ways,
-                        &mut (),
-                        Some(&quality),
-                    )
+            let result = match routes.as_ref() {
+                Some(routes) => {
+                    let mut ways = routes.lock();
+                    ways.begin(super::travel::current_way_states(&state.stretches))
+                        .map_err(|problem| ck_economy::DataError {
+                            file: "travel network".to_owned(),
+                            entry: "trade.routes".to_owned(),
+                            problem,
+                        })
+                        .and_then(|()| {
+                            ck_economy::run_trade_hour_with_looks_and_quality(
+                                &rules,
+                                &mut state.economy,
+                                tick.date(),
+                                &mut *ways,
+                                &mut (),
+                                Some(&quality),
+                            )
+                        })
                 }
                 None => ck_economy::run_trade_hour_with_quality(
                     &rules,
@@ -2836,7 +2887,7 @@ fn nearby_places_for_locations(
     result
 }
 
-fn ground_distance_m(first: ck_map::Cell, second: ck_map::Cell) -> Option<u64> {
+pub(crate) fn ground_distance_m(first: ck_map::Cell, second: ck_map::Cell) -> Option<u64> {
     let dx = i64::from(first.x) - i64::from(second.x);
     let dy = i64::from(first.y) - i64::from(second.y);
     let squared = u128::try_from(
@@ -3150,6 +3201,10 @@ mod nearby_place_tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "setup_trade_tests.rs"]
+mod trade_tests;
 
 #[cfg(test)]
 mod stretch_save_tests {
@@ -6168,7 +6223,7 @@ mod stretch_save_tests {
         assert_eq!(
             hashes::rules_hash(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"))
                 .unwrap(),
-            "bfc438c704cb0a8b"
+            "bcc0243d0115b5a5"
         );
         let mut save = source.simulation.save(source.identity.meta(42));
         let weather = source.weather.as_ref().unwrap();

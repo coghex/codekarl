@@ -1,0 +1,1739 @@
+//! CK-478: routes found fast, on every core, kept in one store.
+//!
+//! The cases read what the store holds and what the searches settled from the store's own contents and from the tally the network
+//! keeps (never from timing). They run on the fixture network and on the shipped scenario.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use ck_economy::{Modes, Party, Way, Ways};
+use ck_sim::Canonical;
+use ck_sim::travel::{TravelRules, WayState};
+use num_rational::BigRational;
+
+use super::{NetworkWays, SearchWatch, TradeNetwork};
+use crate::game::travel::TransitionGraph;
+
+fn root() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn load(scenario_dir: &str) -> (ck_map::Scenario, TravelRules, BTreeMap<u64, WayState>) {
+    let scenario = ck_map::load_scenario(root().join(scenario_dir)).unwrap();
+    let rules = TravelRules::parse(
+        &std::fs::read_to_string(root().join("assets/game/travel.toml")).unwrap(),
+    )
+    .unwrap();
+    let states = super::starting_states(&scenario);
+    (scenario, rules, states)
+}
+
+fn fixture() -> (ck_map::Scenario, TravelRules, BTreeMap<u64, WayState>) {
+    load("crates/map/tests/network/scenarios/fixture")
+}
+
+fn shipped() -> (ck_map::Scenario, TravelRules, BTreeMap<u64, WayState>) {
+    load("assets/scenarios/ireland-768")
+}
+
+fn network(scenario: ck_map::Scenario, rules: TravelRules) -> Arc<TradeNetwork> {
+    Arc::new(TradeNetwork {
+        scenario,
+        rules,
+        neighbours: BTreeMap::new(),
+        radius_m: 2000,
+    })
+}
+
+fn ways_of(
+    scenario: &ck_map::Scenario,
+    rules: &TravelRules,
+    states: &BTreeMap<u64, WayState>,
+) -> (NetworkWays, SearchWatch) {
+    let watch = SearchWatch::default();
+    let mut ways = NetworkWays::new(
+        network(scenario.clone(), rules.clone()),
+        Some(Arc::clone(&watch)),
+    );
+    ways.begin(states.clone()).unwrap();
+    (ways, watch)
+}
+
+fn counts(watch: &SearchWatch) -> super::SearchCounts {
+    watch.lock().unwrap().clone()
+}
+
+/// The exact hours of a path: the sum of the exact hours of its transitions, the terminal landing a search adds (a boat alone's) read from
+/// that search's own transition data.
+fn exact_hours(
+    graph: &TransitionGraph,
+    routes: &crate::game::travel::Routes,
+    path: &ck_sim::travel::ItineraryPath,
+) -> BigRational {
+    let edges = graph.edges();
+    let mut total = BigRational::from_integer(0.into());
+    for id in &path.edges {
+        if let Some(edge) = usize::try_from(*id).ok().and_then(|id| edges.get(id)) {
+            total += &edge.hours;
+        } else {
+            total += routes
+                .extra_hours(*id)
+                .expect("a transition the graph does not hold is a landing the search added");
+        }
+    }
+    total
+}
+
+/// Whether a path ends with a terminal landing the search added to the graph's transitions.
+fn ends_with_a_landing(graph: &TransitionGraph, path: &ck_sim::travel::ItineraryPath) -> bool {
+    path.edges
+        .iter()
+        .any(|id| usize::try_from(*id).is_ok_and(|id| id >= graph.edges().len()))
+}
+
+/// The route of every goal a search of whole seconds gives is, in exact hours at walking pace, no longer than the exact search's quickest
+/// plus one second for each transition of the longer of the two; it follows that where the exact quickest is the only route within
+/// that margin it is the route chosen. Returns the pairs checked and those where the two routes are not the same.
+fn good_path(ways: &mut NetworkWays, kind_wanted: impl Fn(&Party) -> bool) -> (u64, u64, u64) {
+    let (mut checked, mut differ, mut landings) = (0_u64, 0_u64, 0_u64);
+    for (party, key) in ways
+        .kinds()
+        .into_iter()
+        .filter(|(party, _)| kind_wanted(party))
+    {
+        let graph = ways.graph(&key, &party).unwrap();
+        let places = ways.places.clone();
+        for (name, node) in &places {
+            let near = ways.neighbourhood(name).to_vec();
+            let both_goals = NetworkWays::goals_of(&graph, *node, &near).unwrap();
+            for backward in [false, true] {
+                let goals = &both_goals[usize::from(backward)];
+                if goals.is_empty() {
+                    continue;
+                }
+                let (chosen, exact) = if backward {
+                    (
+                        TransitionGraph::reverse_seconds(&graph, *node, goals).unwrap(),
+                        TransitionGraph::reverse(&graph, *node, None, &[]).unwrap(),
+                    )
+                } else {
+                    (
+                        TransitionGraph::forward_seconds(&graph, *node, goals).unwrap(),
+                        TransitionGraph::forward(&graph, *node, None, &[]).unwrap(),
+                    )
+                };
+                for goal in goals {
+                    let (Some(ours), Some(theirs)) = (chosen.to(*goal), exact.to(*goal)) else {
+                        panic!("{key:?} {name} -> {goal}: a goal with no route");
+                    };
+                    let margin = BigRational::new(
+                        i64::try_from(ours.edges.len().max(theirs.edges.len()))
+                            .unwrap()
+                            .into(),
+                        3600.into(),
+                    );
+                    let (long, short) = (
+                        exact_hours(&graph, &chosen, ours),
+                        exact_hours(&graph, &exact, theirs),
+                    );
+                    landings += u64::from(ends_with_a_landing(&graph, ours));
+                    assert!(
+                        long <= &short + margin,
+                        "{key:?} {name} -> {goal} backward {backward}: the route chosen takes {long} h, the exact quickest {short} h"
+                    );
+                    checked += 1;
+                    differ += u64::from(ours.edges != theirs.edges);
+                }
+            }
+        }
+    }
+    (checked, differ, landings)
+}
+
+/// CK-478 rule 1, on the fixture network: for every home, kind and place, in both directions.
+#[test]
+fn the_route_chosen_on_whole_seconds_is_a_good_path_on_the_fixture_network() {
+    let (scenario, rules, states) = fixture();
+    let (mut ways, _) = ways_of(&scenario, &rules, &states);
+    let (checked, _, _) = good_path(&mut ways, |_| true);
+    assert!(checked > 20, "{checked} routes were compared");
+}
+
+/// The same on the shipped scenario for five homes spread over the island and every kind.
+#[test]
+fn app_long_the_route_chosen_on_whole_seconds_is_a_good_path_on_the_shipped_scenario() {
+    let (scenario, rules, states) = shipped();
+    let (mut ways, _) = ways_of(&scenario, &rules, &states);
+    let all = ways.places.clone();
+    let step = all.len() / 5;
+    ways.places = (0..5).map(|index| all[index * step].clone()).collect();
+    let (checked, differ, _) = good_path(&mut ways, |_| true);
+    assert!(checked > 500, "{checked} routes were compared");
+    assert!(differ <= checked, "{differ} of {checked} routes differ");
+}
+
+/// CK-478 rule 1, the routes of a boat alone, which end with a terminal landing a search adds to the graph's transitions: compared in exact
+/// hours, the landing read from the search's own transition data, on every sixth place of the island.
+#[test]
+fn app_long_a_route_that_ends_with_a_terminal_landing_is_a_good_path_in_exact_hours() {
+    let (scenario, rules, states) = shipped();
+    let (mut ways, _) = ways_of(&scenario, &rules, &states);
+    ways.places = ways.places.clone().into_iter().step_by(6).collect();
+    let (checked, _, landings) = good_path(&mut ways, |party| party.boat_only);
+    assert!(
+        checked > 20,
+        "{checked} routes of a boat alone were compared"
+    );
+    assert!(
+        landings > 0,
+        "{landings} of them end with a terminal landing"
+    );
+}
+
+/// What the store holds of the usual routes, flattened to values: for each search (in key order) the route of every place.
+/// One route of a snapshot: the node, the legs, the transitions and the hours.
+type Row = (u64, Vec<u64>, Vec<u64>, BigRational);
+
+fn snapshot(ways: &NetworkWays) -> Vec<(String, Vec<Row>)> {
+    let nodes: Vec<u64> = ways.places.iter().map(|(_, node)| *node).collect();
+    ways.store()
+        .usual_keys()
+        .into_iter()
+        .map(|key| {
+            let routes = ways.store().usual(&key).unwrap();
+            let rows = nodes
+                .iter()
+                .filter_map(|node| {
+                    routes.to(*node).map(|path| {
+                        (
+                            *node,
+                            path.legs.clone(),
+                            path.edges.clone(),
+                            path.hours.clone(),
+                        )
+                    })
+                })
+                .collect();
+            (format!("{key:?}"), rows)
+        })
+        .collect()
+}
+
+/// CK-478 rule 5: the store prepared with one thread and with eight holds the same routes in the same order, and so does a second
+/// preparation.
+#[test]
+fn the_store_is_the_same_whatever_the_number_of_threads_and_on_a_second_preparation() {
+    let (scenario, rules, states) = fixture();
+    let prepared = |threads: usize| {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap();
+        let (mut ways, _) = ways_of(&scenario, &rules, &states);
+        pool.install(|| ways.prepare().unwrap());
+        snapshot(&ways)
+    };
+    let one = prepared(1);
+    assert!(!one.is_empty(), "the store holds searches");
+    assert!(one.iter().any(|(_, rows)| !rows.is_empty()), "and routes");
+    assert_eq!(one, prepared(8), "one thread and eight give the same store");
+    assert_eq!(one, prepared(3), "and three");
+    // A second preparation of the same game, and the same preparation worked again after a stretch changed and came back.
+    let (mut ways, _) = ways_of(&scenario, &rules, &states);
+    ways.prepare().unwrap();
+    let first = snapshot(&ways);
+    let mut worn = states.clone();
+    for way in worn.values_mut() {
+        way.condition = way.condition.saturating_sub(1);
+    }
+    ways.begin(worn).unwrap();
+    assert_eq!(
+        ways.store().searches(),
+        0,
+        "a changed state drops the usual routes"
+    );
+    ways.begin(states.clone()).unwrap();
+    ways.prepare().unwrap();
+    assert_eq!(
+        first,
+        snapshot(&ways),
+        "a second preparation holds the same routes"
+    );
+    assert_eq!(first, one);
+}
+
+fn party(profile: &str) -> Party {
+    Party {
+        profile: profile.to_owned(),
+        boat_only: false,
+    }
+}
+
+/// Two places of the shipped island a day or two apart on foot, whose way has legs once trimmed.
+fn a_pair() -> (&'static str, &'static str) {
+    ("tara", "clonmacnoise")
+}
+
+/// CK-478 rule 3: a way asked twice is trimmed once, and what is trimmed is read from the store.
+#[test]
+fn a_way_asked_twice_is_trimmed_once() {
+    let (scenario, rules, states) = shipped();
+    let (mut ways, watch) = ways_of(&scenario, &rules, &states);
+    let (home, other) = a_pair();
+    let first = ways
+        .journey(home, other, &party("cart"), Modes::LAND, Way::Out)
+        .unwrap()
+        .expect("a way");
+    let (trims, trimmed) = (counts(&watch).clips, ways.store().trims());
+    assert_eq!((trims, trimmed), (1, 1), "the first ask trims the route");
+    let again = ways
+        .journey(home, other, &party("cart"), Modes::LAND, Way::Out)
+        .unwrap()
+        .expect("a way");
+    assert_eq!(again, first, "the second ask reads the same route");
+    assert_eq!(counts(&watch).clips, 1, "and trims nothing");
+    assert_eq!(ways.store().trims(), 1);
+    assert_eq!(counts(&watch).journeys, 2, "both were ways asked for");
+    // The way back is another way: trimmed on its own.
+    let back = ways
+        .journey(home, other, &party("cart"), Modes::LAND, Way::Back)
+        .unwrap();
+    assert!(back.is_some());
+    assert_eq!(counts(&watch).clips, 2);
+}
+
+/// CK-478 rule 3, review 1: the way the chooser evaluates and then freezes is cut once. The real sequence is `journey` for every
+/// candidate and `freeze` for the one chosen: the freeze makes the legs again, with their geometry, from the cut the evaluation made, and
+/// its legs take the time of the evaluated way and end where it ends.
+#[test]
+fn a_way_that_is_evaluated_and_then_frozen_is_cut_once_and_is_the_same_way() {
+    let (scenario, rules, states) = shipped();
+    let (mut ways, watch) = ways_of(&scenario, &rules, &states);
+    let (home, other) = a_pair();
+    let cart = party("cart");
+    for way in [Way::Out, Way::Back] {
+        let before = counts(&watch).clips;
+        let evaluated = ways
+            .journey(home, other, &cart, Modes::LAND, way)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            counts(&watch).clips,
+            before + 1,
+            "{way:?}: evaluating cuts the way"
+        );
+        let frozen = ways
+            .freeze(home, other, &cart, Modes::LAND, way)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            counts(&watch).clips,
+            before + 1,
+            "{way:?}: freezing cuts nothing again"
+        );
+        assert_eq!(
+            frozen.arrival, evaluated.arrival,
+            "{way:?}: it ends where it ends"
+        );
+        let shape = |journey: &ck_economy::Journey| {
+            journey
+                .legs
+                .iter()
+                .map(|leg| (leg.key, leg.mode, leg.hours(1000)))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            shape(&frozen),
+            shape(&evaluated),
+            "{way:?}: the same legs, the same times"
+        );
+        assert!(
+            frozen.legs.iter().any(|leg| !leg.path.is_empty()),
+            "{way:?}: and now with their geometry"
+        );
+    }
+}
+
+/// CK-478 review 1: a temporary route is held by the store's handle alone. Working one out for a pair no usual route was asked for
+/// leaves nothing of it in the caches of the usual routes, so giving it up leaves nothing resident.
+#[test]
+fn a_temporary_route_leaves_nothing_in_the_caches_of_the_usual_routes() {
+    let (scenario, rules, states) = shipped();
+    let (mut ways, _) = ways_of(&scenario, &rules, &states);
+    let (home, other) = a_pair();
+    let handle = ways
+        .temporary_route(home, other, &party("cart"), Modes::LAND)
+        .unwrap()
+        .expect("a temporary route");
+    assert!(ways.clipped.is_empty(), "no clipped way kept for it");
+    assert!(ways.cuts.is_empty(), "no cut kept for it");
+    assert_eq!(ways.store().trims(), 0);
+    assert_eq!(
+        ways.store().searches(),
+        0,
+        "and no search of the usual routes"
+    );
+    assert!(ways.give_up(handle));
+    assert!(ways.clipped.is_empty() && ways.cuts.is_empty());
+}
+
+/// CK-478 rule 3 and 6: a temporary route is added, read and deleted, and the usual routes are unchanged by it; it stays as it was
+/// worked out through a working again of the usual routes, until its caller gives it up.
+#[test]
+fn a_temporary_route_is_the_callers_until_it_is_given_up() {
+    let (scenario, rules, states) = shipped();
+    let (mut ways, _) = ways_of(&scenario, &rules, &states);
+    let (home, other) = a_pair();
+    ways.journey(home, other, &party("cart"), Modes::LAND, Way::Out)
+        .unwrap()
+        .unwrap();
+    let before = snapshot(&ways);
+    assert!(!before.is_empty(), "the usual route's search is held");
+    let handle = ways
+        .temporary_route(home, other, &party("cart"), Modes::LAND)
+        .unwrap()
+        .expect("a temporary route between the two places");
+    assert_eq!(ways.store().temporaries(), 1);
+    let held = ways.temporary(handle).expect("it is read").clone();
+    assert!(!held.legs.is_empty());
+    assert_eq!(
+        before,
+        snapshot(&ways),
+        "the usual routes are unchanged by it"
+    );
+    // It is the way a usual route gives between the same places (the same quickest way, trimmed alike).
+    let usual = ways
+        .journey(home, other, &party("cart"), Modes::LAND, Way::Out)
+        .unwrap()
+        .unwrap();
+    assert_eq!(held.legs, usual.legs);
+    // A stretch changes: the usual routes are dropped and worked again, and the temporary route is as it was.
+    let mut worn = states.clone();
+    for way in worn.values_mut().filter(|way| way.road) {
+        way.condition = 300;
+    }
+    ways.begin(worn).unwrap();
+    assert_eq!(ways.store().searches(), 0, "the usual routes are dropped");
+    assert_eq!(ways.store().trims(), 0, "and the trims");
+    assert_eq!(ways.store().temporaries(), 1, "the temporary one is not");
+    assert_eq!(
+        ways.temporary(handle),
+        Some(&held),
+        "and is as it was worked out"
+    );
+    // It is gone when given up, and not before.
+    assert!(ways.give_up(handle));
+    assert_eq!(ways.temporary(handle), None);
+    assert!(!ways.give_up(handle), "there is nothing to give up twice");
+    assert_eq!(ways.store().temporaries(), 0);
+}
+
+/// CK-478 rule 6: the store is prepared for every place, so a home no look has asked about is answered from it as it stands.
+#[test]
+fn a_place_with_no_trader_when_the_store_was_prepared_is_answered_from_the_store_as_it_stands() {
+    let (scenario, rules, states) = fixture();
+    let (mut ways, watch) = ways_of(&scenario, &rules, &states);
+    ways.prepare().unwrap();
+    let prepared = counts(&watch);
+    assert!(prepared.forward > 0 && prepared.reverse > 0);
+    assert_eq!(prepared.prepares, 1);
+    // Every place of the scenario is a home in the store, whether or not a look has asked about it.
+    let places: Vec<String> = ways.places.iter().map(|(name, _)| name.clone()).collect();
+    let mut answered = 0;
+    for home in &places {
+        for other in ways.destinations(home, &party("cart")).unwrap() {
+            match ways.journey(home, &other, &party("cart"), Modes::LAND, Way::Out) {
+                Ok(Some(_)) => answered += 1,
+                Ok(None) => {}
+                // A way that never leaves the radius of its first place is a way, of no legs (the fixture's places are close).
+                Err(problem) if problem == crate::game::expedition_route::WITHIN_RADIUS => {
+                    answered += 1;
+                }
+                Err(problem) => panic!("{home} -> {other}: {problem}"),
+            }
+        }
+    }
+    assert!(
+        answered > 0,
+        "the places were given destinations and routes"
+    );
+    let after = counts(&watch);
+    assert_eq!(
+        (after.forward, after.reverse),
+        (prepared.forward, prepared.reverse),
+        "no search was made for a home asked about for the first time"
+    );
+}
+
+/// CK-478 rule 4: a place just inside the distance is a destination and one just outside is not, for a look (the destinations and the
+/// routes) and for the opening's nearness (the clipped hours of a way).
+#[test]
+fn a_place_just_inside_the_reach_is_a_destination_and_one_just_outside_is_not() {
+    let (scenario, rules, states) = shipped();
+    let reach_for = |km: u64| {
+        let mut rules = rules.clone();
+        rules.reach_km = km;
+        rules
+    };
+    // The distances the game measures between places, from tara.
+    let around = crate::game::setup::nearby_places(&scenario, 1_000_000);
+    let from_tara = &around["tara"];
+    let inside = from_tara
+        .iter()
+        .find(|place| place.distance_m > 30_000 && place.distance_m % 1000 != 0)
+        .expect("a place a little over 30 km from tara, not a whole number of km");
+    let km = u64::from(inside.distance_m).div_ceil(1000);
+    // The same distance, one kilometre short, leaves it out.
+    let (mut near, _) = ways_of(&scenario, &reach_for(km), &states);
+    let (mut short, _) = ways_of(&scenario, &reach_for(km - 1), &states);
+    let cart = party("cart");
+    let in_reach = near.destinations("tara", &cart).unwrap();
+    let out_of_reach = short.destinations("tara", &cart).unwrap();
+    assert!(
+        in_reach.contains(&inside.id),
+        "{} is just inside {km} km",
+        inside.id
+    );
+    assert!(
+        !out_of_reach.contains(&inside.id),
+        "and just outside {} km",
+        km - 1
+    );
+    // The routes: a way to the place inside, none to the one outside, though the network joins them.
+    assert!(
+        near.journey("tara", &inside.id, &cart, Modes::LAND, Way::Out)
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        short
+            .journey("tara", &inside.id, &cart, Modes::LAND, Way::Out)
+            .unwrap()
+            .is_none()
+    );
+    // The opening's nearness reads the clipped hours of a way.
+    assert!(
+        near.clipped_hours("tara", &inside.id, &cart)
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        short
+            .clipped_hours("tara", &inside.id, &cart)
+            .unwrap()
+            .is_none()
+    );
+    // The same in both directions: the place sees tara just as tara sees it.
+    assert!(
+        near.destinations(&inside.id, &cart)
+            .unwrap()
+            .contains(&"tara".to_owned())
+    );
+    assert!(
+        !short
+            .destinations(&inside.id, &cart)
+            .unwrap()
+            .contains(&"tara".to_owned())
+    );
+}
+
+/// Whether the route to a place passes through a node of the network farther than `reach_m` from `home` by the ground distance between
+/// places: a route that leaves the circle of the neighbourhood and comes back to a place inside it.
+fn leaves_the_circle(
+    scenario: &ck_map::Scenario,
+    graph: &TransitionGraph,
+    home: u64,
+    path: &ck_sim::travel::ItineraryPath,
+    reach_m: u64,
+) -> bool {
+    let nodes = &scenario.network.as_ref().unwrap().nodes;
+    let cell = |id: u64| {
+        let node = nodes.iter().find(|node| node.id == id).unwrap();
+        ck_map::Cell {
+            x: node.cell[0],
+            y: node.cell[1],
+        }
+    };
+    let centre = cell(home);
+    path.edges.iter().any(|id| {
+        let Some(edge) = usize::try_from(*id)
+            .ok()
+            .and_then(|id| graph.edges().get(id))
+        else {
+            return false;
+        };
+        [edge.from, edge.to].into_iter().any(|state| {
+            graph.node_of(state).is_some_and(|node| {
+                crate::game::setup::ground_distance_m(centre, cell(node))
+                    .is_some_and(|metres| metres > reach_m)
+            })
+        })
+    })
+}
+
+/// CK-478 rule 4: the search of a home is not kept inside the circle. With a reach small enough to leave most of the island out, the
+/// routes the store gives to the places inside are the ones a search of the whole network gives, and the search settled fewer states than
+/// the whole network has.
+#[test]
+fn a_small_neighbourhood_gets_the_routes_a_search_of_the_whole_network_gives_and_settles_less() {
+    let (scenario, rules, states) = shipped();
+    let cart = party("currach");
+    let key = ("currach".to_owned(), false, Modes::BOTH.usual_paces());
+    let (mut checked, mut fewer) = (0_u64, 0_u64);
+    for reach_km in [25, 40, 60] {
+        let mut rules = rules.clone();
+        rules.reach_km = reach_km;
+        let (mut ways, _) = ways_of(&scenario, &rules, &states);
+        let graph = ways.graph(&key, &cart).unwrap();
+        for (home, node) in ways.places.clone() {
+            let near = ways.neighbourhood(&home).to_vec();
+            let [goals, _] = NetworkWays::goals_of(&graph, node, &near).unwrap();
+            if goals.is_empty() {
+                continue;
+            }
+            let (limited, _) = NetworkWays::search_home(&graph, node, &goals, false).unwrap();
+            // The whole network: every place the network joins to home is a goal.
+            let all: Vec<(String, u64)> = ways.places.clone();
+            let [every, _] = NetworkWays::goals_of(&graph, node, &all).unwrap();
+            let everywhere = TransitionGraph::forward_seconds(&graph, node, &every).unwrap();
+            assert!(
+                limited.settled() <= everywhere.settled(),
+                "{home}: {} states against {} for the whole network",
+                limited.settled(),
+                everywhere.settled()
+            );
+            fewer += u64::from(limited.settled() < everywhere.settled());
+            for goal in &goals {
+                let (ours, theirs) = (limited.to(*goal).unwrap(), everywhere.to(*goal).unwrap());
+                assert_eq!(
+                    (&ours.legs, &ours.edges, &ours.hours),
+                    (&theirs.legs, &theirs.edges, &theirs.hours),
+                    "{home} -> {goal}: the route of the whole network"
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 50, "{checked} routes were compared");
+    assert!(
+        fewer > 20,
+        "the search settled fewer states than the whole network's for {fewer} homes"
+    );
+}
+
+/// CK-478 rule 4: a place inside the distance whose quickest way runs outside the circle gets that way, the one a search of the whole
+/// network gives. Found on the shipped network: pairs of places whose route passes a node of the map farther from home than the place
+/// itself is (the reach is set to the place's own distance, rounded up to a kilometre), and for each the store's route, with the search
+/// stopped when the goals of that neighbourhood are final, is the route of the whole network and still leaves the circle.
+#[test]
+fn a_place_inside_the_reach_whose_quickest_way_runs_outside_the_circle_gets_that_way() {
+    let (scenario, rules, states) = shipped();
+    let around = crate::game::setup::nearby_places(&scenario, 2_000_000);
+    let mut full_rules = rules.clone();
+    full_rules.reach_km = 2_000;
+    let (mut full, _) = ways_of(&scenario, &full_rules, &states);
+    let mut found = Vec::new();
+    'search: for profile in ["cart", "currach", "barge"] {
+        let key = (profile.to_owned(), false, Modes::BOTH.usual_paces());
+        let graph = full.graph(&key, &party(profile)).unwrap();
+        for (home, node) in full.places.clone() {
+            let all = full.places.clone();
+            let [goals, _] = NetworkWays::goals_of(&graph, node, &all).unwrap();
+            let everywhere = TransitionGraph::forward_seconds(&graph, node, &goals).unwrap();
+            for other in &around[&home] {
+                let Some((_, other_node)) = all.iter().find(|(name, _)| *name == other.id) else {
+                    continue;
+                };
+                let Some(path) = everywhere.to(*other_node) else {
+                    continue;
+                };
+                let km = u64::from(other.distance_m).div_ceil(1000);
+                if km < 3 {
+                    continue;
+                }
+                if leaves_the_circle(&scenario, &graph, node, path, km * 1000) {
+                    found.push((profile, home.clone(), other.id.clone(), km));
+                    if found.len() >= 6 {
+                        break 'search;
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        !found.is_empty(),
+        "no pair of the shipped network has a quickest way that runs farther from home than the place does"
+    );
+    for (profile, home, other, km) in found {
+        let mut rules = rules.clone();
+        rules.reach_km = km;
+        let (mut ways, _) = ways_of(&scenario, &rules, &states);
+        let key = (profile.to_owned(), false, Modes::BOTH.usual_paces());
+        let graph = ways.graph(&key, &party(profile)).unwrap();
+        let node = ways.node(&home).unwrap();
+        let other_node = ways.node(&other).unwrap();
+        let near = ways.neighbourhood(&home).to_vec();
+        assert!(
+            near.iter().any(|(name, _)| *name == other),
+            "{other} is inside {km} km of {home}"
+        );
+        let [goals, _] = NetworkWays::goals_of(&graph, node, &near).unwrap();
+        let (limited, _) = NetworkWays::search_home(&graph, node, &goals, false).unwrap();
+        let all: Vec<(String, u64)> = ways.places.clone();
+        let [every, _] = NetworkWays::goals_of(&graph, node, &all).unwrap();
+        let everywhere = TransitionGraph::forward_seconds(&graph, node, &every).unwrap();
+        let (ours, theirs) = (
+            limited.to(other_node).expect("a route inside the reach"),
+            everywhere.to(other_node).unwrap(),
+        );
+        assert_eq!(
+            (&ours.legs, &ours.edges, &ours.hours),
+            (&theirs.legs, &theirs.edges, &theirs.hours),
+            "{profile} {home} -> {other}: the route of the whole network"
+        );
+        assert!(
+            leaves_the_circle(&scenario, &graph, node, ours, km * 1000),
+            "{profile} {home} -> {other}: the route leaves the circle of {km} km and comes back to {other}"
+        );
+    }
+}
+
+/// CK-478 rule 6: a chosen plan holds its own copy of its legs. The opening's trip of the peasant of Tara to Clonmacnoise on the shipped
+/// network is an expedition that holds its legs in the economy's state, which is what a save writes: a working again of the usual routes
+/// for changed stretches leaves it as it was, it comes back whole through a save and a load, and the next request for the same places is
+/// given the route a network built on the new states gives.
+#[test]
+fn a_chosen_plan_keeps_its_own_legs_through_a_working_again_and_a_save_and_a_load() {
+    let (scenario, rules, states) = shipped();
+    let mut economy = ck_economy::fixtures::rules_with(&["hand_cart"]);
+    economy.expedition.looks = true;
+    economy
+        .expedition
+        .limit_hours
+        .insert("peasant".to_owned(), 1000);
+    let start = ck_sim::GameTime::from_date(ck_sim::Date {
+        year: 768,
+        month: 3,
+        day: 10,
+        hour: 6,
+    })
+    .unwrap()
+    .hours();
+    let mut state = ck_economy::fixtures::world(vec![
+        ck_economy::fixtures::home_place(&economy, "tara", 4000, 4000),
+        ck_economy::fixtures::dest_place(&economy, "clonmacnoise", 8000, 1500),
+    ]);
+    let (mut ways, _) = ways_of(&scenario, &rules, &states);
+    ck_economy::run_opening(&economy, &mut state, start, 42, &mut ways, &mut ()).unwrap();
+    let trip = |state: &ck_economy::EconomyState| {
+        state.places[0]
+            .trade
+            .expeditions
+            .iter()
+            .find(|expedition| expedition.trader == 0)
+            .map(|expedition| expedition.plan.clone())
+    };
+    let plan = trip(&state).expect("the peasant's trip started at once");
+    assert!(!plan.out.is_empty() && !plan.back.is_empty());
+    // The roads wear and the usual routes are worked again before the next request.
+    let mut worn = states.clone();
+    for way in worn.values_mut().filter(|way| way.road) {
+        way.condition = 300;
+    }
+    ways.begin(worn.clone()).unwrap();
+    assert_eq!(
+        trip(&state),
+        Some(plan.clone()),
+        "the plan keeps exactly its legs"
+    );
+    // Through a save and a load.
+    let mut bytes = Vec::new();
+    state.encode(&mut bytes).unwrap();
+    let loaded = ck_economy::EconomyState::decode(&mut ck_sim::Reader::new(&bytes)).unwrap();
+    assert!(loaded == state, "the state comes back whole");
+    assert_eq!(trip(&loaded), Some(plan), "with the legs it chose");
+    // The next request for the same places is the route of the new states: the one a network built on them gives.
+    let cart = party("cart");
+    let (mut fresh, _) = ways_of(&scenario, &rules, &worn);
+    for way in [Way::Out, Way::Back] {
+        assert_eq!(
+            ways.freeze("tara", "clonmacnoise", &cart, Modes::LAND, way)
+                .unwrap(),
+            fresh
+                .freeze("tara", "clonmacnoise", &cart, Modes::LAND, way)
+                .unwrap(),
+            "{way:?}: the route of the new states"
+        );
+    }
+}
+
+/// CK-478 rule 6, on the shipped scenario: when a stretch's level changes so that the usual route between two places is another one,
+/// the next request is given the other route, and what was frozen from the old one is unchanged.
+#[test]
+fn after_the_roads_wear_the_next_request_between_two_places_is_the_new_route() {
+    let (scenario, rules, states) = shipped();
+    let mut worn = states.clone();
+    for way in worn.values_mut().filter(|way| way.road) {
+        way.condition = 300;
+    }
+    let (mut before, _) = ways_of(&scenario, &rules, &states);
+    let (mut after, _) = ways_of(&scenario, &rules, &worn);
+    let cart = party("cart");
+    let mut found = None;
+    'search: for home in ["tara", "clonmacnoise", "armagh"] {
+        for place in before.destinations(home, &cart).unwrap() {
+            let one = before
+                .freeze(home, &place, &cart, Modes::LAND, Way::Out)
+                .unwrap();
+            let other = after
+                .freeze(home, &place, &cart, Modes::LAND, Way::Out)
+                .unwrap();
+            if let (Some(one), Some(other)) = (one, other)
+                && one.legs != other.legs
+            {
+                found = Some((home, place, one, other));
+                break 'search;
+            }
+        }
+    }
+    let (home, place, chosen, new) = found.expect("a pair whose usual route the wear changes");
+    // One network that has held the old route is given the new states: it gives the new route, and the copy it handed out is as it was.
+    let (mut ways, _) = ways_of(&scenario, &rules, &states);
+    let held = ways
+        .freeze(home, &place, &cart, Modes::LAND, Way::Out)
+        .unwrap()
+        .unwrap();
+    assert_eq!(held, chosen);
+    ways.begin(worn).unwrap();
+    let next = ways
+        .freeze(home, &place, &cart, Modes::LAND, Way::Out)
+        .unwrap()
+        .unwrap();
+    assert_eq!(next, new, "the next request is the route of the new states");
+    assert_ne!(next.legs, held.legs);
+    assert_eq!(
+        held, chosen,
+        "the route handed out is a copy and is as it was"
+    );
+}
+
+/// Every kind of travel the rules can make is held in the store for every place: the kinds of the shipped profiles, as a party or as a
+/// boat alone, on land, on water or on both, that have a mode to travel by.
+#[test]
+fn the_store_is_prepared_for_every_place_and_every_kind_the_rules_can_make() {
+    let (scenario, rules, states) = fixture();
+    let (mut ways, _) = ways_of(&scenario, &rules, &states);
+    ways.prepare().unwrap();
+    let kinds = ways.kinds();
+    assert!(kinds.len() >= 3, "{} kinds", kinds.len());
+    assert!(
+        kinds.iter().any(|(party, _)| party.boat_only),
+        "a boat alone is a kind"
+    );
+    assert_eq!(
+        ways.store().searches(),
+        ways.places.len() * kinds.len() * 2,
+        "a search for each place, kind and direction"
+    );
+    // Preparing again makes no search that is held.
+    let before = ways.store().searches();
+    ways.prepare().unwrap();
+    assert_eq!(ways.store().searches(), before);
+}
+
+/// CK-478 rule 4, the opening's nearness: a goods donor beyond the distance gives nothing, and one inside it gives what it gives with the
+/// distance unlimited (the accepted opening's grant, read from the clipped hours of the way). Tara has no fish of its own; Clonmacnoise,
+/// 95.4 km by the ground away, makes it.
+/// The opening of a two-place world, Tara asking and Clonmacnoise a fishery, with no limit on the trips: the fish Tara's pop is given
+/// and the report's tally of them, over `ways`.
+fn fish_given_to_tara_by_clonmacnoise(ways: &mut NetworkWays) -> (u64, (u64, u64)) {
+    let mut economy = ck_economy::fixtures::rules_with(&[]);
+    economy.expedition.looks = true;
+    for limit in economy.expedition.limit_hours.values_mut() {
+        *limit = 1000;
+    }
+    fish_given(ways, &economy, "tara", "clonmacnoise")
+}
+
+/// The opening of a two-place world over `ways` and `economy`: `home` asks for fish and `donor` is a fishery. The fish the home's pop is
+/// given and the report's tally of them.
+fn fish_given(
+    ways: &mut dyn Ways,
+    economy: &ck_economy::Rules,
+    home: &str,
+    donor: &str,
+) -> (u64, (u64, u64)) {
+    let mut home_place = ck_economy::fixtures::place(economy, 3);
+    home.clone_into(&mut home_place.id);
+    let mut donor_place = ck_economy::fixtures::place(economy, 3);
+    donor.clone_into(&mut donor_place.id);
+    ck_economy::fixtures::fishery(economy, &mut donor_place);
+    for place in [&mut home_place, &mut donor_place] {
+        ck_economy::fixtures::settle_the_rest(economy, place, &["fish", "oats"]);
+    }
+    let mut state = ck_economy::fixtures::world(vec![home_place, donor_place]);
+    let start = ck_sim::GameTime::from_date(ck_sim::Date {
+        year: 768,
+        month: 3,
+        day: 10,
+        hour: 6,
+    })
+    .unwrap()
+    .hours();
+    let report = ck_economy::run_opening(economy, &mut state, start, 42, ways, &mut ()).unwrap();
+    let fish = ck_economy::fixtures::good(economy, "fish");
+    (state.places[0].pops[0].stock[fish], report.goods[fish])
+}
+
+/// A network's ways with no quick first test, as the accepted opening reads them: the reference the screened opening is compared with.
+struct NoScreen<'a>(&'a mut NetworkWays);
+
+impl Ways for NoScreen<'_> {
+    fn neighbours(&self, a: &str, b: &str) -> bool {
+        self.0.neighbours(a, b)
+    }
+    fn destinations(&mut self, home: &str, party: &Party) -> Result<Vec<String>, String> {
+        self.0.destinations(home, party)
+    }
+    fn journey(
+        &mut self,
+        home: &str,
+        other: &str,
+        party: &Party,
+        modes: Modes,
+        way: Way,
+    ) -> Result<Option<ck_economy::Journey>, String> {
+        self.0.journey(home, other, party, modes, way)
+    }
+    fn freeze(
+        &mut self,
+        home: &str,
+        other: &str,
+        party: &Party,
+        modes: Modes,
+        way: Way,
+    ) -> Result<Option<ck_economy::Journey>, String> {
+        self.0.freeze(home, other, party, modes, way)
+    }
+    fn clipped_hours(
+        &mut self,
+        home: &str,
+        other: &str,
+        party: &Party,
+    ) -> Result<Option<BigRational>, String> {
+        self.0.clipped_hours(home, other, party)
+    }
+    fn island(&self, place: &str) -> bool {
+        self.0.island(place)
+    }
+}
+
+#[test]
+fn a_goods_donor_beyond_the_reach_gives_nothing_and_one_inside_it_gives_as_the_opening_gives() {
+    let (scenario, rules, states) = shipped();
+    let around = crate::game::setup::nearby_places(&scenario, 1_000_000);
+    let metres = u64::from(
+        around["tara"]
+            .iter()
+            .find(|place| place.id == "clonmacnoise")
+            .expect("clonmacnoise")
+            .distance_m,
+    );
+    assert!(metres % 1000 != 0);
+    let opened = |reach_km: u64| {
+        let mut rules = rules.clone();
+        rules.reach_km = reach_km;
+        let (mut ways, _) = ways_of(&scenario, &rules, &states);
+        fish_given_to_tara_by_clonmacnoise(&mut ways)
+    };
+    let unlimited = opened(1000);
+    assert!(
+        unlimited.0 > 0,
+        "with no limit the donor gives fish: {unlimited:?}"
+    );
+    let inside = opened(metres.div_ceil(1000));
+    assert_eq!(
+        inside, unlimited,
+        "inside the distance it gives as it gives with none"
+    );
+    let outside = opened(metres / 1000);
+    assert_eq!(outside.0, 0, "beyond the distance it gives nothing");
+    assert_eq!(outside.1, (0, 0));
+}
+
+/// Evidence for the owner's `reach_km` (CK-478 numbers; run on request in a release build): how many pairs of places lie beyond the
+/// shipped reach whose trimmed round trip at the fastest paces would fit a shipped limit (48 h for a peasant or labourer, 144 h for a
+/// monk or noble), and the shortest such round trip. **Every pair beyond the reach is trimmed**, for every kind of travel the rules can
+/// make (each profile, as a party or as a boat alone, on land, on water or on both), out and back: a plan's two ways may be of different
+/// kinds, so a party's best round trip is its quickest way out of any of its kinds plus its quickest way back of any of them, and the pair's
+/// is the quickest over the parties. The clipped legs are timed at the fastest paces (land 1 300, water 1 000 per mille); no pair is
+/// skipped on a bound.
+#[test]
+#[ignore = "evidence: every pair beyond the reach trimmed for every kind, in a release build"]
+fn evidence_pairs_beyond_the_reach_whose_trimmed_round_trip_fits_a_shipped_limit() {
+    let (scenario, mut rules, states) = shipped();
+    let shipped_reach = rules.reach_km;
+    rules.reach_km = 2_000;
+    let (mut ways, _) = ways_of(&scenario, &rules, &states);
+    ways.prepare().unwrap();
+    let around = crate::game::setup::nearby_places(&scenario, 2_000_000);
+    let fastest = ck_economy::Paces {
+        land: 1300,
+        water: 1000,
+    };
+    let kinds = ways.kinds();
+    let (mut beyond, mut with_a_route, mut fit_48, mut fit_144) = (0_u64, 0_u64, 0_u64, 0_u64);
+    let mut shortest: Option<(BigRational, String)> = None;
+    for (home, _) in ways.places.clone() {
+        for other in &around[&home] {
+            if other.distance_m <= u32::try_from(shipped_reach * 1000).unwrap() {
+                continue;
+            }
+            beyond += 1;
+            // The quickest way out and the quickest way back of each party, over its kinds.
+            let mut best: BTreeMap<(String, bool), [Option<BigRational>; 2]> = BTreeMap::new();
+            for (party, key) in &kinds {
+                let modes = Modes {
+                    land: key.2.land != 0,
+                    water: key.2.water != 0,
+                };
+                for (way, slot) in [(Way::Out, 0), (Way::Back, 1)] {
+                    let Ok(Some(journey)) = ways.journey(&home, &other.id, party, modes, way)
+                    else {
+                        continue;
+                    };
+                    let hours = journey.hours(fastest);
+                    let entry = best
+                        .entry((party.profile.clone(), party.boat_only))
+                        .or_default();
+                    if entry[slot].as_ref().is_none_or(|least| hours < *least) {
+                        entry[slot] = Some(hours);
+                    }
+                }
+            }
+            let mut quickest: Option<BigRational> = None;
+            for [out, back] in best.into_values() {
+                if let (Some(out), Some(back)) = (out, back) {
+                    let trip = out + back;
+                    if quickest.as_ref().is_none_or(|least| trip < *least) {
+                        quickest = Some(trip);
+                    }
+                }
+            }
+            if let Some(trip) = quickest {
+                with_a_route += 1;
+                fit_48 += u64::from(trip <= BigRational::from_integer(48.into()));
+                fit_144 += u64::from(trip <= BigRational::from_integer(144.into()));
+                if shortest.as_ref().is_none_or(|(least, _)| trip < *least) {
+                    shortest = Some((trip, format!("{home} -> {}", other.id)));
+                }
+            }
+        }
+    }
+    println!(
+        "EVIDENCE reach {shipped_reach} km: {beyond} ordered pairs beyond it, {with_a_route} with a way out and back for some party, all trimmed; \
+         {fit_48} fit 48 h, {fit_144} fit 144 h; shortest trimmed round trip at the fastest paces: {:?}",
+        shortest.map(|(hours, pair)| (hours.to_integer().to_string(), pair)),
+    );
+}
+
+/// Evidence for the owner's `screen_margin_hours` (CK-478 numbers; run on request in a release build). Over the usual routes of the shipped
+/// scenario inside the reach, for the cart, the currach and the barge as parties (each over its kinds of travel, every way trimmed): the most
+/// that a trim takes off a round trip's stored time, in hours at pace 1000, and between which places; and, for each shipped limit (48 h
+/// for a peasant or labourer, 144 h for a monk or noble) and each margin of 6 and of 0, how many places the quick first test leaves out of a
+/// party's look whose trimmed round trip at the fastest paces (land 1 300, water 1 000) fits the limit.
+#[test]
+#[ignore = "evidence: every pair inside the reach trimmed for three parties, in a release build"]
+#[expect(
+    clippy::too_many_lines,
+    reason = "One evidence run: every pair trimmed, then the two tallies read from it."
+)]
+fn evidence_what_a_trim_takes_off_a_round_trip_and_the_places_the_quick_test_leaves_out() {
+    let (scenario, rules, states) = shipped();
+    let (mut ways, _) = ways_of(&scenario, &rules, &states);
+    ways.prepare().unwrap();
+    let fastest = ck_economy::Paces {
+        land: 1300,
+        water: 1000,
+    };
+    let walking = ck_economy::Paces::uniform(1000);
+    let parties: Vec<Party> = ["cart", "currach", "barge"].map(party).to_vec();
+    let kinds = ways.kinds();
+    // Most taken off: (seconds, home, other, kind); and the left-out counts by (margin, limit): triples and distinct ordered pairs.
+    let mut most: Option<(BigRational, String)> = None;
+    let mut pairs_seen = 0_u64;
+    let mut triples: BTreeMap<(u64, u64), u64> = BTreeMap::new();
+    let mut places: BTreeMap<(u64, u64), std::collections::BTreeSet<(String, String)>> =
+        BTreeMap::new();
+    for (home, _) in ways.places.clone() {
+        for (other, node) in ways.neighbourhood(&home).to_vec() {
+            if other == home {
+                continue;
+            }
+            pairs_seen += 1;
+            for party in &parties {
+                // The party's kinds: the stored seconds out and back, and the trimmed hours at each pace, kind by kind.
+                let mut stored = [None::<u128>; 2];
+                let mut trimmed: [Option<BigRational>; 2] = [None, None];
+                for (kind_party, key) in &kinds {
+                    if kind_party != party {
+                        continue;
+                    }
+                    let modes = Modes {
+                        land: key.2.land != 0,
+                        water: key.2.water != 0,
+                    };
+                    let mut at_walking: [Option<BigRational>; 2] = [None, None];
+                    let mut kind_stored = [None::<u128>; 2];
+                    for (way, slot) in [(Way::Out, 0), (Way::Back, 1)] {
+                        let routes = ways.routes_of(&home, key, party, slot == 1).unwrap();
+                        kind_stored[slot] = routes.seconds(node);
+                        if let Ok(Some(journey)) = ways.journey(&home, &other, party, modes, way) {
+                            at_walking[slot] = Some(journey.hours(walking));
+                            let fast = journey.hours(fastest);
+                            if trimmed[slot].as_ref().is_none_or(|least| fast < *least) {
+                                trimmed[slot] = Some(fast);
+                            }
+                        }
+                    }
+                    for slot in 0..2 {
+                        if let Some(seconds) = kind_stored[slot]
+                            && stored[slot].is_none_or(|least| seconds < least)
+                        {
+                            stored[slot] = Some(seconds);
+                        }
+                    }
+                    if let (Some(a), Some(b), Some(x), Some(y)) = (
+                        kind_stored[0],
+                        kind_stored[1],
+                        &at_walking[0],
+                        &at_walking[1],
+                    ) {
+                        let off = BigRational::new((a + b).into(), 3600.into()) - x - y;
+                        if most.as_ref().is_none_or(|(greatest, _)| off > *greatest) {
+                            most = Some((off, format!("{home} -> {other} by {key:?}")));
+                        }
+                    }
+                }
+                let (Some(out), Some(back), Some(fast_out), Some(fast_back)) =
+                    (stored[0], stored[1], &trimmed[0], &trimmed[1])
+                else {
+                    continue;
+                };
+                let round_trip = fast_out + fast_back;
+                for limit in [48_u64, 144] {
+                    if round_trip > BigRational::from_integer(limit.into()) {
+                        continue;
+                    }
+                    for margin in [6_u64, 0] {
+                        let allowed = u128::from(limit + margin) * 3600 * 1300;
+                        if (out + back) * 1000 > allowed {
+                            *triples.entry((margin, limit)).or_default() += 1;
+                            places
+                                .entry((margin, limit))
+                                .or_default()
+                                .insert((home.clone(), other.clone()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    println!(
+        "EVIDENCE margin: {pairs_seen} ordered pairs inside {} km; the most a trim takes off a round trip's stored hours at pace 1000: {:?}",
+        rules.reach_km,
+        most.map(|(hours, pair)| (format!("{:.3}", num_traits_f64(&hours)), pair)),
+    );
+    for margin in [6_u64, 0] {
+        for limit in [48_u64, 144] {
+            println!(
+                "EVIDENCE margin {margin} h, limit {limit} h: {} party looks and {} ordered places left out whose trimmed round trip at the fastest paces fits",
+                triples.get(&(margin, limit)).copied().unwrap_or(0),
+                places
+                    .get(&(margin, limit))
+                    .map_or(0, std::collections::BTreeSet::len),
+            );
+        }
+    }
+}
+
+/// Hours as a decimal for a line of evidence.
+fn num_traits_f64(hours: &BigRational) -> f64 {
+    let thousandths = (hours * BigRational::from_integer(1000.into()))
+        .round()
+        .to_integer();
+    f64::from(i32::try_from(thousandths).unwrap_or(i32::MAX)) / 1000.0
+}
+
+// ---- CK-478 rule 8: the quick first test ----
+
+/// The least stored whole seconds of a party's usual routes between two places, out and back, read from the searches of each of the party's
+/// kinds one by one (independently of the adapter's own reading).
+fn stored_round_trip(
+    ways: &mut NetworkWays,
+    home: &str,
+    other: &str,
+    party: &Party,
+) -> (u128, u128) {
+    let node = ways.node(other).unwrap();
+    let kinds: Vec<_> = ways
+        .kinds()
+        .into_iter()
+        .filter(|(kind_party, _)| kind_party == party)
+        .collect();
+    assert!(!kinds.is_empty(), "{party:?} has kinds of travel");
+    let least = |ways: &mut NetworkWays, backward: bool| {
+        kinds
+            .iter()
+            .filter_map(|(_, key)| {
+                ways.routes_of(home, key, party, backward)
+                    .unwrap()
+                    .seconds(node)
+            })
+            .min()
+            .expect("a route for some kind")
+    };
+    (least(ways, false), least(ways, true))
+}
+
+/// `shipped()` with the margin of the quick first test set.
+fn with_margin(
+    (scenario, mut rules, states): (ck_map::Scenario, TravelRules, BTreeMap<u64, WayState>),
+    margin: u64,
+) -> (ck_map::Scenario, TravelRules, BTreeMap<u64, WayState>) {
+    rules.screen_margin_hours = margin;
+    (scenario, rules, states)
+}
+
+/// CK-478 rule 8, a look: a place whose stored round trip is just within `(limit + margin) x 3600 x U / 1000` seconds is given and one just
+/// over it is not, for a `U` of 1 000 and one above it; the places given are not more than the places the network joins both ways; and
+/// they are the same on one thread and on eight.
+#[test]
+fn the_quick_first_test_of_a_look_gives_a_place_just_within_the_limit_and_not_one_just_over_it() {
+    let (scenario, rules, states) = shipped();
+    let cart = party("cart");
+    let (home, other) = ("tara", "clonmacnoise");
+    let (mut plain, _) = ways_of(&scenario, &rules, &states);
+    let (out, back) = stored_round_trip(&mut plain, home, other, &cart);
+    let trip = out + back;
+    assert!(
+        trip >= 3 * 3600,
+        "{trip} s is over three hours: room for a margin"
+    );
+    let all = plain.destinations(home, &cart).unwrap();
+    for fastest in [
+        ck_economy::Paces {
+            land: 1000,
+            water: 1000,
+        },
+        ck_economy::Paces {
+            land: 1300,
+            water: 1000,
+        },
+    ] {
+        let u = u128::from(fastest.land.max(fastest.water));
+        let limit = 1_u64;
+        // The least whole number of hours at which the stored round trip fits: `trip x 1000 <= hours x 3600 x U`.
+        let needed = u64::try_from((trip * 1000).div_ceil(3600 * u)).unwrap();
+        for (margin, given) in [(needed - limit, true), (needed - limit - 1, false)] {
+            let (scenario, rules, states) =
+                with_margin((scenario.clone(), rules.clone(), states.clone()), margin);
+            let (mut ways, _) = ways_of(&scenario, &rules, &states);
+            let kept = ways
+                .candidates(home, &cart, fastest, limit)
+                .unwrap()
+                .expect("the network has the quick test");
+            assert_eq!(
+                kept.contains(&other.to_owned()),
+                given,
+                "U {u}: a round trip of {trip} s against {} h with a margin of {margin} h",
+                limit + margin
+            );
+            assert!(kept.iter().all(|place| all.contains(place)));
+        }
+    }
+    // The same places on one thread and on eight (the store prepared on that many threads).
+    let given = |threads: usize| {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap();
+        let (mut ways, _) = ways_of(&scenario, &rules, &states);
+        pool.install(|| ways.prepare().unwrap());
+        ways.candidates(
+            home,
+            &cart,
+            ck_economy::Paces {
+                land: 1300,
+                water: 1000,
+            },
+            48,
+        )
+        .unwrap()
+        .unwrap()
+    };
+    let one = given(1);
+    assert!(!one.is_empty());
+    assert_eq!(one, given(8), "one thread and eight give the same places");
+}
+
+/// CK-478 rule 8: no way is trimmed for a place the test leaves out, for a look and for the opening's nearness, read from the store's
+/// own contents and the network's tally: the store holds no trim, and none was made.
+#[test]
+fn no_way_is_trimmed_for_a_place_the_quick_first_test_leaves_out() {
+    let (scenario, rules, states) = with_margin(shipped(), 0);
+    let cart = party("cart");
+    let (mut ways, watch) = ways_of(&scenario, &rules, &states);
+    let fastest = ck_economy::Paces {
+        land: 1300,
+        water: 1000,
+    };
+    let all = ways.destinations("tara", &cart).unwrap();
+    let kept = ways.candidates("tara", &cart, fastest, 1).unwrap().unwrap();
+    assert!(
+        kept.len() < all.len() && all.len() > 20,
+        "a limit of an hour leaves most of {} places out, not {}",
+        all.len(),
+        kept.len()
+    );
+    // The opening's nearness: a threshold of one hour leaves the places far from Tara out.
+    let one_hour = BigRational::from_integer(1.into());
+    let mut left_out = 0;
+    for place in &all {
+        left_out += u64::from(ways.farther_than("tara", place, &cart, &one_hour).unwrap());
+    }
+    assert!(left_out > 10, "{left_out} ways left out");
+    assert_eq!(ways.store().trims(), 0, "the store holds no trim");
+    assert_eq!(counts(&watch).clips, 0, "and none was made");
+    assert_eq!(counts(&watch).journeys, 0, "no way was even asked for");
+}
+
+/// CK-478 rule 8: a place the test keeps whose trimmed round trip is over the limit is still given by the quick test, and is refused by the
+/// look's own test, which reads the trimmed hours (here the hours it would read, over the limit).
+#[test]
+fn a_place_the_quick_first_test_keeps_whose_trimmed_round_trip_is_over_the_limit_is_left_to_the_looks_own_test()
+ {
+    let (scenario, rules, states) = shipped();
+    let cart = party("cart");
+    let (mut ways, _) = ways_of(&scenario, &rules, &states);
+    let fastest = ck_economy::Paces {
+        land: 1300,
+        water: 1000,
+    };
+    let (home, other) = ("tara", "clonmacnoise");
+    let trimmed = |ways: &mut NetworkWays| {
+        let modes = Modes::LAND;
+        let out = ways
+            .journey(home, other, &cart, modes, Way::Out)
+            .unwrap()
+            .unwrap();
+        let back = ways
+            .journey(home, other, &cart, modes, Way::Back)
+            .unwrap()
+            .unwrap();
+        out.hours(fastest) + back.hours(fastest)
+    };
+    let hours = trimmed(&mut ways);
+    // The least whole limit under it.
+    let limit = u64::try_from(
+        (&hours - BigRational::new(1.into(), 1_000_000.into()))
+            .ceil()
+            .to_integer()
+            - 1,
+    )
+    .unwrap();
+    assert!(
+        BigRational::from_integer(limit.into()) < hours,
+        "the trimmed trip is over {limit} h"
+    );
+    let kept = ways
+        .candidates(home, &cart, fastest, limit)
+        .unwrap()
+        .unwrap();
+    assert!(
+        kept.contains(&other.to_owned()),
+        "the quick test keeps {other} for a limit of {limit} h, its trimmed round trip being {hours} h"
+    );
+}
+
+/// CK-478 rule 8, the opening's cut-off in whole seconds: with `F x 3600` = 16,200.5 and a margin of 6 it is 16,201 + 21,600 = 37,801
+/// seconds; and on a pair of the shipped network, a way of exactly the cut-off's seconds is kept and read, one second more is left out and
+/// not trimmed.
+#[test]
+fn the_openings_cut_off_is_in_whole_seconds_and_a_way_of_exactly_that_many_is_kept() {
+    let hours = BigRational::new(32_401.into(), 7_200.into());
+    assert_eq!(
+        hours.clone() * BigRational::from_integer(3600.into()),
+        BigRational::new(32_401.into(), 2.into())
+    );
+    assert_eq!(super::nearness_cutoff_seconds(&hours, 6), Some(37_801));
+    assert_eq!(
+        super::nearness_cutoff_seconds(&BigRational::from_integer(5.into()), 0),
+        Some(18_000),
+        "a whole number of hours is its own seconds"
+    );
+    let (scenario, rules, states) = with_margin(shipped(), 0);
+    let cart = party("cart");
+    let (mut ways, watch) = ways_of(&scenario, &rules, &states);
+    let (home, other) = ("tara", "clonmacnoise");
+    let (seconds, _) = stored_round_trip(&mut ways, home, other, &cart);
+    // The time whose cut-off is `cut` seconds with a margin of nothing: `F x 3600 = cut - 1/2`.
+    let cut_at =
+        |cut: u128| BigRational::new((2 * i128::try_from(cut).unwrap() - 1).into(), 7_200.into());
+    assert_eq!(
+        super::nearness_cutoff_seconds(&cut_at(seconds), 0),
+        Some(seconds)
+    );
+    assert!(
+        !ways
+            .farther_than(home, other, &cart, &cut_at(seconds))
+            .unwrap(),
+        "a way of {seconds} s is kept at a cut-off of {seconds} s"
+    );
+    assert!(
+        ways.farther_than(home, other, &cart, &cut_at(seconds - 1))
+            .unwrap(),
+        "and left out at one second less"
+    );
+    assert_eq!(ways.store().trims(), 0);
+    assert_eq!(counts(&watch).clips, 0, "and nothing was trimmed to say so");
+    // The way kept is read as the accepted opening reads it.
+    assert!(ways.clipped_hours(home, other, &cart).unwrap().is_some());
+}
+
+/// Each party's stored seconds out to a place, quickest first.
+type PartyTimes = Vec<(Party, u128)>;
+
+/// The producer the cart, the currach and the barge reach in the most different times from a home of the shipped network: the home, the
+/// place and each party's stored seconds out, quickest first.
+fn pair_the_parties_reach_in_different_times(
+    ways: &mut NetworkWays,
+) -> (String, String, PartyTimes) {
+    ways.prepare().unwrap();
+    let parties: Vec<Party> = ["cart", "currach", "barge"].map(party).to_vec();
+    let mut best: Option<(u128, String, String, PartyTimes)> = None;
+    for (home, _) in ways.places.clone() {
+        for (other, node) in ways.neighbourhood(&home).to_vec() {
+            let mut by_party: PartyTimes = Vec::new();
+            for party in &parties {
+                let least = ways
+                    .kinds()
+                    .into_iter()
+                    .filter(|(kind_party, _)| kind_party == party)
+                    .filter_map(|(_, key)| {
+                        ways.routes_of(&home, &key, party, false)
+                            .unwrap()
+                            .seconds(node)
+                    })
+                    .min();
+                if let Some(least) = least {
+                    by_party.push((party.clone(), least));
+                }
+            }
+            by_party.sort_by_key(|(_, seconds)| *seconds);
+            let (Some(nearest), Some(farthest)) = (by_party.first(), by_party.last()) else {
+                continue;
+            };
+            let spread = farthest.1 - nearest.1;
+            if nearest.1 > 1 && best.as_ref().is_none_or(|(most, ..)| spread > *most) {
+                best = Some((spread, home.clone(), other.clone(), by_party));
+            }
+        }
+    }
+    let (spread, home, other, by_party) =
+        best.expect("a producer the parties reach in different times on the shipped network");
+    assert!(spread > 0, "{home} -> {other}: {by_party:?}");
+    (home, other, by_party)
+}
+
+/// CK-478 rule 8, each party by itself: a producer whose way for one party is over the cut-off and for another is within it is left out
+/// for the first and kept for the second; and one every party's way to which is over it is left out for each. The pair is found on the
+/// shipped network: a producer the cart, the currach and the barge reach in different times.
+#[test]
+fn the_openings_cut_off_leaves_one_partys_way_out_and_keeps_anothers() {
+    let (scenario, rules, states) = with_margin(shipped(), 0);
+    let (mut ways, _) = ways_of(&scenario, &rules, &states);
+    let (home, other, by_party) = pair_the_parties_reach_in_different_times(&mut ways);
+    let nearest = by_party[0].1;
+    let cut_at =
+        |cut: u128| BigRational::new((2 * i128::try_from(cut).unwrap() - 1).into(), 7_200.into());
+    for (party, seconds) in &by_party {
+        // A cut-off at the nearest party's seconds keeps its way and leaves out every party whose way takes more.
+        assert_eq!(
+            ways.farther_than(&home, &other, party, &cut_at(nearest))
+                .unwrap(),
+            *seconds > nearest,
+            "{home} -> {other} for {party:?}: {seconds} s against {nearest} s"
+        );
+        // A cut-off a second under every party's way leaves every party out.
+        assert!(
+            ways.farther_than(&home, &other, party, &cut_at(nearest - 1))
+                .unwrap(),
+            "{party:?}"
+        );
+    }
+}
+
+/// CK-478 rule 8 at its caller, the opening (review 2): a funded opening of a producer whose way is within the cut-off for the nearest party
+/// and over it for the others gives what the opening gives with no quick test (the nearest party is read, the others left out); and the
+/// same producer with a cut-off under every party's way gives nothing, where the opening with no quick test gives a share.
+#[test]
+fn the_opening_reads_a_producer_by_the_parties_within_its_cut_off_and_gives_nothing_when_every_party_is_over_it()
+ {
+    let (scenario, rules, states) = with_margin(shipped(), 0);
+    let (mut finder, _) = ways_of(&scenario, &rules, &states);
+    let (home, donor, by_party) = pair_the_parties_reach_in_different_times(&mut finder);
+    let (nearest, farthest) = (by_party[0].1, by_party[by_party.len() - 1].1);
+    assert!(
+        farthest - nearest >= 120,
+        "{home} -> {donor}: the parties' times are two minutes apart at the least: {by_party:?}"
+    );
+    // The opening's threshold `F` is `999 x limit / reach_pm` hours, a limit of 1 000 hours and a `reach_pm` that puts the cut-off (a margin
+    // of nothing) at the given seconds.
+    let economy = |cut: u128| {
+        let mut economy = ck_economy::fixtures::rules_with(&["currach", "simple_barge"]);
+        economy.expedition.looks = true;
+        for limit in economy.expedition.limit_hours.values_mut() {
+            *limit = 1000;
+        }
+        economy.expedition.opening.reach_pm =
+            u64::try_from((999 * 1000 * 3600_u128).div_ceil(cut)).unwrap();
+        economy
+    };
+    let opened = |cut: u128, screened: bool| {
+        let (mut ways, _) = ways_of(&scenario, &rules, &states);
+        let economy = economy(cut);
+        if screened {
+            fish_given(&mut ways, &economy, &home, &donor)
+        } else {
+            fish_given(&mut NoScreen(&mut ways), &economy, &home, &donor)
+        }
+    };
+    // The cut-off between the nearest party's time and the next party's: the nearest is within it, every other over it.
+    let next = by_party
+        .iter()
+        .map(|(_, seconds)| *seconds)
+        .find(|seconds| *seconds > nearest)
+        .unwrap();
+    let between = u128::midpoint(nearest, next);
+    let reference = opened(between, false);
+    assert!(
+        reference.0 > 0,
+        "with no quick test the producer gives fish: {reference:?}"
+    );
+    assert_eq!(
+        opened(between, true),
+        reference,
+        "the nearest party is read and the others left out: the producer gives what it gives with no quick test"
+    );
+    // A cut-off one second under every party's way: the quick test leaves every party out, though the trimmed way (shorter by what lies within
+    // the two visiting radii) is within the threshold and would be given a share; the producer gives nothing, a rule of the game.
+    let below = nearest - 1;
+    assert!(
+        opened(below, false).0 > 0,
+        "the reference gives a share at that threshold too"
+    );
+    assert_eq!(
+        opened(below, true).0,
+        0,
+        "every party over the cut-off: nothing is given"
+    );
+}
+
+/// CK-478 rule 8, the way out alone: a producer the network joins to the home on the way out and not back is worked for the way out and
+/// read as any other (the opening gives goods as it gives them where the network joins both ways), and a look is not given it as a
+/// destination. The network joins every pair both ways, so the case cuts every way into Tara from the graphs of the searches.
+#[test]
+fn a_producer_joined_on_the_way_out_and_not_back_gives_goods_in_the_opening_and_is_no_destination_of_a_look()
+ {
+    let (scenario, rules, states) = shipped();
+    let (mut joined, _) = ways_of(&scenario, &rules, &states);
+    let both_ways = fish_given_to_tara_by_clonmacnoise(&mut joined);
+    assert!(both_ways.0 > 0, "the donor gives fish: {both_ways:?}");
+    let (mut ways, _) = ways_of(&scenario, &rules, &states);
+    let tara = ways.node("tara").unwrap();
+    for (party, key) in ways.kinds() {
+        let graph = ways.graph(&key, &party).unwrap();
+        let cut = graph.cut_into(tara);
+        ways.graphs.insert(key, Arc::new(cut));
+    }
+    let cart = party("cart");
+    assert!(
+        ways.destinations("tara", &cart).unwrap().is_empty(),
+        "no place is joined to Tara both ways"
+    );
+    assert_eq!(
+        ways.candidates(
+            "tara",
+            &cart,
+            ck_economy::Paces {
+                land: 1300,
+                water: 1000
+            },
+            1000
+        )
+        .unwrap(),
+        Some(Vec::new()),
+        "so a look is given none"
+    );
+    assert!(
+        ways.journey("tara", "clonmacnoise", &cart, Modes::LAND, Way::Out)
+            .unwrap()
+            .is_some(),
+        "but the way out is worked and read"
+    );
+    assert!(
+        ways.journey("tara", "clonmacnoise", &cart, Modes::LAND, Way::Back)
+            .unwrap()
+            .is_none(),
+        "and there is no way back"
+    );
+    assert_eq!(
+        fish_given_to_tara_by_clonmacnoise(&mut ways),
+        both_ways,
+        "the opening gives the goods it gives where the network joins both ways: the nearness reads the way out alone"
+    );
+}
+
+/// Review 2: `TravelRules::parse` admits a tide of six thousand million thousand-hours, which the exact search can hold as an exact fraction. The
+/// whole seconds it is chosen on saturate instead of panicking, the graph of the exact reader is built, and the store prepares for it.
+#[test]
+fn a_tide_too_long_for_a_u64_of_seconds_builds_the_graph_and_prepares_the_store() {
+    let (scenario, mut rules, states) = fixture();
+    rules.tide_thousandths = 6_000_000_000_000_000_000;
+    let (mut ways, _) = ways_of(&scenario, &rules, &states);
+    ways.prepare().unwrap();
+    assert!(ways.store().searches() > 0, "the routes were worked");
+    // The exact reader builds the same graph and finds its routes.
+    let mut too_long = false;
+    for (party, key) in ways.kinds() {
+        let graph = ways.graph(&key, &party).unwrap();
+        too_long |= graph.edges().iter().any(|edge| {
+            &edge.hours * BigRational::from_integer(3600.into())
+                > BigRational::from_integer(u64::MAX.into())
+        });
+        for (_, node) in ways.places.clone() {
+            TransitionGraph::forward(&graph, node, None, &[]).unwrap();
+        }
+    }
+    assert!(
+        too_long,
+        "some transition of the fixture takes over a u64 of seconds: the tide"
+    );
+}
+
+/// Review 2: a route wholly inside the visiting radius of its first place (the shipped barge way from Loch Léin to Inisfallen) has no way to
+/// trim. The opening reads it as a way of no time, an expedition refuses it, and the clipper is asked about it once: what came of it is kept
+/// until the stretches change (read from the store's contents and the tally of cuts asked, which counts a cut that failed too).
+#[test]
+fn a_way_wholly_inside_the_first_radius_is_asked_of_the_clipper_once_and_kept() {
+    let (scenario, rules, states) = shipped();
+    let (mut ways, watch) = ways_of(&scenario, &rules, &states);
+    let barge = party("barge");
+    let (home, other) = ("locha_lein", "inisfallen");
+    let within = crate::game::expedition_route::WITHIN_RADIUS;
+    let first = ways.clipped_hours(home, other, &barge).unwrap();
+    assert_eq!(
+        first,
+        Some(BigRational::from_integer(0.into())),
+        "the opening reads a way of no time"
+    );
+    assert_eq!(counts(&watch).cut_calls, 1, "the clipper was asked");
+    assert_eq!(ways.store().trims(), 1, "and what came of it is kept");
+    // Asked again, for the opening and for an expedition: the same answers, and the clipper is not asked again.
+    assert_eq!(ways.clipped_hours(home, other, &barge).unwrap(), first);
+    assert_eq!(
+        ways.journey(home, other, &barge, Modes::WATER, Way::Out)
+            .unwrap_err(),
+        within,
+        "an expedition's refusal is kept as it was"
+    );
+    assert_eq!(
+        ways.journey(home, other, &barge, Modes::WATER, Way::Out)
+            .unwrap_err(),
+        within
+    );
+    // The opening's way is by the party's usual paces on every mode; the expedition's by water: each is its own question, asked once.
+    assert!(
+        counts(&watch).cut_calls <= 2,
+        "{} cuts for two kinds of question, each asked more than once",
+        counts(&watch).cut_calls
+    );
+    let before = counts(&watch).cut_calls;
+    for _ in 0..3 {
+        ways.clipped_hours(home, other, &barge).unwrap();
+        ways.journey(home, other, &barge, Modes::WATER, Way::Out)
+            .unwrap_err();
+    }
+    assert_eq!(counts(&watch).cut_calls, before, "no further cut");
+    // A way that is not wholly inside, a place beyond the neighbourhood and a place the network does not join stay what they were.
+    assert!(
+        ways.journey(
+            "tara",
+            "clonmacnoise",
+            &party("cart"),
+            Modes::LAND,
+            Way::Out
+        )
+        .unwrap()
+        .is_some()
+    );
+    // The stretches changing drops what was kept: the clipper is asked again.
+    let before = counts(&watch).cut_calls;
+    let mut worn = states.clone();
+    for way in worn.values_mut() {
+        way.condition = way.condition.saturating_sub(1);
+    }
+    ways.begin(worn).unwrap();
+    assert_eq!(ways.store().trims(), 0);
+    ways.clipped_hours(home, other, &barge).unwrap();
+    assert_eq!(counts(&watch).cut_calls, before + 1);
+}
+
+/// Review 3: the quick first test reads the stored seconds uncapped. With a tide that puts the stored round trip of a pair over a `u64` of
+/// seconds, the pair is given to a look when `limit + margin` hours of the fastest pace cover it, to the hour, and left out one hour less.
+#[test]
+fn the_quick_first_test_reads_a_stored_round_trip_over_a_u64_of_seconds_to_the_hour() {
+    let (scenario, mut rules, states) = fixture();
+    rules.tide_thousandths = 6_000_000_000_000_000_000;
+    let cart = party("cart");
+    let (mut ways, _) = ways_of(&scenario, &rules, &states);
+    ways.prepare().unwrap();
+    let mut found = None;
+    'search: for (home, _) in ways.places.clone() {
+        for (other, _) in ways.neighbourhood(&home).to_vec() {
+            if let (Some(out), Some(back)) = (
+                ways.stored_seconds(&home, &other, &cart, false).unwrap(),
+                ways.stored_seconds(&home, &other, &cart, true).unwrap(),
+            ) && out + back > u128::from(u64::MAX)
+                && ways.destinations(&home, &cart).unwrap().contains(&other)
+            {
+                found = Some((home.clone(), other, out + back));
+                break 'search;
+            }
+        }
+    }
+    let (home, other, trip) =
+        found.expect("a pair whose stored round trip is over a u64 of seconds");
+    let fastest = ck_economy::Paces {
+        land: 1000,
+        water: 1000,
+    };
+    let limit = 1_u64;
+    let needed = u64::try_from(trip.div_ceil(3600)).unwrap();
+    for (margin, given) in [(needed - limit, true), (needed - limit - 1, false)] {
+        let (scenario, rules, states) =
+            with_margin((scenario.clone(), rules.clone(), states.clone()), margin);
+        let (mut ways, _) = ways_of(&scenario, &rules, &states);
+        let kept = ways
+            .candidates(&home, &cart, fastest, limit)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            kept.contains(&other),
+            given,
+            "{home} -> {other}: {trip} s against {} h",
+            limit + margin
+        );
+    }
+}

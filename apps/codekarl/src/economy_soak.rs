@@ -607,7 +607,7 @@ fn looks_report(
         radius_m: rules.expedition.visit_radius_m,
     });
     let watch = crate::game::trade_ways::SearchWatch::default();
-    let mut ways = NetworkWays::new(network, Some(std::sync::Arc::clone(&watch)));
+    let mut ways = NetworkWays::new(network, Some(std::sync::Arc::clone(&watch))).eager();
     let states = starting_states(map);
     let mut date = Date {
         year: map.start.year,
@@ -656,8 +656,9 @@ fn looks_report(
         keep,
         ..Watcher::default()
     };
-    ways.begin(states.clone());
+    // The opening includes working the routes of every place on every core (CK-478), which `begin` does for an eager network.
     let opened = Instant::now();
+    ways.begin(states.clone())?;
     let opened_with = ck_economy::run_opening(
         &rules,
         &mut state,
@@ -701,7 +702,7 @@ fn looks_report(
             moved.see(&rules, &state);
         }
         looks_hour(&rules, &mut state, date, seed, weather)?;
-        ways.begin(states.clone());
+        ways.begin(states.clone())?;
         let started = Instant::now();
         let mut hour = Watcher {
             keep,
@@ -799,11 +800,15 @@ fn looks_report(
     if let Some(counts) = &opening_searches {
         writeln!(
             out,
-            "opening searches: forward {} ({:.1} s), reverse {} ({:.1} s), planners {} ({:.1} s), ways asked {} ({:.1} s, of which {} clipped in {:.1} s); the opening hour took {:.1} s",
+            "opening searches: prepared {} time(s) in {:.2} s on {} thread(s); forward {} ({:.2} s of thread time), reverse {} ({:.2} s), {} states settled, planners {} ({:.2} s); ways asked {} ({:.2} s), trimmed {} ({:.2} s); the opening hour took {:.1} s",
+            counts.prepares,
+            counts.prepare_time.as_secs_f64(),
+            rayon::current_num_threads(),
             counts.forward,
             counts.forward_time.as_secs_f64(),
             counts.reverse,
             counts.reverse_time.as_secs_f64(),
+            counts.settled,
             counts.planners,
             counts.planner_time.as_secs_f64(),
             counts.journeys,
@@ -815,18 +820,15 @@ fn looks_report(
         .map_err(|error| error.to_string())?;
     }
     if let Some(counts) = &opening_searches {
-        // CK-460: where the opening's time went, how many places each look was given, and how many searches ran to the end.
-        let searching = counts.forward_time + counts.reverse_time + counts.planner_time;
+        // CK-478: where the opening's time went, and how many places each look was given.
         let rest = opening_time
-            .saturating_sub(searching)
-            .saturating_sub(counts.clip_time)
-            .saturating_sub(counts.screen_time);
+            .saturating_sub(counts.prepare_time)
+            .saturating_sub(counts.clip_time);
         writeln!(
             out,
-            "opening split: searches {:.1} s, clips {:.1} s, bounds {:.1} s, evaluation and the rest {:.1} s of {:.1} s",
-            searching.as_secs_f64(),
+            "opening split: routes prepared {:.2} s, trims {:.2} s, evaluation and the rest {:.1} s of {:.1} s",
+            counts.prepare_time.as_secs_f64(),
             counts.clip_time.as_secs_f64(),
-            counts.screen_time.as_secs_f64(),
             rest.as_secs_f64(),
             opening_time.as_secs_f64()
         )
@@ -834,16 +836,8 @@ fn looks_report(
         let given = mean_of(opening.destinations, opening.looks);
         writeln!(
             out,
-            "opening places given: mean {given:.1} per look, largest {}; screens {} (places kept {}, left out {}); searches with no frontier {} and ended before theirs {} of {} (run again further {}, of them {} for a way)",
+            "opening places given: mean {given:.1} per look, largest {}",
             opening.most_destinations,
-            counts.screens,
-            counts.screened_in,
-            counts.screened_out,
-            counts.complete,
-            counts.exhausted,
-            counts.forward + counts.reverse,
-            counts.grown,
-            counts.grown_for_a_way
         )
         .map_err(|error| error.to_string())?;
     }
@@ -852,21 +846,15 @@ fn looks_report(
         let given = mean_of(year.destinations, year.looks);
         writeln!(
             out,
-            "after the opening places given: mean {given:.1} per look, largest {}; searches with no frontier {} and ended before theirs {} of {} (run again further {}), screens {} ({:.1} s)",
+            "after the opening places given: mean {given:.1} per look, largest {}",
             year.most_destinations,
-            counts.complete,
-            counts.exhausted,
-            counts.forward + counts.reverse,
-            counts.grown,
-            counts.screens,
-            counts.screen_time.as_secs_f64()
         )
         .map_err(|error| error.to_string())?;
     }
     writeln!(
         out,
-        "all searches: forward {}, reverse {}, planners {}, ways {}",
-        counts.forward, counts.reverse, counts.planners, counts.journeys
+        "all searches: forward {}, reverse {}, planners {}, ways {}, trimmed {}",
+        counts.forward, counts.reverse, counts.planners, counts.journeys, counts.clips
     )
     .map_err(|error| error.to_string())?;
     let mean = if looking_days == 0 {

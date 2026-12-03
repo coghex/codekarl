@@ -36,6 +36,7 @@ pub(crate) mod history_view;
 mod lows;
 pub(crate) mod owner;
 mod prepared;
+pub(crate) mod route_store;
 pub(crate) mod saves;
 pub(crate) mod setup;
 pub(crate) mod slot;
@@ -43,7 +44,6 @@ mod stretch;
 mod stretch_tables;
 #[cfg(test)]
 pub(crate) mod tests;
-pub(crate) mod trade_bounds;
 pub(crate) mod trade_panel;
 pub(crate) mod trade_ways;
 pub mod travel;

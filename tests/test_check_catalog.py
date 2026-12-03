@@ -2597,6 +2597,19 @@ GUARDS: tuple[Guard, ...] = (
         "rust.app",
         ("assets/game/travel.toml", "assets/scenarios/ireland-768/"),
     ),
+    # CK-478: the route store's tests read the shipped travel rules, Ireland's network and the map crate's fixture network.
+    Guard(
+        "apps/codekarl/src/game/trade_ways_store_tests.rs",
+        "rust.app",
+        ("assets/game/travel.toml", "assets/scenarios/ireland-768/", "crates/map/tests/network/"),
+    ),
+    # CK-478: the game-owned routes' tests (the opening works the game's routes; a load builds them again) read the shipped travel rules and
+    # Ireland's network.
+    Guard(
+        "apps/codekarl/src/game/setup_trade_tests.rs",
+        "rust.app",
+        ("assets/game/travel.toml", "assets/scenarios/ireland-768/"),
+    ),
     Guard(
         "apps/codekarl/tests/travel_scale.rs",
         "travel.scale",
