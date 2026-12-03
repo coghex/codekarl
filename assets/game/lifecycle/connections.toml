@@ -7,7 +7,7 @@
 # r2 (CK-365 prep): each setting defined on what exists now; settings whose systems are unbuilt are inert (contact 0) until then.
 [contact.settings]
 household = { value = 0.9, live = true, rule = "same pop AND (same non-empty house OR close kin: spouse, parent, child, sibling)" }
-monastery = { value = 0.6, live = true, rule = "the same monk pop" }
+monastery = { value = 0.6, live = true, rule = "the same clergy pop" }
 court = { value = 0.5, live = true, rule = "both in a noble pop at a location where a living character with the ruler marker lives" }
 same_location = { value = 0.1, live = true, rule = "the same location, different pops" }
 council = { value = 0.7, live = false, rule = "offices (deferred)" }
@@ -98,7 +98,7 @@ duel = { kinds = ["rival", "respect"], chance = 0.5 }
 [orientation]
 weights = { straight = 92, gay = 4, bisexual = 3, asexual = 1 }   # rolled once at birth, never changes
 parent_boost = 1.5        # x on gay and bisexual for a child of a gay or bisexual parent (r136)
-clergy = { gay = 2.0, bisexual = 2.0, asexual = 3.0 }   # x for a character in a monk pop when generated (r146-r147)
+clergy = { gay = 2.0, bisexual = 2.0, asexual = 3.0 }   # x for a character in a clergy pop when generated (r146-r147)
 # a cleric generated with children rolls from straight and bisexual only (r147)
 
 # ======== Passions: only from events and moments, never at birth; sparing (r184, connections-r5) ========
@@ -143,7 +143,7 @@ live = false                              # ransom and shelter (L4)
 
 [passions.moments.cleric_fervour]
 trigger = "yearly"
-when = { pop_type = ["monk"], years_in_pop_min = 10, skill_min = { theology = 12 } }
+when = { pop_type = ["clergy"], years_in_pop_min = 10, skill_min = { theology = 12 } }
 passion = { kind = "loyalty", target = "the character's religion" }
 chance = 0.03
 live = true

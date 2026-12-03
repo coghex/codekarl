@@ -328,7 +328,7 @@ function detail:open(kind, place, name, index, revision, events_revision, world)
     end}
   self.window = created
   created:set_title("")
-  local label = "    " .. item.kind
+  local label = "    " .. (kind == "building" and location.building_title(item.kind) or item.kind)
   local choices = {{key = "item", label = label, short = label, tiny = label}}
   if kind == 'pop' and item.demography ~= nil then
     choices = {{key = 'item', label = label, short = item.kind, tiny = 'pop'},
@@ -339,8 +339,8 @@ function detail:open(kind, place, name, index, revision, events_revision, world)
   self.tabs = tabs.new{window = created, align = "left", items = choices,
     selected = "item", on_select = function() if self:is_open() then self:refresh(self.revision, self.events_revision, self.world) end end}
   local icon_name = kind == "pop" and "pops" or item.kind
-  if icon_name == "nunnery" then icon_name = "holdings" end
-  if icon_name == "farm" or icon_name == "holdings" or icon_name == "demesne" or icon_name == "storehouse" or icon_name == "pops" then
+  if icon_name == "nunnery" then icon_name = "monastery" end
+  if icon_name == "farm" or icon_name == "monastery" or icon_name == "demesne" or icon_name == "storehouse" or icon_name == "pops" then
     local path = icon_name == "demesne" and "ui/location/icon_demesne.png" or "ui/theme/icon_" .. icon_name .. ".png"
     local quad = render.create_quad{texture = ui.texture(path), x = 0, y = 0, width = 9 * P, height = 11 * P,
       group = created.chrome, tint = theme.kind(kind == "pop" and "social" or "place").title_text}

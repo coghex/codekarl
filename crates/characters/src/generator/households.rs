@@ -385,7 +385,7 @@ impl CharacterStore {
         let wife_generated = out.spouse_generated
             && out.spouse == Some(wife_id)
             && !self.start.slot_protected.contains(&husband_id);
-        // The children of a character in a monk pop are generated relatives: they live beside the monk pop at the start (CK-370 §3 step 2), and
+        // The children of a character in a clergy pop are generated relatives: they live beside the clergy pop at the start (CK-370 §3 step 2), and
         // none can be made when the whole culture is abroad.
         let home = match self.relative_home(world, &husband.pop)? {
             Some(Home::Abroad) => return Ok(()),
@@ -579,7 +579,7 @@ impl CharacterStore {
         // The spouse: named, or drawn and generated.
         let mut wedding: Option<GameTime> = None;
         let mut spouse = named;
-        // A spouse generated for a character in a monk pop lives beside it (CK-370 §3 step 2); where the whole culture is abroad no spouse is made.
+        // A spouse generated for a character in a clergy pop lives beside it (CK-370 §3 step 2); where the whole culture is abroad no spouse is made.
         let home = self.relative_home(world, &c.pop)?;
         let protected = self.start.slot_protected.contains(&figure);
         if let Some(spouse) = spouse.and_then(|id| self.live.get(&id)) {

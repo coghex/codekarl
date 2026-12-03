@@ -50,7 +50,7 @@ local fada = rowan(80, 2)
 fada.id = "fada"
 fada.pops[1].culture = string.rep("\u{D3}", 40)
 fada.pops[1].kind = "mystery"
-fada.pops[2] = {kind = "monk", culture = "mide", religion = "christianity", workers = 2, dependents = 3, employed = 2, unemployed = 0,
+fada.pops[2] = {kind = "clergy", culture = "mide", religion = "christianity", workers = 2, dependents = 3, employed = 2, unemployed = 0,
   food_days = 40, necessities = 0, niceties = 0, luxuries = 0, satisfaction = 0, births = 0, deaths = 0}
 local long_place = rowan(0, 0)
 long_place.id = "long"
@@ -63,7 +63,7 @@ cards_place.pops = {
       {good = "barley", units = 100, unit = "bushel", share_pm = 341}},
     necessities = 1000, niceties = 620, luxuries = 80, satisfaction = 12, births = 2, deaths = 1,
     basic_housing = 380, makeshift_housing = 32, crowding_pm = 950},
-  {kind = "monk", culture = "mide", religion = "christianity", workers = 0, dependents = 5, employed = 0, unemployed = 0,
+  {kind = "clergy", culture = "mide", religion = "christianity", workers = 0, dependents = 5, employed = 0, unemployed = 0,
     food_days = 300, necessities = 1200, niceties = 0, luxuries = 0, satisfaction = -3, births = 0, deaths = 2,
     basic_housing = 0, makeshift_housing = 0, crowding_pm = false},
 }
@@ -78,11 +78,11 @@ cards_place.buildings = {
       {month = 9, year = 768, wage_milli = 2900, paid = 10}, {month = 8, year = 768, wage_milli = 2900, paid = 10},
       {month = 7, year = 768, wage_milli = 2900, paid = 10}, {month = 6, year = 768, wage_milli = 2900, paid = 10}},
     housing_occupants = 3},
-  {kind = "holdings", levels = 1, methods = {{id = "monastic_farming", levels = 1}}, filled = 0, open = 0,
+  {kind = "monastery", levels = 1, methods = {{id = "monastic_farming", levels = 1}}, filled = 0, open = 0,
     herds = {}, store_used_l = 0, store_capacity_l = 0, wage = 92, housing_occupants = 0},
   {kind = "storehouse", levels = 1, methods = {}, filled = 0, open = 0,
     herds = {}, store_used_l = 0, store_capacity_l = 0, wage = 0, housing_occupants = 0},
-  {kind = "holdings", levels = 1, methods = {{id = "monastic_farming", levels = 1}}, filled = 8, open = 0,
+  {kind = "monastery", levels = 1, methods = {{id = "monastic_farming", levels = 1}}, filled = 8, open = 0,
     herds = {}, store_used_l = 9000, store_capacity_l = 8000, wage = 92, housing_occupants = 0},
   {kind = "granary", levels = 1, methods = {}, filled = 0, open = 0,
     herds = {}, store_used_l = 0, store_capacity_l = 8000, wage = 0, housing_occupants = 0},
@@ -883,8 +883,8 @@ end
 /// most positions filled and a wage of 3, as revision 1; revisions 2 and 3 have it with no monks.
 pub(super) const PANEL_FIXTURE: &str = r#"
 VIEWS[1].cards.pops = {
-  make_pop("peasant", 30, 10, 50, 5), make_pop("monk", 3, 2, 300, -2), make_pop("peasant", 100, 20, 20, 9),
-  make_pop("noble", 5, 5, 90, 1), make_pop("monk", 4, 1, 200, 3),
+  make_pop("peasant", 30, 10, 50, 5), make_pop("clergy", 3, 2, 300, -2), make_pop("peasant", 100, 20, 20, 9),
+  make_pop("noble", 5, 5, 90, 1), make_pop("clergy", 4, 1, 200, 3),
 }
 VIEWS[1].cards.buildings[4].filled = 99
 VIEWS[1].cards.buildings[4].wage = 3000

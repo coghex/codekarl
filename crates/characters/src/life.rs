@@ -24,7 +24,7 @@ pub enum Departure {
     /// Archived dead, the date unknown: died before the 768 start in a year nobody recorded, or a dead parent whose death is not recorded.
     /// Shown as "before 768" or "date unknown".
     DeathUnknown,
-    /// Archived **abroad**: a relative of a character whose culture has no non-monk pop anywhere on the map. Alive or dead unknown to the
+    /// Archived **abroad**: a relative of a character whose culture has no non-clergy pop anywhere on the map. Alive or dead unknown to the
     /// game: no pop, no head, no simulation and no death roll; family links, names and namesakes resolve through it as through any archived
     /// record. It stays so until its land is on the map.
     Abroad,

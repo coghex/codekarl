@@ -1,6 +1,6 @@
 # Ireland 768: the structured fields the loader reads (r3; r3: household women and Cashel's court cleric in the noble pop at royal
 # sites. r2: r2 2026-11-20 for CK-370 review: structured dates, alive_at_start, pop_kind,
-# dead parents' birth and seat, monastery slot members in the monk pop, Monasterboice's abbot). Drafted by Claude (ck-designer-1), 2026-11-20, for characters slice 8.
+# dead parents' birth and seat, monastery slot members in the clergy pop, Monasterboice's abbot). Drafted by Claude (ck-designer-1), 2026-11-20, for characters slice 8.
 # Companion to figures/ireland-768.toml (the research record: names, dates, roles, languages, notes, beats). This file adds, keyed by
 # figure key: house and subhouse (households-r4; subhouses are L7 data, stored now), house of birth where it differs, the office
 # marker (ruler / high_cleric; heir is the succession law's, L1), parent and spouse keys, the dead fathers the figures name, the known
@@ -9,7 +9,7 @@
 # size 2 or more (size-math-r3). Notes: .pipeline/coordination/history-scratch/figures-load-r1.md.
 
 # pop_kind: the pop the figure joins at its location: "noble" = the place's noble pop (p1-nobles-start; Dún Sobhairce's is dal_riatan),
-# "monk" = the place's monk pop (Mayo's is northumbrian). born / died: years (estimated where flagged); died_date where the day is known;
+# "clergy" = the place's clergy pop (Mayo's is northumbrian). born / died: years (estimated where flagged); died_date where the day is known;
 # died_before_start: died before 768, year unknown. alive_at_start: false for the six who died in 768 before 9 October (archived).
 
 [[figure]]
@@ -104,7 +104,7 @@ born_estimated = true
 died = 768
 died_date = "0768-05-18"
 alive_at_start = false
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "cernach_mac_suibni"
@@ -113,7 +113,7 @@ born = 715
 born_estimated = true
 died = 784
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "echu_mac_cernaig"
@@ -122,7 +122,7 @@ born = 745
 born_estimated = true
 died = 796
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "cu_dinaisc"
@@ -131,7 +131,7 @@ born = 720
 born_estimated = true
 died = 791
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "dub_da_leithe_mac_sinaig"
@@ -139,7 +139,7 @@ born = 735
 born_estimated = true
 died = 793
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "condmach_mac_duib_da_leithe"
@@ -148,7 +148,7 @@ born = 760
 born_estimated = true
 died = 807
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "airechtach_ua_faelain"
@@ -156,7 +156,7 @@ born = 720
 born_estimated = true
 died = 794
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "foendelach_mac_moenaig"
@@ -164,7 +164,7 @@ born = 735
 born_estimated = true
 died = 795
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "affiath"
@@ -172,7 +172,7 @@ born = 730
 born_estimated = true
 died = 794
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "gormgal_mac_dindataig"
@@ -180,7 +180,7 @@ born = 750
 born_estimated = true
 died = 806
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "donngal_mac_buachaill"
@@ -197,7 +197,7 @@ born = 710
 born_estimated = true
 died = 768
 alive_at_start = false
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "folachtach_tigi_tua"
@@ -206,7 +206,7 @@ born = 715
 born_estimated = true
 died = 770
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "forbasach_ua_cernaig"
@@ -214,7 +214,7 @@ born = 715
 born_estimated = true
 died = 771
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "collbrann"
@@ -222,7 +222,7 @@ born = 718
 born_estimated = true
 died = 776
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "rechtnia"
@@ -230,7 +230,7 @@ born = 725
 born_estimated = true
 died = 784
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "sneidriagail"
@@ -238,7 +238,7 @@ born = 728
 born_estimated = true
 died = 786
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "murgal_cluana"
@@ -246,7 +246,7 @@ born = 730
 born_estimated = true
 died = 789
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "saerbergg"
@@ -254,7 +254,7 @@ born = 732
 born_estimated = true
 died = 791
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "ioseph_ua_cernaig"
@@ -262,7 +262,7 @@ born = 735
 born_estimated = true
 died = 794
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "anaile"
@@ -270,7 +270,7 @@ born = 740
 born_estimated = true
 died = 799
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "ailmedair"
@@ -278,7 +278,7 @@ born = 740
 born_estimated = true
 died = 797
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "connmach_mac_muirmid"
@@ -286,7 +286,7 @@ born = 745
 born_estimated = true
 died = 798
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "gallbran_ua_lingain"
@@ -295,7 +295,7 @@ born_estimated = true
 died = 773
 died_estimated = true
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "lerthan"
@@ -304,7 +304,7 @@ born = 715
 born_estimated = true
 died = 773
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "condal_ingen_murchada"
@@ -312,7 +312,7 @@ born = 735
 born_estimated = true
 died = 797
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "fine_cille_dara"
@@ -320,7 +320,7 @@ born = 750
 born_estimated = true
 died = 805
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "muiredach_mac_cathail"
@@ -329,7 +329,7 @@ born = 720
 born_estimated = true
 died = 787
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "lomthuili"
@@ -337,7 +337,7 @@ born = 720
 born_estimated = true
 died = 787
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "sneidbran"
@@ -345,7 +345,7 @@ born = 722
 born_estimated = true
 died = 787
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "eodus_ua_dicolla"
@@ -353,7 +353,7 @@ born = 740
 born_estimated = true
 died = 798
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "faelan_mac_cellaig"
@@ -362,7 +362,7 @@ born = 760
 born_estimated = true
 died = 804
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "muirenn_ingen_cellaig"
@@ -371,7 +371,7 @@ born = 765
 born_estimated = true
 died = 831
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "dub_indrecht_mac_cathail"
@@ -814,7 +814,7 @@ born = 758
 born_estimated = true
 died = 800
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "diarmait_ua_aedo_roin"
@@ -822,7 +822,7 @@ born = 755
 born_estimated = true
 died = 825
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "maicnia_mac_cellaig"
@@ -831,7 +831,7 @@ born = 715
 born_estimated = true
 died = 780
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "dungal_mac_loegairi"
@@ -839,7 +839,7 @@ born = 735
 born_estimated = true
 died = 790
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "domnall_mac_aeda_muindeirg"
@@ -877,7 +877,7 @@ born = 720
 born_estimated = true
 died = 784
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "colgu_mac_cellaig"
@@ -896,7 +896,7 @@ born = 715
 born_estimated = true
 died = 770
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "aengus_mac_ailene"
@@ -1014,14 +1014,14 @@ born = 720
 born_estimated = true
 died = 781
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "cathal_fernann"
 born = 740
 born_estimated = true
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "fiannachtach_fernann"
@@ -1029,7 +1029,7 @@ born = 740
 born_estimated = true
 died = 799
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "toim_snama"
@@ -1076,7 +1076,7 @@ born = 715
 born_estimated = true
 died = 782
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "fergil_virgil"
@@ -1084,7 +1084,7 @@ born = 705
 born_estimated = true
 died = 784
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "tnuthgal_saigir"
@@ -1094,7 +1094,7 @@ born_estimated = true
 died = 776
 died_estimated = true
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "mac_oc_saigir"
@@ -1102,7 +1102,7 @@ born = 730
 born_estimated = true
 died = 788
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "snedchest_mac_tuamchu"
@@ -1112,7 +1112,7 @@ born_estimated = true
 died = 778
 died_estimated = true
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "conall_mac_in_tsair"
@@ -1121,7 +1121,7 @@ born_estimated = true
 died = 778
 died_estimated = true
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "ultan_bennchair"
@@ -1129,7 +1129,7 @@ born = 720
 born_estimated = true
 died = 782
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "augustin_bennchair"
@@ -1137,7 +1137,7 @@ born = 720
 born_estimated = true
 died = 780
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "sirne_bennchair"
@@ -1145,7 +1145,7 @@ born = 725
 born_estimated = true
 died = 791
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "tomas_bennchair"
@@ -1153,7 +1153,7 @@ born = 735
 born_estimated = true
 died = 794
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "airmedach_bennchair"
@@ -1161,7 +1161,7 @@ born = 740
 born_estimated = true
 died = 800
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "airlid_cluana"
@@ -1170,7 +1170,7 @@ born = 715
 born_estimated = true
 died = 772
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "fulartach_cluana"
@@ -1179,7 +1179,7 @@ born = 715
 born_estimated = true
 died = 779
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "gaedel_cluana"
@@ -1187,7 +1187,7 @@ born = 720
 born_estimated = true
 died = 776
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "faelgus_mac_tnuthgail"
@@ -1195,7 +1195,7 @@ born = 725
 born_estimated = true
 died = 783
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "dub_da_bairenn"
@@ -1203,7 +1203,7 @@ born = 730
 born_estimated = true
 died = 787
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "crunnmael_cluana"
@@ -1211,7 +1211,7 @@ born = 735
 born_estimated = true
 died = 793
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "clothchu_cluana"
@@ -1219,7 +1219,7 @@ born = 735
 born_estimated = true
 died = 796
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "cinaed_mac_cumascaig"
@@ -1228,7 +1228,7 @@ born_estimated = true
 died = 793
 died_estimated = true
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "enchorach_ua_dodain"
@@ -1237,7 +1237,7 @@ born = 710
 born_estimated = true
 died = 769
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "mael_combair"
@@ -1245,7 +1245,7 @@ born = 730
 born_estimated = true
 died = 790
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "ceithernach_glinne"
@@ -1253,7 +1253,7 @@ born = 735
 born_estimated = true
 died = 799
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "mimtenacha_glinne"
@@ -1261,7 +1261,7 @@ born = 740
 born_estimated = true
 died = 800
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "ceithernach_ua_herumain"
@@ -1270,7 +1270,7 @@ born = 710
 born_estimated = true
 died = 773
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "flaithnia_mac_congaile"
@@ -1278,7 +1278,7 @@ born = 720
 born_estimated = true
 died = 781
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "mac_flaithniad"
@@ -1286,7 +1286,7 @@ born = 730
 born_estimated = true
 died = 783
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "tipraite_mac_ferchair"
@@ -1294,7 +1294,7 @@ born = 730
 born_estimated = true
 died = 795
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "muiredach_cluana_fearta"
@@ -1302,7 +1302,7 @@ born = 735
 born_estimated = true
 died = 792
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "muiredach_mac_olchobair"
@@ -1310,7 +1310,7 @@ born = 745
 born_estimated = true
 died = 802
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "cennfaelad_cluana_fearta"
@@ -1318,7 +1318,7 @@ born = 745
 born_estimated = true
 died = 807
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "cennselach_mac_con_bairnne"
@@ -1326,7 +1326,7 @@ born = 700
 born_estimated = true
 died = 763
 alive_at_start = false
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "senchan_imlecha"
@@ -1335,7 +1335,7 @@ born = 715
 born_estimated = true
 died = 781
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "cuan_imlecha"
@@ -1343,7 +1343,7 @@ born = 730
 born_estimated = true
 died = 787
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "aedan_lis_moir"
@@ -1352,7 +1352,7 @@ born_estimated = true
 died = 768
 died_date = "0768-07-19"
 alive_at_start = false
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "suairlech_ua_con_chiarain"
@@ -1361,7 +1361,7 @@ born = 715
 born_estimated = true
 died = 774
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "eogan_mac_ronchinn"
@@ -1369,7 +1369,7 @@ born = 720
 born_estimated = true
 died = 776
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "airdmesach_lis_moir"
@@ -1377,7 +1377,7 @@ born = 720
 born_estimated = true
 died = 778
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "orach_lis_moir"
@@ -1385,7 +1385,7 @@ born = 725
 born_estimated = true
 died = 781
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "suairlech_anchorite"
@@ -1393,7 +1393,7 @@ born = 725
 born_estimated = true
 died = 783
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "selbach_corcaige"
@@ -1402,7 +1402,7 @@ born = 710
 born_estimated = true
 died = 774
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "teroc_corcaige"
@@ -1410,7 +1410,7 @@ born = 725
 born_estimated = true
 died = 792
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "connmach_mac_donait"
@@ -1418,7 +1418,7 @@ born = 740
 born_estimated = true
 died = 800
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "cumascach_tire_da_glas"
@@ -1427,7 +1427,7 @@ born = 715
 born_estimated = true
 died = 784
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "clemens_tire_da_glas"
@@ -1435,7 +1435,7 @@ born = 735
 born_estimated = true
 died = 802
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "lergal_mac_neimhith"
@@ -1445,7 +1445,7 @@ born_estimated = true
 died = 779
 died_estimated = true
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "ioseph_ua_foilene"
@@ -1453,7 +1453,7 @@ born = 725
 born_estimated = true
 died = 785
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "senchan_biror"
@@ -1461,7 +1461,7 @@ born = 730
 born_estimated = true
 died = 796
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "mac_riagoil"
@@ -1469,7 +1469,7 @@ born = 762
 born_estimated = true
 died = 822
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "aedan_maige_eo"
@@ -1478,7 +1478,7 @@ born = 710
 born_estimated = true
 died = 773
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "leutfrid_maige_eo"
@@ -1487,14 +1487,14 @@ born_estimated = true
 died = 786
 died_estimated = true
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "aldulf_maige_eo"
 born = 745
 born_estimated = true
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "forbasach_mac_maile_tola"
@@ -1504,7 +1504,7 @@ born_estimated = true
 died = 779
 died_estimated = true
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "aedan_rois_comain"
@@ -1512,7 +1512,7 @@ born = 720
 born_estimated = true
 died = 781
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "aildobur_rois_comain"
@@ -1520,7 +1520,7 @@ born = 745
 born_estimated = true
 died = 800
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "colcu_ua_duinechda"
@@ -1528,7 +1528,7 @@ born = 730
 born_estimated = true
 died = 796
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "joseph_scottus"
@@ -1537,7 +1537,7 @@ born_estimated = true
 died = 795
 died_estimated = true
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "aedgen_britt"
@@ -1545,7 +1545,7 @@ born = 747
 born_estimated = true
 died = 863
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "dublitir_finnglaissi"
@@ -1553,7 +1553,7 @@ born = 730
 born_estimated = true
 died = 796
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "cainchomrac_finnglaissi"
@@ -1561,7 +1561,7 @@ born = 730
 born_estimated = true
 died = 791
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "flann_mac_cellaig"
@@ -1569,7 +1569,7 @@ born = 745
 born_estimated = true
 died = 812
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "donngal_mac_nuadat"
@@ -1578,7 +1578,7 @@ born = 710
 born_estimated = true
 died = 775
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "fianchu_loga"
@@ -1586,7 +1586,7 @@ born = 715
 born_estimated = true
 died = 775
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "fedach_mac_cormaic"
@@ -1594,7 +1594,7 @@ born = 725
 born_estimated = true
 died = 789
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "cosgrach_ua_fraeich"
@@ -1602,7 +1602,7 @@ born = 735
 born_estimated = true
 died = 802
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "cuanu_loga"
@@ -1610,7 +1610,7 @@ born = 750
 born_estimated = true
 died = 825
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "torbach_mac_gormain"
@@ -1618,7 +1618,7 @@ born = 745
 born_estimated = true
 died = 808
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "cuana_mainistrech"
@@ -1626,7 +1626,7 @@ born = 740
 born_estimated = true
 died = 805
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "fiangus_ross_cre"
@@ -1634,7 +1634,7 @@ born = 735
 born_estimated = true
 died = 805
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "elarius_locha_cre"
@@ -1642,14 +1642,14 @@ born = 735
 born_estimated = true
 died = 807
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "dianchride"
 born = 745
 born_estimated = true
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "aengus_mac_crunnmail"
@@ -1658,7 +1658,7 @@ born = 715
 born_estimated = true
 died = 783
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "fergus_damliacc"
@@ -1666,7 +1666,7 @@ born = 715
 born_estimated = true
 died = 783
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "eicnech_mac_eistenaig"
@@ -1674,7 +1674,7 @@ born = 720
 born_estimated = true
 died = 781
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "cathnia_damliacc"
@@ -1682,7 +1682,7 @@ born = 750
 born_estimated = true
 died = 810
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "finan_cluana_eois"
@@ -1691,7 +1691,7 @@ born = 720
 born_estimated = true
 died = 778
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "eireannach_mac_eichen"
@@ -1700,7 +1700,7 @@ born = 710
 born_estimated = true
 died = 774
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "muiredach_mac_aimirgein"
@@ -1708,7 +1708,7 @@ born = 735
 born_estimated = true
 died = 805
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "olchobar_mac_flainn"
@@ -1725,7 +1725,7 @@ born = 720
 born_estimated = true
 died = 785
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "rechtabra_mac_mugthigirn"
@@ -1734,7 +1734,7 @@ born = 755
 born_estimated = true
 died = 819
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "ua_becc_fobair"
@@ -1743,7 +1743,7 @@ born = 705
 born_estimated = true
 died = 770
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "aedgein_fobair"
@@ -1752,7 +1752,7 @@ born = 715
 born_estimated = true
 died = 771
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "fechtach_fobair"
@@ -1760,7 +1760,7 @@ born = 720
 born_estimated = true
 died = 781
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "rechtlaiten_fobair"
@@ -1768,7 +1768,7 @@ born = 720
 born_estimated = true
 died = 783
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "fairchellach_fobair"
@@ -1776,7 +1776,7 @@ born = 750
 born_estimated = true
 died = 814
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "conall_mac_crunnmail"
@@ -1785,7 +1785,7 @@ born = 715
 born_estimated = true
 died = 784
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "colgu_mac_crunnmail"
@@ -1793,7 +1793,7 @@ born = 720
 born_estimated = true
 died = 787
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "frecmarc_lusca"
@@ -1801,7 +1801,7 @@ born = 730
 born_estimated = true
 died = 791
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "muiredach_mac_oengusa"
@@ -1809,7 +1809,7 @@ born = 730
 born_estimated = true
 died = 791
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "maenach_mac_oengusa"
@@ -1817,7 +1817,7 @@ born = 735
 born_estimated = true
 died = 796
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "feirgil_ua_taidc"
@@ -1825,7 +1825,7 @@ born = 750
 born_estimated = true
 died = 800
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "maenach_mac_colggen"
@@ -1834,7 +1834,7 @@ born = 750
 born_estimated = true
 died = 805
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "ailill_mac_fergusa"
@@ -1852,7 +1852,7 @@ born = 720
 born_estimated = true
 died = 780
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "colum_mac_faelgusa"
@@ -1861,7 +1861,7 @@ born = 720
 born_estimated = true
 died = 788
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "coibdenach_lothra"
@@ -1869,7 +1869,7 @@ born = 740
 born_estimated = true
 died = 809
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "echtgal_mac_tuathail"
@@ -1878,7 +1878,7 @@ born = 725
 born_estimated = true
 died = 788
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "dub_indrecht_mac_cathasaig"
@@ -1896,7 +1896,7 @@ born = 710
 born_estimated = true
 died = 774
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "aurthaile_fathain"
@@ -1905,7 +1905,7 @@ born_estimated = true
 died = 793
 died_estimated = true
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "fothad_na_canoine"
@@ -1913,7 +1913,7 @@ born = 750
 born_estimated = true
 died = 819
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "mael_duin_mac_aedo"
@@ -2186,7 +2186,7 @@ born = 705
 born_estimated = true
 died = 773
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "robartach_mac_maenaig"
@@ -2195,7 +2195,7 @@ born = 725
 born_estimated = true
 died = 787
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "congal_mac_maenaig"
@@ -2204,7 +2204,7 @@ born = 740
 born_estimated = true
 died = 806
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "suibne_mac_maenaig"
@@ -2213,7 +2213,7 @@ born = 752
 born_estimated = true
 died = 814
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "ailill_mac_cormaic"
@@ -2221,7 +2221,7 @@ born = 735
 born_estimated = true
 died = 802
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "suibne_atha_truim"
@@ -2229,7 +2229,7 @@ born = 725
 born_estimated = true
 died = 796
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "cenn_faelad_mac_rumain"
@@ -2237,7 +2237,7 @@ born = 745
 born_estimated = true
 died = 821
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "ailbran_mac_lugdach"
@@ -2246,7 +2246,7 @@ born = 720
 born_estimated = true
 died = 781
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "fer_fugaill"
@@ -2255,7 +2255,7 @@ born = 720
 born_estimated = true
 died = 789
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "mael_aichthen"
@@ -2264,7 +2264,7 @@ born = 710
 born_estimated = true
 died = 772
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "oengus_ceile_de"
@@ -2273,7 +2273,7 @@ born_estimated = true
 died = 824
 died_estimated = true
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "siadal_ua_comain"
@@ -2281,7 +2281,7 @@ born = 738
 born_estimated = true
 died = 799
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "aedan_rathain"
@@ -2289,7 +2289,7 @@ born = 725
 born_estimated = true
 died = 792
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "ainfchellach_condaire"
@@ -2297,7 +2297,7 @@ born = 725
 born_estimated = true
 died = 778
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "gormgal_mac_conaill_cru"
@@ -2333,7 +2333,7 @@ born = 725
 born_estimated = true
 died = 781
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "ferdomnach_tuama"
@@ -2341,7 +2341,7 @@ born = 730
 born_estimated = true
 died = 782
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "conchobor_mac_cumascaig"
@@ -2378,7 +2378,7 @@ born = 720
 born_estimated = true
 died = 781
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "bec_mac_conla"
@@ -2407,7 +2407,7 @@ born = 725
 born_estimated = true
 died = 785
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "murgal_mac_ninnida"
@@ -2416,7 +2416,7 @@ born = 710
 born_estimated = true
 died = 769
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "aed_mac_cairpri_rechrann"
@@ -2424,7 +2424,7 @@ born = 725
 born_estimated = true
 died = 773
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "feradach_mac_segeni"
@@ -2432,7 +2432,7 @@ born = 740
 born_estimated = true
 died = 799
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "constans_locha_eirne"
@@ -2440,7 +2440,7 @@ born = 720
 born_estimated = true
 died = 778
 alive_at_start = true
-pop_kind = "monk"
+pop_kind = "clergy"
 
 [[figure]]
 key = "cathal_mac_conaill_menn"
@@ -2594,7 +2594,7 @@ sex = "m"
 house = ""
 born = 680
 born_estimated = true
-pop_kind = "monk"
+pop_kind = "clergy"
 location = "armagh"
 
 [[dead_parent]]
@@ -2765,8 +2765,8 @@ kind = "friend"
 strength = 1
 
 # Dublitir's friendship with Máel Ruain waits until Máel Ruain is a figure (Tallaght, 774).
-# Generated slots: members by role, count, pop type and sex. Students from noble families at church schools live in the monk pop (taken from
-# noble families nearby by slot filling, as fosterlings are); church stewards are in the monk pop.
+# Generated slots: members by role, count, pop type and sex. Students from noble families at church schools live in the clergy pop (taken from
+# noble families nearby by slot filling, as fosterlings are); church stewards are in the clergy pop.
 [[slot]]
 key = "ailech_court"
 location = "ailech"
@@ -2817,37 +2817,37 @@ location = "armagh"
 [[slot.member]]
 role = "lector"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "lector"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "anchorite"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 4
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 6
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "fosterling"
 count = 3
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -2856,42 +2856,42 @@ location = "clonmacnoise"
 [[slot.member]]
 role = "lector"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "lector"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "bishop"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "anchorite"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 2
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 4
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "student"
 count = 3
-pop = "monk"
+pop = "clergy"
 sex = "m"
 from_noble_families = true
 
@@ -2901,37 +2901,37 @@ location = "kildare"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "lector"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "anchorite"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "f"
 [[slot.member]]
 role = "nun"
 count = 6
-pop = "monk"
+pop = "clergy"
 sex = "f"
 [[slot.member]]
 role = "monk"
 count = 4
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 2
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "student"
 count = 2
-pop = "monk"
+pop = "clergy"
 sex = "m"
 from_noble_families = true
 
@@ -3198,47 +3198,47 @@ location = "downpatrick"
 [[slot.member]]
 role = "retainer"
 count = 6
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "champion"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "judge"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "poet"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "hostage"
 count = 2
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "fosterling"
 count = 2
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "community_woman"
 count = 3
-pop = "monk"
+pop = "clergy"
 sex = "f"
 [[slot.member]]
 role = "monk"
 count = 4
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -3247,42 +3247,42 @@ location = "raphoe"
 [[slot.member]]
 role = "retainer"
 count = 6
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "champion"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "judge"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "poet"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "hostage"
 count = 2
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "fosterling"
 count = 2
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "community_woman"
 count = 3
-pop = "monk"
+pop = "clergy"
 sex = "f"
 [[slot.member]]
 role = "monk"
 count = 2
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -3316,12 +3316,12 @@ sex = "m"
 [[slot.member]]
 role = "community_woman"
 count = 2
-pop = "monk"
+pop = "clergy"
 sex = "f"
 [[slot.member]]
 role = "monk"
 count = 3
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -3330,52 +3330,52 @@ location = "ferns"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "lector"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "anchorite"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 2
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 5
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "retainer"
 count = 6
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "judge"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "poet"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "fosterling"
 count = 2
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "community_woman"
 count = 3
-pop = "monk"
+pop = "clergy"
 sex = "f"
 
 [[slot]]
@@ -3423,22 +3423,22 @@ location = "aghaboe"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "lector"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 2
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 4
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -3447,17 +3447,17 @@ location = "seirkieran"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 4
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -3466,33 +3466,33 @@ location = "bangor"
 [[slot.member]]
 role = "lector"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "lector"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 3
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "student"
 count = 4
-pop = "monk"
+pop = "clergy"
 sex = "m"
 from_noble_families = true
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 5
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -3501,38 +3501,38 @@ location = "clonard"
 [[slot.member]]
 role = "lector"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "lector"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 2
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "student"
 count = 4
-pop = "monk"
+pop = "clergy"
 sex = "m"
 from_noble_families = true
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "steward"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 4
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -3541,22 +3541,22 @@ location = "durrow"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 2
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 5
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -3565,17 +3565,17 @@ location = "glendalough"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 2
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 4
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "craftsman"
@@ -3585,7 +3585,7 @@ sex = "m"
 [[slot.member]]
 role = "anchorite"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -3594,27 +3594,27 @@ location = "clonfert"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "lector"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 2
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 4
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "student"
 count = 3
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -3623,32 +3623,32 @@ location = "emly"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "lector"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "steward"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 2
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 5
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "student"
 count = 2
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -3657,37 +3657,37 @@ location = "lismore"
 [[slot.member]]
 role = "lector"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "lector"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 2
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "student"
 count = 4
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "bishop"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 4
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "craftsman"
@@ -3701,22 +3701,22 @@ location = "cork"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "lector"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 2
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 5
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -3725,22 +3725,22 @@ location = "movilla"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 2
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 4
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "craftsman"
@@ -3759,22 +3759,22 @@ location = "derry"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 4
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -3783,22 +3783,22 @@ location = "terryglass"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "lector"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 2
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 4
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -3807,22 +3807,22 @@ location = "birr"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "lector"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 2
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 4
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -3831,27 +3831,27 @@ location = "mayo"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 2
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 6
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "steward"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -3860,22 +3860,22 @@ location = "roscommon"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "lector"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 2
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 4
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -3884,22 +3884,22 @@ location = "devenish"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 4
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "church_servant"
@@ -3913,22 +3913,22 @@ location = "nendrum"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 4
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "craftsman"
@@ -3947,22 +3947,22 @@ location = "finglas"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "anchorite"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 4
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -3971,22 +3971,22 @@ location = "louth"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "anchorite"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 4
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -3995,32 +3995,32 @@ location = "monasterboice"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "lector"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 6
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "nun"
 count = 2
-pop = "monk"
+pop = "clergy"
 sex = "f"
 
 [[slot]]
@@ -4029,22 +4029,22 @@ location = "roscrea"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 5
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "anchorite"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -4053,17 +4053,17 @@ location = "duleek"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 5
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -4072,17 +4072,17 @@ location = "clones"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 5
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -4091,22 +4091,22 @@ location = "old_leighlin"
 [[slot.member]]
 role = "bishop"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 5
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -4115,22 +4115,22 @@ location = "scattery"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 5
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "church_servant"
@@ -4144,22 +4144,22 @@ location = "iniscealtra"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 4
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "church_servant"
@@ -4173,22 +4173,22 @@ location = "cloyne"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 5
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -4197,22 +4197,22 @@ location = "fore"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 6
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "steward"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -4221,22 +4221,22 @@ location = "drumcliff"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 5
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -4245,22 +4245,22 @@ location = "ardfert"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 5
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -4269,27 +4269,27 @@ location = "ardmore"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 4
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "anchorite"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -4298,17 +4298,17 @@ location = "lusk"
 [[slot.member]]
 role = "steward"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "lector"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 6
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "church_tenant"
@@ -4322,22 +4322,22 @@ location = "swords"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 4
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -4346,22 +4346,22 @@ location = "killeany"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 4
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "church_servant"
@@ -4375,17 +4375,17 @@ location = "mungret"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 6
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -4394,17 +4394,17 @@ location = "lorrha"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 5
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -4442,22 +4442,22 @@ location = "fahan"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 5
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "keeper_of_relics"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -4678,17 +4678,17 @@ location = "inisfallen"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 3
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "church_servant"
@@ -4702,22 +4702,22 @@ location = "slane"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 5
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "keeper_of_relics"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -4726,22 +4726,22 @@ location = "trim"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "bishop"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 4
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -4750,17 +4750,17 @@ location = "clondalkin"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 4
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -4769,17 +4769,17 @@ location = "taghmon"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 4
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -4788,17 +4788,17 @@ location = "clonenagh"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 6
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -4807,22 +4807,22 @@ location = "killeigh"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 5
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -4831,22 +4831,22 @@ location = "rahan"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "anchorite"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 4
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -4855,22 +4855,22 @@ location = "lemanaghan"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 3
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "anchorite"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "f"
 [[slot.member]]
 role = "community_woman"
 count = 2
-pop = "monk"
+pop = "clergy"
 sex = "f"
 
 [[slot]]
@@ -4879,22 +4879,22 @@ location = "connor"
 [[slot.member]]
 role = "bishop"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 4
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -4903,12 +4903,12 @@ location = "antrim"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 4
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -4917,17 +4917,17 @@ location = "saul"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 3
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "keeper_of_relics"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -4936,17 +4936,17 @@ location = "dromore"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 4
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -4979,12 +4979,12 @@ location = "cong"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 3
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -4993,12 +4993,12 @@ location = "tuam"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 3
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "craftsman"
@@ -5012,12 +5012,12 @@ location = "annaghdown"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 3
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -5026,17 +5026,17 @@ location = "kilmacduagh"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "bishop"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 3
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -5069,12 +5069,12 @@ location = "inishmurray"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 4
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "church_servant"
@@ -5088,12 +5088,12 @@ location = "skellig_michael"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 10
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -5102,17 +5102,17 @@ location = "inishbofin"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "anchorite"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 4
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "church_servant"
@@ -5126,12 +5126,12 @@ location = "tory"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 3
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "church_servant"
@@ -5145,17 +5145,17 @@ location = "dromiskin"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "keeper_of_relics"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 3
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -5164,22 +5164,22 @@ location = "dunleer"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "bishop"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 4
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -5188,12 +5188,12 @@ location = "ardstraw"
 [[slot.member]]
 role = "bishop"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 3
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -5202,12 +5202,12 @@ location = "carndonagh"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 2
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -5216,12 +5216,12 @@ location = "elphin"
 [[slot.member]]
 role = "bishop"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 3
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "craftsman"
@@ -5235,12 +5235,12 @@ location = "inchbofin"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 4
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "church_servant"
@@ -5254,17 +5254,17 @@ location = "ardagh"
 [[slot.member]]
 role = "bishop"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 3
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -5297,12 +5297,12 @@ location = "killala"
 [[slot.member]]
 role = "bishop"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 3
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -5311,17 +5311,17 @@ location = "ross_carbery"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "lector"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "student"
 count = 3
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -5330,12 +5330,12 @@ location = "ahenny"
 [[slot.member]]
 role = "monk"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 2
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -5344,17 +5344,17 @@ location = "st_mullins"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 3
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -5363,17 +5363,17 @@ location = "inchcleraun"
 [[slot.member]]
 role = "prior"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "scribe"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 6
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "church_servant"
@@ -5387,12 +5387,12 @@ location = "hare_island"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 3
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "church_servant"
@@ -5406,12 +5406,12 @@ location = "rechru"
 [[slot.member]]
 role = "scribe"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 4
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "church_servant"
@@ -5425,12 +5425,12 @@ location = "inis_patraic"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 3
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "church_servant"
@@ -5444,12 +5444,12 @@ location = "inishmacsaint"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 3
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "church_servant"
@@ -5463,12 +5463,12 @@ location = "white_island"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 3
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "church_servant"
@@ -5482,12 +5482,12 @@ location = "inishkeel"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 3
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "church_servant"
@@ -5501,12 +5501,12 @@ location = "inishkea_north"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 3
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "church_servant"
@@ -5520,12 +5520,12 @@ location = "inishglora"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 3
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "church_servant"
@@ -5539,12 +5539,12 @@ location = "church_island_valentia"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 3
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "church_servant"
@@ -5567,12 +5567,12 @@ location = "church_island_currane"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 3
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "church_servant"
@@ -5586,12 +5586,12 @@ location = "spike_island"
 [[slot.member]]
 role = "abbot"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "monk"
 count = 3
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "church_servant"
@@ -5720,7 +5720,7 @@ location = "monaincha"
 [[slot.member]]
 role = "anchorite"
 count = 2
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "church_servant"
@@ -5730,5 +5730,5 @@ sex = "m"
 [[slot.member]]
 role = "community_woman"
 count = 2
-pop = "monk"
+pop = "clergy"
 sex = "f"

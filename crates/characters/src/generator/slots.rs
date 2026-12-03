@@ -267,7 +267,7 @@ impl CharacterStore {
                     primary.push((c.id, 1000));
                 }
                 "student" => {
-                    if (kind == "noble" || (kind == "monk" && !request.noble_families_only))
+                    if (kind == "noble" || (kind == "clergy" && !request.noble_families_only))
                         && Self::within_reach(world, &request.court, &c.pop)
                     {
                         primary.push((c.id, 1000));

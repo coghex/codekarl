@@ -6,267 +6,495 @@
 # --- from glossary-group1-r3.toml
 [term.location]
 title = "location"
-text = "A single place on the map, consisting of {pop|pops} and {building|buildings}. It draws on the land around it in its {resource_radius|resource radius}."
+text = "A named place on the map that can hold {pop|pops} and {building|buildings}. An inhabited location draws on the land and water within its {resource_radius|resource radius}."
+proposed_note = "A named place on the map that can hold {pop|pops} and {building|buildings}. An inhabited location belongs to a {tag|realm} and draws on the land and water within its {resource_radius|resource radius}. An {abandoned} location has no {owner}."
 
 [term.abandoned]
 title = "abandoned"
-text = "No one lives here, or no one owns this building."
+text = "An abandoned {location} has no inhabitants. An abandoned {building} has no {owner}."
+
+[term.owner]
+title = "owner"
+text = "{building|Buildings} belong to {pop|pops} and {location|locations} to {tag|realms}. A {pop} can own {good|goods} directly or through a job, building or vehicle it owns. {abandoned|Abandoned} buildings and locations have no owner."
+
+[term.character]
+title = "character"
+text = "An individual person in the simulation."
+
+[term.ruler]
+title = "ruler"
+text = "The {character} who governs a {tag|realm}."
+
+[term.tag]
+title = "tag"
+text = "A crown or country."
+
+[term.treaty]
+title = "treaty"
+text = "An agreement between {tag|tags}. Its {terms} define their relationship and what each side owes."
+proposed = true
+
+[term.contract]
+title = "contract"
+text = "An agreement between two {pop|pops}, each bound as a whole. Its {terms} set what each owes the other and when it is due."
+proposed = true
+
+[term.terms]
+title = "terms"
+text = "What each side of a {contract} or {treaty} agrees to give, do or allow."
+proposed = true
+
+[term.political_movement]
+title = "political movement"
+text = "People within a {tag|realm} who press for a common cause, such as a change in the {law}. A {pop} may belong to several movements at once."
+proposed = true
+
+[term.law]
+title = "law"
+text = "A rule governing a {tag|realm} or its people."
+
+[term.enactment_time]
+title = "enactment time"
+text = "The time from the start of a {law} change until it takes effect."
+proposed = true
 
 [term.resource_radius]
 title = "resource radius"
-text = "The land around a {location} that it draws on. Its {usable_land|usable land} limits how large the location's farms can grow."
+text = "How far an inhabited {location} can draw on the surrounding land and water. Where two such areas overlap, the nearer location draws on the resources there."
 
 [term.county]
 title = "county"
-text = "A unit of land on the map. A county sits in a {province}. Counties have no ruler and no effect on play: they let you pick their land in one click."
+text = "A subdivision of territory within a {province}."
 
 [term.province]
 title = "province"
-text = "A province holds {county|counties} and sits in an {area}."
+text = "A subdivision of territory made up of {county|counties} within an {area}."
 
 [term.area]
 title = "area"
-text = "An area holds {province|provinces} and sits in a {region}."
+text = "A subdivision of territory made up of {province|provinces} within a {region}."
 
 [term.region]
 title = "region"
-text = "The largest unit of the map. A region holds {area|areas}."
+text = "The largest division of territory on the map, made up of {area|areas}."
 
 [term.population]
 title = "population"
-text = "The number of people living in a {location}: the {worker|workers} and {dependent|dependents} of all its {pop|pops}."
+text = "The number of people living in a {location}, counting the {worker|workers} and {dependent|dependents} of every {pop}."
 
 [term.pop]
 title = "pop"
-text = "A group of people in one {location} who share a type, a {culture} and a {religion}. A pop works, eats, is housed and grows as one."
+text = "A group of people of the same type, {culture}, and {religion} living in one {location}. Its {worker|workers} and {dependent|dependents} draw from a common store of {good|goods}."
 
 [term.peasant]
 title = "peasant"
-text = "A {pop} type: the farming families of the subsistence farms, who own and work them."
+text = "A farming family that {owner|owns} and works a {farm|subsistence farm}."
 
 [term.labourer]
 title = "labourer"
-text = "A {pop} type: people hired from the {peasant|peasants} to work {holdings} for a wage. They earn more than subsistence farmers, and so live better."
+text = "A {pop} who toils in manual labour for meagre {wage|wages}."
+
+[term.clergy]
+title = "clergy"
+text = "The {pop} type that includes both {monk|monks} and {nun|nuns}."
 
 [term.monk]
 title = "monk"
-text = "A {pop} type: the members of a monastery. Monks have no children; as they die, the monastery hires new ones from other pops of its {religion}."
+text = "A male member of the {clergy}."
+
+[term.nun]
+title = "nun"
+text = "A female member of the {clergy}."
 
 [term.noble]
 title = "nobles"
-text = "A {pop} type: the lords' households, who own the {demesne} and live on its produce and on the rent of the {housing} they own."
+text = "Lords and their households."
 
 [term.worker]
 title = "worker"
-text = "The part of a {pop} who can hold a job. The rest are its {dependent|dependents}."
+text = "An adult member of a {pop} who can hold a {jobs|job}, whether employed or unemployed."
 
 [term.dependent]
 title = "dependent"
-text = "The children, the elderly and the sick of a {pop}. They do not work, but they eat, and they are more likely to die."
+text = "The infants, children, elders and disabled adults of a {pop}. They share in the pop's {food} and cannot hold a job."
 
 [term.culture]
 title = "culture"
-text = "The people a {pop} belongs to: its language, customs and kin."
+text = "The people a {pop} belongs to, with their {language|language} and {customs}."
+
+[term.customs]
+title = "customs"
+text = "The practices a people lives by, including which animals they milk and which they eat."
+proposed_note = "The practices a people lives by, including which animals they milk and which they eat. Customs also shape which {law|laws} a people welcomes or resents and whom they favour as a {ruler}."
 
 [term.religion]
 title = "religion"
-text = "The faith of a {pop}. Only pops of a monastery's religion can become its {monk|monks}."
+text = "The faith shared by the members of a {pop}."
+proposed_note = "The faith shared by the members of a {pop}. When pops of different faiths work together, each pop's {satisfaction} depends in part on how its faith regards the other."
 
 # --- from glossary-group2-r2.toml
 [term.housing]
 title = "housing"
-text = "Where a {pop|pop's} people live. Housing comes in standards, from rough shelter upwards, and better housing makes for better lives. People beyond the room there is are {crowding|crowded} in."
+text = "Where a {pop|pop's} people live. Some {building|buildings} provide {basic_housing|basic housing}, and the surrounding land offers {makeshift_housing|makeshift shelter}. When there is too little room for everyone, housing grows {crowding|crowded}."
+proposed_note = "Where a {pop|pop's} people live. Some {building|buildings} provide {basic_housing|basic housing}, and the surrounding land offers {makeshift_housing|makeshift shelter}. {pop|Pops} seek the best housing they can afford. When there is too little room for everyone, housing grows {crowding|crowded}."
+
+[term.rent]
+title = "rent"
+text = "{good|Goods} owed each month for {housing}."
 
 [term.basic_housing]
 title = "basic housing"
-text = "A {housing} standard: a plain dwelling with a roof and walls."
+text = "A plain dwelling with a roof and walls. Some {building|buildings} provide this standard of {housing}."
 
 [term.makeshift_housing]
 title = "makeshift housing"
-text = "The lowest {housing} standard: rough shelter for people with nowhere better to live."
+text = "Rough shelter on the surrounding land for people with nowhere better to live. It is the lowest standard of {housing} and costs no {rent}."
+proposed_note = "Rough shelter on the surrounding land for people with nowhere better to live. It is the lowest standard of {housing} and costs no {rent}. It meets half as much of a {pop|pop's} need for shelter as does {basic_housing|basic housing}."
 
 [term.crowding]
 title = "crowding"
-text = "How full the {housing} is: people against room. Above 100% people are packed in, which is bad for their health."
+text = "How full the {housing} is. At 100% there is room for everyone. Above 100% people are packed in. As a {pop} grows more crowded, births become less frequent and disease spreads more readily."
+proposed_note = "How full the {housing} is. At 100% there is room for everyone. Above 100% people are packed in. As a {pop} grows more crowded, births become less frequent and disease spreads more readily. Crowding can also drive people to leave in search of room elsewhere."
+
+[term.food]
+title = "food"
+text = "Any {good} a {pop} can eat to satisfy hunger. Some foods feed more people per unit than others."
+proposed_note = "Any {good} a {pop} can eat to satisfy hunger. Some foods feed more people per unit than others. Foods also differ in the {nutrition} they provide."
+
+[term.nutrition]
+title = "nutrition"
+text = "The nourishment a {pop} gets from its {food}. Food supplies energy, measured in kilocalories, as well as {protein}, vitamins {vitamin_a|A}, {vitamin_c|C} and {vitamin_d|D}, {iron}, {iodine} and {calcium}. A pop can have enough to eat and still suffer a deficiency."
+proposed = true
+
+[term.protein]
+title = "protein"
+text = "A nutrient found in {food|foods} such as {fish}, meat, {peas_beans|peas, and beans}. Protein in childhood helps determine {height|how tall} a person grows. In adults, enough protein helps heavy work build {strength}."
+proposed = true
+
+[term.gout]
+title = "gout"
+text = "A painful affliction of the joints that hinders work. It is more common among older men. Excess {weight} and a diet rich in meat or alcohol increase the risk."
+proposed = true
+
+[term.heart_disease]
+title = "heart disease"
+text = "Heart disease and stroke are more common in old age. Excess {weight}, too much salt, and little physical labour increase the risk. Both hinder work and can cause disability or death."
+proposed = true
+
+[term.obesity]
+title = "obesity"
+text = "A condition that begins when a person weighs a quarter more than their baseline {weight}. It hinders heavy labour, makes childbirth more dangerous for the mother, and raises the risk of {heart_disease|heart disease} and {gout}."
+proposed = true
+
+[term.bladder_stones]
+title = "bladder stones"
+text = "Hard deposits that form in the bladder. Infants and children are more likely to develop them when they lack both {calcium} and {protein}. Severe cases can cause disability or death."
+proposed = true
+
+[term.calcium]
+title = "calcium"
+text = "A mineral found in milk, cheese and {freshwater_fish}. Children who lack both calcium and {vitamin_d} can develop {rickets}, which can make childbirth more dangerous later in life. Children who lack both calcium and {protein} are more likely to develop {bladder_stones|bladder stones}."
+proposed = true
+
+[term.iodine]
+title = "iodine"
+text = "A mineral found in {seaweed}, {sea_salt|sea salt}, {white_fish|white fish} and {shellfish}. Nursing mothers need more of it. If a mother is short of iodine at childbirth, her baby is more likely to be stillborn or born with a disability."
+proposed = true
+
+[term.seaweed]
+title = "seaweed"
+text = "A {food} gathered along the shore and dried for storage. It is rich in {iodine}."
+proposed = true
+
+[term.sea_salt]
+title = "sea salt"
+text = "Salt obtained from seawater. Used to preserve {food} and as a source of {iodine}."
+proposed = true
+
+[term.rickets]
+title = "rickets"
+text = "A condition infants and children can develop when both {vitamin_d|vitamin D} and {calcium} are scarce. In girls, it can leave lasting changes to the pelvis that later increase the risk of stillbirth and of dying in childbirth."
+proposed = true
+
+[term.anaemia]
+title = "anaemia"
+text = "A condition that can follow a shortage of {iron}. It reduces a person's ability to work and makes childbirth more dangerous for the mother."
+proposed = true
+
+[term.iron]
+title = "iron"
+text = "A mineral found in {peas_beans}, {oats}, {barley} and {beef}. Women of childbearing age need more of it. Too little iron can cause {anaemia}, reducing a person's ability to work and increasing a mother's risk of dying in childbirth."
+proposed = true
+
+[term.vitamin_a]
+title = "vitamin A"
+text = "{vegetables|Vegetables}, {butter}, and {eels} are among the {food|foods} that supply vitamin A. A shortage makes measles, pneumonia, influenza, tuberculosis, dysentery, and smallpox more likely to prove fatal."
+proposed = true
+
+[term.scurvy]
+title = "scurvy"
+text = "A disease brought on by a lack of {vitamin_c|vitamin C}. Those who suffer from it can do only half their usual work and may die. They can recover when their diet supplies enough vitamin C again."
+proposed = true
+
+[term.vitamin_c]
+title = "vitamin C"
+text = "{vegetables|Vegetables}, {apples}, and {peas_beans|pulses} are among the {food|foods} that supply vitamin C. A shortage can bring on {scurvy}. It also makes pneumonia, influenza, and wounds more likely to prove fatal, and puts mothers at greater risk in childbirth."
+proposed = true
+
+[term.vitamin_d]
+title = "vitamin D"
+text = "The body makes vitamin D in sunlight and also draws it from {food|foods} such as {oily_fish|oily fish} and {eels}. At higher latitudes, the winter sun may be too weak to supply it. When both vitamin D and {calcium} are scarce, infants and children may develop {rickets}. Pneumonia, influenza, tuberculosis, and measles are also more likely to prove fatal."
+proposed = true
 
 [term.food_days]
 title = "food days"
-text = "How many days a {pop|pop's} stored food would last at the rate it eats now."
+text = "How many whole days a {pop} could feed everyone from its stored {food}."
+
+[term.food_for_the_year]
+title = "food for the year"
+text = "How much of the coming year's food needs a {pop} expects to meet. It counts both {food} already in store and food expected over the next twelve months."
+proposed = true
 
 [term.needs]
 title = "needs"
-text = "What a {pop} consumes, in three tiers: {necessities}, {niceties} and {luxuries}. Each good meets some of each tier. Each tier runs from 0% to 100% and changes slowly."
+text = "A {pop|pop's} {necessities}, {niceties}, and {luxuries}. Different {good|goods} meet different needs. Each tier is measured from 0% to 100% and changes gradually as goods are consumed."
 
 [term.necessities]
 title = "necessities"
-text = "The first tier of {needs}: what a {pop} must have to live. When necessities fall low, births collapse and deaths rise."
+text = "The most basic {needs} of a {pop}. When too few are met, fewer children are born, and infants are more likely to die of abandonment."
 
 [term.niceties]
 title = "niceties"
-text = "The second tier of {needs}: comforts beyond what a {pop} must have. They make life better and raise {satisfaction}."
+text = "Comforts beyond the {necessities} of life. A {pop|pop's} {satisfaction} rises when it enjoys more niceties than it expects, and falls when it has fewer."
 
 [term.luxuries]
 title = "luxuries"
-text = "The third tier of {needs}: fine things. They make life better and raise {satisfaction}."
+text = "Fine things that meet the highest tier of a {pop|pop's} {needs}. When a pop enjoys more luxuries than it expects, its {satisfaction} rises."
+proposed_note = "Fine things that meet the highest tier of a {pop|pop's} {needs}. When a pop enjoys more luxuries than it expects, its {satisfaction} rises. Luxuries also count towards {social_status|social status} amongst {noble|nobles} and {peasant|peasants}. A pop that enjoys more luxuries is more willing to try unfamiliar {good|goods}."
+
+[term.social_status]
+title = "social status"
+text = "A {pop|pop's} rank amongst others of its type. What brings status depends on its {culture}. {cattle|Cattle}, {horses}, land, and {luxuries} may all count. A pop whose status falls short of its expectations grows less {satisfaction|satisfied}."
+proposed = true
 
 [term.satisfaction]
 title = "satisfaction"
-text = "How content a {pop} is, set by how its {needs} compare with what its type expects. It changes slowly."
+text = "How content a {pop} is. Each month it moves towards a level set by how well its {needs} are met compared with what it expects. Worn {clothing} lowers that level."
+proposed_note = "How content a {pop} is. Each month it moves towards a level set by how well its {needs} are met compared with what it expects. Worn {clothing} lowers that level. A {popularity|popular} {ruler} raises satisfaction, while ill feeling between {culture|cultures} or {religion|faiths} can lower it when their people work together."
 
 [term.building_land]
 title = "building land"
-text = "The land a {location} has for {building|buildings}. Every building level takes some. When it is full, nothing more can be built until a building is torn down."
+text = "The land a {location} has for {building|buildings}. Each building takes up room equal to its footprint. Only prepared ground counts, up to the limit set by terrain and development."
+proposed_note = "The land a {location} has for {building|buildings}. Each building takes up room equal to its footprint. Only prepared ground counts, up to the limit set by terrain and development. Workers can clear more ground for building. Clearing {pasture} takes less time than clearing {bog}."
+
+[term.bog]
+title = "bog"
+text = "Peaty wetland where {cattle} graze and {farm|subsistence farms} cut {peat} for fuel. Crops yield little here. Bog is slow to cross and offers little {building_land|building land} or {makeshift_housing|natural shelter}."
+
+[term.marsh]
+title = "marsh"
+text = "Wet ground where {cattle} graze. Fields can yield {oats} and {barley}, though harvests are modest. Marsh is slow to cross and offers little {building_land|building land} or {makeshift_housing|natural shelter}."
+
+[term.mountain]
+title = "mountain"
+text = "High ground where {sheep} graze and crops yield little. Caves offer {makeshift_housing|natural shelter}, but there is little {building_land|land fit for building}."
+
+[term.pasture]
+title = "pasture"
+text = "Open grassland where {cattle}, {sheep} and {horses} graze. Fields here give good yields of crops such as {oats} and {barley}. Pasture is easy to cross and offers ample {building_land|building land} and some {makeshift_housing|natural shelter}."
 
 [term.usable_land]
 title = "usable land"
-text = "The land in a {resource_radius|resource radius} that can be farmed. It limits how large a {location|location's} farms can grow."
+text = "Land with some fertility within a {location}'s {resource_radius|resource radius}. Poor soil and rich soil both count towards its area, but richer soil can support more fields."
 
 [term.storage]
 title = "storage"
-text = "Room to keep goods, measured by volume. {pop|Pops} and {building|buildings} each have their own stores; a {location|location's} storage is all of them together."
+text = "Room to keep {good|goods}, measured by volume. Each {pop} and {building} has its own store, with a limit on how much of each good it can hold. A {location}'s storage is the sum of its stores."
+proposed_note = "Room to keep {good|goods}. Each {pop} and {building} has its own store, with limits on both the weight and the volume it can hold. Each good also has its own limit. A {location}'s storage is the sum of its stores."
 
 [term.overflow]
 title = "overflow"
-text = "{good|Goods} that arrive when there is no room left to store them. They are lost."
+text = "{good|Goods} left over when a {storage|store} cannot take the whole delivery. Other stores in the {location} may take the surplus. Whatever finds no room is lost."
 
 [term.good]
 title = "goods"
-text = "Things that are made, kept, traded and used up. Each good has a {price} where it is traded, and meets some of a {pop|pop's} {needs}."
+text = "Things that can be produced, kept and traded. Each good has a {price} where it is traded. Some goods meet a {pop|pop's} {needs}. Others are used in work."
+proposed_note = "Things that can be produced, kept and traded. Each good has a {price} where it is traded. Some goods meet a {pop|pop's} {needs}. Others are used in work. The market groups goods by category, such as grain, livestock or fuel."
 
 # --- from glossary-group3-r1.toml
 [term.price]
 title = "price"
-text = "What a {good} is worth at a {location} now. It rises when more is wanted than offered, and falls when more is offered than wanted."
+text = "What one unit of a {good} is worth at a {location}. Each day its price moves towards a value set by its {base_price|base price} and local {buy_orders|buy} and {sell_orders|sell orders}."
 
 [term.base_price]
 title = "base price"
-text = "The usual worth of a {good}, around which its {price} moves."
+text = "The fixed reference value of a {good|good}. Its local {price} can rise above or fall below that value as buy and sell orders change."
 
 [term.buy_orders]
 title = "buy orders"
-text = "How much of a {good} the {pop|pops} and {building|buildings} of a {location} want to buy."
+text = "How much of a {good} the {pop|pops} at a {location} want and can afford to buy that day. Buy orders and {sell_orders|sell orders} together help set the local {price}."
 
 [term.sell_orders]
 title = "sell orders"
-text = "How much of a {good} the {pop|pops} and {building|buildings} of a {location} want to sell."
+text = "How much of a {good} the {pop|pops} and {building|buildings} at a {location} have to spare and offer for sale that day. Sell orders and {buy_orders|buy orders} together help set the local {price}."
 
 [term.value]
 title = "value"
-text = "Worth at local {price|prices}, so that different {good|goods} can be added up and compared."
+text = "The worth of a quantity of {good|goods} at local {price|prices}. For each good, multiply the number of units by its price, then add the amounts together."
 
 [term.produced]
 title = "produced"
-text = "The {good|goods} made at a {location} last month, as {value} at local prices."
+text = "The {value} of all {good|goods} made at a {location} last month, at local {price|prices} when the month closed."
 
 [term.consumed]
 title = "consumed"
-text = "The {good|goods} used up at a {location} last month, by its {pop|pops} and as the inputs of its {building|buildings}, as {value} at local prices."
+text = "The {value} of the {good|goods} a {location}'s {pop|pops} used up last month, at local {price|prices} when the month closed."
+proposed_note = "The {value} of the {good|goods} a {location}'s {pop|pops} used up last month and the goods its {building|buildings} used as inputs, at local {price|prices} when the month closed."
 
 [term.building]
 title = "building"
-text = "A place of work in a {location}, owned by {pop|pops}. It has {level|levels}, {position|positions} for workers and a store."
+text = "A structure in a {location}. Its footprint is the area of {building_land|building land} it occupies, measured in square metres. It has {level|levels} and a {storage|store} for {good|goods}. Some buildings provide positions for {worker|workers}. An {abandoned} building has no {owner}."
+proposed_note = "A structure in a {location}. Its footprint is the area of {building_land|building land} it occupies, measured in square metres. It has {level|levels} and a {storage|store} for {good|goods}. Some buildings provide positions for {worker|workers}. It belongs to one {pop} unless it is {abandoned}, in which case it has no {owner}."
 
 [term.farm]
-title = "farm"
-text = "A {building} where families work the land for themselves, growing crops and keeping animals."
+title = "subsistence farm"
+text = "A {building} where {peasant} families work for their own subsistence. They grow crops, keep animals, and draw on the coast, woods or bogs for what else they need."
 
-[term.holdings]
-title = "holdings"
-text = "A {building}: land worked for its owners by hired {worker|workers}."
+[term.grain_farm]
+title = "farm"
+text = "A {building} that specialises in grain."
+proposed = true
+
+[term.monastery]
+title = "monastery"
+text = "A religious {building} where {monk|monks} live and work, aided by hired {labourer|labourers} on the estate."
 
 [term.nunnery]
 title = "nunnery"
-text = "A religious {building} where an abbess and nuns work alongside hired {worker|workers}."
+text = "A religious {building} where {nun|nuns} live and work under an {abbess}, aided by hired {labourer|labourers} on the estate."
 
 [term.demesne]
 title = "demesne"
-text = "A {building}: the lord's own land, worked for its owners by hired {worker|workers}. Its owners are {noble|nobles}; one noble covers ten workers."
+text = "A {noble|noble} household's own estate, worked by hired {labourer|labourers}."
 
 [term.storehouse]
 title = "storehouse"
-text = "A {building} that keeps goods for its owners in a common store."
+text = "A {building} where {good|goods} are held for later use. Each {pop} may draw on its own account. Goods held in common are kept on a separate account."
+proposed_note = "A {building} where {good|goods} are held for later use. Each {pop} may draw on its own account. Goods held in common are kept on a separate account. A public granary is a storehouse owned by {labourer|labourers} that takes deposits from anyone."
 
 [term.method]
 title = "method"
-text = "How a {building} works: what it uses and what it makes. Each {level} of a building works by one method."
+text = "The way a producing {level} of a {building} does its work. A method determines which {worker|workers} it calls for, and which {good|goods} it uses and produces."
+
+[term.capacity_unit]
+title = "capacity unit"
+text = "A measure of the room a {building} has for {method|production methods}. One {level} of {mixed_farming|mixed farming} takes five units, and one level of {cattle_herding|cattle herding} takes one."
 
 [term.level]
 title = "level"
-text = "A step in a {building|building's} size. Each level adds {position|positions}, output and room."
+text = "In a producing {building}, each level is assigned a {method|production method}. Some methods use more of the building's {capacity_unit|capacity} per level than others. In a {storehouse}, each level adds room for a particular kind of {good|goods}."
 
 [term.wage]
 title = "wage"
-text = "What a {building} pays each of its workers, in {good|goods}. Higher wages draw workers from lower-paid work."
+text = "What a {worker} earns for their labour, paid in {good|goods}. A producing {building} sets a monthly wage for each {jobs|job}. A worker may leave for better pay elsewhere."
 
 [term.position]
 title = "position"
-text = "A job in a {building}. Filled positions are worked; open ones wait for workers."
+tooltip_only = true
+text = "{jobs|Jobs} in a {building}, both filled and open."
 
 [term.jobs]
 title = "jobs"
-text = "How many of a {pop|pop's} {worker|workers} hold a {position}. The rest are unemployed."
+text = "The positions held by a {pop|pop's} {worker|workers}. The jobs bar shows how many of its workers are employed."
 
 [term.herd]
 title = "herd"
-text = "The animals of one kind that a {building} keeps. A herd grows towards the most its land can feed."
+text = "The animals of one kind that a {building} keeps. The size of herd it can support depends on the land and the {worker|workers} tending the animals."
+proposed_note = "The animals of one kind that a {building} keeps. The size of herd it can support depends on the land and the {worker|workers} tending the animals. {cattle|Cattle} and {horses} can also contribute to their {owner|owner's} {social_status|social status}."
 
 # --- from glossary-group4-r1.toml
 [term.map_mode]
 title = "map mode"
-text = "A way of colouring the map to show one kind of information. With no map mode on, the map shows the land itself."
+text = "A way of colouring the map to show one feature at a time. The land may be coloured by {elevation_map|elevation} or {fertility_map|fertility}, and each {location} by its {stockpile_map|stockpile} or {yield_map|yield}. With no mode selected, the map shows the land itself."
+proposed_note = "A way of colouring the map to show one feature at a time. The land may be coloured by {elevation_map|elevation} or {fertility_map|fertility}, and each {location} by its {stockpile_map|stockpile}, {yield_map|yield} or {crowding}. The {political_map|political map} gives each {tag} a colour of its own. With no mode selected, the map shows the land itself."
+
+[term.political_map]
+title = "political map"
+text = "A {map_mode|map mode} that gives each {tag} a colour of its own."
+proposed = true
 
 [term.stockpile_map]
 title = "stockpile map"
-text = "A {map_mode|map mode}: each {location} is coloured from red to green by how full its {storage} is."
+text = "A {map_mode|map mode} showing how full each {location}'s stores are. Empty stores are red, half-full stores are yellow, and full stores are green. A location with no {storage} is left uncoloured."
 
 [term.yield_map]
 title = "yield map"
-text = "A {map_mode|map mode}: each {location} is coloured from red to green by its yearly yield, against the other locations."
+text = "A {map_mode|map mode} showing how much {food} each {location} could produce in a year if every {jobs|job} were filled. Colours run from red for the lowest yield, through yellow, to green for the highest."
+proposed_note = "A {map_mode|map mode} showing how much {food} each {location} could produce in a year if every {jobs|job} were filled. Colours run from red for the lowest yield, through yellow, to green for the highest. Meat from butcher shops counts towards the yearly yield."
 
 [term.elevation_map]
 title = "elevation map"
-text = "A {map_mode|map mode}: the land is shaded from black to white by its height."
+text = "A {map_mode|map mode} that shows the height of the land above sea level. Low ground is dark, and higher ground is lighter."
 
 [term.fertility_map]
-title = "fertility"
-text = "A {map_mode|map mode}: the land is shaded from black to green by its fertility."
+title = "fertility map"
+text = "A {map_mode|map mode} that shows the fertility of the land. Barren ground is black, and more fertile ground is brighter green. Glaciers appear in shades of grey."
 
 [term.date]
 title = "date"
-text = "The day and hour in the game. Time runs while the game is not paused, as fast as its {speed} sets."
+text = "The day and hour in the game. Time follows the Julian calendar and advances one hour at a time at the selected {speed}."
 
 [term.speed]
 title = "speed"
-text = "How fast game time runs, from 1, the slowest, to 5, the fastest. Pausing stops time."
+text = "How quickly game time passes. At the slowest speed, one hour passes each second. At the fastest, a week passes each second. Pausing stops time."
 
 # --- from glossary-group5-r1.toml
 [term.oats]
 title = "oats"
-text = "A grain, eaten as porridge and bread."
+text = "A grain harvested in September, eaten as porridge or baked into bread."
+proposed_note = "A grain harvested in September, eaten as porridge or baked into bread. Oats are a source of {iron}."
 
 [term.barley]
 title = "barley"
-text = "A grain, eaten as bread and brewed into {ale}."
+text = "A grain harvested in September, used to make bread and {ale}."
 
 [term.peas_beans]
 title = "peas and beans"
-text = "Pulses, dried and eaten in pottage."
+text = "Pulses, dried and eaten in pottage. They ease hunger and meet a {pop}'s {necessities|basic food needs}."
+proposed_note = "Pulses, dried and eaten in pottage. They ease hunger and meet a {pop}'s {necessities|basic food needs}. They also provide {iron} and {vitamin_c|vitamin C}."
 
 [term.vegetables]
 title = "vegetables"
-text = "Garden produce, eaten fresh or in pottage."
+text = "Garden produce, eaten fresh or in pottage. The harvest runs from July through October."
+proposed_note = "Garden produce, eaten fresh or in pottage. The harvest runs from July through October. Vegetables provide {vitamin_a|vitamins A} and {vitamin_c|C}."
 
 [term.apples]
 title = "apples"
-text = "A fruit, eaten fresh or kept through the winter."
+text = "A fruit harvested from August through November. It can be eaten fresh or kept in storage."
 
 [term.cow_milk]
 title = "cow milk"
-text = "Milk from cattle, measured in gallons."
+text = "Milk from {cattle}, measured in gallons. {milking|Milking} yields the most in June and July."
 
 [term.sheep_milk]
 title = "sheep milk"
-text = "Milk from sheep, measured in gallons."
+text = "Milk from {sheep}, measured in gallons. {milking|Milking} yields the most in May and June."
+proposed_note = "Milk from {sheep}, measured in gallons. {milking|Milking} yields the most in May and June. It can be made into {sheep_cheese|cheese}, and a gallon yields more {butter} than a gallon of {cow_milk|cow milk}."
+
+[term.butter]
+title = "butter"
+text = "Churned from milk."
+proposed = true
+
+[term.buttermilk]
+title = "buttermilk"
+text = "The liquid left after churning {butter}."
+proposed = true
+
+[term.sheep_cheese]
+title = "sheep cheese"
+text = "Cheese made from {sheep_milk|sheep milk} and salt. It is rich in {calcium}."
+proposed = true
 
 [term.beef]
 title = "beef"
@@ -282,11 +510,58 @@ text = "The meat of {sheep}."
 
 [term.fish]
 title = "fish"
-text = "Fish caught at sea or in rivers and lakes."
+text = "A {food} caught at sea and kept dried or salted."
+proposed_note = "A group of {food|foods} gathered from the sea and inland waters. It includes {white_fish}, {oily_fish}, {salmon}, {eels}, {freshwater_fish} and {shellfish}."
+
+[term.white_fish]
+title = "white fish"
+text = "Lean sea {fish} such as cod, ling, and hake. They are kept dried or salted and provide {iodine}."
+proposed = true
+
+[term.oily_fish]
+title = "oily fish"
+text = "Sea {fish} such as herring, sprat, and mackerel, caught in summer and autumn and kept salted. They are rich in {vitamin_d|vitamin D}."
+proposed = true
+
+[term.salmon]
+title = "salmon"
+text = "A {fish} caught in rivers and lakes during the salmon runs, then salted or smoked."
+proposed = true
+
+[term.eels]
+title = "eels"
+text = "Long, slender {fish} caught in rivers and lakes, especially during the autumn run. They are smoked for keeping and supply vitamins {vitamin_a|A} and {vitamin_d|D}."
+proposed = true
+
+[term.freshwater_fish]
+title = "freshwater fish"
+text = "{fish|Fish} such as trout, pike and bream, caught in rivers, lakes and ponds. They are kept dried and provide {calcium}."
+proposed = true
+
+[term.shellfish]
+title = "shellfish"
+text = "Mussels, oysters, limpets, and periwinkles gathered along the shore. They are gathered year-round, chiefly in winter, and provide {iodine}."
+proposed = true
 
 [term.seabirds]
 title = "seabirds"
-text = "Wild seabirds and their eggs, taken from cliffs and islands."
+text = "Wild seabirds and their eggs, taken for {food} along the coast from May to July."
+proposed_note = "Wild birds taken on sea cliffs and islands for their {bird_game|meat} and {feathers}. Their {seabird_eggs|eggs} are gathered in May and June."
+
+[term.bird_game]
+title = "bird game"
+text = "Meat from wild birds."
+proposed = true
+
+[term.feathers]
+title = "feathers"
+text = "Plumage used to stuff bedding."
+proposed = true
+
+[term.seabird_eggs]
+title = "seabird eggs"
+text = "Eggs gathered for {food} from {seabirds} on sea cliffs and islands in May and June."
+proposed = true
 
 [term.ale]
 title = "ale"
@@ -302,270 +577,338 @@ text = "A drink made from grapes."
 
 [term.honey]
 title = "honey"
-text = "Made by bees; eaten, and brewed into {mead}."
+text = "A sweet {food} made by bees and gathered in August and September."
+proposed_note = "A sweet {food} made by bees and gathered in August and September. It can be brewed into {mead}."
 
 [term.herbs]
 title = "herbs"
-text = "Plants grown for flavour and for healing."
+text = "Plants grown for flavour by monks and nuns. Dried herbs count toward a {pop|pop's} {niceties} and {luxuries}."
+proposed_note = "Plants grown for flavour by monks and nuns. They grow herbs alongside {vegetables} in their gardens. Dried herbs count toward a {pop|pop's} {niceties} and {luxuries}."
 
 [term.wool]
 title = "wool"
-text = "The fleece of {sheep}, spun and woven into cloth."
+text = "The fleece of {sheep}, {shearing|shorn} in June and used to make {clothing}."
 
 [term.beeswax]
 title = "beeswax"
-text = "Wax from the hive, made into candles."
+text = "Wax made by bees and used for candles."
 
 [term.hides]
 title = "hides"
-text = "The skins of animals, tanned into leather."
+text = "Dried animal skins used for {clothing} and stretched over the wooden frames of {currach|currachs}."
+proposed_note = "Dried animal skins used for {clothing} and stretched over the wooden frames of {currach|currachs}. They can also be tanned into {leather}."
+
+[term.clothing]
+title = "clothing"
+text = "{wool|Wool}, {linen}, and {hides} supply a {pop|pop's} need for clothing. As clothing wears out, {satisfaction} falls and the cold grows more dangerous."
+
+[term.currach]
+title = "currach"
+text = "A boat made of {hides} stretched over a wooden frame."
+
+[term.leather]
+title = "leather"
+text = "A material made by tanning {hides}."
+proposed = true
 
 [term.linen]
 title = "linen"
-text = "Cloth made from flax, produced by subsistence farms."
+text = "Cloth made from flax. {farm|Subsistence farms} and {nunnery|nunneries} produce it in October and November. It supplies {clothing} and fabric for {covered_wagon|covered wagons} and barges."
+proposed_note = "Cloth made from flax. {farm|Subsistence farms} and {nunnery|nunneries} produce it in October and November. It supplies {clothing} and fabric for {covered_wagon|covered wagons} and barges. Like {hemp}, it can also supply cordage for fishing nets and lines."
 
 [term.hemp]
 title = "hemp"
-text = "Plant fibre made into rope and cloth, produced by subsistence farms."
+text = "Plant fibre harvested on {farm|subsistence farms} in September. It supplies fabric for {covered_wagon|covered wagons} and barges."
+proposed_note = "Plant fibre harvested on {farm|subsistence farms} in September. It supplies fabric for {covered_wagon|covered wagons} and barges. Like {linen}, it can also supply cordage for fishing nets and lines."
 
 [term.hardwood]
 title = "raw hardwood"
-text = "Loads of wood cut in a farm's wood focus, used as fuel."
+text = "Timber cut from forests. Used as fuel."
 
 [term.peat]
 title = "peat"
-text = "Turf cut from bogs by a farm, stacked for fuel."
+text = "Turf cut from {bog|bogs}. Used as fuel."
 
 [term.cattle]
 title = "cattle"
-text = "Live cattle, kept for milk, meat and hides."
+text = "Live cattle, kept for {cow_milk|milk}, {beef|meat} and {hides}."
 
 [term.pigs]
 title = "pigs"
-text = "Live pigs, kept for meat."
+text = "Live pigs, kept for {pork|meat}."
 
 [term.sheep]
 title = "sheep"
-text = "Live sheep, kept for wool, milk and meat."
+text = "Live sheep, kept for {wool}, {sheep_milk|milk}, and {mutton|meat}."
 
 [term.mixed_farming]
 title = "mixed farming"
-text = "A farming {method} that grows a mixture of crops."
+tooltip_only = true
+text = "{peasant|Peasants} grow food and fibre crops together on one {level} of a {farm|subsistence farm}."
 
 [term.wood_focus]
 title = "wood focus"
-text = "A farm {method} cutting {hardwood} from nearby forest."
+tooltip_only = true
+text = "{peasant|Peasants} on a {farm|subsistence farm} fell trees in nearby forests for fuel. The {hardwood|hardwood} comes in from November through February."
 
 [term.turf_cutting]
 title = "turf cutting"
-text = "A farm {method} cutting {peat} from nearby bog."
-
-[term.monastic_farming]
-title = "monastic farming"
-text = "A farming {method} for a monastery's {holdings}, worked by hired {worker|workers}."
+tooltip_only = true
+text = "{peasant|Peasants} on a {farm|subsistence farm} cut {peat} from nearby {bog|bogs} for fuel. The peat comes in during August and September."
 
 [term.nunnery_farming]
 title = "nunnery farming"
-text = "A farming {method} for a {nunnery}, producing linen as well as crops, herd goods, ale and mead."
+tooltip_only = true
+text = "{field_hands|Field hands} tend the {nunnery}'s land under the {abbess}'s direction. The {nun|nuns} tend gardens, keep bees, brew {ale} and {mead}, and make {linen}."
 
 [term.demesne_farming]
 title = "demesne farming"
-text = "A farming {method} for a lord's {demesne}, growing grain and other goods for his table."
+tooltip_only = true
+text = "A farming {method} on the {demesne}. {field_hands|Field hands} tend the crops, a {beekeeper} gathers {honey}, and a {brewer} makes {ale} and {mead} for the lord's table."
+
+[term.monastic_farming]
+title = "monastic farming"
+tooltip_only = true
+text = "{field_hands|Field hands} tend to the {monastery}'s land under the {prior}'s direction. {monk|Monks} tend gardens, keep bees, and brew under various {method|methods}."
 
 [term.monastic_fishing]
 title = "monastic fishing"
-text = "A fishing {method} for a monastery's {holdings}."
+tooltip_only = true
+text = "{fishermen|Fishermen} catch {fish} and take {seabirds} along the coast. {monk|Monks} tend the {monastery}'s garden, growing {vegetables} and {herbs}."
 
 [term.coastal_subsistence]
 title = "coastal subsistence"
-text = "A farming {method} for land by the sea: crops and animals, with fishing."
+tooltip_only = true
+text = "A {farm} {method} for living off the coast. {peasant|Peasants} catch {fish} and take {seabirds} and their eggs."
 
 [term.ulaid]
+tooltip_only = true
 title = "Ulaid"
 text = "A {culture} of the Irish culture group."
 
 [term.cruthin]
+tooltip_only = true
 title = "Cruthin"
 text = "A {culture} of the Irish culture group."
 
 [term.northern_ui_neill]
+tooltip_only = true
 title = "Northern Uí Néill"
 text = "A {culture} of the Irish culture group."
 
 [term.airgialla]
+tooltip_only = true
 title = "Airgíalla"
-text = "A {culture} of the Irish culture group."
+text = "A Gaelic {culture} found at Ard Mhacha (Armagh) in 768. Its language is Old Irish."
 
 [term.mide_brega]
+tooltip_only = true
 title = "Mide and Brega"
 text = "A {culture} of the Irish culture group."
 
 [term.laigin]
+tooltip_only = true
 title = "Laigin"
 text = "A {culture} of the Irish culture group."
 
 [term.mumu]
+tooltip_only = true
 title = "Mumu"
 text = "A {culture} of the Irish culture group."
 
 [term.connachta]
+tooltip_only = true
 title = "Connachta"
 text = "A {culture} of the Irish culture group."
 
 [term.dal_riatan]
+tooltip_only = true
 title = "Dál Riatan"
 text = "A {culture} of the Irish culture group."
 
 [term.northumbrian]
+tooltip_only = true
 title = "Northumbrian"
 text = "A {culture} of the English culture group."
 
 [term.mercian]
+tooltip_only = true
 title = "Mercian"
 text = "A {culture} of the English culture group."
 
 [term.east_anglian]
+tooltip_only = true
 title = "East Anglian"
 text = "A {culture} of the English culture group."
 
 [term.west_saxon]
+tooltip_only = true
 title = "West Saxon"
 text = "A {culture} of the English culture group."
 
 [term.east_saxon]
+tooltip_only = true
 title = "East Saxon"
 text = "A {culture} of the English culture group."
 
 [term.south_saxon]
+tooltip_only = true
 title = "South Saxon"
 text = "A {culture} of the English culture group."
 
 [term.kentish]
+tooltip_only = true
 title = "Kentish"
 text = "A {culture} of the English culture group."
 
 [term.north_welsh]
+tooltip_only = true
 title = "North Welsh"
 text = "A {culture} of the Brittonic culture group."
 
 [term.south_welsh]
+tooltip_only = true
 title = "South Welsh"
 text = "A {culture} of the Brittonic culture group."
 
 [term.cumbric]
+tooltip_only = true
 title = "Cumbric"
 text = "A {culture} of the Brittonic culture group."
 
 [term.cornish]
+tooltip_only = true
 title = "Cornish"
 text = "A {culture} of the Brittonic culture group."
 
 [term.pictish]
+tooltip_only = true
 title = "Pictish"
 text = "A {culture} of the Pictish culture group."
 
 [term.christianity]
+tooltip_only = true
 title = "Christianity"
 text = "The Christian faith, a {religion}."
 
 [term.irish_paganism]
+tooltip_only = true
 title = "Irish paganism"
 text = "The old {religion} of the Irish."
 
 [term.norse_paganism]
+tooltip_only = true
 title = "Norse paganism"
 text = "The old {religion} of the Norse."
 
 [term.anglo_saxon_paganism]
+tooltip_only = true
 title = "Anglo-Saxon paganism"
 text = "The old {religion} of the Anglo-Saxons."
 
+[term.covered_wagon]
+title = "covered wagon"
+text = "A wagon drawn by one {horses|horse} to carry {good|goods} over land."
+
 [term.horses]
 title = "horses"
-text = "Live horses, bred at the nobles' demesne."
+text = "Live horses, bred on {noble|noble} {demesne|demesnes}. They graze on {pasture} and draw {covered_wagon|covered wagons}."
 
 [term.temperature]
 title = "temperature"
-text = "The current air temperature and the expected temperature for this month."
+text = "How warm or cold the air is at a {location}, in degrees Celsius. The location panel shows the current temperature alongside the average expected there for the month."
 
 [term.wind]
 title = "wind"
-text = "The current wind speed and direction."
+text = "The speed of the wind at a {location}, in knots, and the direction it blows from. A west wind blows from west to east."
 
 
 [term.peasant_labour]
 title = "peasant labour"
-text = "A peasant labour job."
+text = "The work {peasant|peasants} perform on a {farm|subsistence farm}, from tending crops and livestock to fishing, felling timber, and cutting turf."
 
 [term.steward]
 title = "steward"
-text = "A steward job."
+text = "One who oversees the work of a {demesne} on behalf of its lord."
 
 [term.field_hands]
 title = "field hands"
-text = "A field hands job."
+text = "{labourer|Labourers} hired to tend and harvest crops."
 
 [term.milkers]
 title = "milkers"
-text = "A milkers job."
+text = "{labourer|Labourers} hired to milk {herd} animals."
 
 [term.herder]
 title = "herder"
-text = "A herder job."
+text = "A {labourer} hired to tend a {herd}."
 
 [term.butcher]
 title = "butcher"
-text = "A butcher job."
+text = "A worker who slaughters {cattle}, {pigs} and {sheep} for meat. Cattle also yield {hides}."
 
 [term.beekeeper]
 title = "beekeeper"
-text = "A beekeeper job."
+text = "A worker who tends beehives and gathers {honey}."
 
 [term.brewer]
 title = "brewer"
-text = "A brewer job."
+text = "A worker who brews {ale} and {mead}."
+
+[term.abbess]
+title = "abbess"
+text = "The head of a {nunnery}."
 
 [term.prior]
 title = "prior"
-text = "A prior job."
+text = "A {monk} who oversees work on a {monastery}'s estate."
 
 [term.monks]
 title = "monks"
-text = "A monks job."
+text = "{monk|Monks} who tend the {monastery}'s gardens, keep bees, and brew under the {prior}'s direction."
 
 [term.fishermen]
 title = "fishermen"
-text = "A fishermen job."
+text = "{labourer|Labourers} hired by a {monastery} to catch {fish} and take {seabirds}."
+proposed_note = "{labourer|Labourers} hired by a {monastery} or a {demesne} to catch {fish} at sea or in inland waters."
 
 [term.keepers]
 title = "keepers"
-text = "A keepers job."
+text = "{worker|Workers} who tend the {good|goods} held in a {storehouse}."
+proposed_note = "{worker|Workers} who tend stored {good|goods}. In a barn or granary, the {owner} pays their {wage|wages} from personal stores. Any unpaid wages become a debt to the keepers' {pop}."
 
 
 [term.cattle_herding]
 title = "cattle herding"
-text = "A {method} that gives {cattle} grazing room."
+tooltip_only = true
+text = "A {method} that gives {cattle} grazing room on {pasture}, {marsh}, or {bog}. The size of the {herd} it can support depends on the land and the workers tending it."
 
 [term.sheep_herding]
 title = "sheep herding"
-text = "A {method} that gives {sheep} grazing room."
+tooltip_only = true
+text = "A {method|production method} in which {sheep} graze on {pasture} or in the {mountain|mountains}."
 
 [term.pig_keeping]
 title = "pig keeping"
-text = "A {method} that gives {pigs} room in the forest."
+tooltip_only = true
+text = "A {method|production method} in which {pigs} forage in the forest."
 
 [term.horse_herding]
 title = "horse herding"
-text = "A {method} that gives {horses} grazing room."
+tooltip_only = true
+text = "A {method|production method} on a {demesne} that gives {horses} room to graze on {pasture}. The size of the {herd} it can support depends on the land and the {herder|herders} tending it."
 
 [term.butchering]
 title = "butchering"
-text = "A {method} that turns livestock into meat and hides."
+tooltip_only = true
+text = "A {method} of slaughtering surplus animals from a {herd} for meat. {cattle|Cattle} also yield {hides}. An animal is slaughtered only if the owner's {culture} eats it and its products are worth more than the live animal."
 
 [term.milking]
 title = "milking"
-text = "A seasonal {method} that produces milk from livestock."
+tooltip_only = true
+text = "The amount of milk a {herd} yields varies with the season."
 
 [term.shearing]
 title = "shearing"
-text = "A seasonal {method} that clips wool from sheep."
+tooltip_only = true
+text = "In June, {worker|workers} clip the fleece from {sheep} for {wool}."

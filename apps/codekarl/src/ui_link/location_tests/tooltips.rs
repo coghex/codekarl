@@ -408,7 +408,7 @@ tip("building_kind", building, 20, 4)
 local wage_text = "offers"
 local wage_left = width - 5 - font.layout(wage_text).width
 tip("building_wage_value", building, wage_left + 1, 4)
-local method_x = 17 + font.layout("farm").width + 4
+local method_x = 17 + font.layout("subsistence farm").width + 4
 tip("building_method_one", building, method_x + 1, 4)
 tip("building_housing", building, width - 28, 15)
 tip("building_positions_word", building, 10, 26)
@@ -424,7 +424,7 @@ tip("building_pigs_count", building, pigs_x + 12, 19)"#]);
     rig.opened();
     let captured = notes(&rig);
     for expected in [
-        "building_kind title=farm part=kind",
+        "building_kind title=subsistence farm part=kind",
         "building_wage_value peasant labour: 3.2 per month part=wage",
         "building_method_one title=methods part=methods",
         "building_housing title=housing part=housing",
@@ -867,16 +867,14 @@ fn ledger_pop_row_explains_its_kind_and_uses_its_size_and_place_cells() {
     );
 }
 
-#[test]
-fn method_card_tooltip_draws_the_breakdown_and_links_each_method() {
-    for split in [false, true] {
-        let setup = if split {
-            "VIEWS[1].cards.buildings[1].methods = {{id='mixed_farming',levels=15},{id='coastal_subsistence',levels=3}}"
-        } else {
-            "VIEWS[1].cards.buildings[1].methods = {{id='mixed_farming',levels=15}}"
-        };
-        let first = format!(
-            r"{setup}
+fn method_tooltip_setup(split: bool) -> String {
+    let setup = if split {
+        "VIEWS[1].cards.buildings[1].methods = {{id='mixed_farming',levels=15},{id='coastal_subsistence',levels=3},{id='monastic_farming',levels=1}}"
+    } else {
+        "VIEWS[1].cards.buildings[1].methods = {{id='mixed_farming',levels=15}}"
+    };
+    format!(
+        r"{setup}
 local ui = require('lib.ui')
 local real_texture = ui.texture
 local textures = {{}}
@@ -898,10 +896,16 @@ local text = require('lib.text'); local real_set = text.set
 text.set = function(line, value) real_set(line, value); if capture_methods then note('method_text ' .. value) end end
 capture_methods = true
 time(1, 1); select_place('cards', 'Cards'); tabs_by_title.Cards:select('buildings', true)
-local x = card_object.origin_x + card_object.x + (17 + font.layout('farm').width + 5) * ui.P
+local x = card_object.origin_x + card_object.x + (17 + font.layout('subsistence farm').width + 5) * ui.P
 local y = card_object.origin_y + card_object.y + card_object.tops[1] + 4 * ui.P
 note(string.format('method_point %g %g', x, y))"
-        );
+    )
+}
+
+#[test]
+fn method_card_tooltip_draws_the_breakdown_and_links_each_method() {
+    for split in [false, true] {
+        let first = method_tooltip_setup(split);
         let mut rig = rig(&[&first]);
         rig.opened();
         let point = point_note(&rig, "method_point ");
@@ -945,8 +949,20 @@ note(string.format('method_point %g %g', x, y))"
                 (values.next().unwrap(), values.next().unwrap())
             })
             .collect();
-        assert_eq!(links.len(), if split { 2 } else { 1 }, "{captured:?}");
-        for (link, expected) in links.iter().zip(["mixed farming", "coastal subsistence"]) {
+        assert_eq!(links.len(), if split { 3 } else { 1 }, "{captured:?}");
+        if split {
+            assert!(
+                captured
+                    .iter()
+                    .any(|line| line == "method_text monastic farming"),
+                "{captured:?}"
+            );
+        }
+        for (link, expected) in
+            links
+                .iter()
+                .zip(["mixed farming", "coastal subsistence", "monastic farming"])
+        {
             let before = notes(&rig).len();
             rig.feed(&[PointerEvent::Move(points(link.0, link.1))]);
             for _ in 0..22 {

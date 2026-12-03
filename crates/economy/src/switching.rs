@@ -6356,11 +6356,11 @@ mod fraction_tests {
         let def = rules
             .buildings
             .iter()
-            .find(|kind| kind.id == "holdings")
+            .find(|kind| kind.id == "monastery")
             .unwrap();
         let oats = crate::tests::good_at(&rules, "oats");
         let building = &mut place.buildings[0];
-        building.kind = "holdings".into();
+        building.kind = "monastery".into();
         building.levels = 2;
         building.method_levels = vec![1, 1];
         building.method_levels.resize(def.methods.len(), 0);
@@ -6457,7 +6457,7 @@ mod fraction_tests {
         let def = rules
             .buildings
             .iter()
-            .find(|kind| kind.id == "holdings")
+            .find(|kind| kind.id == "monastery")
             .unwrap();
         let building = &mut place.buildings[0];
         building.method_levels = vec![1, 1];
@@ -6485,19 +6485,23 @@ mod fraction_tests {
         let holding = rules
             .buildings
             .iter_mut()
-            .find(|b| b.id == "holdings")
+            .find(|b| b.id == "monastery")
             .unwrap();
         holding.methods.truncate(2);
         holding.herds.clear();
-        let def = rules.buildings.iter().find(|b| b.id == "holdings").unwrap();
+        let def = rules
+            .buildings
+            .iter()
+            .find(|b| b.id == "monastery")
+            .unwrap();
         place.pops[0].kind = "labourer".into();
-        place.pops[1].kind = "monk".into();
+        place.pops[1].kind = "clergy".into();
         let count = place.buildings.len();
         for pop in &mut place.pops {
             pop.employment.resize(count, crate::Employment::default());
         }
         let building = &mut place.buildings[0];
-        building.kind = "holdings".into();
+        building.kind = "monastery".into();
         building.levels = 1;
         building.method_levels = vec![0, 1];
         building.level_records = vec![crate::tests::level(0, 1, None, 13)];
@@ -7199,7 +7203,7 @@ mod fraction_tests {
         let mut def = rules
             .buildings
             .iter()
-            .find(|b| b.id == "holdings")
+            .find(|b| b.id == "monastery")
             .unwrap()
             .clone();
         let mut ordinary = def.methods[0]
@@ -7300,9 +7304,13 @@ mod fraction_tests {
     }
 
     #[test]
-    fn holdings_switches_transfer_staff_and_start_by_growth_flag() {
+    fn monastery_switches_transfer_staff_and_start_by_growth_flag() {
         let (rules, mut place) = fixture(100, "oats");
-        let def = rules.buildings.iter().find(|b| b.id == "holdings").unwrap();
+        let def = rules
+            .buildings
+            .iter()
+            .find(|b| b.id == "monastery")
+            .unwrap();
         assert!(def.methods[0].grows);
         assert!(!def.methods[1].grows);
         place.pops[0].kind = "labourer".into();
@@ -7311,7 +7319,7 @@ mod fraction_tests {
             pop.employment.resize(count, crate::Employment::default());
         }
         let building = &mut place.buildings[0];
-        building.kind = "holdings".into();
+        building.kind = "monastery".into();
         building.levels = 1;
         building.method_levels = vec![0, 1];
         building.method_levels.resize(def.methods.len(), 0);
@@ -7370,19 +7378,23 @@ mod fraction_tests {
         let holding = rules
             .buildings
             .iter_mut()
-            .find(|b| b.id == "holdings")
+            .find(|b| b.id == "monastery")
             .unwrap();
         holding.methods.truncate(2);
         holding.herds.clear();
-        let def = rules.buildings.iter().find(|b| b.id == "holdings").unwrap();
+        let def = rules
+            .buildings
+            .iter()
+            .find(|b| b.id == "monastery")
+            .unwrap();
         place.buildings.truncate(1);
         place.pops[0].kind = "labourer".into();
-        place.pops[1].kind = "monk".into();
+        place.pops[1].kind = "clergy".into();
         for pop in &mut place.pops {
             pop.employment.resize(1, crate::Employment::default());
         }
         let building = &mut place.buildings[0];
-        building.kind = "holdings".into();
+        building.kind = "monastery".into();
         building.levels = 1;
         building.method_levels = vec![1, 0];
         building.production_carries = vec![vec![0; rules.goods.len()]; 2];
@@ -7480,7 +7492,11 @@ mod fraction_tests {
     #[test]
     fn transfer_fills_existing_job_and_leaves_ineligible_workers_unemployed() {
         let (rules, mut place) = fixture(100, "oats");
-        let def = rules.buildings.iter().find(|b| b.id == "holdings").unwrap();
+        let def = rules
+            .buildings
+            .iter()
+            .find(|b| b.id == "monastery")
+            .unwrap();
         place.pops[0].kind = "labourer".into();
         place.pops[1].kind = "noble".into();
         let count = place.buildings.len();
@@ -7540,7 +7556,11 @@ mod fraction_tests {
             .unwrap()
                 > 0
         );
-        let def = rules.buildings.iter().find(|b| b.id == "holdings").unwrap();
+        let def = rules
+            .buildings
+            .iter()
+            .find(|b| b.id == "monastery")
+            .unwrap();
         let building = &mut place.buildings[0];
         building.method_levels = vec![2, 0];
         building.method_levels.resize(def.methods.len(), 0);
@@ -7568,7 +7588,11 @@ mod fraction_tests {
     #[test]
     fn released_fishermen_fill_new_field_hand_places() {
         let (rules, mut place) = fixture(100, "oats");
-        let def = rules.buildings.iter().find(|b| b.id == "holdings").unwrap();
+        let def = rules
+            .buildings
+            .iter()
+            .find(|b| b.id == "monastery")
+            .unwrap();
         place.pops[0].kind = "labourer".into();
         let count = place.buildings.len();
         for pop in &mut place.pops {
@@ -7599,7 +7623,7 @@ mod fraction_tests {
         let definition = rules
             .buildings
             .iter()
-            .find(|kind| kind.id == "holdings")
+            .find(|kind| kind.id == "monastery")
             .unwrap();
         let count = place.buildings.len();
         let building = &mut place.buildings[0];

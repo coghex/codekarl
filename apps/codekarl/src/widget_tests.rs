@@ -2690,7 +2690,7 @@ local fixture = {
 }
 local population = {
   id = "kinds", workers = 188, dependents = 224,
-  pops = {pop("monk", "mumu", "christianity", 20, 20), pop("labourer", "mumu", "christianity", 60, 0),
+  pops = {pop("clergy", "mumu", "christianity", 20, 20), pop("labourer", "mumu", "christianity", 60, 0),
     pop("peasant", "mumu", "christianity", 200, 112)},
   land = fixture.land, last_month = fixture.last_month,
 }
@@ -2701,7 +2701,7 @@ local ties = {
 }
 local equal_kinds = {
   id = "equal_kinds", workers = 20, dependents = 0,
-  pops = {pop("monk", "mumu", "christianity", 10, 0), pop("labourer", "mumu", "christianity", 10, 0)},
+  pops = {pop("clergy", "mumu", "christianity", 10, 0), pop("labourer", "mumu", "christianity", 10, 0)},
   land = fixture.land, last_month = fixture.last_month,
 }
 local empty = {id = "empty", workers = 0, dependents = 0, pops = {}, land = {usable = {}, land = {}, sea = 0},
@@ -2795,9 +2795,9 @@ assert(not table.concat(place_lines, " "):find("county", 1, true))
 assert(not table.concat(place_lines, " "):find("region", 1, true))
 
 local populations = texts(tooltip.content("population", {place = "kinds"}))
-assert(table.concat(populations, "\n") == "peasants 312\nlabourers 60\nmonks 40\nworkers 188, dependents 224")
+assert(table.concat(populations, "\n") == "peasants 312\nlabourers 60\nclergy 40\nworkers 188, dependents 224")
 assert(table.concat(texts(tooltip.content("population", {place = "equal_kinds"})), "\n") ==
-  "labourers 10\nmonks 10\nworkers 20, dependents 0")
+  "clergy 10\nlabourers 10\nworkers 20, dependents 0")
 local tied_place = tooltip.content("location", {place = "ties"})
 assert(tied_place.title == "Ties" and line_text(tied_place[2]) == "culture Laigin 50%")
 assert(has_span(tied_place[2], "Laigin", "term", "laigin"))
@@ -2836,7 +2836,7 @@ assert(tooltip.content("pop_size", {place = "breakdown", pop = 9}) == nil, "inva
 assert(tooltip.content("pop_size", {place = "not_in_view", pop = 1}) == nil, "missing place")
 expect("pop_food", joined("pop_food", {place = "breakdown", pop = 1}),
   "oats 300 bushels, 65% of meals\nbarley 100 bushels, 34% of meals\nfish 2 pound dried, 0% of meals")
-expect("jobs", joined("jobs", {place = "breakdown", pop = 1}), "employed 60\nunemployed 0\nfarm peasant labour 60")
+expect("jobs", joined("jobs", {place = "breakdown", pop = 1}), "employed 60\nunemployed 0\nsubsistence farm peasant labour 60")
 expect("pop_housing", joined("pop_housing", {place = "breakdown", pop = 1}), "basic 80\nmakeshift 20")
 expect("pop_crowding", joined("pop_crowding", {place = "breakdown", pop = 1}), "crowding 75%\nhousing 100")
 assert(tooltip.content("pop_food", {place = "breakdown", pop = 9}) == nil, "missing pop food target")
@@ -2847,7 +2847,7 @@ expect("place_food", joined("place_food", {place = "breakdown"}), "peasant Mumu 
 expect("housing", joined("housing", {place = "breakdown"}), "basic 260 of 300\nmakeshift 40 of 60")
 expect("crowding", joined("crowding", {place = "breakdown"}), "people 200\nroom 360\ncrowding 75%")
 expect("building_land", joined("building_land", {place = "breakdown"}), "in use 100 m²\nprepared 400 m²\nbuildable 300 m²")
-expect("storage", joined("storage", {place = "breakdown"}), "pops 200 / 500 L\nfarm 20 / 100 L\nbrewery 10 / 50 L")
+expect("storage", joined("storage", {place = "breakdown"}), "pops 200 / 500 L\nsubsistence farm 20 / 100 L\nbrewery 10 / 50 L")
 expect("overflow", joined("overflow", {place = "breakdown"}), "oats 40\ncow milk 12")
 assert(joined("overflow", {place = "closed_empty"}) == "nothing lost")
 expect("staff", joined("staff", {place = "breakdown", building = 1}), "filled 7\nopen 2\nsteward 1 of 1\nfield hands 6 of 8")
@@ -2880,11 +2880,7 @@ fn location_tooltip_classes_cover_the_economy_breakdowns_and_ordering_contract()
 
 #[test]
 fn tooltip_explanation_returns_glossary_title_and_wrapped_linked_text_or_nil() {
-    let glossary = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/ui/glossary.toml"),
-    )
-    .expect("the shipped glossary");
-    let mut readout = Readout::script_with_glossary(
+    let mut readout = Readout::script(
         r#"
 local tooltip = require("lib.tooltip")
 local date = tooltip.explanation("date")
@@ -2902,7 +2898,6 @@ assert(linked)
 assert(tooltip.explanation("nothing") == nil)
 frame.on_update(function() end)
 "#,
-        &glossary,
     );
     readout.update(800, 600, None);
     assert!(readout.entries().is_empty());

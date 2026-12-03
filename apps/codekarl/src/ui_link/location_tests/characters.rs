@@ -341,7 +341,7 @@ fn each_filter_and_sort_of_the_characters_tab_works_through_the_list_bar() {
         "cards Dunlaith,Gormlaith count=2 of 5",
         // children
         "cards Aed count=1 of 5",
-        // clergy: a monk pop or the high_cleric office
+        // clergy: a clergy pop or the high_cleric office
         "cards Fothad count=1 of 5",
         // rulers
         "cards Niall mac Fergaile count=1 of 5",

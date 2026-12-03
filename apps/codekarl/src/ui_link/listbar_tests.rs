@@ -578,12 +578,12 @@ new_bar{groups = {{key = "kind", label = "type"}, {key = "faith", label = "relig
 "#,
         &[r#"
 local function r(name, kind, faith, tribe) return {name = name, filter = {kind = kind, faith = faith, tribe = tribe}} end
-bar:view({r("a", "monk", "christian", "laigin"), r("b", "peasant", "pagan", "ulaid"), r("c", "peasant", "christian", "laigin")})
+bar:view({r("a", "clergy", "christian", "laigin"), r("b", "peasant", "pagan", "ulaid"), r("c", "peasant", "christian", "laigin")})
 bar.filter_button.on_click()
 local picker = bar.picker
 local rx, ry = offset_of(picker.rows_group)
 local found = lines_in(picker.rows_group)
-local expected = {"type", "monk", "peasant", "religion", "christian", "pagan", "culture", "laigin", "ulaid"}
+local expected = {"type", "clergy", "peasant", "religion", "christian", "pagan", "culture", "laigin", "ulaid"}
 eq(#found, #expected)
 for index, label in ipairs(expected) do
   eq(line_text(found[index]), label, "row " .. index)

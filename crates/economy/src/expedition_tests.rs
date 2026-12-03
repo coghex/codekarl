@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use ck_sim::{Canonical, GameTime, Reader};
 
 use super::swap_tests::{
-    MONK, PEASANT, THIRD, add_building, capacity, cattle_farm, good, head, herd_rules, place,
+    CLERGY, PEASANT, THIRD, add_building, capacity, cattle_farm, good, head, herd_rules, place,
     set_price, settle_the_rest, spare, stock, target, want,
 };
 use super::*;
@@ -394,10 +394,10 @@ pub(crate) fn two_places(rules: &mut Rules) -> EconomyState {
     }
     home.pops[PEASANT].stock[good(rules, "barley")] += 10;
     home.pops[PEASANT].stock[good(rules, "oats")] += 8;
-    want(rules, &mut dest, MONK, "barley", 10);
-    dest.pops[MONK].stock[good(rules, "fish")] += 10;
+    want(rules, &mut dest, CLERGY, "barley", 10);
+    dest.pops[CLERGY].stock[good(rules, "fish")] += 10;
     // Keep the resident's payment order funded at base values as the visiting cargo trades at local prices.
-    spare(rules, &mut dest, MONK, "herbs", 1000);
+    spare(rules, &mut dest, CLERGY, "herbs", 1000);
     home.trade.vehicles.push(Vehicle {
         number: 1,
         kind: kind(rules, "ox_cart"),
@@ -550,12 +550,12 @@ fn an_expedition_that_arrives_at_11_trades_that_noon_starts_back_and_unloads_in_
     assert!(expedition.traded);
     assert_eq!((expedition.cargo[fish], expedition.cargo[barley]), (10, 0));
     assert_eq!(
-        stock(&rules, &state.places[1], MONK, "fish"),
-        target(&rules, &state.places[1], MONK, "fish")
+        stock(&rules, &state.places[1], CLERGY, "fish"),
+        target(&rules, &state.places[1], CLERGY, "fish")
     );
     assert_eq!(
-        state.places[1].pops[MONK].stock[barley],
-        target(&rules, &state.places[1], MONK, "barley")
+        state.places[1].pops[CLERGY].stock[barley],
+        target(&rules, &state.places[1], CLERGY, "barley")
     );
     // Five hours back from the noon step: 12, 13, 14, 15 and 16 are the five hours, so it is home in the step of 16:00.
     for hour in 13..16 {
@@ -982,7 +982,7 @@ fn a_swap_is_made_only_up_to_what_still_assigns_on_every_leg_home_and_what_does_
     for place in &mut state.places {
         set_price(&rules, place, "barley", 3);
     }
-    state.places[1].pops[MONK].stock[oats] += 40;
+    state.places[1].pops[CLERGY].stock[oats] += 40;
     let mut plan = the_plan(&rules, 6, 5);
     plan.vehicles = vec![add_vehicle(&mut state, &rules, "hand_cart")];
     plan.people = vec![(u32::try_from(PEASANT).unwrap(), 1)];
@@ -1027,13 +1027,13 @@ fn a_swap_is_made_only_up_to_what_still_assigns_on_every_leg_home_and_what_does_
     assert_eq!(expedition.cargo[barley], 0);
     let monks = &state.places[1];
     assert_eq!(
-        monks.pops[MONK].stock[barley],
-        target(&rules, monks, MONK, "barley") - 10 + 5
+        monks.pops[CLERGY].stock[barley],
+        target(&rules, monks, CLERGY, "barley") - 10 + 5
     );
     assert_eq!(monks.counters.current.losses, 0);
     assert_eq!(
-        monks.pops[MONK].stock[oats],
-        target(&rules, monks, MONK, "oats") + 40 - 9
+        monks.pops[CLERGY].stock[oats],
+        target(&rules, monks, CLERGY, "oats") + 40 - 9
     );
 }
 
@@ -1046,7 +1046,8 @@ fn a_visiting_expedition_takes_its_share_of_a_scarce_good_like_any_pop() {
     capacity(&mut rules, &mut state.places[1], THIRD, 1_000_000);
     want(&rules, &mut state.places[1], THIRD, "fish", 10);
     spare(&rules, &mut state.places[1], THIRD, "barley", 10);
-    state.places[1].pops[MONK].stock[fish] = target(&rules, &state.places[1], MONK, "fish") + 10;
+    state.places[1].pops[CLERGY].stock[fish] =
+        target(&rules, &state.places[1], CLERGY, "fish") + 10;
     let mut plan = the_plan(&rules, 6, 5);
     plan.cargo[good(&rules, "barley")] = 10;
     state
@@ -1074,12 +1075,12 @@ fn hired_hands_are_paid_when_the_trip_starts_held_while_away_and_counted_as_days
     let mut state = two_places(&mut rules);
     // The monks work a farm of no levels at a posted wage of 6,000: one head for one day is worth 201.
     let farm = add_building(&rules, &mut state.places[0], "farm", 0);
-    state.places[0].buildings[farm].employment[MONK].workers = 600;
-    state.places[0].pops[MONK].employment[farm].workers = 600;
-    state.places[0].buildings[farm].employment[MONK]
+    state.places[0].buildings[farm].employment[CLERGY].workers = 600;
+    state.places[0].pops[CLERGY].employment[farm].workers = 600;
+    state.places[0].buildings[farm].employment[CLERGY]
         .jobs
         .insert("peasant_labour".into(), 600);
-    state.places[0].pops[MONK].employment[farm]
+    state.places[0].pops[CLERGY].employment[farm]
         .jobs
         .insert("peasant_labour".into(), 600);
     state.places[0].buildings[farm]
@@ -1088,7 +1089,7 @@ fn hired_hands_are_paid_when_the_trip_starts_held_while_away_and_counted_as_days
     let mut plan = the_plan(&rules, 6, 5);
     plan.people = vec![
         (u32::try_from(PEASANT).unwrap(), 1),
-        (u32::try_from(MONK).unwrap(), 1),
+        (u32::try_from(CLERGY).unwrap(), 1),
     ];
     // A way out of 30 hours, so it is away at two noons: the first on the way, the second at the destination as it starts back.
     plan.out = vec![fixed_leg(Mode::Land, 30)];
@@ -1141,11 +1142,11 @@ fn hired_hands_are_paid_when_the_trip_starts_held_while_away_and_counted_as_days
         "the wage is paid in one good, once, at the start"
     );
     assert!(
-        state.places[0].pops[MONK].stock[paid[0].0 as usize] >= paid[0].1,
+        state.places[0].pops[CLERGY].stock[paid[0].0 as usize] >= paid[0].1,
         "into the hired pop's store"
     );
     assert_eq!(
-        state.places[0].trade.held(MONK),
+        state.places[0].trade.held(CLERGY),
         1,
         "the hired hand cannot be hired again"
     );
@@ -1160,7 +1161,7 @@ fn hired_hands_are_paid_when_the_trip_starts_held_while_away_and_counted_as_days
     let away = state.places[0]
         .trade
         .days_away
-        .get(&(u32::try_from(farm).unwrap(), u32::try_from(MONK).unwrap()));
+        .get(&(u32::try_from(farm).unwrap(), u32::try_from(CLERGY).unwrap()));
     assert_eq!(away, Some(&1), "one noon so far");
     for hour in 0..=16 {
         tick(&rules, &mut state, at(11, hour));
@@ -1169,13 +1170,13 @@ fn hired_hands_are_paid_when_the_trip_starts_held_while_away_and_counted_as_days
     let away = state.places[0]
         .trade
         .days_away
-        .get(&(u32::try_from(farm).unwrap(), u32::try_from(MONK).unwrap()));
+        .get(&(u32::try_from(farm).unwrap(), u32::try_from(CLERGY).unwrap()));
     assert_eq!(
         away,
         Some(&2),
         "and one more at the second noon, which it spent at the destination"
     );
-    assert_eq!(state.places[0].trade.held(MONK), 0);
+    assert_eq!(state.places[0].trade.held(CLERGY), 0);
 }
 
 /// A trip of the ox-cart and two of the peasant's people that takes one head of cattle to a destination that does not want it and
@@ -2032,7 +2033,7 @@ fn a_visitors_cargo_does_not_make_a_residents_stock_abundant_for_neighbours() {
     let mut state = two_places(&mut rules);
     let fish = good(&rules, "fish");
     state.places[0].pops[PEASANT].stock[fish] += 10;
-    state.places[1].pops[MONK].stock[fish] = target(&rules, &state.places[1], MONK, "fish") + 1;
+    state.places[1].pops[CLERGY].stock[fish] = target(&rules, &state.places[1], CLERGY, "fish") + 1;
     let mut plan = the_plan(&rules, 6, 5);
     plan.cargo.fill(0);
     plan.cargo[fish] = 10;
@@ -2096,12 +2097,12 @@ fn hired_hands_are_paid_for_both_days_of_a_thirty_five_hour_trip() {
     let mut rules = herd_rules();
     let mut state = two_places(&mut rules);
     let farm = add_building(&rules, &mut state.places[0], "farm", 0);
-    state.places[0].buildings[farm].employment[MONK].workers = 600;
-    state.places[0].pops[MONK].employment[farm].workers = 600;
-    state.places[0].buildings[farm].employment[MONK]
+    state.places[0].buildings[farm].employment[CLERGY].workers = 600;
+    state.places[0].pops[CLERGY].employment[farm].workers = 600;
+    state.places[0].buildings[farm].employment[CLERGY]
         .jobs
         .insert("peasant_labour".into(), 600);
-    state.places[0].pops[MONK].employment[farm]
+    state.places[0].pops[CLERGY].employment[farm]
         .jobs
         .insert("peasant_labour".into(), 600);
     state.places[0].buildings[farm]
@@ -2111,12 +2112,12 @@ fn hired_hands_are_paid_for_both_days_of_a_thirty_five_hour_trip() {
     let mut plan = the_plan(&rules, 30, 5);
     plan.people = vec![
         (u32::try_from(PEASANT).unwrap(), 1),
-        (u32::try_from(MONK).unwrap(), 1),
+        (u32::try_from(CLERGY).unwrap(), 1),
     ];
     state
         .order_trade(&rules, 0, PEASANT, plan, hours(at(10, 5)))
         .unwrap();
-    assert_eq!(trade::pop_wage(&rules, &state.places[0], MONK), 6000);
+    assert_eq!(trade::pop_wage(&rules, &state.places[0], CLERGY), 6000);
     tick(&rules, &mut state, at(10, 5));
     let paid = &trip_expedition(&state).groups[1].paid;
     assert_eq!(paid.len(), 1);
@@ -2185,12 +2186,12 @@ fn a_noon_departure_that_reaches_the_destination_at_eleven_pays_no_extra_wait() 
     let mut rules = herd_rules();
     let mut state = two_places(&mut rules);
     let farm = add_building(&rules, &mut state.places[0], "farm", 0);
-    state.places[0].buildings[farm].employment[MONK].workers = 600;
-    state.places[0].pops[MONK].employment[farm].workers = 600;
-    state.places[0].buildings[farm].employment[MONK]
+    state.places[0].buildings[farm].employment[CLERGY].workers = 600;
+    state.places[0].pops[CLERGY].employment[farm].workers = 600;
+    state.places[0].buildings[farm].employment[CLERGY]
         .jobs
         .insert("peasant_labour".into(), 600);
-    state.places[0].pops[MONK].employment[farm]
+    state.places[0].pops[CLERGY].employment[farm]
         .jobs
         .insert("peasant_labour".into(), 600);
     state.places[0].buildings[farm]
@@ -2200,7 +2201,7 @@ fn a_noon_departure_that_reaches_the_destination_at_eleven_pays_no_extra_wait() 
     let mut plan = the_plan(&rules, 24, 1);
     plan.people = vec![
         (u32::try_from(PEASANT).unwrap(), 1),
-        (u32::try_from(MONK).unwrap(), 1),
+        (u32::try_from(CLERGY).unwrap(), 1),
     ];
     let start = hours(at(10, 12));
     state.order_trade(&rules, 0, PEASANT, plan, start).unwrap();
@@ -2258,7 +2259,7 @@ fn stock_a_visitor_will_not_swap_cannot_cancel_scarcity_for_a_local_claimant() {
     let mut state = two_places(&mut rules);
     let fish = good(&rules, "fish");
     state.places[0].pops[PEASANT].stock[fish] += 10;
-    state.places[1].pops[MONK].stock[fish] = target(&rules, &state.places[1], MONK, "fish") + 1;
+    state.places[1].pops[CLERGY].stock[fish] = target(&rules, &state.places[1], CLERGY, "fish") + 1;
     capacity(&mut rules, &mut state.places[1], THIRD, 1_000_000);
     want(&rules, &mut state.places[1], THIRD, "fish", 1);
     spare(&rules, &mut state.places[1], THIRD, "barley", 1);
@@ -2394,10 +2395,10 @@ fn a_driven_head_is_kept_and_one_can_be_bought_to_drive_home_by_an_expedition_on
     state
         .order_trade(&rules, 0, PEASANT, plan, hours(at(10, 5)))
         .unwrap();
-    cattle_farm(&rules, &mut state.places[1], 10, &[(MONK, 1)]);
+    cattle_farm(&rules, &mut state.places[1], 10, &[(CLERGY, 1)]);
     set_price(&rules, &mut state.places[1], "cattle", 1);
     set_price(&rules, &mut state.places[1], "barley", 1);
-    want(&rules, &mut state.places[1], MONK, "barley", 1);
+    want(&rules, &mut state.places[1], CLERGY, "barley", 1);
     for hour in 5..=12 {
         tick(&rules, &mut state, at(10, hour));
     }
@@ -2416,8 +2417,8 @@ fn a_local_claimants_visitor_allowance_cannot_spend_the_resident_stock_reserved_
     capacity(&mut rules, &mut state.places[1], THIRD, 1_000_000);
     set_price(&rules, &mut state.places[1], "fish", 9);
     set_price(&rules, &mut state.places[1], "barley", 10);
-    spare(&rules, &mut state.places[1], MONK, "fish", 1);
-    want(&rules, &mut state.places[1], MONK, "barley", 1);
+    spare(&rules, &mut state.places[1], CLERGY, "fish", 1);
+    want(&rules, &mut state.places[1], CLERGY, "barley", 1);
     want(&rules, &mut state.places[1], THIRD, "fish", 1);
     spare(&rules, &mut state.places[1], THIRD, "barley", 2);
 
@@ -2525,9 +2526,9 @@ fn an_unspendable_visitor_share_does_not_block_the_second_pass_for_resident_stoc
     for (id, price) in [("fish", 10), ("oats", 10), ("barley", 13)] {
         set_price(&rules, &mut state.places[1], id, price);
     }
-    spare(&rules, &mut state.places[1], MONK, "fish", 2);
-    want(&rules, &mut state.places[1], MONK, "oats", 2);
-    state.places[1].pops[MONK].stock[barley] = target(&rules, &state.places[1], MONK, "barley");
+    spare(&rules, &mut state.places[1], CLERGY, "fish", 2);
+    want(&rules, &mut state.places[1], CLERGY, "oats", 2);
+    state.places[1].pops[CLERGY].stock[barley] = target(&rules, &state.places[1], CLERGY, "barley");
     want(&rules, &mut state.places[1], THIRD, "fish", 3);
     spare(&rules, &mut state.places[1], THIRD, "oats", 2);
     spare(&rules, &mut state.places[1], THIRD, "barley", 1);
@@ -2800,8 +2801,8 @@ fn a_residents_unspent_resident_share_does_not_block_a_visitor_share_when_neighb
     spare(&rules, dest, PEASANT, "oats", 1);
     want(&rules, dest, THIRD, "fish", 2);
     spare(&rules, dest, THIRD, "oats", 3);
-    spare(&rules, dest, MONK, "fish", 2);
-    want(&rules, dest, MONK, "barley", 3);
+    spare(&rules, dest, CLERGY, "fish", 2);
+    want(&rules, dest, CLERGY, "barley", 3);
     let before = dest.pops[THIRD].stock[fish];
 
     let mut neighbour = place(&rules, 1);
@@ -3198,9 +3199,9 @@ fn exchange_world(
         want(&rules, dest, pop, "fish", units);
         spare(&rules, dest, pop, "oats", roll(4));
     }
-    spare(&rules, dest, MONK, "fish", roll(4));
-    let units = clamp(&rules, dest, MONK, "barley", roll(4));
-    want(&rules, dest, MONK, "barley", units);
+    spare(&rules, dest, CLERGY, "fish", roll(4));
+    let units = clamp(&rules, dest, CLERGY, "barley", roll(4));
+    want(&rules, dest, CLERGY, "barley", units);
     let mut neighbour = place(&rules, 1);
     neighbour.id = "neighbour".to_owned();
     settle_the_rest(&rules, &mut neighbour, &[]);
@@ -3374,8 +3375,8 @@ fn a_neighbour_finishing_its_purchase_does_not_merge_the_stock_pools_in_the_seco
     spare(&rules, dest, PEASANT, "oats", 1);
     want(&rules, dest, THIRD, "fish", 2);
     spare(&rules, dest, THIRD, "oats", 3);
-    spare(&rules, dest, MONK, "fish", 2);
-    want(&rules, dest, MONK, "barley", 3);
+    spare(&rules, dest, CLERGY, "fish", 2);
+    want(&rules, dest, CLERGY, "barley", 3);
     let before = dest.pops[THIRD].stock[fish];
 
     let mut neighbour = place(&rules, 1);

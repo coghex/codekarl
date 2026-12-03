@@ -381,7 +381,7 @@ fn a_fosterling_placed_among_another_tongue_gains_it_once() {
 #[test]
 fn a_student_comes_from_a_noble_or_monk_family_else_from_the_places_peasants() {
     let pops = pops()
-        .pop("clonard", 0, "monk", "ulaid", 1_000_000)
+        .pop("clonard", 0, "clergy", "ulaid", 1_000_000)
         .apart("tara", "clonard", 20_000);
     let mut env = Env::new("student");
     let mut store = store_of(vec![
@@ -425,8 +425,8 @@ fn kin_of_the_courts_house_weigh_three_times_the_others() {
 }
 
 #[test]
-fn a_marriage_candidate_is_refused_by_an_all_male_monk_pop() {
-    let mut pops = Pops::new().pop("tara", 0, "monk", "ulaid", 100);
+fn a_marriage_candidate_is_refused_by_an_all_male_clergy_pop() {
+    let mut pops = Pops::new().pop("tara", 0, "clergy", "ulaid", 100);
     let mut cells = ck_economy::population::Population::default();
     cells.men.children = 1;
     cells.men.adults = 99;
@@ -442,7 +442,7 @@ fn a_marriage_candidate_is_refused_by_an_all_male_monk_pop() {
 
 #[test]
 fn a_marriage_candidate_is_refused_when_the_only_matching_person_is_away() {
-    let mut pops = Pops::new().pop("tara", 0, "monk", "ulaid", 101);
+    let mut pops = Pops::new().pop("tara", 0, "clergy", "ulaid", 101);
     let mut cells = ck_economy::population::Population::default();
     cells.men.children = 1;
     cells.men.adults = 99;

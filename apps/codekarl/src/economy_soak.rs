@@ -1631,7 +1631,7 @@ mod tests {
             ck_economy::StartOverride {
                 culture: Some("mide_brega".to_owned()),
                 religion: Some("christianity".to_owned()),
-                monk_religion: Some("christianity".to_owned()),
+                clergy_religion: Some("christianity".to_owned()),
                 ..ck_economy::StartOverride::default()
             },
         );
@@ -1656,10 +1656,10 @@ mod tests {
         assert_eq!(
             report,
             [
-                "herd_fixture holdings: sheep without shearers: no unit left",
+                "herd_fixture monastery: sheep without shearers: no unit left",
                 "herd_fixture farm: sheep without shearers: no unit left",
-                "herd_fixture: building 0 (holdings) job herders: 2 vacancies",
-                "herd_fixture: building 0 (holdings) job butcher: 2 vacancies",
+                "herd_fixture: building 0 (monastery) job herders: 2 vacancies",
+                "herd_fixture: building 0 (monastery) job butcher: 2 vacancies",
             ]
         );
         let fixture_land = BTreeMap::from([(

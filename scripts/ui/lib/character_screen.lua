@@ -271,7 +271,7 @@ local function temper_section(record, inner)
     at = at + draw.text(result, group, at, row + 1, "/", theme.colour("dim"), "small")
     draw.text(result, group, at, row + 1, tostring(record.threshold), theme.colour("number"), "small")
     spots[#spots + 1] = {x = 0, y = 10 + 2 * 10, width = 11, height = 10, key = "stress"}
-    spots[#spots + 1] = {x = 12 + bar + 5, y = 10 + 2 * 10, width = inner - 12 - bar - 5, height = 10, key = "stress_threshold"}
+    spots[#spots + 1] = {x = 12 + bar + 5, y = 10 + 2 * 10, width = inner - 12 - bar - 5, height = 10, key = "stress"}
   end)
 end
 

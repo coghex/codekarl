@@ -33,7 +33,7 @@ fn world() -> (Arc<TradeNetwork>, ck_map::Scenario, Rules) {
     for (kind, limit) in [
         ("peasant", 168),
         ("labourer", 168),
-        ("monk", 720),
+        ("clergy", 720),
         ("noble", 720),
     ] {
         rules.expedition.limit_hours.insert(kind.to_owned(), limit);

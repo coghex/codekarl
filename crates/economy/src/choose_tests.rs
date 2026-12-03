@@ -11,7 +11,7 @@ use super::choose::{carrier_bound, fit_shares, share_weight, trips_in_a_year};
 use super::expedition::{Delays, MOST_UNITS, ratio};
 use super::expedition_tests::{self, at, date_of, hours};
 use super::swap_tests::{
-    MONK, PEASANT, THIRD, account, cattle_farm, good, herd_rules, place, set_price,
+    CLERGY, PEASANT, THIRD, account, cattle_farm, good, herd_rules, place, set_price,
     settle_the_rest, spare, stock, storehouse, want,
 };
 use ck_sim::{Canonical, Reader};
@@ -567,8 +567,8 @@ fn the_shipped_rules_hold_the_limits_of_a_day_and_three_days_each_way() {
     assert_eq!(
         limits,
         [
+            ("clergy", 144),
             ("labourer", 48),
-            ("monk", 144),
             ("noble", 144),
             ("peasant", 48)
         ]
@@ -893,7 +893,7 @@ fn water(hours: u64) -> Leg {
 /// A destination whose monks have the money to pay for all they want: the market funds a want from the value of what a pop has to spare
 /// (at base prices), so a trade is as big as the monks' budget lets it be, which the cases that count on a size give them.
 fn funded(rules: &Rules, mut place: PlaceState) -> PlaceState {
-    spare(rules, &mut place, MONK, "oats", 1000);
+    spare(rules, &mut place, CLERGY, "oats", 1000);
     place
 }
 
@@ -1249,7 +1249,7 @@ fn when_it_cannot_have_all_it_wants_the_worth_it_can_pay_is_divided_among_the_go
     want(&rules, &mut home, PEASANT, "honey", 10);
     set_price(&rules, &mut home, "honey", 4);
     let mut dest = dest_place(&rules, "dest", 100, 100);
-    spare(&rules, &mut dest, MONK, "honey", 100);
+    spare(&rules, &mut dest, CLERGY, "honey", 100);
     set_price(&rules, &mut dest, "honey", 1);
     let mut state = world(vec![home, dest]);
     let mut ways = Table::default().both("home", "dest", vec![fixed(6)], vec![fixed(6)]);
@@ -1288,8 +1288,8 @@ fn storehouse_dest(rules: &Rules, id: &str, fish: u64, barley: u64) -> PlaceStat
     let mut dest = dest_place(rules, id, 0, barley);
     let house = storehouse(rules, &mut dest);
     let index = good(rules, "fish");
-    let goal = std::mem::take(&mut dest.pops[MONK].stock[index]);
-    account(&mut dest, house, MONK, index, goal + fish);
+    let goal = std::mem::take(&mut dest.pops[CLERGY].stock[index]);
+    account(&mut dest, house, CLERGY, index, goal + fish);
     dest
 }
 
@@ -1305,7 +1305,7 @@ fn goods_spoken_for_leave_what_a_place_would_offer_and_the_storehouse_accounts_s
             building
                 .storehouse_accounts
                 .as_ref()
-                .map(|accounts| accounts.pops[MONK][fish])
+                .map(|accounts| accounts.pops[CLERGY][fish])
         })
     }
     .unwrap();
@@ -1327,7 +1327,7 @@ fn goods_spoken_for_leave_what_a_place_would_offer_and_the_storehouse_accounts_s
             .storehouse_accounts
             .as_ref()
             .unwrap()
-            .pops[MONK][fish],
+            .pops[CLERGY][fish],
         kept + 10
     );
     assert_eq!(dest.buildings[house].stock[fish], kept + 10);
@@ -1341,7 +1341,7 @@ fn goods_spoken_for_leave_what_a_place_would_offer_and_the_storehouse_accounts_s
             .storehouse_accounts
             .as_ref()
             .unwrap()
-            .pops[MONK][fish],
+            .pops[CLERGY][fish],
         kept,
         "what the monks keep for themselves is not touched"
     );
@@ -1757,7 +1757,7 @@ fn live_animals_spoken_for_leave_the_herd_offer_and_the_given_up_jobs_offer() {
     let rules = rules();
     let cattle = good(&rules, "cattle");
     let mut dest = dest_place(&rules, "dest", 0, 100);
-    cattle_farm(&rules, &mut dest, 9, &[(MONK, 1)]);
+    cattle_farm(&rules, &mut dest, 9, &[(CLERGY, 1)]);
     let untouched = dest.clone();
     let (_, offered) = swap::place_totals(&rules, &dest).unwrap();
     assert_eq!(offered[cattle], 2, "nine head over a standard of seven");
@@ -1783,7 +1783,7 @@ fn live_animals_spoken_for_leave_the_herd_offer_and_the_given_up_jobs_offer() {
     let mut dest = untouched;
     dest.trade.jobs.push(Job {
         number: 1,
-        pop: u32::try_from(MONK).unwrap(),
+        pop: u32::try_from(CLERGY).unwrap(),
         kind: JobKind::Build {
             vehicle: 0,
             trip: None,
@@ -1882,7 +1882,7 @@ fn when_the_pack_binds_the_return_load_is_shared_among_the_wanted_goods_in_the_r
     want(&rules, &mut home, PEASANT, "honey", 10);
     let mut dest = dest_place(&rules, "dest", 100, 100);
     set_price(&rules, &mut dest, "honey", 1);
-    spare(&rules, &mut dest, MONK, "honey", 100);
+    spare(&rules, &mut dest, CLERGY, "honey", 100);
     let mut state = world(vec![home, dest]);
     let mut ways = Table::default().both("home", "dest", vec![fixed(6)], vec![fixed(6)]);
     look(&rules, &mut state, &mut ways, at(10, 2));

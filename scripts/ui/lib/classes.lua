@@ -1,6 +1,7 @@
 -- Shared tooltip definitions for place data. `main.lua` pins each lookup to the newest economy revision it has received.
 local tooltip = require("lib.tooltip")
 
+
 local classes = {}
 local revision
 
@@ -120,7 +121,7 @@ tooltip.define("location", function(args)
   return {title = place_name(id), table.unpack(lines)}
 end)
 
-local plurals = {peasant = "peasants", labourer = "labourers", monk = "monks", noble = "nobles"}
+local plurals = {peasant = "peasants", labourer = "labourers", clergy = "clergy", noble = "nobles"}
 
 tooltip.define("population", function(args)
   local place = place_view(args.place)

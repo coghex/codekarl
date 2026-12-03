@@ -70,9 +70,12 @@ pub(crate) fn hour_in_place(
             let babies = plan.multiplicity();
             let weight =
                 pop.cell_weights.cells[DeathPlans::index(Sex::Woman, Stage::Adult)].value();
-            let hunger =
-                births::stillbirth_hunger(&BigRational::new(BigInt::from(weight), 1000.into()))
-                    .ok_or_else(fail)?;
+            // Population weight can fall below zero. The hunger curve is already at its maximum there.
+            let hunger = births::stillbirth_hunger(&BigRational::new(
+                BigInt::from(weight.max(0)),
+                1000.into(),
+            ))
+            .ok_or_else(fail)?;
             for _ in 0..babies {
                 let sex = plan.baby_sex();
                 let mut affected = BTreeSet::new();

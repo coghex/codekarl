@@ -2663,7 +2663,7 @@ pub(crate) fn initialize_character_cells(
             pop.cells = ck_economy::population::Population::opening_with_named(
                 pop.workers,
                 pop.dependents,
-                pop.kind == "monk",
+                pop.kind == "clergy",
                 people,
             )
             .ok_or_else(|| "[game] character population overflow".to_owned())?;
@@ -3122,14 +3122,14 @@ mod nearby_place_tests {
         assert!(!farm_ids.contains(&"farm-out"));
         assert!(!farm_ids.contains(&"house-in"));
 
-        let holdings_range = nearby_places_for_locations(&locations, 100_000);
-        let holdings_ids = holdings_range["source"]
+        let monastery_range = nearby_places_for_locations(&locations, 100_000);
+        let monastery_ids = monastery_range["source"]
             .iter()
             .map(|place| place.id.as_str())
             .collect::<Vec<_>>();
-        assert!(holdings_ids.contains(&"house-in"));
-        assert!(!holdings_ids.contains(&"house-out"));
-        assert_eq!(holdings_ids.first(), Some(&"farm-in"));
+        assert!(monastery_ids.contains(&"house-in"));
+        assert!(!monastery_ids.contains(&"house-out"));
+        assert_eq!(monastery_ids.first(), Some(&"farm-in"));
     }
 
     #[test]
@@ -6223,7 +6223,7 @@ mod stretch_save_tests {
         assert_eq!(
             hashes::rules_hash(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"))
                 .unwrap(),
-            "bcc0243d0115b5a5"
+            "b97884acdd5651b4"
         );
         let mut save = source.simulation.save(source.identity.meta(42));
         let weather = source.weather.as_ref().unwrap();
@@ -7126,8 +7126,8 @@ mod switch_replay_tests {
         }
     }
 
-    /// One fort of 400 peasants and 20 monks, with a farm of fourteen levels and holdings of four, every level at sea and no animals:
-    /// the place wants oats, so the farm can switch after its winter look while the holdings remain authored.
+    /// One fort of 400 peasants and 20 monks, with a farm of fourteen levels and monastery of four, every level at sea and no animals:
+    /// the place wants oats, so the farm can switch after its winter look while the monastery retains its authored methods.
     fn fort(rules: &Rules) -> ck_economy::EconomyState {
         let data = ScenarioEconomy {
             horses_always: Vec::new(),
@@ -7137,10 +7137,10 @@ mod switch_replay_tests {
                     "1".to_owned(),
                     StartDefaults {
                         peasants: 400,
-                        monks: 20,
+                        clergy: 20,
                         labourers: 0,
                         farm_levels: 14,
-                        holdings_levels: 4,
+                        monastery_levels: 4,
                         storehouse_levels: 1,
                         pop_stock: BTreeMap::new(),
                         building_stock: BTreeMap::new(),
@@ -7152,8 +7152,8 @@ mod switch_replay_tests {
                 StartOverride {
                     culture: Some("ulaid".to_owned()),
                     religion: Some("christianity".to_owned()),
-                    monk_culture: Some("ulaid".to_owned()),
-                    monk_religion: Some("christianity".to_owned()),
+                    clergy_culture: Some("ulaid".to_owned()),
+                    clergy_religion: Some("christianity".to_owned()),
                     ..StartOverride::default()
                 },
             )]),
@@ -7172,7 +7172,7 @@ mod switch_replay_tests {
         )
         .unwrap();
         for building in state.places[0].buildings.iter_mut().filter(|b| {
-            ["farm", "holdings"].contains(&b.kind.as_str()) && !b.level_records.is_empty()
+            ["farm", "monastery"].contains(&b.kind.as_str()) && !b.level_records.is_empty()
         }) {
             let definition = rules
                 .buildings
@@ -7476,7 +7476,7 @@ mod switch_replay_tests {
         assert!(moves.len() >= 5, "{moves:?}");
         let years: std::collections::BTreeSet<_> = moves.iter().map(|m| m.0.year).collect();
         assert!(years.len() >= 2, "{years:?}");
-        // Holdings do not look until the church system exists; only the farm moves.
+        // Monasteries do not look until the church system exists; only the farm moves.
         let buildings: std::collections::BTreeSet<_> = moves.iter().map(|m| m.1).collect();
         let place = &unbroken.state().economy.places[0];
         let farm = place
@@ -7484,10 +7484,10 @@ mod switch_replay_tests {
             .iter()
             .position(|building| building.kind == "farm")
             .unwrap();
-        let holdings = place
+        let monastery = place
             .buildings
             .iter()
-            .find(|building| building.kind == "holdings")
+            .find(|building| building.kind == "monastery")
             .unwrap();
         assert_eq!(
             buildings,
@@ -7495,7 +7495,7 @@ mod switch_replay_tests {
             "{moves:?}"
         );
         assert!(
-            holdings
+            monastery
                 .level_records
                 .iter()
                 .all(|record| record.method == 1)

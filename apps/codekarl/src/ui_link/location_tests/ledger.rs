@@ -375,7 +375,7 @@ fn real_ledger_hover_uses_the_drawn_row_cell_after_scroll_and_resize() {
     }
     assert!(
         notes(&rig).iter().any(|line| line.starts_with("source ")
-            && line.contains("peasants 180|monks 5|workers 108, dependents 72 part=2")),
+            && line.contains("peasants 180|clergy 5|workers 108, dependents 72 part=2")),
         "the same pointer position follows the scrolled row to Cards: {:?}",
         notes(&rig)
     );

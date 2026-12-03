@@ -75,7 +75,7 @@ fn pop_rows_have_type_tints_and_route_to_the_place_pops_tab() {
         items.contains("#ece3cb"),
         "unknown pop type falls back to text: {items}"
     );
-    assert!(items.contains("monk mide@16:left:#4fb3c8"), "{items}");
+    assert!(items.contains("clergy mide@16:left:#4fb3c8"), "{items}");
     // The first pop belongs to Rowan; selecting it opens the location panel on its Pops tab.
     click_ledger_row(&mut rig, 1, 1800, 900);
     rig.opened();
@@ -156,7 +156,10 @@ fn overflowing_building_rows_draw_their_header_and_numbers_5_pixels_narrower_and
     assert_eq!(text_x_of(&over, "pay"), text_x_of(&fits, "pay") - 10);
     // The first building's offer label is right-aligned too, and its kind is at the left.
     assert_eq!(text_x_of(&over, "offers"), text_x_of(&fits, "offers") - 10);
-    assert_eq!(text_x_of(&over, "farm"), text_x_of(&fits, "farm"));
+    assert_eq!(
+        text_x_of(&over, "subsistence farm"),
+        text_x_of(&fits, "subsistence farm")
+    );
     // The tooltip of the wage follows the drawn wage: at the narrower edge it answers, at the old edge it does not.
     let field = |tip: &str, name: &str| {
         tip.split_whitespace()
@@ -220,11 +223,12 @@ second.filled = 99; second.stock = {{good='honey', amount=37, charged_ml=12950, 
 VIEWS[1].cards.buildings[6] = second
 colour_watch = true
 time(1, 1); select_place('cards', 'Cards'); tabs_by_title.Cards:select('buildings', true)
-look_buttons.rows.on_click(); panel_bar:choose(2); panel_bar:toggle(1, 'farm')
+look_buttons.rows.on_click(); panel_bar:choose(2); panel_bar:toggle(1, 'subsistence farm')
 assert(panel_shown[1].index == 6 and panel_shown[2].index == 1, 'sort and filter preserve original indices')
 parent_stack = card_object; parent_bar = panel_bar; parent_scroll = parent_stack:scroll_position()
 parent_stack.items[2].on_click(); require('lib.pointer').dispatch({})
 assert(window_objects.building and not window_objects.building.closed, 'row opened building')
+assert(tabs_by_title.building.items[1].labels[1] == '    subsistence farm', 'detail shows the building name')
 card_object:set_pos(10000); note('row_detail_done')",
         r"assert(not window_objects.Cards.closed, 'location stayed open')
 assert(parent_bar.ticks == 1 and parent_bar.sort_index == 2, 'sort and filter stayed')

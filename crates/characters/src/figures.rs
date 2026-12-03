@@ -24,8 +24,8 @@ use toml::de::{DeTable, DeValue};
 pub enum PopKind {
     /// The place's first noble pop (Dún Sobhairce's is `dal_riatan`).
     Noble,
-    /// The place's first monk pop (Mayo's is `northumbrian`).
-    Monk,
+    /// The place's first clergy pop (Mayo's is `northumbrian`).
+    Clergy,
 }
 
 impl PopKind {
@@ -34,7 +34,7 @@ impl PopKind {
     pub const fn key(self) -> &'static str {
         match self {
             Self::Noble => "noble",
-            Self::Monk => "monk",
+            Self::Clergy => "clergy",
         }
     }
 }
@@ -159,7 +159,7 @@ pub struct SlotMember {
     pub role: String,
     /// How many.
     pub count: u32,
-    /// The pop type of the place they join (`noble`, `monk`, `labourer`, `peasant`).
+    /// The pop type of the place they join (`noble`, `clergy`, `labourer`, `peasant`).
     pub pop: String,
     /// The sex.
     pub sex: Sex,
@@ -637,10 +637,10 @@ impl File<'_> {
     fn pop_kind(&self, entry: &str, table: &Table) -> Result<PopKind, FigureError> {
         match self.text(entry, table, "pop_kind")? {
             "noble" => Ok(PopKind::Noble),
-            "monk" => Ok(PopKind::Monk),
+            "clergy" => Ok(PopKind::Clergy),
             other => Err(self.error(
                 entry,
-                format!("`pop_kind` is `noble` or `monk`, not `{other}`"),
+                format!("`pop_kind` is `noble` or `clergy`, not `{other}`"),
             )),
         }
     }

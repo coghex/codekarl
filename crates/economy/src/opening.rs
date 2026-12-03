@@ -441,7 +441,7 @@ fn give_fleets(
                     };
                     gifts.extend(boat.map(|kind| (pop, kind)));
                 }
-                "monk" => {
+                "clergy" => {
                     // On an island a currach where its culture may build one, else the cart (the designer).
                     let culture = &state.places[place].pops[pop].culture;
                     let boat = kind_of(rules, fleets.monastic_island.as_ref())

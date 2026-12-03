@@ -40,10 +40,10 @@ fn fort(rules: &Rules) -> EconomyState {
                 "1".to_owned(),
                 StartDefaults {
                     peasants: 100,
-                    monks: 0,
+                    clergy: 0,
                     labourers: 0,
                     farm_levels: 0,
-                    holdings_levels: 0,
+                    monastery_levels: 0,
                     storehouse_levels: 0,
                     pop_stock: BTreeMap::new(),
                     building_stock: BTreeMap::new(),
@@ -55,7 +55,7 @@ fn fort(rules: &Rules) -> EconomyState {
             StartOverride {
                 culture: Some("ulaid".to_owned()),
                 religion: Some("christianity".to_owned()),
-                monk_religion: Some("christianity".to_owned()),
+                clergy_religion: Some("christianity".to_owned()),
                 ..StartOverride::default()
             },
         )]),

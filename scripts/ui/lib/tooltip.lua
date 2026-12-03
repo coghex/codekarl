@@ -331,7 +331,7 @@ local function term_content(key)
   local entry = glossary.entry(key)
   if entry == nil then return nil end
   local lines = wraps(entry.text, key, glossary)
-  return {title = entry.title, table.unpack(lines)}
+  return {title = entry.proposed and (entry.title .. " (proposed)") or entry.title, table.unpack(lines)}
 end
 
 function tooltip.explanation(key)

@@ -20,328 +20,436 @@
 # affects: (group)
 [term.body_stat]
 title = "body"
-text = "What a character is born with and grows into: {height}, {weight}, {strength}, {wit}, {intellect}, {cunning}, {longevity}, {constitution} and {fecundity}. {trait|Traits} and food can change them."
+text = "What a {character} is born with and grows into: {height}, {weight}, {strength}, {wit}, {intellect}, {cunning}, {longevity}, {constitution} and {fecundity}. {food|Food} shapes {height} in childhood and {weight} throughout life."
 
 # affects: (group) | from: use, education, disuse
 [term.skill]
 title = "skill"
-text = "A learned ability with a level that starts at 0 and seldom passes 20. A skill grows with use and education and fades with disuse. Each skill matters for its own kind of task."
+text = "A learned ability that grows with teaching and practice and fades with disuse. The more skilled a {character} becomes, the more slowly they improve through practice."
 
 # affects: (group)
 [term.humour]
 title = "humour"
-text = "One of the four bodily substances of medieval medicine: {blood}, {yellow_bile|yellow bile}, {black_bile|black bile} and {phlegm}, each 0 to 10. Their balance sets a character's {temperament} and how they bear {stress}."
+text = "The four bodily humours of medieval medicine are {blood}, {yellow_bile|yellow bile}, {black_bile|black bile} and {phlegm}. Each ranges from 0 to 10. Their balance shapes a {character}'s {temperament}, how they bear {stress}, and which sins or {virtue|virtues} they lean towards."
+proposed_note = "The four bodily humours of medieval medicine are {blood}, {yellow_bile|yellow bile}, {black_bile|black bile} and {phlegm}. Each ranges from 0 to 10. Their balance shapes a {character}'s {temperament}, how they bear {stress}, and which sins or {virtue|virtues} they lean towards. Each age of life favours its own humour, from {blood} in childhood to {phlegm} in old age."
 
 # affects: (group)
 [term.virtue]
 title = "virtue"
-text = "Seven scales from -7, a deadly sin, to +7, its opposite virtue. Deeds move them; indulging in sin relieves {stress}."
+text = "Each of the seven deadly sins has an opposing virtue. A {character}'s inclination runs from -7 at the height of the sin to +7 at the height of the virtue. Upbringing and the {humour|humours} shape these inclinations."
+proposed_note = "Each of the seven deadly sins has an opposing virtue. A {character}'s inclination runs from -7 at the height of the sin to +7 at the height of the virtue. Upbringing and the {humour|humours} shape these inclinations. Indulging a vice relieves {stress} but draws the character further towards that vice. Confession also relieves stress and draws the character's strongest vice towards its opposing virtue."
 
 # affects: (group)
 [term.manner]
 title = "manner"
-text = "Nine scales of how a character deals with others, each from -20 to +20."
+text = "How a {character} deals with others, measured in nine pairs of opposing qualities. Characters of like manner tend to hold one another in higher {opinion|esteem}."
+proposed_note = "How a {character} deals with others, measured in nine pairs of opposing qualities. Characters of like manner tend to hold one another in higher {opinion|esteem}. {deceitful_honest|Deceit} can serve a character in plots and bargaining, while an {guarded_open|open} character may let slip a secret."
 
 # affects: (group) | from: deed log
 [term.standing]
 title = "standing"
-text = "How others see a character: {popularity}, {fame} and {honour}. It follows from their deeds, not their wishes."
+text = "A {character}'s reputation for good or ill. Their deeds shape their {popularity}, {fame}, and {honour}, and all three weigh in the {opinion} others hold of them."
 
 # affects: stats (D), skills (D) | from: birth, inheritance, events
 [term.trait]
 title = "trait"
-text = "A condition of body or mind, inborn or acquired. Traits change {body_stat|body} values and {skill|skills}."
+text = "A condition of {body_stat|body} or mind, inborn or acquired during a {character}'s life. Some traits have a {class_level|class-level} that determines the strength of their effects."
 
 # affects: stats (D), skills (D), events (D) | from: birth, events
 [term.attribute]
 title = "attribute"
-text = "What a character is or has become: an expertise, a background, a calling. Some have a {class_level|class-level}."
+text = "An attribute describes a {character}'s background, deeds, craft, calling, or station in life. Some attributes have a {class_level|class-level}."
 
 # affects: attributes (D), the craft's work (F) | from: a character moment, its chance scaled by the associated skill (r117, r184)
 [term.craft]
 title = "craft"
-text = "A rare gift found in a moment of a life, not taught: a poet, a judge, a smith. The chance grows with the matching {skill}: a poet with {oratory}, a judge, genealogist, scribe or Latinist with {scholarship}, a physician with {medicine}, a smith or builder with {craftsmanship}, a navigator with {seamanship}, a horse breeder or huntsman with {horsemanship}, a master of herds with {husbandry}, a merchant with {administration}, a harper or wit with {oratory}. Once found, a craft never fades, and its {class_level|class-level} rises with the work."
+text = "A rare gift found in a moment of a life. A {character} may discover a gift for {poet|poetry}, {judge|judging} or {master_smith|smithing}. The chance depends on their {pop} type and rises with the matching {skill}. Once found, a craft never fades. Each year, that same skill gives it a chance to rise one {class_level|class-level}."
+
+[term.poet]
+title = "poet"
+text = "A {craft} for making verse. Its matching {skill} is {oratory}."
+
+[term.harper]
+title = "harper"
+text = "The {craft} of playing the harp. A {character} with higher {oratory} is more likely to become a harper and to rise in grade."
+
+[term.jester]
+title = "jester"
+text = "The {craft} of making others laugh with a jest or a quick reply. Its matching {skill} is {oratory}."
+
+[term.judge]
+title = "judge"
+text = "The {craft} of weighing disputes and giving judgment. A {character} with higher {scholarship} is more likely to become a judge and to rise in grade."
+
+[term.genealogist]
+title = "genealogist"
+text = "A {craft} for tracing lines of descent. Its matching {skill} is {scholarship}."
+
+[term.scribe]
+title = "scribe"
+text = "A {craft} for writing and copying texts. Its matching {skill} is {scholarship}."
+
+[term.latinist]
+title = "Latinist"
+text = "A scholar of the {language|Latin tongue}. A {character} with higher {scholarship} is more likely to gain this {craft} and to rise in grade."
+
+[term.physician]
+title = "physician"
+text = "A {craft} for treating the sick. Its matching {skill} is {medicine}."
+proposed_note = "A {craft} for treating the sick. Its matching {skill} is {medicine}. A physician may also tend wounds and restore balance to the bodily {humour|humours}."
+
+[term.master_smith]
+title = "master smith"
+text = "A {character} skilled in {craftsmanship} is more likely to become a master smith."
+
+[term.builder]
+title = "builder"
+text = "A {craft} for raising {building|buildings}. Its matching {skill} is {craftsmanship}."
+
+[term.navigator]
+title = "navigator"
+text = "A {craft} for finding a course at sea. Its matching {skill} is {seamanship}."
+
+[term.horse_breeder]
+title = "horse breeder"
+text = "The {craft} of breeding {horses}. A {character} with higher {horsemanship} is more likely to become a horse breeder and to rise in grade."
+
+[term.huntsman]
+title = "huntsman"
+text = "The {craft} of tracking and taking wild game."
+
+[term.herdsman]
+title = "master of herds"
+text = "A {character} skilled in {husbandry} is more likely to become a master of herds and to rise in {class_level|grade}."
+
+[term.merchant]
+title = "merchant"
+text = "A {character} skilled in {administration} is more likely to become a merchant."
 
 # affects: speech with others (F), marriage and diplomacy ease (F) | from: set when the character is made; never changes (r160, r184)
 [term.language]
 title = "languages"
-text = "A mother tongue, always fluent, and any second languages, each from 0 (cannot speak it) to 1 (fluent), set when the person is made: a childhood in fosterage or as a hostage among other speakers gives their tongue. After that a person's languages never change; a people's do."
+text = "A {character} is fluent in their mother tongue and may speak other languages with varying fluency. These are the languages they keep for life."
+proposed_note = "A {character} is fluent in their mother tongue and may speak other languages with varying fluency. These are the languages they keep for life. A {pop|pop's} language can change over generations. Contact with other speakers can turn a second language into its first, and a shared language helps {culture} spread."
 
 # affects: traits (D), attributes (D)
 [term.class_level]
 title = "class-level"
-text = "The grade of a trait or attribute, from C through B, A and S to SS and SSS. Each grade brings its own effects."
+text = "Some {trait|traits} and {attribute|attributes} are graded from C through B, A and S to SS and SSS. Their effects can change with the grade."
 
 # ===== Body =====
 
 # affects: personal combat (F), rout (F), battle (F) | from: traits (hunchback), injuries
 [term.strength]
 title = "strength"
-text = "Bodily power. It counts in personal combat, in surviving a rout and in a commander's own fighting."
+text = "A {character}'s bodily power."
+proposed_note = "A {character}'s bodily power. Strength gives an advantage in personal combat and a better chance of surviving a rout."
 
 # affects: personal combat (F), epithets (F), portrait (F) | from: pop nutrition in childhood (P), traits (dwarfism)
 [term.height]
 title = "height"
-text = "Height in centimetres, set while growing up by how well the {pop} ate. A small edge in personal combat."
+text = "How tall a {character} is, in centimetres. Height depends on heredity and how well the character's {pop} met its {necessities} during childhood."
+proposed_note = "How tall a {character} is, in centimetres. Height depends on heredity and childhood {nutrition}, including how much {food} and {protein} the character's {pop} had. Taller people have a higher baseline {weight}, need more food and have a small advantage in personal combat."
 
 # affects: personal combat (F), epithets (F), portrait (F), longevity (F) | from: pop nutrition (F), gluttony (P)
 [term.weight]
 title = "weight"
-text = "Weight in kilograms. It follows the {pop|pop's} food: an underfed pop's people grow thin, an overfed pop's grow heavy, and either extreme shortens {longevity|life}."
+text = "How heavy a {character} is, measured in kilograms. A character's weight changes gradually with their {pop}'s {necessities} and {luxuries}. A tendency towards {gluttony_temperance|gluttony} inclines them to grow heavier."
+proposed_note = "How heavy a {character} is, measured in kilograms. {height|Taller} people tend to weigh more and need more {food}. A person gains weight when their food supplies more energy than they use and loses weight when it supplies less. A tendency towards {gluttony_temperance|gluttony} inclines them to eat more."
 
 # affects: skill growth (P), diplomacy (P), negotiation (P), relationships (P), event checks (F)
 [term.wit]
 title = "wit"
-text = "Quickness with people: the right word, the apt reply. It speeds the learning of {oratory} and helps in diplomacy, bargaining and company."
+text = "Quickness in finding the right word or the apt reply. A {character} with a ready wit learns {oratory} more quickly."
+proposed_note = "Quickness in finding the right word or the apt reply. A {character} with a ready wit learns {oratory} more quickly. It serves them well in diplomacy, in bargaining, and in company."
 
 # affects: skill growth (D), education (D), economy (P), event checks (F)
 [term.intellect]
 title = "intellect"
-text = "Power of mind for study and order. It speeds education at any age and the learning of {scholarship}, {administration}, {theology} and {medicine}, and helps run an economy."
+text = "Power of mind for study and order. It helps a {character} learn {scholarship}, {administration}, {theology} and {medicine} more quickly at any age."
+proposed_note = "Power of mind for study and order. It helps a {character} learn {scholarship}, {administration}, {theology} and {medicine} more quickly at any age. It also helps them manage an economy."
 
 # affects: plots (D), commerce (D), battle (P), event checks (F)
 [term.cunning]
 title = "cunning"
-text = "Craft and guile. It helps in plots and in trade, and in battle it finds the ambush and the feint."
+text = "Craft and guile."
+proposed_note = "Craft and guile. It helps in plots and in trade, and in battle it finds the ambush and the feint."
 
 # affects: death curve (F), healing (D) | from: weight (F), traits (long-lived), age
 [term.longevity]
 title = "longevity"
-text = "How long the body lasts: it slows the chance of death with age and speeds the healing of injuries."
+text = "How long the {body_stat|body} lasts. A {character} with high longevity is less likely to die of old age."
+proposed_note = "How long the {body_stat|body} lasts. A {character} with high longevity is less likely to die of old age and heals more quickly from injuries."
 
 # affects: disease (F), poison (F), injury (P), festering (D), set adrift (P), fetters (P)
 [term.constitution]
 title = "constitution"
-text = "The body's resistance to disease, poison and injury, and to wounds festering."
+text = "The {body_stat|body}'s ability to withstand illness and hunger. A {character} with a strong constitution is more likely to survive disease or starvation."
+proposed_note = "The {body_stat|body}'s ability to withstand illness, hunger, poison and injury. A {character} with a strong constitution is more likely to survive disease or starvation, and their wounds are less likely to fester."
 
 # affects: conception (D) | from: age, traits (barren)
 [term.fecundity]
 title = "fecundity"
-text = "How readily a character conceives or fathers a child, set at birth. The chance of a child in a month also rises and falls with both partners' ages and depends on both partners' fecundity."
+text = "How readily a {character} conceives or fathers a child. Each partner's fecundity and age affect the couple's monthly chance of conception."
 
 # ===== Skills =====
 
 # affects: battle (F), succession (D), movements (F)
 [term.leadership]
 title = "leadership"
-text = "Commanding men. It makes a commander better in battle, adds to a claim where the succession law values it, and drives a movement led by the character."
+text = "The {skill} of leading people and commanding troops."
+proposed_note = "The {skill} of leading people and commanding troops. A {character} with high leadership commands more effectively in battle and lends momentum to a {political_movement|political movement} they lead. Where succession {law} values leadership, it strengthens their {claim}."
 
 # affects: artists (F), burghers (F)
 [term.craftsmanship]
 title = "craftsmanship"
-text = "Making things well. It matters most to artists, and gives burghers an advantage."
+text = "Making things well. The higher this {skill}, the more likely a {character} is to become a {master_smith|master smith} or {builder} and to rise in that {craft}."
+proposed_note = "Making things well. The higher this {skill}, the more likely a {character} is to become a {master_smith|master smith} or {builder} and to rise in that {craft}. It matters most to artists and gives burghers a significant advantage."
 
 # affects: sailing (F), sea disasters (F), naval battle (F), blockade (F), naval casualties (F), naval supply (F), sea raiding (F), set adrift (P)
 [term.seamanship]
 title = "seamanship"
-text = "Handling ships. A fleet under a good seaman sails faster, weathers storms and disasters, fights and blockades better, loses fewer men and uses less supply. Raiders use it to destroy defending ships."
+text = "The {skill} of handling ships. A {character} versed in seamanship is more likely to become a {navigator}."
+proposed_note = "The {skill} of handling ships. A {character} versed in seamanship is more likely to become a {navigator}. Under a skilled seaman, a fleet sails faster, weathers storms more readily, and uses fewer supplies. It fares better in battle, on blockade, and in raids, and loses fewer sailors."
 
 # affects: education (D), learning (F)
 [term.scholarship]
 title = "scholarship"
-text = "Learning from books and teachers. It speeds a character's learning at any age, and the study of law, poetry and genealogy."
+text = "The {skill} of learning from books and teachers. A {character} versed in scholarship learns more readily from others in the same {pop}. {judge|Judges}, {genealogist|genealogists}, {scribe|scribes}, and {latinist|Latinists} draw on it in their {craft|crafts}."
 
 # affects: mounted battle (F)
 [term.horsemanship]
 title = "horsemanship"
-text = "Fighting and leading from the saddle. It decides how well mounted troops fight under the character."
+text = "The {skill} of fighting and leading from the saddle."
+proposed_note = "The {skill} of fighting and leading from the saddle. A {character} with greater horsemanship commands mounted troops more effectively."
 
 # affects: personal combat (F), rout (F), succession (D)
 [term.martial_prowess]
 title = "martial prowess"
-text = "Skill at arms. It counts in personal combat, in a rout, and in a claim where the succession law values it."
+text = "{skill|Skill} at arms. A {character} of great prowess may already have won {fame} in a duel."
+proposed_note = "{skill|Skill} at arms. A {character} of great prowess may already have won {fame} in a duel. Prowess helps a character prevail in single combat and survive a rout. Where succession {law} prizes it, prowess strengthens a {claim}."
 
 # affects: diplomacy (D), movements (F) | from: traits (beauty, harelip, stammer, deaf)
 [term.oratory]
 title = "oratory"
-text = "Speaking and persuading. A ruler's oratory gives his country more weight in diplomacy."
+text = "The {skill} of speaking well and persuading others. {poet|Poets}, {harper|harpers}, and {jester|jesters} draw on it in their {craft|crafts}."
+proposed_note = "The {skill} of speaking well and persuading others. {poet|Poets}, {harper|harpers}, and {jester|jesters} draw on it in their {craft|crafts}. A {ruler|ruler's} oratory lends weight to the realm in diplomacy, and a gifted speaker can win others to a {political_movement|political movement}."
 
 # affects: law timing (P), law cooldown (P), control (F)
 [term.administration]
 title = "administration"
-text = "Running officials and records. A ruler's administration shortens the time a new law takes to come into force and the wait before it can be changed again."
+text = "A {character}'s {skill} at keeping records and directing officials."
+proposed_note = "A {character}'s {skill} at keeping records and directing officials. A {ruler} with higher administration shortens a {law}'s {enactment_time} and the wait before that law can be changed again."
 
 # affects: church offices (P), religion law change (P), church (F) | from: traits (visions), black bile (D)
 [term.theology]
 title = "theology"
-text = "Knowledge of the faith. It qualifies a character for church offices and lowers the cost when a religion's head changes its laws."
+text = "A {character}'s knowledge of the teachings of their {religion|faith}. {intellect|Intellect} helps them learn this {skill}."
+proposed_note = "A {character}'s knowledge of the teachings of their {religion|faith}. {intellect|Intellect} helps them learn this {skill}. Theology helps qualify a character for religious office. For the head of a religion, it lowers the cost of changing religious {law}."
 
 # affects: treatment (F), humour correction (F)
 [term.medicine]
 title = "medicine"
-text = "Healing the sick and wounded. A physician's medicine will treat injuries and illness."
+text = "The {skill} of tending the sick and wounded. A {character} versed in medicine is more likely to become a {physician}."
+proposed_note = "The {skill} of tending the sick and wounded. A {character} versed in medicine is more likely to become a {physician}. A physician may treat illness, help wounds heal and restore balance to the bodily {humour|humours}."
 
 # affects: pop work (P)
 [term.husbandry]
 title = "husbandry"
-text = "Keeping cattle and working land. It raises the agricultural yields of the character's {pop}."
+text = "The {skill} of tending livestock and working the land."
+proposed_note = "The {skill} of tending livestock and working the land. A {character} with higher husbandry improves the agricultural yields of their {pop}."
 
 # ===== Humours =====
 
 # affects: stress recovery (D), drift (D), temperament (D) | from: birth, age (parked hook; r97, r98)
 [term.blood]
 title = "blood"
-text = "The hot, wet humour of spring and childhood. Much blood makes a character cheerful and quick to shed {stress}, and draws them toward lust and gluttony."
+text = "The hot, wet {humour} of spring and childhood. Much blood makes a character cheerful. They bear {stress} well, are quick to shed it, and lean towards {lust_chastity|lust} and {gluttony_temperance|gluttony}."
 
 # affects: stress intake (D), drift (D), battle (F), temperament (D) | from: birth, age (parked hook; r97, r98)
 [term.yellow_bile]
 title = "yellow bile"
-text = "The hot, dry humour of summer and youth. It makes a character bold and quick to anger: insult and defeat cost more {stress}, and it draws them toward wrath and pride."
+text = "The hot, dry {humour} of summer and youth. It makes a {character} bold and quick to anger. Insult and defeat bring them greater {stress}, and they lean towards {wrath_patience|wrath} and {pride_humility|pride}."
+proposed_note = "The hot, dry {humour} of summer and youth. It makes a {character} bold and quick to anger. Insult and defeat bring them greater {stress}, and they lean towards {wrath_patience|wrath} and {pride_humility|pride}. They are quick to decide and to seize the initiative in battle."
 
 # affects: stress recovery (D), drift (D), temperament (D) | from: birth, age (parked hook; r97, r98)
 [term.black_bile]
 title = "black bile"
-text = "The cold, dry humour of autumn and maturity. It makes a character thoughtful and gloomy: they shed {stress} slowly and lean toward envy."
+text = "The cold, dry {humour} of autumn and maturity. It makes a character thoughtful and gloomy. They bear {stress} poorly, recover from it more slowly, and lean towards {envy_kindness|envy}."
 
 # affects: stress threshold (D), stress intake (D), drift (D), reactions (F), temperament (D) | from: birth, age (parked hook; r97, r98)
 [term.phlegm]
 title = "phlegm"
-text = "The cold, wet humour of winter and old age. It makes a character calm and slow: {stress} builds slowly, they are slow to react, and they lean toward sloth."
+text = "The cold, wet {humour} of winter and old age. It makes a character calm and slow. They bear {stress} well, gain it more slowly, and lean towards {sloth_diligence|sloth}."
+proposed_note = "The cold, wet {humour} of winter and old age. It makes a character calm and slow. They bear {stress} well, gain it more slowly, and lean towards {sloth_diligence|sloth}. They are slow to react."
 
 # affects: opinion (D) | from: humours
 [term.temperament]
 title = "temperament"
-text = "The name of a character's strongest {humour}: sanguine, choleric, melancholic or phlegmatic. Four close humours make a balanced temperament."
+text = "A {character}'s disposition, shaped by the balance of the four {humour|humours}."
+proposed_note = "A {character}'s disposition, shaped by the balance of the four {humour|humours}. One in whom {blood} prevails is sanguine, {yellow_bile|yellow bile} choleric, {black_bile|black bile} melancholic, and {phlegm} phlegmatic. When two humours prevail together, the temperament is mixed. When all four are nearly equal, the temperament is balanced, which lends a little to {longevity}."
 
 # ===== Virtues =====
 
 # affects: plots (D), opinion (P)
 [term.pride_humility]
 title = "pride and humility"
-text = "Pride helps in plots; humility softens the sting of being outranked."
+text = "An abundance of {yellow_bile|yellow bile} draws a {character} towards pride. Humility is among the {virtue|virtues} by which an ascetic may come to be known as saintly."
+proposed_note = "An abundance of {yellow_bile|yellow bile} draws a {character} towards pride. Humility is among the {virtue|virtues} by which an ascetic may come to be known as saintly. Pride helps in plots, while humility softens the sting of being outranked."
 
 # affects: commerce (D), popularity (P), honour (P)
 [term.greed_charity]
 title = "greed and charity"
-text = "Greed sharpens trade. Charity raises {popularity} and {honour}."
+text = "How readily a {character} shares what they have. Indulging greed eases {stress} and makes the character greedier."
+proposed_note = "How readily a {character} shares what they have. Indulging greed eases {stress} and makes the character greedier. Greed sharpens trade. Charity raises {popularity} and {honour}."
 
 # affects: conception (D)
 [term.lust_chastity]
 title = "lust and chastity"
-text = "Whether a couple tries for children or avoids them."
+text = "A lustful {character} is more likely to seek marriage or take a {relationship|lover}. A chaste character is less likely to do either. A wife's lust inclines the couple to try for a child, her chastity to avoid conception."
 
 # affects: plots (D), relationships (P)
 [term.envy_kindness]
 title = "envy and kindness"
-text = "Envy helps in plots; kindness makes friendships grow stronger."
+text = "Envy makes {relationship|rivalries} more likely to form and grow. Kindness does the same for {relationship|friendships}."
+proposed_note = "Envy makes {relationship|rivalries} more likely to form and grow. Kindness does the same for {relationship|friendships}. Envy also helps a {character} in plots."
 
 # affects: stress intake (D), weight (P)
 [term.gluttony_temperance]
 title = "gluttony and temperance"
-text = "Temperance lessens {stress}; gluttony puts on {weight}."
+text = "A temperate {character} gains less {stress} from hardship. A gluttonous character gains more stress and tends to put on {weight}."
+proposed_note = "A temperate {character} gains less {stress} from hardship. A gluttonous character gains more stress and eats more {food}, tending to put on {weight}."
 
 # affects: lashing out (P), siege (P), negotiation (P), battle (F)
 [term.wrath_patience]
 title = "wrath and patience"
-text = "Wrath is readiness to strike, in anger or in cold calculation; it may make a character lash out. Patience helps in sieges and long negotiations. Both will matter most in battle."
+text = "Wrath is readiness to strike, in anger or in cold calculation. {relationship|Hatred} takes root more readily in a wrathful {character}. Patience helps a character bear an insult and overcome fits of rage."
+proposed_note = "Wrath is readiness to strike, in anger or in cold calculation. {relationship|Hatred} takes root more readily in a wrathful {character}. Patience helps a character bear an insult and overcome fits of rage. It also serves them well through a siege or a long negotiation. Both wrath and patience matter most in battle."
 
 # affects: skill growth (P), administrative duties (F)
 [term.sloth_diligence]
 title = "sloth and diligence"
-text = "Diligence makes {skill|skills} grow faster with use; sloth makes them grow slower and fade faster. Both matter most in administrative duties."
+text = "A diligent {character} gains more {skill} from practice. A slothful one gains less."
+proposed_note = "A diligent {character} gains more {skill} from practice. A slothful one gains less and loses skill more readily through disuse. Sloth and diligence matter most in administrative duties."
 
 # ===== Manner =====
 
 # affects: plots (D), leaks (F)
 [term.guarded_open]
 title = "guarded and open"
-text = "Whether a character keeps counsel. Open characters let plans leak."
+text = "A {manner} that measures how closely a {character} keeps their own counsel. Characters who are alike in this respect tend to have a higher {opinion} of one another."
+proposed_note = "A {manner} that measures how closely a {character} keeps their own counsel. Characters who are alike in this respect tend to have a higher {opinion} of one another. An open character is more likely to let slip a secret plan."
 
 # affects: plots (D), negotiation (F), honour (F)
 [term.deceitful_honest]
 title = "deceitful and honest"
-text = "Whether a character lies. Deceit helps plots and bargaining but costs {honour} when caught."
+text = "A {manner} that measures how readily a {character} lies. Characters who are alike in this respect tend to have a higher {opinion} of one another."
+proposed_note = "A {manner} that measures how readily a {character} lies. Characters who are alike in this respect tend to have a higher {opinion} of one another. Deceit helps in plots and bargaining, but a character caught in a lie loses {honour}."
 
 # affects: plots (F), accepting offers (F)
 [term.suspicious_trusting]
 title = "suspicious and trusting"
-text = "How readily a character believes others: suspicion guards against plots, trust accepts offers."
+text = "How readily a {character} takes others at their word."
+proposed_note = "How readily a {character} takes others at their word. The suspicious are harder to deceive in a plot, and the trusting are more inclined to accept an offer."
 
 # affects: rout (D), battle (F), raiding (F), duels (F), war (F)
 [term.wary_daring]
 title = "wary and daring"
-text = "How much risk a character takes: whether they stand or flee in a rout, raid, duel or go to war."
+text = "How readily a {character} faces danger. The wary are more inclined to {relationship|fear} those who hold greater power, and the daring less so."
+proposed_note = "How readily a {character} faces danger. The wary are more inclined to {relationship|fear} those who hold greater power, and the daring less so. The daring are more willing to stand their ground in a rout, undertake a raid, accept a duel, or go to war."
 
 # affects: conversion (F), movements (F), laws (F), unusual skills (P)
 [term.traditional_curious]
 title = "traditional and curious"
-text = "How a character meets the new: other faiths, movements, new laws and unusual learning."
+text = "How a {character} takes to unfamiliar ways. The traditional hold to what they know, while the curious are drawn to what is new."
+proposed_note = "How a {character} takes to unfamiliar ways. The traditional hold to what they know, while the curious are drawn to what is new. A curious character is more inclined to embrace another {religion|faith}, join a {political_movement|political movement}, accept a new {law}, or learn an unusual {skill}."
 
 # affects: negotiation (F), siege (F), claims (F), fetters (P)
 [term.yielding_stubborn]
 title = "yielding and stubborn"
-text = "How long a character holds out in a negotiation or a siege, or before giving up a claim."
+text = "How readily a {character} gives way under pressure."
+proposed_note = "How readily a {character} gives way under pressure. The stubborn hold out longer in a negotiation or a siege, and are slow to give up a {claim}."
 
 # affects: relationships (D), stress (F)
 [term.solitary_gregarious]
 title = "solitary and gregarious"
-text = "How a character takes company: the gregarious make friends readily and suffer alone, the solitary suffer in crowds."
+text = "How a {character} takes to company. The gregarious make {relationship|friends} more readily and are more inclined to seek marriage."
+proposed_note = "How a {character} takes to company. The gregarious make {relationship|friends} more readily and are more inclined to seek marriage. Solitude and captivity {stress|weigh on} the gregarious, and crowds on the solitary."
 
 # affects: claims (F), coups (F), accepting a superior (F), exile return (P)
 [term.content_ambitious]
 title = "content and ambitious"
-text = "Whether a character presses claims, joins coups or bears a superior."
+text = "A {manner} that measures how readily a {character} rests content with their place. The more ambitious two characters are, the more readily they become {relationship|rivals}."
+proposed_note = "A {manner} that measures how readily a {character} rests content with their place. The more ambitious two characters are, the more readily they become {relationship|rivals}. An ambitious character is more inclined to press a {claim} or join a coup. A content character more readily accepts a superior."
 
 # affects: captives (F), rebels (F), popularity (F)
 [term.harsh_merciful]
 title = "harsh and merciful"
-text = "How a character treats captives and rebels, and how commoners take it."
+text = "A {manner} that measures how readily a {character} shows mercy. Characters who are alike in this respect tend to have a higher {opinion} of one another."
+proposed_note = "A {manner} that measures how readily a {character} shows mercy. Characters who are alike in this respect tend to have a higher {opinion} of one another. Mercy toward captives and rebels can win {popularity} among commoners. Harsh treatment can inspire fear."
 
 # ===== Standing =====
 
 # affects: opinion (D), marriage (D), claim (P), pop satisfaction (P) | from: deed log, charity (P)
 [term.popularity]
 title = "popularity"
-text = "How well liked a character is. A popular ruler's {pop|pops} are more {satisfaction|satisfied}, and it adds a little to their claims."
+text = "How well liked a {character} is. Popularity raises the {opinion} others hold of them and fades with time."
+proposed_note = "How well liked a {character} is. Popularity raises the {opinion} others hold of them and fades with time. It lends a little weight to a character's {claim}. A popular {ruler}'s {pop|subjects} are more {satisfaction|satisfied}."
 
 # affects: opinion (D), marriage (D), claim (P), courtiers (P) | from: deed log
 [term.fame]
 title = "fame"
-text = "How widely a character is known. Fame draws people to their court and makes them a better match."
+text = "How widely a {character} is known. Fame raises others' {opinion} of them and makes them a more desirable marriage match."
+proposed_note = "How widely a {character} is known. Fame raises others' {opinion} of them and makes them a more desirable marriage match. It can also draw people to their court and strengthen their {claim} to a realm."
 
 # affects: opinion (D), marriage (D), claim (P), treaty trust (P) | from: deed log, charity (P), deceit caught (F)
 [term.honour]
 title = "honour"
-text = "How far a character's word is trusted. Other rulers trust an honourable ruler's treaties; breaking one costs honour."
+text = "How far a {character}'s word is trusted. Honour shapes the {opinion} others have of them and fades with time."
+proposed_note = "How far a {character}'s word is trusted. Honour shapes the {opinion} others have of them and fades with time. Other {ruler|rulers} are more willing to trust an honourable {ruler}'s {treaty|treaties}. Keeping a {treaty} earns honour, and breaking one costs it."
 
 # ===== Derived =====
 
 # affects: stress performance (D), mental breaks (F) | from: events, humours, temperance, wrath (P), relationships, passions, vices
 [term.stress]
 title = "stress"
-text = "Strain from 0 to 100. Above a character's {stress_threshold|threshold}, it hurts how well they act."
-
-# affects: stress performance (D), mental breaks (F) | from: humours (D)
-[term.stress_threshold]
-title = "stress threshold"
-text = "The {stress} a character can carry before it hurts how well they act. {phlegm|Phlegm} raises it most and {black_bile|black bile} lowers it most; for some it lies past 100."
+text = "The strain a {character} bears, measured from 0 to 100. Grief can raise it, and it eases with time. When the strain is more than the character can bear, {melancholy} takes hold more readily."
+proposed_note = "The strain a {character} bears, measured from 0 to 100. Grief can raise it, and it eases with time. When the strain is more than the character can bear, {melancholy} takes hold more readily, and the character brings less of their {skill} to a task."
 
 # affects: claim (D), civil war (D) | from: birth, marriage of the mother, reigning (P), unjust actions (D)
 [term.legitimacy]
 title = "legitimacy"
-text = "How rightful a character's place in a tag's succession is: birth order, the mother's marriage, and more for a reigning king. Unjust acts by the ruler lower it."
+text = "How rightful a {ruler|ruler's} reign is held to be. When a {ruler} takes the throne, their legitimacy begins at the strength of their {claim}. Unjust acts weaken it."
+proposed = true
 
 # affects: succession (D), civil war (D) | from: succession law, leadership, martial prowess, age, blemish, legitimacy, standing (P), favour (D)
 [term.claim]
 title = "claim"
-text = "A character's strength in the succession to a tag. The highest claim is the {heir}."
+text = "A measure of a {character}'s standing in the succession to a realm. The realm's {law} determines the strength of each claim. The eligible character with the strongest claim is the {heir}."
+proposed = true
 
 # affects: succession (D) | from: claim
 [term.heir]
 title = "heir"
-text = "Whoever has the highest {claim} to a tag. A ruler with the Named heir law can favour a claimant, who becomes heir if the favour lifts him past the others."
+text = "The {character} next in line to succeed a {ruler}."
+proposed_note = "The {character} next in line to succeed a {ruler}. The heir is the eligible character with the strongest {claim} under the realm's {law}. Where the law permits, the ruler may favour a claimant to strengthen their claim."
 
 # affects: reactions (F), recognition (F), marriage (D) | from: temperament, manner, passions, relationships, standing, modifiers
 [term.opinion]
 title = "opinion"
-text = "What one character thinks of another, worked out from their tempers, {passion|passions}, {relationship|relationship} and {standing}."
+text = "What one {character} thinks of another. Their likeness in {manner} and {humour} plays a part, as do their {relationship}, the {passion|passions} of the one, and the {trait|traits} and {standing} of the other."
 
 # affects: opinion (D), stress recovery (D), reactions (F) | from: events and moments only, never at birth (r184)
 [term.passion]
 title = "passion"
-text = "A one-way feeling toward a thing: loyalty, love, hatred or fear of a tag, title, house, {culture}, {religion} or place, with a strength from 1 to 10. No one is born with one: passions come from what happens in a life, and many people have none."
+text = "The loyalty, love, hatred, or fear a {character} feels towards a house, {culture}, {religion}, or {location|place}. A passion is born of experience. Its strength ranges from 1 to 10 and fades with the years unless something renews it."
+proposed_note = "The loyalty, love, hatred, or fear a {character} feels towards a house, {culture}, {religion}, {location|place}, {tag|realm}, or title. A passion is born of experience. Its strength ranges from 1 to 10 and fades with the years unless something renews it."
 
 # affects: opinion (D), stress (D), reactions (F)
 [term.relationship]
 title = "relationship"
-text = "What lies between two people: shared bonds (friend, rival, lover) and each one's own feelings (love, hatred, fear, respect, envy), each with a strength. They can be held all at once."
+text = "What lies between two {character|characters}. They may be friends, rivals, or lovers, and each may feel love, hatred, fear, respect, or envy towards the other. Several bonds and feelings can coexist, each with a strength from 1 to 10."
+
+[term.melancholy]
+title = "melancholy"
+text = "A lasting sorrow. A {character} in its grip is slower to recover from {stress}."

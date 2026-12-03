@@ -166,7 +166,7 @@ fn a_right_click_on_a_pops_row_goes_to_its_place_and_slot_and_on_a_header_or_emp
     press_bar(&mut rig, "pops");
     rig.opened();
     // Cluain Mhic Nóis (`fada`) holds two pops: the second, a monk's, is slot 1.
-    let monk = row_number(&rig, "monk mide@");
+    let monk = row_number(&rig, "clergy mide@");
     let point = ledger_row_point(&rig, monk);
     right_click(&mut rig, point);
     rig.opened();
@@ -599,7 +599,7 @@ fn queued_right_click(world_after: u32) -> Vec<String> {
     press_bar(&mut rig, "pops");
     rig.opened();
     // Row 3 of the pops tab is the monk of Cluain Mhic Nóis (`fada`, slot 1) in revision 1.
-    let monk = row_number(&rig, "monk mide@");
+    let monk = row_number(&rig, "clergy mide@");
     assert_eq!(monk, 3);
     let point = ledger_row_point(&rig, monk);
     right_click_unseen(&mut rig, point);
@@ -668,7 +668,7 @@ fn a_queued_right_click_on_an_unchanged_row_keeps_its_draw_revision_and_a_fresh_
     rig.opened();
     press_bar(&mut rig, "pops");
     rig.opened();
-    let monk = row_number(&rig, "monk mide@");
+    let monk = row_number(&rig, "clergy mide@");
     let point = ledger_row_point(&rig, monk);
     right_click_unseen(&mut rig, point);
     rig.opened();
@@ -743,7 +743,7 @@ fn a_fresh_right_click_over_a_row_that_a_refresh_removed_does_nothing_even_while
     rig.opened();
     press_bar(&mut rig, "pops");
     rig.opened();
-    let monk = row_number(&rig, "monk mide@");
+    let monk = row_number(&rig, "clergy mide@");
     let point = ledger_row_point(&rig, monk);
     // The left press on the monk has been given to the UI when the list is refreshed away under it.
     rig.feed(&[PointerEvent::Down(points(point.0, point.1))]);
@@ -814,7 +814,7 @@ fn a_fresh_right_click_on_a_row_an_empty_refresh_removed_does_nothing_at_any_poi
     rig.opened();
     press_bar(&mut rig, "pops");
     rig.opened();
-    let monk = row_number(&rig, "monk mide@");
+    let monk = row_number(&rig, "clergy mide@");
     let (x, y) = ledger_row_point(&rig, monk);
     rig.opened();
     // Before the UI has been given anything: the corners and the middle of the row that was.
@@ -842,7 +842,7 @@ fn a_right_click_routed_while_a_left_press_is_held_and_given_to_the_ui_after_a_r
     rig.opened();
     press_bar(&mut rig, "pops");
     rig.opened();
-    let monk = row_number(&rig, "monk mide@");
+    let monk = row_number(&rig, "clergy mide@");
     let point = ledger_row_point(&rig, monk);
     rig.feed(&[PointerEvent::Down(points(point.0, point.1))]);
     rig.deliver_fixture_frame_at(1800, 900, 2);
@@ -910,7 +910,7 @@ fn queued_across_refreshes(count: u32) -> String {
     rig.opened();
     press_bar(&mut rig, "pops");
     rig.opened();
-    let monk = row_number(&rig, "monk mide@");
+    let monk = row_number(&rig, "clergy mide@");
     let point = ledger_row_point(&rig, monk);
     right_click_unseen(&mut rig, point);
     rig.opened();

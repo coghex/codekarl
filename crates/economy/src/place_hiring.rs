@@ -218,7 +218,7 @@ pub fn quitters(
             .into_iter()
             .enumerate()
         {
-            if pool.job.pop_types.iter().all(|kind| kind == "monk") {
+            if pool.job.pop_types.iter().all(|kind| kind == "clergy") {
                 continue;
             }
             let offer = building.wage_offers.get(&pool.job.id).copied().unwrap_or(0);
@@ -800,7 +800,7 @@ pub fn next_hire(
     };
     let special = place.buildings[input.building].kind == "storehouse"
         || (!input.job.pop_types.is_empty()
-            && input.job.pop_types.iter().all(|kind| kind == "monk"));
+            && input.job.pop_types.iter().all(|kind| kind == "clergy"));
     let quitters = if special {
         Vec::new()
     } else {
@@ -951,7 +951,7 @@ pub fn movement_candidates(
         .job
         .pop_types
         .iter()
-        .find(|kind| kind.as_str() == "monk" || kind.as_str() == "labourer")
+        .find(|kind| kind.as_str() == "clergy" || kind.as_str() == "labourer")
     else {
         return Ok(Vec::new());
     };
@@ -1149,7 +1149,7 @@ fn commit_hire_inner(
                 .job
                 .pop_types
                 .iter()
-                .find(|kind| kind.as_str() == "monk" || kind.as_str() == "labourer")
+                .find(|kind| kind.as_str() == "clergy" || kind.as_str() == "labourer")
                 .ok_or_else(fail)?;
             if *source_place == destination {
                 let culture = next.places[destination].pops[*source_pop].culture.clone();
@@ -1175,7 +1175,7 @@ fn commit_hire_inner(
                     destination_job: &input.job.id,
                     named: &census,
                     primaries: &primary,
-                    alone: kind == "monk",
+                    alone: kind == "clergy",
                 };
                 crate::place_movement::move_local_primary_deferred(
                     rules,
@@ -1198,7 +1198,7 @@ fn commit_hire_inner(
                     destination_job: &input.job.id,
                     named: &census,
                     primaries: &primary,
-                    alone: kind == "monk",
+                    alone: kind == "clergy",
                     degree_hours: input.degree_hours,
                 };
                 let (_, target, _) = crate::place_movement::move_remote_primary_deferred(
@@ -1318,7 +1318,7 @@ fn run_turn_inner(
             .kind
             == "storehouse";
         let religious = !input.job.pop_types.is_empty()
-            && input.job.pop_types.iter().all(|kind| kind == "monk");
+            && input.job.pop_types.iter().all(|kind| kind == "clergy");
         let mut owns = vec![false; next.places[input.destination_place].pops.len()];
         if storehouse {
             for building in 0..input.destination_building {
@@ -1455,7 +1455,7 @@ fn place_jobs(rules: &Rules, place: &PlaceState) -> Result<Vec<PlaceJob>, DataEr
             } else {
                 u8::from(
                     !pool.job.pop_types.is_empty()
-                        && pool.job.pop_types.iter().all(|kind| kind == "monk"),
+                        && pool.job.pop_types.iter().all(|kind| kind == "clergy"),
                 )
             };
             let offer = if special == 2 {

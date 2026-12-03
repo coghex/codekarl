@@ -1781,14 +1781,14 @@ impl Rules {
 pub struct StartDefaults {
     /// Starting peasant people; zero is allowed for some monasteries.
     pub peasants: u64,
-    /// Starting monk people.
-    pub monks: u64,
+    /// Starting clergy headcount.
+    pub clergy: u64,
     /// Starting labourer people.
     pub labourers: u64,
     /// Guessed subsistence farm levels.
     pub farm_levels: u32,
-    /// Guessed holdings levels.
-    pub holdings_levels: u32,
+    /// Guessed monastery levels.
+    pub monastery_levels: u32,
     /// Guessed storehouse levels.
     pub storehouse_levels: u32,
     /// Starting per-person stock by good.
@@ -1805,23 +1805,23 @@ pub struct StartDefaults {
 pub struct StartOverride {
     /// Regional culture for its Irish pops.
     pub culture: Option<String>,
-    /// Culture for the monk population.
-    pub monk_culture: Option<String>,
+    /// Culture for the clergy population.
+    pub clergy_culture: Option<String>,
     /// Religion for the ordinary population.
     pub religion: Option<String>,
-    /// Religion for monks.
-    pub monk_religion: Option<String>,
+    /// Religion of the clergy pop.
+    pub clergy_religion: Option<String>,
     /// Per-mille peasant population shares by culture; omitted means `culture` for all peasants.
     pub peasant_cultures_pm: Option<BTreeMap<String, u16>>,
     /// Share of peasants belonging to the pagan pocket, in per-mille.
     pub pagan_share_pm: Option<u16>,
     /// Override people counts.
     pub peasants: Option<u64>,
-    /// Override monk count.
-    pub monks: Option<u64>,
+    /// Override the clergy headcount.
+    pub clergy: Option<u64>,
     /// Override labourer count.
     pub labourers: Option<u64>,
-    /// Override building levels: farm, holdings, storehouse.
+    /// Override building levels: farm, monastery, storehouse.
     pub levels: Option<[u32; 3]>,
 }
 
@@ -1951,7 +1951,7 @@ impl ScenarioEconomy {
         for (id, place) in &self.places {
             for (field, key) in [
                 ("culture", place.culture.as_deref()),
-                ("monk_culture", place.monk_culture.as_deref()),
+                ("clergy_culture", place.clergy_culture.as_deref()),
             ] {
                 if let Some(key) = key
                     && peoples.culture(key).is_none()
@@ -2386,7 +2386,7 @@ fn starting_state_with_payday(
             });
         }
         let peasants = override_.peasants.unwrap_or(defaults.peasants);
-        let monks = override_.monks.unwrap_or(defaults.monks);
+        let clergy = override_.clergy.unwrap_or(defaults.clergy);
         let labourers = override_.labourers.unwrap_or(defaults.labourers);
         let culture = override_.culture.as_deref().ok_or_else(|| DataError {
             file: "scenario economy data".to_owned(),
@@ -2398,13 +2398,13 @@ fn starting_state_with_payday(
             entry: format!("places.{}.religion", location.id),
             problem: "must be authored for each place".to_owned(),
         })?;
-        let monk_culture = override_.monk_culture.as_deref().unwrap_or(culture);
-        let monk_religion = override_
-            .monk_religion
+        let clergy_culture = override_.clergy_culture.as_deref().unwrap_or(culture);
+        let clergy_religion = override_
+            .clergy_religion
             .as_deref()
             .ok_or_else(|| DataError {
                 file: "scenario economy data".to_owned(),
-                entry: format!("places.{}.monk_religion", location.id),
+                entry: format!("places.{}.clergy_religion", location.id),
                 problem: "must be authored for each place".to_owned(),
             })?;
         for (field, value, known) in [
@@ -2415,14 +2415,14 @@ fn starting_state_with_payday(
                 rules.religions.iter().any(|key| key == religion),
             ),
             (
-                "monk_culture",
-                monk_culture,
-                rules.peoples.culture(monk_culture).is_some(),
+                "clergy_culture",
+                clergy_culture,
+                rules.peoples.culture(clergy_culture).is_some(),
             ),
             (
-                "monk_religion",
-                monk_religion,
-                rules.religions.iter().any(|key| key == monk_religion),
+                "clergy_religion",
+                clergy_religion,
+                rules.religions.iter().any(|key| key == clergy_religion),
             ),
         ] {
             if !known {
@@ -2515,13 +2515,13 @@ fn starting_state_with_payday(
                 )?);
             }
         }
-        if monks > 0 {
+        if clergy > 0 {
             pops.push(make_pop(
                 rules,
-                "monk",
-                monk_culture,
-                monk_religion,
-                monks,
+                "clergy",
+                clergy_culture,
+                clergy_religion,
+                clergy,
                 &defaults.pop_stock,
             )?);
         }
@@ -2538,7 +2538,7 @@ fn starting_state_with_payday(
 
         let authored = override_.levels.unwrap_or([
             defaults.farm_levels,
-            defaults.holdings_levels,
+            defaults.monastery_levels,
             defaults.storehouse_levels,
         ]);
         let noble = data.nobles.get(&location.id);
@@ -2604,13 +2604,17 @@ fn starting_state_with_payday(
         } else {
             StartDemand::new(rules, &pops)?
         };
-        // Holdings take fertility before the lord's demesne, which takes it before the farm (the
-        // lord's land before the free farmers). Fishing needs nearby sea but does not consume a
-        // finite sea-cell budget.
-        for (kind, wanted) in [
-            ("holdings", authored[1]),
-            ("demesne", noble.map_or(0, |noble| noble.demesne_levels)),
-            ("farm", authored[0]),
+        // Land and projected supply are shared: settle the noble estate, then the monastery,
+        // then the peasant farm. Keep the existing building indices for staffing and trade.
+        let (mut demesne, mut monastery, mut farm) = (None, None, None);
+        for (kind, wanted, slot) in [
+            (
+                "demesne",
+                noble.map_or(0, |noble| noble.demesne_levels),
+                &mut demesne,
+            ),
+            ("monastery", authored[1], &mut monastery),
+            ("farm", authored[0], &mut farm),
         ] {
             if wanted == 0 {
                 continue;
@@ -2784,7 +2788,7 @@ fn starting_state_with_payday(
                     );
                 }
             }
-            buildings.push(BuildingState {
+            *slot = Some(BuildingState {
                 hire_carries: BTreeMap::new(),
                 records_version: 0,
                 planned_move: None,
@@ -2827,9 +2831,10 @@ fn starting_state_with_payday(
             });
             let _ = (assignment.used_land, assignment.used_sea);
         }
+        buildings.extend([monastery, demesne, farm].into_iter().flatten());
         if let Some(noble) = noble {
             // The new pops are added after every level is assigned, so the estimates that chose
-            // the farm's and holdings' methods are the ones they always saw.
+            // the farm's and monastery’s methods are the ones they always saw.
             pops.push(make_pop(
                 rules,
                 "noble",
@@ -3053,7 +3058,7 @@ fn merge_into_cohort(pops: &mut Vec<PopState>, household: PopState) -> Result<()
         .checked_add(household.dependents)
         .ok_or_else(|| missing_data("start.household".to_owned(), "dependent count overflow"))?;
     cohort.cells =
-        population::Population::opening(cohort.workers, cohort.dependents, cohort.kind == "monk");
+        population::Population::opening(cohort.workers, cohort.dependents, cohort.kind == "clergy");
     for (stock, added) in cohort.stock.iter_mut().zip(&household.stock) {
         *stock = stock
             .checked_add(*added)
@@ -3255,7 +3260,7 @@ fn make_pop(
         disease_state: disease::DiseaseStates::default(),
         death_plans: deaths::DeathPlans::default(),
         demography: deaths::DemographyCounters::default(),
-        cells: population::Population::opening(workers, dependents, kind == "monk"),
+        cells: population::Population::opening(workers, dependents, kind == "clergy"),
         id: 0,
         kind: kind.to_owned(),
         culture: culture.to_owned(),
@@ -7495,7 +7500,7 @@ fn standing_places(rules: &Rules, building: &BuildingState) -> Result<u128, Data
 pub fn store_capacity_ml(rules: &Rules, building: &BuildingState) -> Result<u128, DataError> {
     let per_place = match building.kind.as_str() {
         "farm" => 100_000,
-        "holdings" | "nunnery" | "demesne" => 1_170_000,
+        "monastery" | "nunnery" | "demesne" => 1_170_000,
         _ => return Ok(0),
     };
     standing_places(rules, building)?
@@ -7514,7 +7519,7 @@ fn building_good_cap(
         .ok_or_else(|| missing_data("storage.good".to_owned(), "good index is outside rules"))?;
     let days = match building.kind.as_str() {
         "farm" => 60_u128,
-        "holdings" | "nunnery" | "demesne" => 730,
+        "monastery" | "nunnery" | "demesne" => 730,
         _ => 0,
     };
     if days == 0 {
@@ -11967,7 +11972,7 @@ fn fill_monthly_hiring(
         }
         let pools = building_job_pools(definition, &working_method_levels(building)?)?;
         for pool in pools {
-            if pool.job.pop_types.iter().all(|kind| kind == "monk") {
+            if pool.job.pop_types.iter().all(|kind| kind == "clergy") {
                 continue;
             }
             let offer = place.buildings[building_index]
@@ -12040,7 +12045,7 @@ fn fill_monthly_hiring(
             .into_iter()
             .map(|pool| {
                 let special = definition.id == "storehouse"
-                    || pool.job.pop_types.iter().all(|kind| kind == "monk");
+                    || pool.job.pop_types.iter().all(|kind| kind == "clergy");
                 JobBudget {
                     id: pool.job.id,
                     remaining: if special { u64::MAX - 1 } else { u64::MAX },
@@ -12081,7 +12086,7 @@ fn unemployed_workers(place: &PlaceState, pop_index: usize) -> Result<u64, DataE
 fn opening_recipe_culture(pops: &[PopState], kind: &str) -> Option<String> {
     let owner_kind = match kind {
         "farm" => "peasant",
-        "holdings" | "nunnery" => "monk",
+        "monastery" | "nunnery" => "clergy",
         "demesne" => "noble",
         _ => "",
     };
@@ -12238,7 +12243,7 @@ fn resolve_owner_shares_for(
             .enumerate()
             .map(|(index, count)| match kind.as_str() {
                 "demesne" if pops[index].kind == "noble" => *count,
-                "holdings" | "nunnery" if pops[index].kind == "monk" => *count,
+                "monastery" | "nunnery" if pops[index].kind == "clergy" => *count,
                 "farm" if *count > 0 => employment[index].workers,
                 _ => 0,
             })
@@ -12932,7 +12937,7 @@ fn source_can_fill(source: &PopState, position_kind: &str, posted: u64, wage: u6
     }
     match position_kind {
         "labourer" => source.kind == "peasant",
-        "monk" => source.religion == "christianity" && source.kind != "monk",
+        "clergy" => source.religion == "christianity" && source.kind != "clergy",
         _ => false,
     }
 }
@@ -12987,10 +12992,10 @@ fn move_recruits_with_serial(
     let trial_destination = usize::from(!same_place);
     let source = &trial[0].pops[source_pop];
     let (target_kind, moved_workers, moved_dependents, removed_workers, removed_dependents) =
-        if position_kind == "monk" {
+        if position_kind == "clergy" {
             let shares = largest_remainder(count, &[source.workers, source.dependents])
-                .map_err(|problem| missing_data("movement.monks".to_owned(), problem))?;
-            ("monk", count, 0, shares[0], shares[1])
+                .map_err(|problem| missing_data("movement.clergy".to_owned(), problem))?;
+            ("clergy", count, 0, shares[0], shares[1])
         } else {
             let moved_dependents = u64::try_from(
                 u128::from(count) * u128::from(source.dependents) / u128::from(source.workers),
@@ -13108,7 +13113,7 @@ fn move_open_positions(
                 pools
                     .into_iter()
                     .filter_map(|pool| {
-                        let amount = if pool.job.pop_types.iter().any(|kind| kind == "monk") {
+                        let amount = if pool.job.pop_types.iter().any(|kind| kind == "clergy") {
                             budget[0]
                         } else if pool.job.pop_types.iter().any(|kind| kind == "labourer") {
                             budget[1]
@@ -13175,7 +13180,7 @@ fn hire_offer_turn(
                 continue;
             }
             for pool in building_job_pools(def, &working_method_levels(source)?)? {
-                if pool.job.pop_types.iter().all(|kind| kind == "monk") {
+                if pool.job.pop_types.iter().all(|kind| kind == "clergy") {
                     continue;
                 }
                 let count = source.employment[pop]
@@ -13357,7 +13362,7 @@ fn move_open_positions_with_serial(
                         let category = if state.kind == "storehouse" {
                             2_u8
                         } else {
-                            u8::from(pool.job.pop_types.iter().all(|kind| kind == "monk"))
+                            u8::from(pool.job.pop_types.iter().all(|kind| kind == "clergy"))
                         };
                         let offer = if category == 0 {
                             state.wage_offers.get(&budget.id).copied().unwrap_or(0)
@@ -13460,7 +13465,7 @@ fn move_open_positions_with_serial(
                 .job
                 .pop_types
                 .iter()
-                .find(|kind| kind.as_str() == "monk" || kind.as_str() == "labourer")
+                .find(|kind| kind.as_str() == "clergy" || kind.as_str() == "labourer")
                 .map(String::as_str)
             else {
                 continue;
@@ -13511,7 +13516,7 @@ fn move_open_positions_with_serial(
                     let count = count.min(at_home);
                     let count = if same_pop {
                         count
-                    } else if position_kind == "monk" {
+                    } else if position_kind == "clergy" {
                         count.min(removable)
                     } else {
                         recruitable(count, source.workers, source.dependents, removable)
@@ -13611,7 +13616,7 @@ fn move_open_positions_with_serial(
                         .saturating_sub(floor);
                     let count = if same_pop {
                         count
-                    } else if position_kind == "monk" {
+                    } else if position_kind == "clergy" {
                         count.min(removable)
                     } else {
                         recruitable(count, source.workers, source.dependents, removable)
@@ -16606,7 +16611,7 @@ pub(crate) mod tests {
                         ],
                     ),
                     pop(
-                        "monk",
+                        "clergy",
                         5,
                         vec![
                             Employment::default(),
@@ -16704,7 +16709,7 @@ pub(crate) mod tests {
                         paused_owners: BTreeMap::new(),
                         heir: None,
                         abandoned: false,
-                        kind: "holdings".to_owned(),
+                        kind: "monastery".to_owned(),
                         levels: 1,
                         units: 5,
                         method_levels: vec![0, 1],
@@ -16802,17 +16807,21 @@ pub(crate) mod tests {
     fn two_method_staffing_fixture(annual: u64) -> (Rules, EconomyState) {
         let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
         let mut rules = Rules::load(assets.join("game/economy.toml")).unwrap();
-        let holdings = rules
+        let monastery = rules
             .buildings
             .iter_mut()
-            .find(|building| building.id == "holdings")
+            .find(|building| building.id == "monastery")
             .unwrap();
-        holdings.methods[0].annual_output = BTreeMap::from([("oats".to_owned(), annual)]);
-        holdings.methods[0].score_share_pm = BTreeMap::from([("oats".to_owned(), 1000)]);
-        holdings.methods[0].made_by.retain(|good, _| good == "oats");
-        holdings.methods[1].annual_output = BTreeMap::from([("fish".to_owned(), annual)]);
-        holdings.methods[1].score_share_pm = BTreeMap::from([("fish".to_owned(), 1000)]);
-        holdings.methods[1].made_by.retain(|good, _| good == "fish");
+        monastery.methods[0].annual_output = BTreeMap::from([("oats".to_owned(), annual)]);
+        monastery.methods[0].score_share_pm = BTreeMap::from([("oats".to_owned(), 1000)]);
+        monastery.methods[0]
+            .made_by
+            .retain(|good, _| good == "oats");
+        monastery.methods[1].annual_output = BTreeMap::from([("fish".to_owned(), annual)]);
+        monastery.methods[1].score_share_pm = BTreeMap::from([("fish".to_owned(), 1000)]);
+        monastery.methods[1]
+            .made_by
+            .retain(|good, _| good == "fish");
         let season = vec![100, 100, 100, 700, 0, 0, 0, 0, 0, 0, 0, 0];
         rules.seasons.insert("grain".to_owned(), season.clone());
         rules.seasons.insert("fish".to_owned(), season);
@@ -16825,11 +16834,11 @@ pub(crate) mod tests {
         place.buildings[1].levels = 2;
         place.buildings[1].method_levels = vec![1, 1];
         sync_all_levels(&rules, &mut state);
-        set_holdings_staffing(&mut state, 0, 7, 0, 5);
+        set_monastery_staffing(&mut state, 0, 7, 0, 5);
         (rules, state)
     }
 
-    fn set_holdings_staffing(
+    fn set_monastery_staffing(
         state: &mut EconomyState,
         _monk_owners: u64,
         monk_workers: u64,
@@ -17282,23 +17291,23 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn holdings_receipt_uses_standing_capacity_and_overflows_one_unit_past_it() {
+    fn monastery_receipt_uses_standing_capacity_and_overflows_one_unit_past_it() {
         let mut rules = tiny_rules();
         rules.goods[0].id = "oats".to_owned();
         rules.goods[0].volume_ml = 100_000;
         rules.goods[0].pop_limit_milli = 1_000_000;
         let mut definition = rules.buildings[0].clone();
-        definition.id = "holdings".into();
+        definition.id = "monastery".into();
         definition.methods[0].jobs[0].places = 10;
         rules.buildings.push(definition);
-        let mut holdings = BuildingState {
+        let mut monastery = BuildingState {
             hire_carries: BTreeMap::new(),
             records_version: 0,
             planned_move: None,
             paused_owners: BTreeMap::new(),
             heir: None,
             abandoned: false,
-            kind: "holdings".to_owned(),
+            kind: "monastery".to_owned(),
             levels: 1,
             units: 5,
             method_levels: vec![1],
@@ -17330,11 +17339,11 @@ pub(crate) mod tests {
             paid_history: vec![0; WAGE_HISTORY_MONTHS],
             paid_years: vec![0; WAGE_HISTORY_MONTHS],
         };
-        assert_eq!(store_capacity_ml(&rules, &holdings).unwrap(), 11_700_000);
-        assert!(building_good_cap(&rules, &holdings, 0).unwrap() >= 118);
-        assert_eq!(receive_building(&rules, &mut holdings, 0, 118).unwrap(), 1);
+        assert_eq!(store_capacity_ml(&rules, &monastery).unwrap(), 11_700_000);
+        assert!(building_good_cap(&rules, &monastery, 0).unwrap() >= 118);
+        assert_eq!(receive_building(&rules, &mut monastery, 0, 118).unwrap(), 1);
         assert_eq!(
-            holdings.stock,
+            monastery.stock,
             [117],
             "the 11,700 L standing capacity accepts 117 units and refuses the next"
         );
@@ -17530,7 +17539,7 @@ pub(crate) mod tests {
             pending_births: 0,
             pending_deaths: 0,
         };
-        let pops = vec![pop("peasant", 0), pop("monk", 10), pop("labourer", 100)];
+        let pops = vec![pop("peasant", 0), pop("clergy", 10), pop("labourer", 100)];
         assert_eq!(alms_order(&rules, &pops, None).unwrap(), [2, 0, 1]);
     }
 
@@ -17538,7 +17547,7 @@ pub(crate) mod tests {
         let ordinary_place = || StartOverride {
             culture: Some("connachta".to_owned()),
             religion: Some("christianity".to_owned()),
-            monk_religion: Some("christianity".to_owned()),
+            clergy_religion: Some("christianity".to_owned()),
             ..StartOverride::default()
         };
         ScenarioEconomy {
@@ -17549,10 +17558,10 @@ pub(crate) mod tests {
                     "1".to_owned(),
                     StartDefaults {
                         peasants: 20,
-                        monks: 0,
+                        clergy: 0,
                         labourers: 0,
                         farm_levels: 1,
-                        holdings_levels: 0,
+                        monastery_levels: 0,
                         storehouse_levels: 1,
                         pop_stock: BTreeMap::from([("food".to_owned(), 1)]),
                         building_stock: BTreeMap::from([("food".to_owned(), 2)]),
@@ -17625,11 +17634,11 @@ pub(crate) mod tests {
         let expectations = [("ale", 213), ("apples", 16), ("mead", 22), ("herbs", 11)];
         for (good, target) in expectations {
             assert_eq!(
-                tier_target_units(&rules, "monk", 10, index(good), 1)
+                tier_target_units(&rules, "clergy", 10, index(good), 1)
                     .unwrap()
-                    .max(tier_target_units(&rules, "monk", 10, index(good), 2).unwrap()),
+                    .max(tier_target_units(&rules, "clergy", 10, index(good), 2).unwrap()),
                 target,
-                "monk {good}"
+                "clergy {good}"
             );
         }
         for (good, target) in [("ale", 172), ("honey", 18)] {
@@ -17647,33 +17656,33 @@ pub(crate) mod tests {
         let mut invalid = rules.clone();
         invalid
             .comfort_profiles
-            .get_mut("monk")
+            .get_mut("clergy")
             .unwrap()
             .get_mut("niceties")
             .unwrap()
             .insert("ale".to_owned(), 951);
         assert_eq!(
             invalid.validate("economy rules").unwrap_err().entry,
-            "comfort_profiles.monk.niceties"
+            "comfort_profiles.clergy.niceties"
         );
         let mut zero_value = rules;
         zero_value
             .comfort_profiles
-            .get_mut("monk")
+            .get_mut("clergy")
             .unwrap()
             .get_mut("niceties")
             .unwrap()
             .insert("ale".to_owned(), 707);
         zero_value
             .comfort_profiles
-            .get_mut("monk")
+            .get_mut("clergy")
             .unwrap()
             .get_mut("niceties")
             .unwrap()
             .insert("oats".to_owned(), 1);
         assert_eq!(
             zero_value.validate("economy rules").unwrap_err().entry,
-            "comfort_profiles.monk.niceties.oats"
+            "comfort_profiles.clergy.niceties.oats"
         );
         zero_value.comfort_profiles.remove("peasant");
         assert_eq!(
@@ -17689,7 +17698,7 @@ pub(crate) mod tests {
         rules
             .pop_types
             .iter_mut()
-            .find(|pop| pop.id == "monk")
+            .find(|pop| pop.id == "clergy")
             .unwrap()
             .luxuries_expectation_pm = 500;
         let mead = rules
@@ -17710,7 +17719,7 @@ pub(crate) mod tests {
             demography: deaths::DemographyCounters::default(),
             cells: population::Population::default(),
             id: 0,
-            kind: "monk".to_owned(),
+            kind: "clergy".to_owned(),
             culture: "connachta".to_owned(),
             religion: "christianity".to_owned(),
             literacy_pm: 0,
@@ -17748,8 +17757,8 @@ pub(crate) mod tests {
             counters: CounterBuckets::default(),
             trade: PlaceTrade::default(),
         };
-        assert_eq!(tier_target_units(&rules, "monk", 10, mead, 1), Ok(22));
-        assert_eq!(tier_target_units(&rules, "monk", 10, mead, 2), Ok(86));
+        assert_eq!(tier_target_units(&rules, "clergy", 10, mead, 1), Ok(22));
+        assert_eq!(tier_target_units(&rules, "clergy", 10, mead, 2), Ok(86));
         assert_eq!(
             daily_market_orders(&rules, &place).unwrap().buy_units[mead],
             86
@@ -17771,17 +17780,17 @@ pub(crate) mod tests {
             .position(|good| good.id == "oats")
             .unwrap();
         rules.goods[ale].hunger_centi = 102;
-        let monk_diet = rules.diet_profiles.get_mut("monk").unwrap();
+        let monk_diet = rules.diet_profiles.get_mut("clergy").unwrap();
         monk_diet.insert("oats".to_owned(), 329);
         monk_diet.insert("ale".to_owned(), 21);
-        assert_eq!(food_target_units(&rules, "monk", 10, ale, 240), Ok(50));
+        assert_eq!(food_target_units(&rules, "clergy", 10, ale, 240), Ok(50));
         assert_eq!(
-            tier_target_units(&rules, "monk", 10, ale, 1)
+            tier_target_units(&rules, "clergy", 10, ale, 1)
                 .unwrap()
-                .max(tier_target_units(&rules, "monk", 10, ale, 2).unwrap()),
+                .max(tier_target_units(&rules, "clergy", 10, ale, 2).unwrap()),
             213
         );
-        let oats_target = food_target_units(&rules, "monk", 10, oats, 240).unwrap();
+        let oats_target = food_target_units(&rules, "clergy", 10, oats, 240).unwrap();
         let place_with = |ale_holding| {
             let mut stock = vec![0; rules.goods.len()];
             stock[ale] = ale_holding;
@@ -17803,7 +17812,7 @@ pub(crate) mod tests {
                     demography: deaths::DemographyCounters::default(),
                     cells: population::Population::default(),
                     id: 0,
-                    kind: "monk".to_owned(),
+                    kind: "clergy".to_owned(),
                     culture: "connachta".to_owned(),
                     religion: "christianity".to_owned(),
                     literacy_pm: 0,
@@ -18031,12 +18040,12 @@ pub(crate) mod tests {
         let mut rules = Rules::load(assets.join("game/economy.toml")).unwrap();
         rules
             .diet_profiles
-            .get_mut("monk")
+            .get_mut("clergy")
             .unwrap()
             .insert("oats".to_owned(), 250);
         rules
             .diet_profiles
-            .get_mut("monk")
+            .get_mut("clergy")
             .unwrap()
             .insert("apples".to_owned(), 100);
         let index = |id: &str| rules.goods.iter().position(|good| good.id == id).unwrap();
@@ -18063,7 +18072,7 @@ pub(crate) mod tests {
             demography: deaths::DemographyCounters::default(),
             cells: population::Population::default(),
             id: 0,
-            kind: "monk".to_owned(),
+            kind: "clergy".to_owned(),
             culture: "connachta".to_owned(),
             religion: "christianity".to_owned(),
             literacy_pm: 0,
@@ -18305,11 +18314,11 @@ pub(crate) mod tests {
         let starts =
             ScenarioEconomy::load(root.join("scenarios/ireland-768/economy.toml")).unwrap();
         assert_eq!(
-            starts.places["mayo"].monk_culture.as_deref(),
+            starts.places["mayo"].clergy_culture.as_deref(),
             Some("northumbrian")
         );
         for place in starts.places.values() {
-            for id in [place.culture.as_deref(), place.monk_culture.as_deref()]
+            for id in [place.culture.as_deref(), place.clergy_culture.as_deref()]
                 .into_iter()
                 .flatten()
             {
@@ -18335,7 +18344,7 @@ pub(crate) mod tests {
         assert!(starts.places.values().all(|place| {
             place.culture.is_some()
                 && place.religion.as_deref() == Some("christianity")
-                && place.monk_religion.as_deref() == Some("christianity")
+                && place.clergy_religion.as_deref() == Some("christianity")
         }));
         assert_eq!(rules.goods.len(), 28);
         assert_eq!(rules.pop_types.len(), 4);
@@ -18372,23 +18381,23 @@ pub(crate) mod tests {
         );
         assert_eq!(starts.places["mayo"].culture.as_deref(), Some("connachta"));
         assert_eq!(
-            starts.places["mayo"].monk_culture.as_deref(),
+            starts.places["mayo"].clergy_culture.as_deref(),
             Some("northumbrian")
         );
         assert_eq!(starts.places["skellig_michael"].levels, Some([0, 2, 1]));
         assert_eq!(starts.places["skellig_michael"].peasants, Some(0));
         // CK-370: twelve monks (an abbot and the traditional twelve), so that its slot of eleven fits with a head spare.
-        assert_eq!(starts.places["skellig_michael"].monks, Some(12));
+        assert_eq!(starts.places["skellig_michael"].clergy, Some(12));
         assert_eq!(starts.places["skellig_michael"].labourers, Some(10));
-        // CK-370: Clogher gains a small church beside the royal hillfort: ten monks and ten labourers, levels farm 30, holdings 1, storehouse 2.
-        assert_eq!(starts.places["clogher"].monks, Some(10));
+        // CK-370: Clogher gains a small church beside the royal hillfort: ten monks and ten labourers, levels farm 30, monastery 1, storehouse 2.
+        assert_eq!(starts.places["clogher"].clergy, Some(10));
         assert_eq!(starts.places["clogher"].labourers, Some(10));
         assert_eq!(starts.places["clogher"].levels, Some([30, 1, 2]));
         assert_eq!(starts.places["inisfallen"].levels, Some([0, 2, 1]));
         assert_eq!(starts.places["inisfallen"].peasants, Some(0));
         assert_eq!(starts.places["inishmurray"].levels, Some([3, 2, 1]));
         assert_eq!(starts.places["inishmurray"].peasants, Some(50));
-        assert_eq!(starts.places["inishmurray"].monks, Some(10));
+        assert_eq!(starts.places["inishmurray"].clergy, Some(10));
         assert_eq!(starts.places["inishmurray"].labourers, Some(10));
         for (id, share) in [("killala", 150), ("cong", 150), ("tory", 100)] {
             assert_eq!(starts.places[id].pagan_share_pm, Some(share));
@@ -18937,7 +18946,7 @@ pub(crate) mod tests {
         assert_eq!(
             rules.ticking_rates_million["herbs"],
             BTreeMap::from([
-                ("monk".to_owned(), 6_000),
+                ("clergy".to_owned(), 6_000),
                 ("labourer".to_owned(), 2_000),
                 ("noble".to_owned(), 2_000),
                 ("peasant".to_owned(), 1_000),
@@ -18946,7 +18955,7 @@ pub(crate) mod tests {
         assert_eq!(
             rules.ticking_rates_million["beeswax"],
             BTreeMap::from([
-                ("monk".to_owned(), 4_000),
+                ("clergy".to_owned(), 4_000),
                 ("labourer".to_owned(), 500),
                 ("noble".to_owned(), 2_000),
                 ("peasant".to_owned(), 250),
@@ -18965,7 +18974,7 @@ pub(crate) mod tests {
     fn shipped_starting_needs_match_owner_ruling() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
         let rules = Rules::load(root.join("game/economy.toml")).unwrap();
-        for kind in ["peasant", "labourer", "monk"] {
+        for kind in ["peasant", "labourer", "clergy"] {
             assert_eq!(rules.starting_needs_pm[kind], [1000, 0, 0], "{kind}");
         }
         assert_eq!(rules.starting_needs_pm["noble"], [1000, 700, 300]);
@@ -18980,29 +18989,29 @@ pub(crate) mod tests {
             .filter(|building| building.church)
             .map(|building| building.id.as_str())
             .collect::<Vec<_>>();
-        assert_eq!(church, ["holdings", "nunnery"]);
+        assert_eq!(church, ["monastery", "nunnery"]);
     }
 
     #[test]
-    fn nunnery_and_holdings_share_a_religious_pop_with_separate_sex_specific_jobs() {
+    fn nunnery_and_monastery_share_a_religious_pop_with_separate_sex_specific_jobs() {
         let rules = shipped_rules();
         let nunnery = rules
             .buildings
             .iter()
             .find(|kind| kind.id == "nunnery")
             .unwrap();
-        let holdings = rules
+        let monastery = rules
             .buildings
             .iter()
-            .find(|kind| kind.id == "holdings")
+            .find(|kind| kind.id == "monastery")
             .unwrap();
         assert!(nunnery.church);
         assert_eq!(nunnery.methods.len(), 7);
-        assert_eq!(nunnery.herds, holdings.herds);
+        assert_eq!(nunnery.herds, monastery.herds);
         for method in &nunnery.methods[1..] {
             assert_eq!(
                 method,
-                holdings
+                monastery
                     .methods
                     .iter()
                     .find(|other| other.id == method.id)
@@ -19025,11 +19034,12 @@ pub(crate) mod tests {
         }
         // Identical herding records on the same terrain have identical room per species.
         let mut nunnery_room = swap_tests::building_state(&rules, "nunnery", 3, 0);
-        let mut holdings_room = swap_tests::building_state(&rules, "holdings", 3, 0);
+        let mut monastery_room = swap_tests::building_state(&rules, "monastery", 3, 0);
         for species in ["cattle", "sheep", "pigs"] {
-            for (building, definition) in
-                [(&mut nunnery_room, nunnery), (&mut holdings_room, holdings)]
-            {
+            for (building, definition) in [
+                (&mut nunnery_room, nunnery),
+                (&mut monastery_room, monastery),
+            ] {
                 let index = definition
                     .methods
                     .iter()
@@ -19039,15 +19049,15 @@ pub(crate) mod tests {
             }
         }
         sync_levels(&rules, &mut nunnery_room);
-        sync_levels(&rules, &mut holdings_room);
-        for building in [&mut nunnery_room, &mut holdings_room] {
+        sync_levels(&rules, &mut monastery_room);
+        for building in [&mut nunnery_room, &mut monastery_room] {
             for record in &mut building.level_records {
                 record.ground = Some("pasture".into());
             }
         }
         assert_eq!(
             herd_rooms(&rules, &nunnery_room).unwrap(),
-            herd_rooms(&rules, &holdings_room).unwrap()
+            herd_rooms(&rules, &monastery_room).unwrap()
         );
         let mut place = fixtures::place(&rules, 3);
         for pop in &mut place.pops {
@@ -19058,19 +19068,19 @@ pub(crate) mod tests {
         place.pops[1].workers = 12;
         place.pops[2].cells.men.adults = 10;
         place.pops[2].workers = 10;
-        let holdings_index = swap_tests::add_building(&rules, &mut place, "holdings", 1);
+        let monastery_index = swap_tests::add_building(&rules, &mut place, "monastery", 1);
         let nunnery_index = swap_tests::add_building(&rules, &mut place, "nunnery", 1);
-        place.buildings[holdings_index].method_levels[0] = 1;
+        place.buildings[monastery_index].method_levels[0] = 1;
         place.buildings[nunnery_index].method_levels[0] = 1;
         fill_starting_employment(&rules, &mut place.pops, &mut place.buildings);
-        let monks = &place.buildings[holdings_index].employment[1].sex_jobs;
+        let monks = &place.buildings[monastery_index].employment[1].sex_jobs;
         assert_eq!(monks["prior"], SexCounts { men: 1, women: 0 });
         assert_eq!(monks["monks"], SexCounts { men: 5, women: 0 });
         let nuns = &place.buildings[nunnery_index].employment[1].sex_jobs;
         assert_eq!(nuns["abbess"], SexCounts { men: 0, women: 1 });
         assert_eq!(nuns["nuns"], SexCounts { men: 0, women: 5 });
         assert_eq!(
-            resolve_owner_shares(&mut place, holdings_index).unwrap(),
+            resolve_owner_shares(&mut place, monastery_index).unwrap(),
             [0, 1000, 0]
         );
         assert_eq!(
@@ -19078,7 +19088,7 @@ pub(crate) mod tests {
             [0, 1000, 0]
         );
         assert_eq!(
-            store_capacity_ml(&rules, &place.buildings[holdings_index]).unwrap(),
+            store_capacity_ml(&rules, &place.buildings[monastery_index]).unwrap(),
             store_capacity_ml(&rules, &place.buildings[nunnery_index]).unwrap()
         );
     }
@@ -19127,7 +19137,7 @@ pub(crate) mod tests {
                 .recruit_range_m
         };
         assert_eq!(range("farm"), Some(30_000));
-        assert_eq!(range("holdings"), Some(100_000));
+        assert_eq!(range("monastery"), Some(100_000));
         assert_eq!(range("nunnery"), Some(100_000));
         assert_eq!(range("storehouse"), Some(0));
     }
@@ -19702,15 +19712,15 @@ pub(crate) mod tests {
         let cases = [
             (Case::MissingCulture, "places.fort.culture"),
             (Case::MissingReligion, "places.fort.religion"),
-            (Case::MissingMonkReligion, "places.fort.monk_religion"),
+            (Case::MissingMonkReligion, "places.fort.clergy_religion"),
             (Case::UnknownCulture, "places.fort.culture"),
             (
                 Case::UnknownPeasantCulture,
                 "places.fort.peasant_cultures_pm.missing",
             ),
             (Case::UnknownReligion, "places.fort.religion"),
-            (Case::UnknownMonkCulture, "places.fort.monk_culture"),
-            (Case::UnknownMonkReligion, "places.fort.monk_religion"),
+            (Case::UnknownMonkCulture, "places.fort.clergy_culture"),
+            (Case::UnknownMonkReligion, "places.fort.clergy_religion"),
             (Case::UnknownStockGood, "defaults.ringfort.1.stock.missing"),
             (Case::MissingKind, "defaults.monastery.1"),
             (Case::MissingSize, "defaults.ringfort.2"),
@@ -19741,7 +19751,7 @@ pub(crate) mod tests {
                     data.places.get_mut("fort").unwrap().religion = None;
                 }
                 Case::MissingMonkReligion => {
-                    data.places.get_mut("fort").unwrap().monk_religion = None;
+                    data.places.get_mut("fort").unwrap().clergy_religion = None;
                 }
                 Case::UnknownCulture => {
                     data.places.entry("fort".to_owned()).or_default().culture =
@@ -19759,13 +19769,13 @@ pub(crate) mod tests {
                     data.places
                         .entry("fort".to_owned())
                         .or_default()
-                        .monk_culture = Some("missing".to_owned());
+                        .clergy_culture = Some("missing".to_owned());
                 }
                 Case::UnknownMonkReligion => {
                     data.places
                         .entry("fort".to_owned())
                         .or_default()
-                        .monk_religion = Some("missing".to_owned());
+                        .clergy_religion = Some("missing".to_owned());
                 }
                 Case::UnknownStockGood => {
                     data.defaults
@@ -20348,20 +20358,20 @@ pub(crate) mod tests {
         let (mut rules, mut state) = daily_accounting_fixture();
         rules.goods[0].pop_limit_milli = 2_000_000;
         let mut def = rules.buildings[0].clone();
-        def.id = "holdings".into();
+        def.id = "monastery".into();
         def.herds.clear();
         def.methods[0].grows = true;
         def.methods[0].annual_output = BTreeMap::from([("food".into(), 1200)]);
         rules.buildings.push(def);
         rules
             .housing_milli_per_unit
-            .insert("holdings".into(), rules.housing_milli_per_unit["farm"]);
+            .insert("monastery".into(), rules.housing_milli_per_unit["farm"]);
         rules
             .housing_class
-            .insert("holdings".into(), rules.housing_class["farm"].clone());
+            .insert("monastery".into(), rules.housing_class["farm"].clone());
         rules
             .footprint_m2_per_unit
-            .insert("holdings".into(), rules.footprint_m2_per_unit["farm"]);
+            .insert("monastery".into(), rules.footprint_m2_per_unit["farm"]);
         rules
             .seasons
             .insert("food".into(), vec![0, 0, 0, 0, 0, 0, 0, 0, 1000, 0, 0, 0]);
@@ -20375,9 +20385,9 @@ pub(crate) mod tests {
         }
         place.pops[0].workers = 100;
         place.pops[0].stock.fill(0);
-        place.pops[1].kind = "monk".into();
+        place.pops[1].kind = "clergy".into();
         let building = &mut place.buildings[1];
-        building.kind = "holdings".into();
+        building.kind = "monastery".into();
         building.herds.clear();
         building.herd_birth_carries.clear();
         building.herd_death_carries.clear();
@@ -21105,7 +21115,7 @@ pub(crate) mod tests {
             .position(|good| good.id == "oats")
             .unwrap();
         state.places[0].buildings[1].method_suitability[0][oats] = 2000;
-        set_holdings_staffing(&mut state, 1, 4, 1, 3);
+        set_monastery_staffing(&mut state, 1, 4, 1, 3);
         let fish = rules
             .goods
             .iter()
@@ -21152,7 +21162,7 @@ pub(crate) mod tests {
             .position(|good| good.id == "oats")
             .unwrap();
         state.places[0].buildings[1].method_suitability[0][oats] = 2000;
-        set_holdings_staffing(&mut state, 3, 15, 2, 15);
+        set_monastery_staffing(&mut state, 3, 15, 2, 15);
         let fish = rules
             .goods
             .iter()
@@ -21177,7 +21187,7 @@ pub(crate) mod tests {
     #[test]
     fn managers_cannot_replace_workers_in_other_jobs() {
         let (rules, mut state) = two_method_staffing_fixture(1200);
-        set_holdings_staffing(&mut state, 1, 10, 0, 0);
+        set_monastery_staffing(&mut state, 1, 10, 0, 0);
         let oats = rules
             .goods
             .iter()
@@ -21863,7 +21873,7 @@ pub(crate) mod tests {
             .get_mut("1")
             .unwrap();
         defaults.peasants = 20;
-        defaults.monks = 0;
+        defaults.clergy = 0;
         defaults.labourers = 0;
         data.places.get_mut("fort").unwrap().peasant_cultures_pm = Some(BTreeMap::from([
             ("connachta".to_owned(), 500),
@@ -22002,11 +22012,11 @@ pub(crate) mod tests {
         clippy::too_many_lines,
         reason = "This regression verifies typed hiring order across every configured position pool in one shared scenario."
     )]
-    fn holdings_start_fills_manager_and_ordinary_jobs_from_their_eligible_pops() {
+    fn monastery_start_fills_manager_and_ordinary_jobs_from_their_eligible_pops() {
         let mut rules = tiny_rules();
         rules.pop_types.extend([
             PopType {
-                id: "monk".to_owned(),
+                id: "clergy".to_owned(),
                 dependent_pm: 100,
                 min_wage_pm: 0,
                 births_pm_year: 0,
@@ -22034,15 +22044,15 @@ pub(crate) mod tests {
                 fuel_comfort_niceties_pm: 0,
             },
         ]);
-        add_empty_comfort_profile(&mut rules, "monk");
+        add_empty_comfort_profile(&mut rules, "clergy");
         add_empty_comfort_profile(&mut rules, "labourer");
         rules
             .starting_needs_pm
-            .insert("monk".to_owned(), [1000, 0, 0]);
+            .insert("clergy".to_owned(), [1000, 0, 0]);
         rules
             .starting_needs_pm
             .insert("labourer".to_owned(), [1000, 0, 0]);
-        for kind in ["monk", "labourer"] {
+        for kind in ["clergy", "labourer"] {
             rules
                 .diet_profiles
                 .insert(kind.to_owned(), BTreeMap::from([("food".to_owned(), 1000)]));
@@ -22052,7 +22062,7 @@ pub(crate) mod tests {
             BuildingType {
                 look: LookCadence::Quarterly,
                 jobs: Vec::new(),
-                id: "holdings".to_owned(),
+                id: "monastery".to_owned(),
                 church: false,
                 herds: BTreeMap::new(),
 
@@ -22072,7 +22082,7 @@ pub(crate) mod tests {
                 sex_target: None,
                 id: "prior".into(),
                 places: 1,
-                pop_types: vec!["monk".into()],
+                pop_types: vec!["clergy".into()],
                 wage_weight_pm: 1500,
                 manager: true,
             },
@@ -22081,7 +22091,7 @@ pub(crate) mod tests {
                 sex_target: None,
                 id: "monks".into(),
                 places: 5,
-                pop_types: vec!["monk".into()],
+                pop_types: vec!["clergy".into()],
                 wage_weight_pm: 1000,
                 manager: false,
             },
@@ -22097,13 +22107,13 @@ pub(crate) mod tests {
         ];
         rules
             .footprint_m2_per_unit
-            .insert("holdings".to_owned(), 800);
+            .insert("monastery".to_owned(), 800);
         rules
             .housing_milli_per_unit
-            .insert("holdings".to_owned(), 2800);
+            .insert("monastery".to_owned(), 2800);
         rules
             .housing_class
-            .insert("holdings".to_owned(), "basic".to_owned());
+            .insert("monastery".to_owned(), "basic".to_owned());
         let mut data = tiny_start_data();
         let defaults = data
             .defaults
@@ -22111,9 +22121,9 @@ pub(crate) mod tests {
             .unwrap()
             .get_mut("1")
             .unwrap();
-        defaults.monks = 30;
+        defaults.clergy = 30;
         defaults.labourers = 25;
-        defaults.holdings_levels = 3;
+        defaults.monastery_levels = 3;
         defaults.farm_levels = 0;
         defaults.storehouse_levels = 1;
         let (state, _) = starting_state(
@@ -22134,26 +22144,29 @@ pub(crate) mod tests {
             10,
         )
         .unwrap();
-        let holdings = &state.places[0].buildings[0];
-        assert_eq!(holdings.levels, 3);
+        let monastery = &state.places[0].buildings[0];
+        assert_eq!(monastery.levels, 3);
         assert_eq!(
-            holdings.employment[1]
+            monastery.employment[1]
                 .jobs
                 .get("monks")
                 .copied()
                 .unwrap_or(0),
             15
         );
-        assert_eq!(holdings.employment[1].jobs.get("prior"), Some(&3));
-        assert_eq!(holdings.employment[1].workers, 18);
-        assert_eq!(holdings.employment[2].workers, 15);
+        assert_eq!(monastery.employment[1].jobs.get("prior"), Some(&3));
+        assert_eq!(monastery.employment[1].workers, 18);
+        assert_eq!(monastery.employment[2].workers, 15);
         let storehouse = &state.places[0].buildings[1];
         assert_eq!(storehouse.kind, "storehouse");
         assert_eq!(
             storehouse.employment[0].workers, 0,
             "non-owner peasants do not staff it"
         );
-        assert_eq!(storehouse.employment[1].workers, 2, "monk owners staff it");
+        assert_eq!(
+            storehouse.employment[1].workers, 2,
+            "clergy owners staff it"
+        );
         assert_eq!(
             storehouse.employment[2].workers, 0,
             "non-owner labourers do not staff it"
@@ -22177,7 +22190,7 @@ pub(crate) mod tests {
         assert!(
             vacancies
                 .iter()
-                .any(|line| line == "building 0 (holdings) job field_hands: 6 vacancies")
+                .any(|line| line == "building 0 (monastery) job field_hands: 6 vacancies")
         );
         // Targeted jobs get their first pass before an earlier untargeted job.
         rules.buildings[1].methods[0].jobs[2].sex_max = None;
@@ -22485,7 +22498,7 @@ pub(crate) mod tests {
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/economy.toml"),
         )
         .unwrap();
-        let monk = &rules.diet_profiles["monk"];
+        let monk = &rules.diet_profiles["clergy"];
         assert_eq!([monk["beef"], monk["pork"], monk["mutton"]], [18, 16, 16]);
     }
 
@@ -24479,18 +24492,18 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn mixed_holdings_outputs_use_each_pooled_job_share() {
+    fn mixed_monastery_outputs_use_each_pooled_job_share() {
         let mut rules = shipped_rules();
         flatten_pasture(&mut rules);
-        let holdings = rules
+        let monastery = rules
             .buildings
             .iter()
-            .find(|kind| kind.id == "holdings")
+            .find(|kind| kind.id == "monastery")
             .unwrap();
-        let mut levels = vec![0; holdings.methods.len()];
+        let mut levels = vec![0; monastery.methods.len()];
         levels[0] = 1;
         levels[1] = 1;
-        let pools = building_job_pools(holdings, &levels).unwrap();
+        let pools = building_job_pools(monastery, &levels).unwrap();
         let employment = Employment {
             sex_jobs: BTreeMap::new(),
             jobs: BTreeMap::from([
@@ -24516,19 +24529,19 @@ pub(crate) mod tests {
             staffed
         );
         assert_eq!(
-            good_staffing(&holdings.methods[0], "honey", &pools, &staffed, 1).unwrap(),
+            good_staffing(&monastery.methods[0], "honey", &pools, &staffed, 1).unwrap(),
             (5, 10)
         );
         assert_eq!(
-            good_staffing(&holdings.methods[0], "oats", &pools, &staffed, 1).unwrap(),
+            good_staffing(&monastery.methods[0], "oats", &pools, &staffed, 1).unwrap(),
             (5, 5)
         );
         assert_eq!(
-            good_staffing(&holdings.methods[1], "fish", &pools, &staffed, 1).unwrap(),
+            good_staffing(&monastery.methods[1], "fish", &pools, &staffed, 1).unwrap(),
             (0, 5)
         );
         assert_eq!(
-            good_staffing(&holdings.methods[1], "vegetables", &pools, &staffed, 1).unwrap(),
+            good_staffing(&monastery.methods[1], "vegetables", &pools, &staffed, 1).unwrap(),
             (5, 10)
         );
     }
@@ -26973,13 +26986,17 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn mixed_holdings_pool_jobs_across_methods_in_manager_first_order() {
+    fn mixed_monastery_pool_jobs_across_methods_in_manager_first_order() {
         let rules = shipped_rules();
-        let holdings = rules.buildings.iter().find(|b| b.id == "holdings").unwrap();
-        let mut levels = vec![0; holdings.methods.len()];
+        let monastery = rules
+            .buildings
+            .iter()
+            .find(|b| b.id == "monastery")
+            .unwrap();
+        let mut levels = vec![0; monastery.methods.len()];
         levels[0] = 1;
         levels[1] = 1;
-        let pools = building_job_pools(holdings, &levels).unwrap();
+        let pools = building_job_pools(monastery, &levels).unwrap();
         assert_eq!(
             pools
                 .iter()
@@ -28029,7 +28046,7 @@ pub(crate) mod tests {
         ] {
             assert_eq!(rules.grazing[terrain]["horses"], expected);
         }
-        for name in ["farm", "holdings", "demesne"] {
+        for name in ["farm", "monastery", "demesne"] {
             let building = rules.buildings.iter().find(|b| b.id == name).unwrap();
             if name == "demesne" {
                 assert_eq!(building.herds["horses"].maximum, 20);
@@ -28149,7 +28166,7 @@ pub(crate) mod tests {
                 .collect::<Vec<_>>(),
             ["cattle", "pigs", "sheep", "horses"]
         );
-        for name in ["farm", "holdings", "demesne"] {
+        for name in ["farm", "monastery", "demesne"] {
             let b = rules.buildings.iter().find(|b| b.id == name).unwrap();
             assert_eq!(b.herds["cattle"], HerdCapacity { maximum: 25 });
             assert_eq!(b.herds["pigs"], HerdCapacity { maximum: 30 });
@@ -28359,7 +28376,7 @@ pub(crate) mod tests {
         for (kind, wanted) in [
             ("peasant", 1200),
             ("labourer", 1200),
-            ("monk", 4000),
+            ("clergy", 4000),
             ("noble", 2000),
         ] {
             let place = inland_place(
@@ -28382,7 +28399,7 @@ pub(crate) mod tests {
             400
         );
         assert_eq!(
-            normalized_diet_shares(&rules, &rules.diet_profiles["monk"]).unwrap()[oats],
+            normalized_diet_shares(&rules, &rules.diet_profiles["clergy"]).unwrap()[oats],
             350
         );
         // 100 peasants at 240 days: ceil(400 * 100 * 100 * 240 / (1000 * 1800)).
@@ -28674,7 +28691,7 @@ pub(crate) mod tests {
         clippy::too_many_lines,
         reason = "The fixture builds the monk and labourer rules the shared-land start needs."
     )]
-    fn holdings_take_shared_farming_land_before_the_farm() {
+    fn monastery_takes_shared_farming_land_before_the_farm() {
         let mut rules = tiny_rules();
         let farm_method = rules.buildings[0].methods[0].clone();
         rules.buildings.insert(
@@ -28682,7 +28699,7 @@ pub(crate) mod tests {
             BuildingType {
                 look: LookCadence::Quarterly,
                 jobs: Vec::new(),
-                id: "holdings".to_owned(),
+                id: "monastery".to_owned(),
                 church: false,
                 herds: BTreeMap::new(),
 
@@ -28698,15 +28715,15 @@ pub(crate) mod tests {
         );
         rules
             .footprint_m2_per_unit
-            .insert("holdings".to_owned(), 800);
+            .insert("monastery".to_owned(), 800);
         rules
             .housing_milli_per_unit
-            .insert("holdings".to_owned(), 2800);
+            .insert("monastery".to_owned(), 2800);
         rules
             .housing_class
-            .insert("holdings".to_owned(), "basic".to_owned());
+            .insert("monastery".to_owned(), "basic".to_owned());
         rules.pop_types.push(PopType {
-            id: "monk".to_owned(),
+            id: "clergy".to_owned(),
             dependent_pm: 100,
             min_wage_pm: 0,
             births_pm_year: 0,
@@ -28719,12 +28736,12 @@ pub(crate) mod tests {
             fuel_heat_micro_per_degree_day: 0,
             fuel_comfort_niceties_pm: 0,
         });
-        add_empty_comfort_profile(&mut rules, "monk");
+        add_empty_comfort_profile(&mut rules, "clergy");
         rules
             .starting_needs_pm
-            .insert("monk".to_owned(), [1000, 0, 0]);
+            .insert("clergy".to_owned(), [1000, 0, 0]);
         rules.diet_profiles.insert(
-            "monk".to_owned(),
+            "clergy".to_owned(),
             BTreeMap::from([("food".to_owned(), 1000)]),
         );
         rules.pop_types.push(PopType {
@@ -28757,9 +28774,9 @@ pub(crate) mod tests {
             .unwrap()
             .get_mut("1")
             .unwrap();
-        defaults.holdings_levels = 1;
+        defaults.monastery_levels = 1;
         defaults.farm_levels = 1;
-        defaults.monks = 10;
+        defaults.clergy = 10;
         let (state, report) = starting_state(
             &rules,
             &data,
@@ -28788,7 +28805,7 @@ pub(crate) mod tests {
                 .iter()
                 .map(|building| (building.kind.as_str(), building.levels))
                 .collect::<Vec<_>>(),
-            [("holdings", 1), ("farm", 0), ("storehouse", 1)]
+            [("monastery", 1), ("farm", 0), ("storehouse", 1)]
         );
     }
 
@@ -29522,13 +29539,13 @@ pub(crate) mod tests {
         let mut route_rules = rules.clone();
         route_rules.goods[0].pop_limit_milli = 450_000;
         let mut church_type = route_rules.buildings[0].clone();
-        church_type.id = "holdings".to_owned();
+        church_type.id = "monastery".to_owned();
         church_type.church = true;
         route_rules.buildings.push(church_type);
         let mut workplace = farm.clone();
         workplace.stock[0] = 58;
         let mut church = farm.clone();
-        church.kind = "holdings".to_owned();
+        church.kind = "monastery".to_owned();
         church.stock[0] = 728;
         church.employment = vec![
             Employment::default(),
@@ -29563,7 +29580,7 @@ pub(crate) mod tests {
         let mut source = farm.clone();
         source.stock[0] = 60;
         let mut church = farm.clone();
-        church.kind = "holdings".to_owned();
+        church.kind = "monastery".to_owned();
         church.stock[0] = 728;
         let mut empty_storehouse = storehouse.clone();
         empty_storehouse.stock[0] = 0;
@@ -29693,7 +29710,7 @@ pub(crate) mod tests {
         // With no job or ownership, two church buildings share by levels.
         let mut churches = vec![farm.clone(), farm.clone()];
         for (building, levels) in churches.iter_mut().zip([1, 2]) {
-            building.kind = "holdings".to_owned();
+            building.kind = "monastery".to_owned();
             building.levels = levels;
             building.stock[0] = 0;
             building.employment = vec![
@@ -29714,7 +29731,7 @@ pub(crate) mod tests {
 
         // An unemployed giver fills the church before giving the balance as alms.
         let mut church = farm.clone();
-        church.kind = "holdings".to_owned();
+        church.kind = "monastery".to_owned();
         church.stock[0] = 729;
         church.employment = vec![
             Employment::default(),
@@ -29743,7 +29760,7 @@ pub(crate) mod tests {
 
         // A church already filled as the giver's workplace is not retried; alms follows.
         let mut church = farm.clone();
-        church.kind = "holdings".to_owned();
+        church.kind = "monastery".to_owned();
         church.stock[0] = 729;
         let mut church_pops = vec![pop("labourer", 450), pop("labourer", 449)];
         assert_eq!(
@@ -29826,7 +29843,7 @@ pub(crate) mod tests {
             owned.stock[0] = if full == 2 { 60 } else { 58 };
             owned.employment[0].workers = 1;
             let mut church = farm.clone();
-            church.kind = "holdings".to_owned();
+            church.kind = "monastery".to_owned();
             church.stock[0] = if full == 3 { 730 } else { 728 };
             church.employment = vec![
                 Employment::default(),
@@ -31864,7 +31881,7 @@ pub(crate) mod tests {
                 vec![Employment::default()],
             ],
         );
-        place.pops[0].kind = "monk".to_owned();
+        place.pops[0].kind = "clergy".to_owned();
         place.pops[1].kind = "labourer".to_owned();
         let fill = housing_fill(&rules, &place, 3).unwrap();
         assert_eq!(
@@ -33385,7 +33402,7 @@ pub(crate) mod tests {
         }
         let mut places = vec![source, destination];
         let (moved, destination_pop) =
-            move_recruits(&rules, &mut places, 0, 0, 1, 1, "monk", "monks", 10).unwrap();
+            move_recruits(&rules, &mut places, 0, 0, 1, 1, "clergy", "monks", 10).unwrap();
         assert_eq!(moved, 10);
         assert_eq!(
             (places[0].pops[0].workers, places[0].pops[0].dependents),
@@ -33397,7 +33414,7 @@ pub(crate) mod tests {
                 places[1].pops[destination_pop].workers,
                 places[1].pops[destination_pop].dependents
             ),
-            ("monk", 10, 0),
+            ("clergy", 10, 0),
         );
     }
 
@@ -33405,9 +33422,9 @@ pub(crate) mod tests {
         clippy::too_many_lines,
         reason = "The fixture is one literal place with every dimension of the saved state visible."
     )]
-    fn holdings_movement_fixture() -> (Rules, PlaceState) {
+    fn monastery_movement_fixture() -> (Rules, PlaceState) {
         let mut rules = tiny_rules();
-        for kind in ["monk", "labourer"] {
+        for kind in ["clergy", "labourer"] {
             let mut pop = rules.pop_types[0].clone();
             pop.id = kind.into();
             rules.pop_types.push(pop);
@@ -33422,7 +33439,7 @@ pub(crate) mod tests {
                     sex_target: None,
                     id: "monks".into(),
                     places: 5,
-                    pop_types: vec!["monk".into()],
+                    pop_types: vec!["clergy".into()],
                     wage_weight_pm: 1000,
                     manager: false,
                 },
@@ -33436,7 +33453,7 @@ pub(crate) mod tests {
                     manager: false,
                 },
             ],
-            id: "holdings".to_owned(),
+            id: "monastery".to_owned(),
             church: false,
             herds: BTreeMap::new(),
 
@@ -33489,7 +33506,7 @@ pub(crate) mod tests {
             paused_owners: BTreeMap::new(),
             heir: None,
             abandoned: false,
-            kind: "holdings".to_owned(),
+            kind: "monastery".to_owned(),
             levels: 1,
             units: 5,
             method_levels: Vec::new(),
@@ -33530,11 +33547,11 @@ pub(crate) mod tests {
         };
         let place = PlaceState {
             month_opening_prices_milli: Vec::new(),
-            id: "holdings-fixture".to_owned(),
+            id: "monastery-fixture".to_owned(),
             pops: vec![
                 pop("peasant", 30, Employment::default()),
                 pop(
-                    "monk",
+                    "clergy",
                     4,
                     Employment {
                         sex_jobs: BTreeMap::new(),
@@ -33569,17 +33586,17 @@ pub(crate) mod tests {
     }
 
     fn remote_recruitment_result(range_m: u32, distance_m: u32, position_kind: &str) -> u64 {
-        let (mut rules, mut source) = holdings_movement_fixture();
+        let (mut rules, mut source) = monastery_movement_fixture();
         rules.leave_pm = 1000;
         rules
             .buildings
             .iter_mut()
-            .find(|building| building.id == "holdings")
+            .find(|building| building.id == "monastery")
             .unwrap()
             .recruit_range_m = Some(range_m);
         source.id = "source".to_owned();
-        let source_kind = if position_kind == "monk" {
-            "monk"
+        let source_kind = if position_kind == "clergy" {
+            "clergy"
         } else {
             "peasant"
         };
@@ -33603,7 +33620,7 @@ pub(crate) mod tests {
             }],
         )]);
         let allowance = match position_kind {
-            "monk" => [10, 0],
+            "clergy" => [10, 0],
             "labourer" => [0, 10],
             _ => unreachable!("test uses a supported recruitment kind"),
         };
@@ -33616,7 +33633,7 @@ pub(crate) mod tests {
 
     #[test]
     fn ledger_reconciles_goods_carried_by_actual_recruitment() {
-        let (mut rules, mut source) = holdings_movement_fixture();
+        let (mut rules, mut source) = monastery_movement_fixture();
         rules.leave_pm = 1000;
         source.id = "source".to_owned();
         let pop = source
@@ -33698,15 +33715,15 @@ pub(crate) mod tests {
 
     #[test]
     fn monastery_recruits_both_position_kinds_through_100_ground_km_only() {
-        assert!(remote_recruitment_result(100_000, 99_692, "monk") > 0);
+        assert!(remote_recruitment_result(100_000, 99_692, "clergy") > 0);
         assert!(remote_recruitment_result(100_000, 99_692, "labourer") > 0);
-        assert_eq!(remote_recruitment_result(100_000, 100_208, "monk"), 0);
+        assert_eq!(remote_recruitment_result(100_000, 100_208, "clergy"), 0);
         assert_eq!(remote_recruitment_result(100_000, 100_208, "labourer"), 0);
     }
 
     #[test]
     fn movement_recruits_from_the_nearer_of_two_in_range_sources_first() {
-        let (mut rules, mut near) = holdings_movement_fixture();
+        let (mut rules, mut near) = monastery_movement_fixture();
         rules.leave_pm = 1000;
         let mut destination = near.clone();
         destination.id = "destination".to_owned();
@@ -33759,7 +33776,7 @@ pub(crate) mod tests {
             places[0]
                 .pops
                 .iter()
-                .find(|pop| pop.kind == "monk")
+                .find(|pop| pop.kind == "clergy")
                 .unwrap()
                 .workers,
             5
@@ -33769,7 +33786,7 @@ pub(crate) mod tests {
 
     #[test]
     fn movement_counts_filled_positions_by_the_original_pop_index() {
-        let (rules, place) = holdings_movement_fixture();
+        let (rules, place) = monastery_movement_fixture();
         let mut places = vec![place];
         let moved =
             move_open_positions(&rules, &mut places, &BTreeMap::new(), &[vec![[5, 5]]]).unwrap();
@@ -33777,7 +33794,7 @@ pub(crate) mod tests {
         let monk_workers = place
             .pops
             .iter()
-            .find(|pop| pop.kind == "monk")
+            .find(|pop| pop.kind == "clergy")
             .unwrap()
             .employment[0]
             .workers;
@@ -33802,7 +33819,7 @@ pub(crate) mod tests {
 
     #[test]
     fn one_source_leave_budget_is_shared_across_two_destinations() {
-        let (mut rules, fixture) = holdings_movement_fixture();
+        let (mut rules, fixture) = monastery_movement_fixture();
         rules.leave_pm = 500;
         let empty_destination = |id: &str| {
             let mut place = fixture.clone();
@@ -33895,7 +33912,7 @@ pub(crate) mod tests {
 
     #[test]
     fn monthly_worker_hiring_and_movement_share_the_position_rate_cap() {
-        let (rules, mut place) = holdings_movement_fixture();
+        let (rules, mut place) = monastery_movement_fixture();
         let allowance = fill_monthly_hiring(&rules, &mut place).unwrap();
         let before = place
             .pops
@@ -33912,7 +33929,7 @@ pub(crate) mod tests {
         )
         .unwrap();
         let place = &places[0];
-        for (kind, index) in [("monk", 0), ("labourer", 1)] {
+        for (kind, index) in [("clergy", 0), ("labourer", 1)] {
             let after = place
                 .pops
                 .iter()
@@ -33927,8 +33944,8 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn holdings_hires_by_job_and_ownership_belongs_to_monks() {
-        let (rules, mut place) = holdings_movement_fixture();
+    fn monastery_hires_by_job_and_ownership_belongs_to_monks() {
+        let (rules, mut place) = monastery_movement_fixture();
         fill_local_hiring(&rules, &mut place).unwrap();
         assert_eq!(place.pops[1].employment[0].jobs.get("monks"), Some(&3));
         assert_eq!(place.pops[2].employment[0].jobs.get("monks"), None);
@@ -33937,7 +33954,7 @@ pub(crate) mod tests {
 
     #[test]
     fn movement_refuses_an_offer_below_destination_minimum() {
-        let (mut rules, mut place) = holdings_movement_fixture();
+        let (mut rules, mut place) = monastery_movement_fixture();
         rules
             .pop_types
             .iter_mut()
@@ -33969,8 +33986,8 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn idle_labourers_do_not_become_holdings_owners() {
-        let (rules, mut place) = holdings_movement_fixture();
+    fn idle_labourers_do_not_become_monastery_owners() {
+        let (rules, mut place) = monastery_movement_fixture();
         place.pops[2].workers = 4;
         assert_eq!(unemployed_workers(&place, 2).unwrap(), 1);
         fill_local_hiring(&rules, &mut place).unwrap();
@@ -34129,14 +34146,14 @@ pub(crate) mod tests {
 
     #[test]
     fn character_floor_clips_recruitment_before_job_and_stock_accounting() {
-        let (rules, mut place) = holdings_movement_fixture();
+        let (rules, mut place) = monastery_movement_fixture();
         place.pops.truncate(1);
         place.buildings[0].employment.truncate(1);
         place.pops[0].workers = 2;
         place.pops[0].dependents = 2;
         place.pops[0].stock[0] = 4;
         let mut places = vec![place];
-        let floors = BTreeMap::from([(("holdings-fixture".to_owned(), 0), 2)]);
+        let floors = BTreeMap::from([(("monastery-fixture".to_owned(), 0), 2)]);
         let moved = move_open_positions_with_floors(
             &rules,
             &mut places,
@@ -34167,7 +34184,7 @@ pub(crate) mod tests {
 
     #[test]
     fn monk_recruitment_clips_head_count_before_employment() {
-        let (rules, mut place) = holdings_movement_fixture();
+        let (rules, mut place) = monastery_movement_fixture();
         place.pops.truncate(1);
         place.buildings[0].employment.truncate(1);
         place.pops[0].workers = 2;
@@ -34187,7 +34204,7 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert_eq!(places[0].pops[0].workers + places[0].pops[0].dependents, 3);
-        let monk = places[0].pops.iter().find(|p| p.kind == "monk").unwrap();
+        let monk = places[0].pops.iter().find(|p| p.kind == "clergy").unwrap();
         assert_eq!(
             (
                 monk.workers,
@@ -34202,7 +34219,7 @@ pub(crate) mod tests {
 
     #[test]
     fn neighbour_recruitment_respects_the_source_floor() {
-        let (rules, mut source) = holdings_movement_fixture();
+        let (rules, mut source) = monastery_movement_fixture();
         source.id = "source".into();
         source.pops.truncate(1);
         source.buildings[0].employment.truncate(1);
@@ -34245,7 +34262,7 @@ pub(crate) mod tests {
 
     #[test]
     fn new_pop_slots_do_not_change_existing_indices() {
-        let (_, mut place) = holdings_movement_fixture();
+        let (_, mut place) = monastery_movement_fixture();
         let before = place.pops.clone();
         let index = ensure_pop(
             &mut place,
@@ -34261,7 +34278,7 @@ pub(crate) mod tests {
 
     #[test]
     fn refused_cross_place_recruitment_rolls_back_both_places() {
-        let (rules, source) = holdings_movement_fixture();
+        let (rules, source) = monastery_movement_fixture();
         let mut destination = source.clone();
         destination.id = "bad-destination".to_owned();
         destination.pops.clear();
@@ -34464,10 +34481,10 @@ pub(crate) mod tests {
                     "1".to_owned(),
                     StartDefaults {
                         peasants: 100,
-                        monks: 0,
+                        clergy: 0,
                         labourers: 0,
                         farm_levels: 12,
-                        holdings_levels: 0,
+                        monastery_levels: 0,
                         storehouse_levels: 0,
                         pop_stock: BTreeMap::from([("oats".to_owned(), 3)]),
                         building_stock: BTreeMap::from([("oats".to_owned(), 2)]),
@@ -34479,7 +34496,7 @@ pub(crate) mod tests {
                 StartOverride {
                     culture: Some("ulaid".to_owned()),
                     religion: Some("christianity".to_owned()),
-                    monk_religion: Some("christianity".to_owned()),
+                    clergy_religion: Some("christianity".to_owned()),
                     ..StartOverride::default()
                 },
             )]),
@@ -36046,7 +36063,7 @@ pub(crate) mod tests {
 
     // ---------------------------------------------------------------- CK-406: two years of the real start, day by day
 
-    /// The real start of one place on mixed ground, with its farm, holdings, demesne and storehouse, and its pops partly staffed.
+    /// The real start of one place on mixed ground, with its farm, monastery, demesne and storehouse, and its pops partly staffed.
     fn levels_witness_state(rules: &Rules) -> EconomyState {
         let data = ScenarioEconomy {
             horses_always: Vec::new(),
@@ -36056,10 +36073,10 @@ pub(crate) mod tests {
                     "1".to_owned(),
                     StartDefaults {
                         peasants: 1500,
-                        monks: 24,
+                        clergy: 24,
                         labourers: 0,
                         farm_levels: 12,
-                        holdings_levels: 6,
+                        monastery_levels: 6,
                         storehouse_levels: 3,
                         pop_stock: BTreeMap::from([
                             ("oats".to_owned(), 30),
@@ -36074,7 +36091,7 @@ pub(crate) mod tests {
                 StartOverride {
                     culture: Some("ulaid".to_owned()),
                     religion: Some("christianity".to_owned()),
-                    monk_religion: Some("christianity".to_owned()),
+                    clergy_religion: Some("christianity".to_owned()),
                     ..StartOverride::default()
                 },
             )]),

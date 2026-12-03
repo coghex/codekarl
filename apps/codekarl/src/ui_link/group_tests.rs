@@ -116,17 +116,34 @@ impl Rig {
             Vec::new(),
             None,
             None,
+            None,
         )
     }
 
     /// Runs a fixture's full script without replacing its own frame callback with the reporting callback.
     pub(crate) fn new_fixture_body(script: &str) -> Self {
-        Self::with_script(script, false, Vec::new(), None, None)
+        Self::with_script(script, false, Vec::new(), None, None, None)
     }
 
     /// Runs a fixture body with a replacement `settings` host table.
     pub(super) fn new_fixture_body_with_settings(script: &str, settings: Extension) -> Self {
-        Self::with_script(script, false, Vec::new(), Some(settings), None)
+        Self::with_script(script, false, Vec::new(), Some(settings), None, None)
+    }
+
+    /// Runs a fixture with the real settings runtime and a paired glossary.
+    pub(super) fn new_fixture_body_with_glossary(
+        script: &str,
+        settings: Extension,
+        glossary: Extension,
+    ) -> Self {
+        Self::with_script(
+            script,
+            false,
+            Vec::new(),
+            Some(settings),
+            Some(glossary),
+            None,
+        )
     }
 
     /// Runs a fixture against the production settings runtime and its loop request slot.
@@ -135,7 +152,14 @@ impl Rig {
         settings: Extension,
         reader: ck_window::RequestReader,
     ) -> Self {
-        Self::with_script(script, false, Vec::new(), Some(settings), Some(reader))
+        Self::with_script(
+            script,
+            false,
+            Vec::new(),
+            Some(settings),
+            None,
+            Some(reader),
+        )
     }
 
     /// Runs a fixture body with additional host functions, for tests that need the same serialized data as a production API.
@@ -143,13 +167,13 @@ impl Rig {
         script: &str,
         functions: Vec<(&'static str, HostFunction)>,
     ) -> Self {
-        Self::with_script(script, false, functions, None, None)
+        Self::with_script(script, false, functions, None, None, None)
     }
 
     /// [`new_fixture_body`](Self::new_fixture_body) for a window opened in screen pixels: its UI is in UI units at the scale its drawable
     /// allows.
     pub(super) fn new_fixture_body_in_pixels(script: &str) -> Self {
-        Self::with_script(script, true, Vec::new(), None, None)
+        Self::with_script(script, true, Vec::new(), None, None, None)
     }
 
     #[expect(
@@ -161,6 +185,7 @@ impl Rig {
         in_pixels: bool,
         mut extra_functions: Vec<(&'static str, HostFunction)>,
         settings_extension: Option<Extension>,
+        glossary_extension: Option<Extension>,
         request_reader: Option<ck_window::RequestReader>,
     ) -> Self {
         let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -237,13 +262,18 @@ impl Rig {
                     )),
                     settings_extension
                         .unwrap_or_else(|| crate::config::TooltipsConfig::default().extension()),
-                    crate::glossary::extension(Arc::new(
-                        crate::glossary::load(
-                            &assets,
-                            &font::load_all(&assets).expect("the shipped fonts"),
+                    glossary_extension.unwrap_or_else(|| {
+                        crate::glossary::extension(
+                            Arc::new(
+                                crate::glossary::load(
+                                    &assets,
+                                    &font::load_all(&assets).expect("the shipped fonts"),
+                                )
+                                .expect("the shipped glossary"),
+                            ),
+                            || false,
                         )
-                        .expect("the shipped glossary"),
-                    )),
+                    }),
                 ],
                 assets: Some(assets),
                 service: Some(service),

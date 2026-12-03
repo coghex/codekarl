@@ -801,12 +801,13 @@ if game ~= nil then
         local place_view = revision ~= nil and game.place(place.id, revision) or nil
         if place_view ~= nil then
           for pop_index, pop in ipairs(place_view.pops) do
-            local kind_culture = pop.kind .. " " .. pop.culture
+            local kind = pop.kind
+            local kind_culture = kind .. " " .. pop.culture
             local row = {
               place = place,
               pin = place.id .. "#" .. (pop_index - 1),
-              sort = {type = pop.kind, culture = pop.culture, people = pop.workers + pop.dependents, place = place.name},
-              filter = {type = pop.kind, religion = pop.religion, culture = pop.culture},
+              sort = {type = kind, culture = pop.culture, people = pop.workers + pop.dependents, place = place.name},
+              filter = {type = kind, religion = pop.religion, culture = pop.culture},
               stripe = pop_colour(pop.kind),
               icon = {name = "pops", colour = pop_colour(pop.kind), identity = true},
               tag = go_to.tag("pop", go_to.pop_id(place.id, pop_index - 1), revision, current_world),
@@ -818,7 +819,7 @@ if game ~= nil then
                 {text = clip_column(place.name, 63), x = width - 66, align = "left"},
               }
             end
-            local place_id, kind, selected_pop_index = place.id, pop.kind, pop_index
+            local place_id, selected_pop_index = place.id, pop_index
             row.tooltip = function(_, _, cell)
               if cell == "icon" or cell == 1 then
                 return tooltip.explanation(kind), tostring(cell)

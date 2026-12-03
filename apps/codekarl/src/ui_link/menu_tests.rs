@@ -653,7 +653,10 @@ settings = {
   colours = function() return fixture.colours end,
   tooltips = function() return fixture.tooltips end,
   map = function() return fixture.map end,
-  debug = function() return {level = fixture.debug.level, rate = fixture.debug.rate} end,
+  debug = function()
+    return {level = fixture.debug.level, rate = fixture.debug.rate,
+      show_proposed_glossary_entries = fixture.debug.show_proposed_glossary_entries == true}
+  end,
   graphics = function()
     return {width = fixture.graphics.width, height = fixture.graphics.height,
       list_look = fixture.graphics.list_look, scale = fixture.graphics.scale,
@@ -712,6 +715,9 @@ settings = {
         error("settings.set: `debug.rate` must be `frames` or `updates`")
       end
       fixture.debug.rate = value
+    elseif name == "debug.show_proposed_glossary_entries" then
+      if type(value) ~= "boolean" then error("settings.set: expected a boolean") end
+      fixture.debug.show_proposed_glossary_entries = value
     end
   end,
   reset = function(tab)
@@ -722,7 +728,9 @@ settings = {
       fixture.graphics = {width=1280, height=800, list_look="cards", scale=nil, mode="windowed", vsync=true}
       fixture.calls[#fixture.calls + 1] = {"resize", 1280, 800}
     elseif tab == "map" then fixture.map = {pan_pixels_per_frame=4, zoom_steps_per_second=20, scroll_points_per_step=24}
-    elseif tab == "debug" then fixture.debug = {level = fixture.base_debug.level, rate = fixture.base_debug.rate}
+    elseif tab == "debug" then
+      fixture.debug = {level = fixture.base_debug.level, rate = fixture.base_debug.rate,
+        show_proposed_glossary_entries = fixture.base_debug.show_proposed_glossary_entries}
     else
       for _, action in ipairs(fixture.bindings) do
         action.bindings = {}
@@ -745,6 +753,9 @@ function finish_capture(value)
   if state == nil or state.waiting == nil then error("no waiting settings slot") end
   require("lib.settings_window").update({capture={id=state.waiting.id, kind="binding", value=value}})
 end
+"#;
+
+pub(super) const SETTINGS_MARKS: &str = r#"
 function mark_settings()
   local s = require("lib.settings_window").current()
   if s == nil then return end
@@ -800,7 +811,7 @@ end
 
 pub(super) fn settings_rig(steps: &[&str]) -> Rig {
     menu_rig(
-        &format!("{SETTINGS_HOST}\nmenu.open(VIEW) mark_buttons()"),
+        &format!("{SETTINGS_HOST}\n{SETTINGS_MARKS}\nmenu.open(VIEW) mark_buttons()"),
         steps,
     )
 }
@@ -809,7 +820,7 @@ pub(super) fn settings_rig(steps: &[&str]) -> Rig {
 pub(super) fn settings_graphics_rig(steps: &[&str]) -> Rig {
     menu_rig(
         &format!(
-            "{SETTINGS_HOST}\nmenu.open(VIEW) mark_buttons()\nfunction on_frame(update) require('lib.typing').dispatch(update); require('lib.settings_window').update(update) end"
+            "{SETTINGS_HOST}\n{SETTINGS_MARKS}\nmenu.open(VIEW) mark_buttons()\nfunction on_frame(update) require('lib.typing').dispatch(update); require('lib.settings_window').update(update) end"
         ),
         steps,
     )
@@ -2985,6 +2996,7 @@ fn a_window_that_predates_the_menu_stays_under_its_backdrop_when_raised() {
         &format!(
             r#"
 {SETTINGS_HOST}
+{SETTINGS_MARKS}
 preexisting_clicks = 0
 preexisting = windows.new{{title="preexisting", content_width=90*P, content_height=50*P, x=20*P, y=20*P}}
 preexisting_button = require("lib.button").new{{x=0,y=0,text="preexisting",group=preexisting.content,owner=preexisting,

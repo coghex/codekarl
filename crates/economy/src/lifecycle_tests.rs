@@ -134,7 +134,7 @@ fn the_shipped_files_load_with_what_they_state() {
         [1_000_000_000, 500_000_000, 100_000_000]
     );
     assert_eq!(relations.wanted_children["noble"], 4);
-    assert_eq!(relations.wanted_children["monk"], 2);
+    assert_eq!(relations.wanted_children["clergy"], 2);
     assert_eq!(
         (relations.avoid_age, relations.avoid_necessities),
         (42, 600)
@@ -279,14 +279,14 @@ fn registry_keys_are_checked() {
         "not a culture subgroup",
     );
     refused_life(
-        "monk = 2,",
+        "clergy = 2,",
         "",
-        "relations.wanted_children.monk",
+        "relations.wanted_children.clergy",
         "missing value",
     );
     refused_life(
-        "monk = 2,",
-        "monk = 2, cleric = 1,",
+        "clergy = 2,",
+        "clergy = 2, cleric = 1,",
         "relations.wanted_children.cleric",
         "unknown key",
     );
@@ -913,7 +913,7 @@ fn the_marriage_tables_load_with_what_they_state() {
     );
     assert_eq!(
         wish.pop_type.iter().collect::<Vec<_>>(),
-        [(&"monk".to_owned(), &300_000_000)]
+        [(&"clergy".to_owned(), &300_000_000)]
     );
     let pool = &marriage.pool;
     assert_eq!(
@@ -927,7 +927,7 @@ fn the_marriage_tables_load_with_what_they_state() {
             .iter()
             .map(|(k, v)| (k.as_str(), *v))
             .collect::<Vec<_>>(),
-        [("labourer", 1), ("monk", 2), ("noble", 3), ("peasant", 1)]
+        [("clergy", 2), ("labourer", 1), ("noble", 3), ("peasant", 1)]
     );
     assert_eq!(
         (score.rank_gap, score.age_gap_free, score.age_gap),
@@ -982,20 +982,20 @@ fn the_marriage_tables_refuse_what_they_name() {
     refused_life("base = 0.5", "base = 1.5", "marriage.accept.base", "0..1");
     // An unknown pop type, in the wish and in the ranks; a rank left out.
     refused_life(
-        "pop_type = { monk = 0.3 }",
+        "pop_type = { clergy = 0.3 }",
         "pop_type = { cleric = 0.3 }",
         "marriage.wish.pop_type.cleric",
         "not a population type",
     );
     refused_life(
-        "rank = { noble = 3, monk = 2, labourer = 1, peasant = 1 }",
-        "rank = { noble = 3, monk = 2, labourer = 1 }",
+        "rank = { noble = 3, clergy = 2, labourer = 1, peasant = 1 }",
+        "rank = { noble = 3, clergy = 2, labourer = 1 }",
         "marriage.score.rank.peasant",
         "missing value",
     );
     refused_life(
-        "rank = { noble = 3, monk = 2, labourer = 1, peasant = 1 }",
-        "rank = { noble = 3, monk = 2, labourer = 1, peasant = 1, cleric = 2 }",
+        "rank = { noble = 3, clergy = 2, labourer = 1, peasant = 1 }",
+        "rank = { noble = 3, clergy = 2, labourer = 1, peasant = 1, cleric = 2 }",
         "marriage.score.rank.cleric",
         "unknown key",
     );

@@ -123,13 +123,13 @@ note_tooltip('oats_gap', line.row_keys[oats], x_for(158 * P - 1), y_for(oats))"]
         "the existing good icon is retained: {recorded:?}"
     );
     for expected in [
-        "tooltip header_good title=goods|Things that are made, kept, traded |and used up. Each good has a price |where it is traded, and meets some |of a pop's needs. part=1",
-        "tooltip header_price title=price|What a goods is worth at a location |now. It rises when more is wanted |than offered, and falls when more |is offered than wanted. part=2",
+        "tooltip header_good title=goods|Things that can be produced, kept |and traded. Each good has a price |where it is traded. Some goods |meet a pop's needs. Others are used |in work. part=1",
+        "tooltip header_price title=price|What one unit of a goods is worth |at a location. Each day its price |moves towards a value set by its |base price and local buy and sell |orders. part=2",
         "tooltip header_buy  part=-",
-        "tooltip oats_icon title=oats|A grain, eaten as porridge and |bread. part=icon",
-        "tooltip oats_name title=oats|A grain, eaten as porridge and |bread. part=1",
+        "tooltip oats_icon title=oats|A grain harvested in September, |eaten as porridge or baked into |bread. part=icon",
+        "tooltip oats_name title=oats|A grain harvested in September, |eaten as porridge or baked into |bread. part=1",
         "tooltip oats_price oats: price 96.5|base price 100|bought (buy orders) 820|offered (sell orders) 610 part=2",
-        "tooltip oats_base title=base price|The usual worth of a goods, around |which its price moves. part=3",
+        "tooltip oats_base title=base price|The fixed reference value of a good|. Its local price can rise above or |fall below that value as buy and |sell orders change. part=3",
         "tooltip oats_bar oats: price 96.5|base price 100|bought (buy orders) 820|offered (sell orders) 610 part=bar",
         "tooltip oats_gap  part=-",
     ] {

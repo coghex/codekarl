@@ -831,9 +831,9 @@ fn a_mother_is_not_archived_on_the_day_her_child_is_born_when_that_is_today() {
 }
 
 #[test]
-fn generated_parents_in_a_monk_pop_are_clerics_with_children_straight_or_bisexual() {
+fn generated_parents_in_a_clergy_pop_are_clerics_with_children_straight_or_bisexual() {
     use ck_characters::Orientation;
-    let pops = Pops::new().pop("tara", 0, "monk", "ulaid", 1_000_000);
+    let pops = Pops::new().pop("tara", 0, "clergy", "ulaid", 1_000_000);
     // Weights that favour gay heavily: only the clergy-with-children rule keeps a parent straight.
     let mut lifecycle = shipped().clone();
     lifecycle.connections.orientation.weights = [1, 100, 0, 0];
@@ -919,7 +919,7 @@ effects = [{ grant = "latinist" }]
 text = "{name} learned Latin."
 "#,
     );
-    let pops = Pops::new().pop("clonard", 0, "monk", "ulaid", 1_000_000);
+    let pops = Pops::new().pop("clonard", 0, "clergy", "ulaid", 1_000_000);
     let mut env = Env::new("latin");
     let mut store = CharacterStore::default();
     let build = |store: &mut CharacterStore, env: &mut Env, quiet: bool, key: &str| {
@@ -1013,10 +1013,10 @@ fn a_mother_of_another_tongue_gives_her_language_at_the_data_strength() {
 }
 
 #[test]
-fn a_generated_cleric_with_children_is_straight_or_bisexual_and_clergy_weights_apply_in_a_monk_pop()
-{
+fn a_generated_cleric_with_children_is_straight_or_bisexual_and_clergy_weights_apply_in_a_clergy_pop()
+ {
     use ck_characters::Orientation;
-    let pops = Pops::new().pop("clonard", 0, "monk", "ulaid", 1_000_000);
+    let pops = Pops::new().pop("clonard", 0, "clergy", "ulaid", 1_000_000);
     let mut env = Env::new("clergy");
     let mut store = CharacterStore::default();
     let mut tally = [0_u32; 4];
@@ -1044,7 +1044,7 @@ fn a_generated_cleric_with_children_is_straight_or_bisexual_and_clergy_weights_a
 
 #[test]
 fn members_of_a_slot_are_generated_into_its_pop_with_their_role_in_one_transaction() {
-    let pops = Pops::new().pop("clonard", 0, "monk", "ulaid", 1_000_000);
+    let pops = Pops::new().pop("clonard", 0, "clergy", "ulaid", 1_000_000);
     let mut env = Env::new("members");
     let mut store = CharacterStore::default();
     let member = |role: &str, sex: Sex, n: u32| Member {
@@ -1124,7 +1124,7 @@ fn within(rate: u64, reference: ck_economy::events::Reference, what: &str) {
 fn the_reference_rates_hold_for_a_thousand_men_of_forty_five_in_each_class() {
     let pops = Pops::new()
         .pop("tara", 0, "noble", "ulaid", 100_000_000)
-        .pop("clonard", 0, "monk", "ulaid", 100_000_000)
+        .pop("clonard", 0, "clergy", "ulaid", 100_000_000)
         .pop("farm", 0, "peasant", "ulaid", 100_000_000);
     let mut env = Env::new("reference");
     let mut store = CharacterStore::default();

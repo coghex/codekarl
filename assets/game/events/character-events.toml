@@ -320,7 +320,7 @@ id = "craft_poet"
 trigger = "yearly"
 when = { age = [12, 200], lacks = ["poet"] }
 chance = 0.0004
-factors = [{ skill = "oratory", craft = true }, { pop_type = { monk = 3, noble = 1, peasant = 0.1, labourer = 0.1 } }]
+factors = [{ skill = "oratory", craft = true }, { pop_type = { clergy = 3, noble = 1, peasant = 0.1, labourer = 0.1 } }]
 effects = [{ grant = "poet" }]
 text = "A character moment: {name} became a poet."
 
@@ -329,7 +329,7 @@ id = "craft_scribe"
 trigger = "yearly"
 when = { age = [12, 200], lacks = ["scribe"] }
 chance = 0.002
-factors = [{ skill = "scholarship", craft = true }, { pop_type = { monk = 5, noble = 0.3 } }]
+factors = [{ skill = "scholarship", craft = true }, { pop_type = { clergy = 5, noble = 0.3 } }]
 effects = [{ grant = "scribe" }]
 text = "A character moment: {name} became a scribe."
 
@@ -338,7 +338,7 @@ id = "craft_judge"
 trigger = "yearly"
 when = { age = [15, 200], lacks = ["judge"] }
 chance = 0.001
-factors = [{ skill = "scholarship", craft = true }, { pop_type = { noble = 1.5, monk = 1, peasant = 0.05, labourer = 0.05 } }]
+factors = [{ skill = "scholarship", craft = true }, { pop_type = { noble = 1.5, clergy = 1, peasant = 0.05, labourer = 0.05 } }]
 effects = [{ grant = "judge" }]
 text = "A character moment: {name} became a judge."
 
@@ -347,7 +347,7 @@ id = "craft_genealogist"
 trigger = "yearly"
 when = { age = [15, 200], lacks = ["genealogist"] }
 chance = 0.0006
-factors = [{ skill = "scholarship", craft = true }, { pop_type = { monk = 2, noble = 1 } }]
+factors = [{ skill = "scholarship", craft = true }, { pop_type = { clergy = 2, noble = 1 } }]
 effects = [{ grant = "genealogist" }]
 text = "A character moment: {name} became a genealogist."
 
@@ -356,7 +356,7 @@ id = "craft_latinist"
 trigger = "yearly"
 when = { age = [12, 200], lacks = ["latinist"] }
 chance = 0.0012
-factors = [{ skill = "scholarship", craft = true }, { pop_type = { monk = 4, noble = 0.3 } }]
+factors = [{ skill = "scholarship", craft = true }, { pop_type = { clergy = 4, noble = 0.3 } }]
 effects = [{ grant = "latinist" }]
 text = "A character moment: {name} became learned in Latin."
 
@@ -365,7 +365,7 @@ id = "craft_physician"
 trigger = "yearly"
 when = { age = [15, 200], lacks = ["physician"] }
 chance = 0.001
-factors = [{ skill = "medicine", craft = true }, { pop_type = { monk = 3, noble = 0.5, peasant = 0.2, labourer = 0.2 } }]
+factors = [{ skill = "medicine", craft = true }, { pop_type = { clergy = 3, noble = 0.5, peasant = 0.2, labourer = 0.2 } }]
 effects = [{ grant = "physician" }]
 text = "A character moment: {name} became a physician."
 
@@ -374,7 +374,7 @@ id = "craft_master_smith"
 trigger = "yearly"
 when = { age = [15, 200], lacks = ["master_smith"] }
 chance = 0.00048
-factors = [{ skill = "craftsmanship", craft = true }, { pop_type = { labourer = 2, peasant = 1, monk = 0.5, noble = 0.2 } }]
+factors = [{ skill = "craftsmanship", craft = true }, { pop_type = { labourer = 2, peasant = 1, clergy = 0.5, noble = 0.2 } }]
 effects = [{ grant = "master_smith" }]
 text = "A character moment: {name} became a master smith."
 
@@ -383,7 +383,7 @@ id = "craft_builder"
 trigger = "yearly"
 when = { age = [15, 200], lacks = ["builder"] }
 chance = 0.00048
-factors = [{ skill = "craftsmanship", craft = true }, { pop_type = { labourer = 2, monk = 1, peasant = 1, noble = 0.2 } }]
+factors = [{ skill = "craftsmanship", craft = true }, { pop_type = { labourer = 2, clergy = 1, peasant = 1, noble = 0.2 } }]
 effects = [{ grant = "builder" }]
 text = "A character moment: {name} became a builder."
 
@@ -392,25 +392,25 @@ id = "craft_harper"
 trigger = "yearly"
 when = { age = [12, 200], lacks = ["harper"] }
 chance = 0.00036
-factors = [{ skill = "oratory", craft = true }, { pop_type = { noble = 1, monk = 0.5, peasant = 0.3, labourer = 0.3 } }]
+factors = [{ skill = "oratory", craft = true }, { pop_type = { noble = 1, clergy = 0.5, peasant = 0.3, labourer = 0.3 } }]
 effects = [{ grant = "harper" }]
 text = "A character moment: {name} became a harper."
 
 [[event]]
-id = "craft_wit"
+id = "craft_jester"
 trigger = "yearly"
-when = { age = [15, 200], lacks = ["wit"] }
+when = { age = [15, 200], lacks = ["jester"] }
 chance = 0.00024
-factors = [{ skill = "oratory", craft = true }, { pop_type = { noble = 1, peasant = 0.5, labourer = 0.5, monk = 0.3 } }]
-effects = [{ grant = "wit" }]
-text = "A character moment: {name} became known as a wit."
+factors = [{ skill = "oratory", craft = true }, { pop_type = { noble = 1, peasant = 0.5, labourer = 0.5, clergy = 0.3 } }]
+effects = [{ grant = "jester" }]
+text = "A character moment: {name} became known as a jester."
 
 [[event]]
 id = "craft_navigator"
 trigger = "yearly"
 when = { age = [15, 200], lacks = ["navigator"] }
 chance = 0.00036
-factors = [{ skill = "seamanship", craft = true }, { pop_type = { peasant = 1, labourer = 1, monk = 1, noble = 0.5 } }]
+factors = [{ skill = "seamanship", craft = true }, { pop_type = { peasant = 1, labourer = 1, clergy = 1, noble = 0.5 } }]
 effects = [{ grant = "navigator" }]
 text = "A character moment: {name} became a navigator."
 
@@ -437,7 +437,7 @@ id = "craft_herdsman"
 trigger = "yearly"
 when = { age = [15, 200], lacks = ["herdsman"] }
 chance = 0.0008
-factors = [{ skill = "husbandry", craft = true }, { pop_type = { peasant = 2, labourer = 1, noble = 0.5, monk = 0.5 } }]
+factors = [{ skill = "husbandry", craft = true }, { pop_type = { peasant = 2, labourer = 1, noble = 0.5, clergy = 0.5 } }]
 effects = [{ grant = "herdsman" }]
 text = "A character moment: {name} became a master of herds."
 
@@ -446,7 +446,7 @@ id = "craft_merchant"
 trigger = "yearly"
 when = { age = [15, 200], lacks = ["merchant"] }
 chance = 0.00048
-factors = [{ skill = "administration", craft = true }, { pop_type = { labourer = 1, peasant = 0.5, noble = 0.5, monk = 0.3 } }]
+factors = [{ skill = "administration", craft = true }, { pop_type = { labourer = 1, peasant = 0.5, noble = 0.5, clergy = 0.3 } }]
 effects = [{ grant = "merchant" }]
 text = "A character moment: {name} became a merchant."
 
@@ -456,7 +456,7 @@ text = "A character moment: {name} became a merchant."
 [[event]]
 id = "calling_ascetic"
 trigger = "yearly"
-when = { pop_type = ["monk"], lacks = ["ascetic"], virtue_min = { gluttony_temperance = 3, lust_chastity = 3 } }
+when = { pop_type = ["clergy"], lacks = ["ascetic"], virtue_min = { gluttony_temperance = 3, lust_chastity = 3 } }
 chance = 0.05
 effects = [{ grant = "ascetic" }]
 text = "{name} took up the ascetic life."
@@ -464,7 +464,7 @@ text = "{name} took up the ascetic life."
 [[event]]
 id = "calling_preacher"
 trigger = "yearly"
-when = { pop_type = ["monk"], lacks = ["preacher"], skill_min = { oratory = 10 } }
+when = { pop_type = ["clergy"], lacks = ["preacher"], skill_min = { oratory = 10 } }
 chance = 0.03
 effects = [{ grant = "preacher" }]
 text = "{name} became known as a preacher."
@@ -474,14 +474,14 @@ id = "calling_soul_friend"
 trigger = "yearly"
 when = { lacks = ["soul_friend"], skill_min = { theology = 12 }, virtue_min = { envy_kindness = 2 } }
 chance = 0.03
-factors = [{ pop_type = { monk = 1, noble = 0.2, peasant = 0.1, labourer = 0.1 } }]
+factors = [{ pop_type = { clergy = 1, noble = 0.2, peasant = 0.1, labourer = 0.1 } }]
 effects = [{ grant = "soul_friend" }]
 text = "{name} became a soul-friend to others."
 
 [[event]]
 id = "calling_cele_de"
 trigger = "yearly"
-when = { pop_type = ["monk"], culture_group = ["gaelic"], has = ["ascetic"], lacks = ["cele_de"] }
+when = { pop_type = ["clergy"], culture_group = ["gaelic"], has = ["ascetic"], lacks = ["cele_de"] }
 chance = 0.02
 effects = [{ grant = "cele_de" }]
 text = "{name} joined the Céli Dé, the clients of God."
@@ -489,7 +489,7 @@ text = "{name} joined the Céli Dé, the clients of God."
 [[event]]
 id = "calling_saintly"
 trigger = "yearly"
-when = { pop_type = ["monk"], has = ["ascetic"], lacks = ["saintly"], skill_min = { theology = 15 }, virtue_min = { pride_humility = 3, greed_charity = 3, envy_kindness = 3, wrath_patience = 3 } }
+when = { pop_type = ["clergy"], has = ["ascetic"], lacks = ["saintly"], skill_min = { theology = 15 }, virtue_min = { pride_humility = 3, greed_charity = 3, envy_kindness = 3, wrath_patience = 3 } }
 chance = 0.005
 effects = [{ grant = "saintly" }, { standing = "fame", add = 5 }]
 text = "Word spread of {name}'s holiness."

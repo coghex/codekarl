@@ -566,6 +566,10 @@ mod tests {
         reason = "the geometry uses exact integer test inputs"
     )]
     fn line_rectangle_uses_the_top_layers_ui_units_across_scales_and_backing_ratios() {
+        let settings = DebugSettings {
+            level: 1,
+            ..DebugSettings::default()
+        };
         for (k, pixels, points) in [
             (
                 2,
@@ -616,15 +620,7 @@ mod tests {
                 (1280, 800),
             ),
         ] {
-            let rects = line(
-                DebugSettings {
-                    level: 1,
-                    rate: "frames",
-                },
-                pixels,
-                points,
-                Some(k),
-            );
+            let rects = line(settings, pixels, points, Some(k));
             let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
             let fonts = crate::font::load_all(&assets).expect("shipped fonts");
             let expected_width = f64::from(
@@ -645,10 +641,7 @@ mod tests {
             assert_eq!(rects[0][3], 30.0, "strip height at k={k}");
         }
         let points_rects = line(
-            DebugSettings {
-                level: 1,
-                rate: "frames",
-            },
+            settings,
             PixelSize {
                 width: 1600,
                 height: 1200,
@@ -681,6 +674,7 @@ mod tests {
         let settings = DebugSettings {
             level: 1,
             rate: "frames",
+            ..DebugSettings::default()
         };
         let (mut layer, seen, _, _, _) = test_layer(None, pixels, (800, 600), None);
         layer.update(
@@ -822,6 +816,7 @@ mod tests {
                 DebugSettings {
                     level: 1,
                     rate: "frames",
+                    ..DebugSettings::default()
                 },
                 WindowMetrics {
                     points: (1280, 800),
@@ -864,6 +859,7 @@ mod tests {
         let settings = DebugSettings {
             level: 1,
             rate: "frames",
+            ..DebugSettings::default()
         };
         layer.update(settings, metrics, Some(4));
         assert_eq!(
@@ -963,6 +959,7 @@ mod tests {
         let settings = DebugSettings {
             level: 1,
             rate: "updates",
+            ..DebugSettings::default()
         };
         layer.update(settings, metrics, None);
         assert_eq!(layer.last_text.as_deref(), Some("-- updates"));
@@ -1004,6 +1001,7 @@ mod tests {
             DebugSettings {
                 level: 0,
                 rate: "frames",
+                ..DebugSettings::default()
             },
             WindowMetrics { points, pixels },
             Some(2),

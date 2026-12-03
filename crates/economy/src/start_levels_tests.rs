@@ -5,7 +5,7 @@
 //! person is 36,500), base prices 2, 3 and 4; ale, a comfort with no hunger value, base price 5;
 //! hardwood and peat, each supplying 365 thousandths of fuel a load. **A person** has a diet of 800
 //! oats, 150 fish and 50 beef in the thousand and needs 4 thousandths of fuel a day. **A level a
-//! year:** farming, the demesne's method and the plain holdings method make 900 oats and 100 beef;
+//! year:** farming, the demesne's method and the plain monastery method make 900 oats and 100 beef;
 //! fishing makes 800 fish; the wood focus makes 100 hardwood and 10 beef; turf cutting makes 100
 //! peat and 10 beef. Fifty people unless a case says otherwise. Room is ample unless it says not.
 //!
@@ -118,9 +118,9 @@ fn building(id: &str, mut methods: Vec<Method>) -> BuildingType {
     };
     for method in &mut methods {
         method.jobs = match id {
-            "holdings" => vec![
-                job("prior", 1, &["monk"], true),
-                job("monks", 5, &["monk"], false),
+            "monastery" => vec![
+                job("prior", 1, &["clergy"], true),
+                job("monks", 5, &["clergy"], false),
                 job("field_hands", 5, &["labourer"], false),
             ],
             "demesne" => vec![
@@ -138,7 +138,7 @@ fn building(id: &str, mut methods: Vec<Method>) -> BuildingType {
             Vec::new()
         },
         id: id.to_owned(),
-        church: id == "holdings",
+        church: id == "monastery",
 
         land_per_level: 2,
 
@@ -217,7 +217,7 @@ fn rules_with(buildings: Vec<BuildingType>, fuel_need_milli_day: u64) -> Rules {
         ),
     ]);
     rules.fertility_reference_pm = 750;
-    let kinds = ["peasant", "noble", "labourer", "monk"];
+    let kinds = ["peasant", "noble", "labourer", "clergy"];
     rules.pop_types = kinds
         .iter()
         .map(|kind| pop_type(kind, fuel_need_milli_day))
@@ -293,7 +293,7 @@ fn land(field_levels: u32, sea: u32) -> LandCounts {
 struct Place {
     people: u64,
     land: LandCounts,
-    holdings: u32,
+    monastery: u32,
     demesne: u32,
     farm: u32,
     /// A noble house of this many people, with the demesne levels above (none when it is 0).
@@ -305,7 +305,7 @@ impl Place {
         Self {
             people,
             land: land(AMPLE, AMPLE),
-            holdings: 0,
+            monastery: 0,
             demesne: 0,
             farm: 0,
             house: None,
@@ -321,10 +321,10 @@ impl Place {
                     "1".to_owned(),
                     StartDefaults {
                         peasants: self.people,
-                        monks: 0,
+                        clergy: 0,
                         labourers: 0,
                         farm_levels: self.farm,
-                        holdings_levels: self.holdings,
+                        monastery_levels: self.monastery,
                         storehouse_levels: 0,
                         pop_stock: BTreeMap::new(),
                         building_stock: BTreeMap::new(),
@@ -336,7 +336,7 @@ impl Place {
                 StartOverride {
                     culture: Some("connachta".to_owned()),
                     religion: Some("christianity".to_owned()),
-                    monk_religion: Some("christianity".to_owned()),
+                    clergy_religion: Some("christianity".to_owned()),
                     ..StartOverride::default()
                 },
             )]),
@@ -394,7 +394,7 @@ impl Place {
         for level in 1..=authored {
             let mut place = self.clone();
             match kind {
-                "holdings" => place.holdings = level,
+                "monastery" => place.monastery = level,
                 "demesne" => place.demesne = level,
                 _ => place.farm = level,
             }
@@ -778,31 +778,31 @@ fn a_cut_for_want_of_land_and_sea_is_reported_as_that() {
     );
 }
 
-fn holdings_of(methods: Vec<Method>) -> BuildingType {
-    building("holdings", methods)
+fn monastery_of(methods: Vec<Method>) -> BuildingType {
+    building("monastery", methods)
 }
 
 #[test]
 fn case_d_the_count_of_what_is_provided_carries_from_building_to_building() {
     let rules = rules_with(
         vec![
-            holdings_of(vec![farming("monastic")]),
+            monastery_of(vec![farming("monastic")]),
             building("farm", vec![farming("farming"), wood()]),
         ],
         4,
     );
     let place = Place {
-        holdings: 2,
+        monastery: 2,
         ..Place::new(50)
     };
-    assert_eq!(place.sequence(&rules, "holdings", 2), "MM");
+    assert_eq!(place.sequence(&rules, "monastery", 2), "MM");
     assert_eq!(place.sequence(&rules, "farm", 8), "WFWFFWFF");
-    // Seven farming levels, two of them the holdings', make 6,300 oats; the three wood levels add 30 beef to their 700.
+    // Seven farming levels, two of them the monastery', make 6,300 oats; the three wood levels add 30 beef to their 700.
     let (_, demand) = place_levels(
         &rules,
         &peasants(&rules, 50),
         land(AMPLE, AMPLE),
-        &[("holdings", 2), ("farm", 8)],
+        &[("monastery", 2), ("farm", 8)],
     );
     assert_eq!(supply(&rules, &demand), [6300, 0, 730, 0, 300, 0]);
 }
@@ -885,8 +885,8 @@ fn case_f_a_noble_seat_counts_only_its_authored_pops_and_sizes_its_household_fro
 
 #[test]
 fn case_g_the_method_that_fills_more_of_what_is_ordered_wins_whatever_its_order_or_size() {
-    let holdings = |fish: u64| {
-        holdings_of(vec![method(
+    let monastery = |fish: u64| {
+        monastery_of(vec![method(
             "pre",
             "sea",
             "food",
@@ -899,7 +899,7 @@ fn case_g_the_method_that_fills_more_of_what_is_ordered_wins_whatever_its_order_
     ] {
         let rules = rules_with(
             vec![
-                holdings(fish),
+                monastery(fish),
                 building("farm", vec![fishing(), farming("farming")]),
             ],
             0,
@@ -909,13 +909,13 @@ fn case_g_the_method_that_fills_more_of_what_is_ordered_wins_whatever_its_order_
             &rules,
             &pops,
             land(AMPLE, AMPLE),
-            &[("holdings", 1), ("farm", 1)],
+            &[("monastery", 1), ("farm", 1)],
         );
-        // The holdings feeds everyone (5,150 or 4,500 units of food, in hundredths 365 each).
+        // The monastery feeds everyone (5,150 or 4,500 units of food, in hundredths 365 each).
         let level = if winner == "fishing" { [1, 0] } else { [0, 1] };
         assert_eq!(counts, [vec![1], level.to_vec()], "{winner}");
         let place = Place {
-            holdings: 1,
+            monastery: 1,
             ..Place::new(50)
         };
         assert_eq!(
@@ -931,7 +931,7 @@ fn case_g_the_method_that_fills_more_of_what_is_ordered_wins_whatever_its_order_
 #[test]
 fn case_h_a_comfort_order_can_decide_the_last_levels() {
     let mut rules = rules_with(
-        vec![holdings_of(vec![
+        vec![monastery_of(vec![
             method(
                 "monastic",
                 "usable_land",
@@ -946,25 +946,25 @@ fn case_h_a_comfort_order_can_decide_the_last_levels() {
     // worth 365 hundredths of niceties: a yearly order of 500 ale.
     with_ale_order(&mut rules, 100);
     let place = Place {
-        holdings: 10,
+        monastery: 10,
         ..Place::new(50)
     };
-    assert_eq!(place.sequence(&rules, "holdings", 10), "MSMSMSMMMM");
+    assert_eq!(place.sequence(&rules, "monastery", 10), "MSMSMSMMMM");
     let (_, demand) = place_levels(
         &rules,
         &peasants(&rules, 50),
         land(AMPLE, AMPLE),
-        &[("holdings", 10)],
+        &[("monastery", 10)],
     );
     assert_eq!(supply(&rules, &demand), [6300, 2400, 700, 350, 0, 0]);
-    // With nobody ordering ale the same holdings gives M S M S M S M M S S.
+    // With nobody ordering ale the same monastery gives M S M S M S M M S S.
     with_ale_order(&mut rules, 0);
-    assert_eq!(place.sequence(&rules, "holdings", 10), "MSMSMSMMSS");
+    assert_eq!(place.sequence(&rules, "monastery", 10), "MSMSMSMMSS");
     let (_, demand) = place_levels(
         &rules,
         &peasants(&rules, 50),
         land(AMPLE, AMPLE),
-        &[("holdings", 10)],
+        &[("monastery", 10)],
     );
     assert_eq!(supply(&rules, &demand), [4500, 4000, 500, 250, 0, 0]);
 }
@@ -973,32 +973,32 @@ fn case_h_a_comfort_order_can_decide_the_last_levels() {
 fn case_i_a_raise_that_placed_a_level_carries_to_the_next_building() {
     let rules = rules_with(
         vec![
-            holdings_of(vec![fishing()]),
+            monastery_of(vec![fishing()]),
             building("farm", vec![fishing(), farming("farming")]),
         ],
         0,
     );
     let place = Place {
-        holdings: 8,
+        monastery: 8,
         ..Place::new(50)
     };
-    assert_eq!(place.sequence(&rules, "holdings", 8), "SSSSSSSS");
+    assert_eq!(place.sequence(&rules, "monastery", 8), "SSSSSSSS");
     // The farm starts from the raised need, 2,336,000 of 3,650,000 provided.
     assert_eq!(place.sequence(&rules, "farm", 3), "SFS");
     let (_, demand) = place_levels(
         &rules,
         &peasants(&rules, 50),
         land(AMPLE, AMPLE),
-        &[("holdings", 8)],
+        &[("monastery", 8)],
     );
     assert_eq!(demand.provided_need(), (2_336_000, 0));
     assert_eq!(demand.target_need(), (3_650_000, 0));
-    // Ten fishing levels (eight the holdings', two the farm's) and one farming level in all.
+    // Ten fishing levels (eight the monastery', two the farm's) and one farming level in all.
     let (_, demand) = place_levels(
         &rules,
         &peasants(&rules, 50),
         land(AMPLE, AMPLE),
-        &[("holdings", 8), ("farm", 3)],
+        &[("monastery", 8), ("farm", 3)],
     );
     assert_eq!(supply(&rules, &demand), [900, 8000, 100, 0, 0, 0]);
 }
@@ -1007,17 +1007,17 @@ fn case_i_a_raise_that_placed_a_level_carries_to_the_next_building() {
 fn case_j_a_raise_that_ends_in_a_cut_is_undone_so_the_next_building_is_not_overfed() {
     let rules = rules_with(
         vec![
-            holdings_of(vec![wood()]),
+            monastery_of(vec![wood()]),
             building("farm", vec![fishing(), farming("farming")]),
         ],
         1,
     );
     let place = Place {
-        holdings: 5,
+        monastery: 5,
         ..Place::new(25)
     };
     // The first level meets the fuel need (9,125) four times over; the rest are cut.
-    assert_eq!(place.sequence(&rules, "holdings", 5), "Wxxxx");
+    assert_eq!(place.sequence(&rules, "monastery", 5), "Wxxxx");
     // Three levels feed the twenty-five; the last two go to farming by the oats order. Had the
     // failed raise been kept, the farm would be working to two years' food and its fifth level
     // would be fishing.
@@ -1026,7 +1026,7 @@ fn case_j_a_raise_that_ends_in_a_cut_is_undone_so_the_next_building_is_not_overf
         &rules,
         &peasants(&rules, 25),
         land(AMPLE, AMPLE),
-        &[("holdings", 5)],
+        &[("monastery", 5)],
     );
     assert_eq!(
         demand.target_need(),
@@ -1038,7 +1038,7 @@ fn case_j_a_raise_that_ends_in_a_cut_is_undone_so_the_next_building_is_not_overf
         &rules,
         &peasants(&rules, 25),
         land(AMPLE, AMPLE),
-        &[("holdings", 5), ("farm", 5)],
+        &[("monastery", 5), ("farm", 5)],
     );
     assert_eq!(supply(&rules, &demand), [2700, 1600, 310, 0, 100, 0]);
 }
@@ -1046,11 +1046,11 @@ fn case_j_a_raise_that_ends_in_a_cut_is_undone_so_the_next_building_is_not_overf
 #[test]
 fn fuel_has_no_opening_order_even_where_a_comfort_profile_names_it() {
     // Nobody needs fuel, but the peasants expect niceties at 100‰ and hardwood, a fuel good, is the whole of them: the daily market
-    // would order it, the opening does not. A holdings level feeds everyone and fills every food order; the farm's one level is then
+    // would order it, the opening does not. A monastery level feeds everyone and fills every food order; the farm's one level is then
     // fishing (the first food method, after the year's raise), not farming for the hardwood that farming also makes.
     let mut rules = rules_with(
         vec![
-            holdings_of(vec![method(
+            monastery_of(vec![method(
                 "pre",
                 "sea",
                 "food",
@@ -1086,7 +1086,7 @@ fn fuel_has_no_opening_order_even_where_a_comfort_profile_names_it() {
         329
     );
     let place = Place {
-        holdings: 1,
+        monastery: 1,
         ..Place::new(50)
     };
     assert_eq!(place.sequence(&rules, "farm", 1), "S");

@@ -13,7 +13,7 @@ order = [
   "body",           # stats and humours rolled (slice 2); rolled height and weight kept apart from shown
   "inherited_traits",  # graded and Mendelian (genetics/traits.toml)
   "personality",    # at birth from parents and culture (slice 3)
-  "orientation",    # rolled once (connections.toml), clergy weights for a monk pop
+  "orientation",    # rolled once (connections.toml), clergy weights for a clergy pop
   "languages",      # mother tongue and second languages, fixed for life (below)
   "focus",          # education focus by pop type and sex (attributes-skills.toml [skills.focus.odds])
   "name",           # the culture pool and namesakes (names.toml)

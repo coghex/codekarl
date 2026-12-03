@@ -20,7 +20,7 @@ use super::{
 };
 
 pub const PEASANT: usize = 0;
-pub const MONK: usize = 1;
+pub const CLERGY: usize = 1;
 pub const THIRD: usize = 2;
 
 pub fn shipped() -> Rules {
@@ -42,7 +42,7 @@ pub fn rules() -> Rules {
         ("fish".to_owned(), 200),
         ("honey".to_owned(), 200),
     ]);
-    for kind in ["peasant", "monk", "labourer", "noble"] {
+    for kind in ["peasant", "clergy", "labourer", "noble"] {
         rules.diet_profiles.insert(kind.to_owned(), diet.clone());
         rules.comfort_profiles.insert(
             kind.to_owned(),
@@ -56,7 +56,10 @@ pub fn rules() -> Rules {
         );
     }
     for item in &mut rules.pop_types {
-        if matches!(item.id.as_str(), "peasant" | "monk" | "labourer" | "noble") {
+        if matches!(
+            item.id.as_str(),
+            "peasant" | "clergy" | "labourer" | "noble"
+        ) {
             item.niceties_expectation_pm = 500;
         }
     }
@@ -70,7 +73,7 @@ pub fn rules() -> Rules {
 /// A place of `pops` pops (peasants, monks, then labourers) of 1000 people each, with prices as the base prices.
 pub fn place(rules: &Rules, pops: usize) -> PlaceState {
     let goods = rules.goods.len();
-    let kinds = ["peasant", "monk", "labourer"];
+    let kinds = ["peasant", "clergy", "labourer"];
     PlaceState {
         month_opening_prices_milli: Vec::new(),
         id: "fixture".to_owned(),
@@ -85,7 +88,7 @@ pub fn place(rules: &Rules, pops: usize) -> PlaceState {
                 clothing_state: {
                     let mut clothing = crate::clothing::ClothingState::default();
                     clothing.balance_tenths = crate::clothing::daily_need(
-                        &crate::population::Population::opening(600, 400, kinds[index] == "monk"),
+                        &crate::population::Population::opening(600, 400, kinds[index] == "clergy"),
                     )
                     .unwrap()
                         * 365;
@@ -94,7 +97,7 @@ pub fn place(rules: &Rules, pops: usize) -> PlaceState {
                 disease_state: crate::disease::DiseaseStates::default(),
                 death_plans: crate::deaths::DeathPlans::default(),
                 demography: crate::deaths::DemographyCounters::default(),
-                cells: crate::population::Population::opening(600, 400, kinds[index] == "monk"),
+                cells: crate::population::Population::opening(600, 400, kinds[index] == "clergy"),
                 id: 0,
                 kind: kinds[index].to_owned(),
                 culture: "gaelic".to_owned(),
@@ -289,8 +292,8 @@ pub fn dest_place(rules: &Rules, id: &str, fish: u64, barley: u64) -> PlaceState
         set_price(rules, &mut dest, item, 1);
     }
     settle_the_rest(rules, &mut dest, &[]);
-    spare(rules, &mut dest, MONK, "fish", fish);
-    want(rules, &mut dest, MONK, "barley", barley);
+    spare(rules, &mut dest, CLERGY, "fish", fish);
+    want(rules, &mut dest, CLERGY, "barley", barley);
     dest
 }
 
