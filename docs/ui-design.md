@@ -39,7 +39,7 @@
 >     its pops tab. Long names are cut on whole characters with "..". Since CK-295 that order is the default one, and each tab has
 >     a list bar that filters and sorts it (§3.14);
 >   - list items can have cells (`lib/list.lua`), and the pop-type colours and the dim text colour are `[colour]` keys of
->     `assets/ui/theme.toml` (`pop_peasant`, `pop_monk`, `pop_labourer`, `dim`). Labelled hover tooltips on the icons come next milestone.
+>     `assets/ui/theme.toml` (`pop_peasant`, `pop_clergy`, `pop_labourer`, `dim`). Labelled hover tooltips on the icons come next milestone.
 > - **Pops and buildings as list elements** (CK-259; same record): the location panel's pops and buildings tabs show **cards** (the
 >   default) or **rows**, switched by two icon buttons at the bottom of the panel; one choice covers both tabs of every place for the
 >   session. A pop card has its type's colour stripe and icon, headcount, culture and religion, workers, dependents and trend, bars for
@@ -1050,7 +1050,7 @@ inspect the derived colours and all state/ink/fill combinations under 3:1.
       and plain lines have their numbers coloured too;
     - **pop cards:** the type, culture, religion and the labels `food`, `job`, `needs`, `mood`, `housing` and `crowd` are terms.
       The size, the trend's numbers, the food days, the mood, the housing and the crowd are numbers;
-    - **building cards:** the kind, `wage`, each method's name and the `housing` label are terms. The wage, the method levels, the
+    - **building cards:** the kind, `wage`, each method's name and the `housing` label are terms. Named production methods have hover explanations only. The glossary reader lists the general Method entry. The wage, the method levels, the
       housing count, the staff count and the herd counts are numbers. `staff` and `store` stayed `dim` in CK-280: they opened
       classes, not explanations, and the owner said to leave them for now. Since CK-284 the card says `positions` and
       `storage`, which open explanations and are terms (§3.13);
@@ -3860,7 +3860,7 @@ opens the **character screen** over the left slot.
   epithet; the house line in the term colour ("no house", dim, for a commoner); "age N" and the role line. The card list is the card stack
   (`lib/cards.lua`) with its scroll bar and the list bar below it. Importance orders the rows until tags exist: rulers; high clergy; rulers'
   spouses; rulers' children; other real figures (a live character with a saved figure key); slot members; everyone else, older first, then id.
-  Filters: rulers, clergy (a monk pop or the `high_cleric` office), women, men, children (under 14). Sorts: importance, name, age (descending
+  Filters: rulers, clergy (a clergy pop or the `high_cleric` office), women, men, children (under 14). Sorts: importance, name, age (descending
   first), house.
 - **The house line** is `<dynasty> · <name>` from `assets/scenarios/ireland-768/houses.toml` (a house with no dynasty shows its name), or the name
   saved with a generated minor house when the generator made it, from its founder: "Clann <genitive>" in a Gaelic culture, otherwise "house of
