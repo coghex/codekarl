@@ -31,8 +31,8 @@ births and deaths, hiring and movement, local prices), are in [the economy desig
     Labourers are hired from the peasant population.
 - **Firm.** **Subsistence farms** exist from the start, are buildings too (with production methods, pops and wages), and can grow or shrink for
   a variety of reasons.
-  - *Example (historical, needs research):* in medieval times all farming is subsistence. Commercial farms appear when agrarianism develops,
-    for instance in the Low Countries around the 1400s.
+- **Firm (owner, 2026-11-30).** The **farm** is a separate late-medieval building. It specialises in grain and produces substantially more grain than a subsistence farm.
+  Its production methods are dedicated to grain. The early peasant building is called **subsistence farm** throughout the player interface.
 - **Firm.** Crown investment is possible but is not the default growth mechanism. The game is also a sandbox, and exploiting the simulation
   is part of the fun.
   - *Example:* a Lowlands player with agricultural modifiers stacks ahistorical farm investment, crashes the global price of food while
@@ -58,8 +58,8 @@ The owner: pops are "the thing that really makes Victoria 2 my favorite game".
   - **Open:** which cultural values affect literacy and how; how much each institution contributes; and the education system.
 - **Firm.** Peasants on subsistence farms get very little income. A subsistence farm should provide just enough for a peasant to take care of
   their dependents, with not much growth.
-- **Firm.** One farm can have several pops working there, all peasants, with different cultures or religions.
-- **Firm. Promotion.** When a commercial farm has open positions, peasants "promote" based on their literacy and standard of living,
+- **Firm.** One subsistence farm can have several pops working there, all peasants, with different cultures or religions.
+- **Firm. Promotion.** When a specialised farm has open positions, peasants "promote" based on their literacy and standard of living,
   becoming farmers instead of peasants. (Standard of living is derived, not stored: see "Satisfaction" below.)
   - They first look for an existing group of the matching pop type in the farm. If workers of the same culture and religion are there, the
     promoted people join that pop group, whose numbers are averaged, weighted by the number of people added.
@@ -128,6 +128,7 @@ The owner: pops are "the thing that really makes Victoria 2 my favorite game".
 - **Firm. Decline.** Pops can starve when their food needs are not met. Soldier and officer pops can die in war. Civilians can also die on the
   battlefield or when armies raze.
   - **Open:** the birth and death mechanics.
+- **Clergy** is the pop type shared by monks and nuns. A monk is a male member of the clergy, and a nun is a female member.
 - **Firm. Pop types** the owner wants, "at the very least": peasants, serfs, farmers, labourers, clergy, soldiers, officers, tribesmen,
   merchants, shopkeepers, bankers, doctors, lawyers and artisans. There could be many more, some specific to particular cultures or political
   systems. The owner has "many more ideas here".
@@ -207,8 +208,8 @@ The owner: pops are "the thing that really makes Victoria 2 my favorite game".
   "Building and converting levels"), so a farm need not always be on the current optimum. Production methods are distinct choices.
   - **Firm (owner, 2026-10-18 12:49Z).** A building's owner decides its production method, so unless the business is crown-owned, the AI
     handles it (see "Construction, method changes and failing businesses").
-  - *Example:* in Ireland, most of the country starts on livestock, with cattle, pigs and sheep as three distinct methods. As livestock
-    consume grain and drive up its price, a proportion of farms switch to oats or barley.
+  - In the pilot, mixed farming yields oats and barley together with other crops. Subsistence farms can also keep livestock,
+    live off the coast, cut wood and dig turf. Their mix of goods supports the peasant household and leaves little surplus.
 - **Firm.** Terrain grazing capacity offsets livestock feed, and grain makes up the remainder. Grassy areas therefore favour livestock, and
   richer soils less suited to grazing favour grain. Soil and grazing suitability and changing grain prices influence each farm's choice.
 - *Example (proposed content, needs research):* wheat and rye existed in early Ireland but were too expensive for pops to use as

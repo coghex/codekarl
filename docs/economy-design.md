@@ -32,11 +32,11 @@ with sources, and **Open** what is still to decide.
 - **A pop's identity** is its pop type, culture and religion. Owners and workers of a building are the **same pop**: owners are a count
   inside its employment, and they share the workers' wage. The distinction exists so that entities can own other entities later; at the
   start it will rarely matter.
-- **Pop types now:** peasants, monks and labourers.
-  - **Monks** are a separate pop type, included now.
-  - **Labourers** are hired at a monastery and work its direct holdings. They earn more than subsistence farmers, through the holdings'
+- **Pop types now:** peasants, labourers, nobles, and clergy.
+  - **Clergy** is one pop type for both monks and nuns. The internal pop type ID is `clergy`.
+  - **Labourers** are hired at a monastery to work its estate. They earn more than subsistence farmers, through the monastery's
     more profitable output, and so live better.
-  - **Monks have no children.** Monks die off; as positions open, the monastery hires from the other classes. Monks have a wage even when
+  - **Clergy** have a low base birth rate. As positions open, monasteries and nunneries recruit from other pops. Clergy have a wage even when
     it is not paid, so there is a demand to hire and a reason for anyone, even a noble, to enter the cloth.
   - **Recruits** are drawn from both of the source pop's pools equally, so the source's dependent share does not change.
 - **Dependents** are a share of the population, stored per pop.
@@ -50,9 +50,9 @@ with sources, and **Open** what is still to decide.
 - **The Norse** arrive later, through an event the owner will design with the event system.
 
 **Buildings**
-- **The subsistence farm** is an early-medieval peasant farm with **one production method that produces cattle, oats and other goods
-  together.** These are not separate oats and cattle farms; those come later. This refines `docs/game/economy.md` ("Subsistence farming"),
-  which describes livestock and grain as distinct methods.
+- **The subsistence farm** is the early peasant building. Its mixed farming method produces several crops together.
+  Herding, animal products, coastal subsistence, wood cutting and turf cutting have their own methods (§3.4).
+- **Farm** is the planned grain specialist, available from the late medieval era. See the [economy vision](game/economy.md#economy-and-populations).
 - **Owner coverage.** Owners must cover the workers, regardless of the building's maximum:
   - one owner per 10 workers on a farm. A farm with 3 owners can have up to 30 workers, and needs a fourth owner to grow past 30;
   - at a monastery, one priest covers 5 monks or 10 labourers;
@@ -93,13 +93,13 @@ with sources, and **Open** what is still to decide.
 - **Locations have no strict rules on which buildings are built there.** The scenario sets each place up however we want.
 - **A farm's maximum size** is set by the usable land in the location's radius. On the islands that is 0. (Owner, 2026-11-09: this caps
   the farming levels; the farm's coastal levels have their own limit, §3.4.)
-- **A monastery's holdings** are sized by its land in the same way.
+- **A monastery's size** is limited by its available land in the same way.
 - **Island monasteries** have monastery levels but no farm levels. They use a **separate production method for fishing,** which takes up
-  less space. When a monastery's holdings are larger than its land allows a farming monastery to be, the farming method is forbidden,
+  less space. When the monastery has more levels than its fields can support, the farming method is forbidden,
   and it supplies only fish and seabirds. **Refined by the owner during review r9, below:** a monastery fishes only when that is truly all it has (it cannot hold
   one farming level, §3.4), and its fishing includes a garden. **Superseded by the owner on 2026-11-09:** a monastery fishes when that
   is the more profitable method, and an island may have coastal farm levels where the scenario authors them (§3.4, §3.13).
-- **Monks:** only Christian pops can be recruited, and every monk pop is Christian. Culture does not matter.
+- **Clergy:** the pilot recruits clergy from Christian pops. Culture does not matter.
 - **Starting stockpiles** are set up at the beginning, and wages are drawn from them until the first production is paid.
 
 **Storage, herds and fishing (owner, 2026-11-08, during review r9)**
@@ -145,7 +145,7 @@ with sources, and **Open** what is still to decide.
   **Since (owner, 2026-11-09):** only herbs and beeswax tick, at a rate per pop type. Wool, hides and linen are consumed by a later
   clothing need (§3.7 step 6).
 - **Diet shares:**
-  - the subsistence farm keeps one production method, but the diet share sets how much of each good it produces;
+  - the original diet shares informed the mixed crop harvest. Current outputs for each method are specified in the building data (§3.4);
   - the diet share sets the peasant class's (each class's) demand values;
   - the start-up heuristic uses them.
 - **Value after labour and inputs:** a method's output must have the cost of labour subtracted. A farm producing 1 oats yields only 1
@@ -153,8 +153,7 @@ with sources, and **Open** what is still to decide.
   the true value of the farm. Inputs must be subtracted too.
   - **Inputs** are not yet designed. They are an empty list by design, so that they can be implemented later and their cost is already
     used in the calculations.
-- **The overhead share** does not matter much now. It will be defined by building type later; 10% (subsistence farm) and 30% (monastic
-  holdings) are fine for now.
+- **The overhead share** does not matter much now. It will be defined by building type later; 10% (subsistence farm) and 30% (monastery) are fine for now.
 - **The farm's stockpile:** the earlier payday-only exception is superseded by the general surplus rule in §3.6 (owner r108–r110).
 - **Barter:** the initiator bears the rounding loss (the designer's recommendation, accepted).
 - **Buildings barter only with what is in their storehouse.** Barter happens before any output is registered, so the stockpile always
@@ -184,7 +183,7 @@ with sources, and **Open** what is still to decide.
   - Buildings only **predict** an owner's wage, so that they can hire.
   - **Excess:** the later general rule in §3.6 routes a pop's surplus before alms; a building's own surplus keeps the alms route.
 - **C3, positions and movement.**
-  - Each building defines how it fills its positions. The holdings have 5 monks and 5 labourers per level.
+  - Each building defines how it fills its positions. The monastery has 5 monks and 5 labourers per level.
   - Open monk positions fill as needed, and labourers prefer to become monks when there is room.
   - **Every kind of hiring happens at a rate,** never all at once.
   - Peasants fill open labourer positions slowly, for the better wage. In its employment phase a pop transfers people, averages the
@@ -272,24 +271,24 @@ The numbers are placeholders for tuning.
 | Good | Unit | Hunger | Necessities | Niceties | Luxuries | From |
 |---|---|---|---|---|---|---|
 | hardwood, peat | load | – | | | | farm wood focus or turf cutting |
-| oats | bushel | high | ✓ | | | farm, holdings |
-| barley | bushel | high | ✓ | | | farm, holdings |
+| oats | bushel | high | ✓ | | | farm, monastery |
+| barley | bushel | high | ✓ | | | farm, monastery |
 | cattle, pigs, sheep, horses (live) | head | – | | | | the herds (§3.14); horses are not eaten |
 | beef, pork, mutton | pound (salted) | medium | ✓ | ✓ | | the herds' slaughtered surplus (§3.14) |
 | dairy (butter, cheese) | pound | medium | ✓ | ✓ | | the cattle herd, by season (§3.14; Research: the main value of cattle; butter keeps) |
 | peas and beans | bushel | medium | ✓ | | | farm (small) |
 | vegetables (onions, leeks, cabbage) | bushel | low | ✓ | a little | | farm (small) |
-| ale | gallon | low | | ✓ | | holdings |
-| honey | pound | low | | ✓ | ✓ | holdings |
-| mead | gallon | low | | ✓ | ✓ | holdings |
-| apples | bushel | low | ✓ | ✓ | ✓ (high) | holdings |
-| herbs | pound | none | | ✓ | ✓ | holdings |
+| ale | gallon | low | | ✓ | | monastery |
+| honey | pound | low | | ✓ | ✓ | monastery |
+| mead | gallon | low | | ✓ | ✓ | monastery |
+| apples | bushel | low | ✓ | ✓ | ✓ (high) | monastery |
+| herbs | pound | none | | ✓ | ✓ | monastery |
 | wine | gallon | low | | ✓ | ✓ (high) | none in Ireland: defined, waiting for trade |
-| fish | pound (dried or salted) | low | ✓ | a little | | holdings, fishing method (Firm) |
+| fish | pound (dried or salted) | low | ✓ | a little | | monastery, fishing method (Firm) |
 | (garden) vegetables, herbs | as above | | | | | the fishing method's garden (Firm) |
-| seabirds | bird | low | ✓ | a little | | holdings, fishing method (Firm) |
-| beeswax | pound | none | | ✓ (small) | | holdings: ticked (§3.7 step 6) |
-| wool, hides | pound, hide | none | | | | farm, holdings: held for the later clothing need (§3.7 step 6) |
+| seabirds | bird | low | ✓ | a little | | monastery, fishing method (Firm) |
+| beeswax | pound | none | | ✓ (small) | | monastery: ticked (§3.7 step 6) |
+| wool, hides | pound, hide | none | | | | farm, monastery: held for the later clothing need (§3.7 step 6) |
 | linen, hemp | pound of cloth, pound of fibre | none | | | | subsistence mixed farm: 10 lb each per level per year |
 
 Wheat waits (vision: too dear for ordinary pops). Hops are left out (§2).
@@ -360,46 +359,43 @@ then "you can add a tag for 'herd' too for the cattle, pigs, and sheep herbs and
 |---|---|---|---|
 | peasant | 400‰ (Firm, about 40%) | yes | 100% / 0% / 0% (Firm: no niceties or luxuries expected) |
 | labourer | 400‰ | yes | 100% / some, about 30% / 0% (Firm: some niceties, no luxuries) |
-| monk | low, about 100–150‰ (the old and sick only) | none (Firm) | 100% / some / a little (Proposal) |
+| clergy | low, about 100–150‰ (the old and sick only) | rare | 100% / some / a little (Proposal) |
 
 ### 3.4 Buildings
 
 **No fixed building rules per kind (Firm).** The scenario sets each place up however we want. A place may have a subsistence farm, a
-monastery's holdings, both, or neither. The kind-and-size tables of §3.12–3.13 are authoring defaults only.
+monastery, both, or neither. The kind-and-size tables of §3.12–3.13 are authoring defaults only.
 
-**The subsistence farm.**
-- **At most one per place,** as map-design §5.5 has it: all of a location's labourers work one farm.
-- **Four methods, chosen per level by need at the start (CK-404):** mixed farming, wood focus, turf cutting, and **coastal subsistence** (fish and
-  seabirds, worked by peasants). Coastal levels draw on the same fish pool as the holdings' fishing (below). Mixed farming's outputs per
-  level are data:
-  - oats and barley at harvest;
-  - cattle, dairy, pigs and sheep through the year;
-  - small amounts of peas and beans, vegetables, wool and hides.
-- **Wood and turf:** wood focus needs four forest cells per level and makes 3,000 loads of hardwood yearly; turf cutting needs two bog cells and makes 4,000 loads of peat. They retain herds, grow no crops, and use terrain cells independently of field room.
+**The subsistence farm** (simulation ID `farm`). This is the building worked by peasants in the pilot.
+- **At most one per place** in the pilot. Its levels represent the subsistence farms worked by local peasants.
+- **Mixed farming** produces oats, barley, peas and beans, vegetables, linen and hemp. Each level has an output schedule.
+- **Coastal subsistence** produces fish and seabirds. It requires nearby sea and uses building footprint (§3.23).
+- **Wood and turf** use forest and bog cells respectively. A level of wood focus requires four forest cells and has an annual output of
+  3,000 loads of hardwood. A level of turf cutting requires two bog cells and has an annual output of 4,000 loads of peat.
+- **Livestock** have separate methods for cattle herding, sheep herding and pig keeping. Milking, shearing and butchering supply animal products.
 - **Ownership:** owned by its workers, who keep all of its output (`docs/game/crown-military-church.md`). Its owners and workers are the
   peasant pops working it. Several peasant pops of different cultures and religions can work one farm (vision, Firm).
 
-**The monastic holdings.**
-- **At most one per place,** owned by its monks.
-- **Employees:** monks (with the priests among them as owners) and hired labourers.
-- **Two methods, mixed level by level (Firm, r13):**
-  - **monastic farming:** all of the farm's goods, plus ale, honey, mead, apples, herbs and beeswax in more limited quantities;
-  - **monastic fishing:** fish and seabirds, and a **garden** of herbs and vegetables (Firm). It takes up less space. Until fishing
-    grounds are designed (Open), it uses the catchment's **sea** cells as a stand-in.
+**The monastery** (simulation ID `monastery`). Its footprint includes the church, cells, workshops and enclosure.
+- **Work:** monks and hired labourers staff the jobs provided by its production methods.
+- **Monastic farming** supplies crops, apples, vegetables, herbs, honey, beeswax, ale and mead.
+- **Monastic fishing** supplies fish, seabirds, vegetables and herbs. It requires nearby sea (§3.23).
+- **Livestock:** the monastery can herd cattle and sheep, keep pigs, and assign work to butchering, milking and shearing.
 
 **Maximum sizes from land (Firm).**
 - A building's maximum levels are derived at load from its place's catchment, as land counts are (r5's adapter, hashed through the build
   id, never saved):
   - **subsistence farm, farming:** `max = free usable cells / 2`, floored. **Since slice 9, "usable cells" are fertility sums in
-    cell-equivalents (§3.24).** Its coastal levels share the sea budget with the holdings'
+    cell-equivalents (§3.24).** Its coastal levels share the sea budget with the monastery's
     fishing (below). The farm's size is the sum of the two (owner, 2026-11-09);
-  - **holdings, farming:** `max = usable cells / 2`, floored. Farming levels of the holdings and the farm together cannot exceed the
+  - **monastery, farming:** `max = usable cells / 2`, floored. Farming levels of the monastery and the farm together cannot exceed the
     land;
-  - **fishing, holdings and the farm's coastal method together:** `max = sea cells in the catchment / 4`, floored, shared by both
+  - **fishing, monastery and the farm's coastal method together:** `max = sea cells in the catchment / 4`, floored, shared by both
     buildings (r17) (Proposal: 4 sea cells per level; "less space", Firm). This
     is a stand-in until fishing grounds exist: a sea resource area with its own fishing radius (Open). **Replaced in slice 9 (§3.23,
     owner 2026-11-09):** fishing is limited by building footprint, not fish, and needs at least one sea cell in the catchment.
-- **The land order.** The holdings take their land first; the farm takes what is left.
+- **The land order.** At each location, the noble demesne chooses its opening methods first, the monastery second and the peasant subsistence farm last.
+  Each choice uses the available land and the local demand still unmet after earlier choices. The same order applies when there is enough land for all three.
 - **Choosing methods per level (CK-404, by need; replaces the value estimate of r13/r14).** At the start, each building assigns its
   authored levels **one at a time**, and a level takes a method by what the place's people need and order, not by a value estimate.
   Projected prices no longer choose a level's method; starting prices, stocks, herds and wage histories are worked as before from the
@@ -424,7 +420,7 @@ monastery's holdings, both, or neither. The kind-and-size tables of §3.12–3.1
     and orders are each raised by a year's amount and steps 1 and 2 tried once more (a raise that places a level stays for the
     place, a raise that ends in a cut is undone); (4) the **fallback**: the first food method with room; (5) **cut**: the level is
     cut and reported, and so are the rest of the building's levels.
-  - **The order:** places in file order; within a place, the holdings, then the demesne, then the farm; levels one at a time.
+  - **The order:** places in file order; within a place, the demesne, then the monastery, then the subsistence farm; levels one at a time.
 - **The result (CK-406)** keeps each producing level in placement order, with its method, ground and completed paydays on that method.
   The method counts, the suitability sums (each level's own suitability for each good on its own ground, added up) and the grazing
   sums (each level's ground, added up) are kept equal to those records: they are saved with the building, and a load refuses a save
@@ -466,7 +462,7 @@ monastery's holdings, both, or neither. The kind-and-size tables of §3.12–3.1
   - Staffing is conserved and never rounded; only whole goods are floored.
   - Coverage applies to the whole building.
 - **When methods change in play (CK-483).** Each farm and demesne has a fixed decision day between 1 November and 31 January.
-  Monastic holdings have automatic decisions disabled. The default for other eligible buildings is one decision day per calendar
+  Monasteries have automatic decisions disabled. The default for other eligible buildings is one decision day per calendar
   quarter. Spreading the forecasts across days lets farms plan after harvest without running every forecast on payday.
 - **When the plan takes effect.** The building works its current method through the next payday. On the 1st, after payday and
   the monthly pause decisions, it rechecks the saved move against the building's levels, free capacity and available ground.
@@ -492,7 +488,7 @@ monastery's holdings, both, or neither. The kind-and-size tables of §3.12–3.1
   data is fixed.
 
 **Coverage (Firm ratios).**
-- `owners_needed = ⌈workers / 10⌉` on the farm, and `⌈monks / 5⌉ + ⌈labourers / 10⌉` priests at the holdings. The ratio is per
+- `owners_needed = ⌈workers / 10⌉` on the farm, and `⌈monks / 5⌉ + ⌈labourers / 10⌉` priests at the monastery. The ratio is per
   building type, in data.
 - `coverage = min(1000, owners × 1000 / owners_needed)`, in ‰. With no workers, coverage is 1000.
 - Below 1000, output is multiplied by `1000 − penalty_pm × (1000 − coverage) / 1000`, in ‰. `penalty_pm` is data; at 500, an unmanaged
@@ -502,17 +498,17 @@ monastery's holdings, both, or neither. The kind-and-size tables of §3.12–3.1
 - Owners are unpaid (r17) and do not produce.
 - Workers produce.
 - A farm level of 10 workers and 1 owner therefore has **10 paid and 10 producing**. Owners are unpaid and live communally (r17, Firm).
-- Owners and workers come from the same pops. Priests come from the monk pops, and labourers are never owners.
+- Owners and workers come from the same pops. Priests come from the clergy pops, and labourers are never owners.
 
 ### 3.5 Employment, recruitment and movement (Firm, r17; Proposal rates)
 
 **The positions.** Each building type defines its positions per level, in data (Firm):
 - **subsistence farm:** 10 workers per level (peasants);
-- **monastic holdings:** **5 monks and 5 labourers** per level;
+- **monastery:** **5 monks and 5 labourers** per level;
 - **storehouse:** 2 workers per level, from its owner pops (§3.18);
 - **owners on top, by coverage:**
   - 1 per 10 farm workers;
-  - 1 per 5 monks or 10 labourers at the holdings, where the owners are monks in the owner pool.
+  - 1 per 5 monks or 10 labourers at the monastery, where the owners are monks in the owner pool.
 
 **An open position** is a slot of its kind without a person in it. An open monk position is a monk slot without a monk (Firm: "as
 monks die").
@@ -533,9 +529,9 @@ monks die").
   draws from a source only when that is below the position's posted wage;
 - **nearby places (Firm, C4):** when a position has no eligible source at its own place, it draws from nearby places, nearest first,
   at the same rates. The pull is the posted wage: a profitable fishing house attracts people.
-  - **The range is per building, in data** (`recruit_range_m`): **monastic holdings 100 km** (owner, 2026-11-10: "all monastaries
+  - **The range is per building, in data** (`recruit_range_m`): **monastery 100 km** (owner, 2026-11-10: "all monastaries
     could use a recruitment range of 100 km", for all their positions; `owner-direction-monastery-range-r1.md`), and 30 km for every
-    other building (Proposal); slice 6b implements it. Only monk and labourer positions move today, so in practice the range is the holdings'.
+    other building (Proposal); slice 6b implements it. Only monk and labourer positions move today, so in practice the range is the monastery's.
   - **Distances are on the ground,** not in map metres: `⌊√(dx² + dy²)⌋` cells × 839 m × the cosine of the latitude of the row midway
     between the two places (Web Mercator cells are about 500 m on the ground in Ireland). So Skellig Michael reaches Inisfallen
     (75 km) and Ardfert (81 km). Its food is left alone until trade (owner: "we need to leave it alone until we implement trade");
@@ -570,7 +566,7 @@ monks die").
   - `value = Σ units × local price` (§3.16), for the period's output;
   - `wage_pool = (value − input cost) × (1000 − overhead_pm) / 1000`;
   - `overhead = value − input cost − wage_pool`;
-  - `overhead_pm` is 100 on the subsistence farm and 300 at the holdings (Firm placeholders, by building type later);
+  - `overhead_pm` is 100 on the subsistence farm and 300 at the monastery (Firm placeholders, by building type later);
   - input cost is 0 in M9 (empty input lists, Firm by design).
 - **Who gets what:**
   - **the wage pool** is shared equally per head among the **non-owner workers** only (Firm, r17: owners collect no wages);
@@ -580,7 +576,7 @@ monks die").
     it (below). Nothing goes straight to an owner pop's store;
   - **the whole-good split (R14-F2):** for each good `g` of the period's output, in table order:
     - `w_ppm = ⌊(value − input cost) × (1000 − overhead_pm) × 1000 / value⌋`, frozen for this payday. It is `(1000 − overhead_pm) × 1000`
-      when inputs are 0: 900,000 on a farm, 700,000 at the holdings;
+      when inputs are 0: 900,000 on a farm, 700,000 at the monastery;
     - `wage_units_g = portion(units_g, w_ppm, 10⁶, wcarry_g)`, with a per-building, per-good carry in millionths of a unit;
     - `overhead_units_g = units_g − wage_units_g`, so nothing is duplicated;
     - **wage units** go to the **non-owner workers**, each pop by its employed workers, by largest remainder in pop order. Leftover
@@ -588,7 +584,7 @@ monks die").
     - **no paid workers:** the wage units wait in `pay_carry_g`;
     - **no output:** when `value = 0` there is nothing to split, and `w_ppm` is not computed;
   - on a subsistence farm, owners and workers are the same peasant pops, so the wage reaches their stores and the overhead their
-    communal stockpile. At the holdings, labourers and working monks share the wage, and the overhead fills the monastery's stockpile.
+    communal stockpile. At the monastery, labourers and working monks share the wage, and the overhead fills the monastery's stockpile.
 - **The period** follows the vision's Firm timing: crop outputs at harvest, and livestock products, fish and the rest monthly.
 - **The posted wage** is the hiring signal (Firm, for monks). **It is the average monthly pay per paid head over the last 12 months**
   (Firm, owner 2026-11-09, `owner-direction-posted-wage-r1.md`), so a farm paid mostly at the September harvest compares fairly with a
@@ -620,7 +616,7 @@ monks die").
 - **A pop's surplus** (CK-403; owner r108–r110) is goods it is given or holds beyond its store and its own storehouse account.
   After trying its store, then its account, it passes the rest in order:
   1. to its owned buildings, split by its owner positions; only if it owns none, to its workplaces, split by its workers;
-  2. to the place's church buildings, split by level; holdings are marked as church buildings in the data. A building already tried
+  2. to the place's church buildings, split by level; monasteries are marked as church buildings in the data. A building already tried
      in the first step is not tried twice. A storehouse receives into its communal account;
   3. as alms into other pops' stores: labourers in pop order, then other pops under 60 days of food, fewest whole days first and ties
      in pop order. Food in an account counts in that ordering, but alms go into the store only. The giver is skipped;
@@ -695,14 +691,14 @@ the monthly death step, which clears them. The variable temperature-related need
      type** (data, in millionths of a unit), `portion(size, rate_g,type, 10⁶, carry_g)` whole units, while it lasts. Its tier values enter
      the balances.
 
-     | Good | Monk | Labourer | Peasant | Niceties per unit | Luxuries per unit |
+     | Good | Clergy | Labourer | Peasant | Niceties per unit | Luxuries per unit |
      |---|---|---|---|---|---|
      | herbs | 6,000 (2.2 lb a year) | 2,000 (0.73 lb) | 1,000 (0.37 lb) | 10 | 5 |
      | beeswax | 4,000 (1.46 lb a year) | 500 (0.18 lb) | 250 (0.09 lb) | 5 | – |
 
      - "A monk would use more beeswax than a peasant" (owner): altar and liturgical candles for monks, while peasants lit with tallow
        and rushlights; herbs for the kitchen and infirmary.
-     - A holdings level (about 6 monk-people and 8 labourer-people) uses about 10 of its 10 lb of beeswax and 18 of its 20 lb of herbs a
+     - A monastery level (about 6 monk-people and 8 labourer-people) uses about 10 of its 10 lb of beeswax and 18 of its 20 lb of herbs a
        year.
      - Sources: Sapoznik (2019), wax bought by great English houses (200–1,400 lb a year) and a parish church's minimum (about 15 lb).
        Record: `m9-design/ticking-goods-proposal-r1.md`, `owner-direction-clothing-r2.md`.
@@ -773,7 +769,7 @@ deaths_d = dependents × dep_death_base[type] × g_hunger(N) × g_comfort(W, L) 
   | Building | Housing per level | Class |
   |---|---|---|
   | subsistence farm (any method, coastal included) | 17 | basic |
-  | monastic holdings (any method) | 14 | basic |
+  | monastery (any method) | 14 | basic |
   | storehouse | 3 | basic |
 
   - A level counts whenever it exists, staffed or not.
@@ -828,7 +824,7 @@ deaths_d = dependents × dep_death_base[type] × g_hunger(N) × g_comfort(W, L) 
 - **Deaths are capped at the pool** (review r7 E1). `deaths_w ≤ workers` and `deaths_d ≤ dependents`. Whole deaths beyond an empty
   pool are discarded, and each carry keeps only its own remainder. At the extremes (hunger 0, crowding 2000), the dependents' monthly
   rate exceeds 1, and a whole pool can die in a month.
-- **Monks:** `birth_base` is 0 (Firm).
+- **Clergy:** the active birth rules set the base annual rate to 1‰ per eligible woman.
 - **The dependent share:** births enter as dependents, and deaths leave each part as above. The share then drifts a data fraction back
   towards its type's base (children grow up, the sick recover).
 - **Order:** births, deaths, then the drift. Every fraction is carried (§6).
@@ -1027,7 +1023,7 @@ No random draw is used (map-design §5.1). Every number goes into the scenario's
 |---|---|---|---|---|
 | peasant | 400‰ | 67‰ | 20‰ / 60‰ | 100 / 0 / 0 |
 | labourer | 400‰ | 67‰ | 20‰ / 60‰ | 100 / 30 / 0 |
-| monk | 120‰ | 0 | 25‰ / 75‰ | 100 / 50 / 10 |
+| clergy | 120‰ | see §3.8 for the current birth rule | 25‰ / 75‰ | 100 / 50 / 10 |
 
 - **These rates** are about 40 births and 36 deaths per thousand people a year: about +0.4% a year when well fed at normal crowding,
   and decline under strain.
@@ -1060,7 +1056,7 @@ No random draw is used (map-design §5.1). Every number goes into the scenario's
 
 **The buildings:**
 
-| | Subsistence farm | Monastic holdings |
+| | Subsistence farm | Monastery |
 |---|---|---|
 | a level employs | 10 workers, plus their owner | 10 employees (monks or labourers), plus the priests |
 | land per level | 2 usable cells | 2 usable cells |
@@ -1080,9 +1076,9 @@ No random draw is used (map-design §5.1). Every number goes into the scenario's
 
   That is about 9,400 person-days against about 6,700 needed by a level's people. Middling land (suitability 600–700) feeds them with
   little to spare (vision: "just enough, not much growth").
-- **The holdings:** the same staples, plus ale 400 gal, honey 40 lb, mead 40 gal, apples 30 bu, herbs 20 lb and beeswax 10 lb. That is
+- **The monastery:** the same staples, plus ale 400 gal, honey 40 lb, mead 40 gal, apples 30 bu, herbs 20 lb and beeswax 10 lb. That is
   more value per head than a farm level. r7's "1,770 against 1,320" is stale (C5); the soak tool (§3.21) gives the real figures.
-- **The fishing holdings** (Firm: fish, seabirds and a garden; Proposal numbers): fish 8,000 lb, seabirds 1,500, vegetables 20 bu and
+- **The fishing monastery** (Firm: fish, seabirds and a garden; Proposal numbers): fish 8,000 lb, seabirds 1,500, vegetables 20 bu and
   herbs 10 lb per level a year at suitability 1000. That is about 5,600 person-days against a 10-monk level's need of about 4,500. Sea cells count as suitability 1000 for
   fishing in M9.
 - **Timing:** crops are paid at harvest. Fish and the rest are paid monthly, at a twelfth of the yearly figure. Herd products follow
@@ -1099,21 +1095,21 @@ No random draw is used (map-design §5.1). Every number goes into the scenario's
 
 - **In all:** about 36,500 people across the 94 places (r17: recounted from the actual places, C5).
 - **Pagan pockets:** 4 remote places, each with a pagan peasant pop of 10–20% of the place's peasants.
-- **Mayo:** its monk pop is English.
+- **Mayo:** its clergy pop is English.
 
 ### 3.13 Starting levels (Firm: guesses at building size, not derived from population)
 
 **The levels** are authored per building, in the scenario's `economy.toml`. Kind and size give the defaults, per-place entries can set
 any building (Firm: no strict rules), and every value goes into the guesswork log.
-- **Island houses** (`skellig_michael`, `inishmurray` and any other with no usable land) have holdings levels. Their holdings use
+- **Island houses** (`skellig_michael`, `inishmurray` and any other with no usable land) have monastery levels. Their monasteries use
   fishing (§3.4). An island may also have coastal farm levels where the scenario authors them (owner, 2026-11-09).
   - **Starting data fixed for housing** (owner, 2026-11-09: "Fix the starting data"):
-    - Skellig Michael: monks 10 and labourers 10, fitting its 2 holdings levels (housing 28);
-    - Inishmurray: a coastal subsistence farm of 3 levels (housing 51), 50 peasants, and monks 10 and labourers 10 on its 2 holdings
+    - Skellig Michael: monks 10 and labourers 10, fitting its 2 monastery levels (housing 28);
+    - Inishmurray: a coastal subsistence farm of 3 levels (housing 51), 50 peasants, and monks 10 and labourers 10 on its 2 monastery
       levels. This replaces the earlier "Inishmurray authors none".
 - **Farms:** where the guesses do not fit the land, the maximum of §3.4 cuts them.
 
-| Kind | Size | Subsistence farm levels | Holdings levels | Storehouse levels (§3.18) |
+| Kind | Size | Subsistence farm levels | Monastery levels | Storehouse levels (§3.18) |
 |---|---|---|---|---|
 | monastery | 1 / 2 / 3 / 4 | 8 / 15 / 30 / 50 (0 where there are no peasants) | 2 / 5 / 10 / 20 | 1 / 2 / 4 / 8 |
 | royal site | 1 / 2 / 3 | 15 / 30 / 50 | – | 1 / 2 / 4 |
@@ -1130,7 +1126,7 @@ any building (Firm: no strict rules), and every value goes into the guesswork lo
 
 ### 3.14 Herds (Firm, owner 2026-11-08; Proposal numbers)
 
-**Herds belong to buildings.** Each farm, holdings and demesne keeps a head count for each species its building type names. The ordered
+**Herds belong to buildings.** Each farm, monastery and demesne keeps a head count for each species its building type names. The ordered
 species list, birth and death rates, slaughter yields, recurring products and emergency-butchering priority are rules data; each building
 type supplies its maximum per farming level. The shipped species are cattle, pigs, sheep and horses; only the demesne keeps horses. If pops move, the
 herd stays. These are counts, not individual animals, so livestock stays abstract as the vision requires.
@@ -1267,7 +1263,7 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
     look is whole, so an error leaves the looks before it.
   - **What it wants (item 1).** Its deficits against its targets, less what the plans under way will bring it, necessities first (food
     and fuel), the biggest share of the target first; a trader holding under 60 days of food plans for food only (T6). A trader
-    considers only places within its type's travel limit (`limit_hours`, CK-461: peasant and labourer 48, monk and noble 144, a day each way and three days each way). The limit measures the **travel hours**, the clipped way out plus the clipped way back, each at the pace its load gives; the wait for the noon exchange is not counted. The trip with its wait is kept beside it for the supplies, the days away, the ties between destinations, the trace and the trips a year. A type with none does not trade.
+    considers only places within its type's travel limit (`limit_hours`, CK-461: peasant and labourer 48, clergy and noble 144, a day each way and three days each way). The limit measures the **travel hours**, the clipped way out plus the clipped way back, each at the pace its load gives; the wait for the noon exchange is not counted. The trip with its wait is kept beside it for the supplies, the days away, the ties between destinations, the trace and the trips a year. A type with none does not trade.
   - **The neighbourhood and the routes (11d.2 rule 3; CK-465, CK-478).** The destinations of a home are the places of its
     **neighbourhood**: those other than home and its neighbours within `reach_km` of it (`travel.toml`, a placeholder of 250 that the owner
     sets) by the ground distance the game measures between two places (`ground_distance_m`), the same in both directions, that the network
@@ -1401,12 +1397,12 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
 - **Capacities are volumes:**
   - a pop's store, 720 L per person;
   - a farm's store, 100 L per employee;
-  - the holdings' store, 1,170 L per employee.
+  - the monastery's store, 1,170 L per employee.
 
   These are r7's 450, 60 and 730 days of a normal diet, at about 1.6 L per person-day, mostly oats.
 
   **An employee here is a worker,** not an owner (owner, 2026-11-10, `owner-direction-ck227-notes-r1.md`): a building's volume and its
-  per-good limits count the workers it employs now, without the farm's owners or the holdings' priests.
+  per-good limits count the workers it employs now, without the farm's owners or the monastery's priests.
 - **Per-good limits (Firm, r15):** on top of the volume, each good has a storage limit **per person** for a pop, in its unit (data).
   - **Starting values:**
     - grain: oats 20 bu, barley 8 bu;
@@ -1419,7 +1415,7 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
   - **The caps:**
     - **a pop:** `cap_g = ⌊limit_m × size / 1000⌋` whole units;
     - **a building:** `cap_g = ⌊limit_m × employees × days_b / (450 × 1000)⌋`, with the **exact** ratio `days_b / 450`: 60 for a farm
-      and 730 for the holdings. r15's 0.15 and 1.6 were rounded wrongly;
+      and 730 for the monastery. r15's 0.15 and 1.6 were rounded wrongly;
     - computed in `u128` and checked, with limits at most 10⁹ milli-units.
   - **Every receipt checks both the good's cap and the store's volume.** That covers wages, overhead, payday overflow, alms, the
     storehouse, drawing, movement, and butchering.
@@ -1492,7 +1488,7 @@ units, in near-equal value at the place's prices. Nothing crosses from one place
 - **Spare and want.** A pop's *spare* of a good is its holding (store plus storehouse account) above its target, the one its orders use;
   its *want* is the target less the holding. Every good can be spare.
 - **Market capacity (owner, r62).** Each level of a building type gives a volume a day
-  (`market_capacity_ml_per_level`: farm 50 litres, holdings 100, demesne 100, storehouse none; placeholders). A building's capacity is
+  (`market_capacity_ml_per_level`: farm 50 litres, monastery 100, demesne 100, storehouse none; placeholders). A building's capacity is
   split among the pops with owner positions in it, by those positions, by largest remainder in the pops' order; a pop's capacity is the
   sum over its buildings. It is worked out afresh each day, and a pop with none starts no swap.
 - **One swap.** The *starter* gives whole units of one good and receives whole units of another from the *partner*. A pair is allowed
@@ -1543,7 +1539,7 @@ Eating no longer uses prices (r14).
 **Each pop type has a diet profile** (data, in `economy.toml`): its share of food demand by good, in ‰ summing to 1000, and a tier
 profile of the goods it wants for niceties and luxuries.
 
-| Good | Peasant | Labourer | Monk |
+| Good | Peasant | Labourer | Clergy |
 |---|---|---|---|
 | oats | 400 | 350 | 350 |
 | barley | 150 | 150 | 150 |
@@ -1553,14 +1549,14 @@ profile of the goods it wants for niceties and luxuries.
 | vegetables | 50 | 50 | 80 |
 | fish | 30 | 30 | 100 |
 
-**Tier profiles:** labourers ale and honey; monks ale, mead, apples and herbs; peasants none. Each tier's goods have **fixed shares**
-in ‰ (Firm, owner 2026-11-09; data, tunable), started at a holdings level's yearly output × the tier value, so a balanced place sits
+**Tier profiles:** labourers ale and honey; clergy ale, mead, apples, and herbs; peasants none. Each tier's goods have **fixed shares**
+in ‰ (Firm, owner 2026-11-09; data, tunable), started at a monastery level's yearly output × the tier value, so a balanced place sits
 near base. Equal shares were rejected: labourers would want about 18 lb of honey per 240 days against about 3 lb made a head a year.
 
 | Type | Niceties | Luxuries |
 |---|---|---|
 | labourer | ale 952, honey 48 | honey 1000 (expectation 0, so no orders) |
-| monk | ale 708, mead 71, apples 133, herbs 88 | mead 286, apples 536, herbs 178 |
+| clergy | ale 708, mead 71, apples 133, herbs 88 | mead 286, apples 536, herbs 178 |
 
 The shares are from the research (cereals the bulk, oats before barley, dairy large, then meat). Monks eat more fish (fast days) and
 labourers more meat.
@@ -1653,14 +1649,13 @@ the map's `terrain.toml`):
 | marsh | 200 | 600 | 300 |
 | mountain | 150 | 500 (sheep), 200 (cattle) | 100 |
 
-- **The cells a building holds** are the per-terrain counts it was assigned at the start, by the land order of §3.4 (holdings first,
-  then the terrain with the highest score for the level's method).
+- **The cells a building holds** are the per-terrain counts it was assigned at the start, in the building order of §3.4. Each building takes the terrain with the highest score for the level's method.
   - **The score (r19)** is one number per method and terrain: the sum, over the method's outputs, of each output's base-price value
     share at full suitability (in ‰) × that output's suitability on the terrain, divided by 1000.
   - It is computed once from data. Ties go to the lower terrain index. Its suitability for a product is the cell-weighted mean over those counts, floored to ‰.
 - Fishing uses 1000 until fishing grounds exist.
 - **The coastal method's output per level, per year:** fish 8,000 lb and seabirds 1,500, at the season tables.
-- **Island capacity for crowding** is withdrawn: crowding is housing (§3.8), and islands house people in their holdings and coastal farm
+- **Island capacity for crowding** is withdrawn: crowding is housing (§3.8), and islands house people in their monasteries and coastal farm
   levels.
 - **A soak tool (C5, E5 contract):** one headless binary.
   - **Inputs:** the real scenario setup and the real economy systems, with no copy of the model, a fixed seed and N years.
@@ -1727,7 +1722,7 @@ the map's `terrain.toml`):
 - **A farm level** takes many fields and a little footprint. **Set to fishing,** it keeps the same footprint and needs no fields.
 - **Fishing is limited by footprint,** meaning housing, boats and a larger pier, not by fish. Early medieval fishing was far too small to
   overfish. The sea-cell cap (`sea cells / 4`, §3.4) and fishing grounds as a limit are withdrawn.
-  - **Fishing requires fishing waters nearby** (owner, Q5): a fishing method, on the holdings or the farm's coastal method, needs at
+  - **Fishing requires fishing waters nearby** (owner, Q5): a fishing method, on the monastery or the farm's coastal method, needs at
     least one sea cell in the catchment. This decides eligibility only, never size.
 
 **Footprint per level (Proposal).**
@@ -1735,7 +1730,7 @@ the map's `terrain.toml`):
 | Building level | Footprint | Basis |
 |---|---|---|
 | subsistence farm (mixed farming or coastal) | 2,000 m² | a farmstead: see below |
-| monastery: its holdings level (farming or fishing) | 4,000 m² | Firm: more room than a farm (owner, Q3); twice a farm level |
+| monastery level (farming or fishing) | 4,000 m² | Firm: more room than a farm (owner, Q3); twice a farm level |
 | storehouse | 200 m² | Guess |
 
 - **Subsistence farm.**
@@ -1746,9 +1741,9 @@ the map's `terrain.toml`):
 - **The monastery.**
   - **Owner, Q3:** "a monastary should take more room than a subsistance farm, the monsastic holdings should be wrapped up in the
     monstary building as a whole i think, unless they own other buildings, but that hasnt been implemented yet".
-  - So the holdings are the monastery building, and its footprint covers the church, cells, workshops and enclosure.
+  - The monastery's footprint covers the church, cells, workshops and enclosure.
   - Buildings a monastery owns elsewhere are not implemented.
-  - **Check, Armagh:** its default levels give 18 ha (50 farm at 2,000 m², 20 holdings at 4,000 m²). That is a little above the
+  - **Check, Armagh:** its default levels give 18 ha (50 farm levels at 2,000 m² and 20 monastery levels at 4,000 m²). That is a little above the
     largest early church enclosures, about 400 m across, which fits the largest church settlement.
   - **Check, Skellig Michael:** its 2 levels give 0.8 ha for its terraces, cells and gardens, on an island of 21.9 ha.
 - **Storehouse:** a kiln, barn or souterrain.
@@ -1848,7 +1843,7 @@ fields cut. The engine's load report is the authority.
   - a place's field room per terrain is the sum of its land cells' fertility ÷ 1000, in cell-equivalents. It replaces the usable cell
     counts of §3.4;
   - a farming level on terrain *t* uses 2 cell-equivalents of *t*, the same `land_per_level` as before;
-  - holdings still take land before the farm;
+  - the demesne has first claim, followed by the monastery and the subsistence farm;
   - fishing and coastal levels need sea, not fields, and are limited by footprint (§3.23).
 - **Farmland quality and yield:**
   - `quality‰ = ⌊Σ fertility ÷ cells with fertility > 0⌋` per place, derived at load;
@@ -1879,8 +1874,8 @@ Sources: `small-gaps-r3.md` §3, `rent-r1.md`, `p1-noble-economy-r1.toml`, `p1-n
 - **The noble pop** (`noble`): a pop type like the others, at the peasant birth and death rates, expectations 1000 / 700 / 300, a
   meat-and-dairy diet, and ale, mead, honey and apples for its comforts. Its display name is "nobles" (the glossary). It is the pop that
   characters will belong to; one pop per seat for now.
-- **The demesne** (`demesne`): the lord's own land, worked by paid labourers and owned by nobles; `holdings` stays the monks'. Ten
-  labourer positions a level, two land cells a level, 300‰ overhead, the holdings' store capacities. The keys of `owner_workers` are the
+- **The demesne** (`demesne`): the lord's own land, worked by paid labourers and owned by nobles; the monastery (`monastery`) belongs to the monks. Ten
+  labourer positions a level, two land cells a level, 300‰ overhead, the monastery's store capacities. The keys of `owner_workers` are the
   *worker* kinds a building employs and the ratio is the workers one owner covers, so the demesne's is `{ labourer = 10 }`; the new
   optional building field `owner_kind = "noble"` names the pop type that owns. A building without it draws its owners from its worker
   kinds, as before. Owners are hired first, by coverage, from the place's nobles, are unpaid and do not produce; with too few, the
@@ -1904,9 +1899,7 @@ Sources: `small-gaps-r3.md` §3, `rent-r1.md`, `p1-noble-economy-r1.toml`, `p1-n
   - **Counters:** two monthly pop counters, rent paid (what left the tenants) and rent short (due minus paid, residue included), in
     thousandths of a value unit, roll with the others on the 1st. No UI shows them yet.
 - **The 768 start:** 33 places with a noble house (`[nobles.<place>]` in the scenario's `economy.toml`): one noble pop of the given culture,
-  religion and heads (20, 40 or 80 by the seat's size), and a demesne of one level to 20 nobles. Demesne levels are allocated after holdings
-  and before the farm (the lord's land before the free farmers) and cut to the remaining usable land like any level guess, the cut
-  reported per place. The labourers are added on the levels *left*: the smallest household whose workers reach ten a level, merged into the
+  religion and heads (20, 40 or 80 by the seat's size), and a demesne of one level to 20 nobles. The demesne claims land before the monastery and subsistence farm. The available land limits its opening levels, and the startup report lists any cut. The labourers are added on the levels *left*: the smallest household whose workers reach ten a level, merged into the
   place's labourer pop (at Armagh, the monastery's), exactly ten a level employed in the demesne (the demesne is filled before the other
   buildings so a shared pop's positions elsewhere cannot take them). At the 768 start nothing is cut: 1,180 nobles, 950 labourer heads
   added, 590 of them in demesne jobs.
@@ -1932,7 +1925,7 @@ Sources: `small-gaps-r3.md` §3, `rent-r1.md`, `p1-noble-economy-r1.toml`, `p1-n
   | 1 | the cadence hour in `ck-sim` (§3.9) | – |
   | 2 | data, validation, maximum sizes and the starting state with its stockpiles; `GameState`, saves and `rules_hash` | – |
   | 3 | the location panel and its starting view: the first visible result | 2 |
-  | 3b | the view's farm and holdings store capacity counts workers, as the receipts do (§3.15) | 3, 4 |
+  | 3b | the view's farm and monastery store capacity counts workers, as the receipts do (§3.15) | 3, 4 |
   | 4 | production by season, herds, wages, the payday flow with alms and storehouses; the soak tool | 1, 2 |
   | 4b | the posted wage: a 12-month payday history, seeded from the starting stockpile, saved and shown (§3.6) | 4 |
   | 4c | a storehouse's posted wage is its fee (§3.18) | 4b |
@@ -1940,7 +1933,7 @@ Sources: `small-gaps-r3.md` §3, `rent-r1.md`, `p1-noble-economy-r1.toml`, `p1-n
   | 4e | each method takes its share of the building's staffing (§3.4), not staffed in method order | 4 |
   | 5 | eating with the intake curve, needs and satisfaction | 4 |
   | 6 | housing and crowding (§3.8), births, deaths, drift, hiring and movement (C9: before the market) | 5, 9 |
-  | 6b | the recruitment range per building, monastic holdings 100 km, in ground distance (§3.5) | 6 |
+  | 6b | the recruitment range per building, monastery 100 km, in ground distance (§3.5) | 6 |
   | 7 | local prices, computed and shown (no barter) | 5 |
   | 7b | market orders: one target per good, and the owner pop reserve (§3.16) | 7 |
   | 8 | the two map modes, on both backends (landed before the Vulkan direction) | 4 |
@@ -2066,7 +2059,7 @@ Sources: `small-gaps-r3.md` §3, `rent-r1.md`, `p1-noble-economy-r1.toml`, `p1-n
   - the callback views are built at their scheduler point;
   - the starting view comes from the starting state, before any tick, so slice 3 needs no live rules.
 - **Save-load proofs** now include non-empty building stores, partly opened goods (non-zero balances), a kept posted wage, multiple pops
-  per place and a monk pop of a second culture.
+  per place and a clergy pop of a second culture.
 
 ### 6.2 Kept from r5 (review-approved)
 
