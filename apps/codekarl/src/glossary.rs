@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use ck_lua::{ConfigValue, Extension, HostFunction};
+use ck_lua::{ConfigValue, Extension};
 
 use crate::font::FontSet;
 
@@ -13,18 +13,29 @@ pub(crate) struct Entry {
     pub(crate) key: String,
     pub(crate) title: String,
     pub(crate) text: String,
+    /// A proposed-only term keeps a short definition in `text`, like any other term.
+    proposed: bool,
+    /// Available by key for tooltips, but omitted from reader navigation.
+    tooltip_only: bool,
+    /// Optional longer proposal material that the reader shows after the definition.
+    proposed_note: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Glossary {
     entries: BTreeMap<String, Entry>,
+    /// Alternate definitions for ordinary entries whose text links to proposed-only terms.
+    public_text: BTreeMap<String, String>,
 }
 
 impl Glossary {
     pub(crate) fn entry(&self, key: &str) -> Option<&Entry> {
+        // Monastery and nunneries use the plural job ID for the demesne's herder job.
+        let key = if key == "herders" { "herder" } else { key };
         self.entries.get(key)
     }
 
+    #[cfg(test)]
     pub(crate) fn keys(&self) -> impl Iterator<Item = &str> {
         self.entries.keys().map(String::as_str)
     }
@@ -37,11 +48,7 @@ const FILES: [&str; 2] = ["ui/glossary.toml", "ui/glossary_characters.toml"];
 /// Parses and validates one glossary file against the shipped small font: the tests' fixtures are single files; the game loads [`parse_files`].
 #[cfg(test)]
 pub(crate) fn parse(text: &str, fonts: &FontSet) -> Result<Glossary, String> {
-    let entries = parse_terms(text, fonts)?;
-    for (key, entry) in &entries {
-        validate_markup(&entry.text, &format!("[term.{key}]"), &entries)?;
-    }
-    Ok(Glossary { entries })
+    parse_files(&[("fixture", text)], fonts)
 }
 
 /// Parses and validates several glossary files as one glossary: each file's terms, a key that two of them define refused, and every link
@@ -58,16 +65,20 @@ pub(crate) fn parse_files(files: &[(&str, &str)], fonts: &FontSet) -> Result<Glo
             entries.insert(key, entry);
         }
     }
-    for (name, text) in files {
-        for key in parse_terms(text, fonts)?.keys() {
-            validate_markup(
-                &entries[key].text,
-                &format!("{name}: [term.{key}]"),
-                &entries,
-            )?;
+    let mut public_text = BTreeMap::new();
+    for (key, entry) in &entries {
+        let place = format!("{}: [term.{key}]", origin[key]);
+        if let Some(text) = validate_markup(&entry.text, &place, &entries)? {
+            public_text.insert(key.clone(), text);
+        }
+        if let Some(note) = &entry.proposed_note {
+            validate_markup(note, &format!("{place} proposed_note"), &entries)?;
         }
     }
-    Ok(Glossary { entries })
+    Ok(Glossary {
+        entries,
+        public_text,
+    })
 }
 
 /// The terms of one file, each checked on its own (the keys, the fields, the glyphs); the links are checked by the caller against every term.
@@ -95,7 +106,10 @@ fn parse_terms(text: &str, fonts: &FontSet) -> Result<BTreeMap<String, Entry>, S
                 .as_table()
                 .ok_or_else(|| format!("{place}: not a table"))?;
             for field in fields.keys() {
-                if !matches!(field.as_str(), "title" | "text") {
+                if !matches!(
+                    field.as_str(),
+                    "title" | "text" | "proposed" | "proposed_note" | "tooltip_only"
+                ) {
                     return Err(format!("{place}: unknown key `{field}`"));
                 }
             }
@@ -109,6 +123,27 @@ fn parse_terms(text: &str, fonts: &FontSet) -> Result<BTreeMap<String, Entry>, S
                 .and_then(toml::Value::as_str)
                 .ok_or_else(|| format!("{place}: missing string `text`"))?
                 .to_owned();
+            let proposed = fields.get("proposed").map_or(Ok(false), |value| {
+                value
+                    .as_bool()
+                    .ok_or_else(|| format!("{place}: `proposed` must be a boolean"))
+            })?;
+            let tooltip_only = fields.get("tooltip_only").map_or(Ok(false), |value| {
+                value
+                    .as_bool()
+                    .ok_or_else(|| format!("{place}: `tooltip_only` must be a boolean"))
+            })?;
+            let proposed_note = fields
+                .get("proposed_note")
+                .map(|value| {
+                    value
+                        .as_str()
+                        .ok_or_else(|| format!("{place}: `proposed_note` must be a string"))
+                })
+                .transpose()?;
+            if let Some(note) = proposed_note {
+                validate_glyphs(fonts, &format!("{place} proposed_note"), note)?;
+            }
             validate_glyphs(fonts, &place, &title)?;
             validate_glyphs(fonts, &place, &text)?;
             entries.insert(
@@ -117,6 +152,9 @@ fn parse_terms(text: &str, fonts: &FontSet) -> Result<BTreeMap<String, Entry>, S
                     key: key.clone(),
                     title,
                     text,
+                    proposed,
+                    tooltip_only,
+                    proposed_note: proposed_note.map(str::to_owned),
                 },
             );
         }
@@ -142,13 +180,16 @@ fn validate_glyphs(fonts: &FontSet, place: &str, text: &str) -> Result<(), Strin
     Ok(())
 }
 
+/// Validate every reference and prepare text for the hidden mode if a link would expose a proposed-only term.
 fn validate_markup(
     text: &str,
     place: &str,
     entries: &BTreeMap<String, Entry>,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     let bytes = text.as_bytes();
     let mut index = 0;
+    let mut public_text = String::new();
+    let mut kept_from = 0;
     while index < bytes.len() {
         match bytes[index] {
             b'{' if bytes.get(index + 1) == Some(&b'{') => index += 2,
@@ -167,10 +208,15 @@ fn validate_markup(
                 if words.is_some_and(str::is_empty) {
                     return Err(format!("{place}: term `{{{body}}}` has empty words"));
                 }
-                if !entries.contains_key(key) {
+                let Some(target) = entries.get(key) else {
                     return Err(format!(
                         "{place}: term `{{{body}}}` names no glossary entry `{key}`"
                     ));
+                };
+                if target.proposed {
+                    public_text.push_str(&text[kept_from..index]);
+                    public_text.push_str("...");
+                    kept_from = end + 1;
                 }
                 index = end + 1;
             }
@@ -178,7 +224,11 @@ fn validate_markup(
             _ => index += 1,
         }
     }
-    Ok(())
+    if kept_from == 0 {
+        return Ok(None);
+    }
+    public_text.push_str(&text[kept_from..]);
+    Ok(Some(public_text))
 }
 
 pub(crate) fn load(assets: &Path, fonts: &FontSet) -> Result<Glossary, String> {
@@ -196,37 +246,66 @@ pub(crate) fn load(assets: &Path, fonts: &FontSet) -> Result<Glossary, String> {
     parse_files(&files, fonts)
 }
 
-fn entry_function(glossary: Arc<Glossary>) -> HostFunction {
-    Arc::new(move |arguments| match arguments {
-        [Some(ConfigValue::String(key))] => {
-            Ok(glossary.entry(key).map_or_else(Vec::new, |entry| {
-                vec![ConfigValue::Table(BTreeMap::from([
-                    ("key".to_owned(), ConfigValue::String(entry.key.clone())),
-                    ("title".to_owned(), ConfigValue::String(entry.title.clone())),
-                    ("text".to_owned(), ConfigValue::String(entry.text.clone())),
-                ]))]
-            }))
-        }
-        _ => Err("glossary.entry: expected one string key".to_owned()),
-    })
-}
-
-fn keys_function(glossary: Arc<Glossary>) -> HostFunction {
-    Arc::new(move |arguments| match arguments {
-        [] => Ok(vec![ConfigValue::Array(
-            glossary
-                .keys()
-                .map(|key| ConfigValue::String(key.to_owned()))
-                .collect(),
-        )]),
-        _ => Err("glossary.keys: expected no arguments".to_owned()),
-    })
-}
-
-pub(crate) fn extension(glossary: Arc<Glossary>) -> Extension {
+pub(crate) fn extension(
+    glossary: Arc<Glossary>,
+    show_proposed: impl Fn() -> bool + Clone + Send + Sync + 'static,
+) -> Extension {
+    let entries = Arc::clone(&glossary);
+    let show_entry = show_proposed.clone();
     Extension::new("glossary")
-        .function("entry", entry_function(Arc::clone(&glossary)))
-        .function("keys", keys_function(glossary))
+        .function(
+            "entry",
+            Arc::new(move |arguments| match arguments {
+                [Some(ConfigValue::String(key))] => {
+                    let show = show_entry();
+                    let Some(entry) = entries.entry(key).filter(|entry| show || !entry.proposed)
+                    else {
+                        return Ok(Vec::new());
+                    };
+                    let text = if show {
+                        &entry.text
+                    } else {
+                        entries.public_text.get(&entry.key).unwrap_or(&entry.text)
+                    };
+                    let mut fields = BTreeMap::from([
+                        ("key".to_owned(), ConfigValue::String(entry.key.clone())),
+                        ("title".to_owned(), ConfigValue::String(entry.title.clone())),
+                        ("text".to_owned(), ConfigValue::String(text.clone())),
+                    ]);
+                    if entry.tooltip_only {
+                        fields.insert("tooltip_only".to_owned(), ConfigValue::Bool(true));
+                    }
+                    if entry.proposed {
+                        fields.insert("proposed".to_owned(), ConfigValue::Bool(true));
+                    }
+                    if let Some(note) = entry.proposed_note.as_ref().filter(|_| show) {
+                        fields.insert(
+                            "proposed_note".to_owned(),
+                            ConfigValue::String(note.clone()),
+                        );
+                    }
+                    Ok(vec![ConfigValue::Table(fields)])
+                }
+                _ => Err("glossary.entry: expected one string key".to_owned()),
+            }),
+        )
+        .function(
+            "keys",
+            Arc::new(move |arguments| match arguments {
+                [] => {
+                    let show = show_proposed();
+                    Ok(vec![ConfigValue::Array(
+                        glossary
+                            .entries
+                            .values()
+                            .filter(|entry| !entry.tooltip_only && (show || !entry.proposed))
+                            .map(|entry| ConfigValue::String(entry.key.clone()))
+                            .collect(),
+                    )])
+                }
+                _ => Err("glossary.keys: expected no arguments".to_owned()),
+            }),
+        )
 }
 
 #[cfg(test)]
@@ -244,14 +323,22 @@ mod tests {
     }
 
     #[test]
-    fn shipped_glossary_has_203_sorted_entries() {
+    fn shipped_glossary_has_276_sorted_entries() {
         let fonts = fonts();
         let shipped = load(&assets(), &fonts).expect("the shipped glossary");
         let keys = shipped.keys().collect::<Vec<_>>();
-        // The game's 140 terms and the 63 of the character glossary (CK-375).
-        assert_eq!(keys.len(), 140 + 63);
+        // The game's 198 terms and the 78 of the character glossary (CK-375).
+        assert_eq!(keys.len(), 198 + 78);
         assert!(keys.windows(2).all(|pair| pair[0] < pair[1]));
         assert!(!assets().join("ui/glossary-r1.toml").exists());
+    }
+
+    #[test]
+    fn both_herder_job_ids_share_one_glossary_entry() {
+        let shipped = load(&assets(), &fonts()).expect("the shipped glossary");
+        let herder = shipped.entry("herder").expect("herder entry");
+        assert_eq!(shipped.entry("herders"), Some(herder));
+        assert!(!shipped.keys().any(|key| key == "herders"));
     }
 
     #[test]
@@ -261,7 +348,7 @@ mod tests {
         assert_eq!(location.title, "location");
         assert_eq!(
             location.text,
-            "A single place on the map, consisting of {pop|pops} and {building|buildings}. It draws on the land around it in its {resource_radius|resource radius}."
+            "A named place on the map that can hold {pop|pops} and {building|buildings}. An inhabited location draws on the land and water within its {resource_radius|resource radius}."
         );
         assert_eq!(
             shipped.entry("peas_beans").expect("peas_beans entry").title,
@@ -277,7 +364,7 @@ mod tests {
     }
 
     #[test]
-    fn all_economy_ids_have_glossary_entries() {
+    fn economy_ids_have_their_expected_glossary_coverage() {
         let shipped = load(&assets(), &fonts()).expect("the shipped glossary");
         let economy: toml::Value = toml::from_str(
             &std::fs::read_to_string(assets().join("game/economy.toml"))
@@ -292,7 +379,11 @@ mod tests {
         for building in economy["buildings"].as_array().expect("buildings array") {
             if let Some(methods) = building.get("methods").and_then(toml::Value::as_array) {
                 for method in methods {
-                    ids.push(method["id"].as_str().expect("method id"));
+                    let id = method["id"].as_str().expect("method id");
+                    assert!(
+                        shipped.entry(id).is_some_and(|entry| entry.tooltip_only),
+                        "production method {id} needs a tooltip-only entry"
+                    );
                 }
             }
         }
@@ -353,6 +444,22 @@ mod tests {
                 "colour",
             ),
             ("[term.pop]\ntitle=\"Pop\"\ntext=\"—\"\n", "font small"),
+            (
+                "[term.pop]\ntitle='Pop'\ntext='body'\nproposed='yes'\n",
+                "`proposed` must be a boolean",
+            ),
+            (
+                "[term.pop]\ntitle='Pop'\ntext='body'\nproposed_note=false\n",
+                "`proposed_note` must be a string",
+            ),
+            (
+                "[term.pop]\ntitle='Pop'\ntext='body'\nproposed_note='{missing}'\n",
+                "proposed_note: term `{missing}` names no glossary entry",
+            ),
+            (
+                "[term.pop]\ntitle='Pop'\ntext='body'\nproposed_note='—'\n",
+                "proposed_note: character",
+            ),
         ] {
             let error = parse(text, &fonts).expect_err(text);
             assert!(
@@ -437,7 +544,7 @@ mod tests {
             .count();
         assert!(crossing >= 1, "some character term links to a game term");
         // Every live quantity the first tab names in a tooltip has a term: the nine body stats, the eleven skills, the seven virtue pairs, the
-        // four humours, the stress and its threshold, the nine manner pairs, the three standings and the two chip words.
+        // four humours, stress, the nine manner pairs, the three standings and the two chip words.
         for key in [
             "height",
             "weight",
@@ -471,7 +578,6 @@ mod tests {
             "black_bile",
             "phlegm",
             "stress",
-            "stress_threshold",
             "guarded_open",
             "deceitful_honest",
             "suspicious_trusting",

@@ -182,4 +182,4 @@ is above its high, a role of `latin_by_office` that is not in the **role vocabul
 not derived from any data file), a slot kind other than `fosterling`, `hostage` and `student`, a negative `reach_km` or weight, a past that
 kills, and a skill, pop type or key the engine does not have. It also reads the mother tongue of every culture from the registry (CK-356)
 and requires the `latin` language. `connections.toml`'s `[orientation] clergy` factors, which slice 6 validated and did not keep, are kept
-now: they weight the orientation of a character generated in a monk pop.
+now: they weight the orientation of a character generated in a clergy pop.

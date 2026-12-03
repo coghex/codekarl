@@ -378,6 +378,13 @@ impl Runtime {
                 overrides.debug_rate = Some(values.debug.rate);
                 self.apply_debug(values.debug);
             }
+            "debug.show_proposed_glossary_entries" => {
+                let ConfigValue::Bool(enabled) = value else {
+                    return Err(format!("settings.set: `{name}` must be true or false"));
+                };
+                values.debug.show_proposed_glossary_entries = *enabled;
+                overrides.show_proposed_glossary_entries = Some(*enabled);
+            }
             _ => return Err(format!("settings.set: unknown setting `{name}`")),
         }
         self.apply_map(values.map);
@@ -654,6 +661,7 @@ impl Runtime {
                 values.debug = self.base_debug;
                 overrides.debug_level = None;
                 overrides.debug_rate = None;
+                overrides.show_proposed_glossary_entries = None;
                 self.apply_debug(values.debug);
             }
             "bindings" | "defaults" => {
@@ -870,6 +878,10 @@ fn debug_value(settings: DebugSettings) -> ConfigValue {
             "rate".to_owned(),
             ConfigValue::String(settings.rate.to_owned()),
         ),
+        (
+            "show_proposed_glossary_entries".to_owned(),
+            ConfigValue::Bool(settings.show_proposed_glossary_entries),
+        ),
     ]))
 }
 
@@ -1030,13 +1042,19 @@ fn settings_text(overrides: &SettingsOverrides) -> Vec<u8> {
         }
         text.push('\n');
     }
-    if overrides.debug_level.is_some() || overrides.debug_rate.is_some() {
+    if overrides.debug_level.is_some()
+        || overrides.debug_rate.is_some()
+        || overrides.show_proposed_glossary_entries.is_some()
+    {
         text.push_str("[debug]\n");
         if let Some(level) = overrides.debug_level {
             let _ = writeln!(text, "level = {level}");
         }
         if let Some(rate) = overrides.debug_rate {
             let _ = writeln!(text, "rate = \"{rate}\"");
+        }
+        if let Some(enabled) = overrides.show_proposed_glossary_entries {
+            let _ = writeln!(text, "show_proposed_glossary_entries = {enabled}");
         }
         text.push('\n');
     }

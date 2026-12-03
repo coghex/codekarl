@@ -10,7 +10,7 @@ use std::path::Path;
 use ck_sim::{Canonical, GameTime, Reader};
 
 use super::swap_tests::{
-    MONK, PEASANT, THIRD, add_building, capacity, cattle_farm, good, head, herd_rules, place,
+    CLERGY, PEASANT, THIRD, add_building, capacity, cattle_farm, good, head, herd_rules, place,
     set_price, settle_the_rest, spare, stock, want,
 };
 use super::*;
@@ -325,9 +325,9 @@ fn hired_hands_are_paid_in_goods_when_the_job_starts_and_eat_that_noon() {
     let mut place = place(&rules, 3);
     set_price(&rules, &mut place, "oats", 1);
     settle_the_rest(&rules, &mut place, &["oats", "hardwood"]);
-    only_workers(&mut place, MONK, 5);
-    let farm = farm_workers(&rules, &mut place, MONK, 5);
-    place.pops[MONK].stock[good(&rules, "oats")] = 0;
+    only_workers(&mut place, CLERGY, 5);
+    let farm = farm_workers(&rules, &mut place, CLERGY, 5);
+    place.pops[CLERGY].stock[good(&rules, "oats")] = 0;
     spare(&rules, &mut place, PEASANT, "oats", 5);
     place.pops[PEASANT].stock[wood(&rules)] = 2;
     let paid_before = stock(&rules, &place, PEASANT, "oats");
@@ -339,7 +339,10 @@ fn hired_hands_are_paid_in_goods_when_the_job_starts_and_eat_that_noon() {
     // the noon's step, so no hourly run comes first.
     run_daily_economy(&rules, &mut state, at(14, 12)).unwrap();
     let hands = state.places[0].trade.jobs[0].hands.clone().unwrap();
-    assert_eq!(hands.pop as usize, MONK, "the only pop with a hand at home");
+    assert_eq!(
+        hands.pop as usize, CLERGY,
+        "the only pop with a hand at home"
+    );
     assert_eq!(
         hands.started,
         hours(at(14, 12)),
@@ -355,7 +358,7 @@ fn hired_hands_are_paid_in_goods_when_the_job_starts_and_eat_that_noon() {
         "the payer gave it"
     );
     assert_eq!(
-        stock(&rules, &state.places[0], MONK, "oats"),
+        stock(&rules, &state.places[0], CLERGY, "oats"),
         0,
         "and the hired pop ate it that noon: the start came before the day's eating"
     );
@@ -375,9 +378,9 @@ fn a_job_that_cannot_pay_does_not_start() {
     let mut place = place(&rules, 3);
     set_price(&rules, &mut place, "oats", 1);
     settle_the_rest(&rules, &mut place, &["oats", "hardwood"]);
-    only_workers(&mut place, MONK, 5);
-    farm_workers(&rules, &mut place, MONK, 5);
-    place.pops[MONK].stock[good(&rules, "oats")] = 0;
+    only_workers(&mut place, CLERGY, 5);
+    farm_workers(&rules, &mut place, CLERGY, 5);
+    place.pops[CLERGY].stock[good(&rules, "oats")] = 0;
     // The trader holds the wood and no goods at all to pay with.
     place.pops[PEASANT].stock.fill(0);
     place.pops[PEASANT].stock[wood(&rules)] = 2;
@@ -387,7 +390,7 @@ fn a_job_that_cannot_pay_does_not_start() {
         .unwrap();
     run_trade_hour(&rules, &mut state, at(1, 0)).unwrap();
     assert!(state.places[0].trade.jobs[0].hands.is_none());
-    assert_eq!(state.places[0].trade.held(MONK), 0, "nobody is held");
+    assert_eq!(state.places[0].trade.held(CLERGY), 0, "nobody is held");
 }
 
 #[test]
@@ -399,11 +402,11 @@ fn a_funded_herd_receives_cattle_before_the_older_job() {
     set_price(&rules, &mut place, "oats", 1);
     settle_the_rest(&rules, &mut place, &["oats"]);
     spare(&rules, &mut place, THIRD, "oats", 1000);
-    want(&rules, &mut place, MONK, "oats", 100);
+    want(&rules, &mut place, CLERGY, "oats", 100);
     // Herd animals do not fund orders: the seller needs other surplus to fund its payment want.
-    spare(&rules, &mut place, MONK, "honey", 1000);
+    spare(&rules, &mut place, CLERGY, "honey", 1000);
     capacity(&mut rules, &mut place, THIRD, 100_000_000);
-    let seller = cattle_farm(&rules, &mut place, 8, &[(MONK, 1)]);
+    let seller = cattle_farm(&rules, &mut place, 8, &[(CLERGY, 1)]);
     // The buyer's two herds are below standard: shortfalls 3 and 2.
     let first = cattle_farm(&rules, &mut place, 4, &[(THIRD, 1)]);
     let second = cattle_farm(&rules, &mut place, 5, &[(THIRD, 1)]);
@@ -560,7 +563,7 @@ fn an_animal_on_offer_is_sold_in_the_exchange_like_a_herds() {
     settle_the_rest(&rules, &mut place, &["oats"]);
     spare(&rules, &mut place, PEASANT, "oats", 1000);
     capacity(&mut rules, &mut place, PEASANT, 100_000_000);
-    // THIRD's job was given up holding a head the trader owns no herd for; MONK wants a head for its herd and has oats to spare.
+    // THIRD's job was given up holding a head the trader owns no herd for; CLERGY wants a head for its herd and has oats to spare.
     let buyer = cattle_farm(&rules, &mut place, 4, &[(PEASANT, 1)]);
     place.pops[THIRD].stock[good(&rules, "oats")] = 0;
     want(&rules, &mut place, THIRD, "oats", 100);
@@ -777,16 +780,16 @@ fn competing_hands(day: u8) -> (Rules, EconomyState) {
     place.buildings[farm].levels = 1;
     // The peasants' store is empty, so it has room for the wage whatever the day's eating and payday leave of its people.
     place.pops[PEASANT].stock.fill(0);
-    for pop in [PEASANT, MONK, THIRD] {
+    for pop in [PEASANT, CLERGY, THIRD] {
         place.pops[pop].stock[wood(&rules)] = 2;
     }
-    for pop in [MONK, THIRD] {
+    for pop in [CLERGY, THIRD] {
         spare(&rules, &mut place, pop, "oats", 5);
     }
     tests::prepare_test_people(&mut place);
     let mut state = state_of(place);
     let start = hours(at(day, 8));
-    for pop in [PEASANT, MONK, THIRD] {
+    for pop in [PEASANT, CLERGY, THIRD] {
         state
             .order_build(&rules, 0, pop, "hand_cart", start)
             .unwrap();
@@ -1073,11 +1076,11 @@ fn hides_for_a_job(starter: usize) -> (Rules, EconomyState) {
         pop.stock[hides] = 0;
     }
     place.pops[THIRD].culture = "ulaid".to_owned();
-    // The buyer (THIRD) has wood for the job and oats to spare; the seller (MONK) has four hides and wants oats.
+    // The buyer (THIRD) has wood for the job and oats to spare; the seller (CLERGY) has four hides and wants oats.
     place.pops[THIRD].stock[wood(&rules)] = 4;
     spare(&rules, &mut place, THIRD, "oats", 100);
-    want(&rules, &mut place, MONK, "oats", 4);
-    place.pops[MONK].stock[hides] = 4;
+    want(&rules, &mut place, CLERGY, "oats", 4);
+    place.pops[CLERGY].stock[hides] = 4;
     capacity(&mut rules, &mut place, starter, 100_000_000);
     let mut state = state_of(place);
     state.order_build(&rules, 0, THIRD, "currach", 0).unwrap();
@@ -1097,8 +1100,8 @@ fn funded_household_oats_are_received_before_a_waiting_jobs_oats() {
     assert!(payment * rules.goods[honey].base_price < 8 * rules.goods[oats].base_price);
     want(&rules, &mut place, PEASANT, "oats", 4);
     spare(&rules, &mut place, PEASANT, "honey", payment);
-    spare(&rules, &mut place, MONK, "oats", 4);
-    want(&rules, &mut place, MONK, "honey", payment);
+    spare(&rules, &mut place, CLERGY, "oats", 4);
+    want(&rules, &mut place, CLERGY, "honey", payment);
     capacity(&mut rules, &mut place, PEASANT, 100_000_000);
     let mut needs = vec![0; rules.goods.len()];
     needs[oats] = 4;
@@ -1135,8 +1138,8 @@ fn a_full_household_is_skipped_for_the_funded_part_of_a_job() {
     settle_the_rest(&rules, &mut place, &[]);
     want(&rules, &mut place, PEASANT, "oats", 4);
     spare(&rules, &mut place, PEASANT, "honey", 6);
-    spare(&rules, &mut place, MONK, "oats", 4);
-    want(&rules, &mut place, MONK, "honey", 4);
+    spare(&rules, &mut place, CLERGY, "oats", 4);
+    want(&rules, &mut place, CLERGY, "honey", 4);
     let held = place.pops[PEASANT].stock[oats];
     rules.goods[oats].pop_limit_milli = held;
     capacity(&mut rules, &mut place, PEASANT, 100_000_000);
@@ -1166,7 +1169,7 @@ fn a_full_household_is_skipped_for_the_funded_part_of_a_job() {
 
 #[test]
 fn a_jobs_swap_receipt_is_not_capped_by_its_traders_store_whichever_pop_starts_the_swap() {
-    for starter in [THIRD, MONK] {
+    for starter in [THIRD, CLERGY] {
         let (rules, mut state) = hides_for_a_job(starter);
         let hides = good(&rules, "hides");
         assert_eq!(state.places[0].trade.jobs[0].lack(hides), 4);
@@ -1180,7 +1183,7 @@ fn a_jobs_swap_receipt_is_not_capped_by_its_traders_store_whichever_pop_starts_t
             place.pops[THIRD].stock[hides], 0,
             "none went through the store"
         );
-        assert_eq!(place.pops[MONK].stock[hides], 0);
+        assert_eq!(place.pops[CLERGY].stock[hides], 0);
     }
 }
 
@@ -3577,8 +3580,7 @@ fn opening_cold_hour_preserves_first_morning_and_cover() {
     place_death_plan::plan(&rules, &mut warm, &named, &[]).unwrap();
 }
 
-#[test]
-fn hourly_deliveries_exclude_named_mothers_and_commit_live_babies() {
+fn due_delivery_fixture() -> (Rules, PlaceState, population::Population, usize) {
     use population::{Population, Sex, Stage};
     let mut rules = herd_rules();
     rules.genetics = Genetics::default();
@@ -3605,6 +3607,32 @@ fn hourly_deliveries_exclude_named_mothers_and_commit_live_babies() {
         Some(conditions::ConditionStates::new(vec!["pku_mark".into()], members).unwrap());
     let mut named = Population::default();
     named.women.adults = 1;
+    place.pops[0].delivery_plan.plan_day(24_000_000);
+    (rules, place, named, cell)
+}
+
+#[test]
+fn a_delivery_at_negative_population_weight_uses_the_lowest_hunger_band() {
+    let (rules, mut at_zero, named, cell) = due_delivery_fixture();
+    let mut below_zero = at_zero.clone();
+    at_zero.pops[0].cell_weights.cells[cell] = weight::Weight::new(0);
+    below_zero.pops[0].cell_weights.cells[cell] = weight::Weight::new(-1);
+
+    place_deliveries::hour(&rules, &mut at_zero, std::slice::from_ref(&named)).unwrap();
+    place_deliveries::hour(&rules, &mut below_zero, &[named]).unwrap();
+    assert_eq!(at_zero.pops[0].demography.current.births.women, 1);
+    assert_eq!(below_zero.pops[0].demography, at_zero.pops[0].demography);
+    assert_eq!(
+        below_zero.pops[0].delivery_plan,
+        at_zero.pops[0].delivery_plan
+    );
+    assert_eq!(below_zero.pops[0].cell_weights.cells[cell].value(), -1);
+}
+
+#[test]
+fn hourly_deliveries_exclude_named_mothers_and_commit_live_babies() {
+    use population::{Sex, Stage};
+    let (rules, mut place, mut named, cell) = due_delivery_fixture();
     assert!(rules.genetics.is_empty());
     assert!(births::commit_newborn(
         &mut place.clone(),
@@ -3613,7 +3641,6 @@ fn hourly_deliveries_exclude_named_mothers_and_commit_live_babies() {
         false,
         &std::collections::BTreeSet::new()
     ));
-    place.pops[0].delivery_plan.plan_day(24_000_000);
     place_deliveries::hour(&rules, &mut place, std::slice::from_ref(&named)).unwrap();
     assert_eq!(place.pops[0].cells.women.infants, 1);
     assert_eq!(place.pops[0].dependents, 1);
@@ -6393,7 +6420,7 @@ fn ck456_monastery_hires_a_man_when_a_christian_source_has_leave() {
         Some(conditions::ConditionStates::new(vec!["pku_mark".into()], memberships).unwrap());
     let mut destination = place(&rules, 0);
     destination.id = "monastery".into();
-    let building = add_building(&rules, &mut destination, "holdings", 1);
+    let building = add_building(&rules, &mut destination, "monastery", 1);
     destination.buildings[building].method_levels = vec![1, 0];
     for job in ["prior", "monks"] {
         destination.buildings[building]
@@ -6429,7 +6456,7 @@ fn ck456_monastery_hires_a_man_when_a_christian_source_has_leave() {
     .unwrap();
     assert_eq!(movement, vec![vec![0], vec![1]]);
     let arrived = &economy.places[1].pops[0];
-    assert_eq!(arrived.kind, "monk");
+    assert_eq!(arrived.kind, "clergy");
     assert_eq!(
         (arrived.cells.men.adults, arrived.cells.women.adults),
         (1, 0)
@@ -6970,10 +6997,10 @@ fn animal_method_jobs_keep_their_sex_rules_after_the_move() {
     let rules = fixtures::shipped();
     for (kind, method, job_id, women_max) in [
         ("demesne", "cattle_herding", "herder", 10),
-        ("holdings", "cattle_herding", "herders", 10),
+        ("monastery", "cattle_herding", "herders", 10),
         ("nunnery", "cattle_herding", "herders", 10),
         ("demesne", "butchering", "butcher", 2),
-        ("holdings", "butchering", "butcher", 2),
+        ("monastery", "butchering", "butcher", 2),
         ("nunnery", "butchering", "butcher", 2),
     ] {
         let mut place = place(&rules, 1);
@@ -7048,7 +7075,7 @@ fn animal_method_jobs_keep_their_sex_rules_after_the_move() {
         assert_eq!(hired, 1);
         assert_eq!(10 - hired, 9);
     }
-    for kind in ["demesne", "holdings", "nunnery"] {
+    for kind in ["demesne", "monastery", "nunnery"] {
         let mut place = place(&rules, 1);
         place.pops[0].kind = "labourer".into();
         place.pops[0].workers = 4;
@@ -7184,7 +7211,7 @@ fn nunnery_offices_refuse_men_but_animal_jobs_can_use_fallback_hires() {
         .find(|item| item.id == "nunnery")
         .unwrap();
     let mut monastery = place(&rules, 1);
-    monastery.pops[0].kind = "monk".into();
+    monastery.pops[0].kind = "clergy".into();
     monastery.pops[0].workers = 10;
     monastery.pops[0].dependents = 0;
     monastery.pops[0].cells = population::Population::default();

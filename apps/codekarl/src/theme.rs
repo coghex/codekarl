@@ -1170,7 +1170,7 @@ mod tests {
             ],
         ),
         (
-            "holdings",
+            "monastery",
             9,
             &[
                 "....#....",

@@ -146,7 +146,11 @@ fn files(
         load += &format!(
             "alive_at_start = {}\npop_kind = \"{}\"\n\n",
             f.alive,
-            if f.kind == "monk" { "monk" } else { "noble" }
+            if f.kind == "clergy" {
+                "clergy"
+            } else {
+                "noble"
+            }
         );
     }
     for (key, sex, born, died, house, kind, place) in dead {
@@ -234,12 +238,12 @@ location = "church"
 [[slot.member]]
 role = "scribe"
 count = 2
-pop = "monk"
+pop = "clergy"
 sex = "m"
 [[slot.member]]
 role = "student"
 count = 2
-pop = "monk"
+pop = "clergy"
 sex = "m"
 from_noble_families = true
 
@@ -335,7 +339,7 @@ fn figures() -> Vec<Fig> {
             father: "suibne",
             byname: "Odar",
             latin: true,
-            ..fig("abbot", "church", "monk", "m", 700)
+            ..fig("abbot", "church", "clergy", "m", 700)
         },
         Fig {
             name: "Zzking2",
@@ -355,19 +359,19 @@ fn figures() -> Vec<Fig> {
         ][n];
         all.push(Fig {
             name: isle,
-            ..fig(isle, "isle", "monk", "m", born)
+            ..fig(isle, "isle", "clergy", "m", born)
         });
         all.push(Fig {
             name: english,
             tongue: "old_english",
-            ..fig(english, "mayo", "monk", "m", born)
+            ..fig(english, "mayo", "clergy", "m", born)
         });
     }
     for (n, born) in [750_u16, 751].into_iter().enumerate() {
         let key = ["hermit1", "hermit2"][n];
         all.push(Fig {
             name: key,
-            ..fig(key, "hermit", "monk", "m", born)
+            ..fig(key, "hermit", "clergy", "m", born)
         });
     }
     all
@@ -377,7 +381,7 @@ fn figures() -> Vec<Fig> {
 fn dead_parents() -> Vec<Dead> {
     vec![
         ("ui_y_dad", "m", 700, Some(750), "ui_y", "noble", "court"),
-        ("suibne", "m", 680, None, "", "monk", "church"),
+        ("suibne", "m", 680, None, "", "clergy", "church"),
     ]
 }
 
@@ -409,13 +413,13 @@ fn pops(court_heads: u64) -> Pops {
         .pop("court", 0, "noble", "mumu", court_heads)
         .pop("court", 1, "labourer", "mumu", 30)
         .pop("fort", 0, "noble", "mumu", 60)
-        .pop("church", 0, "monk", "mumu", 40)
+        .pop("church", 0, "clergy", "mumu", 40)
         .pop("church", 1, "peasant", "mumu", 100_000)
-        .pop("hermit", 0, "monk", "mumu", 5)
+        .pop("hermit", 0, "clergy", "mumu", 5)
         .pop("hermit", 1, "labourer", "mumu", 40)
-        .pop("isle", 0, "monk", "mumu", 12)
+        .pop("isle", 0, "clergy", "mumu", 12)
         .pop("farm", 0, "peasant", "mumu", 100_000)
-        .pop("mayo", 0, "monk", "northumbrian", 20)
+        .pop("mayo", 0, "clergy", "northumbrian", 20)
         .pop("crag", 0, "noble", "mumu", 200)
         .pop("crag", 1, "labourer", "mumu", 20)
         .pop("glen", 0, "noble", "mumu", 300)
@@ -926,7 +930,7 @@ fn the_slot_members_are_made_in_the_order_lord_first_then_the_rest_and_the_spous
         .collect();
     assert_eq!(clerics.len(), 1);
     assert_eq!(clerics[0].pop, locator("court", 0));
-    // The community's scribes are in the church's monk pop with their Latin.
+    // The community's scribes are in the church's clergy pop with their Latin.
     let scribes: Vec<_> = s.store.iter().filter(|c| c.life.role == "scribe").collect();
     assert_eq!(scribes.len(), 2);
     assert!(
@@ -951,12 +955,12 @@ fn a_student_from_noble_families_is_taken_from_a_noble_pop_and_moved_to_the_scho
         assert_eq!(
             student.pop,
             locator("church", 0),
-            "moved to the school's monk pop"
+            "moved to the school's clergy pop"
         );
         // It keeps its parents, as a fosterling does.
         assert_ne!(student.father, UNKNOWN);
     }
-    // Every head moved into the school's monk pop came from a noble pop: the students are of noble families, never of church or peasant ones.
+    // Every head moved into the school's clergy pop came from a noble pop: the students are of noble families, never of church or peasant ones.
     let into_school: Vec<_> = s
         .pops
         .moves
@@ -1005,7 +1009,7 @@ fn a_living_parent_of_a_monk_lives_in_the_places_peasant_pop_or_at_the_nearest_p
                 "{:?}",
                 c.pop
             );
-            assert_ne!(c.pop, locator("isle", 0), "never in the monk pop");
+            assert_ne!(c.pop, locator("isle", 0), "never in the clergy pop");
         }
     }
     assert!(living >= 3, "the monks' parents are mostly alive: {living}");
@@ -1018,7 +1022,7 @@ fn a_living_parent_of_a_monk_lives_in_the_places_peasant_pop_or_at_the_nearest_p
             );
         }
     }
-    // Its spouse and children, being relatives too, are outside the monk pop as well.
+    // Its spouse and children, being relatives too, are outside the clergy pop as well.
     for monk in ["Zzabbot", "isle1", "isle2", "isle3"] {
         let c = live(&s, monk);
         assert!(c.pop.place == "church" || c.pop.place == "isle");
@@ -1030,7 +1034,7 @@ fn a_living_parent_of_a_monk_lives_in_the_places_peasant_pop_or_at_the_nearest_p
         {
             assert_ne!(
                 relative.pop, c.pop,
-                "{monk}'s relative is not in the monk pop"
+                "{monk}'s relative is not in the clergy pop"
             );
         }
     }
@@ -1053,7 +1057,7 @@ fn at_a_place_with_no_peasants_a_monks_living_parent_lives_at_the_nearest_peasan
     assert_eq!(
         s.store.pop_count(&locator("hermit", 0)),
         2,
-        "the monk pop holds its two monks and no relative"
+        "the clergy pop holds its two monks and no relative"
     );
     assert_eq!(
         s.store.pop_count(&locator("hermit", 1)),
@@ -1089,7 +1093,7 @@ sex = "m"
 [[slot.member]]
 role = "monk"
 count = 2
-pop = "monk"
+pop = "clergy"
 sex = "m"
 
 [[slot]]
@@ -1134,7 +1138,7 @@ fn at_a_monastic_place_every_relative_lives_at_the_nearest_peasant_pop_and_elsew
             .cloned()
             .collect()
     };
-    // `hermit` is monastic (a monk pop and no peasant or noble pop): its craftsmen, lay members of the labourer pop, and its monks stay put, their
+    // `hermit` is monastic (a clergy pop and no peasant or noble pop): its craftsmen, lay members of the labourer pop, and its monks stay put, their
     // pops hold only them, and their living generated parents live at the nearest Mumu peasant pop, the farm.
     let hermit = members("hermit_slot");
     assert_eq!(hermit.len(), 5);
@@ -1146,7 +1150,7 @@ fn at_a_monastic_place_every_relative_lives_at_the_nearest_peasant_pop_and_elsew
     assert_eq!(
         s.store.pop_count(&locator("hermit", 0)),
         2,
-        "the monk pop holds only its slot members"
+        "the clergy pop holds only its slot members"
     );
     let mut away = 0;
     for member in &hermit {
@@ -1231,7 +1235,7 @@ fn a_surviving_parent_of_a_monk_of_a_culture_with_no_other_pop_is_abroad() {
         Character::from_bytes(&held.to_bytes().expect("encodes")).expect("decodes"),
         held
     );
-    // Abroad parents take no head: the Northumbrian monk pop holds six monks and nobody else.
+    // Abroad parents take no head: the Northumbrian clergy pop holds six monks and nobody else.
     assert_eq!(s.store.pop_count(&locator("mayo", 0)), 6);
 }
 
@@ -1448,7 +1452,7 @@ fn two_starts_on_one_seed_are_the_same_and_another_seed_differs() {
 }
 
 #[test]
-fn the_start_is_the_one_thing_that_places_relatives_beside_monks() {
+fn the_start_is_the_one_thing_that_places_relatives_beside_clergy() {
     // Outside the start, a generated parent of a monk is placed in the monk's own pop, as slice 7 made it.
     let pops = pops(400);
     let mut env = Env::new("play");
@@ -1459,7 +1463,7 @@ fn the_start_is_the_one_thing_that_places_relatives_beside_monks() {
             locator("isle", 0),
             Sex::Male,
             ck_characters::generator::Birth::On(date(752, 1, 1)),
-            "monk",
+            "clergy",
             start_day(),
         );
         store.generate(&mut w, &request).expect("a generation").id
@@ -2852,7 +2856,7 @@ fn strand_lines_name_a_character_by_its_derived_name_with_the_authored_genitive_
 
 #[test]
 fn a_spouse_a_slot_names_is_made_in_her_husbands_pop_even_where_his_relatives_live_elsewhere() {
-    // A ruler in the monk pop of `hermit` (a monastic place: its generated relatives live at the nearest peasant pop, `farm`), and the slot
+    // A ruler in the clergy pop of `hermit` (a monastic place: its generated relatives live at the nearest peasant pop, `farm`), and the slot
     // that names his wife in the same pop. The household generates her in step 4 and step 5 binds her to the slot: she lives with him, and
     // her husband's own (generated) parents are at the farm.
     let slots = r#"
@@ -2862,14 +2866,14 @@ location = "hermit"
 [[slot.member]]
 role = "spouse_of_ruler"
 count = 1
-pop = "monk"
+pop = "clergy"
 sex = "f"
 "#;
     let ruler = vec![Fig {
         name: "Zzabbot",
         house: "ui_a",
         office: "ruler",
-        ..fig("abbot", "hermit", "monk", "m", 738)
+        ..fig("abbot", "hermit", "clergy", "m", 738)
     }];
     let lifecycle = certain(|l| {
         l.generation_death.childbirth_ppb = 0;

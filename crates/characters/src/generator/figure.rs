@@ -214,31 +214,31 @@ impl CharacterStore {
     /// applies: the start's rule is off (play), or the character is lay and its place is not monastic (a relative of such a character lives in
     /// that character's pop). Anyone a slot names lives where the slot puts them: this moves only relatives the generator adds.
     ///
-    /// - **A monastic place** (a monk pop and **no peasant pop and no noble pop**: a hermitage, an island monastery): the relatives of any
+    /// - **A monastic place** (a clergy pop and **no peasant pop and no noble pop**: a hermitage, an island monastery): the relatives of any
     ///   character placed there, figure or slot member, monk or lay, live at the **nearest** place (by the distance the pops report, ties by
     ///   place id, then slot) with a **peasant** pop of the character's culture, else the nearest **labourer** pop, else the nearest **noble**
     ///   pop, else **abroad**; the character stays where it is.
     /// - **A monk anywhere else**: in the place's **peasant** pop of the same culture, else its **labourer** pop, else its **noble** pop; with
     ///   none of these, at the nearest place that has a peasant pop of that culture, then a labourer pop, then a noble one; and **abroad** when
-    ///   no non-monk pop of the culture exists on the map at all.
+    ///   no non-clergy pop of the culture exists on the map at all.
     ///
     /// # Errors
-    /// A pop whose culture cannot be resolved, and non-monk pops of the culture that exist but are at no distance the source measures.
+    /// A pop whose culture cannot be resolved, and non-clergy pops of the culture that exist but are at no distance the source measures.
     pub(crate) fn relative_home<P: Populations, A: ArchiveSink, L: LogSink>(
         &self,
         world: &World<'_, P, A, L>,
         pop: &PopLocator,
     ) -> Result<Option<Home>, Error> {
-        if !self.start.relatives_beside_monks {
+        if !self.start.relatives_beside_clergy {
             return Ok(None);
         }
-        let monk = world.populations.kind(pop).as_deref() == Some("monk");
+        let monk = world.populations.kind(pop).as_deref() == Some("clergy");
         let all = world.populations.all_pops();
         let here = |wanted: &str| {
             all.iter()
                 .any(|(locator, kind, _)| locator.place == pop.place && kind == wanted)
         };
-        let monastic = here("monk") && !here("peasant") && !here("noble");
+        let monastic = here("clergy") && !here("peasant") && !here("noble");
         if !monastic && !monk {
             return Ok(None);
         }
@@ -265,7 +265,7 @@ impl CharacterStore {
         // Otherwise, and when the place has none of them, the nearest: peasant, then labourer, then noble.
         match nearest_by_kind(world.populations, pop, &pops) {
             Some(locator) => Ok(Some(Home::Pop(locator))),
-            // Non-monk pops of the culture exist, but the source measures no distance to any of them: not abroad, and not placeable.
+            // Non-clergy pops of the culture exist, but the source measures no distance to any of them: not abroad, and not placeable.
             None => Err(Error::Generator),
         }
     }

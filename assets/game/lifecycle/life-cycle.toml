@@ -48,7 +48,7 @@ christianity = { m = 14, f = 12 }
 [relations]
 mode_factor = { trying = 1.0, neutral = 0.5, avoidance = 0.1 }   # x on the monthly conception chance (TUNE)
 # spouses: trying until the couple has the children its standing wants, then neutral
-wanted_children = { noble = 4, monk = 2, labourer = 3, peasant = 3 }   # TUNE: by the husband's pop type
+wanted_children = { noble = 4, clergy = 2, labourer = 3, peasant = 3 }   # TUNE: by the husband's pop type
 # avoidance when: the wife's health is poor (a severe injury or condition), her age >= avoid_age, or the household's necessities < 600
 avoid_age = 42
 avoid_necessities = 600
@@ -78,8 +78,8 @@ men = [[14, 0.02], [17, 0.15], [20, 0.35], [30, 0.35], [45, 0.1], [60, 0.02], [7
 # personality: x(1 - 0.05 x lust_chastity) x(1 + 0.02 x solitary_gregarious), floored at 0.1 of the base (TUNE)
 lust_per_point = -0.05
 gregarious_per_point = 0.02
-# monk pops: Irish clergy often married in this period (marriage-r5, "custom against doctrine"); x0.3 (TUNE)
-pop_type = { monk = 0.3 }
+# clergy pops: Irish clergy often married in this period (marriage-r5, "custom against doctrine"); x0.3 (TUNE)
+pop_type = { clergy = 0.3 }
 
 [marriage.pool]
 # unmarried, of marriageable age, of a religion the law allows (same religion today), nearest first: the same place, then within
@@ -91,7 +91,7 @@ min_candidates = 3
 
 [marriage.score]
 # the seeker's side scores each candidate; the best is proposed (TUNE)
-rank = { noble = 3, monk = 2, labourer = 1, peasant = 1 }
+rank = { noble = 3, clergy = 2, labourer = 1, peasant = 1 }
 rank_gap = -15          # per rank of difference
 age_gap_free = 10       # years of age difference without penalty
 age_gap = -2            # per further year

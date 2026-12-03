@@ -27,7 +27,7 @@ fn shipped_population_minimum_wage_rates() {
     for (id, expected) in [
         ("peasant", 250),
         ("labourer", 500),
-        ("monk", 0),
+        ("clergy", 0),
         ("noble", 3000),
     ] {
         assert_eq!(
@@ -145,15 +145,15 @@ fn the_demesne_loads_crop_and_animal_methods_at_the_approved_values() {
     );
 
     assert_eq!(
-        building(&rules, "holdings").methods[0]
+        building(&rules, "monastery").methods[0]
             .jobs
             .iter()
             .map(|job| u64::from(job.places))
             .sum::<u64>(),
         11
     );
-    assert_eq!(building(&rules, "holdings").penalty_pm, 500);
-    assert_eq!(building(&rules, "holdings").labour_share_pm, 400);
+    assert_eq!(building(&rules, "monastery").penalty_pm, 500);
+    assert_eq!(building(&rules, "monastery").labour_share_pm, 400);
 }
 
 #[test]
@@ -194,11 +194,11 @@ fn house(culture: &str, people: u64, levels: u32) -> NobleStart {
     }
 }
 
-/// One ringfort `fort` with 100 peasants and the given labourers, holdings and farm levels.
+/// One ringfort `fort` with 100 peasants and the given labourers, monastery and farm levels.
 fn start_data(
     noble: Option<NobleStart>,
     labourers: u64,
-    holdings_levels: u32,
+    monastery_levels: u32,
     farm_levels: u32,
 ) -> ScenarioEconomy {
     ScenarioEconomy {
@@ -209,10 +209,10 @@ fn start_data(
                 "1".to_owned(),
                 StartDefaults {
                     peasants: 100,
-                    monks: 0,
+                    clergy: 0,
                     labourers,
                     farm_levels,
-                    holdings_levels,
+                    monastery_levels,
                     storehouse_levels: 0,
                     pop_stock: BTreeMap::from([("oats".to_owned(), 3), ("cow_milk".to_owned(), 1)]),
                     building_stock: BTreeMap::from([("oats".to_owned(), 2)]),
@@ -224,7 +224,7 @@ fn start_data(
             StartOverride {
                 culture: Some("ulaid".to_owned()),
                 religion: Some("christianity".to_owned()),
-                monk_religion: Some("christianity".to_owned()),
+                clergy_religion: Some("christianity".to_owned()),
                 ..StartOverride::default()
             },
         )]),
@@ -365,10 +365,37 @@ fn a_noble_house_starts_with_its_pop_a_demesne_and_labourers_on_the_demesne_leve
 }
 
 #[test]
-fn the_demesne_takes_land_after_holdings_and_before_the_farm() {
+fn the_demesne_takes_land_before_the_monastery_and_the_peasant_farm() {
+    let mut rules = rules();
+    // Only one crop level fits. Every estate requests one and has no alternative use for the ground.
+    for kind in ["demesne", "monastery", "farm"] {
+        let estate = rules.buildings.iter_mut().find(|b| b.id == kind).unwrap();
+        estate.methods.retain(|method| method.grows);
+    }
+    let data = start_data(Some(house("ulaid", 40, 1)), 10, 1, 1);
+    for (cells, expected) in [(4, [0, 1, 0]), (8, [1, 1, 0])] {
+        let (state, _) = start(&rules, &data, pasture(cells, 500)).unwrap();
+        let buildings = &state.places[0].buildings;
+        let picks: Vec<_> = buildings
+            .iter()
+            .map(|b| (b.kind.as_str(), b.levels))
+            .collect();
+        // Building slots are stable even though the demesne claims its ground first.
+        assert_eq!(
+            picks,
+            [
+                ("monastery", expected[0]),
+                ("demesne", expected[1]),
+                ("farm", expected[2])
+            ]
+        );
+    }
+}
+
+#[test]
+fn scarce_land_cuts_are_reported_in_noble_monastic_then_peasant_order() {
     let rules = rules();
-    // Land for three levels (2000 of fertility each): holdings want 1, the demesne 2 and the farm 4.
-    // The lord's land comes before the free farmers', so the farm is left with none.
+    // Three crop levels would fit. With herding and processing enabled the demesne mixes methods.
     let data = start_data(Some(house("ulaid", 40, 2)), 10, 1, 4);
     let (state, report) = start(&rules, &data, pasture(12, 500)).unwrap();
     let place = &state.places[0];
@@ -379,17 +406,15 @@ fn the_demesne_takes_land_after_holdings_and_before_the_farm() {
             .find(|item| item.kind == kind)
             .map(|item| item.levels)
     };
-    assert_eq!(levels("holdings"), Some(1));
-    assert_eq!(levels("demesne"), Some(2));
+    assert_eq!(levels("monastery"), Some(0));
+    assert_eq!(levels("demesne"), Some(5));
     assert_eq!(levels("farm"), Some(0));
     assert_eq!(
         report,
         [
-            "fort demesne: cut units 10 -> 6 (no method has enough land or sea)",
+            "fort demesne: cut units 10 -> 9 (no method has enough land or sea)",
+            "fort monastery: cut units 5 -> 0 (no method has enough land or sea)",
             "fort farm: cut units 20 -> 0 (no method has enough land or sea)",
-            "fort: building 0 (holdings) job prior: 1 vacancies",
-            "fort: building 0 (holdings) job monks: 5 vacancies",
-            "fort: building 0 (holdings) job field_hands: 4 vacancies",
         ]
     );
     assert_eq!(
@@ -398,7 +423,7 @@ fn the_demesne_takes_land_after_holdings_and_before_the_farm() {
             .iter()
             .map(|item| item.kind.as_str())
             .collect::<Vec<_>>(),
-        ["holdings", "demesne", "farm"]
+        ["monastery", "demesne", "farm"]
     );
 }
 
@@ -656,9 +681,9 @@ fn the_start_household_joins_the_places_existing_labourer_pop_as_one_cohort() {
         report,
         [
             "fort demesne: sheep without shearers: no unit left",
-            "fort: building 0 (holdings) job prior: 1 vacancies",
-            "fort: building 0 (holdings) job monks: 5 vacancies",
-            "fort: building 0 (holdings) job field_hands: 3 vacancies"
+            "fort: building 0 (monastery) job prior: 1 vacancies",
+            "fort: building 0 (monastery) job monks: 5 vacancies",
+            "fort: building 0 (monastery) job field_hands: 3 vacancies"
         ]
     );
     let place = &state.places[0];
@@ -683,16 +708,16 @@ fn the_start_household_joins_the_places_existing_labourer_pop_as_one_cohort() {
         "both households' starting stock"
     );
 
-    // The demesne's placed positions are reserved before the holdings' five.
-    let holdings = &place.buildings[building_index(place, "holdings")];
+    // The demesne's placed positions are reserved before the monastery' five.
+    let monastery = &place.buildings[building_index(place, "monastery")];
     let index = kind_index(place, "labourer");
     assert_eq!(
         demesne.employment[index].workers, workers,
         "exactly the demesne's positions"
     );
     assert_eq!(
-        holdings.employment[index].workers, 2,
-        "the holdings' eligible labourer positions"
+        monastery.employment[index].workers, 2,
+        "the monastery' eligible labourer positions"
     );
 }
 
@@ -733,8 +758,8 @@ fn the_starting_state_refuses_an_unknown_place_monk_or_peasant_culture() {
     for (field, entry, problem) in [
         ("culture", "places.fort.culture", "unknown key `atlantis`"),
         (
-            "monk_culture",
-            "places.fort.monk_culture",
+            "clergy_culture",
+            "places.fort.clergy_culture",
             "unknown key `atlantis`",
         ),
         (
@@ -747,7 +772,7 @@ fn the_starting_state_refuses_an_unknown_place_monk_or_peasant_culture() {
         let place = data.places.get_mut("fort").unwrap();
         match field {
             "culture" => place.culture = Some("atlantis".to_owned()),
-            "monk_culture" => place.monk_culture = Some("atlantis".to_owned()),
+            "clergy_culture" => place.clergy_culture = Some("atlantis".to_owned()),
             _ => {
                 place.peasant_cultures_pm = Some(BTreeMap::from([("atlantis".to_owned(), 1000)]));
             }
@@ -900,7 +925,7 @@ fn monthly_hiring_prefers_available_nobles_for_steward_places() {
 // ---------------------------------------------------------------- the demesne's store
 
 #[test]
-fn an_employed_demesne_keeps_its_overhead_in_the_holdings_sized_store() {
+fn an_employed_demesne_keeps_its_overhead_in_the_monastery_sized_store() {
     let rules = rules();
     let data = start_data(Some(house("ulaid", 60, 3)), 0, 0, 0);
     let (mut state, _) = start(&rules, &data, pasture(40, 600)).unwrap();
@@ -1235,7 +1260,7 @@ fn place_of(
             let (job, count) = match (kind, tenant.kind) {
                 ("demesne", "noble") => ("steward", (*workers).max(*owners)),
                 ("farm", "peasant") => ("peasant_labour", (*workers).max(*owners)),
-                ("holdings", "monk") => ("monks", *workers),
+                ("monastery", "clergy") => ("monks", *workers),
                 _ => ("field_hands", *workers),
             };
             employment[*building_index] = Employment {

@@ -515,7 +515,7 @@ fn contact(store: &CharacterStore, lifecycle: &LifeCycle, pops: &Pops, a: u64, b
 fn contact_is_the_highest_shared_live_setting_plus_the_extra_for_each_further_one() {
     let lifecycle = &rules().lifecycle;
     let pops = Pops::new()
-        .kind("m", 0, "monk")
+        .kind("m", 0, "clergy")
         .kind("c", 0, "peasant")
         .kind("c", 1, "peasant");
     let store = store_of(vec![
@@ -532,7 +532,7 @@ fn contact_is_the_highest_shared_live_setting_plus_the_extra_for_each_further_on
             son.father = 5;
             son
         },
-        // monastery: the same monk pop (and no house, no kin).
+        // monastery: the same clergy pop (and no house, no kin).
         man(7, 30, "m"),
         man(8, 30, "m"),
         // same_location: the same place, different pops (peasants, so no court).
@@ -2641,7 +2641,7 @@ fn coarse_monks_then_promoted_meet_the_full_tiers_yearly_incidence() {
             moment.chance_ppb = 500_000_000;
         }
     }
-    let pops = Pops::new().kind("h", 0, "monk");
+    let pops = Pops::new().kind("h", 0, "clergy");
     let mut env = Env::new("r10-monks");
     let count = 800_u64;
     let monk = |id: u64| {

@@ -221,7 +221,7 @@ expect(math.abs(x + width / 2 - 500) <= P and math.abs(y + height / 2 - 350) <= 
 // ---- The list and the right column, with the shipped glossary ----
 
 #[test]
-fn the_list_holds_all_203_titles_of_both_files_in_order_with_no_tooltip_and_the_right_column_starts_empty()
+fn the_list_holds_all_194_visible_titles_of_both_files_in_order_with_no_tooltip_and_the_right_column_starts_empty()
  {
     let mut rig = reader_rig(
         "",
@@ -235,8 +235,23 @@ for _, key in ipairs(glossary.keys()) do
   expected[#expected + 1] = {key = key, sort = string.lower(entry.title), title = entry.title}
 end
 table.sort(expected, function(a, b) if a.sort ~= b.sort then return a.sort < b.sort end return a.key < b.key end)
-eq(#expected, 203, "the shipped glossary has 203 entries: the game's 140 and the 63 of the character glossary")
-eq(#r.list.items, 203, "the list holds all of them")
+eq(#expected, 194, "the default reader lists only visible entries")
+expect(r.index_of.method ~= nil, "the general Method entry is available")
+for _, key in ipairs({"milking", "mixed_farming", "monastic_farming"}) do
+  eq(r.index_of[key], nil, "the tooltip-only method is absent from the index")
+  local tip = require("lib.tooltip").explanation(key)
+  eq(tip.title, glossary.entry(key).title, "the method still has a hover explanation")
+end
+eq(r.index_of.airgialla, nil, "a named culture is absent from the index")
+expect(r.index_of.culture ~= nil, "the culture concept stays in the index")
+expect(r.index_of.religion ~= nil, "the religion concept stays in the index")
+for _, key in ipairs({"christianity", "irish_paganism", "norse_paganism", "anglo_saxon_paganism"}) do
+  eq(r.index_of[key], nil, "a named religion is absent from the index")
+  expect(glossary.entry(key).tooltip_only, "the religion description remains available for hover")
+end
+local tip = glossary.entry("airgialla")
+expect(tip.tooltip_only and tip.text:find("Old Irish", 1, true), "the culture description remains available for hover")
+eq(#r.list.items, 194, "the list holds all visible entries")
 local widest = 0
 for index, item in ipairs(r.list.items) do
   eq(item.cells[1].text, expected[index].title, "row " .. index .. " is in order of the lower-case title")
@@ -312,7 +327,7 @@ table.sort(ys)
 local text_lines = {}
 for _, y in ipairs(ys) do text_lines[#text_lines + 1] = lines[y] end
 eq(table.concat(text_lines, " "),
-  "A single place on the map, consisting of pops and buildings. It draws on the land around it in its resource radius.",
+  "A named place on the map that can hold pops and buildings. An inhabited location draws on the land and water within its resource radius.",
   "the entry's text, links read as their words")
 eq(table.concat(terms, " "), "pops buildings resource radius", "the linked words are in the term colour")
 eq(#r.page.keys, 3, "three links, one hit key each")
@@ -481,4 +496,315 @@ eq(count_hits("glossary_link_"), 0, "no link of the old page is left")
     rig.opened();
     press(&mut rig, "link2");
     rig.opened();
+}
+
+// Proposed material is fixture data. The shipped menu, reader and tooltip libraries all use the real glossary and live settings hosts.
+const PROPOSALS: &str = r#"
+[term.alpha]
+title = "Alpha"
+text = "Ordinary text links to {anchor} and {draft} and {draft|draft alias}."
+proposed_note = "A longer effect uses {draft|a draft} and NOTE_END"
+
+[term.anchor]
+title = "Anchor"
+text = "An ordinary anchor."
+proposed = false
+
+[term.draft]
+title = "Draft title"
+text = "A short proposed definition."
+proposed = true
+"#;
+
+const PROPOSAL_ASSERTIONS: &str = r#"
+function explanation_text(tip)
+  local words = {}
+  local terms = {}
+  for _, line in ipairs(tip) do
+    for _, word in ipairs(line) do
+      words[#words + 1] = type(word) == "string" and word or word.text
+      if type(word) == "table" then terms[#terms + 1] = word.term end
+    end
+  end
+  return table.concat(words), table.concat(terms, ",")
+end
+function expect_hidden()
+  eq(settings.debug().show_proposed_glossary_entries, false)
+  eq(table.concat(glossary.keys(), ","), "alpha,anchor")
+  expect(glossary.entry("draft") == nil and glossary.entry("alpha").proposed_note == nil)
+  expect(tooltip.explanation("draft") == nil)
+  local words, terms = explanation_text(tooltip.explanation("alpha"))
+  eq(words, "Ordinary text links to Anchor and ... and ....")
+  eq(terms, "anchor")
+end
+function expect_shown()
+  eq(settings.debug().show_proposed_glossary_entries, true)
+  eq(table.concat(glossary.keys(), ","), "alpha,anchor,draft")
+  expect(glossary.entry("alpha").proposed_note:find("A longer effect", 1, true) == 1)
+  local tip = tooltip.explanation("draft")
+  eq(tip.title, "Draft title (proposed)")
+  eq(explanation_text(tip), "A short proposed definition.")
+  local ordinary = tooltip.explanation("alpha")
+  eq(ordinary.title, "Alpha")
+  local words, terms = explanation_text(ordinary)
+  eq(words, "Ordinary text links to Anchor and Draft title and draft alias.")
+  expect(terms:find("draft", 1, true) ~= nil)
+end
+"#;
+
+fn proposal_rig(config_path: &std::path::Path, steps: &[&str]) -> Rig {
+    use std::sync::Arc;
+
+    use super::listbar_tests::script;
+    use super::menu_tests::{MENU, SETTINGS_MARKS};
+
+    let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let fonts = crate::font::load_all(&assets).expect("the shipped fonts");
+    let long_note = format!("{}{{anchor|final anchor}}.", "future work ".repeat(140));
+    let glossary = Arc::new(
+        crate::glossary::parse(&PROPOSALS.replace("NOTE_END", &long_note), &fonts)
+            .expect("glossary fixture"),
+    );
+    let config = crate::config::load(config_path).expect("config and personal settings");
+    let settings = crate::settings::Runtime::new(&config, None).expect("live settings runtime");
+    let mut rig = Rig::new_fixture_body_with_glossary(
+        &script(
+            &format!("{MENU}\n{READER}\n{SETTINGS_MARKS}\n{PROPOSAL_ASSERTIONS}"),
+            steps,
+        ),
+        settings.extension(),
+        crate::glossary::extension(glossary, move || {
+            settings.debug().show_proposed_glossary_entries
+        }),
+    );
+    frame(&mut rig);
+    rig.opened();
+    rig
+}
+
+fn click_and_probe(rig: &mut Rig, name: &str) {
+    click_marked(rig, name);
+    rig.opened();
+}
+
+#[test]
+fn shipped_reader_with_proposals_excludes_tooltip_only_entries_and_links() {
+    use std::sync::Arc;
+
+    use super::listbar_tests::script;
+    use super::menu_tests::{MENU, SETTINGS_MARKS};
+
+    let dir = crate::testing::Dir::new();
+    let config_path = dir.0.join("config.toml");
+    std::fs::write(&config_path, "").unwrap();
+    let config = crate::config::load(&config_path).unwrap();
+    let settings = crate::settings::Runtime::new(&config, None).unwrap();
+    let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let fonts = crate::font::load_all(&assets).unwrap();
+    let glossary = Arc::new(crate::glossary::load(&assets, &fonts).unwrap());
+    let steps = [
+        "mark_buttons()",
+        "mark_settings()",
+        "mark_settings()",
+        "expect(settings.debug().show_proposed_glossary_entries) mark_settings()",
+        "mark_buttons()",
+        r#"
+local r = the_reader()
+eq(#r.entries, 235, "the real setting includes proposals but excludes tooltip-only entries")
+eq(#r.list.items, 235)
+for _, entry in ipairs(r.entries) do
+  expect(not glossary.entry(entry.key).tooltip_only, "tooltip-only entry listed: " .. entry.key)
+end
+for _, key in ipairs({"milking", "mixed_farming", "airgialla", "christianity", "position"}) do
+  expect(glossary.entry(key).tooltip_only and r.index_of[key] == nil, key .. " stays hover-only")
+end
+r:choose("cow_milk", true)
+eq(r.chosen, "cow_milk")
+expect(glossary.entry("milking").tooltip_only)
+eq(#r.page.keys, 1, "cattle is linked; tooltip-only milking has no reader hit key")
+eq(count_hits("glossary_link_"), 1)
+local text = {}
+for _, line in ipairs(page_text()) do text[#text + 1] = line.text end
+expect(table.concat(text):find("Milking", 1, true) ~= nil, "the non-link label is still drawn")
+"#,
+    ];
+    let mut rig = Rig::new_fixture_body_with_glossary(
+        &script(&format!("{MENU}\n{READER}\n{SETTINGS_MARKS}"), &steps),
+        settings.extension(),
+        crate::glossary::extension(glossary, move || {
+            settings.debug().show_proposed_glossary_entries
+        }),
+    );
+    frame(&mut rig);
+    rig.opened();
+    for name in [
+        "settings",
+        "settings_tab_development",
+        "settings_control_show_proposed_1",
+        "settings_close",
+        "glossary",
+    ] {
+        click_and_probe(&mut rig, name);
+    }
+}
+
+#[test]
+fn the_development_toggle_controls_live_glossary_entries_reader_links_and_short_tooltips() {
+    use ck_window::{PointerEvent, ScrollUnit};
+
+    use super::widget_witness_tests::points;
+
+    let dir = crate::testing::Dir::new();
+    let config_path = dir.0.join("config.toml");
+    std::fs::write(&config_path, "").unwrap();
+    let mut rig = proposal_rig(
+        &config_path,
+        &[
+            // Initial state, then the glossary and its ordinary entry.
+            "expect_hidden()",
+            "mark_reader()",
+            r#"
+local r = the_reader()
+eq(#r.entries, 2)
+expect(r.chosen == "alpha" and r.index_of.draft == nil and r.page.bar == nil)
+eq(#r.page.keys, 1, "only the ordinary link is active")
+local words = {}
+for _, line in ipairs(page_text()) do words[#words + 1] = line.text end
+local drawn = table.concat(words)
+expect(drawn:find("Ordinary text", 1, true) ~= nil)
+expect(drawn:find("Draft", 1, true) == nil and drawn:find("draft alias", 1, true) == nil)
+expect(drawn:find("proposed note", 1, true) == nil and drawn:find("longer effect", 1, true) == nil)
+"#,
+            "mark_buttons()",
+            "mark_settings()",
+            r#"
+expect(require("lib.settings_window").current().controls.show_proposed[2].selected)
+mark_settings()
+"#,
+            r#"
+expect(require("lib.settings_window").current().controls.show_proposed[1].selected)
+expect_shown()
+local ok = pcall(settings.set, "debug.show_proposed_glossary_entries", "false")
+expect(not ok, "the real settings setter requires a boolean")
+mark_settings()
+"#,
+            "mark_buttons()",
+            r#"
+eq(#the_reader().entries, 3)
+eq(the_reader().entries[3].title, "Draft title (proposed)")
+mark_reader()
+"#,
+            r#"
+local r = the_reader()
+local words = {}
+for _, line in ipairs(page_text()) do words[#words + 1] = line.text end
+local drawn = table.concat(words)
+expect(drawn:find("proposed note", 1, true) ~= nil and drawn:find("A longer effect", 1, true) ~= nil)
+eq(#r.page.keys, 5, "definition and note links have separate hit regions")
+expect(r.page.bar.shown, "a long note can be scrolled")
+mark_reader()
+"#,
+            r#"
+eq(the_reader().chosen, "draft", "the proposed term opens through the definition link")
+eq(page_text()[1].text, "Draft title (proposed)")
+mark_reader()
+"#,
+            r#"
+local r = the_reader()
+local x, y = r.window:content_origin()
+mark("note_body", x + r.right_x + 4 * P, y + 3 * P)
+"#,
+            r#"
+local r = the_reader()
+expect(r.page.scroll > 0, "the wheel scrolls the proposal body")
+local _, y = r.window:content_origin()
+local _, link_y = hit_rect(r.page.keys[5])
+expect(link_y >= y and link_y < y + r.window.content_height, "the note's last link is visible")
+mark_reader()
+"#,
+            r#"
+eq(the_reader().chosen, "anchor", "the note's last link opens an ordinary term")
+expect(the_reader().page.bar == nil)
+"#,
+        ],
+    );
+    for name in [
+        "glossary",
+        "row1",
+        "reader_close",
+        "settings",
+        "settings_tab_development",
+        "settings_control_show_proposed_1",
+        "settings_close",
+        "glossary",
+        "row1",
+        "link2",
+        "row1",
+    ] {
+        click_and_probe(&mut rig, name);
+    }
+    let (x, y) = point(&rig, "note_body");
+    rig.feed(&[PointerEvent::Scroll {
+        position: points(x, y),
+        amount: -100 * 256,
+        unit: ScrollUnit::Lines,
+    }]);
+    frame(&mut rig);
+    rig.opened();
+    click_and_probe(&mut rig, "link5");
+}
+
+#[test]
+fn glossary_visibility_survives_restart_and_development_defaults_remove_the_personal_override() {
+    let dir = crate::testing::Dir::new();
+    let config_path = dir.0.join("config.toml");
+    let settings_path = dir.0.join("settings.toml");
+    std::fs::write(&config_path, "").unwrap();
+    std::fs::write(&settings_path, "[debug]\nrate = \"updates\"\n").unwrap();
+    let steps = [
+        "mark_buttons()",
+        "mark_settings()",
+        "mark_settings()",
+        "expect_shown() mark_settings()",
+        "expect_hidden() mark_settings()",
+    ];
+    let mut rig = proposal_rig(&config_path, &steps);
+    click_and_probe(&mut rig, "settings");
+    click_and_probe(&mut rig, "settings_tab_development");
+    click_and_probe(&mut rig, "settings_control_show_proposed_1");
+    let written = std::fs::read_to_string(&settings_path).unwrap();
+    assert!(written.contains("[debug]\nrate = \"updates\"\nshow_proposed_glossary_entries = true"));
+    drop(rig);
+
+    let mut rig = proposal_rig(
+        &config_path,
+        &[
+            "expect_shown()",
+            "mark_settings()",
+            "mark_settings()",
+            "expect_hidden() mark_settings()",
+        ],
+    );
+    click_and_probe(&mut rig, "settings");
+    click_and_probe(&mut rig, "settings_tab_development");
+    click_and_probe(&mut rig, "settings_control_show_proposed_2");
+    assert!(
+        std::fs::read_to_string(&settings_path)
+            .unwrap()
+            .contains("show_proposed_glossary_entries = false")
+    );
+    drop(rig);
+
+    let mut rig = proposal_rig(&config_path, &[&["expect_hidden()"], &steps[1..]].concat());
+    click_and_probe(&mut rig, "settings");
+    click_and_probe(&mut rig, "settings_tab_development");
+    click_and_probe(&mut rig, "settings_control_show_proposed_1");
+    click_and_probe(&mut rig, "settings_control_defaults");
+    assert!(
+        !std::fs::read_to_string(&settings_path)
+            .unwrap()
+            .contains("[debug]")
+    );
+    drop(rig);
+    let _restarted = proposal_rig(&config_path, &["expect_hidden()"]);
 }

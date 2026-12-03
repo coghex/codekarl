@@ -593,7 +593,7 @@ mod tests {
         assert!(
             mayo.pops
                 .iter()
-                .any(|pop| pop.kind == "monk" && pop.culture == "northumbrian")
+                .any(|pop| pop.kind == "clergy" && pop.culture == "northumbrian")
         );
     }
 
@@ -784,7 +784,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(labourers.len(), 1);
         let employment = &labourers[0].1.employment;
-        for kind in ["holdings", "demesne"] {
+        for kind in ["monastery", "demesne"] {
             let index = armagh
                 .buildings
                 .iter()
@@ -867,7 +867,11 @@ mod tests {
             let place = &data.places[id];
             assert_eq!(place.culture.as_deref(), Some(culture), "{id}");
             assert_eq!(place.religion.as_deref(), Some("christianity"), "{id}");
-            assert_eq!(place.monk_religion.as_deref(), Some("christianity"), "{id}");
+            assert_eq!(
+                place.clergy_religion.as_deref(),
+                Some("christianity"),
+                "{id}"
+            );
         }
         assert!(!data.defaults.contains_key("royal_site"));
         assert!(!data.places.contains_key("dunamase") && !data.places.contains_key("cahercommaun"));

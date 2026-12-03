@@ -232,10 +232,10 @@ fn kind_index(name: &str) -> Option<usize> {
 pub(crate) enum Clergy {
     /// A character of any other pop: the weights of the data alone.
     No,
-    /// A character generated in a monk pop: gay, bisexual and asexual weighted by the data's clergy factors.
-    Monk,
+    /// A character generated in a clergy pop: gay, bisexual and asexual weighted by the data's clergy factors.
+    Member,
     /// A cleric who has children: only straight and bisexual are drawn (the clergy factors apply to bisexual).
-    MonkWithChildren,
+    WithChildren,
 }
 
 /// The orientation of a character created by `ctx` with the id `id`, drawn once on its stream (purpose `orientation`): the data's weights,
@@ -269,7 +269,7 @@ pub(crate) fn draw_orientation(
             if clergy == Clergy::No {
                 return base;
             }
-            if clergy == Clergy::MonkWithChildren
+            if clergy == Clergy::WithChildren
                 && matches!(which, Orientation::Gay | Orientation::Asexual)
             {
                 return 0;
@@ -422,7 +422,7 @@ impl CharacterStore {
                 }
             }
             if let Some(value) = live("monastery")
-                && populations.kind(&a.pop).as_deref() == Some("monk")
+                && populations.kind(&a.pop).as_deref() == Some("clergy")
             {
                 shared.push(value);
                 elsewhere = true;

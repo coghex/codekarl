@@ -66,7 +66,7 @@ local function identity_section(data, inner, kit)
   local button_width = 9 + 3 + draw.width(label, "small") + 8
   return relations.item_of(kit, 24, function(result, group, y, spots, hits)
     local kind = pop.kind
-    local used = draw.text(result, group, 0, y + 1, kind, kind_colour(kind))
+    local used = draw.text(result, group, 0, y + 1, kind, kind_colour(pop.kind))
     local at = draw.text(result, group, used + 4, y + 1, "at", theme.colour("dim"))
     local room = inner - (kit.standalone and 0 or button_width + 4) - used - at - 8
     draw.text(result, group, used + at + 8, y + 1, draw.clip(place_name, room), theme.colour("term"))

@@ -2380,7 +2380,7 @@ mod tests {
         for (kind, limit) in [
             ("peasant", 168),
             ("labourer", 168),
-            ("monk", 720),
+            ("clergy", 720),
             ("noble", 720),
         ] {
             economy

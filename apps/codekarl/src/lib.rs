@@ -1012,7 +1012,6 @@ fn supervise_with_owner_factory(
     ui_extensions.extend(game_extension);
     ui_extensions.extend(font.map(font::extension));
     ui_extensions.extend(theme.map(theme::extension));
-    ui_extensions.extend(glossary.map(glossary::extension));
     let screen = window_api::ScreenCell::default();
     let settings_requests = requests.writer(Arc::clone(&shared.notifier));
     let resize = window_api::ResizeSession::new(
@@ -1039,6 +1038,15 @@ fn supervise_with_owner_factory(
         ui_extensions.push(config.tooltips.extension());
         None
     };
+    if let Some(glossary) = glossary {
+        let settings = debug_settings.clone();
+        let configured = config.debug.show_proposed_glossary_entries;
+        ui_extensions.push(glossary::extension(glossary, move || {
+            settings.as_ref().map_or(configured, |settings| {
+                settings.debug().show_proposed_glossary_entries
+            })
+        }));
+    }
     let ui = ui.with_debug_settings(debug_settings);
     ui.warn_missing_debug_layer_if_enabled();
     // The main screen: filled below from the plan (made on this thread, before the UI VM is spawned), read by `window.open`.

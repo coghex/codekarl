@@ -12,7 +12,9 @@ note(lines[1]); note(lines[2])"]);
     rig.opened();
     let recorded = notes(&rig);
     assert!(
-        recorded.iter().any(|line| line == "paused farm"),
+        recorded
+            .iter()
+            .any(|line| line == "paused subsistence farm"),
         "{recorded:?}"
     );
     assert!(

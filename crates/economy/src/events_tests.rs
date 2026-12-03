@@ -268,8 +268,8 @@ factors = [{ humour = "blood" }, { stress = "lift" }]"#,
         "duplicate",
     );
     refused_events(
-        r#"skill = "oratory", craft = true }, { pop_type = { monk = 3"#,
-        r#"skill = "swimming", craft = true }, { pop_type = { monk = 3"#,
+        r#"skill = "oratory", craft = true }, { pop_type = { clergy = 3"#,
+        r#"skill = "swimming", craft = true }, { pop_type = { clergy = 3"#,
         "skill",
         "not in `[skills].list`",
     );

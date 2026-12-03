@@ -509,7 +509,7 @@ fn an_upbringing_change_that_invalidates_a_calling_is_removed_that_day() {
     // to -160 by upbringing, and the same day's precedence removes the calling, with its line. With a household at 0 he keeps it.
     let monastic = || {
         let mut pops = Pops::new();
-        pops.kind = "monk";
+        pops.kind = "clergy";
         pops
     };
     for (household_value, kept) in [(-4000, false), (0, true)] {

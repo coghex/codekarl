@@ -16,7 +16,7 @@ use super::expedition_tests::{self, at, date_of, hours};
 use super::fixtures::{dest_place, home_place, rules_with, target, world};
 use super::opening::{made_goods, opening_amount, run_opening};
 use super::swap_tests::{
-    MONK, PEASANT, add_building, cattle_farm, good, herd_rules, place, settle_the_rest,
+    CLERGY, PEASANT, add_building, cattle_farm, good, herd_rules, place, settle_the_rest,
 };
 use super::*;
 
@@ -217,7 +217,7 @@ fn goods_the_place_does_not_make_come_by_the_nearness_of_a_producer_and_an_unrea
     let seed = 42;
     let report = run_opening(&rules, &mut state, start(), seed, &mut net, &mut ()).unwrap();
     // The peasant (limit 48) is given fish by the producer 12 hours away; the monk (limit 144) by the nearest of the two, also 12.
-    let limits = [(PEASANT, 48_u64), (MONK, 144)];
+    let limits = [(PEASANT, 48_u64), (CLERGY, 144)];
     for (pop, limit) in limits {
         let share = rules.expedition.opening.share_pm[0]
             + herd_draw(seed, &["home", &pop.to_string(), "opening-share", "fish"])
@@ -239,7 +239,7 @@ fn goods_the_place_does_not_make_come_by_the_nearness_of_a_producer_and_an_unrea
     );
     // An unreachable producer gives none: nobody has a way to `lost`, the only place that makes oats, so home is given no oats.
     assert_eq!(given(&state, 0, PEASANT, "oats", &rules), 0);
-    assert_eq!(given(&state, 0, MONK, "oats", &rules), 0);
+    assert_eq!(given(&state, 0, CLERGY, "oats", &rules), 0);
     assert_eq!(report.goods[good(&rules, "oats")], (0, 0));
     assert!(report.goods[fish()].0 > 0);
     // Live animals are never given.
@@ -261,7 +261,7 @@ fn a_producer_too_far_for_a_pop_gives_it_nothing_while_a_pop_with_a_longer_limit
     run_opening(&rules, &mut state, start(), 7, &mut net, &mut ()).unwrap();
     // 40 hours is past half the peasant's 48-hour limit (24) and well within half the monk's 144 (72).
     assert_eq!(given(&state, 0, PEASANT, "fish", &rules), 0);
-    assert!(given(&state, 0, MONK, "fish", &rules) > 0);
+    assert!(given(&state, 0, CLERGY, "fish", &rules) > 0);
 }
 
 #[test]
@@ -382,7 +382,7 @@ fn fleets_follow_the_nobles_horses_the_landing_and_the_island_and_include_their_
         empty_home(&rules, "isle_foreign"),
     ];
     for index in [4, 5, 6] {
-        places[index].pops[MONK].kind = "monk".to_owned();
+        places[index].pops[CLERGY].kind = "clergy".to_owned();
     }
     // Only the Irish build currachs (r47): the island noble and monastery are Irish, the third island's monks are not.
     for index in [3, 5] {
@@ -390,7 +390,7 @@ fn fleets_follow_the_nobles_horses_the_landing_and_the_island_and_include_their_
             "ulaid".clone_into(&mut pop.culture);
         }
     }
-    "northumbrian".clone_into(&mut places[6].pops[MONK].culture);
+    "northumbrian".clone_into(&mut places[6].pops[CLERGY].culture);
     let herds_before: Vec<Vec<u64>> = places
         .iter()
         .flat_map(|p| p.buildings.iter().map(|b| b.herds.clone()))
@@ -416,14 +416,14 @@ fn fleets_follow_the_nobles_horses_the_landing_and_the_island_and_include_their_
         ["ox_cart", "currach"],
         "a place on an island with no barge landing"
     );
-    assert_eq!(fleet_of(&state, 4, MONK, &rules), ["ox_cart"]);
+    assert_eq!(fleet_of(&state, 4, CLERGY, &rules), ["ox_cart"]);
     assert_eq!(
-        fleet_of(&state, 5, MONK, &rules),
+        fleet_of(&state, 5, CLERGY, &rules),
         ["currach"],
         "an island monastery's currach"
     );
     assert_eq!(
-        fleet_of(&state, 6, MONK, &rules),
+        fleet_of(&state, 6, CLERGY, &rules),
         ["ox_cart"],
         "the cart where its culture may not build a currach"
     );

@@ -577,8 +577,8 @@ fn the_wish_floors_the_signed_product_of_the_two_terms_not_each_term() {
 }
 
 #[test]
-fn the_wish_of_a_monk_pop_is_a_third_of_the_base_and_a_missing_pop_type_is_one() {
-    let pops = Pops::new().kind("m", "monk").kind("l", "labourer");
+fn the_wish_of_a_clergy_pop_is_a_third_of_the_base_and_a_missing_pop_type_is_one() {
+    let pops = Pops::new().kind("m", "clergy").kind("l", "labourer");
     assert_eq!(wish(&man(1, 20, "m"), &pops), 105_000_000);
     assert_eq!(wish(&man(1, 20, "l"), &pops), 350_000_000);
     assert_eq!(wish(&man(1, 20, "a"), &pops), 350_000_000);

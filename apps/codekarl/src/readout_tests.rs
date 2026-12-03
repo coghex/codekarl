@@ -1176,7 +1176,7 @@ impl Readout {
         };
         settings
             .extensions
-            .push(crate::glossary::extension(Arc::new(glossary)));
+            .push(crate::glossary::extension(Arc::new(glossary), || false));
         settings.call_limit = 4;
         let mut owner = VmOwner::spawn(settings).expect("the UI VM spawns");
         owner.wait_ready(Duration::from_secs(5)).expect("ready");

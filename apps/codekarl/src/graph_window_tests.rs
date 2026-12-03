@@ -24,7 +24,7 @@ game.history_subjects = function()
       {id = '0000000000000002', kind = 'peasant', culture = 'irish', religion = 'christian', adds = 'religion', ordinal = 0},
     },
     armagh = {
-      {id = '0000000000000003', kind = 'monk', culture = 'irish', religion = 'christian', adds = 'both', ordinal = 2},
+      {id = '0000000000000003', kind = 'clergy', culture = 'irish', religion = 'christian', adds = 'both', ordinal = 2},
     },
   }}
 end
@@ -219,7 +219,7 @@ run(function()
   assert(christian.window.title == 'peasant (christian) at Cong · people', christian.window.title)
   assert(requests[1].subject.id == '0000000000000001' and requests[2].subject.id == '0000000000000002', 'each asks for its own id')
   assert(graph.open{subject = {kind = 'pop', id = '0000000000000002'}, graph = 'people'} == christian, 'the check uses ids')
-  assert(graph.pop_label({kind = 'monk', culture = 'irish', religion = 'christian', adds = 'both', ordinal = 2}) == 'monk (irish, christian) #2')
+  assert(graph.pop_label({kind = 'clergy', culture = 'irish', religion = 'christian', adds = 'both', ordinal = 2}) == 'clergy (irish, christian) #2')
   assert(graph.pop_label({kind = 'peasant', culture = 'irish', religion = 'pagan', adds = 'none', ordinal = 0}) == 'peasant')
   assert(#graph.windows() == 2)
 end)
@@ -668,9 +668,9 @@ run(function()
   -- A new world that does record the pop names it from its own record.
   graph.refresh{history_revision = 2, world = 2}
   local named = answer(requests[#requests], 2, one:budget())
-  named.pop = {kind = 'monk', culture = 'irish', religion = 'christian', place = 'cong', adds = 'none', ordinal = 0}
+  named.pop = {kind = 'clergy', culture = 'irish', religion = 'christian', place = 'cong', adds = 'none', ordinal = 0}
   assert(one:receive(named))
-  assert(one.window.title == 'monk at Cong · people', one.window.title)
+  assert(one.window.title == 'clergy at Cong · people', one.window.title)
 end)
 ");
 }

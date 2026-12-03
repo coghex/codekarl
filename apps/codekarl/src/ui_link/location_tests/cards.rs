@@ -431,7 +431,8 @@ fn building_cards_render_mockup_values_and_empty_or_clamped_bars() {
         );
     }
     for (colour, value) in [
-        ("#92ddea", "farm"),
+        ("#92ddea", "subsistence farm"),
+        ("#92ddea", "monastery"),
         ("#5fb35a", "27"),
         ("#5fb35a", "36"),
         ("#9a927e", "/"),
@@ -521,7 +522,7 @@ fn pop_cards_filter_by_type_with_a_count_the_same_items_show_as_rows_and_a_tick_
     );
     assert_eq!(
         pnote(&rig, "all_cards "),
-        "all_cards peasant@1,monk@2,peasant@3,noble@4,monk@5"
+        "all_cards peasant@1,clergy@2,peasant@3,noble@4,clergy@5"
     );
     assert_eq!(
         pnote(&rig, "pcount "),
@@ -530,10 +531,13 @@ fn pop_cards_filter_by_type_with_a_count_the_same_items_show_as_rows_and_a_tick_
     );
     pclick(&mut rig, "pbar_filter");
     rig.opened();
-    assert_eq!(pnote(&rig, "ppicker "), "ppicker filter monk,noble,peasant");
-    ppick_click(&mut rig, "monk");
+    assert_eq!(
+        pnote(&rig, "ppicker "),
+        "ppicker filter clergy,noble,peasant"
+    );
+    ppick_click(&mut rig, "clergy");
     rig.opened();
-    assert_eq!(pnote(&rig, "monk_cards "), "monk_cards monk@2,monk@5");
+    assert_eq!(pnote(&rig, "monk_cards "), "monk_cards clergy@2,clergy@5");
     assert_eq!(
         card_stacks(&rig).last().map(String::as_str),
         Some("gap=3 heights=61,61")
@@ -542,7 +546,7 @@ fn pop_cards_filter_by_type_with_a_count_the_same_items_show_as_rows_and_a_tick_
     // The look changes to rows: the same items, in the same order, with the same choices and the same bar.
     click_look(&mut rig, "rows");
     rig.opened();
-    assert_eq!(pnote(&rig, "monk_rows "), "monk_rows monk@2,monk@5");
+    assert_eq!(pnote(&rig, "monk_rows "), "monk_rows clergy@2,clergy@5");
     assert_eq!(
         card_stacks(&rig).last().map(String::as_str),
         Some("gap=1 heights=13,13,13"),
@@ -580,6 +584,19 @@ fn pop_cards_filter_by_type_with_a_count_the_same_items_show_as_rows_and_a_tick_
 }
 
 #[test]
+fn building_kind_sort_uses_displayed_titles_instead_of_ids() {
+    let mut rig = panel_rig(&[
+        "time(1, 1); select_place('cards', 'Cards'); tabs_by_title.Cards:select('buildings', true); panel_bar:choose(1); note_kinds('by_kind')",
+    ]);
+    rig.opened();
+    assert_eq!(
+        pnote(&rig, "by_kind "),
+        "by_kind granary@5,monastery@2,monastery@4,storehouse@3,farm@1",
+        "kind sorting follows titles, putting subsistence farm after storehouse"
+    );
+}
+
+#[test]
 fn building_cards_order_by_positions_and_the_wage_hover_names_the_original_index() {
     let mut rig = panel_rig(&[
         "time(1, 1) select_place('cards', 'Cards') announce_tabs()",
@@ -598,7 +615,7 @@ note('wage_hover ' .. last_content.class .. ' ' .. last_content.args.place .. ' 
     rig.opened();
     assert_eq!(
         pnote(&rig, "all_buildings "),
-        "all_buildings farm@1,holdings@2,storehouse@3,holdings@4,granary@5"
+        "all_buildings farm@1,monastery@2,storehouse@3,monastery@4,granary@5"
     );
     pclick(&mut rig, "pbar_sort");
     rig.opened();
@@ -610,7 +627,7 @@ note('wage_hover ' .. last_content.class .. ' ' .. last_content.args.place .. ' 
     rig.opened();
     assert_eq!(
         pnote(&rig, "by_positions "),
-        "by_positions holdings@4,farm@1,holdings@2,storehouse@3,granary@5",
+        "by_positions monastery@4,farm@1,monastery@2,storehouse@3,granary@5",
         "most positions filled first; equal ones in the given order"
     );
     assert_eq!(pnote(&rig, "wage_hover "), "wage_hover wage cards 4");
@@ -859,11 +876,12 @@ fn location_method_and_demesne_art_matches_the_approved_pixels() {
 fn building_cards_remeasure_at_the_scrollbar_threshold() {
     let mut rig = rig(&[r"
 local building = VIEWS[1].cards.buildings[1]
-building.herds = {{species='cattle', head=10000, maximum=100000}}
+building.herds = {{species='cattle', head=10000, maximum=100000}, {species='sheep', head=24, maximum=30}}
 time(1, 1); select_place('cards', 'Cards'); tabs_by_title.Cards:select('buildings', true)
 local ui, cards = require('lib.ui'), require('lib.cards')
 local item = card_object.items[1]
-local width = 5 + 11 + font.layout('10000/100000').width + 8 + 5 + font.layout('housing 3').width
+local herd_width = 11 + font.layout('10000/100000').width + 10 + 11 + font.layout('24/30').width
+local width = 5 + herd_width + 8 + 5 + font.layout('housing 3').width
 assert(item.measure(width * ui.P) == 39, 'eight pixel gap fits')
 assert(item.measure((width - 5) * ui.P) == 50, 'scrollbar moves herd to bottom')
 local stack = cards.new{window=window_objects.Cards, x=0, y=0, width=width * ui.P, height=39 * ui.P, gap=3, items={item}}
@@ -920,7 +938,7 @@ building.kind = 'nunnery'
 building.methods = {{id='nunnery_farming', levels=1}}
 time(2, 2)
 local nunnery = draw(card_object.items[1])
-assert(nunnery['ui/theme/icon_holdings.png'] == 1, 'nunnery kind icon')
+assert(nunnery['ui/theme/icon_monastery.png'] == 1, 'nunnery kind icon')
 assert(nunnery['ui/location/icon_method_monastic_farming.png'] == 1, 'nunnery method icon')
 "]);
     rig.opened();

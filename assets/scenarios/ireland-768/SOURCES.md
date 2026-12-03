@@ -321,8 +321,8 @@ msgid `cqarvdb99b8twq87h8h243ybri`; signed copy SHA-256
 
 | Place | Authored start | Rationale |
 |---|---|---|
-| `skellig_michael` | 10 monks, 10 labourers, no peasants; 2 holdings levels | The M9 housing design requires this population to fit the island's 31 basic spaces, including the storehouse. The counts are a gameplay fixture, not a new historical estimate. |
-| `inishmurray` | 50 peasants, 10 monks, 10 labourers; 3 farm levels and 2 holdings levels | The M9 housing design requires the coastal farm and populations to fit its 82 basic spaces, including the storehouse. The exact population split and levels are gameplay fixture choices. |
+| `skellig_michael` | 10 monks, 10 labourers, no peasants; 2 monastery levels | The M9 housing design requires this population to fit the island's 31 basic spaces, including the storehouse. The counts are a gameplay fixture, not a new historical estimate. |
+| `inishmurray` | 50 peasants, 10 monks, 10 labourers; 3 farm levels and 2 monastery levels | The M9 housing design requires the coastal farm and populations to fit its 82 basic spaces, including the storehouse. The exact population split and levels are gameplay fixture choices. |
 
 Skellig Michael's peasant-less opening is supported by the sourced community of about twelve monks and an abbot. Inishmurray keeps
 peasants. The signed table resolves the Osraige and Dál Riata culture mappings to Mumu and Ulaid respectively.
@@ -348,7 +348,7 @@ enter this scenario's `economy.toml` as `[nobles.<place>]` tables. Both are copi
 - **Labourers** are added on the levels left after any cut to the place's usable land, as the smallest household whose workers reach
   ten a level, and merged into the place's labourer pop (at Armagh, the monastery's). The data's `labourers` is checked against the
   authored levels, not used as the head count.
-- **Land order**: holdings, then the demesne, then the farm: the lord's land before the free farmers.
+- At startup the noble demesne takes land first, the monastery second and the peasant subsistence farm last.
 
 ## Real figures and the 768 start (CK-370, characters slice 8)
 
@@ -364,18 +364,18 @@ all three, the first two found by the scenario's own id, `ireland_768` being `ir
 
 - **Each field has one source.** The research file owns the name, genitive, byname, patronymic, sex, `location`, mother tongue, second
   languages and forced traits (`beats`, `role` and `note` are kept and inert); the load file owns the house, house of birth, subhouse (kept
-  for L7), office, parent and spouse keys, `pop_kind` (the place's first noble or monk pop in slot order) and the structured dates. A year
+  for L7), office, parent and spouse keys, `pop_kind` (the place's first noble or clergy pop in slot order) and the structured dates. A year
   alone is 1 January. The prose `born`, `died`, `pop` and parent fields of the research file are not read.
 - **Dead before the start** (six figures) and the ten dead parents are archived with their dates, never live; a death with no date is
-  archived as *unknown*. Generated relatives (r18, the designer's ruling) of a character placed at a **monastic place** (a monk pop and no peasant pop and no
+  archived as *unknown*. Generated relatives (r18, the designer's ruling) of a character placed at a **monastic place** (a clergy pop and no peasant pop and no
   noble pop: the hermitages and island monasteries, figure or slot member, monk or lay) live at the nearest peasant pop of the character's
-  culture (else the nearest labourer pop, else noble), or **abroad** when no non-monk pop of the culture is on the map (Mayo's Northumbrian
+  culture (else the nearest labourer pop, else noble), or **abroad** when no non-clergy pop of the culture is on the map (Mayo's Northumbrian
   monks); the character stays put. Anywhere else a lay character's relatives live in his own pop (a noble seat keeps its families, with or
   without peasants), and a monk's relatives live in the place's peasant pop (else labourer, else noble). Anyone a slot names, including the
   generated wife who fills a spouse slot, lives where the slot puts them, with her husband.
 - **Economy additions** (designer data r2, `history-scratch/ck370-dispositions-r1.md`): a noble pop at Carraig Aille (20 nobles, one demesne
   level, 10 labourers; 34 noble houses, 1,200 nobles and 600 labourer positions in all); Clogher gains a small church (10 monks, 10
-  labourers, levels farm 30, holdings 1, storehouse 2); Skellig Michael's monks go from 10 to 12 (an abbot and the traditional twelve).
+  labourers, levels farm 30, monastery 1, storehouse 2); Skellig Michael's monks go from 10 to 12 (an abbot and the traditional twelve).
 - **The safety net** (the approved rule that a pop never falls below its characters): at the start only, a pop that would hold fewer heads
   than characters is raised by one dependent instead of refusing a character, and each addition is counted in the start log. The designer's
   join expected it only at Uisneach, by a few; with generator data r2 (generated relatives live to the start by the death curve) it fires at 15

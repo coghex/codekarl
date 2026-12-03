@@ -1586,24 +1586,24 @@ mod tests {
         destination.id = "destination-place".to_owned();
         destination.pops.clear();
         destination.buildings.truncate(1);
-        let holdings = destination
+        let monastery = destination
             .buildings
             .first_mut()
             .expect("the fixture has a building");
-        holdings.kind = "holdings".to_owned();
-        holdings.levels = 1;
-        holdings.method_levels = vec![
+        monastery.kind = "monastery".to_owned();
+        monastery.levels = 1;
+        monastery.method_levels = vec![
             0;
             rules
                 .buildings
                 .iter()
-                .find(|b| b.id == "holdings")
+                .find(|b| b.id == "monastery")
                 .unwrap()
                 .methods
                 .len()
         ];
-        holdings.method_levels[0] = 1;
-        holdings.level_records = vec![ck_economy::LevelRecord {
+        monastery.method_levels[0] = 1;
+        monastery.level_records = vec![ck_economy::LevelRecord {
             paused: false,
             number: 0,
             method: 0,
@@ -1612,16 +1612,20 @@ mod tests {
             unpaid_work: std::collections::BTreeMap::new(),
             last_switch: None,
         }];
-        holdings.herds = vec![0; 4];
-        holdings.employment.clear();
-        holdings.stock = vec![0; goods];
-        holdings.production_carries = vec![vec![0; goods]; holdings.method_levels.len()];
-        let definition = rules.buildings.iter().find(|b| b.id == "holdings").unwrap();
-        (holdings.method_suitability, holdings.herd_grazing_sums) =
-            ck_economy::derive_level_sums(&rules, definition, &holdings.level_records).unwrap();
-        holdings.herd_birth_carries = vec![0; 4];
-        holdings.herd_death_carries = vec![0; 4];
-        holdings.herd_product_carries = vec![
+        monastery.herds = vec![0; 4];
+        monastery.employment.clear();
+        monastery.stock = vec![0; goods];
+        monastery.production_carries = vec![vec![0; goods]; monastery.method_levels.len()];
+        let definition = rules
+            .buildings
+            .iter()
+            .find(|b| b.id == "monastery")
+            .unwrap();
+        (monastery.method_suitability, monastery.herd_grazing_sums) =
+            ck_economy::derive_level_sums(&rules, definition, &monastery.level_records).unwrap();
+        monastery.herd_birth_carries = vec![0; 4];
+        monastery.herd_death_carries = vec![0; 4];
+        monastery.herd_product_carries = vec![
             0;
             rules
                 .herd_species
@@ -1629,9 +1633,9 @@ mod tests {
                 .map(|species| species.products.len())
                 .sum()
         ];
-        holdings.fee_pending = vec![0; goods];
-        holdings.fee_carries.clear();
-        holdings.wage_history = vec![100; 12];
+        monastery.fee_pending = vec![0; goods];
+        monastery.fee_carries.clear();
+        monastery.wage_history = vec![100; 12];
 
         let mut state = EconomyState {
             next_pop_serial: 1,
@@ -1794,7 +1798,7 @@ mod tests {
             state.places[2]
                 .pops
                 .iter()
-                .any(|pop| pop.kind == "monk" && pop.workers > 0)
+                .any(|pop| pop.kind == "clergy" && pop.workers > 0)
         );
 
         let ids = state
@@ -2224,29 +2228,29 @@ mod tests {
             116
         );
 
-        let mut holdings = fixture(&rules);
-        holdings.pops.clear();
-        holdings.buildings.truncate(1);
-        holdings.buildings[0].kind = "holdings".to_owned();
-        holdings.buildings[0].method_levels = vec![
+        let mut monastery = fixture(&rules);
+        monastery.pops.clear();
+        monastery.buildings.truncate(1);
+        monastery.buildings[0].kind = "monastery".to_owned();
+        monastery.buildings[0].method_levels = vec![
             0;
             rules
                 .buildings
                 .iter()
-                .find(|b| b.id == "holdings")
+                .find(|b| b.id == "monastery")
                 .unwrap()
                 .methods
                 .len()
         ];
-        holdings.buildings[0].method_levels[0] = 3;
-        holdings.buildings[0].employment = vec![Employment {
+        monastery.buildings[0].method_levels[0] = 3;
+        monastery.buildings[0].employment = vec![Employment {
             sex_jobs: BTreeMap::new(),
             jobs: std::collections::BTreeMap::new(),
 
             workers: 10,
         }];
-        holdings.buildings[0].stock.fill(0);
-        let view = view_for_place(&rules, holdings);
+        monastery.buildings[0].stock.fill(0);
+        let view = view_for_place(&rules, monastery);
         assert_eq!(view.buildings[0].store_capacity_ml, 38_610_000);
         assert_eq!(view.storage_capacity_ml, 38_610_000);
 

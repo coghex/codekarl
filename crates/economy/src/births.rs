@@ -30,7 +30,7 @@ impl Default for BirthRules {
                 ("peasant".into(), 133),
                 ("labourer".into(), 133),
                 ("noble".into(), 146),
-                ("monk".into(), 1),
+                ("clergy".into(), 1),
             ]),
             default_women_per_man_pm: 1200,
             culture_women_per_man_pm: BTreeMap::from([("norse".into(), 1300)]),
@@ -638,7 +638,7 @@ mod tests {
         assert_eq!(rules.birth_rules.base_pm_year["peasant"], 133);
         assert_eq!(rules.birth_rules.base_pm_year["labourer"], 133);
         assert_eq!(rules.birth_rules.base_pm_year["noble"], 146);
-        assert_eq!(rules.birth_rules.base_pm_year["monk"], 1);
+        assert_eq!(rules.birth_rules.base_pm_year["clergy"], 1);
         assert_eq!(
             rules
                 .birth_rules

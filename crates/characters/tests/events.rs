@@ -132,7 +132,7 @@ impl Populations for Pops {
     fn kind(&self, locator: &PopLocator) -> Option<String> {
         Some(
             match locator.place.as_str() {
-                "m" => "monk",
+                "m" => "clergy",
                 "p" => "peasant",
                 _ => "noble",
             }
@@ -1438,7 +1438,7 @@ fn a_move_runs_precedence_because_the_pop_type_is_an_input() {
     assert_eq!(
         get(&store, 1).grade("ascetic"),
         0,
-        "ascetic needs a monk pop"
+        "ascetic needs a clergy pop"
     );
     assert_eq!(env.lines(1), vec!["c1 lost ascetic.".to_owned()]);
 }
@@ -1487,7 +1487,7 @@ fn a_chance_is_exact_when_an_intermediate_product_is_far_past_128_bits() {
     );
     // A late multiplier the subject's type lacks makes the whole product zero.
     let zero = rules(&format!(
-        "{huge}, {huge}, {huge}, {{ pop_type = {{ monk = 1 }} }}"
+        "{huge}, {huge}, {huge}, {{ pop_type = {{ clergy = 1 }} }}"
     ));
     assert_eq!(chance_ppb(&zero.events[0], &c, &pop).expect("chance"), 0);
     // Late fractions bring a huge intermediate back down to an exact value: 1e36 (three huge multipliers) x 0.001^13 = 0.001.

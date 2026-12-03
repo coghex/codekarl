@@ -224,9 +224,19 @@ local function methods_text(building)
   return table.concat(methods, ", ")
 end
 
+function location.building_title(kind)
+  local entry = glossary.entry(kind)
+  return entry and entry.title or kind
+end
+
+local function building_label(building)
+  local status = building.abandoned and "abandoned " or (building.paused and "paused " or "")
+  return status .. location.building_title(building.kind)
+end
+
 local function building_icon(kind)
-  if kind == "nunnery" then return "holdings" end
-  if kind == "farm" or kind == "holdings" or kind == "storehouse" or kind == "demesne" then return kind end
+  if kind == "nunnery" then return "monastery" end
+  if kind == "farm" or kind == "monastery" or kind == "storehouse" or kind == "demesne" then return kind end
   return nil
 end
 
@@ -244,7 +254,7 @@ local function card_layout(building, width)
   local housing = "housing " .. (building.housing_occupants or 0)
   local housing_left = width - 5 - font.layout(housing).width
   local wage_left = width - 5 - font.layout(wage_text(building)).width
-  local kind = (building.abandoned and "abandoned " or (building.paused and "paused " or "")) .. building.kind
+  local kind = building_label(building)
   while font.layout(kind).width > wage_left - 17 - 4 and utf8.len(kind) > 1 do
     kind = kind:sub(1, utf8.offset(kind, -1) - 1)
   end
@@ -808,7 +818,7 @@ local function building_row(building, _, place_id, building_index)
     local count_width = font.layout(count).width
     local method = #building.methods > 0
     local positions = true
-    local name = (building.abandoned and "abandoned " or (building.paused and "paused " or "")) .. building.kind
+    local name = building_label(building)
     local function needed() return 16 + font.layout(name).width + (method and 13 or 0) + (positions and count_width + 4 or 0) + 4 end
     if needed() > wage_left then positions = false end
     if needed() > wage_left then method = false end
@@ -1119,7 +1129,7 @@ local function buildings_lines(place)
     if index > 1 then
       lines[#lines + 1] = ""
     end
-    lines[#lines + 1] = (building.abandoned and "abandoned " or (building.paused and "paused " or "")) .. building.kind
+    lines[#lines + 1] = building_label(building)
     if building.has_methods then
       local line = "  units: " .. building.units
       if building.free_units > 0 then line = line .. ", free: " .. building.free_units end
@@ -1543,8 +1553,9 @@ local function bar_rows(key, place)
     else
       local highest = item.has_methods and 0 or item.wage
       for _, offer in ipairs(item.offers or {}) do highest = math.max(highest, offer.offer_milli) end
-      row.sort = {kind = item.kind, positions = item.filled, wage = highest}
-      row.filter = {kind = item.kind}
+      local title = location.building_title(item.kind)
+      row.sort = {kind = title, positions = item.filled, wage = highest}
+      row.filter = {kind = title}
     end
     rows[#rows + 1] = row
   end

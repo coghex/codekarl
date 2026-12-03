@@ -3,7 +3,7 @@
 //!
 //! 1. The **economy additions** are scenario data (`economy.toml`); the **safety net** is the `Populations::make_room` hook, which a
 //!    [`Ledger`](crate::Ledger) built [`with_start_safety_net`](crate::Ledger::with_start_safety_net) answers for the start only.
-//! 2. **Where generated living relatives live** is [`CharacterStore::begin_start`]'s rule (`generator::figure`): beside a monk pop, or abroad.
+//! 2. **Where generated living relatives live** is [`CharacterStore::begin_start`]'s rule (`generator::figure`): beside a clergy pop, or abroad.
 //! 3. **Ancestry, oldest first**: the figures and the dead parents are made so that every parent precedes its children (ties by birth, then
 //!    key); a figure dead before the start is made last, so that the strands it holds name characters that exist.
 //! 4. **Households**, the named spouses linked first, then slice 7's `complete_household` for every living figure.

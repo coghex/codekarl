@@ -117,6 +117,21 @@ fn a_language_range_is_read_exactly_in_thousandths() {
 }
 
 #[test]
+fn the_pilot_places_monks_and_nuns_in_the_clergy_pop() {
+    let data = shipped();
+    for (role, sex) in [("monk", Sex::Male), ("nun", Sex::Female)] {
+        let mut members = data
+            .slots
+            .iter()
+            .flat_map(|slot| &slot.members)
+            .filter(|member| member.role == role)
+            .peekable();
+        assert!(members.peek().is_some(), "the pilot has {role} roles");
+        assert!(members.all(|member| member.pop == PopKind::Clergy.key() && member.sex == sex));
+    }
+}
+
+#[test]
 fn the_two_new_roles_are_in_the_registry_and_in_the_shipped_slots() {
     assert_eq!(ROLES.len(), 29);
     let data = shipped();
@@ -290,12 +305,12 @@ fn the_places_and_pops_of_the_figures_and_slots_are_joined_to_the_scenarios() {
     ));
     let no_monks: Vec<_> = all
         .iter()
-        .filter(|(_, kind, _)| kind != "monk")
+        .filter(|(_, kind, _)| kind != "clergy")
         .cloned()
         .collect();
     assert!(matches!(
         data.check_pops(&no_monks),
-        Err(FigureError::Pop { kind, .. }) if kind == "monk"
+        Err(FigureError::Pop { kind, .. }) if kind == "clergy"
     ));
 }
 

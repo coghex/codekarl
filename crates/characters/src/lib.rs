@@ -979,8 +979,8 @@ pub(crate) struct StartMode {
     /// Generated pasts and the simulated lives of living figures stop at this day (the end of 752): the burn-in runs every later year
     /// once, for everyone. `None` in play, where a past runs to the day it is made.
     pub(crate) past_until: Option<GameTime>,
-    /// Generated living relatives of a character in a monk pop live outside it (§3 step 2), or abroad.
-    pub(crate) relatives_beside_monks: bool,
+    /// Generated living relatives of a character in a clergy pop live outside it (§3 step 2), or abroad.
+    pub(crate) relatives_beside_clergy: bool,
     /// The traits a real figure is never given (CK-370 §1), by identifier: a trait change that would cross the list is not made, so no effect
     /// of it follows and no line records it.
     pub(crate) excluded: BTreeMap<u64, Vec<(String, u8)>>,
@@ -1367,12 +1367,12 @@ impl CharacterStore {
         )
     }
     /// Begin the 768 start (CK-370 §3): generated pasts and the simulated lives of living figures stop at `past_until` (the end of 752), and
-    /// the generated living relatives of a character in a monk pop live outside the monk pop (or abroad). Not saved. Call
+    /// the generated living relatives of a character in a clergy pop live outside the clergy pop (or abroad). Not saved. Call
     /// [`end_start`](Self::end_start) when the start is done, whether it succeeded or not.
     pub fn begin_start(&mut self, past_until: GameTime) {
         self.start = StartMode {
             past_until: Some(past_until),
-            relatives_beside_monks: true,
+            relatives_beside_clergy: true,
             ..StartMode::default()
         };
     }

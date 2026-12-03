@@ -745,9 +745,9 @@ impl CharacterStore {
                 &BTreeSet::new(),
             )?;
             languages::set_tongue(world, &mut record)?;
-            // A parent in a monk pop is a cleric who has a child: the clergy weights, straight or bisexual only (CK-369 §2).
+            // A parent in a clergy pop is a cleric who has a child: the clergy weights, straight or bisexual only (CK-369 §2).
             if lifecycle.connections.loaded
-                && world.populations.kind(&identity.pop).as_deref() == Some("monk")
+                && world.populations.kind(&identity.pop).as_deref() == Some("clergy")
             {
                 record.ties.orientation = draw_orientation(
                     &Context {
@@ -760,7 +760,7 @@ impl CharacterStore {
                     },
                     id,
                     [None, None],
-                    Clergy::MonkWithChildren,
+                    Clergy::WithChildren,
                 )?;
             }
             made.push(record);
@@ -785,9 +785,9 @@ impl CharacterStore {
             father.spouses.push(mother.id);
             mother.spouses.push(father.id);
         }
-        // At the 768 start the home of a generated parent of a character in a monk pop is resolved **before** any mortality (CK-370 §2, §3 step
+        // At the 768 start the home of a generated parent of a character in a clergy pop is resolved **before** any mortality (CK-370 §2, §3 step
         // 2): where the whole culture is off the map the parent is an abroad record, with no pop and no death roll at all; otherwise it is rolled
-        // as every ancestor is, and one who lives is placed beside the monk pop.
+        // as every ancestor is, and one who lives is placed beside the clergy pop.
         let home = self.relative_home(world, &identity.pop)?;
         if home == Some(Home::Abroad) {
             for record in &mut made {
@@ -961,14 +961,14 @@ impl CharacterStore {
             fixed.apply(&mut child);
             languages::fix_languages(world, &mut child, fixed)?;
         }
-        // Orientation: the clergy weights in a monk pop, and a cleric with children draws only straight or bisexual.
+        // Orientation: the clergy weights in a clergy pop, and a cleric with children draws only straight or bisexual.
         if world.lifecycle.connections.loaded
-            && world.populations.kind(&request.pop).as_deref() == Some("monk")
+            && world.populations.kind(&request.pop).as_deref() == Some("clergy")
         {
             let clergy = if request.has_children {
-                Clergy::MonkWithChildren
+                Clergy::WithChildren
             } else {
-                Clergy::Monk
+                Clergy::Member
             };
             child.ties.orientation = draw_orientation(
                 &ctx,

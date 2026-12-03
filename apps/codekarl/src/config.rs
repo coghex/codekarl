@@ -169,11 +169,12 @@ struct File {
     lua: BTreeMap<VmName, Vm>,
 }
 
-/// The debug layer's persisted settings.
+/// The persisted settings on the development tab.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DebugSettings {
     pub(crate) level: u32,
     pub(crate) rate: &'static str,
+    pub(crate) show_proposed_glossary_entries: bool,
 }
 
 impl Default for DebugSettings {
@@ -181,6 +182,7 @@ impl Default for DebugSettings {
         Self {
             level: 0,
             rate: "frames",
+            show_proposed_glossary_entries: false,
         }
     }
 }
@@ -190,6 +192,7 @@ impl Default for DebugSettings {
 struct DebugFields {
     level: Option<toml::Value>,
     rate: Option<String>,
+    show_proposed_glossary_entries: Option<toml::Value>,
 }
 
 #[derive(Debug, Default)]
@@ -1411,6 +1414,7 @@ pub(crate) struct SettingsOverrides {
     pub(crate) frame_vsync: Option<bool>,
     pub(crate) debug_level: Option<u32>,
     pub(crate) debug_rate: Option<&'static str>,
+    pub(crate) show_proposed_glossary_entries: Option<bool>,
     pub(crate) bindings: BTreeMap<String, Vec<String>>,
 }
 
@@ -1874,7 +1878,21 @@ fn parse_debug(path: &Path, fields: &DebugFields) -> Result<DebugSettings, Strin
             ));
         }
     };
-    Ok(DebugSettings { level, rate })
+    let show_proposed_glossary_entries = match fields.show_proposed_glossary_entries.as_ref() {
+        None => false,
+        Some(toml::Value::Boolean(enabled)) => *enabled,
+        Some(value) => {
+            return Err(format!(
+                "{}: [debug]: show_proposed_glossary_entries = {value} is not accepted: use true or false",
+                path.display()
+            ));
+        }
+    };
+    Ok(DebugSettings {
+        level,
+        rate,
+        show_proposed_glossary_entries,
+    })
 }
 
 fn checked_dimension(path: &Path, name: &str, value: u32, minimum: u32) -> Result<u32, String> {
@@ -2146,8 +2164,19 @@ fn load_debug_settings(path: &Path, value: &toml::Value, config: &mut Config) {
                     path.display()
                 )),
             },
+            "show_proposed_glossary_entries" => {
+                if let Some(enabled) = entry.as_bool() {
+                    config.debug.show_proposed_glossary_entries = enabled;
+                    config.settings_overrides.show_proposed_glossary_entries = Some(enabled);
+                } else {
+                    config.settings_warnings.push(format!(
+                        "{}: [debug] {key} = {entry} is not accepted: use true or false; ignoring it",
+                        path.display()
+                    ));
+                }
+            }
             _ => config.settings_warnings.push(format!(
-                "{}: [debug] unknown key `{key}`; accepted keys are level and rate",
+                "{}: [debug] unknown key `{key}`; accepted keys are level, rate and show_proposed_glossary_entries",
                 path.display()
             )),
         }
@@ -2587,8 +2616,15 @@ mod tests {
                 .debug,
             DebugSettings {
                 level: 1,
-                rate: "updates"
+                rate: "updates",
+                ..DebugSettings::default()
             }
+        );
+        assert!(
+            parse_config("[debug]\nshow_proposed_glossary_entries = true\n")
+                .unwrap()
+                .debug
+                .show_proposed_glossary_entries
         );
         for (invalid, key) in [
             ("[debug]\nlevel = 2\n", "level"),
@@ -2596,6 +2632,10 @@ mod tests {
             ("[debug]\nlevel = 0.5\n", "level"),
             ("[debug]\nrate = 'seconds'\n", "rate"),
             ("[debug]\nextra = true\n", "extra"),
+            (
+                "[debug]\nshow_proposed_glossary_entries = 'true'\n",
+                "show_proposed_glossary_entries",
+            ),
         ] {
             let error = parse_config(invalid).expect_err("invalid debug settings are refused");
             assert!(error.contains(key), "{error}");
@@ -2617,14 +2657,16 @@ mod tests {
             config.settings_base_debug,
             DebugSettings {
                 level: 1,
-                rate: "frames"
+                rate: "frames",
+                ..DebugSettings::default()
             }
         );
         assert_eq!(
             config.debug,
             DebugSettings {
                 level: 1,
-                rate: "updates"
+                rate: "updates",
+                ..DebugSettings::default()
             }
         );
         assert_eq!(config.settings_overrides.debug_level, None);
@@ -2647,6 +2689,10 @@ mod tests {
             ("level = 0.5", "level"),
             ("rate = 1", "rate"),
             ("rate = 'seconds'", "rate"),
+            (
+                "show_proposed_glossary_entries = 1",
+                "show_proposed_glossary_entries",
+            ),
         ] {
             let invalid = crate::testing::Dir::new();
             let config_path = invalid.0.join("config.toml");

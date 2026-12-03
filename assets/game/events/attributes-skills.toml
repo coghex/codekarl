@@ -44,7 +44,7 @@ thresholds = [2, 4, 7, 11, 16, 22]    # TUNE
 [craft_rise]
 # yearly, while the character holds the craft: chance = rise x skill / 15 of one grade up (at most SSS)
 rise = 0.05
-skills = { poet = "oratory", harper = "oratory", wit = "oratory", judge = "scholarship", genealogist = "scholarship", scribe = "scholarship", latinist = "scholarship", physician = "medicine", master_smith = "craftsmanship", builder = "craftsmanship", navigator = "seamanship", horse_breeder = "horsemanship", huntsman = "horsemanship", herdsman = "husbandry", merchant = "administration" }
+skills = { poet = "oratory", harper = "oratory", jester = "oratory", judge = "scholarship", genealogist = "scholarship", scribe = "scholarship", latinist = "scholarship", physician = "medicine", master_smith = "craftsmanship", builder = "craftsmanship", navigator = "seamanship", horse_breeder = "horsemanship", huntsman = "horsemanship", herdsman = "husbandry", merchant = "administration" }
 
 # ======== Precedence (r117): skills, stats, humours and virtues outrank attributes and traits ========
 # An attribute whose conditions fail is removed that day, with a log line ("{name} fell from the ascetic life"). Checked whenever a
@@ -52,7 +52,7 @@ skills = { poet = "oratory", harper = "oratory", wit = "oratory", judge = "schol
 # are the exception (mind-traits-r2, r123): they have no value conditions and are lifted only by events.
 [keep_while.ascetic]
 virtue_min = { gluttony_temperance = 0, lust_chastity = 0 }   # an ascetic whose gluttony or lust passes 0 falls (char_gen)
-pop_type = ["monk"]
+pop_type = ["clergy"]
 
 [keep_while.cele_de]
 has = ["ascetic"]
@@ -93,8 +93,8 @@ decay_used = 0.04
 decay_unused = 0.20
 use_spread = 0.4        # a character's own use of each skill strays from its pop type's profile: x normal(1, 0.4), floored 0, capped 1
 
-# use profiles by pop type and sex: how much of each year goes to each skill (0..1). Game pop types: char_gen's farmer is peasant and
-# labourer, its clergy is monk.
+# use profiles by pop type and sex: how much of each year goes to each skill (0..1). The farmer profile supplies both peasant and
+# labourer use profiles.
 [skills.use.noble.m]
 leadership = 0.6
 martial_prowess = 0.8
@@ -128,13 +128,13 @@ martial_prowess = 0.2
 husbandry = 0.5
 craftsmanship = 0.6
 medicine = 0.1
-[skills.use.monk.m]
+[skills.use.clergy.m]
 theology = 0.9
 scholarship = 0.8
 administration = 0.3
 oratory = 0.3
 medicine = 0.2
-[skills.use.monk.f]
+[skills.use.clergy.f]
 theology = 0.9
 scholarship = 0.5
 medicine = 0.3
@@ -159,8 +159,8 @@ peasant_m = { balanced = 85, martial = 10, church = 5 }
 peasant_f = { balanced = 90, church = 10 }
 labourer_m = { balanced = 85, martial = 10, church = 5 }
 labourer_f = { balanced = 90, church = 10 }
-monk_m = { church = 60, learning = 30, balanced = 10 }
-monk_f = { church = 70, learning = 20, balanced = 10 }
+clergy_m = { church = 60, learning = 30, balanced = 10 }
+clergy_f = { church = 70, learning = 20, balanced = 10 }
 
 [skills.home_education]
 # characters-r8 (r8, r9): skills drift toward the best of the same pop's characters, mostly in childhood; skills only, never
@@ -214,7 +214,7 @@ woodland_fighter = { kind = "deed", graded = true }
 fleet_captain = { kind = "deed", graded = true }
 poet = { kind = "craft", graded = true }
 harper = { kind = "craft", graded = true }
-wit = { kind = "craft", graded = true }
+jester = { kind = "craft", graded = true }
 judge = { kind = "craft", graded = true }
 genealogist = { kind = "craft", graded = true }
 scribe = { kind = "craft", graded = true }

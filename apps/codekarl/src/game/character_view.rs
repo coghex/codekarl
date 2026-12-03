@@ -215,7 +215,7 @@ pub(crate) fn build(
             role_english: role_line(store, inputs.english, inputs.slots, c, &kind),
             place: c.pop.place.clone(),
             slot: c.pop.slot,
-            clergy: kind == "monk" || c.office == Some(Office::HighCleric),
+            clergy: kind == "clergy" || c.office == Some(Office::HighCleric),
             ruler: c.office == Some(Office::Ruler),
             child: age < CHILD_UNDER,
             kind,
@@ -373,7 +373,14 @@ fn role_line(
     if let Some(ruler) = ruler_place(c.father).or_else(|| ruler_place(c.mother)) {
         return format!("{child_word} of the ruler of {ruler}");
     }
-    // 8: the pop's kind.
+    // The pop key is shared by monks and nuns; the role line names the individual.
+    if kind == "clergy" {
+        return match c.sex {
+            Sex::Female => "nun",
+            Sex::Male => "monk",
+        }
+        .to_owned();
+    }
     plain_role(kind)
 }
 

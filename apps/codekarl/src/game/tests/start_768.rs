@@ -818,7 +818,7 @@ fn the_shipped_figures_join_the_scenarios_places_and_pops_before_any_generation(
             .collect()
     };
     assert!(kinds("carraig_aille").contains(&"noble".to_owned()));
-    assert!(kinds("clogher").contains(&"monk".to_owned()));
+    assert!(kinds("clogher").contains(&"clergy".to_owned()));
     // The scenario hash covers both files (they are found by the scenario directory's name): the same files in a directory of that name give
     // the same hash, and changing a byte of either changes it.
     let hash = crate::game::hashes::scenario_hash(&directory).unwrap();
@@ -1112,10 +1112,10 @@ fn a_new_game_of_the_768_scenario_starts_with_its_real_figures_and_families() {
     assert!(
         pops_of(state, "clogher")
             .iter()
-            .any(|p| p.1 == "monk" && p.3 >= 10)
+            .any(|p| p.1 == "clergy" && p.3 >= 10)
     );
     let skellig = pops_of(state, "skellig_michael");
-    let skellig_monks = skellig.iter().find(|p| p.1 == "monk").unwrap();
+    let skellig_monks = skellig.iter().find(|p| p.1 == "clergy").unwrap();
     assert_eq!(
         skellig_monks.3, 12,
         "twelve monks: the economy's start, with no addition"
@@ -1184,7 +1184,7 @@ fn a_new_game_of_the_768_scenario_starts_with_its_real_figures_and_families() {
     // Relatives. Monaincha has no peasant pop: its five monks fill its five heads, its labourer pop holds only the people the research put
     // there, and the monks' surviving generated relatives live at the nearest Mumu peasant pop, Roscrea's.
     let monaincha = pops_of(state, "monaincha");
-    let (monk_slot, ..) = monaincha.iter().find(|p| p.1 == "monk").unwrap();
+    let (monk_slot, ..) = monaincha.iter().find(|p| p.1 == "clergy").unwrap();
     assert_eq!(
         state
             .characters
@@ -1275,7 +1275,7 @@ fn a_new_game_of_the_768_scenario_starts_with_its_real_figures_and_families() {
     let mayo = pops_of(state, "mayo");
     let (mayo_monks, ..) = mayo
         .iter()
-        .find(|p| p.1 == "monk" && p.2 == "northumbrian")
+        .find(|p| p.1 == "clergy" && p.2 == "northumbrian")
         .unwrap();
     let mut abroad = 0;
     for monk in state
@@ -2818,17 +2818,17 @@ fn ck467_accepted_seed_768_reference() {
             (
                 3_661_603,
                 0x282e_7858_5c69_d2d0,
-                2_109_804,
-                0x517b_7d07_06a5_e866,
-                0x5de5_4e91_44ee_b173,
+                2_109_934,
+                0x0545_8b69_31e6_73b1,
+                0xcad6_f8db_040d_00df,
             )
         } else {
             (
-                3_688_991,
-                0x0868_c4fb_0817_2707,
-                2_130_573,
-                0x93a1_c623_08d8_cc3c,
-                0x35ba_9d22_58f6_cef7,
+                3_685_590,
+                0x2efa_6d5f_4319_8017,
+                2_130_366,
+                0xf26d_7ecd_2a35_8831,
+                0x682f_b774_f483_2fa4,
             )
         };
         actuals.push((

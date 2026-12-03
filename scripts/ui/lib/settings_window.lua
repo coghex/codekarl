@@ -15,6 +15,7 @@ local place_names = require("lib.place_names")
 local textfield = require("lib.textfield")
 local fieldedit = require("lib.fieldedit")
 local listbar = require("lib.listbar")
+local tooltip = require("lib.tooltip")
 
 local P = ui.P
 local WHITE = "ui/theme/white.png"
@@ -194,7 +195,11 @@ local function add_defaults(state, page, tab, y)
     on_click = function()
       local setting = tab == "general" and "tooltips" or tab == "bindings" and "bindings"
         or tab == "graphics" and "graphics" or tab == "colours" and "colours" or tab == "development" and "debug" or "map"
+      local proposed_was_visible = tab == "development" and settings.debug().show_proposed_glossary_entries
       settings.reset(setting)
+      if proposed_was_visible and not settings.debug().show_proposed_glossary_entries then
+        pointer.defer(tooltip.refresh)
+      end
       -- The place-name choice is on the general tab too (CK-423): its defaults put it back, and the open views relabel.
       if tab == "general" then
         settings.reset("places")
@@ -490,13 +495,16 @@ end
 
 local DEBUG_LEVEL_CHOICES = {"off", "1"}
 local DEBUG_RATE_CHOICES = {"frames", "updates"}
+local PROPOSED_CHOICES = {"on", "off"}
+local PROPOSED_LABEL = "show proposed glossary entries"
 
--- Lights the choice the layer is in force with, on both rows: what the host reports, not what was last clicked.
+-- Lights the choices the host reports, including changes made outside this page.
 local function show_debug_values(state)
   local values = settings.debug()
   local rows = {
     {state.controls.debug_level, DEBUG_LEVEL_CHOICES, values.level == 0 and "off" or "1"},
     {state.controls.debug_rate, DEBUG_RATE_CHOICES, values.rate},
+    {state.controls.show_proposed, PROPOSED_CHOICES, values.show_proposed_glossary_entries and "on" or "off"},
   }
   for _, row in ipairs(rows) do
     for index, control in ipairs(row[1] or {}) do control:set_selected(row[2][index] == row[3]) end
@@ -525,6 +533,20 @@ local function show_development(state, page)
     group = page.group, owner = page.owner, kind = "window",
     on_choose = function(choice)
       settings.set("debug.rate", choice)
+      show_debug_values(state)
+    end,
+  }
+  local proposed_column = (font.layout(PROPOSED_LABEL).width + 6) * P
+  label_at(page.group, 0, 42 * P, PROPOSED_LABEL, text_colour, proposed_column)
+  state.controls.show_proposed = button.flow{
+    x = proposed_column, y = 40 * P, room = page.room - proposed_column,
+    items = PROPOSED_CHOICES, selected = values.show_proposed_glossary_entries and "on" or "off",
+    group = page.group, owner = page.owner, kind = "window",
+    on_choose = function(choice)
+      local enabled = choice == "on"
+      local changed = settings.debug().show_proposed_glossary_entries ~= enabled
+      settings.set("debug.show_proposed_glossary_entries", enabled)
+      if changed then pointer.defer(tooltip.refresh) end
       show_debug_values(state)
     end,
   }

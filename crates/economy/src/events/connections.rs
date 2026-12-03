@@ -69,7 +69,7 @@ pub struct Orientation {
     pub weights: [u32; 4],
     /// The factor on gay and bisexual for a child of a gay or bisexual parent, in ppb.
     pub parent_boost_ppb: u64,
-    /// The factor on each of [`ORIENTATIONS`] for a character generated in a monk pop (CK-369), in ppb: 1 for a key the file does not name.
+    /// The factor on each of [`ORIENTATIONS`] for a character generated in a clergy pop (CK-369), in ppb: 1 for a key the file does not name.
     pub clergy_ppb: [u64; 4],
 }
 

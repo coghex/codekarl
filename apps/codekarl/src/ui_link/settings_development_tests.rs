@@ -85,16 +85,19 @@ eq(texts(s.controls.debug_level), "off,1")
 eq(lit(s.controls.debug_level), "off", "the level in force is lit: 0 is off")
 eq(texts(s.controls.debug_rate), "frames,updates")
 eq(lit(s.controls.debug_rate), "frames")
+eq(texts(s.controls.show_proposed), "on,off")
+eq(lit(s.controls.show_proposed), "off")
 local labels = {}
 for _, line in ipairs(lines_in(s.page.group)) do labels[line_text(line)] = line end
 expect(labels["debug layer level"] ~= nil, "the label is shown whole, with no two dots")
 expect(labels["rate shown"] ~= nil, "the rate row is labelled")
+expect(labels["show proposed glossary entries"] ~= nil, "the glossary row is labelled in full")
 local column = (math.max(font.layout("debug layer level").width, font.layout("rate shown").width) + 6) * P
 eq(s.controls.debug_level[1].x, column, "the label column is the widest label plus 6")
 eq(s.controls.debug_rate[1].x, column, "both rows share it")
 eq(s.controls.debug_level[1].y, 0, "the level row is at the top")
 eq(s.controls.debug_rate[1].y, 20 * P, "the rate row is 20 below it")
-for _, row in ipairs({s.controls.debug_level, s.controls.debug_rate}) do
+for _, row in ipairs({s.controls.debug_level, s.controls.debug_rate, s.controls.show_proposed}) do
   for _, control in ipairs(row) do
     expect(control.x + control.width <= s.page.room, "no choice passes the content's right edge")
   end

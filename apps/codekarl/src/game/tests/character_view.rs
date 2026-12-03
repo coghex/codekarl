@@ -239,7 +239,7 @@ fn two_pops_of_one_kind_at_a_place_keep_their_own_characters_most_important_firs
 #[test]
 fn a_card_has_the_age_in_whole_years_on_the_views_date_and_the_who_keys() {
     let noble = pop("noble", 0);
-    let monk = pop("monk", 0);
+    let monk = pop("clergy", 0);
     let mut born_today = man(1, &noble);
     born_today.birth = on(754, 10, 9);
     let mut tomorrow = man(2, &noble);
@@ -257,7 +257,7 @@ fn a_card_has_the_age_in_whole_years_on_the_views_date_and_the_who_keys() {
     assert_eq!(card(&view, 2).age, 13);
     assert!(card(&view, 2).child);
     assert_eq!(card(&view, 3).age, 0);
-    // Clergy: a monk pop, or the high_cleric office.
+    // Clergy: a clergy pop, or the high_cleric office.
     assert!(card(&view, 3).clergy && card(&view, 4).clergy);
     assert!(!card(&view, 1).clergy && !card(&view, 5).clergy);
     // Rulers and sex.
@@ -320,7 +320,7 @@ fn role_of(c: Character, others: Vec<Character>) -> String {
 fn the_role_line_follows_the_rules_in_order() {
     let noble = pop("noble", 0);
     let other = pop("noble", 1);
-    let monk = pop("monk", 0);
+    let monk = pop("clergy", 0);
     let peasant = pop("peasant", 0);
     let (here, there) = (place_name(&noble), place_name(&other));
     // 1: a ruler.
@@ -463,6 +463,7 @@ fn the_role_line_follows_the_rules_in_order() {
     assert_eq!(role_of(man(12, &peasant), vec![]), "peasant");
     assert_eq!(role_of(man(12, &noble), vec![]), "noble");
     assert_eq!(role_of(man(12, &monk), vec![]), "monk");
+    assert_eq!(role_of(woman(12, &monk), vec![]), "nun");
     // The first match wins: an office over a slot, a guest's place over being a ruler's child, a slot role over a ruler's child.
     let mut ruler_and_guest = ruler;
     ruler_and_guest.life.slot_key = "court".to_owned();
