@@ -172,11 +172,11 @@ pub trait Ways {
     /// A message when the network cannot be searched.
     fn destinations(&mut self, home: &str, party: &Party) -> Result<Vec<String>, String>;
 
-    /// The places of [`Self::destinations`] that no plan of `party` from `home` is proved unable to reach within `limit_hours` (CK-460):
-    /// a place is left out only when a lower bound on the clipped hours of its two ways, at paces no faster than `fastest` on each mode,
-    /// is over the limit. The noon wait is counted as nothing, so the bound holds whether or not the limit counts it. `None` when the network cannot say, and the look then evaluates every
-    /// place [`Self::destinations`] gives, as it always did; a place left out would have had no plan, so a look's outcome is the same
-    /// either way.
+    /// The places of [`Self::destinations`] a look of `party` from `home` with a limit of `limit_hours` evaluates (CK-478 rule 8, the quick
+    /// first test): a place is left out when the whole seconds the network stores for its round trip, centre to centre and untrimmed, are
+    /// over the limit and a margin at the fastest paces `fastest`. The noon wait is counted as nothing. It is a rule of the game and not a
+    /// bound to be proved: a place left out is not a destination of that look, also where a trimmed way would have fitted. `None` when the
+    /// network has no such test, and the look then evaluates every place [`Self::destinations`] gives.
     ///
     /// # Errors
     /// A message when the network cannot be searched.
@@ -239,9 +239,10 @@ pub trait Ways {
             .map(|journey| journey.hours(Paces::uniform(1000))))
     }
 
-    /// Whether the clipped one-way way from `home` to `other` for a party at walking pace on every mode takes more than `hours` (CK-460:
-    /// the opening reads the nearness of a producer from [`Self::clipped_hours`] and gives a share only to one within a threshold), when
-    /// a lower bound on it says so without making the way. `false` is "not proved", never "within". The default proves nothing.
+    /// Whether the way out from `home` to `other` for a party is left out of the opening's nearness (CK-478 rule 8): the opening reads the
+    /// nearness of a producer from [`Self::clipped_hours`] and gives a share only to one within a threshold `hours`, and a way whose
+    /// stored whole seconds are over that threshold (in seconds, rounded up) and a margin is left out without being trimmed. `false` is "not
+    /// left out". The default leaves nothing out.
     ///
     /// # Errors
     /// A message when the network cannot be searched.

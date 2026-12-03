@@ -19,6 +19,7 @@ sha2 = "0.10"
 flate2 = "1"
 num-bigint = "0.4"
 num-rational = "0.4"
+rayon = "1"
 ck-gpu-metal = { path = "../../crates/gpu-metal", optional = true }
 ck-gpu-vulkan = { path = "../../crates/gpu-vulkan", optional = true }
 ck-characters = { path = "../../crates/characters" }

@@ -1,3 +1,8 @@
+# How far from a home its destinations are, in kilometres of ground distance between places (CK-478; a placeholder the owner sets).
+reach_km = 250
+# The margin of the quick first test, in hours (CK-478 rule 8; a placeholder the owner sets): a look leaves a place out when the stored
+# seconds of its round trip, centre to centre, are over its limit by more than this.
+screen_margin_hours = 6
 climb_thousandths = 20
 wade_thousandths = 250
 ford_thousandths = 500

@@ -10,6 +10,7 @@ mod calendar;
 mod canonical;
 mod clock;
 mod random;
+pub mod route_search;
 mod save;
 mod scheduler;
 mod simulation;

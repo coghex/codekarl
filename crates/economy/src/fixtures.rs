@@ -14,8 +14,9 @@
 use std::{collections::BTreeMap, path::Path};
 
 use super::{
-    CounterBuckets, EconomyState, HerdCapacity, PlaceState, PlaceTrade, PopConsumption,
-    PopGenetics, PopState, Rules, TradeCounters, Vehicle, fuel, pop_target_units,
+    BuildingState, CounterBuckets, EconomyState, Employment, HerdCapacity, PlaceState, PlaceTrade,
+    PopConsumption, PopGenetics, PopState, RecipeState, Rules, TradeCounters, Vehicle,
+    WAGE_HISTORY_MONTHS, fuel, pop_target_units,
 };
 
 pub const PEASANT: usize = 0;
@@ -306,5 +307,57 @@ pub fn world(places: Vec<PlaceState>) -> EconomyState {
         },
         next_pop_serial: 1,
         provisional_opening: false,
+    }
+}
+
+/// A place that makes fish, an opening's producer (CK-478): a farm of one level with a level on the sea method, which no pop works.
+pub fn fishery(rules: &Rules, place: &mut PlaceState) {
+    let definition = rules
+        .buildings
+        .iter()
+        .find(|item| item.id == "farm")
+        .unwrap();
+    let (goods, methods) = (rules.goods.len(), definition.methods.len());
+    let mut method_levels = vec![0; methods];
+    for (index, method) in definition.methods.iter().enumerate() {
+        if method.resource == "sea" {
+            method_levels[index] = 1;
+        }
+    }
+    place.buildings.push(BuildingState {
+        paused_owners: BTreeMap::new(),
+        heir: None,
+        abandoned: false,
+        kind: "farm".to_owned(),
+        levels: 1,
+        units: 1,
+        method_levels,
+        level_records: Vec::new(),
+        herds: Vec::new(),
+        employment: vec![Employment::default(); place.pops.len()],
+        stock: vec![0; goods],
+        storehouse_accounts: None,
+        production_carries: vec![vec![0; goods]; methods],
+        method_suitability: vec![vec![0; goods]; methods],
+        herd_birth_carries: Vec::new(),
+        herd_death_carries: Vec::new(),
+        recipe_state: RecipeState::default(),
+        herd_product_carries: Vec::new(),
+        herd_grazing_sums: Vec::new(),
+        wage_offers: BTreeMap::new(),
+        wage_arrears: BTreeMap::new(),
+        wage_current: BTreeMap::new(),
+        hire_carries: BTreeMap::new(),
+        fee_pending: vec![0; goods],
+        last_made: Vec::new(),
+        fee_carries: Vec::new(),
+        wage_history: vec![0; 12],
+        paid_history: vec![0; WAGE_HISTORY_MONTHS],
+        paid_years: vec![0; WAGE_HISTORY_MONTHS],
+        records_version: 0,
+        planned_move: None,
+    });
+    for pop in &mut place.pops {
+        pop.employment.push(Employment::default());
     }
 }
