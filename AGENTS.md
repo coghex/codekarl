@@ -77,10 +77,11 @@ the backend-neutral crates (`rust.core`) and of the application without a real w
 that open real windows with keyboard and mouse input ignored (`native.window` for Cocoa, `app.native-window` and the presenter's `metal.window-*` groups), the two shipped UI cases (`app.ui-witness`: places list and time bar; skipped as covered when `app.native-window` is selected), each Python test group and the
 chat CI. Economy changes also run `rust.app`, `app.long` and `rust.app-default`. Changes to Rust sources run `unittest-catalog` because it inventories those files.
 **Year-scale tests** (CK-509: a test that steps 365 or more simulated days of the shipped game, a shipped scenario, the economy soak or a fixture it builds)
-are ignored in `rust.app` and `app.long` and run only in `methods.year`, at the milestone full level or when named. A change expected to
-move a yearly reference (a daily trace, a yearly digest or a soak CSV) names `--group methods.year` in its own planned check; a
-batch does not run them.
-**Optional** groups run only when named, except `methods.year` and `travel.scale`, which also run at the full milestone level: the scale runs, the GLFW focus cases (`glfw.window-focus`) and the Vulkan GPU and
+are ignored in `rust.app` and `app.long` and belong to `methods.year`. **`methods.year` and `travel.scale` are owner-only** (CK-513): no level, planned
+check or batch runs them, and an agent never runs a test of either in any form (the group, a test by name, a witness, or a capture or
+regeneration of a yearly reference) unless the owner asks for it specifically; reviewers do not ask for them. A change expected to move a
+yearly reference (a daily trace, a yearly digest or a soak CSV) reports which one and why, and leaves it as it is.
+**Optional** groups run only when named: the two owner-only groups above, the scale runs, the GLFW focus cases (`glfw.window-focus`) and the Vulkan GPU and
 window groups (`glfw.window`, `vulkan.gpu`, `vulkan.window`, `render2d.vulkan-window` and `vulkan.app`). Docs and editor files are
 claimed by the doctor group.
 
@@ -102,13 +103,13 @@ compile-only.
   without a change set), and `--plan` prints the plan and runs nothing. A planned run names itself
   `recipe planned` and builds in its own `target/ck-full/<n>` slot. The batch manager runs this same
   planned selection with `--batch` under the CI lock and binds its plan and log to the batch receipt.
-- With no flag the **full** level runs every group once. It sets `CK_REQUIRE_FULL_SPEC=1` for the
+- With no flag the **full** level runs every group once, except the optional ones (the owner-only `methods.year` and `travel.scale` among them). It sets `CK_REQUIRE_FULL_SPEC=1` for the
   all-features Rust groups, so the Metal case must run (a skip or an unavailable GPU fails), and it
   builds in its own `target/ck-full/<n>` slot. At milestone completion, the manager runs this level
   once on a clean accepted copy and keeps its log. If no submissions are pending, use the existing
   empty-batch refusal and run this check directly; do not create an empty batch.
-- `--quick` runs fmt, ruff and ShellCheck (the record hook); `--fast` runs the full level's groups except
-  `methods.year` and `travel.scale`, without the build slot and without `CK_REQUIRE_FULL_SPEC`.
+- `--quick` runs fmt, ruff and ShellCheck (the record hook); `--fast` runs the full level's groups
+  without the build slot and without `CK_REQUIRE_FULL_SPEC`.
 
 A manual run holds no project lock; only batch validation holds `ci.lock`. Exit status: 0 pass, 1
 failure, 2 a refused command line, 75 when a step outlived the 45-minute watchdog (an infrastructure

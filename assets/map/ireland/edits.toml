@@ -2048,6 +2048,15 @@ region = { box = [51.56544, 51.568, -9.70302, -9.6985] }
 where = { terrain = ["sea"] }
 
 [[edit]]
+id = "island-inishmurray"
+area = "Inis Muirígh (Inishmurray), Co. Sligo: the island's land cells"
+reason = "the derivation made the island marsh, below one farming level, while the real island has about 90 ha of grass and fields and was farmed into the 20th century (owner, 2026-11-29: \"we need to make the island like it is in real life\")"
+confidence = "high on the site and land use, medium on the extent"
+paint = "pasture"
+region = { circle = [54.4318, -8.661, 0.8] }
+where = { terrain = ["marsh"] }
+
+[[edit]]
 id = "island-inchbofin"
 area = "Inis Bó Finne, Lough Ree: the one cell containing the monastery"
 reason = "the island is below the map's resolution and the derivation made its cell lake; the monastery of 768 stands on it (owner, 2026-11-06: \"Make the islands land\"; owner r178)"

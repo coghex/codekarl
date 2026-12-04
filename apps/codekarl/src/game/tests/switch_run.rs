@@ -419,7 +419,7 @@ pub(super) fn table(run: &Run) -> String {
 }
 
 #[test]
-#[ignore = "year-scale: steps ten shipped years; it runs in the named methods.year group and the milestone full check"]
+#[ignore = "year-scale: steps ten shipped years; it runs only in the methods.year group, and only when the owner asks for it"]
 fn app_long_the_shipped_economy_runs_ten_years_with_levels_that_switch_without_an_error() {
     let run = run_shipped(10);
     let text = table(&run);
@@ -685,7 +685,7 @@ fn settled(before: &Seen, after: &Seen, month: (u16, u8)) -> Result<bool, String
 }
 
 #[test]
-#[ignore = "ten simulated years of the shipped game take several minutes; they run in the named methods.year group"]
+#[ignore = "ten simulated years of the shipped game take several minutes; they run only in the methods.year group, and only when the owner asks for it"]
 fn the_shipped_game_runs_ten_years_without_an_error() {
     // The game as it runs: its scheduler with the characters, from its first noon on 9 October 768 through the noon of 9 October
     // 778. Every tick returns no error, every move carries its lock, and no level moves twice in a calendar year.

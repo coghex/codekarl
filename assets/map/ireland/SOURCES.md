@@ -1005,3 +1005,14 @@ for byte.
 | `fertility.png` | `8f3668572e300164029186c666a5089486992607395910451af03ed5740b7666` |
 | `edits.toml` | `9f76a3c757f50faad1e3e3ae851fdb3a368e3ef8993525b0c9953e4ad9c3d22d` |
 | `edits.applied` | `b525ae0c08c46be5505a9c6755a1276d166ab2f0659d71ef789975d081ea29d8` |
+
+### CK-488 Inishmurray pasture
+
+The `island-inishmurray` edit paints the island's five existing marsh cells as pasture. The map pipeline applied that single edit to the accepted terrain and regenerated its derived layers. The terrain and fertility pixels changed only at those five cells; elevation, the land mask and climate pixels did not change. The generated roads file was refreshed against the new terrain hash without changing its network.
+
+| File | SHA-256 |
+|---|---|
+| `terrain.png` | `fb162d7cad7be6f26f94d4e7405297f9baa52b19952457df3c8d55aff181e0c7` |
+| `fertility.png` | `4ee3308175e2e638fd240f41a98615e1ffe2797ce7a89a22f799b42cd0f435f4` |
+| `edits.toml` | `9ac4af3a16074dfc49520d4c6434a9e46eb3b77fa7cfebb8707a6561d95e6b43` |
+| `edits.applied` | `de443fce9c9e30e43b0e27982660586cc67c499d349d9b7243f4262e4ea94af2` |

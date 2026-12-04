@@ -46,6 +46,8 @@ UNITTEST_STEPS = (
     "unittest-bootstrap",
     "unittest-lease",
 )
+# CK-513: the groups only the owner asks for, by name; no level runs them.
+OWNER_ONLY_STEPS = ("travel.scale", "methods.year")
 RUST_STEPS = (
     "rust.core",
     "rust.app",
@@ -343,7 +345,7 @@ class Levels(CheckFixture):
                 *(
                     name
                     for name in RUST_STEPS
-                    if name not in (*VULKAN_OPTIONAL_STEPS, "travel.scale", "methods.year")
+                    if name not in (*VULKAN_OPTIONAL_STEPS, *OWNER_ONLY_STEPS)
                 ),
                 *UNITTEST_STEPS,
                 "mypy",
@@ -360,15 +362,20 @@ class Levels(CheckFixture):
                 "doctor.graphics",
                 "clippy",
                 "doc",
-                *(name for name in RUST_STEPS if name not in VULKAN_OPTIONAL_STEPS),
+                *(
+                    name
+                    for name in RUST_STEPS
+                    if name not in (*VULKAN_OPTIONAL_STEPS, *OWNER_ONLY_STEPS)
+                ),
                 *UNITTEST_STEPS,
                 "mypy",
                 "chat-ci",
             ],
         )
         by_name = {step.name: step for step in check.STEPS}
-        # The Vulkan GPU and window groups are in no level: optional, run only when named, exactly as `metal.scale` is.
-        for name in VULKAN_OPTIONAL_STEPS:
+        # The Vulkan GPU and window groups are in no level: optional, run only when named, exactly as `metal.scale` is. So are the
+        # two owner-only groups (CK-513): the full level no longer runs them.
+        for name in (*VULKAN_OPTIONAL_STEPS, *OWNER_ONLY_STEPS):
             self.assertEqual((by_name[name].category, by_name[name].levels), ("optional", ()), name)
         self.assertEqual(by_name["fmt"].commands(), [["cargo", "fmt", "--all", "--", "--check"]])
         self.assertEqual(

@@ -36,6 +36,23 @@ SCRIPT.loader.exec_module(generator)
 
 
 class WeatherGenerationTests(unittest.TestCase):
+    def test_inishmurray_edit_paints_only_its_five_marsh_cells(self) -> None:
+        document = tomllib.loads((MAP / "edits.toml").read_text(encoding="utf-8"))
+        edit = next(item for item in document["edit"] if item["id"] == "island-inishmurray")
+        self.assertEqual(edit["paint"], "pasture")
+        self.assertEqual(edit["where"], {"terrain": ["marsh"]})
+        self.assertEqual(edit["region"]["circle"], [54.4318, -8.661, 0.8])
+        cells = [(297, 258), (298, 258), (296, 259), (297, 259), (298, 259)]
+        state = edits.State(MAP)
+        current = state.terrain.copy()
+        for x, y in cells:
+            self.assertEqual(current[y, x], edits.NAMES.index("pasture"))
+            state.terrain[y, x] = edits.NAMES.index("marsh")
+        self.assertEqual(edits.apply_edit(state, edit), 5)
+        np.testing.assert_array_equal(state.terrain, current)
+        with Image.open(MAP / "fertility.png") as image:
+            self.assertEqual([image.getpixel(cell) for cell in cells], [136] * 5)
+
     def test_tables_reproduce_committed_data_and_single_rounding_witnesses(self) -> None:
         text = (ROOT / "assets/game/weather.toml").read_text()
         self.assertEqual(generator.generate(), text)

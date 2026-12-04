@@ -799,12 +799,11 @@ class Planner(unittest.TestCase):
 
 
 class TravelScaleGroup(unittest.TestCase):
-    def test_exhaustive_travel_is_named_or_full_but_not_planned(self) -> None:
+    def test_exhaustive_travel_is_owner_only_named_never_planned_or_in_a_level(self) -> None:
         group = next(step for step in check.STEPS if step.name == "travel.scale")
-        self.assertEqual(
-            (group.category, group.needs, group.levels), ("optional", "plain", check.FULL)
-        )
-        self.assertIn("travel.scale", check.select("full"))
+        # CK-513: no level runs it; it runs only when the owner asks for it, by name.
+        self.assertEqual((group.category, group.needs, group.levels), ("optional", "plain", ()))
+        self.assertNotIn("travel.scale", check.select("full"))
         self.assertNotIn("travel.scale", check.select("fast"))
         ordinary = check.plan(check.STEPS, ["apps/codekarl/src/game/travel.rs"])
         choice = next(choice for choice in ordinary.choices if choice.step.name == "travel.scale")
@@ -1614,15 +1613,27 @@ class CrateOwnedWindowGroups(unittest.TestCase):
         self.assertEqual((witness.category, witness.levels), ("affected", ()))
 
 
-class MethodsYearGroup(unittest.TestCase):
-    """CK-408: the long shipped-year look is named and runs at the milestone full level."""
+class OwnerOnlyGroups(unittest.TestCase):
+    """CK-513: `methods.year` and `travel.scale` run only when the owner asks for them by name."""
 
-    def test_year_witness_is_full_and_named_but_not_changed(self) -> None:
+    def test_the_full_level_excludes_both_owner_only_groups_and_keeps_the_ordinary_scale_fixtures(
+        self,
+    ) -> None:
+        full = check.select("full")
+        for name in ("methods.year", "travel.scale"):
+            self.assertNotIn(name, full)
+            self.assertNotIn(name, check.select("fast"))
+        # `render2d.core` holds the headless `scale_pure` fixtures: ordinary tests, not owner-only.
+        self.assertIn("render2d.core", full)
+
+
+class MethodsYearGroup(unittest.TestCase):
+    """CK-408, CK-513: the long shipped-year look is owner-only: named, in no level."""
+
+    def test_year_witness_is_owner_only_named_but_not_changed_or_in_a_level(self) -> None:
         step = next(item for item in check.STEPS if item.name == "methods.year")
-        self.assertEqual(
-            (step.category, step.needs, step.levels), ("optional", "plain", check.FULL)
-        )
-        self.assertIn(step.name, check.select("full"))
+        self.assertEqual((step.category, step.needs, step.levels), ("optional", "plain", ()))
+        self.assertNotIn(step.name, check.select("full"))
         self.assertNotIn(step.name, check.select("fast"))
         self.assertNotIn(
             step.name,
@@ -4458,7 +4469,7 @@ class Command(unittest.TestCase):
             mock.patch.object(check, "changed_paths", return_value=["crates/window/src/lib.rs"]),
             mock.patch.dict(os.environ, env or {}),
             mock.patch("sys.stderr", errors),
-            mock.patch("builtins.print"),
+            mock.patch("builtins.print") as printed,
         ):
             # Batch validation runs this suite with the CI lock descriptor exported, and a planned check
             # refuses that environment: a test gets it only when it sets it on purpose.
@@ -4468,6 +4479,7 @@ class Command(unittest.TestCase):
                 code = check.main()
             except SystemExit as error:
                 code = int(error.code) if isinstance(error.code, int) else 1
+        self.shown = "\n".join(str(call.args[0]) for call in printed.call_args_list if call.args)
         return code, errors.getvalue(), started
 
     def test_01_the_plain_levels_are_unchanged(self) -> None:
@@ -4504,6 +4516,17 @@ class Command(unittest.TestCase):
     def test_04_plan_prints_and_runs_nothing(self) -> None:
         code, _, started = self.run_main(["--changed", "--plan"])
         self.assertEqual((code, started), (0, []))
+
+    def test_04b_plan_prints_an_owner_only_group_as_selected_when_named_and_runs_nothing(
+        self,
+    ) -> None:
+        """CK-513: naming `methods.year` or `travel.scale` selects it; no level does."""
+        for name in ("methods.year", "travel.scale"):
+            code, _, started = self.run_main(["--plan", "--group", name])
+            self.assertEqual((code, started), (0, []), name)
+            self.assertRegex(self.shown, rf"plan: run\s+{re.escape(name)} ")
+            other = "travel.scale" if name == "methods.year" else "methods.year"
+            self.assertRegex(self.shown, rf"plan: skip {re.escape(other)} ")
 
     def test_05_refusals(self) -> None:
         for arguments, message in (

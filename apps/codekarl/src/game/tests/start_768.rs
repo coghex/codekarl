@@ -623,7 +623,7 @@ fn economy_digest(economy: &EconomyState) -> u64 {
 }
 
 #[test]
-#[ignore = "year-scale: steps a shipped year; it runs in the named methods.year group and the milestone full check"]
+#[ignore = "year-scale: steps a shipped year; it runs only in the methods.year group, and only when the owner asks for it"]
 fn app_long_a_year_of_the_shipped_game_with_seeded_herds_and_levels_that_switch() {
     use std::fmt::Write as _;
 
@@ -2820,7 +2820,7 @@ fn ck467_accepted_seed_768_reference() {
                 0x282e_7858_5c69_d2d0,
                 2_109_934,
                 0x0545_8b69_31e6_73b1,
-                0xcad6_f8db_040d_00df,
+                0x16f9_3884_2957_2c73,
             )
         } else {
             (
@@ -2828,7 +2828,7 @@ fn ck467_accepted_seed_768_reference() {
                 0x2efa_6d5f_4319_8017,
                 2_130_366,
                 0xf26d_7ecd_2a35_8831,
-                0x682f_b774_f483_2fa4,
+                0x32b5_ec44_d1cd_8026,
             )
         };
         actuals.push((

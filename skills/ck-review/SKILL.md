@@ -39,7 +39,10 @@ recovery and whether the workflow can be followed.
 
 Do not edit the capture or checkpoint. If execution is needed, use a disposable
 clone with its `.ck-hub` marker set to the real hub. Recheck manifest digest and
-capture fingerprint before recording a verdict.
+capture fingerprint before recording a verdict. Never request, or ask the author to run, a test of
+`methods.year` or `travel.scale` (the owner-only groups, CK-513) in any form: a reviewer runs one only
+when the owner asks for it specifically. A yearly reference the change is expected to move is reported by
+the author and left unchanged.
 
 Use `ck review submission ID --verdict approved|changes-requested --report FILE`
 to store the exact immutable receipt and report. Spec and batch reviews use the

@@ -1493,7 +1493,7 @@ STEPS = [
     ),
     Step(
         "travel.scale",
-        FULL,
+        (),
         lambda: [
             cargo_test(
                 ["-p", "codekarl", "--test", "travel_scale"],
@@ -1501,7 +1501,8 @@ STEPS = [
             )
         ],
         category="optional",
-        description="Exhaustive Ireland travel reachability from every place, for milestone full checks or explicit runs.",
+        description="Exhaustive Ireland travel reachability from every place. Owner-only (CK-513): it runs only when the owner asks for "
+        "it specifically, with `--group travel.scale`; no level runs it.",
         paths=(
             "apps/codekarl/tests/travel_scale.rs",
             "apps/codekarl/src/game/travel.rs",
@@ -1511,7 +1512,7 @@ STEPS = [
     ),
     Step(
         "methods.year",
-        FULL,
+        (),
         lambda: [
             [
                 "cargo",
@@ -1531,12 +1532,13 @@ STEPS = [
         "a shipped scenario, the economy soak or a fixture it builds. The shipped Ireland year's monthly production-method "
         "look, ten years of the shipped game with levels that switch (CK-409), the soak's years and herds, the authored "
         "islands' ten years, the shipped scenario's year in the economy, the game and the seeded opening, and the fixture "
-        "years (five switching years saved and loaded, the daily weather year, the stretches year). It runs at the "
-        "milestone full level or when named: `--group methods.year` adds it to a planned check, and no planned check or "
-        "batch runs it otherwise.",
+        "years (five switching years saved and loaded, the daily weather year, the stretches year). Owner-only "
+        "(CK-513): it runs only when the owner asks for it specifically, with `--group methods.year`; no level, planned "
+        "check or batch runs it.",
         paths=("apps/codekarl/src/game/setup.rs", "crates/economy/"),
     ),
-    # CK-130: each optional scale group owns one crate. Both stay outside every level and run only when named.
+    # CK-130: each optional scale group owns one crate. Both stay outside every level and run only when named, as `methods.year` and
+    # `travel.scale` do (CK-513: owner-only).
     Step(
         "metal.scale",
         (),

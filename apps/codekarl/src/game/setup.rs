@@ -5131,7 +5131,7 @@ mod stretch_save_tests {
     }
 
     #[test]
-    #[ignore = "year-scale: steps a fixture year twice; it runs in the named methods.year group and the milestone full check"]
+    #[ignore = "year-scale: steps a fixture year twice; it runs only in the methods.year group, and only when the owner asks for it"]
     fn adding_daily_weather_keeps_a_year_of_economy_identical() {
         let dir = crate::testing::Dir::new();
         let (_, prepared) = fixture(&dir.0);
@@ -5198,7 +5198,7 @@ mod stretch_save_tests {
     }
 
     #[test]
-    #[ignore = "year-scale: steps a fixture year; it runs in the named methods.year group and the milestone full check"]
+    #[ignore = "year-scale: steps a fixture year; it runs only in the methods.year group, and only when the owner asks for it"]
     fn fixture_stretches_remain_unchanged_through_the_real_daily_and_monthly_systems() {
         let dir = crate::testing::Dir::new();
         let (_, prepared) = fixture(&dir.0);
@@ -5347,7 +5347,7 @@ mod stretch_save_tests {
 
     /// Replay the authored start with the real characters and weather in the islands and their observed recruitment sources.
     #[test]
-    #[ignore = "year-scale: steps ten shipped years; it runs in the named methods.year group and the milestone full check"]
+    #[ignore = "year-scale: steps ten shipped years; it runs only in the methods.year group, and only when the owner asks for it"]
     #[expect(
         clippy::too_many_lines,
         reason = "The fixture keeps its real game setup, the reduced scheduler and all monthly observations together."
@@ -6985,7 +6985,7 @@ mod stretch_save_tests {
     }
 
     #[test]
-    #[ignore = "the full shipped-year witness runs in the named methods.year group and milestone full check"]
+    #[ignore = "the full shipped-year witness runs only in the methods.year group, and only when the owner asks for it"]
     fn shipped_yearly_monthly_looks_report_passing_moves() {
         let dir = crate::testing::Dir::new();
         let mut game = shipped_start(&dir.0, None);
@@ -7383,7 +7383,7 @@ mod switch_replay_tests {
     }
 
     #[test]
-    #[ignore = "year-scale: steps five years of a ringfort fixture; it runs in the named methods.year group and the milestone full check"]
+    #[ignore = "year-scale: steps five years of a ringfort fixture; it runs only in the methods.year group, and only when the owner asks for it"]
     #[expect(
         clippy::too_many_lines,
         reason = "One replay is saved at each named point, loaded both ways and compared tick by tick."

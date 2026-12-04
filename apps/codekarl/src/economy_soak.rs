@@ -1432,7 +1432,7 @@ mod tests {
     /// The soak's own inputs for the shipped scenario, as `run` makes them: the start, the map's fertility, shelter and nearby
     /// places, and the first noon the soak runs on.
     #[test]
-    #[ignore = "year-scale: steps a year or more of the shipped scenario; it runs in the named methods.year group and the milestone full check"]
+    #[ignore = "year-scale: steps a year or more of the shipped scenario; it runs only in the methods.year group, and only when the owner asks for it"]
     fn a_year_of_the_shipped_scenario_follows_its_seeded_opening() {
         let scenario = PathBuf::from(DEFAULT_SCENARIO).canonicalize().unwrap();
         let assets = scenario.parent().and_then(Path::parent).unwrap();
@@ -1502,7 +1502,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "year-scale: steps the shipped scenario's year twice; it runs in the named methods.year group and the milestone full check"]
+    #[ignore = "year-scale: steps the shipped scenario's year twice; it runs only in the methods.year group, and only when the owner asks for it"]
     #[expect(
         clippy::too_many_lines,
         reason = "One scenario checks reproducibility and CSV contents together"
@@ -1622,7 +1622,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "year-scale: steps ten soak years; it runs in the named methods.year group and the milestone full check"]
+    #[ignore = "year-scale: steps ten soak years; it runs only in the methods.year group, and only when the owner asks for it"]
     fn ten_year_soak_reports_the_surviving_herds() {
         let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
         let mut rules = Rules::load(assets.join("game/economy.toml")).unwrap();
@@ -1718,4 +1718,43 @@ mod tests {
             assert!(current.iter().any(|count| *count > 0), "{row}");
         }
     }
+}
+
+#[test]
+fn inishmurray_loaded_opening_places_a_land_method() {
+    let directory = PathBuf::from(DEFAULT_SCENARIO);
+    let assets = directory.parent().unwrap().parent().unwrap();
+    let map = ck_map::load_scenario(&directory).unwrap();
+    let rules = Rules::load(assets.join("game/economy.toml")).unwrap();
+    let (state, _) =
+        crate::game::economy::starting_economy_seeded(assets, &directory, &map, 768).unwrap();
+    let place = state.places.iter().find(|p| p.id == "inishmurray").unwrap();
+    let mut has_land_level = false;
+    for building in &place.buildings {
+        let definition = rules
+            .buildings
+            .iter()
+            .find(|d| d.id == building.kind)
+            .unwrap();
+        let roster = definition
+            .methods
+            .iter()
+            .zip(&building.method_levels)
+            .filter(|(_, count)| **count > 0)
+            .map(|(method, count)| (&method.id, *count, &method.resource))
+            .collect::<Vec<_>>();
+        eprintln!("Inishmurray {}: {roster:?}", building.kind);
+        has_land_level |=
+            definition
+                .methods
+                .iter()
+                .zip(&building.method_levels)
+                .any(|(method, count)| {
+                    *count > 0 && (method.resource == "usable_land" || method.herding.is_some())
+                });
+    }
+    assert!(
+        has_land_level,
+        "the loaded opening must choose a land method"
+    );
 }
