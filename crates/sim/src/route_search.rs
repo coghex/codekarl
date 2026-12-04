@@ -964,7 +964,6 @@ mod tests {
     fn the_land_leg_hours_of_the_widest_fords_at_the_highest_rate_do_not_fit() {
         use crate::travel::{LandMeasure, TravelRules, land_leg_hours};
         let rules = TravelRules {
-            reach_km: 0,
             screen_margin_hours: 0,
             climb_thousandths: 20,
             ground: BTreeMap::new(),

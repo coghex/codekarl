@@ -600,11 +600,14 @@ fn looks_report(
     rules.expedition.looks = true;
     let travel = std::fs::read_to_string(assets.join("game/travel.toml"))
         .map_err(|error| format!("travel.toml: {error}"))?;
+    let travel = ck_sim::travel::TravelRules::parse(&travel)?;
+    let reach = crate::game::trade_ways::Reach::of(&travel, &rules);
     let network = std::sync::Arc::new(TradeNetwork {
         scenario: map.clone(),
-        rules: ck_sim::travel::TravelRules::parse(&travel)?,
+        rules: travel,
         neighbours: tables.trade_by_place.clone(),
         radius_m: rules.expedition.visit_radius_m,
+        reach,
     });
     let watch = crate::game::trade_ways::SearchWatch::default();
     let mut ways = NetworkWays::new(network, Some(std::sync::Arc::clone(&watch))).eager();

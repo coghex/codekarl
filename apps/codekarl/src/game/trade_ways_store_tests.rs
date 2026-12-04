@@ -11,7 +11,7 @@ use ck_sim::Canonical;
 use ck_sim::travel::{TravelRules, WayState};
 use num_rational::BigRational;
 
-use super::{NetworkWays, SearchWatch, TradeNetwork};
+use super::{NetworkWays, Reach, SearchWatch, TradeNetwork};
 use crate::game::travel::TransitionGraph;
 
 fn root() -> std::path::PathBuf {
@@ -36,12 +36,19 @@ fn shipped() -> (ck_map::Scenario, TravelRules, BTreeMap<u64, WayState>) {
     load("assets/scenarios/ireland-768")
 }
 
-fn network(scenario: ck_map::Scenario, rules: TravelRules) -> Arc<TradeNetwork> {
+/// The distance the cases that do not set one work with, in kilometres: far enough for every pair of the shipped scenario's cases.
+const WIDE_KM: u64 = 250;
+
+fn network(scenario: ck_map::Scenario, rules: TravelRules, reach_km: u64) -> Arc<TradeNetwork> {
+    // The cases that use this read the store's distance and the quick first test one at a time: a top speed no limit's distance can fail to
+    // cover keeps a look's first filter (CK-487 rule 4) out of the way. The cases of that filter work the distance out from the rules.
+    let reach = Reach::fixed(u64::MAX / 4, 2000, Some(reach_km * 1000));
     Arc::new(TradeNetwork {
         scenario,
         rules,
         neighbours: BTreeMap::new(),
         radius_m: 2000,
+        reach,
     })
 }
 
@@ -50,9 +57,19 @@ fn ways_of(
     rules: &TravelRules,
     states: &BTreeMap<u64, WayState>,
 ) -> (NetworkWays, SearchWatch) {
+    ways_reaching(scenario, rules, states, WIDE_KM)
+}
+
+/// The routes of a network whose store's distance is `reach_km` kilometres.
+fn ways_reaching(
+    scenario: &ck_map::Scenario,
+    rules: &TravelRules,
+    states: &BTreeMap<u64, WayState>,
+    reach_km: u64,
+) -> (NetworkWays, SearchWatch) {
     let watch = SearchWatch::default();
     let mut ways = NetworkWays::new(
-        network(scenario.clone(), rules.clone()),
+        network(scenario.clone(), rules.clone(), reach_km),
         Some(Arc::clone(&watch)),
     );
     ways.begin(states.clone()).unwrap();
@@ -470,11 +487,6 @@ fn a_place_with_no_trader_when_the_store_was_prepared_is_answered_from_the_store
 #[test]
 fn a_place_just_inside_the_reach_is_a_destination_and_one_just_outside_is_not() {
     let (scenario, rules, states) = shipped();
-    let reach_for = |km: u64| {
-        let mut rules = rules.clone();
-        rules.reach_km = km;
-        rules
-    };
     // The distances the game measures between places, from tara.
     let around = crate::game::setup::nearby_places(&scenario, 1_000_000);
     let from_tara = &around["tara"];
@@ -484,8 +496,8 @@ fn a_place_just_inside_the_reach_is_a_destination_and_one_just_outside_is_not() 
         .expect("a place a little over 30 km from tara, not a whole number of km");
     let km = u64::from(inside.distance_m).div_ceil(1000);
     // The same distance, one kilometre short, leaves it out.
-    let (mut near, _) = ways_of(&scenario, &reach_for(km), &states);
-    let (mut short, _) = ways_of(&scenario, &reach_for(km - 1), &states);
+    let (mut near, _) = ways_reaching(&scenario, &rules, &states, km);
+    let (mut short, _) = ways_reaching(&scenario, &rules, &states, km - 1);
     let cart = party("cart");
     let in_reach = near.destinations("tara", &cart).unwrap();
     let out_of_reach = short.destinations("tara", &cart).unwrap();
@@ -581,9 +593,7 @@ fn a_small_neighbourhood_gets_the_routes_a_search_of_the_whole_network_gives_and
     let key = ("currach".to_owned(), false, Modes::BOTH.usual_paces());
     let (mut checked, mut fewer) = (0_u64, 0_u64);
     for reach_km in [25, 40, 60] {
-        let mut rules = rules.clone();
-        rules.reach_km = reach_km;
-        let (mut ways, _) = ways_of(&scenario, &rules, &states);
+        let (mut ways, _) = ways_reaching(&scenario, &rules, &states, reach_km);
         let graph = ways.graph(&key, &cart).unwrap();
         for (home, node) in ways.places.clone() {
             let near = ways.neighbourhood(&home).to_vec();
@@ -629,9 +639,7 @@ fn a_small_neighbourhood_gets_the_routes_a_search_of_the_whole_network_gives_and
 fn a_place_inside_the_reach_whose_quickest_way_runs_outside_the_circle_gets_that_way() {
     let (scenario, rules, states) = shipped();
     let around = crate::game::setup::nearby_places(&scenario, 2_000_000);
-    let mut full_rules = rules.clone();
-    full_rules.reach_km = 2_000;
-    let (mut full, _) = ways_of(&scenario, &full_rules, &states);
+    let (mut full, _) = ways_reaching(&scenario, &rules, &states, 2_000);
     let mut found = Vec::new();
     'search: for profile in ["cart", "currach", "barge"] {
         let key = (profile.to_owned(), false, Modes::BOTH.usual_paces());
@@ -665,9 +673,7 @@ fn a_place_inside_the_reach_whose_quickest_way_runs_outside_the_circle_gets_that
         "no pair of the shipped network has a quickest way that runs farther from home than the place does"
     );
     for (profile, home, other, km) in found {
-        let mut rules = rules.clone();
-        rules.reach_km = km;
-        let (mut ways, _) = ways_of(&scenario, &rules, &states);
+        let (mut ways, _) = ways_reaching(&scenario, &rules, &states, km);
         let key = (profile.to_owned(), false, Modes::BOTH.usual_paces());
         let graph = ways.graph(&key, &party(profile)).unwrap();
         let node = ways.node(&home).unwrap();
@@ -941,9 +947,7 @@ fn a_goods_donor_beyond_the_reach_gives_nothing_and_one_inside_it_gives_as_the_o
     );
     assert!(metres % 1000 != 0);
     let opened = |reach_km: u64| {
-        let mut rules = rules.clone();
-        rules.reach_km = reach_km;
-        let (mut ways, _) = ways_of(&scenario, &rules, &states);
+        let (mut ways, _) = ways_reaching(&scenario, &rules, &states, reach_km);
         fish_given_to_tara_by_clonmacnoise(&mut ways)
     };
     let unlimited = opened(1000);
@@ -971,10 +975,9 @@ fn a_goods_donor_beyond_the_reach_gives_nothing_and_one_inside_it_gives_as_the_o
 #[test]
 #[ignore = "evidence: every pair beyond the reach trimmed for every kind, in a release build"]
 fn evidence_pairs_beyond_the_reach_whose_trimmed_round_trip_fits_a_shipped_limit() {
-    let (scenario, mut rules, states) = shipped();
-    let shipped_reach = rules.reach_km;
-    rules.reach_km = 2_000;
-    let (mut ways, _) = ways_of(&scenario, &rules, &states);
+    let (scenario, rules, states) = shipped();
+    let shipped_reach = WIDE_KM;
+    let (mut ways, _) = ways_reaching(&scenario, &rules, &states, 2_000);
     ways.prepare().unwrap();
     let around = crate::game::setup::nearby_places(&scenario, 2_000_000);
     let fastest = ck_economy::Paces {
@@ -1141,7 +1144,7 @@ fn evidence_what_a_trim_takes_off_a_round_trip_and_the_places_the_quick_test_lea
     }
     println!(
         "EVIDENCE margin: {pairs_seen} ordered pairs inside {} km; the most a trim takes off a round trip's stored hours at pace 1000: {:?}",
-        rules.reach_km,
+        WIDE_KM,
         most.map(|(hours, pair)| (format!("{:.3}", num_traits_f64(&hours)), pair)),
     );
     for margin in [6_u64, 0] {
@@ -1593,6 +1596,25 @@ fn a_producer_joined_on_the_way_out_and_not_back_gives_goods_in_the_opening_and_
         both_ways,
         "the opening gives the goods it gives where the network joins both ways: the nearness reads the way out alone"
     );
+    // CK-487: the same producer beyond the store's distance gives nothing, a way out alone or not.
+    let around = crate::game::setup::nearby_places(&scenario, 1_000_000);
+    let metres = around["tara"]
+        .iter()
+        .find(|place| place.id == "clonmacnoise")
+        .expect("clonmacnoise")
+        .distance_m;
+    let (mut beyond, _) = ways_reaching(&scenario, &rules, &states, u64::from(metres / 1000));
+    let tara = beyond.node("tara").unwrap();
+    for (party, key) in beyond.kinds() {
+        let graph = beyond.graph(&key, &party).unwrap();
+        let cut = graph.cut_into(tara);
+        beyond.graphs.insert(key, Arc::new(cut));
+    }
+    assert_eq!(
+        fish_given_to_tara_by_clonmacnoise(&mut beyond).0,
+        0,
+        "beyond the store's distance the producer gives nothing"
+    );
 }
 
 /// Review 2: `TravelRules::parse` admits a tide of six thousand million thousand-hours, which the exact search can hold as an exact fraction. The
@@ -1795,4 +1817,341 @@ fn the_quick_first_test_reads_a_stored_round_trip_over_a_u64_of_seconds_to_the_h
             limit + margin
         );
     }
+}
+
+// ---- CK-487: the neighbourhood's distance, worked out from the travel limits ----
+
+/// The shipped travel rules with every speed cut to a hundredth (at least 1), so that a limit of some hours reaches a few kilometres and the
+/// fixture's places, under four kilometres apart, lie on either side of it.
+fn slow(rules: &TravelRules) -> TravelRules {
+    let mut slow = rules.clone();
+    for profile in slow.profiles.values_mut() {
+        let scale = |speed: u64| (speed / 100).max(1);
+        profile.path = profile.path.map(|speeds| speeds.map(scale));
+        profile.road = profile.road.map(|speeds| speeds.map(scale));
+        profile.river = profile.river.map(scale);
+        profile.lough = profile.lough.map(scale);
+        profile.sea = profile.sea.map(scale);
+    }
+    slow
+}
+
+/// The routes of the fixture over rules whose neighbourhood distance is worked out from `economy` as the game works it out.
+fn ways_for(
+    scenario: &ck_map::Scenario,
+    travel: &TravelRules,
+    economy: &ck_economy::Rules,
+    states: &BTreeMap<u64, WayState>,
+) -> (NetworkWays, SearchWatch) {
+    let watch = SearchWatch::default();
+    let network = Arc::new(TradeNetwork {
+        scenario: scenario.clone(),
+        rules: travel.clone(),
+        neighbours: BTreeMap::new(),
+        radius_m: 2000,
+        reach: Reach::of(travel, economy),
+    });
+    let mut ways = NetworkWays::new(network, Some(Arc::clone(&watch)));
+    ways.begin(states.clone()).unwrap();
+    (ways, watch)
+}
+
+fn names(near: &[(String, u64)]) -> Vec<&str> {
+    let mut names: Vec<&str> = near.iter().map(|(name, _)| name.as_str()).collect();
+    names.sort_unstable();
+    names
+}
+
+/// The distances of a legal huge limit (CK-487 review 1): a limit that passes the rules' validation, as large as a TOML integer can be, must
+/// not panic in a checked build or wrap in an unchecked one (the rules' validation asks only that a limit is positive). The product with 999 (`18 465 209 282 992 545 x 999` is above `u64::MAX`) and the
+/// doubled radius are worked in wide numbers, and the distance is brought back to 64 bits once, saturating.
+#[test]
+fn a_huge_legal_limit_gives_a_saturated_distance_and_no_overflow() {
+    let (_, rules, _) = fixture();
+    let mut economy = ck_economy::fixtures::shipped();
+    let reviewed = 18_465_209_282_992_545_u64;
+    assert!(
+        u128::from(reviewed) * 999 > u128::from(u64::MAX),
+        "the review's example overflows 64 bits"
+    );
+    for limit in [reviewed, u64::MAX / 2, u64::MAX] {
+        economy.expedition.limit_hours.clear();
+        economy
+            .expedition
+            .limit_hours
+            .insert("peasant".to_owned(), limit);
+        let reach = Reach::of(&rules, &economy);
+        assert_eq!(reach.limit_m(limit), u64::MAX, "{limit}: saturated");
+        assert_eq!(
+            reach.store_m(),
+            Some(u64::MAX),
+            "{limit}: the store's distance"
+        );
+    }
+    // A radius as large as a 64-bit number is doubled in wide numbers, not before the saturating addition.
+    economy.expedition.visit_radius_m = u64::MAX;
+    economy
+        .expedition
+        .limit_hours
+        .insert("peasant".to_owned(), 1);
+    let reach = Reach::of(&rules, &economy);
+    assert_eq!(reach.limit_m(1), u64::MAX);
+    assert_eq!(reach.store_m(), Some(u64::MAX));
+    // The shipped distances are unchanged.
+    let shipped = Reach::of(&rules, &ck_economy::fixtures::shipped());
+    assert_eq!(shipped.limit_m(48), 72_640);
+    assert_eq!(shipped.store_m(), Some(209_920));
+}
+
+/// Rule 2, 3 and 5 on the shipped rules: the top speed is a road of the top level at the fastest land pace (2 200 x 1 300 / 1 000), the
+/// distance of a limit is out and back at it between the two visiting radii, and the store's is the greatest of the limits' and the
+/// opening's.
+#[test]
+fn the_distances_are_worked_out_from_the_shipped_limits_and_speeds() {
+    let (_, rules, _) = fixture();
+    let economy = ck_economy::fixtures::shipped();
+    let reach = Reach::of(&rules, &economy);
+    assert_eq!(reach.top_speed_mh, 2_860);
+    assert_eq!(
+        reach.limit_m(48),
+        72_640,
+        "ceil(48 x 2 860 / 2) + 2 x 2 000"
+    );
+    assert_eq!(reach.limit_m(144), 209_920);
+    let opening = &economy.expedition.opening;
+    // The opening's: a producer whose way out takes at most `999 x limit / reach_pm` hours at pace 1 000, whose top speed is 2 200.
+    let nearness = (999_u64 * 144 * 2_200).div_ceil(opening.reach_pm) + 2 * 2_000;
+    assert_eq!(
+        reach.store_m(),
+        Some(reach.limit_m(144).max(nearness)),
+        "the store's distance"
+    );
+    assert_eq!(reach.store_m(), Some(209_920));
+    // Rules with no limit have no distance.
+    let mut none = economy.clone();
+    none.expedition.limit_hours.clear();
+    assert_eq!(Reach::of(&rules, &none).store_m(), None);
+    // The top speed follows the speeds and the paces of the rules: a river faster than a road is the top, and water has its own pace.
+    let mut quick = rules.clone();
+    quick.profiles.get_mut("currach").unwrap().river = Some(4_000);
+    assert_eq!(quick.top_speed_mh(1_300, 1_000), 4_000);
+    assert_eq!(quick.top_speed_mh(1_300, 2_000), 8_000);
+    assert_eq!(
+        quick.top_speed_mh(1_001, 1_000),
+        4_000,
+        "rounded up: 2 202.2 is under it"
+    );
+    assert_eq!(rules.top_speed_mh(1_001, 1), 2_203, "rounded up: 2 202.2");
+}
+
+/// Rules that give the key `reach_km` are refused, naming it (rule 1).
+#[test]
+fn rules_that_set_the_neighbourhoods_distance_are_refused() {
+    let shipped = std::fs::read_to_string(root().join("assets/game/travel.toml")).unwrap();
+    assert!(TravelRules::parse(&shipped).is_ok());
+    assert!(
+        !shipped.contains("reach_km"),
+        "the shipped rules do not set it"
+    );
+    let problem = TravelRules::parse(&format!("reach_km = 250\n{shipped}")).unwrap_err();
+    assert!(problem.contains("reach_km"), "{problem}");
+}
+
+/// Rules 4, 5, 6 and 7, on the fixture with two kinds of pop of different limits (peasant 1 hour, clergy 2): the store holds the places
+/// inside the longer limit's distance of a home; a look of the longer limit is given what lies inside that distance and one of the
+/// shorter limit what lies inside its own, a place one metre inside a limit's distance is given and one a metre outside is not; no way is
+/// trimmed for a place the distance leaves out; and a limit raised gives the place just outside, with nothing else changed.
+#[test]
+fn a_look_is_given_the_places_inside_its_limits_distance_and_the_store_holds_those_inside_the_longest()
+ {
+    let (scenario, rules, states) = fixture();
+    // The quick first test is out of the way (a margin far over every way here): the distance is what is under test.
+    let mut travel = rules;
+    travel.screen_margin_hours = 10_000;
+    let economy = |radius: u64, peasant: u64, clergy: u64| {
+        let mut economy = ck_economy::fixtures::rules_with(&["covered_wagon", "currach"]);
+        economy.expedition.visit_radius_m = radius;
+        economy.expedition.limit_hours.clear();
+        economy
+            .expedition
+            .limit_hours
+            .insert("peasant".to_owned(), peasant);
+        economy
+            .expedition
+            .limit_hours
+            .insert("clergy".to_owned(), clergy);
+        economy
+    };
+    let fastest = ck_economy::Paces {
+        land: 1300,
+        water: 1000,
+    };
+    let currach = party("currach");
+    // The ground distances from `a`: c and e 949 m, d 1 424, tide 2 848, isle 2 849, shore 3 323, b 3 797. With a visiting radius of 1 metre
+    // a limit of 1 hour reaches 1 432 m and one of 2 hours 2 862 m (the top speed is 2 860).
+    let (mut ways, watch) = ways_for(&scenario, &travel, &economy(1, 1, 2), &states);
+    assert_eq!(ways.network.reach.limit_m(1), 1_432);
+    assert_eq!(ways.network.reach.limit_m(2), 2_862);
+    assert_eq!(ways.network.reach.store_m(), Some(2_862));
+    assert_eq!(
+        names(ways.neighbourhood("a")),
+        ["c", "d", "e", "isle", "tide"],
+        "the store holds what lies inside the longest limit's distance, shore and b are beyond it"
+    );
+    let given = |ways: &mut NetworkWays, limit| {
+        let mut places = ways
+            .candidates("a", &currach, fastest, limit)
+            .unwrap()
+            .expect("a screen");
+        places.sort();
+        places
+    };
+    assert_eq!(
+        given(&mut ways, 1),
+        ["c", "d", "e"],
+        "a look of 1 hour is given what lies inside 1 432 m (d, at 1 424, is just inside)"
+    );
+    assert_eq!(
+        given(&mut ways, 2),
+        ["c", "d", "e", "isle", "tide"],
+        "a look of 2 hours is given what lies inside 2 862 m (isle, at 2 849)"
+    );
+    assert_eq!(
+        counts(&watch).clips,
+        0,
+        "no way is trimmed for the first filter"
+    );
+    assert_eq!(ways.store().trims(), 0);
+    // A metre either side: a radius of 709 m makes a limit of 1 hour reach 2 848 m, the tide's own distance, and isle (2 849) is a metre outside.
+    let (mut ways, _) = ways_for(&scenario, &travel, &economy(709, 1, 1), &states);
+    assert_eq!(ways.network.reach.limit_m(1), 2_848);
+    assert_eq!(
+        given(&mut ways, 1),
+        ["c", "d", "e", "tide"],
+        "the tide, exactly at the distance, is given and isle, a metre beyond it, is not"
+    );
+    // It follows the rules: the limit raised, with nothing else changed, gives the place just outside.
+    let (mut ways, _) = ways_for(&scenario, &travel, &economy(709, 2, 2), &states);
+    assert_eq!(
+        given(&mut ways, 2),
+        ["b", "c", "d", "e", "isle", "shore", "tide"],
+        "isle, shore and b are inside the raised limit's distance (4 278 m)"
+    );
+}
+
+/// The opening's fleets (rule 5, rule 7): a noble's barge is given when a barge alone reaches another place **within the store's distance**
+/// of its home and comes back. On the fixture the barge alone reaches only `e` from `a` (949 m): with the distance a little under it the
+/// noble of `a`, on the mainland, is given its cart and no boat, and with a limit raised so that `e` is inside it, the barge.
+#[test]
+fn a_noble_is_given_a_barge_only_when_a_place_a_barge_alone_reaches_is_inside_the_store_distance() {
+    let (scenario, rules, states) = fixture();
+    let travel = slow(&rules);
+    let fleet = |limit: u64| {
+        let mut economy = ck_economy::fixtures::rules();
+        economy.expedition.looks = true;
+        economy.expedition.visit_radius_m = 300;
+        economy.expedition.limit_hours.clear();
+        economy
+            .expedition
+            .limit_hours
+            .insert("noble".to_owned(), limit);
+        let (mut ways, _) = ways_for(&scenario, &travel, &economy, &states);
+        let mut home = ck_economy::fixtures::place(&economy, 3);
+        "a".clone_into(&mut home.id);
+        home.pops[0].kind = "noble".to_owned();
+        let mut state = ck_economy::fixtures::world(vec![home]);
+        let start = ck_sim::GameTime::from_date(ck_sim::Date {
+            year: 768,
+            month: 3,
+            day: 10,
+            hour: 6,
+        })
+        .unwrap()
+        .hours();
+        ck_economy::run_opening(&economy, &mut state, start, 42, &mut ways, &mut ()).unwrap();
+        let store = ways.network.reach.store_m().unwrap();
+        let fleet: Vec<String> = state.places[0]
+            .trade
+            .vehicles
+            .iter()
+            .filter(|vehicle| vehicle.pop == 0)
+            .map(|vehicle| economy.vehicles[vehicle.kind as usize].id.clone())
+            .collect();
+        (store, fleet)
+    };
+    // The top speed of the slowed rules is 29 m an hour (2 200 x 1 300 / 1 000 / 100, rounded up): the distance of a limit of 1 hour is
+    // 15 + 600 = 615 m, under `e`'s 949; of 40 hours 580 + 600 = 1 180 m.
+    let (store, short) = fleet(1);
+    assert!(store < 949, "e is beyond the store's distance: {store} m");
+    assert_eq!(
+        short,
+        ["ox_cart"],
+        "a barge alone reaches no place inside it: no boat on the mainland"
+    );
+    let (store, long) = fleet(40);
+    assert!(store >= 949, "e is inside the store's distance: {store} m");
+    assert_eq!(long, ["ox_cart", "simple_barge"], "the barge");
+}
+
+/// Rules with no limit (rule 5): no distance, empty neighbourhoods, an empty store and nothing refused; no look and no opening goods ask
+/// for a limit that is not there, and the fleets find no barge landing.
+#[test]
+fn rules_with_no_travel_limit_have_empty_neighbourhoods_and_an_empty_store() {
+    let (scenario, rules, states) = fixture();
+    let mut economy = ck_economy::fixtures::rules();
+    economy.expedition.looks = true;
+    economy.expedition.limit_hours.clear();
+    let (mut ways, _) = ways_for(&scenario, &rules, &economy, &states);
+    assert_eq!(ways.network.reach.store_m(), None);
+    ways.prepare().unwrap();
+    for key in ways.store().usual_keys() {
+        assert_eq!(
+            ways.store().usual(&key).unwrap().settled(),
+            0,
+            "{key:?}: no usual route is worked"
+        );
+    }
+    let cart = party("cart");
+    let barge = party("barge");
+    for (home, _) in ways.places.clone() {
+        assert!(ways.neighbourhood(&home).is_empty(), "{home}");
+        for party in [&cart, &barge] {
+            assert!(
+                ways.destinations(&home, party).unwrap().is_empty(),
+                "{home}"
+            );
+        }
+        assert_eq!(
+            ways.candidates(&home, &cart, ck_economy::Paces::uniform(1000), 48)
+                .unwrap(),
+            Some(Vec::new())
+        );
+    }
+    // The opening runs, gives no goods by nearness, and its noble of `a` (from which a barge alone would reach `e`) is given no barge.
+    assert_eq!(fish_given(&mut ways, &economy, "b", "shore").0, 0);
+    let mut home = ck_economy::fixtures::place(&economy, 3);
+    "a".clone_into(&mut home.id);
+    home.pops[0].kind = "noble".to_owned();
+    let mut state = ck_economy::fixtures::world(vec![home]);
+    let start = ck_sim::GameTime::from_date(ck_sim::Date {
+        year: 768,
+        month: 3,
+        day: 10,
+        hour: 6,
+    })
+    .unwrap()
+    .hours();
+    ck_economy::run_opening(&economy, &mut state, start, 42, &mut ways, &mut ()).unwrap();
+    let fleet: Vec<&str> = state.places[0]
+        .trade
+        .vehicles
+        .iter()
+        .filter(|vehicle| vehicle.pop == 0)
+        .map(|vehicle| economy.vehicles[vehicle.kind as usize].id.as_str())
+        .collect();
+    assert_eq!(
+        fleet,
+        ["ox_cart"],
+        "no barge landing: no boat on the mainland"
+    );
 }

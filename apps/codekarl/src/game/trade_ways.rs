@@ -5,9 +5,10 @@
 //! chosen by a search over whole-number times that goes on until the route of every place of the home's neighbourhood is final, the
 //! homes are worked side by side on every core, and a route is trimmed to the visiting radius once, the first time it is asked for.
 //!
-//! **The neighbourhood** (CK-478 rule 4) is a rule of the game: the places within `reach_km` of a home by the ground distance the game
-//! measures between two places, the same in both directions. A place beyond it is not a destination of that home, for a look and for the
-//! opening's nearness alike; within it every reader's own test decides from the trimmed route's hours.
+//! **The neighbourhood** (CK-478 rule 4) is a rule of the game: the places within the store's distance of a home by the ground distance
+//! the game measures between two places, the same in both directions. The distance is worked out from the travel limits and the top speed
+//! the rules allow ([`Reach`], CK-487), not set. A place beyond it is not a destination of that home, for a look and for the opening's
+//! nearness alike; within it every reader's own test decides from the trimmed route's hours.
 //!
 //! The routes are kept while no stretch's state changes and dropped when one does (CK-465 rule 5; CK-478 rule 6); a temporary route is
 //! the caller's until it is given up. The planners, which measure the ways and the water once for a profile, are kept for the game.
@@ -35,6 +36,83 @@ pub(crate) struct TradeNetwork {
     pub(crate) neighbours: BTreeMap<String, Vec<NearbyPlace>>,
     /// The visiting radius, in metres (r155).
     pub(crate) radius_m: u64,
+    /// How far a limit reaches, worked out from the rules (CK-487).
+    pub(crate) reach: Reach,
+}
+
+/// How far a home's destinations are (CK-487): worked out from the travel limits and the top speed the rules allow, and the first, cheap
+/// filter; the time checks follow it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Reach {
+    /// The top speed, in whole metres an hour, rounded up (rule 2): flat open ground at the fastest paces, whatever can make travel
+    /// faster counted at its most favourable.
+    pub(crate) top_speed_mh: u64,
+    /// The visiting radius, in metres.
+    radius_m: u64,
+    /// The store's distance in metres (rule 5), the same for every home, or `None` when no kind of pop has a limit: then no home has a
+    /// neighbourhood.
+    store_m: Option<u64>,
+}
+
+impl Reach {
+    /// The distances the rules give (CK-487 rules 2, 3 and 5).
+    pub(crate) fn of(travel: &TravelRules, economy: &ck_economy::Rules) -> Self {
+        let paces = ck_economy::fastest_paces(economy);
+        let top_speed_mh = travel.top_speed_mh(paces.land, paces.water);
+        // The opening's nearness reads the way at pace 1000 on every mode.
+        let opening_speed_mh = travel.top_speed_mh(1000, 1000);
+        let radius_m = economy.expedition.visit_radius_m;
+        let mut reach = Self {
+            top_speed_mh,
+            radius_m,
+            store_m: None,
+        };
+        let opening = &economy.expedition.opening;
+        reach.store_m = economy
+            .expedition
+            .limit_hours
+            .values()
+            .map(|limit| {
+                // The opening gives a share to a producer whose way out takes at most `999 x limit / reach_pm` hours at pace 1000. A legal
+                // limit may be as large as a whole number of hours can be, so the product and the doubled radius are worked in wide
+                // numbers and only the final distance is brought back to 64 bits, saturating there.
+                let nearness = u128::from(*limit)
+                    .saturating_mul(999)
+                    .saturating_mul(u128::from(opening_speed_mh))
+                    .div_ceil(u128::from(opening.reach_pm.max(1)))
+                    .saturating_add(2 * u128::from(radius_m));
+                reach
+                    .limit_m(*limit)
+                    .max(u64::try_from(nearness).unwrap_or(u64::MAX))
+            })
+            .max();
+        reach
+    }
+
+    /// How far a limit of `limit_hours` reaches (rule 3): out and back at the top speed in a straight line, between the two visiting radii:
+    /// `ceil(limit x top speed / 2) + 2 x visiting radius`.
+    pub(crate) fn limit_m(&self, limit_hours: u64) -> u64 {
+        let out_and_back = u128::from(limit_hours) * u128::from(self.top_speed_mh);
+        // Both terms fit 128 bits whatever the limit (a product of two 64-bit numbers, half of it, and twice a 64-bit radius), so the sum is
+        // exact and is brought back to 64 bits only once, saturating.
+        let wide = out_and_back.div_ceil(2) + 2 * u128::from(self.radius_m);
+        u64::try_from(wide).unwrap_or(u64::MAX)
+    }
+
+    /// The store's distance (rule 5), `None` when no kind of pop has a limit.
+    pub(crate) fn store_m(&self) -> Option<u64> {
+        self.store_m
+    }
+
+    /// A reach of a given store distance and top speed, for the cases that hold the rules' own aside.
+    #[cfg(test)]
+    pub(crate) fn fixed(top_speed_mh: u64, radius_m: u64, store_m: Option<u64>) -> Self {
+        Self {
+            top_speed_mh,
+            radius_m,
+            store_m,
+        }
+    }
 }
 
 /// What the routes cost, for the evidence (CK-478).
@@ -214,8 +292,10 @@ pub(crate) struct NetworkWays {
     measured: Option<Arc<Vec<LandWay>>>,
     /// The places of the network and their nodes, in the network's order.
     places: Vec<(String, u64)>,
-    /// The neighbourhood of each place: the places within `reach_km` of it, as the network nodes (CK-478 rule 4).
+    /// The neighbourhood of each place: the places within the store's distance of it, as the network nodes (CK-478 rule 4, CK-487 rule 5).
     near: BTreeMap<String, Vec<(String, u64)>>,
+    /// The ground distance in metres from each place to each place of its neighbourhood, the first filter of a look (CK-487 rule 4).
+    near_m: BTreeMap<(String, String), u32>,
     /// The places the network reaches from each home for each kind and back, which does not change with the stretches' states.
     reached: BTreeMap<(String, Key), Vec<String>>,
     /// Where the searches are tallied, for the evidence's harness and the cases; the game gives none and keeps no counts.
@@ -240,11 +320,20 @@ impl NetworkWays {
             .iter()
             .map(|(name, node)| (name.as_str(), *node))
             .collect();
-        let reach_m =
-            u32::try_from(network.rules.reach_km.saturating_mul(1000)).unwrap_or(u32::MAX);
-        let near = super::setup::nearby_places(&network.scenario, reach_m)
+        // The same distance for every home; with no limit there is none, and no home has a neighbourhood (CK-487 rule 5).
+        let reach_m = network
+            .reach
+            .store_m()
+            .map(|metres| u32::try_from(metres).unwrap_or(u32::MAX));
+        let mut near_m = BTreeMap::new();
+        let near = reach_m
+            .map(|reach_m| super::setup::nearby_places(&network.scenario, reach_m))
+            .unwrap_or_default()
             .into_iter()
             .map(|(home, around)| {
+                for place in &around {
+                    near_m.insert((home.clone(), place.id.clone()), place.distance_m);
+                }
                 let mut around: Vec<(String, u64)> = around
                     .into_iter()
                     .filter_map(|place| Some((place.id.clone(), *nodes.get(place.id.as_str())?)))
@@ -267,6 +356,7 @@ impl NetworkWays {
             measured: None,
             places,
             near,
+            near_m,
             reached: BTreeMap::new(),
             watch,
         }
@@ -906,7 +996,8 @@ impl Ways for NetworkWays {
         Ok(found)
     }
 
-    /// The quick first test of a look (CK-478 rule 8): of the places the network joins to `home` both ways, those whose stored round trip
+    /// The first filter of a look (CK-487 rule 4) and then its quick first test (CK-478 rule 8): of the places the network joins to `home`
+    /// both ways, those within the limit's distance of it whose stored round trip
     /// fits the limit with the margin at the fastest pace, in whole numbers: `(S(home, place) + S(place, home)) x 1000 <=
     /// (limit + screen_margin_hours) x 3600 x U`. No way is trimmed for it.
     fn candidates(
@@ -920,8 +1011,17 @@ impl Ways for NetworkWays {
             + u128::from(self.network.rules.screen_margin_hours))
             * 3600
             * u128::from(fastest.land.max(fastest.water));
+        // The first filter (CK-487 rule 4): the places within the limit's distance of home, then the quick test on those.
+        let within_m = self.network.reach.limit_m(limit_hours);
         let mut kept = Vec::new();
         for place in self.destinations(home, party)? {
+            let near = self
+                .near_m
+                .get(&(home.to_owned(), place.clone()))
+                .is_some_and(|metres| u64::from(*metres) <= within_m);
+            if !near {
+                continue;
+            }
             let out = self.stored_seconds(home, &place, party, false)?;
             let back = self.stored_seconds(home, &place, party, true)?;
             if let (Some(out), Some(back)) = (out, back)
@@ -1029,10 +1129,17 @@ mod tests {
         (scenario, rules, states)
     }
 
+    /// The reach of the cases that do not work it out from limits: wide enough for every pair of the shipped scenario and the fixture, at the
+    /// top speed the rules give (CK-487).
+    fn wide(rules: &TravelRules) -> Reach {
+        Reach::fixed(rules.top_speed_mh(1300, 1000), 2000, Some(250_000))
+    }
+
     fn network_ways() -> (NetworkWays, SearchWatch, BTreeMap<u64, WayState>) {
         let (scenario, rules, states) = world();
         let neighbours = super::super::setup::trade_neighbours(&scenario);
         let network = Arc::new(TradeNetwork {
+            reach: wide(&rules),
             scenario,
             rules,
             neighbours,
@@ -1484,6 +1591,7 @@ mod tests {
         let back = planner.routes_to(&scenario, &states, a).unwrap();
         let centre = &out.to(b).unwrap().hours + &back.to(b).unwrap().hours;
         let network = Arc::new(TradeNetwork {
+            reach: wide(&rules),
             scenario,
             rules,
             neighbours,
@@ -1546,6 +1654,7 @@ mod tests {
         // The same through the adapter, for the party of a wagon carrying a currach.
         let neighbours = BTreeMap::new();
         let network = Arc::new(TradeNetwork {
+            reach: wide(&rules),
             scenario,
             rules,
             neighbours,
@@ -1590,6 +1699,7 @@ mod tests {
             .limit_hours
             .insert("peasant".to_owned(), limit);
         let network = Arc::new(TradeNetwork {
+            reach: wide(rules),
             scenario: scenario.clone(),
             rules: rules.clone(),
             neighbours: BTreeMap::new(),
@@ -1725,6 +1835,7 @@ mod tests {
         let mut economy = ck_economy::fixtures::rules_with(&["hand_cart"]);
         economy.expedition.looks = true;
         let network = Arc::new(TradeNetwork {
+            reach: wide(&rules),
             scenario,
             rules,
             neighbours: BTreeMap::new(),
@@ -1876,6 +1987,7 @@ mod tests {
         ]);
         let neighbours = super::super::setup::trade_neighbours(&scenario);
         let network = Arc::new(TradeNetwork {
+            reach: wide(&rules),
             scenario,
             rules,
             neighbours,
@@ -2184,6 +2296,7 @@ mod tests {
         assert!(chosen(limit - 1, false).is_none() && chosen(limit - 1, true).is_none());
         // The trip's party and kinds, read from the routes the look froze into the plan (the screened look, watched).
         let network = Arc::new(TradeNetwork {
+            reach: wide(&rules),
             scenario: scenario.clone(),
             rules: rules.clone(),
             neighbours: BTreeMap::new(),
@@ -2409,6 +2522,7 @@ mod tests {
             .limit_hours
             .insert("peasant".to_owned(), 168);
         let network = Arc::new(TradeNetwork {
+            reach: wide(&rules),
             scenario,
             rules,
             neighbours: BTreeMap::new(),
@@ -2613,6 +2727,7 @@ mod tests {
         let economy = fixture_look_economy();
         let neighbours = super::super::setup::trade_neighbours(&scenario);
         let network = Arc::new(TradeNetwork {
+            reach: wide(&rules),
             scenario,
             rules,
             neighbours,

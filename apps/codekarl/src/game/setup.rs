@@ -1827,13 +1827,16 @@ fn trade_routes(
     }
     let travel = std::fs::read_to_string(asset_root.join("game/travel.toml"))
         .map_err(|error| format!("[game] game/travel.toml: {error}"))?;
+    let travel = ck_sim::travel::TravelRules::parse(&travel)
+        .map_err(|error| format!("[game] game/travel.toml: {error}"))?;
+    let reach = super::trade_ways::Reach::of(&travel, rules);
     Ok(Some(super::trade_ways::TradeRoutes::new(Arc::new(
         super::trade_ways::TradeNetwork {
             scenario: scenario.clone(),
-            rules: ck_sim::travel::TravelRules::parse(&travel)
-                .map_err(|error| format!("[game] game/travel.toml: {error}"))?,
+            rules: travel,
             neighbours: neighbours.clone(),
             radius_m: rules.expedition.visit_radius_m,
+            reach,
         },
     ))))
 }
@@ -6257,7 +6260,7 @@ mod stretch_save_tests {
         assert_eq!(
             hashes::rules_hash(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"))
                 .unwrap(),
-            "b97884acdd5651b4"
+            "f6213d3fb2dbf013"
         );
         let mut save = source.simulation.save(source.identity.meta(42));
         let weather = source.weather.as_ref().unwrap();

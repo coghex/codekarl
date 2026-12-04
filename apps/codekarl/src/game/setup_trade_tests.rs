@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use ck_sim::{Scheduler, Simulation};
 
-use super::super::trade_ways::{SearchWatch, TradeNetwork, TradeRoutes};
+use super::super::trade_ways::{Reach, SearchWatch, TradeNetwork, TradeRoutes};
 use super::{GameState, Level, Rules, apply, open_trade, register_trade_hourly};
 
 fn root() -> std::path::PathBuf {
@@ -21,12 +21,6 @@ fn root() -> std::path::PathBuf {
 fn world() -> (Arc<TradeNetwork>, ck_map::Scenario, Rules) {
     let scenario = ck_map::load_scenario(root().join("assets/scenarios/ireland-768")).unwrap();
     let travel = std::fs::read_to_string(root().join("assets/game/travel.toml")).unwrap();
-    let network = Arc::new(TradeNetwork {
-        scenario: scenario.clone(),
-        rules: ck_sim::travel::TravelRules::parse(&travel).unwrap(),
-        neighbours: super::trade_neighbours(&scenario),
-        radius_m: 2000,
-    });
     let mut rules = ck_economy::fixtures::rules_with(&["hand_cart"]);
     rules.expedition.looks = true;
     rules.expedition.look_hours = 7;
@@ -38,6 +32,15 @@ fn world() -> (Arc<TradeNetwork>, ck_map::Scenario, Rules) {
     ] {
         rules.expedition.limit_hours.insert(kind.to_owned(), limit);
     }
+    let travel = ck_sim::travel::TravelRules::parse(&travel).unwrap();
+    let reach = Reach::of(&travel, &rules);
+    let network = Arc::new(TradeNetwork {
+        scenario: scenario.clone(),
+        rules: travel,
+        neighbours: super::trade_neighbours(&scenario),
+        radius_m: 2000,
+        reach,
+    });
     (network, scenario, rules)
 }
 
@@ -249,11 +252,15 @@ fn fixture_game(dir: &std::path::Path) -> (GameConfig, Prepared, Arc<TradeRoutes
     .unwrap();
     let scenario = ck_map::load_scenario(&game.scenario).unwrap();
     let travel = std::fs::read_to_string(root().join("assets/game/travel.toml")).unwrap();
+    let travel = ck_sim::travel::TravelRules::parse(&travel).unwrap();
+    // The fixture game has no economy rules to work a distance out from (looks are off in it): a distance that holds every place of the fixture.
+    let reach = Reach::fixed(travel.top_speed_mh(1300, 1000), 2000, Some(250_000));
     let network = Arc::new(TradeNetwork {
         neighbours: super::trade_neighbours(&scenario),
         scenario,
-        rules: ck_sim::travel::TravelRules::parse(&travel).unwrap(),
+        rules: travel,
         radius_m: 2000,
+        reach,
     });
     let watch = SearchWatch::default();
     let routes = TradeRoutes::watched(network, Arc::clone(&watch));
