@@ -1275,14 +1275,22 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
     and fuel), the biggest share of the target first; a trader holding under 60 days of food plans for food only (T6). A trader
     considers only places within its type's travel limit (`limit_hours`, CK-461: peasant and labourer 48, clergy and noble 144, a day each way and three days each way). The limit measures the **travel hours**, the clipped way out plus the clipped way back, each at the pace its load gives; the wait for the noon exchange is not counted. The trip with its wait is kept beside it for the supplies, the days away, the ties between destinations, the trace and the trips a year. A type with none does not trade.
   - **The neighbourhood and the routes (11d.2 rule 3; CK-465, CK-478).** The destinations of a home are the places of its
-    **neighbourhood**: those other than home and its neighbours within `reach_km` of it (`travel.toml`, a placeholder of 250 that the owner
-    sets) by the ground distance the game measures between two places (`ground_distance_m`), the same in both directions, that the network
-    joins to it for the kind of travel. The reach is **a rule of the game for every reader of the routes**, a look and the opening's
-    nearness alike, and not a screen to be proved: a place beyond it is not a destination of that home, also where a trip to it would fit a
-    trader's limit (at 250 km none does under CK-461's limits: the shortest round trip beyond it takes 377 hours at walking pace and the
-    longest limit is 144). Within the neighbourhood every reader's own test decides from the trimmed route's hours, as before. No rule ties
-    `reach_km` to the traders' limits and nothing is refused at load: the two are separate limits, one on which places a home deals with and
-    one on how long a trip may take.
+    **neighbourhood**: those other than home and its neighbours within **the store's distance** of it (CK-487: worked out from the rules, not set) by the ground distance the
+    game measures between two places (`ground_distance_m`), the same in both directions, that the network joins to it for the kind of travel.
+    **The distances (CK-487).** The top speed `V` is the greatest, over every travel profile, of each speed it has (every level of path and road at full
+    condition, a river, a lough, the sea) times the fastest pace of its mode over 1000, in whole metres an hour rounded up (shipped 2,860: a road of the
+    top level, 2,200, at the covered wagon's 1,300; the greatest on water is the currach's at sea, 2,000). It is flat open ground with no delay and the best
+    stretch the rules can describe; whatever can only slow a trip (a load, a crew, a climb, the ground, a boarding, a landing, a tide) is left to the time
+    checks, and a rule that can raise a speed (a current downstream, a wind) is counted in `V` at its most favourable by the change that adds it. A limit
+    of `L` hours reaches `ceil(L x V / 2) + 2 x visit_radius_m` metres (shipped 72,640 for 48 hours, 209,920 for 144): out and back at the top speed in a
+    straight line between the two visiting radii. **A look's first filter** is that distance of its own limit by `ground_distance_m`; then the quick first
+    test (CK-478 rule 8) and the look's own test. **The store's distance**, the same for every home, is the greatest, over the kinds of pop that have a limit,
+    of that distance and of the opening's `ceil(999 x L / reach_pm x W) + 2 x visit_radius_m` (`W` the top speed at pace 1000); with no limit at all it is
+    nothing: the neighbourhoods and the store are empty, the rules load, and no look and no opening goods ask for a limit that is not there. `reach_km` is
+    removed from `travel.toml` and refused. The distance is **a rule of the game for every reader of the routes** and not a screen to be proved: a place beyond
+    it is not a destination of that home, also where the network would bring it within a limit, and the opening's fleets follow it (a noble's barge is
+    given when a barge alone reaches another place within it and comes back). Each reader keeps its own question: a look and the fleets ask for the places joined both ways, the
+    opening's nearness for a way out alone. Within the neighbourhood every reader's own test decides from the trimmed route's hours, as before.
     The route to a place is the **usual route** of its **kind of travel** (CK-465: the party's profile, whether it is a boat alone and the
     modes its shape allows in that direction), chosen on **whole-number times**: each transition's time at pace 1000 on the stretches'
     states of the moment is rounded once to a whole number of seconds (halves up; a transition of no time stays 0) and the search adds
@@ -1371,7 +1379,7 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
        never a live animal), `floor(target x 30 / 240) x share x nearness` whole units, the units rounded down: the pop's 240-day target, a seeded share
        of 500 to 1000 per-mille, and the whole per-mille `floor(1000 - 2000 x t / limit)` (none if not above 0) for the nearest producer `t` hours away (the
        clipped one-way way at walking pace by the quickest of the cart, barge and currach profiles) and the pop's round-trip limit. A producer half the limit
-       away or farther, one beyond the place's neighbourhood (`reach_km`, trade 11d.2 rule 3) or none reachable, gives none. Goods are filled in the data order, each as far as the store takes it. The numbers are
+       away or farther, one beyond the place's neighbourhood (the store's distance, CK-487; trade 11d.2 rule 3) or none reachable, gives none. Goods are filled in the data order, each as far as the store takes it. The numbers are
        `[expedition.opening]` in `economy.toml`.
     2. **Fleets (r141, r142).** Each noble pop gets a covered wagon if its demesne's horses are above the standard level, else an ox-cart,
        and a simple barge if its place has a landing a barge can use (a boat-only barge party reaches another place from it), else a
