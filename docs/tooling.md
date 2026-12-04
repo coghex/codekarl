@@ -115,7 +115,9 @@ A group's class covers every command it starts, nested checks included.
 - `--fast` runs the full level's groups without the build slot or `CK_REQUIRE_FULL_SPEC`.
 - `--quick` runs formatting, Ruff and ShellCheck.
 
-Each step has a 45-minute watchdog, kept at least 10 times the slowest step measured in a batch log; when it fires the check kills the
+Each routine step has a 15-minute watchdog (CK-514), kept at least 10 times the slowest step a single-submission batch may have: a step over 90 s needs an
+integration review. The owner-only groups (`methods.year`, `travel.scale`) have their own 3-hour limit per step, so a run the owner asks for can finish; the
+run header and the batch margin still carry the routine value. When a watchdog fires the check kills the
 step's process group and exits 75, which the gate treats as an infrastructure failure rather than a patch failure. The exact catalog
 (groups, paths, commands, classes) is in `tools/check.py` and its worker report,
 `.pipeline/coordination/runtime-m3/ck77-worker-result.md`.
