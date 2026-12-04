@@ -2226,6 +2226,17 @@ fn named_census_rows(
         .collect()
 }
 
+// Preserve the first match used by the old linear lookup, even for duplicate IDs.
+fn first_places_by_id(
+    places: &[ck_economy::PlaceState],
+) -> BTreeMap<&str, &ck_economy::PlaceState> {
+    let mut result = BTreeMap::new();
+    for place in places {
+        result.entry(place.id.as_str()).or_insert(place);
+    }
+    result
+}
+
 /// Named deaths and deliveries, first in the hour's demographic order.
 pub(crate) fn run_named_hour(
     rules: &Rules,
@@ -2247,12 +2258,11 @@ pub(crate) fn run_named_hour(
     let census = named_census_rows(state, when)?;
     let mut odds = ck_characters::cycle::HourlyDeathOdds::new();
     let mut population_rates = BTreeMap::<String, ck_characters::mortality::PopulationRates>::new();
+    let places = first_places_by_id(&state.economy.places);
     for person in state.characters.iter() {
-        let place = state
-            .economy
-            .places
-            .iter()
-            .find(|place| place.id == person.pop.place)
+        let place = places
+            .get(person.pop.place.as_str())
+            .copied()
             .ok_or_else(|| io::Error::other("named character's place is missing"))?;
         let place_census = census
             .get(&place.id)
@@ -2948,6 +2958,27 @@ mod nearby_place_tests {
     };
     use ck_map::Cell;
     use std::{collections::BTreeMap, path::Path};
+
+    #[test]
+    fn named_place_index_matches_first_linear_match() {
+        let rules = ck_economy::fixtures::shipped();
+        let mut first = ck_economy::fixtures::place(&rules, 0);
+        first.id = "duplicate".into();
+        let mut second = ck_economy::fixtures::place(&rules, 1);
+        second.id = "duplicate".into();
+        let mut third = ck_economy::fixtures::place(&rules, 0);
+        third.id = "other".into();
+        let places = [first, second, third];
+        let index = super::first_places_by_id(&places);
+        for key in ["duplicate", "other", "missing"] {
+            let expected = places.iter().find(|place| place.id == key);
+            let actual = index.get(key).copied();
+            assert_eq!(actual, expected);
+            if let (Some(actual), Some(expected)) = (actual, expected) {
+                assert!(std::ptr::eq(actual, expected));
+            }
+        }
+    }
 
     #[test]
     fn sea_neighbours_use_exact_authored_positions_and_an_inclusive_limit() {

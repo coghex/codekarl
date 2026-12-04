@@ -144,11 +144,18 @@ fn quiet_populations(
     temperature: i64,
 ) -> Result<Option<Vec<QuietPop>>, DataError> {
     use crate::population::{Sex, Stage};
-    use num_bigint::BigInt;
+    const STAGES: [Stage; 5] = [
+        Stage::Infant,
+        Stage::Child,
+        Stage::Adult,
+        Stage::Disabled,
+        Stage::Elder,
+    ];
     if named.len() != place.pops.len() {
         return Err(crate::place_deliveries::fail());
     }
     let mut changes = Vec::with_capacity(named.len());
+    let mut homes = Vec::with_capacity(named.len());
     // The real phase completes every delivery check before accruing any cold.
     for (index, census) in named.iter().enumerate() {
         let pop = &place.pops[index];
@@ -173,38 +180,33 @@ fn quiet_populations(
             cold: pop.cold_state.clone(),
             deaths: pop.death_plans.clone(),
         });
+        homes.push(home);
     }
     let mut amounts = Vec::with_capacity(named.len());
-    for (index, census) in named.iter().enumerate() {
+    let exposure = rules.cold.exposure_at(temperature);
+    for (index, home) in homes.iter().enumerate() {
         let pop = &place.pops[index];
-        let home = place
-            .trade
-            .anonymous_at_home(index, &pop.cells, census)
-            .ok_or_else(crate::place_death_plan::fail)?;
         let pressure = changes[index]
             .cold
-            .hour(&rules.cold, temperature)
+            .hour_with_exposure(
+                exposure
+                    .as_ref()
+                    .ok_or_else(crate::place_death_plan::fail)?,
+            )
             .ok_or_else(crate::place_death_plan::fail)?;
         let mut values: [num_rational::BigRational; 10] =
             std::array::from_fn(|_| num_rational::BigRational::from_integer(0.into()));
-        for stage in [
-            Stage::Infant,
-            Stage::Child,
-            Stage::Adult,
-            Stage::Disabled,
-            Stage::Elder,
-        ] {
+        for stage in STAGES {
             for sex in [Sex::Man, Sex::Woman] {
                 let cell = crate::deaths::DeathPlans::index(sex, stage);
-                values[cell] = crate::cold::expected_deaths(
+                values[cell] = crate::cold::expected_deaths_millionths(
                     &rules.cold,
                     home.cell_count(sex, stage),
                     stage,
                     &pressure,
                     pop.clothing_state.condition_pm,
                 )
-                .ok_or_else(crate::place_death_plan::fail)?
-                    * BigInt::from(1_000_000);
+                .ok_or_else(crate::place_death_plan::fail)?;
             }
         }
         amounts.push(values);
@@ -215,14 +217,8 @@ fn quiet_populations(
         .iter()
         .position(|c| c.id == "cold")
         .ok_or_else(crate::place_death_plan::fail)?;
-    for (index, census) in named.iter().enumerate() {
-        for stage in [
-            Stage::Infant,
-            Stage::Child,
-            Stage::Adult,
-            Stage::Disabled,
-            Stage::Elder,
-        ] {
+    for (index, home) in homes.iter().enumerate() {
+        for stage in STAGES {
             for sex in [Sex::Man, Sex::Woman] {
                 let cell = crate::deaths::DeathPlans::index(sex, stage);
                 let plan = changes[index].deaths.cells[cell]
@@ -231,8 +227,12 @@ fn quiet_populations(
                 if !plan.hour(&rules.causes, cold_index, &amounts[index][cell]) {
                     return Err(crate::place_death_plan::fail());
                 }
-                let counts = crate::place_death_plan::eligible_counts(
-                    rules, place, index, census, sex, stage,
+                let counts = crate::place_death_plan::eligible_counts_for_home(
+                    rules,
+                    &place.pops[index],
+                    home,
+                    sex,
+                    stage,
                 )?;
                 let allowed = counts.iter().map(|&n| n > 0).collect::<Vec<_>>();
                 if plan.take(&rules.causes, &allowed).is_some() {
