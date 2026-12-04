@@ -1,0 +1,258 @@
+fixture cart a>b -: legs 0 hours 0 arrival [735370045, 490946560] digest 74efd83751ca9418
+fixture cart a>c -: error the way never leaves the radius of its first place
+fixture cart a>d -: legs 0 hours 0 arrival [735363072, 490989879] digest ed4cd35b59a58784
+fixture cart a>e -: legs 0 hours 0 arrival [735363072, 490989879] digest ed4cd35b59a58784
+fixture cart a>tide crossing: legs 0 hours 0 arrival [735370045, 490946560] digest 74efd83751ca9418
+fixture cart b>a -: legs 0 hours 0 arrival [735356099, 490946560] digest e7fa01e155d9983d
+fixture cart b>c -: legs 0 hours 0 arrival [735356099, 490946560] digest e7fa01e155d9983d
+fixture cart b>d -: legs 0 hours 0 arrival [735363072, 490989879] digest ed4cd35b59a58784
+fixture cart b>e -: legs 0 hours 0 arrival [735363072, 490989879] digest ed4cd35b59a58784
+fixture cart b>tide crossing: error the way never leaves the radius of its first place
+fixture cart c>a -: error the way never leaves the radius of its first place
+fixture cart c>b -: legs 0 hours 0 arrival [735435581, 490946560] digest 1f1660704912b175
+fixture cart c>d -: error the way never leaves the radius of its first place
+fixture cart c>e -: error the way never leaves the radius of its first place
+fixture cart c>tide crossing: error the way never leaves the radius of its first place
+fixture cart d>a -: error the way never leaves the radius of its first place
+fixture cart d>b -: legs 0 hours 0 arrival [735394388, 490946560] digest eabaacba63b78d38
+fixture cart d>c -: error the way never leaves the radius of its first place
+fixture cart d>e -: error the way never leaves the radius of its first place
+fixture cart d>tide crossing: legs 0 hours 0 arrival [735394388, 490946560] digest eabaacba63b78d38
+fixture cart e>a -: legs 0 hours 0 arrival [735363072, 490968873] digest 36d502a3841d28bb
+fixture cart e>b -: legs 0 hours 0 arrival [735363072, 490968873] digest 36d502a3841d28bb
+fixture cart e>c -: legs 0 hours 0 arrival [735363072, 490968873] digest 36d502a3841d28bb
+fixture cart e>d -: error the way never leaves the radius of its first place
+fixture cart e>tide crossing: legs 0 hours 0 arrival [735363072, 490968873] digest 36d502a3841d28bb
+fixture cart tide>a crossing: legs 0 hours 0 arrival [735290563, 490946560] digest 008bcdaaf4f4190c
+fixture cart tide>b crossing: error the way never leaves the radius of its first place
+fixture cart tide>c crossing: error the way never leaves the radius of its first place
+fixture cart tide>d crossing: legs 0 hours 0 arrival [735330995, 491044173] digest 4e197285c1780082
+fixture cart tide>e crossing: legs 0 hours 0 arrival [735330995, 491044173] digest 4e197285c1780082
+fixture barge a>b -: legs 0 hours 0 arrival [735370045, 490946560] digest 74efd83751ca9418
+fixture barge a>c -: error the way never leaves the radius of its first place
+fixture barge a>d -: legs 0 hours 0 arrival [735363072, 490989879] digest ed4cd35b59a58784
+fixture barge a>e -: legs 0 hours 0 arrival [735363072, 490989879] digest ed4cd35b59a58784
+fixture barge a>isle crossing: legs 0 hours 0 arrival [735370045, 490946560] digest 74efd83751ca9418
+fixture barge a>shore crossing: legs 0 hours 0 arrival [735370045, 490946560] digest 74efd83751ca9418
+fixture barge a>tide crossing: legs 0 hours 0 arrival [735370045, 490946560] digest 74efd83751ca9418
+fixture barge b>a -: legs 0 hours 0 arrival [735356099, 490946560] digest e7fa01e155d9983d
+fixture barge b>c -: legs 0 hours 0 arrival [735356099, 490946560] digest e7fa01e155d9983d
+fixture barge b>d -: legs 0 hours 0 arrival [735363072, 490989879] digest ed4cd35b59a58784
+fixture barge b>e -: legs 0 hours 0 arrival [735363072, 490989879] digest ed4cd35b59a58784
+fixture barge b>isle crossing: legs 0 hours 0 arrival [735395840, 491043476] digest d013f313c8c7a105
+fixture barge b>shore crossing: error the way never leaves the radius of its first place
+fixture barge b>tide crossing: error the way never leaves the radius of its first place
+fixture barge c>a -: error the way never leaves the radius of its first place
+fixture barge c>b -: legs 0 hours 0 arrival [735435581, 490946560] digest 1f1660704912b175
+fixture barge c>d -: error the way never leaves the radius of its first place
+fixture barge c>e -: error the way never leaves the radius of its first place
+fixture barge c>isle crossing: legs 0 hours 0 arrival [735395840, 491043476] digest d013f313c8c7a105
+fixture barge c>shore crossing: legs 0 hours 0 arrival [735435581, 490946560] digest 1f1660704912b175
+fixture barge c>tide crossing: error the way never leaves the radius of its first place
+fixture barge d>a -: error the way never leaves the radius of its first place
+fixture barge d>b -: legs 0 hours 0 arrival [735394388, 490946560] digest eabaacba63b78d38
+fixture barge d>c -: error the way never leaves the radius of its first place
+fixture barge d>e -: error the way never leaves the radius of its first place
+fixture barge d>isle crossing: error the way never leaves the radius of its first place
+fixture barge d>shore crossing: legs 0 hours 0 arrival [735394388, 490946560] digest eabaacba63b78d38
+fixture barge d>tide crossing: legs 0 hours 0 arrival [735394388, 490946560] digest eabaacba63b78d38
+fixture barge e>a -: legs 0 hours 0 arrival [735363072, 490968873] digest 36d502a3841d28bb
+fixture barge e>b -: legs 0 hours 0 arrival [735363072, 490968873] digest 36d502a3841d28bb
+fixture barge e>c -: legs 0 hours 0 arrival [735363072, 490968873] digest 36d502a3841d28bb
+fixture barge e>d -: error the way never leaves the radius of its first place
+fixture barge e>isle crossing: legs 0 hours 0 arrival [735365462, 491047254] digest 5cf89b163b8046d2
+fixture barge e>shore crossing: legs 0 hours 0 arrival [735363072, 490968873] digest 36d502a3841d28bb
+fixture barge e>tide crossing: legs 0 hours 0 arrival [735363072, 490968873] digest 36d502a3841d28bb
+fixture barge isle>a crossing: legs 0 hours 0 arrival [735352712, 490946560] digest 15bde6a2826b38bd
+fixture barge isle>b crossing: legs 0 hours 0 arrival [735438968, 490946560] digest 0157d6b3e8c1310d
+fixture barge isle>c crossing: legs 0 hours 0 arrival [735352712, 490946560] digest 15bde6a2826b38bd
+fixture barge isle>d crossing: error the way never leaves the radius of its first place
+fixture barge isle>e crossing: legs 0 hours 0 arrival [735264768, 491012096] digest b47af6a6f89b2823
+fixture barge isle>shore crossing: legs 0 hours 0 arrival [735438968, 490946560] digest 0157d6b3e8c1310d
+fixture barge isle>tide crossing: error the way never leaves the radius of its first place
+fixture barge shore>a crossing: legs 0 hours 0 arrival [735323331, 490946560] digest 4f56039a4f813392
+fixture barge shore>b crossing: error the way never leaves the radius of its first place
+fixture barge shore>c crossing: legs 0 hours 0 arrival [735323331, 490946560] digest 4f56039a4f813392
+fixture barge shore>d crossing: legs 0 hours 0 arrival [735348764, 491026404] digest 77338c1c2e1f6646
+fixture barge shore>e crossing: legs 0 hours 0 arrival [735348764, 491026404] digest 77338c1c2e1f6646
+fixture barge shore>isle crossing: legs 0 hours 0 arrival [735395840, 491068057] digest 607501cf7e61ff55
+fixture barge shore>tide crossing: error the way never leaves the radius of its first place
+fixture barge tide>a crossing: legs 0 hours 0 arrival [735290563, 490946560] digest 008bcdaaf4f4190c
+fixture barge tide>b crossing: error the way never leaves the radius of its first place
+fixture barge tide>c crossing: error the way never leaves the radius of its first place
+fixture barge tide>d crossing: legs 0 hours 0 arrival [735330995, 491044173] digest 4e197285c1780082
+fixture barge tide>e crossing: legs 0 hours 0 arrival [735330995, 491044173] digest 4e197285c1780082
+fixture barge tide>isle crossing: error the way never leaves the radius of its first place
+fixture barge tide>shore crossing: error the way never leaves the radius of its first place
+fixture currach a>b -: legs 0 hours 0 arrival [735370045, 490946560] digest 74efd83751ca9418
+fixture currach a>c -: error the way never leaves the radius of its first place
+fixture currach a>d -: legs 0 hours 0 arrival [735363072, 490989879] digest ed4cd35b59a58784
+fixture currach a>e crossing: error the way never leaves the radius of its first place
+fixture currach a>isle crossing: legs 0 hours 0 arrival [735370045, 490946560] digest 74efd83751ca9418
+fixture currach a>shore crossing: legs 0 hours 0 arrival [735370045, 490946560] digest 74efd83751ca9418
+fixture currach a>tide crossing: legs 0 hours 0 arrival [735370045, 490946560] digest 74efd83751ca9418
+fixture currach b>a -: legs 0 hours 0 arrival [735356099, 490946560] digest e7fa01e155d9983d
+fixture currach b>c -: legs 0 hours 0 arrival [735356099, 490946560] digest e7fa01e155d9983d
+fixture currach b>d -: legs 0 hours 0 arrival [735363072, 490989879] digest ed4cd35b59a58784
+fixture currach b>e -: legs 0 hours 0 arrival [735363072, 490989879] digest ed4cd35b59a58784
+fixture currach b>isle crossing: legs 0 hours 0 arrival [735395840, 491043476] digest d013f313c8c7a105
+fixture currach b>shore crossing: error the way never leaves the radius of its first place
+fixture currach b>tide crossing: error the way never leaves the radius of its first place
+fixture currach c>a -: error the way never leaves the radius of its first place
+fixture currach c>b -: legs 0 hours 0 arrival [735435581, 490946560] digest 1f1660704912b175
+fixture currach c>d -: error the way never leaves the radius of its first place
+fixture currach c>e -: error the way never leaves the radius of its first place
+fixture currach c>isle crossing: legs 0 hours 0 arrival [735395840, 491043476] digest d013f313c8c7a105
+fixture currach c>shore crossing: legs 0 hours 0 arrival [735435581, 490946560] digest 1f1660704912b175
+fixture currach c>tide crossing: error the way never leaves the radius of its first place
+fixture currach d>a -: error the way never leaves the radius of its first place
+fixture currach d>b -: legs 0 hours 0 arrival [735394388, 490946560] digest eabaacba63b78d38
+fixture currach d>c -: error the way never leaves the radius of its first place
+fixture currach d>e -: error the way never leaves the radius of its first place
+fixture currach d>isle crossing: error the way never leaves the radius of its first place
+fixture currach d>shore crossing: legs 0 hours 0 arrival [735394388, 490946560] digest eabaacba63b78d38
+fixture currach d>tide crossing: legs 0 hours 0 arrival [735394388, 490946560] digest eabaacba63b78d38
+fixture currach e>a crossing: error the way never leaves the radius of its first place
+fixture currach e>b -: legs 0 hours 0 arrival [735363072, 490968873] digest 36d502a3841d28bb
+fixture currach e>c -: legs 0 hours 0 arrival [735363072, 490968873] digest 36d502a3841d28bb
+fixture currach e>d -: error the way never leaves the radius of its first place
+fixture currach e>isle crossing: legs 0 hours 0 arrival [735275223, 491143168] digest 7e3bd21d7afc62c8
+fixture currach e>shore crossing: legs 0 hours 0 arrival [735363072, 490968873] digest 36d502a3841d28bb
+fixture currach e>tide crossing: legs 0 hours 0 arrival [735363072, 490968873] digest 36d502a3841d28bb
+fixture currach isle>a crossing: legs 0 hours 0 arrival [735352712, 490946560] digest 15bde6a2826b38bd
+fixture currach isle>b crossing: legs 0 hours 0 arrival [735438968, 490946560] digest 0157d6b3e8c1310d
+fixture currach isle>c crossing: legs 0 hours 0 arrival [735352712, 490946560] digest 15bde6a2826b38bd
+fixture currach isle>d crossing: error the way never leaves the radius of its first place
+fixture currach isle>e crossing: legs 0 hours 0 arrival [735274411, 491143168] digest aa3691d35196bcb2
+fixture currach isle>shore crossing: legs 0 hours 0 arrival [735438968, 490946560] digest 0157d6b3e8c1310d
+fixture currach isle>tide crossing: error the way never leaves the radius of its first place
+fixture currach shore>a crossing: legs 0 hours 0 arrival [735323331, 490946560] digest 4f56039a4f813392
+fixture currach shore>b crossing: error the way never leaves the radius of its first place
+fixture currach shore>c crossing: legs 0 hours 0 arrival [735323331, 490946560] digest 4f56039a4f813392
+fixture currach shore>d crossing: legs 0 hours 0 arrival [735348764, 491026404] digest 77338c1c2e1f6646
+fixture currach shore>e crossing: legs 0 hours 0 arrival [735348764, 491026404] digest 77338c1c2e1f6646
+fixture currach shore>isle crossing: legs 0 hours 0 arrival [735395840, 491068057] digest 607501cf7e61ff55
+fixture currach shore>tide crossing: error the way never leaves the radius of its first place
+fixture currach tide>a crossing: legs 0 hours 0 arrival [735290563, 490946560] digest 008bcdaaf4f4190c
+fixture currach tide>b crossing: error the way never leaves the radius of its first place
+fixture currach tide>c crossing: error the way never leaves the radius of its first place
+fixture currach tide>d crossing: legs 0 hours 0 arrival [735330995, 491044173] digest 4e197285c1780082
+fixture currach tide>e crossing: legs 0 hours 0 arrival [735330995, 491044173] digest 4e197285c1780082
+fixture currach tide>isle crossing: error the way never leaves the radius of its first place
+fixture currach tide>shore crossing: error the way never leaves the radius of its first place
+shipped cart tara>lagore -: legs 2 hours 5387271822236880539/884006693850000000 arrival [754345267, 506010317] digest 00d4258e6acff0f0
+shipped cart tara>trim -: legs 3 hours 45885278641624779592110569/6429427575289527900000000 arrival [753185133, 505790464] digest 2d59efbd6c5d4c9f
+shipped cart tara>loegaire_seat -: legs 3 hours 46854898828453858333346069/6429427575289527900000000 arrival [753171770, 505790464] digest 422fb6011ea4e7cf
+shipped cart tara>duleek -: legs 3 hours 10765644661045061235304846121/629476333407523851900000000 arrival [754535386, 505071085] digest fe3ee4a518d5b9e8
+shipped cart tara>slane -: legs 3 hours 2595286352369392013/297257940700000000 arrival [754044163, 504767994] digest 66659eff77126cdc
+shipped cart tara>knowth -: legs 5 hours 14368484388848639654579299021/1073417232863897792500000000 arrival [754261921, 504664112] digest 46783a95eea7a0e3
+shipped cart tara>tailtiu -: legs 4 hours 10813629311754069648747147/683539485707462875000000 arrival [753294153, 504854163] digest fa0006aa4775ef4d
+shipped cart tara>monasterboice -: legs 6 hours 24055053309302372690286184009/1189481477437854263750000000 arrival [754567156, 504213528] digest dca8f58b44442aaa
+shipped cart tara>clonard -: legs 6 hours 4222735468909449884673392331/163607632974793735000000000 arrival [752250126, 506457358] digest 4cb31fe1a4b9a129
+shipped cart tara>moynagh -: legs 5 hours 15543430545498773648554246837/501923272877340079750000000 arrival [753172374, 504021203] digest cf640d112ddfa503
+shipped cart tara>swords -: legs 3 hours 30092804017012039799/1235422538980000000 arrival [755430813, 506570034] digest d0ac295a4839d982
+shipped cart tara>finglas -: legs 3 hours 2654354637/140000000 arrival [755116398, 506925788] digest 09ac3bbef9c0b5d7
+shipped cart tara>lusk -: legs 4 hours 480828447144987157337/14544901441000000000 arrival [755718769, 506137373] digest 849d275121027da0
+shipped cart tara>dunleer -: legs 7 hours 149412243732451005753901047823/6120865102132538404062500000 arrival [754699343, 503883618] digest 938ddb0e381fc8ca
+shipped cart tara>lyons_hill -: legs 8 hours 73616765246693253583/2064274599800000000 arrival [754262334, 507596641] digest 5c7d893244eebb28
+shipped cart tara>clondalkin -: legs 6 hours 9937940867966371401/365735150600000000 arrival [754877704, 507426287] digest 511a8191e5ce617b
+shipped cart tara>dromiskin -: legs 10 hours 32737034035753727499605270837/999698101200709265000000000 arrival [754663424, 503225303] digest f16ce3a59d76a59e
+shipped cart cork>cloyne -: legs 4 hours 4802528601103878968101633/140005705595884375000000 arrival [747134699, 517951349] digest cf1eef9200ee1afa
+shipped cart cork>uliathain_seat -: legs 4 hours 31775919888062687872484607/1144906521550480000000000 arrival [746718498, 516472832] digest 76a62f271bf12219
+shipped cart clonmacnoise>clonfert -: legs 31 hours 32560704821714422584385133234800693/100970297052759328609870000000000 arrival [747422247, 508116992] digest 416addc158f78f03
+shipped cart clonmacnoise>lemanaghan -: legs 3 hours 5777699107473391023161985255119/464677467495404001282500000000 arrival [748775181, 507605478] digest 9843bd5dca9368a5
+shipped cart clonmacnoise>rahan -: legs 6 hours 18758907260706252496222281787/856897969660215878500000000 arrival [749402928, 507721313] digest 359ef2e1668a78f8
+shipped cart clonmacnoise>birr -: legs 8 hours 1912545678186846846254044845651/20837052203942172977734375000 arrival [748266303, 509281917] digest c2ed9adfab3212a7
+shipped cart clonmacnoise>lorrha -: legs 11 hours 55663677639080818980195525799/512030863803919775000000000 arrival [747387925, 509198336] digest a0e95020f6aee814
+shipped cart clonmacnoise>durrow -: legs 6 hours 4541566451196023293283788325121/197124941337429319763500000000 arrival [749756503, 507449387] digest 1de7ee18fbdd3e2c
+shipped cart clonmacnoise>seirkieran -: legs 7 hours 301601092321492581401848155639879/3896598976083752962887500000000 arrival [748724987, 509409801] digest 6a5c059577bc99b0
+shipped cart clonmacnoise>uisneach -: legs 9 hours 29859668476849170476843125446583/512219025738687120299250000000 arrival [749774167, 506432174] digest 23ed191ec619b7e3
+shipped cart clonmacnoise>terryglass -: legs 12 hours 29549956006235796890771159840717/254857782634233831325000000000 arrival [747019888, 509399240] digest 986c798a4719c858
+shipped cart clonmacnoise>roscommon -: legs 18 hours 13006507406953488007814875524101/115623888207184826049000000000 arrival [746940919, 505146386] digest 743b3e37110d9bf8
+shipped cart clonmacnoise>killeigh -: legs 9 hours 44115715171113907228992309178291/868954910304054519841000000000 arrival [750323656, 508222492] digest 1a9174f57dbdfb74
+shipped cart clonmacnoise>ui_maine_seat -: legs 19 hours 65640060614421940926021144958481/540882159208750191661500000000 arrival [746533862, 505297395] digest 5644041271fc4165
+shipped cart armagh>emain_macha -: legs 0 hours 0 arrival [753517542, 499925491] digest 4ccefd7599ee3eba
+shipped cart armagh>ui_echach_seat -: legs 6 hours 43976887550121467082860910883/1239736562553151440050000000 arrival [755646464, 500417900] digest 560a61c37505c369
+shipped cart armagh>dromore -: legs 6 hours 14198425086502446301339742767/545933874313891985950000000 arrival [755717175, 499512804] digest d17540e9e0ca71a4
+shipped cart armagh>clogher -: legs 5 hours 6666508688949490766786778271/244999098104443423650000000 arrival [751532169, 499426236] digest d6093c63a6a618cd
+shipped barge tara>lagore -: legs 2 hours 5387271822236880539/884006693850000000 arrival [754345267, 506010317] digest 00d4258e6acff0f0
+shipped barge tara>trim -: legs 3 hours 45885278641624779592110569/6429427575289527900000000 arrival [753185133, 505790464] digest 2d59efbd6c5d4c9f
+shipped barge tara>loegaire_seat -: legs 3 hours 46854898828453858333346069/6429427575289527900000000 arrival [753171770, 505790464] digest 422fb6011ea4e7cf
+shipped barge tara>duleek -: legs 3 hours 10765644661045061235304846121/629476333407523851900000000 arrival [754535386, 505071085] digest fe3ee4a518d5b9e8
+shipped barge tara>slane -: legs 3 hours 2595286352369392013/297257940700000000 arrival [754044163, 504767994] digest 66659eff77126cdc
+shipped barge tara>knowth -: legs 5 hours 14368484388848639654579299021/1073417232863897792500000000 arrival [754261921, 504664112] digest 46783a95eea7a0e3
+shipped barge tara>tailtiu crossing: legs 4 hours 9212695917594443761/636981301500000000 arrival [753282714, 504867388] digest 396af1827635b899
+shipped barge tara>monasterboice -: legs 6 hours 24055053309302372690286184009/1189481477437854263750000000 arrival [754567156, 504213528] digest dca8f58b44442aaa
+shipped barge tara>clonard -: legs 6 hours 4222735468909449884673392331/163607632974793735000000000 arrival [752250126, 506457358] digest 4cb31fe1a4b9a129
+shipped barge tara>moynagh crossing: legs 6 hours 31036434146702832596795975653/1003846545754680159500000000 arrival [753172374, 504021203] digest 93ccbe1104292152
+shipped barge tara>swords -: legs 3 hours 30092804017012039799/1235422538980000000 arrival [755430813, 506570034] digest d0ac295a4839d982
+shipped barge tara>finglas -: legs 3 hours 2654354637/140000000 arrival [755116398, 506925788] digest 09ac3bbef9c0b5d7
+shipped barge tara>lusk -: legs 4 hours 480828447144987157337/14544901441000000000 arrival [755718769, 506137373] digest 849d275121027da0
+shipped barge tara>dunleer -: legs 7 hours 149412243732451005753901047823/6120865102132538404062500000 arrival [754699343, 503883618] digest 938ddb0e381fc8ca
+shipped barge tara>lyons_hill -: legs 8 hours 73616765246693253583/2064274599800000000 arrival [754262334, 507596641] digest 5c7d893244eebb28
+shipped barge tara>clondalkin -: legs 6 hours 9937940867966371401/365735150600000000 arrival [754877704, 507426287] digest 511a8191e5ce617b
+shipped barge tara>inis_patraic crossing: legs 6 hours 318874648349031396007/7393721077750000000 arrival [756105216, 505707962] digest 4d23b4a58af09ea9
+shipped barge tara>dromiskin -: legs 10 hours 32737034035753727499605270837/999698101200709265000000000 arrival [754663424, 503225303] digest f16ce3a59d76a59e
+shipped barge cork>spike_island crossing: legs 1 hours 4788921/400000 arrival [746453802, 518126378] digest d0fc167c27be27f0
+shipped barge cork>cloyne -: legs 4 hours 4802528601103878968101633/140005705595884375000000 arrival [747134699, 517951349] digest cf1eef9200ee1afa
+shipped barge cork>uliathain_seat -: legs 4 hours 31775919888062687872484607/1144906521550480000000000 arrival [746718498, 516472832] digest 76a62f271bf12219
+shipped barge clonmacnoise>clonfert crossing: legs 5 hours 34088063851105325842891221341/4148562416027819015800000000 arrival [747597663, 507994435] digest 7437d04261792fb4
+shipped barge clonmacnoise>lemanaghan -: legs 3 hours 5777699107473391023161985255119/464677467495404001282500000000 arrival [748775181, 507605478] digest 9843bd5dca9368a5
+shipped barge clonmacnoise>hare_island crossing: legs 1 hours 3113091/250000 arrival [747990244, 506499868] digest 2c3477a3de0764d0
+shipped barge clonmacnoise>inchbofin crossing: legs 1 hours 4491619/250000 arrival [748055612, 505975748] digest 7fdaab09412994fc
+shipped barge clonmacnoise>rahan -: legs 6 hours 18758907260706252496222281787/856897969660215878500000000 arrival [749402928, 507721313] digest 359ef2e1668a78f8
+shipped barge clonmacnoise>birr crossing: legs 3 hours 40285199401768230287/1398914370600000000 arrival [748113716, 509076082] digest 724328375bbcab77
+shipped barge clonmacnoise>lorrha crossing: legs 5 hours 13427664667125019069666157961/388198264075833156800000000 arrival [747302547, 509076186] digest 17cabbf7f0ef888b
+shipped barge clonmacnoise>inchcleraun crossing: legs 1 hours 5039853/250000 arrival [747880448, 505714076] digest 27a7478021baa77f
+shipped barge clonmacnoise>durrow -: legs 6 hours 4541566451196023293283788325121/197124941337429319763500000000 arrival [749756503, 507449387] digest 1de7ee18fbdd3e2c
+shipped barge clonmacnoise>seirkieran crossing: legs 6 hours 251291109017727699150775926877/5507313470090911207800000000 arrival [748537859, 509541375] digest e5b67eb6654a9556
+shipped barge clonmacnoise>uisneach crossing: legs 4 hours 209467658252278339981/4651591113750000000 arrival [749670219, 506191511] digest 69e7c72e341acd57
+shipped barge clonmacnoise>terryglass crossing: legs 6 hours 4090407048022095458546673731/93555413101082684960000000 arrival [747019888, 509399240] digest a28a93c8238f02da
+shipped barge clonmacnoise>roscommon crossing: legs 4 hours 186015686297906610419/3982233952200000000 arrival [746940919, 505146386] digest e7f5b26d6c05020f
+shipped barge clonmacnoise>killeigh -: legs 9 hours 44115715171113907228992309178291/868954910304054519841000000000 arrival [750323656, 508222492] digest 1a9174f57dbdfb74
+shipped barge clonmacnoise>ui_maine_seat crossing: legs 5 hours 64710192548032532453/1164291897168750000 arrival [746533862, 505297395] digest 191ff2acca573d06
+shipped barge armagh>emain_macha -: legs 0 hours 0 arrival [753517542, 499925491] digest 4ccefd7599ee3eba
+shipped barge armagh>ui_echach_seat -: legs 6 hours 43976887550121467082860910883/1239736562553151440050000000 arrival [755646464, 500417900] digest 560a61c37505c369
+shipped barge armagh>dromore -: legs 6 hours 14198425086502446301339742767/545933874313891985950000000 arrival [755717175, 499512804] digest d17540e9e0ca71a4
+shipped barge armagh>clogher -: legs 5 hours 6666508688949490766786778271/244999098104443423650000000 arrival [751532169, 499426236] digest d6093c63a6a618cd
+shipped currach tara>lagore -: legs 2 hours 5387271822236880539/884006693850000000 arrival [754345267, 506010317] digest 00d4258e6acff0f0
+shipped currach tara>trim -: legs 3 hours 45885278641624779592110569/6429427575289527900000000 arrival [753185133, 505790464] digest 2d59efbd6c5d4c9f
+shipped currach tara>loegaire_seat -: legs 3 hours 46854898828453858333346069/6429427575289527900000000 arrival [753171770, 505790464] digest 422fb6011ea4e7cf
+shipped currach tara>duleek -: legs 3 hours 10765644661045061235304846121/629476333407523851900000000 arrival [754535386, 505071085] digest fe3ee4a518d5b9e8
+shipped currach tara>slane -: legs 3 hours 2595286352369392013/297257940700000000 arrival [754044163, 504767994] digest 66659eff77126cdc
+shipped currach tara>knowth -: legs 5 hours 14368484388848639654579299021/1073417232863897792500000000 arrival [754261921, 504664112] digest 46783a95eea7a0e3
+shipped currach tara>tailtiu crossing: legs 4 hours 50449179435926755979/3609560708500000000 arrival [753282714, 504867388] digest 10185c15aa40ba33
+shipped currach tara>monasterboice -: legs 6 hours 24055053309302372690286184009/1189481477437854263750000000 arrival [754567156, 504213528] digest dca8f58b44442aaa
+shipped currach tara>clonard crossing: legs 3 hours 676057227026122477/30310160704687500 arrival [752313998, 506446098] digest a786f5ea2dbf6d32
+shipped currach tara>moynagh crossing: legs 6 hours 516388116463032360453969220101/17065391277829562711500000000 arrival [753172374, 504021203] digest 8bf2421256d1e8dc
+shipped currach tara>swords -: legs 3 hours 30092804017012039799/1235422538980000000 arrival [755430813, 506570034] digest d0ac295a4839d982
+shipped currach tara>finglas -: legs 3 hours 2654354637/140000000 arrival [755116398, 506925788] digest 09ac3bbef9c0b5d7
+shipped currach tara>lusk -: legs 4 hours 480828447144987157337/14544901441000000000 arrival [755718769, 506137373] digest 849d275121027da0
+shipped currach tara>dunleer -: legs 7 hours 149412243732451005753901047823/6120865102132538404062500000 arrival [754699343, 503883618] digest 938ddb0e381fc8ca
+shipped currach tara>lyons_hill -: legs 8 hours 73616765246693253583/2064274599800000000 arrival [754262334, 507596641] digest 5c7d893244eebb28
+shipped currach tara>clondalkin -: legs 6 hours 9937940867966371401/365735150600000000 arrival [754877704, 507426287] digest 511a8191e5ce617b
+shipped currach tara>inis_patraic crossing: legs 5 hours 1581406108084228163/45119508856250000 arrival [756170752, 505462269] digest eb250b0e12d2f6a8
+shipped currach tara>dromiskin -: legs 10 hours 32737034035753727499605270837/999698101200709265000000000 arrival [754663424, 503225303] digest f16ce3a59d76a59e
+shipped currach cork>spike_island crossing: legs 1 hours 14391543/2000000 arrival [746461640, 518111232] digest 5746931014361179
+shipped currach cork>cloyne -: legs 4 hours 4802528601103878968101633/140005705595884375000000 arrival [747134699, 517951349] digest cf1eef9200ee1afa
+shipped currach cork>uliathain_seat -: legs 4 hours 31775919888062687872484607/1144906521550480000000000 arrival [746718498, 516472832] digest 76a62f271bf12219
+shipped currach clonmacnoise>clonfert crossing: legs 5 hours 34088063851105325842891221341/4148562416027819015800000000 arrival [747597663, 507994435] digest 7437d04261792fb4
+shipped currach clonmacnoise>lemanaghan -: legs 3 hours 5777699107473391023161985255119/464677467495404001282500000000 arrival [748775181, 507605478] digest 9843bd5dca9368a5
+shipped currach clonmacnoise>hare_island crossing: legs 1 hours 549369/50000 arrival [747990244, 506499868] digest c6be7e315f63da6e
+shipped currach clonmacnoise>inchbofin crossing: legs 1 hours 13474857/850000 arrival [748055612, 505975748] digest 28d69fee8bfe7a82
+shipped currach clonmacnoise>rahan -: legs 6 hours 18758907260706252496222281787/856897969660215878500000000 arrival [749402928, 507721313] digest 359ef2e1668a78f8
+shipped currach clonmacnoise>birr crossing: legs 3 hours 206703968577753165493/7927181433400000000 arrival [748113716, 509076082] digest 6d8b0ce26b9fb339
+shipped currach clonmacnoise>lorrha crossing: legs 5 hours 650276103433417306671020596811/19798111467867490996800000000 arrival [747302547, 509076186] digest afff1d9397afc4b5
+shipped currach clonmacnoise>inchcleraun crossing: legs 1 hours 15119559/850000 arrival [747880448, 505714076] digest d9b83de328b89b5d
+shipped currach clonmacnoise>durrow -: legs 6 hours 4541566451196023293283788325121/197124941337429319763500000000 arrival [749756503, 507449387] digest 1de7ee18fbdd3e2c
+shipped currach clonmacnoise>seirkieran crossing: legs 6 hours 4001417213180570682304014791309/93624328991545490532600000000 arrival [748537859, 509541375] digest feab662de3ff13d0
+shipped currach clonmacnoise>uisneach crossing: legs 4 hours 63908317474861117677/1550530371250000000 arrival [749670219, 506191511] digest 75bec5c29d79e271
+shipped currach clonmacnoise>terryglass crossing: legs 6 hours 200287906739014104443636190041/4771326068155216932960000000 arrival [747019888, 509399240] digest 23f5052fb234884c
+shipped currach clonmacnoise>roscommon crossing: legs 4 hours 4890907384031656638089/112829961979000000000 arrival [746940919, 505146386] digest e1e1619c4458de49
+shipped currach clonmacnoise>killeigh -: legs 9 hours 44115715171113907228992309178291/868954910304054519841000000000 arrival [750323656, 508222492] digest 1a9174f57dbdfb74
+shipped currach clonmacnoise>ui_maine_seat crossing: legs 5 hours 13779916945709585407147/263906163358250000000 arrival [746533862, 505297395] digest f94c561d20d610e8
+shipped currach armagh>emain_macha -: legs 0 hours 0 arrival [753517542, 499925491] digest 4ccefd7599ee3eba
+shipped currach armagh>ui_echach_seat -: legs 6 hours 43976887550121467082860910883/1239736562553151440050000000 arrival [755646464, 500417900] digest 560a61c37505c369
+shipped currach armagh>dromore -: legs 6 hours 14198425086502446301339742767/545933874313891985950000000 arrival [755717175, 499512804] digest d17540e9e0ca71a4
+shipped currach armagh>clogher -: legs 5 hours 6666508688949490766786778271/244999098104443423650000000 arrival [751532169, 499426236] digest d6093c63a6a618cd
+shipped currach killeany>corco_modruad crossing: legs 8 hours 14217169849177126767887/216018344786000000000 arrival [743192327, 509006323] digest 90f14c41b5bf3668

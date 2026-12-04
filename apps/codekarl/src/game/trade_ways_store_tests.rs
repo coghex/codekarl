@@ -1622,17 +1622,18 @@ fn a_tide_too_long_for_a_u64_of_seconds_builds_the_graph_and_prepares_the_store(
     );
 }
 
-/// Review 2: a route wholly inside the visiting radius of its first place (the shipped barge way from Loch Léin to Inisfallen) has no way to
-/// trim. The opening reads it as a way of no time, an expedition refuses it, and the clipper is asked about it once: what came of it is kept
-/// until the stretches change (read from the store's contents and the tally of cuts asked, which counts a cut that failed too).
+/// Review 2: a route with no crossing, wholly inside the visiting radius of its first place (the shipped cart way from Ardagh to Tethbae's
+/// seat) has no way to trim. The opening reads it as a way of no time, an expedition refuses it, and the clipper is asked about it once: what
+/// came of it is kept until the stretches change (read from the store's contents and the tally of cuts asked, which counts a cut that
+/// failed too). A route with a crossing is never that (CK-489): the barge way from Loch Léin to Inisfallen is a way of its own legs.
 #[test]
 fn a_way_wholly_inside_the_first_radius_is_asked_of_the_clipper_once_and_kept() {
     let (scenario, rules, states) = shipped();
     let (mut ways, watch) = ways_of(&scenario, &rules, &states);
-    let barge = party("barge");
-    let (home, other) = ("locha_lein", "inisfallen");
+    let cart = party("cart");
+    let (home, other) = ("ardagh", "tethbae_seat");
     let within = crate::game::expedition_route::WITHIN_RADIUS;
-    let first = ways.clipped_hours(home, other, &barge).unwrap();
+    let first = ways.clipped_hours(home, other, &cart).unwrap();
     assert_eq!(
         first,
         Some(BigRational::from_integer(0.into())),
@@ -1641,19 +1642,19 @@ fn a_way_wholly_inside_the_first_radius_is_asked_of_the_clipper_once_and_kept() 
     assert_eq!(counts(&watch).cut_calls, 1, "the clipper was asked");
     assert_eq!(ways.store().trims(), 1, "and what came of it is kept");
     // Asked again, for the opening and for an expedition: the same answers, and the clipper is not asked again.
-    assert_eq!(ways.clipped_hours(home, other, &barge).unwrap(), first);
+    assert_eq!(ways.clipped_hours(home, other, &cart).unwrap(), first);
     assert_eq!(
-        ways.journey(home, other, &barge, Modes::WATER, Way::Out)
+        ways.journey(home, other, &cart, Modes::LAND, Way::Out)
             .unwrap_err(),
         within,
         "an expedition's refusal is kept as it was"
     );
     assert_eq!(
-        ways.journey(home, other, &barge, Modes::WATER, Way::Out)
+        ways.journey(home, other, &cart, Modes::LAND, Way::Out)
             .unwrap_err(),
         within
     );
-    // The opening's way is by the party's usual paces on every mode; the expedition's by water: each is its own question, asked once.
+    // The opening's way is by the party's usual paces on every mode; the expedition's by land: each is its own question, asked once.
     assert!(
         counts(&watch).cut_calls <= 2,
         "{} cuts for two kinds of question, each asked more than once",
@@ -1661,8 +1662,8 @@ fn a_way_wholly_inside_the_first_radius_is_asked_of_the_clipper_once_and_kept() 
     );
     let before = counts(&watch).cut_calls;
     for _ in 0..3 {
-        ways.clipped_hours(home, other, &barge).unwrap();
-        ways.journey(home, other, &barge, Modes::WATER, Way::Out)
+        ways.clipped_hours(home, other, &cart).unwrap();
+        ways.journey(home, other, &cart, Modes::LAND, Way::Out)
             .unwrap_err();
     }
     assert_eq!(counts(&watch).cut_calls, before, "no further cut");
@@ -1686,8 +1687,66 @@ fn a_way_wholly_inside_the_first_radius_is_asked_of_the_clipper_once_and_kept() 
     }
     ways.begin(worn).unwrap();
     assert_eq!(ways.store().trims(), 0);
-    ways.clipped_hours(home, other, &barge).unwrap();
+    ways.clipped_hours(home, other, &cart).unwrap();
     assert_eq!(counts(&watch).cut_calls, before + 1);
+    // CK-489: the shipped barge way across Loch Léin to Inisfallen, within the radius of both ends, crosses water: it is a way of its
+    // own legs, with hours, and an expedition is given it.
+    let barge = party("barge");
+    let hours = ways
+        .clipped_hours("locha_lein", "inisfallen", &barge)
+        .unwrap()
+        .expect("a way");
+    assert!(hours > BigRational::from_integer(0.into()), "{hours} h");
+    assert!(
+        ways.journey("locha_lein", "inisfallen", &barge, Modes::WATER, Way::Out)
+            .unwrap()
+            .is_some_and(|journey| journey.legs.iter().any(|leg| leg.key[0] == 3))
+    );
+}
+
+/// CK-489 rule 5: a way with a crossing is a way of its own legs. Two places whose radii overlap across water (`b` and `isle` of the fixture,
+/// with the shipped delays): the opening's nearness reads the hours of the crossing, and an expedition is given the way. On the base the
+/// opening read it as a way of no time. With a tide wait of 0 the way across a tidal connector of no length is the connector alone: no
+/// hours, and still a way, not the refusal of a way that never leaves the radius.
+#[test]
+fn a_way_with_a_crossing_is_read_by_its_legs_and_is_no_way_of_no_time() {
+    let (scenario, rules, states) = fixture();
+    let (mut ways, _) = ways_of(&scenario, &rules, &states);
+    let barge = party("barge");
+    let hours = ways
+        .clipped_hours("b", "isle", &barge)
+        .unwrap()
+        .expect("a way");
+    assert_eq!(
+        hours,
+        BigRational::new(13_310_339.into(), 3_000_000.into()),
+        "the boarding, the strait, the landing and the walk, not a way of no time"
+    );
+    let journey = ways
+        .journey("b", "isle", &barge, Modes::BOTH, Way::Out)
+        .unwrap()
+        .expect("an expedition is given the way");
+    assert_eq!(journey.legs.len(), 4);
+    // The tide wait of 0: the way across a connector of no length is the connector alone.
+    let mut dry = rules.clone();
+    dry.tide_thousandths = 0;
+    let (mut ways, _) = ways_of(&scenario, &dry, &states);
+    let cart = party("cart");
+    assert_eq!(
+        ways.clipped_hours("b", "tide", &cart).unwrap(),
+        Some(BigRational::from_integer(0.into())),
+        "the opening reads no hours"
+    );
+    let journey = ways
+        .journey("b", "tide", &cart, Modes::LAND, Way::Out)
+        .unwrap()
+        .expect("an expedition is given it, not refused as a way that never leaves the radius");
+    assert_eq!(journey.legs.len(), 1);
+    assert_eq!(
+        journey.hours(ck_economy::Paces::uniform(1000)),
+        BigRational::from_integer(0.into()),
+        "and crosses at once"
+    );
 }
 
 /// Review 3: the quick first test reads the stored seconds uncapped. With a tide that puts the stored round trip of a pair over a `u64` of
