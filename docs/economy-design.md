@@ -1215,8 +1215,8 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
     no time, and its refusal for an expedition, remain for a route with no crossing that never leaves the radius). The values of the
     delays, the choice of route and the fixed tide wait are unchanged (real tides are their own design); at pace 1000 they take exactly CK-402's hours (a test). A clip keeps what lies on the kept journey: a
     water leg's work step by step at each step's own speed, a landing's delay at the shore. The one approximation is a land stretch's
-    wades, fords and tide wait, whose positions the data does not give: they are kept in proportion to the length of the stretch
-    kept. A delay-only transfer (as at a strait) needs no carriers of its own and takes the mode of the leg before it (the one after it when it is first). Each leg freezes the points of its path, every bend of the network among them with its distance along the leg (and a point every
+    wades and fords, whose positions the data does not give: they are kept in proportion to the length of the stretch
+    kept (a tidal stretch is a crossing and is kept whole with its tide wait, CK-489). A delay-only transfer (as at a strait) needs no carriers of its own and takes the mode of the leg before it (the one after it when it is first). Each leg freezes the points of its path, every bend of the network among them with its distance along the leg (and a point every
     100 m where no bend says otherwise), so a saved expedition is placed on the network's own line, not across its corners, and the same after a
     reload whatever the network becomes.
   - **What moves, and the pace.** On land the vehicles with a pace move and a boat rides whole in one of them; on water the boats move and
