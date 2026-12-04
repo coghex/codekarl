@@ -3,7 +3,7 @@
 
 use std::{collections::BTreeMap, fmt::Write as _, fs, path::PathBuf};
 
-use ck_economy::{EconomyState, LandCounts, Rules};
+use ck_economy::{BuildingState, EconomyState, LandCounts, PlannedMove, PlannedSource, Rules};
 use ck_sim::{Date, days_in_month};
 
 use crate::game::{
@@ -548,6 +548,142 @@ fn a_card_lists_a_moved_level_under_its_new_method_from_that_day() {
     assert!(changed > 0, "a card shows a level under its new method");
 }
 
+/// One level as a first-of-the-month snapshot sees it. Payday and pausing change other fields in the same tick, so a level is
+/// compared on its method, ground and lock only; its number is kept to find a planned move's sources.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SeenLevel {
+    number: u32,
+    method: u32,
+    ground: Option<String>,
+    lock: Option<(u16, u8)>,
+}
+
+/// A level as a comparison sees it: the method, the ground and the lock.
+type LevelKey<'a> = (u32, &'a Option<String>, Option<(u16, u8)>);
+
+impl SeenLevel {
+    /// The same level for a comparison: the method, the ground and the lock.
+    fn key(&self) -> LevelKey<'_> {
+        (self.method, &self.ground, self.lock)
+    }
+}
+
+/// A building on the first of a month: its levels, its records version and the move it had saved.
+#[derive(Clone, Debug)]
+struct Seen {
+    version: u64,
+    plan: Option<PlannedMove>,
+    levels: Vec<SeenLevel>,
+}
+
+fn seen(building: &BuildingState) -> Seen {
+    Seen {
+        version: building.records_version,
+        plan: building.planned_move.clone(),
+        levels: building
+            .level_records
+            .iter()
+            .map(|level| SeenLevel {
+                number: level.number,
+                method: level.method,
+                ground: level.ground.clone(),
+                lock: level.last_switch,
+            })
+            .collect(),
+    }
+}
+
+/// Check one building's first-of-the-month settlement against the move it had committed to. `before` is the building at 12:00,
+/// ahead of the tick that settles saved moves, and `after` at 13:00. A building whose records version advanced by one committed
+/// its plan, which must have been saved against the 12:00 version: exactly the plan's source levels are gone, its destinations stand at the first source's place (at the end with no
+/// source) with the target method, their grounds and this month's lock, and every other level is as it was, in order. A building
+/// whose records version did not advance rejected its plan or had none: its levels are as they were. A source is eligible only
+/// if its lock is from an earlier month than the settlement's. Returns whether a move was committed.
+fn settled(before: &Seen, after: &Seen, month: (u16, u8)) -> Result<bool, String> {
+    fn keys(levels: &[SeenLevel]) -> Vec<LevelKey<'_>> {
+        levels.iter().map(SeenLevel::key).collect()
+    }
+    if after.version == before.version {
+        return if keys(&before.levels) == keys(&after.levels) {
+            Ok(false)
+        } else {
+            Err(format!(
+                "levels changed without a committed move: {:?} became {:?}",
+                keys(&before.levels),
+                keys(&after.levels)
+            ))
+        };
+    }
+    if before.version.checked_add(1) != Some(after.version) {
+        return Err(format!(
+            "the records version went from {} to {}: a committed move advances it by one",
+            before.version, after.version
+        ));
+    }
+    let Some(plan) = &before.plan else {
+        return Err("the records version advanced with no saved move".to_owned());
+    };
+    if plan.records_version != before.version {
+        return Err(format!(
+            "the committed move was saved against records version {} but the building stood at {}",
+            plan.records_version, before.version
+        ));
+    }
+    let mut at = Vec::new();
+    for source in &plan.sources {
+        let Some(position) = before
+            .levels
+            .iter()
+            .position(|level| level.number == source.number)
+        else {
+            return Err(format!(
+                "source level {} is not in the building",
+                source.number
+            ));
+        };
+        let level = &before.levels[position];
+        if (level.method, &level.ground) != (source.method, &source.ground) {
+            return Err(format!(
+                "source level {} is not the level the move saved",
+                source.number
+            ));
+        }
+        if level.lock.is_some_and(|stamp| stamp >= month) {
+            return Err(format!(
+                "source level {} moved again in {}-{:02}: its lock is {:?}",
+                source.number, month.0, month.1, level.lock
+            ));
+        }
+        at.push(position);
+    }
+    let insertion = at.iter().copied().min().unwrap_or(before.levels.len());
+    let mut expected: Vec<_> = before
+        .levels
+        .iter()
+        .enumerate()
+        .filter(|(position, _)| !at.contains(position))
+        .map(|(_, level)| (level.method, level.ground.clone(), level.lock))
+        .collect();
+    for (offset, ground) in plan.grounds.iter().enumerate() {
+        expected.insert(
+            insertion + offset,
+            (plan.target, ground.clone(), Some(month)),
+        );
+    }
+    let found: Vec<_> = after
+        .levels
+        .iter()
+        .map(|level| (level.method, level.ground.clone(), level.lock))
+        .collect();
+    if expected == found {
+        Ok(true)
+    } else {
+        Err(format!(
+            "the committed move is not its plan: expected {expected:?}, found {found:?}"
+        ))
+    }
+}
+
 #[test]
 #[ignore = "ten simulated years of the shipped game take several minutes; they run in the named methods.year group"]
 fn the_shipped_game_runs_ten_years_without_an_error() {
@@ -561,47 +697,254 @@ fn the_shipped_game_runs_ten_years_without_an_error() {
         hour: 13,
     })
     .unwrap();
-    let record = |state: &EconomyState| {
-        let mut methods = BTreeMap::new();
-        for place in &state.places {
+    // Each building on the 1st at 12:00 (before the tick that settles saved moves) and at 13:00 (after it); a level's number is
+    // not an identity across a move (a capacity move can replace one level with several and renumbers the building).
+    let snapshot = |prepared: &crate::game::setup::Prepared| {
+        let mut buildings = BTreeMap::new();
+        for place in &prepared.simulation.state().economy.places {
             for (index, building) in place.buildings.iter().enumerate() {
-                for level in &building.level_records {
-                    methods.insert(
-                        (place.id.clone(), index, level.number),
-                        (level.method, level.last_switch),
-                    );
-                }
+                buildings.insert((place.id.clone(), index), seen(building));
             }
         }
-        methods
+        buildings
     };
-    let mut snapshot = record(&prepared.simulation.state().economy);
-    let mut moved_in = std::collections::BTreeSet::new();
+    let mut at_noon = BTreeMap::new();
     let mut moves = 0_u64;
     while prepared.simulation.time() < end {
         let errors = prepared.simulation.step().unwrap();
         assert!(errors.is_empty(), "{errors:?}");
         let date = prepared.simulation.date().unwrap();
-        if date.hour == 13 && date.day == 1 {
-            let now = record(&prepared.simulation.state().economy);
-            for (key, (method, year)) in &now {
-                if snapshot[key].0 != *method {
-                    moves += 1;
-                    assert_eq!(
-                        *year,
-                        Some((date.year, date.month)),
-                        "{key:?} moved without its lock"
-                    );
-                    assert!(
-                        moved_in.insert((key.clone(), date.year, date.month)),
-                        "{key:?} moved twice in {}-{}",
-                        date.year,
-                        date.month
-                    );
+        if date.day != 1 {
+            continue;
+        }
+        if date.hour == 12 {
+            at_noon = snapshot(&prepared);
+        } else if date.hour == 13 {
+            for (key, after) in snapshot(&prepared) {
+                let before = &at_noon[&key];
+                match settled(before, &after, (date.year, date.month)) {
+                    Ok(committed) => moves += u64::from(committed),
+                    Err(message) => {
+                        panic!("{key:?} on {}-{:02}-01: {message}", date.year, date.month)
+                    }
                 }
             }
-            snapshot = now;
         }
     }
     assert!(moves > 0, "levels moved in ten years");
+}
+
+/// CK-511: the comparison of a settlement with the move that was saved, on constructed before and after records.
+mod settlement_cases {
+    use super::{PlannedMove, PlannedSource, Seen, SeenLevel, settled};
+
+    const MONTH: (u16, u8) = (768, 12);
+
+    fn level(number: u32, method: u32, ground: Option<&str>, lock: Option<(u16, u8)>) -> SeenLevel {
+        SeenLevel {
+            number,
+            method,
+            ground: ground.map(str::to_owned),
+            lock,
+        }
+    }
+
+    fn pasture(number: u32, method: u32, lock: Option<(u16, u8)>) -> SeenLevel {
+        level(number, method, Some("pasture"), lock)
+    }
+
+    fn plan(sources: &[u32], target: u32, grounds: &[Option<&str>]) -> PlannedMove {
+        PlannedMove {
+            records_version: 0,
+            sources: sources
+                .iter()
+                .map(|number| PlannedSource {
+                    number: *number,
+                    method: 0,
+                    ground: Some("pasture".to_owned()),
+                })
+                .collect(),
+            target,
+            grounds: grounds
+                .iter()
+                .map(|ground| ground.map(str::to_owned))
+                .collect(),
+        }
+    }
+
+    fn seen(version: u64, plan: Option<PlannedMove>, levels: Vec<SeenLevel>) -> Seen {
+        Seen {
+            version,
+            plan,
+            levels,
+        }
+    }
+
+    /// Two five-unit levels, the first a source: before the settlement, with `lock` on the source.
+    fn before(lock: Option<(u16, u8)>, plan: Option<PlannedMove>) -> Seen {
+        seen(0, plan, vec![pasture(0, 0, lock), pasture(1, 0, None)])
+    }
+
+    #[test]
+    fn a_source_locked_in_an_earlier_month_of_the_same_year_may_move() {
+        let moved = before(Some((768, 3)), Some(plan(&[0], 8, &[None])));
+        let after = seen(
+            1,
+            None,
+            vec![level(0, 8, None, Some(MONTH)), pasture(1, 0, None)],
+        );
+        assert_eq!(settled(&moved, &after, MONTH), Ok(true));
+    }
+
+    #[test]
+    fn a_source_locked_in_the_settlements_own_month_fails() {
+        let moved = before(Some(MONTH), Some(plan(&[0], 8, &[None])));
+        let after = seen(
+            1,
+            None,
+            vec![level(0, 8, None, Some(MONTH)), pasture(1, 0, None)],
+        );
+        assert!(
+            settled(&moved, &after, MONTH)
+                .unwrap_err()
+                .contains("moved again")
+        );
+    }
+
+    #[test]
+    fn a_capacity_move_that_makes_several_levels_renumbers_and_passes() {
+        let moved = before(None, Some(plan(&[0], 8, &[None, None, None, None, None])));
+        let mut levels: Vec<_> = (0..5).map(|n| level(n, 8, None, Some(MONTH))).collect();
+        levels.push(pasture(5, 0, None));
+        assert_eq!(settled(&moved, &seen(1, None, levels), MONTH), Ok(true));
+    }
+
+    #[test]
+    fn a_missing_destination_fails() {
+        let moved = before(None, Some(plan(&[0], 8, &[None, None])));
+        let after = seen(
+            1,
+            None,
+            vec![level(0, 8, None, Some(MONTH)), pasture(1, 0, None)],
+        );
+        assert!(
+            settled(&moved, &after, MONTH)
+                .unwrap_err()
+                .contains("not its plan")
+        );
+    }
+
+    #[test]
+    fn a_destination_without_its_lock_fails() {
+        let moved = before(None, Some(plan(&[0], 8, &[None])));
+        let after = seen(1, None, vec![level(0, 8, None, None), pasture(1, 0, None)]);
+        assert!(
+            settled(&moved, &after, MONTH)
+                .unwrap_err()
+                .contains("not its plan")
+        );
+    }
+
+    #[test]
+    fn a_level_changed_without_a_plan_fails() {
+        let unplanned = before(None, None);
+        let changed = seen(
+            0,
+            None,
+            vec![level(0, 8, None, Some(MONTH)), pasture(1, 0, None)],
+        );
+        assert!(
+            settled(&unplanned, &changed, MONTH)
+                .unwrap_err()
+                .contains("without a committed move")
+        );
+        let advanced = seen(
+            1,
+            None,
+            vec![level(0, 8, None, Some(MONTH)), pasture(1, 0, None)],
+        );
+        assert!(
+            settled(&unplanned, &advanced, MONTH)
+                .unwrap_err()
+                .contains("no saved move")
+        );
+    }
+
+    #[test]
+    fn a_plan_that_uses_free_capacity_and_has_no_sources_passes() {
+        let moved = before(None, Some(plan(&[], 8, &[Some("pasture")])));
+        let after = seen(
+            1,
+            None,
+            vec![
+                pasture(0, 0, None),
+                pasture(1, 0, None),
+                level(2, 8, Some("pasture"), Some(MONTH)),
+            ],
+        );
+        assert_eq!(settled(&moved, &after, MONTH), Ok(true));
+    }
+
+    #[test]
+    fn a_rejected_plan_with_an_unchanged_records_version_passes() {
+        let moved = before(None, Some(plan(&[0], 8, &[None])));
+        let after = seen(0, None, vec![pasture(0, 0, None), pasture(1, 0, None)]);
+        assert_eq!(settled(&moved, &after, MONTH), Ok(false));
+    }
+
+    #[test]
+    fn a_zero_source_commit_whose_levels_are_unchanged_fails() {
+        let moved = before(None, Some(plan(&[], 8, &[Some("pasture")])));
+        let after = seen(1, None, vec![pasture(0, 0, None), pasture(1, 0, None)]);
+        assert!(
+            settled(&moved, &after, MONTH)
+                .unwrap_err()
+                .contains("not its plan")
+        );
+    }
+
+    /// The same projected move as a passing commit, at the given versions, with its plan saved against `saved`.
+    fn commit_at(version: u64, saved: u64, after_version: u64) -> Result<bool, String> {
+        let mut moved = before(None, Some(plan(&[0], 8, &[None])));
+        moved.version = version;
+        moved.plan.as_mut().expect("the plan").records_version = saved;
+        let after = seen(
+            after_version,
+            None,
+            vec![level(0, 8, None, Some(MONTH)), pasture(1, 0, None)],
+        );
+        settled(&moved, &after, MONTH)
+    }
+
+    #[test]
+    fn a_commit_at_a_later_version_whose_plan_was_saved_there_passes() {
+        assert_eq!(commit_at(9, 9, 10), Ok(true));
+    }
+
+    #[test]
+    fn a_records_version_that_goes_backward_fails() {
+        assert!(
+            commit_at(9, 9, 8)
+                .unwrap_err()
+                .contains("advances it by one")
+        );
+    }
+
+    #[test]
+    fn a_records_version_that_jumps_by_more_than_one_fails() {
+        assert!(
+            commit_at(9, 9, 11)
+                .unwrap_err()
+                .contains("advances it by one")
+        );
+    }
+
+    #[test]
+    fn a_commit_from_a_plan_saved_against_an_older_version_fails() {
+        assert!(
+            commit_at(9, 8, 10)
+                .unwrap_err()
+                .contains("saved against records version 8")
+        );
+    }
 }
