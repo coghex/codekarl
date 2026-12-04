@@ -1,0 +1,59 @@
+# Authored narrative content. Response conditions describe the design in prose.
+id = "the-drowned-road"
+title = "The Drowned Road"
+text = "The sea has taken the road at <location_name>. Even at low tide there is deep water between the houses and the common pasture. A boatman has brought the milkers across this morning. He asks who will pay him to come back tomorrow."
+flavour = "The cows stood at the water’s edge, waiting to be fetched."
+group = "celtic_groups"
+first_age = "early_medieval"
+last_age = "game_end"
+situation = "A tidal channel severs an inhabited island road, and a boatman offers a regular crossing."
+
+[illustration]
+path = "ui/events/the-sea-cuts-an-island-in-three.png"
+study = "The Sea Cuts an Island in Three"
+alt = "Two channels cut through an island. Beside the nearer bank a thatched house stands open to the sea."
+
+[[response_set]]
+id = "base"
+mode = "base"
+
+[[response_set.choices]]
+id = "public_ferry"
+label = "Keep a ferry at the realm’s expense."
+tooltip = ["<tag_name> pays the boatman regularly in {good} from its stockpiles. Anyone at <location_name> may cross without a fare."]
+outcome_title = "An oar in the water"
+outcome_text = "At first light the boatman pushes off. A woman with two empty milk pails is his first passenger."
+
+[[response_set.choices]]
+id = "allow_fares"
+label = "Grant the boatman leave to take a fare."
+tooltip = ["The boatman keeps a regular ferry at <location_name>. Each crossing costs the traveller {good}, which the boatman keeps."]
+outcome_title = "Passage for a price"
+outcome_text = "The first passenger offers a measure of milk for the journey home. The boatman makes room for her pails."
+
+[[response_set.choices]]
+id = "private_passage"
+label = "Leave the crossing to the islanders."
+tooltip = ["The petition is declined. <tag_name> owes no {good}. The islanders must arrange their own passage across the channel."]
+outcome_title = "From the far bank"
+outcome_text = "By evening a handbell hangs from a post beside the old road. A traveller rings it and waits for someone on the far bank to hear."
+
+[[response_set]]
+id = "monetary_fares"
+mode = "replace"
+when = "Local fares are paid in money."
+
+[[response_set.choices]]
+id = "treasury_ferry"
+label = "Pay the boatman from the treasury."
+tooltip = ["The {tag|tag} pays for the ferry service. Passengers cross without a fare."]
+
+[[response_set.choices]]
+id = "license_fares"
+label = "License the boatman to charge a fare."
+tooltip = ["Each passenger pays the boatman for the crossing. The {tag|tag} owes no subsidy."]
+
+[[response_set.choices]]
+id = "private_passage"
+label = "Leave the crossing to the islanders."
+tooltip = ["The {tag|tag} undertakes no regular service. Islanders arrange their own passage."]

@@ -1,0 +1,33 @@
+# Authored narrative content. Response conditions describe the design in prose.
+id = "the-gospel-under-the-sod"
+title = "The Gospel Under the Sod"
+text = "A turf cutter at <location_name> has turned up the gospel stolen from the monastery. The gold has been stripped from its cover. Inside, the blue and vermilion are still bright, and every leaf is there."
+flavour = "Four witnesses, and none will name the thief."
+group = "ireland_specific"
+first_age = "early_medieval"
+last_age = "early_medieval"
+situation = "A gospel stolen from a monastery is recovered with the text intact and the gold stripped. The age range includes the model episode in 1007."
+
+[illustration]
+path = "ui/events/the-great-gospel-is-found.png"
+study = "The Great Gospel Is Found"
+alt = "Earth-stained hands lift the worn cover of a gospel. Blue and vermilion paint show on the exposed leaf."
+
+[[response_set]]
+id = "base"
+mode = "base"
+
+[[response_set.choices]]
+id = "return_gospel"
+label = "Return the gospel to the altar."
+tooltip = ["The {monastery} at <location_name> receives its gospel at once."]
+outcome_title = "The book comes home"
+outcome_text = "The turf cutter carries the book back to <location_name>. At the next reading, a thumb finds the old place in the margin."
+
+[[response_set.choices]]
+id = "send_scribe"
+label = "Send a scribe back with the book."
+requirement = "<tag_name> has a {scribe} free to travel."
+tooltip = ["The {monastery} at <location_name> receives the original at once. The {scribe} stays to make a copy for the court of <tag_name> and is unavailable for other work until it is finished."]
+outcome_title = "A second hand"
+outcome_text = "The gospel is back on its altar. By the window a second desk is set out, where the scribe begins with the first words of Matthew."

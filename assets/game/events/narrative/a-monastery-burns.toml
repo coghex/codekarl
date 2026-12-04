@@ -1,0 +1,40 @@
+# Authored narrative content. Response conditions describe the design in prose.
+id = "a-monastery-burns"
+title = "A Monastery Burns"
+text = "The monastery at <location_name> has been set alight! Whether by storm or arson, the roof has fallen in and the chapel stands in ruins."
+flavour = "At the hour of matins, the bell lay in the ashes."
+group = "northern_european"
+first_age = "early_medieval"
+last_age = "late_medieval"
+situation = "A monastery has burned."
+
+[illustration]
+path = "ui/events/a-monastery-burns.png"
+study = "A Monastery Burns"
+alt = "Under a crescent moon, flame breaks through a timber chapel roof. Two figures leave by the water."
+
+[[response_set]]
+id = "base"
+mode = "base"
+
+[[response_set.choices]]
+id = "abandon"
+label = "Abandon the building to ruin."
+tooltip = ["<location_name> will become {abandoned}"]
+outcome_title = "Left to ruin"
+outcome_text = "The charred timbers lie where they fell. <location_name> is abandoned."
+
+[[response_set.choices]]
+id = "rebuild"
+label = "Invest in reconstruction."
+tooltip = ["<tag_name> will begin a reconstruction job"]
+outcome_title = "Reconstruction funded"
+outcome_text = "Funds are set aside for timber and wages. Work begins on a new roof for the chapel at <location_name>."
+
+[[response_set.choices]]
+id = "oversee"
+label = "Personally oversee reconstruction."
+outcome_title = "Reconstruction under way"
+outcome_text = "The ruler marks out the new roof with the carpenters. The chapel at <location_name> will be rebuilt under the ruler’s own direction."
+required_craft = "builder"
+requirement = "{ruler} has the {builder} {craft}"

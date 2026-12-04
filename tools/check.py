@@ -1103,6 +1103,24 @@ APP_PATHS = (
     "specs/",
 )
 
+# CK-509: the year-scale tests of the `codekarl` library, by name. Each carries `#[ignore]` naming `methods.year`, so `rust.app` and
+# `app.long` skip it; the group runs them with `--ignored`. A test that steps 365 or more simulated days of the shipped game, a shipped
+# scenario, the economy soak or a fixture it builds belongs here (a shorter test stays in its group, however long it takes).
+YEAR_SCALE_TESTS = (
+    "shipped_yearly_monthly_looks_report_passing_moves",
+    "the_shipped_game_runs_ten_years_without_an_error",
+    "a_year_of_the_shipped_scenario_follows_its_seeded_opening",
+    "fixed_seed_and_horizon_produce_byte_identical_csv",
+    "ten_year_soak_reports_the_surviving_herds",
+    "ten_year_authored_islands_record_death_causes",
+    "app_long_five_years_of_switching_saved_at_the_named_points_follow_the_unbroken_game_by_both_load_paths",
+    "adding_daily_weather_keeps_a_year_of_economy_identical",
+    "fixture_stretches_remain_unchanged_through_the_real_daily_and_monthly_systems",
+    "the_shipped_scenario_runs_a_year_from_its_seeded_opening",
+    "app_long_a_year_of_the_shipped_game_with_seeded_herds_and_levels_that_switch",
+    "app_long_the_shipped_economy_runs_ten_years_with_levels_that_switch_without_an_error",
+)
+
 STEPS = [
     Step(
         "fmt",
@@ -1505,12 +1523,17 @@ STEPS = [
                 "--",
                 "--ignored",
                 "--nocapture",
-                "shipped_yearly_monthly_looks_report_passing_moves",
-                "the_shipped_game_runs_ten_years_without_an_error",
+                *YEAR_SCALE_TESTS,
             ]
         ],
         category="optional",
-        description="The shipped Ireland year's monthly production-method look, including the method-pair counts, and ten years of the shipped game with levels that switch (CK-409).",
+        description="Every year-scale test, CK-509: a test that steps 365 or more simulated days of the shipped game, "
+        "a shipped scenario, the economy soak or a fixture it builds. The shipped Ireland year's monthly production-method "
+        "look, ten years of the shipped game with levels that switch (CK-409), the soak's years and herds, the authored "
+        "islands' ten years, the shipped scenario's year in the economy, the game and the seeded opening, and the fixture "
+        "years (five switching years saved and loaded, the daily weather year, the stretches year). It runs at the "
+        "milestone full level or when named: `--group methods.year` adds it to a planned check, and no planned check or "
+        "batch runs it otherwise.",
         paths=("apps/codekarl/src/game/setup.rs", "crates/economy/"),
     ),
     # CK-130: each optional scale group owns one crate. Both stay outside every level and run only when named.

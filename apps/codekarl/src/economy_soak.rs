@@ -1429,6 +1429,7 @@ mod tests {
     /// The soak's own inputs for the shipped scenario, as `run` makes them: the start, the map's fertility, shelter and nearby
     /// places, and the first noon the soak runs on.
     #[test]
+    #[ignore = "year-scale: steps a year or more of the shipped scenario; it runs in the named methods.year group and the milestone full check"]
     fn a_year_of_the_shipped_scenario_follows_its_seeded_opening() {
         let scenario = PathBuf::from(DEFAULT_SCENARIO).canonicalize().unwrap();
         let assets = scenario.parent().and_then(Path::parent).unwrap();
@@ -1498,6 +1499,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "year-scale: steps the shipped scenario's year twice; it runs in the named methods.year group and the milestone full check"]
     #[expect(
         clippy::too_many_lines,
         reason = "One scenario checks reproducibility and CSV contents together"
@@ -1617,6 +1619,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "year-scale: steps ten soak years; it runs in the named methods.year group and the milestone full check"]
     fn ten_year_soak_reports_the_surviving_herds() {
         let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
         let mut rules = Rules::load(assets.join("game/economy.toml")).unwrap();

@@ -1646,18 +1646,90 @@ class MethodsYearGroup(unittest.TestCase):
         self.assertNotIn("fifty_year_island_soak_keeps_monks_alive_and_labourers_fed", command)
         self.assertIn("--ignored", command)
         self.assertIn("--nocapture", command)
-        source = (REPO / "apps/codekarl/src/game/setup.rs").read_text()
-        self.assertRegex(
-            source,
-            r'#\[ignore = "[^"\n]+"\]\s*fn shipped_yearly_monthly_looks_report_passing_moves',
-        )
-        self.assertRegex(
-            (REPO / "apps/codekarl/src/game/tests/switch_run.rs").read_text(),
-            r'#\[ignore = "[^"\n]+"\]\s*fn the_shipped_game_runs_ten_years_without_an_error',
-        )
         soak = (REPO / "apps/codekarl/src/economy_soak.rs").read_text()
-        self.assertIn("fn ten_year_authored_islands_record_death_causes", source)
         self.assertNotIn("fn fifty_year_island_soak_keeps_monks_alive_and_labourers_fed", soak)
+
+    # CK-509: the year-scale tests, each stepping 365 or more simulated days of the shipped game, a shipped scenario or the
+    # economy soak. This list is the test's own copy of `check.YEAR_SCALE_TESTS`, so a name cannot leave the group unseen.
+    YEAR_SCALE = frozenset(
+        {
+            "shipped_yearly_monthly_looks_report_passing_moves",
+            "the_shipped_game_runs_ten_years_without_an_error",
+            "a_year_of_the_shipped_scenario_follows_its_seeded_opening",
+            "fixed_seed_and_horizon_produce_byte_identical_csv",
+            "ten_year_soak_reports_the_surviving_herds",
+            "ten_year_authored_islands_record_death_causes",
+            "app_long_five_years_of_switching_saved_at_the_named_points_follow_the_unbroken_game_by_both_load_paths",
+            "adding_daily_weather_keeps_a_year_of_economy_identical",
+            "fixture_stretches_remain_unchanged_through_the_real_daily_and_monthly_systems",
+            "the_shipped_scenario_runs_a_year_from_its_seeded_opening",
+            "app_long_a_year_of_the_shipped_game_with_seeded_herds_and_levels_that_switch",
+            "app_long_the_shipped_economy_runs_ten_years_with_levels_that_switch_without_an_error",
+        }
+    )
+
+    @staticmethod
+    def library_sources() -> dict[str, str]:
+        """Every Rust source of the `codekarl` library, by path."""
+        return {
+            str(path.relative_to(REPO)): path.read_text()
+            for path in sorted((REPO / "apps/codekarl/src").rglob("*.rs"))
+        }
+
+    @staticmethod
+    def year_ignore_state(sources: dict[str, str], name: str) -> list[bool]:
+        """For each `#[test] fn name` in the sources, whether its attributes hold an `#[ignore = "..."]` naming `methods.year`."""
+        found: list[bool] = []
+        for source in sources.values():
+            for match in re.finditer(
+                rf"^[ \t]*(?:pub\(super\) )?fn {re.escape(name)}\b", source, re.M
+            ):
+                start = source.rfind("#[test]", 0, match.start())
+                span = source[start : match.start()] if start >= 0 else ""
+                found.append(
+                    bool(
+                        start >= 0
+                        and re.search(r'#\[ignore = "[^"\n]*methods\.year[^"\n]*"\]', span)
+                    )
+                    and span.count("fn ") == 0
+                )
+        return found
+
+    def test_the_group_runs_exactly_the_year_scale_tests_by_name(self) -> None:
+        step = next(item for item in check.STEPS if item.name == "methods.year")
+        command = step.commands()[0]
+        named = command[command.index("--nocapture") + 1 :]
+        self.assertEqual(sorted(named), sorted(self.YEAR_SCALE))
+        self.assertEqual(len(named), len(set(named)))
+        self.assertEqual(sorted(check.YEAR_SCALE_TESTS), sorted(self.YEAR_SCALE))
+
+    def test_every_year_scale_test_exists_once_and_is_ignored_for_methods_year(self) -> None:
+        sources = self.library_sources()
+        for name in sorted(self.YEAR_SCALE):
+            self.assertEqual(
+                self.year_ignore_state(sources, name),
+                [True],
+                f'{name} must exist once, as a #[test] with #[ignore = "... methods.year ..."]',
+            )
+
+    def test_a_test_ignored_for_methods_year_is_one_the_group_runs(self) -> None:
+        names = {
+            match.group(1)
+            for source in self.library_sources().values()
+            for match in re.finditer(
+                r'#\[ignore = "[^"\n]*methods\.year[^"\n]*"\](?:\s*#\[(?:[^\]]|\n)*?\])*\s*(?:pub\(super\) )?fn (\w+)',
+                source,
+            )
+        }
+        self.assertEqual(names, set(self.YEAR_SCALE))
+
+    def test_the_two_long_groups_hold_no_year_scale_test(self) -> None:
+        # `rust.app` and `app.long` run without `--ignored`, so an ignored test never runs in either.
+        for name in ("rust.app", "app.long"):
+            step = next(item for item in check.STEPS if item.name == name)
+            for command in step.commands():
+                self.assertNotIn("--ignored", command, name)
+                self.assertNotIn("--include-ignored", command, name)
 
 
 class OptionalScaleGroup(unittest.TestCase):

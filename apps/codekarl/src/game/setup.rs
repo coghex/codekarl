@@ -5097,6 +5097,7 @@ mod stretch_save_tests {
     }
 
     #[test]
+    #[ignore = "year-scale: steps a fixture year twice; it runs in the named methods.year group and the milestone full check"]
     fn adding_daily_weather_keeps_a_year_of_economy_identical() {
         let dir = crate::testing::Dir::new();
         let (_, prepared) = fixture(&dir.0);
@@ -5163,6 +5164,7 @@ mod stretch_save_tests {
     }
 
     #[test]
+    #[ignore = "year-scale: steps a fixture year; it runs in the named methods.year group and the milestone full check"]
     fn fixture_stretches_remain_unchanged_through_the_real_daily_and_monthly_systems() {
         let dir = crate::testing::Dir::new();
         let (_, prepared) = fixture(&dir.0);
@@ -5311,6 +5313,7 @@ mod stretch_save_tests {
 
     /// Replay the authored start with the real characters and weather in the islands and their observed recruitment sources.
     #[test]
+    #[ignore = "year-scale: steps ten shipped years; it runs in the named methods.year group and the milestone full check"]
     #[expect(
         clippy::too_many_lines,
         reason = "The fixture keeps its real game setup, the reduced scheduler and all monthly observations together."
@@ -7346,11 +7349,11 @@ mod switch_replay_tests {
     }
 
     #[test]
+    #[ignore = "year-scale: steps five years of a ringfort fixture; it runs in the named methods.year group and the milestone full check"]
     #[expect(
         clippy::too_many_lines,
         reason = "One replay is saved at each named point, loaded both ways and compared tick by tick."
     )]
-    // Long run: selected by app.long.
     fn app_long_five_years_of_switching_saved_at_the_named_points_follow_the_unbroken_game_by_both_load_paths()
      {
         let rules = Arc::new(rules());

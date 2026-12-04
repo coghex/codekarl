@@ -76,6 +76,10 @@ the backend-neutral crates (`rust.core`) and of the application without a real w
 `rust.app-default`), the Metal tests that need the GPU but no window (`metal.gpu`, `app.metal-gpu`), the native tests
 that open real windows with keyboard and mouse input ignored (`native.window` for Cocoa, `app.native-window` and the presenter's `metal.window-*` groups), the two shipped UI cases (`app.ui-witness`: places list and time bar; skipped as covered when `app.native-window` is selected), each Python test group and the
 chat CI. Economy changes also run `rust.app`, `app.long` and `rust.app-default`. Changes to Rust sources run `unittest-catalog` because it inventories those files.
+**Year-scale tests** (CK-509: a test that steps 365 or more simulated days of the shipped game, a shipped scenario, the economy soak or a fixture it builds)
+are ignored in `rust.app` and `app.long` and run only in `methods.year`, at the milestone full level or when named. A change expected to
+move a yearly reference (a daily trace, a yearly digest or a soak CSV) names `--group methods.year` in its own planned check; a
+batch does not run them.
 **Optional** groups run only when named, except `methods.year` and `travel.scale`, which also run at the full milestone level: the scale runs, the GLFW focus cases (`glfw.window-focus`) and the Vulkan GPU and
 window groups (`glfw.window`, `vulkan.gpu`, `vulkan.window`, `render2d.vulkan-window` and `vulkan.app`). Docs and editor files are
 claimed by the doctor group.
