@@ -1,0 +1,39 @@
+# Authored narrative content. Response conditions describe the design in prose.
+id = "safe-conduct-for-the-synod"
+title = "Safe Conduct for the Synod"
+text = "A synod has gathered at <location_name>. Among those summoned is a cleric banished from <tag_name>. The assembly petitions the ruler for safe conduct, that the exile may speak before them and depart in peace."
+flavour = "At the reader’s elbow, a little room has been left on the bench."
+group = "christian"
+first_age = "early_medieval"
+last_age = "early_modern"
+situation = "A synod in the responding tag summons a living cleric exiled from that tag."
+
+[illustration]
+path = "ui/events/a-great-synod.png"
+study = "A Great Synod"
+alt = "Two rows of cloaked delegates face an open book under an amber sky."
+
+[[response_set]]
+id = "base"
+mode = "base"
+
+[[response_set.choices]]
+id = "grant_safe_conduct"
+label = "Grant safe conduct for the synod."
+tooltip = ["The cleric may enter <tag_name>, attend the synod, and leave safely. The ban then resumes. If the {ruler} seizes the cleric under safe conduct, the ruler loses {honour}."]
+outcome_title = "Under safe conduct"
+outcome_text = "The ruler’s word is carried to the border. The cleric may travel to <location_name>, speak at the synod, and take the road back under its protection."
+
+[[response_set.choices]]
+id = "recall"
+label = "Recall the cleric from exile."
+tooltip = ["The {ruler} lifts the ban. The cleric may attend the synod and settle again in <tag_name>."]
+outcome_title = "The exile recalled"
+outcome_text = "Word goes out that the ban is lifted. When the assembly at <location_name> disperses, the cleric is free to stay."
+
+[[response_set.choices]]
+id = "uphold_ban"
+label = "Let the ban stand."
+tooltip = ["The ban remains in force. The {clergy} at <location_name> must hold the synod without the exile."]
+outcome_title = "The empty place"
+outcome_text = "The assembly opens at <location_name>. The banished cleric remains beyond the border."

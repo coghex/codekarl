@@ -623,7 +623,7 @@ fn economy_digest(economy: &EconomyState) -> u64 {
 }
 
 #[test]
-// Long run: selected by app.long.
+#[ignore = "year-scale: steps a shipped year; it runs in the named methods.year group and the milestone full check"]
 fn app_long_a_year_of_the_shipped_game_with_seeded_herds_and_levels_that_switch() {
     use std::fmt::Write as _;
 

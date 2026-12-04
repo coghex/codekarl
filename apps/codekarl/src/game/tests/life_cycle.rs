@@ -677,6 +677,7 @@ fn year_digest(economy: &EconomyState) -> u64 {
 }
 
 #[test]
+#[ignore = "year-scale: steps a shipped year; it runs in the named methods.year group and the milestone full check"]
 fn the_shipped_scenario_runs_a_year_from_its_seeded_opening() {
     use std::fmt::Write as _;
 

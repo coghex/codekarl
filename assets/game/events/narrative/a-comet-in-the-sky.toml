@@ -1,0 +1,84 @@
+# Authored narrative content. Response conditions describe the design in prose.
+id = "a-comet-in-the-sky"
+title = "A Comet in the Sky"
+text = "A comet hangs in the sky, its pale tail plain among the stars. In market and hall alike, people speak of the changes it might herald. Many are afraid, and look to their rulers for an answer."
+flavour = "Man always finds the omens he wants."
+group = "global"
+first_age = "early_medieval"
+last_age = "game_end"
+situation = "A real comet apparition, dated and visible according to comet data; each responding tag chooses its own response."
+
+[illustration]
+path = "ui/events/comet-in-the-sky.png"
+study = "Comet in the Sky"
+alt = "Two figures stand at a gate beneath a pale comet. Behind them, firelight spills from an open door."
+
+[[response_set]]
+id = "base"
+mode = "base"
+when = "Early Medieval through Early Modern."
+
+[[response_set.choices]]
+id = "record_quietly"
+label = "Enter it in the annals quietly."
+tooltip = ["The {ruler} loses {legitimacy}. Unease lowers {pop} {satisfaction} in <tag_name>. The satisfaction penalty fades over time."]
+outcome_title = "A quiet entry"
+outcome_text = "The annals record the comet. The court offers no word on its meaning, and rumour fills the silence."
+
+[[response_set.choices]]
+id = "declare_war_omen"
+label = "Declare an omen of war."
+tooltip = ["The {ruler} makes a public promise: <tag_name> will enter a war within one year. If the year passes unfulfilled, the ruler suffers a heavy loss of {legitimacy}."]
+outcome_title = "A promise of war"
+outcome_text = "The proclamation is read aloud. The people of <tag_name> have heard their ruler’s word: within a year, the realm will enter a war."
+
+[[response_set.choices]]
+id = "declare_plague_omen"
+label = "Declare an omen of pestilence."
+requirement = "A plague of sufficient size is active somewhere in <tag_name>."
+tooltip = ["The event passes without a bonus or penalty."]
+outcome_title = "An omen of pestilence"
+outcome_text = "The court names the sickness already in the land. The people take the comet for a sign of the plague they know."
+
+[[response_set]]
+id = "industrial"
+mode = "replace"
+when = "Industrial age."
+
+[[response_set.choices]]
+id = "leave_to_papers"
+label = "Let the papers make of it what they will."
+tooltip = ["No {good|goods} are spent. Unease briefly lowers {pop|pop} {satisfaction|satisfaction}."]
+
+[[response_set.choices]]
+id = "print_account"
+label = "Print the astronomers’ account."
+tooltip = ["The {tag|tag} spends {good|goods} to print and distribute an explanation. The {satisfaction|satisfaction} penalty ends sooner."]
+
+[[response_set.choices]]
+id = "publish_prediction"
+label = "Publish the comet’s predicted course."
+requirement = "Requires a prediction for this apparition available to the {tag|tag}."
+tooltip = ["Public notices tell people where to look. When the comet is seen on the published course, the remaining {satisfaction|satisfaction} penalty ends."]
+
+[[response_set]]
+id = "modern"
+mode = "replace"
+when = "Modern age."
+
+[[response_set.choices]]
+id = "issue_no_statement"
+label = "Issue no public statement."
+tooltip = ["No {good|goods} are spent. Unease briefly lowers {pop|pop} {satisfaction|satisfaction}."]
+
+[[response_set.choices]]
+id = "broadcast_explanation"
+label = "Broadcast an explanation."
+requirement = "Requires a public broadcaster serving the {tag|tag}."
+tooltip = ["The broadcast shortens the {satisfaction|satisfaction} penalty among the {pop|pops} it reaches."]
+
+[[response_set.choices]]
+id = "open_observatory"
+label = "Open the observatory to the public."
+requirement = "Requires a working observatory in the {tag|tag}."
+tooltip = ["Visitors can see the comet through its instruments. The host location avoids the {satisfaction|satisfaction} penalty; elsewhere it fades as usual."]

@@ -322,6 +322,84 @@ mod tests {
         crate::font::load_all(&assets()).expect("shipped fonts")
     }
 
+    fn check_narrative_markup(
+        value: &toml::Value,
+        place: &str,
+        glossary: &Glossary,
+        errors: &mut Vec<String>,
+    ) {
+        match value {
+            toml::Value::String(text) => {
+                if let Err(error) = validate_markup(text, place, &glossary.entries) {
+                    errors.push(error);
+                }
+            }
+            toml::Value::Array(values) => {
+                for value in values {
+                    check_narrative_markup(value, place, glossary, errors);
+                }
+            }
+            toml::Value::Table(values) => {
+                for (key, value) in values {
+                    check_narrative_markup(value, &format!("{place}.{key}"), glossary, errors);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn narrative_events_parse_and_link_to_shipped_glossary_and_illustrations() {
+        let root = assets();
+        let glossary = load(&root, &fonts()).expect("the shipped glossary");
+        let directory = root.join("game/events/narrative");
+        let mut files = std::fs::read_dir(&directory)
+            .expect("narrative event directory")
+            .map(|entry| entry.expect("directory entry").path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "toml"))
+            .collect::<Vec<_>>();
+        files.sort();
+        assert_eq!(files.len(), 9, "the nine authored events");
+        let mut images = std::collections::BTreeSet::new();
+        let mut errors = Vec::new();
+        for file in files {
+            let text = std::fs::read_to_string(&file).expect("event text");
+            let event: toml::Value =
+                toml::from_str(&text).unwrap_or_else(|error| panic!("{}: {error}", file.display()));
+            let id = event
+                .get("id")
+                .and_then(toml::Value::as_str)
+                .expect("event id");
+            assert_eq!(file.file_stem().unwrap(), std::ffi::OsStr::new(id));
+            let path = event
+                .get("illustration")
+                .and_then(|v| v.get("path"))
+                .and_then(toml::Value::as_str)
+                .expect("illustration path");
+            let path = Path::new(path);
+            assert!(
+                path.starts_with("ui/events")
+                    && path
+                        .components()
+                        .all(|part| matches!(part, std::path::Component::Normal(_))),
+                "invalid illustration path: {}",
+                path.display()
+            );
+            assert!(images.insert(path.to_owned()), "illustrations are distinct");
+            let image = std::fs::File::open(root.join(path)).expect("illustration exists");
+            let mut reader = png::Decoder::new(std::io::BufReader::new(image))
+                .read_info()
+                .expect("valid PNG");
+            let mut pixels = vec![0; reader.output_buffer_size().expect("PNG output size")];
+            let info = reader
+                .next_frame(&mut pixels)
+                .expect("decodable PNG pixels");
+            assert_eq!((info.width, info.height), (120, 96), "{}", path.display());
+            check_narrative_markup(&event, &file.display().to_string(), &glossary, &mut errors);
+        }
+        assert!(errors.is_empty(), "{}", errors.join("\n"));
+    }
+
     #[test]
     fn shipped_glossary_has_276_sorted_entries() {
         let fonts = fonts();

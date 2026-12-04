@@ -1,0 +1,44 @@
+# Authored narrative content. Response conditions describe the design in prose.
+id = "a-whale-on-the-strand"
+title = "A Whale on the Strand"
+text = "The ebb tide has left a dead whale on the sands at <location_name>. Word has travelled farther inland than the smell. By noon the first carts have reached the shore, and the people gathered there ask who may take a share."
+flavour = "Is that my very own baleen?"
+group = "northern_european"
+first_age = "early_medieval"
+last_age = "game_end"
+situation = "A dead whale strands at a coastal location."
+
+[illustration]
+path = "ui/events/a-whale-cast-ashore.png"
+study = "A Whale Cast Ashore"
+alt = "People gather around a whale stranded on the sand beside the retreating tide."
+
+[[response_set]]
+id = "base"
+mode = "base"
+
+[[response_set.choices]]
+id = "share_locally"
+label = "Let the shorefolk divide it."
+tooltip = ["The households of <location_name> divide the meat among themselves. Each {pop} that receives a share gains {food}."]
+outcome_title = "A share for every hearth"
+outcome_text = "The carts stand in a line above the tide mark. Each household at <location_name> sends someone down for its share."
+
+[[response_set.choices]]
+id = "cure_with_salt"
+label = "Send salt and lay the meat by."
+requirement = "<tag_name> has enough {sea_salt} in its stockpiles."
+tooltip = ["<tag_name> spends {sea_salt} to cure the meat. The preserved {food} goes into the tag’s stockpiles."]
+outcome_title = "Meat for the stores"
+outcome_text = "Salt goes down to the strand by the cartload. The meat is cut into strips, salted, and packed for the storehouses of <tag_name>."
+
+[[response_set]]
+id = "cold_storage"
+mode = "append"
+when = "Refrigerated storage is available in this setting."
+
+[[response_set.choices]]
+id = "refrigerate"
+label = "Put the meat into cold storage."
+requirement = "Requires working cold storage with room for the catch."
+tooltip = ["The meat goes into the {tag|tag}’s refrigerated stores. No {sea_salt|sea salt} is spent."]

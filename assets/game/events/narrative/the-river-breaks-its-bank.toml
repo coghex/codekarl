@@ -1,0 +1,50 @@
+# Authored narrative content. Response conditions describe the design in prose.
+id = "the-river-breaks-its-bank"
+title = "The River Breaks Its Bank"
+text = "The river <river_name> has broken its bank at <location_name>. A deluge of water and debris has ravaged the land. The locals have petitioned for aid."
+flavour = "“ye rekke not whether i flete or sink”"
+group = "global"
+first_age = "early_medieval"
+last_age = "game_end"
+situation = "A named river breaches its bank at an inhabited location."
+
+[illustration]
+path = "ui/events/the-breaking-of-the-levee.png"
+study = "The Breaking of the Levee"
+alt = "River water pours through a gap in a grassy bank and runs between the posts of a half-submerged fence."
+
+[[response_set]]
+id = "base"
+mode = "base"
+
+[[response_set.choices]]
+id = "repair_and_aid"
+label = "Repair the bank and distribute aid."
+tooltip = ["The flood costs <tag_name> and the affected {pop|pops} at <location_name> a share of their {good|goods}.", "<tag_name> will begin a repair job at the breach on the <river_name>.", "{good|Goods} from stockpiles owned by <tag_name> will go to the affected {pop|pops}."]
+outcome_title = "The petition granted"
+outcome_text = "Work begins at the breach on the <river_name>. Stores belonging to <tag_name> are opened, and goods are distributed among those who suffered losses at <location_name>."
+
+[[response_set.choices]]
+id = "repair_only"
+label = "Repair the bank, but give no aid."
+tooltip = ["The flood costs <tag_name> and the affected {pop|pops} at <location_name> a share of their {good|goods}.", "<tag_name> will begin a repair job at the breach on the <river_name>.", "The affected {pop|pops} receive no aid."]
+outcome_title = "The bank to be mended"
+outcome_text = "Work begins at the breach on the <river_name>. The petition for relief is denied."
+
+[[response_set.choices]]
+id = "deny_petition"
+label = "Do nothing and let the locals suffer."
+tooltip = ["The flood costs <tag_name> and the affected {pop|pops} at <location_name> a share of their {good|goods}.", "The breach remains open. The affected {pop|pops} receive no aid."]
+outcome_title = "The petition denied"
+outcome_text = "The breach on the <river_name> remains open. The people of <location_name> must bear their losses unaided."
+
+[[response_set]]
+id = "engineered_bank"
+mode = "append"
+when = "Industrial or Modern age."
+
+[[response_set.choices]]
+id = "strengthen_and_aid"
+label = "Strengthen the bank and distribute aid."
+requirement = "Requires local flood-engineering capacity."
+tooltip = ["The flood costs {good|goods} to the {tag|tag} and the affected {pop|pops}. The {tag|tag} transfers aid from its stockpiles and commits extra construction {good|goods} to strengthen the breached stretch. Once complete, that stretch is less likely to break again."]

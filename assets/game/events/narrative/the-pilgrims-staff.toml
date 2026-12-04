@@ -1,0 +1,32 @@
+# Authored narrative content. Response conditions describe the design in prose.
+id = "the-pilgrims-staff"
+title = "The Pilgrim’s Staff"
+text = "Pilgrims are gathering for the road. <character_name>, ruler of <tag_name>, has spoken of laying down the crown to go with them. The heir has been called to court to hear the decision."
+flavour = "A travelling cloak needs no golden clasp."
+group = "christian"
+first_age = "early_medieval"
+last_age = "late_medieval"
+situation = "A single-crown ruler with an eligible heir considers abdication for pilgrimage."
+
+[illustration]
+path = "ui/events/a-king-takes-the-pilgrims-staff.png"
+study = "A King Takes the Pilgrim's Staff"
+alt = "A red mantle and gold brooch lie on the high seat. Through the open door a lone traveller walks uphill with a staff."
+
+[[response_set]]
+id = "base"
+mode = "base"
+
+[[response_set.choices]]
+id = "abdicate"
+label = "Lay down the crown and take the pilgrim’s staff."
+tooltip = ["The {heir} succeeds to the crown of <tag_name>. <character_name> goes on pilgrimage, becomes a pilgrim, and loses 10 {stress}."]
+outcome_title = "The crown passes"
+outcome_text = "The mantle is left upon the high seat. <character_name> departs with the pilgrims, and the heir is proclaimed ruler of <tag_name>."
+
+[[response_set.choices]]
+id = "remain"
+label = "Keep the crown and remain at court."
+tooltip = ["<character_name> remains {ruler} of <tag_name>. The succession is unchanged."]
+outcome_title = "The pilgrims depart"
+outcome_text = "The pilgrims take the road with the ruler’s blessing. Court business resumes under <character_name>."

@@ -419,7 +419,7 @@ pub(super) fn table(run: &Run) -> String {
 }
 
 #[test]
-// Long run: selected by app.long.
+#[ignore = "year-scale: steps ten shipped years; it runs in the named methods.year group and the milestone full check"]
 fn app_long_the_shipped_economy_runs_ten_years_with_levels_that_switch_without_an_error() {
     let run = run_shipped(10);
     let text = table(&run);

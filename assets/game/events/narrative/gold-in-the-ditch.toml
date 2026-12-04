@@ -1,0 +1,47 @@
+# Authored narrative content. Response conditions describe the design in prose.
+id = "gold-in-the-ditch"
+title = "Gold in the Ditch"
+text = "While cutting a ditch at <location_name>, a labourer turned up a piece of worked gold. A second stroke uncovered a handful more. The diggers have brought the hoard to the hall in a fold of sacking and ask whose it shall be."
+flavour = "One piece shines bright where the spade struck it."
+group = "global"
+first_age = "early_medieval"
+last_age = "game_end"
+situation = "Diggers uncover a hoard of worked gold."
+
+[illustration]
+path = "ui/events/gold-in-the-earth.png"
+study = "Gold in the Earth"
+alt = "A spade lies in newly turned earth beside pieces of gold."
+
+[[response_set]]
+id = "base"
+mode = "base"
+
+[[response_set.choices]]
+id = "grant_to_finders"
+label = "Grant the hoard to the finders."
+tooltip = ["The finders at <location_name> keep the gold. The {ruler} gains {popularity}."]
+outcome_title = "The finders’ gold"
+outcome_text = "The diggers knot the sack and carry it home. By dusk the whole of <location_name> has heard the ruling."
+
+[[response_set.choices]]
+id = "claim_for_crown"
+label = "Claim the hoard for the crown."
+tooltip = ["The gold will go into the treasury of <tag_name>."]
+outcome_title = "The crown’s gold"
+outcome_text = "The steward weighs the gold before the finders, wraps the pieces in their sacking, and lays them in the treasury of <tag_name>."
+
+[[response_set]]
+id = "without_crown"
+mode = "replace"
+when = "Tag has no crown."
+
+[[response_set.choices]]
+id = "grant_to_finders"
+label = "Let the finders keep the gold."
+tooltip = ["The finders keep the hoard. The {ruler|ruler} gains {popularity|popularity}, as in the original choice."]
+
+[[response_set.choices]]
+id = "public_treasury"
+label = "Place the hoard in the public treasury."
+tooltip = ["The gold itself goes into the {tag|tag}’s treasury."]
