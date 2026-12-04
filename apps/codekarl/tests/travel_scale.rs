@@ -6,7 +6,7 @@ use ck_sim::travel::{TravelRules, WayState};
 use codekarl::travel_network::TravelPlanner;
 
 #[test]
-#[ignore = "run by the travel.scale group and the full milestone check"]
+#[ignore = "run only by the travel.scale group, and only when the owner asks for it"]
 fn ireland_currach_reaches_every_place_from_every_place() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let scenario = ck_map::load_scenario(root.join("assets/scenarios/ireland-768")).unwrap();

@@ -34,8 +34,11 @@ instead of resetting it.
 Implement the assigned behavior and add meaningful real-Pijul specs. Run the planned check,
 `tools/ck check --changed` (add groups with `--group ID`), before recording, and report its plan:
 the selected groups and why, with every unselected group named. Batch validation runs the matching
-planned selection; the manager runs the full level (every group, Metal and native windows included)
-once at milestone completion. Return unresolved design to Class S. Skills, commands, tests and other executable Markdown are code.
+planned selection; the manager runs the full level (every floor and affected group, Metal and native windows included, but not
+the optional groups) once at milestone completion. **`methods.year` and `travel.scale` are owner-only** (CK-513): never add either with `--group`,
+and never run a test of either in any form (the group, a test by name, a witness, or a capture or regeneration of a yearly reference)
+unless the owner asks for it specifically; a reviewer does not ask for one. A change expected to move a yearly reference (a daily
+trace, a yearly digest or a soak CSV) reports which one and why, and leaves it as it is. Return unresolved design to Class S. Skills, commands, tests and other executable Markdown are code.
 
 Ordinary docs use `tools/ck docs --from COPY -m MESSAGE
 PATHS`. Code uses `tools/ck record -m MESSAGE --issue CK-N PATHS`; raw Pijul
