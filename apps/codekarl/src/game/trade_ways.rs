@@ -2164,8 +2164,13 @@ mod tests {
         let (mut ways, _, _) = network_ways();
         let currach = party("currach", false);
         let window = round_trip(&mut ways, "cork", "naas", &currach, paces).expect("a usual route");
-        let first = u64::try_from(window.floor().to_integer()).unwrap().max(1);
-        let limit = (first..first + 40)
+        // (The clipped usual round trip is over what the look chooses by a few hours now that a way keeps its crossings, CK-489: the
+        // window starts below it.)
+        let first = u64::try_from(window.floor().to_integer())
+            .unwrap()
+            .saturating_sub(24)
+            .max(1);
+        let limit = (first..first + 64)
             .find(|limit| chosen(*limit, false).is_some())
             .expect("the reference chooses a trip within the window");
         // At that limit both choose, and the same trip; one hour less, neither.
@@ -2283,7 +2288,7 @@ mod tests {
     /// CK-433 spec 12 part D, through the real adapter and the look: the isle's strait is drawn 300 km across and stored 8 km long, and
     /// the isle's own water landings are shut so that the strait is its only way off (a fixture with the isle's other landings open
     /// has the trader board there instead). A trader of the isle goes to `shore` with a wagon and a currach (no one walks): the trip is
-    /// chosen at a limit of 168 hours (the wait not counted), its way out begins with the strait, and that leg takes the
+    /// chosen at a limit of 168 hours (the wait not counted), its way out begins with the delay at the strait and then the strait (CK-489), and that leg takes the
     /// time of the stored 8 km (under 41 hours), not of the drawn 300 km.
     #[test]
     fn a_profitable_trip_across_the_strait_drawn_300_km_and_stored_8_km_is_chosen_at_168_hours() {
@@ -2334,13 +2339,16 @@ mod tests {
         let plan = looks(&scenario, &rules, &states, &economy, &state, date, 168)
             .expect("the trip across the strait is chosen at the limit");
         assert_eq!(plan.destination, 1);
+        // The way starts where the route first leaves land (CK-489): with the delay of boarding at the strait, then the strait.
         let strait = plan
             .out
             .first()
+            .filter(|leg| leg.key[0] == 2 && leg.terms.is_empty())
+            .and(plan.out.get(1))
             .filter(|leg| leg.key[0] == 4)
             .unwrap_or_else(|| {
                 panic!(
-                    "the way out begins with the strait: {:?}",
+                    "the way out begins with the delay at the strait and then the strait: {:?}",
                     plan.out.iter().map(|leg| leg.key).collect::<Vec<_>>()
                 )
             });
@@ -2354,6 +2362,199 @@ mod tests {
             strait.hours(1000)
         );
     }
+    /// One hour of an expedition: its phase and where it is.
+    type Hour = (
+        ck_economy::Phase,
+        Option<(ck_economy::Hours, ck_economy::Hours)>,
+    );
+
+    /// CK-489 (review 1): what an expedition does on a way across water, run through the economy's own hourly and daily steps (a look, the
+    /// start at noon, the movement hour by hour, the exchange). Returns `(phase, position)` of the home's expedition each hour, with its plan.
+    fn drive(
+        from: &str,
+        to: &str,
+        tide_thousandths: Option<u64>,
+        modes: &[&str],
+    ) -> (ck_economy::Plan, Vec<Hour>) {
+        let (scenario, mut rules, states) = fixture();
+        if let Some(tide) = tide_thousandths {
+            rules.tide_thousandths = tide;
+        }
+        let mut economy = ck_economy::fixtures::rules_with(modes);
+        economy.vehicles[0].carried_ml = Some(2_000_000);
+        economy.expedition.foot_people = 0;
+        economy.expedition.look_hours = 720;
+        for item in &mut economy.goods {
+            if item.id == "barley" {
+                item.weight_g = 500;
+            }
+        }
+        let mut home = ck_economy::fixtures::home_place(&economy, from, 40, 40);
+        if modes.len() > 1 {
+            home.trade.vehicles.push(ck_economy::Vehicle {
+                number: 2,
+                kind: 1,
+                pop: u32::try_from(ck_economy::fixtures::PEASANT).unwrap(),
+                free: true,
+                materials: None,
+            });
+        }
+        let mut state = ck_economy::fixtures::world(vec![
+            home,
+            ck_economy::fixtures::dest_place(&economy, to, 100, 100),
+        ]);
+        state.trade.vehicles = u32::try_from(modes.len()).unwrap().into();
+        economy
+            .expedition
+            .limit_hours
+            .insert("peasant".to_owned(), 168);
+        let network = Arc::new(TradeNetwork {
+            scenario,
+            rules,
+            neighbours: BTreeMap::new(),
+            radius_m: 2000,
+        });
+        let mut ways = NetworkWays::new(network, None);
+        ways.begin(states).unwrap();
+        let first = ck_sim::GameTime::from_date(ck_sim::Date {
+            year: 768,
+            month: 3,
+            day: 10,
+            hour: 2,
+        })
+        .unwrap()
+        .hours();
+        let mut report = ck_economy::LookReport::default();
+        let (mut plan, mut seen) = (None, Vec::new());
+        for step in 0..400 {
+            let date = ck_sim::GameTime::from_hours(first + step).date().unwrap();
+            if date.hour == 12 {
+                // The daily step refuses rules in which no one walks (the plans of these cases have none); nothing in it plans a trip.
+                let mut daily = economy.clone();
+                daily.expedition.foot_people = 1;
+                ck_economy::run_daily_economy(&daily, &mut state, date).unwrap();
+            }
+            ck_economy::run_trade_hour_with_looks(
+                &economy,
+                &mut state,
+                date,
+                &mut ways,
+                &mut report,
+            )
+            .unwrap();
+            if let Some(trip) = state.places[0].trade.expeditions.first() {
+                plan.get_or_insert_with(|| trip.plan.clone());
+                seen.push((trip.phase, trip.position()));
+            }
+        }
+        (plan.expect("an expedition went"), seen)
+    }
+
+    /// The point of a plan's arrival as an expedition's position holds it.
+    fn at_point(point: [i64; 2]) -> (ck_economy::Hours, ck_economy::Hours) {
+        (
+            BigRational::from_integer(point[0].into()),
+            BigRational::from_integer(point[1].into()),
+        )
+    }
+
+    /// CK-489 spec r2, an island destination: a trader of the mainland shore (`b`) goes to a place on an island (`isle`) within 2 km of
+    /// that shore. Its way boards, crosses and lands; the expedition is outbound through the delays and the strait, waits at the island
+    /// point where the landing is (the plan's arrival), and starts its return from there, on the island. On the base its arrival was the
+    /// mainland shore, [735395840, 491043476], reached with no boarding, no crossing and no landing.
+    #[test]
+    fn an_expedition_to_an_island_place_lands_waits_on_the_island_and_starts_its_return_there() {
+        let (plan, seen) = drive("b", "isle", None, &["covered_wagon", "currach"]);
+        let keys: Vec<[u64; 3]> = plan
+            .out
+            .iter()
+            .map(|leg| [leg.key[0], leg.key[1], leg.key[2]])
+            .collect();
+        assert_eq!(
+            keys,
+            [[0, 0, 0], [2, u64::MAX, 1], [4, 0, 1], [2, u64::MAX, 0]],
+            "the walk to the shore, the boarding, the strait and the landing"
+        );
+        let island = [735_395_840, 491_077_632];
+        assert_eq!(plan.arrival, Some(island), "the arrival is on the island");
+        let phases: Vec<ck_economy::Phase> = seen.iter().map(|(phase, _)| *phase).collect();
+        let waits = phases
+            .iter()
+            .position(|phase| *phase == ck_economy::Phase::Waiting)
+            .expect("it arrived");
+        assert!(
+            waits >= 4,
+            "the boarding, the strait and the landing take hours: arrived after {waits} hours"
+        );
+        assert!(
+            seen[..waits]
+                .iter()
+                .any(|(_, position)| *position != Some(at_point(island))),
+            "it was not on the island before it landed"
+        );
+        for (phase, position) in &seen[waits..] {
+            if *phase == ck_economy::Phase::Waiting {
+                assert_eq!(*position, Some(at_point(island)), "it waits at the island");
+            }
+        }
+        let home = phases
+            .iter()
+            .position(|phase| *phase == ck_economy::Phase::Homeward)
+            .expect("it started back");
+        assert_eq!(
+            seen[home].1,
+            Some(at_point(island)),
+            "the way back starts from the island point where the way out ended"
+        );
+        assert!(
+            seen[home..]
+                .iter()
+                .any(|(_, position)| *position != Some(at_point(island))),
+            "and then leaves it"
+        );
+    }
+
+    /// CK-489 spec r2, a tidal connector of no length with a tide wait of 0 (the shipped map has two): the way to the place beyond is the
+    /// connector alone, and the expedition crosses it at once, arriving on its first movement hour; with the shipped wait of 6 hours it
+    /// waits the tide out outbound for six. On the base it had no leg and no wait either way.
+    #[test]
+    fn a_connector_of_no_length_is_crossed_at_once_with_no_wait_and_waited_with_one() {
+        let outbound = |tide| {
+            let (plan, seen) = drive("b", "tide", tide, &["covered_wagon"]);
+            let keys: Vec<[u64; 3]> = plan
+                .out
+                .iter()
+                .map(|leg| [leg.key[0], leg.key[1], leg.key[2]])
+                .collect();
+            assert_eq!(keys, [[1, 11, 0]], "the connector alone is the way out");
+            assert_eq!(plan.arrival, Some([735_428_608, 490_946_560]));
+            let hours = |phase| seen.iter().filter(|(now, _)| *now == phase).count();
+            for (_, position) in &seen {
+                assert_eq!(
+                    *position,
+                    Some(at_point(plan.arrival.unwrap())),
+                    "one point"
+                );
+            }
+            assert!(
+                hours(ck_economy::Phase::Waiting) > 0,
+                "it arrived and waited, tide {tide:?}"
+            );
+            (hours(ck_economy::Phase::Outbound), seen[0].0)
+        };
+        let (none, first) = outbound(Some(0));
+        assert_eq!(
+            (none, first),
+            (1, ck_economy::Phase::Outbound),
+            "with no wait it is outbound for its first hour only: it crosses at once"
+        );
+        assert_eq!(
+            outbound(None).0,
+            6,
+            "the shipped wait is six hours outbound"
+        );
+    }
+
     /// The canonical digest the trace writes after each day: FNV-1a over the state's `Debug` form.
     fn fnv(text: &str) -> u64 {
         text.bytes().fold(0xcbf2_9ce4_8422_2325, |digest, byte| {

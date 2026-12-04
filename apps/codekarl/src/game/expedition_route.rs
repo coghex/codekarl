@@ -247,8 +247,21 @@ impl<'a> JourneyBuilder<'a> {
         let (start, end) = if let Some(cut) = cut {
             (cut.start.clone(), cut.end.clone())
         } else {
-            let start = clipper.first_outside(&home, &leave_radius)?;
-            let end = clipper.first_inside(&away, &arrive_radius, &start)?;
+            // A way is on land joined to its places (CK-489): it starts no later than where the route first leaves land and ends no
+            // earlier than where the route last comes back to it, so that no crossing is cut off by the straight-line radius.
+            let crossings = crossing_bounds(&trip);
+            let start = match (clipper.first_outside(&home, &leave_radius), &crossings) {
+                (Ok(found), Some((first, _))) if first.before(&found) => first.clone(),
+                (Ok(found), _) => found,
+                (Err(problem), Some((first, _))) if problem == WITHIN_RADIUS => first.clone(),
+                (Err(problem), _) => return Err(problem),
+            };
+            let end = match &crossings {
+                None => clipper.first_inside(&away, &arrive_radius, &start)?,
+                // The route ends with its last crossing: the way ends where the route does.
+                Some((_, last)) if last.is_end_of(&trip) => last.clone(),
+                Some((_, last)) => clipper.first_inside(&away, &arrive_radius, last)?,
+            };
             (start, end)
         };
         let mut legs: Vec<Leg> = Vec::new();
@@ -265,10 +278,13 @@ impl<'a> JourneyBuilder<'a> {
                 length.clone()
             };
             // Legs before the start or after the end are not on the way. A leg that takes some of the way is on it; so is a leg of no
-            // length (a transfer's delay) that lies before the end, but not one at the arrival point itself.
+            // length (a transfer's delay) that lies before the end, but not one at the arrival point itself. Every crossing between
+            // the two cuts is on the way, whatever its length (CK-489 rule 4): the cuts lie outside every crossing of the route.
             let on = index >= start.leg
                 && index <= end.leg
-                && (to_mm > from_mm || (*length == whole(0) && index < end.leg));
+                && (to_mm > from_mm
+                    || (*length == whole(0) && index < end.leg)
+                    || crossing_span(leg).is_some());
             if !on {
                 continue;
             }
@@ -401,7 +417,7 @@ impl<'a> JourneyBuilder<'a> {
                 let approach = landing
                     .and_then(|index| n.landings.get(index))
                     .map_or(0, |entry| entry.approach_m);
-                if approach > 0 {
+                if approach > 0 && share > whole(0) {
                     let path = self
                         .base
                         .path
@@ -552,6 +568,58 @@ fn adopt_neighbouring_modes(legs: &mut [Leg]) {
 struct Along {
     leg: usize,
     along: BigRational,
+}
+
+impl Along {
+    /// Whether this point comes strictly before `other` along the route.
+    fn before(&self, other: &Self) -> bool {
+        (self.leg, &self.along) < (other.leg, &other.along)
+    }
+
+    /// Whether this point is the end of the route.
+    fn is_end_of(&self, trip: &[TripLeg]) -> bool {
+        trip.len() == self.leg + 1 && self.along >= trip[self.leg].length_mm
+    }
+}
+
+/// The part of a leg that is a crossing (CK-489 rule 1), as the distances along it, in millimetres, where the crossing starts and ends:
+/// all of a water way, a strait or a tidal stretch; the delay of a transfer, which lies at the shore end of a boarding and at the start of
+/// a landing, or is all of a delay alone. `None` for a land stretch, whose fords and wades are land, and for the walked approach of a
+/// transfer, which is land.
+fn crossing_span(leg: &TripLeg) -> Option<(BigRational, BigRational)> {
+    match &leg.kind {
+        TripKind::Land { .. } => None,
+        TripKind::Tidal { .. } | TripKind::Water { .. } | TripKind::Strait { .. } => {
+            Some((whole(0), leg.length_mm.clone()))
+        }
+        TripKind::Transfer { boarding, .. } => {
+            let at = if *boarding {
+                leg.length_mm.clone()
+            } else {
+                whole(0)
+            };
+            Some((at.clone(), at))
+        }
+    }
+}
+
+/// Where the route first leaves land and where it last comes back to it: the start of its first crossing and the end of its last, or
+/// `None` for a route with no crossing.
+fn crossing_bounds(trip: &[TripLeg]) -> Option<(Along, Along)> {
+    let first = trip.iter().position(|leg| crossing_span(leg).is_some())?;
+    let last = trip.iter().rposition(|leg| crossing_span(leg).is_some())?;
+    let (start, _) = crossing_span(&trip[first])?;
+    let (_, end) = crossing_span(&trip[last])?;
+    Some((
+        Along {
+            leg: first,
+            along: start,
+        },
+        Along {
+            leg: last,
+            along: end,
+        },
+    ))
 }
 
 /// Where a way is cut at the visiting radius of its two places (CK-478): the first point outside the radius of the first place and the
@@ -1979,3 +2047,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "expedition_route_crossing_tests.rs"]
+mod crossing_tests;
