@@ -99,21 +99,20 @@ A group's class covers every command it starts, nested checks included.
   Metal. Their Vulkan port is one catch-up issue per milestone (CK-239 for milestone 9), and the owner has parked it and all Linux work
   until they say so.
 - **`ck check`** (full): every floor and affected group once, except `app.ui-witness`, which is in no level: the full and fast levels
-  run `app.native-window`, which includes those cases. Full also selects two groups that are optional in a changed-path plan:
+  run `app.native-window`, which includes those cases. Two groups are **owner-only** (CK-513) and in no level, planned check or batch:
   `travel.scale` checks reachability from every place in Ireland, and `methods.year` runs every year-scale test (CK-509: a test
   that steps 365 or more simulated days of the shipped game, a shipped scenario, the economy soak or a fixture it builds):
   the yearly method checks, ten years of the shipped game and the soak's years, the shipped scenario's year in the economy and
-  the game, and the fixture years. These tests carry `#[ignore]` naming `methods.year`, so `rust.app` and `app.long` skip them
-  and the groups stay under half the 45-minute watchdog. They run only at the full level or when named: `--group methods.year`
-  adds the group to a planned check (`--changed --group methods.year`), and no batch runs it. A change expected to move a
-  yearly reference (a daily trace, a yearly digest, a soak CSV) names `--group methods.year` in its own planned check, and the
-  milestone run reports the result. The rendering scale runs, GLFW focus cases, and Vulkan GPU and window groups run only when requested
+  the game, and the fixture years. These tests carry `#[ignore]` naming `methods.year`, so `rust.app` and `app.long` skip them.
+  They run only when the owner asks for them specifically, with `--group methods.year` or `--group travel.scale`; an agent never
+  runs a test of either group in any form (the group, a test by name, a witness, or a capture or regeneration of a yearly
+  reference), and reviewers do not ask for them. A change expected to move a yearly reference (a daily trace, a yearly digest,
+  a soak CSV) reports which one and why, and leaves it as it is. The rendering scale runs, GLFW focus cases, and Vulkan GPU and window groups run only when requested
   by name. The full level sets `CK_REQUIRE_FULL_SPEC=1` for the all-features
   Rust groups, so a skipped or unavailable Metal case fails. The manager runs this level once at milestone completion. If no eligible
   submission remains, keep the existing empty-batch refusal and run `tools/ck check` on a clean accepted copy, retaining the log as
   milestone evidence.
-- `--fast` omits `travel.scale` and `methods.year`. It runs the other full-level groups without the build slot or
-  `CK_REQUIRE_FULL_SPEC`.
+- `--fast` runs the full level's groups without the build slot or `CK_REQUIRE_FULL_SPEC`.
 - `--quick` runs formatting, Ruff and ShellCheck.
 
 Each step has a 45-minute watchdog, kept at least 10 times the slowest step measured in a batch log; when it fires the check kills the
