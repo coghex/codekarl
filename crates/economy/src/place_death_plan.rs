@@ -33,6 +33,17 @@ pub fn eligible_counts(
         .trade
         .anonymous_at_home(pop_index, &pop.cells, named)
         .ok_or_else(fail)?;
+    eligible_counts_for_home(rules, pop, &home, sex, stage)
+}
+
+// The caller may reuse the same validated home census while the place is immutable.
+pub(crate) fn eligible_counts_for_home(
+    rules: &Rules,
+    pop: &crate::PopState,
+    home: &Population,
+    sex: Sex,
+    stage: Stage,
+) -> Result<Vec<u64>, DataError> {
     let people = home.cell_count(sex, stage);
     let cell = DeathPlans::index(sex, stage);
     rules

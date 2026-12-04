@@ -6728,6 +6728,51 @@ fn hourly_world_transaction_matches_atomic_place_phases_and_rolls_back() {
 }
 
 #[test]
+fn hourly_world_preserves_cold_state_for_empty_and_populated_pops() {
+    let mut rules = herd_rules();
+    rules.causes = deaths::Causes::parse(include_str!("../../../assets/game/causes.toml")).unwrap();
+    let mut initial = place(&rules, 2);
+    for pop in &mut initial.pops {
+        pop.cells = population::Population::default();
+        pop.workers = 0;
+        pop.dependents = 0;
+    }
+    initial.pops[0].cells.men.elders = 1;
+    initial.pops[0].dependents = 1;
+    initial.pops[0].cold_state.cover_pm = 1000;
+    initial.pops[0].disease_state.plague[8] = disease::PlagueCell::new(1, 0, 0, 0);
+    place_death_plan::opening(&rules, &mut initial, 0).unwrap();
+    let named = vec![population::Population::default(); 2];
+    let when = GameTime::from_date(at(1, 0)).unwrap();
+    let mut expected = initial.clone();
+    for pop in &mut expected.pops {
+        pop.demography.prepare_month(768, 3);
+    }
+    place_accidents::hour(&rules, &mut expected, &named, 42, when).unwrap();
+    place_deliveries::hour(&rules, &mut expected, &named).unwrap();
+    place_death_plan::hour_at_temperature(&rules, &mut expected, &named, -100).unwrap();
+    let mut world = state_of(initial.clone());
+    let census = BTreeMap::from([(initial.id.clone(), named)]);
+    let temperatures = BTreeMap::from([(initial.id.clone(), -100)]);
+    place_hour::apply(
+        &rules,
+        &mut world,
+        &place_hour::Inputs {
+            named: &census,
+            temperature: &temperatures,
+            seed: 42,
+            when,
+        },
+    )
+    .unwrap();
+    assert_eq!(world.places[0], expected);
+    assert!(
+        world.places[0].pops[1].cold_state.cold_day
+            > num_rational::BigRational::from_integer(0.into())
+    );
+}
+
+#[test]
 fn hourly_world_transaction_matches_place_phases_when_a_death_is_due() {
     let mut rules = herd_rules();
     rules.causes = deaths::Causes::parse(include_str!("../../../assets/game/causes.toml")).unwrap();

@@ -320,7 +320,18 @@ impl Cause {
     pub fn share(&self, hour: usize) -> Option<BigRational> {
         let weight = *self.hours.get(hour)?;
         let sum: u64 = self.hours.iter().map(|n| u64::from(*n)).sum();
-        (sum != 0).then(|| BigRational::new(BigInt::from(weight), BigInt::from(sum)))
+        if sum == 0 {
+            return None;
+        }
+        let mut left = u64::from(weight);
+        let mut right = sum;
+        while right != 0 {
+            (left, right) = (right, left % right);
+        }
+        Some(BigRational::new_raw(
+            BigInt::from(u64::from(weight) / left),
+            BigInt::from(sum / left),
+        ))
     }
 }
 
@@ -551,14 +562,26 @@ impl DayPlan {
             .zip(expected)
             .filter(|(_, amount)| amount.numer().sign() != num_bigint::Sign::NoSign)
             .collect();
-        (0..24)
-            .map(|k| {
+        let mut totals: Vec<BigRational> = Vec::with_capacity(24);
+        for k in 0..24 {
+            let hour = (k + 12) % 24;
+            if let Some(previous) = (0..k).find(|&j| {
+                let other = (j + 12) % 24;
                 present
                     .iter()
-                    .map(|(cause, amount)| cause.share((k + 12) % 24).map(|share| *amount * share))
-                    .sum::<Option<BigRational>>()
-            })
-            .collect()
+                    .all(|(cause, _)| cause.hours[hour] == cause.hours[other])
+            }) {
+                totals.push(totals[previous].clone());
+            } else {
+                totals.push(
+                    present
+                        .iter()
+                        .map(|(cause, amount)| cause.share(hour).map(|share| *amount * share))
+                        .sum::<Option<BigRational>>()?,
+                );
+            }
+        }
+        Some(totals)
     }
 
     /// Verify the saved hourly totals against the current cause table.
@@ -805,6 +828,93 @@ impl Ledger {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_hourly_profiles_match_independent_original_sums() {
+        let mut causes = Causes::parse(include_str!("../../../assets/game/causes.toml")).unwrap();
+        for mode in 0..4 {
+            if mode == 1 {
+                for cause in &mut causes.cause {
+                    cause.hours.fill(1);
+                }
+            } else if mode == 2 {
+                causes.cause[0].hours[5] = 7;
+            } else if mode == 3 {
+                causes.cause[0].hours.push(3);
+            }
+            let expected: Vec<_> = causes
+                .cause
+                .iter()
+                .enumerate()
+                .map(|(i, _)| match i % 4 {
+                    0 => BigRational::new_raw(0.into(), 7.into()),
+                    1 => BigRational::new_raw(2.into(), 4.into()),
+                    2 => BigRational::new((-3).into(), 7.into()),
+                    _ => BigRational::new((BigInt::from(1_u8) << 150) + 1, 9.into()),
+                })
+                .collect();
+            let actual = DayPlan::hourly_totals(&expected, &causes).unwrap();
+            for (k, total) in actual.iter().enumerate() {
+                let original: BigRational = causes
+                    .cause
+                    .iter()
+                    .zip(&expected)
+                    .filter(|(_, amount)| amount.numer().sign() != num_bigint::Sign::NoSign)
+                    .map(|(cause, amount)| amount * cause.share((k + 12) % 24).unwrap())
+                    .sum();
+                assert_eq!(
+                    (total.numer(), total.denom()),
+                    (original.numer(), original.denom()),
+                    "mode={mode} hour={k}"
+                );
+            }
+        }
+        causes.cause[0].hours.fill(0);
+        assert!(
+            DayPlan::hourly_totals(
+                &vec![BigRational::from_integer(0.into()); causes.cause.len()],
+                &causes
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn hourly_cause_share_matches_the_original_exact_reduction() {
+        let mut profiles = vec![vec![], vec![0; 24], vec![1; 24], vec![u32::MAX; 24]];
+        profiles.push(vec![0, 1, 2, u32::MAX, 17, 17, 240]);
+        let mut seed = 42_u32;
+        for _ in 0..64 {
+            let profile = (0..24)
+                .map(|_| {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    seed
+                })
+                .collect();
+            profiles.push(profile);
+        }
+        for hours in profiles {
+            let cause = Cause {
+                id: "test".into(),
+                category: "test".into(),
+                hours,
+            };
+            let sum: u64 = cause.hours.iter().map(|weight| u64::from(*weight)).sum();
+            for hour in 0..=25 {
+                let reference = cause.hours.get(hour).and_then(|weight| {
+                    (sum != 0).then(|| BigRational::new(BigInt::from(*weight), BigInt::from(sum)))
+                });
+                let actual = cause.share(hour);
+                assert_eq!(actual, reference, "hour={hour} profile={:?}", cause.hours);
+                if let (Some(actual), Some(reference)) = (actual, reference) {
+                    assert_eq!(
+                        (actual.numer(), actual.denom()),
+                        (reference.numer(), reference.denom())
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn steady_death_rates_use_age_sex_weight_and_curves() {

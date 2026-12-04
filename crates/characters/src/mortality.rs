@@ -13,7 +13,17 @@ fn zero() -> BigRational {
 
 fn scale(value: i64, per_point: i64) -> BigRational {
     let value = 1_000_000_000_i128 + i128::from(per_point) * (i128::from(value) - 10_000);
-    BigRational::new(value.max(300_000_000).into(), 1_000_000_000_u64.into())
+    let numerator = value.max(300_000_000).unsigned_abs();
+    let denominator = 1_000_000_000_u128;
+    let (mut left, mut right) = (numerator, denominator);
+    while right != 0 {
+        (left, right) = (right, left % right);
+    }
+    BigRational::new_raw((numerator / left).into(), (denominator / left).into())
+}
+
+fn per_person_millionths(value: &BigRational, people: u64) -> BigRational {
+    value / (BigInt::from(people) * 1_000_000_u32)
 }
 
 fn population_rate(
@@ -38,7 +48,7 @@ fn population_rate(
             .expected()
             .get(cause)
             .ok_or(Error::Lifecycle)?;
-        return Ok(expectation / BigInt::from(people) / BigInt::from(1_000_000_u32));
+        return Ok(per_person_millionths(expectation, people));
     }
     let mut place_total = zero();
     let mut place_people = 0_u64;
@@ -58,9 +68,8 @@ fn population_rate(
         place_total += expectation;
         place_people = place_people.checked_add(people).ok_or(Error::Overflow)?;
     }
-    let million = BigInt::from(1_000_000_u32);
     Ok(if place_people > 0 {
-        place_total / BigInt::from(place_people) / million
+        per_person_millionths(&place_total, place_people)
     } else {
         zero()
     })
@@ -294,9 +303,9 @@ pub fn hourly_odds_cached(
         i64::try_from(i128::from(person.shown_weight()) * 1_000_000 / i128::from(base_weight))
             .map_err(|_| Error::Overflow)?;
     let weight = ck_economy::weight::Weight::new(relative_weight);
-    let mut cold_state = pop.cold_state.clone();
-    let cold_pressure = cold_state
-        .hour(&rules.cold, temperature_tenths)
+    let cold_pressure = pop
+        .cold_state
+        .pressure(&rules.cold, temperature_tenths)
         .ok_or(Error::Lifecycle)?;
     let cold = ck_economy::cold::expected_deaths(
         &rules.cold,
@@ -395,4 +404,46 @@ pub fn hourly_odds_cached(
         result.push((cause.id.clone(), chance));
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn per_person_millionths_matches_separate_divisions() {
+        let values = [
+            BigRational::new_raw(0.into(), 7.into()),
+            BigRational::new_raw(2.into(), 4.into()),
+            BigRational::new((-7).into(), 11.into()),
+            BigRational::new((BigInt::from(1_u8) << 200) + 1, 3.into()),
+        ];
+        for value in &values {
+            for people in [1, 2, 50, 100_000, u64::MAX] {
+                let reference = value / BigInt::from(people) / BigInt::from(1_000_000_u32);
+                let actual = per_person_millionths(value, people);
+                assert_eq!(
+                    (actual.numer(), actual.denom()),
+                    (reference.numer(), reference.denom())
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn genetic_scale_matches_the_original_exact_reduction() {
+        for value in [i64::MIN, -1, 0, 9_999, 10_000, 10_001, 100_000, i64::MAX] {
+            for per_point in [i64::MIN, -50_000, -40_000, 0, 1, i64::MAX] {
+                let raw = 1_000_000_000_i128 + i128::from(per_point) * (i128::from(value) - 10_000);
+                let reference =
+                    BigRational::new(raw.max(300_000_000).into(), 1_000_000_000_u64.into());
+                let actual = scale(value, per_point);
+                assert_eq!(
+                    (actual.numer(), actual.denom()),
+                    (reference.numer(), reference.denom()),
+                    "value={value} per_point={per_point}"
+                );
+            }
+        }
+    }
 }

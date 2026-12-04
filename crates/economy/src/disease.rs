@@ -943,7 +943,7 @@ pub fn daily_factors(
             1_000_000.into(),
         ))
     .max(BigRational::new(1.into(), 2.into()));
-    let cold = unit.clone() + cold_day * BigRational::new(row.cold_level_pm.into(), 1000.into());
+    let cold = one_plus_scaled(cold_day, row.cold_level_pm);
     let shortfall =
         (BigInt::from(1_000_000) - BigInt::from(weight_millionths)).max(BigInt::from(0));
     let hunger = unit.clone()
@@ -961,11 +961,7 @@ pub fn daily_factors(
     } else {
         unit.clone()
     };
-    let fatal_share = (BigRational::new(row.fatal_pm[index].into(), 1000.into())
-        * hunger
-        * protection
-        * sex_factor)
-        .min(unit);
+    let fatal_share = exact_fatal_share(row.fatal_pm[index], &hunger, &protection, &sex_factor);
     Some(DailyFactors {
         beta: BigRational::new(row.r0_milli.into(), row.duration_days_milli.into()),
         susceptibility: BigRational::new(row.susceptibility_pm[index].into(), 1000.into()),
@@ -975,6 +971,48 @@ pub fn daily_factors(
         wane_days: (row.wane_days != 0).then(|| BigRational::from_integer(row.wane_days.into())),
         immunity: row.immunity != "none",
     })
+}
+
+// Form the sum before reduction; arbitrary-precision integers keep the full input range.
+fn one_plus_scaled(value: &BigRational, factor_pm: u16) -> BigRational {
+    if let Some(result) = small_one_plus_scaled(value, factor_pm) {
+        return result;
+    }
+    let denominator = value.denom() * BigInt::from(1000);
+    BigRational::new(&denominator + value.numer() * factor_pm, denominator)
+}
+
+fn small_one_plus_scaled(value: &BigRational, factor_pm: u16) -> Option<BigRational> {
+    let denominator = u128::try_from(value.denom()).ok()?.checked_mul(1000)?;
+    if denominator == 0 {
+        return None;
+    }
+    let numerator = u128::try_from(value.numer())
+        .ok()?
+        .checked_mul(u128::from(factor_pm))?
+        .checked_add(denominator)?;
+    let (mut left, mut right) = (numerator, denominator);
+    while right != 0 {
+        (left, right) = (right, left % right);
+    }
+    Some(BigRational::new_raw(
+        (numerator / left).into(),
+        (denominator / left).into(),
+    ))
+}
+
+// Combining the factors before reduction keeps the result exact while avoiding intermediate gcds.
+fn exact_fatal_share(
+    fatal_pm: u16,
+    hunger: &BigRational,
+    protection: &BigRational,
+    sex_factor: &BigRational,
+) -> BigRational {
+    BigRational::new(
+        BigInt::from(fatal_pm) * hunger.numer() * protection.numer() * sex_factor.numer(),
+        BigInt::from(1000) * hunger.denom() * protection.denom() * sex_factor.denom(),
+    )
+    .min(BigRational::from_integer(1.into()))
 }
 
 /// Compute flows and expected disease deaths from one start-of-day snapshot.
@@ -999,7 +1037,10 @@ pub fn expectations(
     {
         return None;
     }
-    let infection = if place_people == 0 {
+    let infection = if place_people == 0
+        || cell.susceptible == 0
+        || effective_infected.numer() == &BigInt::from(0)
+    {
         zero.clone()
     } else {
         BigRational::from_integer(cell.susceptible.into())
@@ -1009,12 +1050,22 @@ pub fn expectations(
             * effective_infected
             / BigInt::from(place_people)
     };
-    let exits = BigRational::from_integer(cell.infected.into()) / &factors.duration;
-    let deaths = &exits * &factors.fatal_share;
-    let recoveries = exits * (&one - &factors.fatal_share);
-    let waning = factors.wane_days.as_ref().map_or(zero, |days| {
-        BigRational::from_integer(cell.immune.into()) / days
-    });
+    let (deaths, recoveries) = if cell.infected == 0 {
+        (zero.clone(), zero.clone())
+    } else {
+        let exits = BigRational::from_integer(cell.infected.into()) / &factors.duration;
+        (
+            &exits * &factors.fatal_share,
+            exits * (&one - &factors.fatal_share),
+        )
+    };
+    let waning = if cell.immune == 0 {
+        zero
+    } else {
+        factors.wane_days.as_ref().map_or(zero, |days| {
+            BigRational::from_integer(cell.immune.into()) / days
+        })
+    };
     Some((
         DailyFlows {
             infections: infection,
@@ -1632,6 +1683,164 @@ mod tests {
             DiseaseStates::decode(&mut Reader::new(&bytes)).unwrap(),
             states[0]
         );
+    }
+
+    #[test]
+    fn scaled_cold_factor_matches_the_original_exact_sum() {
+        let values = [
+            q(0, 1),
+            q(1, 1),
+            q(1, 24),
+            q(999, 1000),
+            q(3_000_000, 1),
+            q(-1, 3),
+            BigRational::new_raw(2.into(), 4.into()),
+            BigRational::new_raw(0.into(), 7.into()),
+            BigRational::new(BigInt::from(1_u8) << 200, 3.into()),
+            BigRational::new(1.into(), BigInt::from(1_u8) << 200),
+        ];
+        for value in &values {
+            for factor in [0, 1, 500, 1000, u16::MAX] {
+                let reference = BigRational::from_integer(1.into())
+                    + value * BigRational::new(factor.into(), 1000.into());
+                let actual = one_plus_scaled(value, factor);
+                assert_eq!(actual, reference, "value={value} factor={factor}");
+                assert_eq!(
+                    (actual.numer(), actual.denom()),
+                    (reference.numer(), reference.denom())
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn fatal_share_matches_the_original_exact_product() {
+        let factors = [q(0, 1), q(1, 1), q(1, 2), q(3, 2), q(999, 1000)];
+        for fatal in [0, 1, 500, 999, 1000] {
+            for hunger in &factors {
+                for protection in &factors {
+                    for sex_factor in &factors {
+                        let reference = (BigRational::new(fatal.into(), 1000.into())
+                            * hunger
+                            * protection
+                            * sex_factor)
+                            .min(BigRational::from_integer(1.into()));
+                        assert_eq!(
+                            exact_fatal_share(fatal, hunger, protection, sex_factor),
+                            reference
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    fn reference_disease_expectations(
+        cell: &DiseaseCell,
+        factors: &DailyFactors,
+        effective_infected: &BigRational,
+        place_people: u64,
+    ) -> Option<(DailyFlows, BigRational)> {
+        let zero = BigRational::from_integer(0.into());
+        let one = BigRational::from_integer(1.into());
+        if factors.beta < zero
+            || factors.susceptibility < zero
+            || factors.exposure < zero
+            || factors.duration <= zero
+            || factors.fatal_share < zero
+            || factors.fatal_share > one
+            || effective_infected < &zero
+            || factors.wane_days.as_ref().is_some_and(|days| days <= &zero)
+        {
+            return None;
+        }
+        let infection = if place_people == 0 {
+            zero.clone()
+        } else {
+            BigRational::from_integer(cell.susceptible.into())
+                * &factors.susceptibility
+                * &factors.beta
+                * &factors.exposure
+                * effective_infected
+                / BigInt::from(place_people)
+        };
+        let exits = BigRational::from_integer(cell.infected.into()) / &factors.duration;
+        let deaths = &exits * &factors.fatal_share;
+        let recoveries = exits * (&one - &factors.fatal_share);
+        let waning = factors.wane_days.as_ref().map_or(zero, |days| {
+            BigRational::from_integer(cell.immune.into()) / days
+        });
+        Some((
+            DailyFlows {
+                infections: infection,
+                recoveries,
+                waning,
+                immunity: factors.immunity,
+            },
+            deaths,
+        ))
+    }
+
+    #[test]
+    fn disease_flows_match_the_original_exact_calculation() {
+        let factors = DailyFactors {
+            beta: q(1, 15),
+            susceptibility: q(1, 1),
+            exposure: q(3, 2),
+            duration: q(30, 1),
+            fatal_share: q(1, 5),
+            wane_days: Some(q(90, 1)),
+            immunity: true,
+        };
+        let mut bad_duration = factors.clone();
+        bad_duration.duration = q(0, 1);
+        let mut bad_fatal = factors.clone();
+        bad_fatal.fatal_share = q(2, 1);
+        let mut without_waning = factors.clone();
+        without_waning.wane_days = None;
+        for susceptible in [0, 1, 100, u64::MAX] {
+            for infected in [0, 1, 10, u64::MAX] {
+                for immune in [0, 1, 10, u64::MAX] {
+                    let cell = DiseaseCell {
+                        susceptible,
+                        infected,
+                        immune,
+                        ..DiseaseCell::default()
+                    };
+                    for selected in [&factors, &bad_duration, &bad_fatal, &without_waning] {
+                        for pressure in [
+                            q(-1, 1),
+                            q(0, 1),
+                            q(1, 7),
+                            q(30, 1),
+                            BigRational::new_raw(0.into(), 7.into()),
+                            BigRational::new_raw(2.into(), 4.into()),
+                        ] {
+                            for people in [0, 1, u64::MAX] {
+                                let actual = expectations(&cell, selected, &pressure, people);
+                                let reference = reference_disease_expectations(
+                                    &cell, selected, &pressure, people,
+                                );
+                                assert_eq!(actual, reference);
+                                if let (Some((a, ad)), Some((b, bd))) = (actual, reference) {
+                                    for (left, right) in [
+                                        (&a.infections, &b.infections),
+                                        (&a.recoveries, &b.recoveries),
+                                        (&a.waning, &b.waning),
+                                        (&ad, &bd),
+                                    ] {
+                                        assert_eq!(
+                                            (left.numer(), left.denom()),
+                                            (right.numer(), right.denom())
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]
