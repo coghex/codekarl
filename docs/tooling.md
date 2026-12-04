@@ -104,8 +104,8 @@ A group's class covers every command it starts, nested checks included.
   that steps 365 or more simulated days of the shipped game, a shipped scenario, the economy soak or a fixture it builds):
   the yearly method checks, ten years of the shipped game and the soak's years, the shipped scenario's year in the economy and
   the game, and the fixture years. These tests carry `#[ignore]` naming `methods.year`, so `rust.app` and `app.long` skip them.
-  They run only when the owner asks for them specifically, with `--group methods.year` or `--group travel.scale`; an agent never
-  runs a test of either group in any form (the group, a test by name, a witness, or a capture or regeneration of a yearly
+  They run only when the owner asks for them specifically, with `--group methods.year` or `--group travel.scale`. An agent never adds
+  either group to a planned check to widen its coverage, and never runs a test of either group in any form (the group, a test by name, a witness, or a capture or regeneration of a yearly
   reference), and reviewers do not ask for them. A change expected to move a yearly reference (a daily trace, a yearly digest,
   a soak CSV) reports which one and why, and leaves it as it is. The rendering scale runs, GLFW focus cases, and Vulkan GPU and window groups run only when requested
   by name. The full level sets `CK_REQUIRE_FULL_SPEC=1` for the all-features
