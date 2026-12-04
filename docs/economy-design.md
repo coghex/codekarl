@@ -1203,7 +1203,17 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
     the stretches are walked in order at the pace held, a landing's or a boarding's delay is waited out at the shore (the start or the end
     of its leg), and a ford, wade or tide is spread along its stretch, so a leg of two speeds is not placed by the share of its hours. `travel_network`'s `expedition_route` builds the legs from CK-402's quickest itinerary, clipped at 2 km from each
     centre by an exact search (the samples, the path's bends and the nearest point of each straight piece, so a shallow crossing
-    between samples is found); at pace 1000 they take exactly CK-402's hours (a test). A clip keeps what lies on the kept journey: a
+    between samples is found), **on land joined to the place** (CK-489): a trader has arrived only when within 2 km of the place with no
+    crossing between (a *crossing* is a water way, a strait, a tidal stretch or the delay of a transfer, a boarding or a landing; the
+    walked approach of a transfer, and fords and wades, are land). The way ends at the first point within the radius **after the route's
+    last crossing** (where the route ends when it ends with a crossing), and starts at the first point at or over the radius from home
+    **or where the route first leaves land**, whichever comes first, so no crossing is ever cut off by the straight-line radius: a trader
+    on the mainland shore within 2 km of an island place boards, crosses and lands (or waits the tide) before it has arrived. Every
+    crossing between the two cuts is on the way whole: one of no length, one at a cut, one charged no time (a tide wait of 0), a
+    boarding or landing delay counted in full and a tidal stretch with its whole wait, not a share. A way with a crossing is a way of its
+    own legs, never the way that stays within the radius: the opening's nearness reads its hours and an expedition is given it (a way of
+    no time, and its refusal for an expedition, remain for a route with no crossing that never leaves the radius). The values of the
+    delays, the choice of route and the fixed tide wait are unchanged (real tides are their own design); at pace 1000 they take exactly CK-402's hours (a test). A clip keeps what lies on the kept journey: a
     water leg's work step by step at each step's own speed, a landing's delay at the shore. The one approximation is a land stretch's
     wades, fords and tide wait, whose positions the data does not give: they are kept in proportion to the length of the stretch
     kept. A delay-only transfer (as at a strait) needs no carriers of its own and takes the mode of the leg before it (the one after it when it is first). Each leg freezes the points of its path, every bend of the network among them with its distance along the leg (and a point every
@@ -1381,7 +1391,7 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
     5. **Last looks (rule 25).** A trader whose first look made no job gets a last look `k` hours before the start, `k` drawn in 0 to 719, so
        its next look is in the first 30 days; a trader whose first look made a job has its last look at the first tick's hour.
     The nearest producer is found by the exact clipped hours of the way to every producer within the neighbourhood (`Ways::clipped_hours`; a
-    way wholly within the visiting radius of home takes none), asked once for each place and producer, so the opening trims a usual route
+    way with no crossing wholly within the visiting radius of home takes none, CK-489), asked once for each place and producer, so the opening trims a usual route
     for each producer a place's pops look at that the quick first test (11d.2 rule 3) keeps: a producer's way out whose stored seconds are over
     the cut-off is left out untrimmed (`runtime-m55/ck478-numbers-r5.md`). A first look that makes a job saves
     its last look at the first tick's hour, and the trips it stages are put back from the hour before it. The opening refuses a scenario
