@@ -12,9 +12,6 @@ use std::{
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TravelRules {
-    /// How far from a home its destinations are, in kilometres of ground distance between places (CK-478): the places a home deals with.
-    /// A rule of the game for every reader of the routes, not a screen: a place beyond it is not a destination of that home.
-    pub reach_km: u64,
     /// The margin of the quick first test, in hours (CK-478 rule 8): a look, and the opening's nearness, leave a place out when the
     /// stored whole seconds of its centre-to-centre round trip (or way out) are over the limit by more than this. The stored time runs
     /// centre to centre and a trimmed way is shorter by what lies within the two visiting radii, which the margin covers.
@@ -58,6 +55,33 @@ pub struct TravelProfile {
 }
 
 impl TravelRules {
+    /// The top speed any travel the rules describe can make, in whole metres an hour, rounded up (CK-487 rule 2): the greatest, over every
+    /// profile, of each speed it has (every level of path and of road at full condition, a river, a lough and the sea) times the pace of
+    /// its mode over 1000, `land_pm` for a path or a road and `water_pm` for the water. It is flat open ground with no delay and the best
+    /// stretch the rules can describe, whether or not a scenario has one; a profile's slowing is never under 1000 (the rules refuse it), so
+    /// it only slows and is not counted. Whatever else can only slow a trip (a load, a crew, a climb, a delay) is left to the time checks.
+    #[must_use]
+    pub fn top_speed_mh(&self, land_pm: u32, water_pm: u32) -> u64 {
+        let scaled = |speed: u64, pace: u32| (u128::from(speed) * u128::from(pace)).div_ceil(1000);
+        self.profiles
+            .values()
+            .flat_map(|profile| {
+                let land = profile
+                    .path
+                    .iter()
+                    .chain(profile.road.iter())
+                    .flatten()
+                    .map(|speed| scaled(*speed, land_pm));
+                let water = [profile.river, profile.lough, profile.sea]
+                    .into_iter()
+                    .flatten()
+                    .map(|speed| scaled(speed, water_pm));
+                land.chain(water)
+            })
+            .max()
+            .map_or(0, |speed| u64::try_from(speed).unwrap_or(u64::MAX))
+    }
+
     /// Parse travel rules from TOML.
     ///
     /// # Errors
