@@ -377,6 +377,7 @@ pub(super) fn draw_and_burn_with_owners(
         ledger.opened[index] = ledger.opened[index]
             .checked_add(opened)
             .ok_or_else(|| missing_data("fuel.burn".to_owned(), "ledger overflow"))?;
+        ledger.record_culture_opening(&pop.culture, index, opened)?;
         balance = balance
             .checked_add(u128::from(opened) * supply)
             .ok_or_else(|| missing_data("fuel.burn".to_owned(), "balance overflow"))?;
@@ -447,6 +448,7 @@ fn burn_comfort(
         ledger.opened[index] = ledger.opened[index]
             .checked_add(opened)
             .ok_or_else(overflow)?;
+        ledger.record_culture_opening(&pop.culture, index, opened)?;
         balance = balance
             .checked_add(u128::from(opened) * supply)
             .ok_or_else(overflow)?;

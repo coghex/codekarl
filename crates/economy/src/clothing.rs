@@ -353,6 +353,7 @@ pub(super) fn consume(
     for ((&index, good), opened) in indices.iter().zip(goods).zip(opened) {
         pop.stock[index] = good.units;
         ledger.opened[index] = ledger.opened[index].checked_add(opened).ok_or_else(fail)?;
+        ledger.record_culture_opening(&pop.culture, index, opened)?;
     }
     Ok(())
 }

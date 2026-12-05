@@ -529,10 +529,12 @@ fn quicksave_then_quickload_continues_to_the_uninterrupted_digest() {
 #[test]
 fn same_build_saves_and_digests_ignore_derived_daily_market_orders() {
     let economy = ck_economy::EconomyState {
+        culture_goods: std::collections::BTreeMap::new(),
         waters: ck_economy::Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
         places: vec![ck_economy::PlaceState {
+            market: ck_economy::good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
             id: "fixture".to_owned(),
             pops: Vec::new(),
@@ -1255,6 +1257,7 @@ fn character_archive_logs_and_live_state_survive_streamed_save() {
     let storage = Storage::empty(&directory.0).unwrap();
     let mut state = GameState::default();
     state.economy.places.push(ck_economy::PlaceState {
+        market: ck_economy::good_market::Market::default(),
         month_opening_prices_milli: Vec::new(),
         id: "p".into(),
         pops: vec![ck_economy::PopState {

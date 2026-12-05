@@ -73,7 +73,8 @@ fn long_strand(wait: u64, work: u128) -> Leg {
 /// The rules at a level of the tide, and a place with a trade ready to order.
 fn world(level: i64) -> (Rules, EconomyState) {
     let mut rules = herd_rules();
-    let state = two_places(&mut rules);
+    let mut state = two_places(&mut rules);
+    fixtures::save_fixture_prices(&mut state);
     rules.tide = Some(tide(level));
     (rules, state)
 }
@@ -87,12 +88,12 @@ fn run(rules: &Rules, state: &mut EconomyState, plan: Plan, left: u64, count: u6
     state.order_trade(rules, 0, PEASANT, plan, left).unwrap();
     let mut seen = Vec::new();
     for hour in left..left + count {
-        let mut loaded = roundtrip(state);
+        let mut loaded = roundtrip(rules, state);
         tick(rules, state, date_of(hour));
         tick(rules, &mut loaded, date_of(hour));
         assert_eq!(&loaded, state, "a loaded game goes on as the live one does");
         validate_trade_state_at(rules, state, hour + 1).unwrap();
-        validate_trade_state_at(rules, &roundtrip(state), hour + 1).unwrap();
+        validate_trade_state_at(rules, &roundtrip(rules, state), hour + 1).unwrap();
         // A trip that is home is gone from the place.
         let Some(trip) = state.places[0].trade.expeditions.first() else {
             break;
@@ -102,10 +103,12 @@ fn run(rules: &Rules, state: &mut EconomyState, plan: Plan, left: u64, count: u6
     seen
 }
 
-fn roundtrip(state: &EconomyState) -> EconomyState {
+fn roundtrip(rules: &Rules, state: &EconomyState) -> EconomyState {
     let mut bytes = Vec::new();
     state.encode(&mut bytes).unwrap();
-    EconomyState::decode(&mut Reader::new(&bytes)).unwrap()
+    let mut loaded = EconomyState::decode(&mut Reader::new(&bytes)).unwrap();
+    rehydrate_market_prices(rules, &mut loaded).unwrap();
+    loaded
 }
 
 /// The first tick after which the trip is past leg `leg` (it is on a later one, or has arrived).
@@ -351,7 +354,7 @@ fn a_noon_departure_that_waits_at_a_shut_strand_is_a_valid_saved_state_and_goes_
         "and has not moved: the strand was shut"
     );
     validate_trade_state_at(&rules, &state, noon + 1).unwrap();
-    let mut loaded = roundtrip(&state);
+    let mut loaded = roundtrip(&rules, &state);
     validate_trade_state_at(&rules, &loaded, noon + 1).unwrap();
     // It is on its way, and not waiting for the market at its destination.
     assert_eq!(trip_expedition(&loaded).phase, Phase::Outbound);
@@ -376,7 +379,7 @@ fn a_noon_departure_that_waits_at_a_shut_strand_is_a_valid_saved_state_and_goes_
 
     // The same unmoved state under a tide that was open at the noon it left is refused: it would have moved.
     let (open_rules, _) = world(1000);
-    let mut forged = roundtrip(&state);
+    let mut forged = roundtrip(&rules, &state);
     {
         let trip = &mut forged.places[0].trade.expeditions[0];
         trip.leg = 0;

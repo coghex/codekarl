@@ -4782,6 +4782,7 @@ mod fraction_tests {
         });
         let id = place.id.clone();
         let mut state = super::super::EconomyState {
+            culture_goods: BTreeMap::new(),
             waters: super::super::Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
@@ -5582,8 +5583,9 @@ mod fraction_tests {
             let mut corrupt = state.places[0].buildings[0].clone();
             corrupt.level_records[0].paused_month = None;
             assert!(super::super::check_level_records(&rules, def, &corrupt, "farm").is_err());
-            let restored =
+            let mut restored =
                 super::super::EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
+            super::super::rehydrate_market_prices(&rules, &mut restored).unwrap();
             let mut place = restored.places.into_iter().next().unwrap();
             assert_eq!(
                 place.buildings[0].level_records[0].paused_month,
@@ -6687,6 +6689,7 @@ mod fraction_tests {
         building.method_levels.resize(def.methods.len(), 0);
         assert_eq!(building.production_carries[0][oats], 50_000_000_000);
         let state = crate::EconomyState {
+            culture_goods: BTreeMap::new(),
             waters: crate::Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
@@ -7238,6 +7241,7 @@ mod fraction_tests {
         assert_eq!(place.buildings[0].employment[0].workers, 2);
         rules.buildings.retain(|building| building.id != "other");
         let mut state = super::super::EconomyState {
+            culture_goods: BTreeMap::new(),
             places: vec![place],
             trade: super::super::TradeCounters::default(),
             waters: crate::Waters::default(),
@@ -7266,7 +7270,7 @@ mod fraction_tests {
         state.encode(&mut bytes).unwrap();
         let mut reader = ck_sim::Reader::new(&bytes);
         let restored = super::super::EconomyState::decode(&mut reader).unwrap();
-        assert_eq!(restored, state);
+        assert_eq!(restored.to_bytes().unwrap(), bytes);
     }
 
     #[test]
@@ -7796,7 +7800,9 @@ mod fraction_tests {
         let mut state = crate::tests::shipped_production_fixture(&rules);
         state.places = vec![place];
         let good = |id: &str| crate::tests::good_at(&rules, id);
+        crate::rehydrate_market_prices(&rules, &mut state).unwrap();
         let mut replay = crate::EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
+        crate::rehydrate_market_prices(&rules, &mut replay).unwrap();
         let mut made = Vec::new();
         for month in 5..=7 {
             let ledger = super::super::run_monthly_production(
@@ -7833,7 +7839,7 @@ mod fraction_tests {
             made.iter()
                 .all(|month| month[0] > 0 && month[1..] == [0, 0, 0])
         );
-        assert_eq!(state, replay);
+        assert_eq!(state.to_bytes().unwrap(), replay.to_bytes().unwrap());
     }
 
     #[test]
@@ -8584,7 +8590,8 @@ mod switch_step_tests {
         let mut reader = ck_sim::Reader::new(&bytes);
         let mut loaded = EconomyState::decode(&mut reader).unwrap();
         reader.finish().unwrap();
-        assert_eq!(loaded, state);
+        assert_eq!(loaded.to_bytes().unwrap(), bytes);
+        super::super::rehydrate_market_prices(&rules, &mut loaded).unwrap();
         let mut changed = loaded.clone();
         let building = &mut changed.places[0].buildings[0];
         let mut replacement = building.level_records[0].clone();
@@ -9906,11 +9913,13 @@ mod switch_step_tests {
         let opening = state.places[0].prices_milli.clone();
         state.places[0].month_opening_prices_milli = opening.clone();
         state.places[0].prices_milli[wood] = 1;
+        crate::fixtures::save_fixture_prices(&mut state);
         let mut bytes = Vec::new();
         state.encode(&mut bytes).unwrap();
         let mut reader = ck_sim::Reader::new(&bytes);
         let mut loaded = EconomyState::decode(&mut reader).unwrap();
         reader.finish().unwrap();
+        crate::rehydrate_market_prices(&rules, &mut loaded).unwrap();
         assert_eq!(loaded.places[0].month_opening_prices_milli, opening);
         assert_eq!(loaded.places[0].prices_milli[wood], 1);
         let mut without_snapshot = loaded.clone();
@@ -10091,7 +10100,12 @@ mod switch_step_tests {
             "{error}"
         );
         let bytes = state.to_bytes().unwrap();
-        assert_eq!(EconomyState::from_bytes(&bytes).unwrap(), state);
+        let loaded = EconomyState::from_bytes(&bytes).unwrap();
+        assert_eq!(loaded.to_bytes().unwrap(), bytes);
+        assert_eq!(
+            loaded.places[0].buildings[0].level_records[0].last_switch,
+            Some((YEAR, 3))
+        );
     }
 }
 #[expect(

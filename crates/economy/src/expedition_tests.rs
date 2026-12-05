@@ -411,6 +411,7 @@ pub(crate) fn two_places(rules: &mut Rules) -> EconomyState {
         materials: None,
     });
     let mut state = EconomyState {
+        culture_goods: BTreeMap::new(),
         waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
@@ -627,6 +628,10 @@ fn map_path_split_uses_the_same_distance_as_the_travelling_position() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The witness follows the trip and its saved state through arrival, exchange and return."
+)]
 fn an_expedition_that_arrives_at_11_trades_that_noon_starts_back_and_unloads_in_the_hour_it_comes_home()
  {
     let mut rules = herd_rules();
@@ -663,9 +668,19 @@ fn an_expedition_that_arrives_at_11_trades_that_noon_starts_back_and_unloads_in_
             .sum::<u64>(),
         1
     );
+    fixtures::save_fixture_prices(&mut state);
+    state.places[0].market.0.retain(|good, _| {
+        *good == u32::try_from(oats).unwrap() || *good == u32::try_from(barley).unwrap()
+    });
+    state.places[1].market.0.retain(|good, _| {
+        *good == u32::try_from(oats).unwrap()
+            || *good == u32::try_from(barley).unwrap()
+            || *good == u32::try_from(fish).unwrap()
+    });
     let mut bytes = Vec::new();
     state.encode(&mut bytes).unwrap();
     state = EconomyState::decode(&mut Reader::new(&bytes)).unwrap();
+    rehydrate_market_prices(&rules, &mut state).unwrap();
     assert_eq!(trip_expedition(&state).phase, Phase::Outbound);
     assert_eq!(trip_expedition(&state).left, made);
     // Six hours of travel: it arrives in the step of 11:00, a whole hour before the noon step.
@@ -700,7 +715,15 @@ fn an_expedition_that_arrives_at_11_trades_that_noon_starts_back_and_unloads_in_
         tick(&rules, &mut state, at(10, hour));
         assert_eq!(state.places[0].trade.expeditions.len(), 1, "hour {hour}");
     }
+    assert_eq!(
+        state.places[0].market.price(u32::try_from(fish).unwrap()),
+        None
+    );
     tick(&rules, &mut state, at(10, 16));
+    assert_eq!(
+        state.places[0].market.price(u32::try_from(fish).unwrap()),
+        Some(rules.goods[fish].base_price * 1000)
+    );
     assert!(
         state.places[0].trade.expeditions.is_empty(),
         "unloaded in the hour it arrived"
@@ -836,9 +859,11 @@ fn a_game_saved_at_any_hour_of_the_trip_and_loaded_goes_on_as_the_unbroken_game_
                 tick(&rules, &mut unbroken, at(10, hour));
             }
             // Saved and loaded in the middle of the trip, the position and its fractions included.
+            fixtures::save_fixture_prices(&mut unbroken);
             let mut bytes = Vec::new();
             unbroken.encode(&mut bytes).unwrap();
             let mut loaded = EconomyState::decode(&mut Reader::new(&bytes)).unwrap();
+            rehydrate_market_prices(&rules, &mut loaded).unwrap();
             assert_eq!(loaded, unbroken);
             validate_trade_state(&rules, &loaded).unwrap();
             for day in [10_u8, 11] {
@@ -1406,6 +1431,11 @@ fn an_animal_it_brings_home_goes_to_a_herd_when_the_job_that_wanted_it_has_expir
         state.places[0].trade.offered(PEASANT, 0),
         1,
         "a head is never lost"
+    );
+    let cattle = good(&rules, "cattle");
+    assert_eq!(
+        state.places[0].market.price(u32::try_from(cattle).unwrap()),
+        Some(rules.goods[cattle].base_price * 1000)
     );
     let on_offer = state.places[0]
         .trade
@@ -3363,7 +3393,7 @@ fn every_hour_of_whole_trips_validates_live_and_after_a_save_whatever_the_depart
                     state.encode(&mut bytes).unwrap();
                     let decoded = EconomyState::decode(&mut Reader::new(&bytes)).unwrap();
                     validate_trade_state_at(&rules, &decoded, clock).unwrap();
-                    assert_eq!(decoded, state);
+                    assert_eq!(decoded.to_bytes().unwrap(), bytes);
                     checked += 1;
                     if state.places[0].trade.expeditions.is_empty() {
                         break;
@@ -3790,7 +3820,7 @@ fn a_transfer_charges_wear_for_each_vehicles_own_movement() {
     state.encode(&mut bytes).unwrap();
     let decoded = EconomyState::decode(&mut Reader::new(&bytes)).unwrap();
     validate_trade_state_at(&rules, &decoded, hours(at(10, 7))).unwrap();
-    assert_eq!(decoded, state);
+    assert_eq!(decoded.to_bytes().unwrap(), bytes);
     tick(&rules, &mut state, at(10, 7));
     let aboard = trip_expedition(&state);
     assert_eq!(

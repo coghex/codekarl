@@ -505,7 +505,9 @@ fn herds_and_fleece_survive_saves_on_both_sides_of_noon() {
         };
         let saved = game.simulation.save(identity.meta(42));
         let bytes = saved.to_bytes().unwrap();
-        let loaded = ck_sim::Save::<GameState>::from_bytes(&bytes, &identity.expected()).unwrap();
+        let mut loaded =
+            ck_sim::Save::<GameState>::from_bytes(&bytes, &identity.expected()).unwrap();
+        ck_economy::rehydrate_market_prices(&rules, &mut loaded.state.economy).unwrap();
         assert_eq!(loaded.state.economy, game.state().economy);
         let mut scheduler = Scheduler::<GameState>::new();
         register_economy_callback_with_storage(
@@ -575,8 +577,9 @@ fn level_records_and_production_carries_survive_saves_on_both_sides_of_noon_at_t
                 start: date(year, month, day, hour),
             };
             let bytes = game.simulation.save(identity.meta(42)).to_bytes().unwrap();
-            let loaded =
+            let mut loaded =
                 ck_sim::Save::<GameState>::from_bytes(&bytes, &identity.expected()).unwrap();
+            ck_economy::rehydrate_market_prices(&rules, &mut loaded.state.economy).unwrap();
             assert_eq!(loaded.digest().unwrap(), game.simulation.digest().unwrap());
             let mut scheduler = Scheduler::<GameState>::new();
             register_economy_callback_with_storage(

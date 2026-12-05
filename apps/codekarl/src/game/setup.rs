@@ -253,7 +253,7 @@ pub(crate) fn prepare(
         file.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
         let staging = super::character_storage::Storage::fresh_path(storage_parent)
             .map_err(|e| e.to_string())?;
-        let (save, _) = Save::<GameState>::read_with_sections(
+        let (mut save, _) = Save::<GameState>::read_with_sections(
             &mut file,
             &identity.expected(),
             &staging,
@@ -262,6 +262,10 @@ pub(crate) fn prepare(
         .map_err(|e| format!("save {}: {e}", path.display()))?;
         let storage = super::character_storage::Storage::at(staging, None, None, None);
         if let Some(rules) = economy_rules.as_deref() {
+            ck_economy::rehydrate_market_prices(rules, &mut save.state.economy)
+                .map_err(|e| e.to_string())?;
+            ck_economy::validate_culture_goods(rules, &save.state.economy)
+                .map_err(|e| e.to_string())?;
             ck_economy::validate_death_plans(rules, &save.state.economy)
                 .map_err(|e| e.to_string())?;
             ck_economy::validate_fuel_state(rules, &save.state.economy)
@@ -452,6 +456,8 @@ pub(crate) fn prepare(
         // The cached people part is the character opening; disease and cold use the current rules and seeded weather.
         // Initialize them after loading or building people, before hashing or generating the prepared trade opening.
         if let Some(rules) = economy_rules.as_deref() {
+            ck_economy::rehydrate_market_prices(rules, &mut state.economy)
+                .map_err(|error| error.to_string())?;
             seed_disease_opening(
                 rules,
                 &scenario,
@@ -515,6 +521,10 @@ pub(crate) fn prepare(
             Ok((loaded, loaded_storage)) => {
                 log(Level::Info, "prepared opening: used".into());
                 state = loaded;
+                if let Some(rules) = economy_rules.as_deref() {
+                    ck_economy::rehydrate_market_prices(rules, &mut state.economy)
+                        .map_err(|error| error.to_string())?;
+                }
                 storage = loaded_storage;
             }
             Err(reason) => {
@@ -1345,7 +1355,7 @@ fn core_over(
             super::trade_panel::build(&state.economy, rules)
         })
     })
-    .with_state_validation(move |state: &GameState, date| {
+    .with_state_validation(move |state: &mut GameState, date| {
         super::stretch::validate(&state.stretches, &stretch_ids)?;
         level_validation(state, date)?;
         // A load's routes are worked from the stretches it holds, beside the running game's, and put in place when the load commits
@@ -1354,6 +1364,9 @@ fn core_over(
             routes.stage(super::travel::current_way_states(&state.stretches))?;
         }
         if let Some(rules) = fuel_rules.as_deref() {
+            ck_economy::rehydrate_market_prices(rules, &mut state.economy)
+                .map_err(|e| e.to_string())?;
+            ck_economy::validate_culture_goods(rules, &state.economy).map_err(|e| e.to_string())?;
             ck_economy::validate_death_plans(rules, &state.economy).map_err(|e| e.to_string())?;
             ck_economy::validate_fuel_state(rules, &state.economy).map_err(|e| e.to_string())?;
             ck_economy::validate_food_state(rules, &state.economy).map_err(|e| e.to_string())?;
@@ -1565,7 +1578,7 @@ pub(crate) fn connect(prepared: Prepared, wake: Arc<dyn Fn() + Send + Sync>) -> 
                     super::trade_panel::build(&state.economy, rules)
                 })
             })
-            .with_state_validation(move |state: &GameState, date| {
+            .with_state_validation(move |state: &mut GameState, date| {
                 super::stretch::validate(&state.stretches, &stretch_ids)?;
                 level_validation(state, date)?;
                 // A load's routes are worked from the stretches it holds, beside the running game's, and put in place when the load commits
@@ -1574,6 +1587,10 @@ pub(crate) fn connect(prepared: Prepared, wake: Arc<dyn Fn() + Send + Sync>) -> 
                     routes.stage(super::travel::current_way_states(&state.stretches))?;
                 }
                 if let Some(rules) = fuel_rules.as_deref() {
+                    ck_economy::rehydrate_market_prices(rules, &mut state.economy)
+                        .map_err(|e| e.to_string())?;
+                    ck_economy::validate_culture_goods(rules, &state.economy)
+                        .map_err(|e| e.to_string())?;
                     ck_economy::validate_death_plans(rules, &state.economy)
                         .map_err(|e| e.to_string())?;
                     ck_economy::validate_fuel_state(rules, &state.economy)
@@ -6959,7 +6976,7 @@ mod stretch_save_tests {
         assert_eq!(
             hashes::rules_hash(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"))
                 .unwrap(),
-            "a18a5b52e1a6fa0b"
+            "2bb5e748919cd25d"
         );
         let mut save = source.simulation.save(source.identity.meta(42));
         let weather = source.weather.as_ref().unwrap();
@@ -7265,10 +7282,12 @@ mod stretch_save_tests {
         );
         playing.dispatch(Message::Control(Control::Quickload), Duration::ZERO);
         // What a save holds is the state without the day's cached market orders, which the next noon rebuilds.
-        let saved = <ck_economy::EconomyState as ck_sim::Canonical>::from_bytes(
+        let mut saved = <ck_economy::EconomyState as ck_sim::Canonical>::from_bytes(
             &ck_sim::Canonical::to_bytes(&unbroken.simulation.state().economy).unwrap(),
         )
         .unwrap();
+        ck_economy::rehydrate_market_prices(unbroken.economy_rules.as_deref().unwrap(), &mut saved)
+            .unwrap();
         assert_eq!(
             playing.state().economy,
             saved,
@@ -8267,7 +8286,7 @@ mod switch_replay_tests {
             None,
             ck_sim::MapLayers::default(),
         )
-        .with_state_validation(move |state: &GameState, date| {
+        .with_state_validation(move |state: &mut GameState, date| {
             level_checks(&for_checks, state, date)
         });
         core.dispatch(Message::Control(Control::Quickload), Duration::ZERO);

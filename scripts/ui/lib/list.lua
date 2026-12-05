@@ -28,6 +28,7 @@
 --
 -- A cell with an identity colour (a term or pop type) sets `identity = true`; on a highlighted fill it keeps that colour only
 -- when opaque and at least 3:1 against the fill. Other cell text uses the highlighted row's ink.
+-- With `on_select`, an optional `can_select(index)` leaves other rows passive while retaining their tooltips and scrolling.
 --
 -- Only the rows that intersect the visible rectangle have glyph quads and, with `on_select`, hit keys; at most `rows + 1`. Two
 -- highlight quads (hover and pressed), created first so that the text is above them, are moved to the row that has the look and
@@ -123,6 +124,9 @@ local function checked_items(who, items)
         if type(item.icon) ~= "table" or (item.icon.identity ~= nil and type(item.icon.identity) ~= "boolean") then
           error(who .. ": item " .. index .. " icon must use exactly one of name and colour or image", 3)
         end
+        if item.icon.x ~= nil and (not finite(item.icon.x) or item.icon.x < 0) then
+          error(who .. ": item " .. index .. " icon x must be a non-negative number", 3)
+        end
         local has_image = item.icon.image ~= nil
         local has_name = item.icon.name ~= nil
         local has_colour = item.icon.colour ~= nil
@@ -130,11 +134,11 @@ local function checked_items(who, items)
           if has_name or has_colour or type(item.icon.image) ~= "string" or item.icon.image == "" then
             error(who .. ": item " .. index .. " icon must use exactly one of name and colour or image", 3)
           end
-          checked.icon = {image = item.icon.image}
+          checked.icon = {image = item.icon.image, x = item.icon.x}
         elseif not has_name or not has_colour or type(item.icon.name) ~= "string" or type(item.icon.colour) ~= "string" then
           error(who .. ": item " .. index .. " icon must use exactly one of name and colour or image", 3)
         else
-          checked.icon = {name = item.icon.name, colour = item.icon.colour, identity = item.icon.identity}
+          checked.icon = {name = item.icon.name, colour = item.icon.colour, identity = item.icon.identity, x = item.icon.x}
         end
       end
       if item.hotspots ~= nil then
@@ -265,6 +269,9 @@ local function row_widget(self, index, key)
     }
   end
   local row = {}
+  local function can_select()
+    return self.items[index] ~= nil and (self.can_select == nil or self.can_select(index))
+  end
   function row.on_event(_, event, eligible)
     if self.closed then
       return
@@ -272,7 +279,7 @@ local function row_widget(self, index, key)
     local kind = event.kind
     if kind == "scroll" then
       self:scroll(event)
-    elseif kind == "down" then
+    elseif kind == "down" and can_select() then
       if self.pressed_row == nil then
         self.pressed_row = index
         pointer.pressed(key, true)
@@ -282,7 +289,7 @@ local function row_widget(self, index, key)
     elseif kind == "up" then
       if self.pressed_row == index then
         release(self, index, key)
-        if eligible ~= false and event.inside == true and self.on_select ~= nil and self.items[index] ~= nil then
+        if eligible ~= false and event.inside == true and self.on_select ~= nil and can_select() then
           self.on_select(index)
         end
       end
@@ -294,7 +301,7 @@ local function row_widget(self, index, key)
     if self.closed then
       return
     end
-    if hovered then
+    if hovered and can_select() then
       self.hover_row = index
       if self.on_hover_row ~= nil then self.on_hover_row(index) end
     elseif self.hover_row == index then
@@ -304,7 +311,7 @@ local function row_widget(self, index, key)
     if refresh_visible ~= nil then refresh_visible(self) end
   end
   function row.functional()
-    return self.on_select ~= nil and self.items[index] ~= nil
+    return self.on_select ~= nil and can_select()
   end
   function row.on_overflow()
     if self.closed then
@@ -361,7 +368,7 @@ local function set_bar(self, row_view, row_index, spec)
     return
   end
   local x = (spec.mode == "capacity" or spec.mode == "year") and left or (spec.value < 0 and center - n * P or center + P)
-  local colour = spec.mode == "year" and spec.colour or theme.colour(spec.mode == "capacity" and "text" or (spec.value < 0 and "deficit" or "surplus"))
+  local colour = spec.colour or theme.colour(spec.mode == "capacity" and "text" or (spec.value < 0 and "deficit" or "surplus"))
   if bar.fill == nil then
     bar.fill = render.create_quad{texture = ui.texture("ui/theme/white.png"), x = x, y = top + 5 * P,
       width = n * P, height = 3 * P, group = self.rows_group, tint = colour}
@@ -564,6 +571,7 @@ local function update_visual(self, index)
     row_view.stripe = nil
   end
   if item.icon ~= nil then
+    local icon_x = (item.icon.x or 4) * P
     local icon_colour = item.icon.colour
     if item.icon.identity and icon_colour ~= nil and (self.hover_row == index or self.pressed_row == index) then
       local pressed = self.pressed_row == index
@@ -577,14 +585,15 @@ local function update_visual(self, index)
     end
     if row_view.icon == nil then
       if item.icon.image ~= nil then
-        row_view.icon = render.create_quad{texture = ui.texture("ui/" .. item.icon.image .. ".png"), x = 4 * P,
+        row_view.icon = render.create_quad{texture = ui.texture("ui/" .. item.icon.image .. ".png"), x = icon_x,
           y = row_top(index) + 2 * P, width = 9 * P, height = 9 * P, group = self.rows_group}
       else
-        row_view.icon = render.create_quad{texture = ui.texture("ui/theme/icon_" .. item.icon.name .. ".png"), x = 4 * P,
+        row_view.icon = render.create_quad{texture = ui.texture("ui/theme/icon_" .. item.icon.name .. ".png"), x = icon_x,
           y = row_top(index) + P, width = 9 * P, height = 11 * P, group = self.rows_group, tint = icon_colour}
       end
       row_view.icon_source = source
     else
+      render.set_position(row_view.icon, icon_x, row_top(index) + (item.icon.image ~= nil and 2 or 1) * P)
       if item.icon.image == nil then render.set_tint(row_view.icon, icon_colour) end
     end
   elseif row_view.icon ~= nil then
@@ -637,7 +646,7 @@ local function add_row(self, index)
           local lx = x - (self.origin_x + self.x)
           local ly = y - (self.origin_y + self.y - self.s + row_top(index))
           local cell_index
-          if item.icon ~= nil and lx >= 4 * P and lx < 13 * P then
+          if item.icon ~= nil and lx >= (item.icon.x or 4) * P and lx < ((item.icon.x or 4) + 9) * P then
             cell_index = "icon"
           else
             for cell, spec in ipairs(item.cells) do
@@ -750,6 +759,9 @@ function list.new(spec)
   if spec.on_select ~= nil and type(spec.on_select) ~= "function" then
     error("list.new: on_select must be nil or a function", 2)
   end
+  if spec.can_select ~= nil and type(spec.can_select) ~= "function" then
+    error("list.new: can_select must be nil or a function", 2)
+  end
   if spec.tags ~= nil and type(spec.tags) ~= "boolean" then
     error("list.new: tags must be a boolean", 2)
   end
@@ -774,6 +786,7 @@ function list.new(spec)
   self.rows = math.tointeger(rows)
   self.items = items
   self.on_select = spec.on_select
+  self.can_select = spec.can_select
   self.on_hover_row = spec.on_hover_row
   self.tags = spec.tags == true
   self.tagged = {} -- the hit keys whose regions carry a tag

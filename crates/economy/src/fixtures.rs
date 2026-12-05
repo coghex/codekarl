@@ -32,6 +32,75 @@ pub fn good(rules: &Rules, id: &str) -> usize {
     rules.goods.iter().position(|item| item.id == id).unwrap()
 }
 
+/// Compare cultured opening orders and moved member prices with the pre-culture baseline at every place.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn assert_ck462_shipped_opening_parity(rules: &Rules, state: &EconomyState, now: u64) {
+    let mut markets: Vec<_> = state
+        .places
+        .iter()
+        .map(|place| place.market.clone())
+        .collect();
+    crate::good_market::advance_markets(rules, state, &mut markets, now).unwrap();
+    for (place, market) in state.places.iter().zip(markets) {
+        for pop in &place.pops {
+            assert!(
+                state.culture_goods[&pop.culture]
+                    .iter()
+                    .all(|entry| entry.known),
+                "{}: {} knows every shipped good",
+                place.id,
+                pop.culture
+            );
+        }
+        let present = market.day_presence(rules.goods.len()).unwrap();
+        let taste = crate::TasteSnapshot {
+            cultures: &state.culture_goods,
+            present: &present,
+        };
+        let baseline = crate::daily_market_orders(rules, place).unwrap();
+        let actual = crate::daily_market_orders_with_taste(rules, place, Some(&taste)).unwrap();
+        let mut moved = market.clone();
+        crate::good_market::step_prices(rules, &mut moved, &actual).unwrap();
+        for (&key, entry) in &market.0 {
+            let index = usize::try_from(key).unwrap();
+            assert_eq!(
+                (actual.buy_units[index], actual.sell_units[index]),
+                (baseline.buy_units[index], baseline.sell_units[index]),
+                "{} / {} orders",
+                place.id,
+                rules.goods[index].id
+            );
+            let good = &rules.goods[index];
+            let buy = crate::value_at_price(baseline.buy_units[index], entry.price_milli).unwrap();
+            let sell =
+                crate::value_at_price(baseline.sell_units[index], entry.price_milli).unwrap();
+            let target = if buy == 0 && sell == 0 {
+                entry.price_milli
+            } else {
+                crate::target_price(good.base_price, buy, sell, rules.price_k_pm).unwrap()
+            };
+            let mut carry = entry.drift_carry;
+            let expected = crate::drift_value(
+                i64::try_from(entry.price_milli).unwrap(),
+                i64::try_from(target).unwrap(),
+                100,
+                1000,
+                &mut carry,
+                1,
+                i64::try_from(good.base_price * 5000).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                moved.0[&key].price_milli,
+                u64::try_from(expected).unwrap(),
+                "{} / {} price",
+                place.id,
+                good.id
+            );
+        }
+    }
+}
+
 /// The shipped rules with every pop kind on one diet and comfort profile, so each pop has a target for oats, barley, fish and honey
 /// (food) and for herbs (a comfort good with no hunger value), and with room for the stores unless a case narrows it.
 pub fn rules() -> Rules {
@@ -75,6 +144,7 @@ pub fn place(rules: &Rules, pops: usize) -> PlaceState {
     let goods = rules.goods.len();
     let kinds = ["peasant", "clergy", "labourer"];
     PlaceState {
+        market: crate::good_market::Market::default(),
         month_opening_prices_milli: Vec::new(),
         id: "fixture".to_owned(),
         pops: (0..pops)
@@ -304,6 +374,7 @@ pub fn world(places: Vec<PlaceState>) -> EconomyState {
         .map(|place| place.trade.vehicles.len() as u64)
         .sum();
     let mut state = EconomyState {
+        culture_goods: BTreeMap::new(),
         places,
         trade: TradeCounters {
             vehicles,
@@ -396,6 +467,31 @@ pub fn seed_planning_cells(state: &mut EconomyState) {
                 }
                 pop.disease_state.diseases.insert("smallpox".into(), track);
             }
+        }
+    }
+}
+
+// These hand-built trade fixtures predate sparse markets. Make their explicitly
+// chosen prices members before saving, just as a live market does.
+#[cfg(test)]
+pub(crate) fn save_fixture_prices(state: &mut EconomyState) {
+    for place in &mut state.places {
+        if place.month_opening_prices_milli.len() != place.prices_milli.len() {
+            place
+                .month_opening_prices_milli
+                .clone_from(&place.prices_milli);
+        }
+        for (index, &price) in place.prices_milli.iter().enumerate() {
+            place.market.0.insert(
+                u32::try_from(index).unwrap(),
+                crate::good_market::Entry {
+                    price_milli: price,
+                    month_opening_milli: place.month_opening_prices_milli[index],
+                    drift_carry: place.price_drift_carries[index],
+                    absent_days: 0,
+                    present_today: false,
+                },
+            );
         }
     }
 }

@@ -23,6 +23,8 @@ const STOREHOUSE_STORE_ML_PER_LEVEL: u64 = 50 * POP_STORE_ML_PER_PERSON;
 pub(crate) struct PriceView {
     /// The good's key.
     pub(crate) good: String,
+    /// Display categories from root to this good's category.
+    pub(crate) category_path: Vec<String>,
     /// Open-vocabulary data tags from the good definition, in authored order.
     pub(crate) tags: Vec<String>,
     /// The local price in thousandths of a value unit.
@@ -1006,21 +1008,37 @@ fn place_view(
     let prices = rules
         .goods
         .iter()
-        .zip(&place.prices_milli)
         .enumerate()
-        .map(|(index, (good, price))| PriceView {
-            good: good.id.clone(),
-            tags: good.tags.clone(),
-            price_milli: *price,
-            base: good.base_price,
-            bought: place
-                .last_market_orders
-                .as_ref()
-                .and_then(|orders| orders.buy_units.get(index).copied()),
-            offered: place
-                .last_market_orders
-                .as_ref()
-                .and_then(|orders| orders.sell_units.get(index).copied()),
+        .filter_map(|(index, good)| {
+            let entry = place.market.0.get(&u32::try_from(index).ok()?)?;
+            Some(PriceView {
+                good: good.id.clone(),
+                category_path: {
+                    let mut path = Vec::new();
+                    let mut next = Some(good.category.as_str());
+                    while let Some(id) = next {
+                        path.push(id.to_owned());
+                        next = rules
+                            .categories
+                            .iter()
+                            .find(|category| category.id == id)
+                            .and_then(|category| category.parent.as_deref());
+                    }
+                    path.reverse();
+                    path
+                },
+                tags: good.tags.clone(),
+                price_milli: entry.price_milli,
+                base: good.base_price,
+                bought: place
+                    .last_market_orders
+                    .as_ref()
+                    .and_then(|orders| orders.buy_units.get(index).copied()),
+                offered: place
+                    .last_market_orders
+                    .as_ref()
+                    .and_then(|orders| orders.sell_units.get(index).copied()),
+            })
         })
         .collect();
     let land_view = land.map_or_else(LandView::default, |counts| LandView {
@@ -1237,7 +1255,12 @@ mod tests {
             pops: vec![account.clone()],
             communal: vec![0; goods],
         };
+        let mut market = ck_economy::good_market::Market::default();
+        for (index, good) in rules.goods.iter().enumerate() {
+            market.enter(u32::try_from(index).unwrap(), good.base_price * 1000);
+        }
         PlaceState {
+            market,
             month_opening_prices_milli: Vec::new(),
             id: "fixture".to_owned(),
             counters: CounterBuckets::default(),
@@ -1384,6 +1407,7 @@ mod tests {
     fn field_room_for(rules: &Rules, mut place: PlaceState) -> u64 {
         place.id = "fixture".to_owned();
         let state = EconomyState {
+            culture_goods: BTreeMap::new(),
             waters: ck_economy::Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
@@ -1418,6 +1442,7 @@ mod tests {
         let view = build(
             Some(rules),
             &EconomyState {
+                culture_goods: BTreeMap::new(),
                 waters: ck_economy::Waters::default(),
                 next_pop_serial: 1,
                 provisional_opening: false,
@@ -1430,6 +1455,32 @@ mod tests {
         view.place("fixture")
             .expect("the fixture is in the view")
             .clone()
+    }
+
+    #[test]
+    fn market_view_lists_only_current_members_in_good_order() {
+        let rules = shipped_rules();
+        let mut place = fixture(&rules);
+        let oats = index_of(&rules, "oats");
+        let fish = index_of(&rules, "white_fish");
+        place
+            .market
+            .0
+            .get_mut(&u32::try_from(oats).unwrap())
+            .unwrap()
+            .price_milli = 12_345;
+        place.market.0.retain(|id, _| {
+            usize::try_from(*id).unwrap() == oats || usize::try_from(*id).unwrap() == fish
+        });
+        let view = view_for_place(&rules, place);
+        assert_eq!(
+            view.prices
+                .iter()
+                .map(|price| price.good.as_str())
+                .collect::<Vec<_>>(),
+            ["oats", "white_fish"]
+        );
+        assert_eq!(view.prices[0].price_milli, 12_345);
     }
 
     #[test]
@@ -1607,6 +1658,7 @@ mod tests {
         farm.paid_years[1] = 769;
         let make = |date| {
             let state = EconomyState {
+                culture_goods: BTreeMap::new(),
                 waters: ck_economy::Waters::default(),
                 next_pop_serial: 1,
                 provisional_opening: false,
@@ -1783,6 +1835,7 @@ mod tests {
         monastery.wage_history = vec![100; 12];
 
         let mut state = EconomyState {
+            culture_goods: BTreeMap::new(),
             waters: ck_economy::Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
@@ -1872,6 +1925,7 @@ mod tests {
         std::path::PathBuf,
     ) {
         let view_ids = ids.to_vec();
+        let load_rules = rules.clone();
         let views = Box::new(move |game: &crate::game::GameState, date| {
             build(Some(&rules), &game.economy, &view_ids, date)
         });
@@ -1920,7 +1974,11 @@ mod tests {
             },
             outputs,
             Some(views),
-        );
+        )
+        .with_state_validation(move |game, _| {
+            ck_economy::rehydrate_market_prices(&load_rules, &mut game.economy)
+                .map_err(|error| error.to_string())
+        });
         (core, identity, save_dir, save_path)
     }
 
@@ -1954,7 +2012,7 @@ mod tests {
             .collect::<Vec<_>>();
         let start = Date { hour: 13, ..date };
         let (mut core, identity, _save_dir, save_path) =
-            app_core_for_economy(rules, &state, &ids, start);
+            app_core_for_economy(rules.clone(), &state, &ids, start);
         let view_before_save = core
             .snapshot()
             .economy
@@ -1977,8 +2035,10 @@ mod tests {
         );
         let save_bytes = std::fs::read(crate::game::saves::quicksave_path(&save_path))
             .expect("the app quicksave was written");
-        let saved = Save::<crate::game::GameState>::from_bytes(&save_bytes, &identity.expected())
-            .expect("the app quicksave decodes");
+        let mut saved =
+            Save::<crate::game::GameState>::from_bytes(&save_bytes, &identity.expected())
+                .expect("the app quicksave decodes");
+        ck_economy::rehydrate_market_prices(&rules, &mut saved.state.economy).unwrap();
         let mut saved_economy = state.clone();
         for place in &mut saved_economy.places {
             place.last_market_orders = None;
@@ -2039,6 +2099,7 @@ mod tests {
         let view = build(
             Some(&rules),
             &EconomyState {
+                culture_goods: BTreeMap::new(),
                 waters: ck_economy::Waters::default(),
                 next_pop_serial: 1,
                 provisional_opening: false,
@@ -2120,6 +2181,7 @@ mod tests {
             build(
                 Some(&rules),
                 &EconomyState {
+                    culture_goods: BTreeMap::new(),
                     waters: ck_economy::Waters::default(),
                     next_pop_serial: 1,
                     provisional_opening: false,
@@ -2236,6 +2298,7 @@ mod tests {
     fn a_fixture_place_derives_every_number_the_panel_shows() {
         let rules = shipped_rules();
         let state = EconomyState {
+            culture_goods: BTreeMap::new(),
             waters: ck_economy::Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
@@ -2282,6 +2345,7 @@ mod tests {
         assert_eq!(place.field_room, 0);
         assert_eq!(place.prices.len(), rules.goods.len());
         assert_eq!(place.prices[0].good, "oats");
+        assert_eq!(place.prices[0].category_path, ["grain"]);
         assert_eq!(
             (place.prices[0].price_milli, place.prices[0].base),
             (100_000, 100)
@@ -2543,6 +2607,7 @@ mod tests {
         empty.pops.clear();
         empty.buildings.clear();
         let state = EconomyState {
+            culture_goods: BTreeMap::new(),
             waters: ck_economy::Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
@@ -2650,6 +2715,7 @@ mod tests {
         let mut place = fixture(rules);
         change(&mut place.buildings[0]);
         let state = EconomyState {
+            culture_goods: BTreeMap::new(),
             waters: ck_economy::Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
@@ -2661,6 +2727,7 @@ mod tests {
 
     fn yield_with_fertility(rules: &Rules, place: PlaceState, fertility_pm: Option<u16>) -> u64 {
         let state = EconomyState {
+            culture_goods: BTreeMap::new(),
             waters: ck_economy::Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
@@ -2904,6 +2971,7 @@ mod tests {
         let view = build_with_land(
             Some(&rules),
             &EconomyState {
+                culture_goods: BTreeMap::new(),
                 waters: ck_economy::Waters::default(),
                 next_pop_serial: 1,
                 provisional_opening: false,
@@ -3018,7 +3086,8 @@ mod tests {
 
         let view_at_save = build(Some(&rules), &state, &ids, test_date());
         let bytes = state.to_bytes().expect("the economy state serializes");
-        let loaded = EconomyState::from_bytes(&bytes).expect("the economy state loads");
+        let mut loaded = EconomyState::from_bytes(&bytes).expect("the economy state loads");
+        ck_economy::rehydrate_market_prices(&rules, &mut loaded).unwrap();
         assert_eq!(loaded, state, "saved counters and carries are unchanged");
         assert_eq!(
             build(Some(&rules), &loaded, &ids, test_date()),

@@ -772,9 +772,11 @@ fn a_save_before_the_first_tick_advanced_past_the_first_noon_equals_the_unbroken
     }
     validate_trade_state_at(&rules, &state, start()).unwrap();
     // A save before the first tick loads to the same opening and, advanced past the first noon, is the unbroken game.
+    fixtures::save_fixture_prices(&mut state);
     let saved = state.to_bytes().unwrap();
     let mut loaded = EconomyState::from_bytes(&saved).unwrap();
     assert_eq!(loaded.to_bytes().unwrap(), saved);
+    rehydrate_market_prices(&rules, &mut loaded).unwrap();
     validate_trade_state_at(&rules, &loaded, start()).unwrap();
     let mut net_a = Net::default().both("home", "dest", 30);
     let mut net_b = Net::default().both("home", "dest", 30);

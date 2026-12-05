@@ -1660,6 +1660,12 @@ pub(crate) fn place_table(place: &PlaceView) -> ConfigValue {
                         let mut fields = BTreeMap::from([
                             ("good".to_owned(), text(&price.good)),
                             (
+                                "category_path".to_owned(),
+                                ConfigValue::Array(
+                                    price.category_path.iter().map(|id| text(id)).collect(),
+                                ),
+                            ),
+                            (
                                 "tags".to_owned(),
                                 ConfigValue::Array(
                                     price.tags.iter().map(|tag| text(tag)).collect(),
@@ -2998,6 +3004,7 @@ mod tests {
         let cache = Arc::new(ViewCache::default());
         let make_price =
             |good: &str, tags: &[&str], bought, offered| crate::game::view::PriceView {
+                category_path: Vec::new(),
                 good: good.to_owned(),
                 tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
                 price_milli: 96_500,
@@ -3067,6 +3074,7 @@ mod tests {
             storage_capacity_ml: 86_400_000,
             prices: vec![
                 crate::game::view::PriceView {
+                    category_path: Vec::new(),
                     good: "oats".to_owned(),
                     tags: vec!["food".to_owned()],
                     price_milli: 100_500,
@@ -3075,6 +3083,7 @@ mod tests {
                     offered: Some(1410),
                 },
                 crate::game::view::PriceView {
+                    category_path: Vec::new(),
                     good: "barley".to_owned(),
                     tags: Vec::new(),
                     price_milli: 2000,
@@ -3083,6 +3092,7 @@ mod tests {
                     offered: Some(0),
                 },
                 crate::game::view::PriceView {
+                    category_path: Vec::new(),
                     good: "ale".to_owned(),
                     tags: vec!["food".to_owned()],
                     price_milli: 2500,

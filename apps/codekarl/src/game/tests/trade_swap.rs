@@ -158,7 +158,8 @@ fn reloaded(
 ) -> Simulation<GameState, GameCommand> {
     let identity = identity("aa");
     let bytes = simulation.save(identity.meta(42)).to_bytes().unwrap();
-    let save = Save::<GameState>::from_bytes(&bytes, &identity.expected()).unwrap();
+    let mut save = Save::<GameState>::from_bytes(&bytes, &identity.expected()).unwrap();
+    ck_economy::rehydrate_market_prices(rules, &mut save.state.economy).unwrap();
     Simulation::from_save(save, scheduler(rules), apply).unwrap()
 }
 

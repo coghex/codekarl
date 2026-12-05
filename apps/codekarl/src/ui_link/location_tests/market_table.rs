@@ -1,6 +1,113 @@
 use super::*;
 
 #[test]
+fn category_tree_aggregates_nested_goods_and_preserves_their_order() {
+    let mut rig = rig(&[r"
+local tree = require('lib.market_tree')
+local function row(name, path, price, base, balance)
+  return {market = {name = name, path = path, price = price, base = base, balance = balance}}
+end
+local rows = {row('trout', {'fish', 'fresh'}, 200, 100, 1),
+  row('salmon', {'fish', 'fresh'}, 100, 50, -1), row('herring', {'fish', 'sea'}, 300, 150, 0)}
+local root = tree.build(rows)
+local fish = root.by_id.fish
+assert(fish.count == 3 and fish.price == 200 and fish.base == 100 and fish.balance == 0)
+assert(fish.low.market.name == 'salmon' and fish.high.market.name == 'herring')
+assert(fish.by_id.fresh.count == 2 and fish.by_id.fresh.price == 150)
+assert(fish.by_id.fresh.goods[1].market.name == 'trout' and fish.by_id.fresh.goods[2].market.name == 'salmon')
+note('market tree verified')
+"]);
+    rig.opened();
+    assert!(
+        notes(&rig)
+            .iter()
+            .any(|line| line == "market tree verified")
+    );
+}
+
+#[test]
+fn market_categories_start_closed_and_open_within_the_panel() {
+    let mut rig = rig(&[r"
+local oats = price('oats', 100000, 100, 10, 5)
+local barley = price('barley', 50000, 50, 5, 10)
+oats.category_path = {'grain'}; barley.category_path = {'grain'}
+VIEWS[1].rowan.prices = {oats, barley}
+time(1, 1); select_place('rowan', 'Rowan')
+local function category()
+  for index, item in ipairs(list_object.items) do
+    if type(item) == 'table' and type(item.tag) == 'table' and item.tag.market_category == 'grain' then return index, item end
+  end
+end
+local index, closed = category()
+assert(index ~= nil and closed.cells[1].text:find('> ', 1, true) == 1)
+local tip = closed.tooltip()
+assert(tip[2]:find('barley', 1, true) and tip[3]:find('oats', 1, true))
+assert(closed.cells[2].text == '75' and closed.cells[3].text == '75')
+for _, item in ipairs(list_object.items) do assert(not (item.cells and item.cells[1].text == 'oats')) end
+list_object.on_select(index)
+local _, opened = category()
+assert(opened.cells[1].text:find('v ', 1, true) == 1)
+local found = false
+for _, item in ipairs(list_object.items) do
+  if item.cells and item.cells[1].text == 'oats' then found = true; assert(item.cells[1].x == 24 and item.icon.x == 12) end
+end
+assert(found)
+note('market category opened')
+"]);
+    rig.opened();
+    assert!(
+        notes(&rig)
+            .iter()
+            .any(|line| line == "market category opened")
+    );
+}
+
+#[test]
+fn category_filter_and_sort_keep_goods_inside_their_nested_branch() {
+    let mut rig = rig_with_prelude_at(
+        PANEL_BARS,
+        &[r"
+local oats = price('oats', 100000, 100, 10, 5); oats.category_path = {'grain', 'crops'}; oats.tags = {'food'}
+local barley = price('barley', 50000, 50, 5, 10); barley.category_path = {'grain', 'crops'}; barley.tags = {'food'}
+local wood = price('hardwood', 2000, 2, 0, 0); wood.category_path = {'fuel'}; wood.tags = {'fuel'}
+local honey = price('honey', 120000, 120, 0, 0); honey.category_path = {'grain'}; honey.tags = {'food'}
+VIEWS[1].rowan.prices = {barley, wood, oats, honey}
+time(1, 1); select_place('rowan', 'Rowan')
+local function branch(key)
+  for index, item in ipairs(list_object.items) do
+    if type(item.tag) == 'table' and item.tag.market_category == key then return index, item end
+  end
+end
+local index = branch('grain'); assert(index ~= nil); list_object.on_select(index)
+index = branch('grain/crops'); assert(index ~= nil); list_object.on_select(index)
+panel_bar:toggle(1, 'food')
+assert(branch('fuel') == nil and branch('grain/crops') ~= nil)
+panel_bar:choose(2)
+local goods = {}
+local honey_index
+for _, item in ipairs(list_object.items) do
+  if item.cells and (item.cells[1].text == 'oats' or item.cells[1].text == 'barley') then
+    assert(item.cells[1].x == 32); goods[#goods + 1] = item.cells[1].text
+  end
+end
+assert(table.concat(goods, ',') == 'oats,barley')
+for index, item in ipairs(list_object.items) do if item.cells and item.cells[1].text == 'honey' then honey_index = index end end
+assert(honey_index ~= nil and honey_index < branch('grain/crops'))
+note('category filter and sort verified')
+"],
+        1800,
+        900,
+        2,
+    );
+    rig.opened();
+    assert!(
+        notes(&rig)
+            .iter()
+            .any(|line| line == "category filter and sort verified")
+    );
+}
+
+#[test]
 fn the_time_bar_and_location_tab_split_terms_numbers_and_ordinary_punctuation() {
     let mut rig = Rig::new_fixture_body(&script_with_prelude(
         "colour_watch = true",
@@ -525,8 +632,8 @@ note('after_all ' .. #panel_shown)",
         pnote(&rig, "pbar_filter_rect "),
         format!("pbar_filter_rect {} {} 26 30", width - 58, height - 34)
     );
-    assert_eq!(pnote(&rig, "goods "), "goods 36");
-    assert_eq!(pnote(&rig, "untagged "), "untagged feathers,herbs,beeswax");
+    assert_eq!(pnote(&rig, "goods "), "goods 28");
+    assert_eq!(pnote(&rig, "untagged "), "untagged herbs,beeswax");
     assert_eq!(
         pnote(&rig, "pcount "),
         "pcount ",
@@ -541,15 +648,12 @@ note('after_all ' .. #panel_shown)",
     );
     ppick_click(&mut rig, "herd");
     rig.opened();
-    assert_eq!(
-        pnote(&rig, "herd_order "),
-        "herd_order cattle,pigs,sheep,horses"
-    );
-    assert_eq!(pnote(&rig, "pcount "), "pcount 4 of 36");
+    assert_eq!(pnote(&rig, "herd_order "), "herd_order cattle,pigs,sheep");
+    assert_eq!(pnote(&rig, "pcount "), "pcount 3 of 28");
     assert_eq!(pnote(&rig, "figures_same "), "figures_same true");
     rig.opened();
     assert_eq!(pnote(&rig, "untagged_in_filters "), "untagged_in_filters 0");
-    assert_eq!(pnote(&rig, "after_all "), "after_all 36");
+    assert_eq!(pnote(&rig, "after_all "), "after_all 28");
     assert_eq!(
         pnote(&rig, "fabric_order "),
         "fabric_order hemp,hides,linen"

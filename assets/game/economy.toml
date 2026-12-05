@@ -167,8 +167,58 @@ work = [1000, 1300, 1000]
 homicide = [1000, 1300, 1000]
 childbirth = [1000, 1300, 1000]
 
+[goods_foundation]
+trial_pm = 100
+drift_pm = 100
+floor_pm = 250
+ceiling_pm = 2000
+expiry_days = 365
+
+[culture_goods.isles]
+known = ["oats", "barley", "peas_beans", "vegetables", "apples", "cow_milk", "sheep_milk", "beef", "pork", "mutton", "white_fish", "oily_fish", "salmon", "eels", "freshwater_fish", "shellfish", "seaweed", "bird_game", "seabird_eggs", "feathers", "ale", "mead", "wine", "honey", "herbs", "wool", "beeswax", "hides", "linen", "hemp", "cattle", "pigs", "sheep", "hardwood", "peat", "horses"]
+
+[[categories]]
+id = "grain"
+
+[[categories]]
+id = "pulses_vegetables"
+
+[[categories]]
+id = "dairy"
+
+[[categories]]
+id = "meat"
+
+[[categories]]
+id = "fish"
+
+[[categories]]
+id = "wild_fowl"
+
+[[categories]]
+id = "drink"
+
+[[categories]]
+id = "sweet"
+
+[[categories]]
+id = "textiles"
+
+[[categories]]
+id = "hides_wax"
+
+[[categories]]
+id = "fuel"
+
+[[categories]]
+id = "livestock"
+
+[[categories]]
+id = "horses"
+
 [[goods]]
 id="oats"
+category = "grain"
 kcal=40600
 protein_g=1250
 iron_mg=490
@@ -184,6 +234,7 @@ base_price=100
 pop_limit_milli=20000
 [[goods]]
 id="barley"
+category = "grain"
 kcal=67600
 protein_g=2000
 iron_mg=690
@@ -199,6 +250,7 @@ base_price=120
 pop_limit_milli=8000
 [[goods]]
 id="peas_beans"
+category = "pulses_vegetables"
 kcal=92000
 protein_g=6600
 vitamin_c_mg=540
@@ -215,6 +267,7 @@ base_price=120
 pop_limit_milli=3000
 [[goods]]
 id="vegetables"
+category = "pulses_vegetables"
 kcal=7000
 protein_g=400
 vitamin_c_mg=7000
@@ -232,6 +285,7 @@ base_price=40
 pop_limit_milli=4000
 [[goods]]
 id="apples"
+category = "pulses_vegetables"
 kcal=9400
 protein_g=50
 vitamin_c_mg=830
@@ -247,6 +301,7 @@ base_price=150
 pop_limit_milli=500
 [[goods]]
 id="cow_milk"
+category = "dairy"
 kcal=3000
 protein_g=150
 vitamin_c_mg=47
@@ -265,6 +320,7 @@ base_price=60
 pop_limit_milli=10000
 [[goods]]
 id="sheep_milk"
+category = "dairy"
 kcal=5000
 protein_g=280
 vitamin_c_mg=190
@@ -283,6 +339,7 @@ base_price=100
 pop_limit_milli=10000
 [[goods]]
 id="beef"
+category = "meat"
 kcal=1100
 protein_g=80
 iron_mg=12
@@ -298,6 +355,7 @@ base_price=10
 pop_limit_milli=30000
 [[goods]]
 id="pork"
+category = "meat"
 kcal=1800
 protein_g=55
 iron_mg=4
@@ -314,6 +372,7 @@ base_price=9
 pop_limit_milli=30000
 [[goods]]
 id="mutton"
+category = "meat"
 kcal=1300
 protein_g=90
 iron_mg=9
@@ -328,6 +387,7 @@ luxuries_centi=0
 base_price=8
 pop_limit_milli=30000
 [[goods]]
+category = "fish"
 id="white_fish"
 kcal=1320
 protein_g=285
@@ -345,6 +405,7 @@ luxuries_centi=0
 base_price=30
 pop_limit_milli=30000
 [[goods]]
+category = "fish"
 id="oily_fish"
 kcal=990
 protein_g=86
@@ -362,6 +423,7 @@ luxuries_centi=0
 base_price=25
 pop_limit_milli=30000
 [[goods]]
+category = "fish"
 id="salmon"
 kcal=820
 protein_g=85
@@ -379,6 +441,7 @@ luxuries_centi=0
 base_price=50
 pop_limit_milli=20000
 [[goods]]
+category = "fish"
 id="eels"
 kcal=1500
 protein_g=84
@@ -396,6 +459,7 @@ luxuries_centi=0
 base_price=35
 pop_limit_milli=20000
 [[goods]]
+category = "fish"
 id="freshwater_fish"
 kcal=1360
 protein_g=270
@@ -413,6 +477,7 @@ luxuries_centi=0
 base_price=25
 pop_limit_milli=20000
 [[goods]]
+category = "fish"
 id="shellfish"
 kcal=390
 protein_g=54
@@ -430,6 +495,7 @@ luxuries_centi=0
 base_price=10
 pop_limit_milli=10000
 [[goods]]
+category = "pulses_vegetables"
 id="seaweed"
 kcal=1000
 protein_g=90
@@ -447,6 +513,7 @@ luxuries_centi=0
 base_price=5
 pop_limit_milli=10000
 [[goods]]
+category = "wild_fowl"
 id="bird_game"
 kcal=1000
 protein_g=120
@@ -464,6 +531,7 @@ luxuries_centi=0
 base_price=20
 pop_limit_milli=5000
 [[goods]]
+category = "wild_fowl"
 id="seabird_eggs"
 kcal=125
 protein_g=10
@@ -482,6 +550,7 @@ luxuries_centi=0
 base_price=2
 pop_limit_milli=50000
 [[goods]]
+category = "hides_wax"
 id="feathers"
 unit="pound"
 weight_g=450
@@ -493,6 +562,7 @@ base_price=40
 pop_limit_milli=5000
 [[goods]]
 id="ale"
+category = "drink"
 kcal=1800
 protein_g=20
 tags=["food"]
@@ -505,6 +575,7 @@ base_price=60
 pop_limit_milli=5000
 [[goods]]
 id="mead"
+category = "drink"
 kcal=5500
 tags=["food"]
 unit="gallon"
@@ -516,6 +587,7 @@ base_price=450
 pop_limit_milli=2000
 [[goods]]
 id="wine"
+category = "drink"
 kcal=3900
 tags=["food"]
 unit="gallon"
@@ -527,6 +599,7 @@ base_price=600
 pop_limit_milli=2000
 [[goods]]
 id="honey"
+category = "sweet"
 kcal=1380
 tags=["food"]
 unit="pound"
@@ -538,6 +611,7 @@ base_price=120
 pop_limit_milli=5000
 [[goods]]
 id="herbs"
+category = "pulses_vegetables"
 unit="pound dried"
 weight_g=450
 volume_ml=2000
@@ -548,6 +622,7 @@ base_price=100
 pop_limit_milli=1000
 [[goods]]
 id="wool"
+category = "textiles"
 clothing_person_days=150
 tags=["clothing"]
 unit="pound fleece"
@@ -560,6 +635,7 @@ base_price=40
 pop_limit_milli=5000
 [[goods]]
 id="beeswax"
+category = "hides_wax"
 unit="pound"
 weight_g=450
 volume_ml=500
@@ -570,6 +646,7 @@ base_price=150
 pop_limit_milli=2000
 [[goods]]
 id="hides"
+category = "hides_wax"
 clothing_person_days=800
 tags=["clothing", "fabric"]
 supplies={ fabric=8000 }
@@ -583,6 +660,7 @@ base_price=200
 pop_limit_milli=1000
 [[goods]]
 id="linen"
+category = "textiles"
 clothing_person_days=120
 tags=["clothing", "fabric"]
 unit="pound of cloth"
@@ -595,6 +673,7 @@ base_price=120
 pop_limit_milli=5000
 [[goods]]
 id="hemp"
+category = "textiles"
 tags=["fabric"]
 unit="pound of fibre"
 weight_g=450
@@ -606,6 +685,7 @@ base_price=30
 pop_limit_milli=5000
 [[goods]]
 id="cattle"
+category = "livestock"
 tags=["herd"]
 unit="head"
 weight_g=250000
@@ -617,6 +697,7 @@ base_price=2400
 pop_limit_milli=0
 [[goods]]
 id="pigs"
+category = "livestock"
 tags=["herd"]
 unit="head"
 weight_g=80000
@@ -628,6 +709,7 @@ base_price=600
 pop_limit_milli=0
 [[goods]]
 id="sheep"
+category = "livestock"
 tags=["herd"]
 unit="head"
 weight_g=35000
@@ -641,6 +723,7 @@ pop_limit_milli=0
 
 [[goods]]
 id="hardwood"
+category = "fuel"
 tags=["wood", "fuel"]
 supplies={wood=1000, fuel=1000}
 unit="load"
@@ -654,6 +737,7 @@ base_price=10
 pop_limit_milli=45000
 [[goods]]
 id="peat"
+category = "fuel"
 tags=["fuel"]
 supplies={fuel=700}
 unit="load"
@@ -668,6 +752,7 @@ pop_limit_milli=60000
 
 [[goods]]
 id="horses"
+category = "horses"
 tags=["herd"]
 unit="head"
 weight_g=400000

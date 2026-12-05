@@ -278,7 +278,10 @@ fn give_goods(
             let Some(limit) = rules.expedition.limit_hours.get(&kind).copied() else {
                 continue;
             };
-            let view = swap::trader_view(rules, &state.places[place], pop)?;
+            let current = &state.places[place];
+            let day = crate::choose::look_taste(rules, state, current)?;
+            let taste = day.as_ref().map(crate::choose::LookTaste::snapshot);
+            let view = swap::trader_view_with_taste(rules, current, pop, taste.as_ref())?;
             let (id, slot) = (state.places[place].id.clone(), trade::convert(pop));
             for (good, makers) in producers.iter().enumerate() {
                 if view.deficit[good] == 0

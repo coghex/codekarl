@@ -47,6 +47,21 @@ pub(super) fn shipped(seed: u64) -> (Dir, Prepared, Vec<(Level, String)>) {
 }
 
 #[test]
+fn ck462_shipped_first_day_orders_and_prices_match_the_baseline_at_every_place() {
+    let (_dir, prepared, _) = shipped(42);
+    let rules = ck_economy::Rules::load(assets().join("game/economy.toml")).unwrap();
+    let day = prepared.simulation.date().unwrap();
+    let now = ck_sim::GameTime::from_date(ck_sim::Date { hour: 12, ..day })
+        .unwrap()
+        .hours();
+    ck_economy::fixtures::assert_ck462_shipped_opening_parity(
+        &rules,
+        &prepared.simulation.state().economy,
+        now,
+    );
+}
+
+#[test]
 fn prepared_people_and_opening_preserve_initialized_demography() {
     let dir = Dir::new();
     let config = GameConfig {
@@ -544,7 +559,8 @@ fn shipped_herds_follow_seed_and_respect_capacity() {
             "{seat}"
         );
     }
-    let restored = EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
+    let mut restored = EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
+    ck_economy::rehydrate_market_prices(&rules, &mut restored).unwrap();
     assert_eq!(state, restored);
     assert!(
         state
@@ -1442,13 +1458,15 @@ fn two_new_games_on_one_seed_are_the_same_and_another_seed_differs_and_the_start
     )
     .unwrap();
     let staging = Storage::fresh_path(&a_dir_parent(&a)).unwrap();
-    let (loaded, _) = Save::<GameState>::read_with_sections(
+    let (mut loaded, _) = Save::<GameState>::read_with_sections(
         &mut std::io::Cursor::new(&bytes),
         &a.identity.expected(),
         &staging,
         &[*b"ARCH", *b"LOGS"],
     )
     .unwrap();
+    let rules = ck_economy::Rules::load(assets().join("game/economy.toml")).unwrap();
+    ck_economy::rehydrate_market_prices(&rules, &mut loaded.state.economy).unwrap();
     let staged = Storage::at(staging, None, None, None);
     Storage::validate(&staged.path, &loaded.state).unwrap();
     assert_eq!(&loaded.state, a.simulation.state());

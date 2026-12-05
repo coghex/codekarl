@@ -2395,6 +2395,7 @@ fn unload(
             .ok_or_else(|| missing_data("trade.pantry".into(), "pantry overflow"))?;
     }
     let mut held = vec![0_u64; rules.herd_species.len()];
+    let mut unloaded_animals = vec![false; rules.herd_species.len()];
     let mut held_fleece = BTreeMap::new();
     for good in 0..rules.goods.len() {
         let units = expedition.cargo[good]
@@ -2404,6 +2405,7 @@ fn unload(
             continue;
         }
         if let Some(species) = species_of(rules, good) {
+            unloaded_animals[species] = true;
             let name = &rules.herd_species[species].animal;
             let fleece = expedition.fleece.get(name).copied().unwrap_or(0);
             let (left, left_fleece) =
@@ -2424,7 +2426,11 @@ fn unload(
             left,
         )?;
         record_loss(rules, place, trader, good, left)?;
+        if left < units {
+            mark_unloaded_market(rules, place, good)?;
+        }
     }
+    let held_on_offer = held.clone();
     // A head no job wanted and no herd had room for stays with the trader on offer at the place, slaughtered after the set time.
     if held.iter().any(|head| *head > 0) {
         let number = counters
@@ -2448,6 +2454,7 @@ fn unload(
             given_up: Some(now),
         });
     }
+    mark_unloaded_animals(rules, place, &unloaded_animals, held_on_offer)?;
     for vehicle in &expedition.vehicles {
         if let Some(home) = place
             .trade
@@ -2469,6 +2476,66 @@ fn unload(
             rest: None,
         });
     look.rest = Some(look.rest.map_or(rest, |pending| pending.min(rest)));
+    Ok(())
+}
+
+fn mark_unloaded_animals(
+    rules: &Rules,
+    place: &mut PlaceState,
+    unloaded: &[bool],
+    mut offered: Vec<u64>,
+) -> Result<(), DataError> {
+    if !unloaded.iter().any(|&item| item) {
+        return Ok(());
+    }
+    for building in &place.buildings {
+        for (total, (surplus, _)) in offered.iter_mut().zip(crate::herd_levels(rules, building)?) {
+            *total = total.saturating_add(surplus);
+        }
+    }
+    for (species, &item) in unloaded.iter().enumerate() {
+        if item && offered[species] > 0 {
+            let id = &rules.herd_species[species].animal;
+            let good = rules
+                .goods
+                .iter()
+                .position(|good| good.id == *id)
+                .ok_or_else(|| missing_data("market.good".into(), "animal good is missing"))?;
+            mark_unloaded_market(rules, place, good)?;
+        }
+    }
+    Ok(())
+}
+
+fn mark_unloaded_market(
+    rules: &Rules,
+    place: &mut PlaceState,
+    good: usize,
+) -> Result<(), DataError> {
+    let key =
+        u32::try_from(good).map_err(|_| missing_data("market.good".into(), "index overflow"))?;
+    let was_present = place.market.0.contains_key(&key);
+    let base = rules.goods[good]
+        .base_price
+        .checked_mul(1000)
+        .ok_or_else(|| missing_data("market.price".into(), "base price overflow"))?;
+    place.market.enter(key, base);
+    if let Some(entry) = place.market.0.get_mut(&key) {
+        entry.absent_days = 0;
+    }
+    if !was_present {
+        *place
+            .prices_milli
+            .get_mut(good)
+            .ok_or_else(|| missing_data("market.price".into(), "good dimension mismatch"))? = base;
+        *place
+            .price_drift_carries
+            .get_mut(good)
+            .ok_or_else(|| missing_data("market.price".into(), "good dimension mismatch"))? = 0;
+        if let Some(opening) = place.month_opening_prices_milli.get_mut(good) {
+            *opening = base;
+        }
+    }
     Ok(())
 }
 
