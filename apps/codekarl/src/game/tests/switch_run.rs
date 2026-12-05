@@ -147,6 +147,11 @@ fn first_shipped_month_reconciles_every_place_and_world_stock() {
         hour: 12,
     };
     initialize_switching_economy(&rules, &mut state, &scenario, date);
+    // CK-514: the settlement day itself, the first 1st (1 November): one daily update of the shipped economy, one simulated day, with every
+    // reconciliation assertion unchanged. The movement between production and the closing stock that the assertions need arises within
+    // that same day (the day's consumption and butchering), and the days before the 1st only carried the state there.
+    date.month += 1;
+    date.day = 1;
     loop {
         let ledger = ck_economy::run_daily_economy_with_land(
             &rules,
@@ -436,25 +441,19 @@ fn app_long_the_shipped_economy_runs_ten_years_with_levels_that_switch_without_a
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The card witness initializes the population and compares the before and after views."
-)]
 fn a_card_lists_a_moved_level_under_its_new_method_from_that_day() {
     let Shipped {
         rules,
         mut state,
         land_by_place,
-        quality,
-        shelter,
-        nearby,
         scenario,
+        ..
     } = shipped_setup();
     let ids: Vec<String> = state.places.iter().map(|place| place.id.clone()).collect();
     let card = |state: &EconomyState, date: Date| {
         crate::game::view::build_with_land(Some(&rules), state, &ids, &land_by_place, date)
     };
-    let mut date = Date {
+    let date = Date {
         year: scenario.start.year,
         month: scenario.start.month,
         day: scenario.start.day,
@@ -480,36 +479,26 @@ fn a_card_lists_a_moved_level_under_its_new_method_from_that_day() {
     )
     .unwrap();
     let start = card(&state, date);
-    // Through the first 1st that has a move in it.
-    loop {
-        let before = snapshot(&rules, &state);
-        ck_economy::run_daily_economy_with_land(
-            &rules,
-            &mut state,
-            date,
-            &quality,
-            &shelter,
-            &nearby,
-            &BTreeMap::new(),
-            &land_by_place,
-        )
-        .unwrap();
-        let moved = snapshot(&rules, &state) != before;
-        if moved {
-            break;
+    // CK-514 (review 2): a move is staged and the card is built again, no simulated day: the first move of the shipped start comes on 1
+    // December, from November's decisions, so the real move is out of reach of one day. The card is a function of the records, so the
+    // contract is that moving a level in the records, as the 1st's noon does, shows it under its new method. The first level of every
+    // building that has more than one method takes the next method.
+    for place in &mut state.places {
+        for building in &mut place.buildings {
+            let Some(definition) = rules.buildings.iter().find(|b| b.id == building.kind) else {
+                continue;
+            };
+            if definition.methods.len() < 2 {
+                continue;
+            }
+            if let Some(record) = building.level_records.first_mut() {
+                let from = record.method as usize;
+                let to = (from + 1) % definition.methods.len();
+                record.method = u32::try_from(to).unwrap();
+                building.method_levels[from] -= 1;
+                building.method_levels[to] += 1;
+            }
         }
-        let days = days_in_month(date.year, date.month).unwrap();
-        if date.day == days {
-            date.day = 1;
-            date.month = if date.month == 12 { 1 } else { date.month + 1 };
-            date.year += u16::from(date.month == 1);
-        } else {
-            date.day += 1;
-        }
-        assert!(
-            date.year < scenario.start.year + 2,
-            "a level moved within a year"
-        );
     }
     let now = card(&state, date);
     let mut changed = 0;

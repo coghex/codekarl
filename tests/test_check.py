@@ -3374,9 +3374,29 @@ class Watchdog(CheckFixture):
         self.assertEqual(result.returncode, 1)
         self.assertNotIn("watchdog", result.stderr)
 
-    def test_11_the_production_watchdog_is_forty_five_minutes(self) -> None:
-        self.assertEqual(check.WATCHDOG, 45 * 60)
+    def test_11_the_production_watchdog_is_fifteen_minutes_and_the_owner_only_groups_have_three_hours(
+        self,
+    ) -> None:
+        # CK-514: every routine step has fifteen minutes; the owner-only groups (CK-513) have a limit of their own.
+        self.assertEqual(check.WATCHDOG, 15 * 60)
+        self.assertEqual(check.OWNER_WATCHDOG, 3 * 60 * 60)
+        self.assertEqual(check.OWNER_ONLY_STEPS, OWNER_ONLY_STEPS)
+        for step in check.STEPS:
+            expected = check.OWNER_WATCHDOG if step.name in OWNER_ONLY_STEPS else check.WATCHDOG
+            self.assertEqual(check.step_watchdog(step.name), expected, step.name)
         self.assertEqual(check.EX_TEMPFAIL, 75)
+
+    def test_12_an_owner_only_step_outlives_the_routine_watchdog_and_a_routine_step_does_not(
+        self,
+    ) -> None:
+        body = "import time; time.sleep(3)"
+        owner = self.step_source(body, name="methods.year", levels=("full",))
+        result = self.driver(owner, level="full", watchdog=1.0)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        routine = self.step_source(body, name="slow", levels=("full",))
+        result = self.driver(routine, level="full", watchdog=1.0)
+        self.assertEqual(result.returncode, check.EX_TEMPFAIL, result.stdout + result.stderr)
+        self.assertIn("exceeded the 1 s watchdog", result.stderr + result.stdout)
 
 
 class SpawnEnvironment(CheckFixture):

@@ -3039,7 +3039,9 @@ class BatchGateSpecification(unittest.TestCase):
 
         manager, bid = self.single_batch("real-checker", real_checker)
         text = Path(self.ci_receipt(bid)["logs"][0]).read_text()
-        self.assertIn("check: recipe full; watchdog 2700 s; steps fmt,slow", text)
+        self.assertIn(
+            "check: recipe full; watchdog 900 s; steps fmt,slow", text
+        )  # the routine watchdog since CK-514
         self.assertIn("check: batch run; project lock held: ci.lock", text)
         self.assertEqual(manager.status(bid)["publication_basis"], "single-submission")
         manager.publish(bid)
@@ -3083,6 +3085,21 @@ class BatchGateSpecification(unittest.TestCase):
         manager.publish(bid)
         written = json.loads((self.hub / ".pipeline/accepted-v2.json").read_bytes())
         self.assertEqual(written["integration"]["timing"]["slowest_step"], "slow")
+
+    def test_single_15_the_margin_is_a_tenth_of_the_routine_watchdog(self) -> None:
+        """CK-514: with the 900 s routine watchdog a step may take 90 s in a single-submission batch; one second more needs an integration
+        review. The owner-only groups' own limit is not in the run header, so it moves nothing here."""
+        manager, bid = self.single_batch(
+            "edge", self.timed({"fmt": 1.0, "slow": 90.0}, watchdog=900)
+        )
+        manager.publish(bid)
+        written = json.loads((self.hub / ".pipeline/accepted-v2.json").read_bytes())
+        self.assertEqual(written["integration"]["timing"]["margin"], 10.0)
+        manager, bid = self.single_batch(
+            "over", self.timed({"fmt": 1.0, "slow": 91.0}, watchdog=900)
+        )
+        self.refused_single(manager, bid, "step slow took 91 s")
+        self.retire(manager, bid, "over")
 
     # CK-152: the owner's optional post-publish hook, started once per command that advanced the pointer.
 
