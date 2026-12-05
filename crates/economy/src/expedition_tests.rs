@@ -607,6 +607,8 @@ fn returning_expedition_offers_a_flagged_worker_a_place() {
             paydays: 0,
             unpaid_work: BTreeMap::new(),
             last_switch: None,
+            paydays_at_pause: None,
+            paused_month: None,
         });
     state.places[0].buildings[farm]
         .wage_offers

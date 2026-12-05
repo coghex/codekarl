@@ -3384,6 +3384,8 @@ fn place_opening_shearing(
         paydays: MATURE_PAYDAYS,
         unpaid_work: seasonal_accounts(rules, building, method),
         last_switch: None,
+        paydays_at_pause: None,
+        paused_month: None,
     });
     (assignment.method_suitability, assignment.herd_grazing_sums) =
         derive_level_sums(rules, building, &assignment.level_records)?;
@@ -3530,6 +3532,8 @@ fn level_candidates(
                 paydays: MATURE_PAYDAYS,
                 unpaid_work: BTreeMap::new(),
                 last_switch: None,
+                paydays_at_pause: None,
+                paused_month: None,
             });
             let mut room = units_left - method.size_units;
             for (id, needed) in [
@@ -3558,6 +3562,8 @@ fn level_candidates(
                         paydays: MATURE_PAYDAYS,
                         unpaid_work: BTreeMap::new(),
                         last_switch: None,
+                        paydays_at_pause: None,
+                        paused_month: None,
                     });
                 }
             }
@@ -3685,6 +3691,8 @@ fn assign_building_levels_with_budget(
             paydays: MATURE_PAYDAYS,
             unpaid_work: BTreeMap::new(),
             last_switch: None,
+            paydays_at_pause: None,
+            paused_month: None,
         });
     }
     while used_units < unit_capacity {
@@ -3752,6 +3760,8 @@ fn assign_building_levels_with_budget(
             paydays: MATURE_PAYDAYS,
             unpaid_work: seasonal_accounts(rules, building, method),
             last_switch: None,
+            paydays_at_pause: None,
+            paused_month: None,
         });
         demand.withdraw(rules, &removed);
         demand.provide(rules, &level_output);
@@ -3777,6 +3787,8 @@ fn assign_building_levels_with_budget(
                 paydays: MATURE_PAYDAYS,
                 unpaid_work: BTreeMap::new(),
                 last_switch: None,
+                paydays_at_pause: None,
+                paused_month: None,
             });
         }
         if let Some(budget) = budget.as_deref_mut() {
@@ -4105,6 +4117,14 @@ pub fn validate_switch_years(state: &EconomyState, year: u16, month: u8) -> Resu
                         place.id, building.kind, record.number
                     ));
                 }
+                if let Some(paused) = record.paused_month
+                    && (!(1..=12).contains(&paused.1) || paused > (year, month))
+                {
+                    return Err(format!(
+                        "place {} building {} level {}: invalid paused month {paused:?} for game date {year}-{month}",
+                        place.id, building.kind, record.number
+                    ));
+                }
             }
         }
     }
@@ -4192,6 +4212,14 @@ fn check_level_records(
             ));
         }
         check_unpaid_accounts(rules, definition, method, record, &level)?;
+        if record.paused && method.grows {
+            if !matches!((record.paydays_at_pause, record.paused_month), (Some(saved), Some((_, 1..=12))) if saved <= MATURE_PAYDAYS && saved == record.paydays)
+            {
+                return Err(format!("{level}: invalid saved growing pause"));
+            }
+        } else if record.paydays_at_pause.is_some() || record.paused_month.is_some() {
+            return Err(format!("{level}: unexpected saved growing pause"));
+        }
         if record.paydays > MATURE_PAYDAYS {
             return Err(format!(
                 "{level}: {} completed paydays is more than {MATURE_PAYDAYS}",
@@ -6827,6 +6855,10 @@ pub struct LevelRecord {
     pub ground: Option<String>,
     /// Paydays completed on this method without a break, from 0 to [`MATURE_PAYDAYS`].
     pub paydays: u8,
+    /// Completed paydays saved when a growing level pauses.
+    pub paydays_at_pause: Option<u8>,
+    /// Year and month when a growing level paused.
+    pub paused_month: Option<(u16, u8)>,
     /// Unpaid seasonal work, in 144,000ths of a good, keyed by good ID.
     pub unpaid_work: BTreeMap<String, bigint::Big>,
     /// The calendar year of the level's last switch of method, and none for a level that has never switched. A level that
@@ -15263,6 +15295,15 @@ fn encode_level_records(records: &[LevelRecord], out: &mut Vec<u8>) -> Result<()
             None => false.encode(out)?,
         }
         record.paydays.encode(out)?;
+        record.paydays_at_pause.encode(out)?;
+        match record.paused_month {
+            Some((year, month)) => {
+                true.encode(out)?;
+                year.encode(out)?;
+                month.encode(out)?;
+            }
+            None => false.encode(out)?,
+        }
         record.unpaid_work.encode(out)?;
         match record.last_switch {
             Some((year, month)) => {
@@ -15290,6 +15331,12 @@ fn decode_level_records(input: &mut Reader<'_>) -> Result<Vec<LevelRecord>, Cano
                 None
             },
             paydays: u8::decode(input)?,
+            paydays_at_pause: Option::<u8>::decode(input)?,
+            paused_month: if bool::decode(input)? {
+                Some((u16::decode(input)?, u8::decode(input)?))
+            } else {
+                None
+            },
             unpaid_work: BTreeMap::decode(input)?,
             last_switch: if bool::decode(input)? {
                 Some((u16::decode(input)?, u8::decode(input)?))
@@ -16397,6 +16444,8 @@ pub(crate) mod tests {
                 paydays: MATURE_PAYDAYS,
                 unpaid_work: BTreeMap::new(),
                 last_switch: None,
+                paydays_at_pause: None,
+                paused_month: None,
             }],
             herds: vec![0, 1, 0],
             employment: vec![
@@ -16526,6 +16575,8 @@ pub(crate) mod tests {
                     paydays: MATURE_PAYDAYS,
                     unpaid_work: seasonal_accounts(rules, definition, method),
                     last_switch: None,
+                    paydays_at_pause: None,
+                    paused_month: None,
                 });
             }
         }
@@ -16659,6 +16710,8 @@ pub(crate) mod tests {
                             paydays: MATURE_PAYDAYS,
                             unpaid_work: BTreeMap::new(),
                             last_switch: None,
+                            paydays_at_pause: None,
+                            paused_month: None,
                         }],
                         herds: (0..rules.herd_species.len())
                             .map(|i| [9, 6, 5].get(i).copied().unwrap_or(0))
@@ -17207,6 +17260,8 @@ pub(crate) mod tests {
                 paydays: MATURE_PAYDAYS,
                 unpaid_work: BTreeMap::new(),
                 last_switch: None,
+                paydays_at_pause: None,
+                paused_month: None,
             }],
             herds: Vec::new(),
             employment: vec![Employment {
@@ -17409,6 +17464,8 @@ pub(crate) mod tests {
                 paydays: MATURE_PAYDAYS,
                 unpaid_work: BTreeMap::new(),
                 last_switch: None,
+                paydays_at_pause: None,
+                paused_month: None,
             }],
             herds: Vec::new(),
             employment: vec![
@@ -18152,6 +18209,8 @@ pub(crate) mod tests {
                 paydays: MATURE_PAYDAYS,
                 unpaid_work: BTreeMap::new(),
                 last_switch: None,
+                paydays_at_pause: None,
+                paused_month: None,
             }],
             herds: vec![0; 3],
             employment: vec![Employment {
@@ -20014,6 +20073,8 @@ pub(crate) mod tests {
                             paydays: MATURE_PAYDAYS,
                             unpaid_work: BTreeMap::new(),
                             last_switch: None,
+                            paydays_at_pause: None,
+                            paused_month: None,
                         }],
                         herds: Vec::new(),
                         employment: vec![Employment {
@@ -24590,6 +24651,8 @@ pub(crate) mod tests {
         let mut state = shipped_production_fixture(&rules);
         let mut paused = level(1, 0, Some("pasture"), 4);
         paused.paused = true;
+        paused.paydays_at_pause = Some(4);
+        paused.paused_month = Some((767, 12));
         farm_with(
             &rules,
             &mut state,
@@ -24621,9 +24684,10 @@ pub(crate) mod tests {
             .wage_offers
             .values_mut()
             .for_each(|offer| *offer = 0);
-        switching::monthly_pause(&rules, &mut state.places[0], 1, 1000).unwrap();
+        switching::monthly_pause_seeded(&rules, &mut state.places[0], january, 1000, 0, None)
+            .unwrap();
         assert!(!state.places[0].buildings[0].level_records[1].paused);
-        assert_eq!(state.places[0].buildings[0].level_records[1].paydays, 0);
+        assert_eq!(state.places[0].buildings[0].level_records[1].paydays, 4);
         run_monthly_production(
             &rules,
             &mut state,
@@ -24633,7 +24697,7 @@ pub(crate) mod tests {
             },
         )
         .unwrap();
-        assert_eq!(state.places[0].buildings[0].level_records[1].paydays, 1);
+        assert_eq!(state.places[0].buildings[0].level_records[1].paydays, 5);
     }
 
     #[test]
@@ -26030,6 +26094,58 @@ pub(crate) mod tests {
             farm.recipe_state.fleece.get("sheep").copied().unwrap_or(0),
             0
         );
+    }
+
+    #[test]
+    fn shearing_still_pauses_off_season_and_reopens_mature() {
+        let (rules, mut state, _) = october_sheep_opening(100, true, false);
+        let place = &mut state.places[0];
+        let mut owner = place.pops[0].clone();
+        owner.workers = 1;
+        owner.dependents = 0;
+        owner.employment.fill(Employment::default());
+        place.pops.push(owner);
+        for building in &mut place.buildings {
+            building.employment.push(Employment::default());
+        }
+        place.buildings[0].heir = Some(u32::try_from(place.pops.len() - 1).unwrap());
+        for offer in place.buildings[0].wage_offers.values_mut() {
+            *offer = 1;
+        }
+        let definition = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
+        let shearing = definition
+            .methods
+            .iter()
+            .position(|m| m.id == "shearing")
+            .unwrap();
+        let date = Date {
+            year: 768,
+            month: 10,
+            day: 1,
+            hour: 12,
+        };
+        switching::monthly_pause_seeded(&rules, &mut state.places[0], date, 1000, 0, None).unwrap();
+        let record = state.places[0].buildings[0]
+            .level_records
+            .iter()
+            .find(|r| r.method as usize == shearing)
+            .unwrap();
+        assert!(record.paused);
+        assert_eq!((record.paydays_at_pause, record.paused_month), (None, None));
+        let june = Date {
+            year: 769,
+            month: 6,
+            day: 1,
+            hour: 12,
+        };
+        switching::monthly_pause_seeded(&rules, &mut state.places[0], june, 1000, 0, None).unwrap();
+        let record = state.places[0].buildings[0]
+            .level_records
+            .iter()
+            .find(|r| r.method as usize == shearing)
+            .unwrap();
+        assert!(!record.paused);
+        assert_eq!(record.paydays, MATURE_PAYDAYS);
     }
 
     #[test]
@@ -28983,6 +29099,8 @@ pub(crate) mod tests {
                             paydays: MATURE_PAYDAYS,
                             unpaid_work: BTreeMap::new(),
                             last_switch: None,
+                            paydays_at_pause: None,
+                            paused_month: None,
                         }],
                         herds: vec![9, 6, 5],
                         employment: vec![Employment {
@@ -29468,6 +29586,8 @@ pub(crate) mod tests {
                 paydays: MATURE_PAYDAYS,
                 unpaid_work: BTreeMap::new(),
                 last_switch: None,
+                paydays_at_pause: None,
+                paused_month: None,
             }],
             herds: Vec::new(),
             employment: vec![
@@ -30585,6 +30705,8 @@ pub(crate) mod tests {
                 paydays: MATURE_PAYDAYS,
                 unpaid_work: BTreeMap::new(),
                 last_switch: None,
+                paydays_at_pause: None,
+                paused_month: None,
             }],
             herds: vec![0, 0, 0],
             employment: vec![Employment {
@@ -30977,6 +31099,8 @@ pub(crate) mod tests {
                     paydays: MATURE_PAYDAYS,
                     unpaid_work: BTreeMap::new(),
                     last_switch: None,
+                    paydays_at_pause: None,
+                    paused_month: None,
                 }],
                 herds: vec![0, 2, 0],
                 employment: vec![Employment {
@@ -31277,6 +31401,8 @@ pub(crate) mod tests {
                 paydays: MATURE_PAYDAYS,
                 unpaid_work: BTreeMap::new(),
                 last_switch: None,
+                paydays_at_pause: None,
+                paused_month: None,
             }],
             herds: Vec::new(),
             employment: vec![Employment {
@@ -31386,6 +31512,8 @@ pub(crate) mod tests {
                 paydays: MATURE_PAYDAYS,
                 unpaid_work: BTreeMap::new(),
                 last_switch: None,
+                paydays_at_pause: None,
+                paused_month: None,
             }],
             herds: Vec::new(),
             employment: vec![Employment::default()],
@@ -34053,6 +34181,8 @@ pub(crate) mod tests {
                 paydays: MATURE_PAYDAYS,
                 unpaid_work: BTreeMap::new(),
                 last_switch: None,
+                paydays_at_pause: None,
+                paused_month: None,
             }],
             herds: Vec::new(),
             employment: vec![Employment::default(); 3],
@@ -34338,6 +34468,8 @@ pub(crate) mod tests {
             paydays,
             unpaid_work: BTreeMap::new(),
             last_switch: None,
+            paydays_at_pause: None,
+            paused_month: None,
         }
     }
 

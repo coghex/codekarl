@@ -3056,6 +3056,8 @@ pub(crate) fn cattle_farm(
         paydays: MATURE_PAYDAYS,
         unpaid_work: BTreeMap::new(),
         last_switch: None,
+        paydays_at_pause: None,
+        paused_month: None,
     }];
     farm.herds = vec![0; rules.herd_species.len()];
     farm.herds[0] = head;
@@ -3789,6 +3791,8 @@ fn neighbour_worked_sheep_example_uses_one_share_and_the_starters_capacity() {
             paydays: MATURE_PAYDAYS,
             unpaid_work: BTreeMap::new(),
             last_switch: None,
+            paydays_at_pause: None,
+            paused_month: None,
         }];
         p.buildings[building].herds = vec![0; rules.herd_species.len()];
         p.buildings[building].herds[sheep] = count;
@@ -4011,6 +4015,8 @@ fn funded_herds_barter_live_animals_for_live_animals() {
             paydays: MATURE_PAYDAYS,
             unpaid_work: BTreeMap::new(),
             last_switch: None,
+            paydays_at_pause: None,
+            paused_month: None,
         });
     }
     place.buildings[a].herds[sheep_index] = 6;

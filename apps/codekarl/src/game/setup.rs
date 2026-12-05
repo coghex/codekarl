@@ -4569,6 +4569,8 @@ mod stretch_save_tests {
                 paydays: ck_economy::MATURE_PAYDAYS,
                 unpaid_work: unpaid_work.clone(),
                 last_switch: None,
+                paydays_at_pause: None,
+                paused_month: None,
             })
             .collect();
         farm.production_carries[0][0] = 19_800_000_000_000_000_000;

@@ -1821,6 +1821,8 @@ fn replace_levels(
                 paydays: if target.grows { 0 } else { 13 },
                 unpaid_work: seasonal_accounts(rules, def, target),
                 last_switch: Some((year, month)),
+                paydays_at_pause: None,
+                paused_month: None,
             },
         );
     }
@@ -5376,11 +5378,171 @@ mod fraction_tests {
             .for_each(|offer| *offer = 0);
         monthly_pause(&rules, &mut place, 1, 1000).unwrap();
         assert!(!place.buildings[0].level_records[0].paused);
-        assert_eq!(place.buildings[0].level_records[0].paydays, 0);
+        assert_eq!(place.buildings[0].level_records[0].paydays, 13);
         assert_eq!(
             place.buildings[0].paused_owners,
             BTreeMap::from([(1, 1000)])
         );
+    }
+
+    #[test]
+    fn growing_field_restores_saved_maturity_only_for_a_pause_shorter_than_a_year() {
+        for (saved, reopen_year, reopen_month, expected) in [
+            (13, 768, 8, 13),
+            (5, 768, 8, 5),
+            (13, 769, 4, 13),
+            (13, 769, 5, 0),
+            (5, 769, 6, 0),
+        ] {
+            let (rules, mut place) = fixture(100, "oats");
+            place.prices_milli.fill(1000);
+            place.buildings.truncate(1);
+            for pop in &mut place.pops {
+                pop.employment.truncate(1);
+            }
+            place.pops[0].workers = 10;
+            place.pops[1].workers = 1;
+            let def = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
+            let job = def.methods[0].jobs[0].id.clone();
+            let building = &mut place.buildings[0];
+            building.abandoned = false;
+            building.heir = Some(1);
+            building.level_records[0].paydays = saved;
+            building.wage_offers = building_job_pools(def, &vec![1; def.methods.len()])
+                .unwrap()
+                .into_iter()
+                .map(|p| (p.job.id, u64::MAX / 100))
+                .collect();
+            building
+                .employment
+                .fill(super::super::Employment::default());
+            building.employment[0].jobs.insert(job, 1);
+            building.employment[0].workers = 1;
+            place.pops[0].employment[0] = place.buildings[0].employment[0].clone();
+            let pause_date = Date {
+                year: 768,
+                month: 5,
+                day: 1,
+                hour: 12,
+            };
+            monthly_pause_seeded(&rules, &mut place, pause_date, 1000, 0, None).unwrap();
+            let record = &place.buildings[0].level_records[0];
+            assert!(record.paused);
+            assert_eq!(record.paydays_at_pause, Some(saved));
+            assert_eq!(record.paused_month, Some((768, 5)));
+            assert!(record.unpaid_work.values().all(|v| *v == Big::default()));
+            let mut state = crate::tests::shipped_production_fixture(&rules);
+            state.places = vec![place];
+            assert!(super::super::validate_switch_years(&state, 768, 4).is_err());
+            assert!(super::super::validate_switch_years(&state, 768, 5).is_ok());
+            let def = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
+            let mut corrupt = state.places[0].buildings[0].clone();
+            corrupt.level_records[0].paused_month = None;
+            assert!(super::super::check_level_records(&rules, def, &corrupt, "farm").is_err());
+            let restored =
+                super::super::EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
+            let mut place = restored.places.into_iter().next().unwrap();
+            assert_eq!(
+                place.buildings[0].level_records[0].paused_month,
+                Some((768, 5))
+            );
+            assert_eq!(
+                place.buildings[0].level_records[0].paydays_at_pause,
+                Some(saved)
+            );
+            place.buildings[0]
+                .wage_offers
+                .values_mut()
+                .for_each(|offer| *offer = 0);
+            let date = Date {
+                year: reopen_year,
+                month: reopen_month,
+                day: 1,
+                hour: 12,
+            };
+            monthly_pause_seeded(&rules, &mut place, date, 1000, 0, None).unwrap();
+            let record = &place.buildings[0].level_records[0];
+            assert!(!record.paused);
+            assert_eq!(record.paydays, expected);
+            assert_eq!(record.paydays_at_pause, None);
+            assert_eq!(record.paused_month, None);
+        }
+    }
+
+    #[test]
+    fn marginal_crop_reopens_before_harvest_at_its_previous_maturity() {
+        let (mut rules, mut place) = fixture(100, "oats");
+        rules
+            .buildings
+            .retain(|definition| definition.id != "other");
+        place.buildings.truncate(1);
+        for pop in &mut place.pops {
+            pop.employment.truncate(1);
+        }
+        place.pops[0].workers = 1;
+        place.pops[1].workers = 1;
+        place.prices_milli.fill(1000);
+        let def = rules.buildings.iter_mut().find(|d| d.id == "farm").unwrap();
+        def.methods[0].jobs[0].places = 1;
+        def.methods[0].annual_output = BTreeMap::from([("oats".into(), 1200)]);
+        let job = def.methods[0].jobs[0].id.clone();
+        rules
+            .seasons
+            .insert("grain".into(), vec![0, 0, 0, 0, 0, 0, 0, 0, 1000, 0, 0, 0]);
+        let building = &mut place.buildings[0];
+        building.abandoned = false;
+        building.heir = Some(1);
+        building.wage_offers = BTreeMap::from([(job.clone(), 100_001)]);
+        building
+            .employment
+            .fill(super::super::Employment::default());
+        building.employment[0].jobs.insert(job.clone(), 1);
+        building.employment[0].workers = 1;
+        *building.level_records[0]
+            .unpaid_work
+            .get_mut("oats")
+            .unwrap() = Big::new(42);
+        place.pops[0].employment[0] = building.employment[0].clone();
+        let may = Date {
+            year: 768,
+            month: 5,
+            day: 1,
+            hour: 12,
+        };
+        monthly_pause_seeded(&rules, &mut place, may, 1000, 0, None).unwrap();
+        assert!(place.buildings[0].level_records[0].paused);
+        assert_eq!(
+            place.buildings[0].level_records[0].unpaid_work["oats"],
+            Big::default()
+        );
+        place.buildings[0].wage_offers.insert(job.clone(), 0);
+        let august = Date {
+            year: 768,
+            month: 8,
+            day: 1,
+            hour: 12,
+        };
+        monthly_pause_seeded(&rules, &mut place, august, 1000, 0, None).unwrap();
+        assert!(!place.buildings[0].level_records[0].paused);
+        assert_eq!(place.buildings[0].level_records[0].paydays, 13);
+        place.buildings[0].employment[0].jobs.insert(job, 1);
+        place.buildings[0].employment[0].workers = 1;
+        place.pops[0].employment[0] = place.buildings[0].employment[0].clone();
+        let mut state = crate::tests::shipped_production_fixture(&rules);
+        state.places = vec![place];
+        let mut reset = state.clone();
+        reset.places[0].buildings[0].level_records[0].paydays = 0;
+        let september = Date {
+            year: 768,
+            month: 9,
+            day: 1,
+            hour: 12,
+        };
+        let oats = crate::tests::good_at(&rules, "oats");
+        let mature = super::super::run_monthly_production(&rules, &mut state, september).unwrap();
+        let immature = super::super::run_monthly_production(&rules, &mut reset, september).unwrap();
+        assert_eq!(mature.produced[oats], 1200, "full mature harvest");
+        assert_eq!(immature.produced[oats], 0, "old reset loses the harvest");
     }
 
     fn capacity_review_fixture() -> (Rules, PlaceState, LandCounts, Vec<u64>) {
@@ -8403,6 +8565,8 @@ mod switch_step_tests {
                 paydays: 13,
                 unpaid_work: BTreeMap::new(),
                 last_switch: Some((YEAR, 3)),
+                paydays_at_pause: None,
+                paused_month: None,
             }]
         );
         assert_eq!(farm.method_levels, vec![0, 0, 1, 0]);
@@ -10911,12 +11075,27 @@ pub(super) fn monthly_pause_seeded(
             }
             record.paused = paused;
             if paused {
+                if def.methods[record.method as usize].grows {
+                    record.paydays_at_pause = Some(record.paydays);
+                    record.paused_month = Some((date.year, date.month));
+                }
                 for account in record.unpaid_work.values_mut() {
                     *account = Big::default();
                 }
             } else {
                 record.paydays = if def.methods[record.method as usize].grows {
-                    0
+                    match (record.paydays_at_pause.take(), record.paused_month.take()) {
+                        (Some(saved), Some((year, month))) => {
+                            let paused_at = u32::from(year) * 12 + u32::from(month);
+                            let now = u32::from(date.year) * 12 + u32::from(date.month);
+                            if now >= paused_at && now - paused_at < 12 {
+                                saved
+                            } else {
+                                0
+                            }
+                        }
+                        _ => 0,
+                    }
                 } else {
                     super::MATURE_PAYDAYS
                 };
