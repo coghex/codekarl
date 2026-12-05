@@ -397,7 +397,7 @@ pub enum Delays {
 }
 
 /// One leg of an itinerary: what moves along it, what takes time at the pace and what does not, and where it lies.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Leg {
     /// What moves the expedition on it.
     pub mode: Mode,
@@ -417,6 +417,31 @@ pub struct Leg {
     /// The distance of each point of the path from its first, in millimetres of the way, so the bends of the network keep the places they
     /// are at: the same length as the path, from 0, never decreasing. Empty for a path whose points are at equal distances.
     pub along: Vec<u64>,
+    /// The latitude and longitude, in ten-thousandths of a degree, of the place whose tide gates the leg (CK-493): a tidal stretch is
+    /// entered only in an hour the tide there leaves it open. `fixed` is then the worst wait the tide can give, which planning reads;
+    /// movement waits at the start of the leg, where it stands, for an open hour instead (its delay is `AtStart`).
+    pub tide: Option<[i32; 2]>,
+}
+
+/// A leg prints as the derive would print it, except that the tide gate is named only on a leg that has one: the digests of the economy's
+/// state that the tests and the references record read this form, and the legs of every way that crosses no tidal stretch are as they
+/// were (CK-493).
+impl std::fmt::Debug for Leg {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut shown = f.debug_struct("Leg");
+        shown
+            .field("mode", &self.mode)
+            .field("terms", &self.terms)
+            .field("fixed", &self.fixed)
+            .field("delays", &self.delays)
+            .field("key", &self.key)
+            .field("path", &self.path)
+            .field("along", &self.along);
+        if self.tide.is_some() {
+            shown.field("tide", &self.tide);
+        }
+        shown.finish()
+    }
 }
 
 /// The most points a leg's path holds.
@@ -505,6 +530,17 @@ impl Leg {
             left -= weight;
         }
         (pieces.len(), whole(0))
+    }
+
+    /// The progress at which a party has entered a leg that waits at its start: when the delay at the start has been waited out (1 for a
+    /// leg that is only that delay), and 0 for a leg with none. A tidal stretch (CK-493) is entered by the tide, not by waiting the
+    /// planned hours, so the party's progress jumps to this when the stretch is open and it stands at the start with travel left.
+    fn entry(&self) -> Hours {
+        let pieces = self.pieces();
+        match pieces.first() {
+            Some(piece) if piece.moving.is_none() => Self::progress_at(&pieces, 1, &whole(0)),
+            _ => whole(0),
+        }
     }
 
     /// The progress (from 0 up to 1) that is `share` of the way through piece `index`.
@@ -1159,23 +1195,40 @@ pub(crate) fn pace_of(
 ///
 /// A leg that takes no time is crossed at once. Reaching the end of the last leg is arriving; the hours the budget has left over are
 /// then not used.
-pub(crate) fn advance<F, S>(
+///
+/// A leg gated by the tide (CK-493) is entered only with travel left in the budget and while `open` says the hour's tide leaves it open:
+/// a party that stands at its start (no progress) otherwise waits there, the whole budget spent as an hour of the trip, and one that
+/// has entered goes on whatever the tide does. Entering skips the delay planning counted at the start, the wait the tide really gave
+/// having been waited out.
+pub(crate) fn advance<F, S, O>(
     legs: &[Leg],
     leg: &mut usize,
     done: &mut Hours,
     mut budget: Hours,
     mut pace_at: F,
     mut spent: S,
+    open: O,
 ) -> bool
 where
     F: FnMut(usize) -> u32,
     S: FnMut(usize, &Hours),
+    O: Fn(&Leg) -> bool,
 {
     loop {
         let Some(current) = legs.get(*leg) else {
             return true;
         };
         let pace = pace_at(*leg);
+        if current.tide.is_some() && *done == whole(0) {
+            if budget == whole(0) {
+                return false;
+            }
+            if !open(current) {
+                spent(*leg, &budget);
+                return false;
+            }
+            *done = current.entry();
+        }
         let remaining = current.hours_left(done, pace);
         if remaining <= budget {
             spent(*leg, &remaining);
@@ -1275,7 +1328,15 @@ impl Canonical for Leg {
             x.encode(out)?;
             y.encode(out)?;
         }
-        self.along.encode(out)
+        self.along.encode(out)?;
+        match self.tide {
+            None => 0_u8.encode(out),
+            Some([latitude, longitude]) => {
+                1_u8.encode(out)?;
+                latitude.encode(out)?;
+                longitude.encode(out)
+            }
+        }
     }
 
     fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
@@ -1300,6 +1361,16 @@ impl Canonical for Leg {
             path.push([i64::decode(input)?, i64::decode(input)?]);
         }
         let along = Vec::<u64>::decode(input)?;
+        let tide = match u8::decode(input)? {
+            0 => None,
+            1 => Some([i32::decode(input)?, i32::decode(input)?]),
+            tag => {
+                return Err(CanonicalError::BadTag {
+                    ty: "Leg tide",
+                    tag,
+                });
+            }
+        };
         Ok(Self {
             mode,
             terms,
@@ -1308,6 +1379,7 @@ impl Canonical for Leg {
             key,
             path,
             along,
+            tide,
         })
     }
 }
@@ -2104,7 +2176,22 @@ pub(crate) fn move_expeditions(
     Ok(released)
 }
 
+/// Whether the tide leaves a gated leg open in the hour `now` (CK-493): the rules' tide at the place the leg names, and open when the
+/// rules hold no tide, which only a rules file without the travel rules beside it does.
+fn gate_open(rules: &Rules, leg: &Leg, now: u64) -> bool {
+    match (&rules.tide, leg.tide) {
+        (Some(tide), Some([latitude, longitude])) => {
+            tide.is_open(&tide.place(latitude, longitude), now)
+        }
+        _ => true,
+    }
+}
+
 /// One hour of one expedition's travel. Returns whether it has come home.
+#[expect(
+    clippy::too_many_lines,
+    reason = "The hour's travel, with the wear settled and the pace reckoned at each transfer, is one all-or-nothing move of the expedition."
+)]
 fn step(rules: &Rules, expedition: &mut Expedition, now: u64) -> Result<bool, DataError> {
     if expedition.phase == Phase::Waiting {
         return Ok(false);
@@ -2179,6 +2266,7 @@ fn step(rules: &Rules, expedition: &mut Expedition, now: u64) -> Result<bool, Da
                 Mode::Land => moved.borrow_mut().0 += hours,
                 Mode::Water => moved.borrow_mut().1 += hours,
             },
+            |gated| gate_open(rules, gated, now),
         );
         (arrived, index)
     };
@@ -2612,6 +2700,11 @@ fn validate_plan(
         }) {
             return Err("a leg's path points are not in order along it");
         }
+        if legs.iter().any(|leg| {
+            leg.tide.is_some() && (leg.delays != Delays::AtStart || leg.mode != Mode::Land)
+        }) {
+            return Err("a tidal leg is not a land leg that waits at its start");
+        }
     }
     // The slowest the trip can go is at a pace of 1: no time in it may be beyond what the calendar holds, so none is unrepresentable.
     let calendar = whole(trade::last_hour());
@@ -2978,10 +3071,17 @@ pub(crate) fn validate_expeditions(
         // A departure in a noon's daily step is at noon; and at the very next clock it has moved if it left in that step and has not
         // if it left in the hour's step (which moves the expeditions before it starts the jobs).
         let moved = expedition.leg != 0 || expedition.done != whole(0);
+        // One that left in the daily step and stands at its first leg unmoved is valid when that leg is a tidal stretch the tide had
+        // shut in the hour it left in (CK-493 rule 8): it is on its way, waiting at the strand, and moves when the stretch is open.
+        let shut_at_the_strand = !moved
+            && way
+                .get(expedition.leg as usize)
+                .is_some_and(|leg| leg.tide.is_some() && !gate_open(rules, leg, expedition.left));
         let departure_ok = (!expedition.daily || expedition.left % 24 == NOON)
             && (now != expedition.left + 1
                 || expedition.phase != Phase::Outbound
-                || expedition.daily == moved);
+                || expedition.daily == moved
+                || (expedition.daily && shut_at_the_strand));
         if !fed_ok || !departure_ok || expedition.gone != expedition.gone_by_feeding(rules) {
             return Err(refuse(
                 "its supplies are gone, or not, against what is aboard and when it last ate",

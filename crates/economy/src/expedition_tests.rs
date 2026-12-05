@@ -36,6 +36,7 @@ fn vehicles(rules: &Rules, kinds: &[&str]) -> Vec<ExpeditionVehicle> {
 /// A level road of 6,000 work at a base speed of 1,500 metres an hour, which takes 4 hours at walking pace (spec 11b.3 rule 8).
 fn four_hour_road() -> Leg {
     Leg {
+        tide: None,
         mode: Mode::Land,
         terms: vec![Term {
             work: ratio(6000, 1),
@@ -127,6 +128,7 @@ fn a_leg_takes_the_pace_scaled_speed_with_its_fixed_delays_added_unchanged() {
     assert_eq!(ford.hours(1300), ratio(40, 13) + ratio(3, 4));
     // Each profile speed is rounded down, and is never below 1.
     let slow = Leg {
+        tide: None,
         mode: Mode::Land,
         terms: vec![Term {
             work: ratio(10, 1),
@@ -145,6 +147,7 @@ fn a_leg_takes_the_pace_scaled_speed_with_its_fixed_delays_added_unchanged() {
     );
     // A road's path and road speeds are scaled and then mixed by its condition, as CK-402 mixes them.
     let road = Leg {
+        tide: None,
         mode: Mode::Land,
         terms: vec![Term {
             work: ratio(1000, 1),
@@ -164,6 +167,7 @@ fn a_leg_takes_the_pace_scaled_speed_with_its_fixed_delays_added_unchanged() {
     assert_eq!(road.hours(500), ratio(4, 3));
     // A leg with nothing to travel takes no time.
     let nothing = Leg {
+        tide: None,
         mode: Mode::Land,
         terms: Vec::new(),
         fixed: ratio(0, 1),
@@ -368,6 +372,7 @@ pub(crate) fn tick(rules: &Rules, state: &mut EconomyState, date: Date) {
 /// A leg that takes `hours` whatever the pace, so the clock is plain.
 fn fixed_leg(mode: Mode, hours: u64) -> Leg {
     Leg {
+        tide: None,
         mode,
         terms: Vec::new(),
         fixed: ratio(u128::from(hours), 1),
@@ -864,6 +869,7 @@ pub(crate) fn date_of(hour: u64) -> Date {
 /// A leg of `work` over a speed of 1,500 metres an hour and `fixed` hours of delay.
 fn road(work: u128, fixed: (u128, u128)) -> Leg {
     Leg {
+        tide: None,
         mode: Mode::Land,
         terms: vec![Term {
             work: ratio(work, 1),
@@ -963,6 +969,7 @@ fn a_cart_and_a_boat_change_what_moves_at_a_transfer_and_the_return_load_sets_th
     plan.wanted = vec![0; rules.goods.len()];
     plan.wanted[fish] = 4;
     let water = |hours: u128| Leg {
+        tide: None,
         mode: Mode::Water,
         terms: vec![Term {
             work: ratio(hours * 1700, 1),
@@ -975,6 +982,7 @@ fn a_cart_and_a_boat_change_what_moves_at_a_transfer_and_the_return_load_sets_th
         path: Vec::new(),
     };
     let transfer = || Leg {
+        tide: None,
         mode: Mode::Land,
         terms: Vec::new(),
         fixed: ratio(2, 1),
@@ -2091,6 +2099,7 @@ fn a_boat_only_plan_with_an_interior_delay_only_transfer_starts_and_a_leg_path_i
 
     // A leg's frozen path is saved with it, interpolated by fraction of the way, and bounded.
     let leg = Leg {
+        tide: None,
         mode: Mode::Land,
         terms: vec![Term {
             work: ratio(3, 1),
@@ -2874,6 +2883,7 @@ fn a_save_cannot_recover_full_pace_after_the_crew_has_eaten_its_last_food() {
 #[test]
 fn one_hour_on_a_mixed_speed_leg_reaches_the_end_of_its_one_hour_stretch() {
     let leg = Leg {
+        tide: None,
         mode: Mode::Water,
         terms: vec![
             Term {
@@ -2901,6 +2911,7 @@ fn one_hour_on_a_mixed_speed_leg_reaches_the_end_of_its_one_hour_stretch() {
         ratio(1, 1),
         |_| 1000,
         |_, _| {},
+        |_| true,
     ));
     assert_eq!(leg.position(&done), Some((ratio(200, 1), ratio(0, 1))));
 }
@@ -3205,6 +3216,7 @@ fn a_mixed_speed_leg_and_a_located_delay_put_the_expedition_where_its_movement_i
     plan.supplies[good(&rules, "oats")] = 2;
     // Two equal stretches of 6,000 and 2,000 metres an hour (one hour and three), then a boarding delay of five hours at the shore.
     plan.out = vec![Leg {
+        tide: None,
         mode: Mode::Land,
         terms: vec![
             Term {
@@ -3265,6 +3277,7 @@ fn a_mixed_speed_leg_and_a_located_delay_put_the_expedition_where_its_movement_i
 #[test]
 fn a_delay_at_the_start_of_a_leg_is_waited_out_at_its_first_point_and_one_at_the_end_at_its_last() {
     let stretch = |delays, hours: u128| Leg {
+        tide: None,
         mode: Mode::Land,
         terms: vec![Term {
             work: ratio(3000, 1),
@@ -3664,6 +3677,7 @@ fn a_legs_progress_time_and_position_come_from_one_account_whatever_the_pace_doe
         speed: Speed::Plain(speed),
     };
     let make = |delays, terms: Vec<Term>, fixed: u128| Leg {
+        tide: None,
         mode: Mode::Land,
         terms,
         fixed: ratio(fixed, 1),

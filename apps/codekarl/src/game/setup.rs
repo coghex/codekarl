@@ -163,6 +163,7 @@ pub(crate) fn prepare(
         )
     })?;
     let economy_rules = economy::load_rules(asset_root)?.map(Arc::new);
+    require_the_tide_for_tidal_stretches(&scenario, economy_rules.as_deref())?;
     let weather = if economy_rules.is_some() && asset_root.join("game/weather.toml").exists() {
         Some(Arc::new(WeatherData::load(asset_root, &scenario)?))
     } else {
@@ -1849,9 +1850,61 @@ fn gameplay_scheduler_with_rules(
     scheduler
 }
 
+/// A game with economy rules but no tide (its weather rules are absent, so there is no cosine table to compute it over) cannot play a
+/// scenario that has a tidal stretch: every strand would be open, which is not a tide (CK-493 rule 3). A scenario with none needs no tide.
+pub(crate) fn require_the_tide_for_tidal_stretches(
+    scenario: &ck_map::Scenario,
+    rules: Option<&Rules>,
+) -> Result<(), String> {
+    if has_a_tidal_stretch(scenario) && rules.is_some_and(|rules| rules.tide.is_none()) {
+        return Err(
+            "[game] the scenario has a tidal stretch and the game has no weather rules to compute its tide over"
+                .to_owned(),
+        );
+    }
+    Ok(())
+}
+
+/// The travel rules of an asset root, with the tide computed over the cosine table of that root's weather rules (CK-493 rule 3): the
+/// table the economy's rules compute the party's tide over when they load from the same root, so planning and movement agree.
+pub(crate) fn load_travel_rules(
+    asset_root: &Path,
+    scenario: &ck_map::Scenario,
+) -> Result<ck_sim::travel::TravelRules, String> {
+    let travel = std::fs::read_to_string(asset_root.join("game/travel.toml"))
+        .map_err(|error| format!("[game] game/travel.toml: {error}"))?;
+    let invalid = |error: String| format!("[game] game/travel.toml: {error}");
+    // A network with no tidal stretch plans without a tide, and never opens the weather rules: the travel rules are validated all the
+    // same (the removed key refused by name), and a weather file that is absent or malformed is not this planning's concern (CK-493
+    // rule 3). Only a tidal stretch needs the cosine table to compute its tide over.
+    if !has_a_tidal_stretch(scenario) {
+        return ck_sim::travel::TravelRules::parse(&travel).map_err(invalid);
+    }
+    let weather = match std::fs::read_to_string(asset_root.join("game/weather.toml")) {
+        Ok(text) => ck_sim::weather::WeatherRules::parse(&text)
+            .map_err(|error| format!("[game] game/weather.toml: {error}"))?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Err(
+                "[game] the scenario has a tidal stretch and the game has no weather rules to compute its tide over"
+                    .to_owned(),
+            );
+        }
+        Err(error) => return Err(format!("[game] game/weather.toml: {error}")),
+    };
+    ck_sim::travel::TravelRules::parse_with_cosine(&travel, &weather.cosine).map_err(invalid)
+}
+
+/// Whether a scenario's network has a tidal stretch.
+fn has_a_tidal_stretch(scenario: &ck_map::Scenario) -> bool {
+    scenario
+        .network
+        .as_ref()
+        .is_some_and(|network| network.stretches.iter().any(|stretch| stretch.tidal))
+}
+
 /// The routes the traders' looks read (CK-433, CK-478): the game's one store over the travel network, made only when the rules have looks on, which the shipped rules do not until
 /// part F opens a game with its first looks, so a game without them reads no travel rules and holds no copy of the map.
-fn trade_routes(
+pub(crate) fn trade_routes(
     scenario: &ck_map::Scenario,
     asset_root: &Path,
     rules: Option<&Rules>,
@@ -1863,10 +1916,7 @@ fn trade_routes(
     if scenario.network.is_none() {
         return Ok(None);
     }
-    let travel = std::fs::read_to_string(asset_root.join("game/travel.toml"))
-        .map_err(|error| format!("[game] game/travel.toml: {error}"))?;
-    let travel = ck_sim::travel::TravelRules::parse(&travel)
-        .map_err(|error| format!("[game] game/travel.toml: {error}"))?;
+    let travel = load_travel_rules(asset_root, scenario)?;
     let reach = super::trade_ways::Reach::of(&travel, rules);
     Ok(Some(super::trade_ways::TradeRoutes::new(Arc::new(
         super::trade_ways::TradeNetwork {
@@ -6909,7 +6959,7 @@ mod stretch_save_tests {
         assert_eq!(
             hashes::rules_hash(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"))
                 .unwrap(),
-            "591b147ed81d8331"
+            "a18a5b52e1a6fa0b"
         );
         let mut save = source.simulation.save(source.identity.meta(42));
         let weather = source.weather.as_ref().unwrap();
@@ -8599,6 +8649,7 @@ mod switch_replay_tests {
         economy.places[0].pops[0].stock[good("oats")] += 20;
         economy.places[0].pops[0].stock[good("barley")] += 10;
         let leg = |hours: u128| ck_economy::Leg {
+            tide: None,
             mode: ck_economy::Mode::Land,
             terms: Vec::new(),
             fixed: ck_economy::Hours::new(hours.into(), 1u8.into()),

@@ -117,6 +117,7 @@ mod tests {
         let rules = Rules::load(path).unwrap();
         let n = rules.goods.len();
         let leg = Leg {
+            tide: None,
             mode: Mode::Land,
             terms: vec![Term {
                 work: ratio(400, 1),

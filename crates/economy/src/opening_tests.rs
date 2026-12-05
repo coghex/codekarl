@@ -23,6 +23,7 @@ use super::*;
 /// A way that takes `hours` whatever the pace.
 fn fixed(hours: u64) -> Leg {
     Leg {
+        tide: None,
         mode: Mode::Land,
         terms: Vec::new(),
         fixed: ratio(u128::from(hours), 1),

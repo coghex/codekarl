@@ -3542,7 +3542,13 @@ class RealToolchain(unittest.TestCase):
         for name in TOOLCHAIN_INPUTS:
             if name == "assets":
                 (copy / "assets/game").mkdir(parents=True)
-                for data in ("weather.toml", "causes.toml", "diseases.toml", "economy.toml"):
+                for data in (
+                    "weather.toml",
+                    "causes.toml",
+                    "diseases.toml",
+                    "economy.toml",
+                    "travel.toml",
+                ):
                     shutil.copy2(REPO / "assets/game" / data, copy / "assets/game" / data)
                 continue
             if name == ".ck-hub":  # only worker copies have a marker; the root is the hub

@@ -357,8 +357,10 @@ impl<'a> JourneyBuilder<'a> {
         };
         let mut terms: Vec<Term> = Vec::new();
         let mut fixed = whole(0);
-        // The delays of a ford, a wade or a tide are spread along their stretch; a landing's or a boarding's lie at the shore.
+        // The delays of a ford or a wade are spread along their stretch; a landing's or a boarding's lie at the shore, and so does a
+        // tidal stretch's wait, which a party waits at its start for the tide to open (CK-493).
         let mut delays = Delays::Along;
+        let mut tide = None;
         let mode;
         match &leg.kind {
             TripKind::Land { way, backward } | TripKind::Tidal { way, backward } => {
@@ -387,7 +389,16 @@ impl<'a> JourneyBuilder<'a> {
                             * &share,
                         speed,
                     });
-                    fixed += delay(self.rules.tide_thousandths) * &share;
+                    // Planning counts the worst wait the tide can give; the party waits at the strand for the tide itself.
+                    fixed += whole(i64::try_from(way.tidal_wait_hours).map_err(|_| "tidal wait")?);
+                    delays = Delays::AtStart;
+                    let stretch = n
+                        .stretches
+                        .iter()
+                        .find(|stretch| stretch.id == way.id)
+                        .ok_or("a tidal way has no stretch")?;
+                    let place = super::travel::tidal_place(self.scenario, stretch)?;
+                    tide = Some([place.latitude_e4, place.longitude_e4]);
                 } else {
                     let measure = if *backward {
                         &way.backward
@@ -499,6 +510,7 @@ impl<'a> JourneyBuilder<'a> {
             key: [kind, a, b, 0],
             along: Vec::new(),
             path: Vec::new(),
+            tide,
         })
     }
 
@@ -1539,6 +1551,7 @@ mod tests {
                 let (path, along) = clipper.path(index, &whole(0), &leg.length_mm).unwrap();
                 // One stretch over the whole leg, so progress is the share of the distance and only the path's shape is tested.
                 let frozen = Leg {
+                    tide: None,
                     mode: Mode::Land,
                     terms: vec![Term {
                         work: whole(1),
@@ -1799,6 +1812,7 @@ mod tests {
     #[test]
     fn a_delay_only_transfer_takes_the_mode_of_the_leg_beside_it() {
         let transfer = |terms: Vec<Term>, mode| Leg {
+            tide: None,
             mode,
             terms,
             fixed: ratio(2, 1),
@@ -1808,6 +1822,7 @@ mod tests {
             path: Vec::new(),
         };
         let water = Leg {
+            tide: None,
             mode: Mode::Water,
             terms: Vec::new(),
             fixed: whole(0),

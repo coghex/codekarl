@@ -694,6 +694,10 @@ pub struct Rules {
     /// The numbers of an expedition that are not a vehicle's (CK-432).
     #[serde(default)]
     pub expedition: ExpeditionRules,
+    /// The tide of the travel rules beside this file (CK-493), which a party at a tidal stretch waits on; none when no travel rules lie
+    /// beside it, and every stretch is then open.
+    #[serde(skip)]
+    pub tide: Option<ck_sim::tide::Tide>,
 }
 
 const fn default_job_giveup_hours() -> u64 {
@@ -710,6 +714,49 @@ fn default_method_switch_margin_pm() -> u16 {
 
 fn default_swap_loss_limit_pm() -> u16 {
     100
+}
+
+/// The tide of the travel rules beside an economy rules file, if there are any (CK-493). The travel rules are read as the application reads
+/// them, strictly (so the removed `tide_thousandths`, or any unknown key, is refused here by name, whether or not the game plans trips),
+/// over the cosine table of the weather rules beside them, which the planning reads too. A file that is absent means no tide, and every
+/// strand is then open; a file that cannot be read is an error and never an open strand. Travel rules with no weather rules beside them
+/// (a game with no weather) are validated all the same and give no tide.
+fn load_tide(path: &Path) -> Result<Option<ck_sim::tide::Tide>, DataError> {
+    let travel_path = path.with_file_name("travel.toml");
+    let text = match fs::read_to_string(&travel_path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(DataError {
+                file: travel_path.display().to_string(),
+                entry: "<file>".to_owned(),
+                problem: error.to_string(),
+            });
+        }
+    };
+    let refuse = |file: &Path, problem: String| DataError {
+        file: file.display().to_string(),
+        entry: "<document>".to_owned(),
+        problem,
+    };
+    let weather_path = path.with_file_name("weather.toml");
+    let weather = match fs::read_to_string(&weather_path) {
+        Ok(weather) => weather,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            // A game with no weather rules has no cosine table to compute a tide over: the travel rules are validated as they are
+            // read (the removed key is refused by name), and the game then has no tide. A scenario that has a tidal stretch is refused
+            // by the application when it starts (`require_the_tide_for_tidal_stretches`).
+            ck_sim::travel::TravelRules::parse(&text)
+                .map_err(|problem| refuse(&travel_path, problem))?;
+            return Ok(None);
+        }
+        Err(error) => return Err(refuse(&weather_path, error.to_string())),
+    };
+    let weather = ck_sim::weather::WeatherRules::parse(&weather)
+        .map_err(|problem| refuse(&weather_path, problem))?;
+    ck_sim::travel::TravelRules::parse_with_cosine(&text, &weather.cosine)
+        .map(|rules| Some(rules.tide()))
+        .map_err(|problem| refuse(&travel_path, problem))
 }
 
 fn load_demographic_rules(rules: &mut Rules, path: &Path) -> Result<(), DataError> {
@@ -850,6 +897,7 @@ impl Rules {
                 religions: &rules.religions,
             },
         )?;
+        rules.tide = load_tide(path)?;
         rules.validate(&file)?;
         Ok(rules)
     }
@@ -16678,6 +16726,8 @@ mod swap_oracle_tests;
 #[cfg(test)]
 mod swap_tests;
 #[cfg(test)]
+mod tide_tests;
+#[cfg(test)]
 mod trade_tests;
 
 #[cfg(test)]
@@ -17156,6 +17206,7 @@ pub(crate) mod tests {
     )]
     pub(crate) fn tiny_rules() -> Rules {
         Rules {
+            tide: None,
             causes: deaths::Causes::default(),
             diseases: disease_data::Diseases::default(),
             butcher_units_per_month: 12,

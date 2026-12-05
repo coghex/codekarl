@@ -2571,14 +2571,26 @@ mod tests {
     fn drive(
         from: &str,
         to: &str,
-        tide_thousandths: Option<u64>,
+        level: Option<i64>,
         modes: &[&str],
     ) -> (ck_economy::Plan, Vec<Hour>) {
+        let (plan, seen, _) = drive_timed(from, to, level, modes);
+        (plan, seen)
+    }
+
+    /// [`drive`], and the hour of the game's clock of the first hour it saw the expedition in (CK-493: the hours of its tide).
+    fn drive_timed(
+        from: &str,
+        to: &str,
+        level: Option<i64>,
+        modes: &[&str],
+    ) -> (ck_economy::Plan, Vec<Hour>, u64) {
         let (scenario, mut rules, states) = fixture();
-        if let Some(tide) = tide_thousandths {
-            rules.tide_thousandths = tide;
+        if let Some(level) = level {
+            rules = super::super::tide_support::at_level(&rules, level);
         }
         let mut economy = ck_economy::fixtures::rules_with(modes);
+        economy.tide = Some(rules.tide());
         economy.vehicles[0].carried_ml = Some(2_000_000);
         economy.expedition.foot_people = 0;
         economy.expedition.look_hours = 720;
@@ -2624,7 +2636,7 @@ mod tests {
         .unwrap()
         .hours();
         let mut report = ck_economy::LookReport::default();
-        let (mut plan, mut seen) = (None, Vec::new());
+        let (mut plan, mut seen, mut seen_from) = (None, Vec::new(), 0);
         for step in 0..400 {
             let date = ck_sim::GameTime::from_hours(first + step).date().unwrap();
             if date.hour == 12 {
@@ -2642,11 +2654,14 @@ mod tests {
             )
             .unwrap();
             if let Some(trip) = state.places[0].trade.expeditions.first() {
+                if plan.is_none() {
+                    seen_from = first + step;
+                }
                 plan.get_or_insert_with(|| trip.plan.clone());
                 seen.push((trip.phase, trip.position()));
             }
         }
-        (plan.expect("an expedition went"), seen)
+        (plan.expect("an expedition went"), seen, seen_from)
     }
 
     /// The point of a plan's arrival as an expedition's position holds it.
@@ -2713,13 +2728,14 @@ mod tests {
         );
     }
 
-    /// CK-489 spec r2, a tidal connector of no length with a tide wait of 0 (the shipped map has two): the way to the place beyond is the
-    /// connector alone, and the expedition crosses it at once, arriving on its first movement hour; with the shipped wait of 6 hours it
-    /// waits the tide out outbound for six. On the base it had no leg and no wait either way.
+    /// CK-489 spec r2 and CK-493 rules 5 and 6, a tidal connector of no length (the shipped map has two): the way to the place beyond is
+    /// the connector alone. At a level that opens every hour the expedition crosses it at once, arriving on its first movement hour; at
+    /// the shipped level it waits at the strand, outbound, for every shut hour the tide gives from its first hour, and crosses in the first
+    /// open one. On the base it had no leg and no wait either way.
     #[test]
-    fn a_connector_of_no_length_is_crossed_at_once_with_no_wait_and_waited_with_one() {
-        let outbound = |tide| {
-            let (plan, seen) = drive("b", "tide", tide, &["covered_wagon"]);
+    fn a_connector_of_no_length_is_crossed_at_once_when_open_and_waited_for_when_shut() {
+        let outbound = |level| {
+            let (plan, seen, from) = drive_timed("b", "tide", level, &["covered_wagon"]);
             let keys: Vec<[u64; 3]> = plan
                 .out
                 .iter()
@@ -2737,20 +2753,84 @@ mod tests {
             }
             assert!(
                 hours(ck_economy::Phase::Waiting) > 0,
-                "it arrived and waited, tide {tide:?}"
+                "it arrived and waited, level {level:?}"
             );
-            (hours(ck_economy::Phase::Outbound), seen[0].0)
+            (hours(ck_economy::Phase::Outbound), seen[0].0, from)
         };
-        let (none, first) = outbound(Some(0));
+        let (none, first, _) = outbound(Some(1000));
         assert_eq!(
             (none, first),
             (1, ck_economy::Phase::Outbound),
-            "with no wait it is outbound for its first hour only: it crosses at once"
+            "at a level that opens every hour it is outbound for its first hour only: it crosses at once"
+        );
+        let (waited, _, from) = outbound(None);
+        let (scenario, rules, _) = fixture();
+        let tide = rules.tide();
+        let stretch = scenario
+            .network
+            .as_ref()
+            .unwrap()
+            .stretches
+            .iter()
+            .find(|stretch| stretch.tidal)
+            .unwrap();
+        let place = super::super::travel::tidal_place(&scenario, stretch).unwrap();
+        let at = tide.place(place.latitude_e4, place.longitude_e4);
+        // The job starts in the hour it is first seen in and moves from the next, whose tide is the first it reads.
+        let shut = (from + 1..from + 400)
+            .take_while(|hour| !tide.is_open(&at, *hour))
+            .count();
+        assert!(
+            shut > 0,
+            "the tide is shut when it first stands at the strand"
         );
         assert_eq!(
-            outbound(None).0,
-            6,
-            "the shipped wait is six hours outbound"
+            waited,
+            shut + none,
+            "outbound for the hour it started in, each shut hour after it and the hour it crosses in"
+        );
+    }
+
+    /// CK-493 rule 5, leaving as arriving: an expedition from the tidal place itself, whose way starts with the connector, stands at the
+    /// strand for every shut hour its movement meets and then walks on; it is at the point of the strand throughout the wait.
+    #[test]
+    fn an_expedition_leaving_the_tidal_place_stands_at_the_strand_until_the_tide_opens() {
+        let (plan, seen, from) = drive_timed("tide", "b", None, &["covered_wagon"]);
+        assert_eq!(
+            plan.out.first().map(|leg| leg.key[0]),
+            Some(1),
+            "the way starts with the connector"
+        );
+        assert!(plan.out.first().is_some_and(|leg| leg.tide.is_some()));
+        let (scenario, rules, _) = fixture();
+        let tide = rules.tide();
+        let stretch = scenario
+            .network
+            .as_ref()
+            .unwrap()
+            .stretches
+            .iter()
+            .find(|stretch| stretch.tidal)
+            .unwrap();
+        let place = super::super::travel::tidal_place(&scenario, stretch).unwrap();
+        let at = tide.place(place.latitude_e4, place.longitude_e4);
+        // The job starts in the hour it is first seen in and moves from the next, whose tide is the first it reads.
+        let shut = (from + 1..from + 400)
+            .take_while(|hour| !tide.is_open(&at, *hour))
+            .count();
+        // The way from the tidal place to `b` is the connector alone, so it is outbound, at the strand, for every shut hour and has
+        // arrived (and waits for the market) in the first open one.
+        assert!(shut > 0, "the strand is shut when it first stands there");
+        let here = seen[0].1.clone();
+        assert!(here.is_some());
+        for (index, (phase, position)) in seen.iter().enumerate().take(shut + 1) {
+            assert_eq!(*phase, ck_economy::Phase::Outbound, "after {index} hours");
+            assert_eq!(*position, here, "at the strand after {index} hours");
+        }
+        assert_eq!(
+            seen[shut + 1].0,
+            ck_economy::Phase::Waiting,
+            "it crosses in the first open hour: shut for {shut} hours from {from}"
         );
     }
 

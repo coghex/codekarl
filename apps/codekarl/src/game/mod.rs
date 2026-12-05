@@ -44,6 +44,8 @@ mod stretch;
 mod stretch_tables;
 #[cfg(test)]
 pub(crate) mod tests;
+#[cfg(test)]
+pub(crate) mod tide_support;
 pub(crate) mod trade_panel;
 pub(crate) mod trade_ways;
 pub mod travel;
