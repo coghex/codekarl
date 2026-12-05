@@ -1094,6 +1094,40 @@ fn a_fatal_event_in_phase_c_of_the_1st_and_the_next_months_step_count_it_once() 
 }
 
 #[test]
+fn ck490_unwritable_archive_refuses_a_birthday_death_but_the_daily_step_and_next_pass_run() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (rules, economy) = start();
+    let rules = with_fatal_birthdays(rules);
+    let pop = the_pop(economy);
+    let first = character(1, at(738, 2, 1, 0), &pop, Sex::Male);
+    let second = character(2, at(738, 2, 2, 0), &pop, Sex::Male);
+    let mut game = Game::new(rules, vec![first, second], at(768, 1, 31, 0), "ck490-down");
+    assert!(game.through(noon(768, 1, 31)).is_empty());
+    let path = game.directory.join("ARCH");
+    let before = std::fs::metadata(&path).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
+    let failures = game.through(noon(768, 2, 1));
+    assert!(!failures.is_empty(), "the refused death reports its error");
+    assert!(
+        game.state().characters.get(1).is_some(),
+        "the death was refused"
+    );
+    assert!(
+        pop_of(&game.state().economy, &pop).counters.closed,
+        "the monthly economy step ran"
+    );
+    assert_eq!(std::fs::metadata(&path).unwrap().len(), before.len());
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(game.through(noon(768, 2, 2)).is_empty());
+    assert!(game.state().characters.get(2).is_none());
+    assert_eq!(
+        game.archived(2).unwrap().life.death_cause.as_deref(),
+        Some("fever")
+    );
+}
+
+#[test]
 fn a_named_death_survives_a_failed_step_without_a_debit() {
     let (rules, economy) = start();
     let pop = the_pop(economy);

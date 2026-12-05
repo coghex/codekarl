@@ -124,7 +124,6 @@ pub(super) fn run(arguments: impl IntoIterator<Item = String>) -> Result<String,
         .collect::<Result<BTreeMap<_, _>, String>>()?;
     let nearby_by_place =
         crate::game::setup::nearby_places(&map, crate::game::setup::max_recruit_range_m(&rules));
-    let trade_by_place = crate::game::setup::trade_neighbours(&map);
     let weather = if assets.join("game/weather.toml").exists() {
         Some(crate::game::setup::WeatherData::load(assets, &map)?)
     } else {
@@ -150,6 +149,11 @@ pub(super) fn run(arguments: impl IntoIterator<Item = String>) -> Result<String,
             scenario.display()
         ));
     }
+    // The neighbour table is worked once on each path: `--looks` takes it from `DayTables::build`, this path here (CK-492 rule 2).
+    let trade_by_place = crate::game::setup::trade_neighbours(
+        &map,
+        crate::game::setup::visit_radius_m(Some(&rules)),
+    );
     let mut date = Date {
         year: map.start.year,
         month: map.start.month,

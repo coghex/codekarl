@@ -37,7 +37,7 @@ fn world() -> (Arc<TradeNetwork>, ck_map::Scenario, Rules) {
     let network = Arc::new(TradeNetwork {
         scenario: scenario.clone(),
         rules: travel,
-        neighbours: super::trade_neighbours(&scenario),
+        neighbours: super::trade_neighbours(&scenario, 2_000),
         radius_m: 2000,
         reach,
     });
@@ -256,7 +256,7 @@ fn fixture_game(dir: &std::path::Path) -> (GameConfig, Prepared, Arc<TradeRoutes
     // The fixture game has no economy rules to work a distance out from (looks are off in it): a distance that holds every place of the fixture.
     let reach = Reach::fixed(travel.top_speed_mh(1300, 1000), 2000, Some(250_000));
     let network = Arc::new(TradeNetwork {
-        neighbours: super::trade_neighbours(&scenario),
+        neighbours: super::trade_neighbours(&scenario, 2_000),
         scenario,
         rules: travel,
         radius_m: 2000,
