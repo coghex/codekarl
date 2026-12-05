@@ -1957,6 +1957,42 @@ Sources: `small-gaps-r3.md` §3, `rent-r1.md`, `p1-noble-economy-r1.toml`, `p1-n
 - **Out of scope:** clientship and loans; demesne expansion and noble-owned farms; houses splitting noble pops (characters); seats and
   tags; any rent UI beyond the counters.
 
+### 3.26 Straw, brushwood, hewn timber and the wright's workshop (CK-495; owner r224, r227–r231, r244–r249)
+
+Step 1 of the building condition and upkeep work. Three goods and one building; nothing consumes straw or hewn timber yet (upkeep, winter
+fodder), so they are made, stored to their room and the rest overflows by the existing rules.
+
+- **The goods** (`assets/game/economy.toml`): `straw` (a truss of 25 kg, 250 l, base price 3, class `straw`, 100 kg a person), `brushwood`
+  (a faggot of 15 kg, 100 l, price 2, classes `wood` and `fuel`, supplying 250 thousandths of `fuel` and none of the `wood` category a
+  vehicle's inputs read, 300 kg a person) and `hewn_timber_hard` (a beam of 0.1 m³ solid, 70 kg, price 40, class `timber`, two a person).
+  Straw and hewn timber are in a new display category `building materials`; brushwood is in `fuel` with hardwood and peat. `hardwood`
+  gains the class `roundwood` (hardwood now, softwood later, never brushwood). Every culture knows all three. A good may now be of a class
+  it supplies none of (an authored supply of nothing), and a building may house nobody.
+- **Straw** is made at 1.5 times the weight of the grain, at the grain's payday, from the **exact** grain yield of that harvest before it
+  is rounded to whole bushels: the same staffing, land, suitability, fertility and maturity as the grain, with a carry of its own. A mixed
+  harvest adds the exact kilograms of its oats and barley, so 10.4 bushels of oats and 2.6 of barley make (10.4 × 14.5 + 2.6 × 21.8) × 1.5 =
+  311.22 kg, 12.4488 trusses: 12 made and 0.4488 carried. No field hands, no grain and no straw. A method says it in data
+  (`weight_byproducts = [{ good, from, ratio_pm }]`); CK-519's daily production converts it later.
+- **Brushwood** is a fixed by-product of land and shore work (`byproducts = { brushwood = N }` on a method), N a year a level whatever the
+  ground or fertility, in the hardwood season (November to February): 3,000 from woodcutting, 270 from the farming methods, 70 from the sea
+  methods, 35 from turf cutting; none from herding or the processors. It is a fuel by the accepted fuel rules, the cheapest per unit of fuel
+  at base prices (8 for a thousand units, peat 8.57, hardwood 10), and keeps its small reserve through the pops' demand for fuel.
+- **The wright's workshop** (`wright`, footprint 100 m² a level, no land, housing or herds): one method, `hewing`, 5 units a level, 4
+  `wrights` a level (peasants and labourers, men first, women at most a tenth), 2.5 loads of `hardwood` into 1 beam and 2.5 faggots (the
+  chips) for 0.4 work-days a beam: a level of four wrights makes 300 beams and 750 faggots in a month of thirty days from 750 loads. Its
+  input is the good `hardwood` until CK-497 gives recipes class inputs, when it takes `roundwood`.
+- **Ownership:** the wright is a farm-like kind (owner resolution by employed workers, the pause writer, the saved-owner validator, the
+  storage capacity). An authored workshop nobody was hired to at the opening saves an **opening owner**, the place's largest peasant pop (a
+  labourer pop with no peasant pop; with neither it is abandoned), its sole owner while it has no wright; the first hire clears it for
+  good, the day its pop has no people clears it too (the workshop is then abandoned and keeps its stock), and a later pop in the slot never
+  revives it. The saved building gains the field, so earlier saves are refused by the load identity check.
+- **The 768 placement** is ordinary scenario data (`[places.<id>] wright_levels`), written once by the rule: a workshop where the radius
+  holds at least four forest cells, of two levels at a settlement of size 3 or more or a size-4 monastery and of one elsewhere (69 places,
+  four of them of two levels).
+- **What moved:** the opening digests, the recorded daily traces of the levels witnesses and of the herd pause witness (101 of 731 lines
+  from the wages paid out of the added by-product values), the fixture look trace (47 of 200 lines, only the vectors' length; no look
+  decision changed) and the seed-768 economy digests.
+
 ## 4. Still open (next sessions)
 
 - **Known limits (C8):**
