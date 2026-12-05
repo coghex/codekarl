@@ -1225,10 +1225,12 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
     (eleven shipped, the standard speeds of M2, S2, N2, K2, K1, O1, P1, Q1, Mf, Mm and Ssa with placeholder strengths), of
     `weight(kind, latitude) x strength x cos(speed x hours + turns x longitude)`, where the weight is the idealised ocean's (twice-daily
     waves `twice_daily_gain x cos^2(latitude)`, daily `sin(2 latitude)`, long `(3 sin^2(latitude) - 1) / 2`), turns are 2, 1 and 0 and the
-    cosine is the weather rules' table (millionths at tenth-degree steps) interpolated linearly. Every division rounds to the nearest
+    cosine is the table of the weather rules the game is played under (millionths at tenth-degree steps, read from the same asset root
+    by the planning and by the party's movement) interpolated linearly. Every division rounds to the nearest
     whole number, a half going away from zero, so the tide is the same on every machine. A stretch is **open** in an hour when the
     height at the place it serves, times 1000, is at or under `open_thousandths` times the place's greatest height (0 is the middle level);
-    `twice_daily_gain_thousandths` (3000, the owner's "B is fine for now") and `open_thousandths` are the owner's to set, and the
+    `twice_daily_gain_thousandths` (3000, the owner's "B is fine for now") and `open_thousandths` are the owner's to set (the rules load refuses a gain over 10^6, a strength over 10^9, a speed over
+    3.6 x 10^11 millionths of a degree an hour or more than 256 components, so that no product of the arithmetic overflows or saturates), and the
     strengths are placeholders to be checked against a primary table. Real coasts, currents and shallow-water components, a moon and the
     boats' use of the tide are out of scope.
     **Movement plays the real tide.** A party about to enter a tidal stretch, from either end (on the way in and on the way out), waits
