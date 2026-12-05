@@ -59,9 +59,11 @@ from .records import (
 
 EX_TEMPFAIL = 75  # tools/check.py: a temporary failure (sysexits.h), not a patch failure
 
-# CK-36: a step must finish within a tenth of the watchdog, so that a loaded machine cannot time out
-# a healthy run. The single-submission path enforces it from the run's own log (CK-38).
-WATCHDOG_MARGIN = 10
+# CK-516: a single-submission batch publishes on its submission review only if no CI step took longer than this many seconds, so that a
+# loaded machine cannot time out a healthy run. It is a fixed number (the owner's decision of 2026-12-05) and no longer follows the
+# watchdog the run's header prints (CK-36 made it a tenth of the watchdog; CK-514 cut the watchdog and with it that tenth to 90 s).
+# The path enforces it from the run's own log (CK-38). The log's own precision (`took N s`, 0.1 s) is the comparison's.
+SINGLE_STEP_SECONDS: Final = 270.0
 SINGLE: Final = "single-submission"
 INTEGRATION: Final = "integration-review"
 # The three kinds of protocol line `check.py` writes, each matched against the whole line.
@@ -250,9 +252,9 @@ def subject(hub: Path, bid: str) -> BatchSubject:
 def timing_from_log(  # noqa: PLR0911  # one early return per refused condition, each naming its reason
     text: str, log_sha256: str
 ) -> SingleSubmissionTiming | str:
-    """The CK-36 timing evidence of one CI run, read from its own log (CK-38 1.8), or the reason it
-    cannot be used. The watchdog and the steps come from the run's one header line, not from the
-    accepted controller. The evidence must be unambiguous: every listed step has exactly one timing
+    """The timing evidence of one CI run, read from its own log (CK-38 1.8), or the reason it
+    cannot be used. The steps come from the run's one header line, not from the accepted controller,
+    and the slowest may take the fixed CK-516 bound, whatever watchdog the header prints. The evidence must be unambiguous: every listed step has exactly one timing
     line (and no other step has one), every number is finite, and the log's last summary is the
     run's own passing full summary naming exactly the header's steps."""
     records = _protocol(text)
@@ -297,19 +299,16 @@ def timing_from_log(  # noqa: PLR0911  # one early return per refused condition,
         return "the CI log does not end with the passing summary of the header's steps"
     slowest = max(steps, key=lambda name: took[name])
     seconds = took[slowest]
-    if seconds * WATCHDOG_MARGIN > watchdog:
+    if seconds > SINGLE_STEP_SECONDS:
         return (
-            f"step {slowest} took {seconds:g} s, over a tenth of the {watchdog:g} s watchdog "
-            f"(margin {watchdog / seconds:.2f}x, {WATCHDOG_MARGIN}x required)"
+            f"step {slowest} took {seconds:g} s, over the {SINGLE_STEP_SECONDS:g} s bound "
+            "for a single-submission batch"
         )
-    margin = watchdog / seconds if seconds else watchdog
-    if not math.isfinite(margin):
-        return f"the CI log's margin for step {slowest} is not a finite number"
     return {
         "log_sha256": log_sha256,
         "slowest_step": slowest,
         "slowest_seconds": seconds,
-        "margin": margin,
+        "bound": SINGLE_STEP_SECONDS,
     }
 
 
@@ -1005,7 +1004,7 @@ class Manager:
         self, validated: BatchValidated, ci_receipt: CIReceipt
     ) -> SingleSubmissionTiming | str:
         """CK-38 behaviour 1.8: the run's own log, bound at prepare, shows every listed step timed
-        and the slowest within the CK-36 margin of the watchdog the run itself printed."""
+        and the slowest within the CK-516 bound (a fixed number of seconds, whatever watchdog the run printed)."""
         digest = validated.get("ci_log_sha256")
         if digest is None:
             return "the batch was prepared without a bound CI log digest"
@@ -1201,7 +1200,7 @@ class Manager:
                 "log_sha256": "",
                 "slowest_step": "",
                 "slowest_seconds": 0.0,
-                "margin": 0.0,
+                "bound": SINGLE_STEP_SECONDS,
             }
         else:
             timing = self._single_timing(validated, ci_receipt)

@@ -46,7 +46,7 @@ and submit with `tools/ck submit --issue CK-N --spec "behavior and tests"`.
 `tools/ck batch prepare` freezes eligible reviewed changes and runs combined CI;
 an independent integration review must precede `tools/ck batch publish`, except
 for a single-submission batch (one member whose candidate equals its reviewed
-capture, AI-reviewed, CI timing within the watchdog margin), which publishes on
+capture, AI-reviewed, no CI step over 270 s), which publishes on
 that submission review alone: `tools/ck batch status BID` shows the
 `publication_basis` (`single-submission` or `integration-review`, with the
 reason). The publisher rechecks exact state before writing the v2 pointer. `ck accept` is

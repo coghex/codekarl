@@ -52,11 +52,11 @@ SLOT_LIMIT = 64
 GRACE = 3.0
 KILL_PATIENCE = 10.0
 POLL = 0.05  # longest a wait on an owned child is allowed to block before the causes are looked at
-# One step of a fast or full run may take this long (seconds); the slowest step of a batch run is
-# measured in the S4 report and this stays at least ten times that. CK-514: 15 minutes for every routine step.
+# One step of a fast or full run may take this long (seconds). CK-514: 15 minutes for every routine step. A single-submission batch
+# needs no step over 270 s (a fixed bound, CK-516, no longer a tenth of this).
 WATCHDOG = 15 * 60
 # The owner-only groups (CK-513) run only when the owner asks for them, and the ten-year test alone projects to about 6,600 s, so a run the
-# owner asks for gets its own per-step limit of 3 hours. The routine limit above and the batch margin tied to it do not change with it.
+# owner asks for gets its own per-step limit of 3 hours. The routine limit above does not change with it.
 OWNER_WATCHDOG = 3 * 60 * 60
 OWNER_ONLY_STEPS = ("travel.scale", "methods.year")
 
@@ -776,8 +776,8 @@ def cargo_test(selection: Sequence[str], after: Sequence[str] = ()) -> list[str]
 # `discover` did (same working directory, environment and loader: the test modules import their
 # siblings by bare name, which a plain `python -m unittest <module>` could not resolve); a group
 # runs its modules one after another. The groups were sized from the per-module times of a quiet
-# full run (every group well under 3 minutes; the routine watchdog is 15 minutes since CK-514, so a group over 90 s, a tenth of it,
-# needs an integration review in a single-submission batch); `test_check` carries most of the
+# full run (every group well under 3 minutes; a step over 270 s needs an integration review in a
+# single-submission batch since CK-516); `test_check` carries most of the
 # `check` group because `RealToolchain` builds a copy of the workspace, so that group grows with the
 # workspace's dependencies, and the groups are regrouped when one nears the target. The guard below
 # makes a module in no group, in two groups, or missing a failure before any step runs.
