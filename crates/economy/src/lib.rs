@@ -3170,6 +3170,9 @@ fn merge_into_cohort(pops: &mut Vec<PopState>, household: PopState) -> Result<()
         .genetics
         .blend(own, &household.genetics, added)
         .map_err(|error| missing_data("start.household".to_owned(), &error.to_string()))?;
+    cohort.leave_carry =
+        u16::try_from((u32::from(cohort.leave_carry) + u32::from(household.leave_carry)) % 1000)
+            .expect("remainder is below 1000");
     Ok(())
 }
 
@@ -3341,6 +3344,7 @@ fn make_pop(
         .ok_or_else(|| missing_data(format!("starting_needs_pm.{kind}"), "value is missing"))?;
     Ok(PopState {
         delivery_plan: births::DeliveryPlan::default(),
+        leave_carry: 0,
         ageing: population::Ageing::default(),
         employment_allocations: Default::default(),
         condition_states: None,
@@ -6947,6 +6951,8 @@ fn decode_place_counters(input: &mut Reader<'_>) -> Result<CounterBuckets, Canon
 /// One population in the deterministic initial state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PopState {
+    /// Fractional monthly leave allowance in thousandths of a person.
+    pub leave_carry: u16,
     /// Saved anonymous delivery expectation and carries.
     pub delivery_plan: births::DeliveryPlan,
     /// Saved anonymous daily ageing carries.
@@ -12826,6 +12832,7 @@ fn ensure_pop(
     let index = place.pops.len();
     place.pops.push(PopState {
         delivery_plan: births::DeliveryPlan::default(),
+        leave_carry: 0,
         ageing: population::Ageing::default(),
         employment_allocations: Default::default(),
         condition_states: None,
@@ -13756,9 +13763,25 @@ fn fill_local_hiring(rules: &Rules, place: &mut PlaceState) -> Result<(), DataEr
     Ok(())
 }
 
+#[cfg(test)]
 fn leave_allowance(workers: u64, away: u64, leave_pm: u16) -> Result<u64, DataError> {
     u64::try_from(u128::from(workers.saturating_sub(away)) * u128::from(leave_pm) / 1000)
         .map_err(|_| missing_data("employment.leave_pm".to_owned(), "leave budget exceeds u64"))
+}
+
+/// Accrue only the fractional part; unused whole departures expire this month.
+fn accrue_leave(workers: u64, away: u64, leave_pm: u16, carry: &mut u16) -> Result<u64, DataError> {
+    if *carry >= 1000 || leave_pm > 1000 {
+        return Err(missing_data(
+            "employment.leave_pm".to_owned(),
+            "invalid leave carry or rate",
+        ));
+    }
+    let pool = u128::from(workers.saturating_sub(away)) * u128::from(leave_pm) + u128::from(*carry);
+    let budget = u64::try_from(pool / 1000)
+        .map_err(|_| missing_data("employment.leave_pm".to_owned(), "leave budget exceeds u64"))?;
+    *carry = u16::try_from(pool % 1000).expect("remainder is below 1000");
+    Ok(budget)
 }
 
 #[expect(
@@ -15469,6 +15492,7 @@ impl Canonical for EconomyState {
             place.id.encode(out)?;
             encode_length(place.pops.len(), out)?;
             for pop in &place.pops {
+                pop.leave_carry.encode(out)?;
                 pop.delivery_plan.encode(out)?;
                 pop.ageing.encode(out)?;
                 for allocation in &pop.employment_allocations {
@@ -15575,6 +15599,16 @@ impl Canonical for EconomyState {
             let mut pops = Vec::with_capacity(count);
             for _ in 0..count {
                 pops.push(PopState {
+                    leave_carry: {
+                        let carry = u16::decode(input)?;
+                        if carry >= 1000 {
+                            return Err(CanonicalError::BadTag {
+                                ty: "leave carry",
+                                tag: u8::MAX,
+                            });
+                        }
+                        carry
+                    },
                     delivery_plan: births::DeliveryPlan::decode(input)?,
                     ageing: population::Ageing::decode(input)?,
                     employment_allocations: [
@@ -15925,6 +15959,22 @@ mod trade_tests;
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn ck486_leave_fraction_survives_a_save_between_months() {
+        let rules = fixtures::rules();
+        let mut state = EconomyState {
+            places: vec![fixtures::place(&rules, 1)],
+            ..EconomyState::default()
+        };
+        let carry = &mut state.places[0].pops[0].leave_carry;
+        assert_eq!(accrue_leave(10, 0, 50, carry).unwrap(), 0);
+        let mut loaded = EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
+        let carry = &mut loaded.places[0].pops[0].leave_carry;
+        assert_eq!(*carry, 500);
+        assert_eq!(accrue_leave(10, 0, 50, carry).unwrap(), 1);
+        assert_eq!(*carry, 0);
+    }
 
     #[test]
     fn ck456_aggregate_opening_operations_refuse_initialized_pops_even_when_empty() {
@@ -16829,6 +16879,7 @@ pub(crate) mod tests {
         let goods = rules.goods.len();
         let make_pop = |necessities_pm| PopState {
             delivery_plan: births::DeliveryPlan::default(),
+            leave_carry: 0,
             ageing: population::Ageing::default(),
             employment_allocations: Default::default(),
             condition_states: None,
@@ -17261,6 +17312,7 @@ pub(crate) mod tests {
         let empty_stock = vec![0; goods];
         let pop = |kind: &str, workers, employment| PopState {
             delivery_plan: births::DeliveryPlan::default(),
+            leave_carry: 0,
             ageing: population::Ageing::default(),
             employment_allocations: Default::default(),
             condition_states: None,
@@ -17858,6 +17910,7 @@ pub(crate) mod tests {
         rules.goods[0].pop_limit_milli = 1000;
         let mut pop = PopState {
             delivery_plan: births::DeliveryPlan::default(),
+            leave_carry: 0,
             ageing: population::Ageing::default(),
             employment_allocations: Default::default(),
             condition_states: None,
@@ -18065,6 +18118,7 @@ pub(crate) mod tests {
         rules.goods[0].pop_limit_milli = 1_000_000;
         let pop = |kind: &str| PopState {
             delivery_plan: births::DeliveryPlan::default(),
+            leave_carry: 0,
             ageing: population::Ageing::default(),
             employment_allocations: Default::default(),
             condition_states: None,
@@ -18217,6 +18271,7 @@ pub(crate) mod tests {
         rules.goods[0].hunger_centi = 100;
         let pop = |kind: &str, food| PopState {
             delivery_plan: births::DeliveryPlan::default(),
+            leave_carry: 0,
             ageing: population::Ageing::default(),
             employment_allocations: Default::default(),
             condition_states: None,
@@ -18413,6 +18468,7 @@ pub(crate) mod tests {
             .unwrap();
         let mut pop = PopState {
             delivery_plan: births::DeliveryPlan::default(),
+            leave_carry: 0,
             ageing: population::Ageing::default(),
             employment_allocations: Default::default(),
             condition_states: None,
@@ -18504,6 +18560,7 @@ pub(crate) mod tests {
                 id: "comfort_order".to_owned(),
                 pops: vec![PopState {
                     delivery_plan: births::DeliveryPlan::default(),
+                    leave_carry: 0,
                     ageing: population::Ageing::default(),
                     employment_allocations: Default::default(),
                     condition_states: None,
@@ -18566,6 +18623,7 @@ pub(crate) mod tests {
     fn reserve_test_pop(people: u64) -> PopState {
         PopState {
             delivery_plan: births::DeliveryPlan::default(),
+            leave_carry: 0,
             ageing: population::Ageing::default(),
             employment_allocations: Default::default(),
             condition_states: None,
@@ -18768,6 +18826,7 @@ pub(crate) mod tests {
         let physical = storehouse_physical_stock(&rules, &accounts);
         let pop = PopState {
             delivery_plan: births::DeliveryPlan::default(),
+            leave_carry: 0,
             ageing: population::Ageing::default(),
             employment_allocations: Default::default(),
             condition_states: None,
@@ -18926,6 +18985,7 @@ pub(crate) mod tests {
             id: "balanced".to_owned(),
             pops: vec![PopState {
                 delivery_plan: births::DeliveryPlan::default(),
+                leave_carry: 0,
                 ageing: population::Ageing::default(),
                 employment_allocations: Default::default(),
                 condition_states: None,
@@ -20661,6 +20721,7 @@ pub(crate) mod tests {
                 counters: CounterBuckets::for_place(rules.goods.len()),
                 pops: vec![PopState {
                     delivery_plan: births::DeliveryPlan::default(),
+                    leave_carry: 0,
                     ageing: population::Ageing::default(),
                     employment_allocations: Default::default(),
                     condition_states: None,
@@ -22157,6 +22218,7 @@ pub(crate) mod tests {
             id: "fixture".to_owned(),
             pops: vec![PopState {
                 delivery_plan: births::DeliveryPlan::default(),
+                leave_carry: 0,
                 ageing: population::Ageing::default(),
                 employment_allocations: Default::default(),
                 condition_states: None,
@@ -23259,6 +23321,7 @@ pub(crate) mod tests {
         let rules = tiny_rules();
         let pop = PopState {
             delivery_plan: births::DeliveryPlan::default(),
+            leave_carry: 0,
             ageing: population::Ageing::default(),
             employment_allocations: Default::default(),
             condition_states: None,
@@ -29139,6 +29202,7 @@ pub(crate) mod tests {
         cells.men.adults = people;
         PopState {
             delivery_plan: births::DeliveryPlan::default(),
+            leave_carry: 0,
             ageing: population::Ageing::default(),
             employment_allocations: Default::default(),
             condition_states: None,
@@ -29774,6 +29838,7 @@ pub(crate) mod tests {
                 },
                 pops: vec![PopState {
                     delivery_plan: births::DeliveryPlan::default(),
+                    leave_carry: 0,
                     ageing: population::Ageing::default(),
                     employment_allocations: Default::default(),
                     condition_states: None,
@@ -30322,6 +30387,7 @@ pub(crate) mod tests {
         rules.goods[0].pop_limit_milli = 1000;
         let pop = |kind: &str, food| PopState {
             delivery_plan: births::DeliveryPlan::default(),
+            leave_carry: 0,
             ageing: population::Ageing::default(),
             employment_allocations: Default::default(),
             condition_states: None,
@@ -30918,6 +30984,7 @@ pub(crate) mod tests {
         let rules = tiny_rules();
         let mut pop = PopState {
             delivery_plan: births::DeliveryPlan::default(),
+            leave_carry: 0,
             ageing: population::Ageing::default(),
             employment_allocations: Default::default(),
             condition_states: None,
@@ -30967,6 +31034,7 @@ pub(crate) mod tests {
         let rules = tiny_rules();
         let pop = PopState {
             delivery_plan: births::DeliveryPlan::default(),
+            leave_carry: 0,
             ageing: population::Ageing::default(),
             employment_allocations: Default::default(),
             condition_states: None,
@@ -31142,6 +31210,7 @@ pub(crate) mod tests {
                 id: "test".to_owned(),
                 pops: vec![PopState {
                     delivery_plan: births::DeliveryPlan::default(),
+                    leave_carry: 0,
                     ageing: population::Ageing::default(),
                     employment_allocations: Default::default(),
                     condition_states: None,
@@ -31272,6 +31341,7 @@ pub(crate) mod tests {
                 id: "test".to_owned(),
                 pops: vec![PopState {
                     delivery_plan: births::DeliveryPlan::default(),
+                    leave_carry: 0,
                     ageing: population::Ageing::default(),
                     employment_allocations: Default::default(),
                     condition_states: None,
@@ -31366,6 +31436,7 @@ pub(crate) mod tests {
         });
         let pop = PopState {
             delivery_plan: births::DeliveryPlan::default(),
+            leave_carry: 0,
             ageing: population::Ageing::default(),
             employment_allocations: Default::default(),
             condition_states: None,
@@ -31444,6 +31515,7 @@ pub(crate) mod tests {
         let goods = rules.goods.len();
         let mut pop = PopState {
             delivery_plan: births::DeliveryPlan::default(),
+            leave_carry: 0,
             ageing: population::Ageing::default(),
             employment_allocations: Default::default(),
             condition_states: None,
@@ -31689,6 +31761,7 @@ pub(crate) mod tests {
                 id: "test".to_owned(),
                 pops: vec![PopState {
                     delivery_plan: births::DeliveryPlan::default(),
+                    leave_carry: 0,
                     ageing: population::Ageing::default(),
                     employment_allocations: Default::default(),
                     condition_states: None,
@@ -31807,6 +31880,7 @@ pub(crate) mod tests {
                 id: "test".to_owned(),
                 pops: vec![PopState {
                     delivery_plan: births::DeliveryPlan::default(),
+                    leave_carry: 0,
                     ageing: population::Ageing::default(),
                     employment_allocations: Default::default(),
                     condition_states: None,
@@ -31918,6 +31992,7 @@ pub(crate) mod tests {
             let goods = rules.goods.len();
             let pop = PopState {
                 delivery_plan: births::DeliveryPlan::default(),
+                leave_carry: 0,
                 ageing: population::Ageing::default(),
                 employment_allocations: Default::default(),
                 condition_states: None,
@@ -32236,6 +32311,7 @@ pub(crate) mod tests {
         let rules = tiny_rules();
         let pop = PopState {
             delivery_plan: births::DeliveryPlan::default(),
+            leave_carry: 0,
             ageing: population::Ageing::default(),
             employment_allocations: Default::default(),
             condition_states: None,
@@ -32352,10 +32428,15 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The housing fixture verifies each split and preserved total together."
+    )]
     fn housing_fill_splits_non_divisible_overflow_and_preserves_totals() {
         let rules = tiny_rules();
         let pop = PopState {
             delivery_plan: births::DeliveryPlan::default(),
+            leave_carry: 0,
             ageing: population::Ageing::default(),
             employment_allocations: Default::default(),
             condition_states: None,
@@ -32512,6 +32593,7 @@ pub(crate) mod tests {
             .zip(employment_by_pop)
             .map(|((workers, dependents), employment)| PopState {
                 delivery_plan: births::DeliveryPlan::default(),
+                leave_carry: 0,
                 ageing: population::Ageing::default(),
                 employment_allocations: Default::default(),
                 condition_states: None,
@@ -34495,6 +34577,7 @@ pub(crate) mod tests {
         });
         let pop = |kind: &str, workers: u64, job: Employment| PopState {
             delivery_plan: births::DeliveryPlan::default(),
+            leave_carry: 0,
             ageing: population::Ageing::default(),
             employment_allocations: Default::default(),
             condition_states: None,
@@ -34860,6 +34943,7 @@ pub(crate) mod tests {
             id: "source".to_owned(),
             pops: vec![PopState {
                 delivery_plan: births::DeliveryPlan::default(),
+                leave_carry: 0,
                 ageing: population::Ageing::default(),
                 employment_allocations: Default::default(),
                 condition_states: None,
@@ -35035,6 +35119,7 @@ pub(crate) mod tests {
         let rules = tiny_rules();
         let pop = |workers, job| PopState {
             delivery_plan: births::DeliveryPlan::default(),
+            leave_carry: 0,
             ageing: population::Ageing::default(),
             employment_allocations: Default::default(),
             condition_states: None,

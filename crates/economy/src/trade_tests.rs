@@ -6570,6 +6570,197 @@ fn ck456_monastery_hires_a_man_when_a_christian_source_has_leave() {
 }
 
 #[test]
+fn ck486_small_source_refills_monastery_after_reload() {
+    use population::{Population, Sex, Stage};
+    let rules = herd_rules();
+    let mut source = place(&rules, 1);
+    source.id = "source".into();
+    source.pops[0].workers = 10;
+    source.pops[0].dependents = 0;
+    source.pops[0].cells = Population::default();
+    source.pops[0].cells.men.adults = 10;
+    let adult = deaths::DeathPlans::index(Sex::Man, Stage::Adult);
+    let mut disease_cells = std::array::from_fn(|_| disease::DiseaseCell::default());
+    disease_cells[adult] = disease::DiseaseCell::new(10, 0, 0);
+    source.pops[0].disease_state.diseases.insert(
+        "smallpox".into(),
+        disease::DiseaseTrack {
+            introduction_ppm: 0,
+            cells: disease_cells,
+        },
+    );
+    source.pops[0].disease_state.plague[adult] = disease::PlagueCell::new(10, 0, 0, 0);
+    let mut memberships =
+        std::array::from_fn(|_| population::Memberships::new(0, vec![vec![0; 4]]).unwrap());
+    memberships[adult] = population::Memberships::new(10, vec![vec![10, 0, 0, 0]]).unwrap();
+    source.pops[0].condition_states =
+        Some(conditions::ConditionStates::new(vec!["pku_mark".into()], memberships).unwrap());
+    let mut destination = place(&rules, 0);
+    destination.id = "monastery".into();
+    let building = add_building(&rules, &mut destination, "monastery", 1);
+    destination.buildings[building].method_levels = vec![1, 0];
+    for job in ["prior", "monks"] {
+        destination.buildings[building]
+            .wage_offers
+            .insert(job.into(), 100_000);
+    }
+    let mut economy = EconomyState {
+        places: vec![source, destination],
+        ..EconomyState::default()
+    };
+    let named = BTreeMap::from([
+        ("source".into(), vec![Population::default()]),
+        ("monastery".into(), Vec::new()),
+    ]);
+    let nearby = BTreeMap::from([(
+        "monastery".into(),
+        vec![NearbyPlace {
+            id: "source".into(),
+            distance_m: 100_000,
+        }],
+    )]);
+    let degree_hours = BTreeMap::new();
+    let input = place_hiring::FillInputs {
+        named: &named,
+        nearby: &nearby,
+        degree_hours: &degree_hours,
+        placement: None,
+    };
+    assert_eq!(
+        place_hiring::fill_places(&rules, &mut economy, &input).unwrap(),
+        vec![vec![0], vec![]]
+    );
+    assert_eq!(economy.places[0].pops[0].leave_carry, 500);
+    let mut restored = EconomyState::from_bytes(&economy.to_bytes().unwrap()).unwrap();
+    assert_eq!(
+        place_hiring::fill_places(&rules, &mut restored, &input).unwrap(),
+        vec![vec![0], vec![1]]
+    );
+    assert_eq!(restored.places[0].pops[0].leave_carry, 0);
+    assert_eq!(restored.places[1].pops[0].kind, "clergy");
+}
+
+#[test]
+fn ck486_one_primary_budget_is_shared_and_does_not_charge_the_child() {
+    use population::{Population, Sex, Stage};
+    let mut rules = herd_rules();
+    rules.hire_pm = 1000;
+    let mut source = place(&rules, 1);
+    source.id = "source".into();
+    source.pops[0].workers = 1;
+    source.pops[0].dependents = 1;
+    source.pops[0].leave_carry = 950;
+    source.pops[0].cells = Population::default();
+    source.pops[0].cells.men.adults = 1;
+    source.pops[0].cells.men.children = 1;
+    let adult = deaths::DeathPlans::index(Sex::Man, Stage::Adult);
+    let child = deaths::DeathPlans::index(Sex::Man, Stage::Child);
+    let mut disease_cells = std::array::from_fn(|_| disease::DiseaseCell::default());
+    for cell in [adult, child] {
+        disease_cells[cell] = disease::DiseaseCell::new(1, 0, 0);
+        source.pops[0].disease_state.plague[cell] = disease::PlagueCell::new(1, 0, 0, 0);
+    }
+    source.pops[0].disease_state.diseases.insert(
+        "smallpox".into(),
+        disease::DiseaseTrack {
+            introduction_ppm: 0,
+            cells: disease_cells,
+        },
+    );
+    let mut memberships =
+        std::array::from_fn(|_| population::Memberships::new(0, vec![vec![0; 4]]).unwrap());
+    for cell in [adult, child] {
+        memberships[cell] = population::Memberships::new(1, vec![vec![1, 0, 0, 0]]).unwrap();
+    }
+    source.pops[0].condition_states =
+        Some(conditions::ConditionStates::new(vec!["pku_mark".into()], memberships).unwrap());
+    let destination = |name: &str| {
+        let mut place = place(&rules, 0);
+        place.id = name.into();
+        let building = add_building(&rules, &mut place, "demesne", 1);
+        place.buildings[building].method_levels = vec![1];
+        place.buildings[building]
+            .wage_offers
+            .insert("field_hands".into(), 100_000);
+        place
+    };
+    let mut economy = EconomyState {
+        places: vec![source, destination("first"), destination("second")],
+        ..EconomyState::default()
+    };
+    let named = BTreeMap::from([
+        ("source".into(), vec![Population::default()]),
+        ("first".into(), vec![]),
+        ("second".into(), vec![]),
+    ]);
+    let nearby = BTreeMap::from([
+        (
+            "first".into(),
+            vec![NearbyPlace {
+                id: "source".into(),
+                distance_m: 1_000,
+            }],
+        ),
+        (
+            "second".into(),
+            vec![NearbyPlace {
+                id: "source".into(),
+                distance_m: 1_000,
+            }],
+        ),
+    ]);
+    let degree_hours = BTreeMap::new();
+    let movement = place_hiring::fill_places(
+        &rules,
+        &mut economy,
+        &place_hiring::FillInputs {
+            named: &named,
+            nearby: &nearby,
+            degree_hours: &degree_hours,
+            placement: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(movement, vec![vec![0], vec![2], vec![]]);
+    assert_eq!(economy.places[0].pops[0].leave_carry, 0);
+    assert_eq!(
+        (
+            economy.places[1].pops[0].workers,
+            economy.places[1].pops[0].dependents
+        ),
+        (1, 1)
+    );
+    assert_eq!(economy.places[1].pops[0].cells.men.children, 1);
+}
+
+#[test]
+fn ck486_allowance_excludes_named_workers_and_does_not_bank_unused_wholes() {
+    use population::Population;
+    let rules = herd_rules();
+    let mut source = place(&rules, 1);
+    source.pops[0].workers = 20;
+    source.pops[0].dependents = 0;
+    source.pops[0].cells = Population::default();
+    source.pops[0].cells.men.adults = 20;
+    let mut named = Population::default();
+    named.men.adults = 10;
+    let named = BTreeMap::from([("fixture".into(), vec![named])]);
+    let nearby = BTreeMap::new();
+    let degree_hours = BTreeMap::new();
+    let input = place_hiring::FillInputs {
+        named: &named,
+        nearby: &nearby,
+        degree_hours: &degree_hours,
+        placement: None,
+    };
+    let mut economy = state_of(source);
+    for expected in [500, 0, 500] {
+        place_hiring::fill_places(&rules, &mut economy, &input).unwrap();
+        assert_eq!(economy.places[0].pops[0].leave_carry, expected);
+    }
+}
+
+#[test]
 fn monthly_fill_shares_a_jobs_intake_budget_across_both_passes() {
     use population::Population;
     let mut rules = demography_fixture_rules();

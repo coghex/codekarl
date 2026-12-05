@@ -1257,6 +1257,7 @@ fn character_archive_logs_and_live_state_survive_streamed_save() {
         id: "p".into(),
         pops: vec![ck_economy::PopState {
             delivery_plan: ck_economy::births::DeliveryPlan::default(),
+            leave_carry: 0,
             ageing: ck_economy::population::Ageing::default(),
             employment_allocations: Default::default(),
             condition_states: None,

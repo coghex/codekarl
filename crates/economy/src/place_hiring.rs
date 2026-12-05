@@ -12,6 +12,60 @@ fn fail() -> DataError {
     )
 }
 
+#[cfg(test)]
+mod ck486_leave_tests {
+    #[test]
+    fn fractional_allowance_accumulates_without_banking_whole_people() {
+        let mut carry = 0;
+        assert_eq!(
+            super::super::accrue_leave(10, 0, 50, &mut carry).unwrap(),
+            0
+        );
+        assert_eq!(carry, 500);
+        assert_eq!(
+            super::super::accrue_leave(10, 0, 50, &mut carry).unwrap(),
+            1
+        );
+        assert_eq!(carry, 0);
+        assert_eq!(
+            super::super::accrue_leave(10, 0, 50, &mut carry).unwrap(),
+            0
+        );
+        assert_eq!(carry, 500);
+    }
+
+    #[test]
+    fn leave_uses_home_workers_and_retains_only_the_fraction() {
+        let mut carry = 0;
+        assert_eq!(
+            super::super::accrue_leave(19, 0, 50, &mut carry).unwrap(),
+            0
+        );
+        assert_eq!(carry, 950);
+        assert_eq!(
+            super::super::accrue_leave(19, 0, 50, &mut carry).unwrap(),
+            1
+        );
+        assert_eq!(carry, 900);
+        assert_eq!(
+            super::super::accrue_leave(19, 0, 50, &mut carry).unwrap(),
+            1
+        );
+        assert_eq!(carry, 850);
+        carry = 0;
+        assert_eq!(
+            super::super::accrue_leave(20, 0, 50, &mut carry).unwrap(),
+            1
+        );
+        assert_eq!(carry, 0);
+        assert_eq!(
+            super::super::accrue_leave(20, 10, 50, &mut carry).unwrap(),
+            0
+        );
+        assert_eq!(carry, 500);
+    }
+}
+
 /// The sex and source chosen for one hire.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Choice {
@@ -1546,18 +1600,6 @@ pub fn fill_places(
                 error.problem = format!("{}; hiring snapshot", error.problem);
                 error
             })?;
-    let mut leave = Vec::new();
-    for (place, census) in next.places.iter().zip(&named) {
-        let mut per_pop = Vec::new();
-        for (index, pop) in place.pops.iter().enumerate() {
-            let home = place
-                .trade
-                .anonymous_at_home(index, &pop.cells, &census[index])
-                .ok_or_else(fail)?;
-            per_pop.push(crate::leave_allowance(home.workers(), 0, rules.leave_pm)?);
-        }
-        leave.push(per_pop);
-    }
     for (place_index, place) in next.places.iter_mut().enumerate() {
         crate::fill_monthly_hiring(rules, place)?;
         if let Some(placement) = &input.placement {
@@ -1606,6 +1648,23 @@ pub fn fill_places(
                 })?;
             }
         }
+    }
+    let mut leave = Vec::new();
+    for (place, census) in next.places.iter_mut().zip(&named) {
+        let mut per_pop = Vec::new();
+        for (index, pop) in place.pops.iter_mut().enumerate() {
+            let home = place
+                .trade
+                .anonymous_at_home(index, &pop.cells, &census[index])
+                .ok_or_else(fail)?;
+            per_pop.push(crate::accrue_leave(
+                home.workers(),
+                0,
+                rules.leave_pm,
+                &mut pop.leave_carry,
+            )?);
+        }
+        leave.push(per_pop);
     }
     for destination in 0..next.places.len() {
         let jobs = place_jobs(rules, &next.places[destination])?;

@@ -1243,6 +1243,7 @@ mod tests {
             counters: CounterBuckets::default(),
             pops: vec![PopState {
                 delivery_plan: ck_economy::births::DeliveryPlan::default(),
+                leave_carry: 0,
                 ageing: ck_economy::population::Ageing::default(),
                 employment_allocations: Default::default(),
                 condition_states: None,
