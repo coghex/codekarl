@@ -1137,7 +1137,7 @@ mod tests {
 
     fn network_ways() -> (NetworkWays, SearchWatch, BTreeMap<u64, WayState>) {
         let (scenario, rules, states) = world();
-        let neighbours = super::super::setup::trade_neighbours(&scenario);
+        let neighbours = super::super::setup::trade_neighbours(&scenario, 2_000);
         let network = Arc::new(TradeNetwork {
             reach: wide(&rules),
             scenario,
@@ -1210,6 +1210,91 @@ mod tests {
         for (from, other) in pairs {
             let found = ways.clipped_hours(&from, &other, &cart);
             assert!(found.is_ok(), "{from} to {other}: {found:?}");
+        }
+    }
+
+    /// CK-492: Inisfallen and the Loch Léin seat lie under 4 km apart with water between them. They are no longer neighbours, so each
+    /// is a destination the other's look can name: the look takes the places the network joins to home that are not neighbours, and the
+    /// shipped barge way (CK-489) reaches each from the other.
+    #[test]
+    fn inisfallen_and_the_loch_lein_seat_are_destinations_of_each_other_s_look() {
+        let (mut ways, _, _) = network_ways();
+        for (home, other) in [("inisfallen", "locha_lein"), ("locha_lein", "inisfallen")] {
+            assert!(!ways.neighbours(home, other), "{home} and {other}");
+            let barge = party("barge", false);
+            let reached = ways.destinations(home, &barge).unwrap();
+            assert!(
+                reached.iter().any(|place| place == other),
+                "{home}: {reached:?}"
+            );
+        }
+        // A pair joined by land is still a neighbour, and so no destination of the look.
+        let (from, near) = ways
+            .network
+            .neighbours
+            .iter()
+            .find_map(|(from, near)| near.first().map(|other| (from.clone(), other.id.clone())))
+            .expect("a neighbour pair");
+        assert!(ways.neighbours(&from, &near));
+        assert!(ways.neighbours(&near, &from));
+    }
+
+    /// CK-492 (review 1): the actual look, not graph reachability. A trader with a barge at one of Inisfallen and the Loch Léin seat, who
+    /// wants fish and holds barley the other place's monks want, chooses a trip to the other over the shipped network with the real
+    /// neighbour table, in both directions: the pair is no longer screened out as neighbours, and the quick test and the time limit
+    /// let the barge way through.
+    #[test]
+    fn the_actual_look_of_each_of_inisfallen_and_the_loch_lein_seat_chooses_a_trip_to_the_other() {
+        let (scenario, rules, states) = world();
+        let neighbours = super::super::setup::trade_neighbours(&scenario, 2_000);
+        let mut economy = ck_economy::fixtures::rules_with(&["simple_barge"]);
+        economy.expedition.foot_people = 0;
+        economy
+            .expedition
+            .limit_hours
+            .insert("peasant".to_owned(), 168);
+        let date = ck_sim::Date {
+            year: 768,
+            month: 3,
+            day: 10,
+            hour: 2,
+        };
+        for (home_id, other_id) in [("locha_lein", "inisfallen"), ("inisfallen", "locha_lein")] {
+            let state = ck_economy::fixtures::world(vec![
+                ck_economy::fixtures::home_place(&economy, home_id, 40, 40),
+                ck_economy::fixtures::dest_place(&economy, other_id, 100, 100),
+            ]);
+            let network = Arc::new(TradeNetwork {
+                reach: wide(&rules),
+                scenario: scenario.clone(),
+                rules: rules.clone(),
+                neighbours: neighbours.clone(),
+                radius_m: 2000,
+            });
+            let mut ways = NetworkWays::new(network, None);
+            ways.begin(states.clone()).unwrap();
+            assert!(!ways.neighbours(home_id, other_id), "{home_id}, {other_id}");
+            let plan = look_with(&mut ways, &economy, &state, date)
+                .unwrap_or_else(|| panic!("the look at {home_id} chooses no trip"));
+            assert_eq!(
+                plan.destination, 1,
+                "the look at {home_id} names {other_id}"
+            );
+            // The control: with the table of straight-line neighbours the pair is screened out and the same look chooses no trip.
+            let straight = Arc::new(TradeNetwork {
+                reach: wide(&rules),
+                scenario: scenario.clone(),
+                rules: rules.clone(),
+                neighbours: super::super::setup::marriage_reach(&scenario, 3_999),
+                radius_m: 2000,
+            });
+            let mut screened = NetworkWays::new(straight, None);
+            screened.begin(states.clone()).unwrap();
+            assert!(screened.neighbours(home_id, other_id));
+            assert!(
+                look_with(&mut screened, &economy, &state, date).is_none(),
+                "the pair as neighbours is no destination: {home_id}"
+            );
         }
     }
 
@@ -1985,7 +2070,7 @@ mod tests {
             ck_economy::fixtures::home_place(&economy, "tara", 40, 40),
             ck_economy::fixtures::dest_place(&economy, "clonmacnoise", 100, 100),
         ]);
-        let neighbours = super::super::setup::trade_neighbours(&scenario);
+        let neighbours = super::super::setup::trade_neighbours(&scenario, 2_000);
         let network = Arc::new(TradeNetwork {
             reach: wide(&rules),
             scenario,
@@ -2725,7 +2810,7 @@ mod tests {
     fn fixture_look_trace_with(plain: bool) -> (String, ck_economy::OpeningReport) {
         let (scenario, rules, mut states) = world();
         let economy = fixture_look_economy();
-        let neighbours = super::super::setup::trade_neighbours(&scenario);
+        let neighbours = super::super::setup::trade_neighbours(&scenario, 2_000);
         let network = Arc::new(TradeNetwork {
             reach: wide(&rules),
             scenario,

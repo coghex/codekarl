@@ -2,7 +2,7 @@
 //! opens or a thread starts, so a refusal is a configuration error and nothing is left running.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     io,
     path::{Path, PathBuf},
     sync::Arc,
@@ -62,6 +62,9 @@ pub(crate) struct Prepared {
     slots: Arc<BTreeMap<String, String>>,
     /// Map-derived makeshift shelter by place, not saved in `EconomyState`.
     shelter_by_place: BTreeMap<String, u64>,
+    /// The trade neighbours of each place, worked once when the scenario was prepared (CK-492 rule 2): the scheduler is rebuilt from it
+    /// and not from the map again. Not saved.
+    trade_by_place: BTreeMap<String, Vec<ck_economy::NearbyPlace>>,
     saves: PathBuf,
     history: super::history::Recorder,
     pub(super) storage: super::character_storage::Storage,
@@ -591,6 +594,7 @@ pub(crate) fn prepare(
         houses,
         slots,
         shelter_by_place,
+        trade_by_place,
         trade_routes,
         saves: request.game.saves.clone(),
         history,
@@ -1420,7 +1424,7 @@ impl SchedulerInputs {
                 &prepared.scenario,
                 rules.as_deref().map_or(0, max_recruit_range_m),
             ),
-            trade_by_place: trade_neighbours(&prepared.scenario),
+            trade_by_place: prepared.trade_by_place.clone(),
             reach_by_place: marriage_reach(
                 &prepared.scenario,
                 rules
@@ -1648,6 +1652,7 @@ fn register_joint_demography(
     storage: Option<super::character_storage::Handle>,
     maps: Arc<JointMaps>,
 ) {
+    let mut archive_cache = ArchiveCache::default();
     let hour_rules = Arc::clone(&rules);
     let hour_weather = weather.clone();
     let hour_storage = storage.clone();
@@ -1728,7 +1733,7 @@ fn register_joint_demography(
                     .characters
                     .run_named_rickets(&state.economy, &rules.food_energy, seed, tick.time())
                     .map_err(io::Error::other)?;
-                run_character_passes(
+                run_character_passes_cached(
                     &rules,
                     state,
                     tick.time(),
@@ -1736,6 +1741,7 @@ fn register_joint_demography(
                     &reach,
                     &names,
                     storage.as_ref(),
+                    &mut archive_cache,
                 )
             },
         )
@@ -2035,7 +2041,7 @@ impl DayTables {
             land_by_place,
             shelter_by_place,
             nearby_by_place: nearby_places(scenario, rules.map_or(0, max_recruit_range_m)),
-            trade_by_place: trade_neighbours(scenario),
+            trade_by_place: trade_neighbours(scenario, visit_radius_m(rules)),
         })
     }
 }
@@ -2112,6 +2118,7 @@ fn register_economy_callback_with_context(
     weather: Option<Arc<WeatherData>>,
     characters_io: Option<super::character_storage::Handle>,
 ) {
+    let mut archive_cache = ArchiveCache::default();
     scheduler
         .register_with_streams(
             "economy.daily",
@@ -2131,14 +2138,14 @@ fn register_economy_callback_with_context(
                 }
                 // Phase A, before the economy's step: the certain deaths and, on the 1st, the monthly mortality and the
                 // deliveries. What it commits stays committed whatever the economy's step does next (CK-364 §4).
-                let before = run_pre_economy_passes(
+                let before = run_pre_economy_passes_cached(
                     &rules,
                     state,
                     tick.time(),
                     seed,
-                    &shelter_by_place,
                     &place_names,
                     characters_io.as_ref(),
+                    &mut archive_cache,
                 );
                 let mut floors = BTreeMap::new();
                 for character in state.characters.iter() {
@@ -2172,7 +2179,7 @@ fn register_economy_callback_with_context(
                     .map_err(io::Error::other)
                     .map_err(|error| Box::new(error) as Box<dyn std::error::Error + Send + Sync>)?;
                 // Phase C, after the economy's step. A failure of phase A is returned once both have run.
-                let after = run_character_passes(
+                let after = run_character_passes_cached(
                     &rules,
                     state,
                     tick.time(),
@@ -2180,6 +2187,7 @@ fn register_economy_callback_with_context(
                     &reach_by_place,
                     &place_names,
                     characters_io.as_ref(),
+                    &mut archive_cache,
                 );
                 before.and(after)
             },
@@ -2216,6 +2224,7 @@ const CHARACTER_STREAM: &str = "characters.events";
 ///
 /// With no characters, or without a storage handle (the unit fixtures that exercise only the shell), nothing is opened and nothing
 /// happens: a death needs the archive.
+#[cfg(test)]
 pub(crate) fn run_pre_economy_passes(
     rules: &Rules,
     state: &mut GameState,
@@ -2225,6 +2234,26 @@ pub(crate) fn run_pre_economy_passes(
     place_names: &BTreeMap<String, String>,
     storage: Option<&super::character_storage::Handle>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    run_pre_economy_passes_cached(
+        rules,
+        state,
+        tick,
+        seed,
+        place_names,
+        storage,
+        &mut ArchiveCache::default(),
+    )
+}
+
+fn run_pre_economy_passes_cached(
+    rules: &Rules,
+    state: &mut GameState,
+    tick: GameTime,
+    seed: u64,
+    place_names: &BTreeMap<String, String>,
+    storage: Option<&super::character_storage::Handle>,
+    archive_cache: &mut ArchiveCache,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let Some(path) = storage.and_then(|cell| cell.lock().ok()?.clone()) else {
         return Ok(());
     };
@@ -2232,7 +2261,7 @@ pub(crate) fn run_pre_economy_passes(
         return Ok(());
     }
     state.characters.fix_seed(seed);
-    let mut archive = open_archive(&path);
+    let mut archive = archive_cache.open(&path);
     let mut logs = open_logs(&path);
     let ledger = ck_characters::Ledger::new(&mut state.economy).with_place_names(place_names);
     let mut world = ck_characters::World {
@@ -2390,6 +2419,7 @@ pub(crate) fn run_named_hour(
 ///
 /// With no characters nothing is opened. Without a storage handle (the unit fixtures that exercise only the shell) the pass is
 /// slice 3's: drift and fade, which needs neither the archive nor the logs.
+#[cfg(test)]
 pub(crate) fn run_character_passes(
     rules: &Rules,
     state: &mut GameState,
@@ -2398,6 +2428,32 @@ pub(crate) fn run_character_passes(
     reach_by_place: &BTreeMap<String, Vec<ck_economy::NearbyPlace>>,
     place_names: &BTreeMap<String, String>,
     storage: Option<&super::character_storage::Handle>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    run_character_passes_cached(
+        rules,
+        state,
+        tick,
+        seed,
+        reach_by_place,
+        place_names,
+        storage,
+        &mut ArchiveCache::default(),
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the pass needs its rules, state, time, place data, storage and archive cache"
+)]
+fn run_character_passes_cached(
+    rules: &Rules,
+    state: &mut GameState,
+    tick: GameTime,
+    seed: u64,
+    reach_by_place: &BTreeMap<String, Vec<ck_economy::NearbyPlace>>,
+    place_names: &BTreeMap<String, String>,
+    storage: Option<&super::character_storage::Handle>,
+    archive_cache: &mut ArchiveCache,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let first = tick.date()?.day == 1;
     state.characters.fix_seed(seed);
@@ -2414,7 +2470,7 @@ pub(crate) fn run_character_passes(
     }
     // A storage that cannot be opened must not stop the character state from updating: the archive append is the prerequisite of a
     // death (an unavailable archive refuses it), and a life-log line is output (an unavailable log reports each line it cannot write).
-    let mut archive = open_archive(&path);
+    let mut archive = archive_cache.open(&path);
     let mut logs = open_logs(&path);
     let ledger = ck_characters::Ledger::with_nearby(&mut state.economy, reach_by_place)
         .with_place_names(place_names);
@@ -2452,6 +2508,134 @@ pub(crate) fn run_character_passes(
         .and(conceptions)?;
     logs.finish_scope()?;
     Ok(())
+}
+
+/// An archive held between daily character passes, with the exact file version indexed.
+#[derive(Default)]
+struct ArchiveCache {
+    kept: Option<(ArchiveStamp, ck_characters::Archive)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ArchiveStamp {
+    path: PathBuf,
+    device: u64,
+    inode: u64,
+    length: u64,
+    modified: std::time::SystemTime,
+}
+
+impl ArchiveStamp {
+    fn read(path: &Path, metadata: &std::fs::Metadata) -> io::Result<Self> {
+        use std::os::unix::fs::MetadataExt;
+        Ok(Self {
+            path: path.to_owned(),
+            device: metadata.dev(),
+            inode: metadata.ino(),
+            length: metadata.len(),
+            modified: metadata.modified()?,
+        })
+    }
+}
+
+impl ArchiveCache {
+    fn open(&mut self, directory: &Path) -> ArchivePass<'_> {
+        let path = directory.join("ARCH");
+        let opened = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .and_then(|file| ArchiveStamp::read(&path, &file.metadata()?));
+        let (archive, stamp) = match opened {
+            Err(error) => (Archived::Down(error.to_string()), None),
+            Ok(stamp) => {
+                let same = self.kept.as_ref().is_some_and(|(old, _)| *old == stamp);
+                let archive = if same {
+                    Ok(self.kept.take().expect("matching cache").1)
+                } else {
+                    self.kept = None;
+                    ck_characters::Archive::open(&path)
+                };
+                match archive {
+                    Ok(archive) => {
+                        archive.begin_scope();
+                        (Archived::Open(archive), Some(stamp))
+                    }
+                    Err(error) => (Archived::Down(error.to_string()), None),
+                }
+            }
+        };
+        ArchivePass {
+            cache: self,
+            archive,
+            stamp,
+            failed: false,
+        }
+    }
+}
+
+/// Owns one pass's scoped reader; returning it ends the scope even on early errors.
+struct ArchivePass<'a> {
+    cache: &'a mut ArchiveCache,
+    archive: Archived,
+    stamp: Option<ArchiveStamp>,
+    failed: bool,
+}
+
+impl ArchivePass<'_> {
+    fn written(&mut self, result: &io::Result<()>) {
+        if result.is_err() {
+            self.failed = true;
+        } else if let Some(stamp) = &self.stamp {
+            self.stamp = std::fs::metadata(&stamp.path)
+                .and_then(|metadata| ArchiveStamp::read(&stamp.path, &metadata))
+                .ok();
+        }
+    }
+}
+
+impl Drop for ArchivePass<'_> {
+    fn drop(&mut self) {
+        if let Archived::Open(archive) = &self.archive {
+            archive.end_scope();
+        }
+        if !self.failed
+            && let Some(stamp) = self.stamp.take()
+            && let Archived::Open(archive) =
+                std::mem::replace(&mut self.archive, Archived::Down(String::new()))
+        {
+            self.cache.kept = Some((stamp, archive));
+        }
+    }
+}
+
+impl ck_characters::ArchiveSink for ArchivePass<'_> {
+    fn revision(&self) -> Option<u64> {
+        ck_characters::ArchiveSink::revision(&self.archive)
+    }
+    fn append(&mut self, record: &ck_characters::Character) -> io::Result<()> {
+        let result = ck_characters::ArchiveSink::append(&mut self.archive, record);
+        self.written(&result);
+        result
+    }
+    fn append_all(&mut self, records: &[ck_characters::Character]) -> io::Result<()> {
+        let result = ck_characters::ArchiveSink::append_all(&mut self.archive, records);
+        if !records.is_empty() {
+            self.written(&result);
+        }
+        result
+    }
+    fn get(&self, id: u64) -> io::Result<Option<ck_characters::Character>> {
+        ck_characters::ArchiveSink::get(&self.archive, id)
+    }
+    fn children_of(&self, parent: u64) -> io::Result<Vec<u64>> {
+        ck_characters::ArchiveSink::children_of(&self.archive, parent)
+    }
+    fn house_in_use(&self, house: &str) -> io::Result<bool> {
+        ck_characters::ArchiveSink::house_in_use(&self.archive, house)
+    }
 }
 
 fn open_archive(path: &Path) -> Archived {
@@ -2916,11 +3100,109 @@ pub(crate) fn marriage_reach(
     result
 }
 
-/// Neighbours trade directly when their rounded ground distance is under 4 km.
+/// The visiting radius the neighbour table reads: the rules' (`expedition.visit_radius_m`), or its default where a scenario has no
+/// economy rules.
+pub(crate) fn visit_radius_m(rules: Option<&Rules>) -> u64 {
+    rules.map_or_else(
+        || ck_economy::ExpeditionRules::default().visit_radius_m,
+        |rules| rules.expedition.visit_radius_m,
+    )
+}
+
+/// Neighbours trade directly (CK-492, the owner's r204): two places are neighbours when their rounded ground distance is under 4 km,
+/// they are joined by land within their two visiting radii (`visit_radius_m`; see [`land_joins`]) and neither is an island place, one
+/// the network gives an access entry because it is reached only by water. The table is worked once from the map, the network and the
+/// places; the relation is symmetric and not passed on.
 pub(crate) fn trade_neighbours(
     scenario: &ck_map::Scenario,
+    visit_radius_m: u64,
 ) -> BTreeMap<String, Vec<ck_economy::NearbyPlace>> {
-    marriage_reach(scenario, 3_999)
+    let mut table = marriage_reach(scenario, 3_999);
+    let islands: std::collections::BTreeSet<&str> = scenario
+        .network
+        .as_ref()
+        .map(|network| network.access.iter().map(|a| a.place.as_str()).collect())
+        .unwrap_or_default();
+    let places: BTreeMap<&str, &ck_map::Location> = scenario
+        .locations
+        .iter()
+        .map(|place| (place.id.as_str(), place))
+        .collect();
+    let map = &scenario.map.data;
+    let is_land = |cell: ck_map::Cell| {
+        map.crop.contains(cell) && {
+            let column = i64::from(cell.x) - i64::from(map.crop.origin.x);
+            let row = i64::from(cell.y) - i64::from(map.crop.origin.y);
+            usize::try_from(row * i64::from(map.crop.width) + column)
+                .ok()
+                .and_then(|index| map.cells.get(index))
+                .is_some_and(|surface| matches!(surface, ck_map::Surface::Land { .. }))
+        }
+    };
+    for (id, adjacent) in &mut table {
+        adjacent.retain(|other| {
+            let (Some(first), Some(second)) =
+                (places.get(id.as_str()), places.get(other.id.as_str()))
+            else {
+                return false;
+            };
+            !islands.contains(id.as_str())
+                && !islands.contains(other.id.as_str())
+                && land_joins(
+                    (first.cell, first.position),
+                    (second.cell, second.position),
+                    visit_radius_m,
+                    is_land,
+                )
+        });
+    }
+    table
+}
+
+/// Whether a chain of land cells joins two places inside their two visiting radii (CK-492 rule 1): cells that are not sea or lake, each
+/// sharing a side with the next (a corner does not join), from the cell holding one place's centre to the cell holding the other's,
+/// every cell with its centre within `radius_m` of one place's authored point or the other's. A river is not water here.
+fn land_joins(
+    first: (ck_map::Cell, ck_map::FixedPoint),
+    second: (ck_map::Cell, ck_map::FixedPoint),
+    radius_m: u64,
+    is_land: impl Fn(ck_map::Cell) -> bool,
+) -> bool {
+    let half = ck_map::FIXED_PER_CELL / 2;
+    let centre = |cell: ck_map::Cell| {
+        Some(ck_map::FixedPoint {
+            x: i32::try_from(i64::from(cell.x) * ck_map::FIXED_PER_CELL + half).ok()?,
+            y: i32::try_from(i64::from(cell.y) * ck_map::FIXED_PER_CELL + half).ok()?,
+        })
+    };
+    let usable = |cell: ck_map::Cell| {
+        is_land(cell)
+            && centre(cell).is_some_and(|point| {
+                [first.1, second.1].into_iter().any(|place| {
+                    ck_map::great_circle_metres(point, place).is_some_and(|m| m <= radius_m)
+                })
+            })
+    };
+    if !usable(first.0) || !usable(second.0) {
+        return false;
+    }
+    let mut seen = std::collections::BTreeSet::from([first.0]);
+    let mut queue = VecDeque::from([first.0]);
+    while let Some(cell) = queue.pop_front() {
+        if cell == second.0 {
+            return true;
+        }
+        for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let next = ck_map::Cell {
+                x: cell.x + dx,
+                y: cell.y + dy,
+            };
+            if usable(next) && seen.insert(next) {
+                queue.push_back(next);
+            }
+        }
+    }
+    false
 }
 
 fn nearby_places_for_locations(
@@ -3143,9 +3425,9 @@ mod nearby_place_tests {
         let directory =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/scenarios/ireland-768");
         let scenario = ck_map::load_scenario(&directory).expect("Ireland scenario loads");
-        let neighbours = super::trade_neighbours(&scenario);
+        let neighbours = super::trade_neighbours(&scenario, 2_000);
         let count: usize = neighbours.values().map(Vec::len).sum();
-        assert_eq!(count, 22, "eleven pairs");
+        assert_eq!(count, 20, "ten pairs");
         for (id, adjacent) in &neighbours {
             for other in adjacent {
                 assert!(other.distance_m < 4_000);
@@ -3158,6 +3440,44 @@ mod nearby_place_tests {
         }
     }
 
+    /// CK-492: of the eleven shipped pairs under 4 km apart, the ten joined by land stay neighbours; Inisfallen, an island place across
+    /// water from the Loch Léin seat, is a neighbour of no place.
+    #[test]
+    fn of_the_eleven_shipped_pairs_only_inisfallen_and_the_loch_lein_seat_are_no_longer_neighbours()
+    {
+        let directory =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/scenarios/ireland-768");
+        let scenario = ck_map::load_scenario(&directory).expect("Ireland scenario loads");
+        let straight = marriage_reach(&scenario, 3_999);
+        let joined = super::trade_neighbours(&scenario, 2_000);
+        let pairs = |table: &BTreeMap<String, Vec<ck_economy::NearbyPlace>>| {
+            table
+                .iter()
+                .flat_map(|(id, near)| near.iter().map(move |other| (id.clone(), other.id.clone())))
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        let (before, after) = (pairs(&straight), pairs(&joined));
+        assert_eq!(before.len(), 22, "eleven pairs under 4 km");
+        let lost: Vec<_> = before.difference(&after).cloned().collect();
+        assert_eq!(
+            lost,
+            [
+                ("inisfallen".to_owned(), "locha_lein".to_owned()),
+                ("locha_lein".to_owned(), "inisfallen".to_owned()),
+            ]
+        );
+        assert!(after.is_subset(&before));
+        for place in ["inisfallen", "locha_lein"] {
+            let distances = |table: &BTreeMap<String, Vec<ck_economy::NearbyPlace>>| {
+                table[place]
+                    .iter()
+                    .filter(|other| !matches!(other.id.as_str(), "inisfallen" | "locha_lein"))
+                    .map(|other| (other.id.clone(), other.distance_m))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(distances(&joined), distances(&straight), "{place}");
+        }
+    }
     #[test]
     fn ireland_island_monasteries_reach_their_ground_distance_neighbours() {
         let directory =
@@ -3291,6 +3611,201 @@ mod nearby_place_tests {
                     .all(|other| other.distance_m <= 200_000 && other.id != *place)
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod neighbour_land_tests {
+    use ck_map::Cell;
+
+    /// A fixture map for the rule of CK-492: rows of text, `.` land, `~` water (sea or lake alike to the rule), at the Ireland latitude
+    /// where a cell is about 555 m on the ground; a place's cell is the `A` or `B`, and its authored point the middle of that cell.
+    struct Grid(Vec<Vec<u8>>);
+
+    impl Grid {
+        fn new(rows: &[&str]) -> Self {
+            Self(rows.iter().map(|row| row.bytes().collect()).collect())
+        }
+
+        fn cell(&self, mark: u8) -> Cell {
+            for (y, row) in self.0.iter().enumerate() {
+                if let Some(x) = row.iter().position(|byte| *byte == mark) {
+                    return Cell {
+                        x: 22_000 + i32::try_from(x).unwrap(),
+                        y: 15_000 + i32::try_from(y).unwrap(),
+                    };
+                }
+            }
+            panic!("no {mark}");
+        }
+
+        fn land(&self, cell: Cell) -> bool {
+            let (x, y) = (cell.x - 22_000, cell.y - 15_000);
+            usize::try_from(y)
+                .ok()
+                .and_then(|y| self.0.get(y))
+                .and_then(|row| usize::try_from(x).ok().and_then(|x| row.get(x)))
+                .is_some_and(|byte| *byte != b'~')
+        }
+
+        fn point(&self, mark: u8) -> (Cell, ck_map::FixedPoint) {
+            let cell = self.cell(mark);
+            let at = |value: i32| value * 32_768 + 16_384;
+            (
+                cell,
+                ck_map::FixedPoint {
+                    x: at(cell.x),
+                    y: at(cell.y),
+                },
+            )
+        }
+
+        fn joined(&self, radius_m: u64) -> bool {
+            let (a, b) = (self.point(b'A'), self.point(b'B'));
+            let forward = super::land_joins(a, b, radius_m, |cell| self.land(cell));
+            assert_eq!(
+                forward,
+                super::land_joins(b, a, radius_m, |cell| self.land(cell)),
+                "the relation is symmetric"
+            );
+            forward
+        }
+    }
+
+    const BAND: &str = ".............";
+
+    /// two places six cells apart (3.3 km) with plain land between them: neighbours.
+    #[test]
+    fn two_places_three_kilometres_apart_with_land_between_inside_the_radii_are_neighbours() {
+        let grid = Grid::new(&[BAND, BAND, "...A......B..", BAND, BAND]);
+        let (a, b) = (grid.point(b'A'), grid.point(b'B'));
+        let metres = ck_map::great_circle_metres(a.1, b.1).unwrap();
+        assert!((3_000..3_500).contains(&metres), "{metres} m");
+        assert!(grid.joined(2_000));
+    }
+
+    /// A lake that fills the gap inside the radii, with land beyond them that joins the two only by a way round: not neighbours.
+    #[test]
+    fn a_lake_filling_the_gap_inside_the_radii_leaves_a_way_round_outside_them_no_join() {
+        // The lake column is as tall as the two circles are at the middle (a radius of 2 km is about four cells; seven rows hold it);
+        // the land above and below it lies outside both circles.
+        let mut rows = vec![BAND.to_owned(); 13];
+        rows[6] = "...A......B..".to_owned();
+        for row in &mut rows[2..11] {
+            row.replace_range(5..8, "~~~");
+        }
+        rows[6].replace_range(5..8, "~~~");
+        let grid = Grid::new(&rows.iter().map(String::as_str).collect::<Vec<_>>());
+        assert!(!grid.joined(2_000), "the way round lies outside the radii");
+        // The same map with a wider reach has the way round inside the circles: joined.
+        assert!(grid.joined(20_000));
+        // And a gap in the lake inside the radii joins them.
+        let mut open = rows.clone();
+        open[6].replace_range(5..8, "...");
+        assert!(Grid::new(&open.iter().map(String::as_str).collect::<Vec<_>>()).joined(2_000));
+    }
+
+    /// Land that touches only at a cell's corner is not a chain: cells must share a side.
+    #[test]
+    fn a_chain_that_touches_only_at_a_corner_does_not_join() {
+        let grid = Grid::new(&[
+            "~~~~~~~~~~~~~",
+            "~A~~~~~~~~~~~",
+            "~~.~~~~~~~~~~",
+            "~~~.~~~~~~~~~",
+            "~~~~.~~~~~~~~",
+            "~~~~~.~~~~~~~",
+            "~~~~~~.~~~~~~",
+            "~~~~~~~B~~~~~",
+        ]);
+        assert!(!grid.joined(5_000));
+        let sided = Grid::new(&[
+            "~~~~~~~~~~~~~",
+            "~A~~~~~~~~~~~",
+            "~..~~~~~~~~~~",
+            "~~..~~~~~~~~~",
+            "~~~..~~~~~~~~",
+            "~~~~..~~~~~~~",
+            "~~~~~..~~~~~~",
+            "~~~~~~.B~~~~~",
+        ]);
+        assert!(sided.joined(5_000));
+    }
+
+    /// A river is a line on the map and not a water cell, so it does not break a chain: rivers drawn across the straight way between
+    /// each shipped pair change nothing, and the fixture's land stays joined.
+    #[test]
+    fn a_river_between_two_places_does_not_stop_them_being_neighbours() {
+        let grid = Grid::new(&[BAND, "...A......B..", BAND]);
+        assert!(grid.joined(2_000));
+        let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/scenarios/ireland-768");
+        let mut scenario = ck_map::load_scenario(&directory).expect("Ireland scenario loads");
+        let before = super::trade_neighbours(&scenario, 2_000);
+        let across = scenario
+            .locations
+            .iter()
+            .flat_map(|a| {
+                scenario
+                    .locations
+                    .iter()
+                    .filter(move |b| a.id < b.id)
+                    .map(move |b| {
+                        let mid = |p: i32, q: i32| {
+                            i32::try_from(i64::from(p).midpoint(i64::from(q))).unwrap()
+                        };
+                        let (x, y) = (
+                            mid(a.position.x, b.position.x),
+                            mid(a.position.y, b.position.y),
+                        );
+                        let reach = 8 * 32_768;
+                        ck_map::RiverLine {
+                            points: vec![
+                                ck_map::FixedPoint {
+                                    x: x - reach,
+                                    y: y + reach,
+                                },
+                                ck_map::FixedPoint {
+                                    x: x + reach,
+                                    y: y - reach,
+                                },
+                            ],
+                        }
+                    })
+            })
+            .collect::<Vec<_>>();
+        assert!(!across.is_empty());
+        scenario.map.rivers.extend(across);
+        assert_eq!(super::trade_neighbours(&scenario, 2_000), before);
+    }
+}
+
+#[cfg(test)]
+mod island_neighbour_tests {
+    use super::trade_neighbours;
+    use std::path::Path;
+
+    /// CK-492 rule 1: a place with an access entry (offshore at all tides or at high tide) is no neighbour, even where the map shows its
+    /// cell sharing a side with the shore's. Inisfallen's cell does share a side with the shore's (an owner edit made it so): with its
+    /// entry taken away the pair is a neighbour pair again, so the access entry is what separates it.
+    #[test]
+    fn a_place_with_an_access_entry_is_no_neighbour_though_its_cell_shares_a_side_with_the_shore() {
+        let directory =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/scenarios/ireland-768");
+        let mut scenario = ck_map::load_scenario(&directory).expect("Ireland scenario loads");
+        let has = |table: &std::collections::BTreeMap<String, Vec<ck_economy::NearbyPlace>>| {
+            table["inisfallen"]
+                .iter()
+                .any(|other| other.id == "locha_lein")
+        };
+        assert!(!has(&trade_neighbours(&scenario, 2_000)));
+        let network = scenario.network.as_mut().expect("the network");
+        assert!(network.access.iter().any(|a| a.place == "inisfallen"));
+        network.access.retain(|a| a.place != "inisfallen");
+        assert!(
+            has(&trade_neighbours(&scenario, 2_000)),
+            "without the entry the map alone joins them"
+        );
     }
 }
 
@@ -6738,6 +7253,58 @@ mod stretch_save_tests {
         );
     }
 
+    #[test]
+    fn ck490_quickload_replaces_the_cached_storage_and_follows_each_day() {
+        let dir = crate::testing::Dir::new();
+        let mut unbroken = shipped_start(&dir.0, None);
+        // Prime the two pass caches before saving and before loading into the running core.
+        for _ in 0..48 {
+            assert!(unbroken.simulation.step().unwrap().is_empty());
+        }
+        let save_path = super::super::saves::quicksave_path(&dir.0.join("saves"));
+        save_with(
+            &unbroken,
+            &save_path,
+            unbroken.simulation.state().stretches.clone(),
+        );
+        let mut old = shipped_start(&dir.0, None);
+        for _ in 0..24 {
+            assert!(old.simulation.step().unwrap().is_empty());
+        }
+        let handle = old.characters_io.clone();
+        let old_path = handle.lock().unwrap().clone().unwrap();
+        let mut playing = test_core_running(
+            old,
+            dir.0.join("saves"),
+            Outputs {
+                log: Box::new(|_, _| {}),
+                publish: Box::new(|_| {}),
+                fail: Box::new(|error| panic!("{error}")),
+            },
+        );
+        playing.dispatch(Message::Control(Control::Quickload), Duration::ZERO);
+        let restored_path = handle.lock().unwrap().clone().unwrap();
+        assert_ne!(old_path, restored_path, "quickload replaces storage");
+        for day in 1..=3 {
+            for _ in 0..24 {
+                assert!(unbroken.simulation.step().unwrap().is_empty());
+                playing.step_for_tests();
+            }
+            assert_eq!(
+                ck_sim::Canonical::to_bytes(playing.state()).unwrap(),
+                ck_sim::Canonical::to_bytes(unbroken.simulation.state()).unwrap(),
+                "state on day {day} after loading"
+            );
+            for name in ["ARCH", "LOGS"] {
+                assert_eq!(
+                    fs::read(restored_path.join(name)).unwrap(),
+                    fs::read(unbroken.storage.path.join(name)).unwrap(),
+                    "{name} on day {day} after loading"
+                );
+            }
+        }
+    }
+
     /// Empty herds with a milker ready and spare sea levels, so a profitable herding move can introduce founders.
     #[expect(
         clippy::too_many_lines,
@@ -8187,3 +8754,7 @@ mod switch_replay_tests {
         assert_eq!(branches.len(), 3);
     }
 }
+
+#[cfg(test)]
+#[path = "setup_archive_cache_tests.rs"]
+mod archive_cache_tests;

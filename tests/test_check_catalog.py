@@ -2699,6 +2699,12 @@ GUARDS: tuple[Guard, ...] = (
         "rust.app",
         ("assets/game/travel.toml", "assets/scenarios/ireland-768/"),
     ),
+    # CK-490: the archive failure witness loads the shipped character rules.
+    Guard(
+        "apps/codekarl/src/game/setup_archive_cache_tests.rs",
+        "rust.app",
+        ("assets/game/economy.toml",),
+    ),
     Guard(
         "apps/codekarl/tests/travel_scale.rs",
         "travel.scale",
