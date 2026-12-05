@@ -239,7 +239,12 @@ class SingleSubmissionTiming(TypedDict):
     log_sha256: str
     slowest_step: str
     slowest_seconds: float
-    margin: float
+    bound: NotRequired[
+        float
+    ]  # CK-516: the fixed single-submission bound in seconds; every record from then on
+    margin: NotRequired[
+        float
+    ]  # watchdog / slowest_seconds, the form before CK-516; never together with `bound`
 
 
 class SingleSubmissionIntegration(TypedDict):
@@ -352,7 +357,12 @@ def _integration(integration: JsonObject, where: str) -> None:
     _text(timing, "log_sha256", f"{where}: timing")
     _text(timing, "slowest_step", f"{where}: timing")
     _number(timing, "slowest_seconds", f"{where}: timing")
-    _number(timing, "margin", f"{where}: timing")
+    # Two forms, each read as itself: the bound of CK-516, or the margin ratio the records before it carry.
+    if ("bound" in timing) == ("margin" in timing):
+        raise _missing(
+            f"{where}: timing", "bound", "or `margin` (not both, not neither) must be a number"
+        )
+    _number(timing, "bound" if "bound" in timing else "margin", f"{where}: timing")
 
 
 def load_pointer(raw: object, where: str) -> PointerRecord:

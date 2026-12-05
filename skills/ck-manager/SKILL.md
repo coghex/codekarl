@@ -44,8 +44,8 @@ When authorized to dispatch:
    receipts. Changed specs or membership invalidate affected approvals.
 5. Run `ck batch prepare` for one frozen combined CI pass, then `ck batch status BID`.
    When `publication_basis` is `single-submission` (one member whose candidate
-   equals its reviewed capture, AI submission review, CI timing within the
-   watchdog margin), run `ck batch publish` directly: no separate integration
+   equals its reviewed capture, AI submission review, no CI step over
+   270 s), run `ck batch publish` directly: no separate integration
    review is needed and the pointer records the basis. Otherwise
    (`integration-review`; the reason is shown) obtain integration review on the
    validated record first, then run `ck batch publish`. Publication

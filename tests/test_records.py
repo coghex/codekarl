@@ -62,9 +62,18 @@ def single_integration() -> JsonObject:
             "log_sha256": SHA,
             "slowest_step": "unittest-check",
             "slowest_seconds": 96.0,
-            "margin": 28.125,
+            "bound": 270.0,
         },
     }
+
+
+def historical_timing_integration() -> JsonObject:
+    """The single-submission integration as it was written before CK-516: the margin ratio, not the bound."""
+    integration = single_integration()
+    timing = cast("JsonObject", integration["timing"])
+    del timing["bound"]
+    timing["margin"] = 28.125
+    return integration
 
 
 def accepted_pointer() -> records.AcceptedPointer:
@@ -228,11 +237,33 @@ class Pointers(LoaderCase):
             damaged["integration"] = single_integration()
             del cast("JsonObject", damaged["integration"])[key]
             self.rejects(records.load_pointer, damaged, "p", key)
-        for key, wrong in (("slowest_seconds", "96"), ("margin", None), ("log_sha256", 3)):
+        for key, wrong in (("slowest_seconds", "96"), ("bound", None), ("log_sha256", 3)):
             damaged = pointer_v2()
             damaged["integration"] = single_integration()
             cast("JsonObject", cast("JsonObject", damaged["integration"])["timing"])[key] = wrong
             self.rejects(records.load_pointer, damaged, "p", key)
+
+    def test_01b_the_timing_of_ck516_and_the_margin_before_it_are_each_read_as_themselves(
+        self,
+    ) -> None:
+        new_form = pointer_v2()
+        new_form["integration"] = single_integration()
+        self.accepts(records.load_pointer, new_form, "the bound of CK-516")
+        old_form = pointer_v2()
+        old_form["integration"] = historical_timing_integration()
+        self.accepts(records.load_pointer, old_form, "the historical margin ratio")
+        both = pointer_v2()
+        both["integration"] = historical_timing_integration()
+        cast("JsonObject", cast("JsonObject", both["integration"])["timing"])["bound"] = 270.0
+        self.rejects(records.load_pointer, both, "p", "bound")
+        neither = pointer_v2()
+        neither["integration"] = single_integration()
+        del cast("JsonObject", cast("JsonObject", neither["integration"])["timing"])["bound"]
+        self.rejects(records.load_pointer, neither, "p", "bound")
+        wrong = pointer_v2()
+        wrong["integration"] = historical_timing_integration()
+        cast("JsonObject", cast("JsonObject", wrong["integration"])["timing"])["margin"] = "28"
+        self.rejects(records.load_pointer, wrong, "p", "margin")
 
     def test_02_schema_one_and_the_unversioned_form(self) -> None:
         legacy = pointer_v2()

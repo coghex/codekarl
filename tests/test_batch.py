@@ -2612,7 +2612,8 @@ class BatchGateSpecification(unittest.TestCase):
         self.assertEqual(integration["receipts"], [])
         self.assertEqual(integration["timing"]["slowest_step"], "unittest-check")
         self.assertEqual(integration["timing"]["slowest_seconds"], 96.0)
-        self.assertEqual(integration["timing"]["margin"], 2700 / 96.0)
+        self.assertEqual(integration["timing"]["bound"], 270.0)
+        self.assertNotIn("margin", integration["timing"])
         self.assertEqual(integration["timing"]["log_sha256"], self.validated(bid)["ci_log_sha256"])
         self.assertIn("solo", written["submissions"])
         published = json.loads((directory / "published.json").read_bytes())
@@ -2814,10 +2815,10 @@ class BatchGateSpecification(unittest.TestCase):
         published = json.loads((batch.batch_path(self.hub, bid) / "published.json").read_bytes())
         self.assertEqual(published["basis"], "single-submission")
 
-    def test_single_11_a_step_over_a_tenth_of_the_watchdog_needs_a_review(self) -> None:
+    def test_single_11_a_step_over_270_seconds_needs_a_review(self) -> None:
         manager, bid = self.single_batch("slow", self.timed({"fmt": 1.0, "clippy": 300.0}))
         self.assertEqual(manager.status(bid)["publication_basis"], "integration-review")
-        self.refused_single(manager, bid, "step clippy took 300 s.*margin 9.00x")
+        self.refused_single(manager, bid, "step clippy took 300 s, over the 270 s bound")
 
     def test_single_12_a_log_without_a_header_or_a_step_timing_needs_a_review(self) -> None:
         listed = "check: recipe full; watchdog 2700 s; steps fmt,ghost"
@@ -2905,14 +2906,14 @@ class BatchGateSpecification(unittest.TestCase):
                 ["check: recipe full; watchdog 2700 s; steps fmt,test,", *took, full],
                 "not a full or planned run of distinct, non-empty steps",
             ),
-            "infinite-margin": (
+            "infinite-watchdog": (
                 [
-                    f"check: recipe full; watchdog 1{'0' * 308} s; steps fmt,test",
+                    f"check: recipe full; watchdog 1{'0' * 309} s; steps fmt,test",
                     "check: step fmt took 0.0 s",
-                    f"check: step test took 0.{'0' * 307}1 s",
+                    "check: step test took 0.1 s",
                     full,
                 ],
-                "margin for step test is not a finite number",
+                "watchdog is not a finite positive number",
             ),
             "summary-with-a-trailing-space": (
                 [head, *took, full, "check full: test FAILED => FAIL "],
@@ -3075,31 +3076,38 @@ class BatchGateSpecification(unittest.TestCase):
             manager.publish(bid)
         self.retire(manager, bid, "unbound")
 
-    def test_single_14_the_watchdog_comes_from_the_run_header_not_the_controller(self) -> None:
-        manager, bid = self.single_batch("short", self.timed(watchdog=600))  # 96 s x 10 > 600 s
-        self.refused_single(manager, bid, "step unittest-check took 96 s")
-        self.retire(manager, bid, "short")
-        # 500 s x 10 is over the accepted controller's 2700 s, within the run's own 99999 s.
+    def test_single_14_the_bound_does_not_follow_the_watchdog_the_header_prints(self) -> None:
+        """CK-516: a header with a short or a long watchdog moves nothing; the bound is 270 s whatever the run printed."""
+        manager, bid = self.single_batch(
+            "short", self.timed(watchdog=600)
+        )  # 96 s: a tenth of 600 s was 60 s
+        manager.publish(bid)
+        written = json.loads((self.hub / ".pipeline/accepted-v2.json").read_bytes())
+        self.assertEqual(written["integration"]["timing"]["bound"], 270.0)
+        # 500 s is within a tenth of the run's own 99999 s watchdog and still over the bound.
         long = self.timed({"fmt": 1.0, "slow": 500.0}, watchdog=99999)
         manager, bid = self.single_batch("long", long)
-        manager.publish(bid)
-        written = json.loads((self.hub / ".pipeline/accepted-v2.json").read_bytes())
-        self.assertEqual(written["integration"]["timing"]["slowest_step"], "slow")
+        self.refused_single(manager, bid, "step slow took 500 s, over the 270 s bound")
+        self.retire(manager, bid, "long")
 
-    def test_single_15_the_margin_is_a_tenth_of_the_routine_watchdog(self) -> None:
-        """CK-514: with the 900 s routine watchdog a step may take 90 s in a single-submission batch; one second more needs an integration
-        review. The owner-only groups' own limit is not in the run header, so it moves nothing here."""
-        manager, bid = self.single_batch(
-            "edge", self.timed({"fmt": 1.0, "slow": 90.0}, watchdog=900)
-        )
-        manager.publish(bid)
-        written = json.loads((self.hub / ".pipeline/accepted-v2.json").read_bytes())
-        self.assertEqual(written["integration"]["timing"]["margin"], 10.0)
-        manager, bid = self.single_batch(
-            "over", self.timed({"fmt": 1.0, "slow": 91.0}, watchdog=900)
-        )
-        self.refused_single(manager, bid, "step slow took 91 s")
-        self.retire(manager, bid, "over")
+    def test_single_15_the_bound_is_270_seconds_at_the_logs_precision(self) -> None:
+        """CK-516: 270.0 s publishes and 270.1 s needs an integration review, under the 900 s routine watchdog header and under
+        another valid header (2,700 s), with the same result. The owner-only groups' limit is not in the run header."""
+        for watchdog in (900, 2700):
+            manager, bid = self.single_batch(
+                f"edge-{watchdog}", self.timed({"fmt": 1.0, "slow": 270.0}, watchdog=watchdog)
+            )
+            manager.publish(bid)
+            written = json.loads((self.hub / ".pipeline/accepted-v2.json").read_bytes())
+            timing = written["integration"]["timing"]
+            self.assertEqual((timing["slowest_seconds"], timing["bound"]), (270.0, 270.0))
+            self.assertNotIn("margin", timing)
+            manager, bid = self.single_batch(
+                f"over-{watchdog}", self.timed({"fmt": 1.0, "slow": 270.1}, watchdog=watchdog)
+            )
+            self.assertEqual(manager.status(bid)["publication_basis"], "integration-review")
+            self.refused_single(manager, bid, "step slow took 270.1 s, over the 270 s bound")
+            self.retire(manager, bid, f"over-{watchdog}")
 
     # CK-152: the owner's optional post-publish hook, started once per command that advanced the pointer.
 
