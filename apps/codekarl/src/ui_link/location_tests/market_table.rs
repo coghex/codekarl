@@ -36,11 +36,12 @@ fn the_time_bar_and_location_tab_split_terms_numbers_and_ordinary_punctuation() 
     assert!(tint_line(&recorded, "80", "#5fb35a", "80"), "{recorded:?}");
     assert!(tint_line(&recorded, "/100", "#ece3cb", "/"), "{recorded:?}");
     assert!(
-        tint_line(&recorded, "215 ", "#5fb35a", "215"),
-        "{recorded:?}"
-    );
-    assert!(
-        tint_line(&recorded, "food days", "#92ddea", "food days"),
+        tint_line(
+            &recorded,
+            "food for the year",
+            "#92ddea",
+            "food for the year"
+        ),
         "{recorded:?}"
     );
     assert!(

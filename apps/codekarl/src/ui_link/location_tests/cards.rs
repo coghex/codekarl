@@ -351,69 +351,48 @@ fn pop_cards_render_mockup_text_positions_and_mood() {
     for (x, y, value) in [
         (34, 6, "peasant"),
         (34, 28, "ulaid · christianity"),
-        (10, 50, "food"),
-        (146, 50, "74d"),
-        (210, 50, "job"),
-        (10, 74, "needs"),
-        (146, 74, "mood"),
-        (202, 74, "+12"),
-        (10, 96, "housing"),
-        (94, 96, "380 + 32"),
-        (210, 96, "crowd"),
-        (270, 96, "95%"),
+        (10, 66, "needs"),
+        (10, 88, "job"),
+        (146, 88, "mood"),
+        (202, 88, "+12"),
+        (202, 216, "-3"),
     ] {
-        assert!(
-            card_text_at(&recorded, x, y, value),
-            "{value} at ({x},{y}): {recorded:?}"
-        );
+        assert!(card_text_at(&recorded, x, y, value), "{value} at ({x},{y})");
     }
-    assert!(card_text_at(&recorded, 270, 224, "—"));
     for (colour, value) in [
         ("#92ddea", "peasant"),
         ("#92ddea", "ulaid"),
         ("#92ddea", "christianity"),
-        ("#92ddea", "food"),
+        ("#92ddea", "needs"),
         ("#5fb35a", "12"),
         ("#5fb35a", "3"),
         ("#ece3cb", "+"),
         ("#ece3cb", "-"),
         ("#9a927e", " · "),
-        ("#9a927e", "w "),
     ] {
-        assert!(
-            card_run(&recorded, colour, value),
-            "{value:?} in {colour}: {recorded:?}"
-        );
+        assert!(card_run(&recorded, colour, value), "{value:?} in {colour}");
     }
-    assert!(recorded.iter().any(|line| line.contains("108w 72d ^")));
+    assert!(card_text_at(&recorded, 526, 6, "180 ^"));
 }
 
 #[test]
 fn pop_card_bars_cover_ratios_clamps_and_empty_jobs() {
     let recorded = notes(&cards_rendered_fixture());
-    for (x, y, width) in [(58, 60, 48), (246, 60, 70), (70, 84, 20), (94, 84, 12)] {
+    for (x, y, width) in [(70, 76, 162), (236, 76, 100), (402, 76, 12), (50, 98, 70)] {
         assert!(
             card_quad_at(&recorded, x, y, width, "#ece3cb"),
-            "fill at ({x},{y}) width {width}: {recorded:?}"
+            "fill at ({x},{y}) width {width}"
         );
     }
     assert!(
-        card_quad_at(&recorded, 58, 188, 80, "#ece3cb"),
-        "300 days clamps to 40px"
+        card_quad_at(&recorded, 70, 204, 162, "#ece3cb"),
+        "necessities clamp to the track"
     );
     assert!(
-        card_quad_at(&recorded, 70, 212, 20, "#ece3cb"),
-        "1200 needs clamps to 10px"
+        card_quad_at(&recorded, 50, 226, 80, "#3a3326"),
+        "zero workers leave the job track empty"
     );
-    assert!(
-        card_quad_at(&recorded, 246, 188, 80, "#3a3326"),
-        "zero workers leaves only the job track"
-    );
-    assert!(
-        !card_quad_at(&recorded, 246, 188, 0, "#ece3cb"),
-        "zero job emits no fill quad"
-    );
-    assert!(card_text_at(&recorded, 146, 178, "300d"));
+    assert!(!card_quad_at(&recorded, 50, 226, 0, "#ece3cb"));
 }
 
 #[test]
@@ -765,8 +744,8 @@ fn an_overflowing_card_stack_draws_its_frame_and_right_aligned_numbers_5_pixels_
     // narrower: the frame, and the numbers aligned to the right edge. What is aligned to the left stays.
     assert_eq!(frame_width(&over), frame_width(&fits) - 10, "{over:?}");
     assert_eq!(
-        text_x(&over, "180"),
-        text_x(&fits, "180") - 10,
+        text_x(&over, "180 ^"),
+        text_x(&fits, "180 ^") - 10,
         "the size, right-aligned"
     );
     assert_eq!(

@@ -125,7 +125,7 @@ panel = Panel.new{view={width=800,height=600},top=function() return 0 end,on_clo
 data = {home='home', destination='away', trader='peasant', phase='outbound', pace_pm=1000, limiter='walkers', water=false,
  people={{pop=0,kind='peasant',count=1,own=false,roles={{role='walker',amount=1}},paid={{id='oats',amount=2},{id='fish',amount=1}}}},
  drovers=0,walkers=1,vehicles={},cargo={{id='sheep',amount=2,weight_g=70000,animal=true}}, supplies={},wanted={},
- load_g=0,load_ml=0,capacity_g=0,capacity_ml=0,travelled=0,total=0,arrives_text='—',trades_text='—',food_days=0,now=0,left=0}
+ load_g=0,load_ml=0,capacity_g=0,capacity_ml=0,travelled=0,total=0,arrives_text='—',trades_text='—',food_kcal=0,now=0,left=0}
 panel:open('1','1',data)
 ",
         &[
@@ -202,7 +202,7 @@ data = {home='home', destination='away', trader='peasant', phase='outbound', pac
  drovers=0,walkers=0,vehicles={{number='7',kind='ox_cart',owner='peasant',materials={{id='hardwood',amount=4}},
  crew=1,full_crew=2,crew_fewest=1,build_hours=8,build_hands=2,land_pace_pm=800,water_profile=false,wear='1 hardwood per 30 days',load_g=0,load_ml=0,
  capacity_g=500000,capacity_ml=1500000,carrier=false}},cargo={},supplies={},wanted={},load_g=0,load_ml=0,
- capacity_g=500000,capacity_ml=1500000,travelled=1,total=5,arrives_text='date',trades_text='date',food_days=2,now=1,left=0}
+ capacity_g=500000,capacity_ml=1500000,travelled=1,total=5,arrives_text='date',trades_text='date',food_kcal=2,now=1,left=0}
 panel:open('1','1',data)
 ",
         &[r"
@@ -261,7 +261,7 @@ free_vehicle.free=true; free_vehicle.expedition=false
 local trip={id='1',icon='hand_cart',position={100,100},past={},ahead={},panel={home='home',destination='away',trader='peasant',trader_slot=0,
  phase='outbound',pace_pm=1000,limiter='walkers',water=false,people={},drovers=0,walkers=0,
  vehicles={vehicle},cargo={},supplies={},wanted={},load_g=0,load_ml=0,capacity_g=0,capacity_ml=0,
- travelled=0,total=1,arrives_text='date',trades_text='date',food_days=0,now=0,left=0}}
+ travelled=0,total=1,arrives_text='date',trades_text='date',food_kcal=0,now=0,left=0}}
 local data={world='1',tick=1,shown=true,trips={trip}}
 expedition_layer.selected='1'; expedition_update(data); expedition_panel:open_vehicle('7')
 local refreshes=0
@@ -296,7 +296,7 @@ data = {world='1',shown=true,tick=1,trips={{id='1',icon='on_foot',position={100,
  home='home',destination='away',trader='peasant',phase='outbound',pace_pm=1000,limiter='walkers',water=false,
  people={{pop=0,kind='peasant',count=1,own=true,roles={{role='walker',amount=1}},paid={}}},drovers=0,walkers=1,
  vehicles={},cargo={},supplies={},wanted={},load_g=0,load_ml=0,capacity_g=25000,capacity_ml=50000,
- travelled=1,total=5,arrives_text='date',trades_text='date',food_days=1,now=1,left=0}}}}
+ travelled=1,total=5,arrives_text='date',trades_text='date',food_kcal=1,now=1,left=0}}}}
 local old = require('lib.window').new{kind='place',content_width=200,content_height=200}
 location_panel.window = old
 expedition_layer.selected='1'; expedition_update(data)
@@ -341,7 +341,7 @@ window.on_opened(function()
       vehicles={{number='7',kind='hand_cart',owner='peasant',materials=false,free=false,expedition='1',carrier=false,
         crew=1,full_crew=1,crew_fewest=1,build_hours=4,build_hands=1,land_pace_pm=1000,water_profile=false,wear='1 hardwood',
         load_g=0,load_ml=0,capacity_g=150000,capacity_ml=500000}},cargo={},supplies={},wanted={},
-      load_g=0,load_ml=0,capacity_g=0,capacity_ml=0,travelled=0,total=1,arrives_text='date',trades_text='date',food_days=0,now=0,left=0}}
+      load_g=0,load_ml=0,capacity_g=0,capacity_ml=0,travelled=0,total=1,arrives_text='date',trades_text='date',food_kcal=0,now=0,left=0}}
     expedition_layer.selected='1'; expedition_update({world='1',tick=1,shown=true,trips={trip}})
     overlay=require('lib.window').new{title='other',content_width=200,content_height=200}
   elseif stage == 2 then

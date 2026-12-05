@@ -96,26 +96,79 @@ fn rounded(numerator: i128, denominator: i128) -> Option<i128> {
     }
 }
 
-/// Weight in millionths of genetic baseline, without a remainder carry.
+/// Minimum body weight in saved grams, rounded upward from BMI and height in thousandths of a centimetre.
+#[must_use]
+pub fn minimum_grams(minimum_bmi: u16, height_milli_cm: i64) -> Option<i64> {
+    if minimum_bmi == 0 || height_milli_cm <= 0 {
+        return None;
+    }
+    let height = i128::from(height_milli_cm);
+    let numerator = i128::from(minimum_bmi)
+        .checked_mul(height)?
+        .checked_mul(height)?;
+    i64::try_from(numerator.checked_add(9_999_999)? / 10_000_000).ok()
+}
+
+/// Minimum weight as whole billionths of baseline, rounded upward.
+#[must_use]
+pub fn minimum_ratio(
+    minimum_bmi: u16,
+    height_milli_cm: i64,
+    baseline_kg_milli: i64,
+) -> Option<i64> {
+    if minimum_bmi == 0 || height_milli_cm <= 0 || baseline_kg_milli <= 0 {
+        return None;
+    }
+    let height = i128::from(height_milli_cm);
+    let numerator = i128::from(minimum_bmi)
+        .checked_mul(height)?
+        .checked_mul(height)?
+        .checked_mul(100)?;
+    let denominator = i128::from(baseline_kg_milli);
+    i64::try_from(numerator.checked_add(denominator - 1)? / denominator).ok()
+}
+
+/// Weight in whole billionths of the genetic baseline.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Weight(i64);
 
 impl Default for Weight {
     fn default() -> Self {
-        Self(1_000_000)
+        Self(1_000_000_000)
     }
 }
 
 impl Weight {
     /// Construct from millionths of baseline; no floor is imposed.
     #[must_use]
-    pub const fn new(value: i64) -> Self {
-        Self(value)
+    pub fn new(value: i64) -> Self {
+        Self(value.saturating_mul(1000))
     }
 
-    /// The baseline-relative value in millionths.
+    /// Construct from baseline-relative millionths, rounded to the nearest billionth.
+    #[must_use]
+    pub fn from_exact(value: BigRational) -> Option<Self> {
+        let units = (value * BigRational::from_integer(1000.into()))
+            .round()
+            .to_integer();
+        Some(Self(i64::try_from(units).ok()?))
+    }
+
+    /// Baseline-relative millionths, rounded down for legacy readers.
     #[must_use]
     pub const fn value(&self) -> i64 {
+        self.0.div_euclid(1000)
+    }
+
+    /// Baseline-relative millionths with the saved billionth precision.
+    #[must_use]
+    pub fn exact_value(&self) -> BigRational {
+        BigRational::new(self.0.into(), 1000.into())
+    }
+
+    /// Stored billionths of the baseline.
+    #[must_use]
+    pub const fn billionths(&self) -> i64 {
         self.0
     }
 
@@ -126,7 +179,7 @@ impl Weight {
         }
         let short = i128::from(1000 - necessities_pm);
         let target = 1_000_000_i128 + i128::from(luxuries_pm) * i128::from(rules.luxury_target_pm);
-        let weight = i128::from(self.0);
+        let weight = i128::from(self.value());
         let next = if short > 0 {
             let Some((loss_numerator, loss_denominator)) = curve(&rules.loss, short, 1) else {
                 return false;
@@ -149,7 +202,57 @@ impl Weight {
         let Ok(next) = i64::try_from(next) else {
             return false;
         };
-        self.0 = next;
+        self.0 = match next.checked_mul(1000) {
+            Some(value) => value,
+            None => return false,
+        };
+        true
+    }
+
+    /// Apply an exact energy balance to this person's baseline-relative weight.
+    /// The saved fractional carry makes repeated small changes independent of rounding.
+    pub fn energy_day(
+        &mut self,
+        rules: &crate::food_energy::FoodEnergyRules,
+        intake: &BigRational,
+        burn: &BigRational,
+        baseline_kg: &BigRational,
+    ) -> bool {
+        self.energy_day_with_floor(rules, intake, burn, baseline_kg, i64::MIN)
+    }
+
+    /// Apply a balance while a floor stops losses without raising a lighter weight.
+    pub fn energy_day_with_floor(
+        &mut self,
+        rules: &crate::food_energy::FoodEnergyRules,
+        intake: &BigRational,
+        burn: &BigRational,
+        baseline_kg: &BigRational,
+        floor: i64,
+    ) -> bool {
+        if baseline_kg <= &BigRational::from_integer(0.into())
+            || intake < &BigRational::from_integer(0.into())
+            || burn < &BigRational::from_integer(0.into())
+        {
+            return false;
+        }
+        let Some(change) = crate::food_energy::weight_change(rules, intake, burn) else {
+            return false;
+        };
+        let delta = (change * BigRational::from_integer(1_000_000_000.into()) / baseline_kg)
+            .round()
+            .to_integer();
+        let Ok(delta) = i64::try_from(delta) else {
+            return false;
+        };
+        let Some(next) = self.0.checked_add(delta) else {
+            return false;
+        };
+        self.0 = if delta < 0 {
+            next.max(floor.min(self.0))
+        } else {
+            next
+        };
         true
     }
 
@@ -164,7 +267,7 @@ impl Weight {
         if !rules.valid() {
             return None;
         }
-        let (numerator, denominator) = curve(&rules.starvation, i128::from(self.0), 1000)?;
+        let (numerator, denominator) = curve(&rules.starvation, i128::from(self.0), 1_000_000)?;
         let base = BigRational::new(numerator.into(), denominator.into());
         let index = match stage {
             Stage::Infant => 0,
@@ -192,19 +295,20 @@ impl Weight {
         let Some(total) = existing.checked_add(count).filter(|&total| total > 0) else {
             return false;
         };
-        let Some(sum) = i128::from(self.0)
+        let Some(numerator) = i128::from(self.0)
             .checked_mul(i128::from(existing))
-            .and_then(|sum| {
+            .and_then(|a| {
                 i128::from(incoming.0)
                     .checked_mul(i128::from(count))
-                    .and_then(|part| sum.checked_add(part))
+                    .and_then(|b| a.checked_add(b))
             })
         else {
             return false;
         };
-        let Some(mean) =
-            rounded(sum, i128::from(total)).and_then(|value| i64::try_from(value).ok())
-        else {
+        let Some(mean) = rounded(numerator, i128::from(total)) else {
+            return false;
+        };
+        let Ok(mean) = i64::try_from(mean) else {
             return false;
         };
         self.0 = mean;
@@ -273,6 +377,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn r8_quarter_kcal_changes_each_day_and_roundtrips() {
+        use ck_sim::Canonical;
+        let rules = crate::food_energy::FoodEnergyRules::default();
+        let burn = BigRational::from_integer(2000.into());
+        let surplus = BigRational::new(8001.into(), 4.into());
+        let deficit = BigRational::new(7999.into(), 4.into());
+        let kg = BigRational::from_integer(68.into());
+        let mut gain = Weight::default();
+        let mut loss = Weight::default();
+        for day in 0..10 {
+            let before = gain.billionths();
+            assert!(gain.energy_day(&rules, &surplus, &burn, &kg));
+            assert_eq!(gain.billionths() - before, 354);
+            let before = loss.billionths();
+            assert!(loss.energy_day(&rules, &deficit, &burn, &kg));
+            assert_eq!(loss.billionths() - before, -477);
+            if day == 4 {
+                let mut bytes = Vec::new();
+                gain.encode(&mut bytes).unwrap();
+                gain = Weight::decode(&mut Reader::new(&bytes)).unwrap();
+            }
+        }
+        assert_eq!(gain.billionths(), 1_000_003_540);
+    }
+
+    #[test]
     fn daily_weight_follows_piecewise_shortfall_and_recovery() {
         let mut value = Weight::default();
         for _ in 0..30 {
@@ -321,6 +451,58 @@ mod tests {
                 .unwrap(),
             BigRational::from_integer(12_000.into())
         );
+    }
+
+    #[test]
+    fn r11_floor_stops_losses_without_lifting_and_survives_reload() {
+        let rules = crate::food_energy::FoodEnergyRules::default();
+        let q = |n: i64| BigRational::from_integer(n.into());
+        let floor = minimum_ratio(rules.minimum_bmi, 170_000, 68_000).unwrap();
+        assert_eq!(floor, 510_000_000);
+        assert_eq!(minimum_grams(rules.minimum_bmi, 170_000), Some(34_680));
+        let mut weight = Weight::default();
+        for day in 0..150 {
+            assert!(weight.energy_day_with_floor(&rules, &q(0), &q(4000), &q(68), floor));
+            if day == 100 {
+                let mut bytes = Vec::new();
+                weight.encode(&mut bytes).unwrap();
+                weight = Weight::decode(&mut Reader::new(&bytes)).unwrap();
+            }
+        }
+        assert_eq!(weight.billionths(), floor);
+        assert_eq!(
+            weight.starvation_pm(&WeightRules::default(), Sex::Woman, Stage::Adult),
+            Some(q(6000))
+        );
+        let raised_floor = minimum_ratio(rules.minimum_bmi, 180_000, 68_000).unwrap();
+        assert!(weight.energy_day_with_floor(&rules, &q(0), &q(4000), &q(68), raised_floor));
+        assert_eq!(weight.billionths(), floor);
+        assert!(weight.energy_day_with_floor(&rules, &q(4001), &q(4000), &q(68), raised_floor));
+        assert!(weight.billionths() > floor);
+        assert_eq!(minimum_ratio(12, 158_000, 68_000), Some(440_541_177));
+        assert_eq!(minimum_grams(12, 175_000), Some(36_750));
+    }
+
+    #[test]
+    fn energy_balance_carries_exactly_through_save_and_mixing() {
+        let rules = crate::food_energy::FoodEnergyRules::default();
+        let number = |n: i64| BigRational::from_integer(n.into());
+        let mut uninterrupted = Weight::default();
+        let mut reloaded = Weight::default();
+        for day in 0..84 {
+            assert!(uninterrupted.energy_day(&rules, &number(3440), &number(2400), &number(70)));
+            assert!(reloaded.energy_day(&rules, &number(3440), &number(2400), &number(70)));
+            if day == 41 {
+                let mut bytes = Vec::new();
+                reloaded.encode(&mut bytes).unwrap();
+                reloaded = Weight::decode(&mut Reader::new(&bytes)).unwrap();
+            }
+        }
+        assert_eq!(uninterrupted, reloaded);
+        assert_eq!(uninterrupted.billionths(), 1_119_999_964);
+        let mut empty = Weight::default();
+        assert!(empty.mix(0, &uninterrupted, 10));
+        assert_eq!(empty, uninterrupted);
     }
 
     #[test]

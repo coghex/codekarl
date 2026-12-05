@@ -4,10 +4,10 @@
 //! character's parents and siblings (as they stood when the day's birthday pass began) and takes a normal draw of the data's noise.
 //!
 //! **Height.** A character's *base height* is its genetic height plus a woman's offset; its *shown height* is that plus the
-//! nutrition offset, held to the floor once, last. The offset comes from the food of childhood: one sample of the pop's necessities
+//! nutrition offset, held to the floor once, last. The offset comes from the food of childhood: one sample of the pop's food part
 //! at birth (or at creation) and one on each birthday from 1 through 18, kept as a count and a sum.
 //!
-//! **Weight.** A stored shown weight moves an exact twelfth of the way to its target on the 1st of each month.
+//! **Weight.** Each noon uses the cell meal and gluttony-adjusted energy balance, held to the height floor on loss.
 //!
 //! Every shown value is read through [`Character::shown_height`], [`Character::shown_weight`] and [`Character::shown_stat`].
 //!
@@ -18,12 +18,11 @@ use crate::{
     ArchiveSink, Character, CharacterStore, Context, Error, Populations, character_stream,
     events::{EventError, FirstError, LogSink, World, age_years, keep},
     genetics::normal_z,
-    personality::{product, sum},
 };
 use ck_economy::{
     Genetics,
     bigint::Big,
-    genetics::{clamp_attribute, round_div},
+    genetics::clamp_attribute,
     lifecycle::{ADULT_AGE, NutritionRules, UpbringingRules},
     personality::{MANNER_PAIRS, VICE_BOUND, VICE_PAIRS},
 };
@@ -36,8 +35,6 @@ const GLUTTONY_TEMPERANCE: usize = 4;
 const HEIGHT: usize = 0;
 /// Index of weight in a genetic attribute array.
 const WEIGHT: usize = 1;
-/// A month's share of the way to the target weight: a twelfth.
-const MONTHS: i64 = 12;
 
 fn narrow(value: i128) -> Result<i64, Error> {
     i64::try_from(value).map_err(|_| Error::Arithmetic)
@@ -136,37 +133,6 @@ pub fn height_offset(
             denominator.unsigned_abs() * u128::from(ADULT_AGE),
         ))
         .to_i64()
-}
-
-/// The target weight in thousandths of a kilogram: `base x (weight_base + weight_food x necessities / 1000 + weight_rich x luxuries /
-/// 1000) x (1 + weight_gluttony x max(0, -gluttony_temperance))`, exact and rounded once. `gluttony_temperance` is in thousandths.
-///
-/// # Errors
-/// Arithmetic that does not fit.
-pub fn weight_target(
-    rules: &NutritionRules,
-    base: i64,
-    necessities_pm: u16,
-    luxuries_pm: u16,
-    gluttony_temperance: i64,
-) -> Result<i64, Error> {
-    // The food share is over 1e9 (millionths x 1000), the gluttony share over 1e9 (millionths x thousandths of a point).
-    let food = sum(&[
-        product(&[i128::from(rules.weight_base), 1000])?,
-        product(&[i128::from(rules.weight_food), i128::from(necessities_pm)])?,
-        product(&[i128::from(rules.weight_rich), i128::from(luxuries_pm)])?,
-    ])?;
-    let glutton = sum(&[
-        1_000_000_000,
-        product(&[
-            i128::from(rules.weight_gluttony),
-            i128::from(gluttony_temperance.saturating_neg().max(0)),
-        ])?,
-    ])?;
-    narrow(round_div(
-        product(&[i128::from(base), food, glutton])?,
-        1_000_000_000_000_000_000,
-    ))
 }
 
 /// One personality value after a year's upbringing: `old + pull x (household average - old) + spread x z / 1,000,000`, `z` the unrounded
@@ -284,7 +250,7 @@ impl Signed {
 
 impl CharacterStore {
     /// The first sample of a new character's food record and its body (CK-367 §2): its weight starts at its base weight (floored), and
-    /// one sample of its pop's necessities, taken at its age on `ctx.tick`, starts its record, from which its height offset follows.
+    /// one sample of its pop's food part, taken at its age on `ctx.tick`, starts its record, from which its height offset follows.
     /// A pop whose necessities the source cannot give leaves the record empty and the offset 0.
     pub(crate) fn start_body(
         ctx: &Context<'_>,
@@ -295,7 +261,7 @@ impl CharacterStore {
         let birth = character.birth.date().map_err(|_| Error::Event)?;
         let today = ctx.tick.date().map_err(|_| Error::Event)?;
         let age = age_years(birth, today);
-        if let Some(necessities) = populations.necessities_pm(&character.pop) {
+        if let Some(necessities) = populations.food_part_pm(&character.pop) {
             character.life.food_count = 1;
             character.life.food_sum = u64::from(necessities);
             character.life.food_age = age;
@@ -306,6 +272,13 @@ impl CharacterStore {
                 age,
             )?;
         }
+        let floor = ck_economy::weight::minimum_grams(
+            populations.food_energy_rules().minimum_bmi,
+            character.shown_height(ctx.rules),
+        )
+        .ok_or(Error::Arithmetic)?
+        .max(30_000);
+        character.life.weight = character.life.weight.max(floor);
         Ok(())
     }
 
@@ -373,7 +346,7 @@ impl CharacterStore {
         Ok(())
     }
 
-    /// Stage 6b of a birthday (CK-367 §2): on each birthday from 1 through 18 the pop's necessities that day are one more sample of the
+    /// Stage 6b of a birthday (CK-367 §2): on each birthday from 1 through 18 the pop's food part that day are one more sample of the
     /// childhood food record, and the height offset follows from it. A birthday already sampled (a character created on its own
     /// birthday) and one past 18 add nothing.
     pub(crate) fn height_sample<P: Populations, A: ArchiveSink, L: LogSink>(
@@ -386,7 +359,7 @@ impl CharacterStore {
         if age > ADULT_AGE || age <= c.life.food_age {
             return Ok(());
         }
-        let Some(necessities) = world.populations.necessities_pm(&c.pop) else {
+        let Some(necessities) = world.populations.food_part_pm(&c.pop) else {
             return Ok(());
         };
         let count = c.life.food_count.checked_add(1).ok_or(Error::Arithmetic)?;
@@ -434,7 +407,7 @@ impl CharacterStore {
             let Some(c) = self.live.get_mut(&id) else {
                 continue;
             };
-            let Some(necessities) = world.populations.necessities_pm(&c.pop) else {
+            let Some(necessities) = world.populations.food_part_pm(&c.pop) else {
                 continue;
             };
             c.life.food_count = 1;
@@ -448,49 +421,69 @@ impl CharacterStore {
         first.map_or(Ok(()), Err)
     }
 
-    /// The monthly weights, on the 1st after the deliveries and the conceptions (CK-367 §3): for every live character in identifier
-    /// order, the stored shown weight moves an exact twelfth (integer division) of the way to its target, then is held to the floor.
-    /// A pop whose necessities or luxuries the source cannot give leaves its characters' weights as they were.
+    /// Apply the physical cell meal to named characters once per noon.
     ///
     /// # Errors
-    /// The first failure, once every character has been looked at.
-    pub fn run_monthly_weights<P: Populations, A: ArchiveSink, L: LogSink>(
+    /// Returns an arithmetic or character-cell error without inventing a meal.
+    pub fn run_daily_food_weights(
         &mut self,
-        world: &mut World<'_, P, A, L>,
-    ) -> Result<(), EventError> {
-        let ids: Vec<u64> = self.live.keys().copied().collect();
-        let mut first: FirstError = None;
-        for id in ids {
-            if let Err(error) = self.monthly_weight(world, id) {
-                keep(&mut first, error.into());
-            }
-        }
-        first.map_or(Ok(()), Err)
-    }
-
-    fn monthly_weight<P: Populations, A: ArchiveSink, L: LogSink>(
-        &mut self,
-        world: &World<'_, P, A, L>,
-        id: u64,
+        when: GameTime,
+        genetics: &Genetics,
+        nutrition: &NutritionRules,
+        food: &ck_economy::food_energy::FoodEnergyRules,
+        meals: &ck_economy::CellEnergyLedger,
     ) -> Result<(), Error> {
-        let c = self.live.get(&id).ok_or(Error::MissingCharacter)?;
-        let (Some(necessities), Some(luxuries)) = (
-            world.populations.necessities_pm(&c.pop),
-            world.populations.luxuries_pm(&c.pop),
-        ) else {
-            return Ok(());
-        };
-        let target = weight_target(
-            &world.lifecycle.nutrition,
-            c.base_weight(world.genetics),
-            necessities,
-            luxuries,
-            c.personality.vice[GLUTTONY_TEMPERANCE],
-        )?;
-        let step = target.checked_sub(c.life.weight).ok_or(Error::Arithmetic)? / MONTHS;
-        let moved = c.life.weight.checked_add(step).ok_or(Error::Arithmetic)?;
-        if let Some(c) = self.live.get_mut(&id) {
-            c.life.weight = clamp_attribute(WEIGHT, moved);
+        use num_bigint::BigInt;
+        use num_rational::BigRational;
+        if !food.valid() {
+            return Err(Error::Arithmetic);
+        }
+        for character in self.live.values_mut() {
+            let Some(cells) =
+                meals.get(&(character.pop.place.clone(), character.pop.slot as usize))
+            else {
+                continue;
+            };
+            let cell = character.population_cell(when)?;
+            let index = ck_economy::deaths::DeathPlans::index(cell.sex, cell.stage);
+            let Some(meal) = cells.get(index).and_then(Option::as_ref) else {
+                continue;
+            };
+            let glutton = character.personality.vice[GLUTTONY_TEMPERANCE]
+                .saturating_neg()
+                .max(0);
+            if glutton == 0 && meal.intake == meal.burn {
+                continue;
+            }
+            let mut balance = &meal.intake - &meal.burn;
+            if glutton != 0 {
+                let factor = BigRational::new(
+                    BigInt::from(nutrition.weight_gluttony) * BigInt::from(glutton),
+                    BigInt::from(1_000_000_000_u64),
+                );
+                balance += &meal.intake * factor;
+            }
+            let divisor = food.weight_kcal_per_kg
+                [usize::from(balance >= BigRational::from_integer(0.into()))];
+            let grams = i64::try_from(
+                (balance * BigInt::from(1000) / BigInt::from(divisor))
+                    .round()
+                    .to_integer(),
+            )
+            .map_err(|_| Error::Arithmetic)?;
+            let old = character.life.weight;
+            let moved = old.checked_add(grams).ok_or(Error::Arithmetic)?;
+            let floor = ck_economy::weight::minimum_grams(
+                food.minimum_bmi,
+                character.shown_height(genetics),
+            )
+            .ok_or(Error::Arithmetic)?
+            .max(30_000);
+            character.life.weight = if grams < 0 {
+                moved.max(floor.min(old))
+            } else {
+                moved
+            };
         }
         Ok(())
     }

@@ -252,7 +252,7 @@ note("card_pigs_source title=" .. content.title .. " part=" .. tostring(part))"#
 }
 
 #[test]
-fn pop_card_tooltip_dispatch_opens_its_food_breakdown() {
+fn pop_card_tooltip_dispatch_opens_its_necessities_breakdown() {
     let mut rig = rig(&[
         r#"time(1, 1); select_place("cards", "Cards"); tabs_by_title.Cards:select("pops", true)
 local text = require("lib.text"); local real_set = text.set
@@ -260,7 +260,7 @@ text.set = function(line, value) real_set(line, value); if capture_tooltips then
 capture_tooltips = true
 local P = require("lib.ui").P
 local left, top = card_object.origin_x + card_object.x, card_object.origin_y + card_object.y + card_object.tops[1]
-note(string.format("pop_food_point %g %g", left + 45 * P, top + 31 * P))"#,
+note(string.format("pop_food_point %g %g", left + 40 * P, top + 36 * P))"#,
     ]);
     rig.opened();
     let pop = point_note(&rig, "pop_food_point ");
@@ -273,8 +273,10 @@ note(string.format("pop_food_point %g %g", left + 45 * P, top + 31 * P))"#,
         rig.deliver_fixture_frame_at(1800, 900, 2);
     }
     assert!(
-        notes(&rig).iter().any(|line| line == "tooltip_text oats"),
-        "the pop card's food bar opens its shared per-good tooltip: {:?}",
+        notes(&rig)
+            .iter()
+            .any(|line| line.starts_with("tooltip_text food")),
+        "the pop card's necessities bar opens its food breakdown: {:?}",
         notes(&rig)
     );
 }
@@ -310,20 +312,15 @@ tip("pop_kind", pop, 20, 4)
 tip("pop_culture", pop, 20, 15)
 tip("pop_religion", pop, 17 + font.layout("ulaid · ").width + 1, 15)
 tip("pop_size", pop, width - 12, 4)
-tip("pop_trend", pop, width - 35, 15)
-tip("pop_food_word", pop, 8, 26)
-tip("pop_food_bar", pop, 45, 31)
-tip("pop_food_days", pop, 80, 26)
-tip("pop_job_word", pop, 110, 26)
-tip("pop_job_bar", pop, 140, 31)
+tip("pop_sexes", pop, width - 35, 15)
+tip("pop_ages", pop, 45, 28)
 tip("pop_needs_word", pop, 12, 38)
-tip("pop_needs_bar", pop, 40, 43)
-tip("pop_mood_word", pop, 80, 38)
-tip("pop_mood_value", pop, 110, 38)
-tip("pop_housing_word", pop, 15, 49)
-tip("pop_housing_value", pop, 60, 49)
-tip("pop_crowd_word", pop, 112, 49)
-tip("pop_crowd_value", pop, 150, 49)
+tip("pop_necessities", pop, 40, 38)
+local third = math.max(3, (width - 45) // 3)
+tip("pop_niceties", pop, 36 + third, 38)
+tip("pop_luxuries", pop, 36 + 2 * third, 38)
+tip("pop_jobs", pop, 30, 49)
+tip("pop_mood", pop, 80, 49)
 
 "#,
     ]);
@@ -334,20 +331,13 @@ tip("pop_crowd_value", pop, 150, 49)
         "pop_culture title=Ulaid part=culture",
         "pop_religion title=Christianity part=religion",
         "pop_size workers 108|dependents 72|births 2, deaths 1 part=size",
-        "pop_trend workers 108|dependents 72|births 2, deaths 1 part=trend",
-        "pop_food_word title=food days part=food",
-        "pop_food_bar oats 300 bushels, 65% of meals|barley 100 bushels, 34% of meals part=food_bar",
-        "pop_food_days oats 300 bushels, 65% of meals|barley 100 bushels, 34% of meals part=food_days",
-        "pop_job_word title=jobs part=job",
-        "pop_job_bar employed 96|unemployed 12 part=job_bar",
+        "pop_sexes men 180, employed 0, free 0|women 0, employed 0, free 0 part=sexes",
         "pop_needs_word title=needs part=needs",
-        "pop_needs_bar title=needs part=needs_bar",
-        "pop_mood_word title=satisfaction part=mood",
-        "pop_mood_value title=satisfaction part=mood_value",
-        "pop_housing_word title=housing part=housing",
-        "pop_housing_value basic 380|makeshift 32 part=housing_value",
-        "pop_crowd_word title=crowding part=crowd",
-        "pop_crowd_value crowding 95%|housing 412 part=crowd_value",
+        "pop_necessities title=necessities part=necessities",
+        "pop_niceties title=niceties part=niceties",
+        "pop_luxuries title=needs part=luxuries",
+        "pop_jobs employed 96|unemployed 12 part=jobs",
+        "pop_mood title=satisfaction part=mood",
     ] {
         assert!(
             captured.iter().any(|line| line == expected),
@@ -706,7 +696,8 @@ fn location_tab_words_and_place_tab_open_their_sources_without_a_window_title() 
     assert!(
         captured
             .iter()
-            .any(|line| line.starts_with("tooltip food_number peasant Ulaid 215 days")),
+            .any(|line| line
+                .starts_with("tooltip food_number peasants 120|workers 80, dependents 40")),
         "{captured:?}"
     );
     assert!(
@@ -747,23 +738,23 @@ fn location_tab_words_and_place_tab_open_their_sources_without_a_window_title() 
         ("tab_1_1", "title=population|"),
         ("tab_2_1", "peasants 120|"),
         ("tab_2_2", "title=population|"),
-        ("tab_2_3", "peasant "),
-        ("tab_2_4", "title=food days|"),
-        ("tab_3_2", "title=worker|"),
-        ("tab_3_4", "title=dependent|"),
-        ("tab_5_1", "title=housing|"),
-        ("tab_6_1", "title=basic housing|"),
-        ("tab_6_2", "basic "),
-        ("tab_7_1", "title=makeshift housing|"),
+        ("tab_2_3", "peasants 120|"),
+        ("tab_2_4", "title=worker|"),
+        ("tab_3_2", "title=dependent|"),
+        ("tab_5_1", "title=food for the year|"),
+        ("tab_6_1", "title=housing|"),
+        ("tab_7_1", "title=basic housing|"),
         ("tab_7_2", "basic "),
-        ("tab_8_1", "title=crowding|"),
-        ("tab_8_2", "people "),
-        ("tab_10_1", "title=building land|"),
-        ("tab_10_2", "in use "),
-        ("tab_11_1", "title=storage|"),
-        ("tab_11_2", "pops "),
-        ("tab_12_1", "title=overflow|"),
-        ("tab_12_2", "nothing lost"),
+        ("tab_8_1", "title=makeshift housing|"),
+        ("tab_8_2", "basic "),
+        ("tab_9_1", "title=crowding|"),
+        ("tab_9_2", "people "),
+        ("tab_11_1", "title=building land|"),
+        ("tab_11_2", "in use "),
+        ("tab_12_1", "title=storage|"),
+        ("tab_12_2", "pops "),
+        ("tab_13_1", "title=overflow|"),
+        ("tab_13_2", "nothing lost"),
     ];
     for (name, expected) in expected {
         assert!(

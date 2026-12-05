@@ -272,6 +272,106 @@ pub fn apply_environmental_onsets(
     Ok(())
 }
 
+/// Apply scurvy onset and recovery after the day's nutrient status update.
+/// Returns an error without changing the place on inconsistent memberships.
+/// # Errors
+/// Returns an error if the food-driven condition memberships cannot be applied.
+pub fn apply_food_onsets(
+    rules: &crate::Rules,
+    place: &mut crate::PlaceState,
+) -> Result<(), crate::DataError> {
+    use num_bigint::BigInt;
+    use num_rational::BigRational;
+    let fail = || {
+        crate::missing_data(
+            "scurvy.onset".into(),
+            "inconsistent scurvy membership or nutrient status",
+        )
+    };
+    let mut updated = Vec::with_capacity(place.pops.len());
+    for pop in &place.pops {
+        let Some(original) = &pop.condition_states else {
+            updated.push(None);
+            continue;
+        };
+        let Ok(index) = original
+            .ids()
+            .binary_search_by(|id| id.as_str().cmp("scurvy"))
+        else {
+            updated.push(None);
+            continue;
+        };
+        let mut next = original.clone();
+        for cell in 0..10 {
+            let row = original
+                .cell(cell)
+                .and_then(|members| members.states().nth(index))
+                .ok_or_else(fail)?;
+            if row.len() != 2 {
+                return Err(fail());
+            }
+            let status = &pop.consumption.nutrients[cell].values[0];
+            let rate =
+                crate::food_energy::scurvy_onset(&rules.food_energy, status).ok_or_else(fail)?;
+            let onset = crate::food_energy::saved_millionths(
+                &(rate * BigInt::from(row[0]) / BigInt::from(30)),
+            )
+            .ok_or_else(fail)?;
+            next.onset(cell, "scurvy", 0, 1, &onset).ok_or_else(fail)?;
+            if status
+                > &BigRational::from_integer(rules.food_energy.scurvy_recovery_threshold_pm.into())
+            {
+                let recover = BigRational::new(
+                    (u128::from(row[1]) * u128::from(rules.food_energy.scurvy_recovery_pm_month))
+                        .into(),
+                    30_000.into(),
+                );
+                next.recover(cell, "scurvy", 1, 0, &recover)
+                    .ok_or_else(fail)?;
+            }
+        }
+        if let Ok(rickets) = original
+            .ids()
+            .binary_search_by(|id| id.as_str().cmp("rickets"))
+        {
+            for cell in 0..4 {
+                let status = &pop.consumption.nutrients[cell].values[4];
+                if status
+                    >= &BigRational::from_integer(rules.food_energy.rickets_threshold_pm.into())
+                {
+                    continue;
+                }
+                let row = original
+                    .cell(cell)
+                    .and_then(|members| members.states().nth(rickets))
+                    .ok_or_else(fail)?;
+                if row.len() != 2 {
+                    return Err(fail());
+                }
+                let expected = BigRational::new(
+                    (u128::from(row[0]) * u128::from(rules.food_energy.rickets_onset_pm_month))
+                        .into(),
+                    30_000.into(),
+                );
+                if cell % 2 == 1 {
+                    next.onset_with_mark(cell, "rickets", "pelvis_mark", &expected)
+                        .ok_or_else(fail)?;
+                } else {
+                    next.onset(cell, "rickets", 0, 1, &expected)
+                        .ok_or_else(fail)?;
+                }
+            }
+        }
+        updated.push(Some(next));
+    }
+    for (pop, state) in place.pops.iter_mut().zip(updated) {
+        if let Some(state) = state {
+            pop.condition_states = Some(state);
+        }
+    }
+    Ok(())
+}
+
 /// Exact daily environmental onset for one home cell.
 /// `heavy_workers` and `home_adults` count the cell's sex; only able adults use them.
 #[must_use]
@@ -339,6 +439,121 @@ pub fn environmental_onset(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rickets_marks_the_same_girl_at_threshold_crossing() {
+        let rules = crate::fixtures::rules();
+        let mut place = crate::fixtures::place(&rules, 1);
+        let mut cells = std::array::from_fn(|_| {
+            crate::population::Memberships::new(0, vec![vec![0, 0]; 3]).unwrap()
+        });
+        cells[1] = crate::population::Memberships::new(600, vec![vec![600, 0]; 3]).unwrap();
+        place.pops[0].condition_states = Some(
+            crate::conditions::ConditionStates::new(
+                vec!["pelvis_mark".into(), "rickets".into(), "scurvy".into()],
+                cells,
+            )
+            .unwrap(),
+        );
+        place.pops[0].consumption.nutrients[1].values[4] =
+            num_rational::BigRational::from_integer(399.into());
+        apply_food_onsets(&rules, &mut place).unwrap();
+        let rows = place.pops[0]
+            .condition_states
+            .as_ref()
+            .unwrap()
+            .cell(1)
+            .unwrap()
+            .states()
+            .collect::<Vec<_>>();
+        assert_eq!(rows[0], [599, 1]);
+        assert_eq!(rows[1], [599, 1]);
+    }
+
+    #[test]
+    fn scurvy_uses_todays_status_and_recovers_after_reload() {
+        use ck_sim::Canonical;
+        let rules = crate::fixtures::rules();
+        let mut place = crate::fixtures::place(&rules, 1);
+        let mut cells = std::array::from_fn(|_| {
+            crate::population::Memberships::new(0, vec![vec![0, 0]]).unwrap()
+        });
+        cells[0] = crate::population::Memberships::new(30, vec![vec![30, 0]]).unwrap();
+        place.pops[0].condition_states =
+            Some(crate::conditions::ConditionStates::new(vec!["scurvy".into()], cells).unwrap());
+        place.pops[0].consumption.nutrients[0].values[0] =
+            num_rational::BigRational::from_integer(0.into());
+        apply_food_onsets(&rules, &mut place).unwrap();
+        assert_eq!(
+            place.pops[0]
+                .condition_states
+                .as_ref()
+                .unwrap()
+                .cell(0)
+                .unwrap()
+                .states()
+                .next()
+                .unwrap(),
+            [29, 1]
+        );
+        let mut bytes = Vec::new();
+        place.pops[0]
+            .condition_states
+            .as_ref()
+            .unwrap()
+            .encode(&mut bytes)
+            .unwrap();
+        place.pops[0].condition_states = Some(
+            crate::conditions::ConditionStates::decode(&mut ck_sim::Reader::new(&bytes)).unwrap(),
+        );
+        place.pops[0].consumption.nutrients[0].values[0] =
+            num_rational::BigRational::from_integer(1000.into());
+        for _ in 0..120 {
+            apply_food_onsets(&rules, &mut place).unwrap();
+        }
+        assert_eq!(
+            place.pops[0]
+                .condition_states
+                .as_ref()
+                .unwrap()
+                .cell(0)
+                .unwrap()
+                .states()
+                .next()
+                .unwrap(),
+            [30, 0]
+        );
+    }
+
+    #[test]
+    fn r8_scurvy_recovery_uses_strict_millionth_threshold() {
+        let rules = crate::fixtures::rules();
+        for (status, expected) in [(500_000, [0, 240]), (500_001, [2, 238])] {
+            let mut place = crate::fixtures::place(&rules, 1);
+            let mut cells = std::array::from_fn(|_| {
+                crate::population::Memberships::new(0, vec![vec![0, 0]]).unwrap()
+            });
+            cells[0] = crate::population::Memberships::new(240, vec![vec![0, 240]]).unwrap();
+            place.pops[0].condition_states = Some(
+                crate::conditions::ConditionStates::new(vec!["scurvy".into()], cells).unwrap(),
+            );
+            place.pops[0].consumption.nutrients[0].values[0] =
+                num_rational::BigRational::new(status.into(), 1000.into());
+            apply_food_onsets(&rules, &mut place).unwrap();
+            assert_eq!(
+                place.pops[0]
+                    .condition_states
+                    .as_ref()
+                    .unwrap()
+                    .cell(0)
+                    .unwrap()
+                    .states()
+                    .next()
+                    .unwrap(),
+                expected
+            );
+        }
+    }
 
     #[test]
     fn environmental_onset_uses_exact_sex_age_hearth_and_work_factors() {

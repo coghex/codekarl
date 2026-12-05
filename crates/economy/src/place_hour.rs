@@ -192,6 +192,7 @@ fn quiet_populations(
                 exposure
                     .as_ref()
                     .ok_or_else(crate::place_death_plan::fail)?,
+                pop.clothing_state.condition_pm,
             )
             .ok_or_else(crate::place_death_plan::fail)?;
         let mut values: [num_rational::BigRational; 10] =

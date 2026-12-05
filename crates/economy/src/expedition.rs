@@ -52,8 +52,6 @@ pub struct ExpeditionRules {
     pub no_supplies_pace_pm: u32,
     /// The hours of travel for which a vehicle uses up the units of its wear its kind gives (T23: 30 days).
     pub wear_hours: u64,
-    /// What a person eats in a day, in hundredths of a person-day (the economy's own).
-    pub daily_hunger_centi: u64,
     /// The driven animals' numbers, one for each herd species an expedition may take: a species with none cannot be taken (an
     /// assignment that needs them is not possible).
     #[serde(default)]
@@ -192,7 +190,6 @@ impl Default for ExpeditionRules {
             short_crew_slowing_pm: 300,
             no_supplies_pace_pm: 500,
             wear_hours: 720,
-            daily_hunger_centi: 100,
             animals: Vec::new(),
             looks: false,
             look_hours: default_look_hours(),
@@ -229,7 +226,7 @@ impl ExpeditionRules {
                 "a slowing is under 1000 per-mille",
             ));
         }
-        if self.animals_per_drover == 0 || self.wear_hours == 0 || self.daily_hunger_centi == 0 {
+        if self.animals_per_drover == 0 || self.wear_hours == 0 {
             return Err(refuse("animals_per_drover", "must be positive"));
         }
         if self.pack_g == 0 || self.pack_ml == 0 {
@@ -688,6 +685,10 @@ pub struct Plan {
     pub wanted: Vec<u64>,
     /// The supplies for the round trip: food and the goods the vehicles wear, in rules order (T25).
     pub supplies: Vec<u64>,
+    /// The selection and weights used when sizing this plan's food load.
+    pub planning_food: crate::food_expedition::FoodRoster,
+    /// Kcal required by the planning roster over the planned noons.
+    pub planned_food_kcal: BigRational,
     /// The point the way out ends at (where the expedition waits at the destination), in fixed-point map units, frozen with the way:
     /// what it stands at when the way out has no leg to end on (a trip that starts within the visiting radius).
     pub arrival: Option<[i64; 2]>,
@@ -751,8 +752,8 @@ pub struct Expedition {
     pub fleece: BTreeMap<String, u64>,
     /// What it holds of supplies, in rules order.
     pub supplies: Vec<u64>,
-    /// Hunger opened but not yet eaten, in hundredths of a person-day (the pantry of the eating at noon).
-    pub pantry_centi: u64,
+    /// The dispatched people and their food and weight ledger.
+    pub food: crate::food_expedition::FoodRoster,
     /// Whether its supplies are gone.
     pub gone: bool,
     /// The hour of the last noon it ate at, which with the supplies aboard says whether they are gone: they are exactly when it has eaten
@@ -1325,6 +1326,8 @@ impl Canonical for Plan {
         self.cargo.encode(out)?;
         self.wanted.encode(out)?;
         self.supplies.encode(out)?;
+        self.planning_food.encode(out)?;
+        crate::food_energy::encode_saved_millionths(&self.planned_food_kcal, out)?;
         match self.arrival {
             Some([x, y]) => {
                 true.encode(out)?;
@@ -1354,6 +1357,8 @@ impl Canonical for Plan {
             cargo: Vec::<u64>::decode(input)?,
             wanted: Vec::<u64>::decode(input)?,
             supplies: Vec::<u64>::decode(input)?,
+            planning_food: crate::food_expedition::FoodRoster::decode(input)?,
+            planned_food_kcal: crate::food_energy::decode_saved_millionths(input)?,
             arrival: if bool::decode(input)? {
                 Some([i64::decode(input)?, i64::decode(input)?])
             } else {
@@ -1440,7 +1445,7 @@ impl Canonical for Expedition {
         self.cargo.encode(out)?;
         self.fleece.encode(out)?;
         self.supplies.encode(out)?;
-        self.pantry_centi.encode(out)?;
+        self.food.encode(out)?;
         self.gone.encode(out)?;
         self.fed.encode(out)?;
         self.phase.encode(out)?;
@@ -1503,7 +1508,7 @@ impl Canonical for Expedition {
             cargo: Vec::<u64>::decode(input)?,
             fleece: BTreeMap::decode(input)?,
             supplies: Vec::<u64>::decode(input)?,
-            pantry_centi: u64::decode(input)?,
+            food: crate::food_expedition::FoodRoster::decode(input)?,
             gone: bool::decode(input)?,
             fed: Option::<u64>::decode(input)?,
             phase: Phase::decode(input)?,
@@ -1702,27 +1707,18 @@ impl Expedition {
         ))
     }
 
-    /// What its people eat in a day, in hundredths of a person-day, or `None` if the count overflows: what the noon's feeding takes.
-    fn hunger_centi(&self, rules: &Rules) -> Option<u64> {
-        self.people()
-            .checked_mul(rules.expedition.daily_hunger_centi)
-    }
-
-    /// Whether nothing to eat is left: no edible good aboard and no pantry. The test the noon's feeding sets the supplies gone by.
+    /// Whether no kcal remains in supplies or the opened pantry.
     fn out_of_food(&self, rules: &Rules) -> bool {
-        self.pantry_centi == 0
+        self.food.pantry_kcal.iter().all(|&amount| amount == 0)
             && !rules
                 .goods
                 .iter()
                 .zip(&self.supplies)
-                .any(|(item, units)| item.hunger_centi > 0 && *units > 0)
+                .any(|(good, units)| good.kcal > 0 && *units > 0)
     }
 
-    /// Whether its supplies are gone, as the feedings it has been through make them: it has eaten, wanted food, and has none left.
     fn gone_by_feeding(&self, rules: &Rules) -> bool {
-        self.fed.is_some()
-            && self.hunger_centi(rules).is_some_and(|need| need > 0)
-            && self.out_of_food(rules)
+        self.fed.is_some() && !self.food.cells.is_empty() && self.out_of_food(rules)
     }
 
     /// Fixes its pace for the leg it is on, when it leaves home, starts back or runs out of supplies.
@@ -1922,8 +1918,16 @@ pub(crate) fn start_trade(
             paid,
         });
     }
+    let food =
+        crate::food_expedition::dispatched_roster(rules, &work, &groups).ok_or_else(|| {
+            missing_data(
+                "trade.food_roster".into(),
+                "cannot capture dispatched cells",
+            )
+        })?;
     let gathered = work.trade.jobs.remove(index);
     let mut expedition = Expedition {
+        food,
         number,
         trader: trade::convert(trader),
         cargo: plan.cargo.clone(),
@@ -1933,7 +1937,6 @@ pub(crate) fn start_trade(
         plan,
         groups,
         vehicles,
-        pantry_centi: 0,
         gone: false,
         fed: None,
         phase: Phase::Outbound,
@@ -2023,7 +2026,50 @@ pub(crate) fn move_expeditions(
         if step(rules, &mut place.trade.expeditions[index], now)? {
             let expedition = place.trade.expeditions.remove(index);
             for group in &expedition.groups {
-                let pop = &mut place.pops[group.pop as usize];
+                let pop_index = group.pop as usize;
+                let mut residents = [0_u64; 10];
+                for stage in [
+                    crate::population::Stage::Infant,
+                    crate::population::Stage::Child,
+                    crate::population::Stage::Adult,
+                    crate::population::Stage::Disabled,
+                    crate::population::Stage::Elder,
+                ] {
+                    for sex in [crate::population::Sex::Man, crate::population::Sex::Woman] {
+                        let cell = crate::deaths::DeathPlans::index(sex, stage);
+                        residents[cell] = place.pops[pop_index].cells.cell_count(sex, stage);
+                    }
+                }
+                for trip in &place.trade.expeditions {
+                    for cell in trip.food.cells.iter().filter(|cell| cell.pop == group.pop) {
+                        let slot = residents.get_mut(usize::from(cell.cell)).ok_or_else(|| {
+                            missing_data("trade.food_roster".into(), "invalid cell")
+                        })?;
+                        *slot = slot.checked_sub(cell.people).ok_or_else(|| {
+                            missing_data("trade.food_roster".into(), "away exceeds population")
+                        })?;
+                    }
+                }
+                for cell in expedition
+                    .food
+                    .cells
+                    .iter()
+                    .filter(|cell| cell.pop == group.pop)
+                {
+                    let slot = residents
+                        .get_mut(usize::from(cell.cell))
+                        .ok_or_else(|| missing_data("trade.food_roster".into(), "invalid cell"))?;
+                    *slot = slot.checked_sub(cell.people).ok_or_else(|| {
+                        missing_data("trade.food_roster".into(), "return exceeds population")
+                    })?;
+                }
+                let pop = &mut place.pops[pop_index];
+                if !expedition.food.merge_home(rules, group.pop, pop, residents) {
+                    return Err(missing_data(
+                        "trade.food_roster".into(),
+                        "cannot merge returning weights",
+                    ));
+                }
                 if !group.rows.is_empty()
                     && !crate::away::return_home(
                         &mut pop.disease_state,
@@ -2242,6 +2288,24 @@ fn unload(
     now: u64,
 ) -> Result<(), DataError> {
     let trader = expedition.trader as usize;
+    let pantry = &mut place.pops[trader].consumption.pantry_kcal;
+    if pantry.is_empty() {
+        *pantry = vec![0; rules.goods.len()];
+    }
+    if pantry.len() != rules.goods.len()
+        || (!expedition.food.pantry_kcal.is_empty()
+            && expedition.food.pantry_kcal.len() != rules.goods.len())
+    {
+        return Err(missing_data(
+            "trade.pantry".into(),
+            "invalid pantry dimensions",
+        ));
+    }
+    for (target, &amount) in pantry.iter_mut().zip(&expedition.food.pantry_kcal) {
+        *target = target
+            .checked_add(amount)
+            .ok_or_else(|| missing_data("trade.pantry".into(), "pantry overflow"))?;
+    }
     let mut held = vec![0_u64; rules.herd_species.len()];
     let mut held_fleece = BTreeMap::new();
     for good in 0..rules.goods.len() {
@@ -2357,26 +2421,10 @@ pub(crate) fn feed(rules: &Rules, place: &mut PlaceState, now: u64) -> Result<()
 /// One expedition's eating at the noon `now`.
 fn feed_one(rules: &Rules, expedition: &mut Expedition, now: u64) -> Result<(), DataError> {
     expedition.fed = Some(now);
-    let need = expedition
-        .hunger_centi(rules)
-        .ok_or_else(|| missing_data("trade.feed".to_owned(), "daily hunger overflow"))?;
-    let mut pantry = expedition.pantry_centi;
-    for (good, item) in rules.goods.iter().enumerate() {
-        if pantry >= need {
-            break;
-        }
-        if item.hunger_centi == 0 {
-            continue;
-        }
-        let hunger = u64::from(item.hunger_centi);
-        let units = (need - pantry)
-            .div_ceil(hunger)
-            .min(expedition.supplies[good]);
-        expedition.supplies[good] -= units;
-        pantry += units * hunger;
-    }
-    pantry -= pantry.min(need);
-    expedition.pantry_centi = pantry;
+    expedition
+        .food
+        .feed(rules, &mut expedition.supplies)
+        .ok_or_else(|| missing_data("trade.feed".into(), "invalid expedition food ledger"))?;
     if !expedition.gone && expedition.gone_by_feeding(rules) {
         expedition.gone = true;
         if expedition.phase != Phase::Waiting {
@@ -2797,6 +2845,9 @@ pub(crate) fn validate_expeditions(
         {
             return Err(refuse("its people are not its plan's"));
         }
+        if !expedition.food.matches_groups(&expedition.groups) {
+            return Err(refuse("its food roster does not match its held people"));
+        }
         for group in &expedition.groups {
             let held = group
                 .by_building
@@ -2916,17 +2967,6 @@ pub(crate) fn validate_expeditions(
             Limiter::Walkers => true,
             Limiter::Nothing => way.is_empty(),
         };
-        let people = expedition.people();
-        let most_pantry = people
-            .saturating_mul(rules.expedition.daily_hunger_centi)
-            .saturating_add(
-                rules
-                    .goods
-                    .iter()
-                    .map(|good| u64::from(good.hunger_centi))
-                    .max()
-                    .unwrap_or(0),
-            );
         // What the feedings it has been through make of it, from the same helpers the noon's feeding uses: it has eaten at every noon
         // since the first it was there for, so the last is the latest noon the saved clock has run, and its supplies are gone exactly
         // when the feeding would have set them so. A state saved with no clock to check against (the last hour of the calendar) is
@@ -2947,11 +2987,12 @@ pub(crate) fn validate_expeditions(
                 "its supplies are gone, or not, against what is aboard and when it last ate",
             ));
         }
-        if !limiter_ok || expedition.pantry_centi > most_pantry {
+        if !limiter_ok || !expedition.food.valid_pantry(rules) {
             return Err(refuse(
                 "names a limiter that does not exist or holds too much of a day's food",
             ));
         }
+        let people = expedition.people();
         // The pace held is the one the load at its last reckoning gives, for the kind of leg it is on: the supplies then aboard (which only
         // fall afterwards) and the cargo, on the vehicles and people. Anything else is not a pace the simulation produces.
         // The load was packed as `loaded` (all the plan took when it is still on the way out, what it set out with for home after), and

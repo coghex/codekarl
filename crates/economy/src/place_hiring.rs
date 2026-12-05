@@ -1800,14 +1800,13 @@ pub fn monthly_phase(
                 .iter()
                 .find(|candidate| candidate.id == pop.kind)
                 .ok_or_else(fail)?;
-            let target = crate::satisfaction_with_clothing(
+            let target = crate::satisfaction_baseline(
                 kind,
                 [
                     pop.consumption.necessities_pm,
                     pop.consumption.niceties_pm,
                     pop.consumption.luxuries_pm,
                 ],
-                pop.clothing_state.condition_pm,
             );
             pop.consumption.satisfaction = i16::try_from(crate::drift_value(
                 i64::from(pop.consumption.satisfaction),

@@ -402,7 +402,7 @@ mod tests {
         // The expected places come from the opening state: a pop is short of fish when what it holds, in its stock and in
         // its storehouse account, is below its 240-day target of the profile's own fish share (every shipped profile sums
         // to 1000 permille, so the share needs no scaling).
-        let hunger = u128::from(rules.goods[fish].hunger_centi);
+        let hunger = u128::from(rules.goods[fish].kcal);
         let short_of_fish = |place: &ck_economy::PlaceState| {
             place.pops.iter().enumerate().any(|(index, pop)| {
                 let shares = &rules.diet_profiles[&pop.kind];

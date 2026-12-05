@@ -322,7 +322,7 @@ fn panel(view: &crate::game::expedition_panel::PanelView, now: u64) -> ConfigVal
         ("capacity_ml", integer(view.capacity_ml)),
         ("left", integer(u128::from(view.left))),
         ("remaining", integer(u128::from(view.remaining))),
-        ("food_days", integer(u128::from(view.food_days))),
+        ("food_kcal", integer(view.food_kcal)),
         ("travelled", integer(u128::from(elapsed))),
         (
             "total",

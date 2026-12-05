@@ -103,8 +103,19 @@ function ui.health(pop, width, kit)
   local d = pop.demography or {stages = {}, diseases = {}, months = {}, current = {deaths = {}}}
   local stages, diseases = d.stages or {}, d.diseases or {}
   local items = {}
-  items[#items + 1] = relations.item_of(kit, 50, function(result, group, y, _, hits)
+  items[#items + 1] = relations.item_of(kit, 67, function(result, group, y, _, hits)
     kit.heading(result, group, 0, y, width, 'health')
+    local f = pop.food_energy or {}
+    local eaten, burn = f.eaten_kcal or 0, f.burn_kcal or 0
+    draw.text(result, group, 0, y + 13, 'eating', theme.colour('term'), 'small')
+    bar(result, group, 65, y + 17, width - 65, eaten, math.max(1, 2 * burn))
+    draw.rect(result, group, 65 + (width - 65) // 2, y + 15, 1, 7, theme.colour('text'))
+    local food_tip = {'eaten ' .. eaten .. ' kcal; burned ' .. burn .. ' kcal', 'protein ' .. ((f.protein_pm or 0) // 10) .. '% of energy'}
+    local names = {'vitamin C', 'vitamin A', 'iron', 'iodine', 'vitamin D and calcium'}
+    for index, value in ipairs(f.nutrients_pm or {}) do food_tip[#food_tip + 1] = names[index] .. ': ' .. (value // 10) .. '%' end
+    for _, good in ipairs(pop.food or {}) do food_tip[#food_tip + 1] = good.good:gsub('_', ' ') .. ': ' .. good.units .. ' ' .. good.unit end
+    food_tip[#food_tip + 1] = 'Shortages can increase illness, work and childbirth risks.'
+    hits[#hits + 1] = {x = 0, y = 13, width = width, height = 11, content = food_tip}
     local weighted, people, tip = 0, 0, {}
     for _, stage in ipairs(stages) do
       weighted = weighted + stage.men * stage.men_weight + stage.women * stage.women_weight
@@ -113,15 +124,15 @@ function ui.health(pop, width, kit)
     end
     tip[#tip + 1] = 'Nutrition and unmet necessities change weight over time.'
     local weight = people == 0 and 0 or math.floor(weighted / people / 1000)
-    draw.text(result, group, 0, y + 13, 'weight', theme.colour('term'), 'small')
-    bar(result, group, 65, y + 17, width - 65, weight, 1500)
-    hits[#hits + 1] = {x = 0, y = 13, width = width, height = 11, content = tip}
-    draw.text(result, group, 0, y + 30, 'clothing', theme.colour('term'), 'small')
-    bar(result, group, 65, y + 34, width - 65, d.clothing_pm or 0, 1000)
+    draw.text(result, group, 0, y + 30, 'weight', theme.colour('term'), 'small')
+    bar(result, group, 65, y + 34, width - 65, weight, 1500)
+    hits[#hits + 1] = {x = 0, y = 30, width = width, height = 11, content = tip}
+    draw.text(result, group, 0, y + 47, 'clothing', theme.colour('term'), 'small')
+    bar(result, group, 65, y + 51, width - 65, d.clothing_pm or 0, 1000)
     local condition = d.clothing_pm or 0
-    hits[#hits + 1] = {x = 0, y = 30, width = width, height = 11,
-      content = {'condition ' .. (condition // 10) .. '%', 'held ' .. (d.clothing_tenths or 0) .. ' tenths of a person-day',
-        'lasts ' .. (d.clothing_days and (d.clothing_days .. ' days') or '—'),
+    hits[#hits + 1] = {x = 0, y = 47, width = width, height = 11,
+      content = {'condition ' .. (condition // 10) .. '%',
+        'annual coverage ' .. (d.clothing_days and ((d.clothing_days * 100 // 365) .. '%') or '—'),
         'cold exposure factor ' .. ((1000 + 2 * (1000 - condition)) / 1000)}}
   end)
   items[#items + 1] = relations.item_of(kit, 16 + #diseases * 22, function(result, group, y, _, hits)
@@ -163,19 +174,52 @@ function ui.health(pop, width, kit)
     hits[#hits + 1] = {x = 0, y = 12, width = width, height = 12, content = lines}
   end)
 
+  local f = pop.food_energy or {}
+  local conditions, thresholds = {}, f.nutrient_thresholds_pm or {300, 400, 500, 500, 400}
+  local t = f.status_thresholds_pm or {900, 600, 1100, 20, 100, 500, 850, 500, 250}
+  local function condition(text, colour) conditions[#conditions + 1] = {text = text, colour = colour} end
+  local nutrient_names = {'vitamin C', 'vitamin A', 'iron', 'iodine', 'vitamin D and calcium'}
+  for index, value in ipairs(f.nutrients_pm or {}) do
+    if value < thresholds[index] then condition(nutrient_names[index] .. ' shortage: ' .. (value // 10) .. '%', 'over_limit') end
+  end
+  if type(f.sustainability_pm) == 'number' and f.sustainability_pm < t[1] then condition('rationing', f.sustainability_pm < t[2] and 'over_limit' or 'lock') end
+  if (f.burn_kcal or 0) > 0 and (f.eaten_kcal or 0) * 1000 > f.burn_kcal * t[3] then condition('gorging', 'number') end
+  if type(f.cold_pm) == 'number' and f.cold_pm > t[5] then condition('cold exposure', f.cold_pm > t[6] and 'over_limit' or 'lock') end
+  if type(f.adult_weight_pm) == 'number' and f.adult_weight_pm < t[7] then condition('thin', 'over_limit') end
+  if (d.clothing_pm or 1000) < t[8] then condition('ragged clothing', 'lock') end
+  local people = pop.workers + pop.dependents
+  if people > 0 and math.max(0, people - (pop.basic_housing or 0)) * 1000 > people * t[9] then condition('makeshift shelter or none', 'lock') end
+  for _, disease in ipairs(diseases) do if people > 0 and disease.sick * 1000 > people * t[4] then condition('epidemic: ' .. disease.id:gsub('_', ' '), 'over_limit') end end
+  items[#items + 1] = relations.item_of(kit, 17 + math.max(1, #conditions) * 11, function(result, group, y)
+    kit.heading(result, group, 0, y, width, 'conditions')
+    if #conditions == 0 then draw.text(result, group, 0, y + 13, 'none', theme.colour('dim'), 'small') end
+    for index, item in ipairs(conditions) do draw.text(result, group, 0, y + 13 + (index - 1) * 11, item.text, theme.colour(item.colour), 'small') end
+  end)
   return items
 end
+local food_display = require("lib.food")
+
 function ui.goods(pop, width, kit)
-  local d = pop.demography or {}
-  local rows = {{'food', pop.food_days}, {'fuel', d.fuel_days}, {'clothing', d.clothing_days}}
+  local d, food = pop.demography or {}, pop.food_energy or {}
+  local rows = {{'fuel', d.fuel_days}, {'clothing', d.clothing_days}}
   return relations.item_of(kit, 68, function(result, group, y, _, hits)
-    kit.heading(result, group, 0, y, width, 'days held')
+    kit.heading(result, group, 0, y, width, 'food and stores')
+    draw.text(result, group, 0, y + 12, 'food for the year', theme.colour('term'), 'small')
+    local score = food.sustainability_pm
+    if type(score) == 'number' then
+      local t = food.status_thresholds_pm or {900, 600}
+      local colour = score < t[2] and 'over_limit' or (score < t[1] and 'lock' or 'number')
+      local start = math.min(width - 1, 100)
+      bar(result, group, start, y + 16, width - start, score, 2000, colour)
+      draw.rect(result, group, start + (width - start) // 2, y + 14, 1, 7, theme.colour('text'))
+    end
+    hits[#hits + 1] = {x = 0, y = 12, width = width, height = 11, content = food_display.year_tooltip(food)}
     for index, row in ipairs(rows) do
-      local yy = 12 + (index - 1) * 17
+      local yy = 12 + index * 17
       draw.text(result, group, 0, y + yy, row[1], theme.colour('term'), 'small')
       if row[2] then bar(result, group, 65, y + yy + 4, width - 65, row[2], 365) end
       hits[#hits + 1] = {x = 0, y = yy, width = width, height = 11,
-        content = {row[1] .. ': ' .. (row[2] and (row[2] .. ' days') or 'not available')}}
+        content = {row[1] .. ' annual coverage: ' .. (row[2] and ((row[2] * 100 // 365) .. '%') or 'not available')}}
     end
   end)
 end

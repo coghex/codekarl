@@ -1278,6 +1278,10 @@ fn demography_table(value: &crate::game::view::DemographyView) -> ConfigValue {
     ])
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "The pop view is converted as one complete Lua table."
+)]
 fn pop_table(pop: &PopView) -> ConfigValue {
     table([
         ("demography", demography_table(&pop.demography)),
@@ -1305,7 +1309,108 @@ fn pop_table(pop: &PopView) -> ConfigValue {
             ),
         ),
         ("unemployed", integer(pop.unemployed)),
-        ("food_days", integer(pop.food_days)),
+        (
+            "food_energy",
+            table([
+                (
+                    "sustainability_pm",
+                    pop.food_energy
+                        .sustainability_pm
+                        .map_or(ConfigValue::Bool(false), integer),
+                ),
+                ("eaten_kcal", integer(pop.food_energy.eaten_kcal)),
+                ("burn_kcal", integer(pop.food_energy.burn_kcal)),
+                ("protein_pm", integer(u64::from(pop.food_energy.protein_pm))),
+                (
+                    "necessity_parts_pm",
+                    ConfigValue::Array(
+                        pop.food_energy
+                            .necessity_parts_pm
+                            .iter()
+                            .map(|&v| integer(u64::from(v)))
+                            .collect(),
+                    ),
+                ),
+                (
+                    "necessity_weights_pm",
+                    ConfigValue::Array(
+                        pop.food_energy
+                            .necessity_weights_pm
+                            .iter()
+                            .map(|&v| integer(u64::from(v)))
+                            .collect(),
+                    ),
+                ),
+                (
+                    "nicety_parts_pm",
+                    ConfigValue::Array(
+                        pop.food_energy
+                            .nicety_parts_pm
+                            .iter()
+                            .map(|&v| integer(u64::from(v)))
+                            .collect(),
+                    ),
+                ),
+                (
+                    "status_thresholds_pm",
+                    ConfigValue::Array(
+                        pop.food_energy
+                            .status_thresholds_pm
+                            .iter()
+                            .map(|&v| integer(u64::from(v)))
+                            .collect(),
+                    ),
+                ),
+                (
+                    "nutrient_thresholds_pm",
+                    ConfigValue::Array(
+                        pop.food_energy
+                            .nutrient_thresholds_pm
+                            .iter()
+                            .map(|&v| integer(u64::from(v)))
+                            .collect(),
+                    ),
+                ),
+                (
+                    "cold_pm",
+                    pop.food_energy
+                        .cold_pm
+                        .map_or(ConfigValue::Bool(false), integer),
+                ),
+                (
+                    "adult_weight_pm",
+                    pop.food_energy
+                        .adult_weight_pm
+                        .map_or(ConfigValue::Bool(false), integer),
+                ),
+                (
+                    "year",
+                    ConfigValue::Array(
+                        pop.food_energy
+                            .year
+                            .iter()
+                            .map(|&(year, month, score)| {
+                                table([
+                                    ("year", integer(u64::from(year))),
+                                    ("month", integer(u64::from(month))),
+                                    ("score_pm", integer(score)),
+                                ])
+                            })
+                            .collect(),
+                    ),
+                ),
+                (
+                    "nutrients_pm",
+                    ConfigValue::Array(
+                        pop.food_energy
+                            .nutrients_pm
+                            .iter()
+                            .map(|&value| integer(u64::from(value)))
+                            .collect(),
+                    ),
+                ),
+            ]),
+        ),
         (
             "food",
             ConfigValue::Array(
@@ -1455,12 +1560,47 @@ fn offer_rows(building: &BuildingView) -> ConfigValue {
 }
 
 /// A place's view as the table `game.place` returns. Volumes are whole litres, prices are in thousandths of a value unit.
+#[expect(
+    clippy::too_many_lines,
+    reason = "The place view is converted as one complete Lua table."
+)]
 pub(crate) fn place_table(place: &PlaceView) -> ConfigValue {
     let mut result = table([
         ("id", text(&place.id)),
         ("workers", integer(place.workers)),
         ("dependents", integer(place.dependents)),
-        ("food_days", integer(place.food_days)),
+        (
+            "sustainability_pm",
+            place
+                .sustainability_pm
+                .map_or(ConfigValue::Bool(false), integer),
+        ),
+        (
+            "food_year",
+            ConfigValue::Array(
+                place
+                    .food_year
+                    .iter()
+                    .map(|&(year, month, score)| {
+                        table([
+                            ("year", integer(u64::from(year))),
+                            ("month", integer(u64::from(month))),
+                            ("score_pm", integer(score)),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
+        (
+            "food_status_thresholds_pm",
+            ConfigValue::Array(
+                place
+                    .food_status_thresholds_pm
+                    .iter()
+                    .map(|&v| integer(u64::from(v)))
+                    .collect(),
+            ),
+        ),
         ("storage_used_l", integer(place.storage_used_ml / 1000)),
         (
             "storage_capacity_l",
@@ -2804,7 +2944,8 @@ mod tests {
                 "development_pm",
                 "farmland_quality_pm",
                 "field_room",
-                "food_days",
+                "food_status_thresholds_pm",
+                "food_year",
                 "footprint_m2",
                 "id",
                 "land",
@@ -2818,6 +2959,7 @@ mod tests {
                 "prices",
                 "storage_capacity_l",
                 "storage_used_l",
+                "sustainability_pm",
                 "workers"
             ]
         );
@@ -2918,7 +3060,9 @@ mod tests {
             wind: None,
             workers: 80,
             dependents: 40,
-            food_days: 215,
+            sustainability_pm: Some(1000),
+            food_year: Vec::new(),
+            food_status_thresholds_pm: [900, 600, 1100, 20, 100, 500, 850, 500, 250],
             storage_used_ml: 5_400_999,
             storage_capacity_ml: 86_400_000,
             prices: vec![
@@ -3003,7 +3147,7 @@ mod tests {
                 dependents: 40,
                 employed: 70,
                 unemployed: 10,
-                food_days: 215,
+                food_energy: crate::game::view::FoodEnergyView::default(),
                 food: vec![crate::game::view::FoodView {
                     good: "oats".to_owned(),
                     units: 300,

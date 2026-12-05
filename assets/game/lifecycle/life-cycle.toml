@@ -120,8 +120,4 @@ noise = { vice_virtue = 0.48, manner = 1.28 }   # yearly happenings in childhood
 height_per_food_point = 0.03   # cm per permille of childhood necessities above or below 900
 height_range = [-8, 2]
 height_reference = 900
-weight_base = 0.80
-weight_food = 0.20             # x necessities / 1000
-weight_rich = 0.10             # x luxuries / 1000
 weight_gluttony = 0.01         # +1% per point of gluttony_temperance below 0
-weight_monthly = 0.0833        # a twelfth of the way to the target each month

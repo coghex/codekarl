@@ -263,7 +263,7 @@ fn simulate_with_supply(
         fixture_seas.insert(place.id.clone(), Vec::new());
     }
     let mut csv = String::from(
-        "seed,year,month,place,pop,pop_type,size,workers,dependents,needs_pm,intake_pm,food_days_milli,births,deaths,employed_workers,moved_people,crowding_pm,prices,production,stores,herds,wage_offers,losses\n",
+        "seed,year,month,place,pop,pop_type,size,workers,dependents,needs_pm,intake_pm,food_year_pm,births,deaths,employed_workers,moved_people,crowding_pm,prices,production,stores,herds,wage_offers,losses\n",
     );
     for _ in 0..u32::from(years) * 12 {
         let days = days_in_month(date.year, date.month).map_err(|error| error.to_string())?;
@@ -301,6 +301,8 @@ fn simulate_with_supply(
                     trade: trade_by_place,
                     degree_hours: &degree_hours,
                     seed,
+                    latitudes: &weather
+                        .map_or_else(BTreeMap::new, crate::game::setup::WeatherData::latitudes),
                     marriage_law: false,
                 },
             )
@@ -436,6 +438,8 @@ fn looks_day(
             trade: &tables.trade_by_place,
             degree_hours: &degree_hours,
             seed,
+            latitudes: &weather
+                .map_or_else(BTreeMap::new, crate::game::setup::WeatherData::latitudes),
             marriage_law: false,
         },
     )
@@ -1141,50 +1145,15 @@ fn append_month_rows(
                 pop.consumption.niceties_pm,
                 pop.consumption.luxuries_pm
             );
-            let mut pop_goods = pop.stock.clone();
-            for building in &place.buildings {
-                if let Some(account) = building
-                    .storehouse_accounts
+            let food_year_pm =
+                pop.consumption
+                    .sustainability
                     .as_ref()
-                    .and_then(|accounts| accounts.pops.get(pop_index))
-                {
-                    if account.len() != pop_goods.len() {
-                        return Err(format!(
-                            "storehouse account dimensions mismatch at `{}`",
-                            place.id
-                        ));
-                    }
-                    for (total, amount) in pop_goods.iter_mut().zip(account) {
-                        *total = total
-                            .checked_add(*amount)
-                            .ok_or("pop food store overflow")?;
-                    }
-                }
-            }
-            let food_centi = pop_goods
-                .iter()
-                .enumerate()
-                .try_fold(0_u128, |total, (index, amount)| {
-                    total
-                        .checked_add(
-                            u128::from(*amount) * u128::from(rules.goods[index].hunger_centi),
-                        )
-                        .ok_or_else(|| "food value overflow".to_owned())
-                })?
-                .checked_add(
-                    pop.consumption
-                        .pantry_hunger_centi
-                        .iter()
-                        .map(|amount| u128::from(*amount))
-                        .sum::<u128>(),
-                )
-                .ok_or("food pantry overflow")?;
-            let daily_need = u128::from(size) * 100;
-            let food_days_milli = if daily_need == 0 {
-                0
-            } else {
-                food_centi.checked_mul(1000).ok_or("food days overflow")? / daily_need
-            };
+                    .map_or_else(String::new, |value| {
+                        (value * num_bigint::BigInt::from(1000))
+                            .to_integer()
+                            .to_string()
+                    });
             let employed_workers = pop.employment.iter().try_fold(0_u64, |sum, employment| {
                 sum.checked_add(employment.workers)
                     .ok_or("employment total overflow")
@@ -1214,7 +1183,7 @@ fn append_month_rows(
                 .and_then(|values| values.get(pop_index))
                 .copied()
                 .ok_or("daily intake ledger dimensions do not match places and pops")?;
-            writeln!(csv, "{seed},{},{},{place_field},{pop_field},{},{},{},{},{},{},{food_days_milli},{},{},{employed_workers},{moved_people},{crowding_pm},{prices_field},{production_field},{stores_field},{herds_field},{posted_wages_field},{losses_field}",
+            writeln!(csv, "{seed},{},{},{place_field},{pop_field},{},{},{},{},{},{},{food_year_pm},{},{},{employed_workers},{moved_people},{crowding_pm},{prices_field},{production_field},{stores_field},{herds_field},{posted_wages_field},{losses_field}",
                 date.year, date.month, pop.kind, size, pop.workers, pop.dependents, needs, intake_pm,
                 pop.counters.current.births, pop.counters.current.deaths)
                 .expect("writing to a String is infallible");
@@ -1318,9 +1287,12 @@ mod tests {
     /// An expedition of the trader that has traded and holds `cargo` (the load it starts home with).
     fn traded(number: u64, goods: usize, cargo: Vec<u64>) -> ck_economy::Expedition {
         ck_economy::Expedition {
+            food: ck_economy::food_expedition::FoodRoster::default(),
             number,
             trader: 0,
             plan: ck_economy::Plan {
+                planning_food: ck_economy::food_expedition::FoodRoster::default(),
+                planned_food_kcal: num_rational::BigRational::default(),
                 destination: 1,
                 out: Vec::new(),
                 back: Vec::new(),
@@ -1336,7 +1308,6 @@ mod tests {
             cargo,
             fleece: BTreeMap::new(),
             supplies: vec![0; goods],
-            pantry_centi: 0,
             gone: false,
             fed: None,
             phase: ck_economy::Phase::Homeward,
@@ -1557,7 +1528,7 @@ mod tests {
                 .any(|(minimum, maximum)| minimum < maximum),
             "the fixture year must show a seasonal price change"
         );
-        assert!(first.starts_with("seed,year,month,place,pop,pop_type,size,workers,dependents,needs_pm,intake_pm,food_days_milli,"));
+        assert!(first.starts_with("seed,year,month,place,pop,pop_type,size,workers,dependents,needs_pm,intake_pm,food_year_pm,"));
         let first_row = first.lines().nth(1).unwrap();
         let row_fields = first_row.split(',').collect::<Vec<_>>();
         assert_eq!(row_fields.len(), 24);

@@ -147,15 +147,20 @@ pub fn daily_expectation(inputs: &DailyInputs) -> Option<BigRational> {
     Some(amount)
 }
 
-/// Birth modifier from whole days of food held, in exact per-mille.
+/// Birth modifier from sustainability, in exact per-mille; no home burn is neutral.
 #[must_use]
-pub fn held_factor(days: u64) -> BigRational {
-    if days <= 60 {
+pub fn held_factor(sustainability: Option<&BigRational>) -> BigRational {
+    let Some(value) = sustainability else {
+        return BigRational::from_integer(1000.into());
+    };
+    let one = BigRational::from_integer(1.into());
+    if value <= &BigRational::new(1.into(), 2.into()) {
         BigRational::from_integer(900.into())
-            + BigRational::new(BigInt::from(days) * 100, 60.into())
-    } else if days < 240 {
-        BigRational::from_integer(1000.into())
-            + BigRational::new(BigInt::from(days - 60) * 100, 180.into())
+    } else if value < &one {
+        BigRational::from_integer(900.into())
+            + (value - BigRational::new(1.into(), 2.into())) * BigInt::from(200)
+    } else if value < &BigRational::from_integer(2.into()) {
+        BigRational::from_integer(1000.into()) + (value - one) * BigInt::from(100)
     } else {
         BigRational::from_integer(1100.into())
     }
@@ -253,10 +258,14 @@ pub struct DeliveryPlan {
     stillbirth: crate::disease::FlowCarry,
     /// Maternal childbirth-death probability accumulated once per delivery.
     maternal_death: crate::disease::FlowCarry,
-    /// Saved proportional allocation of fatal mothers between adult and disabled cells.
-    maternal_stage: Option<crate::population::Allocation>,
+    /// Selection credit for adult and disabled mothers, updated for every delivery.
+    maternal_selection: [i64; 2],
+    /// Selection credit for unmarked and marked mothers.
+    maternal_mark_selection: [i64; 2],
     /// Combined genetic and environmental birth-defect carry.
     birth_defect: crate::disease::FlowCarry,
+    /// Independent iodine-related disability chance per baby.
+    iodine_defect: crate::disease::FlowCarry,
     /// Independent inherited-condition allocation carries by condition and sex.
     genetic: BTreeMap<String, GeneticCarries>,
 }
@@ -352,12 +361,10 @@ impl DeliveryPlan {
         if !(1..=3).contains(&babies) || hunger < &BigRational::from_integer(0.into()) {
             return None;
         }
-        let probability = BigRational::new((u32::from(babies) * 40).into(), 1000.into()) * hunger;
-        if probability > BigRational::from_integer(1.into()) {
-            return None;
-        }
+        let probability = (BigRational::new((u32::from(babies) * 40).into(), 1000.into()) * hunger)
+            .min(BigRational::from_integer(1.into()));
         self.stillbirth
-            .take(&probability, 1)
+            .take(&crate::food_energy::saved_millionths(&probability)?, 1)
             .map(|count| count == 1)
     }
 
@@ -367,26 +374,80 @@ impl DeliveryPlan {
         if !(1..=3).contains(&babies) {
             return None;
         }
-        let probability = BigRational::new((u32::from(babies) * 12).into(), 1000.into());
+        self.mother_dies_with_factor(babies, &BigRational::from_integer(1.into()))
+    }
+
+    /// Decide maternal death with a multiplier from her selected conditions.
+    pub fn mother_dies_with_factor(&mut self, babies: u8, factor: &BigRational) -> Option<bool> {
+        if !(1..=3).contains(&babies) || factor < &BigRational::from_integer(0.into()) {
+            return None;
+        }
+        let probability = BigRational::new((u32::from(babies) * 12).into(), 1000.into()) * factor;
+        if probability > BigRational::from_integer(1.into()) {
+            return None;
+        }
         self.maternal_death
-            .take(&probability, 1)
+            .take(&crate::food_energy::saved_millionths(&probability)?, 1)
             .map(|count| count == 1)
     }
 
-    /// Choose a fatal mother's stage in proportion to live eligible women.
+    /// Credit one delivery in fixed point and select the greatest eligible credit.
+    fn select_credit(credit: &mut [i64; 2], weights: [u128; 2]) -> Option<usize> {
+        let total = weights[0].checked_add(weights[1])?;
+        if total == 0 {
+            return None;
+        }
+        let mut shares = [0_u128; 2];
+        let mut remainder = [0_u128; 2];
+        for i in 0..2 {
+            let scaled = weights[i].checked_mul(1_000_000)?;
+            shares[i] = scaled / total;
+            remainder[i] = scaled % total;
+        }
+        let remaining = 1_000_000_u128.checked_sub(shares[0].checked_add(shares[1])?)?;
+        if remaining > 0 {
+            let winner = usize::from(remainder[1] > remainder[0]);
+            shares[winner] = shares[winner].checked_add(remaining)?;
+        }
+        let mut next = *credit;
+        for i in 0..2 {
+            next[i] = next[i].checked_add(i64::try_from(shares[i]).ok()?)?;
+        }
+        let selected = if weights[0] == 0 {
+            1
+        } else {
+            usize::from(weights[1] != 0 && next[0] < next[1])
+        };
+        next[selected] = next[selected].checked_sub(1_000_000)?;
+        *credit = next;
+        Some(selected)
+    }
+
+    /// Select a mother without removing her; disabled women have half weight.
     pub fn maternal_stage(
         &mut self,
         adults: u64,
         disabled: u64,
     ) -> Option<crate::population::Stage> {
-        let allocation = self
-            .maternal_stage
-            .get_or_insert_with(|| crate::population::Allocation::new(2));
-        match allocation.take(&mut [adults, disabled])? {
-            0 => Some(crate::population::Stage::Adult),
-            1 => Some(crate::population::Stage::Disabled),
-            _ => None,
-        }
+        let selected = Self::select_credit(
+            &mut self.maternal_selection,
+            [u128::from(adults) * 2, u128::from(disabled)],
+        )?;
+        Some(if selected == 0 {
+            crate::population::Stage::Adult
+        } else {
+            crate::population::Stage::Disabled
+        })
+    }
+
+    /// Select a mother's pelvis state without removing her.
+    pub fn maternal_mark(&mut self, unmarked: u64, marked: u64) -> Option<bool> {
+        Some(
+            Self::select_credit(
+                &mut self.maternal_mark_selection,
+                [u128::from(unmarked), u128::from(marked)],
+            )? == 1,
+        )
     }
 
     /// Decide one baby's combined birth defect before stillbirth.
@@ -402,7 +463,19 @@ impl DeliveryPlan {
             return None;
         }
         self.birth_defect
-            .take(&probability, 1)
+            .take(&crate::food_energy::saved_millionths(&probability)?, 1)
+            .map(|count| count == 1)
+    }
+
+    /// Roll the independent iodine-related disability mark for one baby.
+    pub fn iodine_defect(&mut self, chance: &BigRational) -> Option<bool> {
+        if chance < &BigRational::from_integer(0.into())
+            || chance > &BigRational::from_integer(1.into())
+        {
+            return None;
+        }
+        self.iodine_defect
+            .take(&crate::food_energy::saved_millionths(chance)?, 1)
             .map(|count| count == 1)
     }
 
@@ -439,8 +512,14 @@ impl Canonical for DeliveryPlan {
         self.sex.encode(out)?;
         self.stillbirth.encode(out)?;
         self.maternal_death.encode(out)?;
-        self.maternal_stage.encode(out)?;
+        for carry in &self.maternal_selection {
+            carry.encode(out)?;
+        }
+        for carry in &self.maternal_mark_selection {
+            carry.encode(out)?;
+        }
         self.birth_defect.encode(out)?;
+        self.iodine_defect.encode(out)?;
         self.genetic.encode(out)
     }
 
@@ -456,13 +535,12 @@ impl Canonical for DeliveryPlan {
         let sex = u16::decode(input)?;
         let stillbirth = crate::disease::FlowCarry::decode(input)?;
         let maternal_death = crate::disease::FlowCarry::decode(input)?;
-        let maternal_stage = Option::<crate::population::Allocation>::decode(input)?;
+        let maternal_selection = [i64::decode(input)?, i64::decode(input)?];
+        let maternal_mark_selection = [i64::decode(input)?, i64::decode(input)?];
         let birth_defect = crate::disease::FlowCarry::decode(input)?;
+        let iodine_defect = crate::disease::FlowCarry::decode(input)?;
         let genetic = BTreeMap::<String, GeneticCarries>::decode(input)?;
-        if maternal_stage
-            .as_ref()
-            .is_some_and(|allocation| allocation.state_count() != 2)
-            || genetic.keys().any(String::is_empty)
+        if genetic.keys().any(String::is_empty)
             || hour > 24
             || sex >= 1000
             || multiplicity
@@ -483,8 +561,10 @@ impl Canonical for DeliveryPlan {
             sex,
             stillbirth,
             maternal_death,
-            maternal_stage,
+            maternal_selection,
+            maternal_mark_selection,
             birth_defect,
+            iodine_defect,
             genetic,
         })
     }
@@ -506,6 +586,25 @@ pub fn commit_newborn(
     birth_defect: bool,
     affected: &std::collections::BTreeSet<String>,
 ) -> bool {
+    commit_newborn_with_mother(
+        place,
+        pop_index,
+        sex,
+        birth_defect,
+        affected,
+        crate::population::Stage::Adult,
+    )
+}
+
+/// Commit a newborn using the selected mother's cell.
+pub fn commit_newborn_with_mother(
+    place: &mut crate::PlaceState,
+    pop_index: usize,
+    sex: crate::population::Sex,
+    birth_defect: bool,
+    affected: &std::collections::BTreeSet<String>,
+    mother_stage: crate::population::Stage,
+) -> bool {
     use crate::population::{PersonCell, Stage};
     const INHERITED: [&str; 7] = [
         "bleeder",
@@ -516,6 +615,9 @@ pub fn commit_newborn(
         "sickle_cell",
         "thalassaemia",
     ];
+    if !matches!(mother_stage, Stage::Adult | Stage::Disabled) {
+        return false;
+    }
     if affected.iter().any(|id| !INHERITED.contains(&id.as_str())) {
         return false;
     }
@@ -527,9 +629,12 @@ pub fn commit_newborn(
     let mark = childhood_mark(true, birth_defect, pku);
     let existing = pop.cells.cell_count(sex, Stage::Infant);
     let infant = crate::deaths::DeathPlans::index(sex, Stage::Infant);
-    let mother = crate::deaths::DeathPlans::index(crate::population::Sex::Woman, Stage::Adult);
+    let mother = crate::deaths::DeathPlans::index(crate::population::Sex::Woman, mother_stage);
     let newborn_weight = pop.cell_weights.cells[mother].clone();
-    if !pop.cell_weights.cells[infant].add_person(existing, &newborn_weight) {
+    let newborn_nutrients = pop.consumption.nutrients[mother].clone();
+    if !pop.cell_weights.cells[infant].add_person(existing, &newborn_weight)
+        || !pop.consumption.nutrients[infant].mix(existing, &newborn_nutrients, 1)
+    {
         return false;
     }
     if !pop.cells.add_person(PersonCell {
@@ -614,10 +719,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn r8_maternal_largest_remainder_credits_and_reload() {
+        let mut plan = DeliveryPlan::default();
+        let expected = [
+            (false, [-333_333, 333_333]),
+            (true, [333_334, -333_334]),
+            (false, [1, -1]),
+        ];
+        for (i, (marked, credits)) in expected.into_iter().enumerate() {
+            assert_eq!(plan.maternal_mark(2, 1), Some(marked));
+            assert_eq!(plan.maternal_mark_selection, credits);
+            if i == 0 {
+                let mut bytes = Vec::new();
+                plan.encode(&mut bytes).unwrap();
+                plan = DeliveryPlan::decode(&mut Reader::new(&bytes)).unwrap();
+            }
+        }
+        assert_eq!(
+            plan.maternal_stage(1, 0),
+            Some(crate::population::Stage::Adult)
+        );
+        assert_eq!(plan.maternal_selection, [0, 0]);
+    }
+
+    #[test]
     fn maternal_stage_allocation_is_proportional_and_survives_reload() {
         let mut plan = DeliveryPlan::default();
         let mut counts = [0, 0];
-        for i in 0..400 {
+        let mut marked = 0;
+        for i in 0..420 {
+            marked += usize::from(plan.maternal_mark(3, 1).unwrap());
             let stage = plan.maternal_stage(3, 1).unwrap();
             counts[usize::from(stage == crate::population::Stage::Disabled)] += 1;
             if i == 198 {
@@ -626,8 +757,25 @@ mod tests {
                 plan = DeliveryPlan::decode(&mut Reader::new(&bytes)).unwrap();
             }
         }
-        assert_eq!(counts, [300, 100]);
+        assert_eq!(counts, [360, 60]);
+        assert_eq!(marked, 105);
         assert_eq!(plan.maternal_stage(0, 0), None);
+    }
+
+    #[test]
+    fn marked_mother_has_triple_death_probability() {
+        let mut normal = DeliveryPlan::default();
+        let mut marked = DeliveryPlan::default();
+        let mut deaths = [0, 0];
+        for _ in 0..1000 {
+            deaths[0] += usize::from(normal.mother_dies(1).unwrap());
+            deaths[1] += usize::from(
+                marked
+                    .mother_dies_with_factor(1, &BigRational::from_integer(3.into()))
+                    .unwrap(),
+            );
+        }
+        assert_eq!(deaths, [12, 36]);
     }
 
     #[test]
@@ -701,19 +849,21 @@ mod tests {
 
     #[test]
     fn held_food_modifier_interpolates_and_clamps() {
-        for (days, expected) in [
-            (0, 900),
-            (30, 950),
-            (60, 1000),
-            (150, 1050),
-            (240, 1100),
-            (1000, 1100),
+        for (n, d, expected) in [
+            (0, 1, 900),
+            (1, 2, 900),
+            (3, 4, 950),
+            (1, 1, 1000),
+            (3, 2, 1050),
+            (2, 1, 1100),
+            (3, 1, 1100),
         ] {
             assert_eq!(
-                held_factor(days),
+                held_factor(Some(&BigRational::new(n.into(), d.into()))),
                 BigRational::from_integer(expected.into())
             );
         }
+        assert_eq!(held_factor(None), BigRational::from_integer(1000.into()));
     }
 
     #[test]

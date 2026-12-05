@@ -12,30 +12,6 @@ fn fail() -> DataError {
     )
 }
 
-fn food_days(rules: &Rules, place: &PlaceState, pop_index: usize) -> Result<u64, DataError> {
-    let pop = place.pops.get(pop_index).ok_or_else(fail)?;
-    let people = pop
-        .workers
-        .checked_add(pop.dependents)
-        .ok_or_else(fail)?
-        .saturating_sub(place.trade.away(pop_index));
-    if people == 0 {
-        return Ok(0);
-    }
-    let held = crate::held_hunger(rules, pop)?;
-    let accounts = place
-        .buildings
-        .iter()
-        .filter_map(|building| building.storehouse_accounts.as_ref())
-        .filter_map(|accounts| accounts.pops.get(pop_index))
-        .try_fold(0_u128, |sum, account| {
-            sum.checked_add(crate::account_hunger(rules, account)?)
-                .ok_or_else(fail)
-        })?;
-    let days = held.checked_add(accounts).ok_or_else(fail)? / (u128::from(people) * 100);
-    Ok(u64::try_from(days).unwrap_or(u64::MAX))
-}
-
 /// Plan the next noon-to-noon deliveries from the current place snapshot.
 /// `named` is in pop order and `law_enforced` says whether religious marriage limits apply.
 ///
@@ -111,8 +87,8 @@ pub fn plan(
                 .get(&pop.kind)
                 .ok_or_else(fail)?,
             factors_pm: [
-                curve("births_food", u64::from(pop.consumption.necessities_pm))?,
-                births::held_factor(food_days(rules, place, index)?),
+                curve("births_food", u64::from(pop.consumption.food_part_pm))?,
+                births::held_factor(pop.consumption.sustainability.as_ref()),
                 curve(
                     "births_crowding",
                     fill.pops

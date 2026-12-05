@@ -4361,6 +4361,7 @@ mod fraction_tests {
                 let mut method = base.clone();
                 method.id = id.into();
                 method.jobs = vec![super::super::ProductionJob {
+                    activity: 2,
                     sex_max: None,
                     sex_target: None,
                     id: id.into(),
@@ -4785,7 +4786,9 @@ mod fraction_tests {
         let (rules, mut place, mut def) = ranked_transfer_fixture();
         def.methods[2].jobs[0].places = 2;
         place.pops[0].consumption.necessities_pm = 1000;
+        place.pops[0].consumption.food_part_pm = 1000;
         place.pops[1].consumption.necessities_pm = 0;
+        place.pops[1].consumption.food_part_pm = 0;
         let minimum = super::super::wages::pop_minimum_wage(
             &rules,
             &place.prices_milli,
@@ -4902,6 +4905,7 @@ mod fraction_tests {
         }
         place.pops[0].workers = 1;
         place.pops[0].consumption.necessities_pm = 1000;
+        place.pops[0].consumption.food_part_pm = 1000;
         place.pops[0].kind = "peasant".into();
         place.pops[1].workers = 1;
         place.prices_milli.fill(1000);
@@ -4912,6 +4916,7 @@ mod fraction_tests {
             .unwrap();
         let mut top = def.methods[0].clone();
         top.jobs = vec![super::super::ProductionJob {
+            activity: 2,
             sex_max: None,
             sex_target: None,
             id: "top".into(),
@@ -5031,6 +5036,7 @@ mod fraction_tests {
             .unwrap();
         let mut a = def.methods[0].clone();
         a.jobs = vec![super::super::ProductionJob {
+            activity: 2,
             sex_max: None,
             sex_target: None,
             id: "a".into(),
@@ -5121,6 +5127,7 @@ mod fraction_tests {
         let base = def.methods[0].clone();
         let mut manager = base.clone();
         manager.jobs = vec![super::super::ProductionJob {
+            activity: 2,
             sex_max: None,
             sex_target: None,
             id: "manager".into(),
@@ -5131,6 +5138,7 @@ mod fraction_tests {
         }];
         let mut maker = base.clone();
         maker.jobs = vec![super::super::ProductionJob {
+            activity: 2,
             sex_max: None,
             sex_target: None,
             id: "maker".into(),
@@ -5562,6 +5570,7 @@ mod fraction_tests {
             .unwrap();
         def.methods.truncate(2);
         let job = crate::ProductionJob {
+            activity: 2,
             sex_max: None,
             sex_target: None,
             id: "maker".into(),
@@ -6316,6 +6325,10 @@ mod fraction_tests {
     #[test]
     fn capacity_split_charges_one_combined_ramp_under_the_demand_cap() {
         let (mut rules, place, land, prices) = capacity_review_fixture();
+        // The cap is for oats jobs; household diets use another kcal food.
+        for profile in rules.diet_profiles.values_mut() {
+            *profile = BTreeMap::from([("barley".into(), 1000)]);
+        }
         rules
             .buildings
             .iter_mut()
@@ -6735,6 +6748,7 @@ mod fraction_tests {
         def.herds.clear();
         def.methods.truncate(2);
         let job = crate::ProductionJob {
+            activity: 2,
             sex_max: None,
             sex_target: None,
             id: "maker".into(),
@@ -6791,6 +6805,10 @@ mod fraction_tests {
         let prices = vec![1000; rules.goods.len()];
         // Demand is capped once for all created levels: 50 oats against 15 wanted loses to 20 fish against 20 wanted.
         let mut demand_rules = rules.clone();
+        // The jobs supply oats and fish; household food demand uses barley.
+        for profile in demand_rules.diet_profiles.values_mut() {
+            *profile = BTreeMap::from([("barley".into(), 1000)]);
+        }
         for good in &mut demand_rules.goods {
             good.hunger_centi = 0;
             good.niceties_centi = 0;
@@ -7122,6 +7140,7 @@ mod fraction_tests {
             .unwrap();
         def.methods.truncate(2);
         let job = crate::ProductionJob {
+            activity: 2,
             sex_max: None,
             sex_target: None,
             id: "maker".into(),
@@ -7279,6 +7298,7 @@ mod fraction_tests {
             .unwrap()
             .clone();
         let job = |id: &str, manager| crate::ProductionJob {
+            activity: 2,
             sex_max: None,
             sex_target: None,
             id: id.into(),
@@ -7703,6 +7723,7 @@ mod fraction_tests {
         place.pops[0].kind = "labourer".into();
         place.pops[0].workers = 10;
         place.pops[0].consumption.necessities_pm = 1000;
+        place.pops[0].consumption.food_part_pm = 1000;
         place.prices_milli = rules
             .goods
             .iter()
@@ -7818,7 +7839,8 @@ mod fraction_tests {
     fn stocked_population_orders_leave_nine_hundred_after_other_levels() {
         let (mut rules, mut place) = fixture(3100, "oats");
         let oats = crate::tests::good_at(&rules, "oats");
-        rules.goods[oats].hunger_centi = 36_500;
+        // Four thousand people require 4,000 of these test units per year at 2,400 kcal/day.
+        rules.goods[oats].kcal = 876_000;
         rules
             .diet_profiles
             .insert("peasant".into(), BTreeMap::from([("oats".into(), 1000)]));
@@ -8515,6 +8537,7 @@ mod switch_step_tests {
                 trade: &neighbours,
                 degree_hours: &shelter,
                 seed: 0,
+                latitudes: &BTreeMap::new(),
                 marriage_law: false,
             },
         )

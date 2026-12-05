@@ -138,6 +138,12 @@ pub struct ColdState {
     pub cover_pm: u16,
     /// The sum of hourly protected exposures divided by 24.
     pub cold_day: BigRational,
+    /// Running clothing-adjusted and unheated exposure sums.
+    pub icon_running: [BigRational; 2],
+    /// Last complete noon-to-noon pair, absent until a full day completes.
+    pub icon_completed: Option<[BigRational; 2]>,
+    /// Hours accumulated in the current noon-to-noon window.
+    pub icon_hours: u8,
 }
 
 impl Default for ColdState {
@@ -145,18 +151,26 @@ impl Default for ColdState {
         Self {
             cover_pm: 0,
             cold_day: BigRational::from_integer(0.into()),
+            icon_running: std::array::from_fn(|_| BigRational::from_integer(0.into())),
+            icon_completed: None,
+            icon_hours: 0,
         }
     }
 }
 
 impl ColdState {
     /// Accrue one hour's protected exposure once for the pop.
-    pub fn hour(&mut self, rules: &ColdRules, temperature_tenths: i64) -> Option<BigRational> {
-        if self.cover_pm > 1000 {
+    pub fn hour(
+        &mut self,
+        rules: &ColdRules,
+        temperature_tenths: i64,
+        clothing_pm: u16,
+    ) -> Option<BigRational> {
+        if self.cover_pm > 1000 || clothing_pm > 1000 {
             return None;
         }
         let exposure = rules.exposure_at(temperature_tenths)?;
-        self.hour_with_exposure(&exposure)
+        self.hour_with_exposure(&exposure, clothing_pm)
     }
 
     /// Calculate the hour's protected pressure without changing the stored daily accumulator.
@@ -169,8 +183,24 @@ impl ColdState {
     }
 
     // A place has one temperature per hour, so its already-validated exposure can be reused.
-    pub(crate) fn hour_with_exposure(&mut self, exposure: &BigRational) -> Option<BigRational> {
+    pub(crate) fn hour_with_exposure(
+        &mut self,
+        exposure: &BigRational,
+        clothing_pm: u16,
+    ) -> Option<BigRational> {
+        if clothing_pm > 1000 {
+            return None;
+        }
         let pressure = protected_pressure(exposure, self.cover_pm)?;
+        let clothing = BigRational::new(
+            (1000 + 2 * u64::from(1000 - clothing_pm)).into(),
+            1000.into(),
+        );
+        self.icon_running[0] =
+            crate::food_energy::saved_millionths(&(&self.icon_running[0] + &pressure * clothing))?;
+        self.icon_running[1] =
+            crate::food_energy::saved_millionths(&(&self.icon_running[1] + exposure))?;
+        self.icon_hours = self.icon_hours.saturating_add(1).min(24);
         if pressure.numer() == &BigInt::from(0)
             && self.cold_day.numer() == &BigInt::from(0)
             && self.cold_day.denom() == &BigInt::from(1)
@@ -183,6 +213,9 @@ impl ColdState {
 
     /// Read and reset the accumulated disease pressure at the daily step.
     pub fn take_day(&mut self) -> BigRational {
+        self.icon_completed = (self.icon_hours == 24).then(|| self.icon_running.clone());
+        self.icon_running = std::array::from_fn(|_| BigRational::from_integer(0.into()));
+        self.icon_hours = 0;
         std::mem::replace(&mut self.cold_day, BigRational::from_integer(0.into()))
     }
 }
@@ -282,18 +315,47 @@ fn small_expected_deaths(
 impl Canonical for ColdState {
     fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
         self.cover_pm.encode(out)?;
-        crate::expedition::encode_ratio(&self.cold_day, out)
+        crate::expedition::encode_ratio(&self.cold_day, out)?;
+        for value in &self.icon_running {
+            crate::food_energy::encode_saved_millionths(value, out)?;
+        }
+        self.icon_completed.is_some().encode(out)?;
+        if let Some(values) = &self.icon_completed {
+            for value in values {
+                crate::food_energy::encode_saved_millionths(value, out)?;
+            }
+        }
+        self.icon_hours.encode(out)
     }
     fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
         let cover_pm = u16::decode(input)?;
         let cold_day = crate::expedition::decode_ratio(input)?;
-        if cover_pm > 1000 {
+        let icon_running = [
+            crate::food_energy::decode_saved_millionths(input)?,
+            crate::food_energy::decode_saved_millionths(input)?,
+        ];
+        let icon_completed = if bool::decode(input)? {
+            Some([
+                crate::food_energy::decode_saved_millionths(input)?,
+                crate::food_energy::decode_saved_millionths(input)?,
+            ])
+        } else {
+            None
+        };
+        let icon_hours = u8::decode(input)?;
+        if cover_pm > 1000 || icon_hours > 24 {
             return Err(CanonicalError::BadTag {
                 ty: "cold coverage",
                 tag: 0,
             });
         }
-        Ok(Self { cover_pm, cold_day })
+        Ok(Self {
+            cover_pm,
+            cold_day,
+            icon_running,
+            icon_completed,
+            icon_hours,
+        })
     }
 }
 
@@ -528,14 +590,18 @@ mod tests {
             let mut actual = ColdState {
                 cover_pm: cover,
                 cold_day: BigRational::new(7.into(), 13.into()),
+                ..ColdState::default()
             };
             let mut reference = actual.clone();
             for temperature in [-1001, -1000, -600, -1, 0, 50, 139, 140, 141] {
                 assert_eq!(
-                    actual.hour(&rules, temperature),
+                    actual.hour(&rules, temperature, 1000),
                     reference_cold_hour(&mut reference, &rules, temperature)
                 );
-                assert_eq!(actual, reference, "cover={cover} temperature={temperature}");
+                assert_eq!(
+                    actual.cold_day, reference.cold_day,
+                    "cover={cover} temperature={temperature}"
+                );
             }
         }
     }
@@ -550,6 +616,7 @@ mod tests {
                     let state = ColdState {
                         cover_pm,
                         cold_day: BigRational::new_raw(2.into(), 4.into()),
+                        ..ColdState::default()
                     };
                     let mut reference = state.clone();
                     let original = reference_cold_hour(&mut reference, &rules, temperature);
@@ -579,17 +646,15 @@ mod tests {
             let mut actual = ColdState {
                 cover_pm: 0,
                 cold_day,
+                ..ColdState::default()
             };
             let mut reference = actual.clone();
             assert_eq!(
-                actual.hour(&rules, 140),
+                actual.hour(&rules, 140, 1000),
                 reference_cold_hour(&mut reference, &rules, 140)
             );
-            let mut actual_bytes = Vec::new();
-            let mut reference_bytes = Vec::new();
-            actual.encode(&mut actual_bytes).unwrap();
-            reference.encode(&mut reference_bytes).unwrap();
-            assert_eq!(actual_bytes, reference_bytes);
+            assert_eq!(actual.cold_day.numer(), reference.cold_day.numer());
+            assert_eq!(actual.cold_day.denom(), reference.cold_day.denom());
         }
     }
 
@@ -606,13 +671,62 @@ mod tests {
     }
 
     #[test]
+    fn reused_exposure_matches_hourly_pressure_and_icon_across_reload() {
+        let rules = ColdRules::default();
+        let mut regular = ColdState::default();
+        let mut reused = ColdState::default();
+        for hour in 0..24 {
+            let temperature = if hour < 12 { 50 } else { 200 };
+            let clothing = if hour < 12 { 800 } else { 1000 };
+            regular.cover_pm = 700;
+            reused.cover_pm = 700;
+            let exposure = rules.exposure_at(temperature).unwrap();
+            assert_eq!(
+                regular.hour(&rules, temperature, clothing),
+                reused.hour_with_exposure(&exposure, clothing)
+            );
+            if hour == 11 {
+                let mut bytes = Vec::new();
+                reused.encode(&mut bytes).unwrap();
+                reused = ColdState::decode(&mut Reader::new(&bytes)).unwrap();
+            }
+        }
+        assert_eq!(regular.take_day(), reused.take_day());
+        assert_eq!(regular, reused);
+    }
+
+    #[test]
+    fn completed_icon_window_saves_hourly_cover_and_clothing() {
+        let rules = ColdRules::default();
+        let mut cold = ColdState::default();
+        assert!(cold.icon_completed.is_none());
+        for hour in 0..24 {
+            cold.cover_pm = if hour < 12 { 0 } else { 1000 };
+            cold.hour(&rules, 50, if hour < 12 { 1000 } else { 500 })
+                .unwrap();
+            if hour == 11 {
+                let mut bytes = Vec::new();
+                cold.encode(&mut bytes).unwrap();
+                cold = ColdState::decode(&mut Reader::new(&bytes)).unwrap();
+            }
+        }
+        cold.take_day();
+        let pair = cold.icon_completed.as_ref().unwrap();
+        assert_eq!(&pair[0] / &pair[1], BigRational::new(13.into(), 25.into()));
+        let mut bytes = Vec::new();
+        cold.encode(&mut bytes).unwrap();
+        assert_eq!(ColdState::decode(&mut Reader::new(&bytes)).unwrap(), cold);
+        assert_eq!(cold.icon_hours, 0);
+    }
+
+    #[test]
     fn hourly_cold_and_saved_disease_pressure_use_the_same_coverage() {
         let rules = ColdRules::default();
         let mut cold = ColdState {
             cover_pm: 1000,
             ..ColdState::default()
         };
-        let pressure = cold.hour(&rules, 50).unwrap();
+        let pressure = cold.hour(&rules, 50, 1000).unwrap();
         assert_eq!(
             expected_deaths(&rules, 1000, Stage::Adult, &pressure, 1000),
             Some(BigRational::new(1.into(), 21_900.into()))

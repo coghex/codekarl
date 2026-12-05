@@ -405,7 +405,7 @@ pub(crate) fn two_places(rules: &mut Rules) -> EconomyState {
         free: true,
         materials: None,
     });
-    EconomyState {
+    let mut state = EconomyState {
         next_pop_serial: 1,
         provisional_opening: false,
         places: vec![home, dest],
@@ -414,13 +414,17 @@ pub(crate) fn two_places(rules: &mut Rules) -> EconomyState {
             jobs: 0,
             expeditions: 0,
         },
-    }
+    };
+    fixtures::seed_planning_cells(&mut state);
+    state
 }
 
 /// The plan of the trip: the ox-cart and two of the peasant's own people, 10 barley out for 10 fish back, 8 oats as supplies, a way
 /// each way of `out` and `back` hours.
 pub(crate) fn the_plan(rules: &Rules, out: u64, back: u64) -> Plan {
     let mut plan = Plan {
+        planning_food: food_expedition::FoodRoster::default(),
+        planned_food_kcal: num_rational::BigRational::default(),
         destination: 1,
         out: vec![fixed_leg(Mode::Land, out)],
         back: vec![fixed_leg(Mode::Land, back)],
@@ -439,6 +443,140 @@ pub(crate) fn the_plan(rules: &Rules, out: u64, back: u64) -> Plan {
 
 pub(crate) fn trip_expedition(state: &EconomyState) -> &Expedition {
     &state.places[0].trade.expeditions[0]
+}
+
+#[test]
+fn gathered_planning_roster_survives_reload_before_a_different_hand_leaves() {
+    let mut rules = herd_rules();
+    let oats = good(&rules, "oats");
+    rules.goods[oats].kcal = 1_000;
+    rules.food_energy.basal_pm = 1_000;
+    rules.food_energy.basal[1][0] = [0, 2_000];
+    rules.food_energy.basal[1][1] = [0, 3_000];
+    rules.food_energy.expedition_met = 1;
+    let mut state = two_places(&mut rules);
+    let pop = &mut state.places[0].pops[PEASANT];
+    pop.workers = 2;
+    pop.dependents = 0;
+    pop.cells = population::Population::default();
+    pop.cells.men.adults = 1;
+    pop.cells.women.adults = 1;
+    pop.stock[oats] = 0;
+    pop.disease_state = disease::DiseaseStates::default();
+    fixtures::seed_planning_cells(&mut state);
+
+    let mut planned = the_plan(&rules, 100, 100);
+    planned.people = vec![(u32::try_from(PEASANT).unwrap(), 1)];
+    planned.cargo.fill(0);
+    planned.wanted.fill(0);
+    planned.supplies.fill(0);
+    planned.supplies[oats] = 6;
+    planned.planning_food =
+        food_expedition::planning_roster(&rules, &state.places[0], &planned.people).unwrap();
+    planned.planned_food_kcal =
+        planned.planning_food.burn(&rules.food_energy).unwrap() * num_bigint::BigInt::from(3);
+    assert_eq!(
+        planned.planned_food_kcal,
+        num_rational::BigRational::from_integer(6_000.into())
+    );
+    let mut other = planned.clone();
+    other.vehicles = vec![add_vehicle(&mut state, &rules, "ox_cart")];
+    other.supplies.fill(0);
+    let made = hours(at(10, 5));
+    state
+        .order_trade(&rules, 0, PEASANT, planned.clone(), made)
+        .unwrap();
+    state.order_trade(&rules, 0, PEASANT, other, made).unwrap();
+    trade::start_ready(&rules, &mut state.places[0], &mut state.trade, made, true).unwrap();
+    assert_eq!(state.places[0].trade.expeditions.len(), 1);
+    state.places[0].pops[PEASANT].stock[oats] = 6;
+    let prices = state.places[0].prices_milli.clone();
+    trade::take_waiting(&rules, &mut state.places[0], &prices).unwrap();
+    assert!(state.places[0].trade.jobs[0].ready());
+    let mut bytes = Vec::new();
+    state.encode(&mut bytes).unwrap();
+    let mut restored = EconomyState::decode(&mut Reader::new(&bytes)).unwrap();
+    assert_eq!(restored.places[0].trade.jobs, state.places[0].trade.jobs);
+    trade::start_ready(
+        &rules,
+        &mut restored.places[0],
+        &mut restored.trade,
+        made + 1,
+        true,
+    )
+    .unwrap();
+    let trip = &restored.places[0].trade.expeditions[1];
+    assert_eq!(trip.plan.planning_food, planned.planning_food);
+    assert_eq!(trip.plan.planned_food_kcal, planned.planned_food_kcal);
+    assert_eq!(trip.supplies[oats], 6);
+    assert_eq!(
+        trip.food.burn(&rules.food_energy).unwrap(),
+        num_rational::BigRational::from_integer(3_000.into())
+    );
+    for day in 0..3 {
+        expedition::feed(&rules, &mut restored.places[0], made + 7 + day * 24).unwrap();
+        let trip = &restored.places[0].trade.expeditions[1];
+        assert_eq!(trip.supplies[oats], 6 - 3 * (day + 1).min(2));
+        assert_eq!(
+            trip.gone,
+            day >= 1,
+            "the pace changes as soon as supplies run out"
+        );
+    }
+}
+
+#[test]
+fn everyone_away_has_no_household_burn_but_keeps_a_return_reserve() {
+    let mut rules = herd_rules();
+    let mut state = two_places(&mut rules);
+    let pop = &mut state.places[0].pops[PEASANT];
+    pop.workers = 2;
+    pop.dependents = 0;
+    pop.cells = population::Population::default();
+    pop.cells.men.adults = 2;
+    pop.disease_state = disease::DiseaseStates::default();
+    fixtures::seed_planning_cells(&mut state);
+    let made = hours(at(10, 5));
+    state
+        .order_trade(&rules, 0, PEASANT, the_plan(&rules, 6, 5), made)
+        .unwrap();
+    tick(&rules, &mut state, at(10, 5));
+    let place = &mut state.places[0];
+    let all_home = food_energy::all_home_burn(&rules, place, PEASANT).unwrap();
+    assert!(all_home > num_rational::BigRational::from_integer(0.into()));
+    let no_burn = num_rational::BigRational::from_integer(0.into());
+    let reserve =
+        food_energy::household_target(&rules.food_energy, &no_burn, &all_home, &no_burn).unwrap();
+    assert_eq!(reserve, &all_home * num_bigint::BigInt::from(60));
+    let mut ledger = DailyConsumptionLedger::default();
+    let mut allowances = vec![vec![0; rules.goods.len()]];
+    let meal = food_energy::feed_noon(
+        &rules,
+        place,
+        PEASANT,
+        &[],
+        &mut allowances,
+        &no_burn,
+        530_000,
+        1,
+        &mut ledger,
+    )
+    .unwrap();
+    assert_eq!((meal.sustainability, meal.realised), (None, no_burn));
+    assert_eq!(place.pops[PEASANT].consumption.food_part_pm, 1_000);
+    assert_eq!(
+        births::held_factor(None),
+        num_rational::BigRational::from_integer(1_000.into())
+    );
+    for hour in 6..=16 {
+        tick(&rules, &mut state, at(10, hour));
+    }
+    assert!(state.places[0].trade.expeditions.is_empty());
+    let (home, _) = food_energy::household_burn(&rules, &state.places[0], PEASANT).unwrap();
+    assert!(
+        home.iter()
+            .any(|cell| cell.food_burn > num_rational::BigRational::from_integer(0.into()))
+    );
 }
 
 #[test]
@@ -488,17 +626,11 @@ fn an_expedition_that_arrives_at_11_trades_that_noon_starts_back_and_unloads_in_
     let mut rules = herd_rules();
     let mut state = two_places(&mut rules);
     let adult_index = deaths::DeathPlans::index(population::Sex::Man, population::Stage::Adult);
-    let mut track = disease::DiseaseTrack {
-        introduction_ppm: 900_000,
-        cells: std::array::from_fn(|_| disease::DiseaseCell::default()),
-    };
-    track.cells[adult_index] = disease::DiseaseCell::new(1, 1, 0);
-    state.places[0].pops[PEASANT]
-        .disease_state
-        .diseases
-        .insert("smallpox".into(), track);
-    state.places[0].pops[PEASANT].disease_state.plague[adult_index] =
-        disease::PlagueCell::new(2, 0, 0, 0);
+    let pop = &mut state.places[0].pops[PEASANT];
+    let adults = pop.cells.men.adults;
+    let track = pop.disease_state.diseases.get_mut("smallpox").unwrap();
+    track.introduction_ppm = 900_000;
+    track.cells[adult_index] = disease::DiseaseCell::new(0, adults, 0);
     let (barley, fish, oats) = (
         good(&rules, "barley"),
         good(&rules, "fish"),
@@ -575,7 +707,7 @@ fn an_expedition_that_arrives_at_11_trades_that_noon_starts_back_and_unloads_in_
     assert_eq!(
         state.places[0].pops[PEASANT].disease_state.diseases["smallpox"].cells[adult_index]
             .infected,
-        1
+        adults
     );
     assert!(
         state.places[0].trade.vehicles[0].free,
@@ -619,20 +751,15 @@ fn returning_expedition_offers_a_flagged_worker_a_place() {
     tick(&rules, &mut state, at(10, 5));
     let group = &mut state.places[0].trade.expeditions[0].groups[0];
     assert_eq!(group.count, 2);
-    let row = |building, job, flagged| away::AwayRow {
-        building,
-        job,
-        sex: population::Sex::Man,
-        count: 1,
-        flagged,
-        disease: BTreeMap::new(),
-        conditions: BTreeMap::new(),
-        plague: [1, 0, 0, 0],
-    };
-    group.rows = vec![
-        row(Some(farm_slot), Some("peasant_labour".into()), 1),
-        row(None, None, 0),
-    ];
+    let row = group
+        .rows
+        .iter_mut()
+        .find(|row| row.sex == population::Sex::Man)
+        .unwrap();
+    assert_eq!(row.count, 1);
+    row.building = Some(farm_slot);
+    row.job = Some("peasant_labour".into());
+    row.flagged = 1;
     group.by_building = vec![(farm_slot, 1)];
     for hour in 6..=16 {
         tick(&rules, &mut state, at(10, hour));
@@ -1011,10 +1138,18 @@ fn a_swap_is_made_only_up_to_what_still_assigns_on_every_leg_home_and_what_does_
     // Three barley bought the nine oats that fit beside the supplies' oat (which that noon's eating then opened); a tenth would have
     // made 159.5 kg.
     assert_eq!((expedition.cargo[oats], expedition.supplies[oats]), (9, 0));
+    let burn = u64::try_from(
+        expedition
+            .food
+            .burn(&rules.food_energy)
+            .unwrap()
+            .to_integer(),
+    )
+    .unwrap();
     assert_eq!(
-        expedition.pantry_centi,
-        1800 - 100,
-        "the oat was opened for one person's day"
+        expedition.food.pantry_kcal[oats],
+        rules.goods[oats].kcal - burn,
+        "the oat was opened for the realised kcal meal"
     );
     let mut with_the_oat = expedition.clone();
     with_the_oat.supplies[oats] = 1;
@@ -1075,8 +1210,9 @@ fn hired_hands_are_paid_when_the_trip_starts_held_while_away_and_counted_as_days
 {
     let mut rules = herd_rules();
     let mut state = two_places(&mut rules);
-    // The monks work a farm of no levels at a posted wage of 6,000: one head for one day is worth 201.
-    let farm = add_building(&rules, &mut state.places[0], "farm", 0);
+    // The monks work a farm at a posted wage of 6,000: one head for one day is worth 201.
+    let farm = add_building(&rules, &mut state.places[0], "farm", 1);
+    state.places[0].buildings[farm].method_levels[0] = 1;
     state.places[0].buildings[farm].employment[CLERGY].workers = 600;
     state.places[0].pops[CLERGY].employment[farm].workers = 600;
     state.places[0].buildings[farm].employment[CLERGY]
@@ -1085,6 +1221,13 @@ fn hired_hands_are_paid_when_the_trip_starts_held_while_away_and_counted_as_days
     state.places[0].pops[CLERGY].employment[farm]
         .jobs
         .insert("peasant_labour".into(), 600);
+    let split = SexCounts { men: 600, women: 0 };
+    state.places[0].buildings[farm].employment[CLERGY]
+        .sex_jobs
+        .insert("peasant_labour".into(), split.clone());
+    state.places[0].pops[CLERGY].employment[farm]
+        .sex_jobs
+        .insert("peasant_labour".into(), split);
     state.places[0].buildings[farm]
         .wage_offers
         .insert("peasant_labour".into(), 6000);
@@ -1344,6 +1487,7 @@ fn a_saved_expedition_that_no_reachable_game_could_hold_is_refused_and_a_reachab
     }
     validate_trade_state(&rules, &state).unwrap();
     let oats = good(&rules, "oats");
+    let goods_count = rules.goods.len();
     let edits: Vec<(&str, Edit)> = vec![
         (
             "a leg past the end",
@@ -1432,7 +1576,16 @@ fn a_saved_expedition_that_no_reachable_game_could_hold_is_refused_and_a_reachab
         ),
         (
             "a pantry larger than a day's food",
-            Box::new(|s| s.places[0].trade.expeditions[0].pantry_centi = 1_000_000),
+            Box::new(move |s| {
+                s.places[0].trade.expeditions[0].food.pantry_kcal = vec![0; goods_count];
+                s.places[0].trade.expeditions[0].food.pantry_kcal[oats] = u64::MAX;
+            }),
+        ),
+        (
+            "a food roster missing a traveller",
+            Box::new(|s| {
+                s.places[0].trade.expeditions[0].food.cells[0].people += 1;
+            }),
         ),
         (
             "a pace limiter that does not exist",
@@ -1703,9 +1856,14 @@ fn a_pace_the_simulation_cannot_produce_and_a_position_it_cannot_reach_are_refus
 fn workers_who_return_at_noon_and_leave_again_in_the_same_hour_are_charged_one_noon() {
     let mut rules = herd_rules();
     let mut state = two_places(&mut rules);
-    let farm = add_building(&rules, &mut state.places[0], "farm", 0);
+    let farm = add_building(&rules, &mut state.places[0], "farm", 1);
+    state.places[0].buildings[farm].method_levels[0] = 1;
     let home = &mut state.places[0];
     home.pops[PEASANT].workers = 2;
+    home.pops[PEASANT].dependents = 0;
+    home.pops[PEASANT].cells = population::Population::default();
+    home.pops[PEASANT].cells.men.adults = 2;
+    home.pops[PEASANT].disease_state = disease::DiseaseStates::default();
     home.pops[PEASANT].employment[farm].workers = 2;
     home.buildings[farm].employment[PEASANT].workers = 2;
     home.buildings[farm].employment[PEASANT]
@@ -1714,6 +1872,14 @@ fn workers_who_return_at_noon_and_leave_again_in_the_same_hour_are_charged_one_n
     home.pops[PEASANT].employment[farm]
         .jobs
         .insert("peasant_labour".into(), 2);
+    let split = SexCounts { men: 2, women: 0 };
+    home.buildings[farm].employment[PEASANT]
+        .sex_jobs
+        .insert("peasant_labour".into(), split.clone());
+    home.pops[PEASANT].employment[farm]
+        .sex_jobs
+        .insert("peasant_labour".into(), split);
+    fixtures::seed_planning_cells(&mut state);
     let second_cart = add_vehicle(&mut state, &rules, "ox_cart");
     let mut next = the_plan(&rules, 6, 1);
     next.vehicles = vec![second_cart];
@@ -1751,6 +1917,7 @@ fn workers_away_on_an_expedition_are_excluded_from_hourly_death_pools() {
     state.places[0].pops[PEASANT].cells = population::Population::default();
     state.places[0].pops[PEASANT].cells.men.adults = 2;
     let pop = &mut state.places[0].pops[PEASANT];
+    pop.disease_state.plague = std::array::from_fn(|_| disease::PlagueCell::default());
     pop.disease_state.plague[4] = disease::PlagueCell::new(2, 0, 0, 0);
     let mut cells = std::array::from_fn(|_| disease::DiseaseCell::default());
     cells[4] = disease::DiseaseCell::new(2, 0, 0);
@@ -1908,7 +2075,6 @@ fn a_boat_only_plan_with_an_interior_delay_only_transfer_starts_and_a_leg_path_i
 #[test]
 fn a_homeward_save_after_the_supplies_were_eaten_before_the_exchange_reloads() {
     let mut rules = herd_rules();
-    let mut state = two_places(&mut rules);
     let (barley, fish, oats) = (
         good(&rules, "barley"),
         good(&rules, "fish"),
@@ -1916,7 +2082,8 @@ fn a_homeward_save_after_the_supplies_were_eaten_before_the_exchange_reloads() {
     );
     rules.goods[barley].weight_g = 33_000;
     rules.goods[fish].weight_g = 200_000;
-    rules.expedition.daily_hunger_centi = u64::from(rules.goods[oats].hunger_centi) * 4;
+    rules.goods[oats].kcal = 100;
+    let mut state = two_places(&mut rules);
     let mut plan = the_plan(&rules, 7, 5);
     plan.wanted[fish] = 1;
     state
@@ -1932,9 +2099,10 @@ fn a_homeward_save_after_the_supplies_were_eaten_before_the_exchange_reloads() {
     }
     let trip = trip_expedition(&state);
     assert_eq!(trip.phase, Phase::Homeward);
+    assert!(trip.traded, "the noon exchange has completed");
     assert_eq!(
         (trip.cargo[barley], trip.cargo[fish], trip.supplies[oats]),
-        (9, 1, 0)
+        (10, 0, 0)
     );
     let mut bytes = Vec::new();
     state.encode(&mut bytes).unwrap();
@@ -2506,7 +2674,7 @@ fn a_save_cannot_claim_the_supplies_are_gone_while_food_is_aboard() {
     let oats = good(&rules, "oats");
     let expedition = &mut state.places[0].trade.expeditions[0];
     assert_eq!(expedition.supplies[oats], 8);
-    assert!(rules.goods[oats].hunger_centi > 0);
+    assert!(rules.goods[oats].kcal > 0);
     assert!(!expedition.gone);
     assert_eq!(rules.expedition.no_supplies_pace_pm, 500);
     expedition.gone = true;
@@ -2602,7 +2770,7 @@ fn a_save_cannot_recover_full_pace_after_the_crew_has_eaten_its_last_food() {
     let mut rules = herd_rules();
     let mut state = two_places(&mut rules);
     let oats = good(&rules, "oats");
-    rules.expedition.daily_hunger_centi = 4 * u64::from(rules.goods[oats].hunger_centi);
+    rules.goods[oats].kcal = 100;
     let departure = hours(at(10, 5));
     let mut plan = the_plan(&rules, 30, 5);
     plan.out[0] = road(45_000, (0, 1));
@@ -2616,7 +2784,10 @@ fn a_save_cannot_recover_full_pace_after_the_crew_has_eaten_its_last_food() {
     validate_trade_state_at(&rules, &state, clock).unwrap();
     let expedition = &mut state.places[0].trade.expeditions[0];
     assert!(expedition.gone);
-    assert_eq!((expedition.supplies[oats], expedition.pantry_centi), (0, 0));
+    assert_eq!(
+        (expedition.supplies[oats], expedition.food.pantry_kcal[oats]),
+        (0, 0)
+    );
     assert_eq!(rules.expedition.no_supplies_pace_pm, 500);
     expedition.gone = false;
     let assignment = assign_leg(
@@ -2714,7 +2885,6 @@ fn a_valid_load_still_reloads_after_consuming_one_unit_of_provisions() {
     }
     let oats = good(&rules, "oats");
     rules.goods[oats].hunger_centi = 3;
-    rules.expedition.daily_hunger_centi = 1;
     let mut plan = the_plan(&rules, 30, 5);
     plan.vehicles = vec![1, 2, 3];
     plan.people = vec![(u32::try_from(PEASANT).unwrap(), 3)];
@@ -2884,7 +3054,6 @@ fn three_carrier_convoy() -> (Rules, EconomyState, Plan) {
     }
     let oats = good(&rules, "oats");
     rules.goods[oats].hunger_centi = 3;
-    rules.expedition.daily_hunger_centi = 1;
     let mut plan = the_plan(&rules, 30, 5);
     plan.vehicles = vec![1, 2, 3];
     plan.people = vec![(u32::try_from(PEASANT).unwrap(), 3)];

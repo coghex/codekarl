@@ -129,9 +129,12 @@ mod tests {
             along: vec![0, 100, 400],
         };
         let trip = Expedition {
+            food: ck_economy::food_expedition::FoodRoster::default(),
             number: 2,
             trader: 0,
             plan: Plan {
+                planning_food: ck_economy::food_expedition::FoodRoster::default(),
+                planned_food_kcal: BigRational::default(),
                 destination: 1,
                 out: vec![leg.clone()],
                 back: vec![],
@@ -153,7 +156,6 @@ mod tests {
             cargo: vec![0; n],
             fleece: std::collections::BTreeMap::default(),
             supplies: vec![0; n],
-            pantry_centi: 0,
             gone: false,
             fed: None,
             phase: Phase::Outbound,

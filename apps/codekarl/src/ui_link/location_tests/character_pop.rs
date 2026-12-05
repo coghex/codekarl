@@ -90,8 +90,8 @@ function announce_pop(tag)
   end
   local ids = {}
   for index, c in ipairs(data.characters) do ids[index] = c.id end
-  note(string.format("pop %s place=%s slot=%d revision=%d workers=%d dependents=%d food_days=%d members=%s", tag, data.place, data.slot,
-    data.revision, data.pop.workers, data.pop.dependents, data.pop.food_days, table.concat(ids, ",")))
+  note(string.format("pop %s place=%s slot=%d revision=%d workers=%d dependents=%d members=%s", tag, data.place, data.slot,
+    data.revision, data.pop.workers, data.pop.dependents, table.concat(ids, ",")))
 end
 -- The frames drawn since the last call to `forget_frames`, by their line colour.
 drawn_frames = {}
@@ -126,14 +126,14 @@ function announce_location_needs()
   render.create_quad = real
   local fills = {}
   for _, track in ipairs(quads) do
-    if track.width == 10 * ui_library.P and track.height == 3 * ui_library.P and track.tint == theme_library.colour("track") then
+    if track.width >= 50 * ui_library.P and track.width < 100 * ui_library.P and track.height == 3 * ui_library.P and track.tint == theme_library.colour("track") then
       local width = 0
       for _, quad in ipairs(quads) do
         if quad.x == track.x and quad.y == track.y and quad.height == track.height and quad.tint == theme_library.colour("text") then
           width = quad.width // ui_library.P
         end
       end
-      fills[#fills + 1] = width
+      fills[#fills + 1] = tostring(track.width // ui_library.P) .. ":" .. tostring(width)
     end
   end
   note("loc_needs " .. table.concat(fills, ","))
@@ -297,7 +297,7 @@ fn the_tab_shows_the_identity_the_people_the_satisfaction_the_needs_and_the_char
         "announce_screen() announce_pop('niall') announce_pop_items() announce_pop_bar() announce_pop_needs() \
          note('pop_texts ' .. table.concat({tostring(text_drawn('noble')), tostring(text_drawn('at')), tostring(text_drawn('Ailech')), \
          tostring(text_drawn('open location')), tostring(text_drawn('12')), tostring(text_drawn('workers')), tostring(text_drawn('dependents')), \
-         tostring(text_drawn('food days')), tostring(text_drawn('-12/+5')), tostring(text_drawn('81%')), \
+         tostring(text_drawn('food for the year')), tostring(text_drawn('-12/+5')), tostring(text_drawn('81%')), \
          tostring(text_drawn('45%')), tostring(text_drawn('0%')), tostring(text_drawn('politics')), tostring(text_drawn('wealth')), \
          tostring(text_drawn('people')), tostring(text_drawn('satisfaction')), tostring(text_drawn('characters')), \
          tostring(text_drawn('necessities')), tostring(text_drawn('niceties')), tostring(text_drawn('luxuries'))}, ' '))",
@@ -307,7 +307,7 @@ fn the_tab_shows_the_identity_the_people_the_satisfaction_the_needs_and_the_char
     let pop = note_line(&rig, "pop niall ");
     assert_eq!(
         pop,
-        "pop niall place=ailech slot=1 revision=1 workers=12 dependents=20 food_days=40 members=1,2,4"
+        "pop niall place=ailech slot=1 revision=1 workers=12 dependents=20 members=1,2,4"
     );
     assert!(
         note_line(&rig, "screen id=1").contains("tab=pop"),
@@ -384,7 +384,7 @@ fn the_satisfaction_bar_shows_a_positive_value_and_the_three_needs_read_as_the_l
     open_pop(&mut rig, 3);
     assert_eq!(
         note_line(&rig, "pop fothad "),
-        "pop fothad place=ailech slot=0 revision=1 workers=34 dependents=58 food_days=214 members=3,5"
+        "pop fothad place=ailech slot=0 revision=1 workers=34 dependents=58 members=3,5"
     );
     assert_eq!(
         note_line(&rig, "pop_texts "),
@@ -436,7 +436,10 @@ fn every_number_has_the_location_panels_tooltip_for_the_exact_slot_and_the_revis
                 "dependents",
                 "workers 12 / dependents 20 / births 2, deaths 3"
             ),
-            ("food_days", "oats 12 bushels, 100% of meals"),
+            (
+                "food_for_year",
+                "food for the year / Food balance is not available yet."
+            ),
         ]
     );
     let identity = tips(&rig, 1);
@@ -461,7 +464,7 @@ fn every_number_has_the_location_panels_tooltip_for_the_exact_slot_and_the_revis
         [
             "workers 12 / dependents 20 / births 2, deaths 3",
             "workers 12 / dependents 20 / births 2, deaths 3",
-            "oats 12 bushels, 100% of meals"
+            "food for the year / Food balance is not available yet."
         ],
         "the tab's revision, not the pinned 99"
     );
@@ -477,13 +480,13 @@ fn two_pops_of_one_kind_show_their_own_numbers_and_a_character_who_moves_shows_t
     open_pop(&mut rig, 2);
     assert_eq!(
         note_line(&rig, "pop before "),
-        "pop before place=ailech slot=1 revision=1 workers=12 dependents=20 food_days=40 members=1,2,4"
+        "pop before place=ailech slot=1 revision=1 workers=12 dependents=20 members=1,2,4"
     );
     // The revision-2 view arrives and the screen follows it.
     rig.opened();
     assert_eq!(
         note_line(&rig, "pop after "),
-        "pop after place=ailech slot=0 revision=2 workers=30 dependents=50 food_days=200 members=2,3,5"
+        "pop after place=ailech slot=0 revision=2 workers=30 dependents=50 members=2,3,5"
     );
     let first = tips(&rig, 2).into_iter().next().unwrap();
     assert_eq!(first.4, "workers 30 / dependents 50 / births 0, deaths 0");
@@ -791,12 +794,17 @@ fn the_needs_bars_fill_by_the_location_panels_rule_for_the_same_pop_and_revision
     ]));
     open_pop(&mut rig, 1);
     let location = note_line(&rig, "loc_needs ");
-    let location: Vec<i64> = location["loc_needs ".len()..]
+    let location: Vec<(i64, i64)> = location["loc_needs ".len()..]
         .split(',')
-        .map(|width| width.parse().unwrap())
+        .map(|item| {
+            let (track, fill) = item.split_once(':').unwrap();
+            (track.parse().unwrap(), fill.parse().unwrap())
+        })
         .collect();
-    // Two pop cards, three bars each: the first pop 10, 7 and 3 pixels, the second 8, 4 and 0.
-    assert_eq!(location, [10, 7, 3, 8, 4, 0], "the location panel's fills");
+    assert_eq!(location.len(), 6, "{location:?}");
+    for ((track, fill), per_mille) in location.iter().zip([1000_i64, 700, 300, 810, 455, 8]) {
+        assert_eq!(*fill, track * per_mille / 1000, "{location:?}");
+    }
     let needs = note_line(&rig, "pop_needs ");
     let tab: Vec<(i64, i64)> = needs["pop_needs ".len()..]
         .split(' ')
@@ -806,15 +814,8 @@ fn the_needs_bars_fill_by_the_location_panels_rule_for_the_same_pop_and_revision
             (track.parse().unwrap(), fill.parse().unwrap())
         })
         .collect();
-    for (((track, fill), per_mille), at_location) in
-        tab.iter().zip([810_i64, 455, 8]).zip(&location[3..])
-    {
+    for ((track, fill), per_mille) in tab.iter().zip([810_i64, 455, 8]) {
         assert_eq!(*fill, track * per_mille / 1000, "{needs}");
-        assert_eq!(
-            *at_location,
-            10 * per_mille / 1000,
-            "the same rule at ten pixels"
-        );
     }
 }
 

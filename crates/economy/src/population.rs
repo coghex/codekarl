@@ -291,6 +291,7 @@ impl Ageing {
         disease: &mut crate::disease::DiseaseStates,
         memberships: &mut Option<crate::conditions::ConditionStates>,
         weights: &mut crate::weight::CellWeights,
+        nutrients: &mut [crate::food_energy::NutrientStatus; 10],
     ) -> Option<Vec<AgeingMove>> {
         population.without(free)?;
         let mut next = self.clone();
@@ -299,6 +300,7 @@ impl Ageing {
         let mut conditions = disease.clone();
         let mut next_memberships = memberships.clone();
         let mut next_weights = weights.clone();
+        let mut next_nutrients = nutrients.clone();
         let mut moves = Vec::new();
         for (sex_index, sex) in [Sex::Man, Sex::Woman].into_iter().enumerate() {
             let stages = [Stage::Infant, Stage::Child, Stage::Adult, Stage::Disabled];
@@ -352,6 +354,14 @@ impl Ageing {
                     ) {
                         return None;
                     }
+                    let moved_nutrients = next_nutrients[source].clone();
+                    if !next_nutrients[target].mix(
+                        people.cell_count(sex, destination),
+                        &moved_nutrients,
+                        1,
+                    ) {
+                        return None;
+                    }
                     if let Some(memberships) = &mut next_memberships {
                         move_ageing_memberships(memberships, from, to)?;
                     }
@@ -374,6 +384,7 @@ impl Ageing {
         *disease = conditions;
         *memberships = next_memberships;
         *weights = next_weights;
+        *nutrients = next_nutrients;
         Some(moves)
     }
 }
@@ -1285,6 +1296,8 @@ mod tests {
         );
         let mut weights = crate::weight::CellWeights::default();
         weights.cells[infant] = crate::weight::Weight::new(800_000);
+        let mut nutrients = std::array::from_fn(|_| crate::food_energy::NutrientStatus::default());
+        nutrients[infant].values[0] = BigRational::from_integer(300.into());
         let mut ageing = Ageing::default();
         let moved = ageing
             .advance(
@@ -1293,6 +1306,7 @@ mod tests {
                 &mut disease,
                 &mut memberships,
                 &mut weights,
+                &mut nutrients,
             )
             .unwrap();
         assert_eq!(moved.len(), 2);
@@ -1300,6 +1314,7 @@ mod tests {
         assert_eq!((people.men.marked_children, people.men.disabled), (3285, 1));
         assert_eq!(disease.diseases["smallpox"].cells[child].infected, 1);
         assert_eq!(disease.diseases["smallpox"].cells[disabled].immune, 1);
+        assert!(nutrients[child].values[0] < BigRational::from_integer(1000.into()));
         assert_eq!(weights.cells[child].value(), 999_939);
         assert_eq!(weights.cells[disabled].value(), 999_939);
         assert_eq!(
@@ -1368,6 +1383,7 @@ mod tests {
                     &mut disease,
                     &mut memberships,
                     &mut weights,
+                    &mut std::array::from_fn(|_| crate::food_energy::NutrientStatus::default()),
                 )
                 .unwrap();
             for item in moves {
@@ -1428,6 +1444,7 @@ mod tests {
                 &mut disease,
                 &mut None,
                 &mut crate::weight::CellWeights::default(),
+                &mut std::array::from_fn(|_| crate::food_energy::NutrientStatus::default()),
             )
             .unwrap();
         let marked = moved.iter().filter(|item| item.from.childhood_mark).count();

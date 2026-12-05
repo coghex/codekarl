@@ -465,6 +465,7 @@ fn the_year_witness_day_gives_the_economy_the_games_day_gives() {
             land_by_place: &tables.land_by_place,
             trade_by_place: &tables.trade_by_place,
             degree_hours: &degree_hours,
+            latitudes: &std::collections::BTreeMap::new(),
         },
     )
     .unwrap();
@@ -2757,6 +2758,7 @@ fn opening_world_runs_joint_noon_after_consumption() {
         trade: &neighbours,
         degree_hours: &degree_hours,
         seed: 42,
+        latitudes: &std::collections::BTreeMap::new(),
         marriage_law: false,
     };
     let mut incomplete = named.clone();
@@ -2832,8 +2834,7 @@ fn opening_world_runs_joint_noon_after_consumption() {
 fn ck467_accepted_seed_768_reference() {
     // CK-514: the opening's reference (day 0) and the reference one simulated day on (24 steps), the archive and the logs as the game writes
     // them and the economy's digest. The sixty-day reference this test held is replaced by the one-day reference. Day 0 is the accepted
-    // one (the economy digest of the accepted base, CK-491 included); day 1 was captured on the accepted base with the base's own test
-    // code, a throwaway test that stepped 24 hours after `shipped(768)`, not with the CK-514 candidate.
+    // one (the economy digest of the accepted base, CK-491 included); day 1 reflects CK-458 food and named weight on the CK-514 base.
     let (_dir, mut game, _) = shipped(768);
     let mut actuals = Vec::new();
     let mut references = Vec::new();
@@ -2847,19 +2848,19 @@ fn ck467_accepted_seed_768_reference() {
         let logs = fs::read(game.storage.path.join("LOGS")).unwrap();
         let expected = if day == 0 {
             (
-                3_661_603,
-                0x282e_7858_5c69_d2d0,
+                3_663_795,
+                678_749_937_946_672_099,
                 2_109_934,
                 0x0545_8b69_31e6_73b1,
-                0xbedb_97ff_dac7_b7da,
+                10_426_530_858_702_539_107,
             )
         } else {
             (
-                3_661_603,
-                0x282e_7858_5c69_d2d0,
+                3_663_795,
+                678_749_937_946_672_099,
                 2_110_198,
                 0xf4e6_df8b_30c0_abfa,
-                0xca5c_5a63_7964_c4e6,
+                466_338_948_365_492_164,
             )
         };
         actuals.push((

@@ -307,7 +307,8 @@ fn a_building_payment_for_scarce_fish_survives_saves_around_noon() {
         pop.stock[wool] = 100_000;
     }
     place.pops[labourers].stock[oats] = 400;
-    place.pops[peasants].stock[fish] = 1_300;
+    place.pops[peasants].stock[fish] =
+        ck_economy::fixtures::target(&rules, place, peasants, "fish") + 100;
     place.buildings[demesne].stock[oats] = 1_000;
     let before = at(2, 0);
     let mut unbroken = game(&rules, economy.clone(), before);

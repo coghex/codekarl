@@ -1297,7 +1297,7 @@ fn place_of(
             employment,
             stock,
             consumption: PopConsumption {
-                pantry_hunger_centi: vec![0; goods],
+                pantry_hunger_centi: Vec::new(),
                 ticking_carries: vec![0; goods],
                 ..PopConsumption::default()
             },
@@ -1422,7 +1422,7 @@ fn rent_rules() -> Rules {
     let mut rules = rules();
     for id in ["oats", "barley"] {
         let index = good(&rules, id);
-        rules.goods[index].hunger_centi = 100;
+        rules.goods[index].kcal = 2400;
     }
     for (profile, id) in [
         ("labourer", "oats"),
@@ -1469,7 +1469,7 @@ fn paid_and_short(pop: &PopState) -> (u64, u64) {
 fn the_rent_basket_is_one_persons_necessities_for_the_month_at_local_prices() {
     let rules = rent_rules();
     let place = place_of(&rules, &[], vec![], &[("oats", 1300), ("barley", 1000)]);
-    // 30 days at 100 hundredths of a person-day a unit: 30 units of oats at 1.3 each is 39.
+    // 30 days at 2,400 kcal a unit: 30 units of oats at 1.3 each is 39.
     assert_eq!(
         rent_basket_milli(&rules, &place, "labourer", 30),
         Ok(39_000)
@@ -1482,7 +1482,7 @@ fn the_rent_basket_is_one_persons_necessities_for_the_month_at_local_prices() {
     // Each good rounds up to whole units before it is priced: 7 days of the real oats (18 a unit) is 1.
     let mut slow = rules.clone();
     let oats = good(&slow, "oats");
-    slow.goods[oats].hunger_centi = 1800;
+    slow.goods[oats].kcal = 18 * 2400;
     assert_eq!(rent_basket_milli(&slow, &place, "labourer", 7), Ok(1300));
 }
 

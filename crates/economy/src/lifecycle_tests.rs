@@ -1066,15 +1066,7 @@ fn the_shipped_upbringing_and_nutrition_load_with_what_they_state() {
     assert_eq!(n.height_per_food_milli, 30);
     assert_eq!((n.height_low, n.height_high), (-8000, 2000));
     assert_eq!(n.height_reference_milli, 900_000);
-    assert_eq!(
-        (
-            n.weight_base,
-            n.weight_food,
-            n.weight_rich,
-            n.weight_gluttony
-        ),
-        (800_000, 200_000, 100_000, 10_000)
-    );
+    assert_eq!(n.weight_gluttony, 10_000);
 }
 
 #[test]
@@ -1111,7 +1103,7 @@ fn each_upbringing_domain_is_refused() {
 }
 
 #[test]
-fn each_nutrition_domain_is_refused_and_weight_monthly_is_admitted() {
+fn each_nutrition_domain_is_refused() {
     for (from, to, entry, problem) in [
         // `height_range` is `[low, high]` with `low <= 0 <= high` and `low < high`.
         (
@@ -1158,24 +1150,6 @@ fn each_nutrition_domain_is_refused_and_weight_monthly_is_admitted() {
             "must not be negative",
         ),
         (
-            "weight_base = 0.80",
-            "weight_base = -0.80",
-            "nutrition.weight_base",
-            "must not be negative",
-        ),
-        (
-            "weight_food = 0.20",
-            "weight_food = -0.20",
-            "nutrition.weight_food",
-            "must not be negative",
-        ),
-        (
-            "weight_rich = 0.10",
-            "weight_rich = -0.10",
-            "nutrition.weight_rich",
-            "must not be negative",
-        ),
-        (
             "weight_gluttony = 0.01",
             "weight_gluttony = -0.01",
             "nutrition.weight_gluttony",
@@ -1183,57 +1157,33 @@ fn each_nutrition_domain_is_refused_and_weight_monthly_is_admitted() {
         ),
         // A key the contract does not have.
         (
-            "weight_monthly = 0.0833",
-            "weight_monthly = 0.0833\nweight_daily = 1",
+            "weight_gluttony = 0.01",
+            "weight_gluttony = 0.01\nweight_daily = 1",
             "nutrition.weight_daily",
             "unknown key",
         ),
     ] {
         refused_life(from, to, entry, problem);
     }
-    // `weight_monthly` is admitted whatever it says, and not required: the twelfth is exact.
-    let ignored = |to: &str| {
-        parse(
-            &edit(life_text(), "weight_monthly = 0.0833", to),
-            names_text(),
-        )
-        .expect("admitted")
-    };
-    let shipped = &shipped_rules().lifecycle;
-    assert_eq!(ignored("weight_monthly = 7").nutrition, shipped.nutrition);
-    assert_eq!(ignored("").nutrition, shipped.nutrition);
 }
 
 #[test]
 fn a_weight_coefficient_is_any_non_negative_value_the_representation_holds() {
     // No cap at 1000 (CK-367 §0 names only the sign): a coefficient above it loads, and one beyond the representation is refused.
-    for key in [
-        "weight_base = 0.80",
-        "weight_food = 0.20",
-        "weight_rich = 0.10",
-        "weight_gluttony = 0.01",
-    ] {
-        let name = key.split(' ').next().unwrap();
-        let big = parse(
-            &edit(life_text(), key, &format!("{name} = 1000.000001")),
-            names_text(),
-        )
-        .expect("a coefficient above 1000 loads")
-        .nutrition;
-        let got = match name {
-            "weight_base" => big.weight_base,
-            "weight_food" => big.weight_food,
-            "weight_rich" => big.weight_rich,
-            _ => big.weight_gluttony,
-        };
-        assert_eq!(got, 1_000_000_001, "{name}");
-        refused_life(
-            key,
-            &format!("{name} = 99999999999999999"),
-            name,
-            "too large",
-        );
-    }
+    let key = "weight_gluttony = 0.01";
+    let big = parse(
+        &edit(life_text(), key, "weight_gluttony = 1000.000001"),
+        names_text(),
+    )
+    .expect("a coefficient above 1000 loads")
+    .nutrition;
+    assert_eq!(big.weight_gluttony, 1_000_000_001);
+    refused_life(
+        key,
+        "weight_gluttony = 99999999999999999",
+        "weight_gluttony",
+        "too large",
+    );
 }
 
 // --- connections.toml (CK-368) -----------------------------------------------------------------------------------------------

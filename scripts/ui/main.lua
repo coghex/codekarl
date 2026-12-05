@@ -760,7 +760,7 @@ if game ~= nil then
         }
       end
       header.tooltip = function(_, _, cell)
-        local explanations = {[1] = "location", [2] = "population", [3] = "food_days"}
+        local explanations = {[1] = "location", [2] = "population", [3] = "food_for_year"}
         local explanation = explanations[cell]
         if explanation == nil then return nil end
         return tooltip.explanation(explanation), tostring(cell)
@@ -777,12 +777,12 @@ if game ~= nil then
             row.cells[2] = {text = "abandoned", x = width - 3, align = "right", colour = theme.colour("term"), identity = true}
           elseif place_view ~= nil and #place_view.pops > 0 then
             row.cells[2] = {text = tostring(place_view.workers + place_view.dependents), x = width - 37, align = "right"}
-            row.cells[3] = {text = tostring(place_view.food_days) .. "d", x = width - 3, align = "right"}
+            row.cells[3] = {text = (type(place_view.sustainability_pm) == "number" and string.format("%.2f", place_view.sustainability_pm / 1000) or "—"), x = width - 3, align = "right"}
           end
         end
         if place_view ~= nil and #place_view.pops > 0 then
           row.sort.people = place_view.workers + place_view.dependents
-          row.sort.food = place_view.food_days
+          row.sort.food = type(place_view.sustainability_pm) == "number" and place_view.sustainability_pm or 0
         end
         local place_id = place.id
         row.tooltip = function(_, _, cell)

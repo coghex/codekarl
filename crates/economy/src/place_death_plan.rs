@@ -145,6 +145,19 @@ pub fn plan(
             .ok_or_else(fail)?;
         *amount += &disease.deaths * BigInt::from(1_000_000);
     }
+    for (pop_index, cells) in expected.iter_mut().enumerate() {
+        let pop = place.pops.get(pop_index).ok_or_else(fail)?;
+        for (cell, causes) in cells.iter_mut().enumerate() {
+            for (amount, cause) in causes.iter_mut().zip(&rules.causes.cause) {
+                *amount *= crate::food_energy::vulnerability(
+                    &rules.food_energy,
+                    &cause.id,
+                    &pop.consumption.nutrients[cell],
+                )
+                .ok_or_else(fail)?;
+            }
+        }
+    }
     let mut next = place.clone();
     for (pop_index, census) in named.iter().enumerate() {
         for stage in [
@@ -375,7 +388,7 @@ pub(crate) fn hour_at_temperature_in_place(
         let clothing = pop.clothing_state.condition_pm;
         let pressure = next.pops[index]
             .cold_state
-            .hour(&rules.cold, temperature_tenths)
+            .hour(&rules.cold, temperature_tenths, clothing)
             .ok_or_else(fail)?;
         let mut amounts =
             std::array::from_fn(|_| num_rational::BigRational::from_integer(0.into()));

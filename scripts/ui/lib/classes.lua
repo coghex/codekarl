@@ -240,7 +240,7 @@ end
 tooltip.define("pop_food", function(args)
   local pop = pop_view(args)
   if pop == nil then return nil end
-  local lines = {}
+  local lines = require("lib.food").year_tooltip(pop.food_energy or {})
   for _, food in ipairs(pop.food or {}) do
     local unit = food.unit or ""
     if food.units ~= 1 and unit ~= "head" and not unit:find(" ", 1, true) and unit:sub(-1) ~= "s" then
@@ -350,20 +350,7 @@ end)
 tooltip.define("place_food", function(args)
   local place = place_view(args.place)
   if place == nil then return nil end
-  local ordered = {}
-  for index, pop in ipairs(place.pops) do
-    ordered[#ordered + 1] = {pop = pop, index = index}
-  end
-  table.sort(ordered, function(a, b)
-    if a.pop.food_days ~= b.pop.food_days then return a.pop.food_days < b.pop.food_days end
-    return a.index < b.index
-  end)
-  local lines = {}
-  for _, item in ipairs(ordered) do
-    local pop = item.pop
-    lines[#lines + 1] = {term(pop.kind), " ", term(pop.culture), " ", number(pop.food_days), " days"}
-  end
-  return lines
+  return require("lib.food").year_tooltip({sustainability_pm = place.sustainability_pm, year = place.food_year, status_thresholds_pm = place.food_status_thresholds_pm})
 end)
 
 tooltip.define("housing", function(args)

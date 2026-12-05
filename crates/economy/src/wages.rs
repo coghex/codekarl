@@ -85,25 +85,25 @@ mod tests {
     }
 }
 /// Minimum monthly wage in thousandths, with one final rounding down.
-/// Prices and necessities are in goods order; `None` indicates malformed input
+/// Prices and kcal are in goods order; `None` indicates malformed input
 /// or an unrepresentable result.
 #[must_use]
 pub fn minimum_wage(
     prices: &[u64],
-    necessities: &[u32],
+    kcal: &[u64],
     workers: u64,
     dependents: u64,
     dependent_pm: u16,
     minimum_pm: u16,
     fulfilment_pm: u16,
 ) -> Option<u64> {
-    if prices.len() != necessities.len() {
+    if prices.len() != kcal.len() {
         return None;
     }
     let cheapest = prices
         .iter()
         .copied()
-        .zip(necessities.iter().copied())
+        .zip(kcal.iter().copied())
         .filter(|(_, n)| *n > 0)
         .min_by(|(a, an), (b, bn)| {
             (u128::from(*a) * u128::from(*bn)).cmp(&(u128::from(*b) * u128::from(*an)))
@@ -118,7 +118,7 @@ pub fn minimum_wage(
     };
     let mut numerator = super::bigint::Big::new(u128::from(cheapest.0));
     for factor in [
-        3000,
+        72_000,
         house_num,
         u128::from(minimum_pm),
         u128::from(fulfilment_pm.min(1000)),
@@ -145,19 +145,15 @@ pub fn pop_minimum_wage(
         .pop_types
         .iter()
         .find(|kind| kind.id == destination_kind)?;
-    let necessities = rules
-        .goods
-        .iter()
-        .map(|good| good.necessities_centi)
-        .collect::<Vec<_>>();
+    let kcal = rules.goods.iter().map(|good| good.kcal).collect::<Vec<_>>();
     minimum_wage(
         prices,
-        &necessities,
+        &kcal,
         source.workers,
         source.dependents,
         kind.dependent_pm,
         kind.min_wage_pm,
-        source.consumption.necessities_pm,
+        source.consumption.food_part_pm,
     )
 }
 
@@ -166,31 +162,31 @@ mod minimum_tests {
     use super::minimum_wage;
     #[test]
     fn household_hunger_and_destination_type() {
-        // 200 milli per hundredth of a person-day makes 6000 per month.
+        // 200 milli per 2400 kcal makes 6000 per month.
         assert_eq!(
-            minimum_wage(&[200], &[100], 40, 16, 400, 500, 1000),
+            minimum_wage(&[200], &[2400], 40, 16, 400, 500, 1000),
             Some(4200)
         );
         assert_eq!(
-            minimum_wage(&[200], &[100], 40, 16, 400, 500, 500),
+            minimum_wage(&[200], &[2400], 40, 16, 400, 500, 500),
             Some(2100)
         );
         assert_eq!(
-            minimum_wage(&[200], &[100], 0, 7, 400, 500, 1000),
+            minimum_wage(&[200], &[2400], 0, 7, 400, 500, 1000),
             Some(4200)
         );
         assert_eq!(
-            minimum_wage(&[200], &[100], 40, 16, 400, 250, 1000),
+            minimum_wage(&[200], &[2400], 40, 16, 400, 250, 1000),
             Some(2100)
         );
     }
     #[test]
     fn cheapest_necessity_and_final_rounding() {
         assert_eq!(
-            minimum_wage(&[201, 100], &[100, 100], 1, 0, 0, 1000, 1000),
+            minimum_wage(&[201, 100], &[2400, 2400], 1, 0, 0, 1000, 1000),
             Some(3000)
         );
-        assert_eq!(minimum_wage(&[1], &[7], 1, 0, 0, 1, 1), Some(0));
+        assert_eq!(minimum_wage(&[1], &[168], 1, 0, 0, 1, 1), Some(0));
         assert_eq!(minimum_wage(&[1], &[0], 1, 0, 0, 1000, 1000), None);
     }
 }

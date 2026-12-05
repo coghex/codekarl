@@ -115,7 +115,7 @@ pub fn projected_milk_food(
         .iter()
         .zip(&rules.goods)
         .fold(zero(), |sum, (amount, good)| {
-            sum + amount * BigInt::from(good.hunger_centi)
+            sum + amount * BigInt::from(good.kcal)
         });
     u64::try_from(value.to_integer())
         .map_err(|_| missing_data("recipe.projection".into(), "food overflow"))

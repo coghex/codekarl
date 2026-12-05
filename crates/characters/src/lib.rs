@@ -81,6 +81,23 @@ pub trait Populations {
     ) -> Result<(), Error> {
         Ok(())
     }
+    /// Food fulfilment for childhood samples; before the first noon it is full.
+    fn food_part_pm(&self, locator: &PopLocator) -> Option<u16> {
+        self.necessities_pm(locator)
+    }
+    /// Authored food and nutrient parameters for character outcomes.
+    fn food_energy_rules(&self) -> ck_economy::food_energy::FoodEnergyRules {
+        ck_economy::food_energy::FoodEnergyRules::default()
+    }
+    /// Read one life-stage cell's nutrient status in per-mille.
+    fn nutrient_status(
+        &self,
+        _locator: &PopLocator,
+        _cell: usize,
+        _nutrient: usize,
+    ) -> Option<num_rational::BigRational> {
+        None
+    }
     /// Return the current head count, or `None` when the place or slot does not exist.
     fn heads(&self, locator: &PopLocator) -> Option<u64>;
     /// Return the culture key of the pop, or `None` when the place or slot does not exist. A character is created with the
@@ -246,6 +263,24 @@ pub trait Populations {
 }
 /// The economy's pops as the passes use them: reads and, through a [`Ledger`], head changes.
 impl Populations for ck_economy::EconomyState {
+    fn nutrient_status(
+        &self,
+        locator: &PopLocator,
+        cell: usize,
+        nutrient: usize,
+    ) -> Option<num_rational::BigRational> {
+        self.places
+            .iter()
+            .find(|place| place.id == locator.place)?
+            .pops
+            .get(locator.slot as usize)?
+            .consumption
+            .nutrients
+            .get(cell)?
+            .values
+            .get(nutrient)
+            .cloned()
+    }
     fn heads(&self, locator: &PopLocator) -> Option<u64> {
         let place = self.places.iter().find(|place| place.id == locator.place)?;
         let pop = place.pops.get(locator.slot as usize)?;
@@ -272,6 +307,15 @@ impl Populations for ck_economy::EconomyState {
     fn religion(&self, locator: &PopLocator) -> Option<String> {
         let place = self.places.iter().find(|place| place.id == locator.place)?;
         Some(place.pops.get(locator.slot as usize)?.religion.clone())
+    }
+    fn food_part_pm(&self, locator: &PopLocator) -> Option<u16> {
+        let place = self.places.iter().find(|place| place.id == locator.place)?;
+        let food = &place.pops.get(locator.slot as usize)?.consumption;
+        Some(if food.sustainability.is_some() {
+            food.food_part_pm
+        } else {
+            1000
+        })
     }
     fn necessities_pm(&self, locator: &PopLocator) -> Option<u16> {
         let place = self.places.iter().find(|place| place.id == locator.place)?;
@@ -421,6 +465,28 @@ impl<'a> Ledger<'a> {
     }
 }
 impl Populations for Ledger<'_> {
+    fn nutrient_status(
+        &self,
+        locator: &PopLocator,
+        cell: usize,
+        nutrient: usize,
+    ) -> Option<num_rational::BigRational> {
+        self.with_pop(locator, |pop| {
+            pop.consumption
+                .nutrients
+                .get(cell)?
+                .values
+                .get(nutrient)
+                .cloned()
+        })
+        .flatten()
+    }
+    fn food_energy_rules(&self) -> ck_economy::food_energy::FoodEnergyRules {
+        self.economy_rules
+            .map_or_else(ck_economy::food_energy::FoodEnergyRules::default, |rules| {
+                rules.food_energy.clone()
+            })
+    }
     fn has_cells(&self) -> bool {
         self.raised.borrow().is_none()
     }
@@ -480,6 +546,15 @@ impl Populations for Ledger<'_> {
     }
     fn religion(&self, locator: &PopLocator) -> Option<String> {
         self.with_pop(locator, |p| p.religion.clone())
+    }
+    fn food_part_pm(&self, locator: &PopLocator) -> Option<u16> {
+        self.with_pop(locator, |pop| {
+            if pop.consumption.sustainability.is_some() {
+                pop.consumption.food_part_pm
+            } else {
+                1000
+            }
+        })
     }
     fn necessities_pm(&self, locator: &PopLocator) -> Option<u16> {
         self.with_pop(locator, |p| p.consumption.necessities_pm)

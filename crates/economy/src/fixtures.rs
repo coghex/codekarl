@@ -16,7 +16,7 @@ use std::{collections::BTreeMap, path::Path};
 use super::{
     BuildingState, CounterBuckets, EconomyState, Employment, HerdCapacity, PlaceState, PlaceTrade,
     PopConsumption, PopGenetics, PopState, RecipeState, Rules, TradeCounters, Vehicle,
-    WAGE_HISTORY_MONTHS, fuel, pop_target_units,
+    WAGE_HISTORY_MONTHS, fuel, live_pop_target_units,
 };
 
 pub const PEASANT: usize = 0;
@@ -108,7 +108,8 @@ pub fn place(rules: &Rules, pops: usize) -> PlaceState {
                 employment: Vec::new(),
                 stock: vec![0; goods],
                 consumption: PopConsumption {
-                    pantry_hunger_centi: vec![0; goods],
+                    food_part_pm: 1000,
+                    pantry_kcal: vec![0; goods],
                     ticking_carries: vec![0; goods],
                     ..PopConsumption::default()
                 },
@@ -140,9 +141,7 @@ pub fn place(rules: &Rules, pops: usize) -> PlaceState {
 }
 
 pub fn target(rules: &Rules, place: &PlaceState, pop: usize, id: &str) -> u64 {
-    let people = place.pops[pop].workers + place.pops[pop].dependents;
-    u64::try_from(pop_target_units(rules, &place.pops[pop].kind, people, good(rules, id)).unwrap())
-        .unwrap()
+    u64::try_from(live_pop_target_units(rules, place, pop, good(rules, id)).unwrap()).unwrap()
 }
 
 /// Sets a pop's store so it holds `spare` above its target of a good.
@@ -302,7 +301,7 @@ pub fn world(places: Vec<PlaceState>) -> EconomyState {
         .iter()
         .map(|place| place.trade.vehicles.len() as u64)
         .sum();
-    EconomyState {
+    let mut state = EconomyState {
         places,
         trade: TradeCounters {
             vehicles,
@@ -310,7 +309,9 @@ pub fn world(places: Vec<PlaceState>) -> EconomyState {
         },
         next_pop_serial: 1,
         provisional_opening: false,
-    }
+    };
+    seed_planning_cells(&mut state);
+    state
 }
 
 /// A place that makes fish, an opening's producer (CK-478): a farm of one level with a level on the sea method, which no pop works.
@@ -362,5 +363,36 @@ pub fn fishery(rules: &Rules, place: &mut PlaceState) {
     });
     for pop in &mut place.pops {
         pop.employment.push(Employment::default());
+    }
+}
+
+pub fn seed_planning_cells(state: &mut EconomyState) {
+    // The food planner selects real adult cells, as it does in a started game.
+    // Earlier trade fixtures predate disease membership and left it empty.
+    for place in &mut state.places {
+        for pop in &mut place.pops {
+            if pop.disease_state.diseases.is_empty() {
+                let mut track = crate::disease::DiseaseTrack {
+                    introduction_ppm: 0,
+                    cells: std::array::from_fn(|_| crate::disease::DiseaseCell::default()),
+                };
+                for stage in [
+                    crate::population::Stage::Infant,
+                    crate::population::Stage::Child,
+                    crate::population::Stage::Adult,
+                    crate::population::Stage::Disabled,
+                    crate::population::Stage::Elder,
+                ] {
+                    for sex in [crate::population::Sex::Man, crate::population::Sex::Woman] {
+                        let index = crate::deaths::DeathPlans::index(sex, stage);
+                        let count = pop.cells.cell_count(sex, stage);
+                        track.cells[index] = crate::disease::DiseaseCell::new(count, 0, 0);
+                        pop.disease_state.plague[index] =
+                            crate::disease::PlagueCell::new(count, 0, 0, 0);
+                    }
+                }
+                pop.disease_state.diseases.insert("smallpox".into(), track);
+            }
+        }
     }
 }
