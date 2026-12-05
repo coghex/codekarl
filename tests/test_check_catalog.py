@@ -2628,6 +2628,11 @@ GUARDS: tuple[Guard, ...] = (
         ("assets/map/backdrop/", "assets/game/weather.toml"),
     ),
     Guard("crates/sim/src/travel.rs", "sim.core", ("assets/game/travel.toml",)),
+    Guard(
+        "crates/sim/src/tide.rs",
+        "sim.core",
+        ("assets/game/travel.toml", "assets/game/weather.toml"),
+    ),
     # CK-105: the renderer's re-export test checks its window fixture against the resource component's copy.
     Guard(
         "crates/render-2d/src/tests/resources.rs",
@@ -2885,6 +2890,8 @@ GUARDS: tuple[Guard, ...] = (
     ),
     # The registry's shipped-data tests read the registry outside the economy crate.
     Guard("crates/economy/src/peoples.rs", "economy.core", ("assets/game/peoples.toml",)),
+    # CK-493: the tide tests load a copy of the shipped game rules, with the travel and weather rules changed, as the game loads them.
+    Guard("crates/economy/src/tide_tests.rs", "economy.core", ("assets/game/",)),
     # CK-225: economy's shipped-data validation tests load both rules and Ireland's authored starts.
     Guard(
         "crates/economy/src/lib.rs",

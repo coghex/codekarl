@@ -6,7 +6,82 @@ wade_thousandths = 250
 ford_thousandths = 500
 ford_per_metre_thousandths = 10
 transfer_thousandths = 2000
-tide_thousandths = 6000
+
+# The tide (CK-493): a tidal stretch is open in an hour when the computed height at its place is at or under open_thousandths of the
+# place's greatest height. Computed from the clock in whole numbers, never saved. The speeds are the standard ones (millionths of a degree
+# an hour, NOAA CO-OPS harmonic constituents); the strengths are placeholders, the relative sizes of the tide on an idealised ocean, to
+# be checked against a primary table when the tides are refined (owner r38). The gain and the level are the owner's to set.
+[tide]
+# The twice-daily weight at the equator, in thousandths (a placeholder; owner r38: "B is fine for now").
+twice_daily_gain_thousandths = 3000
+# The level, from -1000 to 1000, of the greatest height at or under which a tidal stretch is open (a placeholder; 0 is the middle).
+open_thousandths = 0
+
+[[tide.components]]
+name = "M2"
+kind = "twice_daily"
+speed_millionths = 28984104
+strength = 908
+
+[[tide.components]]
+name = "S2"
+kind = "twice_daily"
+speed_millionths = 30000000
+strength = 423
+
+[[tide.components]]
+name = "N2"
+kind = "twice_daily"
+speed_millionths = 28439730
+strength = 174
+
+[[tide.components]]
+name = "K2"
+kind = "twice_daily"
+speed_millionths = 30082138
+strength = 115
+
+[[tide.components]]
+name = "K1"
+kind = "daily"
+speed_millionths = 15041069
+strength = 531
+
+[[tide.components]]
+name = "O1"
+kind = "daily"
+speed_millionths = 13943035
+strength = 377
+
+[[tide.components]]
+name = "P1"
+kind = "daily"
+speed_millionths = 14958931
+strength = 176
+
+[[tide.components]]
+name = "Q1"
+kind = "daily"
+speed_millionths = 13398661
+strength = 72
+
+[[tide.components]]
+name = "Mf"
+kind = "long"
+speed_millionths = 1098033
+strength = 156
+
+[[tide.components]]
+name = "Mm"
+kind = "long"
+speed_millionths = 544375
+strength = 83
+
+[[tide.components]]
+name = "Ssa"
+kind = "long"
+speed_millionths = 82137
+strength = 73
 
 [ground]
 pasture = 0

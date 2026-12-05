@@ -2818,6 +2818,7 @@ mod shape_tests {
         ) -> Result<Option<Journey>, String> {
             Ok(Some(Journey {
                 legs: vec![Leg {
+                    tide: None,
                     mode: Mode::Land,
                     terms: Vec::new(),
                     fixed: whole(1),
@@ -2869,6 +2870,7 @@ mod shape_tests {
         }];
         let spoken = vec![0; rules.goods.len()];
         let leg = Leg {
+            tide: None,
             mode: Mode::Land,
             terms: Vec::new(),
             fixed: whole(1),

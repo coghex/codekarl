@@ -14,6 +14,7 @@ pub mod route_search;
 mod save;
 mod scheduler;
 mod simulation;
+pub mod tide;
 pub mod travel;
 pub mod weather;
 

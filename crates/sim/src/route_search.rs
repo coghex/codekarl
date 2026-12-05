@@ -971,7 +971,12 @@ mod tests {
             ford_thousandths: 0,
             ford_per_metre_thousandths: u64::try_from(i64::MAX).unwrap(),
             transfer_thousandths: 0,
-            tide_thousandths: 0,
+            tide: crate::tide::TideRules {
+                twice_daily_gain_thousandths: 0,
+                open_thousandths: 0,
+                components: Vec::new(),
+            },
+            cosine: None,
             profiles: BTreeMap::new(),
         };
         let measure = LandMeasure::from_steps(&[], 20);

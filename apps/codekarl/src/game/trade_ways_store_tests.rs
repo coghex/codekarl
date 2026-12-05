@@ -1617,12 +1617,12 @@ fn a_producer_joined_on_the_way_out_and_not_back_gives_goods_in_the_opening_and_
     );
 }
 
-/// Review 2: `TravelRules::parse` admits a tide of six thousand million thousand-hours, which the exact search can hold as an exact fraction. The
-/// whole seconds it is chosen on saturate instead of panicking, the graph of the exact reader is built, and the store prepares for it.
+/// Review 2: `TravelRules::parse` admits a transfer of six thousand million thousand-hours, which the exact search can hold as an exact fraction.
+/// The whole seconds it is chosen on saturate instead of panicking, the graph of the exact reader is built, and the store prepares for it.
 #[test]
-fn a_tide_too_long_for_a_u64_of_seconds_builds_the_graph_and_prepares_the_store() {
+fn a_transfer_too_long_for_a_u64_of_seconds_builds_the_graph_and_prepares_the_store() {
     let (scenario, mut rules, states) = fixture();
-    rules.tide_thousandths = 6_000_000_000_000_000_000;
+    rules.transfer_thousandths = 6_000_000_000_000_000_000;
     let (mut ways, _) = ways_of(&scenario, &rules, &states);
     ways.prepare().unwrap();
     assert!(ways.store().searches() > 0, "the routes were worked");
@@ -1640,7 +1640,7 @@ fn a_tide_too_long_for_a_u64_of_seconds_builds_the_graph_and_prepares_the_store(
     }
     assert!(
         too_long,
-        "some transition of the fixture takes over a u64 of seconds: the tide"
+        "some transition of the fixture takes over a u64 of seconds: the transfer"
     );
 }
 
@@ -1728,7 +1728,7 @@ fn a_way_wholly_inside_the_first_radius_is_asked_of_the_clipper_once_and_kept() 
 
 /// CK-489 rule 5: a way with a crossing is a way of its own legs. Two places whose radii overlap across water (`b` and `isle` of the fixture,
 /// with the shipped delays): the opening's nearness reads the hours of the crossing, and an expedition is given the way. On the base the
-/// opening read it as a way of no time. With a tide wait of 0 the way across a tidal connector of no length is the connector alone: no
+/// opening read it as a way of no time. With a tide that is open every hour (a wait of 0) the way across a tidal connector of no length is the connector alone: no
 /// hours, and still a way, not the refusal of a way that never leaves the radius.
 #[test]
 fn a_way_with_a_crossing_is_read_by_its_legs_and_is_no_way_of_no_time() {
@@ -1749,9 +1749,8 @@ fn a_way_with_a_crossing_is_read_by_its_legs_and_is_no_way_of_no_time() {
         .unwrap()
         .expect("an expedition is given the way");
     assert_eq!(journey.legs.len(), 4);
-    // The tide wait of 0: the way across a connector of no length is the connector alone.
-    let mut dry = rules.clone();
-    dry.tide_thousandths = 0;
+    // A level that opens every hour, a wait of 0: the way across a connector of no length is the connector alone.
+    let dry = tide_support::at_level(&rules, 1000);
     let (mut ways, _) = ways_of(&scenario, &dry, &states);
     let cart = party("cart");
     assert_eq!(
@@ -1771,23 +1770,23 @@ fn a_way_with_a_crossing_is_read_by_its_legs_and_is_no_way_of_no_time() {
     );
 }
 
-/// Review 3: the quick first test reads the stored seconds uncapped. With a tide that puts the stored round trip of a pair over a `u64` of
+/// Review 3: the quick first test reads the stored seconds uncapped. With a transfer that puts the stored round trip of a pair over a `u64` of
 /// seconds, the pair is given to a look when `limit + margin` hours of the fastest pace cover it, to the hour, and left out one hour less.
 #[test]
 fn the_quick_first_test_reads_a_stored_round_trip_over_a_u64_of_seconds_to_the_hour() {
     let (scenario, mut rules, states) = fixture();
-    rules.tide_thousandths = 6_000_000_000_000_000_000;
-    let cart = party("cart");
+    rules.transfer_thousandths = 6_000_000_000_000_000_000;
+    let boat = party("barge");
     let (mut ways, _) = ways_of(&scenario, &rules, &states);
     ways.prepare().unwrap();
     let mut found = None;
     'search: for (home, _) in ways.places.clone() {
         for (other, _) in ways.neighbourhood(&home).to_vec() {
             if let (Some(out), Some(back)) = (
-                ways.stored_seconds(&home, &other, &cart, false).unwrap(),
-                ways.stored_seconds(&home, &other, &cart, true).unwrap(),
+                ways.stored_seconds(&home, &other, &boat, false).unwrap(),
+                ways.stored_seconds(&home, &other, &boat, true).unwrap(),
             ) && out + back > u128::from(u64::MAX)
-                && ways.destinations(&home, &cart).unwrap().contains(&other)
+                && ways.destinations(&home, &boat).unwrap().contains(&other)
             {
                 found = Some((home.clone(), other, out + back));
                 break 'search;
@@ -1807,7 +1806,7 @@ fn the_quick_first_test_reads_a_stored_round_trip_over_a_u64_of_seconds_to_the_h
             with_margin((scenario.clone(), rules.clone(), states.clone()), margin);
         let (mut ways, _) = ways_of(&scenario, &rules, &states);
         let kept = ways
-            .candidates(&home, &cart, fastest, limit)
+            .candidates(&home, &boat, fastest, limit)
             .unwrap()
             .unwrap();
         assert_eq!(
@@ -2154,4 +2153,344 @@ fn rules_with_no_travel_limit_have_empty_neighbourhoods_and_an_empty_store() {
         ["ox_cart"],
         "no barge landing: no boat on the mainland"
     );
+}
+
+// ---- CK-493: the tide in planning ----
+
+use crate::game::tide_support;
+
+/// What the store says of the fixture's way between `a` and the tidal place at a level of the tide: the stored seconds out and back, and
+/// the clipped way's hours out.
+fn tidal_trip(
+    scenario: &ck_map::Scenario,
+    rules: &TravelRules,
+    states: &BTreeMap<u64, WayState>,
+    level: i64,
+) -> (Option<u128>, Option<u128>, Option<BigRational>) {
+    let rules = tide_support::at_level(rules, level);
+    let cart = party("cart");
+    let (mut ways, _) = ways_of(scenario, &rules, states);
+    ways.prepare().unwrap();
+    (
+        ways.stored_seconds("a", "tide", &cart, false).unwrap(),
+        ways.stored_seconds("a", "tide", &cart, true).unwrap(),
+        ways.clipped_hours("a", "tide", &cart).unwrap(),
+    )
+}
+
+/// CK-493 rule 6: every plan reads a tidal stretch as its walking time plus the worst wait the tide gives over the sample from the
+/// scenario's start, which is counted here from the heights: the measured way, the store's whole seconds each way (so twice for a round
+/// trip) and the clipped way's hours.
+#[test]
+fn a_route_over_a_tidal_stretch_holds_its_walking_time_and_the_worst_wait_each_way() {
+    let (scenario, rules, states) = fixture();
+    let (open_out, open_back, open_clipped) = tidal_trip(&scenario, &rules, &states, 1000);
+    let (open_out, open_back, open_clipped) = (
+        open_out.expect("a way out"),
+        open_back.expect("a way back"),
+        open_clipped.expect("a clipped way"),
+    );
+    let mut waits = Vec::new();
+    for level in [0, -300] {
+        let at = tide_support::at_level(&rules, level);
+        let wait = tide_support::counted_worst_wait(&scenario, &at).expect("it opens");
+        waits.push(wait);
+        let measured = crate::game::travel::measure_ways(&scenario, &at).unwrap();
+        let tidal: Vec<_> = measured
+            .iter()
+            .filter(|way| way.tidal_length_m.is_some())
+            .collect();
+        assert!(!tidal.is_empty());
+        assert!(
+            tidal
+                .iter()
+                .all(|way| way.land_passable && way.tidal_wait_hours == wait),
+            "the measured stretch holds the counted worst wait"
+        );
+        let (out, back, clipped) = tidal_trip(&scenario, &rules, &states, level);
+        let seconds = u128::from(wait) * 3600;
+        assert_eq!(out, Some(open_out + seconds), "out, level {level}");
+        assert_eq!(back, Some(open_back + seconds), "back, level {level}");
+        assert_eq!(
+            out.unwrap() + back.unwrap(),
+            open_out + open_back + 2 * seconds,
+            "a round trip counts the worst wait twice"
+        );
+        assert_eq!(
+            clipped,
+            Some(&open_clipped + BigRational::from_integer(wait.into())),
+            "the trimmed way's hours, level {level}"
+        );
+    }
+    assert!(
+        waits.iter().all(|wait| *wait > 0) && waits[0] != waits[1],
+        "two different waits: {waits:?}"
+    );
+}
+
+/// CK-493 rule 6: a place whose round trip fits the limit only with a shorter wait is not chosen.
+#[test]
+fn a_place_whose_round_trip_fits_the_limit_only_with_a_shorter_wait_is_not_given() {
+    let (scenario, mut rules, states) = fixture();
+    rules.screen_margin_hours = 0;
+    let cart = party("cart");
+    let fastest = ck_economy::Paces {
+        land: 1000,
+        water: 1000,
+    };
+    let (out, back, _) = tidal_trip(&scenario, &rules, &states, 1000);
+    let trip = out.unwrap() + back.unwrap();
+    // The smallest whole limit the round trip with no wait fits.
+    let limit = u64::try_from(trip.div_ceil(3600)).unwrap().max(1);
+    let wait = tide_support::counted_worst_wait(&scenario, &tide_support::at_level(&rules, 0))
+        .expect("it opens");
+    assert!(wait > 0);
+    for (level, given) in [(1000, true), (0, false)] {
+        let rules = tide_support::at_level(&rules, level);
+        let (mut ways, _) = ways_of(&scenario, &rules, &states);
+        let kept = ways
+            .candidates("a", &cart, fastest, limit)
+            .unwrap()
+            .unwrap();
+        assert_eq!(kept.contains(&"tide".to_owned()), given, "level {level}");
+    }
+}
+
+/// CK-493 rule 6, a strand shut in every hour of the sample (the fixture at a level of -1000): the store holds no route over it in either
+/// direction, the tidal place is no destination and has none, the opening's nearness gives it nothing, and the rules and the store load
+/// and prepare without error.
+#[test]
+fn a_strand_that_never_opens_gives_no_route_no_destination_and_no_nearness() {
+    let (scenario, rules, states) = fixture();
+    let shut = tide_support::at_level(&rules, -1000);
+    assert_eq!(
+        tide_support::counted_worst_wait(&scenario, &shut),
+        None,
+        "shut in every hour of the sample"
+    );
+    let measured = crate::game::travel::measure_ways(&scenario, &shut).unwrap();
+    assert!(
+        measured
+            .iter()
+            .filter(|way| way.tidal_length_m.is_some())
+            .all(|way| !way.land_passable),
+        "the stretch cannot be crossed in planning"
+    );
+    let cart = party("cart");
+    let (mut ways, _) = ways_of(&scenario, &shut, &states);
+    ways.prepare().unwrap();
+    for (from, to) in [("a", "tide"), ("b", "tide"), ("tide", "a"), ("tide", "b")] {
+        for backward in [false, true] {
+            assert_eq!(
+                ways.stored_seconds(from, to, &cart, backward).unwrap(),
+                None,
+                "{from} to {to}, backward {backward}"
+            );
+        }
+        assert!(
+            ways.journey(from, to, &cart, Modes::LAND, Way::Out)
+                .unwrap()
+                .is_none()
+        );
+    }
+    assert!(
+        !ways
+            .destinations("a", &cart)
+            .unwrap()
+            .contains(&"tide".to_owned()),
+        "the tidal place is no destination"
+    );
+    assert!(
+        ways.destinations("tide", &cart).unwrap().is_empty(),
+        "and has none"
+    );
+    let near = BigRational::from_integer(1000.into());
+    assert!(
+        !ways.farther_than("a", "tide", &cart, &near).unwrap(),
+        "the opening's nearness is given nothing: it has no way out to leave out"
+    );
+    // The routes between the other places stand as they were.
+    let (mut open, _) = ways_of(&scenario, &rules, &states);
+    open.prepare().unwrap();
+    for (from, to) in [("a", "b"), ("b", "c"), ("c", "e")] {
+        assert_eq!(
+            ways.stored_seconds(from, to, &cart, false).unwrap(),
+            open.stored_seconds(from, to, &cart, false).unwrap(),
+            "{from} to {to}"
+        );
+    }
+}
+
+/// A copy of the shipped `assets/game` under a root of its own (`<root>/game`), for the cases that change a rules file.
+fn assets_copy(dir: &std::path::Path) -> std::path::PathBuf {
+    fn copy(from: &std::path::Path, to: &std::path::Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let target = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy(&entry.path(), &target);
+            } else {
+                std::fs::copy(entry.path(), target).unwrap();
+            }
+        }
+    }
+    let target = dir.join("assets");
+    copy(&root().join("assets/game"), &target.join("game"));
+    target
+}
+
+/// CK-493 rule 3: the weather rules' table is the game's own. With another table in the asset root's `game/weather.toml` (every entry
+/// zero, which the weather rules accept), the planning's worst wait of the fixture's strand and the economy rules' tide, which a party
+/// waits on, are both computed over it: the same tide, and not the shipped table's.
+#[test]
+fn planning_and_movement_compute_the_tide_over_the_asset_roots_weather_table() {
+    let (scenario_for_rules, _, _) = fixture();
+    let dir = crate::testing::Dir::new();
+    let assets = assets_copy(&dir.0);
+    let weather = std::fs::read_to_string(assets.join("game/weather.toml")).unwrap();
+    let start = weather.find("cosine = [").unwrap() + "cosine = [".len();
+    let end = start + weather[start..].find(']').unwrap();
+    let zeros = vec!["0"; 3600].join(",\n");
+    std::fs::write(
+        assets.join("game/weather.toml"),
+        format!("{}\n{zeros}\n{}", &weather[..start], &weather[end..]),
+    )
+    .unwrap();
+    // Planning: the travel rules as the game loads them.
+    let travel = crate::game::setup::load_travel_rules(&assets, &scenario_for_rules).unwrap();
+    // Movement: the economy rules as the game loads them (the normal, trade-off start).
+    let economy = crate::game::economy::load_rules(&assets).unwrap().unwrap();
+    assert_eq!(economy.tide, Some(travel.tide()), "one table for both");
+    let (scenario, shipped, _) = fixture();
+    let shipped_wait = tide_support::counted_worst_wait(&scenario, &shipped);
+    assert!(shipped_wait.is_some_and(|wait| wait > 0));
+    // Every height is zero over the zero table, so the strand is open at the middle level: no wait at all.
+    assert_eq!(
+        tide_support::counted_worst_wait(&scenario, &travel),
+        Some(0)
+    );
+    let measured = crate::game::travel::measure_ways(&scenario, &travel).unwrap();
+    assert!(
+        measured
+            .iter()
+            .filter(|way| way.tidal_length_m.is_some())
+            .all(|way| way.land_passable && way.tidal_wait_hours == 0),
+        "the planning's worst wait is the asset root's table's"
+    );
+    // And a gate check reads the same table: the party's tide at any hour is open.
+    let tide = economy.tide.unwrap();
+    let place = tide.place(548_475, -84_512);
+    assert!((0..200).all(|hour| tide.is_open(&place, hour)));
+}
+
+/// CK-493 rule 7 on the game's normal load: the removed key in the shipped `travel.toml` is refused by name though the shipped trade is
+/// off (no look reads the travel rules), and so is a file with the key and no `[tide]` table.
+#[test]
+fn the_games_normal_load_refuses_the_removed_key_by_name_with_trade_off() {
+    let (scenario_for_rules, _, _) = fixture();
+    let dir = crate::testing::Dir::new();
+    let assets = assets_copy(&dir.0);
+    let travel = std::fs::read_to_string(assets.join("game/travel.toml")).unwrap();
+    let with_key = travel.replace(
+        "transfer_thousandths = 2000",
+        "transfer_thousandths = 2000\ntide_thousandths = 6000",
+    );
+    std::fs::write(assets.join("game/travel.toml"), &with_key).unwrap();
+    let error = crate::game::economy::load_rules(&assets).unwrap_err();
+    assert!(error.contains("tide_thousandths"), "{error}");
+    let legacy = with_key.split("\n[tide]").next().unwrap().to_owned();
+    let profiles = travel.split("\n[ground]").nth(1).unwrap();
+    std::fs::write(
+        assets.join("game/travel.toml"),
+        format!("{legacy}\n[ground]{profiles}"),
+    )
+    .unwrap();
+    let error = crate::game::economy::load_rules(&assets).unwrap_err();
+    assert!(error.contains("tide_thousandths"), "{error}");
+    assert!(
+        crate::game::setup::load_travel_rules(&assets, &scenario_for_rules)
+            .unwrap_err()
+            .contains("tide_thousandths")
+    );
+}
+
+/// CK-493 rule 3: a game with no tide (no weather rules to compute it over) plays a scenario with no tidal stretch, and refuses one that has
+/// one rather than open every strand.
+#[test]
+fn a_scenario_with_a_tidal_stretch_is_refused_by_a_game_with_no_tide() {
+    let (scenario, _, _) = fixture();
+    let dir = crate::testing::Dir::new();
+    let assets = assets_copy(&dir.0);
+    let mut rules = crate::game::economy::load_rules(&assets).unwrap().unwrap();
+    assert!(
+        crate::game::setup::require_the_tide_for_tidal_stretches(&scenario, Some(&rules)).is_ok()
+    );
+    rules.tide = None;
+    let error = crate::game::setup::require_the_tide_for_tidal_stretches(&scenario, Some(&rules))
+        .unwrap_err();
+    assert!(error.contains("tidal stretch"), "{error}");
+    // A scenario with no tidal stretch needs no tide, and no economy rules need none either.
+    let mut flat = scenario.clone();
+    flat.network
+        .as_mut()
+        .unwrap()
+        .stretches
+        .retain(|stretch| !stretch.tidal);
+    assert!(crate::game::setup::require_the_tide_for_tidal_stretches(&flat, Some(&rules)).is_ok());
+    assert!(crate::game::setup::require_the_tide_for_tidal_stretches(&scenario, None).is_ok());
+}
+
+/// CK-493 rule 3, the route setup of a game with trade looks on and no weather rules: a network with no tidal stretch plans without a
+/// tide (its travel rules validated all the same), and a tidal one is refused, since it has no table to compute its tide over.
+#[test]
+fn route_setup_with_looks_on_and_no_weather_rules_serves_a_flat_network_and_refuses_a_tidal_one() {
+    let (tidal, _, _) = fixture();
+    let dir = crate::testing::Dir::new();
+    let assets = assets_copy(&dir.0);
+    std::fs::remove_file(assets.join("game/weather.toml")).unwrap();
+    let mut rules = crate::game::economy::load_rules(&assets).unwrap().unwrap();
+    assert!(rules.tide.is_none(), "no weather rules, no tide");
+    rules.expedition.looks = true;
+    let mut flat = tidal.clone();
+    flat.network
+        .as_mut()
+        .unwrap()
+        .stretches
+        .retain(|stretch| !stretch.tidal);
+    let neighbours = BTreeMap::new();
+    let made = crate::game::setup::trade_routes(&flat, &assets, Some(&rules), &neighbours).unwrap();
+    assert!(made.is_some(), "a network with no tidal stretch is served");
+    let refused = crate::game::setup::trade_routes(&tidal, &assets, Some(&rules), &neighbours)
+        .err()
+        .expect("a tidal network has no table to compute its tide over");
+    assert!(refused.contains("tidal stretch"), "{refused}");
+    // A flat network never opens the weather rules: a file that would fail to parse is not read by its route setup, and a tidal network
+    // that needs the table reports the file.
+    std::fs::write(assets.join("game/weather.toml"), "this is { not toml").unwrap();
+    assert!(
+        crate::game::setup::trade_routes(&flat, &assets, Some(&rules), &neighbours)
+            .unwrap()
+            .is_some(),
+        "a malformed weather file is not read for a flat network"
+    );
+    let malformed = crate::game::setup::trade_routes(&tidal, &assets, Some(&rules), &neighbours)
+        .err()
+        .expect("a tidal network reads the weather rules");
+    assert!(malformed.contains("weather.toml"), "{malformed}");
+    std::fs::remove_file(assets.join("game/weather.toml")).unwrap();
+    // The travel file is validated in both cases: the removed key is refused with no weather rules too.
+    let travel = std::fs::read_to_string(assets.join("game/travel.toml")).unwrap();
+    std::fs::write(
+        assets.join("game/travel.toml"),
+        travel.replace(
+            "transfer_thousandths = 2000",
+            "transfer_thousandths = 2000\ntide_thousandths = 6000",
+        ),
+    )
+    .unwrap();
+    let error = crate::game::setup::trade_routes(&flat, &assets, Some(&rules), &neighbours)
+        .err()
+        .expect("the removed key is refused");
+    assert!(error.contains("tide_thousandths"), "{error}");
 }

@@ -28,8 +28,12 @@ pub struct TravelRules {
     pub ford_per_metre_thousandths: u64,
     /// Transfer delay, thousandths of an hour.
     pub transfer_thousandths: u64,
-    /// Tide delay, thousandths of an hour.
-    pub tide_thousandths: u64,
+    /// The tide: its components, its one strengthening number and the level a tidal stretch opens at (CK-493).
+    pub tide: crate::tide::TideRules,
+    /// The cosine table the tide is computed over: the game's weather rules' (CK-493 rule 3), given by [`Self::parse_with_cosine`]. None
+    /// reads the shipped weather rules' table ([`Self::parse`]), which is what the application's tests that load the shipped assets use.
+    #[serde(skip)]
+    pub cosine: Option<std::sync::Arc<[i64]>>,
     /// Named sample parties.
     pub profiles: BTreeMap<String, TravelProfile>,
 }
@@ -82,6 +86,31 @@ impl TravelRules {
             .map_or(0, |speed| u64::try_from(speed).unwrap_or(u64::MAX))
     }
 
+    /// The tide of these rules, computed over the cosine table they hold, or the shipped weather rules' table when they hold none.
+    ///
+    /// # Panics
+    /// Panics if the rules are invalid, which [`Self::parse`] refuses.
+    #[must_use]
+    pub fn tide(&self) -> crate::tide::Tide {
+        match &self.cosine {
+            Some(table) => crate::tide::Tide::new(self.tide.clone(), table),
+            None => crate::tide::Tide::shipped(self.tide.clone()),
+        }
+        .expect("parsed tide rules are valid")
+    }
+
+    /// Parse travel rules from TOML, with the tide computed over the cosine table of the weather rules the game is played under.
+    ///
+    /// # Errors
+    /// Returns an error for malformed TOML, inconsistent profile capabilities, invalid tide rules (the removed `tide_thousandths` among
+    /// them, by name) or a table that is not 3,600 cosines.
+    pub fn parse_with_cosine(source: &str, cosine: &[i64]) -> Result<Self, String> {
+        let mut rules = Self::parse(source)?;
+        crate::tide::Tide::new(rules.tide.clone(), cosine)?;
+        rules.cosine = Some(cosine.into());
+        Ok(rules)
+    }
+
     /// Parse travel rules from TOML.
     ///
     /// # Errors
@@ -94,6 +123,7 @@ impl TravelRules {
                 .validate()
                 .map_err(|error| format!("travel profile {name}: {error}"))?;
         }
+        rules.tide.validate()?;
         Ok(rules)
     }
 }
@@ -325,16 +355,19 @@ pub fn strait_hours(length_m: u64, speed: u64, slowing: u32, rules: &TravelRules
         + BigRational::new(BigInt::from(rules.transfer_thousandths) * 2, 1000.into())
 }
 
-/// Tidal land travel with the fixed average wait.
+/// Tidal land travel with the worst wait the tide can give (CK-493 rule 6), in whole hours.
 ///
 /// # Panics
 /// Panics if speed is zero or slowing is below 1000.
 #[must_use]
-pub fn tidal_hours(length_m: u64, speed: u64, slowing: u32, rules: &TravelRules) -> BigRational {
+pub fn tidal_hours(length_m: u64, speed: u64, slowing: u32, wait_hours: u64) -> BigRational {
     assert!(speed > 0);
     let travel = BigRational::new(length_m.into(), speed.into());
-    let delay = BigRational::new(rules.tide_thousandths.into(), 1000.into());
-    leg_time(&travel, slowing, &delay)
+    leg_time(
+        &travel,
+        slowing,
+        &BigRational::from_integer(wait_hours.into()),
+    )
 }
 
 /// Time for a land leg including wades and each ford, whose width is in tenths of a metre.
@@ -813,6 +846,9 @@ pub struct LandWay {
     pub land_passable: bool,
     /// Tidal distance in metres, if this is a tidal stretch.
     pub tidal_length_m: Option<u64>,
+    /// The worst wait of a tidal stretch in whole hours, over the sample of its place's tide (CK-493 rule 6); 0 for any other way. A
+    /// tidal stretch shut in every hour of the sample is not `land_passable`.
+    pub tidal_wait_hours: u64,
 }
 
 /// Current mutable state of a way.
@@ -866,7 +902,7 @@ pub fn land_edges(
                 leg_time(
                     &travel,
                     profile.slowing,
-                    &BigRational::new(rules.tide_thousandths.into(), 1000.into()),
+                    &BigRational::from_integer(way.tidal_wait_hours.into()),
                 )
             } else {
                 land_leg_hours(
@@ -1579,7 +1615,7 @@ mod tests {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/travel.toml");
         let rules = TravelRules::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
         assert_eq!(strait_hours(2_000, 2_000, 1_500, &rules), fraction(11, 2));
-        assert_eq!(tidal_hours(600, 600, 1_500, &rules), fraction(15, 2));
+        assert_eq!(tidal_hours(600, 600, 1_500, 6), fraction(15, 2));
     }
 
     #[test]
@@ -1630,6 +1666,7 @@ mod tests {
             fords: vec![],
             land_passable: true,
             tidal_length_m: None,
+            tidal_wait_hours: 0,
         };
         let profile = &rules.profiles["cart"];
         let mut states = BTreeMap::from([(
@@ -1650,6 +1687,64 @@ mod tests {
             land_edges(&[way], &states, profile, &rules)[0].hours,
             fraction(1, 1)
         );
+    }
+
+    /// CK-493 rule 6: a tidal stretch shut in every hour of its sample is not `land_passable`, so no edge is made over it; a place reached
+    /// both by it and by another way keeps the other way, and a tidal stretch with a wait is an edge of the walking time and the wait.
+    #[test]
+    fn a_tidal_stretch_that_never_opens_makes_no_edge_and_the_other_way_stands() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/travel.toml");
+        let rules = TravelRules::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let measure = LandMeasure::from_steps(&[], 20);
+        let way = |id, tidal_length_m, tidal_wait_hours, land_passable| LandWay {
+            id,
+            from: 1,
+            to: 2,
+            forward: measure.clone(),
+            backward: measure.clone(),
+            wades: 0,
+            fords: vec![],
+            land_passable,
+            tidal_length_m,
+            tidal_wait_hours,
+        };
+        let profile = &rules.profiles["cart"];
+        let states = BTreeMap::from([
+            (
+                1,
+                WayState {
+                    road: false,
+                    level: 0,
+                    condition: 0,
+                },
+            ),
+            (
+                2,
+                WayState {
+                    road: false,
+                    level: 0,
+                    condition: 0,
+                },
+            ),
+        ]);
+        // The tidal stretch alone, shut in the whole sample: no edge.
+        let never = way(1, Some(0), 0, false);
+        assert!(land_edges(std::slice::from_ref(&never), &states, profile, &rules).is_empty());
+        // The tidal stretch of no length and a wait of 7 hours: an edge of 7 hours each way.
+        let waits = way(1, Some(0), 7, true);
+        let edges = land_edges(std::slice::from_ref(&waits), &states, profile, &rules);
+        assert_eq!(edges.len(), 2);
+        assert!(edges.iter().all(|edge| edge.hours == fraction(7, 1)));
+        // Beside another way of the same two places, the shut stretch gives nothing and the other way is the route.
+        let other = way(2, None, 0, true);
+        let both = land_edges(&[never, other], &states, profile, &rules);
+        assert_eq!(both.len(), 2);
+        assert!(
+            both.iter().all(|edge| edge.id / 2 == 1),
+            "the other way's edges"
+        );
+        assert!(shortest_paths(1, &both).contains_key(&2));
     }
 
     #[test]

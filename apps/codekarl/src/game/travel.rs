@@ -834,10 +834,7 @@ pub(crate) fn command(arguments: impl IntoIterator<Item = String>) -> Result<Str
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let scenario = ck_map::load_scenario(root.join("assets/scenarios/ireland-768"))
         .map_err(|error| error.to_string())?;
-    let rules = TravelRules::parse(
-        &std::fs::read_to_string(root.join("assets/game/travel.toml"))
-            .map_err(|error| error.to_string())?,
-    )?;
+    let rules = super::setup::load_travel_rules(&root.join("assets"), &scenario)?;
     let profile_name = args.first().map_or("cart", String::as_str);
     let profile = rules
         .profiles
@@ -1975,6 +1972,8 @@ pub fn measure_ways(
     let network = scenario.network.as_ref().ok_or("scenario has no network")?;
     let map = &scenario.map;
     let width = usize::try_from(map.data.crop.width).map_err(|_| "crop width is too large")?;
+    let tide = rules.tide();
+    let start = tide_sample_start(scenario)?;
     let mut result = Vec::new();
     for way in &network.stretches {
         let (forward, backward) = if way.tidal {
@@ -2021,11 +2020,20 @@ pub fn measure_ways(
                     .ok_or("unsupported land step")?,
             )
         };
-        let land_passable = way.crossings.as_ref().is_none_or(|crossings| {
+        let mut land_passable = way.crossings.as_ref().is_none_or(|crossings| {
             crossings
                 .iter()
                 .all(|crossing| crossing.kind == ck_map::LandCrossingKind::Ford)
         });
+        // The worst wait the tide of the place a tidal stretch serves can give over the sample from the scenario's start (CK-493 rule 6);
+        // a stretch shut in every hour of the sample cannot be crossed in planning.
+        let mut tidal_wait_hours = 0;
+        if way.tidal {
+            match tidal_worst_wait(scenario, &tide, way, start)? {
+                Some(wait) => tidal_wait_hours = wait,
+                None => land_passable = false,
+            }
+        }
         result.push(LandWay {
             id: way.id,
             from: way.from,
@@ -2041,10 +2049,54 @@ pub fn measure_ways(
             }),
             land_passable,
             tidal_length_m: way.tidal.then_some(way.length_m),
+            tidal_wait_hours,
         });
     }
     result.sort_by_key(|way| way.id);
     Ok(result)
+}
+
+/// The hour of the game's clock the scenario starts at, which its tidal stretches' samples begin at (CK-493 rule 6).
+pub(crate) fn tide_sample_start(scenario: &ck_map::Scenario) -> Result<u64, String> {
+    let start = scenario.start;
+    ck_sim::GameTime::from_date(ck_sim::Date {
+        year: start.year,
+        month: start.month,
+        day: start.day,
+        hour: start.hour,
+    })
+    .map(ck_sim::GameTime::hours)
+    .map_err(|error| format!("scenario start: {error:?}"))
+}
+
+/// The place a tidal stretch serves: the place its connector ends at.
+pub(crate) fn tidal_place<'a>(
+    scenario: &'a ck_map::Scenario,
+    way: &ck_map::LandStretch,
+) -> Result<&'a ck_map::Location, String> {
+    let network = scenario.network.as_ref().ok_or("scenario has no network")?;
+    let id = network
+        .nodes
+        .iter()
+        .find(|node| node.id == way.to)
+        .and_then(|node| node.place.as_deref())
+        .ok_or("a tidal stretch ends at no place")?;
+    scenario
+        .locations
+        .iter()
+        .find(|location| location.id == id)
+        .ok_or_else(|| format!("a tidal stretch serves the unknown place {id}"))
+}
+
+/// The worst wait of a tidal stretch over the sample from `start`; `None` when it is shut in every hour of the sample.
+fn tidal_worst_wait(
+    scenario: &ck_map::Scenario,
+    tide: &ck_sim::tide::Tide,
+    way: &ck_map::LandStretch,
+    start: u64,
+) -> Result<Option<u64>, String> {
+    let place = tidal_place(scenario, way)?;
+    Ok(tide.worst_wait(&tide.place(place.latitude_e4, place.longitude_e4), start))
 }
 
 #[cfg(test)]

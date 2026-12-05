@@ -22,6 +22,7 @@ use super::*;
 /// A way of a whole number of hours at every pace, on land.
 fn fixed(hours: u64) -> Leg {
     Leg {
+        tide: None,
         mode: Mode::Land,
         terms: Vec::new(),
         fixed: ratio(u128::from(hours), 1),
@@ -43,6 +44,7 @@ fn fixed_hours(hundredths: u64) -> Leg {
 /// A way whose time depends on the pace: `work` hours at walking pace.
 fn paced(work: u64) -> Leg {
     Leg {
+        tide: None,
         mode: Mode::Land,
         terms: vec![Term {
             work: ratio(u128::from(work) * 1000, 1),
@@ -2269,4 +2271,146 @@ fn a_trip_is_planned_whatever_the_base_price_that_funds_the_market_budget() {
     assert!(planned(1));
     assert!(planned(5));
     assert!(planned(100));
+}
+
+/// A tidal stretch of no length whose planned wait, the worst the tide can give (CK-493 rule 6), is `wait` hours.
+fn strand(wait: u64) -> Leg {
+    Leg {
+        fixed: ratio(u128::from(wait), 1),
+        delays: Delays::AtStart,
+        key: [1, 0, 0, 0],
+        tide: Some([450_000, 0]),
+        ..fixed(0)
+    }
+}
+
+/// CK-493 rule 6, what the chooser packs: the planned worst wait of a tidal stretch is hours of the trip for the supplies and the wear it
+/// takes, on the way out and on the way back alike (each tried alone: a trip with both over this cart's capacity is not made). A cart
+/// wears a unit for each 12 hours, and a wait of 12 hours at the start of a way is one unit more than the same trip with none; the chosen
+/// plan's supplies are those of the same trip with the wait as an ordinary delay. The return is long enough that its wait puts it over a
+/// noon the bare trip is home before: the plan then plans, and packs, a meal more.
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The fixture, the three trips and what each must pack are read together."
+)]
+fn the_worst_wait_of_a_tidal_stretch_is_packed_as_supplies_and_wear_in_both_directions() {
+    let mut rules = rules_with(&["hand_cart"]);
+    rules.expedition.wear_hours = 12;
+    // The trip is made by the cart (which wears): the barley is too heavy to carry on foot. A unit of food is small, so each noon more
+    // is some units more.
+    rules.expedition.foot_people = 1;
+    let wear_id = rules.vehicles[0].wear.good.clone();
+    for item in &mut rules.goods {
+        if item.id == "barley" {
+            item.weight_g = 15_000;
+        }
+        // The wear goods are light: the cart carries what the long waits wear.
+        if item.id == wear_id {
+            item.weight_g = 1;
+            item.volume_ml = 1;
+        }
+    }
+    rules
+        .expedition
+        .limit_hours
+        .insert("peasant".to_owned(), 10_000);
+    let plan_of = |out: Vec<Leg>, back: Vec<Leg>| {
+        let shown = format!(
+            "{:?} {:?}",
+            out.len(),
+            back.last().map(|leg| leg.fixed.clone())
+        );
+        let mut home = home_place(&rules, "home", 40, 40);
+        // The peasant holds the cart's wear goods the longer trips need.
+        let wear_good = good(&rules, &rules.vehicles[0].wear.good);
+        home.pops[PEASANT].stock[wear_good] += 1000;
+        let mut state = world(vec![home, dest_place(&rules, "dest", 100, 100)]);
+        let mut ways = Table::default().both("home", "dest", out, back);
+        look(&rules, &mut state, &mut ways, at(10, 2));
+        the_job(&state, 0)
+            .cloned()
+            .unwrap_or_else(|| panic!("the trip is made: {shown}"))
+    };
+    let kind = rules
+        .vehicles
+        .iter()
+        .find(|kind| kind.id == "hand_cart")
+        .unwrap();
+    let wear = (good(&rules, &kind.wear.good), kind.wear.units);
+    // The kcal of the food a plan packs.
+    let packed_kcal = |plan: &Plan| -> u64 {
+        rules
+            .goods
+            .iter()
+            .zip(&plan.supplies)
+            .filter(|(item, _)| item.kcal > 0)
+            .map(|(item, units)| item.kcal * units)
+            .sum()
+    };
+    // A wait of one unit of wear.
+    let wait = rules.expedition.wear_hours;
+    // The way out reaches the destination before its first noon, the exchange is at that noon, and the way back starts then: a return of 16
+    // walking hours is home before the next noon at any pace the cart has, and with the 12-hour wait it is not.
+    for (label, bare_back, out, back, oracle_out, oracle_back, meal) in [
+        (
+            "out only",
+            vec![paced(4)],
+            vec![strand(wait), paced(4)],
+            vec![paced(4)],
+            vec![fixed(wait), paced(4)],
+            vec![paced(4)],
+            false,
+        ),
+        (
+            "back only",
+            vec![paced(16)],
+            vec![paced(4)],
+            vec![strand(wait), paced(16)],
+            vec![paced(4)],
+            vec![fixed(wait), paced(16)],
+            true,
+        ),
+    ] {
+        let bare = plan_of(vec![paced(4)], bare_back);
+        assert!(
+            !bare.vehicles.is_empty(),
+            "{label}: the cart makes the trip"
+        );
+        let planned = plan_of(out, back);
+        let oracle = plan_of(oracle_out, oracle_back);
+        assert_eq!(
+            planned.supplies, oracle.supplies,
+            "{label}: the worst wait is packed as the same hours of delay are"
+        );
+        assert!(
+            planned.supplies[wear.0] >= bare.supplies[wear.0] + wear.1,
+            "{label}: the wear of the waited hours is packed"
+        );
+        assert_ne!(
+            planned.supplies, bare.supplies,
+            "{label}: more than the bare trip"
+        );
+        assert!(
+            planned.planned_food_kcal >= bare.planned_food_kcal,
+            "{label}: and the food of its noons"
+        );
+        if meal {
+            assert!(
+                planned.planned_food_kcal > bare.planned_food_kcal,
+                "{label}: the wait puts the return over a noon: a meal more is planned, {} against {}",
+                planned.planned_food_kcal,
+                bare.planned_food_kcal
+            );
+            // The food packed covers the planned energy (the meal more included), and is no less than the bare trip's.
+            assert!(
+                num_rational::BigRational::from_integer(packed_kcal(&planned).into())
+                    >= planned.planned_food_kcal
+                    && packed_kcal(&planned) >= packed_kcal(&bare),
+                "{label}: and the food packed covers it, {:?} against {:?}",
+                planned.supplies,
+                bare.supplies
+            );
+        }
+    }
 }

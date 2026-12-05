@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 use ck_sim::travel::{TravelRules, WayState};
 
+use super::super::tide_support;
 use super::*;
 
 const BASE: &str = include_str!("expedition_route_crossing_base.txt");
@@ -402,11 +403,14 @@ fn a_way_from_an_island_place_starts_at_the_boarding() {
 #[test]
 fn a_way_to_and_from_a_tidal_place_holds_the_tide_wait_whole() {
     let world = fixture();
-    let (scenario, mut rules, states) = world;
-    for tide in [6_000, 2_500] {
-        rules.tide_thousandths = tide;
+    let (scenario, rules, states) = world;
+    let mut waits = Vec::new();
+    for level in [0, -300] {
+        let rules = tide_support::at_level(&rules, level);
         let world = (scenario.clone(), rules.clone(), states.clone());
-        let wait = ratio(i64::try_from(tide).unwrap(), 1000);
+        let counted = tide_support::counted_worst_wait(&scenario, &rules).expect("it opens");
+        waits.push(counted);
+        let wait = whole(i64::try_from(counted).unwrap());
         let out = way_between(&world, "cart", "a", "tide");
         assert_eq!(kinds_of(&out), [[0, 7, 0], [0, 8, 0], [1, 11, 0]]);
         assert_eq!(out.legs[2].hours(1000), wait, "the whole tide wait");
@@ -415,6 +419,10 @@ fn a_way_to_and_from_a_tidal_place_holds_the_tide_wait_whole() {
         assert_eq!(kinds_of(&back), [[1, 11, 1], [0, 8, 1], [0, 7, 1]]);
         assert_eq!(back.legs[0].hours(1000), wait, "the whole tide wait");
     }
+    assert!(
+        waits.iter().all(|wait| *wait > 0) && waits[0] != waits[1],
+        "two different waits: {waits:?}"
+    );
 }
 
 /// A tidal connector of no length (as the shipped map's two), with the shipped wait: at the destination's cut the way ends after the
@@ -422,15 +430,18 @@ fn a_way_to_and_from_a_tidal_place_holds_the_tide_wait_whole() {
 /// still a leg of the way in both, the way's hours are those of its other legs, and where the way is the connector alone it takes no time.
 #[test]
 fn a_tidal_connector_of_no_length_is_on_the_way_at_both_cuts_whatever_its_wait() {
-    let (scenario, mut rules, states) = fixture();
+    let (scenario, rules, states) = fixture();
     let mut ways = Vec::new();
-    for tide in [6_000, 0] {
-        rules.tide_thousandths = tide;
+    // The shipped level, and a level that opens every hour (a wait of 0).
+    for level in [0, 1000] {
+        let rules = tide_support::at_level(&rules, level);
         let world = (scenario.clone(), rules.clone(), states.clone());
         let to = way_between(&world, "cart", "a", "tide");
         let from = way_between(&world, "cart", "tide", "a");
         let alone = way_between(&world, "cart", "b", "tide");
-        let wait = ratio(i64::try_from(tide).unwrap(), 1000);
+        let wait = whole(
+            i64::try_from(tide_support::counted_worst_wait(&scenario, &rules).unwrap()).unwrap(),
+        );
         assert_eq!(to.legs.last().map(|leg| leg.key), Some([1, 11, 0, 0]));
         assert_eq!(
             to.legs.last().map(|leg| leg.hours(1000)),
@@ -452,9 +463,17 @@ fn a_tidal_connector_of_no_length_is_on_the_way_at_both_cuts_whatever_its_wait()
         "still a leg of the way"
     );
     assert_eq!(kinds_of(none_from), kinds_of(shipped_from));
+    let shipped_wait = whole(
+        i64::try_from(
+            tide_support::counted_worst_wait(&scenario, &tide_support::at_level(&rules, 0))
+                .unwrap(),
+        )
+        .unwrap(),
+    );
+    assert!(shipped_wait > whole(0));
     assert_eq!(
         hours_of(none_to),
-        hours_of(shipped_to) - whole(6),
+        hours_of(shipped_to) - shipped_wait,
         "the hours are those of the other legs"
     );
     assert_eq!(
