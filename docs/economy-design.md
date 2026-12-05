@@ -1202,8 +1202,10 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
     stays at the way's frozen end (the plan's arrival point where the way has no leg):
     the stretches are walked in order at the pace held, a landing's or a boarding's delay is waited out at the shore (the start or the end
     of its leg), a tidal stretch's wait is waited out at its start for the tide (below), and a ford or wade is spread along its stretch, so a leg of two speeds is not placed by the share of its hours. `travel_network`'s `expedition_route` builds the legs from CK-402's quickest itinerary, clipped at 2 km from each
-    centre by an exact search (the samples, the path's bends and the nearest point of each straight piece, so a shallow crossing
-    between samples is found), **on land joined to the place** (CK-489): a trader has arrived only when within 2 km of the place with no
+    centre by a search in whole numbers (CK-494: the samples, the path's bends and the nearest point of each straight piece, so a shallow
+    crossing between samples is found; every test is decided exactly, by whole-number arithmetic 256 bits wide where it needs to be, so the cuts, the
+    legs, the frozen path and the arrival are those the exact clipper makes, and a way the whole numbers cannot hold, such as a cut that is not a whole
+    number of millimetres, is trimmed by the exact clipper, which stays), **on land joined to the place** (CK-489): a trader has arrived only when within 2 km of the place with no
     crossing between (a *crossing* is a water way, a strait, a tidal stretch or the delay of a transfer, a boarding or a landing; the
     walked approach of a transfer, and fords and wades, are land). The way ends at the first point within the radius **after the route's
     last crossing** (where the route ends when it ends with a crossing), and starts at the first point at or over the radius from home
@@ -1213,7 +1215,7 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
     boarding or landing delay counted in full and a tidal stretch with its whole worst wait, not a share. A way with a crossing is a way of its
     own legs, never the way that stays within the radius: the opening's nearness reads its hours and an expedition is given it (a way of
     no time, and its refusal for an expedition, remain for a route with no crossing that never leaves the radius). The values of the
-    delays and the choice of route are unchanged; at pace 1000 a route with no tidal stretch takes exactly CK-402's hours (a test), and one with a tidal stretch takes CK-402's hours with the stretch's worst wait for its tide wait (CK-493). A clip keeps what lies on the kept journey: a
+    delays and the choice of route are unchanged; at pace 1000 a way takes CK-402's hours with the stretch's worst wait for a tidal stretch's tide wait (CK-493), to within what its work and delays are rounded by: each term's work and each leg's delay is made in whole millionths of its unit, rounded once, so a way's hours at a pace differ from the exact trim's by at most half a millionth of an hour for each delay it holds and, for each term, half a millionth of the work's unit over the term's speed at that pace (CK-494). A leg timed with whole millionths is timed in machine whole numbers, exactly the fraction arithmetic's value, falling back to the fractions whenever a term or a sum cannot be held. A clip keeps what lies on the kept journey: a
     water leg's work step by step at each step's own speed, a landing's delay at the shore. The one approximation is a land stretch's
     wades and fords, whose positions the data does not give: they are kept in proportion to the length of the stretch
     kept (a tidal stretch is a crossing and is kept whole with its worst tide wait, CK-489, CK-493). A delay-only transfer (as at a strait) needs no carriers of its own and takes the mode of the leg before it (the one after it when it is first). Each leg freezes the points of its path, every bend of the network among them with its distance along the leg (and a point every
