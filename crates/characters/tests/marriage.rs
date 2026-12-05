@@ -1463,6 +1463,7 @@ fn pop(workers: u64, dependents: u64, mean: i64) -> PopState {
 }
 fn place(id: &str, pop: PopState) -> PlaceState {
     PlaceState {
+        market: ck_economy::good_market::Market::default(),
         month_opening_prices_milli: Vec::new(),
         id: id.to_owned(),
         pops: vec![pop],
@@ -1483,6 +1484,7 @@ fn place(id: &str, pop: PopState) -> PlaceState {
 }
 fn economy(source: PopState, destination: PopState) -> EconomyState {
     EconomyState {
+        culture_goods: BTreeMap::new(),
         waters: ck_economy::Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,

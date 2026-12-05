@@ -12,6 +12,10 @@ use serde::Deserialize;
 
 use start_levels::{Candidate, StartDemand};
 
+const fn default_goods_learn_pm() -> u16 {
+    50
+}
+
 pub mod away;
 pub mod bigint;
 pub mod births;
@@ -23,6 +27,7 @@ pub mod condition_opening;
 pub mod condition_seed;
 pub mod condition_start;
 pub mod conditions;
+pub mod culture_goods;
 pub mod deaths;
 pub mod disease;
 pub mod disease_data;
@@ -32,6 +37,8 @@ pub mod food_energy;
 pub mod food_expedition;
 pub mod fuel;
 pub mod genetics;
+pub mod good_categories;
+pub mod good_market;
 mod herd;
 mod land_claims;
 pub mod lifecycle;
@@ -131,6 +138,12 @@ impl Error for DataError {}
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Good {
+    /// Display category; functional groups use tags instead.
+    #[serde(default)]
+    pub category: String,
+    /// Learning threshold in per-mille of the culture's population.
+    #[serde(default = "default_goods_learn_pm")]
+    pub learn_pm: u16,
     /// Stable lower-case key.
     pub id: String,
     /// Open-vocabulary category keys shared by presentation and category queries.
@@ -544,6 +557,15 @@ impl Default for HerdOpening {
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Rules {
+    /// Display-only category tree.
+    #[serde(default)]
+    pub categories: Vec<good_categories::Category>,
+    /// Cultural knowledge and taste defaults by superculture or culture.
+    #[serde(default)]
+    pub culture_goods: BTreeMap<String, culture_goods::Defaults>,
+    /// Starting parameters for cultural demand and market retention.
+    #[serde(default)]
+    pub goods_foundation: culture_goods::Parameters,
     /// Whole carcass units one full-time butcher can process in a month.
     pub butcher_units_per_month: u64,
     /// Opening share of each herd maximum, numerator and denominator.
@@ -1034,7 +1056,59 @@ impl Rules {
             "goods",
             self.goods.iter().map(|item| item.id.as_str()),
         )?;
+        good_categories::validate(
+            &self.categories,
+            self.goods
+                .iter()
+                .map(|good| (good.id.clone(), good.category.clone())),
+        )
+        .map_err(|problem| refuse("categories".to_owned(), problem))?;
+        let parameters = &self.goods_foundation;
+        if parameters.floor_pm == 0
+            || parameters.floor_pm > 1000
+            || parameters.ceiling_pm < 1000
+            || parameters.trial_pm > 1000
+            || parameters.drift_pm > 1000
+            || parameters.expiry_days == 0
+        {
+            return Err(refuse(
+                "goods_foundation".to_owned(),
+                "invalid factor, trial, drift or expiry bounds".to_owned(),
+            ));
+        }
+        for (culture, defaults) in &self.culture_goods {
+            if !self.peoples.supercultures.contains(culture)
+                && self.peoples.culture(culture).is_none()
+            {
+                return Err(refuse(
+                    format!("culture_goods.{culture}"),
+                    "unknown culture or superculture".to_owned(),
+                ));
+            }
+            for good in defaults.known.iter().chain(defaults.factor.keys()) {
+                if !self.goods.iter().any(|item| &item.id == good) {
+                    return Err(refuse(
+                        format!("culture_goods.{culture}.{good}"),
+                        "unknown good".to_owned(),
+                    ));
+                }
+            }
+            for (good, factor) in &defaults.factor {
+                if !(parameters.floor_pm..=parameters.ceiling_pm).contains(factor) {
+                    return Err(refuse(
+                        format!("culture_goods.{culture}.factor.{good}"),
+                        "factor is outside the configured bounds".to_owned(),
+                    ));
+                }
+            }
+        }
         for good in &self.goods {
+            if good.learn_pm == 0 {
+                return Err(refuse(
+                    format!("goods.{}.learn_pm", good.id),
+                    "must be positive".to_owned(),
+                ));
+            }
             let entry = format!("goods.{}.tags", good.id);
             if good.tags.iter().any(|tag| tag == "clothing") != (good.clothing_person_days > 0) {
                 return Err(refuse(
@@ -2553,7 +2627,27 @@ fn starting_state_with_payday(
             ));
         }
     }
-    let mut state = EconomyState::default();
+    let good_ids: Vec<String> = rules.goods.iter().map(|good| good.id.clone()).collect();
+    let empty = culture_goods::Defaults::default();
+    let mut state = EconomyState {
+        culture_goods: rules
+            .peoples
+            .cultures
+            .iter()
+            .map(|culture| {
+                let parent = rules
+                    .culture_goods
+                    .get(&culture.superculture)
+                    .unwrap_or(&empty);
+                let local = rules.culture_goods.get(&culture.id).unwrap_or(&empty);
+                (
+                    culture.id.clone(),
+                    culture_goods::opening(&good_ids, parent, local),
+                )
+            })
+            .collect(),
+        ..EconomyState::default()
+    };
     state.waters.seed = seed;
     let mut report = Vec::new();
     for location in locations {
@@ -3267,6 +3361,7 @@ fn starting_state_with_payday(
             pop.id = allocate_pop_id(&mut state.next_pop_serial)?;
         }
         state.places.push(PlaceState {
+            market: good_market::Market::default(),
             month_opening_prices_milli: prices_milli.clone(),
             id: location.id.clone(),
             pops,
@@ -3302,6 +3397,12 @@ fn starting_state_with_payday(
             ),
             mean_fertility(&location.land)?,
         )?;
+    }
+    let mut markets = vec![good_market::Market::default(); state.places.len()];
+    good_market::advance_markets(rules, &state, &mut markets, 0)
+        .ok_or_else(|| missing_data("market.opening".into(), "invalid market signals"))?;
+    for (place, market) in state.places.iter_mut().zip(markets) {
+        place.market = market;
     }
     Ok((state, report))
 }
@@ -5653,22 +5754,17 @@ fn pop_target_units(
     Ok(target.max(comfort_target))
 }
 
-fn live_food_targets(
+fn food_target_components(
     rules: &Rules,
     place: &PlaceState,
     pop_index: usize,
-) -> Result<Vec<u128>, DataError> {
+) -> Result<(num_rational::BigRational, Vec<num_rational::BigRational>), DataError> {
     use num_bigint::BigInt;
     use num_rational::BigRational;
     let pop = place
         .pops
         .get(pop_index)
         .ok_or_else(|| missing_data("market.pop".into(), "unknown pop"))?;
-    let profile = rules
-        .diet_profiles
-        .get(&pop.kind)
-        .ok_or_else(|| missing_data(format!("diet_profiles.{}", pop.kind), "profile is missing"))?;
-    let shares = normalized_diet_shares(rules, profile)?;
     let (cells, _) = food_energy::household_burn(rules, place, pop_index)
         .ok_or_else(|| missing_data("market.food".into(), "invalid cohort"))?;
     let burn = cells
@@ -5723,6 +5819,26 @@ fn live_food_targets(
             );
         }
     }
+    Ok((target, other))
+}
+
+fn live_food_targets(
+    rules: &Rules,
+    place: &PlaceState,
+    pop_index: usize,
+) -> Result<Vec<u128>, DataError> {
+    use num_bigint::BigInt;
+    use num_rational::BigRational;
+    let pop = place
+        .pops
+        .get(pop_index)
+        .ok_or_else(|| missing_data("market.pop".into(), "unknown pop"))?;
+    let profile = rules
+        .diet_profiles
+        .get(&pop.kind)
+        .ok_or_else(|| missing_data(format!("diet_profiles.{}", pop.kind), "profile is missing"))?;
+    let shares = normalized_diet_shares(rules, profile)?;
+    let (target, other) = food_target_components(rules, place, pop_index)?;
     rules
         .goods
         .iter()
@@ -5737,6 +5853,158 @@ fn live_food_targets(
                 .map_err(|_| missing_data("market.food".into(), "target overflow"))
         })
         .collect()
+}
+
+/// The live food targets for a cultural profile and this snapshot's presence signals.
+///
+/// # Errors
+/// Rejects missing profile data, invalid populations, and arithmetic overflow.
+pub fn live_food_targets_cultured(
+    rules: &Rules,
+    place: &PlaceState,
+    pop_index: usize,
+    culture: &[culture_goods::CultureGood],
+    present: &[bool],
+) -> Result<Vec<u128>, DataError> {
+    use num_bigint::BigInt;
+    use num_rational::BigRational;
+    let fail = || {
+        missing_data(
+            "market.food".into(),
+            "invalid cultural target or arithmetic overflow",
+        )
+    };
+    let pop = place.pops.get(pop_index).ok_or_else(fail)?;
+    let profile = rules.diet_profiles.get(&pop.kind).ok_or_else(fail)?;
+    let rows = culture_goods::profile_rows(rules, profile, culture, present).ok_or_else(fail)?;
+    let shares = culture_goods::known_shares(&rows).ok_or_else(fail)?;
+    let wealth = 500_u16
+        .checked_add(pop.consumption.luxuries_pm / 2)
+        .ok_or_else(fail)?;
+    let (total, other) = food_target_components(rules, place, pop_index)?;
+    let nominal = culture_goods::exact_group_targets(
+        &total,
+        &rows,
+        rules.goods_foundation.trial_pm,
+        wealth,
+        1,
+    )
+    .ok_or_else(fail)?;
+    let zero = BigRational::from_integer(0.into());
+    let mut direct = vec![0_u128; rules.goods.len()];
+    let mut selected = Vec::new();
+    let mut exact_rows = Vec::new();
+    let mut all_held = BigRational::from_integer(0.into());
+    let has_trial = rows.iter().any(|row| {
+        !row.known && row.present && row.share_pm > 0 && rules.goods_foundation.trial_pm > 0
+    });
+    for (index, good) in rules.goods.iter().enumerate() {
+        if good.kcal == 0 {
+            continue;
+        }
+        let held_units = pop_market_holding(place, pop_index, index)?;
+        let held = &other[index] + BigInt::from(held_units) * BigInt::from(good.kcal);
+        all_held += &held;
+        let target = (&nominal[index] - &other[index]).max(zero.clone());
+        direct[index] = u128::try_from((target / BigInt::from(good.kcal)).ceil().to_integer())
+            .map_err(|_| fail())?;
+        selected.push((index, held_units));
+        exact_rows.push(culture_goods::ExactFoodRow {
+            target_kcal: nominal[index].clone(),
+            held_kcal: held,
+            unit_kcal: good.kcal,
+            share_ppm: u32::try_from(shares[index]).map_err(|_| fail())?,
+            trial: !rows[index].known && rows[index].present && rows[index].share_pm > 0,
+        });
+    }
+    if !has_trial {
+        return Ok(direct);
+    }
+    let room = (&total - all_held).max(zero);
+    let orders = culture_goods::joint_food_orders_exact(&room, &exact_rows).ok_or_else(fail)?;
+    for ((index, held), order) in selected.into_iter().zip(orders) {
+        direct[index] = if order == 0 {
+            direct[index].min(held)
+        } else {
+            held.checked_add(order).ok_or_else(fail)?
+        };
+    }
+    Ok(direct)
+}
+
+/// Comfort wants for a cultural profile, taking the larger whole-unit want across tiers.
+///
+/// # Errors
+/// Rejects missing profiles, inconsistent cultural data, and arithmetic overflow.
+pub fn live_comfort_targets_cultured(
+    rules: &Rules,
+    pop: &PopState,
+    culture: &[culture_goods::CultureGood],
+    present: &[bool],
+) -> Result<Vec<u128>, DataError> {
+    use num_bigint::BigInt;
+    use num_rational::BigRational;
+    let fail = || {
+        missing_data(
+            "market.comfort".into(),
+            "invalid cultural target or arithmetic overflow",
+        )
+    };
+    let kind = rules
+        .pop_types
+        .iter()
+        .find(|kind| kind.id == pop.kind)
+        .ok_or_else(fail)?;
+    let profiles = rules.comfort_profiles.get(&pop.kind).ok_or_else(fail)?;
+    let people = pop.workers.checked_add(pop.dependents).ok_or_else(fail)?;
+    let wealth = 500_u16
+        .checked_add(pop.consumption.luxuries_pm / 2)
+        .ok_or_else(fail)?;
+    let mut result = vec![0_u128; rules.goods.len()];
+    for (name, expectation, tier) in [
+        ("niceties", kind.niceties_expectation_pm, 1_u8),
+        ("luxuries", kind.luxuries_expectation_pm, 2_u8),
+    ] {
+        let rows = culture_goods::profile_rows(
+            rules,
+            profiles.get(name).ok_or_else(fail)?,
+            culture,
+            present,
+        )
+        .ok_or_else(fail)?;
+        let total = BigRational::new(
+            BigInt::from(people)
+                * BigInt::from(100)
+                * BigInt::from(expectation)
+                * BigInt::from(240),
+            BigInt::from(1000),
+        );
+        let targets = culture_goods::exact_group_targets(
+            &total,
+            &rows,
+            rules.goods_foundation.trial_pm,
+            wealth,
+            100,
+        )
+        .ok_or_else(fail)?;
+        for (index, (good, target)) in rules.goods.iter().zip(targets).enumerate() {
+            let value = if tier == 1 {
+                good.niceties_centi
+            } else {
+                good.luxuries_centi
+            };
+            if target == BigRational::from_integer(0.into()) {
+                continue;
+            }
+            if value == 0 {
+                return Err(fail());
+            }
+            let units = u128::try_from((target / BigInt::from(value)).ceil().to_integer())
+                .map_err(|_| fail())?;
+            result[index] = result[index].max(units);
+        }
+    }
+    Ok(result)
 }
 
 fn live_food_target_units(
@@ -5776,18 +6044,49 @@ fn live_pop_target_units(
     pop_target_from_food(rules, &place.pops[pop_index], good_index, food)
 }
 
+/// Cultural tastes and actual goods present at one price or exchange snapshot.
+struct TasteSnapshot<'a> {
+    cultures: &'a BTreeMap<String, Vec<culture_goods::CultureGood>>,
+    present: &'a [bool],
+}
+
+#[cfg(any(test, feature = "test-fixtures"))]
+fn daily_market_orders(rules: &Rules, place: &PlaceState) -> Result<DailyMarketOrders, DataError> {
+    daily_market_orders_with_taste(rules, place, None)
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "The price step combines household, fuel, herd and building orders in one snapshot."
 )]
-fn daily_market_orders(rules: &Rules, place: &PlaceState) -> Result<DailyMarketOrders, DataError> {
+fn daily_market_orders_with_taste(
+    rules: &Rules,
+    place: &PlaceState,
+    taste: Option<&TasteSnapshot<'_>>,
+) -> Result<DailyMarketOrders, DataError> {
     let goods = rules.goods.len();
     let mut orders = DailyMarketOrders {
         buy_units: vec![0; goods],
         sell_units: vec![0; goods],
     };
     for (pop_index, pop) in place.pops.iter().enumerate() {
-        let food_targets = live_food_targets(rules, place, pop_index)?;
+        let (food_targets, comfort_targets) = if let Some(snapshot) = taste {
+            let culture = snapshot
+                .cultures
+                .get(&pop.culture)
+                .ok_or_else(|| missing_data("market.culture".into(), "culture is missing"))?;
+            (
+                live_food_targets_cultured(rules, place, pop_index, culture, snapshot.present)?,
+                Some(live_comfort_targets_cultured(
+                    rules,
+                    pop,
+                    culture,
+                    snapshot.present,
+                )?),
+            )
+        } else {
+            (live_food_targets(rules, place, pop_index)?, None)
+        };
         let target = fuel::fuel_year_target(rules, place, pop)?;
         let spare = fuel::fuel_spare(
             rules,
@@ -5825,7 +6124,11 @@ fn daily_market_orders(rules: &Rules, place: &PlaceState) -> Result<DailyMarketO
                 continue;
             }
             let holding = pop_market_holding(place, pop_index, good_index)?;
-            let target = pop_target_from_food(rules, pop, good_index, food_targets[good_index])?;
+            let target = if let Some(comfort) = &comfort_targets {
+                food_targets[good_index].max(comfort[good_index])
+            } else {
+                pop_target_from_food(rules, pop, good_index, food_targets[good_index])?
+            };
             // A pop offers whatever it holds above its target, with or without a hunger value (CK-391): the
             // exchange swaps the same spare, so the price step and the exchange see the same offers.
             let sell = holding.saturating_sub(target);
@@ -5835,7 +6138,8 @@ fn daily_market_orders(rules: &Rules, place: &PlaceState) -> Result<DailyMarketO
         }
     }
     let live = live_species(rules);
-    for (pop, rows) in budget::orders(rules, place, &place.prices_milli)?
+    for (pop, rows) in budget::orders_with_taste(rules, place, &place.prices_milli, taste)?
+        .0
         .iter()
         .enumerate()
     {
@@ -6361,9 +6665,33 @@ fn daily_price_target(
         .map_err(|problem| missing_data(format!("target_price.{}", good.id), problem))
 }
 
+#[cfg(test)]
 fn update_daily_prices(rules: &Rules, state: &mut EconomyState) -> Result<(), DataError> {
+    update_daily_prices_at(rules, state, 0)
+}
+
+fn update_daily_prices_at(
+    rules: &Rules,
+    state: &mut EconomyState,
+    _now: u64,
+) -> Result<(), DataError> {
     rules.validate("economy rules")?;
-    for place in &mut state.places {
+    let sparse = !state.culture_goods.is_empty();
+    let mut presence = Vec::with_capacity(state.places.len());
+    if sparse {
+        for place in &state.places {
+            presence.push(
+                place
+                    .market
+                    .day_presence(rules.goods.len())
+                    .ok_or_else(|| {
+                        missing_data("market.presence".into(), "invalid saved snapshot")
+                    })?,
+            );
+        }
+    }
+    let cultures = &state.culture_goods;
+    for (place_index, place) in state.places.iter_mut().enumerate() {
         if place.prices_milli.len() != rules.goods.len()
             || place.price_drift_carries.len() != rules.goods.len()
         {
@@ -6372,7 +6700,26 @@ fn update_daily_prices(rules: &Rules, state: &mut EconomyState) -> Result<(), Da
                 "saved price dimensions do not match goods",
             ));
         }
-        let orders = daily_market_orders(rules, place)?;
+        let taste = sparse.then(|| TasteSnapshot {
+            cultures,
+            present: &presence[place_index],
+        });
+        let orders = daily_market_orders_with_taste(rules, place, taste.as_ref())?;
+        if sparse {
+            good_market::step_prices(rules, &mut place.market, &orders)?;
+            for (&good, entry) in &place.market.0 {
+                let index = usize::try_from(good)
+                    .map_err(|_| missing_data("market.good".into(), "index overflow"))?;
+                let price = place
+                    .prices_milli
+                    .get_mut(index)
+                    .ok_or_else(|| missing_data("market.good".into(), "index outside prices"))?;
+                *price = entry.price_milli;
+                place.price_drift_carries[index] = entry.drift_carry;
+            }
+            place.last_market_orders = Some(orders);
+            continue;
+        }
         for (index, good) in rules.goods.iter().enumerate() {
             let current = place.prices_milli[index];
             let maximum = good.base_price.checked_mul(5000).ok_or_else(|| {
@@ -8972,7 +9319,9 @@ fn settle_overflow_tracked(
 /// A location's economy state and saved local prices.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlaceState {
-    /// Prices as the current month opened, in good order.
+    /// Saved members of this place's sparse goods market.
+    pub market: good_market::Market,
+    /// Derived current-month opening prices in good order, rebuilt from the market and rules.
     pub month_opening_prices_milli: Vec<u64>,
     /// Scenario-local location key.
     pub id: String,
@@ -8980,13 +9329,13 @@ pub struct PlaceState {
     pub pops: Vec<PopState>,
     /// Buildings in authored order.
     pub buildings: Vec<BuildingState>,
-    /// Saved local prices in good order, represented in thousandths.
+    /// Derived local prices in good order, represented in thousandths.
     pub prices_milli: Vec<u64>,
     /// Saved area prepared for construction, in square metres.
     pub prepared_m2: u64,
     /// Saved development in thousandths.
     pub development_pm: u32,
-    /// Signed daily price-drift carries in good order, with denominator 1000.
+    /// Derived daily price-drift carries in good order, with denominator 1000.
     pub price_drift_carries: Vec<i64>,
     /// Degree-hours for the twelve completed months, oldest first.
     pub dh_months: Vec<u64>,
@@ -9004,6 +9353,59 @@ pub struct PlaceState {
     pub counters: CounterBuckets,
     /// The place's vehicles and jobs, and the days its buildings' workers were away on them (CK-431). Saved.
     pub trade: PlaceTrade,
+}
+
+/// Rebuild dense price caches after decoding sparse markets, using rules for absent goods.
+///
+/// # Errors
+/// Rejects a missing good, invalid saved price or carry, and overflow in base prices.
+pub fn rehydrate_market_prices(rules: &Rules, state: &mut EconomyState) -> Result<(), DataError> {
+    let base = rules
+        .goods
+        .iter()
+        .map(|good| good.base_price.checked_mul(1000))
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| missing_data("market.price".into(), "base price overflow"))?;
+    let mut rebuilt = Vec::with_capacity(state.places.len());
+    for place in &state.places {
+        let mut prices = base.clone();
+        let mut opening = base.clone();
+        let mut carries = vec![0_i64; base.len()];
+        for (&good, entry) in &place.market.0 {
+            let index = usize::try_from(good)
+                .map_err(|_| missing_data("market.good".into(), "index overflow"))?;
+            let definition = rules
+                .goods
+                .get(index)
+                .ok_or_else(|| missing_data("market.good".into(), "unknown saved good"))?;
+            let maximum = definition
+                .base_price
+                .checked_mul(5000)
+                .ok_or_else(|| missing_data("market.price".into(), "price clamp overflow"))?;
+            if entry.price_milli == 0
+                || entry.price_milli > maximum
+                || entry.month_opening_milli == 0
+                || entry.month_opening_milli > maximum
+                || entry.drift_carry.unsigned_abs() >= 1000
+                || entry.absent_days >= rules.goods_foundation.expiry_days
+            {
+                return Err(missing_data(
+                    format!("places.{}.market.{}", place.id, definition.id),
+                    "invalid saved market state",
+                ));
+            }
+            prices[index] = entry.price_milli;
+            opening[index] = entry.month_opening_milli;
+            carries[index] = entry.drift_carry;
+        }
+        rebuilt.push((prices, opening, carries));
+    }
+    for (place, (prices, opening, carries)) in state.places.iter_mut().zip(rebuilt) {
+        place.prices_milli = prices;
+        place.month_opening_prices_milli = opening;
+        place.price_drift_carries = carries;
+    }
+    Ok(())
 }
 
 /// Saved water conditions for one place.
@@ -9025,6 +9427,39 @@ impl Default for PlaceWaters {
             abundance_pm: 1000,
         }
     }
+}
+
+/// Check that a loaded world has one valid goods table for every culture.
+///
+/// # Errors
+/// Returns an error for a missing, unexpected, malformed, or out-of-range table.
+pub fn validate_culture_goods(rules: &Rules, state: &EconomyState) -> Result<(), DataError> {
+    if state.places.is_empty() && state.culture_goods.is_empty() {
+        return Ok(());
+    }
+    if state.culture_goods.len() != rules.peoples.cultures.len() {
+        return Err(missing_data(
+            "culture_goods".into(),
+            "culture count mismatch",
+        ));
+    }
+    for culture in &rules.peoples.cultures {
+        let entries = state.culture_goods.get(&culture.id).ok_or_else(|| {
+            missing_data(format!("culture_goods.{}", culture.id), "culture missing")
+        })?;
+        if entries.len() != rules.goods.len()
+            || entries.iter().any(|entry| {
+                !(rules.goods_foundation.floor_pm..=rules.goods_foundation.ceiling_pm)
+                    .contains(&entry.factor_pm)
+            })
+        {
+            return Err(missing_data(
+                format!("culture_goods.{}", culture.id),
+                "invalid goods table",
+            ));
+        }
+    }
+    Ok(())
 }
 
 impl Canonical for PlaceWaters {
@@ -9538,6 +9973,8 @@ fn give(capacity: u64, demands: &[u64]) -> Result<Vec<u64>, DataError> {
 /// Canonical saved economy state; all lookup maps are represented in stable vectors.
 #[derive(Clone, PartialEq, Eq)]
 pub struct EconomyState {
+    /// Saved knowledge, taste and annual counters by culture and good order.
+    pub culture_goods: BTreeMap<String, Vec<culture_goods::CultureGood>>,
     /// Places in scenario-file order.
     pub places: Vec<PlaceState>,
     /// How many vehicles and jobs have been numbered (CK-431). Saved.
@@ -9559,6 +9996,7 @@ pub struct EconomyState {
 impl fmt::Debug for EconomyState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("EconomyState")
+            .field("culture_goods", &self.culture_goods)
             .field("places", &self.places)
             .field("trade", &self.trade)
             .field("next_pop_serial", &self.next_pop_serial)
@@ -9569,6 +10007,7 @@ impl fmt::Debug for EconomyState {
 impl Default for EconomyState {
     fn default() -> Self {
         Self {
+            culture_goods: BTreeMap::new(),
             places: Vec::new(),
             trade: TradeCounters::default(),
             waters: Waters::default(),
@@ -9635,6 +10074,8 @@ pub type CellEnergyLedger = BTreeMap<(String, usize), Vec<Option<food_energy::Ce
 /// Daily goods and benefit accounting, in rules order and hundredths of person-days.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DailyConsumptionLedger {
+    /// Goods actually used by culture and good, in thousandths of a good unit.
+    pub culture_used: BTreeMap<(String, usize), u128>,
     /// Goods physically held at the start of drawing.
     pub stock_before: Vec<u64>,
     /// Units produced by emergency butchering, including units that did not fit.
@@ -9666,6 +10107,27 @@ pub struct DailyConsumptionLedger {
     /// Legacy hunger accounting retained by older isolated tests.
     #[cfg(test)]
     pub hunger_eaten_centi: u128,
+}
+
+impl DailyConsumptionLedger {
+    fn record_culture_opening(
+        &mut self,
+        culture: &str,
+        index: usize,
+        opened: u64,
+    ) -> Result<(), DataError> {
+        if opened == 0 {
+            return Ok(());
+        }
+        let total = self
+            .culture_used
+            .entry((culture.to_owned(), index))
+            .or_default();
+        *total = total
+            .checked_add(u128::from(opened) * 1000)
+            .ok_or_else(|| missing_data("culture_goods.used_year".into(), "use overflow"))?;
+        Ok(())
+    }
 }
 
 /// Production and losses for one place in a monthly economy pass.
@@ -10583,6 +11045,17 @@ fn run_daily_consumption_with_ledger(
     state: &mut EconomyState,
     date: Date,
 ) -> Result<(Vec<Vec<u16>>, DailyConsumptionLedger), DataError> {
+    if state
+        .places
+        .iter()
+        .any(|place| place.prices_milli.len() != rules.goods.len())
+    {
+        let mut next = state.clone();
+        rehydrate_market_prices(rules, &mut next)?;
+        let result = run_daily_consumption_with_ledger(rules, &mut next, date)?;
+        *state = next;
+        return Ok(result);
+    }
     let prices: Vec<Vec<u64>> = state
         .places
         .iter()
@@ -10691,6 +11164,16 @@ fn run_daily_consumption_at_prices(
         }
         intake_by_place.push(place_intake);
     }
+    for ((culture, good), used) in &ledger.culture_used {
+        if let Some(entries) = next.culture_goods.get_mut(culture) {
+            let entry = entries.get_mut(*good).ok_or_else(|| {
+                missing_data(format!("culture_goods.{culture}"), "good count mismatch")
+            })?;
+            entry
+                .add_used(*used)
+                .ok_or_else(|| missing_data("culture_goods.used_year".into(), "use overflow"))?;
+        }
+    }
     ledger.stock_after = total_state_stored_goods(rules, &next)?;
     ledger.herds_after = total_state_herds(&next, rules.herd_species.len())?;
     *state = next;
@@ -10737,6 +11220,20 @@ fn consume_pop_energy(
     .ok_or_else(|| missing_data("food.noon".into(), "invalid food cohort or arithmetic"))?;
     std::sync::Arc::make_mut(&mut ledger.cell_energy)
         .insert((place.id.clone(), pop_index), meal.cells.clone());
+    for (index, (&kcal, good)) in meal.eaten_by_good.iter().zip(&rules.goods).enumerate() {
+        if kcal == 0 {
+            continue;
+        }
+        let units = culture_goods::food_used_thousandths(kcal, good.kcal)
+            .ok_or_else(|| missing_data("culture_goods.used_year".into(), "invalid food use"))?;
+        let total = ledger
+            .culture_used
+            .entry((place.pops[pop_index].culture.clone(), index))
+            .or_default();
+        *total = total
+            .checked_add(units)
+            .ok_or_else(|| missing_data("culture_goods.used_year".into(), "use overflow"))?;
+    }
     let size = place.pops[pop_index]
         .workers
         .checked_add(place.pops[pop_index].dependents)
@@ -10864,6 +11361,7 @@ fn finish_pop_consumption(
             })?
             .min(pop.stock[index]);
         add_daily_good(&mut ledger.ticked, index, used, "ledger.daily.ticked")?;
+        ledger.record_culture_opening(&pop.culture, index, used)?;
         pop.consumption.ticking_carries[index] =
             u64::try_from(numerator % 1_000_000).map_err(|_| {
                 missing_data(
@@ -12682,18 +13180,116 @@ fn run_daily_economy_impl(
             }
         }
     }
-    let day_prices: Vec<Vec<u64>> = state
+    let mut next = state.clone();
+    if next
+        .places
+        .iter()
+        .any(|place| place.prices_milli.len() != rules.goods.len())
+    {
+        rehydrate_market_prices(rules, &mut next)?;
+    }
+    if date.day == 1 {
+        let mut populations = BTreeMap::<String, u64>::new();
+        for pop in next.places.iter().flat_map(|place| &place.pops) {
+            let heads = pop.workers.checked_add(pop.dependents).ok_or_else(|| {
+                missing_data("culture_goods.population".into(), "population overflow")
+            })?;
+            let count = populations.entry(pop.culture.clone()).or_default();
+            *count = count.checked_add(heads).ok_or_else(|| {
+                missing_data("culture_goods.population".into(), "population overflow")
+            })?;
+        }
+        let rates: Vec<u16> = rules.goods.iter().map(|good| good.learn_pm).collect();
+        let prices: Vec<u64> = rules.goods.iter().map(|good| good.base_price).collect();
+        for (culture, entries) in &mut next.culture_goods {
+            culture_goods::advance(
+                entries,
+                *populations.get(culture).unwrap_or(&0),
+                &rates,
+                &prices,
+                date.month == 1,
+                rules.goods_foundation.drift_pm,
+                rules.goods_foundation.floor_pm,
+                rules.goods_foundation.ceiling_pm,
+            )
+            .ok_or_else(|| {
+                missing_data(
+                    format!("culture_goods.{culture}"),
+                    "invalid culture goods state",
+                )
+            })?;
+        }
+    }
+    let now = ck_sim::GameTime::from_date(date)
+        .map_err(|_| {
+            missing_data(
+                "calendar.date".to_owned(),
+                "the date is outside the calendar",
+            )
+        })?
+        .hours();
+    if !next.culture_goods.is_empty() {
+        let mut markets: Vec<_> = next
+            .places
+            .iter()
+            .map(|place| place.market.clone())
+            .collect();
+        good_market::advance_markets(rules, &next, &mut markets, now)
+            .ok_or_else(|| missing_data("market.snapshot".into(), "invalid market signals"))?;
+        for (place, market) in next.places.iter_mut().zip(markets) {
+            if place.prices_milli.len() != rules.goods.len()
+                || place.price_drift_carries.len() != rules.goods.len()
+            {
+                return Err(missing_data(
+                    "market.prices".into(),
+                    "good dimension mismatch",
+                ));
+            }
+            if place.month_opening_prices_milli.len() != rules.goods.len() {
+                place.month_opening_prices_milli = rules
+                    .goods
+                    .iter()
+                    .map(|good| good.base_price.checked_mul(1000))
+                    .collect::<Option<_>>()
+                    .ok_or_else(|| missing_data("market.price".into(), "base price overflow"))?;
+            }
+            for (index, good) in rules.goods.iter().enumerate() {
+                if let Some(entry) = market.0.get(
+                    &u32::try_from(index)
+                        .map_err(|_| missing_data("market.good".into(), "index overflow"))?,
+                ) {
+                    place.prices_milli[index] = entry.price_milli;
+                    place.price_drift_carries[index] = entry.drift_carry;
+                    place.month_opening_prices_milli[index] = entry.month_opening_milli;
+                } else {
+                    place.prices_milli[index] =
+                        good.base_price.checked_mul(1000).ok_or_else(|| {
+                            missing_data("market.price".into(), "base price overflow")
+                        })?;
+                    place.price_drift_carries[index] = 0;
+                    place.month_opening_prices_milli[index] = place.prices_milli[index];
+                }
+            }
+            place.market = market;
+        }
+        culture_goods::accrue_daily_wanted(rules, &mut next, now).ok_or_else(|| {
+            missing_data("culture_goods.wanted_year".into(), "invalid daily target")
+        })?;
+    }
+    let day_prices: Vec<Vec<u64>> = next
         .places
         .iter()
         .map(|place| place.prices_milli.clone())
         .collect();
-    let mut next = state.clone();
     place_hour::prepare_counters(&mut next, date);
     for place in &mut next.places {
         if date.day == 1 || place.month_opening_prices_milli.is_empty() {
             place
                 .month_opening_prices_milli
                 .clone_from(&place.prices_milli);
+            for entry in place.market.0.values_mut() {
+                entry.month_opening_milli = entry.price_milli;
+            }
         }
         record_degree_hours(
             place,
@@ -12702,7 +13298,7 @@ fn run_daily_economy_impl(
         )?;
         fuel::assign_comfort(rules, place)?;
     }
-    update_daily_prices(rules, &mut next)?;
+    update_daily_prices_at(rules, &mut next, now)?;
     let committed_prices: Vec<Vec<u64>> = next
         .places
         .iter()
@@ -12716,20 +13312,20 @@ fn run_daily_economy_impl(
         Some((land_by_place, &day_prices)),
         joint.map_or(0, |input| input.seed),
     )?;
+    if !next.culture_goods.is_empty() {
+        good_market::admit_present(rules, &mut next, now)
+            .ok_or_else(|| missing_data("market.presence".into(), "invalid market signals"))?;
+    }
     // Each waiting job takes again what its trader has come to hold of what it lacks, before the exchange (11c.1, r5 3.4).
-    let now = ck_sim::GameTime::from_date(date)
-        .map_err(|_| {
-            missing_data(
-                "calendar.date".to_owned(),
-                "the date is outside the calendar",
-            )
-        })?
-        .hours();
     for (place, prices) in next.places.iter_mut().zip(&day_prices) {
         trade::take_waiting(rules, place, prices)?;
     }
     // The exchange uses moved prices; fuel uses the price as the day began.
     swap::run_noon_exchange(rules, &mut next, &day_prices, trade_by_place, now)?;
+    if !next.culture_goods.is_empty() {
+        good_market::admit_present(rules, &mut next, now)
+            .ok_or_else(|| missing_data("market.presence".into(), "invalid market signals"))?;
+    }
     // Jobs start after the exchange and before the day's eating, in the order of their numbers; the noon just spent counts as a day
     // away for the hands of every build under way (11c.1 rule 1, r5 3.6).
     for place in &mut next.places {
@@ -16339,11 +16935,9 @@ impl Canonical for EconomyState {
                 building.paid_history.encode(out)?;
                 building.paid_years.encode(out)?;
             }
-            place.month_opening_prices_milli.encode(out)?;
-            place.prices_milli.encode(out)?;
+            place.market.encode(out)?;
             place.prepared_m2.encode(out)?;
             place.development_pm.encode(out)?;
-            place.price_drift_carries.encode(out)?;
             place.dh_months.encode(out)?;
             place.dh_month_days.encode(out)?;
             place.dh_month_now.encode(out)?;
@@ -16354,6 +16948,7 @@ impl Canonical for EconomyState {
         }
         self.trade.encode(out)?;
         self.next_pop_serial.encode(out)?;
+        self.culture_goods.encode(out)?;
         self.waters.encode(out)
     }
     #[expect(
@@ -16480,14 +17075,15 @@ impl Canonical for EconomyState {
                 buildings.push(building);
             }
             places.push(PlaceState {
-                month_opening_prices_milli: Vec::<u64>::decode(input)?,
+                market: good_market::Market::decode(input)?,
+                month_opening_prices_milli: Vec::new(),
                 id,
                 pops,
                 buildings,
-                prices_milli: Vec::<u64>::decode(input)?,
+                prices_milli: Vec::new(),
                 prepared_m2: u64::decode(input)?,
                 development_pm: u32::decode(input)?,
-                price_drift_carries: Vec::<i64>::decode(input)?,
+                price_drift_carries: Vec::new(),
                 dh_months: Vec::<u64>::decode(input)?,
                 dh_month_days: Vec::<u8>::decode(input)?,
                 dh_month_now: u64::decode(input)?,
@@ -16502,6 +17098,7 @@ impl Canonical for EconomyState {
             places,
             trade: TradeCounters::decode(input)?,
             next_pop_serial: u64::decode(input)?,
+            culture_goods: BTreeMap::decode(input)?,
             provisional_opening: false,
             waters: Waters::decode(input)?,
         })
@@ -16733,6 +17330,421 @@ mod trade_tests;
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn ck462_goods_require_a_known_display_category() {
+        let rules = fixtures::shipped();
+        assert!(!rules.categories.is_empty());
+        assert!(rules.validate("fixture").is_ok());
+        for value in ["", "not_a_category"] {
+            let mut broken = rules.clone();
+            broken.goods[0].category = value.into();
+            let error = broken.validate("fixture").unwrap_err();
+            assert!(error.to_string().contains(&broken.goods[0].id));
+        }
+        let mut broken = rules.clone();
+        broken.goods[0].learn_pm = 0;
+        assert!(
+            broken
+                .validate("fixture")
+                .unwrap_err()
+                .to_string()
+                .contains("learn_pm")
+        );
+        let mut broken = rules.clone();
+        broken
+            .culture_goods
+            .get_mut("isles")
+            .unwrap()
+            .factor
+            .insert(broken.goods[0].id.clone(), 249);
+        assert!(
+            broken
+                .validate("fixture")
+                .unwrap_err()
+                .to_string()
+                .contains("factor")
+        );
+        let keys: Vec<_> = rules.goods.iter().map(|good| good.id.clone()).collect();
+        let opening = culture_goods::opening(
+            &keys,
+            &rules.culture_goods["isles"],
+            &culture_goods::Defaults::default(),
+        );
+        assert!(
+            opening
+                .iter()
+                .all(|entry| entry.known && entry.factor_pm == 1000)
+        );
+    }
+
+    #[test]
+    fn ck462_loaded_cultures_require_a_complete_valid_goods_table() {
+        let rules = fixtures::rules();
+        let ids: Vec<_> = rules.goods.iter().map(|good| good.id.clone()).collect();
+        let entries = culture_goods::opening(
+            &ids,
+            &rules.culture_goods["isles"],
+            &culture_goods::Defaults::default(),
+        );
+        let mut state = EconomyState::default();
+        for culture in &rules.peoples.cultures {
+            state
+                .culture_goods
+                .insert(culture.id.clone(), entries.clone());
+        }
+        validate_culture_goods(&rules, &state).unwrap();
+        let name = rules.peoples.cultures[0].id.clone();
+        state.culture_goods.get_mut(&name).unwrap()[0].factor_pm = 0;
+        assert!(validate_culture_goods(&rules, &state).is_err());
+        state.culture_goods.remove(&name);
+        assert!(validate_culture_goods(&rules, &state).is_err());
+    }
+
+    #[test]
+    fn ck462_real_daily_consumption_records_food_use_by_culture_and_survives_reload() {
+        let rules = fixtures::rules();
+        let mut place = fixtures::place(&rules, 1);
+        let oats = fixtures::good(&rules, "oats");
+        place.pops[0].stock[oats] = 100_000;
+        let culture = place.pops[0].culture.clone();
+        let ids: Vec<String> = rules.goods.iter().map(|good| good.id.clone()).collect();
+        let entries = culture_goods::opening(
+            &ids,
+            &rules.culture_goods["isles"],
+            &culture_goods::Defaults::default(),
+        );
+        let mut state = EconomyState {
+            places: vec![place],
+            culture_goods: BTreeMap::from([(culture.clone(), entries)]),
+            ..EconomyState::default()
+        };
+        let date = Date {
+            year: 768,
+            month: 2,
+            day: 2,
+            hour: 12,
+        };
+        run_daily_consumption(&rules, &mut state, date).unwrap();
+        let used = state.culture_goods[&culture][oats].used_year;
+        assert!(used > 0, "the meal must credit actual food use");
+        let saved = state.to_bytes().unwrap();
+        let loaded = EconomyState::from_bytes(&saved).unwrap();
+        assert_eq!(loaded.culture_goods[&culture][oats].used_year, used);
+    }
+
+    #[test]
+    fn ck462_monthly_learning_uses_the_live_culture_population() {
+        let rules = fixtures::rules();
+        let place = fixtures::place(&rules, 1);
+        let culture = place.pops[0].culture.clone();
+        let ids: Vec<String> = rules.goods.iter().map(|good| good.id.clone()).collect();
+        let mut entries = culture_goods::opening(
+            &ids,
+            &culture_goods::Defaults::default(),
+            &culture_goods::Defaults::default(),
+        );
+        let oats = fixtures::good(&rules, "oats");
+        entries[oats].used_year = 50_000;
+        let mut state = fixtures::world(vec![place]);
+        state.culture_goods.insert(culture.clone(), entries);
+        run_daily_economy(
+            &rules,
+            &mut state,
+            Date {
+                year: 768,
+                month: 2,
+                day: 1,
+                hour: 12,
+            },
+        )
+        .unwrap();
+        assert!(state.culture_goods[&culture][oats].known);
+    }
+
+    #[test]
+    fn ck462_daily_market_drops_a_missing_good_on_its_365th_day() {
+        let rules = fixtures::rules();
+        let mut place = fixtures::place(&rules, 1);
+        place.buildings.clear();
+        place.pops[0].employment.clear();
+        place.pops[0].stock.fill(0);
+        let wine = fixtures::good(&rules, "wine");
+        let key = u32::try_from(wine).unwrap();
+        place.market.enter(key, rules.goods[wine].base_price * 1000);
+        place.market.0.get_mut(&key).unwrap().absent_days = 364;
+        let culture = place.pops[0].culture.clone();
+        let ids: Vec<String> = rules.goods.iter().map(|good| good.id.clone()).collect();
+        let entries = culture_goods::opening(
+            &ids,
+            &rules.culture_goods["isles"],
+            &culture_goods::Defaults::default(),
+        );
+        let mut state = fixtures::world(vec![place]);
+        state.culture_goods.insert(culture, entries);
+        state = EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
+        run_daily_economy(
+            &rules,
+            &mut state,
+            Date {
+                year: 768,
+                month: 2,
+                day: 2,
+                hour: 12,
+            },
+        )
+        .unwrap();
+        assert_eq!(state.places[0].market.price(key), None);
+        assert_eq!(
+            state.places[0].prices_milli[wine],
+            rules.goods[wine].base_price * 1000
+        );
+    }
+
+    #[test]
+    fn ck462_sparse_market_reload_rebuilds_absent_prices_from_rules() {
+        let rules = fixtures::rules();
+        let mut place = fixtures::place(&rules, 1);
+        let oats = fixtures::good(&rules, "oats");
+        let wine = fixtures::good(&rules, "wine");
+        let key = u32::try_from(oats).unwrap();
+        place.market.enter(key, rules.goods[oats].base_price * 1000);
+        let entry = place.market.0.get_mut(&key).unwrap();
+        entry.price_milli = 110_000;
+        entry.month_opening_milli = 105_000;
+        entry.drift_carry = 321;
+        entry.absent_days = 17;
+        place.prices_milli[wine] = 999_999;
+        let state = fixtures::world(vec![place]);
+        let bytes = state.to_bytes().unwrap();
+        let mut loaded = EconomyState::from_bytes(&bytes).unwrap();
+        assert!(loaded.places[0].prices_milli.is_empty());
+        rehydrate_market_prices(&rules, &mut loaded).unwrap();
+        let place = &loaded.places[0];
+        assert_eq!(
+            (
+                place.prices_milli[oats],
+                place.month_opening_prices_milli[oats],
+                place.price_drift_carries[oats]
+            ),
+            (110_000, 105_000, 321)
+        );
+        assert_eq!(
+            (
+                place.prices_milli[wine],
+                place.month_opening_prices_milli[wine],
+                place.price_drift_carries[wine]
+            ),
+            (
+                rules.goods[wine].base_price * 1000,
+                rules.goods[wine].base_price * 1000,
+                0
+            )
+        );
+        assert_eq!(place.market.0[&key].absent_days, 17);
+        assert_eq!(loaded.to_bytes().unwrap(), bytes);
+    }
+
+    #[test]
+    fn ck462_daily_wanted_is_recorded_for_known_food_and_survives_reload() {
+        let rules = fixtures::rules();
+        let place = fixtures::place(&rules, 1);
+        let culture = place.pops[0].culture.clone();
+        let oats = fixtures::good(&rules, "oats");
+        let ids: Vec<String> = rules.goods.iter().map(|good| good.id.clone()).collect();
+        let entries = culture_goods::opening(
+            &ids,
+            &rules.culture_goods["isles"],
+            &culture_goods::Defaults::default(),
+        );
+        let mut state = fixtures::world(vec![place]);
+        state.culture_goods.insert(culture.clone(), entries);
+        run_daily_economy(
+            &rules,
+            &mut state,
+            Date {
+                year: 768,
+                month: 2,
+                day: 2,
+                hour: 12,
+            },
+        )
+        .unwrap();
+        let wanted = state.culture_goods[&culture][oats].wanted_year;
+        assert!(wanted > 0);
+        let restored = EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
+        assert_eq!(restored.culture_goods[&culture][oats].wanted_year, wanted);
+    }
+
+    #[test]
+    fn ck462_mead_two_comfort_tiers_accrue_one_wanted_and_update_once() {
+        let mut rules = fixtures::rules();
+        let mead = fixtures::good(&rules, "mead");
+        let oats = fixtures::good(&rules, "oats");
+        rules.goods[mead].niceties_centi = 300;
+        rules.goods[mead].luxuries_centi = 700;
+        let noble = rules
+            .pop_types
+            .iter_mut()
+            .find(|kind| kind.id == "noble")
+            .unwrap();
+        noble.niceties_expectation_pm = 1000;
+        noble.luxuries_expectation_pm = 500;
+        let profiles = rules.comfort_profiles.get_mut("noble").unwrap();
+        for tier in ["niceties", "luxuries"] {
+            profiles.insert(tier.into(), BTreeMap::from([("mead".into(), 1000)]));
+        }
+        let mut place = fixtures::place(&rules, 1);
+        place.pops[0].kind = "noble".into();
+        let culture = place.pops[0].culture.clone();
+        let ids: Vec<_> = rules.goods.iter().map(|good| good.id.clone()).collect();
+        let entries = culture_goods::opening(
+            &ids,
+            &rules.culture_goods["isles"],
+            &culture_goods::Defaults::default(),
+        );
+        let mut state = fixtures::world(vec![place]);
+        state.culture_goods.insert(culture.clone(), entries);
+        culture_goods::accrue_daily_wanted(&rules, &mut state, 0).unwrap();
+        let entries = state.culture_goods.get_mut(&culture).unwrap();
+        assert_eq!(entries[mead].wanted_year, 333_333 + 71_428);
+        for (index, entry) in entries.iter_mut().enumerate() {
+            if index != mead {
+                entry.wanted_year = 0;
+            }
+            entry.used_year = 0;
+        }
+        entries[oats].wanted_year = 1_000_000;
+        entries[oats].used_year = 1_000_000;
+        let learn: Vec<_> = rules.goods.iter().map(|good| good.learn_pm).collect();
+        let prices = vec![1000; rules.goods.len()];
+        culture_goods::advance(entries, 1000, &learn, &prices, true, 100, 250, 2000).unwrap();
+        assert_eq!(entries[mead].factor_pm, 900, "one January update, not two");
+        assert_eq!((entries[mead].wanted_year, entries[mead].used_year), (0, 0));
+    }
+
+    #[test]
+    fn ck462_cultural_food_targets_keep_opening_parity_and_admit_a_trial() {
+        let rules = fixtures::rules();
+        let mut place = fixtures::place(&rules, 1);
+        place.buildings.clear();
+        place.pops[0].employment.clear();
+        place.pops[0].stock.fill(0);
+        place.pops[0].consumption.pantry_kcal.fill(0);
+        let ids: Vec<String> = rules.goods.iter().map(|good| good.id.clone()).collect();
+        let mut culture = culture_goods::opening(
+            &ids,
+            &rules.culture_goods["isles"],
+            &culture_goods::Defaults::default(),
+        );
+        let mut present = vec![false; rules.goods.len()];
+        assert_eq!(
+            live_food_targets_cultured(&rules, &place, 0, &culture, &present).unwrap(),
+            live_food_targets(&rules, &place, 0).unwrap()
+        );
+        let fish = fixtures::good(&rules, "white_fish");
+        culture[fish].known = false;
+        present[fish] = true;
+        let targets = live_food_targets_cultured(&rules, &place, 0, &culture, &present).unwrap();
+        assert!(targets[fish] > 0);
+    }
+
+    #[test]
+    fn ck462_cultural_comfort_targets_keep_opening_parity() {
+        let rules = fixtures::rules();
+        let place = fixtures::place(&rules, 1);
+        let pop = &place.pops[0];
+        let ids: Vec<String> = rules.goods.iter().map(|good| good.id.clone()).collect();
+        let culture = culture_goods::opening(
+            &ids,
+            &rules.culture_goods["isles"],
+            &culture_goods::Defaults::default(),
+        );
+        let targets =
+            live_comfort_targets_cultured(&rules, pop, &culture, &vec![false; rules.goods.len()])
+                .unwrap();
+        let people = pop.workers + pop.dependents;
+        for (index, target) in targets.into_iter().enumerate() {
+            assert_eq!(
+                target,
+                tier_target_units(&rules, &pop.kind, people, index, 1)
+                    .unwrap()
+                    .max(tier_target_units(&rules, &pop.kind, people, index, 2).unwrap())
+            );
+        }
+    }
+
+    #[test]
+    fn ck462_neutral_known_profiles_keep_the_existing_price_orders() {
+        let rules = fixtures::rules();
+        let mut place = fixtures::place(&rules, 3);
+        let oats = fixtures::good(&rules, "oats");
+        let wool = fixtures::good(&rules, "wool");
+        place.pops[0].stock[oats] = 10_000;
+        place.pops[1].stock[wool] = 50_000;
+        let ids: Vec<_> = rules.goods.iter().map(|good| good.id.clone()).collect();
+        let entries = culture_goods::opening(
+            &ids,
+            &rules.culture_goods["isles"],
+            &culture_goods::Defaults::default(),
+        );
+        let cultures = BTreeMap::from([(place.pops[0].culture.clone(), entries)]);
+        let present = vec![true; rules.goods.len()];
+        let taste = TasteSnapshot {
+            cultures: &cultures,
+            present: &present,
+        };
+        let baseline = daily_market_orders(&rules, &place).unwrap();
+        let actual = daily_market_orders_with_taste(&rules, &place, Some(&taste)).unwrap();
+        assert_eq!(actual.buy_units, baseline.buy_units);
+        assert_eq!(actual.sell_units, baseline.sell_units);
+    }
+
+    #[test]
+    fn ck462_a_trial_in_two_comfort_tiers_uses_the_larger_unit_want() {
+        let mut rules = fixtures::rules();
+        let herbs = fixtures::good(&rules, "herbs");
+        let wine = fixtures::good(&rules, "wine");
+        rules.goods[herbs].niceties_centi = 120;
+        rules.goods[herbs].luxuries_centi = 30;
+        rules.goods[wine].niceties_centi = 100;
+        rules.goods[wine].luxuries_centi = 100;
+        let kind = rules
+            .pop_types
+            .iter_mut()
+            .find(|kind| kind.id == "peasant")
+            .unwrap();
+        kind.niceties_expectation_pm = 1000;
+        kind.luxuries_expectation_pm = 500;
+        let profiles = rules.comfort_profiles.get_mut("peasant").unwrap();
+        for tier in ["niceties", "luxuries"] {
+            profiles.insert(
+                tier.into(),
+                BTreeMap::from([("herbs".into(), 500), ("wine".into(), 500)]),
+            );
+        }
+        let mut place = fixtures::place(&rules, 1);
+        place.pops[0].workers = 1;
+        place.pops[0].dependents = 0;
+        place.pops[0].consumption.luxuries_pm = 1000;
+        place.pops[0].stock[herbs] = 5;
+        let ids: Vec<_> = rules.goods.iter().map(|good| good.id.clone()).collect();
+        let mut culture = culture_goods::opening(
+            &ids,
+            &rules.culture_goods["isles"],
+            &culture_goods::Defaults::default(),
+        );
+        culture[herbs].known = false;
+        let mut present = vec![false; rules.goods.len()];
+        present[herbs] = true;
+        let targets =
+            live_comfort_targets_cultured(&rules, &place.pops[0], &culture, &present).unwrap();
+        assert_eq!(targets[herbs], 20);
+        assert_eq!(
+            targets[herbs] - pop_market_holding(&place, 0, herbs).unwrap(),
+            15
+        );
+    }
 
     #[test]
     fn ck486_leave_fraction_survives_a_save_between_months() {
@@ -17004,7 +18016,10 @@ pub(crate) mod tests {
         state.places[0].waters.oily_share_pm = 420;
         state.places[0].waters.abundance_pm = 1450;
         let bytes = state.to_bytes().unwrap();
-        assert_eq!(EconomyState::from_bytes(&bytes).unwrap(), state);
+        let loaded = EconomyState::from_bytes(&bytes).unwrap();
+        assert_eq!(loaded.to_bytes().unwrap(), bytes);
+        assert_eq!(loaded.waters, state.waters);
+        assert_eq!(loaded.places[0].waters, state.places[0].waters);
         let lands = BTreeMap::from([(
             "fixture".into(),
             LandCounts {
@@ -17207,6 +18222,12 @@ pub(crate) mod tests {
     pub(crate) fn tiny_rules() -> Rules {
         Rules {
             tide: None,
+            goods_foundation: culture_goods::Parameters::default(),
+            culture_goods: BTreeMap::new(),
+            categories: vec![good_categories::Category {
+                id: "grain".into(),
+                parent: None,
+            }],
             causes: deaths::Causes::default(),
             diseases: disease_data::Diseases::default(),
             butcher_units_per_month: 12,
@@ -17215,6 +18236,8 @@ pub(crate) mod tests {
             herd_opening: HerdOpening::default(),
             herd_species: Vec::new(),
             goods: vec![Good {
+                category: "grain".to_owned(),
+                learn_pm: 50,
                 kcal: 2400,
                 protein_g: 0,
                 vitamin_c_mg: 0,
@@ -17417,6 +18440,11 @@ pub(crate) mod tests {
 
     fn install_fixture_herds(rules: &mut Rules) {
         let shipped = shipped_rules();
+        for category in &shipped.categories {
+            if !rules.categories.iter().any(|item| item.id == category.id) {
+                rules.categories.push(category.clone());
+            }
+        }
         for id in [
             "cattle", "pigs", "sheep", "beef", "pork", "mutton", "cow_milk", "wool", "hides",
         ] {
@@ -17481,7 +18509,9 @@ pub(crate) mod tests {
         let mut input = Reader::new(&bytes);
         let loaded = EconomyState::decode(&mut input).unwrap();
         input.finish().unwrap();
-        assert_eq!(loaded, state);
+        assert_eq!(loaded.to_bytes().unwrap(), bytes);
+        assert_eq!(loaded.places[0].dh_months, state.places[0].dh_months);
+        assert_eq!(loaded.places[0].dh_month_now, state.places[0].dh_month_now);
         let place = &mut state.places[0];
         place.dh_month_now = u64::MAX;
         assert!(record_degree_hours(place, false, 1).is_err());
@@ -17802,6 +18832,8 @@ pub(crate) mod tests {
             ("beeswax", 0, 0, 20, 0, 1_000),
         ] {
             rules.goods.push(Good {
+                category: "grain".to_owned(),
+                learn_pm: 50,
                 kcal: 0,
                 protein_g: 0,
                 vitamin_c_mg: 0,
@@ -17980,10 +19012,12 @@ pub(crate) mod tests {
         drawer.employment = vec![Employment::default(); 2];
         starver.employment = vec![Employment::default(), farm.employment[1].clone()];
         let state = EconomyState {
+            culture_goods: BTreeMap::new(),
             waters: Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
             places: vec![PlaceState {
+                market: good_market::Market::default(),
                 month_opening_prices_milli: Vec::new(),
                 id: "daily_fixture".to_owned(),
                 pops: vec![drawer, starver],
@@ -18303,10 +19337,12 @@ pub(crate) mod tests {
             pending_deaths: 0,
         };
         EconomyState {
+            culture_goods: BTreeMap::new(),
             waters: Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
             places: vec![PlaceState {
+                market: good_market::Market::default(),
                 month_opening_prices_milli: Vec::new(),
                 id: "fixture".to_owned(),
                 pops: vec![
@@ -18789,6 +19825,7 @@ pub(crate) mod tests {
         building.fee_pending[early] = 1;
         building.fee_pending[later] = 2;
         let mut monthly = EconomyState {
+            culture_goods: BTreeMap::new(),
             waters: Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
@@ -19478,6 +20515,7 @@ pub(crate) mod tests {
         };
         pop.stock[good_at(&rules, "wool")] = 1_000_000;
         let place = PlaceState {
+            market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
             id: "luxury_market".to_owned(),
             pops: vec![pop],
@@ -19537,6 +20575,7 @@ pub(crate) mod tests {
             stock[ale] = ale_holding;
             stock[good_at(&rules, "wool")] = 1_000_000;
             let mut place = PlaceState {
+                market: good_market::Market::default(),
                 month_opening_prices_milli: Vec::new(),
                 id: "comfort_order".to_owned(),
                 pops: vec![PopState {
@@ -19682,6 +20721,7 @@ pub(crate) mod tests {
 
     fn reserve_test_place(pop: PopState, buildings: Vec<BuildingState>) -> PlaceState {
         PlaceState {
+            market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
             id: "owner_reserve".to_owned(),
             pops: vec![pop],
@@ -19935,6 +20975,7 @@ pub(crate) mod tests {
         pop.stock[index("wool")] = 1_000_000;
         pop.employment[1] = farm.employment[0].clone();
         let place = PlaceState {
+            market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
             id: "market_fixture".to_owned(),
             pops: vec![pop],
@@ -19965,6 +21006,7 @@ pub(crate) mod tests {
         let target = food_target_units(&rules, "peasant", 1, 0, 240).unwrap();
         assert_eq!(target, 240);
         let place = PlaceState {
+            market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
             id: "balanced".to_owned(),
             pops: vec![PopState {
@@ -20016,6 +21058,7 @@ pub(crate) mod tests {
             trade: PlaceTrade::default(),
         };
         let mut state = EconomyState {
+            culture_goods: BTreeMap::new(),
             waters: Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
@@ -20169,9 +21212,10 @@ pub(crate) mod tests {
     #[test]
     fn good_tags_are_optional_ordered_and_validated_as_open_lowercase_keys() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/economy.toml");
-        let source = fs::read_to_string(path).unwrap();
+        let source = fs::read_to_string(&path).unwrap();
         let tagged_source = source.replacen("tags=[\"food\"]\n", "tags=[\"food\", \"grain\"]\n", 1);
-        let rules: Rules = toml::from_str(&tagged_source).unwrap();
+        let mut rules: Rules = toml::from_str(&tagged_source).unwrap();
+        rules.peoples = Rules::load(&path).unwrap().peoples;
         rules.validate("fixture/economy.toml").unwrap();
         assert_eq!(rules.goods[0].tags, ["food", "grain"]);
         assert!(
@@ -20212,7 +21256,8 @@ pub(crate) mod tests {
             ),
         ] {
             let invalid_source = source.replacen("tags=[\"food\"]\n", &format!("tags={tags}\n"), 1);
-            let invalid: Rules = toml::from_str(&invalid_source).unwrap();
+            let mut invalid: Rules = toml::from_str(&invalid_source).unwrap();
+            invalid.peoples = rules.peoples.clone();
             let error = invalid.validate("fixture/economy.toml").unwrap_err();
             assert_eq!(error.entry, "goods.oats.tags");
             assert_eq!(error.problem, problem, "invalid tag {tag:?}");
@@ -21932,6 +22977,16 @@ pub(crate) mod tests {
         assert_eq!(
             state.places,
             vec![PlaceState {
+                market: good_market::Market(BTreeMap::from([(
+                    0,
+                    good_market::Entry {
+                        price_milli: 100_000,
+                        month_opening_milli: 100_000,
+                        drift_carry: 0,
+                        absent_days: 0,
+                        present_today: true,
+                    }
+                )])),
                 month_opening_prices_milli: vec![100_000],
                 id: "fort".to_owned(),
                 price_drift_carries: vec![0],
@@ -23457,6 +24512,7 @@ pub(crate) mod tests {
     fn first_of_month_rollover_uses_the_price_updated_by_that_days_market() {
         let rules = tiny_rules();
         let mut place = PlaceState {
+            market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
             id: "fixture".to_owned(),
             pops: vec![PopState {
@@ -23509,6 +24565,7 @@ pub(crate) mod tests {
         };
         place.counters.current.produced[0] = 12;
         let mut state = EconomyState {
+            culture_goods: BTreeMap::new(),
             waters: Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
@@ -23563,8 +24620,9 @@ pub(crate) mod tests {
         let mut bytes = Vec::new();
         state.encode(&mut bytes).unwrap();
         let mut input = Reader::new(&bytes);
-        let loaded = EconomyState::decode(&mut input).unwrap();
+        let mut loaded = EconomyState::decode(&mut input).unwrap();
         input.finish().unwrap();
+        rehydrate_market_prices(&rules, &mut loaded).unwrap();
         assert_eq!(loaded, state);
     }
 
@@ -23616,8 +24674,9 @@ pub(crate) mod tests {
         let mut bytes = Vec::new();
         state.encode(&mut bytes).unwrap();
         let mut input = Reader::new(&bytes);
-        let loaded = EconomyState::decode(&mut input).unwrap();
+        let mut loaded = EconomyState::decode(&mut input).unwrap();
         input.finish().unwrap();
+        rehydrate_market_prices(&rules, &mut loaded).unwrap();
         assert_eq!(loaded, state);
     }
 
@@ -23762,6 +24821,38 @@ pub(crate) mod tests {
         place.pops[0].stock[wool] = 39;
         clothing::draw(&rules, place, 0, &prices, &owners, &mut allowances).unwrap();
         assert_eq!(place.pops[0].stock[wool], 244);
+    }
+
+    #[test]
+    fn ck462_clothing_use_is_recorded_on_opening_not_later_wear() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let pop = &mut state.places[0].pops[0];
+        let wool = good_at(&rules, "wool");
+        pop.cells = population::Population::default();
+        pop.cells.men.adults = 1;
+        pop.stock.fill(0);
+        pop.stock[wool] = 1;
+        pop.clothing_state = clothing::ClothingState::default();
+        let culture = pop.culture.clone();
+        let prices = rules
+            .goods
+            .iter()
+            .map(|g| g.base_price * 1000)
+            .collect::<Vec<_>>();
+        let mut ledger = DailyConsumptionLedger {
+            opened: vec![0; rules.goods.len()],
+            ..Default::default()
+        };
+        clothing::consume(&rules, pop, &prices, &mut ledger).unwrap();
+        assert_eq!(
+            ledger.culture_used.get(&(culture.clone(), wool)),
+            Some(&1000)
+        );
+        clothing::consume(&rules, pop, &prices, &mut ledger).unwrap();
+        assert_eq!(ledger.culture_used.get(&(culture, wool)), Some(&1000));
+        assert_eq!(ledger.opened[wool], 1);
     }
 
     #[test]
@@ -24492,6 +25583,8 @@ pub(crate) mod tests {
         let mut rules = tiny_rules();
         rules.goods.extend([
             Good {
+                category: "grain".to_owned(),
+                learn_pm: 50,
                 kcal: 0,
                 protein_g: 0,
                 vitamin_c_mg: 0,
@@ -24517,6 +25610,8 @@ pub(crate) mod tests {
                 pop_limit_milli: 1000,
             },
             Good {
+                category: "grain".to_owned(),
+                learn_pm: 50,
                 kcal: 0,
                 protein_g: 0,
                 vitamin_c_mg: 0,
@@ -24739,6 +25834,8 @@ pub(crate) mod tests {
             vec![0, 0, 0, 0, 0, 0, 0, 0, 1000, 0, 0, 0],
         );
         rules.goods.push(Good {
+            category: "grain".to_owned(),
+            learn_pm: 50,
             kcal: 0,
             protein_g: 0,
             vitamin_c_mg: 0,
@@ -25056,6 +26153,75 @@ pub(crate) mod tests {
             (orders.buy_units[hardwood], orders.buy_units[peat]),
             (308, 0)
         );
+    }
+
+    #[test]
+    fn ck462_fuel_use_is_recorded_when_opened_not_when_hearth_burns() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let place = &mut state.places[0];
+        place.pops.truncate(1);
+        place.buildings.clear();
+        let wood = good_at(&rules, "hardwood");
+        place.pops[0].workers = 15;
+        place.pops[0].dependents = 0;
+        place.pops[0].stock.fill(0);
+        place.pops[0].stock[wood] = 1;
+        place.pops[0].consumption.hearth_milli = 0;
+        let culture = place.pops[0].culture.clone();
+        let prices = rules
+            .goods
+            .iter()
+            .map(|g| g.base_price * 1000)
+            .collect::<Vec<_>>();
+        let mut ledger = DailyConsumptionLedger {
+            opened: vec![0; rules.goods.len()],
+            ..Default::default()
+        };
+        fuel::draw_and_burn(&rules, place, 0, &prices, &mut ledger).unwrap();
+        assert_eq!(
+            ledger.culture_used.get(&(culture.clone(), wood)),
+            Some(&1000)
+        );
+        assert!(place.pops[0].consumption.hearth_milli > 0);
+        fuel::draw_and_burn(&rules, place, 0, &prices, &mut ledger).unwrap();
+        assert_eq!(ledger.culture_used.get(&(culture, wood)), Some(&1000));
+        assert_eq!(ledger.opened[wood], 1);
+    }
+
+    #[test]
+    fn ck462_fuel_opened_for_comfort_is_recorded_by_culture() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let place = &mut state.places[0];
+        place.pops.truncate(1);
+        place.buildings.clear();
+        place.dh_months = vec![2400; 12];
+        let wood = good_at(&rules, "hardwood");
+        let pop = &mut place.pops[0];
+        pop.kind = "peasant".into();
+        pop.workers = 1;
+        pop.dependents = 0;
+        pop.stock.fill(0);
+        pop.stock[wood] = 1;
+        pop.consumption.hearth_milli = 120;
+        pop.consumption.comfort_milli = 500;
+        let culture = pop.culture.clone();
+        let prices = rules
+            .goods
+            .iter()
+            .map(|g| g.base_price * 1000)
+            .collect::<Vec<_>>();
+        let mut ledger = DailyConsumptionLedger {
+            opened: vec![0; rules.goods.len()],
+            ..Default::default()
+        };
+        fuel::draw_and_burn_with_owners(&rules, place, 0, &prices, &mut ledger, &[], &mut [], 2400)
+            .unwrap();
+        assert_eq!(ledger.opened[wood], 1);
+        assert_eq!(ledger.culture_used.get(&(culture, wood)), Some(&1000));
     }
 
     #[test]
@@ -26022,7 +27188,9 @@ pub(crate) mod tests {
         place.buildings[1].wage_history.fill(480);
         place.buildings[2].abandoned = true;
         validate_level_records(&rules, &BTreeMap::new(), &uninterrupted).unwrap();
+        rehydrate_market_prices(&rules, &mut uninterrupted).unwrap();
         let mut restored = EconomyState::from_bytes(&uninterrupted.to_bytes().unwrap()).unwrap();
+        rehydrate_market_prices(&rules, &mut restored).unwrap();
         assert_eq!(restored, uninterrupted);
         for month in 1..=3 {
             let date = Date {
@@ -30678,8 +31846,10 @@ pub(crate) mod tests {
             .recipe_state
             .output_milli
             .insert("cow_milk".into(), 456);
+        rehydrate_market_prices(&rules, &mut uninterrupted).unwrap();
         let bytes = uninterrupted.to_bytes().unwrap();
         let mut loaded = EconomyState::from_bytes(&bytes).unwrap();
+        rehydrate_market_prices(&rules, &mut loaded).unwrap();
         assert_eq!(loaded.places[0].buildings[0].herds, [9, 6, 5, 0]);
         assert_eq!(
             loaded.places[0].buildings[0].recipe_state.output_milli["cow_milk"],
@@ -31508,6 +32678,7 @@ pub(crate) mod tests {
             }
         }
         PlaceState {
+            market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
             id: "inland".to_owned(),
             pops,
@@ -31605,6 +32776,8 @@ pub(crate) mod tests {
     fn two_places_that_differ_only_in_their_sea_cells_give_the_same_orders_and_basket() {
         let mut rules = tiny_rules();
         rules.goods.push(Good {
+            category: "grain".to_owned(),
+            learn_pm: 50,
             kcal: 2400,
             protein_g: 0,
             vitamin_c_mg: 0,
@@ -31704,6 +32877,7 @@ pub(crate) mod tests {
         let rules = shipped_rules();
         let fish = good_at(&rules, "white_fish");
         let mut state = EconomyState {
+            culture_goods: BTreeMap::new(),
             waters: Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
@@ -31737,6 +32911,7 @@ pub(crate) mod tests {
         let rules = shipped_rules();
         let oats = good_at(&rules, "oats");
         let mut state = EconomyState {
+            culture_goods: BTreeMap::new(),
             waters: Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
@@ -31791,6 +32966,8 @@ pub(crate) mod tests {
     fn fish_demand_opens_no_sea_level_at_a_place_with_no_sea_cell() {
         let mut rules = tiny_rules();
         rules.goods.push(Good {
+            category: "grain".to_owned(),
+            learn_pm: 50,
             kcal: 2400,
             protein_g: 0,
             vitamin_c_mg: 0,
@@ -32008,6 +33185,8 @@ pub(crate) mod tests {
         let mut rules = tiny_rules();
         for (id, volume_ml) in [("oats", 1000), ("ale", 500), ("cow_milk", 200)] {
             rules.goods.push(Good {
+                category: "grain".to_owned(),
+                learn_pm: 50,
                 kcal: 0,
                 protein_g: 0,
                 vitamin_c_mg: 0,
@@ -32068,11 +33247,22 @@ pub(crate) mod tests {
     )]
     fn canonical_economy_round_trip_is_byte_stable() {
         let state = EconomyState {
+            culture_goods: BTreeMap::new(),
             waters: Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
             places: vec![PlaceState {
-                month_opening_prices_milli: Vec::new(),
+                market: good_market::Market(BTreeMap::from([(
+                    0,
+                    good_market::Entry {
+                        price_milli: 120_000,
+                        month_opening_milli: 120_000,
+                        drift_carry: -321,
+                        absent_days: 0,
+                        present_today: false,
+                    },
+                )])),
+                month_opening_prices_milli: vec![120_000],
                 id: "a".to_owned(),
                 price_drift_carries: vec![-321],
                 dh_months: vec![0; 12],
@@ -32287,7 +33477,8 @@ pub(crate) mod tests {
             bytes,
             "derived daily orders do not change canonical economy bytes"
         );
-        let decoded = EconomyState::from_bytes(&bytes).unwrap();
+        let mut decoded = EconomyState::from_bytes(&bytes).unwrap();
+        rehydrate_market_prices(&tiny_rules(), &mut decoded).unwrap();
         assert_eq!(decoded, state);
         let decoded_with_orders =
             EconomyState::from_bytes(&with_cached_orders.to_bytes().unwrap()).unwrap();
@@ -32407,6 +33598,8 @@ pub(crate) mod tests {
         let mut rules = tiny_rules();
         for id in ["beef", "pork", "mutton", "cow_milk", "wool", "hides"] {
             rules.goods.push(Good {
+                category: "grain".to_owned(),
+                learn_pm: 50,
                 kcal: 0,
                 protein_g: 0,
                 vitamin_c_mg: 0,
@@ -33339,10 +34532,12 @@ pub(crate) mod tests {
             pending_deaths: 0,
         };
         let mut state = EconomyState {
+            culture_goods: BTreeMap::new(),
             waters: Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
             places: vec![PlaceState {
+                market: good_market::Market::default(),
                 month_opening_prices_milli: Vec::new(),
                 id: "empty".to_owned(),
                 pops: vec![pop],
@@ -33477,10 +34672,12 @@ pub(crate) mod tests {
         let rules = tiny_rules();
         let goods = rules.goods.len();
         let mut state = EconomyState {
+            culture_goods: BTreeMap::new(),
             waters: Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
             places: vec![PlaceState {
+                market: good_market::Market::default(),
                 month_opening_prices_milli: Vec::new(),
                 id: "test".to_owned(),
                 pops: vec![PopState {
@@ -33581,9 +34778,15 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the complete empty-population fixture is explicit"
+    )]
     fn zero_population_skips_food_and_ticking_divisions() {
         let mut rules = tiny_rules();
         rules.goods.push(Good {
+            category: "grain".to_owned(),
+            learn_pm: 50,
             kcal: 0,
             protein_g: 0,
             vitamin_c_mg: 0,
@@ -33592,7 +34795,6 @@ pub(crate) mod tests {
             iodine_ug: 0,
             vitamin_d_ug: 0,
             calcium_mg: 0,
-
             id: "herbs".to_owned(),
             tags: Vec::new(),
             supplies: BTreeMap::new(),
@@ -33610,10 +34812,12 @@ pub(crate) mod tests {
         });
         let goods = rules.goods.len();
         let mut state = EconomyState {
+            culture_goods: BTreeMap::new(),
             waters: Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
             places: vec![PlaceState {
+                market: good_market::Market::default(),
                 month_opening_prices_milli: Vec::new(),
                 id: "test".to_owned(),
                 pops: vec![PopState {
@@ -33688,6 +34892,8 @@ pub(crate) mod tests {
     fn missing_ticking_rate_is_refused_by_good_name() {
         let mut rules = tiny_rules();
         rules.goods.push(Good {
+            category: "grain".to_owned(),
+            learn_pm: 50,
             kcal: 0,
             protein_g: 0,
             vitamin_c_mg: 0,
@@ -33747,10 +34953,12 @@ pub(crate) mod tests {
             pending_deaths: 0,
         };
         let mut state = EconomyState {
+            culture_goods: BTreeMap::new(),
             waters: Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
             places: vec![PlaceState {
+                market: good_market::Market::default(),
                 month_opening_prices_milli: Vec::new(),
                 id: "test".to_owned(),
                 pops: vec![pop.clone()],
@@ -33921,6 +35129,7 @@ pub(crate) mod tests {
             paid_years: vec![0; WAGE_HISTORY_MONTHS],
         };
         let mut place = PlaceState {
+            market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
             id: "test".to_owned(),
             pops: vec![pop],
@@ -34006,6 +35215,8 @@ pub(crate) mod tests {
     fn zero_hunger_tick_spends_goods_and_contributes_tier_benefits() {
         let mut rules = tiny_rules();
         rules.goods.push(Good {
+            category: "grain".to_owned(),
+            learn_pm: 50,
             kcal: 0,
             protein_g: 0,
             vitamin_c_mg: 0,
@@ -34035,10 +35246,12 @@ pub(crate) mod tests {
             BTreeMap::from([("peasant".to_owned(), 500_000)]),
         );
         let mut state = EconomyState {
+            culture_goods: BTreeMap::new(),
             waters: Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
             places: vec![PlaceState {
+                market: good_market::Market::default(),
                 month_opening_prices_milli: Vec::new(),
                 id: "test".to_owned(),
                 pops: vec![PopState {
@@ -34091,6 +35304,18 @@ pub(crate) mod tests {
             }],
             trade: TradeCounters::default(),
         };
+        state.culture_goods.insert(
+            "connachta".into(),
+            vec![
+                culture_goods::CultureGood {
+                    known: true,
+                    factor_pm: 1000,
+                    used_year: 0,
+                    wanted_year: 0,
+                };
+                rules.goods.len()
+            ],
+        );
         run_daily_consumption(
             &rules,
             &mut state,
@@ -34103,6 +35328,7 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert_eq!(state.places[0].pops[0].stock[1], 1);
+        assert_eq!(state.culture_goods["connachta"][1].used_year, 0);
         assert_eq!(
             state.places[0].pops[0].consumption.ticking_carries[1],
             500_000
@@ -34121,15 +35347,22 @@ pub(crate) mod tests {
         let pop = &state.places[0].pops[0];
         assert_eq!(pop.stock[1], 0);
         assert_eq!(pop.consumption.ticking_carries[1], 0);
+        assert_eq!(state.culture_goods["connachta"][1].used_year, 1000);
         // Non-food goods contribute half the niceties tier under the kcal rules.
         assert_eq!(pop.consumption.niceties_pm, 25);
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the explicit fixture checks both unticked goods"
+    )]
     fn wool_and_hides_are_held_without_ticking_or_niceties() {
         let mut rules = tiny_rules();
         for id in ["wool", "hides"] {
             rules.goods.push(Good {
+                category: "grain".to_owned(),
+                learn_pm: 50,
                 kcal: 0,
                 protein_g: 0,
                 vitamin_c_mg: 0,
@@ -34156,10 +35389,12 @@ pub(crate) mod tests {
             });
         }
         let mut state = EconomyState {
+            culture_goods: BTreeMap::new(),
             waters: Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
             places: vec![PlaceState {
+                market: good_market::Market::default(),
                 month_opening_prices_milli: Vec::new(),
                 id: "test".to_owned(),
                 pops: vec![PopState {
@@ -34237,6 +35472,8 @@ pub(crate) mod tests {
         let mut rules = tiny_rules();
         for (id, hunger) in [("beef", 10), ("pork", 10), ("mutton", 10), ("hides", 0)] {
             rules.goods.push(Good {
+                category: "grain".to_owned(),
+                learn_pm: 50,
                 kcal: if hunger > 0 { 2400 } else { 0 },
                 protein_g: 0,
                 vitamin_c_mg: 0,
@@ -34370,6 +35607,7 @@ pub(crate) mod tests {
                 paid_years: vec![0; WAGE_HISTORY_MONTHS],
             };
             PlaceState {
+                market: good_market::Market::default(),
                 month_opening_prices_milli: Vec::new(),
                 id: "test".to_owned(),
                 pops: vec![pop],
@@ -34390,6 +35628,7 @@ pub(crate) mod tests {
         };
         let protected = make(400);
         let mut protected_state = EconomyState {
+            culture_goods: BTreeMap::new(),
             waters: Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
@@ -34416,6 +35655,7 @@ pub(crate) mod tests {
         let mut starving = make(200);
         starving.pops[0].consumption.necessities_pm = 600;
         let mut state = EconomyState {
+            culture_goods: BTreeMap::new(),
             waters: Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
@@ -34686,6 +35926,7 @@ pub(crate) mod tests {
             paid_years: vec![0; WAGE_HISTORY_MONTHS],
         };
         let mut place = PlaceState {
+            market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
             id: "test".to_owned(),
             pops: vec![pop],
@@ -34798,6 +36039,7 @@ pub(crate) mod tests {
             paid_years: vec![0; WAGE_HISTORY_MONTHS],
         };
         let place = PlaceState {
+            market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
             id: "fort".to_owned(),
             pops: vec![pop],
@@ -34912,6 +36154,7 @@ pub(crate) mod tests {
             })
             .collect();
         PlaceState {
+            market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
             id: "housing-fixture".to_owned(),
             pops,
@@ -35295,6 +36538,7 @@ pub(crate) mod tests {
     /// A one-place state for the character accounting tests: one peasant pop of `workers` and `dependents`.
     fn accounting_state(workers: u64, dependents: u64) -> EconomyState {
         let mut state = EconomyState {
+            culture_goods: BTreeMap::new(),
             waters: Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
@@ -35369,6 +36613,7 @@ pub(crate) mod tests {
         let mut pop = reserve_test_pop(workers);
         pop.employment = buildings.iter().map(|b| b.employment[0].clone()).collect();
         EconomyState {
+            culture_goods: BTreeMap::new(),
             waters: Waters::default(),
             next_pop_serial: 1,
             provisional_opening: true,
@@ -36439,7 +37684,19 @@ pub(crate) mod tests {
             pop.consumption.pantry_hunger_centi.clear();
         }
         let restored = EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
-        assert_eq!(restored, state);
+        assert_eq!(restored.to_bytes().unwrap(), state.to_bytes().unwrap());
+        assert_eq!(
+            restored.places[0].buildings[1].wage_offers,
+            state.places[0].buildings[1].wage_offers
+        );
+        assert_eq!(
+            restored.places[0].buildings[1].wage_arrears,
+            state.places[0].buildings[1].wage_arrears
+        );
+        assert_eq!(
+            restored.places[0].buildings[1].wage_current,
+            state.places[0].buildings[1].wage_current
+        );
     }
 
     #[test]
@@ -36771,6 +38028,7 @@ pub(crate) mod tests {
 
         // The state is saved with the pop.
         let saved = EconomyState {
+            culture_goods: BTreeMap::new(),
             waters: Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
@@ -36949,6 +38207,7 @@ pub(crate) mod tests {
             paid_years: vec![0; WAGE_HISTORY_MONTHS],
         };
         let place = PlaceState {
+            market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
             id: "monastery-fixture".to_owned(),
             pops: vec![
@@ -37233,6 +38492,7 @@ pub(crate) mod tests {
             place
         };
         let source = PlaceState {
+            market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
             id: "source".to_owned(),
             pops: vec![PopState {
@@ -37487,6 +38747,7 @@ pub(crate) mod tests {
             paid_years: vec![0; WAGE_HISTORY_MONTHS],
         };
         let place = PlaceState {
+            market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
             id: "wage-fixture".to_owned(),
             pops: vec![
@@ -38191,7 +39452,12 @@ pub(crate) mod tests {
         assert_eq!(run(769, 9, &mut state), (1, 15_624_000_000_000_000_000));
         // And a save keeps it exactly.
         let bytes = state.to_bytes().unwrap();
-        assert_eq!(EconomyState::from_bytes(&bytes).unwrap(), state);
+        let loaded = EconomyState::from_bytes(&bytes).unwrap();
+        assert_eq!(loaded.to_bytes().unwrap(), bytes);
+        assert_eq!(
+            loaded.places[0].buildings[0].production_carries,
+            state.places[0].buildings[0].production_carries
+        );
     }
 
     #[test]
@@ -39301,8 +40567,12 @@ pub(crate) mod tests {
         let mut bytes = Vec::new();
         state.encode(&mut bytes).unwrap();
         let mut reader = Reader::new(&bytes);
-        let restored = EconomyState::decode(&mut reader).unwrap();
-        assert_eq!(restored, state);
+        let mut restored = EconomyState::decode(&mut reader).unwrap();
+        assert_eq!(restored.to_bytes().unwrap(), bytes);
+        assert_eq!(
+            restored.places[0].buildings[0].herds,
+            state.places[0].buildings[0].herds
+        );
         let mut bad = restored.clone();
         bad.places[0].buildings[0].level_records[1].ground = Some("pasture".into());
         assert!(
@@ -39310,6 +40580,7 @@ pub(crate) mod tests {
                 .unwrap_err()
                 .contains("does not fit")
         );
+        rehydrate_market_prices(&rules, &mut restored).unwrap();
         let mut next_month = restored.clone();
         next_month.places[0].buildings[0].herds[0] = 24;
         run_monthly_production(
@@ -39367,7 +40638,8 @@ pub(crate) mod tests {
         let mut reader = Reader::new(&bytes);
         let loaded = EconomyState::decode(&mut reader).unwrap();
         reader.finish().unwrap();
-        assert_eq!(loaded, state);
+        assert_eq!(loaded.to_bytes().unwrap(), bytes);
+        assert_eq!(loaded.places[0].buildings[0].units, 7);
         validate_level_records(&rules, &BTreeMap::new(), &loaded).unwrap();
         state.places[0].buildings[0].units = 4;
         let error = validate_level_records(&rules, &BTreeMap::new(), &state).unwrap_err();

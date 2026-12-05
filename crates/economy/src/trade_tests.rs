@@ -77,6 +77,7 @@ fn hours(date: Date) -> u64 {
 
 fn state_of(place: PlaceState) -> EconomyState {
     EconomyState {
+        culture_goods: BTreeMap::new(),
         waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
@@ -926,10 +927,12 @@ fn two_jobs_compete_for_the_hand_a_build_frees_at_noon_and_the_lower_number_star
 fn a_game_saved_in_the_middle_of_a_build_loads_and_goes_on_as_the_unbroken_game_would() {
     let (rules, mut state) = competing_hands(14);
     run_trade_hour(&rules, &mut state, at(14, 8)).unwrap();
+    fixtures::save_fixture_prices(&mut state);
     let mut bytes = Vec::new();
     state.encode(&mut bytes).unwrap();
     let mut reader = Reader::new(&bytes);
     let mut loaded = EconomyState::decode(&mut reader).unwrap();
+    rehydrate_market_prices(&rules, &mut loaded).unwrap();
     assert_eq!(loaded, state, "what a save holds is the state");
     // Both games go through the noon of the 14th (its daily step, then its hourly phase), every later noon of the month and the payday
     // of the 1st of April.
@@ -1055,8 +1058,11 @@ fn an_economy_saved_before_the_vehicles_and_jobs_slice_does_not_decode() {
     let older = &bytes[..bytes.len() - 16];
     assert!(EconomyState::decode(&mut Reader::new(older)).is_err());
     assert_eq!(
-        EconomyState::decode(&mut Reader::new(&bytes)).unwrap(),
-        state
+        EconomyState::decode(&mut Reader::new(&bytes))
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        bytes
     );
 }
 
@@ -1064,9 +1070,11 @@ fn an_economy_saved_before_the_vehicles_and_jobs_slice_does_not_decode() {
 fn a_game_saved_before_the_noon_of_the_first_follows_the_unbroken_game_with_one_day_away() {
     let (rules, mut state) = competing_hands(1);
     run_trade_hour(&rules, &mut state, at(1, 8)).unwrap();
+    fixtures::save_fixture_prices(&mut state);
     let mut bytes = Vec::new();
     state.encode(&mut bytes).unwrap();
     let mut loaded = EconomyState::decode(&mut Reader::new(&bytes)).unwrap();
+    rehydrate_market_prices(&rules, &mut loaded).unwrap();
     assert_eq!(loaded, state);
     for game in [&mut state, &mut loaded] {
         run_daily_economy(&rules, game, at(1, 12)).unwrap();
@@ -1636,9 +1644,11 @@ fn a_build_ordered_in_the_last_days_of_the_calendar_can_be_saved_and_loaded() {
         .unwrap();
     run_trade_hour(&rules, &mut state, date).unwrap();
     assert!(state.places[0].trade.jobs[0].hands.is_some());
+    fixtures::save_fixture_prices(&mut state);
     let mut bytes = Vec::new();
     state.encode(&mut bytes).unwrap();
     let mut loaded = EconomyState::decode(&mut Reader::new(&bytes)).unwrap();
+    rehydrate_market_prices(&rules, &mut loaded).unwrap();
     validate_trade_state(&rules, &loaded).unwrap();
     let done = GameTime::from_hours(now + 4).date().unwrap();
     for game in [&mut state, &mut loaded] {
@@ -1711,9 +1721,11 @@ fn a_build_whose_completion_falls_past_the_calendars_end_saves_and_loads_through
         .order_build(&rules, 0, PEASANT, "hand_cart", now)
         .unwrap();
     run_trade_hour(&rules, &mut state, date(now)).unwrap();
+    fixtures::save_fixture_prices(&mut state);
     let mut bytes = Vec::new();
     state.encode(&mut bytes).unwrap();
     let mut loaded = EconomyState::decode(&mut Reader::new(&bytes)).unwrap();
+    rehydrate_market_prices(&rules, &mut loaded).unwrap();
     validate_trade_state(&rules, &loaded).unwrap();
     for game in [&mut state, &mut loaded] {
         for hour in [now + 1, now + 2] {
@@ -6689,6 +6701,7 @@ fn ck486_small_source_refills_monastery_after_reload() {
     );
     assert_eq!(economy.places[0].pops[0].leave_carry, 500);
     let mut restored = EconomyState::from_bytes(&economy.to_bytes().unwrap()).unwrap();
+    rehydrate_market_prices(&rules, &mut restored).unwrap();
     assert_eq!(
         place_hiring::fill_places(&rules, &mut restored, &input).unwrap(),
         vec![vec![0], vec![1]]
@@ -7260,6 +7273,7 @@ fn ck457_a_three_am_death_on_the_first_belongs_to_the_new_month_after_reload() {
         .unwrap();
     }
     let mut restored = EconomyState::from_bytes(&world.to_bytes().unwrap()).unwrap();
+    rehydrate_market_prices(&rules, &mut restored).unwrap();
     assert_eq!(restored.places[0].pops[0].counters.last.deaths, 1);
     assert_eq!(restored.places[0].pops[0].counters.current.deaths, 1);
     assert_eq!(restored.places[0].counters.last.deaths, 1);

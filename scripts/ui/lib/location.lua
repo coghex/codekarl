@@ -12,6 +12,7 @@ local scrollbar = require("lib.scrollbar")
 local tabs = require("lib.tabs")
 local cards = require("lib.cards")
 local listbar = require("lib.listbar")
+local market_tree = require("lib.market_tree")
 local button = require("lib.button")
 local frame = require("lib.frame")
 local text = require("lib.text")
@@ -1029,6 +1030,7 @@ local function location_lines(place, width)
     end
     local shown_name = clip_column(name, name_width)
     local row = {
+      market = {path = price.category_path or {}, name = name, name_width = name_width, price = price.price_milli, base = price.base, balance = value},
       -- A graph icon after the good's name (CK-441).
       hotspots = graph_handler ~= nil and {{x = 16 + font.layout(shown_name).width + 3, icon = "graph",
         on_click = function() graph_handler({kind = "place", id = place.id}, "price:" .. price.good) end}} or nil,
@@ -1360,6 +1362,7 @@ function location.new(spec)
   self.revision = nil
   self.open_pops = nil
   self.open_buildings = nil
+  self.market_open = {}
   self.key = TABS[1].key
   self.list_look = list_look.get()
   self.theme_outline = theme.kind("place").outline
@@ -1609,6 +1612,90 @@ local function card_items(self, key, place, reason, shown)
 end
 
 -- Makes the list show the current tab's rows, keeping its scroll when `keep_scroll`.
+local function market_category_rows(self, all, shown, width)
+  local full, filtered = market_tree.build(all), market_tree.build(shown)
+  local rows = {}
+  local right = width // P
+  local choice = self.bar.sort_index ~= nil and self.bar.sorts[self.bar.sort_index] or nil
+  local function category_value(child, original)
+    local summary = original.by_id[child.id] or child
+    if choice.key == 'price' then return summary.price end
+    if choice.key == 'base_price' then return summary.base end
+    if choice.key == 'buy_sell' then return summary.balance end
+    local entry = glossary.entry(child.id)
+    return entry ~= nil and entry.title or good_name(child.id)
+  end
+  local function before(av, bv, a_order, b_order)
+    if (av == nil) ~= (bv == nil) then return bv == nil end
+    if av == bv then return a_order < b_order end
+    if type(av) == 'string' and type(bv) == 'string' then av, bv = av:lower(), bv:lower() end
+    if av == bv then return a_order < b_order end
+    return self.bar.direction == 'descending' and av > bv or (self.bar.direction ~= 'descending' and av < bv)
+  end
+  local function sorted_children(branch, original)
+    local result = {}; for _, child in ipairs(branch.children) do result[#result + 1] = child end
+    if choice == nil then return result end
+    table.sort(result, function(a, b)
+      return before(category_value(a, original), category_value(b, original), a.id, b.id)
+    end)
+    return result
+  end
+  local function append(branch, original, depth, parent)
+    local key = parent == "" and branch.id or parent .. "/" .. branch.id
+    local expanded = self.market_open[key] == true
+    local entry = glossary.entry(branch.id)
+    local name = entry ~= nil and entry.title or good_name(branch.id)
+    local summary = original or branch
+    local content = {name .. ': ' .. summary.count .. ' goods',
+      'lowest: ' .. summary.low.market.name .. ' ' .. milli(summary.low.market.price),
+      'highest: ' .. summary.high.market.name .. ' ' .. milli(summary.high.market.price),
+      'Each good is priced on its own.'}
+    for _, child in ipairs(summary.children) do
+      content[#content + 1] = good_name(child.id) .. ': average ' .. milli(math.floor(child.price + 0.5))
+    end
+    local caret, count = expanded and 'v ' or '> ', ' (' .. branch.count .. ')'
+    local price_text = milli(math.floor(summary.price + 0.5))
+    local available = math.max(0, right - 82 - font.layout(price_text).width - 4 - (1 + depth * 8) - font.layout(caret .. count).width)
+    local title = caret .. clip_column(name, available) .. count
+    rows[#rows + 1] = {tag = {market_category = key}, cells = {
+      {text = title, x = 1 + depth * 8, align = 'left', colour = theme.colour('dim')},
+      {text = price_text, x = right - 82, align = 'right', colour = theme.colour('dim')},
+      {text = string.format('%.2f', summary.base):gsub('%.?0+$', ''), x = right - 56, align = 'right', colour = theme.colour('dim')},
+    }, bar = {x = right - 48, width = 46, value = summary.balance, colour = theme.colour('dim')}, tooltip = function() return content, key end}
+    if not expanded then return end
+    local items = {}
+    for _, child in ipairs(branch.children) do items[#items + 1] = {child = child, order = #items + 1} end
+    for _, row in ipairs(branch.goods) do items[#items + 1] = {row = row, order = #items + 1} end
+    if choice ~= nil then
+      local function item_value(item)
+        if item.child ~= nil then return category_value(item.child, summary) end
+        return item.row.sort[choice.key]
+      end
+      table.sort(items, function(a, b)
+        return before(item_value(a), item_value(b), a.order, b.order)
+      end)
+    end
+    for _, item in ipairs(items) do
+      if item.child ~= nil then
+        append(item.child, summary.by_id[item.child.id], depth + 1, key)
+      else
+        local row = item.row
+        local indent = (depth + 1) * 8
+        row.cells[1].x = row.cells[1].x + indent
+        if row.icon ~= nil then row.icon.x = 4 + indent end
+        row.cells[1].text = clip_column(row.market.name, math.max(0, row.market.name_width - indent))
+        if row.hotspots ~= nil then for _, spot in ipairs(row.hotspots) do
+          spot.x = row.cells[1].x + font.layout(row.cells[1].text).width + 3
+        end end
+        rows[#rows + 1] = row
+      end
+    end
+  end
+  for _, child in ipairs(sorted_children(filtered, full)) do append(child, full.by_id[child.id], 0, '') end
+  for _, row in ipairs(filtered.goods) do rows[#rows + 1] = row end
+  return rows
+end
+
 render = function(self, keep_scroll)
   if not open(self) then
     return
@@ -1645,7 +1732,8 @@ render = function(self, keep_scroll)
       if type(row) == "table" and row.sort ~= nil then goods[#goods + 1] = row else fixed[#fixed + 1] = row end
     end
     local rows = fixed
-    for _, row in ipairs(self.bar:view(goods)) do rows[#rows + 1] = row end
+    local shown = self.bar:view(goods)
+    for _, row in ipairs(market_category_rows(self, goods, shown, width)) do rows[#rows + 1] = row end
     return rows
   end
   -- A list shows at most `MAX_ROWS` rows; a taller window leaves the rest of its content empty.
@@ -1673,6 +1761,15 @@ render = function(self, keep_scroll)
       items = rows,
       tooltips = true,
       numbers = true,
+      can_select = function(index)
+        local item = self.list ~= nil and self.list.items[index]
+        return item ~= nil and type(item.tag) == 'table' and item.tag.market_category ~= nil
+      end,
+      on_select = function(index)
+        local item = self.list ~= nil and self.list.items[index]
+        local key = item ~= nil and type(item.tag) == 'table' and item.tag.market_category or nil
+        if key ~= nil then self.market_open[key] = not self.market_open[key]; render(self, true) end
+      end,
     }
   end
 end
@@ -1711,6 +1808,7 @@ function location:show(selection, tab, revision)
   end
   self.id = selection.id
   if not open(self) then
+    self.market_open = {}
     local top, width, height = geometry(self)
     local created
     created = windows.new{

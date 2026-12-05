@@ -1829,6 +1829,17 @@ fn run_hour(
     date: Date,
     quality: Option<&BTreeMap<String, u16>>,
 ) -> Result<Vec<(usize, u32)>, DataError> {
+    if state
+        .places
+        .iter()
+        .any(|place| place.prices_milli.len() != rules.goods.len())
+    {
+        let mut next = state.clone();
+        crate::rehydrate_market_prices(rules, &mut next)?;
+        let result = run_hour(rules, &mut next, date, quality)?;
+        *state = next;
+        return Ok(result);
+    }
     let now = GameTime::from_date(date)
         .map_err(|_| missing_data("trade.hour".to_owned(), "the date is outside the calendar"))?
         .hours();

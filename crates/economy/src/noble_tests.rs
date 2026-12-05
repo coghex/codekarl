@@ -1201,6 +1201,7 @@ fn place_of(
 ) -> PlaceState {
     let goods = rules.goods.len();
     let mut place = PlaceState {
+        market: good_market::Market::default(),
         month_opening_prices_milli: Vec::new(),
         id: "fixture".to_owned(),
         pops: Vec::new(),
@@ -1877,19 +1878,21 @@ fn the_rent_counters_roll_with_the_existing_counters_on_the_first_and_are_saved(
 
     // They are saved with the flag, byte for byte.
     let state = EconomyState {
+        culture_goods: BTreeMap::new(),
         waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
         places: vec![place.clone()],
         trade: TradeCounters::default(),
     };
-    let loaded = EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
-    assert_eq!(loaded, state);
+    let mut loaded = EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
+    assert_eq!(loaded.to_bytes().unwrap(), state.to_bytes().unwrap());
     assert_eq!(paid_and_short(&loaded.places[0].pops[0]), (1300, 1700));
     assert!(loaded.places[0].pops[0].short_on_rent);
 
     // The next first of the month rolls them into `last` and starts `current` from zero, where the
     // births and deaths roll.
+    rehydrate_market_prices(&rules, &mut loaded).unwrap();
     let mut state = loaded;
     run_monthly_production(
         &rules,
@@ -2060,6 +2063,7 @@ fn the_live_housing_read_keeps_the_months_priority_until_the_next_first_and_surv
     place.buildings[0].method_levels[0] = 1;
     place.buildings[0].level_records = vec![tests::level(0, 0, Some("pasture"), 13)];
     let mut state = EconomyState {
+        culture_goods: BTreeMap::new(),
         waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,

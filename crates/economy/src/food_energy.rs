@@ -1035,6 +1035,8 @@ pub struct CellEnergy {
 /// Exact result of one household noon meal.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NoonMeal {
+    /// Whole kilocalories eaten from each good, including its open pantry.
+    pub eaten_by_good: Vec<u128>,
     /// External food burn in kcal.
     pub burn: BigRational,
     /// Sustainability is absent when nobody at home needs food.
@@ -1083,6 +1085,7 @@ pub fn feed_noon(
         consumption.food_part_pm = 1000;
         *place = next;
         return Some(NoonMeal {
+            eaten_by_good: vec![0; rules.goods.len()],
             burn,
             sustainability: None,
             requested: integer(0),
@@ -1183,6 +1186,7 @@ pub fn feed_noon(
     allowances.clone_from_slice(&next_allowances);
     *ledger = next_ledger;
     Some(NoonMeal {
+        eaten_by_good: eaten,
         burn,
         sustainability: Some(sustainability),
         requested,
@@ -1988,6 +1992,32 @@ pub fn nursing_nutrient_ratio(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ck462_food_use_counts_opened_and_pantry_kcal_in_thousandths() {
+        use ck_sim::Canonical;
+        let mut rules = crate::fixtures::rules();
+        let food = crate::fixtures::good(&rules, "oats");
+        rules.goods[food].kcal = 300;
+        let mut place = crate::fixtures::place(&rules, 1);
+        place.pops[0].stock.fill(0);
+        place.pops[0].stock[food] = 1;
+        let mut history = crate::culture_goods::CultureGood {
+            known: false,
+            factor_pm: 1000,
+            used_year: 0,
+            wanted_year: 0,
+        };
+        for _ in 0..2 {
+            let eaten = eat_kcal(&rules, &mut place.pops[0], &integer(100)).unwrap();
+            assert_eq!(eaten[food], 100);
+            history.used_year += eaten[food] * 1000 / u128::from(rules.goods[food].kcal);
+            history = crate::culture_goods::CultureGood::from_bytes(&history.to_bytes().unwrap())
+                .unwrap();
+        }
+        assert_eq!(history.used_year, 666);
+        assert_eq!(place.pops[0].stock[food], 0);
+        assert_eq!(place.pops[0].consumption.pantry_kcal[food], 100);
+    }
     use super::*;
 
     #[test]

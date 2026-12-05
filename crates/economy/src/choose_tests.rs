@@ -1182,9 +1182,11 @@ fn nothing_looks_when_the_rules_have_looks_off_and_a_save_holds_the_clocks() {
             rest: Some(9),
         },
     );
+    fixtures::save_fixture_prices(&mut state);
     let mut bytes = Vec::new();
     state.encode(&mut bytes).unwrap();
-    let loaded = EconomyState::decode(&mut Reader::new(&bytes)).unwrap();
+    let mut loaded = EconomyState::decode(&mut Reader::new(&bytes)).unwrap();
+    rehydrate_market_prices(&rules, &mut loaded).unwrap();
     assert_eq!(loaded, state);
     validate_trade_state_at(&rules, &loaded, hours(at(10, 3))).unwrap();
     // A look of a pop that does not exist, or one that has not happened yet, is refused.
@@ -1221,9 +1223,11 @@ fn a_game_saved_between_a_look_and_the_next_noon_goes_on_as_the_unbroken_game_wo
     for hour in start + 1..start + 5 {
         step(&rules, &mut unbroken, &mut ways, hour);
     }
+    fixtures::save_fixture_prices(&mut unbroken);
     let mut bytes = Vec::new();
     unbroken.encode(&mut bytes).unwrap();
     let mut loaded = EconomyState::decode(&mut Reader::new(&bytes)).unwrap();
+    rehydrate_market_prices(&rules, &mut loaded).unwrap();
     assert_eq!(loaded, unbroken);
     let mut ways_loaded = Table::default().both("home", "dest", vec![fixed(6)], vec![fixed(6)]);
     // Through the noons, then the payday of the 1st of April and its noon, which the looks' state must go through as well.

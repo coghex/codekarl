@@ -756,7 +756,11 @@ fn a_chosen_plan_keeps_its_own_legs_through_a_working_again_and_a_save_and_a_loa
     let mut bytes = Vec::new();
     state.encode(&mut bytes).unwrap();
     let loaded = ck_economy::EconomyState::decode(&mut ck_sim::Reader::new(&bytes)).unwrap();
-    assert!(loaded == state, "the state comes back whole");
+    assert_eq!(
+        loaded.to_bytes().unwrap(),
+        bytes,
+        "the saved state comes back whole"
+    );
     assert_eq!(trip(&loaded), Some(plan), "with the legs it chose");
     // The next request for the same places is the route of the new states: the one a network built on them gives.
     let cart = party("cart");

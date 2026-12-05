@@ -39,7 +39,15 @@ pub(crate) fn run_daily_swaps_at_prices(
     prices: &[Vec<u64>],
 ) -> Result<(), DataError> {
     let mut visits = vec![Vec::new(); state.places.len()];
-    exchange_phases(rules, state, prices, &BTreeMap::new(), &mut visits)
+    exchange_phases(
+        rules,
+        state,
+        prices,
+        &BTreeMap::new(),
+        &mut visits,
+        &BTreeMap::new(),
+        &[],
+    )
 }
 
 /// Runs both exchange phases over one set of opening books and market capacities.
@@ -51,7 +59,15 @@ pub(crate) fn run_neighbour_swaps_at_prices(
     neighbours: &BTreeMap<String, Vec<crate::NearbyPlace>>,
 ) -> Result<(), DataError> {
     let mut visits = vec![Vec::new(); state.places.len()];
-    exchange_phases(rules, state, prices, neighbours, &mut visits)
+    exchange_phases(
+        rules,
+        state,
+        prices,
+        neighbours,
+        &mut visits,
+        &BTreeMap::new(),
+        &[],
+    )
 }
 
 /// The noon's exchange at every place, with the expeditions that have arrived at one by 11:00 taking part there (11c.1 rule 3): they are
@@ -63,8 +79,30 @@ pub(crate) fn run_noon_exchange(
     neighbours: &BTreeMap<String, Vec<crate::NearbyPlace>>,
     now: u64,
 ) -> Result<(), DataError> {
+    let cultures = state.culture_goods.clone();
+    let mut presence = Vec::with_capacity(state.places.len());
+    if !cultures.is_empty() {
+        for place in &state.places {
+            presence.push(
+                place
+                    .market
+                    .day_presence(rules.goods.len())
+                    .ok_or_else(|| {
+                        missing_data("market.presence".into(), "invalid saved snapshot")
+                    })?,
+            );
+        }
+    }
     let mut visits = take_visits(rules, state, now)?;
-    exchange_phases(rules, state, prices, neighbours, &mut visits)?;
+    exchange_phases(
+        rules,
+        state,
+        prices,
+        neighbours,
+        &mut visits,
+        &cultures,
+        &presence,
+    )?;
     for visit in visits.into_iter().flatten() {
         let list = &mut state.places[visit.home].trade.expeditions;
         let at = list
@@ -117,6 +155,8 @@ fn exchange_phases(
     prices: &[Vec<u64>],
     neighbours: &BTreeMap<String, Vec<crate::NearbyPlace>>,
     visits: &mut [Vec<Visit>],
+    cultures: &BTreeMap<String, Vec<crate::culture_goods::CultureGood>>,
+    presence: &[Vec<bool>],
 ) -> Result<(), DataError> {
     if prices.len() != state.places.len() {
         return Err(missing_data(
@@ -144,8 +184,17 @@ fn exchange_phases(
         .all(|row| row.iter().all(|neighbour| !neighbour))
     {
         for (index, (place, opening)) in state.places.iter_mut().zip(prices).enumerate() {
-            visits[index] =
-                run_place_exchange(rules, place, opening, std::mem::take(&mut visits[index]))?;
+            let taste = (!cultures.is_empty()).then(|| crate::TasteSnapshot {
+                cultures,
+                present: &presence[index],
+            });
+            visits[index] = run_place_exchange_with_taste(
+                rules,
+                place,
+                opening,
+                std::mem::take(&mut visits[index]),
+                taste.as_ref(),
+            )?;
         }
         return Ok(());
     }
@@ -157,7 +206,17 @@ fn exchange_phases(
         .zip(prices)
         .enumerate()
         .map(|(index, (place, opening))| {
-            PlaceDay::new_with(rules, place, opening, std::mem::take(&mut visits[index]))
+            let taste = (!cultures.is_empty()).then(|| crate::TasteSnapshot {
+                cultures,
+                present: &presence[index],
+            });
+            PlaceDay::new_with_taste(
+                rules,
+                place,
+                opening,
+                std::mem::take(&mut visits[index]),
+                taste.as_ref(),
+            )
         })
         .collect::<Result<Vec<_>, _>>()?;
     let mut shares = NeighbourShares::new(&days, &state.places, &adjacent, rules.goods.len())?;
@@ -448,18 +507,29 @@ impl Book {
 
     /// The day's book with a row after the pops' for each waiting expedition: what it holds to trade is its holding and what it is to
     /// bring home its want, so the shares and the sizes of a swap read it as they read a pop (T45).
-    #[expect(
-        clippy::too_many_lines,
-        reason = "The market snapshot constructs all claimant and visitor orders together."
-    )]
+    #[cfg(test)]
     fn new_with(
         rules: &Rules,
         place: &PlaceState,
         opening: &[u64],
         visits: &[Visit],
     ) -> Result<Self, DataError> {
+        Self::new_with_taste(rules, place, opening, visits, None)
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The market snapshot constructs all claimant and visitor orders together."
+    )]
+    fn new_with_taste(
+        rules: &Rules,
+        place: &PlaceState,
+        opening: &[u64],
+        visits: &[Visit],
+        taste: Option<&crate::TasteSnapshot<'_>>,
+    ) -> Result<Self, DataError> {
         let rows = place.pops.len() + visits.len();
-        let (funded, food_by_pop) = crate::budget::orders_with_food(rules, place, opening)?;
+        let (funded, food_by_pop) = crate::budget::orders_with_taste(rules, place, opening, taste)?;
         let mut book = Self {
             fuel_round: 0,
             pops: place.pops.len(),
@@ -488,6 +558,20 @@ impl Book {
         let (job_goods, job_animals) = trade::lacks(rules, place);
         for (pop_index, pop) in place.pops.iter().enumerate() {
             let food_targets = &food_by_pop[pop_index];
+            let comfort_targets = if let Some(snapshot) = taste {
+                let culture = snapshot
+                    .cultures
+                    .get(&pop.culture)
+                    .ok_or_else(|| missing_data("market.culture".into(), "culture is missing"))?;
+                Some(crate::live_comfort_targets_cultured(
+                    rules,
+                    pop,
+                    culture,
+                    snapshot.present,
+                )?)
+            } else {
+                None
+            };
             let mut target = Vec::with_capacity(rules.goods.len());
             let mut holding = Vec::with_capacity(rules.goods.len());
             // The alms rule's count: less than 60 days of food, the store and the account, the pantry left out.
@@ -509,12 +593,11 @@ impl Book {
                     );
                     holding.push(u128::from(place.trade.offered(pop_index, species)));
                 } else {
-                    target.push(pop_target_from_food(
-                        rules,
-                        pop,
-                        good_index,
-                        food_targets[good_index],
-                    )?);
+                    target.push(if let Some(comfort) = &comfort_targets {
+                        food_targets[good_index].max(comfort[good_index])
+                    } else {
+                        pop_target_from_food(rules, pop, good_index, food_targets[good_index])?
+                    });
                     holding.push(held);
                 }
                 food = held
@@ -2439,11 +2522,22 @@ impl PlaceDay {
         order
     }
 
+    #[cfg(test)]
     fn new_with(
         rules: &Rules,
         place: &PlaceState,
         opening: &[u64],
         visitors: Vec<Visit>,
+    ) -> Result<Self, DataError> {
+        Self::new_with_taste(rules, place, opening, visitors, None)
+    }
+
+    fn new_with_taste(
+        rules: &Rules,
+        place: &PlaceState,
+        opening: &[u64],
+        visitors: Vec<Visit>,
+        taste: Option<&crate::TasteSnapshot<'_>>,
     ) -> Result<Self, DataError> {
         if place.prices_milli.len() != rules.goods.len() || opening.len() != rules.goods.len() {
             return Err(missing_data(
@@ -2452,7 +2546,7 @@ impl PlaceDay {
             ));
         }
         let capacity = market_capacities(rules, place)?;
-        let book = Book::new_with(rules, place, opening, &visitors)?;
+        let book = Book::new_with_taste(rules, place, opening, &visitors, taste)?;
         let parts = BuildingParts::new_with(rules, place, opening, visitors.len())?;
         let shares = Shares::new_with(&book, &parts, place, &visitors)?;
         Ok(Self {
@@ -3050,11 +3144,20 @@ pub(crate) fn stage_departure(
 
 /// What a place's pops want of each good and what they can offer of it today, in rules order, as the exchange counts them (positions
 /// against targets, the buildings' shares of spare stock included in what can be offered): where a trader may sell and where it may buy.
+#[cfg(test)]
 pub(crate) fn place_totals(
     rules: &Rules,
     place: &PlaceState,
 ) -> Result<(Vec<u128>, Vec<u128>), DataError> {
-    let book = Book::new_with(rules, place, &place.prices_milli, &[])?;
+    place_totals_with_taste(rules, place, None)
+}
+
+pub(crate) fn place_totals_with_taste(
+    rules: &Rules,
+    place: &PlaceState,
+    taste: Option<&crate::TasteSnapshot<'_>>,
+) -> Result<(Vec<u128>, Vec<u128>), DataError> {
+    let book = Book::new_with_taste(rules, place, &place.prices_milli, &[], taste)?;
     let parts = BuildingParts::new_with(rules, place, &place.prices_milli, 0)?;
     let goods = rules.goods.len();
     let (mut want, mut spare) = (vec![0_u128; goods], vec![0_u128; goods]);
@@ -3081,12 +3184,22 @@ pub(crate) struct TraderView {
     pub(crate) hungry: bool,
 }
 
+#[cfg(test)]
 pub(crate) fn trader_view(
     rules: &Rules,
     place: &PlaceState,
     pop: usize,
 ) -> Result<TraderView, DataError> {
-    let book = Book::new_with(rules, place, &place.prices_milli, &[])?;
+    trader_view_with_taste(rules, place, pop, None)
+}
+
+pub(crate) fn trader_view_with_taste(
+    rules: &Rules,
+    place: &PlaceState,
+    pop: usize,
+    taste: Option<&crate::TasteSnapshot<'_>>,
+) -> Result<TraderView, DataError> {
+    let book = Book::new_with_taste(rules, place, &place.prices_milli, &[], taste)?;
     let parts = BuildingParts::new_with(rules, place, &place.prices_milli, 0)?;
     let goods = rules.goods.len();
     let (mut deficit, mut target, mut spare) = (
@@ -3121,12 +3234,13 @@ pub(crate) fn trader_view(
 
 /// What the other pops of a place want of each good in its market, on the funded basis the market's own totals use ([`place_totals`]): what
 /// a trader's home market has to give it is what is offered less what these pops claim.
-pub(crate) fn market_claims_of_others(
+pub(crate) fn market_claims_of_others_with_taste(
     rules: &Rules,
     place: &PlaceState,
     pop: usize,
+    taste: Option<&crate::TasteSnapshot<'_>>,
 ) -> Result<Vec<u128>, DataError> {
-    let book = Book::new_with(rules, place, &place.prices_milli, &[])?;
+    let book = Book::new_with_taste(rules, place, &place.prices_milli, &[], taste)?;
     let goods = rules.goods.len();
     let mut claims = vec![0_u128; goods];
     for other in (0..place.pops.len()).filter(|other| *other != pop) {
@@ -3137,16 +3251,17 @@ pub(crate) fn market_claims_of_others(
     Ok(claims)
 }
 
-fn run_place_exchange(
+fn run_place_exchange_with_taste(
     rules: &Rules,
     place: &mut PlaceState,
     opening: &[u64],
     visitors: Vec<Visit>,
+    taste: Option<&crate::TasteSnapshot<'_>>,
 ) -> Result<Vec<Visit>, DataError> {
     if place.pops.len() < 2 && visitors.is_empty() {
         return Ok(visitors);
     }
-    let mut day = PlaceDay::new_with(rules, place, opening, visitors)?;
+    let mut day = PlaceDay::new_with_taste(rules, place, opening, visitors, taste)?;
     day.local_pass(rules, place, false)?;
     day.shares.second_pass(&day.book, &day.parts)?;
     day.local_pass(rules, place, true)?;
@@ -3862,11 +3977,347 @@ mod share_tests {
 
 #[cfg(test)]
 mod visit_tests {
+    use ck_sim::Canonical;
     use std::collections::BTreeMap;
 
     use super::*;
     use crate::expedition_tests::{at, hours, the_plan, tick, two_places};
     use crate::swap_tests::{PEASANT, THIRD, good, herd_rules, set_price, spare, target, want};
+
+    #[test]
+    fn ck462_price_and_exchange_books_share_a_funded_trial() {
+        let rules = crate::fixtures::rules();
+        let mut place = crate::fixtures::place(&rules, 1);
+        let fish = good(&rules, "white_fish");
+        let wool = good(&rules, "wool");
+        place.pops[0].stock[wool] = 1_000_000;
+        let ids: Vec<String> = rules.goods.iter().map(|good| good.id.clone()).collect();
+        let mut culture = crate::culture_goods::opening(
+            &ids,
+            &rules.culture_goods["isles"],
+            &crate::culture_goods::Defaults::default(),
+        );
+        culture[fish].known = false;
+        let cultures = BTreeMap::from([(place.pops[0].culture.clone(), culture)]);
+        let mut present = vec![false; rules.goods.len()];
+        present[fish] = true;
+        let taste = crate::TasteSnapshot {
+            cultures: &cultures,
+            present: &present,
+        };
+        let price_orders =
+            crate::daily_market_orders_with_taste(&rules, &place, Some(&taste)).unwrap();
+        let book =
+            Book::new_with_taste(&rules, &place, &place.prices_milli, &[], Some(&taste)).unwrap();
+        let funded = book.funded.as_ref().unwrap()[0].iter().filter(|row| matches!(row.destination, crate::budget::Destination::Household(good) if good == fish)).map(|row| row.funded).sum::<u128>();
+        assert!(funded > 0);
+        assert_eq!(price_orders.buy_units[fish], funded);
+        assert_eq!(
+            book.target[0][fish],
+            crate::live_food_targets_cultured(
+                &rules,
+                &place,
+                0,
+                &cultures[&place.pops[0].culture],
+                &present
+            )
+            .unwrap()[fish]
+        );
+    }
+
+    #[test]
+    fn ck462_chooser_books_use_saved_day_presence_for_trials() {
+        let rules = crate::fixtures::rules();
+        let fish = good(&rules, "white_fish");
+        let wool = good(&rules, "wool");
+        let mut place = crate::fixtures::place(&rules, 2);
+        for pop in &mut place.pops {
+            pop.stock[fish] = 0;
+            pop.stock[wool] = 1_000_000;
+        }
+        let ids: Vec<_> = rules.goods.iter().map(|good| good.id.clone()).collect();
+        let mut entries = crate::culture_goods::opening(
+            &ids,
+            &rules.culture_goods["isles"],
+            &crate::culture_goods::Defaults::default(),
+        );
+        entries[fish].known = false;
+        let cultures = BTreeMap::from([(place.pops[0].culture.clone(), entries)]);
+        let mut present = vec![false; rules.goods.len()];
+        let wanted = vec![true; rules.goods.len()];
+        let base = rules
+            .goods
+            .iter()
+            .map(|good| good.base_price * 1000)
+            .collect::<Vec<_>>();
+        place
+            .market
+            .snapshot(&present, &wanted, &base, 365)
+            .unwrap();
+        let day = place.market.day_presence(rules.goods.len()).unwrap();
+        let taste = crate::TasteSnapshot {
+            cultures: &cultures,
+            present: &day,
+        };
+        assert_eq!(
+            place_totals_with_taste(&rules, &place, Some(&taste))
+                .unwrap()
+                .0[fish],
+            0
+        );
+        assert_eq!(
+            trader_view_with_taste(&rules, &place, 0, Some(&taste))
+                .unwrap()
+                .deficit[fish],
+            0
+        );
+        assert_eq!(
+            market_claims_of_others_with_taste(&rules, &place, 0, Some(&taste)).unwrap()[fish],
+            0
+        );
+        present[fish] = true;
+        place.market.enter_present(&present, &base).unwrap();
+        let saved = place.market.to_bytes().unwrap();
+        place.market = crate::good_market::Market::from_bytes(&saved).unwrap();
+        assert!(!place.market.day_presence(rules.goods.len()).unwrap()[fish]);
+        place
+            .market
+            .snapshot(&present, &wanted, &base, 365)
+            .unwrap();
+        let day = place.market.day_presence(rules.goods.len()).unwrap();
+        let taste = crate::TasteSnapshot {
+            cultures: &cultures,
+            present: &day,
+        };
+        assert!(
+            place_totals_with_taste(&rules, &place, Some(&taste))
+                .unwrap()
+                .0[fish]
+                > 0
+        );
+        assert!(
+            trader_view_with_taste(&rules, &place, 0, Some(&taste))
+                .unwrap()
+                .deficit[fish]
+                > 0
+        );
+        assert!(
+            market_claims_of_others_with_taste(&rules, &place, 0, Some(&taste)).unwrap()[fish] > 0
+        );
+    }
+
+    #[test]
+    fn ck462_whole_food_trials_agree_at_both_market_snapshots() {
+        let mut rules = crate::fixtures::rules();
+        let oats = good(&rules, "oats");
+        let fish = good(&rules, "white_fish");
+        let wool = good(&rules, "wool");
+        rules.goods[oats].kcal = 100;
+        rules.goods[fish].kcal = 100;
+        rules.food_energy.weaned_kcal = 1000;
+        rules.food_energy.nursing_kcal = 1000;
+        rules.food_energy.forecast_days = 1;
+        rules.food_energy.target_min_days = 1;
+        rules.diet_profiles.insert(
+            "peasant".into(),
+            BTreeMap::from([("oats".into(), 600), ("white_fish".into(), 400)]),
+        );
+        let ids: Vec<_> = rules.goods.iter().map(|good| good.id.clone()).collect();
+        let mut entries = crate::culture_goods::opening(
+            &ids,
+            &rules.culture_goods["isles"],
+            &crate::culture_goods::Defaults::default(),
+        );
+        entries[fish].known = false;
+        for (held, expected_oats) in [(0, 9), (3, 6)] {
+            let mut place = crate::fixtures::place(&rules, 1);
+            let pop = &mut place.pops[0];
+            pop.workers = 0;
+            pop.dependents = 1;
+            pop.cells = crate::population::Population::default();
+            pop.cells.women.infants = 1;
+            pop.consumption.luxuries_pm = 1000;
+            pop.stock.fill(0);
+            pop.stock[oats] = held;
+            pop.stock[wool] = 1_000_000;
+            let cultures = BTreeMap::from([(pop.culture.clone(), entries.clone())]);
+            let mut present = vec![false; rules.goods.len()];
+            present[fish] = true;
+            let taste = crate::TasteSnapshot {
+                cultures: &cultures,
+                present: &present,
+            };
+            let orders =
+                crate::daily_market_orders_with_taste(&rules, &place, Some(&taste)).unwrap();
+            let book = Book::new_with_taste(&rules, &place, &place.prices_milli, &[], Some(&taste))
+                .unwrap();
+            assert_eq!(
+                (orders.buy_units[oats], orders.buy_units[fish]),
+                (expected_oats, 1)
+            );
+            assert_eq!(
+                (book.position(0, oats).want, book.position(0, fish).want),
+                (expected_oats, 1)
+            );
+        }
+    }
+
+    #[test]
+    fn ck462_partial_trial_and_heat_are_prorated_in_both_books() {
+        let mut rules = crate::fixtures::rules();
+        let oats = good(&rules, "oats");
+        let fish = good(&rules, "white_fish");
+        let wool = good(&rules, "wool");
+        let (fuel_good, supply) = rules
+            .goods
+            .iter()
+            .enumerate()
+            .filter_map(|(i, good)| {
+                let supply = good.category_supplied("fuel", 1);
+                (supply > 0).then_some((i, supply))
+            })
+            .min_by(|(a, sa), (b, sb)| {
+                (u128::from(rules.goods[*a].base_price) * *sb)
+                    .cmp(&(u128::from(rules.goods[*b].base_price) * *sa))
+            })
+            .unwrap();
+        let fuel_base = rules.goods[fuel_good].base_price;
+        rules.goods[oats].kcal = 100;
+        rules.goods[fish].kcal = 100;
+        rules.goods[fish].base_price = fuel_base * 10;
+        rules.goods[wool].base_price = fuel_base;
+        rules.food_energy.weaned_kcal = 1000;
+        rules.food_energy.nursing_kcal = 1000;
+        rules.food_energy.forecast_days = 1;
+        rules.food_energy.target_min_days = 1;
+        rules.food_near_pm = 1000;
+        rules.fuel_near_pm = 1000;
+        rules
+            .pop_types
+            .iter_mut()
+            .find(|kind| kind.id == "peasant")
+            .unwrap()
+            .fuel_need_milli_day = 1_000_000;
+        rules.diet_profiles.insert(
+            "peasant".into(),
+            BTreeMap::from([("oats".into(), 600), ("white_fish".into(), 400)]),
+        );
+        let mut place = crate::fixtures::place(&rules, 1);
+        let pop = &mut place.pops[0];
+        pop.workers = 0;
+        pop.dependents = 1;
+        pop.cells = crate::population::Population::default();
+        pop.cells.women.infants = 1;
+        pop.consumption.luxuries_pm = 1000;
+        pop.stock.fill(0);
+        pop.stock[oats] = 9;
+        pop.stock[wool] = 10;
+        let heat = fuel::fuel_year_target(&rules, &place, &place.pops[0]).unwrap();
+        place.pops[0].consumption.hearth_milli = u64::try_from(heat - 10 * supply).unwrap();
+        let ids: Vec<_> = rules.goods.iter().map(|good| good.id.clone()).collect();
+        let mut entries = crate::culture_goods::opening(
+            &ids,
+            &rules.culture_goods["isles"],
+            &crate::culture_goods::Defaults::default(),
+        );
+        entries[fish].known = false;
+        let cultures = BTreeMap::from([(place.pops[0].culture.clone(), entries)]);
+        let mut present = vec![false; rules.goods.len()];
+        present[fish] = true;
+        let taste = crate::TasteSnapshot {
+            cultures: &cultures,
+            present: &present,
+        };
+        let orders = crate::daily_market_orders_with_taste(&rules, &place, Some(&taste)).unwrap();
+        let book =
+            Book::new_with_taste(&rules, &place, &place.prices_milli, &[], Some(&taste)).unwrap();
+        let rows = &book.funded.as_ref().unwrap()[0];
+        let trial = rows.iter().find(|row| matches!(row.destination, crate::budget::Destination::Household(g) if g == fish)).unwrap();
+        let heat = rows
+            .iter()
+            .find(|row| matches!(row.destination, crate::budget::Destination::Fuel))
+            .unwrap();
+        assert_eq!(
+            (trial.funded, trial.funded_value),
+            (0, u128::from(fuel_base) * 5_000)
+        );
+        assert_eq!(
+            (heat.funded, heat.funded_value),
+            (5 * supply, u128::from(fuel_base) * 5_000)
+        );
+        assert_eq!(orders.buy_units[fish], 0);
+        assert_eq!(orders.buy_units[fuel_good], 5);
+        assert_eq!(book.position(0, fish).want, 0);
+        assert_eq!(book.position(0, fuel_good).want, 5);
+    }
+
+    #[test]
+    fn ck462_visitor_introduces_a_trial_comfort_good_to_the_price_step_and_exchange() {
+        let mut rules = herd_rules();
+        let mut state = two_places(&mut rules);
+        let herbs = good(&rules, "herbs");
+        let fish = good(&rules, "white_fish");
+        state
+            .order_trade(&rules, 0, PEASANT, the_plan(&rules, 6, 5), hours(at(10, 5)))
+            .unwrap();
+        for hour in 5..=11 {
+            tick(&rules, &mut state, at(10, hour));
+        }
+        state.places[1].buildings.clear();
+        for pop in &mut state.places[1].pops {
+            pop.stock[herbs] = 0;
+            pop.consumption.pantry_kcal[herbs] = 0;
+        }
+        spare(&rules, &mut state.places[1], 1, "white_fish", 1000);
+        let culture = state.places[1].pops[1].culture.clone();
+        let ids: Vec<String> = rules.goods.iter().map(|good| good.id.clone()).collect();
+        let mut entries = crate::culture_goods::opening(
+            &ids,
+            &rules.culture_goods["isles"],
+            &crate::culture_goods::Defaults::default(),
+        );
+        entries[herbs].known = false;
+        state.culture_goods.insert(culture.clone(), entries);
+        let trip = &mut state.places[0].trade.expeditions[0];
+        trip.cargo[herbs] = 1000;
+        trip.plan.wanted[fish] = 1000;
+        let now = hours(at(10, 12));
+        let mut markets: Vec<_> = state
+            .places
+            .iter()
+            .map(|place| place.market.clone())
+            .collect();
+        crate::good_market::advance_markets(&rules, &state, &mut markets, now).unwrap();
+        for (place, market) in state.places.iter_mut().zip(markets) {
+            place.market = market;
+        }
+        let base = rules.goods[herbs].base_price * 1000;
+        assert_eq!(
+            state.places[1].market.0[&u32::try_from(herbs).unwrap()].price_milli,
+            base
+        );
+        let opening: Vec<_> = state
+            .places
+            .iter()
+            .map(|place| place.prices_milli.clone())
+            .collect();
+        crate::update_daily_prices_at(&rules, &mut state, now).unwrap();
+        let orders = state.places[1].last_market_orders.as_ref().unwrap();
+        assert!(orders.buy_units[herbs] > 0);
+        assert_eq!(
+            orders.sell_units[herbs], 0,
+            "visitors do not sell in the price step"
+        );
+        assert!(state.places[1].prices_milli[herbs] > base);
+        run_noon_exchange(&rules, &mut state, &opening, &BTreeMap::new(), now).unwrap();
+        assert!(
+            state.places[0].trade.expeditions[0].cargo[fish] > 0,
+            "the visitor was paid"
+        );
+        assert!(state.places[1].pops.iter().any(|pop| pop.stock[herbs] > 0));
+        crate::run_daily_consumption(&rules, &mut state, at(10, 12)).unwrap();
+        assert!(state.culture_goods[&culture][herbs].used_year > 0);
+    }
 
     #[test]
     fn free_unsold_food_follows_raw_need_without_spending_buy_orders() {

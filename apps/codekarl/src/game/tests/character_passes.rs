@@ -71,11 +71,22 @@ fn store_of(characters: Vec<Character>) -> CharacterStore {
 /// every daily step: the injected fault.
 fn economy(broken: bool) -> EconomyState {
     EconomyState {
+        culture_goods: BTreeMap::new(),
         waters: ck_economy::Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
         places: if broken {
             vec![PlaceState {
+                market: ck_economy::good_market::Market(BTreeMap::from([(
+                    u32::MAX,
+                    ck_economy::good_market::Entry {
+                        price_milli: 1000,
+                        month_opening_milli: 1000,
+                        drift_carry: 0,
+                        absent_days: 0,
+                        present_today: false,
+                    },
+                )])),
                 month_opening_prices_milli: Vec::new(),
                 id: "fixture".to_owned(),
                 pops: Vec::new(),

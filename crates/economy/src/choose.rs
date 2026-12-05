@@ -942,6 +942,39 @@ struct Looker<'a> {
     chosen: Option<String>,
 }
 
+/// The presence fixed at the start of the destination's current economy day.
+pub(crate) struct LookTaste<'a> {
+    cultures: &'a BTreeMap<String, Vec<crate::culture_goods::CultureGood>>,
+    present: Vec<bool>,
+}
+
+impl LookTaste<'_> {
+    pub(crate) fn snapshot(&self) -> crate::TasteSnapshot<'_> {
+        crate::TasteSnapshot {
+            cultures: self.cultures,
+            present: &self.present,
+        }
+    }
+}
+
+pub(crate) fn look_taste<'a>(
+    rules: &Rules,
+    state: &'a EconomyState,
+    place: &PlaceState,
+) -> Result<Option<LookTaste<'a>>, DataError> {
+    if state.culture_goods.is_empty() {
+        return Ok(None);
+    }
+    let present = place
+        .market
+        .day_presence(rules.goods.len())
+        .ok_or_else(|| missing_data("market.presence".into(), "invalid saved day snapshot"))?;
+    Ok(Some(LookTaste {
+        cultures: &state.culture_goods,
+        present,
+    }))
+}
+
 /// A good the trader wants, with how much (after what is already coming) and how it ranks.
 struct Want {
     good: usize,
@@ -1239,7 +1272,9 @@ impl Looker<'_> {
             return Ok(None);
         };
         let forecasts = Forecasts::new(rules, state);
-        let view = swap::trader_view(rules, place, pop)?;
+        let home_day = look_taste(rules, state, place)?;
+        let home_taste = home_day.as_ref().map(LookTaste::snapshot);
+        let view = swap::trader_view_with_taste(rules, place, pop, home_taste.as_ref())?;
         let expected = forecasts.expected.get(&(home, trade::convert(pop)));
         let wants = self.wants(&view, expected);
         if wants.is_empty() {
@@ -1323,7 +1358,10 @@ impl Looker<'_> {
             self.observer.observe(LookEvent::Destination);
             let other = &state.places[destination];
             // What the destination can give and wants today, less what trips under way have spoken for there.
-            let (dest_want, dest_spare) = swap::place_totals(rules, other)?;
+            let destination_day = look_taste(rules, state, other)?;
+            let taste = destination_day.as_ref().map(LookTaste::snapshot);
+            let (dest_want, dest_spare) =
+                swap::place_totals_with_taste(rules, other, taste.as_ref())?;
             let mut cheapest: Option<Worked> = None;
             for shape in &shapes {
                 let party = shape.party(rules);
@@ -1480,8 +1518,12 @@ impl Looker<'_> {
     ) -> Result<u64, DataError> {
         // The need the trips must meet is what the trader lacks (after the trips already coming, `wants`) and the home market cannot give
         // it: what the other pops of its place offer above what they want themselves (T13: the need that cannot be met at home).
-        let (_, home_offers) = swap::place_totals(self.rules, &self.state.places[home])?;
-        let others_want = swap::market_claims_of_others(self.rules, &self.state.places[home], pop)?;
+        let place = &self.state.places[home];
+        let day = look_taste(self.rules, self.state, place)?;
+        let taste = day.as_ref().map(LookTaste::snapshot);
+        let (_, home_offers) = swap::place_totals_with_taste(self.rules, place, taste.as_ref())?;
+        let others_want =
+            swap::market_claims_of_others_with_taste(self.rules, place, pop, taste.as_ref())?;
         let unmet: Vec<(u128, u64)> = worked
             .plan
             .wanted
@@ -1606,7 +1648,9 @@ impl Looker<'_> {
         view: &swap::TraderView,
     ) -> Result<Available, DataError> {
         let place = &self.state.places[home];
-        let (_, offered) = swap::place_totals(self.rules, place)?;
+        let day = look_taste(self.rules, self.state, place)?;
+        let taste = day.as_ref().map(LookTaste::snapshot);
+        let (_, offered) = swap::place_totals_with_taste(self.rules, place, taste.as_ref())?;
         let goods = offered
             .iter()
             .zip(&view.spare)
@@ -2449,7 +2493,9 @@ impl Evaluation<'_, '_> {
         let rules = self.rules();
         let other = &self.looker.state.places[self.destination];
         let prices = &other.prices_milli;
-        let mut rows = crate::budget::orders(rules, other, prices)?;
+        let day = look_taste(rules, self.looker.state, other)?;
+        let taste = day.as_ref().map(LookTaste::snapshot);
+        let mut rows = crate::budget::orders_with_taste(rules, other, prices, taste.as_ref())?.0;
         let fuels: Vec<_> = rules
             .goods
             .iter()
@@ -2940,6 +2986,145 @@ mod shape_tests {
         let gained = worth(&state.places[0], &received)
             - i128::from(6_u8) * i128::try_from(price(&state.places[0], barley)).unwrap();
         assert_eq!(gained, 26_000);
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one fixture follows the same forecast across the saved day snapshot"
+    )]
+    fn ck462_direct_forecast_uses_the_saved_day_presence_for_trial_demand() {
+        use crate::fixtures::{self, CLERGY, PEASANT};
+        use ck_sim::Canonical;
+        let mut rules = fixtures::rules_with(&[]);
+        for good in &mut rules.goods {
+            good.weight_g = 1;
+            good.volume_ml = 1;
+        }
+        rules.expedition.pack_g = 100;
+        rules.expedition.pack_ml = 100;
+        let home = fixtures::home_place(&rules, "home", 8, 8);
+        let mut dest = fixtures::dest_place(&rules, "dest", 30, 50);
+        let fish = fixtures::good(&rules, "white_fish");
+        let barley = fixtures::good(&rules, "barley");
+        let wool = fixtures::good(&rules, "wool");
+        for pop in &mut dest.pops {
+            pop.stock[barley] = 0;
+            pop.stock[wool] = 1_000_000;
+        }
+        fixtures::spare(&rules, &mut dest, CLERGY, "white_fish", 1000);
+        fixtures::set_price(&rules, &mut dest, "barley", 20);
+        fixtures::set_price(&rules, &mut dest, "white_fish", 5);
+        let mut state = fixtures::world(vec![home, dest]);
+        let ids: Vec<_> = rules.goods.iter().map(|good| good.id.clone()).collect();
+        let mut culture = crate::culture_goods::opening(
+            &ids,
+            &rules.culture_goods["isles"],
+            &crate::culture_goods::Defaults::default(),
+        );
+        culture[barley].known = false;
+        state
+            .culture_goods
+            .insert(state.places[1].pops[0].culture.clone(), culture);
+        let base: Vec<_> = rules
+            .goods
+            .iter()
+            .map(|good| good.base_price * 1000)
+            .collect();
+        let wanted = vec![true; rules.goods.len()];
+        let mut present = vec![false; rules.goods.len()];
+        state.places[1]
+            .market
+            .snapshot(&present, &wanted, &base, 365)
+            .unwrap();
+        present[barley] = true;
+        state.places[1]
+            .market
+            .enter_present(&present, &base)
+            .unwrap();
+        state.places[1].market =
+            crate::good_market::Market::from_bytes(&state.places[1].market.to_bytes().unwrap())
+                .unwrap();
+        let leg = Leg {
+            mode: Mode::Land,
+            tide: None,
+            terms: Vec::new(),
+            fixed: whole(1),
+            delays: crate::expedition::Delays::Along,
+            key: [0; 4],
+            along: Vec::new(),
+            path: Vec::new(),
+        };
+        let mut plan = Plan {
+            planning_food: crate::food_expedition::FoodRoster::default(),
+            planned_food_kcal: BigRational::default(),
+            destination: 1,
+            out: vec![leg.clone()],
+            back: vec![leg],
+            vehicles: Vec::new(),
+            people: vec![(u32::try_from(PEASANT).unwrap(), 1)],
+            cargo: vec![0; rules.goods.len()],
+            wanted: vec![0; rules.goods.len()],
+            supplies: vec![0; rules.goods.len()],
+            arrival: None,
+        };
+        plan.cargo[barley] = 8;
+        plan.wanted[fish] = 8;
+        let forecast = |state: &EconomyState| {
+            let day = look_taste(&rules, state, &state.places[1]).unwrap();
+            let taste = day.as_ref().map(LookTaste::snapshot);
+            let (dest_want, mut dest_spare) =
+                swap::place_totals_with_taste(&rules, &state.places[1], taste.as_ref()).unwrap();
+            // Isolate the destination's funded demand from the separately calculated supply.
+            dest_spare[fish] = 1000;
+            let view = swap::trader_view(&rules, &state.places[0], PEASANT).unwrap();
+            let wants = [Want {
+                good: fish,
+                deficit: 8,
+                tier: 0,
+                share_pm: 1000,
+            }];
+            let spoken = vec![0; rules.goods.len()];
+            let mut ways = NoWays;
+            let mut observer = ();
+            let mut looker = Looker {
+                rules: &rules,
+                state,
+                now: 100,
+                ways: &mut ways,
+                observer: &mut observer,
+                opening: false,
+                reason: "",
+                chosen: None,
+            };
+            let mut evaluation = Evaluation {
+                looker: &mut looker,
+                home: 0,
+                pop: PEASANT,
+                destination: 1,
+                limit: 48,
+                view: &view,
+                wants: &wants,
+                dest_want: &dest_want,
+                dest_spare: &dest_spare,
+                spoken: &spoken,
+                available: None,
+            };
+            evaluation.exchange(&[], &plan).unwrap().0[fish]
+        };
+        assert_eq!(
+            forecast(&state),
+            0,
+            "late presence is not in today's forecast"
+        );
+        state.places[1]
+            .market
+            .snapshot(&present, &wanted, &base, 365)
+            .unwrap();
+        assert!(
+            forecast(&state) > 0,
+            "the next day's funded trial can pay for fish"
+        );
     }
 
     fn mixed(out_only: Option<Mode>, back_only: Option<Mode>) -> Shape {

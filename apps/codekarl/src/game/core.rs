@@ -139,8 +139,8 @@ type ExternalStorage<S> = (
     fn(&std::path::Path, &S) -> std::io::Result<()>,
 );
 
-/// The check a loaded state passes before it is installed, with the date of the save's tick.
-type StateValidation<S> = Box<dyn Fn(&S, Date) -> Result<(), String> + Send>;
+/// Prepare derived state and validate a staged load before it is installed.
+type StateValidation<S> = Box<dyn Fn(&mut S, Date) -> Result<(), String> + Send>;
 
 /// The game: a [`Simulation`], its clock, why it is paused and the means to save and load it.
 pub(crate) struct Core<S, C> {
@@ -187,7 +187,7 @@ where
 {
     pub(super) fn with_state_validation(
         mut self,
-        validate: impl Fn(&S, Date) -> Result<(), String> + Send + 'static,
+        validate: impl Fn(&mut S, Date) -> Result<(), String> + Send + 'static,
     ) -> Self {
         self.state_validation = Some(Box::new(validate));
         self
@@ -964,7 +964,7 @@ where
             let parent = storage.path.parent().ok_or("storage has no parent")?;
             let staging =
                 super::character_storage::Storage::fresh_path(parent).map_err(|e| e.to_string())?;
-            let (save, _) = Save::<S>::read_with_sections(
+            let (mut save, _) = Save::<S>::read_with_sections(
                 &mut file,
                 &self.identity.expected(),
                 &staging,
@@ -979,7 +979,7 @@ where
             );
             if let Some(validate) = &self.state_validation {
                 let date = save.time.date().map_err(|e| e.to_string())?;
-                validate(&save.state, date)?;
+                validate(&mut save.state, date)?;
             }
             validate(&staged.path, &save.state).map_err(|e| e.to_string())?;
             let layers = save.meta.layers;
@@ -1003,11 +1003,11 @@ where
         } else {
             let mut bytes = Vec::new();
             std::io::Read::read_to_end(&mut file, &mut bytes).map_err(|e| e.to_string())?;
-            let save = Save::<S>::from_bytes(&bytes, &self.identity.expected())
+            let mut save = Save::<S>::from_bytes(&bytes, &self.identity.expected())
                 .map_err(|e| e.to_string())?;
             if let Some(validate) = &self.state_validation {
                 let date = save.time.date().map_err(|e| e.to_string())?;
-                validate(&save.state, date)?;
+                validate(&mut save.state, date)?;
             }
             let layers = save.meta.layers;
             let choices = save.meta.log;
