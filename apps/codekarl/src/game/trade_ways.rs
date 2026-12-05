@@ -3066,8 +3066,12 @@ mod tests {
                                 &scenario, &rules, &base, &planner, &states, 2000, None,
                             );
                             let (one, other) = if reversed { (to, from) } else { (from, to) };
+                            // The exact clipper over the tables and over the walk: the tables give the walk's points. (A way trimmed in whole
+                            // numbers, CK-494, is compared with the exact trim in the clipper's own tests.)
                             let (a, b) = (
-                                with_tables.way_in(routes, one, other, reversed, geometry),
+                                with_tables
+                                    .way_cut_exact(routes, one, other, reversed, geometry, None)
+                                    .map(|(journey, _)| journey),
                                 walked.way_in(routes, one, other, reversed, geometry),
                             );
                             let what = format!(

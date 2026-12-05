@@ -24,6 +24,8 @@ use num_rational::BigRational;
 use super::stretch_tables::{self, StretchTables, WaterTable};
 use super::travel::{Routes, TravelPlanner, TripKind, TripLeg, WaterStep};
 
+mod whole_clip;
+
 /// The fixed-point units in a cell side (the drawing positions of CK-402).
 const CELL_UNITS: i64 = 32768;
 
@@ -59,7 +61,16 @@ fn overlap(a0: &BigRational, a1: &BigRational, b0: &BigRational, b1: &BigRationa
     if high > low { high - low } else { whole(0) }
 }
 
+/// The visiting circles a way is clipped by: the centre of each of its two places and its radius, in fixed-point map units.
+pub(crate) struct Circles {
+    pub(crate) home: Point,
+    pub(crate) away: Point,
+    pub(crate) leave: BigRational,
+    pub(crate) arrive: BigRational,
+}
+
 /// One way of a journey: its legs for the economy.
+#[derive(Debug, PartialEq)]
 pub(crate) struct Journey {
     /// The legs, in the order they are travelled.
     pub(crate) legs: Vec<Leg>,
@@ -190,7 +201,8 @@ impl<'a> JourneyBuilder<'a> {
     }
 
     /// [`Self::way_in`] with the cut of the way given (`None`: found now), and the cut it was made with returned, so that a caller that
-    /// makes the way again, with its geometry frozen, cuts it once (CK-478 rule 3).
+    /// makes the way again, with its geometry frozen, cuts it once (CK-478 rule 3). The way is trimmed in whole numbers (CK-494) unless
+    /// they cannot hold it, and then by the exact clipper.
     ///
     /// # Errors
     /// As [`Self::way_in`].
@@ -203,16 +215,121 @@ impl<'a> JourneyBuilder<'a> {
         geometry: bool,
         cut: Option<&Cut>,
     ) -> Result<(Journey, Cut), String> {
+        let trip = self.itinerary(routes, from, to, reversed)?;
+        self.way_cut_of(routes, &trip, from, to, geometry, cut)
+    }
+
+    /// [`Self::way_cut`] of the itinerary `trip`: by the whole numbers where they hold the way, else by the exact clipper.
+    pub(crate) fn way_cut_of(
+        &self,
+        routes: &Routes,
+        trip: &[TripLeg],
+        from: u64,
+        to: u64,
+        geometry: bool,
+        cut: Option<&Cut>,
+    ) -> Result<(Journey, Cut), String> {
+        let trimmer = self.trimmer();
+        Self::whole_or_exact(
+            trimmer.map(|trimmer| trimmer.way_cut(routes, trip, from, to, geometry, cut)),
+            || self.exact_way_cut(routes, trip, from, to, geometry, cut),
+        )
+    }
+
+    /// [`Self::way_cut_of`] with the circles the way is clipped by given (the visiting circles of its two places, which the tests of a
+    /// contact that no two cells make give by hand).
+    #[cfg(test)]
+    pub(crate) fn way_cut_in(
+        &self,
+        routes: &Routes,
+        trip: &[TripLeg],
+        circles: &Circles,
+        geometry: bool,
+        cut: Option<&Cut>,
+    ) -> Result<(Journey, Cut), String> {
+        Self::whole_or_exact(
+            self.trimmer()
+                .map(|trimmer| trimmer.way_cut_in(routes, trip, circles, geometry, cut)),
+            || self.exact_way_in(routes, trip, circles, geometry, cut),
+        )
+    }
+
+    /// The whole-number trimmer, where this builder has the tables it needs.
+    fn trimmer(&self) -> Option<whole_clip::WholeTrimmer<'_>> {
+        Some(whole_clip::WholeTrimmer {
+            scenario: self.scenario,
+            ways: self.planner.ways(),
+            rules: self.rules,
+            base: self.base,
+            states: self.states,
+            radius_m: self.radius_m,
+            tables: self.tables?,
+        })
+    }
+
+    /// The way the whole numbers made, where they hold it, else the way `exact` makes.
+    fn whole_or_exact(
+        whole: Option<Result<Option<(Journey, Cut)>, String>>,
+        exact: impl FnOnce() -> Result<(Journey, Cut), String>,
+    ) -> Result<(Journey, Cut), String> {
+        if let Some(done) = whole.transpose()?.flatten() {
+            return Ok(done);
+        }
+        exact()
+    }
+
+    /// The route of a way: the itinerary of the search that answers for it.
+    fn itinerary(
+        &self,
+        routes: &Routes,
+        from: u64,
+        to: u64,
+        reversed: bool,
+    ) -> Result<Vec<TripLeg>, String> {
+        // A forward search is from `from` and answers for `to`; a reverse search is into `to` and answers for `from`.
+        let asked = if reversed { from } else { to };
+        routes
+            .itinerary(self.scenario, self.planner.ways(), asked, self.rules)
+            .ok_or_else(|| "the places are not connected for this party".to_owned())
+    }
+
+    /// [`Self::way_cut`] by the exact clipper, which the whole-number trim is compared with (the tests') and which trims a way the whole
+    /// numbers do not hold.
+    #[cfg(test)]
+    pub(crate) fn way_cut_exact(
+        &self,
+        routes: &Routes,
+        from: u64,
+        to: u64,
+        reversed: bool,
+        geometry: bool,
+        cut: Option<&Cut>,
+    ) -> Result<(Journey, Cut), String> {
+        let trip = self.itinerary(routes, from, to, reversed)?;
+        self.exact_way_cut(routes, &trip, from, to, geometry, cut)
+    }
+
+    fn exact_way_cut(
+        &self,
+        routes: &Routes,
+        trip: &[TripLeg],
+        from: u64,
+        to: u64,
+        geometry: bool,
+        cut: Option<&Cut>,
+    ) -> Result<(Journey, Cut), String> {
+        let circles = self.circles(from, to)?;
+        self.exact_way_in(routes, trip, &circles, geometry, cut)
+    }
+
+    /// The visiting circles of the two places of a way: each one's centre, and its radius in fixed-point units at the row of the centre
+    /// it is measured from.
+    fn circles(&self, from: u64, to: u64) -> Result<Circles, String> {
         let n = self
             .scenario
             .network
             .as_ref()
             .ok_or("scenario has no network")?;
-        // A forward search is from `from` and answers for `to`; a reverse search is into `to` and answers for `from`.
-        let asked = if reversed { from } else { to };
-        let trip = routes
-            .itinerary(self.scenario, self.planner.ways(), asked, self.rules)
-            .ok_or("the places are not connected for this party")?;
         let node_point = |id: u64| {
             n.nodes
                 .iter()
@@ -234,12 +351,30 @@ impl<'a> JourneyBuilder<'a> {
                 i64::try_from(side).map_err(|_| "cell side too large")?,
             ))
         };
-        let (leave_radius, arrive_radius) = (radius(home_cell)?, radius(away_cell)?);
+        Ok(Circles {
+            home,
+            away,
+            leave: radius(home_cell)?,
+            arrive: radius(away_cell)?,
+        })
+    }
+
+    /// The exact clipper's way over `trip` between the visiting circles `circles`, and the cut it was made with.
+    fn exact_way_in(
+        &self,
+        routes: &Routes,
+        trip: &[TripLeg],
+        circles: &Circles,
+        geometry: bool,
+        cut: Option<&Cut>,
+    ) -> Result<(Journey, Cut), String> {
+        let (home, away) = (&circles.home, &circles.away);
+        let (leave_radius, arrive_radius) = (&circles.leave, &circles.arrive);
         let clipper = Clipper {
             scenario: self.scenario,
             ways: self.planner.ways(),
             routes,
-            trip: &trip,
+            trip,
             units_per_mm: self.units_per_mm()?,
             tables: self.tables,
             water: std::cell::RefCell::default(),
@@ -249,18 +384,18 @@ impl<'a> JourneyBuilder<'a> {
         } else {
             // A way is on land joined to its places (CK-489): it starts no later than where the route first leaves land and ends no
             // earlier than where the route last comes back to it, so that no crossing is cut off by the straight-line radius.
-            let crossings = crossing_bounds(&trip);
-            let start = match (clipper.first_outside(&home, &leave_radius), &crossings) {
+            let crossings = crossing_bounds(trip);
+            let start = match (clipper.first_outside(home, leave_radius), &crossings) {
                 (Ok(found), Some((first, _))) if first.before(&found) => first.clone(),
                 (Ok(found), _) => found,
                 (Err(problem), Some((first, _))) if problem == WITHIN_RADIUS => first.clone(),
                 (Err(problem), _) => return Err(problem),
             };
             let end = match &crossings {
-                None => clipper.first_inside(&away, &arrive_radius, &start)?,
+                None => clipper.first_inside(away, arrive_radius, &start)?,
                 // The route ends with its last crossing: the way ends where the route does.
-                Some((_, last)) if last.is_end_of(&trip) => last.clone(),
-                Some((_, last)) => clipper.first_inside(&away, &arrive_radius, last)?,
+                Some((_, last)) if last.is_end_of(trip) => last.clone(),
+                Some((_, last)) => clipper.first_inside(away, arrive_radius, last)?,
             };
             (start, end)
         };
@@ -576,7 +711,7 @@ fn adopt_neighbouring_modes(legs: &mut [Leg]) {
 }
 
 /// A point along the CK-402 legs: the leg and the distance along it in millimetres.
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 struct Along {
     leg: usize,
     along: BigRational,
@@ -637,7 +772,7 @@ fn crossing_bounds(trip: &[TripLeg]) -> Option<(Along, Along)> {
 /// Where a way is cut at the visiting radius of its two places (CK-478): the first point outside the radius of the first place and the
 /// first point inside the radius of the last, found once for a way whatever is then made of it (its legs, with the geometry frozen or
 /// not), so that a way that is evaluated and then frozen is cut once.
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Cut {
     start: Along,
     end: Along,
@@ -2066,3 +2201,7 @@ mod tests {
 #[cfg(test)]
 #[path = "expedition_route_crossing_tests.rs"]
 mod crossing_tests;
+
+#[cfg(test)]
+#[path = "expedition_route_whole_tests.rs"]
+mod whole_tests;

@@ -16,7 +16,7 @@ use super::swap_tests::{
 };
 use ck_sim::{Canonical, Reader};
 
-use super::fixtures::{dest_place, home_place, rules_with, world};
+use super::fixtures::{clipped_way, dest_place, home_place, rules_with, world};
 use super::*;
 
 /// A way of a whole number of hours at every pace, on land.
@@ -2417,4 +2417,75 @@ fn the_worst_wait_of_a_tidal_stretch_is_packed_as_supplies_and_wear_in_both_dire
             );
         }
     }
+}
+
+/// CK-494 rule 6, two boundaries in one trip (each turns by itself, so their effects add up), on the ways the two clippers make of a real
+/// round trip (`fixtures::clipped_way`: the application's tests hold that they are what the clippers make): the two directions of one pair
+/// of places of the shipped network, each cut so that the exact clipper's way takes a little over a whole number of hours and the
+/// whole-number clipper's way takes it or less (an hour for the way out and a day for the way back, the first movement at 11:00). The
+/// exact trip arrives at 12:00, trades at the next noon and is home at the noon after it: three noon meals. The whole-number trip arrives
+/// at 11:00, trades that noon and is home at 11:00 the next day: one meal. Each plan is what its own ways give, walked at their pace.
+#[test]
+fn two_boundaries_in_one_trip_turn_together_and_each_plan_counts_what_its_own_hours_give() {
+    let mut rules = rules_with(&[]);
+    rules
+        .expedition
+        .limit_hours
+        .insert("peasant".to_owned(), 10_000);
+    let (out_exact, out_whole) = (
+        clipped_way("meal_out", "exact"),
+        clipped_way("meal_out", "whole"),
+    );
+    let (back_exact, back_whole) = (
+        clipped_way("meal_back", "exact"),
+        clipped_way("meal_back", "whole"),
+    );
+    assert_eq!(
+        (out_exact.target, back_exact.target),
+        (1, 24),
+        "the boundaries the trip's times are set at"
+    );
+    assert_eq!(
+        out_exact.pace, back_exact.pace,
+        "the two directions of the trip are walked at one pace"
+    );
+    // The party is on foot, at the pace the ways were searched at (their hours are the hours of that pace).
+    rules.expedition.walking_pace_pm = out_exact.pace;
+    assert_eq!(
+        out_exact.nodes,
+        (back_exact.nodes.1, back_exact.nodes.0),
+        "the way back runs between the places of the way out, the other way"
+    );
+    let plan_of = |out: Vec<Leg>, back: Vec<Leg>| {
+        let home = home_place(&rules, "home", 40, 40);
+        let mut state = world(vec![home, dest_place(&rules, "dest", 100, 100)]);
+        let mut ways = Table::default().both("home", "dest", out, back);
+        // The look at 10:00 starts the trip, which moves from 11:00.
+        look(&rules, &mut state, &mut ways, at(10, 10));
+        the_job(&state, 0).cloned().expect("the trip is made")
+    };
+    let exact = plan_of(out_exact.legs, back_exact.legs);
+    let whole = plan_of(out_whole.legs, back_whole.legs);
+    // One noon meal of the trip's four people on foot, which the trip of an hour out and a day back (one meal) plans: the noons are
+    // what the plans differ by.
+    let meal = plan_of(vec![fixed(1)], vec![fixed(24)]).planned_food_kcal;
+    assert_eq!(
+        whole.planned_food_kcal, meal,
+        "one noon meal on the whole-number ways"
+    );
+    assert_eq!(
+        exact.planned_food_kcal,
+        &meal * ratio(3, 1),
+        "three noon meals on the exact ways"
+    );
+    // The same trips timed by whole hours that have the meals the spec counts: 1 and 49 hours are three.
+    assert_eq!(
+        plan_of(vec![fixed(1)], vec![fixed(49)]).planned_food_kcal,
+        exact.planned_food_kcal
+    );
+    assert_eq!(
+        plan_of(vec![fixed(1)], vec![fixed(48)]).planned_food_kcal,
+        &meal * ratio(2, 1),
+        "the noons are counted by the hours"
+    );
 }

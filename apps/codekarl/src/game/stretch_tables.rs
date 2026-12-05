@@ -80,6 +80,72 @@ fn along_step(a: (i128, i128), b: (i128, i128), left: i128, length: i128) -> Opt
     ))
 }
 
+/// A point of the map as exact fractions of whole numbers: `(x / d, y / d)` with `d` positive (CK-494). It is the very point
+/// [`along_step`] and the rational walk give, with no rounding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Fp {
+    pub(crate) x: i128,
+    pub(crate) y: i128,
+    pub(crate) d: i128,
+}
+
+impl Fp {
+    /// A point of whole map units.
+    pub(crate) const fn whole((x, y): (i128, i128)) -> Self {
+        Self { x, y, d: 1 }
+    }
+
+    /// The point in whole map units, rounded once, halves up (the rounding of a frozen path's points and of a way's arrival).
+    pub(crate) fn rounded(&self) -> Option<(i128, i128)> {
+        let half = |value: i128| -> Option<i128> {
+            Some(
+                value
+                    .checked_mul(2)?
+                    .checked_add(self.d)?
+                    .div_euclid(self.d.checked_mul(2)?),
+            )
+        };
+        Some((half(self.x)?, half(self.y)?))
+    }
+
+    /// The point a rational pair is, when its denominators fit.
+    pub(crate) fn of(point: &Point) -> Option<Self> {
+        let (dx, dy) = (
+            i128::try_from(point.0.denom()).ok()?,
+            i128::try_from(point.1.denom()).ok()?,
+        );
+        let g = {
+            let (mut a, mut b) = (dx, dy);
+            while b != 0 {
+                (a, b) = (b, a % b);
+            }
+            a
+        };
+        let d = (dx / g).checked_mul(dy)?;
+        Some(Self {
+            x: i128::try_from(point.0.numer()).ok()?.checked_mul(d / dx)?,
+            y: i128::try_from(point.1.numer()).ok()?.checked_mul(d / dy)?,
+            d,
+        })
+    }
+}
+
+/// [`along_step`] as a fraction of whole numbers.
+fn along_step_fp(a: (i128, i128), b: (i128, i128), left: i128, length: i128) -> Option<Fp> {
+    if length == 0 {
+        return Some(Fp::whole(a));
+    }
+    let numerator = |from: i128, to: i128| -> Option<i128> {
+        from.checked_mul(length)?
+            .checked_add((to - from).checked_mul(left)?)
+    };
+    Some(Fp {
+        x: numerator(a.0, b.0)?,
+        y: numerator(a.1, b.1)?,
+        d: length,
+    })
+}
+
 fn integer_point(point: &Point) -> Option<(i128, i128)> {
     if !point.0.is_integer() || !point.1.is_integer() {
         return None;
@@ -185,6 +251,35 @@ impl LandTable {
             }
         }
         self.position_rational(leg, distance_mm)
+    }
+
+    /// The point `distance_um` along a land leg of `length_um`, exactly, as a fraction of whole numbers: the point [`Self::position`]
+    /// gives (CK-494). `None` for a tidal stretch, a table with a step that has no legal length or one not of whole numbers.
+    pub(crate) fn position_fp(&self, length_um: i128, distance_um: i128) -> Option<Fp> {
+        if self.tidal {
+            return None;
+        }
+        let whole = self.whole.as_ref()?;
+        let distance = distance_um.clamp(0, length_um);
+        let step = whole.sums_um.partition_point(|sum| *sum < distance);
+        if step < whole.sums_um.len() {
+            let before = if step == 0 {
+                0
+            } else {
+                whole.sums_um[step - 1]
+            };
+            return along_step_fp(
+                whole.centres[step],
+                whole.centres[step + 1],
+                distance - before,
+                whole.steps_um[step],
+            );
+        }
+        if self.broken {
+            None
+        } else {
+            whole.centres.last().copied().map(Fp::whole)
+        }
     }
 
     /// The same point by the rational walk's own arithmetic over the table.
@@ -334,6 +429,46 @@ impl WaterTable {
         }
     }
 
+    /// The point `distance_um` along the leg, exactly, as a fraction of whole numbers: the point [`Self::position`] gives (CK-494), or
+    /// `None` when the table cannot place it as whole numbers.
+    pub(crate) fn position_fp(
+        &self,
+        scenario: &ck_map::Scenario,
+        routes: &Routes,
+        tables: &StretchTables,
+        length_um: i128,
+        distance_um: i128,
+    ) -> Option<Fp> {
+        let distance = distance_um.clamp(0, length_um);
+        let at = self.sums_um.partition_point(|sum| *sum < distance);
+        if at >= self.sums_um.len() {
+            return None;
+        }
+        let before = if at == 0 { 0 } else { self.sums_um[at - 1] };
+        let (left, step_length) = (distance - before, self.lengths_um[at]);
+        let step = routes.water_step(self.pieces[at])?;
+        match step {
+            WaterStep::Open { from, to } => {
+                let (a, b) = (centre(scenario, *from), centre(scenario, *to));
+                along_step_fp(integer_point(&a)?, integer_point(&b)?, left, step_length)
+            }
+            WaterStep::Reach { reach, downstream } => {
+                let done = if *downstream {
+                    left
+                } else {
+                    step_length - left
+                };
+                let point = tables
+                    .reach_line(scenario, *reach)?
+                    .position(u64::try_from(done / UM).ok()?)?;
+                Some(Fp::whole((i128::from(point.x), i128::from(point.y))))
+            }
+            _ => Fp::of(
+                &step.position(scenario, &proportion(&from_um(step_length), &from_um(left)))?,
+            ),
+        }
+    }
+
     /// The distances along the leg where its path bends, in whole micrometres, as `Routes::breakpoints` gives them for a water leg.
     pub(crate) fn breakpoints_um(
         &self,
@@ -371,6 +506,11 @@ impl WaterTable {
                 Some(Arc::from(at))
             })
             .clone()
+    }
+
+    /// The length of each piece of the leg, in whole micrometres.
+    pub(crate) fn lengths_um(&self) -> &[i128] {
+        &self.lengths_um
     }
 
     /// The cumulative lengths of the leg's pieces, in whole micrometres.
@@ -511,7 +651,11 @@ impl StretchTables {
     }
 
     /// The point of a joint, as `WaterStep::position` finds it: the end of the first usable reach that touches it.
-    fn joint_point(&self, scenario: &ck_map::Scenario, joint: usize) -> Option<(i128, i128)> {
+    pub(crate) fn joint_point(
+        &self,
+        scenario: &ck_map::Scenario,
+        joint: usize,
+    ) -> Option<(i128, i128)> {
         if let Some(found) = self.joints.lock().ok()?.get(&joint) {
             return *found;
         }
