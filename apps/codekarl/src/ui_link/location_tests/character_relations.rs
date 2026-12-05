@@ -38,7 +38,7 @@ REL = {
     passions = {
       {kind = "loyalty", strength = 8, target_kind = "house", key = "cenel_neogain", name = "C\u{E9}n\u{E9}l nE\u{F3}gain"},
       {kind = "love", strength = 5, target_kind = "place", key = "iona", name = "Iona"},
-      {kind = "hatred", strength = 6, target_kind = "culture", key = "food_days", name = ""},
+      {kind = "hatred", strength = 6, target_kind = "culture", key = "food_for_year", name = ""},
       {kind = "fear", strength = 3, target_kind = "religion", key = "building_land", name = ""},
       {kind = "love", strength = 2, target_kind = "culture", key = "no_such_term", name = ""},
     },
@@ -500,14 +500,14 @@ fn the_others_row_wraps_once_and_past_that_ends_in_a_chip_whose_tooltip_lists_th
 #[test]
 fn passion_targets_read_as_a_place_a_house_a_culture_term_a_religion_term_and_a_key_fallback() {
     let mut rig = relations_rig(&steps_after_open(&[
-        "announce_rel_texts('loyalty', 'C\\u{E9}n\\u{E9}l nE\\u{F3}gain', 'love', 'Iona', 'hatred', 'food days', 'fear', 'building land', 'no_such_term')",
+        "announce_rel_texts('loyalty', 'C\\u{E9}n\\u{E9}l nE\\u{F3}gain', 'love', 'Iona', 'hatred', 'food for the year', 'fear', 'building land', 'no_such_term')",
     ]));
     open_relations(&mut rig, 1);
     // The house by its name, the place by its name, a culture and a religion by the title of their glossary terms (the fixture's keys name two
     // terms the game glossary has), and a key no term names as the key itself.
     assert_eq!(
         note_line(&rig, "rel_texts "),
-        "rel_texts loyalty=true C\u{E9}n\u{E9}l nE\u{F3}gain=true love=true Iona=true hatred=true food days=true fear=true building land=true no_such_term=true"
+        "rel_texts loyalty=true C\u{E9}n\u{E9}l nE\u{F3}gain=true love=true Iona=true hatred=true food for the year=true fear=true building land=true no_such_term=true"
     );
 }
 

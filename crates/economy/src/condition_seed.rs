@@ -75,6 +75,39 @@ pub fn seed_environmental(
     Some(())
 }
 
+/// Add initially well scurvy and unmarked pelvis rows to anonymous home cells.
+/// These independent rows travel with the person through the condition machinery.
+pub fn seed_food_conditions(
+    anonymous: &[Population],
+    conditions: &mut [ConditionStates],
+) -> Option<()> {
+    if anonymous.len() != conditions.len() {
+        return None;
+    }
+    let mut next = conditions.to_vec();
+    for (pop, state) in anonymous.iter().zip(&mut next) {
+        let counts = std::array::from_fn(|index| {
+            let stage = [
+                Stage::Infant,
+                Stage::Child,
+                Stage::Adult,
+                Stage::Disabled,
+                Stage::Elder,
+            ][index / 2];
+            let sex = if index % 2 == 0 { Sex::Man } else { Sex::Woman };
+            vec![pop.cell_count(sex, stage), 0]
+        });
+        if !state.insert_condition("scurvy".into(), counts.clone())
+            || !state.insert_condition("rickets".into(), counts.clone())
+            || !state.insert_condition("pelvis_mark".into(), counts)
+        {
+            return None;
+        }
+    }
+    conditions.clone_from_slice(&next);
+    Some(())
+}
+
 /// Seed PKU and childhood marks across a place's anonymous cells.
 /// Alleles are per pop in parts per billion. The caller draws both values from
 /// the opening disease stream and applies the resulting marks to the census.

@@ -125,7 +125,7 @@ fn ledger_rows_use_revision_order_colours_columns_unicode_clipping_and_select_th
         "{initial}"
     );
     assert!(
-        initial.contains("Rowan@1:left:-,120@257:right:-,215d@291:right:-"),
+        initial.contains("Rowan@1:left:-,120@257:right:-,—@291:right:-"),
         "{initial}"
     );
     assert!(
@@ -357,7 +357,15 @@ fn real_ledger_hover_uses_the_drawn_row_cell_after_scroll_and_resize() {
         notes(&rig)
     );
 
-    hover_food_cell_after_delay(&mut rig, (origin_x + width - 20.0, origin_y + 39.0));
+    let food_center = notes(&rig)
+        .into_iter()
+        .find_map(|line| line.strip_prefix("ledger_food_center ").map(str::to_owned))
+        .expect("the rendered food cell");
+    let coordinates: Vec<f64> = food_center
+        .split_whitespace()
+        .map(|value| value.parse().unwrap())
+        .collect();
+    hover_food_cell_after_delay(&mut rig, (coordinates[0], coordinates[1]));
 
     rig.feed(&[scroll_lines(people_point.0, people_point.1, -1)]);
     // Let the changed scroll position publish its new row hit regions before asking the same screen point again.
@@ -417,8 +425,8 @@ fn assert_ledger_heading_and_place_tooltips(rig: &Rig) {
     assert!(
         captured
             .iter()
-            .any(|line| line.starts_with("tooltip heading_food title=food days|")),
-        "the ledger food heading opens the food-days explanation: {captured:?}"
+            .any(|line| line.starts_with("tooltip heading_food title=food for the year|")),
+        "the ledger food heading opens the food-for-the-year explanation: {captured:?}"
     );
     assert!(
         captured
@@ -427,9 +435,9 @@ fn assert_ledger_heading_and_place_tooltips(rig: &Rig) {
         "the place-name cell opens that place's location content: {captured:?}"
     );
     assert!(
-        captured
-            .iter()
-            .any(|line| line.starts_with("tooltip place_food peasant Ulaid 215 days part=3")),
+        captured.iter().any(|line| line.starts_with(
+            "tooltip place_food title=food for the year|Food balance is not available yet. part=3"
+        )),
         "the place food cell opens the food breakdown with cell part 3: {captured:?}"
     );
 }
@@ -462,10 +470,8 @@ fn hover_food_cell_after_delay(rig: &mut Rig, point: (f64, f64)) {
     }
     let opened = notes(rig);
     assert!(
-        opened
-            .iter()
-            .any(|line| line.starts_with("source ")
-                && line.contains("peasant Ulaid 215 days part=3")),
+        opened.iter().any(|line| line.starts_with("source ")
+            && line.contains("Food balance is not available yet. part=3")),
         "after the restarted delay, the real food-cell hover opens place_food: {opened:?}"
     );
     assert!(

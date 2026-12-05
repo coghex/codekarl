@@ -4,7 +4,7 @@ use crate::{
     DataError, PlaceState, Rules, births,
     deaths::DeathPlans,
     missing_data,
-    population::{Population, Sex, Stage},
+    population::{Population, Sex},
 };
 use num_bigint::BigInt;
 use num_rational::BigRational;
@@ -39,6 +39,10 @@ pub fn hour(rules: &Rules, place: &mut PlaceState, named: &[Population]) -> Resu
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "The delivery step keeps maternal selection and all outcomes together."
+)]
 pub(crate) fn hour_in_place(
     rules: &Rules,
     place: &mut PlaceState,
@@ -67,15 +71,36 @@ pub(crate) fn hour_in_place(
             if !plan.take_delivery(eligible > 0) {
                 break;
             }
+            let stage = plan
+                .maternal_stage(home.women.adults, home.women.disabled)
+                .ok_or_else(fail)?;
+            let cell = DeathPlans::index(Sex::Woman, stage);
+            let mark_counts = pop.condition_states.as_ref().and_then(|conditions| {
+                let pos = conditions
+                    .ids()
+                    .binary_search_by(|id| id.as_str().cmp("pelvis_mark"))
+                    .ok()?;
+                let row = conditions.cell(cell)?.states().nth(pos)?;
+                (row.len() == 2).then_some([row[0], row[1]])
+            });
+            let marked = if let Some([unmarked, marked]) = mark_counts {
+                plan.maternal_mark(unmarked, marked).ok_or_else(fail)?
+            } else {
+                false
+            };
             let babies = plan.multiplicity();
-            let weight =
-                pop.cell_weights.cells[DeathPlans::index(Sex::Woman, Stage::Adult)].value();
-            // Population weight can fall below zero. The hunger curve is already at its maximum there.
-            let hunger = births::stillbirth_hunger(&BigRational::new(
-                BigInt::from(weight.max(0)),
-                1000.into(),
-            ))
-            .ok_or_else(fail)?;
+            let weight = pop.cell_weights.cells[DeathPlans::index(Sex::Woman, stage)]
+                .exact_value()
+                .max(BigRational::from_integer(0.into()));
+            let hunger =
+                births::stillbirth_hunger(&(weight / BigInt::from(1000))).ok_or_else(fail)?;
+            let (maternal_factor, stillbirth_factor, iodine_chance) =
+                crate::food_energy::delivery_effects(
+                    &rules.food_energy,
+                    &pop.consumption.nutrients[cell],
+                    marked,
+                )
+                .ok_or_else(fail)?;
             for _ in 0..babies {
                 let sex = plan.baby_sex();
                 let mut affected = BTreeSet::new();
@@ -92,18 +117,25 @@ pub(crate) fn hour_in_place(
                     }
                 }
                 let defect = plan.birth_defect(&hunger).ok_or_else(fail)?;
-                if plan.stillborn(babies, &hunger).ok_or_else(fail)? {
+                let iodine_defect = plan.iodine_defect(&iodine_chance).ok_or_else(fail)?;
+                let defect = defect || iodine_defect;
+                if plan
+                    .stillborn(babies, &(&hunger * &stillbirth_factor))
+                    .ok_or_else(fail)?
+                {
                     if !births::commit_stillbirth(&mut next.pops[index], sex) {
                         return Err(fail());
                     }
-                } else if !births::commit_newborn(&mut *next, index, sex, defect, &affected) {
+                } else if !births::commit_newborn_with_mother(
+                    &mut *next, index, sex, defect, &affected, stage,
+                ) {
                     return Err(fail());
                 }
             }
-            if plan.mother_dies(babies).ok_or_else(fail)? {
-                let stage = plan
-                    .maternal_stage(home.women.adults, home.women.disabled)
-                    .ok_or_else(fail)?;
+            if plan
+                .mother_dies_with_factor(babies, &maternal_factor)
+                .ok_or_else(fail)?
+            {
                 crate::place_deaths::remove(
                     rules,
                     &mut *next,
@@ -111,7 +143,12 @@ pub(crate) fn hour_in_place(
                     census,
                     Sex::Woman,
                     stage,
-                    None,
+                    mark_counts.map(|_| {
+                        crate::place_deaths::CausePool::Condition(
+                            "pelvis_mark",
+                            usize::from(marked),
+                        )
+                    }),
                 )?;
                 let pop = &mut next.pops[index];
                 if !pop.demography.death("childbirth", Sex::Woman) {

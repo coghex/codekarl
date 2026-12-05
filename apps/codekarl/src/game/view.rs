@@ -85,8 +85,8 @@ pub(crate) struct PopView {
     pub(crate) jobs: Vec<(String, String, u64)>,
     /// Workers with no place.
     pub(crate) unemployed: u64,
-    /// Whole days of food held (the store and the storehouse accounts) at a full daily need.
-    pub(crate) food_days: u64,
+    /// Food and nutrition measurements at the most recent noon.
+    pub(crate) food_energy: FoodEnergyView,
     /// Foods held by this pop, apportioned by their share of daily hunger.
     pub(crate) food: Vec<FoodView>,
     /// The three needs, in ‰.
@@ -106,6 +106,43 @@ pub(crate) struct PopView {
     pub(crate) makeshift_housing: u64,
     /// Crowding in per-mille, absent for an empty pop.
     pub(crate) crowding_pm: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FoodEnergyView {
+    pub(crate) sustainability_pm: Option<u64>,
+    pub(crate) eaten_kcal: u64,
+    pub(crate) burn_kcal: u64,
+    pub(crate) protein_pm: u16,
+    pub(crate) nutrients_pm: [u16; 5],
+    pub(crate) necessity_parts_pm: [u16; 4],
+    pub(crate) necessity_weights_pm: [u16; 4],
+    pub(crate) nicety_parts_pm: [u16; 2],
+    pub(crate) status_thresholds_pm: [u16; 9],
+    pub(crate) nutrient_thresholds_pm: [u16; 5],
+    pub(crate) cold_pm: Option<u64>,
+    pub(crate) adult_weight_pm: Option<u64>,
+    pub(crate) year: Vec<(u16, u8, u64)>,
+}
+
+impl Default for FoodEnergyView {
+    fn default() -> Self {
+        Self {
+            sustainability_pm: None,
+            eaten_kcal: 0,
+            burn_kcal: 0,
+            protein_pm: 0,
+            nutrients_pm: [1000; 5],
+            necessity_parts_pm: [0; 4],
+            necessity_weights_pm: [500, 100, 150, 250],
+            nicety_parts_pm: [0; 2],
+            status_thresholds_pm: [900, 600, 1100, 20, 100, 500, 850, 500, 250],
+            nutrient_thresholds_pm: [300, 400, 500, 500, 400],
+            cold_pm: None,
+            adult_weight_pm: None,
+            year: Vec::new(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -171,8 +208,10 @@ pub(crate) struct PlaceView {
     pub(crate) wind: Option<(i64, String)>,
     pub(crate) workers: u64,
     pub(crate) dependents: u64,
-    /// Whole days of food, the place's pops together.
-    pub(crate) food_days: u64,
+    /// Food for the year across household burns, in per-mille.
+    pub(crate) sustainability_pm: Option<u64>,
+    pub(crate) food_year: Vec<(u16, u8, u64)>,
+    pub(crate) food_status_thresholds_pm: [u16; 9],
     pub(crate) storage_used_ml: u64,
     pub(crate) storage_capacity_ml: u64,
     pub(crate) prices: Vec<PriceView>,
@@ -321,38 +360,6 @@ fn size_of(pop: &PopState) -> u64 {
     pop.workers.saturating_add(pop.dependents)
 }
 
-/// Food held, in hundredths of a person-day: the pop's own store and its account at every storehouse.
-pub(super) fn food_centi(rules: &Rules, place: &PlaceState, pop_index: usize) -> u64 {
-    let held = |stock: &[u64]| {
-        rules
-            .goods
-            .iter()
-            .zip(stock)
-            .fold(0_u64, |sum, (good, units)| {
-                sum.saturating_add(units.saturating_mul(u64::from(good.hunger_centi)))
-            })
-    };
-    let pop = &place.pops[pop_index];
-    let pantry = pop
-        .consumption
-        .pantry_hunger_centi
-        .iter()
-        .copied()
-        .fold(0_u64, u64::saturating_add);
-    let own = held(&pop.stock).saturating_add(pantry);
-    place
-        .buildings
-        .iter()
-        .filter_map(|building| building.storehouse_accounts.as_ref())
-        .filter_map(|accounts| accounts.pops.get(pop_index))
-        .fold(own, |sum, account| sum.saturating_add(held(account)))
-}
-
-/// Whole days of full eating that `centi` hundredths of a person-day feed `size` people; no people eat for no days.
-pub(super) fn days_of(centi: u64, size: u64) -> u64 {
-    centi.checked_div(size.saturating_mul(100)).unwrap_or(0)
-}
-
 fn volume_ml(rules: &Rules, stock: &[u64]) -> u64 {
     rules
         .goods
@@ -392,6 +399,7 @@ fn pop_view(
     index: usize,
     housing: Option<&ck_economy::PopHousing>,
     named: Option<&ck_economy::population::Population>,
+    date: Date,
 ) -> PopView {
     let pop = &place.pops[index];
     let employed = place
@@ -449,7 +457,7 @@ fn pop_view(
         employed,
         jobs,
         unemployed,
-        food_days: days_of(food_centi(rules, place, index), size_of(pop)),
+        food_energy: food_energy_view(rules, place, index, date),
         food: food_view(rules, pop),
         necessities: u64::from(pop.consumption.necessities_pm),
         niceties: u64::from(pop.consumption.niceties_pm),
@@ -462,6 +470,85 @@ fn pop_view(
         basic_housing: housing.map_or(0, |housing| housing.basic),
         makeshift_housing: housing.map_or(0, |housing| housing.makeshift),
         crowding_pm: housing.and_then(|housing| housing.crowding_pm),
+    }
+}
+
+fn food_energy_view(rules: &Rules, place: &PlaceState, index: usize, date: Date) -> FoodEnergyView {
+    use ck_economy::population::{Sex, Stage};
+    use num_bigint::BigInt;
+    let pop = &place.pops[index];
+    let c = &pop.consumption;
+    let whole =
+        |value: &num_rational::BigRational| u64::try_from(value.to_integer()).unwrap_or(u64::MAX);
+    let sustainability_pm = c
+        .sustainability
+        .as_ref()
+        .map(|value| whole(&(value * BigInt::from(1000))));
+    let mut nutrients_pm = [1000_u16; 5];
+    for stage in [
+        Stage::Infant,
+        Stage::Child,
+        Stage::Adult,
+        Stage::Disabled,
+        Stage::Elder,
+    ] {
+        for sex in [Sex::Man, Sex::Woman] {
+            if pop.cells.cell_count(sex, stage) == 0 {
+                continue;
+            }
+            let index = ck_economy::deaths::DeathPlans::index(sex, stage);
+            for (result, value) in nutrients_pm.iter_mut().zip(&c.nutrients[index].values) {
+                *result = (*result).min(u16::try_from(value.to_integer()).unwrap_or(1000));
+            }
+        }
+    }
+    let cold_pm = pop.cold_state.icon_completed.as_ref().and_then(|pair| {
+        if pair[1] == num_rational::BigRational::from_integer(0.into()) {
+            None
+        } else {
+            Some(whole(&(&pair[0] * BigInt::from(1000) / &pair[1])))
+        }
+    });
+    let adult_weight_pm = [Stage::Adult, Stage::Disabled]
+        .into_iter()
+        .flat_map(|stage| {
+            [Sex::Man, Sex::Woman]
+                .into_iter()
+                .map(move |sex| (stage, sex))
+        })
+        .filter(|&(stage, sex)| pop.cells.cell_count(sex, stage) > 0)
+        .map(|(stage, sex)| {
+            u64::try_from(
+                pop.cell_weights.cells[ck_economy::deaths::DeathPlans::index(sex, stage)].value()
+                    / 1000,
+            )
+            .unwrap_or(0)
+        })
+        .min();
+    FoodEnergyView {
+        sustainability_pm,
+        eaten_kcal: whole(&c.last_food_eaten),
+        burn_kcal: whole(&c.last_food_burn),
+        protein_pm: c.protein_pm,
+        nutrients_pm,
+        necessity_parts_pm: c.necessity_parts_pm,
+        necessity_weights_pm: rules.food_energy.necessities_weights_pm,
+        nicety_parts_pm: c.nicety_parts_pm,
+        status_thresholds_pm: rules.food_energy.status_thresholds_pm,
+        nutrient_thresholds_pm: [
+            rules.food_energy.scurvy_status_pm[2],
+            rules.food_energy.vulnerability_threshold_pm[0],
+            rules.food_energy.anaemia_threshold_pm,
+            rules.food_energy.iodine_threshold_pm,
+            rules.food_energy.rickets_threshold_pm,
+        ],
+        cold_pm,
+        adult_weight_pm,
+        year: ck_economy::food_energy::year_projection(rules, place, index, date)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(year, month, score)| (year, month, whole(&(score * BigInt::from(1000)))))
+            .collect(),
     }
 }
 
@@ -588,27 +675,28 @@ fn food_view(rules: &Rules, pop: &PopState) -> Vec<FoodView> {
         .goods
         .iter()
         .zip(&pop.stock)
-        .filter_map(|(good, units)| {
-            (*units > 0 && good.hunger_centi > 0).then_some((
-                good,
-                *units,
-                u128::from(good.hunger_centi) * u128::from(*units),
-            ))
+        .enumerate()
+        .filter_map(|(index, (good, &units))| {
+            let pantry = pop.consumption.pantry_kcal.get(index).copied().unwrap_or(0);
+            let kcal = u128::from(good.kcal)
+                .saturating_mul(u128::from(units))
+                .saturating_add(u128::from(pantry));
+            (kcal > 0).then_some((good, units, kcal))
         })
         .collect::<Vec<_>>();
     let total = eligible
         .iter()
-        .fold(0_u128, |sum, (_, _, hunger)| sum.saturating_add(*hunger));
+        .fold(0_u128, |sum, (_, _, kcal)| sum.saturating_add(*kcal));
     if total == 0 {
         return Vec::new();
     }
     eligible
         .into_iter()
-        .map(|(good, units, hunger)| FoodView {
+        .map(|(good, units, kcal)| FoodView {
             good: good.id.clone(),
             units,
             unit: good.unit.clone(),
-            share_pm: u64::try_from(hunger * 1000 / total).unwrap_or(u64::MAX),
+            share_pm: u64::try_from(kcal * 1000 / total).unwrap_or(u64::MAX),
         })
         .collect()
 }
@@ -623,7 +711,7 @@ fn building_capacity_ml(rules: &Rules, building: &BuildingState) -> u64 {
 }
 
 /// A building's projected annual crop, fish and milk food at full staffing,
-/// in hundredths of a person-day.
+/// in kcal.
 fn projected_yield(
     rules: &Rules,
     building: &BuildingState,
@@ -677,7 +765,7 @@ fn projected_yield(
             };
             let units = u128::from(*annual) * u128::from(suitability) * fertility
                 / (1000 * fertility_reference);
-            total = total.saturating_add(units * u128::from(good.hunger_centi));
+            total = total.saturating_add(units * u128::from(good.kcal));
         }
     }
     total = total.saturating_add(u128::from(
@@ -874,6 +962,7 @@ fn place_view(
                 index,
                 housing.as_ref().and_then(|fill| fill.pops.get(index)),
                 named.and_then(|rows| rows.get(index)),
+                date,
             )
         })
         .collect();
@@ -902,9 +991,6 @@ fn place_view(
         .pops
         .iter()
         .fold(0_u64, |sum, pop| sum.saturating_add(pop.dependents));
-    let food = (0..place.pops.len()).fold(0_u64, |sum, index| {
-        sum.saturating_add(food_centi(rules, place, index))
-    });
     let pops_used = place.pops.iter().fold(0_u64, |sum, pop| {
         sum.saturating_add(volume_ml(rules, &pop.stock))
     });
@@ -973,13 +1059,62 @@ fn place_view(
     } else {
         LastMonthView::default()
     };
+    let (available, burn) = place
+        .pops
+        .iter()
+        .filter_map(|pop| {
+            pop.consumption.sustainability.as_ref().map(|s| {
+                (
+                    s * &pop.consumption.last_food_burn,
+                    pop.consumption.last_food_burn.clone(),
+                )
+            })
+        })
+        .fold(
+            (
+                num_rational::BigRational::from_integer(0.into()),
+                num_rational::BigRational::from_integer(0.into()),
+            ),
+            |(a, b), (x, y)| (a + x, b + y),
+        );
+    let sustainability_pm = if burn == num_rational::BigRational::from_integer(0.into()) {
+        None
+    } else {
+        Some(
+            u64::try_from((available * num_bigint::BigInt::from(1000) / burn).to_integer())
+                .unwrap_or(u64::MAX),
+        )
+    };
+    let mut food_year = Vec::new();
+    for index in 0..12 {
+        let mut weighted = 0_u128;
+        let mut total = 0_u128;
+        let mut date = None;
+        for pop in &pops {
+            if let Some(&(year, month, score)) = pop.food_energy.year.get(index) {
+                let weight = u128::from(pop.food_energy.burn_kcal);
+                weighted = weighted.saturating_add(u128::from(score).saturating_mul(weight));
+                total = total.saturating_add(weight);
+                date = Some((year, month));
+            }
+        }
+        if let (Some((year, month)), true) = (date, total > 0) {
+            food_year.push((
+                year,
+                month,
+                u64::try_from(weighted / total).unwrap_or(u64::MAX),
+            ));
+        }
+    }
     PlaceView {
         id: place.id.clone(),
         temperature: None,
         wind: None,
         workers,
         dependents,
-        food_days: days_of(food, workers.saturating_add(dependents)),
+        sustainability_pm,
+        food_year,
+        food_status_thresholds_pm: rules.food_energy.status_thresholds_pm,
         storage_used_ml: pops_used.saturating_add(buildings_used),
         storage_capacity_ml: capacity,
         prices,
@@ -1135,7 +1270,7 @@ mod tests {
                 ],
                 stock,
                 consumption: PopConsumption {
-                    pantry_hunger_centi: vec![0; goods],
+                    pantry_kcal: vec![0; goods],
                     ticking_carries: vec![0; goods],
                     necessities_pm: 700,
                     niceties_pm: 350,
@@ -1423,7 +1558,7 @@ mod tests {
     }
 
     #[test]
-    fn pop_food_lists_only_hunger_goods_with_their_floor_share() {
+    fn pop_food_lists_only_kcal_goods_with_their_floor_share() {
         let rules = shipped_rules();
         let mut place = fixture(&rules);
         let oats = index_of(&rules, "oats");
@@ -1441,13 +1576,13 @@ mod tests {
                     good: "oats".to_owned(),
                     units: 300,
                     unit: "bushel".to_owned(),
-                    share_pm: 658
+                    share_pm: 643
                 },
                 FoodView {
                     good: "barley".to_owned(),
                     units: 100,
                     unit: "bushel".to_owned(),
-                    share_pm: 341
+                    share_pm: 356
                 },
             ]
         );
@@ -1562,7 +1697,7 @@ mod tests {
         dying.pops[0].dependents = 0;
         dying.pops[0].employment.clear();
         dying.pops[0].stock.fill(0);
-        dying.pops[0].consumption.pantry_hunger_centi.fill(0);
+        dying.pops[0].consumption.pantry_kcal.fill(0);
         dying.pops[0].consumption.ticking_carries.fill(0);
         dying.counters.last.losses = 99;
         dying.counters.current.losses = 6;
@@ -1581,7 +1716,7 @@ mod tests {
         source.pops[0].dependents = 0;
         source.pops[0].employment.clear();
         source.pops[0].stock.fill(0);
-        source.pops[0].consumption.pantry_hunger_centi.fill(0);
+        source.pops[0].consumption.pantry_kcal.fill(0);
         source.pops[0].consumption.ticking_carries.fill(0);
 
         let mut destination = fixture(&rules);
@@ -2116,8 +2251,7 @@ mod tests {
         );
         let place = view.place("fixture").expect("the place is in the view");
         assert_eq!((place.workers, place.dependents), (80, 40));
-        // Food: 1,000 oats and 5 more in the pop's storehouse account, 1,800 hundredths each, for 120 people at 100 a day.
-        assert_eq!(place.food_days, (1_005 * 1_800) / (120 * 100));
+        assert_eq!(place.sustainability_pm, None, "no noon has been recorded");
         // Storage: oats, ale and barley by volume; the pop's 720 L a head, a farm's 100 L per standing job place, one storehouse level.
         let volume = |good: &str, units: u64| rules.goods[index_of(&rules, good)].volume_ml * units;
         assert_eq!(
@@ -2153,7 +2287,7 @@ mod tests {
         );
         // Owning adds no employment; the farm has 25 workers in its job.
         assert_eq!((pop.employed, pop.unemployed), (25, 55));
-        assert_eq!(pop.food_days, place.food_days);
+        assert_eq!(pop.food_energy.sustainability_pm, None);
         assert_eq!(
             (
                 pop.necessities,
@@ -2408,8 +2542,12 @@ mod tests {
         assert_eq!(view.places.len(), 2);
         let fixture = view.place("fixture").unwrap();
         assert_eq!(
-            (fixture.workers, fixture.dependents, fixture.food_days),
-            (0, 0, 0)
+            (
+                fixture.workers,
+                fixture.dependents,
+                fixture.sustainability_pm
+            ),
+            (0, 0, None)
         );
         assert_eq!(fixture.storage_capacity_ml, 0);
         assert!(fixture.pops.is_empty() && fixture.buildings.is_empty());
@@ -2605,7 +2743,7 @@ mod tests {
     #[test]
     fn a_places_projected_yield_is_its_crops_and_fish_a_year_at_the_lands_suitability() {
         let rules = shipped_rules();
-        let hunger = |good: &str| u64::from(rules.goods[index_of(&rules, good)].hunger_centi);
+        let hunger = |good: &str| rules.goods[index_of(&rules, good)].kcal;
         // Herds produce no milk without a milking method.
         let dairy_only = 0;
         assert_eq!(yield_with(&rules, |_| {}), dairy_only);
@@ -2630,7 +2768,7 @@ mod tests {
     fn projected_farming_yield_includes_fertility_with_one_floor_per_good_and_method() {
         let mut rules = shipped_rules();
         rules.fertility_reference_pm = 550;
-        let oats_hunger = u64::from(rules.goods[index_of(&rules, "oats")].hunger_centi);
+        let oats_hunger = rules.goods[index_of(&rules, "oats")].kcal;
         let farm_rule = rules
             .buildings
             .iter_mut()
@@ -2775,7 +2913,7 @@ mod tests {
         let base = yield_with(&rules, |_| {});
         for meat in ["beef", "pork", "mutton"] {
             assert!(
-                rules.goods[index_of(&rules, meat)].hunger_centi > 0,
+                rules.goods[index_of(&rules, meat)].kcal > 0,
                 "{meat} is food"
             );
             // A method's output of the meat at any suitability adds nothing.

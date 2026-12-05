@@ -11,6 +11,7 @@ pub struct ConditionStates {
     ids: Vec<String>,
     cells: [Memberships; 10],
     onset_carries: Vec<[crate::disease::FlowCarry; 10]>,
+    recovery_carries: Vec<[crate::disease::FlowCarry; 10]>,
 }
 
 impl ConditionStates {
@@ -37,10 +38,15 @@ impl ConditionStates {
             .iter()
             .map(|_| std::array::from_fn(|_| crate::disease::FlowCarry::default()))
             .collect();
+        let recovery_carries = ids
+            .iter()
+            .map(|_| std::array::from_fn(|_| crate::disease::FlowCarry::default()))
+            .collect();
         Some(Self {
             ids,
             cells,
             onset_carries,
+            recovery_carries,
         })
     }
 
@@ -80,6 +86,10 @@ impl ConditionStates {
                 return false;
             }
         }
+        next.recovery_carries.insert(
+            index,
+            std::array::from_fn(|_| crate::disease::FlowCarry::default()),
+        );
         next.ids.insert(index, id);
         next.onset_carries.insert(
             index,
@@ -113,6 +123,79 @@ impl ConditionStates {
         states.get(to)?;
         let moved = next
             .onset_carries
+            .get_mut(index)?
+            .get_mut(cell)?
+            .take(expected, source)?;
+        if !next.cells.get_mut(cell)?.transition(index, from, to, moved) {
+            return None;
+        }
+        *self = next;
+        Some(moved)
+    }
+
+    /// Onset that also fixes another independent condition on the selected people.
+    pub fn onset_with_mark(
+        &mut self,
+        cell: usize,
+        id: &str,
+        mark: &str,
+        expected: &num_rational::BigRational,
+    ) -> Option<u64> {
+        let index = self
+            .ids
+            .binary_search_by(|name| name.as_str().cmp(id))
+            .ok()?;
+        let mark_index = self
+            .ids
+            .binary_search_by(|name| name.as_str().cmp(mark))
+            .ok()?;
+        if index == mark_index {
+            return None;
+        }
+        let mut next = self.clone();
+        let row = next.cells.get(cell)?.states().nth(index)?;
+        let source = *row.first()?;
+        row.get(1)?;
+        next.cells.get(cell)?.states().nth(mark_index)?.get(1)?;
+        let moved = next
+            .onset_carries
+            .get_mut(index)?
+            .get_mut(cell)?
+            .take(expected, source)?;
+        for _ in 0..moved {
+            let mut states = next.take_restricted(cell, id, &[0])?;
+            states[index] = 1;
+            states[mark_index] = 1;
+            if !next.put(cell, &states) {
+                return None;
+            }
+        }
+        *self = next;
+        Some(moved)
+    }
+
+    /// Recover members with a carry independent of the condition's onset carry.
+    pub fn recover(
+        &mut self,
+        cell: usize,
+        id: &str,
+        from: usize,
+        to: usize,
+        expected: &num_rational::BigRational,
+    ) -> Option<u64> {
+        if from == to {
+            return None;
+        }
+        let index = self
+            .ids
+            .binary_search_by(|name| name.as_str().cmp(id))
+            .ok()?;
+        let mut next = self.clone();
+        let states = next.cells.get(cell)?.states().nth(index)?;
+        let source = *states.get(from)?;
+        states.get(to)?;
+        let moved = next
+            .recovery_carries
             .get_mut(index)?
             .get_mut(cell)?
             .take(expected, source)?;
@@ -208,6 +291,11 @@ impl Canonical for ConditionStates {
                 carry.encode(out)?;
             }
         }
+        for condition in &self.recovery_carries {
+            for carry in condition {
+                carry.encode(out)?;
+            }
+        }
         Ok(())
     }
 
@@ -230,6 +318,11 @@ impl Canonical for ConditionStates {
                 *carry = crate::disease::FlowCarry::decode(input)?;
             }
         }
+        for condition in &mut result.recovery_carries {
+            for carry in condition {
+                *carry = crate::disease::FlowCarry::decode(input)?;
+            }
+        }
         Ok(result)
     }
 }
@@ -237,6 +330,33 @@ impl Canonical for ConditionStates {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn onset_and_recovery_keep_independent_carries_through_save() {
+        let mut cells = std::array::from_fn(|_| Memberships::new(0, vec![vec![0, 0]]).unwrap());
+        cells[0] = Memberships::new(2, vec![vec![1, 1]]).unwrap();
+        let mut state = ConditionStates::new(vec!["scurvy".into()], cells).unwrap();
+        let fraction = |a: i32, b: i32| num_rational::BigRational::new(a.into(), b.into());
+        assert_eq!(
+            state.onset(0, "scurvy", 0, 1, &fraction(3_i32, 4_i32)),
+            Some(0)
+        );
+        assert_eq!(
+            state.recover(0, "scurvy", 1, 0, &fraction(1_i32, 2_i32)),
+            Some(0)
+        );
+        let mut bytes = Vec::new();
+        state.encode(&mut bytes).unwrap();
+        state = ConditionStates::decode(&mut Reader::new(&bytes)).unwrap();
+        assert_eq!(
+            state.onset(0, "scurvy", 0, 1, &fraction(1_i32, 4_i32)),
+            Some(1)
+        );
+        assert_eq!(
+            state.recover(0, "scurvy", 1, 0, &fraction(1_i32, 2_i32)),
+            Some(1)
+        );
+    }
 
     #[test]
     fn movement_transfers_joint_and_independent_states_atomically() {

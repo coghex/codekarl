@@ -97,7 +97,7 @@ local function checked_items(who, items)
           or (bar.value ~= nil and (not finite(bar.value) or bar.value < -1 or bar.value > 1)) then
           error(who .. ": item " .. index .. " bar needs whole x >= 0, whole width >= 3 and a value from -1 to 1 or nil", 3)
         end
-        if bar.mode ~= nil and bar.mode ~= "capacity" and bar.mode ~= "rule" then error(who .. ": invalid bar mode", 3) end
+        if bar.mode ~= nil and bar.mode ~= "capacity" and bar.mode ~= "year" and bar.mode ~= "rule" then error(who .. ": invalid bar mode", 3) end
         checked.bar = {x = bar.x, width = bar.width, value = bar.value, mode = bar.mode, colour = bar.colour}
       end
       if item.stripe ~= nil and type(item.stripe) ~= "string" then
@@ -339,7 +339,7 @@ local function set_bar(self, row_view, row_index, spec)
     bar.track = render.create_quad{texture = ui.texture("ui/theme/white.png"), x = left, y = top + 5 * P,
       width = spec.width * P, height = (spec.mode == "rule" and 1 or 3) * P, group = self.rows_group,
       tint = spec.mode == "rule" and spec.colour or theme.colour("track")}
-    if spec.mode == nil then
+    if spec.mode == nil or spec.mode == "year" then
       bar.tick = render.create_quad{texture = ui.texture("ui/theme/white.png"), x = center, y = top + 4 * P,
         width = P, height = 5 * P, group = self.rows_group, tint = theme.colour("dim")}
     end
@@ -352,15 +352,16 @@ local function set_bar(self, row_view, row_index, spec)
 
   local n = 0
   if spec.value ~= nil and spec.value ~= 0 then
-    local half = spec.mode == "capacity" and spec.width or math.floor(spec.width / 2)
-    n = math.min(spec.mode == "capacity" and half or half - 1, math.floor(math.abs(spec.value) * half + 0.5))
+    local left_fill = spec.mode == "capacity" or spec.mode == "year"
+    local half = left_fill and spec.width or math.floor(spec.width / 2)
+    n = math.min(left_fill and half or half - 1, math.floor(math.abs(spec.value) * half + 0.5))
   end
   if n == 0 then
     if bar.fill ~= nil then render.destroy_quad(bar.fill); bar.fill = nil end
     return
   end
-  local x = spec.mode == "capacity" and left or (spec.value < 0 and center - n * P or center + P)
-  local colour = theme.colour(spec.mode == "capacity" and "text" or (spec.value < 0 and "deficit" or "surplus"))
+  local x = (spec.mode == "capacity" or spec.mode == "year") and left or (spec.value < 0 and center - n * P or center + P)
+  local colour = spec.mode == "year" and spec.colour or theme.colour(spec.mode == "capacity" and "text" or (spec.value < 0 and "deficit" or "surplus"))
   if bar.fill == nil then
     bar.fill = render.create_quad{texture = ui.texture("ui/theme/white.png"), x = x, y = top + 5 * P,
       width = n * P, height = 3 * P, group = self.rows_group, tint = colour}

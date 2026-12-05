@@ -1,8 +1,8 @@
 //! Budgeted market wants, in priority order.
 
 use crate::{
-    DataError, PlaceState, Rules, food_target_units, fuel, herd_wants, live_species, missing_data,
-    mul_div_floor, pop_market_holding, pop_target_units, swap,
+    DataError, PlaceState, Rules, fuel, herd_wants, live_food_targets, live_species, missing_data,
+    mul_div_floor, pop_market_holding, pop_target_from_food, swap,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -289,18 +289,15 @@ fn push_good(
     Ok(())
 }
 
-fn surplus_value(
+fn surplus_value_with_targets(
     rules: &Rules,
     place: &PlaceState,
     pop_index: usize,
     prices: &[u64],
     parts: &[u128],
+    food_targets: &[u128],
 ) -> Result<u128, DataError> {
     let pop = &place.pops[pop_index];
-    let people = pop
-        .workers
-        .checked_add(pop.dependents)
-        .ok_or_else(overflow)?;
     let target_heat = fuel::fuel_year_target(rules, place, pop)?;
     let fuel_spare = fuel::fuel_spare(
         rules,
@@ -336,23 +333,38 @@ fn surplus_value(
             )?;
         } else if live[good].is_none() {
             let held = pop_market_holding(place, pop_index, good)?;
-            let target = pop_target_units(rules, &pop.kind, people, good)?;
+            let target = pop_target_from_food(rules, pop, good, food_targets[good])?;
             add_value(&mut value, held.saturating_sub(target), item.base_price)?;
         }
     }
     Ok(value)
 }
 
+#[cfg(test)]
+fn surplus_value(
+    rules: &Rules,
+    place: &PlaceState,
+    pop_index: usize,
+    prices: &[u64],
+    parts: &[u128],
+) -> Result<u128, DataError> {
+    let targets = live_food_targets(rules, place, pop_index)?;
+    surplus_value_with_targets(rules, place, pop_index, prices, parts, &targets)
+}
+
+type FoodTargets = Vec<Vec<u128>>;
+type FundedOrders = Vec<Vec<Want>>;
+
 /// Fixed funded rows at either the opening price snapshot or the start of exchange.
 #[expect(
     clippy::too_many_lines,
     reason = "One snapshot keeps the shared budget and its six destination tiers together."
 )]
-pub(super) fn orders(
+pub(super) fn orders_with_food(
     rules: &Rules,
     place: &PlaceState,
     prices: &[u64],
-) -> Result<Vec<Vec<Want>>, DataError> {
+) -> Result<(FundedOrders, FoodTargets), DataError> {
     let live = live_species(rules);
     let herds = herd_wants(rules, place)?;
     let building_parts = swap::BuildingParts::new_with(rules, place, prices, 0)?;
@@ -388,15 +400,20 @@ pub(super) fn orders(
                 .cmp(&(u128::from(b.base_price) * u128::from(a.clothing_person_days)))
         });
     let mut result = Vec::with_capacity(place.pops.len());
+    let mut food_by_pop = Vec::with_capacity(place.pops.len());
     for (pop_index, pop) in place.pops.iter().enumerate() {
-        let people = pop
-            .workers
-            .checked_add(pop.dependents)
-            .ok_or_else(overflow)?;
+        let food_targets = live_food_targets(rules, place, pop_index)?;
         let heat_target = fuel::fuel_year_target(rules, place, pop)?;
         let heat = fuel::fuel_holding(rules, &pop.stock, pop.consumption.hearth_milli)?
             .saturating_sub(u128::from(pop.consumption.comfort_milli));
-        let budget = surplus_value(rules, place, pop_index, prices, &parts[pop_index])?;
+        let budget = surplus_value_with_targets(
+            rules,
+            place,
+            pop_index,
+            prices,
+            &parts[pop_index],
+            &food_targets,
+        )?;
         let mut rows = Vec::new();
         for (g, good) in rules.goods.iter().enumerate() {
             if good.category_supplied("fuel", 1) > 0 || good.clothing_person_days > 0 {
@@ -406,8 +423,8 @@ pub(super) fn orders(
                 continue;
             }
             let held = pop_market_holding(place, pop_index, g)?;
-            let necessity = food_target_units(rules, &pop.kind, people, g, 240)?;
-            let target = pop_target_units(rules, &pop.kind, people, g)?;
+            let necessity = food_targets[g];
+            let target = pop_target_from_food(rules, pop, g, necessity)?;
             let near_n = mul_div_floor(necessity, u128::from(rules.food_near_pm), 1000)
                 .ok_or_else(overflow)?
                 .saturating_sub(held);
@@ -547,8 +564,17 @@ pub(super) fn orders(
         }
         fund(&mut rows, budget)?;
         result.push(rows);
+        food_by_pop.push(food_targets);
     }
-    Ok(result)
+    Ok((result, food_by_pop))
+}
+
+pub(super) fn orders(
+    rules: &Rules,
+    place: &PlaceState,
+    prices: &[u64],
+) -> Result<Vec<Vec<Want>>, DataError> {
+    orders_with_food(rules, place, prices).map(|(orders, _)| orders)
 }
 
 #[cfg(test)]
@@ -982,7 +1008,7 @@ mod tests {
         assert_eq!(place.trade.jobs[0].stock[oats], 4);
         assert_eq!(
             pop_market_holding(&place, 0, oats).unwrap()
-                - pop_target_units(&rules, &place.pops[0].kind, 1000, oats).unwrap(),
+                - crate::live_pop_target_units(&rules, &place, 0, oats).unwrap(),
             6
         );
     }

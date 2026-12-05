@@ -171,20 +171,23 @@ pub fn snapshot(
                     let cell_index = crate::deaths::DeathPlans::index(sex, stage);
                     let count = home[pop_index].cell_count(sex, stage);
                     let (cell, introduction) = disease_cell(pop, &row.id, cell_index, count)?;
-                    let factors = disease::daily_factors(
+                    let factors = disease::daily_factors_precise(
                         &rules.diseases,
                         row,
                         month,
                         sex,
                         stage,
-                        pop.cell_weights.cells[cell_index].value(),
+                        pop.cell_weights.cells[cell_index].billionths(),
                         introduction,
                         crowding_pm[pop_index],
                         &pop.cold_state.cold_day,
                     )
                     .ok_or_else(fail)?;
-                    let (flows, deaths) = disease::expectations(&cell, &factors, &pressure, people)
-                        .ok_or_else(fail)?;
+                    let (mut flows, deaths) =
+                        disease::expectations(&cell, &factors, &pressure, people)
+                            .ok_or_else(fail)?;
+                    flows.recoveries =
+                        crate::food_energy::saved_millionths(&flows.recoveries).ok_or_else(fail)?;
                     result.push(CellPlan {
                         pop: pop_index,
                         cell: cell_index,

@@ -22,6 +22,25 @@ fn condition_expectation(
     people: u64,
     cause: &str,
 ) -> Option<BigRational> {
+    if cause == "scurvy" {
+        let Some(conditions) = &pop.condition_states else {
+            return Some(BigRational::from_integer(0.into()));
+        };
+        let Ok(index) = conditions
+            .ids()
+            .binary_search_by(|id| id.as_str().cmp("scurvy"))
+        else {
+            return Some(BigRational::from_integer(0.into()));
+        };
+        let row = conditions.cell(cell)?.states().nth(index)?;
+        if row.len() != 2 || row[0].checked_add(row[1])? != people {
+            return None;
+        }
+        return Some(BigRational::new(
+            BigInt::from(row[1]) * rules.food_energy.scurvy_death_pm_month * 1000,
+            30.into(),
+        ));
+    }
     let age = match stage {
         Stage::Infant => 0,
         Stage::Child => 1,
@@ -115,7 +134,7 @@ pub fn expectations(
                             &pop.cell_weights.cells[index],
                             &rules.weight,
                             pop.consumption.satisfaction,
-                            pop.consumption.necessities_pm,
+                            pop.consumption.food_part_pm,
                         )
                         .ok_or_else(fail)?;
                     cells[index][cause_index] = rate * BigInt::from(count) / BigInt::from(365);

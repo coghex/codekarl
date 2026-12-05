@@ -17,8 +17,8 @@ use serde::Deserialize;
 use crate::expedition::{Expedition, Plan};
 use crate::{
     BuildingState, DataError, EconomyState, PlaceState, Rules, building_market_sells, herd_levels,
-    herd_maximums, herd_standard_level, missing_data, pop_market_holding, pop_target_units,
-    receive_pop, resolve_owner_shares, swap::wide_shares,
+    herd_maximums, herd_standard_level, missing_data, pop_market_holding, receive_pop,
+    resolve_owner_shares, swap::wide_shares,
 };
 
 /// The hour of the day the economy's daily step runs.
@@ -1215,10 +1215,7 @@ pub(crate) fn wage_goods(
     hired: usize,
     wage_milli: u128,
 ) -> Result<Option<(usize, u64)>, DataError> {
-    let people = place.pops[hired]
-        .workers
-        .checked_add(place.pops[hired].dependents)
-        .ok_or_else(|| missing_data("trade.wage".to_owned(), "population size overflow"))?;
+    let food_targets = crate::live_food_targets(rules, place, hired)?;
     let mut candidates = Vec::new();
     for (good, item) in rules.goods.iter().enumerate() {
         if rules
@@ -1228,8 +1225,9 @@ pub(crate) fn wage_goods(
         {
             continue;
         }
-        let deficit = pop_target_units(rules, &place.pops[hired].kind, people, good)?
-            .saturating_sub(pop_market_holding(place, hired, good)?);
+        let deficit =
+            crate::pop_target_from_food(rules, &place.pops[hired], good, food_targets[good])?
+                .saturating_sub(pop_market_holding(place, hired, good)?);
         candidates.push((deficit, good));
     }
     // The biggest deficit first, the goods' order between equals; then any food that is not already listed.
@@ -1242,7 +1240,7 @@ pub(crate) fn wage_goods(
         wanted.into_iter().map(|(_, good)| *good).collect()
     };
     for (good, item) in rules.goods.iter().enumerate() {
-        if item.hunger_centi > 0 && !order.contains(&good) {
+        if item.kcal > 0 && !order.contains(&good) {
             order.push(good);
         }
     }
@@ -1438,6 +1436,10 @@ fn count_job(place: &mut PlaceState, index: usize, counted: &mut BTreeMap<(u32, 
 
 /// Accumulate today's lost anonymous person-days for each staffed building.
 /// Away people are already charged as absences and do not add a sick loss.
+#[expect(
+    clippy::too_many_lines,
+    reason = "The hourly accounting handles the related resident and away cohorts together."
+)]
 pub(crate) fn accumulate_sick_days(rules: &Rules, place: &mut PlaceState) -> Result<(), DataError> {
     use crate::population::{Sex, Stage};
     let fail = || {
@@ -1506,6 +1508,9 @@ pub(crate) fn accumulate_sick_days(rules: &Rules, place: &mut PlaceState) -> Res
                         .ok_or_else(fail)?,
                 ))
             };
+            if let Some(sick) = affected("scurvy", 1)? {
+                factors.push((sick, rules.food_energy.scurvy_work_penalty_pm));
+            }
             if let Some(sick) = affected("haemochromatosis", 2)? {
                 factors.push((sick, rules.diseases.haemochromatosis_work_penalty_pm));
             }
@@ -1515,6 +1520,23 @@ pub(crate) fn accumulate_sick_days(rules: &Rules, place: &mut PlaceState) -> Res
                 {
                     factors.push((sick, row.work_penalty_pm));
                 }
+            }
+        }
+        if adults > 0 {
+            let mut penalty = num_rational::BigRational::from_integer(0.into());
+            for (cell, count) in [(male, home.men), (female, home.women)] {
+                penalty += crate::food_energy::shortage(
+                    &pop.consumption.nutrients[cell].values[2],
+                    rules.food_energy.anaemia_threshold_pm,
+                )
+                .ok_or_else(fail)?
+                    * num_bigint::BigInt::from(count);
+            }
+            penalty *= num_bigint::BigInt::from(rules.food_energy.anaemia_work_pm);
+            penalty /= num_bigint::BigInt::from(adults);
+            let penalty = u16::try_from(penalty.round().to_integer()).map_err(|_| fail())?;
+            if penalty > 0 {
+                factors.push((adults, penalty));
             }
         }
         let share = crate::disease::work_share_ppm(adults, &factors).ok_or_else(fail)?;

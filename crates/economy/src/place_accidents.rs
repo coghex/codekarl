@@ -285,10 +285,19 @@ pub(crate) fn hour_in_place(
                         choice -= row[sex_index];
                     }
                     let pop = chosen.ok_or_else(fail)?;
-                    let death = roll(
-                        &mut stream,
-                        &(&rates[sex_index].0 / (&rates[sex_index].0 + &rates[sex_index].1)),
-                    )?;
+                    let cell =
+                        crate::deaths::DeathPlans::index(sex, crate::population::Stage::Adult);
+                    let factor = crate::food_energy::vulnerability(
+                        &rules.food_energy,
+                        "work",
+                        &next.pops[pop].consumption.nutrients[cell],
+                    )
+                    .ok_or_else(fail)?;
+                    let death_chance = (&rates[sex_index].0
+                        / (&rates[sex_index].0 + &rates[sex_index].1)
+                        * factor)
+                        .min(BigRational::from_integer(1.into()));
+                    let death = roll(&mut stream, &death_chance)?;
                     if death {
                         crate::place_deaths::remove_from_job(
                             rules,

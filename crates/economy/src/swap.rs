@@ -10,7 +10,7 @@ use crate::expedition::Expedition;
 use crate::{
     DataError, EconomyState, PlaceState, Rules, building_good_cap, building_market_holding,
     building_market_sells, fuel, herd_wants, live_species, missing_data, mul_div_floor,
-    pop_market_holding, pop_store_limits, pop_target_units, receive_building, receive_pop,
+    pop_market_holding, pop_store_limits, pop_target_from_food, receive_building, receive_pop,
     resolve_owner_shares, room_by_cap_and_volume, store_capacity_ml, trade, volume_used,
 };
 
@@ -268,16 +268,14 @@ pub(crate) fn pop_position(
     if good.category_supplied("fuel", 1) > 0 || good.clothing_person_days > 0 {
         return Ok(Book::new(rules, place, &place.prices_milli)?.position(pop_index, good_index));
     }
-    let pop = place
-        .pops
-        .get(pop_index)
-        .ok_or_else(|| missing_data("swap.pop".to_owned(), "pop index is outside place"))?;
-    let people = pop
-        .workers
-        .checked_add(pop.dependents)
-        .ok_or_else(|| missing_data("swap.pop.size".to_owned(), "population size overflow"))?;
     let holding = pop_market_holding(place, pop_index, good_index)?;
-    let target = pop_target_units(rules, &pop.kind, people, good_index)?;
+    let targets = crate::live_food_targets(rules, place, pop_index)?;
+    let target = pop_target_from_food(
+        rules,
+        &place.pops[pop_index],
+        good_index,
+        targets[good_index],
+    )?;
     Ok(Position {
         spare: holding.saturating_sub(target),
         want: target.saturating_sub(holding),
@@ -360,7 +358,7 @@ fn want_order_at_prices(rules: &Rules, prices_milli: &[u64], opening: &[u64]) ->
     order.sort_by(|&left, &right| {
         let (a, b) = (&rules.goods[left], &rules.goods[right]);
         let group = |g: &crate::Good, index: usize| {
-            if g.hunger_centi > 0 {
+            if g.kcal > 0 {
                 0
             } else if g.category_supplied("fuel", 1) > 0 {
                 1
@@ -450,6 +448,10 @@ impl Book {
 
     /// The day's book with a row after the pops' for each waiting expedition: what it holds to trade is its holding and what it is to
     /// bring home its want, so the shares and the sizes of a swap read it as they read a pop (T45).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The market snapshot constructs all claimant and visitor orders together."
+    )]
     fn new_with(
         rules: &Rules,
         place: &PlaceState,
@@ -457,6 +459,7 @@ impl Book {
         visits: &[Visit],
     ) -> Result<Self, DataError> {
         let rows = place.pops.len() + visits.len();
+        let (funded, food_by_pop) = crate::budget::orders_with_food(rules, place, opening)?;
         let mut book = Self {
             fuel_round: 0,
             pops: place.pops.len(),
@@ -465,7 +468,7 @@ impl Book {
             hungry: Vec::with_capacity(rows),
             fuel: Vec::new(),
             fuel_prices: opening.to_vec(),
-            funded: Some(crate::budget::orders(rules, place, opening)?),
+            funded: Some(funded),
             fuel_data: rules
                 .goods
                 .iter()
@@ -484,9 +487,7 @@ impl Book {
         let wants = herd_wants(rules, place)?;
         let (job_goods, job_animals) = trade::lacks(rules, place);
         for (pop_index, pop) in place.pops.iter().enumerate() {
-            let people = pop.workers.checked_add(pop.dependents).ok_or_else(|| {
-                missing_data("swap.pop.size".to_owned(), "population size overflow")
-            })?;
+            let food_targets = &food_by_pop[pop_index];
             let mut target = Vec::with_capacity(rules.goods.len());
             let mut holding = Vec::with_capacity(rules.goods.len());
             // The alms rule's count: less than 60 days of food, the store and the account, the pantry left out.
@@ -508,11 +509,16 @@ impl Book {
                     );
                     holding.push(u128::from(place.trade.offered(pop_index, species)));
                 } else {
-                    target.push(pop_target_units(rules, &pop.kind, people, good_index)?);
+                    target.push(pop_target_from_food(
+                        rules,
+                        pop,
+                        good_index,
+                        food_targets[good_index],
+                    )?);
                     holding.push(held);
                 }
                 food = held
-                    .checked_mul(u128::from(good.hunger_centi))
+                    .checked_mul(u128::from(good.kcal))
                     .and_then(|value| food.checked_add(value))
                     .ok_or_else(|| missing_data("swap.food".to_owned(), "food value overflow"))?;
             }
@@ -520,8 +526,26 @@ impl Book {
                 .iter()
                 .map(|lack| u128::from(*lack))
                 .collect();
-            book.hungry
-                .push(people > 0 && food < u128::from(people) * 100 * 60);
+            food = food
+                .checked_add(
+                    pop.consumption
+                        .pantry_kcal
+                        .iter()
+                        .map(|&v| u128::from(v))
+                        .sum(),
+                )
+                .ok_or_else(|| missing_data("swap.food".into(), "food total overflow"))?;
+            let (cells, _) = crate::food_energy::household_burn(rules, place, pop_index)
+                .ok_or_else(|| missing_data("swap.food".into(), "invalid cohort"))?;
+            let burn = cells.into_iter().fold(
+                num_rational::BigRational::from_integer(0.into()),
+                |sum, cell| sum + cell.food_burn,
+            );
+            book.hungry.push(
+                burn > num_rational::BigRational::from_integer(0.into())
+                    && num_rational::BigRational::from_integer(food.into())
+                        < burn * num_bigint::BigInt::from(60),
+            );
             book.target.push(target);
             book.holding.push(holding);
         }
@@ -2872,7 +2896,7 @@ impl PlaceDay {
             let mut left = self.capacity[starter];
             for (turn_index, get_good) in self.fuel_want_order(rules).into_iter().enumerate() {
                 self.book.fuel_round = if turn_index < self.order.len() { 1 } else { 2 };
-                if self.book.hungry[starter] && rules.goods[get_good].hunger_centi == 0 {
+                if self.book.hungry[starter] && rules.goods[get_good].kcal == 0 {
                     continue;
                 }
                 // For each want the starter tries the other pops in the place's order while it has capacity, then the waiting
@@ -3185,7 +3209,7 @@ fn neighbour_turn(
                 2
             };
             partner_day.book.fuel_round = starter_day.book.fuel_round;
-            if starter_day.book.hungry[starter] && rules.goods[get_good].hunger_centi == 0 {
+            if starter_day.book.hungry[starter] && rules.goods[get_good].kcal == 0 {
                 continue;
             }
             for partner in 0..partner_place.pops.len() {

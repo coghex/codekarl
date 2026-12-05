@@ -29,7 +29,7 @@ local CHART_TOP = 29
 local STAGGER = 16
 
 local RANGES = {{key = "1y", label = "1 year"}, {key = "3y", label = "3 years"}, {key = "10y", label = "10 years"}, {key = "all", label = "all"}}
-local PLACE_GRAPHS = {{key = "people", label = "people"}, {key = "births_deaths", label = "births and deaths"}, {key = "food_days", label = "food days"}}
+local PLACE_GRAPHS = {{key = "people", label = "people"}, {key = "births_deaths", label = "births and deaths"}, {key = "food_year", label = "food for the year"}}
 local POP_GRAPHS = PLACE_GRAPHS
 local CAPTIONS = {month = "a column a month", season = "a column a season", year = "a column a year", decade = "a column a decade",
   ["quarter century"] = "a column a quarter century", century = "a column a century"}
@@ -57,7 +57,7 @@ end
 function graph.graph_title(key)
   if key == "people" then return "people" end
   if key == "births_deaths" then return "births and deaths" end
-  if key == "food_days" then return "food days" end
+  if key == "food_year" then return "food for the year" end
   if key == "made" then return "made, by value" end
   if key == "used" then return "used by pops, by value" end
   local good = key:match("^price:(.+)$")

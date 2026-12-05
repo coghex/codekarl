@@ -66,7 +66,7 @@ pub(crate) struct PanelView {
     pub left: u64,
     pub arrived: Option<u64>,
     pub remaining: u64,
-    pub food_days: u64,
+    pub food_kcal: u128,
 }
 
 pub(crate) fn vehicle_base(
@@ -295,20 +295,14 @@ pub(crate) fn build(
         arrived: trip.arrived,
         remaining: u64::try_from(trip.remaining_hours(rules)?.ceil().to_integer())
             .unwrap_or(u64::MAX),
-        food_days: if count == 0 {
-            0
-        } else {
-            let food = rules
-                .goods
-                .iter()
-                .zip(&trip.supplies)
-                .fold(u128::from(trip.pantry_centi), |sum, (good, n)| {
-                    sum.saturating_add(u128::from(*n) * u128::from(good.hunger_centi))
-                });
-            u64::try_from(
-                food / (u128::from(count) * u128::from(rules.expedition.daily_hunger_centi)),
-            )
-            .unwrap_or(u64::MAX)
-        },
+        food_kcal: rules.goods.iter().zip(&trip.supplies).enumerate().fold(
+            0_u128,
+            |sum, (index, (good, units))| {
+                sum.saturating_add(u128::from(*units) * u128::from(good.kcal))
+                    .saturating_add(u128::from(
+                        trip.food.pantry_kcal.get(index).copied().unwrap_or(0),
+                    ))
+            },
+        ),
     })
 }

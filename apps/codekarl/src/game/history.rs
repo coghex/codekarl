@@ -291,7 +291,7 @@ pub(super) struct PopRecord {
     pub people: u64,
     pub workers: u64,
     pub dependents: u64,
-    pub food_days: u64,
+    pub food_year_pm: Option<u64>,
     pub births: u64,
     pub deaths: u64,
 }
@@ -303,7 +303,7 @@ pub(super) struct PlaceRecord {
     pub people: u64,
     pub workers: u64,
     pub dependents: u64,
-    pub food_days: u64,
+    pub food_year_pm: Option<u64>,
     pub births: u64,
     pub deaths: u64,
     pub goods: Vec<GoodRecord>,
@@ -331,8 +331,7 @@ impl MonthRecord {
                 let pops: Vec<_> = place
                     .pops
                     .iter()
-                    .enumerate()
-                    .map(|(i, pop)| PopRecord {
+                    .map(|pop| PopRecord {
                         id: pop.id,
                         place: place.id.clone(),
                         kind: pop.kind.clone(),
@@ -341,10 +340,10 @@ impl MonthRecord {
                         people: pop.workers.saturating_add(pop.dependents),
                         workers: pop.workers,
                         dependents: pop.dependents,
-                        food_days: super::view::days_of(
-                            super::view::food_centi(rules, place, i),
-                            pop.workers.saturating_add(pop.dependents),
-                        ),
+                        food_year_pm: pop.consumption.sustainability.as_ref().map(|score| {
+                            u64::try_from((score * num_bigint::BigInt::from(1000)).to_integer())
+                                .unwrap_or(u64::MAX)
+                        }),
                         births: pop.counters.last.births,
                         deaths: pop.counters.last.deaths,
                     })
@@ -355,9 +354,34 @@ impl MonthRecord {
                 let dependents = pops
                     .iter()
                     .fold(0_u64, |n, pop| n.saturating_add(pop.dependents));
-                let food = (0..place.pops.len()).fold(0_u64, |n, i| {
-                    n.saturating_add(super::view::food_centi(rules, place, i))
-                });
+                let (available, burn) = place
+                    .pops
+                    .iter()
+                    .filter_map(|pop| {
+                        pop.consumption.sustainability.as_ref().map(|score| {
+                            (
+                                score * &pop.consumption.last_food_burn,
+                                pop.consumption.last_food_burn.clone(),
+                            )
+                        })
+                    })
+                    .fold(
+                        (
+                            num_rational::BigRational::from_integer(0.into()),
+                            num_rational::BigRational::from_integer(0.into()),
+                        ),
+                        |(a, b), (x, y)| (a + x, b + y),
+                    );
+                let food_year_pm = if burn == num_rational::BigRational::from_integer(0.into()) {
+                    None
+                } else {
+                    Some(
+                        u64::try_from(
+                            (available * num_bigint::BigInt::from(1000) / burn).to_integer(),
+                        )
+                        .unwrap_or(u64::MAX),
+                    )
+                };
                 let last = &place.counters.last;
                 let goods = rules
                     .goods
@@ -387,7 +411,7 @@ impl MonthRecord {
                     people: workers.saturating_add(dependents),
                     workers,
                     dependents,
-                    food_days: super::view::days_of(food, workers.saturating_add(dependents)),
+                    food_year_pm,
                     births: last.births,
                     deaths: last.deaths,
                     goods,
@@ -434,11 +458,11 @@ record_canonical!(PopRecord {
     people: u64,
     workers: u64,
     dependents: u64,
-    food_days: u64,
+    food_year_pm: Option<u64>,
     births: u64,
     deaths: u64
 });
-record_canonical!(PlaceRecord { id: String, tag: Option<String>, people: u64, workers: u64, dependents: u64, food_days: u64, births: u64, deaths: u64, goods: Vec<GoodRecord>, pops: Vec<PopRecord> });
+record_canonical!(PlaceRecord { id: String, tag: Option<String>, people: u64, workers: u64, dependents: u64, food_year_pm: Option<u64>, births: u64, deaths: u64, goods: Vec<GoodRecord>, pops: Vec<PopRecord> });
 record_canonical!(MonthRecord { year: u16, month: u8, places: Vec<PlaceRecord> });
 
 pub(super) fn encode_year(months: &[MonthRecord]) -> std::io::Result<Vec<u8>> {
@@ -486,7 +510,7 @@ mod year_tests {
                 people: 18,
                 workers: 10,
                 dependents: 8,
-                food_days: 22,
+                food_year_pm: Some(22),
                 births: 2,
                 deaths: 1,
                 goods: vec![GoodRecord {
@@ -507,7 +531,7 @@ mod year_tests {
                     people: 18,
                     workers: 10,
                     dependents: 8,
-                    food_days: 22,
+                    food_year_pm: Some(22),
                     births: 2,
                     deaths: 1,
                 }],
@@ -751,7 +775,7 @@ mod recorder_tests {
             people: 10,
             workers: 10,
             dependents: 0,
-            food_days: 0,
+            food_year_pm: Some(0),
             births: 0,
             deaths,
             goods: vec![],
@@ -764,7 +788,7 @@ mod recorder_tests {
                 people: 10,
                 workers: 10,
                 dependents: 0,
-                food_days: 0,
+                food_year_pm: Some(0),
                 births: 0,
                 deaths,
             }],

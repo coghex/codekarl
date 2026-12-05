@@ -262,6 +262,8 @@ pub(crate) fn prepare(
                 .map_err(|e| e.to_string())?;
             ck_economy::validate_fuel_state(rules, &save.state.economy)
                 .map_err(|e| e.to_string())?;
+            ck_economy::validate_food_state(rules, &save.state.economy)
+                .map_err(|e| e.to_string())?;
             ck_economy::validate_wage_state(rules, &save.state.economy)
                 .map_err(|e| e.to_string())?;
             ck_economy::validate_trade_state_at(rules, &save.state.economy, save.time.hours())
@@ -693,6 +695,8 @@ pub(crate) fn seed_disease_with_ports(
         )
         .ok_or_else(|| format!("{}: invalid opening environmental memberships", place.id))?;
         seed_inherited_opening(rules, place, &anonymous, &mut stream, &mut conditions)?;
+        ck_economy::condition_seed::seed_food_conditions(&anonymous, &mut conditions)
+            .ok_or_else(|| format!("{}: invalid food condition memberships", place.id))?;
         for (pop, conditions) in place.pops.iter_mut().zip(conditions) {
             let pku = conditions
                 .ids()
@@ -764,6 +768,18 @@ pub(crate) struct WeatherData {
 }
 
 impl WeatherData {
+    pub(crate) fn latitudes(&self) -> BTreeMap<String, i32> {
+        self.places
+            .iter()
+            .map(|(id, place, _)| {
+                (
+                    id.clone(),
+                    i32::try_from(place.latitude_e4).expect("scenario latitude fits i32"),
+                )
+            })
+            .collect()
+    }
+
     pub(super) fn normal_fuel_climate(
         &self,
         start: Date,
@@ -1330,6 +1346,7 @@ fn core_over(
         if let Some(rules) = fuel_rules.as_deref() {
             ck_economy::validate_death_plans(rules, &state.economy).map_err(|e| e.to_string())?;
             ck_economy::validate_fuel_state(rules, &state.economy).map_err(|e| e.to_string())?;
+            ck_economy::validate_food_state(rules, &state.economy).map_err(|e| e.to_string())?;
             ck_economy::validate_trade_state_at(rules, &state.economy, hours_of(date)?)
                 .map_err(|e| e.to_string())?;
         }
@@ -1551,6 +1568,8 @@ pub(crate) fn connect(prepared: Prepared, wake: Arc<dyn Fn() + Send + Sync>) -> 
                         .map_err(|e| e.to_string())?;
                     ck_economy::validate_fuel_state(rules, &state.economy)
                         .map_err(|e| e.to_string())?;
+                    ck_economy::validate_food_state(rules, &state.economy)
+                        .map_err(|e| e.to_string())?;
                     ck_economy::validate_wage_state(rules, &state.economy)
                         .map_err(|e| e.to_string())?;
                     ck_economy::validate_trade_state_at(rules, &state.economy, hours_of(date)?)
@@ -1681,7 +1700,7 @@ fn register_joint_demography(
                 let degree_hours = degree_hours_for(weather.as_deref(), &rules, tick.date())
                     .map_err(io::Error::other)?;
                 let census = named_census_rows(state, tick.time())?;
-                ck_economy::run_joint_daily_economy(
+                let food_ledger = ck_economy::run_joint_daily_economy(
                     &rules,
                     &mut state.economy,
                     tick.date(),
@@ -1696,11 +1715,19 @@ fn register_joint_demography(
                         trade: &trade,
                         degree_hours: &degree_hours,
                         seed: tick.seed(),
+                        latitudes: &weather
+                            .as_deref()
+                            .map_or_else(BTreeMap::new, WeatherData::latitudes),
                         marriage_law: false,
                     },
                 )
                 .map_err(io::Error::other)?;
+                apply_character_food_weights(state, &rules, &food_ledger, tick.time())?;
                 let seed = tick.stream(CHARACTER_STREAM)?.draw();
+                state
+                    .characters
+                    .run_named_rickets(&state.economy, &rules.food_energy, seed, tick.time())
+                    .map_err(io::Error::other)?;
                 run_character_passes(
                     &rules,
                     state,
@@ -2037,6 +2064,7 @@ pub(crate) struct DayInputs<'a> {
     pub(crate) land_by_place: &'a BTreeMap<String, ck_economy::LandCounts>,
     pub(crate) trade_by_place: &'a BTreeMap<String, Vec<ck_economy::NearbyPlace>>,
     pub(crate) degree_hours: &'a BTreeMap<String, u64>,
+    pub(crate) latitudes: &'a BTreeMap<String, i32>,
 }
 
 /// The economy's step of one day, the one call the game's daily system and the year witness both make. `floors` are the characters' (the
@@ -2051,7 +2079,7 @@ pub(crate) fn run_economy_day(
     floors: &BTreeMap<(String, usize), u64>,
     inputs: &DayInputs<'_>,
 ) -> Result<ck_economy::ProductionLedger, String> {
-    ck_economy::run_daily_economy_with_degree_hours(
+    ck_economy::run_daily_economy_with_climate(
         rules,
         economy,
         date,
@@ -2062,6 +2090,7 @@ pub(crate) fn run_economy_day(
         inputs.land_by_place,
         inputs.trade_by_place,
         inputs.degree_hours,
+        inputs.latitudes,
     )
     .map_err(|error| error.to_string())
 }
@@ -2117,7 +2146,7 @@ fn register_economy_callback_with_context(
                         .entry((character.pop.place.clone(), character.pop.slot as usize))
                         .or_insert(0_u64) += 1;
                 }
-                run_economy_day(
+                let food_ledger = run_economy_day(
                     &rules,
                     &mut state.economy,
                     tick.date(),
@@ -2129,10 +2158,19 @@ fn register_economy_callback_with_context(
                         land_by_place: &land_by_place,
                         trade_by_place: &trade_by_place,
                         degree_hours: &degree_hours,
+                        latitudes: &weather
+                            .as_deref()
+                            .map_or_else(BTreeMap::new, WeatherData::latitudes),
                     },
                 )
                 .map_err(io::Error::other)
                 .map_err(|error| Box::new(error) as Box<dyn std::error::Error + Send + Sync>)?;
+                apply_character_food_weights(state, &rules, &food_ledger, tick.time())?;
+                state
+                    .characters
+                    .run_named_rickets(&state.economy, &rules.food_energy, seed, tick.time())
+                    .map_err(io::Error::other)
+                    .map_err(|error| Box::new(error) as Box<dyn std::error::Error + Send + Sync>)?;
                 // Phase C, after the economy's step. A failure of phase A is returned once both have run.
                 let after = run_character_passes(
                     &rules,
@@ -2147,6 +2185,28 @@ fn register_economy_callback_with_context(
             },
         )
         .expect("the economy system name is unique");
+}
+
+/// Update named weights from the physical meals produced by this noon.
+fn apply_character_food_weights(
+    state: &mut GameState,
+    rules: &Rules,
+    ledger: &ck_economy::ProductionLedger,
+    when: GameTime,
+) -> Result<(), io::Error> {
+    if let Some(daily) = &ledger.daily_consumption {
+        state
+            .characters
+            .run_daily_food_weights(
+                when,
+                &rules.genetics,
+                &rules.lifecycle.nutrition,
+                &rules.food_energy,
+                &daily.cell_energy,
+            )
+            .map_err(io::Error::other)?;
+    }
+    Ok(())
 }
 
 /// The name of the economy system's stream the character events' seed comes from.
@@ -2374,15 +2434,14 @@ pub(crate) fn run_character_passes(
     // On 1 January the closed year's bonds are resolved, once, before the day's birthdays (CK-368 §4).
     let new_year = state.characters.run_new_year(&mut world, tick);
     let birthdays = state.characters.run_birthdays(&mut world, tick);
-    // On the 1st: the monthly precedence check, the conceptions and, after them, the monthly weights (CK-367).
-    let (monthly, conceptions, weights) = if first {
+    // On the 1st: the monthly precedence check and the conceptions.
+    let (monthly, conceptions) = if first {
         (
             state.characters.monthly_precedence(&mut world, tick),
             state.characters.run_conceptions(&mut world, tick),
-            state.characters.run_monthly_weights(&mut world),
         )
     } else {
-        (Ok(()), Ok(()), Ok(()))
+        (Ok(()), Ok(()))
     };
     state.characters.end_ancestry_scope();
     // All ran whatever the first reported; the first failure is the one returned.
@@ -2390,8 +2449,7 @@ pub(crate) fn run_character_passes(
         .and(new_year)
         .and(birthdays)
         .and(monthly)
-        .and(conceptions)
-        .and(weights)?;
+        .and(conceptions)?;
     logs.finish_scope()?;
     Ok(())
 }
@@ -6327,7 +6385,7 @@ mod stretch_save_tests {
         assert_eq!(
             hashes::rules_hash(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"))
                 .unwrap(),
-            "f6213d3fb2dbf013"
+            "12666af43f96a966"
         );
         let mut save = source.simulation.save(source.identity.meta(42));
         let weather = source.weather.as_ref().unwrap();
@@ -7883,6 +7941,8 @@ mod switch_replay_tests {
         };
         let goods = rules.goods.len();
         let mut plan = ck_economy::Plan {
+            planning_food: ck_economy::food_expedition::FoodRoster::default(),
+            planned_food_kcal: num_rational::BigRational::default(),
             destination: 1,
             out: vec![leg(20)],
             back: vec![leg(5)],

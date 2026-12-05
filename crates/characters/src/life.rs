@@ -68,6 +68,8 @@ pub struct Disability {
 pub struct LifeRecord {
     /// Disability and childhood mark used by the population cells.
     pub disability: Disability,
+    /// A childhood rickets pelvis mark, retained for life.
+    pub pelvis_mark: bool,
     /// The level (1..=6) of every other graded key held, and 1 for an ungraded key held; a key not held is absent.
     pub grades: BTreeMap<String, u8>,
     /// The deed counters, which never decrease.
@@ -179,7 +181,8 @@ impl Canonical for LifeRecord {
         self.figure.encode(out)?;
         self.disability.disabled.encode(out)?;
         self.disability.childhood_mark.encode(out)?;
-        self.disability.last_crossing.encode(out)
+        self.disability.last_crossing.encode(out)?;
+        self.pelvis_mark.encode(out)
     }
     fn decode(r: &mut Reader<'_>) -> Result<Self, CanonicalError> {
         Ok(Self {
@@ -220,6 +223,7 @@ impl Canonical for LifeRecord {
                 childhood_mark: bool::decode(r)?,
                 last_crossing: Option::decode(r)?,
             },
+            pelvis_mark: bool::decode(r)?,
         })
     }
 }
@@ -319,6 +323,7 @@ mod disability_tests {
     fn disability_flags_default_to_false_and_survive_save() {
         let mut life = LifeRecord::default();
         assert!(!life.disability.disabled && !life.disability.childhood_mark);
+        life.pelvis_mark = true;
         life.disability.disabled = true;
         life.disability.childhood_mark = true;
         let mut bytes = Vec::new();

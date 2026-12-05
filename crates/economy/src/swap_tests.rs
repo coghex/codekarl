@@ -16,6 +16,11 @@ use super::*;
 /// its pounds of fish over ten (six people need 600 centi a day, a pound of fish gives 60).
 fn hunger_rules() -> Rules {
     let mut rules = rules();
+    rules.food_energy.basal_pm = 1000;
+    rules.food_energy.basal[1][0] = [0, 999];
+    rules.food_energy.nonjob_activity_half_met[1] = 2;
+    let fish = good(&rules, "fish");
+    rules.goods[fish].kcal = 600;
     for kind in ["peasant", "clergy", "labourer", "noble"] {
         rules
             .diet_profiles
@@ -273,6 +278,7 @@ fn personal_source_is_followed_by_building_source() {
     let people = place.pops[CLERGY].workers + place.pops[CLERGY].dependents;
     let reserve = food_target_units(&rules, &place.pops[CLERGY].kind, people, fish, 60).unwrap();
     place.buildings[building].stock[fish] = u64::try_from(reserve).unwrap() + 10;
+    spare(&rules, &mut place, CLERGY, "fish", 2);
     let before = total(&rules, &place);
     let monk_fish = stock(&rules, &place, CLERGY, "fish");
     let building_fish = place.buildings[building].stock[fish];
@@ -297,6 +303,7 @@ fn building_fish_pays_for_six_oats_at_the_example_prices() {
     )
     .unwrap();
     place.buildings[building].stock[fish] = reserve + 100;
+    spare(&rules, &mut place, CLERGY, "fish", 0);
     let before = total(&rules, &place);
     let monk_oats = stock(&rules, &place, CLERGY, "oats");
     let buyer_fish = stock(&rules, &place, PEASANT, "fish");
@@ -497,6 +504,10 @@ fn each_owner_can_only_give_its_part_of_a_building() {
         })
         .sum::<u128>();
     place.buildings[building].stock[fish] = u64::try_from(reserve).unwrap() + 30;
+    settle_the_rest(&rules, &mut place, &[]);
+    spare(&rules, &mut place, THIRD, "oats", 30);
+    want(&rules, &mut place, THIRD, "fish", 30);
+    want(&rules, &mut place, PEASANT, "oats", 20);
     let before = total(&rules, &place);
     let buyer = stock(&rules, &place, THIRD, "fish");
     exchange(&rules, &mut place);
@@ -526,6 +537,7 @@ fn food_below_the_owners_reserve_has_no_tradable_part() {
     let people = place.pops[CLERGY].workers + place.pops[CLERGY].dependents;
     let reserve = food_target_units(&rules, &place.pops[CLERGY].kind, people, fish, 60).unwrap();
     place.buildings[building].stock[fish] = u64::try_from(reserve - 1).unwrap();
+    spare(&rules, &mut place, CLERGY, "fish", 0);
     let before = goods_everywhere(&place);
     exchange(&rules, &mut place);
     assert_eq!(goods_everywhere(&place), before);
@@ -538,6 +550,7 @@ fn source_pair_is_not_retried_when_payment_reopens_room() {
     for pop in &mut place.pops {
         pop.workers = 100_000_000;
         pop.dependents = 0;
+        pop.cells = population::Population::opening(pop.workers, 0, false);
     }
     for id in ["oats", "fish", "wool"] {
         let index = good(&rules, id);
@@ -1482,8 +1495,8 @@ fn wants_go_food_first_then_the_least_bulky_for_its_worth_then_the_goods_order()
     };
     // Every good with a hunger value comes before every one without.
     for item in &rules.goods {
-        if item.hunger_centi == 0 {
-            for food in rules.goods.iter().filter(|food| food.hunger_centi > 0) {
+        if item.kcal == 0 {
+            for food in rules.goods.iter().filter(|food| food.kcal > 0) {
                 assert!(rank(&food.id) < rank(&item.id));
             }
         }
@@ -1651,32 +1664,15 @@ fn the_same_hungry_pop_as_a_partner_receives_a_good_without_a_hunger_value() {
 }
 
 #[test]
-fn the_pantry_is_not_counted_and_hunger_is_tested_once_when_the_exchange_begins() {
+fn opened_kcal_in_the_pantry_counts_toward_the_hunger_threshold() {
     let Hunger {
-        mut rules,
-        mut place,
-        ..
+        rules, mut place, ..
     } = hunger_place();
     let fish = good(&rules, "fish");
-    // The monks hold 59 days in store and account and two more opened in the pantry: hungry. The peasants, first in the order, start
-    // for beeswax and give the monks two days of fish; in their own turn the monks have a comfort swap they could make and do not.
-    place.pops[CLERGY].stock[fish] = days_of_fish(59);
-    place.pops[CLERGY].consumption.pantry_hunger_centi[fish] = 1200;
-    spare(&rules, &mut place, CLERGY, "beeswax", 40);
-    want(&rules, &mut place, CLERGY, "herbs", 20);
-    want(&rules, &mut place, PEASANT, "beeswax", 20);
-    spare(&rules, &mut place, PEASANT, "fish", 20);
-    spare(&rules, &mut place, THIRD, "herbs", 20);
-    want(&rules, &mut place, THIRD, "beeswax", 20);
-    capacity(&mut rules, &mut place, PEASANT, 10_000_000);
-    capacity(&mut rules, &mut place, CLERGY, 10_000_000);
-    exchange(&rules, &mut place);
-    // Received as a partner before its turn: two days of food (20 lb of fish) for 20 of beeswax.
-    assert_eq!(place.pops[CLERGY].stock[fish], days_of_fish(61));
-    assert_eq!(position(&rules, &place, CLERGY, "beeswax"), (20, 0));
-    // In its own turn it makes no comfort swap that day.
-    assert_eq!(position(&rules, &place, CLERGY, "herbs"), (0, 20));
-    assert_eq!(position(&rules, &place, THIRD, "herbs"), (20, 0));
+    place.pops[CLERGY].stock[fish] = 599;
+    assert!(swap::trader_view(&rules, &place, CLERGY).unwrap().hungry);
+    place.pops[CLERGY].consumption.pantry_kcal[fish] = 300;
+    assert!(!swap::trader_view(&rules, &place, CLERGY).unwrap().hungry);
 }
 
 // ---------------------------------------------------------------- nothing else changes
@@ -1862,7 +1858,8 @@ fn goods_paid_on_the_first_are_swapped_that_noon_and_not_before_the_payday() {
     // A pop's room is its store as it stands (rule 13): at the shipped 35 litres a bushel the payday would fill the labourers' store
     // and leave no room for the fish, so the oats are made small, the case being about the order of the day.
     let oats = good(&rules, "oats");
-    rules.goods[oats].volume_ml = 1000;
+    rules.goods[oats].volume_ml = 1;
+    rules.goods[oats].kcal = 100;
     // The nobles' day's capacity is ample: the case is about the order of the day, not its limit.
     rules
         .buildings
@@ -1884,8 +1881,6 @@ fn goods_paid_on_the_first_are_swapped_that_noon_and_not_before_the_payday() {
     let pay =
         paid.places[0].pops[labourers].stock[oats] - state.places[0].pops[labourers].stock[oats];
     assert!(pay >= 2, "the labourers are paid oats on the 1st: {pay}");
-    let manager_pay =
-        paid.places[0].pops[nobles].stock[oats] - state.places[0].pops[nobles].stock[oats];
     // The labourers hold exactly their target of oats before the payday, so the pay is all spare after it; the nobles want a few bushels
     // of it and have fish above their target, which the labourers want.
     let place = &mut state.places[0];
@@ -1896,19 +1891,18 @@ fn goods_paid_on_the_first_are_swapped_that_noon_and_not_before_the_payday() {
             place.pops[pop].stock[good(&rules, &item.id)] = goal;
         }
     }
-    let wanted = (pay / 2).min(10);
-    want(&rules, place, nobles, "oats", wanted + manager_pay);
-    spare(&rules, place, nobles, "fish", 80);
+    place.pops[nobles].stock[oats] = 0;
+    spare(&rules, place, nobles, "fish", 8_000);
     want(&rules, place, labourers, "fish", 80);
     // Before the payday the labourers have nothing to give: a swap run then makes none.
     let mut early = state.clone();
     swap::run_daily_swaps(&rules, &mut early).unwrap();
     assert_eq!(early.places[0].pops, state.places[0].pops);
-    // The day of the 1st: the exchange runs after the payday, so the labourers give the nobles the oats they want.
-    let mut day = state.clone();
-    one_day(&rules, &mut day, on(9, 1));
+    // Apply the payday, then inspect the same-noon exchange before meals spend the receipts.
     let mut idle = state.clone();
-    one_day(&without_capacity(&rules), &mut idle, on(9, 1));
+    run_monthly_production(&rules, &mut idle, on(9, 1)).unwrap();
+    let mut day = idle.clone();
+    swap::run_daily_swaps(&rules, &mut day).unwrap();
     let gained = |after: &EconomyState, pop: usize, index: usize| {
         i128::from(after.places[0].pops[pop].stock[index])
     };
@@ -1959,7 +1953,8 @@ fn rule_20_the_price_after_the_first_noon_is_the_literal_the_formula_gives_for_t
 
 #[test]
 fn a_short_good_is_shared_across_turns() {
-    // The first two pops each want 5 fish and have oats to give; the third has only 5 fish. The indivisible unit goes to the earlier equal-wealth buyer.
+    // The first two pops each want five fish and have oats to give; the third has only five fish.
+    // Their calorie targets give them different wealth, so the allocation must be independent of building order.
     for (first, second) in [(PEASANT, CLERGY), (CLERGY, PEASANT)] {
         let mut rules = rules();
         let oats = good(&rules, "oats");
@@ -1981,8 +1976,8 @@ fn a_short_good_is_shared_across_turns() {
         exchange(&rules, &mut place);
         let earlier = first.min(second);
         let later = first.max(second);
-        assert_eq!(position(&rules, &place, earlier, "fish"), (0, 2));
-        assert_eq!(position(&rules, &place, later, "fish"), (0, 3));
+        assert_eq!(position(&rules, &place, earlier, "fish"), (0, 3));
+        assert_eq!(position(&rules, &place, later, "fish"), (0, 2));
     }
 }
 
@@ -1998,6 +1993,7 @@ fn a_huge_want_and_spare_with_a_small_allowance_is_one_for_one_at_once() {
     for pop in &mut place.pops {
         pop.workers = 100_000_000;
         pop.dependents = 0;
+        pop.cells = population::Population::opening(pop.workers, 0, false);
     }
     set_price(&rules, &mut place, "oats", 100);
     set_price(&rules, &mut place, "fish", 100);
@@ -2133,7 +2129,7 @@ fn a_day_with_no_swap_keeps_the_expected_stocks_and_prices() {
     assert_eq!(idle, state);
     let orders = daily_market_orders(&rules, place).unwrap();
     for (index, item) in rules.goods.iter().enumerate() {
-        if item.hunger_centi == 0 {
+        if item.kcal == 0 {
             assert_eq!(orders.sell_units[index], 0, "{}", item.id);
         }
     }
@@ -2168,18 +2164,18 @@ fn a_day_with_no_swap_keeps_the_expected_stocks_and_prices() {
 
 // The day's non-zero stocks and prices for this fixture. The fuel reserve supplies the day's burn.
 const ACCEPTED_PEASANTS: [(&str, u64); 6] = [
-    ("oats", 5321),
-    ("barley", 1707),
-    ("fish", 79661),
-    ("honey", 68286),
+    ("oats", 4908),
+    ("barley", 1470),
+    ("fish", 75321),
+    ("honey", 72051),
     ("herbs", 11999),
     ("hardwood", 7280),
 ];
 const ACCEPTED_CLERGYS: [(&str, u64); 6] = [
-    ("oats", 5314),
-    ("barley", 1707),
-    ("fish", 79659),
-    ("honey", 68286),
+    ("oats", 5053),
+    ("barley", 1516),
+    ("fish", 77646),
+    ("honey", 74277),
     ("herbs", 11994),
     ("hardwood", 7280),
 ];
@@ -2239,8 +2235,10 @@ fn full_store(starter_full: bool) -> (Rules, PlaceState) {
     let mut place = place(&rules, 2);
     place.pops[CLERGY].workers = 20_000;
     place.pops[CLERGY].dependents = 0;
+    place.pops[CLERGY].cells = population::Population::opening(20_000, 0, true);
     place.pops[PEASANT].workers = 1_000;
     place.pops[PEASANT].dependents = 0;
+    place.pops[PEASANT].cells = population::Population::opening(1_000, 0, false);
     set_price(&rules, &mut place, "oats", 100);
     set_price(&rules, &mut place, "fish", 100);
     spare(&rules, &mut place, PEASANT, "oats", 51_000);
@@ -2250,8 +2248,7 @@ fn full_store(starter_full: bool) -> (Rules, PlaceState) {
     settle_the_rest(&rules, &mut place, &["oats", "fish"]);
     capacity(&mut rules, &mut place, PEASANT, 100_000);
     if starter_full {
-        rules.goods[fish].pop_limit_milli = 21_000;
-        assert_eq!(stock(&rules, &place, PEASANT, "fish"), 21_000);
+        at_its_limit(&mut rules, &place, PEASANT, "fish");
     } else {
         // The mirror: the monks' oats store is at its limit, so the starter's payment cannot be taken at all.
         at_its_limit(&mut rules, &place, CLERGY, "oats");
@@ -2919,8 +2916,16 @@ fn a_month_without_fuel_offers_preserves_the_nonfuel_day() {
                 .iter()
                 .map(|p| p.prices_milli.clone())
                 .collect();
-            run_daily_consumption_at_prices(&rules, state, date, &prices, &BTreeMap::new())
-                .unwrap();
+            run_daily_consumption_at_prices(
+                &rules,
+                state,
+                date,
+                &prices,
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+            )
+            .unwrap();
         }
         let (a, b) = (&actual.places[0], &reference.places[0]);
         assert_eq!(a.pops, b.pops, "day {day}");

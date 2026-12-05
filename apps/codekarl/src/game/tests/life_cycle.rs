@@ -953,13 +953,12 @@ fn a_delivery_before_the_step_counts_the_newborn_immediately() {
 }
 
 #[test]
-fn a_newborns_birth_sample_is_the_pops_necessities_after_the_days_step_and_the_creation_sample_stands_if_it_fails()
+fn a_newborns_birth_sample_is_the_pops_food_after_the_days_step_and_the_creation_sample_stands_if_it_fails()
  {
-    // CK-367 §2: a delivery commits before the economy's step, which changes the pop's necessities that same day; the child's age-0
-    // sample is the value of the birth day, after the step, recorded once. The shipped 768 start moves some pops' food on 1 February.
+    // CK-367 §2 and CK-458 r13 §5.5: the child's age-0 sample is the food part after the birth day's step, recorded once.
     let (rules, economy) = start();
     let pop = the_pop(economy);
-    // The pop has no necessities in stock and shows 800: its food falls with every step, so the step of the birth day moves it.
+    // Begin with a prior food reading distinct from what the shipped economy will produce on the birth day.
     let mut hungry = economy.clone();
     {
         let place = hungry
@@ -970,12 +969,10 @@ fn a_newborns_birth_sample_is_the_pops_necessities_after_the_days_step_and_the_c
         let state = &mut place.pops[pop.slot as usize];
         state.consumption.necessities_pm = 800;
         state.consumption.necessities_centi = 0;
+        state.consumption.food_part_pm = 800;
+        state.consumption.sustainability = Some(num_rational::BigRational::default());
     }
-    let necessities = |game: &Game| {
-        pop_of(&game.state().economy, &pop)
-            .consumption
-            .necessities_pm
-    };
+    let food_part = |game: &Game| pop_of(&game.state().economy, &pop).consumption.food_part_pm;
     let pregnant = || {
         let mut mother = character(1, at(743, 6, 1, 0), &pop, Sex::Female);
         mother.spouses = vec![2];
@@ -991,13 +988,12 @@ fn a_newborns_birth_sample_is_the_pops_necessities_after_the_days_step_and_the_c
         rules.clone(),
         hungry.clone(),
         pregnant(),
-        at(768, 1, 31, 0),
+        at(768, 2, 1, 0),
         "birth-sample",
     );
-    assert!(game.through(noon(768, 1, 31)).is_empty());
-    let day_before = necessities(&game);
+    let day_before = food_part(&game);
     assert!(game.through(noon(768, 2, 1)).is_empty());
-    let birth_day = necessities(&game);
+    let birth_day = food_part(&game);
     assert_ne!(day_before, birth_day, "the step changes the pop's food");
     let child = game.state().characters.get(3).expect("the child");
     assert_eq!(
@@ -1016,11 +1012,10 @@ fn a_newborns_birth_sample_is_the_pops_necessities_after_the_days_step_and_the_c
         rules.clone(),
         hungry,
         pregnant(),
-        at(768, 1, 31, 0),
+        at(768, 2, 1, 0),
         "birth-sample-failing",
     );
-    assert!(failing.through(noon(768, 1, 31)).is_empty());
-    let seen = necessities(&failing);
+    let seen = food_part(&failing);
     failing.swap_rules(broken);
     assert_eq!(failing.through(noon(768, 2, 1)).len(), 1);
     let child = failing.state().characters.get(3).expect("the child");

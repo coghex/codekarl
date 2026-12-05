@@ -308,12 +308,6 @@ pub struct NutritionRules {
     pub height_high: i64,
     /// The necessities level the adjustment is measured from, in thousandths of a permille (not negative).
     pub height_reference_milli: i64,
-    /// The target weight's share of the base weight with no food at all, in millionths (not negative).
-    pub weight_base: i64,
-    /// The share added by full necessities, in millionths.
-    pub weight_food: i64,
-    /// The share added by full luxuries, in millionths.
-    pub weight_rich: i64,
     /// The share added per point of `gluttony_temperance` below 0, in millionths.
     pub weight_gluttony: i64,
 }
@@ -943,24 +937,20 @@ fn share(source: &Source<'_>, node: &Node, entry: &str) -> Result<i64, DataError
     i64::try_from(value).map_err(|_| source.error(entry, "the value is too large"))
 }
 
-/// `[nutrition]` (CK-367). `weight_monthly` is admitted and ignored: the monthly step is an exact twelfth.
+/// `[nutrition]`: childhood height and the gluttony intake adjustment.
 fn parse_nutrition(source: &Source<'_>, table: &Table) -> Result<NutritionRules, DataError> {
-    const KEYS: [&str; 8] = [
+    const KEYS: [&str; 4] = [
         "height_per_food_point",
         "height_range",
         "height_reference",
-        "weight_base",
-        "weight_food",
-        "weight_rich",
         "weight_gluttony",
-        "weight_monthly",
     ];
     for key in table.keys() {
         if !KEYS.contains(&key.as_str()) {
             return Err(source.error(format!("nutrition.{key}"), "unknown key"));
         }
     }
-    for key in &KEYS[..7] {
+    for key in &KEYS {
         if !table.contains_key(*key) {
             return Err(source.error(format!("nutrition.{key}"), "missing value"));
         }
@@ -988,9 +978,6 @@ fn parse_nutrition(source: &Source<'_>, table: &Table) -> Result<NutritionRules,
         height_high: high,
         height_reference_milli: source
             .milli_non_negative(&table["height_reference"], "nutrition.height_reference")?,
-        weight_base: share(source, &table["weight_base"], "nutrition.weight_base")?,
-        weight_food: share(source, &table["weight_food"], "nutrition.weight_food")?,
-        weight_rich: share(source, &table["weight_rich"], "nutrition.weight_rich")?,
         weight_gluttony: share(
             source,
             &table["weight_gluttony"],

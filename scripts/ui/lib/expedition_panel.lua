@@ -112,7 +112,7 @@ local function overview(data, width)
   for _, vehicle in ipairs(data.vehicles) do crew = crew + vehicle.crew end
   add(items, item(34, function(v, g, y)
     heading(v, g, y, width, 'people')
-    line(v, g, y + 11, width, tostring(count) .. ' people', tostring(data.food_days) .. ' food days')
+    line(v, g, y + 11, width, tostring(count) .. ' people', tostring(data.food_kcal or 0) .. ' kcal')
     line(v, g, y + 22, width, tostring(crew) .. ' crew', tostring(data.drovers) .. ' drovers')
   end))
   add(items, item(45, function(v, g, y)
@@ -172,7 +172,7 @@ local function crew(data, width)
       local row = y + 15
       for _, text in ipairs(paid_lines) do draw.text(v, g, 4, row, draw.clip(text, width - 8), theme.colour('dim')); row = row + 11 end
       for _, text in ipairs(role_lines) do draw.text(v, g, 4, row, draw.clip(text, width - 8), theme.colour('text')); row = row + 11 end
-      draw.text(v, g, width - 4, row, 'away ' .. math.max(0, (data.now - data.left) // 24) .. ' days', theme.colour('dim'), nil, 'right')
+      draw.text(v, g, width - 4, row, 'away ' .. math.max(0, data.now - data.left) .. ' hours', theme.colour('dim'), nil, 'right')
     end)
   end
   return items

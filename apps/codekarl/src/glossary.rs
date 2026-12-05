@@ -401,12 +401,12 @@ mod tests {
     }
 
     #[test]
-    fn shipped_glossary_has_276_sorted_entries() {
+    fn shipped_glossary_has_286_sorted_entries() {
         let fonts = fonts();
         let shipped = load(&assets(), &fonts).expect("the shipped glossary");
         let keys = shipped.keys().collect::<Vec<_>>();
-        // The game's 198 terms and the 78 of the character glossary (CK-375).
-        assert_eq!(keys.len(), 198 + 78);
+        // The game's 208 terms and the 78 of the character glossary (CK-375).
+        assert_eq!(keys.len(), 208 + 78);
         assert!(keys.windows(2).all(|pair| pair[0] < pair[1]));
         assert!(!assets().join("ui/glossary-r1.toml").exists());
     }
@@ -614,7 +614,7 @@ mod tests {
                         "{culture",
                         "{religion",
                         "{satisfaction",
-                        "{food_days",
+                        "{food_for_year",
                     ]
                     .iter()
                     .any(|link| text.contains(link))

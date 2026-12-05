@@ -22,6 +22,15 @@ const AMPLE: u32 = 400;
 
 fn good(id: &str, hunger: u32, niceties: u32, base_price: u64, fuel: bool) -> Good {
     Good {
+        kcal: u64::from(hunger) * 24,
+        protein_g: 0,
+        vitamin_c_mg: 0,
+        vitamin_a_ug: 0,
+        iron_mg: 0,
+        iodine_ug: 0,
+        vitamin_d_ug: 0,
+        calcium_mg: 0,
+
         id: id.to_owned(),
         tags: if fuel {
             vec!["fuel".to_owned()]
@@ -39,7 +48,7 @@ fn good(id: &str, hunger: u32, niceties: u32, base_price: u64, fuel: bool) -> Go
         stacked_outside: false,
         clothing_person_days: 0,
         hunger_centi: hunger,
-        necessities_centi: hunger,
+        necessities_centi: 0,
         niceties_centi: niceties,
         luxuries_centi: 0,
         base_price,
@@ -108,6 +117,7 @@ fn turf() -> Method {
 
 fn building(id: &str, mut methods: Vec<Method>) -> BuildingType {
     let job = |id: &str, places, kinds: &[&str], manager| ProductionJob {
+        activity: 2,
         sex_max: None,
         sex_target: None,
         id: id.into(),
@@ -501,7 +511,7 @@ fn units(rules: &Rules, id: &str) -> usize {
 fn the_fixture_people_need_and_order_what_the_spec_states() {
     let rules = farm_of(vec![farming("farming")], 4);
     let demand = StartDemand::new(&rules, &peasants(&rules, 50)).unwrap();
-    assert_eq!(demand.food_need(), 1_825_000);
+    assert_eq!(demand.food_need(), 43_800_000);
     assert_eq!(demand.fuel_need(), 73_000);
     let mut orders = vec![0_u128; rules.goods.len()];
     orders[units(&rules, "oats")] = 4000;
@@ -837,7 +847,7 @@ fn case_f_a_noble_seat_counts_only_its_authored_pops_and_sizes_its_household_fro
     let demand = StartDemand::new(&rules, &peasants(&rules, 50)).unwrap();
     assert_eq!(
         (demand.food_need(), demand.fuel_need()),
-        (1_825_000, 73_000)
+        (43_800_000, 73_000)
     );
     assert_eq!(place.sequence(&rules, "demesne", 2), "DD");
     assert_eq!(place.sequence(&rules, "farm", 4), "FFFx");
@@ -983,7 +993,7 @@ fn case_i_a_raise_that_placed_a_level_carries_to_the_next_building() {
         ..Place::new(50)
     };
     assert_eq!(place.sequence(&rules, "monastery", 8), "SSSSSSSS");
-    // The farm starts from the raised need, 2,336,000 of 3,650,000 provided.
+    // The farm starts from the raised need, with 56,064,000 of 87,600,000 kcal provided.
     assert_eq!(place.sequence(&rules, "farm", 3), "SFS");
     let (_, demand) = place_levels(
         &rules,
@@ -991,9 +1001,9 @@ fn case_i_a_raise_that_placed_a_level_carries_to_the_next_building() {
         land(AMPLE, AMPLE),
         &[("monastery", 8)],
     );
-    assert_eq!(demand.provided_need(), (2_336_000, 0));
-    assert_eq!(demand.target_need(), (3_650_000, 0));
-    // Ten fishing levels (eight the monastery', two the farm's) and one farming level in all.
+    assert_eq!(demand.provided_need(), (56_064_000, 0));
+    assert_eq!(demand.target_need(), (87_600_000, 0));
+    // Ten fishing levels (eight the monastery's, two the farm's) and one farming level in all.
     let (_, demand) = place_levels(
         &rules,
         &peasants(&rules, 50),
@@ -1030,7 +1040,7 @@ fn case_j_a_raise_that_ends_in_a_cut_is_undone_so_the_next_building_is_not_overf
     );
     assert_eq!(
         demand.target_need(),
-        (912_500, 9_125),
+        (21_900_000, 9_125),
         "the raise was undone"
     );
     // Three farming levels, two fishing, and the one wood level: 2,700 oats, 1,600 fish, 310 beef, 100 hardwood.

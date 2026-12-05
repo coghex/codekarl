@@ -667,6 +667,54 @@ fn a_build_hand_carries_and_restores_its_disease_membership() {
     );
 }
 
+fn assert_build_noon_feeds_both(
+    rules: &Rules,
+    state: &EconomyState,
+    during_build: &[food_energy::FeedingCell],
+) {
+    // At noon both the resident and the held build hand eat from the same household.
+    let mut noon = state.places[0].clone();
+    let oats = good(rules, "oats");
+    noon.pops[PEASANT].stock[oats] = 1;
+    let owners = (0..noon.buildings.len())
+        .map(|index| resolve_owner_shares(&mut noon, index).unwrap())
+        .collect::<Vec<_>>();
+    let burn = during_build.iter().fold(
+        num_rational::BigRational::from_integer(0.into()),
+        |sum, cell| sum + &cell.food_burn,
+    );
+    let held = food_energy::held_kcal(rules, &noon, PEASANT, &owners).unwrap();
+    let expected = &burn * num_bigint::BigInt::from(365) - held;
+    let mut ledger = DailyConsumptionLedger {
+        opened: vec![0; rules.goods.len()],
+        butchered: vec![0; rules.goods.len()],
+        lost: vec![0; rules.goods.len()],
+        herd_slaughter: vec![0; rules.herd_species.len()],
+        ..DailyConsumptionLedger::default()
+    };
+    let mut allowances = vec![vec![0; rules.goods.len()]; noon.pops.len()];
+    let meal = food_energy::feed_noon(
+        rules,
+        &mut noon,
+        PEASANT,
+        &owners,
+        &mut allowances,
+        &expected,
+        530_000,
+        1,
+        &mut ledger,
+    )
+    .unwrap();
+    assert_eq!(meal.burn, burn);
+    assert!(
+        meal.realised >= &burn - num_rational::BigRational::from_integer(1.into()),
+        "burn {burn}, requested {}, eaten {}",
+        meal.requested,
+        meal.realised
+    );
+    assert!(noon.pops[PEASANT].consumption.food_part_pm >= 999);
+}
+
 #[test]
 fn a_worker_away_keeps_the_job_when_home_workers_quit_for_low_pay() {
     let mut rules = herd_rules();
@@ -678,6 +726,9 @@ fn a_worker_away_keeps_the_job_when_home_workers_quit_for_low_pay() {
         .min_wage_pm = 1000;
     let mut place = place(&rules, 3);
     only_workers(&mut place, PEASANT, 2);
+    place.pops[PEASANT].dependents = 0;
+    place.pops[PEASANT].cells = population::Population::default();
+    place.pops[PEASANT].cells.men.adults = 2;
     let farm = farm_workers(&rules, &mut place, PEASANT, 2);
     place.buildings[farm].levels = 1;
     place.buildings[farm].method_levels[0] = 1;
@@ -698,11 +749,26 @@ fn a_worker_away_keeps_the_job_when_home_workers_quit_for_low_pay() {
         .diseases
         .insert("smallpox".into(), track);
     place.pops[PEASANT].disease_state.plague[male] = disease::PlagueCell::new(2, 0, 0, 0);
+    let (before_build, _) = food_energy::household_burn(&rules, &place, PEASANT).unwrap();
     let mut state = state_of(place);
     state
         .order_build(&rules, 0, PEASANT, "hand_cart", hours(at(5, 6)))
         .unwrap();
     run_trade_hour(&rules, &mut state, at(5, 6)).unwrap();
+    let (during_build, _) = food_energy::household_burn(&rules, &state.places[0], PEASANT).unwrap();
+    assert_eq!(during_build, before_build);
+    assert_build_noon_feeds_both(&rules, &state, &during_build);
+    state.places[0].buildings[farm].method_levels[0] = 0;
+    let (paused, _) = food_energy::household_burn(&rules, &state.places[0], PEASANT).unwrap();
+    let male = deaths::DeathPlans::index(population::Sex::Man, population::Stage::Adult);
+    assert!(paused[male].food_burn < during_build[male].food_burn);
+    state.places[0].buildings[farm].method_levels[0] = 1;
+    assert_eq!(
+        food_energy::household_burn(&rules, &state.places[0], PEASANT)
+            .unwrap()
+            .0,
+        during_build
+    );
     assert_eq!(
         state.places[0].trade.jobs[0].hands.as_ref().unwrap().rows[0].building,
         Some(u32::try_from(farm).unwrap())
@@ -1068,6 +1134,7 @@ fn hides_for_a_job(starter: usize) -> (Rules, EconomyState) {
     for pop in &mut place.pops {
         pop.workers = 3;
         pop.dependents = 0;
+        pop.cells = population::Population::opening(3, 0, false);
     }
     set_price(&rules, &mut place, "hides", 1);
     set_price(&rules, &mut place, "oats", 1);
@@ -2124,16 +2191,17 @@ fn delivery_plans_use_home_women_named_partners_and_food_held() {
     place.pops[0].workers = 20;
     place.pops[0].dependents = 2;
     place.pops[0].stock.fill(0);
-    place.pops[0].consumption.pantry_hunger_centi.fill(0);
     let oats = good(&rules, "oats");
-    let hunger = u64::from(rules.goods[oats].hunger_centi);
-    place.pops[0].stock[oats] = (22_u64 * 100 * 240).div_ceil(hunger);
+    place.pops[0].consumption.sustainability =
+        Some(num_rational::BigRational::from_integer(2.into()));
     let mut named = population::Population::default();
     named.men.adults = 1;
     named.women.adults = 1;
     place_births::plan(&rules, &mut place, &[named], 0, false).unwrap();
     assert_eq!(place.pops[0].delivery_plan.daily_millionths, 4008);
     place.pops[0].stock[oats] = 0;
+    place.pops[0].consumption.sustainability =
+        Some(num_rational::BigRational::from_integer(0.into()));
     place_births::plan(
         &rules,
         &mut place,
@@ -2145,7 +2213,7 @@ fn delivery_plans_use_home_women_named_partners_and_food_held() {
     assert_eq!(place.pops[0].delivery_plan.daily_millionths, 3607);
 }
 #[test]
-fn delivery_food_days_include_storehouse_accounts_and_reject_invalid_census() {
+fn delivery_uses_sustainability_and_rejects_invalid_census() {
     let mut rules = herd_rules();
     for id in [
         "births_food",
@@ -2164,12 +2232,13 @@ fn delivery_food_days_include_storehouse_accounts_and_reject_invalid_census() {
     place.pops[0].workers = 20;
     place.pops[0].dependents = 0;
     place.pops[0].stock.fill(0);
-    place.pops[0].consumption.pantry_hunger_centi.fill(0);
     let oats = good(&rules, "oats");
     let house = add_building(&rules, &mut place, "farm", 1);
     let mut accounts = empty_storehouse_accounts(&rules, 1);
-    accounts.pops[0][oats] = 120_000 / u64::from(rules.goods[oats].hunger_centi);
+    accounts.pops[0][oats] = 1;
     place.buildings[house].storehouse_accounts = Some(accounts);
+    place.pops[0].consumption.sustainability =
+        Some(num_rational::BigRational::from_integer(1.into()));
     place_births::plan(
         &rules,
         &mut place,
@@ -2190,6 +2259,17 @@ fn delivery_food_days_include_storehouse_accounts_and_reject_invalid_census() {
     )
     .unwrap();
     assert_eq!(place.pops[0].delivery_plan.daily_millionths, with_account);
+    place.pops[0].consumption.sustainability =
+        Some(num_rational::BigRational::from_integer(0.into()));
+    place_births::plan(
+        &rules,
+        &mut place,
+        &[population::Population::default()],
+        0,
+        false,
+    )
+    .unwrap();
+    assert!(place.pops[0].delivery_plan.daily_millionths < with_account);
     let before = place.clone();
     assert!(place_births::plan(&rules, &mut place, &[], 0, false).is_err());
     assert_eq!(place, before);
@@ -2568,7 +2648,7 @@ fn infection_snapshot_uses_anonymous_home_pressure_and_does_not_mutate() {
     );
     assert_eq!(
         entry.flows.recoveries,
-        BigRational::new(17.into(), 30.into())
+        BigRational::new(566_667.into(), 1_000_000.into())
     );
     assert_eq!(entry.deaths, BigRational::new(1.into(), 10.into()));
     assert_eq!(place, before);
@@ -4129,6 +4209,10 @@ fn pass_two_protects_each_target_share_and_allows_fallback_surplus() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The witness checks every transferred membership in the same move."
+)]
 fn moving_one_person_transfers_mark_and_all_memberships() {
     use population::{Population, Sex, Stage};
     let rules = herd_rules();
@@ -4144,6 +4228,8 @@ fn moving_one_person_transfers_mark_and_all_memberships() {
     destination.workers = 0;
     destination.dependents = 0;
     let cell = deaths::DeathPlans::index(Sex::Woman, Stage::Child);
+    source.consumption.nutrients[cell].values[0] =
+        num_rational::BigRational::from_integer(320.into());
     let mut disease_cells = std::array::from_fn(|_| disease::DiseaseCell::default());
     disease_cells[cell] = disease::DiseaseCell::new(0, 1, 0);
     source.disease_state.diseases.insert(
@@ -4205,6 +4291,10 @@ fn moving_one_person_transfers_mark_and_all_memberships() {
     assert_eq!(source.cells.women.marked_children, 0);
     assert_eq!(destination.cells.women.children, 1);
     assert_eq!(destination.cells.women.marked_children, 1);
+    assert_eq!(
+        destination.consumption.nutrients[cell].values[0],
+        num_rational::BigRational::from_integer(320.into())
+    );
     assert_eq!(
         destination.disease_state.diseases["smallpox"].cells[cell].infected,
         1
@@ -5319,6 +5409,9 @@ fn staged_assets_floor_each_share_and_last_originals_take_only_the_remainder() {
     place.pops[0].workers = 4;
     place.pops[0].dependents = 0;
     place.pops[0].stock[oats] = 5;
+    place.pops[0].consumption.pantry_kcal = vec![0; rules.goods.len()];
+    place.pops[0].consumption.pantry_kcal[oats] = 7;
+    place.pops[0].consumption.food_niceties_centi = 5;
     place.pops[0].clothing_state.balance_tenths = 5;
     place.pops[1].clothing_state.balance_tenths = 0;
     place.pops[2].clothing_state.balance_tenths = 0;
@@ -5339,6 +5432,8 @@ fn staged_assets_floor_each_share_and_last_originals_take_only_the_remainder() {
     staged_assets::transfer(&rules, &mut economy, (0, 0), (0, 1), &mut snapshot, 2).unwrap();
     assert_eq!(economy.places[0].pops[0].stock[oats], 3);
     assert_eq!(economy.places[0].pops[1].stock[oats], 2);
+    assert_eq!(economy.places[0].pops[1].consumption.pantry_kcal[oats], 3);
+    assert_eq!(economy.places[0].pops[1].consumption.food_niceties_centi, 2);
     assert_eq!(economy.places[0].pops[1].clothing_state.balance_tenths, 2);
     assert_eq!(economy.places[0].pops[1].stock[fish], 2);
     assert_eq!(
@@ -5349,6 +5444,8 @@ fn staged_assets_floor_each_share_and_last_originals_take_only_the_remainder() {
     staged_assets::transfer(&rules, &mut economy, (0, 0), (0, 2), &mut snapshot, 2).unwrap();
     assert_eq!(economy.places[0].pops[0].stock[oats], 4);
     assert_eq!(economy.places[0].pops[2].stock[oats], 3);
+    assert_eq!(economy.places[0].pops[2].consumption.pantry_kcal[oats], 4);
+    assert_eq!(economy.places[0].pops[2].consumption.food_niceties_centi, 3);
     assert_eq!(economy.places[0].pops[2].stock[fish], 3);
     assert!(
         !economy.places[0].buildings[house]
@@ -6290,10 +6387,10 @@ fn monthly_fill_runs_targeted_pass_before_better_paid_untargeted_job() {
     }
     place.buildings[high]
         .wage_offers
-        .insert("peasant_labour".into(), 100_000);
+        .insert("peasant_labour".into(), 100_000_000);
     place.buildings[low]
         .wage_offers
-        .insert("peasant_labour".into(), 10_000);
+        .insert("peasant_labour".into(), 10_000_000);
     let mut economy = state_of(place);
     let named = BTreeMap::from([("fixture".into(), vec![Population::default()])]);
     let nearby = BTreeMap::new();

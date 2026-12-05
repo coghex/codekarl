@@ -72,6 +72,7 @@ pub fn apply(
     for place in &mut next.places {
         crate::condition_start::apply_genetic_onsets(rules, place)?;
         crate::condition_start::apply_environmental_onsets(rules, place)?;
+        crate::condition_start::apply_food_onsets(rules, place)?;
         let named = inputs.named.get(&place.id).ok_or_else(fail)?;
         let disease = plans.get(&place.id).ok_or_else(fail)?;
         crate::place_death_plan::plan(rules, place, named, disease)?;

@@ -671,6 +671,10 @@ function announce_ledger_cell_tips()
     note_tooltip_kind(name, line.row_keys[row])
   end
   local place = line.items[2]
+  local food = place.cells[3]
+  local P = require('lib.ui').P
+  note(string.format('ledger_food_center %g %g', line.origin_x + line.x + (food.x - font.layout(food.text).width / 2) * P,
+    line.origin_y + line.y - line.s + 1.5 * 26))
   tip(1, 2 + font.layout("name").width, "heading_name")
   tip(1, line.width - 84, "heading_people")
   tip(1, line.width - 20, "heading_food")
@@ -1075,8 +1079,8 @@ fn click_tab_at(rig: &mut Rig, key: &str, (width, height): (u32, u32)) {
     rig.deliver_fixture_frame_at(width, height, 2);
 }
 
-const LOCATION_ROWS: &str = "people@1:left:#c9932e;stripe=-;icon=-;bar=38,255,nil|120 @1:left:-,people@23:left:#92ddea,215 @208:left:-,food days@230:left:#92ddea;stripe=-;icon=-|80 @1:left:-,workers@17:left:#92ddea,40 @206:left:-,dependents@222:left:#92ddea;stripe=-;icon=-|2 @1:left:-,births@11:left:#92ddea,1 @236:left:-,deaths@246:left:#92ddea;stripe=-;icon=-|housing@1:left:#c9932e;stripe=-;icon=-;bar=44,249,nil|basic@1:left:#92ddea,80@269:right:-,/100@293:right:-;stripe=-;icon=-;bar=72,40,0.8|makeshift@1:left:#92ddea,10@275:right:-,/20@293:right:-;stripe=-;icon=-;bar=72,40,0.5|crowding@1:left:#92ddea,50%@293:right:-;stripe=-;icon=-|land and storage@1:left:#c9932e;stripe=-;icon=-;bar=93,200,nil|building land@1:left:#92ddea,4200@243:right:-,/24200 m²@293:right:-;stripe=-;icon=-;bar=73,40,0.17355371900826|storage@1:left:#92ddea,5400@247:right:-,/86400 L@293:right:-;stripe=-;icon=-;bar=72,40,0.0625|lost to overflow@1:left:#92ddea,0@293:right:-;stripe=-;icon=-|weather@1:left:#c9932e;stripe=-;icon=-;bar=45,248,nil|market@1:left:#c9932e;stripe=-;icon=-;bar=39,254,nil|good@16:left:#92ddea,price@212:right:#92ddea,base@238:right:#92ddea,buy/sell@246:left:#9a927e;stripe=-;icon=-|oats@16:left:#92ddea,100@212:right:-,100@238:right:-;stripe=-;icon=goods/oats;bar=246,46,nil|ale@16:left:#92ddea,2.5@212:right:-,2@238:right:-;stripe=-;icon=goods/ale;bar=246,46,nil";
-const NOBODY_ROWS: &str = "people@1:left:#c9932e;stripe=-;icon=-;bar=38,255,nil|0 @1:left:-,people@11:left:#92ddea,0 @220:left:-,food days@230:left:#92ddea;stripe=-;icon=-|0 @1:left:-,workers@11:left:#92ddea,0 @212:left:-,dependents@222:left:#92ddea;stripe=-;icon=-|0 @1:left:-,births@11:left:#92ddea,0 @236:left:-,deaths@246:left:#92ddea;stripe=-;icon=-|housing@1:left:#c9932e;stripe=-;icon=-;bar=44,249,nil|basic@1:left:#92ddea,0@281:right:-,/0@293:right:-;stripe=-;icon=-;bar=72,40,0|makeshift@1:left:#92ddea,0@281:right:-,/0@293:right:-;stripe=-;icon=-;bar=72,40,0|crowding@1:left:#92ddea,0%@293:right:-;stripe=-;icon=-|land and storage@1:left:#c9932e;stripe=-;icon=-;bar=93,200,nil|building land@1:left:#92ddea,0@267:right:-,/0 m²@293:right:-;stripe=-;icon=-;bar=73,40,0|storage@1:left:#92ddea,0@271:right:-,/0 L@293:right:-;stripe=-;icon=-;bar=72,40,0|lost to overflow@1:left:#92ddea,0@293:right:-;stripe=-;icon=-|weather@1:left:#c9932e;stripe=-;icon=-;bar=45,248,nil|market@1:left:#c9932e;stripe=-;icon=-;bar=39,254,nil|good@16:left:#92ddea,price@212:right:#92ddea,base@238:right:#92ddea,buy/sell@246:left:#9a927e;stripe=-;icon=-";
+const LOCATION_ROWS: &str = "people@1:left:#c9932e;stripe=-;icon=-;bar=38,255,nil|120 @1:left:-,people@23:left:#92ddea,80 @223:left:-,workers@239:left:#92ddea;stripe=-;icon=-|40 @1:left:-,dependents@17:left:#92ddea,2 @238:left:-,births@248:left:#92ddea;stripe=-;icon=-|1 @1:left:-,deaths@11:left:#92ddea;stripe=-;icon=-|food for the year@1:left:#92ddea,—@293:right:-;stripe=-;icon=-;bar=110,173,0|housing@1:left:#c9932e;stripe=-;icon=-;bar=44,249,nil|basic@1:left:#92ddea,80@269:right:-,/100@293:right:-;stripe=-;icon=-;bar=72,40,0.8|makeshift@1:left:#92ddea,10@275:right:-,/20@293:right:-;stripe=-;icon=-;bar=72,40,0.5|crowding@1:left:#92ddea,50%@293:right:-;stripe=-;icon=-|land and storage@1:left:#c9932e;stripe=-;icon=-;bar=93,200,nil|building land@1:left:#92ddea,4200@243:right:-,/24200 m²@293:right:-;stripe=-;icon=-;bar=73,40,0.17355371900826|storage@1:left:#92ddea,5400@247:right:-,/86400 L@293:right:-;stripe=-;icon=-;bar=72,40,0.0625|lost to overflow@1:left:#92ddea,0@293:right:-;stripe=-;icon=-|weather@1:left:#c9932e;stripe=-;icon=-;bar=45,248,nil|market@1:left:#c9932e;stripe=-;icon=-;bar=39,254,nil|good@16:left:#92ddea,price@212:right:#92ddea,base@238:right:#92ddea,buy/sell@246:left:#9a927e;stripe=-;icon=-|oats@16:left:#92ddea,100@212:right:-,100@238:right:-;stripe=-;icon=goods/oats;bar=246,46,nil|ale@16:left:#92ddea,2.5@212:right:-,2@238:right:-;stripe=-;icon=goods/ale;bar=246,46,nil";
+const NOBODY_ROWS: &str = "people@1:left:#c9932e;stripe=-;icon=-;bar=38,255,nil|0 @1:left:-,people@11:left:#92ddea,0 @229:left:-,workers@239:left:#92ddea;stripe=-;icon=-|0 @1:left:-,dependents@11:left:#92ddea,0 @238:left:-,births@248:left:#92ddea;stripe=-;icon=-|0 @1:left:-,deaths@11:left:#92ddea;stripe=-;icon=-|food for the year@1:left:#92ddea,—@293:right:-;stripe=-;icon=-;bar=110,173,0|housing@1:left:#c9932e;stripe=-;icon=-;bar=44,249,nil|basic@1:left:#92ddea,0@281:right:-,/0@293:right:-;stripe=-;icon=-;bar=72,40,0|makeshift@1:left:#92ddea,0@281:right:-,/0@293:right:-;stripe=-;icon=-;bar=72,40,0|crowding@1:left:#92ddea,0%@293:right:-;stripe=-;icon=-|land and storage@1:left:#c9932e;stripe=-;icon=-;bar=93,200,nil|building land@1:left:#92ddea,0@267:right:-,/0 m²@293:right:-;stripe=-;icon=-;bar=73,40,0|storage@1:left:#92ddea,0@271:right:-,/0 L@293:right:-;stripe=-;icon=-;bar=72,40,0|lost to overflow@1:left:#92ddea,0@293:right:-;stripe=-;icon=-|weather@1:left:#c9932e;stripe=-;icon=-;bar=45,248,nil|market@1:left:#c9932e;stripe=-;icon=-;bar=39,254,nil|good@16:left:#92ddea,price@212:right:#92ddea,base@238:right:#92ddea,buy/sell@246:left:#9a927e;stripe=-;icon=-";
 
 fn card_run(recorded: &[String], colour: &str, value: &str) -> bool {
     let wanted = format!("{colour}={value}");
@@ -1219,7 +1223,7 @@ local function clicks(width)
   return spots, rows
 end
 local expected = {}
-for _, entry in ipairs({'people', 'food_days', 'people', 'people', 'births_deaths', 'births_deaths'}) do
+for _, entry in ipairs({'people', 'people', 'people', 'births_deaths', 'births_deaths', 'food_year'}) do
   expected[#expected + 1] = 'place:' .. place.id .. ' ' .. entry
 end
 for _, price in ipairs(place.prices) do expected[#expected + 1] = 'place:' .. place.id .. ' price:' .. price.good end
@@ -1243,7 +1247,7 @@ fn location_sections_reflow_capacity_figures_and_people() {
 local loc = require('lib.location')
 local ui = require('lib.ui')
 local place = VIEWS[1].cards
-place.workers, place.dependents, place.food_days = 247, 165, 74
+place.workers, place.dependents, place.sustainability_pm = 247, 165, 740
 place.footprint_m2, place.prepared_m2, place.max_buildable_m2 = 41200000, 96000000, 96000000
 place.storage_used_l, place.storage_capacity_l = 1644000000, 3840000000
 local rows = loc.rows(loc.lines('location', place, 133 * ui.P), 133 * ui.P)
@@ -1284,10 +1288,11 @@ local function row_of(items, label)
 end
 local births, deaths = 0, 0
 for _, pop in ipairs(place.pops) do births, deaths = births + pop.births, deaths + pop.deaths end
-for index, expected in ipairs({'412 people', '74 food days', '247 workers', '165 dependents', births .. ' births', deaths .. ' deaths'}) do
+for index, expected in ipairs({'412 people', '247 workers', '165 dependents', births .. ' births', deaths .. ' deaths'}) do
   assert(joined(rows[index + 1]) == expected and #rows[index + 1].cells == 2, 'people row order ' .. expected)
 end
-assert(joined(rows[8]) == 'housing', 'housing follows six people rows')
+assert(joined(rows[7]) == 'food for the year0.74' and rows[7].bar.mode == 'year', 'food has its own bar')
+assert(joined(rows[8]) == 'housing', 'housing follows the food bar')
 local land = row_of(rows, 'building land')
 assert(#rows[land].cells == 1 and rows[land].bar == nil, 'land label is alone')
 assert(joined(rows[land + 1]) == '41200000/96000000 m²' and rows[land + 1].bar == nil, 'land figure is alone')
@@ -1303,9 +1308,10 @@ local function ordinary_land(value)
 end
 place.prepared_m2, place.max_buildable_m2 = 96000, 96000
 local ordinary = ordinary_land(41200)
-assert(joined(ordinary[2]) == '412 people74 food days' and #ordinary[2].cells == 4, 'first people pair has two columns')
-assert(joined(ordinary[3]) == '247 workers165 dependents' and #ordinary[3].cells == 4, 'second people pair has two columns')
-assert(joined(ordinary[4]) == births .. ' births' .. deaths .. ' deaths' and #ordinary[4].cells == 4, 'third people pair has two columns')
+assert(joined(ordinary[2]) == '412 people247 workers' and #ordinary[2].cells == 4, 'first people pair has two columns')
+assert(joined(ordinary[3]) == '165 dependents' .. births .. ' births' and #ordinary[3].cells == 4, 'second people pair has two columns')
+assert(joined(ordinary[4]) == deaths .. ' deaths' and #ordinary[4].cells == 2, 'last people figure')
+assert(joined(ordinary[5]) == 'food for the year0.74' and ordinary[5].bar.mode == 'year', 'food follows people')
 local ordinary_index = row_of(ordinary, 'building land')
 assert(joined(ordinary[ordinary_index]) == 'building land41200/96000 m²' and ordinary[ordinary_index].bar ~= nil,
   'ordinary land figure fits in one row')
@@ -1427,9 +1433,28 @@ note('pop_open ' .. tostring(panel_detail:is_open()))",
 }
 
 #[test]
+fn roof_status_counts_people_without_shelter() {
+    let mut rig = rig(&[r"
+local pop = VIEWS[1].cards.pops[1]
+pop.basic_housing, pop.makeshift_housing = 0, 0
+time(1, 1); select_place('cards', 'Cards'); tabs_by_title.Cards:select('pops', true)
+local card = card_object.items[1]
+local status, part = card.tooltip(21 + font.layout(pop.kind).width, 5)
+assert(part == 'status_roof', 'homeless people show the shelter warning')
+assert(status[1]:match('Makeshift shelter or none'), 'the tooltip names the missing shelter')
+"]);
+    rig.opened();
+}
+
+#[test]
 fn demographic_card_and_tabs_show_cells_health_and_monthly_history() {
     let mut rig = rig(&[r"
 local pop = VIEWS[1].cards.pops[1]
+pop.food_energy = {sustainability_pm=500, eaten_kcal=800, burn_kcal=1000, protein_pm=120,
+  nutrients_pm={250, 1000, 1000, 1000, 1000}, cold_pm=200, adult_weight_pm=800,
+  necessity_parts_pm={900, 1000, 700, 1000}, necessity_weights_pm={500, 100, 150, 250},
+  nicety_parts_pm={400, 600}, year={}}
+for month=1,12 do pop.food_energy.year[month] = {year=768, month=month, score_pm=month*100} end
 pop.demography = {
   stages = {
     {stage='infant', men=2, women=3, men_weight=1000000, women_weight=1000000},
@@ -1449,6 +1474,12 @@ time(1, 1); select_place('cards', 'Cards'); tabs_by_title.Cards:select('pops', t
 local card = card_object.items[1]
 local age, part = card.tooltip(10, 27)
 note('demo_card ' .. card.height .. ' ' .. part .. ' ' .. table.concat(age, ';'))
+local status, status_part = card.tooltip(21 + font.layout(pop.kind).width, 5)
+note('demo_status ' .. status_part .. ' ' .. status[1])
+local needs, needs_part = card.tooltip(40, 36)
+note('demo_needs ' .. needs_part .. ' ' .. needs[1])
+local forecast = require('lib.food').year_tooltip(pop.food_energy)
+assert(#forecast == 7 and #forecast[2] == 12, 'twelve columns with a one-year tick')
 panel_detail = require('lib.location_detail').new{view={width=1800,height=900}, top=function() return 0 end,
   open_character=function() end, on_go=function() end}
 panel_detail:open('pop', 'cards', 'Cards', 1, 1, 1, 0)
@@ -1463,15 +1494,29 @@ local chart = panel_detail.stack.items[2]
 local month = chart.tooltip(math.floor(11 * width / 12), 20)
 note('demo_month ' .. table.concat(month or {}, '|'))
 panel_detail.tabs:select('health', true)
+local eating = panel_detail.stack.items[1].tooltip(5, 14)
+note('demo_eating ' .. eating[1])
 local disease = panel_detail.stack.items[2].tooltip(5, 14)
 note('demo_health ' .. panel_detail.tabs.selected .. ' ' .. table.concat(disease or {}, '|'))
+local clothing = panel_detail.stack.items[1].tooltip(5, 48)
+assert(table.concat(clothing, '|'):find('annual coverage') and not table.concat(clothing, '|'):find('days'))
 panel_detail.tabs:select('goods', true)
+local goods = panel_detail.stack.items[1]
+for _, y in ipairs({30, 47}) do
+  local tip = table.concat(goods.tooltip(5, y), '|')
+  assert(tip:find('annual coverage') and not tip:find('days'), tip)
+end
+local pending = require('lib.food').year_tooltip({})
+assert(pending[1] == 'Food balance is not available yet.')
 note('demo_goods ' .. panel_detail.tabs.selected)
 "]);
     rig.opened();
     let captured = notes(&rig);
     for expected in [
-        "demo_card 73 ages men  |  age  |  women;| 2 infant 3 |;|| 5 child 6 |||;|||||| 12 adult 15 ||||||||; 1 disabled 2 |;| 3 elder 4 ||",
+        "demo_card 61 ages men  |  age  |  women;| 2 infant 3 |;|| 5 child 6 |||;|||||| 12 adult 15 ||||||||; 1 disabled 2 |;| 3 elder 4 ||",
+        "demo_status status_bowl_empty Rationing: food for the year 0.5",
+        "demo_needs necessities food  |||||||||. 90%  (50%)",
+        "demo_eating eaten 800 kcal; burned 1000 kcal",
         "demo_first item 4",
         "demo_people people adult men 12",
         "demo_month 0768-09|births: 2 men, 1 women|stillbirths: 0 men, 1 women|mothers lost: 1|measles: 2",

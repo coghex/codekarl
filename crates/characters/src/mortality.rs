@@ -177,6 +177,16 @@ pub fn provably_misses(
     let Some(pop) = place.pops.get(index) else {
         return false;
     };
+    if pop.consumption.nutrients.iter().any(|cell| {
+        cell.values[0]
+            < BigRational::from_integer(rules.food_energy.vulnerability_threshold_pm[1].into())
+            || cell.values[1]
+                < BigRational::from_integer(rules.food_energy.vulnerability_threshold_pm[0].into())
+            || cell.values[4]
+                < BigRational::from_integer(rules.food_energy.vulnerability_threshold_pm[2].into())
+    }) {
+        return false;
+    }
     let (Ok(today), Ok(birth), Ok(cell)) = (
         when.date(),
         person.birth.date(),
@@ -187,7 +197,7 @@ pub fn provably_misses(
     if age_on(birth, today) > 104
         || pop.clothing_state.condition_pm > 1000
         || pop.cold_state.cover_pm > 1000
-        || pop.consumption.necessities_pm > 1000
+        || pop.consumption.food_part_pm > 1000
         || !(-100..=100).contains(&pop.consumption.satisfaction)
     {
         return false;
@@ -352,7 +362,7 @@ pub fn hourly_odds_cached(
                         &weight,
                         &rules.weight,
                         pop.consumption.satisfaction,
-                        pop.consumption.necessities_pm,
+                        pop.consumption.food_part_pm,
                     )
                     .ok_or(Error::Lifecycle)?;
                 let modifier = if cause.id == "starvation" {
@@ -401,7 +411,13 @@ pub fn hourly_odds_cached(
             }
             _ => zero(),
         };
-        result.push((cause.id.clone(), chance));
+        let vulnerability = ck_economy::food_energy::vulnerability(
+            &rules.food_energy,
+            &cause.id,
+            &pop.consumption.nutrients[DeathPlans::index(cell.sex, cell.stage)],
+        )
+        .ok_or(Error::Lifecycle)?;
+        result.push((cause.id.clone(), chance * vulnerability));
     }
     Ok(result)
 }

@@ -163,7 +163,7 @@ pub(crate) enum Subject {
 pub(crate) enum Graph {
     People,
     BirthsDeaths,
-    FoodDays,
+    FoodYear,
     Price(String),
     Made,
     Used,
@@ -174,7 +174,7 @@ impl Graph {
         Some(match text {
             "people" => Self::People,
             "births_deaths" => Self::BirthsDeaths,
-            "food_days" => Self::FoodDays,
+            "food_year" => Self::FoodYear,
             "made" => Self::Made,
             "used" => Self::Used,
             other => Self::Price(other.strip_prefix("price:")?.to_owned()),
@@ -382,7 +382,7 @@ struct Sample {
     people: u64,
     workers: u64,
     dependents: u64,
-    food_days: f64,
+    food_year_pm: Option<f64>,
     births: u64,
     deaths: u64,
     price: Option<f64>,
@@ -401,7 +401,7 @@ fn sample(graph: &Graph, cut: &Cut<'_>) -> Sample {
             people: pop.people,
             workers: pop.workers,
             dependents: pop.dependents,
-            food_days: pop.food_days as f64,
+            food_year_pm: pop.food_year_pm.map(|value| value as f64 / 1000.0),
             births: pop.births,
             deaths: pop.deaths,
             ..Sample::default()
@@ -416,16 +416,20 @@ fn sample(graph: &Graph, cut: &Cut<'_>) -> Sample {
                 deaths: places.iter().map(|place| place.deaths).sum(),
                 ..Sample::default()
             };
-            // Food days and prices do not add: they are averaged weighted by people (rule 32).
-            result.food_days = if people == 0 {
-                0.0
-            } else {
-                places
-                    .iter()
-                    .map(|place| place.food_days as f64 * place.people as f64)
-                    .sum::<f64>()
-                    / people as f64
-            };
+            // Food-for-the-year values and prices do not add: they are averaged weighted by people (rule 32).
+            let food: Vec<(f64, f64)> = places
+                .iter()
+                .filter_map(|place| {
+                    place
+                        .food_year_pm
+                        .map(|score| (score as f64 / 1000.0, place.people as f64))
+                })
+                .filter(|(_, count)| *count > 0.0)
+                .collect();
+            let food_people = food.iter().map(|(_, count)| count).sum::<f64>();
+            result.food_year_pm = (food_people > 0.0).then(|| {
+                food.iter().map(|(score, count)| score * count).sum::<f64>() / food_people
+            });
             if let Graph::Price(good) = graph {
                 let priced: Vec<(f64, f64)> = places
                     .iter()
@@ -527,7 +531,7 @@ pub(super) fn graph(view: &View, cache: &Mutex<Cache>, request: &Request) -> Ans
     let mut keys: Vec<String> = match graph {
         Graph::People => vec!["workers".into(), "dependents".into()],
         Graph::BirthsDeaths => vec!["births".into(), "deaths".into()],
-        Graph::FoodDays => vec!["food days".into()],
+        Graph::FoodYear => vec!["food for the year".into()],
         Graph::Price(good) => vec![good.clone()],
         Graph::Made | Graph::Used => {
             let mut totals: BTreeMap<&String, f64> = BTreeMap::new();
@@ -600,7 +604,15 @@ pub(super) fn graph(view: &View, cache: &Mutex<Cache>, request: &Request) -> Ans
                         })
                         .collect()
                 }
-                Graph::FoodDays => vec![Value::Number(mean(&|one| one.food_days))],
+                Graph::FoodYear => {
+                    let values: Vec<f64> =
+                        samples.iter().filter_map(|one| one.food_year_pm).collect();
+                    vec![if values.is_empty() {
+                        Value::Undefined
+                    } else {
+                        Value::Number(values.iter().sum::<f64>() / values.len() as f64)
+                    }]
+                }
                 Graph::Price(_) => {
                     let priced: Vec<f64> = samples.iter().filter_map(|one| one.price).collect();
                     vec![if priced.is_empty() {
@@ -1166,7 +1178,7 @@ mod tests {
             people: workers + dependents,
             workers,
             dependents,
-            food_days: 10,
+            food_year_pm: Some(10),
             births,
             deaths,
             goods: Vec::new(),
@@ -1431,8 +1443,8 @@ mod tests {
         let c = place("c", 100, 0, 0, 0);
         a.tag = Some("mide".into());
         b.tag = Some("mide".into());
-        a.food_days = 10;
-        b.food_days = 20;
+        a.food_year_pm = Some(1_000);
+        b.food_year_pm = Some(2_000);
         a.goods = vec![GoodRecord {
             id: "oats".into(),
             price: 100,
@@ -1480,8 +1492,8 @@ mod tests {
             [Value::Number(40.0), Value::Number(0.0)]
         );
         assert_eq!(
-            run(Subject::Tag("mide".into()), Graph::FoodDays),
-            [Value::Number(17.5)]
+            run(Subject::Tag("mide".into()), Graph::FoodYear),
+            [Value::Number(1.75)]
         );
         assert_eq!(
             run(Subject::Tag("mide".into()), Graph::Price("oats".into())),
@@ -1640,7 +1652,7 @@ mod tests {
             people: 1,
             workers: 1,
             dependents: 0,
-            food_days: 1,
+            food_year_pm: Some(1),
             births: 0,
             deaths: 0,
         };
@@ -1701,7 +1713,7 @@ mod tests {
             people: 5,
             workers: 3,
             dependents: 2,
-            food_days: 4,
+            food_year_pm: Some(4),
             births: 0,
             deaths: 0,
         };
@@ -1756,7 +1768,7 @@ mod tests {
             people: 5,
             workers: 3,
             dependents: 2,
-            food_days: 4,
+            food_year_pm: Some(4),
             births: 0,
             deaths: 0,
         };
@@ -1832,7 +1844,7 @@ mod tests {
             people: 1,
             workers: 1,
             dependents: 0,
-            food_days: 1,
+            food_year_pm: Some(1),
             births: 0,
             deaths: 0,
         }];

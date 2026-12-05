@@ -6,8 +6,7 @@
 
 use ck_characters::{
     Archive, Character, CharacterStore, Context, GeneticRecord, LifeLog, NewCharacter,
-    PersonalityRecord, PopLocator, Populations, Sex, UNKNOWN, World,
-    body::{height_offset, weight_target},
+    PersonalityRecord, PopLocator, Populations, Sex, UNKNOWN, World, body::height_offset,
 };
 use ck_economy::{EventRules, LifeCycle, PopGenetics, Rules, events::Registry};
 use ck_sim::{Canonical, Date, GameTime};
@@ -83,6 +82,7 @@ fn no_noise() -> &'static LifeCycle {
 struct Pops {
     kind: &'static str,
     luxuries: u16,
+    blend: Option<u16>,
     food: RefCell<BTreeMap<String, u16>>,
 }
 impl Pops {
@@ -90,6 +90,7 @@ impl Pops {
         Self {
             kind: "noble",
             luxuries: 600,
+            blend: None,
             food: RefCell::new(BTreeMap::new()),
         }
     }
@@ -114,6 +115,9 @@ impl Populations for Pops {
         Some(String::new())
     }
     fn necessities_pm(&self, locator: &PopLocator) -> Option<u16> {
+        self.blend.or_else(|| self.food_part_pm(locator))
+    }
+    fn food_part_pm(&self, locator: &PopLocator) -> Option<u16> {
         Some(
             self.food
                 .borrow()
@@ -808,157 +812,168 @@ fn shown_height_is_held_to_the_floor_once_and_last() {
 // Weight
 // ======================================================================================================================
 
-#[test]
-fn a_worked_month_moves_an_exact_twelfth_by_integer_division() {
-    // A man of 70 kg at necessities 1000 and luxuries 600: target 70,000 x (0.8 + 0.2 + 0.06) = 74,200. He shows 40,000: the step is
-    // (74,200 - 40,000) / 12 = 2850 (a 0.0833 step would be 2848.86, so 2849).
-    let pops = Pops::new();
-    let mut c = person(1, date(760, 1, 1), "a", Sex::Male);
-    c.life.weight = 40_000;
-    let mut store = store_of(vec![c]);
-    let mut env = Env::new("month");
+fn apply_food(store: &mut CharacterStore, when: GameTime, intake: i64, burn: i64) {
+    use ck_economy::food_energy::CellEnergy;
+    let meal = CellEnergy {
+        intake: num_rational::BigRational::from_integer(intake.into()),
+        burn: num_rational::BigRational::from_integer(burn.into()),
+    };
+    let meals = BTreeMap::from([(("a".to_owned(), 0), vec![Some(meal); 10])]);
+    let physical_meals = meals.clone();
     store
-        .run_monthly_weights(&mut world(quiet(), &rules().lifecycle, &mut env, &pops))
-        .expect("weights");
-    assert_eq!(get(&store, 1).shown_weight(), 42_850);
-    // A weight above the target steps down by the quotient truncated toward zero: 99,999 - 74,200 = 25,799, a twelfth is 2149.9.
-    let mut heavy = person(1, date(760, 1, 1), "a", Sex::Male);
-    heavy.life.weight = 99_999;
-    let mut store = store_of(vec![heavy]);
-    store
-        .run_monthly_weights(&mut world(quiet(), &rules().lifecycle, &mut env, &pops))
-        .expect("weights");
-    assert_eq!(get(&store, 1).shown_weight(), 99_999 - 2149);
-    // At the target it stays.
-    let mut level = person(1, date(760, 1, 1), "a", Sex::Male);
-    level.life.weight = 74_200;
-    let mut store = store_of(vec![level]);
-    store
-        .run_monthly_weights(&mut world(quiet(), &rules().lifecycle, &mut env, &pops))
-        .expect("weights");
-    assert_eq!(get(&store, 1).shown_weight(), 74_200);
-}
-
-#[test]
-fn a_womans_target_is_read_from_her_base_weight() {
-    // Her base is 70,000 - 10,000 = 60,000: the target is 60,000 x 1.06 = 63,600, not 74,200.
-    let nutrition = &rules().lifecycle.nutrition;
-    let woman = person(1, date(760, 1, 1), "a", Sex::Female);
-    let base = woman.base_weight(&rules().genetics);
-    assert_eq!(base, 60_000);
-    assert_eq!(weight_target(nutrition, base, 1000, 600, 0), Ok(63_600));
-    let pops = Pops::new();
-    let mut store = store_of(vec![woman]);
-    let mut env = Env::new("woman-month");
-    store
-        .run_monthly_weights(&mut world(quiet(), &rules().lifecycle, &mut env, &pops))
-        .expect("weights");
-    // She shows her base weight (60,000): the step is (63,600 - 60,000) / 12 = 300.
-    assert_eq!(get(&store, 1).shown_weight(), 60_300);
-}
-
-#[test]
-fn gluttony_raises_the_target_and_temperance_does_not() {
-    let nutrition = &rules().lifecycle.nutrition;
-    // +1% per point of gluttony_temperance below 0: -5 points is x1.05 (63,600 x 1.05 = 66,780), +5 points changes nothing.
+        .run_daily_food_weights(
+            when,
+            &rules().genetics,
+            &rules().lifecycle.nutrition,
+            &rules().food_energy,
+            &meals,
+        )
+        .expect("daily food weights");
     assert_eq!(
-        weight_target(nutrition, 60_000, 1000, 600, -5000),
-        Ok(66_780)
-    );
-    assert_eq!(
-        weight_target(nutrition, 60_000, 1000, 600, 5000),
-        Ok(63_600)
-    );
-    assert_eq!(weight_target(nutrition, 60_000, 1000, 600, 0), Ok(63_600));
-    // Less food and less luxury: 60,000 x (0.8 + 0.2 x 0.5 + 0.1 x 0) = 54,000.
-    assert_eq!(weight_target(nutrition, 60_000, 500, 0, 0), Ok(54_000));
-    // Through the pass: a glutton at -5 points and shown 60,000 steps (66,780 - 60,000) / 12 = 565.
-    let pops = Pops::new();
-    let mut glutton = person(1, date(760, 1, 1), "a", Sex::Female);
-    glutton.personality.vice[4] = -5000;
-    let mut store = store_of(vec![glutton]);
-    let mut env = Env::new("glutton");
-    store
-        .run_monthly_weights(&mut world(quiet(), &rules().lifecycle, &mut env, &pops))
-        .expect("weights");
-    assert_eq!(get(&store, 1).shown_weight(), 60_565);
-}
-
-#[test]
-fn the_weight_is_held_to_the_floor() {
-    // A rolled 20 kg shows the floor of 30 at creation; the target of 21,200 pulls it down by a twelfth (-733), and the floor holds it.
-    let pops = Pops::new();
-    let mut light = person(1, date(760, 1, 1), "a", Sex::Male);
-    light.genetics.value[1] = 20_000;
-    light.life.weight = 30_000;
-    let mut store = store_of(vec![light]);
-    let mut env = Env::new("floor");
-    store
-        .run_monthly_weights(&mut world(quiet(), &rules().lifecycle, &mut env, &pops))
-        .expect("weights");
-    assert_eq!(get(&store, 1).shown_weight(), 30_000);
-    // A new character starts at its base weight, floored.
-    let mut founders = CharacterStore::default();
-    let id = founder(
-        &mut founders,
-        &pops,
-        Sex::Female,
-        "a",
-        date(780, 3, 5),
-        date(780, 3, 5),
-    );
-    let c = get(&founders, id);
-    assert_eq!(
-        c.shown_weight(),
-        c.base_weight(&rules().genetics).max(30_000)
+        meals, physical_meals,
+        "gluttony cannot change the physical meal"
     );
 }
 
 #[test]
-fn a_pop_that_cannot_say_its_food_leaves_the_weights_as_they_were() {
-    // A source with no necessities or luxuries for a pop invents none: its characters' weights stay as they were.
-    struct Unknown(Pops);
-    impl Populations for Unknown {
-        fn heads(&self, l: &PopLocator) -> Option<u64> {
-            self.0.heads(l)
-        }
-        fn culture(&self, l: &PopLocator) -> Option<String> {
-            self.0.culture(l)
-        }
-        fn kind(&self, l: &PopLocator) -> Option<String> {
-            self.0.kind(l)
-        }
-        fn distance_m(&self, a: &PopLocator, b: &PopLocator) -> Option<u64> {
-            self.0.distance_m(a, b)
-        }
-        fn move_head(
-            &self,
-            from: &PopLocator,
-            to: &PopLocator,
-            minor: bool,
-        ) -> Result<ck_economy::MoveUndo, ck_characters::Error> {
-            self.0.move_head(from, to, minor)
-        }
-        fn restore_move(&self, undo: &ck_economy::MoveUndo) {
-            self.0.restore_move(undo);
+fn r13_balanced_and_gluttonous_weights_survive_reload() {
+    let mut neutral = person(1, date(760, 1, 1), "a", Sex::Male);
+    let mut glutton = person(2, date(760, 1, 1), "a", Sex::Male);
+    neutral.life.weight = 70_000;
+    glutton.life.weight = 70_000;
+    glutton.personality.vice[4] = -7000;
+    let mut uninterrupted = store_of(vec![neutral, glutton]);
+    let mut resumed = CharacterStore::from_bytes(&uninterrupted.to_bytes().unwrap()).unwrap();
+    for day in 0..30 {
+        apply_food(&mut uninterrupted, date(780, 1, 1), 2500, 2500);
+        apply_food(&mut resumed, date(780, 1, 1), 2500, 2500);
+        if day == 14 {
+            resumed = CharacterStore::from_bytes(&resumed.to_bytes().unwrap()).unwrap();
         }
     }
-    let pops = Unknown(Pops::new());
+    assert_eq!(get(&uninterrupted, 1).shown_weight(), 70_000);
+    assert_eq!(get(&uninterrupted, 2).shown_weight(), 70_510);
+    assert_eq!(
+        uninterrupted.to_bytes().unwrap(),
+        resumed.to_bytes().unwrap()
+    );
+    for _ in 0..300 {
+        apply_food(&mut uninterrupted, date(780, 1, 1), 0, 4000);
+    }
+    assert_eq!(
+        get(&uninterrupted, 1).shown_weight(),
+        get(&uninterrupted, 2).shown_weight()
+    );
+}
+
+#[test]
+fn r13_child_height_samples_food_not_blended_needs() {
+    let mut pops = Pops::new();
+    pops.blend = Some(500);
+    pops.feed("a", 0);
+    let mut store = CharacterStore::default();
+    let id = founder(
+        &mut store,
+        &pops,
+        Sex::Male,
+        "a",
+        date(768, 3, 5),
+        date(768, 3, 5),
+    );
+    assert_eq!(get(&store, id).life.food_sum, 0);
+    birthdays(&mut store, &pops, "r13-food-only", 768, 0, 1);
+    assert_eq!(get(&store, id).life.food_count, 2);
+    assert_eq!(get(&store, id).life.food_sum, 0);
+}
+
+#[test]
+fn r11_founder_starts_at_height_floor_when_baseline_is_lighter() {
+    let pops = Pops::new();
+    let now = date(768, 3, 5);
+    let ctx = Context {
+        rules: &rules().genetics,
+        personality: &rules().personality,
+        events: quiet(),
+        lifecycle: &rules().lifecycle,
+        seed: 11,
+        tick: now,
+    };
+    let mut genes = irish();
+    genes.mean[0] = 175_000;
+    genes.mean[1] = 30_000;
+    genes.sd[0] = 0;
+    genes.sd[1] = 0;
+    let mut store = CharacterStore::default();
+    let id = store
+        .create_founder(
+            &ctx,
+            NewCharacter {
+                name: String::new(),
+                sex: Sex::Male,
+                birth: now,
+                pop: locator("a"),
+                house: String::new(),
+            },
+            &genes,
+            &pops,
+        )
+        .unwrap();
+    let c = get(&store, id);
+    assert_eq!(c.shown_height(&rules().genetics), 175_000);
+    assert_eq!(c.shown_weight(), 36_750);
+}
+
+#[test]
+fn r11_height_floor_stops_losses_and_birthday_does_not_lift_weight() {
+    let pops = Pops::new();
+    pops.feed("a", 0);
+    let mut short = person(1, date(760, 3, 5), "a", Sex::Male);
+    short.genetics.value[0] = 150_000;
+    short.genetics.value[1] = 30_000;
+    short.life.weight = 30_000;
+    let mut tall = person(2, date(760, 3, 5), "a", Sex::Male);
+    tall.genetics.value[0] = 175_000;
+    tall.genetics.value[1] = 30_000;
+    tall.life.weight = 36_750;
+    let mut store = store_of(vec![short, tall]);
+    apply_food(&mut store, date(780, 3, 5), 0, 4000);
+    assert_eq!(get(&store, 1).shown_weight(), 30_000);
+    assert_eq!(get(&store, 2).shown_weight(), 36_750);
+
+    let full = Pops::new();
+    let mut child = person(3, date(768, 3, 5), "a", Sex::Male);
+    child.genetics.value[0] = 158_000;
+    child.genetics.value[1] = 30_000;
+    child.life.weight = 30_000;
+    child.life.food_count = 1;
+    child.life.food_sum = 1000;
+    child.life.food_age = 0;
+    let mut children = store_of(vec![child]);
+    birthdays(&mut children, &full, "r11-child-birthdays", 768, 0, 1);
+    assert_eq!(get(&children, 3).shown_height(&rules().genetics), 158_111);
+    assert_eq!(get(&children, 3).shown_weight(), 30_000);
+    birthdays(&mut children, &full, "r11-child-birthdays-2", 768, 1, 2);
+    assert_eq!(get(&children, 3).shown_height(&rules().genetics), 158_222);
+    assert_eq!(get(&children, 3).shown_weight(), 30_000);
+    full.feed("a", 0);
+    apply_food(&mut children, date(770, 3, 5), 0, 4000);
+    assert_eq!(get(&children, 3).shown_weight(), 30_000);
+}
+
+#[test]
+fn absent_cell_meal_leaves_weight_unchanged() {
     let mut c = person(1, date(760, 1, 1), "a", Sex::Male);
     c.life.weight = 40_000;
     let mut store = store_of(vec![c]);
-    let mut env = Env::new("unknown-food");
-    let mut world = World {
-        rules: quiet(),
-        personality: &rules().personality,
-        genetics: &rules().genetics,
-        lifecycle: &rules().lifecycle,
-        seed: 7,
-        populations: &pops,
-        archive: &mut env.archive,
-        logs: &mut env.logs,
-    };
-    store.run_monthly_weights(&mut world).expect("weights");
+    store
+        .run_daily_food_weights(
+            date(780, 1, 1),
+            &rules().genetics,
+            &rules().lifecycle.nutrition,
+            &rules().food_energy,
+            &BTreeMap::new(),
+        )
+        .unwrap();
     assert_eq!(get(&store, 1).shown_weight(), 40_000);
 }
 
@@ -980,10 +995,7 @@ fn a_childhood_is_deterministic_under_the_seed_and_its_record_round_trips() {
             date(780, 3, 5),
         );
         birthdays(&mut store, &pops, tag, 780, 0, 20);
-        let mut env = Env::new(&format!("{tag}-m"));
-        store
-            .run_monthly_weights(&mut world(quiet(), &rules().lifecycle, &mut env, &pops))
-            .expect("weights");
+        apply_food(&mut store, date(800, 1, 1), 2000, 2400);
         (store.to_bytes().expect("encode"), id)
     };
     let (first, id) = run("det-a");
@@ -1109,13 +1121,6 @@ fn the_birth_day_sample_is_replaced_once_after_the_step_and_only_for_the_days_ne
         )
         .expect("samples");
     assert_eq!(get(&store, born).life.food_count, 1);
-}
-
-#[test]
-fn a_weight_coefficient_beyond_the_arithmetic_is_an_error_not_a_panic() {
-    let mut nutrition = rules().lifecycle.nutrition.clone();
-    nutrition.weight_base = i64::MAX;
-    assert!(weight_target(&nutrition, i64::MAX, 1000, 1000, -7000).is_err());
 }
 
 #[test]

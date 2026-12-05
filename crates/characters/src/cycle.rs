@@ -441,6 +441,53 @@ impl CharacterStore {
         first.map_or(Ok(()), Err)
     }
 
+    /// Apply the seeded rickets mark after the economy has updated today's nutrient status.
+    ///
+    /// # Errors
+    /// Refuses a missing population, invalid date or invalid probability without changing characters.
+    pub fn run_named_rickets<P: Populations>(
+        &mut self,
+        populations: &P,
+        food: &ck_economy::food_energy::FoodEnergyRules,
+        seed: u64,
+        today: GameTime,
+    ) -> Result<(), Error> {
+        if !food.valid() {
+            return Err(Error::Lifecycle);
+        }
+        let mut marked = Vec::new();
+        for person in self.live.values() {
+            if !person.is_live_form() || person.sex != Sex::Female || person.life.pelvis_mark {
+                continue;
+            }
+            let cell = person.population_cell(today)?;
+            if !matches!(
+                cell.stage,
+                ck_economy::population::Stage::Infant | ck_economy::population::Stage::Child
+            ) {
+                continue;
+            }
+            let index = ck_economy::deaths::DeathPlans::index(cell.sex, cell.stage);
+            let status = populations
+                .nutrient_status(&person.pop, index, 4)
+                .ok_or(Error::Pop)?;
+            if status < BigRational::from_integer(food.rickets_threshold_pm.into()) {
+                let chance = BigRational::new(food.rickets_onset_pm_month.into(), 30_000.into());
+                if named_birth_roll(seed, person.id, "named.rickets", today, &chance)? {
+                    marked.push(person.id);
+                }
+            }
+        }
+        for id in marked {
+            self.live
+                .get_mut(&id)
+                .ok_or(Error::MissingCharacter)?
+                .life
+                .pelvis_mark = true;
+        }
+        Ok(())
+    }
+
     /// Move named people on their stage-crossing day, once even if the pass is retried.
     ///
     /// # Errors
@@ -566,12 +613,26 @@ impl CharacterStore {
         let hunger = ck_economy::births::stillbirth_hunger(&weight).ok_or(Error::Lifecycle)?;
         let defect_chance =
             (BigRational::from_integer(2.into()) + &hunger * BigInt::from(2)) / BigInt::from(1000);
-        let still_chance = &hunger * BigRational::new(BigInt::from(40 * count), 1000.into());
+        let mut still_chance = &hunger * BigRational::new(BigInt::from(40 * count), 1000.into());
         let age = Self::age_on(&m, today)?;
         let mut mother_chance = BigRational::new(BigInt::from(12 * count), 1000.into());
         if !(16..=40).contains(&age) {
             mother_chance *= BigRational::new(3.into(), 2.into());
         }
+        let mother_cell = m.population_cell(today)?;
+        let cell_index = ck_economy::deaths::DeathPlans::index(mother_cell.sex, mother_cell.stage);
+        let mut status = ck_economy::food_energy::NutrientStatus::default();
+        for index in 0..5 {
+            if let Some(value) = world.populations.nutrient_status(&m.pop, cell_index, index) {
+                status.values[index] = value;
+            }
+        }
+        let food = world.populations.food_energy_rules();
+        let (maternal_factor, stillbirth_factor, iodine_chance) =
+            ck_economy::food_energy::delivery_effects(&food, &status, m.life.pelvis_mark)
+                .ok_or(Error::Lifecycle)?;
+        mother_chance *= maternal_factor;
+        still_chance *= stillbirth_factor;
         let mother_dies = named_birth_roll(
             world.seed,
             mother,
@@ -639,12 +700,19 @@ impl CharacterStore {
                 today,
                 &defect_chance,
             )?;
+            let iodine_defect = named_birth_roll(
+                world.seed,
+                mother,
+                &format!("named.delivery.iodine.{baby}"),
+                today,
+                &iodine_chance,
+            )?;
             let affected = record
                 .genetics
                 .mendelian
                 .get("phenylketonuria")
                 .is_some_and(|pku| pku.shows);
-            record.life.disability.childhood_mark = defect || affected;
+            record.life.disability.childhood_mark = defect || iodine_defect || affected;
             let dead = named_birth_roll(
                 world.seed,
                 mother,

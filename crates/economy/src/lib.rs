@@ -28,6 +28,8 @@ pub mod disease;
 pub mod disease_data;
 pub mod events;
 mod expedition;
+pub mod food_energy;
+pub mod food_expedition;
 pub mod fuel;
 pub mod genetics;
 mod herd;
@@ -97,6 +99,10 @@ const fn default_hire_pm() -> u16 {
     100
 }
 
+const fn default_activity() -> u16 {
+    2
+}
+
 const fn default_leave_pm() -> u16 {
     50
 }
@@ -144,9 +150,36 @@ pub struct Good {
     /// Clothing person-days supplied by one whole unit.
     #[serde(default)]
     pub clothing_person_days: u64,
-    /// Hunger and tier values in hundredths of a person-day per unit.
+    /// Energy in kilocalories per unit.
+    #[serde(default)]
+    pub kcal: u64,
+    /// Protein in grams per unit.
+    #[serde(default)]
+    pub protein_g: u64,
+    /// Vitamin C in milligrams per unit.
+    #[serde(default)]
+    pub vitamin_c_mg: u64,
+    /// Vitamin A in micrograms per unit.
+    #[serde(default)]
+    pub vitamin_a_ug: u64,
+    /// Iron in milligrams per unit.
+    #[serde(default)]
+    pub iron_mg: u64,
+    /// Iodine in micrograms per unit.
+    #[serde(default)]
+    pub iodine_ug: u64,
+    /// Vitamin D in micrograms per unit.
+    #[serde(default)]
+    pub vitamin_d_ug: u64,
+    /// Calcium in milligrams per unit.
+    #[serde(default)]
+    pub calcium_mg: u64,
+    /// Legacy value used only by tests awaiting kcal migration.
+    #[cfg(test)]
+    #[serde(skip)]
     pub hunger_centi: u32,
-    /// Needs value in hundredths of a person-day per unit.
+    /// Needs value in hundredths of a person-day per unit for non-food goods.
+    #[serde(default)]
     pub necessities_centi: u32,
     /// Niceties value in hundredths of a person-day per unit.
     pub niceties_centi: u32,
@@ -241,6 +274,9 @@ pub struct ProductionJob {
     pub sex_target: Option<SexShares>,
     /// Stable key shared by methods of a building.
     pub id: String,
+    /// Average MET during the working day.
+    #[serde(default = "default_activity")]
+    pub activity: u16,
     /// Positions per level.
     pub places: u16,
     /// Eligible population types in preference order.
@@ -568,6 +604,9 @@ pub struct Rules {
     /// Annual steady death-cause rates and modifiers.
     #[serde(default)]
     pub steady_deaths: deaths::SteadyRules,
+    /// Authored food energy coefficients.
+    #[serde(default)]
+    pub food_energy: food_energy::FoodEnergyRules,
     /// Nutrition and starvation rates for the population weight model.
     #[serde(default)]
     pub weight: weight::WeightRules,
@@ -821,6 +860,12 @@ impl Rules {
             entry,
             problem,
         };
+        if !self.goods.iter().any(|good| good.kcal > 0) {
+            return Err(refuse(
+                "goods".to_owned(),
+                "at least one food must carry kcal".to_owned(),
+            ));
+        }
         for name in [
             "births_food",
             "births_crowding",
@@ -833,6 +878,12 @@ impl Rules {
                     "birth modifier curve is missing".to_owned(),
                 ));
             }
+        }
+        if self.curves.contains_key("intake_food_days") {
+            return Err(refuse(
+                "curves.intake_food_days".into(),
+                "removed food-day curve".into(),
+            ));
         }
         for name in ["deaths_hunger", "deaths_comfort", "deaths_crowding"] {
             if self.curves.contains_key(name) {
@@ -852,6 +903,12 @@ impl Rules {
             return Err(refuse(
                 "steady_deaths".to_owned(),
                 "invalid steady death rates".to_owned(),
+            ));
+        }
+        if !self.food_energy.valid() {
+            return Err(refuse(
+                "food_energy".to_owned(),
+                "invalid food energy coefficients".to_owned(),
             ));
         }
         if !self.weight.valid() {
@@ -1170,13 +1227,13 @@ impl Rules {
         }
         let goods: std::collections::BTreeSet<_> =
             self.goods.iter().map(|good| good.id.as_str()).collect();
-        if !self.goods.iter().any(|good| good.necessities_centi > 0) {
-            return Err(refuse(
-                "goods.necessities_centi".to_owned(),
-                "at least one good must supply necessities".to_owned(),
-            ));
-        }
         for (index, good) in self.goods.iter().enumerate() {
+            if good.kcal > 0 && good.necessities_centi != 0 {
+                return Err(refuse(
+                    format!("goods[{index}].necessities_centi"),
+                    "food necessities are calculated from realised kcal".into(),
+                ));
+            }
             if good.id.is_empty()
                 || good.unit.is_empty()
                 || good.base_price == 0
@@ -1283,6 +1340,7 @@ impl Rules {
             {
                 if job.id.is_empty()
                     || job.places == 0
+                    || job.activity < 1
                     || job.wage_weight_pm == 0
                     || job
                         .sex_max
@@ -2580,6 +2638,7 @@ fn starting_state_with_payday(
             .flat_map(|building| &building.methods)
             .any(|method| method.herding.is_some() || !method.recipes.is_empty());
         let mut buildings = Vec::new();
+        let mut food_forecasts = Vec::<BTreeMap<String, u64>>::new();
         let mut remaining_sea = land.sea;
         let mut production = BTreeMap::<String, u64>::new();
         // The needs and orders are those of the pops counted now: a noble seat's nobles and its
@@ -2757,6 +2816,7 @@ fn starting_state_with_payday(
                     ));
                 }
             }
+            food_forecasts.push(assignment.output.clone());
             for (good, quantity) in assignment.output {
                 let current = production.entry(good.clone()).or_default();
                 *current = (*current).checked_add(quantity).ok_or_else(|| DataError {
@@ -2929,6 +2989,36 @@ fn starting_state_with_payday(
             });
         }
         fill_starting_employment(rules, &mut pops, &mut buildings);
+        let mut annual_food = vec![0_u64; pops.len()];
+        for (building_index, output) in food_forecasts.iter().enumerate() {
+            let shares = resolve_owner_shares_for(&pops, &mut buildings, building_index)?;
+            if !shares.iter().any(|&share| share > 0) {
+                continue;
+            }
+            for (id, &units) in output {
+                let kcal = rules
+                    .goods
+                    .iter()
+                    .find(|good| &good.id == id)
+                    .ok_or_else(|| missing_data("food.forecast".into(), "unknown output"))?
+                    .kcal;
+                if kcal == 0 {
+                    continue;
+                }
+                let portions = largest_remainder(units, &shares)
+                    .map_err(|error| missing_data("food.forecast".into(), error))?;
+                for (total, portion) in annual_food.iter_mut().zip(portions) {
+                    *total = total
+                        .checked_add(portion.checked_mul(kcal).ok_or_else(|| {
+                            missing_data("food.forecast".into(), "output overflow")
+                        })?)
+                        .ok_or_else(|| missing_data("food.forecast".into(), "total overflow"))?;
+                }
+            }
+        }
+        for (pop, annual) in pops.iter_mut().zip(annual_food) {
+            pop.consumption.food_history = food_energy::FoodHistory::seeded(annual);
+        }
         for vacancy in starting_vacancies(rules, &buildings)? {
             report.push(format!("{}: {vacancy}", location.id));
         }
@@ -3271,8 +3361,9 @@ fn make_pop(
         employment: Vec::new(),
         stock,
         consumption: PopConsumption {
-            pantry_hunger_centi: vec![0; rules.goods.len()],
+            pantry_kcal: vec![0; rules.goods.len()],
             ticking_carries: vec![0; rules.goods.len()],
+            food_part_pm: starting_needs[0],
             necessities_pm: starting_needs[0],
             niceties_pm: starting_needs[1],
             luxuries_pm: starting_needs[2],
@@ -4763,7 +4854,7 @@ fn projected_pop_food_units(
         .goods
         .get(good_index)
         .ok_or_else(|| missing_data("projection".to_owned(), "good index is outside rules"))?;
-    if good.hunger_centi == 0 {
+    if good.kcal == 0 {
         return Ok(0);
     }
     let shares = rules
@@ -4781,11 +4872,11 @@ fn projected_pop_food_units(
         .ok_or_else(|| missing_data("projection".to_owned(), "population sum overflow"))?;
     let numerator = u128::from(people)
         .checked_mul(365)
-        .and_then(|value| value.checked_mul(100))
+        .and_then(|value| value.checked_mul(2400))
         .and_then(|value| value.checked_mul(u128::from(share)))
         .ok_or_else(|| missing_data("projection".to_owned(), "diet demand overflow"))?;
     let denominator = 1000_u128
-        .checked_mul(u128::from(good.hunger_centi))
+        .checked_mul(u128::from(good.kcal))
         .ok_or_else(|| missing_data("projection".to_owned(), "diet denominator overflow"))?;
     Ok(numerator / denominator)
 }
@@ -4828,7 +4919,7 @@ fn food_target_units(
         .goods
         .get(good_index)
         .ok_or_else(|| missing_data("market.good".to_owned(), "good index is outside rules"))?;
-    if good.hunger_centi == 0 || people == 0 {
+    if good.kcal == 0 || people == 0 {
         return Ok(0);
     }
     let profile = rules
@@ -4841,7 +4932,7 @@ fn food_target_units(
         return Ok(0);
     }
     let need = u128::from(people)
-        .checked_mul(100)
+        .checked_mul(2400)
         .ok_or_else(|| missing_data("market.need".to_owned(), "daily need overflow"))?;
     let numerator = share
         .checked_mul(need)
@@ -4850,7 +4941,7 @@ fn food_target_units(
             missing_data("market.food_target".to_owned(), "target numerator overflow")
         })?;
     let denominator = 1000_u128
-        .checked_mul(u128::from(good.hunger_centi))
+        .checked_mul(u128::from(good.kcal))
         .ok_or_else(|| {
             missing_data(
                 "market.food_target".to_owned(),
@@ -5018,6 +5109,7 @@ fn building_market_holding(
 }
 
 /// A pop's target for a good: the larger of its 240-day food target and its comfort target.
+#[cfg(test)]
 fn pop_target_units(
     rules: &Rules,
     pop_kind: &str,
@@ -5028,6 +5120,129 @@ fn pop_target_units(
     let comfort_target = tier_target_units(rules, pop_kind, people, good_index, 1)?
         .max(tier_target_units(rules, pop_kind, people, good_index, 2)?);
     Ok(target.max(comfort_target))
+}
+
+fn live_food_targets(
+    rules: &Rules,
+    place: &PlaceState,
+    pop_index: usize,
+) -> Result<Vec<u128>, DataError> {
+    use num_bigint::BigInt;
+    use num_rational::BigRational;
+    let pop = place
+        .pops
+        .get(pop_index)
+        .ok_or_else(|| missing_data("market.pop".into(), "unknown pop"))?;
+    let profile = rules
+        .diet_profiles
+        .get(&pop.kind)
+        .ok_or_else(|| missing_data(format!("diet_profiles.{}", pop.kind), "profile is missing"))?;
+    let shares = normalized_diet_shares(rules, profile)?;
+    let (cells, _) = food_energy::household_burn(rules, place, pop_index)
+        .ok_or_else(|| missing_data("market.food".into(), "invalid cohort"))?;
+    let burn = cells
+        .into_iter()
+        .fold(BigRational::from_integer(0.into()), |sum, cell| {
+            sum + cell.food_burn
+        });
+    let all_home = if burn == BigRational::from_integer(0.into()) {
+        food_energy::all_home_burn(rules, place, pop_index)
+            .ok_or_else(|| missing_data("market.food".into(), "invalid home cohort"))?
+    } else {
+        burn.clone()
+    };
+    let expected = BigRational::from_integer(pop.consumption.food_history.expected_kcal().into())
+        + food_energy::inbound_kcal(rules, place, pop_index)
+            .ok_or_else(|| missing_data("market.food".into(), "invalid inbound cargo"))?;
+    let target = food_energy::household_target(&rules.food_energy, &burn, &all_home, &expected)
+        .ok_or_else(|| missing_data("market.food".into(), "invalid target"))?;
+    let mut other = rules
+        .goods
+        .iter()
+        .enumerate()
+        .map(|(i, _)| {
+            BigRational::from_integer(
+                pop.consumption
+                    .pantry_kcal
+                    .get(i)
+                    .copied()
+                    .unwrap_or(0)
+                    .into(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let mut buildings = place.buildings.clone();
+    for index in 0..buildings.len() {
+        if buildings[index].storehouse_accounts.is_some() {
+            continue;
+        }
+        let owners = resolve_owner_shares_for(&place.pops, &mut buildings, index)?;
+        if buildings[index].stock.len() != rules.goods.len() {
+            return Err(missing_data(
+                "market.food".into(),
+                "building stock dimension mismatch",
+            ));
+        }
+        for (good_index, (good, &stock)) in
+            rules.goods.iter().zip(&buildings[index].stock).enumerate()
+        {
+            other[good_index] += BigRational::new(
+                BigInt::from(stock) * BigInt::from(good.kcal) * BigInt::from(owners[pop_index]),
+                1000.into(),
+            );
+        }
+    }
+    rules
+        .goods
+        .iter()
+        .enumerate()
+        .map(|(i, good)| {
+            if good.kcal == 0 || shares[i] == 0 {
+                return Ok(0);
+            }
+            let share_target = &target * BigInt::from(shares[i]) / BigInt::from(1000);
+            let remaining = (share_target - &other[i]).max(BigRational::from_integer(0.into()));
+            u128::try_from((remaining / BigInt::from(good.kcal)).ceil().to_integer())
+                .map_err(|_| missing_data("market.food".into(), "target overflow"))
+        })
+        .collect()
+}
+
+fn live_food_target_units(
+    rules: &Rules,
+    place: &PlaceState,
+    pop_index: usize,
+    good_index: usize,
+) -> Result<u128, DataError> {
+    live_food_targets(rules, place, pop_index)?
+        .get(good_index)
+        .copied()
+        .ok_or_else(|| missing_data("market.good".into(), "unknown good"))
+}
+
+fn pop_target_from_food(
+    rules: &Rules,
+    pop: &PopState,
+    good_index: usize,
+    food: u128,
+) -> Result<u128, DataError> {
+    let people = pop
+        .workers
+        .checked_add(pop.dependents)
+        .ok_or_else(|| missing_data("market.pop.size".into(), "population overflow"))?;
+    let comfort = tier_target_units(rules, &pop.kind, people, good_index, 1)?
+        .max(tier_target_units(rules, &pop.kind, people, good_index, 2)?);
+    Ok(food.max(comfort))
+}
+
+fn live_pop_target_units(
+    rules: &Rules,
+    place: &PlaceState,
+    pop_index: usize,
+    good_index: usize,
+) -> Result<u128, DataError> {
+    let food = live_food_target_units(rules, place, pop_index, good_index)?;
+    pop_target_from_food(rules, &place.pops[pop_index], good_index, food)
 }
 
 #[expect(
@@ -5041,9 +5256,7 @@ fn daily_market_orders(rules: &Rules, place: &PlaceState) -> Result<DailyMarketO
         sell_units: vec![0; goods],
     };
     for (pop_index, pop) in place.pops.iter().enumerate() {
-        let people = pop.workers.checked_add(pop.dependents).ok_or_else(|| {
-            missing_data("market.pop.size".to_owned(), "population size overflow")
-        })?;
+        let food_targets = live_food_targets(rules, place, pop_index)?;
         let target = fuel::fuel_year_target(rules, place, pop)?;
         let spare = fuel::fuel_spare(
             rules,
@@ -5081,7 +5294,7 @@ fn daily_market_orders(rules: &Rules, place: &PlaceState) -> Result<DailyMarketO
                 continue;
             }
             let holding = pop_market_holding(place, pop_index, good_index)?;
-            let target = pop_target_units(rules, &pop.kind, people, good_index)?;
+            let target = pop_target_from_food(rules, pop, good_index, food_targets[good_index])?;
             // A pop offers whatever it holds above its target, with or without a hunger value (CK-391): the
             // exchange swaps the same spare, so the price step and the exchange see the same offers.
             let sell = holding.saturating_sub(target);
@@ -5589,7 +5802,7 @@ fn building_market_sells(
                     missing_data("market.owner_reserve".to_owned(), "owner reserve overflow")
                 })?;
             }
-            sells[building_index][good_index] = if good.hunger_centi > 0 {
+            sells[building_index][good_index] = if good.kcal > 0 {
                 holding.saturating_sub(owner_reserve)
             } else {
                 holding
@@ -6796,12 +7009,37 @@ pub struct PopState {
 /// Saved balances and carries used by the noon eating system.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PopConsumption {
-    /// Per-good hunger already opened but not eaten, in rules order.
+    /// Food received over the current and preceding eleven months.
+    pub food_history: food_energy::FoodHistory,
+    /// Per-good kcal opened but not yet eaten.
+    pub pantry_kcal: Vec<u64>,
+    /// Fractional requested kcal carried between meals.
+    pub meal_carry: u32,
+    /// Share of the meal's energy supplied by protein, per-mille.
+    pub protein_pm: u16,
+    /// Food burn and realised food eaten at the last noon, in kcal.
+    pub last_food_burn: num_rational::BigRational,
+    /// Food eaten at the last noon, in kcal.
+    pub last_food_eaten: num_rational::BigRational,
+    /// Last sustainability value; absent with no food burn.
+    pub sustainability: Option<num_rational::BigRational>,
+    /// Food part of necessities in per-mille.
+    pub food_part_pm: u16,
+    /// Last noon's food, fuel, clothing and shelter fulfilment in per-mille.
+    pub necessity_parts_pm: [u16; 4],
+    /// Last noon's food and other-goods niceties fulfilment.
+    pub nicety_parts_pm: [u16; 2],
+    /// Nutrient stores for the ten sex and life-stage cells.
+    pub nutrients: [food_energy::NutrientStatus; 10],
+    /// Legacy value used only by tests awaiting kcal migration.
+    #[cfg(test)]
     pub pantry_hunger_centi: Vec<u64>,
     /// Unconsumed tier balances, in hundredths of a person-day.
     pub necessities_centi: u64,
-    /// Unconsumed niceties balance, in hundredths of a person-day.
+    /// Unconsumed niceties balance from non-food goods, in hundredths of a person-day.
     pub niceties_centi: u64,
+    /// Unconsumed food niceties, tracked separately for the food share of the tier.
+    pub food_niceties_centi: u64,
     /// Unconsumed luxuries balance, in hundredths of a person-day.
     pub luxuries_centi: u64,
     /// Per-good ticking carries, in millionths of a unit, in rules order.
@@ -7833,7 +8071,7 @@ fn alms_order(
     {
         order.push(index);
     }
-    let mut hungry = Vec::<(u128, usize)>::new();
+    let mut hungry = Vec::<(num_rational::BigRational, usize)>::new();
     for (index, pop) in pops
         .iter()
         .enumerate()
@@ -7847,7 +8085,7 @@ fn alms_order(
         }
         let mut food = 0_u128;
         for (good_index, good) in rules.goods.iter().enumerate() {
-            if good.hunger_centi == 0 {
+            if good.kcal == 0 {
                 continue;
             }
             let held = u128::from(pop.stock.get(good_index).copied().unwrap_or(0))
@@ -7859,17 +8097,30 @@ fn alms_order(
                     .map_or(0, u128::from);
             food = food
                 .checked_add(
-                    held.checked_mul(u128::from(good.hunger_centi))
-                        .ok_or_else(|| {
-                            missing_data("alms.food".to_owned(), "food value overflow")
-                        })?,
+                    held.checked_mul(u128::from(good.kcal)).ok_or_else(|| {
+                        missing_data("alms.food".to_owned(), "food value overflow")
+                    })?,
                 )
                 .ok_or_else(|| missing_data("alms.food".to_owned(), "food total overflow"))?;
         }
-        let need = u128::from(people) * 100;
-        // Compare exact food days, not a rounded display value.
-        if food < need * 60 {
-            hungry.push((food / need, index));
+        let pantry = pop
+            .consumption
+            .pantry_kcal
+            .iter()
+            .map(|&value| u128::from(value))
+            .sum::<u128>();
+        food = food
+            .checked_add(pantry)
+            .ok_or_else(|| missing_data("alms.food".into(), "food total overflow"))?;
+        let burn =
+            if pop.consumption.last_food_burn > num_rational::BigRational::from_integer(0.into()) {
+                pop.consumption.last_food_burn.clone()
+            } else {
+                num_rational::BigRational::from_integer((u128::from(people) * 2400).into())
+            };
+        let ratio = num_rational::BigRational::from_integer(food.into()) / burn;
+        if ratio < num_rational::BigRational::from_integer(60.into()) {
+            hungry.push((ratio, index));
         }
     }
     hungry.sort_unstable();
@@ -8014,19 +8265,95 @@ fn settle_overflow(
     place_counters: &mut CounterBuckets,
     ledger: &mut PlaceProductionLedger,
 ) -> Result<(), DataError> {
+    settle_overflow_tracked(
+        rules,
+        pops,
+        buildings,
+        source_building,
+        good_index,
+        contributions,
+        place_counters,
+        ledger,
+        false,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Production receipts are recorded during the same overflow routing."
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The routing order and receipt attribution are checked in one transaction."
+)]
+fn settle_overflow_tracked(
+    rules: &Rules,
+    pops: &mut [PopState],
+    buildings: &mut [BuildingState],
+    source_building: usize,
+    good_index: usize,
+    contributions: &[(Option<usize>, u64)],
+    place_counters: &mut CounterBuckets,
+    ledger: &mut PlaceProductionLedger,
+    record_food: bool,
+) -> Result<(), DataError> {
     let storehouse_index = buildings
         .iter()
         .position(|building| building.storehouse_accounts.is_some());
     for (account_pop, amount) in contributions {
         let mut remaining = *amount;
         if let Some(giver) = account_pop {
+            let account_before = storehouse_index
+                .and_then(|index| buildings[index].storehouse_accounts.as_ref())
+                .and_then(|accounts| accounts.pops.get(*giver))
+                .and_then(|row| row.get(good_index))
+                .copied()
+                .unwrap_or(0);
+            let stocks_before: Vec<u64> = if record_food {
+                pops.iter().map(|pop| pop.stock[good_index]).collect()
+            } else {
+                Vec::new()
+            };
             remaining = route_pop_surplus(rules, pops, buildings, *giver, good_index, remaining)?;
+            if record_food {
+                for (pop, before) in pops.iter_mut().zip(stocks_before) {
+                    let received = pop.stock[good_index]
+                        .checked_sub(before)
+                        .ok_or_else(|| missing_data("food.receipt".into(), "stock decreased"))?;
+                    record_food_receipt(rules, pop, good_index, received)?;
+                }
+            }
+            let account_after = storehouse_index
+                .and_then(|index| buildings[index].storehouse_accounts.as_ref())
+                .and_then(|accounts| accounts.pops.get(*giver))
+                .and_then(|row| row.get(good_index))
+                .copied()
+                .unwrap_or(0);
+            if record_food {
+                record_food_receipt(
+                    rules,
+                    &mut pops[*giver],
+                    good_index,
+                    account_after
+                        .checked_sub(account_before)
+                        .ok_or_else(|| missing_data("food.receipt".into(), "account decreased"))?,
+                )?;
+            }
         } else {
+            let offered = remaining;
             {
                 let source = buildings.get_mut(source_building).ok_or_else(|| {
                     missing_data("payday.building".to_owned(), "source building is missing")
                 })?;
                 remaining = receive_building(rules, source, good_index, remaining)?;
+            }
+            if record_food && offered != remaining && rules.goods[good_index].kcal > 0 {
+                let shares = resolve_owner_shares_for(pops, buildings, source_building)?;
+                let credited = largest_remainder(offered - remaining, &shares)
+                    .map_err(|error| missing_data("food.receipt".into(), error))?;
+                for (pop, units) in pops.iter_mut().zip(credited) {
+                    record_food_receipt(rules, pop, good_index, units)?;
+                }
             }
             if remaining == 0 {
                 continue;
@@ -8043,7 +8370,11 @@ fn settle_overflow(
                 let pop = pops.get_mut(pop_index).ok_or_else(|| {
                     missing_data("alms.population".to_owned(), "pop index is missing")
                 })?;
+                let offered = remaining;
                 remaining = receive_pop(rules, pop, good_index, remaining)?;
+                if record_food {
+                    record_food_receipt(rules, pop, good_index, offered - remaining)?;
+                }
             }
             if remaining == 0 {
                 continue;
@@ -8696,6 +9027,9 @@ pub struct ProductionLedger {
     pub places: Vec<PlaceProductionLedger>,
 }
 
+/// Per-person noon energy by place, population slot and sex/stage cell.
+pub type CellEnergyLedger = BTreeMap<(String, usize), Vec<Option<food_energy::CellEnergy>>>;
+
 /// Daily goods and benefit accounting, in rules order and hundredths of person-days.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DailyConsumptionLedger {
@@ -8723,7 +9057,12 @@ pub struct DailyConsumptionLedger {
     pub ticked_benefits_centi: [u128; 3],
     /// Benefit value consumed for today's fulfilment, by necessities/niceties/luxuries.
     pub benefits_taken_centi: [u128; 3],
-    /// Hunger removed from pop pantries by eating.
+    /// Kcal removed from pop stores and pantries by eating.
+    pub kcal_eaten: u128,
+    /// This noon's per-person cell meals, keyed by place and population slot.
+    pub cell_energy: std::sync::Arc<CellEnergyLedger>,
+    /// Legacy hunger accounting retained by older isolated tests.
+    #[cfg(test)]
     pub hunger_eaten_centi: u128,
 }
 
@@ -8843,23 +9182,17 @@ pub fn satisfaction_equilibrium(rules: &Rules, pop: &PopState) -> Option<i64> {
         .pop_types
         .iter()
         .find(|candidate| candidate.id == pop.kind)?;
-    Some(satisfaction_with_clothing(
+    Some(satisfaction_baseline(
         kind,
         [
             pop.consumption.necessities_pm,
             pop.consumption.niceties_pm,
             pop.consumption.luxuries_pm,
         ],
-        pop.clothing_state.condition_pm,
     ))
 }
 
-#[cfg(test)]
 fn satisfaction_baseline(pop: &PopType, needs: [u16; 3]) -> i64 {
-    satisfaction_with_clothing(pop, needs, 1000)
-}
-
-fn satisfaction_with_clothing(pop: &PopType, needs: [u16; 3], condition_pm: u16) -> i64 {
     let n_gap = i64::from(pop.necessities_expectation_pm) - i64::from(needs[0]);
     let w_gap = i64::from(pop.niceties_expectation_pm) - i64::from(needs[1]);
     let l_gap = i64::from(needs[2]) - i64::from(pop.luxuries_expectation_pm);
@@ -8872,7 +9205,6 @@ fn satisfaction_with_clothing(pop: &PopType, needs: [u16; 3], condition_pm: u16)
     if l_gap >= 200 {
         baseline += 10;
     }
-    baseline -= 5 * i64::from(1000_u16.saturating_sub(condition_pm)) / 100;
     baseline.clamp(-100, 100)
 }
 
@@ -9005,6 +9337,7 @@ fn total_herds(place: &PlaceState, species_count: usize) -> Result<Vec<u64>, Dat
     Ok(totals)
 }
 
+#[cfg(test)]
 fn held_hunger(rules: &Rules, pop: &PopState) -> Result<u128, DataError> {
     if pop.stock.len() != rules.goods.len()
         || pop.consumption.pantry_hunger_centi.len() != rules.goods.len()
@@ -9030,29 +9363,7 @@ fn held_hunger(rules: &Rules, pop: &PopState) -> Result<u128, DataError> {
         })
 }
 
-fn account_hunger(rules: &Rules, account: &[u64]) -> Result<u128, DataError> {
-    if account.len() != rules.goods.len() {
-        return Err(missing_data(
-            "storehouse.account".to_owned(),
-            "account dimensions do not match goods",
-        ));
-    }
-    rules
-        .goods
-        .iter()
-        .zip(account)
-        .try_fold(0_u128, |sum, (good, units)| {
-            let food = u128::from(*units)
-                .checked_mul(u128::from(good.hunger_centi))
-                .ok_or_else(|| {
-                    missing_data("storehouse.food".to_owned(), "account food overflow")
-                })?;
-            sum.checked_add(food).ok_or_else(|| {
-                missing_data("storehouse.food".to_owned(), "account food sum overflow")
-            })
-        })
-}
-
+#[cfg(test)]
 fn units_to_fill(target: u128, held: u128, hunger: u32) -> u64 {
     if target <= held || hunger == 0 {
         return 0;
@@ -9060,6 +9371,7 @@ fn units_to_fill(target: u128, held: u128, hunger: u32) -> u64 {
     u64::try_from((target - held).div_ceil(u128::from(hunger))).unwrap_or(u64::MAX)
 }
 
+#[cfg(test)]
 fn pull_into_pop(
     rules: &Rules,
     pop: &mut PopState,
@@ -9175,6 +9487,7 @@ fn draw_pop(rules: &Rules, place: &mut PlaceState, pop_index: usize) -> Result<(
     clippy::too_many_lines,
     reason = "Drawing follows the required account, owner-stock, then communal-source order in one saved-place transaction."
 )]
+#[cfg(test)]
 fn draw_pop_with_owners(
     rules: &Rules,
     place: &mut PlaceState,
@@ -9319,10 +9632,7 @@ fn index_for_good(rules: &Rules, id: &str) -> Result<usize, DataError> {
         .ok_or_else(|| missing_data(format!("goods.{id}"), "definition is missing"))
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "Emergency slaughter keeps owner access, the breeding floor, species order and per-head yields auditable together."
-)]
+#[cfg(test)]
 fn butcher_emergency(
     rules: &Rules,
     place: &mut PlaceState,
@@ -9330,8 +9640,26 @@ fn butcher_emergency(
     threshold: u128,
     ledger: &mut DailyConsumptionLedger,
 ) -> Result<(), DataError> {
-    let necessities = place.pops[pop_index].consumption.necessities_pm;
-    let waive_floor = necessities < 300;
+    butcher_emergency_metric(rules, place, pop_index, threshold, ledger)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "Emergency slaughter keeps owner access, the breeding floor, species order and per-head yields auditable together."
+)]
+fn butcher_emergency_metric(
+    rules: &Rules,
+    place: &mut PlaceState,
+    pop_index: usize,
+    threshold: u128,
+    ledger: &mut DailyConsumptionLedger,
+) -> Result<(), DataError> {
+    let drawable = |rules: &Rules, pop: &PopState| {
+        food_energy::drawable_kcal(rules, pop)
+            .ok_or_else(|| missing_data("food.drawable".into(), "invalid food holdings"))
+    };
+    let food = place.pops[pop_index].consumption.food_part_pm;
+    let waive_floor = food < 300;
     let mut owner_buildings = Vec::new();
     for index in 0..place.buildings.len() {
         if resolve_owner_shares(place, index)?[pop_index] > 0 {
@@ -9363,12 +9691,12 @@ fn butcher_emergency(
                         && rules
                             .goods
                             .iter()
-                            .any(|good| good.id == item.good && good.hunger_centi > 0)
+                            .any(|good| good.id == item.good && good.kcal > 0)
                 })
             {
                 continue;
             }
-            while held_hunger(rules, &place.pops[pop_index])? < threshold {
+            while drawable(rules, &place.pops[pop_index])? < threshold {
                 let herd = *place.buildings[building_index]
                     .herds
                     .get(species)
@@ -9398,7 +9726,7 @@ fn butcher_emergency(
                 if herd <= floor {
                     break;
                 }
-                let before = held_hunger(rules, &place.pops[pop_index])?;
+                let before = drawable(rules, &place.pops[pop_index])?;
                 if let Some(total) = place.buildings[building_index]
                     .recipe_state
                     .fleece
@@ -9458,12 +9786,12 @@ fn butcher_emergency(
                             })?;
                     }
                 }
-                if held_hunger(rules, &place.pops[pop_index])? == before {
+                if drawable(rules, &place.pops[pop_index])? == before {
                     break;
                 }
             }
         }
-        if held_hunger(rules, &place.pops[pop_index])? >= threshold {
+        if drawable(rules, &place.pops[pop_index])? >= threshold {
             break;
         }
     }
@@ -9658,15 +9986,25 @@ fn run_daily_consumption_with_ledger(
         .iter()
         .map(|place| place.prices_milli.clone())
         .collect();
-    run_daily_consumption_at_prices(rules, state, date, &prices, &BTreeMap::new())
+    run_daily_consumption_at_prices(
+        rules,
+        state,
+        date,
+        &prices,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+    )
 }
 
 fn run_daily_consumption_at_prices(
     rules: &Rules,
     state: &mut EconomyState,
-    _date: Date,
+    date: Date,
     prices: &[Vec<u64>],
     degree_hours: &BTreeMap<String, u64>,
+    latitudes: &BTreeMap<String, i32>,
+    shelter: &BTreeMap<String, u64>,
 ) -> Result<(Vec<Vec<u16>>, DailyConsumptionLedger), DataError> {
     rules.validate("economy rules")?;
     let mut next = state.clone();
@@ -9689,9 +10027,12 @@ fn run_daily_consumption_at_prices(
         let ticked_before = ledger.ticked.clone();
         let butchered_before = ledger.butchered.clone();
         let (owners, mut allowances) = daily_ownership(place, rules.goods.len())?;
+        let housing = housing_fill(rules, place, *shelter.get(&place.id).unwrap_or(&0))?;
+        let latitude = *latitudes.get(&place.id).unwrap_or(&0);
         let mut index = 0;
         while index < place.pops.len() {
-            draw_pop_with_owners(rules, place, index, &owners, &mut allowances)?;
+            let old_need = place.pops[index].consumption.fuel_need_month;
+            let old_burned = place.pops[index].consumption.fuel_burned_month;
             fuel::draw_and_burn_with_owners(
                 rules,
                 place,
@@ -9704,7 +10045,21 @@ fn run_daily_consumption_at_prices(
             )?;
             clothing::draw(rules, place, index, day_prices, &owners, &mut allowances)?;
             clothing::consume(rules, &mut place.pops[index], day_prices, &mut ledger)?;
-            let intake_pm = consume_pop_tracked(rules, place, index, &mut ledger)?;
+            let fuel_need = place.pops[index].consumption.fuel_need_month - old_need;
+            let fuel_burned = place.pops[index].consumption.fuel_burned_month - old_burned;
+            let intake_pm = consume_pop_energy(
+                rules,
+                place,
+                index,
+                &owners,
+                &mut allowances,
+                &housing.pops[index],
+                fuel_need,
+                fuel_burned,
+                latitude,
+                date.month,
+                &mut ledger,
+            )?;
             place_intake.push(intake_pm);
             index += 1;
         }
@@ -9740,194 +10095,126 @@ fn run_daily_consumption_at_prices(
     Ok((intake_by_place, ledger))
 }
 
-#[cfg(test)]
-fn consume_pop(rules: &Rules, place: &mut PlaceState, pop_index: usize) -> Result<u16, DataError> {
-    let mut ledger = DailyConsumptionLedger {
-        butchered: vec![0; rules.goods.len()],
-        opened: vec![0; rules.goods.len()],
-        ticked: vec![0; rules.goods.len()],
-        lost: vec![0; rules.goods.len()],
-        ..DailyConsumptionLedger::default()
-    };
-    consume_pop_tracked(rules, place, pop_index, &mut ledger)
+struct EnergyNeeds {
+    necessities: u16,
+    surplus_niceties: u16,
 }
 
 #[expect(
-    clippy::too_many_lines,
-    reason = "The daily routine keeps the specified butchering, apportionment, opening, ticking and fulfilment sequence auditable."
+    clippy::too_many_arguments,
+    reason = "The meal, housing and fuel are read together for necessities."
 )]
-fn consume_pop_tracked(
+fn consume_pop_energy(
+    rules: &Rules,
+    place: &mut PlaceState,
+    pop_index: usize,
+    owners: &[Vec<u64>],
+    allowances: &mut [Vec<u64>],
+    housing: &PopHousing,
+    fuel_need: u64,
+    fuel_burned: u64,
+    latitude_e4: i32,
+    month: u8,
+    ledger: &mut DailyConsumptionLedger,
+) -> Result<u16, DataError> {
+    use num_bigint::BigInt;
+    use num_rational::BigRational;
+    let inbound = food_energy::inbound_kcal(rules, place, pop_index)
+        .ok_or_else(|| missing_data("food.inbound".into(), "invalid inbound cargo"))?;
+    let meal = food_energy::feed_noon(
+        rules,
+        place,
+        pop_index,
+        owners,
+        allowances,
+        &inbound,
+        latitude_e4,
+        month,
+        ledger,
+    )
+    .ok_or_else(|| missing_data("food.noon".into(), "invalid food cohort or arithmetic"))?;
+    std::sync::Arc::make_mut(&mut ledger.cell_energy)
+        .insert((place.id.clone(), pop_index), meal.cells.clone());
+    let size = place.pops[pop_index]
+        .workers
+        .checked_add(place.pops[pop_index].dependents)
+        .ok_or_else(|| missing_data("pop.size".into(), "population overflow"))?
+        .saturating_sub(place.trade.away(pop_index));
+    if size == 0 {
+        return Ok(1000);
+    }
+    let food = place.pops[pop_index].consumption.food_part_pm;
+    let fuel = if fuel_need == 0 {
+        1000
+    } else {
+        u16::try_from((u128::from(fuel_burned) * 1000 / u128::from(fuel_need)).min(1000))
+            .expect("fuel is capped")
+    };
+    let housed = housing
+        .basic
+        .checked_add(housing.makeshift)
+        .ok_or_else(|| missing_data("food.housing".into(), "housing overflow"))?;
+    let shelter = if housed == 0 {
+        0
+    } else {
+        u16::try_from(
+            ((u128::from(housing.basic) * 2 + u128::from(housing.makeshift)) * 500
+                / u128::from(housed))
+            .min(1000),
+        )
+        .expect("shelter is capped")
+    };
+    let parts = [
+        food,
+        fuel,
+        place.pops[pop_index].clothing_state.condition_pm,
+        shelter,
+    ];
+    place.pops[pop_index].consumption.necessity_parts_pm = parts;
+    let necessities = food_energy::necessities(&rules.food_energy, parts)
+        .and_then(|value| u16::try_from(value.to_integer()).ok())
+        .ok_or_else(|| missing_data("food.necessities".into(), "invalid parts"))?;
+    let surplus_niceties = if meal.burn == BigRational::from_integer(0.into()) {
+        0
+    } else {
+        food_energy::surplus_niceties(&(meal.realised / meal.burn))
+            .and_then(|value| u16::try_from((value * BigInt::from(1000)).to_integer()).ok())
+            .ok_or_else(|| missing_data("food.niceties".into(), "invalid meal"))?
+    };
+    finish_pop_consumption(
+        rules,
+        place,
+        pop_index,
+        ledger,
+        size,
+        u128::from(size) * 100,
+        food,
+        Some(EnergyNeeds {
+            necessities,
+            surplus_niceties,
+        }),
+    )
+}
+
+// Consume non-food goods and update the three slowly moving need tiers after a meal.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The meal, counters and existing needs balances are updated as one daily pass."
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "All tier balances and their ledger entries are settled in one transaction."
+)]
+fn finish_pop_consumption(
     rules: &Rules,
     place: &mut PlaceState,
     pop_index: usize,
     ledger: &mut DailyConsumptionLedger,
+    size: u64,
+    need: u128,
+    actual_intake_pm: u16,
+    energy: Option<EnergyNeeds>,
 ) -> Result<u16, DataError> {
-    let consumption = &place.pops[pop_index].consumption;
-    if consumption.ticking_carries.len() != rules.goods.len() {
-        return Err(missing_data(
-            "pop.consumption.ticking_carries".to_owned(),
-            "saved dimensions do not match goods",
-        ));
-    }
-    if [
-        consumption.necessities_pm,
-        consumption.niceties_pm,
-        consumption.luxuries_pm,
-    ]
-    .into_iter()
-    .any(|value| value > 1000)
-        || !(-100..=100).contains(&consumption.satisfaction)
-        || consumption
-            .ticking_carries
-            .iter()
-            .any(|carry| *carry >= 1_000_000)
-        || consumption
-            .drift_carries
-            .iter()
-            .any(|carry| carry.unsigned_abs() >= 1000)
-    {
-        return Err(missing_data(
-            "pop.consumption".to_owned(),
-            "saved needs, satisfaction or carries are outside their ranges",
-        ));
-    }
-    if consumption
-        .pantry_hunger_centi
-        .iter()
-        .zip(&rules.goods)
-        .any(|(pantry, good)| *pantry != 0 && good.hunger_centi == 0)
-    {
-        return Err(missing_data(
-            "pop.consumption.pantry_hunger_centi".to_owned(),
-            "a non-food good has a hunger pantry",
-        ));
-    }
-    // The people away with an expedition eat from its supplies, so the pop's ration is for the people at home (r5 3.6).
-    let size = place.pops[pop_index]
-        .workers
-        .checked_add(place.pops[pop_index].dependents)
-        .ok_or_else(|| missing_data("pop.size".to_owned(), "population size overflow"))?
-        .saturating_sub(place.trade.away(pop_index));
-    if size == 0 {
-        place.pops[pop_index].consumption.necessities_pm = 1000;
-        place.pops[pop_index].consumption.niceties_pm = 1000;
-        place.pops[pop_index].consumption.luxuries_pm = 1000;
-        return Ok(1000);
-    }
-    let need = u128::from(size) * 100;
-    let account_food = place
-        .buildings
-        .iter()
-        .filter_map(|building| building.storehouse_accounts.as_ref())
-        .filter_map(|accounts| accounts.pops.get(pop_index))
-        .try_fold(0_u128, |sum, account| {
-            sum.checked_add(account_hunger(rules, account)?)
-                .ok_or_else(|| {
-                    missing_data("storehouse.food".to_owned(), "account food sum overflow")
-                })
-        })?;
-    let mut held = held_hunger(rules, &place.pops[pop_index])?;
-    let emergency = need * 500 / 1000;
-    if held < emergency {
-        butcher_emergency(rules, place, pop_index, emergency, ledger)?;
-        held = held_hunger(rules, &place.pops[pop_index])?;
-    }
-    let days = (held + account_food) / need;
-    let intake_pm = curve_value(
-        rules.curves.get("intake_food_days").ok_or_else(|| {
-            missing_data("curves.intake_food_days".to_owned(), "curve is missing")
-        })?,
-        u64::try_from(days).unwrap_or(u64::MAX),
-    )?;
-    if intake_pm > 1000 {
-        return Err(missing_data(
-            "curves.intake_food_days".to_owned(),
-            "intake values must be in 0..=1000‰",
-        ));
-    }
-    let total = (need * u128::from(intake_pm) / 1000).min(held);
-    ledger.hunger_eaten_centi = ledger
-        .hunger_eaten_centi
-        .checked_add(total)
-        .ok_or_else(|| missing_data("ledger.daily.hunger".to_owned(), "daily hunger overflow"))?;
-    let actual_intake_pm = u16::try_from(total * 1000 / need).map_err(|_| {
-        missing_data(
-            "curves.intake_food_days".to_owned(),
-            "intake exceeds per-mille range",
-        )
-    })?;
-    if total > 0 {
-        let goods_held = rules
-            .goods
-            .iter()
-            .enumerate()
-            .map(|(index, good)| {
-                u128::from(place.pops[pop_index].stock[index]) * u128::from(good.hunger_centi)
-                    + u128::from(place.pops[pop_index].consumption.pantry_hunger_centi[index])
-            })
-            .collect::<Vec<_>>();
-        let eaten = apportion_food(total, &goods_held)?;
-        let pop = &mut place.pops[pop_index];
-        for (index, (good, amount)) in rules.goods.iter().zip(eaten).enumerate() {
-            if amount == 0 {
-                continue;
-            }
-            if amount > u128::from(pop.consumption.pantry_hunger_centi[index]) {
-                if good.hunger_centi == 0 {
-                    return Err(missing_data(
-                        format!("goods.{}.hunger_centi", good.id),
-                        "eaten good has no hunger value",
-                    ));
-                }
-                let missing = amount - u128::from(pop.consumption.pantry_hunger_centi[index]);
-                let units = missing.div_ceil(u128::from(good.hunger_centi));
-                let units = u64::try_from(units).map_err(|_| {
-                    missing_data("eating.open".to_owned(), "opened unit count exceeds u64")
-                })?;
-                if units > pop.stock[index] {
-                    return Err(missing_data(
-                        "eating.open".to_owned(),
-                        "held units do not cover apportionment",
-                    ));
-                }
-                pop.stock[index] -= units;
-                add_daily_good(&mut ledger.opened, index, units, "ledger.daily.opened")?;
-                let opened_hunger =
-                    units
-                        .checked_mul(u64::from(good.hunger_centi))
-                        .ok_or_else(|| {
-                            missing_data("eating.pantry".to_owned(), "opened hunger overflow")
-                        })?;
-                pop.consumption.pantry_hunger_centi[index] = pop.consumption.pantry_hunger_centi
-                    [index]
-                    .checked_add(opened_hunger)
-                    .ok_or_else(|| {
-                        missing_data("eating.pantry".to_owned(), "hunger pantry overflow")
-                    })?;
-                credit_benefits(pop, good, units)?;
-                for (tier, value) in [
-                    good.necessities_centi,
-                    good.niceties_centi,
-                    good.luxuries_centi,
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    ledger.opened_benefits_centi[tier] = ledger.opened_benefits_centi[tier]
-                        .checked_add(u128::from(units) * u128::from(value))
-                        .ok_or_else(|| {
-                            missing_data(
-                                "ledger.daily.opened_benefits".to_owned(),
-                                "benefit total overflow",
-                            )
-                        })?;
-                }
-            }
-            pop.consumption.pantry_hunger_centi[index] -= u64::try_from(amount).map_err(|_| {
-                missing_data("eating.pantry".to_owned(), "eaten amount exceeds u64")
-            })?;
-        }
-    }
     // Ticking rates are required by name for herbs and beeswax (owner ruling, clothing r1 excludes wool).
     for id in ["herbs", "beeswax"] {
         let Some(index) = rules.goods.iter().position(|good| good.id == id) else {
@@ -10035,6 +10322,23 @@ fn consume_pop_tracked(
         fulfilment[index] = u16::try_from(u128::from(taken) * 1000 / u128::from(need_u64))
             .expect("fulfilment is at most 1000");
     }
+    if let Some(energy) = energy {
+        let taken = pop.consumption.food_niceties_centi.min(need_u64);
+        pop.consumption.food_niceties_centi -= taken;
+        ledger.benefits_taken_centi[1] = ledger.benefits_taken_centi[1]
+            .checked_add(u128::from(taken))
+            .ok_or_else(|| missing_data("needs".into(), "food niceties overflow"))?;
+        let food = u16::try_from(u128::from(taken) * 1000 / u128::from(need_u64))
+            .expect("fulfilment is at most 1000");
+        fulfilment[0] = energy.necessities;
+        pop.consumption.nicety_parts_pm =
+            [u16::midpoint(energy.surplus_niceties, food), fulfilment[1]];
+        fulfilment[1] = u16::try_from(
+            (u32::from(energy.surplus_niceties) + u32::from(food) + 2 * u32::from(fulfilment[1]))
+                / 4,
+        )
+        .expect("weighted fulfilment is at most 1000");
+    }
     let tier_values = [
         &mut pop.consumption.necessities_pm,
         &mut pop.consumption.niceties_pm,
@@ -10059,6 +10363,26 @@ fn consume_pop_tracked(
 /// What one payday-style split of a building's output left to settle: the wages' worth, and for each good the amounts that did
 /// not fit where they were sent (a store the receiver had no room in, or the building's overhead), by building and good.
 type PendingOverflow = Vec<(usize, usize, Vec<(Option<usize>, u64)>)>;
+
+fn record_food_receipt(
+    rules: &Rules,
+    pop: &mut PopState,
+    good: usize,
+    units: u64,
+) -> Result<(), DataError> {
+    let kcal = rules
+        .goods
+        .get(good)
+        .ok_or_else(|| missing_data("food.receipt".into(), "unknown good"))?
+        .kcal;
+    let amount = units
+        .checked_mul(kcal)
+        .ok_or_else(|| missing_data("food.receipt".into(), "kcal overflow"))?;
+    if !pop.consumption.food_history.receive(amount) {
+        return Err(missing_data("food.receipt".into(), "history overflow"));
+    }
+    Ok(())
+}
 
 // Apply a single claim class to output then stock, in goods order.
 #[expect(
@@ -10105,6 +10429,7 @@ fn settle_claim_class(
                     .ok_or_else(|| missing_data("wages.delivery".into(), "units overflow"))?;
                 claims[pop] -= units * price;
                 let rest = receive_pop(rules, &mut pops[pop], good, units)?;
+                record_food_receipt(rules, &mut pops[pop], good, units - rest)?;
                 if rest > 0 {
                     contributions.push((Some(pop), rest));
                 }
@@ -10603,6 +10928,7 @@ fn monthly_production(
         }
         for pop in &mut place.pops {
             roll_counter_month_preserving_demography(&mut pop.counters, None)?;
+            pop.consumption.food_history.advance_month();
         }
         let mut place_ledger =
             PlaceProductionLedger::new(&place.id, rules.goods.len(), rules.herd_species.len());
@@ -11073,7 +11399,7 @@ fn monthly_production(
             pending_overflow.extend(overflow);
         }
         for (building_index, good_index, contributions) in pending_overflow {
-            settle_overflow(
+            settle_overflow_tracked(
                 rules,
                 &mut place.pops,
                 &mut place.buildings,
@@ -11082,6 +11408,7 @@ fn monthly_production(
                 &contributions,
                 &mut place.counters,
                 &mut place_ledger,
+                true,
             )?;
         }
         for building_index in 0..place.buildings.len() {
@@ -11452,6 +11779,44 @@ pub fn run_daily_economy_with_degree_hours(
         land_by_place,
         trade_by_place,
         degree_hours,
+        &BTreeMap::new(),
+        None,
+    )
+}
+
+/// Run the daily economy with degree-hours and geographic latitude by place.
+///
+/// # Errors
+/// Returns a data error without changing the state if the daily step fails.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The daily step receives independent geographic and weather tables."
+)]
+pub fn run_daily_economy_with_climate(
+    rules: &Rules,
+    state: &mut EconomyState,
+    date: Date,
+    quality_by_place: &BTreeMap<String, u16>,
+    shelter_by_place: &BTreeMap<String, u64>,
+    nearby_by_place: &BTreeMap<String, Vec<NearbyPlace>>,
+    floors: &BTreeMap<(String, usize), u64>,
+    land_by_place: &BTreeMap<String, LandCounts>,
+    trade_by_place: &BTreeMap<String, Vec<NearbyPlace>>,
+    degree_hours: &BTreeMap<String, u64>,
+    latitudes: &BTreeMap<String, i32>,
+) -> Result<ProductionLedger, DataError> {
+    run_daily_economy_impl(
+        rules,
+        state,
+        date,
+        quality_by_place,
+        shelter_by_place,
+        nearby_by_place,
+        floors,
+        land_by_place,
+        trade_by_place,
+        degree_hours,
+        latitudes,
         None,
     )
 }
@@ -11476,6 +11841,8 @@ pub struct JointDailyInputs<'a> {
     pub trade: &'a BTreeMap<String, Vec<NearbyPlace>>,
     /// Full-day heating degree-hours.
     pub degree_hours: &'a BTreeMap<String, u64>,
+    /// Geographic latitude in ten-thousandths of a degree by place.
+    pub latitudes: &'a BTreeMap<String, i32>,
     /// Master random seed.
     pub seed: u64,
     /// Whether religious marriage limits are enforced.
@@ -11503,6 +11870,7 @@ pub fn run_joint_daily_economy(
         input.land,
         input.trade,
         input.degree_hours,
+        input.latitudes,
         Some(input),
     )
 }
@@ -11523,6 +11891,7 @@ fn run_daily_economy_impl(
     land_by_place: &BTreeMap<String, LandCounts>,
     trade_by_place: &BTreeMap<String, Vec<NearbyPlace>>,
     degree_hours: &BTreeMap<String, u64>,
+    latitudes: &BTreeMap<String, i32>,
     joint: Option<&JointDailyInputs<'_>>,
 ) -> Result<ProductionLedger, DataError> {
     if let Some(input) = joint {
@@ -11595,8 +11964,15 @@ fn run_daily_economy_impl(
         // The people of an expedition eat from its supplies, not at home (3.8 step 8).
         expedition::feed(rules, place, now)?;
     }
-    let (intake_pm, daily_consumption) =
-        run_daily_consumption_at_prices(rules, &mut next, date, &day_prices, degree_hours)?;
+    let (intake_pm, daily_consumption) = run_daily_consumption_at_prices(
+        rules,
+        &mut next,
+        date,
+        &day_prices,
+        degree_hours,
+        latitudes,
+        shelter_by_place,
+    )?;
     for place in &mut next.places {
         if let Some(land) = land_by_place.get(&place.id) {
             switching::plan_place_switches(
@@ -11626,20 +12002,6 @@ fn run_daily_economy_impl(
                     degree_hours,
                 },
             )?;
-        }
-        for place in &mut next.places {
-            for pop in &mut place.pops {
-                if !pop.cell_weights.day(
-                    &rules.weight,
-                    pop.consumption.necessities_pm,
-                    pop.consumption.luxuries_pm,
-                ) {
-                    return Err(missing_data(
-                        "weight".into(),
-                        "invalid daily nutrition or weight overflow",
-                    ));
-                }
-            }
         }
         let mut named = input.named.clone();
         for place in &next.places {
@@ -11678,22 +12040,9 @@ fn run_daily_economy_impl(
         return Ok(ledger);
     }
     for place in &mut next.places {
-        for pop in &mut place.pops {
-            if !pop.cell_weights.day(
-                &rules.weight,
-                pop.consumption.necessities_pm,
-                pop.consumption.luxuries_pm,
-            ) {
-                return Err(missing_data(
-                    "weight".to_owned(),
-                    "invalid daily nutrition or weight overflow",
-                ));
-            }
-        }
-    }
-    for place in &mut next.places {
         condition_start::apply_genetic_onsets(rules, place)?;
         condition_start::apply_environmental_onsets(rules, place)?;
+        condition_start::apply_food_onsets(rules, place)?;
         trade::accumulate_sick_days(rules, place)?;
     }
     ledger.intake_pm = intake_pm;
@@ -11782,6 +12131,42 @@ pub fn validate_death_plans(rules: &Rules, state: &EconomyState) -> Result<(), D
                 return Err(missing_data(
                     format!("places.{}.pops.{slot}.death_plans", place.id),
                     "hourly totals do not match the cause table",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Check saved kcal pantries, meal carries and the last food measurements.
+///
+/// # Errors
+/// Rejects inconsistent good dimensions, invalid ranges or negative quantities.
+pub fn validate_food_state(rules: &Rules, state: &EconomyState) -> Result<(), DataError> {
+    use num_rational::BigRational;
+    let zero = BigRational::from_integer(0.into());
+    for place in &state.places {
+        for (index, pop) in place.pops.iter().enumerate() {
+            let c = &pop.consumption;
+            let invalid_pantry = !c.pantry_kcal.is_empty()
+                && (c.pantry_kcal.len() != rules.goods.len()
+                    || c.pantry_kcal
+                        .iter()
+                        .zip(&rules.goods)
+                        .any(|(&amount, good)| amount != 0 && good.kcal == 0));
+            if invalid_pantry
+                || c.meal_carry >= 1_000_000
+                || c.protein_pm > 1000
+                || c.food_part_pm > 1000
+                || c.necessity_parts_pm.iter().any(|&part| part > 1000)
+                || c.nicety_parts_pm.iter().any(|&part| part > 1000)
+                || c.last_food_burn < zero
+                || c.last_food_eaten < zero
+                || c.sustainability.as_ref().is_some_and(|s| s < &zero)
+            {
+                return Err(missing_data(
+                    format!("places.{}.pops.{index}.food", place.id),
+                    "invalid saved food state",
                 ));
             }
         }
@@ -12461,7 +12846,7 @@ fn ensure_pop(
         employment: vec![Employment::default(); place.buildings.len()],
         stock: vec![0; place.prices_milli.len()],
         consumption: PopConsumption {
-            pantry_hunger_centi: vec![0; place.prices_milli.len()],
+            pantry_kcal: vec![0; place.prices_milli.len()],
             ticking_carries: vec![0; place.prices_milli.len()],
             ..PopConsumption::default()
         },
@@ -12498,6 +12883,7 @@ fn scaled_share(amount: u64, movers: u64, source_size: u64) -> Result<u64, DataE
         .map_err(|_| missing_data("movement.share".to_owned(), "share exceeds u64"))
 }
 
+#[cfg(test)]
 fn receive_pantry_share(
     rules: &Rules,
     destination: &mut PopState,
@@ -12770,20 +13156,40 @@ pub(crate) fn transfer_movement_assets(
             .checked_add(rules.goods[good_index].category_supplied("fuel", u128::from(accepted)))
             .ok_or_else(|| missing_data("movement.fuel".to_owned(), "fuel moved overflow"))?;
         places[source_place_index].pops[source_pop_index].stock[good_index] -= accepted;
-        let pantry = scaled_share(
-            source_snapshot.consumption.pantry_hunger_centi[good_index],
-            moved_people,
-            source_size,
-        )?;
-        if receive_pantry_share(
-            rules,
-            &mut places[destination_place_index].pops[destination_pop_index],
-            good_index,
-            pantry,
-        )? {
-            places[source_place_index].pops[source_pop_index]
-                .consumption
-                .pantry_hunger_centi[good_index] -= pantry;
+    }
+    // Open food remains edible during a move and follows the moving people.
+    if !source_snapshot.consumption.pantry_kcal.is_empty() {
+        if source_snapshot.consumption.pantry_kcal.len() != rules.goods.len() {
+            return Err(missing_data(
+                "movement.food".into(),
+                "pantry dimensions do not match goods",
+            ));
+        }
+        let destination = &mut places[destination_place_index].pops[destination_pop_index]
+            .consumption
+            .pantry_kcal;
+        if destination.is_empty() {
+            *destination = vec![0; rules.goods.len()];
+        }
+        if destination.len() != rules.goods.len() {
+            return Err(missing_data(
+                "movement.food".into(),
+                "destination pantry dimensions do not match goods",
+            ));
+        }
+        let mut shares = Vec::with_capacity(rules.goods.len());
+        for (good, &amount) in source_snapshot.consumption.pantry_kcal.iter().enumerate() {
+            let share = scaled_share(amount, moved_people, source_size)?;
+            destination[good] = destination[good]
+                .checked_add(share)
+                .ok_or_else(|| missing_data("movement.food".into(), "pantry overflow"))?;
+            shares.push(share);
+        }
+        let source = &mut places[source_place_index].pops[source_pop_index]
+            .consumption
+            .pantry_kcal;
+        for (amount, share) in source.iter_mut().zip(shares) {
+            *amount -= share;
         }
     }
     if fuel_before > 0 && fuel_moved > 0 {
@@ -12818,6 +13224,21 @@ pub(crate) fn transfer_movement_assets(
             u64::try_from(u128::from(source.consumption.comfort_milli).min(source_holding))
                 .expect("bounded by u64");
     }
+    let food_niceties = scaled_share(
+        source_snapshot.consumption.food_niceties_centi,
+        moved_people,
+        source_size,
+    )?;
+    places[source_place_index].pops[source_pop_index]
+        .consumption
+        .food_niceties_centi -= food_niceties;
+    let destination_food_niceties = &mut places[destination_place_index].pops
+        [destination_pop_index]
+        .consumption
+        .food_niceties_centi;
+    *destination_food_niceties = destination_food_niceties
+        .checked_add(food_niceties)
+        .ok_or_else(|| missing_data("movement.balance".to_owned(), "food niceties overflow"))?;
     for (source_balance, destination_balance) in [
         (source_snapshot.consumption.necessities_centi, 0_u8),
         (source_snapshot.consumption.niceties_centi, 1),
@@ -15349,9 +15770,9 @@ fn decode_level_records(input: &mut Reader<'_>) -> Result<Vec<LevelRecord>, Cano
 }
 
 fn encode_pop_consumption(value: &PopConsumption, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
-    value.pantry_hunger_centi.encode(out)?;
     value.necessities_centi.encode(out)?;
     value.niceties_centi.encode(out)?;
+    value.food_niceties_centi.encode(out)?;
     value.luxuries_centi.encode(out)?;
     value.ticking_carries.encode(out)?;
     value.necessities_pm.encode(out)?;
@@ -15370,14 +15791,36 @@ fn encode_pop_consumption(value: &PopConsumption, out: &mut Vec<u8>) -> Result<(
     value.fuel_burned_month.encode(out)?;
     value.fuel_death_carry.encode(out)?;
     value.dependent_drift_carry.encode(out)?;
+    value.food_history.encode(out)?;
+    value.pantry_kcal.encode(out)?;
+    value.meal_carry.encode(out)?;
+    value.protein_pm.encode(out)?;
+    food_energy::encode_saved_millionths(&value.last_food_burn, out)?;
+    food_energy::encode_saved_millionths(&value.last_food_eaten, out)?;
+    value.sustainability.is_some().encode(out)?;
+    if let Some(value) = &value.sustainability {
+        food_energy::encode_saved_millionths(value, out)?;
+    }
+    value.food_part_pm.encode(out)?;
+    for part in value.necessity_parts_pm {
+        part.encode(out)?;
+    }
+    for part in value.nicety_parts_pm {
+        part.encode(out)?;
+    }
+    for cell in &value.nutrients {
+        cell.encode(out)?;
+    }
     Ok(())
 }
 
 fn decode_pop_consumption(input: &mut Reader<'_>) -> Result<PopConsumption, CanonicalError> {
     Ok(PopConsumption {
-        pantry_hunger_centi: Vec::<u64>::decode(input)?,
+        #[cfg(test)]
+        pantry_hunger_centi: Vec::new(),
         necessities_centi: u64::decode(input)?,
         niceties_centi: u64::decode(input)?,
+        food_niceties_centi: u64::decode(input)?,
         luxuries_centi: u64::decode(input)?,
         ticking_carries: Vec::<u64>::decode(input)?,
         necessities_pm: u16::decode(input)?,
@@ -15399,6 +15842,32 @@ fn decode_pop_consumption(input: &mut Reader<'_>) -> Result<PopConsumption, Cano
         fuel_burned_month: u64::decode(input)?,
         fuel_death_carry: u64::decode(input)?,
         dependent_drift_carry: i64::decode(input)?,
+        food_history: food_energy::FoodHistory::decode(input)?,
+        pantry_kcal: Vec::<u64>::decode(input)?,
+        meal_carry: u32::decode(input)?,
+        protein_pm: u16::decode(input)?,
+        last_food_burn: food_energy::decode_saved_millionths(input)?,
+        last_food_eaten: food_energy::decode_saved_millionths(input)?,
+        sustainability: if bool::decode(input)? {
+            Some(food_energy::decode_saved_millionths(input)?)
+        } else {
+            None
+        },
+        food_part_pm: u16::decode(input)?,
+        necessity_parts_pm: [
+            u16::decode(input)?,
+            u16::decode(input)?,
+            u16::decode(input)?,
+            u16::decode(input)?,
+        ],
+        nicety_parts_pm: [u16::decode(input)?, u16::decode(input)?],
+        nutrients: {
+            let mut cells = std::array::from_fn(|_| food_energy::NutrientStatus::default());
+            for cell in &mut cells {
+                *cell = food_energy::NutrientStatus::decode(input)?;
+            }
+            cells
+        },
     })
 }
 
@@ -15736,6 +16205,15 @@ pub(crate) mod tests {
             herd_opening: HerdOpening::default(),
             herd_species: Vec::new(),
             goods: vec![Good {
+                kcal: 2400,
+                protein_g: 0,
+                vitamin_c_mg: 0,
+                vitamin_a_ug: 0,
+                iron_mg: 0,
+                iodine_ug: 0,
+                vitamin_d_ug: 0,
+                calcium_mg: 0,
+
                 id: "food".to_owned(),
                 tags: Vec::new(),
                 supplies: BTreeMap::new(),
@@ -15745,7 +16223,7 @@ pub(crate) mod tests {
                 stacked_outside: false,
                 clothing_person_days: 0,
                 hunger_centi: 100,
-                necessities_centi: 100,
+                necessities_centi: 0,
                 niceties_centi: 0,
                 luxuries_centi: 0,
                 base_price: 100,
@@ -15789,6 +16267,7 @@ pub(crate) mod tests {
             fuel_deaths_pm_year: 0,
             birth_rules: births::BirthRules::default(),
             steady_deaths: deaths::SteadyRules::default(),
+            food_energy: food_energy::FoodEnergyRules::default(),
             weight: weight::WeightRules::default(),
             cold: cold::ColdRules::default(),
             hire_pm: 100,
@@ -15819,6 +16298,7 @@ pub(crate) mod tests {
                     methods: vec![Method {
                         grows: false,
                         jobs: vec![ProductionJob {
+                            activity: 2,
                             sex_max: None,
                             sex_target: None,
                             id: "peasant_labour".into(),
@@ -15846,6 +16326,7 @@ pub(crate) mod tests {
                 BuildingType {
                     look: LookCadence::Quarterly,
                     jobs: vec![ProductionJob {
+                        activity: 2,
                         sex_max: None,
                         sex_target: None,
                         id: "keepers".into(),
@@ -15880,10 +16361,6 @@ pub(crate) mod tests {
                     vec![[-100, 1000], [100, 1000]],
                 ),
                 ("births_literacy".to_owned(), vec![[0, 1000], [1000, 1000]]),
-                (
-                    "intake_food_days".to_owned(),
-                    vec![[30, 500], [120, 800], [240, 1000]],
-                ),
             ]),
             ticking_rates_million: BTreeMap::new(),
             diet_profiles: BTreeMap::from([(
@@ -15985,6 +16462,10 @@ pub(crate) mod tests {
             vec![2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 103]
         );
         assert_eq!(place.dh_month_now, 7);
+        // Food pantries are saved in kcal; the legacy test-only buffer is not saved.
+        for pop in &mut state.places[0].pops {
+            pop.consumption.pantry_hunger_centi.clear();
+        }
         let mut bytes = Vec::new();
         state.encode(&mut bytes).unwrap();
         let mut input = Reader::new(&bytes);
@@ -16311,6 +16792,15 @@ pub(crate) mod tests {
             ("beeswax", 0, 0, 20, 0, 1_000),
         ] {
             rules.goods.push(Good {
+                kcal: 0,
+                protein_g: 0,
+                vitamin_c_mg: 0,
+                vitamin_a_ug: 0,
+                iron_mg: 0,
+                iodine_ug: 0,
+                vitamin_d_ug: 0,
+                calcium_mg: 0,
+
                 id: id.to_owned(),
                 tags: Vec::new(),
                 supplies: BTreeMap::new(),
@@ -16501,6 +16991,164 @@ pub(crate) mod tests {
             trade: TradeCounters::default(),
         };
         (rules, state)
+    }
+
+    #[test]
+    fn ck458_rules_require_a_food_with_kcal() {
+        let mut rules = tiny_rules();
+        for good in &mut rules.goods {
+            good.kcal = 0;
+        }
+        let error = rules.validate("fixture").unwrap_err();
+        assert_eq!(error.entry, "goods");
+    }
+
+    #[test]
+    fn ck458_draws_kcal_from_account_before_owner_stock() {
+        let (mut rules, mut state) = daily_accounting_fixture();
+        let food = rules.goods.iter().position(|g| g.id == "food").unwrap();
+        rules.goods[food].kcal = 1000;
+        rules.goods[food].pop_limit_milli = 100_000;
+        let place = &mut state.places[0];
+        place.buildings[1].stock[food] = 3;
+        let owners = vec![vec![1000, 0], vec![1000, 0]];
+        let mut allowances = vec![vec![0; rules.goods.len()]; 2];
+        assert!(food_energy::draw_kcal(&rules, place, 0, &owners, &mut allowances, 3000).is_some());
+        assert_eq!(place.pops[0].stock[food], 3);
+        assert_eq!(place.buildings[0].stock[food], 0);
+        assert_eq!(place.buildings[1].stock[food], 1);
+    }
+
+    #[test]
+    fn ck458_meal_opens_partial_units_and_never_eats_expected_food() {
+        let (mut rules, mut state) = daily_accounting_fixture();
+        let food = rules.goods.iter().position(|g| g.id == "food").unwrap();
+        rules.goods[food].kcal = 1000;
+        let pop = &mut state.places[0].pops[0];
+        pop.stock[food] = 1;
+        let eaten = food_energy::eat_kcal(
+            &rules,
+            pop,
+            &num_rational::BigRational::from_integer(600.into()),
+        )
+        .unwrap();
+        assert_eq!(eaten[food], 600);
+        assert_eq!(pop.stock[food], 0);
+        assert_eq!(pop.consumption.pantry_kcal[food], 400);
+        let eaten = food_energy::eat_kcal(
+            &rules,
+            pop,
+            &num_rational::BigRational::from_integer(1000.into()),
+        )
+        .unwrap();
+        assert_eq!(eaten[food], 400);
+        assert_eq!(pop.consumption.pantry_kcal[food], 0);
+        let eaten = food_energy::eat_kcal(
+            &rules,
+            pop,
+            &num_rational::BigRational::from_integer(500.into()),
+        )
+        .unwrap();
+        assert_eq!(eaten[food], 0);
+    }
+
+    #[test]
+    fn ck458_payday_records_owner_food_and_stock_wages_in_the_receivers_ring() {
+        let (mut rules, mut state) = daily_accounting_fixture();
+        let good = rules.goods.iter().position(|g| g.id == "food").unwrap();
+        rules.goods[good].kcal = 1000;
+        rules.goods[good].pop_limit_milli = 1_000_000;
+        let place = &mut state.places[0];
+        let n = rules.goods.len();
+        let mut ledger = PlaceProductionLedger::new("daily_fixture", n, place.buildings.len());
+        let mut output = vec![0; n];
+        output[good] = 100;
+        let definition = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
+        let overflow = pay_committed_wages(
+            &rules,
+            &place.prices_milli,
+            &mut place.pops,
+            &mut place.buildings[1],
+            definition,
+            1,
+            &output,
+            &[],
+            30,
+            &[0, 1000],
+        )
+        .unwrap();
+        for (building, good, contributions) in overflow {
+            settle_overflow_tracked(
+                &rules,
+                &mut place.pops,
+                &mut place.buildings,
+                building,
+                good,
+                &contributions,
+                &mut place.counters,
+                &mut ledger,
+                true,
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            place.pops[1].consumption.food_history.expected_kcal(),
+            100_000
+        );
+        for _ in 0..11 {
+            place.pops[1].consumption.food_history.advance_month();
+        }
+        let expected = num_rational::BigRational::from_integer(
+            place.pops[1]
+                .consumption
+                .food_history
+                .expected_kcal()
+                .into(),
+        );
+        assert_eq!(
+            food_energy::food_target(
+                &rules.food_energy,
+                &num_rational::BigRational::from_integer(200.into()),
+                &expected
+            ),
+            Some(num_rational::BigRational::from_integer(12_000.into()))
+        );
+        let mut current_output = vec![0; n];
+        let mut claims = vec![10_000, 0];
+        let mut deferred = Vec::new();
+        settle_claim_class(
+            &rules,
+            &place.prices_milli,
+            &mut place.pops,
+            &mut place.buildings[1],
+            &mut current_output,
+            &mut claims,
+            true,
+            1,
+            &mut deferred,
+        )
+        .unwrap();
+        assert_eq!(
+            place.pops[0].consumption.food_history.expected_kcal(),
+            10_000
+        );
+    }
+
+    #[test]
+    fn ck458_held_kcal_counts_storehouse_claim_once_and_owner_share() {
+        let (mut rules, mut state) = daily_accounting_fixture();
+        let food = rules.goods.iter().position(|g| g.id == "food").unwrap();
+        rules.goods[food].kcal = 1000;
+        let place = &mut state.places[0];
+        place.pops[0].stock[food] = 2;
+        place.pops[0].consumption.pantry_kcal = vec![0; rules.goods.len()];
+        place.pops[0].consumption.pantry_kcal[food] = 500;
+        place.buildings[1].stock[food] = 5;
+        let owners = vec![vec![1000, 0], vec![600, 400]];
+        assert_eq!(
+            food_energy::held_kcal(&rules, place, 0, &owners),
+            Some(num_rational::BigRational::from_integer(6500.into()))
+        );
     }
 
     /// The ground fixture levels stand on: pasture, which `flatten_pasture` gives a suitability of 1000 for every good and
@@ -17840,20 +18488,18 @@ pub(crate) mod tests {
         let monk_diet = rules.diet_profiles.get_mut("clergy").unwrap();
         monk_diet.insert("oats".to_owned(), 329);
         monk_diet.insert("ale".to_owned(), 21);
-        assert_eq!(food_target_units(&rules, "clergy", 10, ale, 240), Ok(50));
+        assert_eq!(food_target_units(&rules, "clergy", 10, ale, 240), Ok(68));
         assert_eq!(
             tier_target_units(&rules, "clergy", 10, ale, 1)
                 .unwrap()
                 .max(tier_target_units(&rules, "clergy", 10, ale, 2).unwrap()),
             213
         );
-        let oats_target = food_target_units(&rules, "clergy", 10, oats, 240).unwrap();
         let place_with = |ale_holding| {
             let mut stock = vec![0; rules.goods.len()];
             stock[ale] = ale_holding;
             stock[good_at(&rules, "wool")] = 1_000_000;
-            stock[oats] = u64::try_from(oats_target + 7).unwrap();
-            PlaceState {
+            let mut place = PlaceState {
                 month_opening_prices_milli: Vec::new(),
                 id: "comfort_order".to_owned(),
                 pops: vec![PopState {
@@ -17897,7 +18543,11 @@ pub(crate) mod tests {
                 last_market_orders: None,
                 counters: CounterBuckets::default(),
                 trade: PlaceTrade::default(),
-            }
+            };
+            place.pops[0].cells.men.adults = 10;
+            let oats_target = live_food_target_units(&rules, &place, 0, oats).unwrap();
+            place.pops[0].stock[oats] = u64::try_from(oats_target + 7).unwrap();
+            place
         };
 
         let below_target = daily_market_orders(&rules, &place_with(100)).unwrap();
@@ -18065,8 +18715,8 @@ pub(crate) mod tests {
         let orders = daily_market_orders(rules, place).unwrap();
         assert_eq!(
             orders.buy_units[index("apples")],
-            36,
-            "food target 52 wins over comfort target 16, less 16 held"
+            24,
+            "the kcal food target 40 wins over comfort target 16, less 16 held"
         );
         for good in ["ale", "mead", "herbs"] {
             assert_eq!(
@@ -18082,8 +18732,8 @@ pub(crate) mod tests {
         );
         assert_eq!(
             orders.sell_units[index("apples")],
-            7,
-            "the building sells its 20 apples above the owner's 13-unit 60-day draw; storehouse physical stock is not counted again"
+            4,
+            "the building sells its 20 apples above the owner's 16-unit kcal reserve; storehouse physical stock is not counted again"
         );
     }
 
@@ -18239,6 +18889,7 @@ pub(crate) mod tests {
             paid_years: vec![0; WAGE_HISTORY_MONTHS],
         };
         let mut pop = pop;
+        pop.cells.men.adults = 10;
         pop.stock[index("wool")] = 1_000_000;
         pop.employment[1] = farm.employment[0].clone();
         let place = PlaceState {
@@ -18325,6 +18976,9 @@ pub(crate) mod tests {
             places: vec![place],
             trade: TradeCounters::default(),
         };
+        state.places[0].pops[0].cells.men.adults = 1;
+        let live_target = live_food_target_units(&rules, &state.places[0], 0, 0).unwrap();
+        state.places[0].pops[0].stock[0] = u64::try_from(live_target).unwrap();
         assert_eq!(
             daily_market_orders(&rules, &state.places[0]).unwrap(),
             DailyMarketOrders {
@@ -18413,8 +19067,7 @@ pub(crate) mod tests {
                 "births_crowding",
                 "births_food",
                 "births_literacy",
-                "births_satisfaction",
-                "intake_food_days"
+                "births_satisfaction"
             ]
         );
         assert_eq!(
@@ -19316,6 +19969,7 @@ pub(crate) mod tests {
             pop.stock.fill(0);
             pop.stock[hides] = 451;
         }
+        place.pops[0].employment[0] = place.buildings[0].employment[0].clone();
         let ledger = run_daily_economy(
             &rules,
             &mut state,
@@ -19417,6 +20071,15 @@ pub(crate) mod tests {
     #[test]
     fn daily_ledger_conserves_drawing_butchering_opening_ticking_and_benefits() {
         let (mut rules, mut state) = daily_accounting_fixture();
+        for good in &mut rules.goods {
+            if matches!(good.id.as_str(), "food" | "beef" | "pork" | "mutton") {
+                good.kcal = 1_000;
+                good.necessities_centi = 0;
+            }
+        }
+        for pop in &mut state.places[0].pops {
+            pop.cells.men.adults = 1;
+        }
         rules.buildings[0].methods[0].jobs[0].places = 1;
         let system_ledger = run_daily_economy(
             &rules,
@@ -19429,9 +20092,8 @@ pub(crate) mod tests {
             },
         )
         .unwrap();
-        assert_eq!(system_ledger.intake_pm, [vec![500, 500]]);
         let ledger = system_ledger.daily_consumption.unwrap();
-        assert_eq!(ledger.hunger_eaten_centi, 100, "each pop eats T=50");
+        assert!(ledger.kcal_eaten > 0, "the live meal records its calories");
         assert_eq!(
             ledger.butchered[rules.goods.iter().position(|g| g.id == "pork").unwrap()],
             88
@@ -20038,7 +20700,10 @@ pub(crate) mod tests {
                     ],
                     stock: vec![20],
                     consumption: PopConsumption {
-                        pantry_hunger_centi: vec![0],
+                        food_history: food_energy::FoodHistory::seeded(2400),
+                        pantry_kcal: vec![0],
+                        food_part_pm: 1000,
+                        pantry_hunger_centi: Vec::new(),
                         ticking_carries: vec![0],
                         necessities_pm: 1000,
                         ..PopConsumption::default()
@@ -20176,6 +20841,7 @@ pub(crate) mod tests {
             .insert("food".into(), 1200);
         rules.buildings[0].methods[0].jobs = vec![
             ProductionJob {
+                activity: 2,
                 sex_max: None,
                 sex_target: None,
                 id: "manager".into(),
@@ -20185,6 +20851,7 @@ pub(crate) mod tests {
                 manager: true,
             },
             ProductionJob {
+                activity: 2,
                 sex_max: None,
                 sex_target: None,
                 id: "worker".into(),
@@ -20551,6 +21218,8 @@ pub(crate) mod tests {
             .position(|good| good.id == "oats")
             .unwrap();
         rules.goods[oats].hunger_centi = 0;
+        // This witness isolates storehouse fees from food draws.
+        rules.goods[oats].kcal = 0;
         let place = &mut state.places[0];
         let storehouse_index = place
             .buildings
@@ -20600,6 +21269,8 @@ pub(crate) mod tests {
             .position(|good| good.id == "oats")
             .unwrap();
         rules.goods[oats].hunger_centi = 0;
+        // This witness isolates storehouse fees from food draws.
+        rules.goods[oats].kcal = 0;
         let place = &mut state.places[0];
         let storehouse_index = 2;
         let storehouse = &mut place.buildings[storehouse_index];
@@ -21644,7 +22315,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn daily_consumption_updates_each_cell_weight_using_that_days_needs() {
+    fn daily_consumption_updates_each_cell_weight_from_the_realised_meal() {
         let mut rules = shipped_rules();
         flatten_pasture(&mut rules);
         let mut state = shipped_production_fixture(&rules);
@@ -21659,12 +22330,14 @@ pub(crate) mod tests {
             .collect();
         place.price_drift_carries = vec![0; rules.goods.len()];
         for pop in &mut place.pops {
-            pop.consumption.pantry_hunger_centi = vec![0; rules.goods.len()];
+            pop.consumption.pantry_kcal = vec![0; rules.goods.len()];
             pop.consumption.ticking_carries = vec![0; rules.goods.len()];
             for cell in &mut pop.cell_weights.cells {
                 *cell = weight::Weight::new(800_000);
             }
         }
+        let (feeding, milk) = food_energy::household_burn(&rules, place, 0).unwrap();
+        let mut expected = place.pops[0].clone();
         run_daily_economy(
             &rules,
             &mut state,
@@ -21676,20 +22349,16 @@ pub(crate) mod tests {
             },
         )
         .unwrap();
-        for pop in &state.places[0].pops {
-            let mut expected = weight::Weight::new(800_000);
-            assert!(expected.day(
-                &rules.weight,
-                pop.consumption.necessities_pm,
-                pop.consumption.luxuries_pm
-            ));
-            assert!(
-                pop.cell_weights
-                    .cells
-                    .iter()
-                    .all(|weight| weight == &expected)
-            );
-        }
+        let pop = &state.places[0].pops[0];
+        food_energy::apply_meal_weight(
+            &rules,
+            &mut expected,
+            &feeding,
+            &pop.consumption.last_food_eaten,
+            &milk,
+        )
+        .unwrap();
+        assert_eq!(pop.cell_weights, expected.cell_weights);
         let mut bytes = Vec::new();
         state.encode(&mut bytes).unwrap();
         let mut loaded = EconomyState::decode(&mut Reader::new(&bytes)).unwrap();
@@ -22139,6 +22808,7 @@ pub(crate) mod tests {
         );
         rules.buildings[1].methods[0].jobs = vec![
             ProductionJob {
+                activity: 2,
                 sex_max: None,
                 sex_target: None,
                 id: "prior".into(),
@@ -22148,6 +22818,7 @@ pub(crate) mod tests {
                 manager: true,
             },
             ProductionJob {
+                activity: 2,
                 sex_max: None,
                 sex_target: None,
                 id: "monks".into(),
@@ -22157,6 +22828,7 @@ pub(crate) mod tests {
                 manager: false,
             },
             ProductionJob {
+                activity: 2,
                 sex_max: None,
                 sex_target: None,
                 id: "field_hands".into(),
@@ -22258,6 +22930,7 @@ pub(crate) mod tests {
         rules.buildings[1].methods[0].jobs.insert(
             2,
             ProductionJob {
+                activity: 2,
                 id: "brewer".into(),
                 places: 5,
                 pop_types: vec!["labourer".into()],
@@ -22511,6 +23184,15 @@ pub(crate) mod tests {
         let mut rules = tiny_rules();
         rules.goods.extend([
             Good {
+                kcal: 0,
+                protein_g: 0,
+                vitamin_c_mg: 0,
+                vitamin_a_ug: 0,
+                iron_mg: 0,
+                iodine_ug: 0,
+                vitamin_d_ug: 0,
+                calcium_mg: 0,
+
                 id: "grain_2".to_owned(),
                 tags: Vec::new(),
                 supplies: BTreeMap::new(),
@@ -22527,6 +23209,15 @@ pub(crate) mod tests {
                 pop_limit_milli: 1000,
             },
             Good {
+                kcal: 0,
+                protein_g: 0,
+                vitamin_c_mg: 0,
+                vitamin_a_ug: 0,
+                iron_mg: 0,
+                iodine_ug: 0,
+                vitamin_d_ug: 0,
+                calcium_mg: 0,
+
                 id: "fish".to_owned(),
                 tags: Vec::new(),
                 supplies: BTreeMap::new(),
@@ -22725,6 +23416,10 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The witness compares the relevant coastal and inland fixtures together."
+    )]
     fn coastal_methods_need_nearby_sea_but_one_sea_cell_allows_many_levels() {
         let mut rules = tiny_rules();
         rules.seasons.insert(
@@ -22732,6 +23427,15 @@ pub(crate) mod tests {
             vec![0, 0, 0, 0, 0, 0, 0, 0, 1000, 0, 0, 0],
         );
         rules.goods.push(Good {
+            kcal: 0,
+            protein_g: 0,
+            vitamin_c_mg: 0,
+            vitamin_a_ug: 0,
+            iron_mg: 0,
+            iodine_ug: 0,
+            vitamin_d_ug: 0,
+            calcium_mg: 0,
+
             id: "fish".to_owned(),
             tags: Vec::new(),
             supplies: BTreeMap::new(),
@@ -22925,11 +23629,11 @@ pub(crate) mod tests {
             None,
         )
         .unwrap();
-        for (candidate, food, fuel) in [(0, 501_000, 0), (1, 0, 3_000_000), (2, 0, 2_800_000)] {
+        for (candidate, food, fuel) in [(0, 11_414_000, 0), (1, 0, 3_000_000), (2, 0, 2_800_000)] {
             let output = &candidates[candidate].output;
             let food_actual: u128 = output
                 .iter()
-                .map(|(index, units)| units * u128::from(rules.goods[*index].hunger_centi))
+                .map(|(index, units)| units * u128::from(rules.goods[*index].kcal))
                 .sum();
             let fuel_actual: u128 = output
                 .iter()
@@ -22949,7 +23653,7 @@ pub(crate) mod tests {
                 levels,
                 &mut land.clone(),
                 &mut 0,
-                &mut StartDemand::fixture(&rules, 1_825_000, 6_205_000),
+                &mut StartDemand::fixture(&rules, 41_577_944, 6_205_000),
                 550,
             )
             .unwrap();
@@ -22957,8 +23661,8 @@ pub(crate) mod tests {
             assert_eq!(result.method_levels[4..].iter().sum::<u32>(), 0);
         }
         for (food, fuel, expected) in [
-            (1_825_000, 6_205_000, vec![2, 0, 1, 1]),
-            (1_825_000, 0, vec![4, 0, 0, 0]),
+            (41_577_944, 6_205_000, vec![2, 0, 1, 1]),
+            (41_577_944, 0, vec![4, 0, 0, 0]),
         ] {
             let result = assign_building_levels(
                 &rules,
@@ -22981,7 +23685,7 @@ pub(crate) mod tests {
             4,
             &mut limited,
             &mut 0,
-            &mut StartDemand::fixture(&rules, 1_825_000, 0),
+            &mut StartDemand::fixture(&rules, 41_577_944, 0),
             550,
         )
         .unwrap();
@@ -23155,6 +23859,13 @@ pub(crate) mod tests {
         place.buildings[0].employment.truncate(1);
         place.pops[0].workers = 1;
         place.pops[0].dependents = 0;
+        place.buildings[0].employment[0] = Employment {
+            workers: 1,
+            jobs: BTreeMap::from([("peasant_labour".into(), 1)]),
+            sex_jobs: BTreeMap::from([("peasant_labour".into(), SexCounts { men: 1, women: 0 })]),
+        };
+        place.pops[0].employment[0] = place.buildings[0].employment[0].clone();
+        prepare_test_people(place);
         place.pops[0].stock[wool_index] = 1000;
         place.pops[0].consumption.pantry_hunger_centi = vec![0; rules.goods.len()];
         place.pops[0].consumption.ticking_carries = vec![0; rules.goods.len()];
@@ -23559,7 +24270,7 @@ pub(crate) mod tests {
         let demand = StartDemand::new(&rules, &place.pops).unwrap();
         assert_eq!(
             (demand.food_need(), demand.fuel_need()),
-            (18_250_000, 3_650_000)
+            (438_000_000, 3_650_000)
         );
         assert_eq!((demand.orders()[wood], demand.orders()[peat]), (0, 0));
         assert_eq!(
@@ -23798,7 +24509,7 @@ pub(crate) mod tests {
             );
         };
         assert_balanced(place);
-        draw_pop_with_owners(&rules, place, 0, &owners, &mut allowances).unwrap();
+        food_energy::draw_kcal(&rules, place, 0, &owners, &mut allowances, u128::MAX).unwrap();
         let accounts = place.buildings[2].storehouse_accounts.as_ref().unwrap();
         assert_eq!(
             (
@@ -23811,7 +24522,7 @@ pub(crate) mod tests {
             (12, 0, 30, 0, 30)
         );
         assert_balanced(place);
-        draw_pop_with_owners(&rules, place, 3, &owners, &mut allowances).unwrap();
+        food_energy::draw_kcal(&rules, place, 3, &owners, &mut allowances, u128::MAX).unwrap();
         assert_eq!(place.pops[3].stock[oats], 30);
         assert_balanced(place);
         fill_local_hiring(&rules, place).unwrap();
@@ -23836,6 +24547,7 @@ pub(crate) mod tests {
         }
         let goods = rules.goods.len();
         for pop in &mut place.pops {
+            pop.stock.fill(0);
             pop.consumption.pantry_hunger_centi = vec![0; goods];
             pop.consumption.ticking_carries = vec![0; goods];
         }
@@ -23850,11 +24562,18 @@ pub(crate) mod tests {
         accounts.communal[oats] = 12;
         storehouse.stock[oats] = 12;
         let mut partial = place.clone();
-        partial.pops[1].consumption.pantry_hunger_centi[oats] =
-            5 * 6000 - 2 * u64::from(rules.goods[oats].hunger_centi);
         let (owners, mut allowances) = daily_ownership(&mut partial, goods).unwrap();
-        draw_pop_with_owners(&rules, &mut partial, 1, &owners, &mut allowances).unwrap();
-        draw_pop_with_owners(&rules, &mut partial, 3, &owners, &mut allowances).unwrap();
+        food_energy::draw_kcal(
+            &rules,
+            &mut partial,
+            1,
+            &owners,
+            &mut allowances,
+            u128::from(rules.goods[oats].kcal) * 2,
+        )
+        .unwrap();
+        food_energy::draw_kcal(&rules, &mut partial, 3, &owners, &mut allowances, u128::MAX)
+            .unwrap();
         assert_eq!(
             (partial.pops[1].stock[oats], partial.pops[3].stock[oats]),
             (2, 6)
@@ -23862,8 +24581,8 @@ pub(crate) mod tests {
         assert_eq!(partial.buildings[2].stock[oats], 4);
         let (owners, mut allowances) = daily_ownership(place, goods).unwrap();
         assert_eq!((allowances[1][oats], allowances[3][oats]), (6, 6));
-        draw_pop_with_owners(&rules, place, 1, &owners, &mut allowances).unwrap();
-        draw_pop_with_owners(&rules, place, 3, &owners, &mut allowances).unwrap();
+        food_energy::draw_kcal(&rules, place, 1, &owners, &mut allowances, u128::MAX).unwrap();
+        food_energy::draw_kcal(&rules, place, 3, &owners, &mut allowances, u128::MAX).unwrap();
         assert_eq!(place.pops[1].stock[oats], 6);
         assert_eq!(place.pops[3].stock[oats], 6);
         assert_eq!(place.buildings[2].stock[oats], 0);
@@ -24504,6 +25223,7 @@ pub(crate) mod tests {
         let definition = &mut rules.buildings[0];
         definition.methods[0].jobs = vec![
             ProductionJob {
+                activity: 2,
                 sex_max: None,
                 sex_target: None,
                 id: "steward".into(),
@@ -24513,6 +25233,7 @@ pub(crate) mod tests {
                 manager: true,
             },
             ProductionJob {
+                activity: 2,
                 sex_max: None,
                 sex_target: None,
                 id: "field_hands".into(),
@@ -26978,6 +27699,7 @@ pub(crate) mod tests {
         rules.buildings[0].methods[0].annual_output = BTreeMap::from([("food".into(), 90)]);
         rules.buildings[0].methods[0].jobs = vec![
             ProductionJob {
+                activity: 2,
                 sex_max: None,
                 sex_target: None,
                 id: "steward".into(),
@@ -26987,6 +27709,7 @@ pub(crate) mod tests {
                 manager: true,
             },
             ProductionJob {
+                activity: 2,
                 sex_max: None,
                 sex_target: None,
                 id: "field_hands".into(),
@@ -28412,6 +29135,8 @@ pub(crate) mod tests {
         for (id, units) in held {
             stock[good_at(rules, id)] = *units;
         }
+        let mut cells = population::Population::default();
+        cells.men.adults = people;
         PopState {
             delivery_plan: births::DeliveryPlan::default(),
             ageing: population::Ageing::default(),
@@ -28423,7 +29148,7 @@ pub(crate) mod tests {
             disease_state: disease::DiseaseStates::default(),
             death_plans: deaths::DeathPlans::default(),
             demography: deaths::DemographyCounters::default(),
-            cells: population::Population::default(),
+            cells,
             id: 0,
             kind: kind.to_owned(),
             culture: "connachta".to_owned(),
@@ -28490,10 +29215,10 @@ pub(crate) mod tests {
         let rules = shipped_rules();
         let fish = good_at(&rules, "fish");
         for (kind, wanted) in [
-            ("peasant", 1200),
-            ("labourer", 1200),
-            ("clergy", 4000),
-            ("noble", 2000),
+            ("peasant", 1269),
+            ("labourer", 1269),
+            ("clergy", 4230),
+            ("noble", 2115),
         ] {
             let place = inland_place(
                 &rules,
@@ -28518,10 +29243,10 @@ pub(crate) mod tests {
             normalized_diet_shares(&rules, &rules.diet_profiles["clergy"]).unwrap()[oats],
             350
         );
-        // 100 peasants at 240 days: ceil(400 * 100 * 100 * 240 / (1000 * 1800)).
+        // 100 peasants at 2,400 kcal for 240 days, 40% oats, rounded up to units.
         assert_eq!(
             food_target_units(&rules, "peasant", 100, oats, 240),
-            Ok(534)
+            Ok(568)
         );
     }
 
@@ -28537,21 +29262,21 @@ pub(crate) mod tests {
             vec![inland_pop(&rules, "peasant", 100, &[])],
             vec![building],
         );
-        // The owner reserve is the 60-day fish target of 100 peasants: 300 lb. The building offers the rest.
+        // The kcal reserve for 100 peasants is 328 lb; the building offers the rest.
         assert_eq!(
             daily_market_orders(&rules, &place).unwrap().sell_units[fish],
-            700
+            672
         );
         // One peasant for 30 days: fish 2 lb at 30, among the other foods at their profile shares.
         assert_eq!(
             rent_basket_milli(&rules, &place, "peasant", 30),
-            Ok(914_000)
+            Ok(804_000)
         );
         let mut without_fish = place.clone();
         without_fish.prices_milli[fish] = 0;
         assert_eq!(
             rent_basket_milli(&rules, &without_fish, "peasant", 30),
-            Ok(914_000 - 2 * 30_000)
+            Ok(804_000 - 2 * 30_000)
         );
     }
 
@@ -28559,6 +29284,15 @@ pub(crate) mod tests {
     fn two_places_that_differ_only_in_their_sea_cells_give_the_same_orders_and_basket() {
         let mut rules = tiny_rules();
         rules.goods.push(Good {
+            kcal: 2400,
+            protein_g: 0,
+            vitamin_c_mg: 0,
+            vitamin_a_ug: 0,
+            iron_mg: 0,
+            iodine_ug: 0,
+            vitamin_d_ug: 0,
+            calcium_mg: 0,
+
             id: "fish".to_owned(),
             tags: Vec::new(),
             supplies: BTreeMap::new(),
@@ -28568,7 +29302,7 @@ pub(crate) mod tests {
             stacked_outside: false,
             clothing_person_days: 0,
             hunger_centi: 100,
-            necessities_centi: 100,
+            necessities_centi: 0,
             niceties_centi: 0,
             luxuries_centi: 0,
             base_price: 100,
@@ -28689,21 +29423,30 @@ pub(crate) mod tests {
             )],
             trade: TradeCounters::default(),
         };
-        let intake = run_daily_consumption(
-            &rules,
-            &mut state,
-            Date {
-                year: 768,
-                month: 1,
-                day: 2,
-                hour: 12,
-            },
-        )
-        .unwrap();
-        let pop = &state.places[0].pops[0];
-        assert_eq!(995, pop.stock[oats]);
-        assert_eq!(intake, [vec![900]]);
-        assert_eq!(pop.consumption.necessities_pm, 45);
+        prepare_test_people(&mut state.places[0]);
+        let mut other_rules = rules.clone();
+        let profile = other_rules.diet_profiles.get_mut("peasant").unwrap();
+        let fish_share = profile.insert("fish".into(), 1).unwrap();
+        *profile.get_mut("oats").unwrap() += fish_share - 1;
+        let mut other = state.clone();
+        let date = Date {
+            year: 768,
+            month: 1,
+            day: 2,
+            hour: 12,
+        };
+        let intake = run_daily_consumption(&rules, &mut state, date).unwrap();
+        let other_intake = run_daily_consumption(&other_rules, &mut other, date).unwrap();
+        assert!(state.places[0].pops[0].stock[oats] < 1000);
+        assert_eq!(
+            state.places[0].pops[0].stock[oats],
+            other.places[0].pops[0].stock[oats]
+        );
+        assert_eq!(intake, other_intake);
+        assert_eq!(
+            state.places[0].pops[0].consumption.food_part_pm,
+            other.places[0].pops[0].consumption.food_part_pm
+        );
     }
 
     #[test]
@@ -28712,11 +29455,11 @@ pub(crate) mod tests {
         let pop = inland_pop(&rules, "peasant", 100, &[]);
         assert_eq!(
             projected_buy_units(&rules, std::slice::from_ref(&pop), "oats"),
-            Ok(811)
+            Ok(863)
         );
         assert_eq!(
             projected_buy_units(&rules, std::slice::from_ref(&pop), "fish"),
-            Ok(1825)
+            Ok(1990)
         );
     }
 
@@ -28724,6 +29467,15 @@ pub(crate) mod tests {
     fn fish_demand_opens_no_sea_level_at_a_place_with_no_sea_cell() {
         let mut rules = tiny_rules();
         rules.goods.push(Good {
+            kcal: 2400,
+            protein_g: 0,
+            vitamin_c_mg: 0,
+            vitamin_a_ug: 0,
+            iron_mg: 0,
+            iodine_ug: 0,
+            vitamin_d_ug: 0,
+            calcium_mg: 0,
+
             id: "fish".to_owned(),
             tags: Vec::new(),
             supplies: BTreeMap::new(),
@@ -28733,7 +29485,7 @@ pub(crate) mod tests {
             stacked_outside: false,
             clothing_person_days: 0,
             hunger_centi: 100,
-            necessities_centi: 100,
+            necessities_centi: 0,
             niceties_centi: 0,
             luxuries_centi: 0,
             base_price: 100,
@@ -28930,6 +29682,15 @@ pub(crate) mod tests {
         let mut rules = tiny_rules();
         for (id, volume_ml) in [("oats", 1000), ("ale", 500), ("cow_milk", 200)] {
             rules.goods.push(Good {
+                kcal: 0,
+                protein_g: 0,
+                vitamin_c_mg: 0,
+                vitamin_a_ug: 0,
+                iron_mg: 0,
+                iodine_ug: 0,
+                vitamin_d_ug: 0,
+                calcium_mg: 0,
+
                 id: id.to_owned(),
                 tags: Vec::new(),
                 supplies: BTreeMap::new(),
@@ -29038,9 +29799,10 @@ pub(crate) mod tests {
                     }],
                     stock: vec![3],
                     consumption: PopConsumption {
-                        pantry_hunger_centi: vec![5],
+                        pantry_hunger_centi: Vec::new(),
                         necessities_centi: 123,
                         niceties_centi: 45,
+                        food_niceties_centi: 23,
                         luxuries_centi: 67,
                         ticking_carries: vec![654_321],
                         necessities_pm: 450,
@@ -29057,6 +29819,17 @@ pub(crate) mod tests {
                         fuel_burned_month: 0,
                         fuel_death_carry: 0,
                         dependent_drift_carry: -321_654,
+                        food_history: food_energy::FoodHistory::seeded(1200),
+                        pantry_kcal: vec![700],
+                        meal_carry: 333_333,
+                        protein_pm: 120,
+                        last_food_burn: num_rational::BigRational::from_integer(2200.into()),
+                        last_food_eaten: num_rational::BigRational::from_integer(2000.into()),
+                        sustainability: Some(num_rational::BigRational::new(3.into(), 2.into())),
+                        food_part_pm: 900,
+                        necessity_parts_pm: [900, 1000, 700, 500],
+                        nicety_parts_pm: [200, 300],
+                        nutrients: std::array::from_fn(|_| food_energy::NutrientStatus::default()),
                     },
                     counters: CounterBuckets {
                         current: MonthlyCounters {
@@ -29305,6 +30078,15 @@ pub(crate) mod tests {
         let mut rules = tiny_rules();
         for id in ["beef", "pork", "mutton", "cow_milk", "wool", "hides"] {
             rules.goods.push(Good {
+                kcal: 0,
+                protein_g: 0,
+                vitamin_c_mg: 0,
+                vitamin_a_ug: 0,
+                iron_mg: 0,
+                iodine_ug: 0,
+                vitamin_d_ug: 0,
+                calcium_mg: 0,
+
                 id: id.to_owned(),
                 tags: Vec::new(),
                 supplies: BTreeMap::new(),
@@ -29681,6 +30463,32 @@ pub(crate) mod tests {
         account.storehouse_accounts.as_mut().unwrap().communal[0] = 22_498;
         let mut route_pops = vec![pop("labourer", 450), pop("peasant", 0)];
         let mut route_buildings = vec![workplace, church, account];
+        // A production payment counts only the two units in the giver's account
+        // and the two units delivered as alms, not the four routed to buildings.
+        let mut paid_pops = route_pops.clone();
+        let mut paid_buildings = route_buildings.clone();
+        let mut paid_counters = CounterBuckets::default();
+        let mut paid_ledger = PlaceProductionLedger::new("fort", 1, 3);
+        settle_overflow_tracked(
+            &route_rules,
+            &mut paid_pops,
+            &mut paid_buildings,
+            0,
+            0,
+            &[(Some(0), 8)],
+            &mut paid_counters,
+            &mut paid_ledger,
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            paid_pops[0].consumption.food_history.expected_kcal(),
+            u128::from(route_rules.goods[0].kcal) * 2
+        );
+        assert_eq!(
+            paid_pops[1].consumption.food_history.expected_kcal(),
+            u128::from(route_rules.goods[0].kcal) * 2
+        );
         let lost = route_pop_surplus(&route_rules, &mut route_pops, &mut route_buildings, 0, 0, 8)
             .unwrap();
         assert_eq!(lost, 0);
@@ -30146,7 +30954,7 @@ pub(crate) mod tests {
         );
         let clothed = satisfaction_equilibrium(&rules, &pop).unwrap();
         pop.clothing_state.condition_pm = 800;
-        assert_eq!(satisfaction_equilibrium(&rules, &pop), Some(clothed - 10));
+        assert_eq!(satisfaction_equilibrium(&rules, &pop), Some(clothed));
         pop.clothing_state.condition_pm = 1000;
         pop.consumption.necessities_pm = 0;
         assert_eq!(satisfaction_equilibrium(&rules, &pop), Some(-100));
@@ -30232,10 +31040,11 @@ pub(crate) mod tests {
             },
         )
         .unwrap();
-        assert_eq!(state.places[0].pops[0].consumption.satisfaction, 6);
-        assert!(
-            ragged.places[0].pops[0].consumption.satisfaction
-                < state.places[0].pops[0].consumption.satisfaction
+        assert_eq!(state.places[0].pops[0].consumption.satisfaction, -10);
+        assert_eq!(
+            ragged.places[0].pops[0].consumption.satisfaction,
+            state.places[0].pops[0].consumption.satisfaction,
+            "clothing affects satisfaction through necessities, not a second penalty"
         );
         run_daily_economy(
             &rules,
@@ -30248,7 +31057,77 @@ pub(crate) mod tests {
             },
         )
         .unwrap();
-        assert_eq!(state.places[0].pops[0].consumption.satisfaction, 6);
+        assert_eq!(state.places[0].pops[0].consumption.satisfaction, -10);
+    }
+
+    #[test]
+    fn invalid_saved_food_is_rejected_before_play() {
+        let rules = fixtures::rules();
+        let mut state = fixtures::world(vec![fixtures::place(&rules, 1)]);
+        assert!(validate_food_state(&rules, &state).is_ok());
+        state.places[0].pops[0].consumption.meal_carry = 1_000_000;
+        assert!(validate_food_state(&rules, &state).is_err());
+        state.places[0].pops[0].consumption.meal_carry = 0;
+        let nonfood = fixtures::good(&rules, "herbs");
+        state.places[0].pops[0].consumption.pantry_kcal = vec![0; rules.goods.len()];
+        state.places[0].pops[0].consumption.pantry_kcal[nonfood] = 1;
+        assert!(validate_food_state(&rules, &state).is_err());
+    }
+
+    #[test]
+    fn food_orders_follow_expected_receipts_and_use_kcal_shares() {
+        let rules = fixtures::rules();
+        let mut place = fixtures::place(&rules, 1);
+        let oats = fixtures::good(&rules, "oats");
+        let before = live_food_target_units(&rules, &place, 0, oats).unwrap();
+        assert!(before > 3);
+        place.pops[0].consumption.pantry_kcal = vec![0; rules.goods.len()];
+        place.pops[0].consumption.pantry_kcal[oats] = 3 * rules.goods[oats].kcal;
+        assert_eq!(
+            live_food_target_units(&rules, &place, 0, oats).unwrap(),
+            before - 3
+        );
+        place.pops[0].consumption.pantry_kcal[oats] = 0;
+        let (cells, _) = food_energy::household_burn(&rules, &place, 0).unwrap();
+        let burn = cells.into_iter().fold(
+            num_rational::BigRational::from_integer(0.into()),
+            |total, cell| total + cell.food_burn,
+        );
+        let year =
+            u64::try_from((burn * num_bigint::BigInt::from(365)).ceil().to_integer()).unwrap();
+        place.pops[0].consumption.food_history = food_energy::FoodHistory::seeded(year);
+        let after = live_food_target_units(&rules, &place, 0, oats).unwrap();
+        assert!(after < before);
+        assert!(after > 0, "the sixty-day floor still applies");
+    }
+
+    #[test]
+    fn daily_consumption_feeds_from_kcal_and_records_realised_meal() {
+        let rules = fixtures::rules();
+        let mut place = fixtures::place(&rules, 1);
+        let food = fixtures::good(&rules, "oats");
+        place.pops[0].stock[food] = 10_000;
+        let prior_weight = place.pops[0].cell_weights.clone();
+        let mut state = fixtures::world(vec![place]);
+        let intake = run_daily_consumption(
+            &rules,
+            &mut state,
+            Date {
+                year: 768,
+                month: 3,
+                day: 2,
+                hour: 12,
+            },
+        )
+        .unwrap();
+        let pop = &state.places[0].pops[0];
+        assert!(pop.consumption.last_food_burn > num_rational::BigRational::from_integer(0.into()));
+        assert!(
+            pop.consumption.last_food_eaten > num_rational::BigRational::from_integer(0.into())
+        );
+        assert!(pop.consumption.sustainability.is_some());
+        assert_eq!(intake[0][0], pop.consumption.food_part_pm);
+        assert_ne!(pop.cell_weights, prior_weight);
     }
 
     #[test]
@@ -30309,6 +31188,7 @@ pub(crate) mod tests {
             }],
             trade: TradeCounters::default(),
         };
+        state.places[0].pops[0].cells.men.adults = 10;
         let intake = run_daily_consumption(
             &rules,
             &mut state,
@@ -30321,110 +31201,53 @@ pub(crate) mod tests {
         )
         .unwrap();
         let pop = &state.places[0].pops[0];
-        assert_eq!(pop.stock, [1]);
-        assert_eq!(intake, [vec![500]]);
+        assert_eq!(pop.stock, [2]);
+        // A fractional-kcal half meal rounds down before the per-mille ratio.
+        assert_eq!(intake, [vec![499]]);
         assert_eq!(pop.consumption.necessities_centi, 0);
-        assert_eq!(pop.consumption.necessities_pm, 25);
+        assert_eq!(pop.consumption.necessities_pm, 24);
     }
 
     #[test]
-    fn two_good_food_split_tracks_oats_and_barley_hunger_proportionally() {
-        let mut rules = tiny_rules();
-        rules.seasons.remove("food");
-        rules.goods[0].id = "oats".to_owned();
-        rules.goods[0].hunger_centi = 1800;
-        rules.goods[0].necessities_centi = 1800;
-        let mut barley = rules.goods[0].clone();
+    fn two_good_food_split_tracks_oats_and_barley_kcal_proportionally() {
+        let (mut rules, mut state) = daily_accounting_fixture();
+        let food = rules.goods.iter().position(|g| g.id == "food").unwrap();
+        rules.goods[food].kcal = 1800;
+        let mut barley = rules.goods[food].clone();
         barley.id = "barley".to_owned();
-        barley.hunger_centi = 2800;
-        barley.necessities_centi = 2800;
+        barley.kcal = 2800;
         rules.goods.push(barley);
-        rules.buildings[0].methods[0].annual_output = BTreeMap::from([("oats".to_owned(), 1)]);
-        rules.buildings[0].methods[0].score_share_pm = BTreeMap::from([("oats".to_owned(), 1000)]);
-        rules.diet_profiles.insert(
-            "peasant".to_owned(),
-            BTreeMap::from([("oats".to_owned(), 1000)]),
-        );
-        rules.suitability.insert(
-            "pasture".to_owned(),
-            BTreeMap::from([("crops".to_owned(), 1000), ("oats".to_owned(), 1000)]),
-        );
-        let mut state = EconomyState {
-            next_pop_serial: 1,
-            provisional_opening: false,
-            places: vec![PlaceState {
-                month_opening_prices_milli: Vec::new(),
-                id: "test".to_owned(),
-                pops: vec![PopState {
-                    delivery_plan: births::DeliveryPlan::default(),
-                    ageing: population::Ageing::default(),
-                    employment_allocations: Default::default(),
-                    condition_states: None,
-                    cell_weights: weight::CellWeights::default(),
-                    cold_state: cold::ColdState::default(),
-                    clothing_state: clothing::ClothingState::default(),
-                    disease_state: disease::DiseaseStates::default(),
-                    death_plans: deaths::DeathPlans::default(),
-                    demography: deaths::DemographyCounters::default(),
-                    cells: population::Population::default(),
-                    id: 0,
-                    kind: "peasant".to_owned(),
-                    culture: "connachta".to_owned(),
-                    religion: "christianity".to_owned(),
-                    literacy_pm: 0,
-                    workers: 1,
-                    dependents: 0,
-                    employment: Vec::new(),
-                    stock: vec![1, 1],
-                    consumption: PopConsumption {
-                        pantry_hunger_centi: vec![0; 2],
-                        ticking_carries: vec![0; 2],
-                        ..PopConsumption::default()
-                    },
-                    counters: CounterBuckets::default(),
-                    short_on_rent: false,
-                    housed_last: false,
-                    genetics: PopGenetics::default(),
-                    pending_births: 0,
-                    pending_deaths: 0,
-                }],
-                buildings: Vec::new(),
-                prices_milli: vec![1000; 2],
-                prepared_m2: 0,
-                development_pm: 0,
-                price_drift_carries: Vec::new(),
-                dh_months: vec![0; 12],
-                dh_month_days: vec![31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31],
-                dh_month_now: 0,
-                dh_days_now: 0,
-                last_market_orders: None,
-                counters: CounterBuckets::default(),
-                trade: PlaceTrade::default(),
-            }],
-            trade: TradeCounters::default(),
-        };
-        run_daily_consumption(
+        let pop = &mut state.places[0].pops[0];
+        pop.stock = vec![0; rules.goods.len()];
+        pop.stock[food] = 1;
+        let barley = rules.goods.len() - 1;
+        pop.stock[barley] = 1;
+        pop.consumption.pantry_kcal = vec![0; rules.goods.len()];
+        let eaten = food_energy::eat_kcal(
             &rules,
-            &mut state,
-            Date {
-                year: 768,
-                month: 1,
-                day: 2,
-                hour: 12,
-            },
+            pop,
+            &num_rational::BigRational::from_integer(2300.into()),
         )
         .unwrap();
-        let pop = &state.places[0].pops[0];
-        assert_eq!(pop.stock, [0, 0]);
-        assert_eq!(pop.consumption.pantry_hunger_centi, [1778, 2767]);
-        assert_eq!(pop.consumption.necessities_centi, 4500);
-        assert_eq!(pop.consumption.necessities_pm, 50);
+        assert_eq!(eaten[food], 900);
+        assert_eq!(eaten[barley], 1400);
+        assert_eq!(pop.consumption.pantry_kcal[food], 900);
+        assert_eq!(pop.consumption.pantry_kcal[barley], 1400);
     }
 
     #[test]
     fn zero_population_skips_food_and_ticking_divisions() {
         let mut rules = tiny_rules();
         rules.goods.push(Good {
+            kcal: 0,
+            protein_g: 0,
+            vitamin_c_mg: 0,
+            vitamin_a_ug: 0,
+            iron_mg: 0,
+            iodine_ug: 0,
+            vitamin_d_ug: 0,
+            calcium_mg: 0,
+
             id: "herbs".to_owned(),
             tags: Vec::new(),
             supplies: BTreeMap::new(),
@@ -30508,13 +31331,24 @@ pub(crate) mod tests {
         .unwrap();
         let pop = &state.places[0].pops[0];
         assert_eq!(pop.stock[1], 0);
-        assert_eq!(pop.consumption.niceties_pm, 1000);
+        assert_eq!(pop.consumption.niceties_pm, 0);
+        assert_eq!(pop.consumption.food_part_pm, 1000);
+        assert!(pop.consumption.sustainability.is_none());
     }
 
     #[test]
     fn missing_ticking_rate_is_refused_by_good_name() {
         let mut rules = tiny_rules();
         rules.goods.push(Good {
+            kcal: 0,
+            protein_g: 0,
+            vitamin_c_mg: 0,
+            vitamin_a_ug: 0,
+            iron_mg: 0,
+            iodine_ug: 0,
+            vitamin_d_ug: 0,
+            calcium_mg: 0,
+
             id: "herbs".to_owned(),
             tags: Vec::new(),
             supplies: BTreeMap::new(),
@@ -30751,9 +31585,15 @@ pub(crate) mod tests {
             counters: CounterBuckets::default(),
             trade: PlaceTrade::default(),
         };
-        draw_pop(&rules, &mut place, 0).unwrap();
+        let (owners, mut allowances) = daily_ownership(&mut place, goods).unwrap();
+        food_energy::draw_kcal(&rules, &mut place, 0, &owners, &mut allowances, 60 * 2400).unwrap();
         assert_eq!(place.pops[0].stock, [60]);
-        consume_pop(&rules, &mut place, 0).unwrap();
+        food_energy::eat_kcal(
+            &rules,
+            &mut place.pops[0],
+            &num_rational::BigRational::from_integer(2400.into()),
+        )
+        .unwrap();
         assert_eq!(
             place.buildings[1]
                 .storehouse_accounts
@@ -30771,9 +31611,15 @@ pub(crate) mod tests {
                 .communal,
             [1]
         );
-        draw_pop(&rules, &mut place, 0).unwrap();
+        let (owners, mut allowances) = daily_ownership(&mut place, goods).unwrap();
+        food_energy::draw_kcal(&rules, &mut place, 0, &owners, &mut allowances, 60 * 2400).unwrap();
         assert_eq!(place.pops[0].stock, [60]);
-        consume_pop(&rules, &mut place, 0).unwrap();
+        food_energy::eat_kcal(
+            &rules,
+            &mut place.pops[0],
+            &num_rational::BigRational::from_integer(2400.into()),
+        )
+        .unwrap();
         assert_eq!(
             place.buildings[0].stock,
             [0],
@@ -30787,7 +31633,8 @@ pub(crate) mod tests {
                 .communal,
             [1]
         );
-        draw_pop(&rules, &mut place, 0).unwrap();
+        let (owners, mut allowances) = daily_ownership(&mut place, goods).unwrap();
+        food_energy::draw_kcal(&rules, &mut place, 0, &owners, &mut allowances, 60 * 2400).unwrap();
         assert_eq!(
             place.buildings[1]
                 .storehouse_accounts
@@ -30806,6 +31653,15 @@ pub(crate) mod tests {
     fn zero_hunger_tick_spends_goods_and_contributes_tier_benefits() {
         let mut rules = tiny_rules();
         rules.goods.push(Good {
+            kcal: 0,
+            protein_g: 0,
+            vitamin_c_mg: 0,
+            vitamin_a_ug: 0,
+            iron_mg: 0,
+            iodine_ug: 0,
+            vitamin_d_ug: 0,
+            calcium_mg: 0,
+
             id: "herbs".to_owned(),
             tags: Vec::new(),
             supplies: BTreeMap::new(),
@@ -30909,7 +31765,8 @@ pub(crate) mod tests {
         let pop = &state.places[0].pops[0];
         assert_eq!(pop.stock[1], 0);
         assert_eq!(pop.consumption.ticking_carries[1], 0);
-        assert_eq!(pop.consumption.niceties_pm, 50);
+        // Non-food goods contribute half the niceties tier under the kcal rules.
+        assert_eq!(pop.consumption.niceties_pm, 25);
     }
 
     #[test]
@@ -30917,6 +31774,15 @@ pub(crate) mod tests {
         let mut rules = tiny_rules();
         for id in ["wool", "hides"] {
             rules.goods.push(Good {
+                kcal: 0,
+                protein_g: 0,
+                vitamin_c_mg: 0,
+                vitamin_a_ug: 0,
+                iron_mg: 0,
+                iodine_ug: 0,
+                vitamin_d_ug: 0,
+                calcium_mg: 0,
+
                 id: id.to_owned(),
                 tags: Vec::new(),
                 supplies: BTreeMap::new(),
@@ -31012,6 +31878,15 @@ pub(crate) mod tests {
         let mut rules = tiny_rules();
         for (id, hunger) in [("beef", 10), ("pork", 10), ("mutton", 10), ("hides", 0)] {
             rules.goods.push(Good {
+                kcal: if hunger > 0 { 2400 } else { 0 },
+                protein_g: 0,
+                vitamin_c_mg: 0,
+                vitamin_a_ug: 0,
+                iron_mg: 0,
+                iodine_ug: 0,
+                vitamin_d_ug: 0,
+                calcium_mg: 0,
+
                 id: id.to_owned(),
                 tags: Vec::new(),
                 supplies: BTreeMap::new(),
@@ -31021,7 +31896,7 @@ pub(crate) mod tests {
                 stacked_outside: false,
                 clothing_person_days: 0,
                 hunger_centi: hunger,
-                necessities_centi: hunger,
+                necessities_centi: 0,
                 niceties_centi: 0,
                 luxuries_centi: 0,
                 base_price: 1,
@@ -31052,7 +31927,11 @@ pub(crate) mod tests {
                 disease_state: disease::DiseaseStates::default(),
                 death_plans: deaths::DeathPlans::default(),
                 demography: deaths::DemographyCounters::default(),
-                cells: population::Population::default(),
+                cells: {
+                    let mut cells = population::Population::default();
+                    cells.men.adults = 1;
+                    cells
+                },
                 id: 0,
                 kind: "peasant".to_owned(),
                 culture: "connachta".to_owned(),
@@ -31071,6 +31950,7 @@ pub(crate) mod tests {
                     pantry_hunger_centi: vec![0; goods],
                     ticking_carries: vec![0; goods],
                     necessities_pm,
+                    food_part_pm: necessities_pm,
                     ..PopConsumption::default()
                 },
                 counters: CounterBuckets::default(),
@@ -31172,6 +32052,7 @@ pub(crate) mod tests {
         );
 
         let mut starving = make(200);
+        starving.pops[0].consumption.necessities_pm = 600;
         let mut state = EconomyState {
             next_pop_serial: 1,
             provisional_opening: false,
@@ -31192,7 +32073,7 @@ pub(crate) mod tests {
         starving = state.places.remove(0);
         assert_eq!(
             starving.buildings[0].herds[1], 1,
-            "necessities below 300‰ waive the floor"
+            "food below 300‰ waives the floor even when other needs are met"
         );
     }
 
@@ -31201,6 +32082,8 @@ pub(crate) mod tests {
         let (mut rules, mut state) = daily_accounting_fixture();
         let pork = rules.goods.iter().position(|g| g.id == "pork").unwrap();
         rules.goods[pork].volume_ml = 720_000;
+        rules.goods[pork].kcal = 50;
+        rules.goods[pork].necessities_centi = 0;
         let herbs = rules.goods.iter().position(|g| g.id == "herbs").unwrap();
         rules
             .herd_species
@@ -31248,6 +32131,7 @@ pub(crate) mod tests {
             .iter()
             .map(|pop| pop.employment[0].clone())
             .collect();
+        prepare_test_people(place);
         let (_, ledger) = run_daily_consumption_with_ledger(
             &rules,
             &mut state,
@@ -31279,7 +32163,10 @@ pub(crate) mod tests {
             .position(|good| good.id == "pork")
             .unwrap();
         rules.goods[pork].pop_limit_milli = 100_000;
+        rules.goods[pork].kcal = 50;
+        rules.goods[pork].necessities_centi = 0;
         let place = &mut state.places[0];
+        place.pops[1].stock.fill(0);
         place.buildings[1].herds = vec![0, 2, 1];
         let mut ledger = DailyConsumptionLedger {
             butchered: vec![0; rules.goods.len()],
@@ -31317,7 +32204,10 @@ pub(crate) mod tests {
             .position(|good| good.id == "hides")
             .unwrap();
         rules.goods[beef].pop_limit_milli = 100_000;
+        rules.goods[beef].kcal = 1;
+        rules.goods[beef].necessities_centi = 0;
         let place = &mut state.places[0];
+        place.pops[1].stock.fill(0);
         place.buildings[1].herds = vec![1, 0, 0];
         let mut ledger = DailyConsumptionLedger {
             butchered: vec![0; rules.goods.len()],
@@ -32649,6 +33539,7 @@ pub(crate) mod tests {
         rules.pop_types[0].min_wage_pm = 1000;
         let place = &mut state.places[0];
         place.pops[1].consumption.necessities_pm = 1000;
+        place.pops[1].consumption.food_part_pm = 1000;
         place.buildings[1]
             .wage_offers
             .insert("peasant_labour".into(), 0);
@@ -33091,14 +33982,17 @@ pub(crate) mod tests {
         def.methods[0].annual_output = BTreeMap::from([("food".into(), 1200)]);
         let place = &mut state.places[0];
         place.pops[0].consumption.necessities_pm = 1000;
+        place.pops[0].consumption.food_part_pm = 1000;
         place.pops[1].consumption.necessities_pm = 1000;
+        place.pops[1].consumption.food_part_pm = 1000;
         switching::commit_wage_offers(&rules, place, None, 1, rules.fertility_reference_pm)
             .unwrap();
         assert_eq!(place.buildings[1].wage_offers["peasant_labour"], 4_000);
         rules.pop_types[0].min_wage_pm = 250;
         switching::commit_wage_offers(&rules, place, None, 1, rules.fertility_reference_pm)
             .unwrap();
-        assert_eq!(place.buildings[1].wage_offers["peasant_labour"], 7_500);
+        // The kcal reference basket makes this household's minimum 6,000.
+        assert_eq!(place.buildings[1].wage_offers["peasant_labour"], 6_000);
     }
 
     #[test]
@@ -33152,13 +34046,12 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn rules_refuse_no_necessities_good() {
+    fn kcal_food_does_not_require_legacy_necessities_value() {
         let mut rules = tiny_rules();
         for good in &mut rules.goods {
             good.necessities_centi = 0;
         }
-        let error = rules.validate("fixture").unwrap_err();
-        assert_eq!(error.entry, "goods.necessities_centi");
+        assert!(rules.validate("fixture").is_ok());
     }
 
     #[test]
@@ -33168,6 +34061,9 @@ pub(crate) mod tests {
         building.wage_offers.insert("field_hands".into(), 12_000);
         building.wage_arrears.insert(0, 17_000);
         building.wage_current.insert(0, 4_000);
+        for pop in &mut state.places[0].pops {
+            pop.consumption.pantry_hunger_centi.clear();
+        }
         let restored = EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
         assert_eq!(restored, state);
     }
@@ -33277,7 +34173,8 @@ pub(crate) mod tests {
         source_pop.workers = 100;
         source_pop.dependents = 40;
         source_pop.stock[0] = 100;
-        source_pop.consumption.pantry_hunger_centi[0] = 140;
+        source_pop.consumption.pantry_kcal = vec![0; rules.goods.len()];
+        source_pop.consumption.pantry_kcal[0] = 140;
         source_pop.consumption.necessities_centi = 1000;
         source_pop.consumption.necessities_pm = 800;
         source_pop.literacy_pm = 600;
@@ -33345,8 +34242,8 @@ pub(crate) mod tests {
             source_pop.stock[0] + source.buildings[0].stock[0] + moved_pop.stock[0],
             170
         );
-        assert_eq!(source_pop.consumption.pantry_hunger_centi[0], 126);
-        assert_eq!(moved_pop.consumption.pantry_hunger_centi[0], 14);
+        assert_eq!(source_pop.consumption.pantry_kcal[0], 126);
+        assert_eq!(moved_pop.consumption.pantry_kcal[0], 14);
         assert_eq!(moved_pop.consumption.necessities_centi, 100);
         assert_eq!(moved_pop.literacy_pm, 600);
     }
@@ -33563,6 +34460,7 @@ pub(crate) mod tests {
             look: LookCadence::Quarterly,
             jobs: vec![
                 ProductionJob {
+                    activity: 2,
                     sex_max: None,
                     sex_target: None,
                     id: "monks".into(),
@@ -33572,6 +34470,7 @@ pub(crate) mod tests {
                     manager: false,
                 },
                 ProductionJob {
+                    activity: 2,
                     sex_max: None,
                     sex_target: None,
                     id: "field_hands".into(),
@@ -34092,6 +34991,7 @@ pub(crate) mod tests {
         place.pops.truncate(1);
         place.pops[0].workers = 10;
         place.pops[0].consumption.necessities_pm = 1000;
+        place.pops[0].consumption.food_part_pm = 1000;
         place.buildings[0].employment.truncate(1);
         place.buildings[0]
             .wage_offers

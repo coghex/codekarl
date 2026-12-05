@@ -185,7 +185,10 @@ fn rules() -> Rules {
 }
 
 /// Runs one hour's looks at the hour of `date`.
+use super::fixtures::seed_planning_cells;
+
 fn look(rules: &Rules, state: &mut EconomyState, ways: &mut Table, date: Date) -> LookReport {
+    seed_planning_cells(state);
     let mut report = LookReport::default();
     run_trade_hour_with_looks(rules, state, date, ways, &mut report).unwrap();
     report
@@ -242,6 +245,7 @@ fn a_trip_that_pays_is_made_a_job_and_the_trader_has_looked() {
 /// One game hour as the scheduler runs it with looks on: at noon the economy's daily step first, then the trade hour and the looks.
 fn step(rules: &Rules, state: &mut EconomyState, ways: &mut Table, hour: u64) -> LookReport {
     let date = date_of(hour);
+    seed_planning_cells(state);
     if date.hour == 12 {
         let prices: Vec<Vec<u64>> = state
             .places
@@ -514,23 +518,25 @@ fn the_travel_at_the_limit_is_kept_and_the_noon_wait_is_not_counted_against_it()
         home_place(&rules, "home", 40, 40),
         dest_place(&rules, "dest", 100, 100),
     ]);
-    let people: u64 = plan.people.iter().map(|(_, count)| count).sum();
-    let need_centi = 3 * people * rules.expedition.daily_hunger_centi;
-    let (food, hunger) = rules
+    let (food, kcal) = rules
         .goods
         .iter()
         .enumerate()
-        .filter(|(index, item)| item.hunger_centi > 0 && state.places[0].prices_milli[*index] > 0)
-        .min_by_key(|(index, item)| {
-            u128::from(state.places[0].prices_milli[*index]) * 1_000_000
-                / u128::from(item.hunger_centi)
+        .filter(|(index, item)| item.kcal > 0 && state.places[0].prices_milli[*index] > 0)
+        .min_by(|(a, left), (b, right)| {
+            (num_bigint::BigInt::from(state.places[0].prices_milli[*a]) * right.kcal)
+                .cmp(&(num_bigint::BigInt::from(state.places[0].prices_milli[*b]) * left.kcal))
         })
-        .map(|(index, item)| (index, item.hunger_centi))
+        .map(|(index, item)| (index, item.kcal))
         .expect("a food with a price");
     assert_eq!(
         plan.supplies[food],
-        need_centi.div_ceil(u64::from(hunger)),
-        "{people} people eat three days from the food that costs least for its hunger"
+        u64::try_from(
+            (plan.planned_food_kcal.clone() / num_bigint::BigInt::from(kcal))
+                .ceil()
+                .to_integer()
+        )
+        .unwrap()
     );
     // 48.25: refused, whatever the clock.
     assert!(tried(2350, 2475).is_none(), "a quarter of an hour over");
@@ -593,6 +599,7 @@ fn the_trip_with_its_wait_is_what_the_trace_and_the_trips_a_year_read_not_the_tr
         vec![fixed_hours(2450)],
     );
     let mut trace = LookTrace::default();
+    seed_planning_cells(&mut state);
     run_trade_hour_with_looks(&rules, &mut state, at(10, 12), &mut ways, &mut trace).unwrap();
     let plan = the_job(&state, 0).expect("48 travel hours are kept");
     let (travel, with_wait) = trip_hours(&rules, &state, plan, hours(at(10, 12)));

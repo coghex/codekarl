@@ -1271,7 +1271,8 @@ mod tests {
     #[test]
     fn authored_profiles_sum_to_one_and_preserve_the_specified_shapes() {
         let table = Causes::parse(include_str!("../../../assets/game/causes.toml")).unwrap();
-        assert_eq!(table.cause.len(), 26);
+        assert_eq!(table.cause.len(), 27);
+        assert!(table.cause.iter().any(|cause| cause.id == "scurvy"));
         for cause in &table.cause {
             let sum: BigRational = (0..24).map(|h| cause.share(h).unwrap()).sum();
             assert_eq!(sum, BigRational::from_integer(1.into()));

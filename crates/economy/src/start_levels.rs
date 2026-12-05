@@ -38,7 +38,7 @@ pub(super) struct Candidate {
 ///
 /// The counts carry from building to building: they belong to the place.
 pub(super) struct StartDemand {
-    /// One year's need: food in hundredths of a person-day, fuel in thousandths of a fuel unit.
+    /// One year's need: food in kcal, fuel in thousandths of a fuel unit.
     need: [u128; 2],
     /// One year's order for each good, in whole units.
     order: Vec<u128>,
@@ -84,7 +84,7 @@ impl StartDemand {
                 .ok_or_else(|| missing_data("projection".to_owned(), "population sum overflow"))?;
             let year_days = YEAR_DAYS;
             let food = people
-                .checked_mul(year_days * 100)
+                .checked_mul(year_days * 2400)
                 .ok_or_else(|| missing_data("projection".to_owned(), "food need overflow"))?;
             let fuel = super::fuel::fuel_year_need(rules, pop, days, degree_hours)?;
             need[FOOD] = need[FOOD]
@@ -127,7 +127,7 @@ impl StartDemand {
         }
     }
 
-    /// One year's food need, in hundredths of a person-day.
+    /// One year's food need, in kcal.
     #[cfg(test)]
     pub(super) fn food_need(&self) -> u128 {
         self.need[FOOD]
@@ -170,7 +170,7 @@ impl StartDemand {
             .map(|(good_index, units)| {
                 let good = &rules.goods[*good_index];
                 if need == FOOD {
-                    units.saturating_mul(u128::from(good.hunger_centi))
+                    units.saturating_mul(u128::from(good.kcal))
                 } else {
                     good.category_supplied("fuel", *units)
                 }

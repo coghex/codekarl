@@ -3,7 +3,7 @@
 -- (`game.place(place, revision).pops[slot + 1]`), never another pop of the same kind and never a newer revision.
 --
 -- Four sections: the identity ("<kind> at <place>" with the culture and religion terms, and the open-location button at the right), the people
--- (workers, dependents and food days), the satisfaction (a bar on the game's -100..+100 scale with a tick at the pop's equilibrium and
+-- (workers, dependents and food for the year), the satisfaction (a bar on the game's -100..+100 scale with a tick at the pop's equilibrium and
 -- "value/equilibrium", then the three needs met as the location panel's pops tab shows them) and the characters of the pop as portraits. Politics
 -- is left out until the desired-laws model exists, and so is wealth: pops hold none yet.
 --
@@ -118,7 +118,8 @@ local function people_section(data, inner, kit)
     end
     figure(0, 0, pop.workers, "workers", "pop_size", "workers")
     figure(half, 0, pop.dependents, "dependents", "pop_size", "dependents")
-    figure(0, 1, pop.food_days, "food days", "pop_food", "food_days")
+    figure(0, 1, require("lib.food").label((pop.food_energy or {}).sustainability_pm), "food for the year", "pop_food", "food_for_year")
+    hits[#hits].tip = function() return require("lib.food").year_tooltip(pop.food_energy or {}) end
   end)
 end
 

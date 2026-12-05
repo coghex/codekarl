@@ -10,6 +10,8 @@
 //!
 //! The network is the application's: this module asks it for itineraries through [`Ways`] and never sees the map.
 
+use num_bigint::BigInt;
+use num_rational::BigRational;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
@@ -830,7 +832,7 @@ impl Shape {
 pub(crate) fn trips_in_a_year(year_hours: u64, round_trip: &Hours, unmet: &[(u128, u64)]) -> u64 {
     let (numer, denom) = (round_trip.numer(), round_trip.denom());
     let by_time = if numer.sign() == num_bigint::Sign::Plus {
-        u64::try_from(num_bigint::BigInt::from(year_hours) * denom / numer).unwrap_or(u64::MAX)
+        u64::try_from(BigInt::from(year_hours) * denom / numer).unwrap_or(u64::MAX)
     } else {
         u64::MAX
     };
@@ -1121,7 +1123,7 @@ impl Looker<'_> {
     fn wants(&self, view: &swap::TraderView, expected: Option<&Vec<u64>>) -> Vec<Want> {
         let mut wants = Vec::new();
         for (good, item) in self.rules.goods.iter().enumerate() {
-            if view.hungry && item.hunger_centi == 0 {
+            if view.hungry && item.kcal == 0 {
                 continue;
             }
             let coming = expected.map_or(0, |row| u128::from(row[good]));
@@ -1135,7 +1137,7 @@ impl Looker<'_> {
             } else {
                 (deficit * 1000 / target).min(1000)
             };
-            let tier = u8::from(item.hunger_centi == 0 && item.category_supplied("fuel", 1) == 0);
+            let tier = u8::from(item.kcal == 0 && item.category_supplied("fuel", 1) == 0);
             wants.push(Want {
                 good,
                 deficit,
@@ -1921,6 +1923,29 @@ impl Evaluation<'_, '_> {
         }))
     }
 
+    /// Freeze the roster and exact kcal used to size a timing's supplies.
+    fn food_plan(
+        &self,
+        timing: &Timing,
+        people: u64,
+    ) -> Option<(crate::food_expedition::FoodRoster, BigRational)> {
+        let (groups, _) = self.people_for(people, timing.days).ok()??;
+        let home = &self.looker.state.places[self.home];
+        let roster = crate::food_expedition::planning_roster(self.rules(), home, &groups)?;
+        let from = self.looker.now.saturating_add(1);
+        let day = from - from % 24;
+        let first_noon = if from % 24 <= 12 { day + 12 } else { day + 36 };
+        let noons = if timing.home_tick >= first_noon {
+            (timing.home_tick - 12) / 24 - (first_noon - 12) / 24 + 1
+        } else {
+            0
+        };
+        let kcal = crate::food_energy::saved_millionths(
+            &(roster.burn(&self.rules().food_energy)? * BigInt::from(noons)),
+        )?;
+        Some((roster, kcal))
+    }
+
     /// The supplies a timing needs: food for the people for every noon the trip eats at, and what its vehicles wear (T23, T25). The
     /// food is the one that costs least for its hunger at home prices.
     fn supplies_for(
@@ -1932,33 +1957,24 @@ impl Evaluation<'_, '_> {
         let rules = self.rules();
         let place = &self.looker.state.places[self.home];
         let mut supplies = vec![0_u64; rules.goods.len()];
-        let first_noon = {
-            let from = self.looker.now.saturating_add(1);
-            let day = from - from % 24;
-            if from % 24 <= 12 { day + 12 } else { day + 36 }
-        };
-        let noons = if timing.home_tick >= first_noon {
-            (timing.home_tick - 12) / 24 - (first_noon - 12) / 24 + 1
-        } else {
-            0
-        };
-        let need_centi = noons
-            .checked_mul(people)?
-            .checked_mul(rules.expedition.daily_hunger_centi)?;
-        if need_centi > 0 {
-            let mut best: Option<(u128, usize)> = None;
-            for (good, item) in rules.goods.iter().enumerate() {
-                if item.hunger_centi == 0 || price(place, good) == 0 {
-                    continue;
-                }
-                // Cost for each hundredth of a person-day, cross-multiplied against the best so far.
-                let value = price(place, good) * 1_000_000 / u128::from(item.hunger_centi);
-                if best.is_none_or(|(least, _)| value < least) {
-                    best = Some((value, good));
-                }
-            }
-            let (_, good) = best?;
-            supplies[good] = need_centi.div_ceil(u64::from(rules.goods[good].hunger_centi));
+        let (_, need_kcal) = self.food_plan(timing, people)?;
+        if need_kcal > BigRational::from_integer(0.into()) {
+            let good = rules
+                .goods
+                .iter()
+                .enumerate()
+                .filter(|(i, good)| good.kcal > 0 && price(place, *i) > 0)
+                .min_by(|(a, left), (b, right)| {
+                    (BigInt::from(price(place, *a)) * BigInt::from(right.kcal))
+                        .cmp(&(BigInt::from(price(place, *b)) * BigInt::from(left.kcal)))
+                })
+                .map(|(i, _)| i)?;
+            supplies[good] = u64::try_from(
+                (need_kcal / BigInt::from(rules.goods[good].kcal))
+                    .ceil()
+                    .to_integer(),
+            )
+            .ok()?;
         }
         let unit = whole(rules.expedition.wear_hours);
         for vehicle in vehicles {
@@ -2073,7 +2089,13 @@ impl Evaluation<'_, '_> {
                 return Ok(None);
             };
             let fitted = self.fit_load(shape, &vehicles, people, &wanted, &settled.supplies);
+            let Some((planning_food, planned_food_kcal)) = self.food_plan(&settled.timing, people)
+            else {
+                return Ok(None);
+            };
             let plan = Plan {
+                planning_food,
+                planned_food_kcal,
                 destination: trade::convert(self.destination),
                 out: settled.timing.out.legs.clone(),
                 back: settled.timing.back.legs.clone(),
@@ -2124,7 +2146,12 @@ impl Evaluation<'_, '_> {
         let Some((groups, wage_cost)) = self.people_for(people, timing.days)? else {
             return Ok(None);
         };
+        let Some((planning_food, planned_food_kcal)) = self.food_plan(&timing, people) else {
+            return Ok(None);
+        };
         let plan = Plan {
+            planning_food,
+            planned_food_kcal,
             destination: trade::convert(self.destination),
             out: timing.out.legs.clone(),
             back: timing.back.legs.clone(),
@@ -2469,6 +2496,7 @@ impl Evaluation<'_, '_> {
     ) -> Result<Exchanged, DataError> {
         let rules = self.rules();
         let expedition = Expedition {
+            food: plan.planning_food.clone(),
             number: u64::MAX,
             trader: trade::convert(self.pop),
             plan: plan.clone(),
@@ -2487,7 +2515,6 @@ impl Evaluation<'_, '_> {
             cargo: plan.cargo.clone(),
             fleece: BTreeMap::default(),
             supplies: plan.supplies.clone(),
-            pantry_centi: 0,
             gone: false,
             fed: None,
             phase: Phase::Waiting,

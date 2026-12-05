@@ -909,6 +909,36 @@ pub fn daily_factors(
     crowding_pm: u64,
     cold_day: &BigRational,
 ) -> Option<DailyFactors> {
+    daily_factors_precise(
+        rules,
+        row,
+        month,
+        sex,
+        stage,
+        weight_millionths.saturating_mul(1000),
+        introduction_ppm,
+        crowding_pm,
+        cold_day,
+    )
+}
+
+/// Calculate factors with weight at the full billionth precision used by CK-458.
+#[must_use]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The place and cell snapshot determine these factors."
+)]
+pub fn daily_factors_precise(
+    rules: &crate::disease_data::Diseases,
+    row: &crate::disease_data::Disease,
+    month: u8,
+    sex: crate::population::Sex,
+    stage: crate::population::Stage,
+    weight_billionths: i64,
+    introduction_ppm: u32,
+    crowding_pm: u64,
+    cold_day: &BigRational,
+) -> Option<DailyFactors> {
     use crate::population::{Sex, Stage};
     let index = match stage {
         Stage::Infant => 0,
@@ -945,11 +975,11 @@ pub fn daily_factors(
     .max(BigRational::new(1.into(), 2.into()));
     let cold = one_plus_scaled(cold_day, row.cold_level_pm);
     let shortfall =
-        (BigInt::from(1_000_000) - BigInt::from(weight_millionths)).max(BigInt::from(0));
+        (BigInt::from(1_000_000_000) - BigInt::from(weight_billionths)).max(BigInt::from(0));
     let hunger = unit.clone()
         + BigRational::new(
             BigInt::from(row.hunger_level_pm) * shortfall,
-            100_000_000.into(),
+            100_000_000_000_u64.into(),
         );
     let protection = unit.clone()
         - BigRational::new(
@@ -1325,6 +1355,22 @@ mod tests {
         assert_eq!(cell, before);
     }
     #[test]
+    fn r8_food_adjusted_flow_carry_stays_bounded_with_changing_daily_ratios() {
+        let mut carry = FlowCarry::default();
+        for day in 1..=1000 {
+            let raw = BigRational::new((day * 71).into(), (day * 73 + 101).into());
+            let rounded = crate::food_energy::saved_millionths(&raw).unwrap();
+            carry.take(&rounded, 2).unwrap();
+            assert!((carry.0.clone() * BigInt::from(1_000_000)).is_integer());
+            assert!(carry.0 >= BigRational::from_integer(0.into()));
+            assert!(carry.0 < BigRational::from_integer(1.into()));
+        }
+        let mut bytes = Vec::new();
+        carry.encode(&mut bytes).unwrap();
+        assert_eq!(FlowCarry::decode(&mut Reader::new(&bytes)).unwrap(), carry);
+    }
+
+    #[test]
     fn staged_disease_flows_report_live_counts_and_allow_intervening_moves() {
         let mut cell = DiseaseCell::new(1, 2, 1);
         assert_eq!(cell.commit_infections(&q(9, 4)), Some(1));
@@ -1415,6 +1461,19 @@ mod tests {
         )
         .unwrap();
         assert_eq!(fractional.fatal_share, q(28_499_997, 200_000_000));
+        let sub_millionth_weight = daily_factors_precise(
+            &rules,
+            pneumonia,
+            1,
+            Sex::Man,
+            Stage::Adult,
+            999_999_999,
+            500_001,
+            1000,
+            &q(0, 1),
+        )
+        .unwrap();
+        assert!(sub_millionth_weight.fatal_share > fractional.fatal_share);
         assert!(
             daily_factors(
                 &rules,

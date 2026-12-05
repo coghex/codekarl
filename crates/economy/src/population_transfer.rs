@@ -169,6 +169,7 @@ pub fn move_one(source: &mut PopState, destination: &mut PopState, sex: Sex, sta
     };
     let count = to.cells.cell_count(sex, stage);
     if !to.cell_weights.cells[cell].add_person(count, &from.cell_weights.cells[cell])
+        || !to.consumption.nutrients[cell].mix(count, &from.consumption.nutrients[cell], 1)
         || !from.cells.remove_person(person)
         || !to.cells.add_person(person)
     {
@@ -193,10 +194,12 @@ pub fn move_one_unblended(
 ) -> bool {
     let cell = DeathPlans::index(sex, stage);
     let weight = destination.cell_weights.cells[cell].clone();
+    let nutrients = destination.consumption.nutrients[cell].clone();
     if !move_one(source, destination, sex, stage) {
         return false;
     }
     destination.cell_weights.cells[cell] = weight;
+    destination.consumption.nutrients[cell] = nutrients;
     true
 }
 
@@ -237,11 +240,15 @@ pub fn blend_pair(
             residents_total = r;
             arrivals_total = a;
             if arrivals[cell] > 0
-                && !next.cell_weights.cells[cell].mix(
+                && (!next.cell_weights.cells[cell].mix(
                     residents[cell],
                     &source.cell_weights.cells[cell],
                     arrivals[cell],
-                )
+                ) || !next.consumption.nutrients[cell].mix(
+                    residents[cell],
+                    &source.consumption.nutrients[cell],
+                    arrivals[cell],
+                ))
             {
                 return false;
             }
@@ -407,6 +414,15 @@ pub fn move_group(source: &mut PopState, destination: &mut PopState, counts: [u6
                 return false;
             }
             to.cell_weights.cells[cell] = weight;
+            let mut nutrients = destination.consumption.nutrients[cell].clone();
+            if !nutrients.mix(
+                destination.cells.cell_count(sex, stage),
+                &origin.consumption.nutrients[cell],
+                counts[cell],
+            ) {
+                return false;
+            }
+            to.consumption.nutrients[cell] = nutrients;
         }
     }
     if !blend_arrival(&origin, &mut to, residents, moved) {

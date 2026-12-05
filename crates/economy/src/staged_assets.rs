@@ -115,6 +115,34 @@ pub fn transfer(
     let mut next = economy.clone();
     let mut next_snapshot = snapshot.clone();
     let last = people == snapshot.people_remaining;
+    for pantry in [
+        &mut next.places[source.0].pops[source.1].consumption.pantry_kcal,
+        &mut next_snapshot.remaining.consumption.pantry_kcal,
+    ] {
+        if pantry.is_empty() {
+            *pantry = vec![0; rules.goods.len()];
+        }
+        if pantry.len() != rules.goods.len() {
+            return Err(fail());
+        }
+    }
+    if next.places[destination.0].pops[destination.1]
+        .consumption
+        .pantry_kcal
+        .is_empty()
+    {
+        next.places[destination.0].pops[destination.1]
+            .consumption
+            .pantry_kcal = vec![0; rules.goods.len()];
+    }
+    if next.places[destination.0].pops[destination.1]
+        .consumption
+        .pantry_kcal
+        .len()
+        != rules.goods.len()
+    {
+        return Err(fail());
+    }
     for good in 0..rules.goods.len() {
         let held = next.places[source.0].pops[source.1].stock[good];
         let offered = share(
@@ -135,31 +163,25 @@ pub fn transfer(
         let taken = offered - remainder;
         next.places[source.0].pops[source.1].stock[good] -= taken;
         next_snapshot.remaining.stock[good] -= taken;
-        let held = next.places[source.0].pops[source.1]
+        let held = next.places[source.0].pops[source.1].consumption.pantry_kcal[good];
+        let original = snapshot
+            .pop
             .consumption
-            .pantry_hunger_centi[good];
-        let offered = share(
-            snapshot.pop.consumption.pantry_hunger_centi[good],
-            snapshot.remaining.consumption.pantry_hunger_centi[good],
-            people,
-            snapshot.size,
-            held,
-            last,
-        )
-        .ok_or_else(fail)?;
-        if crate::receive_pantry_share(
-            rules,
-            &mut next.places[destination.0].pops[destination.1],
-            good,
-            offered,
-        )? {
-            next.places[source.0].pops[source.1]
-                .consumption
-                .pantry_hunger_centi[good] -= offered;
-            next_snapshot.remaining.consumption.pantry_hunger_centi[good] -= offered;
-        }
+            .pantry_kcal
+            .get(good)
+            .copied()
+            .unwrap_or(0);
+        let remaining = next_snapshot.remaining.consumption.pantry_kcal[good];
+        let moved =
+            share(original, remaining, people, snapshot.size, held, last).ok_or_else(fail)?;
+        next.places[source.0].pops[source.1].consumption.pantry_kcal[good] -= moved;
+        next_snapshot.remaining.consumption.pantry_kcal[good] -= moved;
+        let destination_pantry = &mut next.places[destination.0].pops[destination.1]
+            .consumption
+            .pantry_kcal[good];
+        *destination_pantry = destination_pantry.checked_add(moved).ok_or_else(fail)?;
     }
-    for field in 0..4 {
+    for field in 0..5 {
         let snap = &snapshot.pop;
         let live = &next.places[source.0].pops[source.1];
         let (amount, remaining, held) = match field {
@@ -177,6 +199,11 @@ pub fn transfer(
                 snap.consumption.luxuries_centi,
                 snapshot.remaining.consumption.luxuries_centi,
                 live.consumption.luxuries_centi,
+            ),
+            3 => (
+                snap.consumption.food_niceties_centi,
+                snapshot.remaining.consumption.food_niceties_centi,
+                live.consumption.food_niceties_centi,
             ),
             _ => (
                 snap.clothing_state.balance_tenths,
@@ -199,6 +226,10 @@ pub fn transfer(
                 source_pop.consumption.luxuries_centi -= moved;
                 next_snapshot.remaining.consumption.luxuries_centi -= moved;
             }
+            3 => {
+                source_pop.consumption.food_niceties_centi -= moved;
+                next_snapshot.remaining.consumption.food_niceties_centi -= moved;
+            }
             _ => {
                 source_pop.clothing_state.balance_tenths -= moved;
                 next_snapshot.remaining.clothing_state.balance_tenths -= moved;
@@ -209,6 +240,7 @@ pub fn transfer(
             0 => &mut destination_pop.consumption.necessities_centi,
             1 => &mut destination_pop.consumption.niceties_centi,
             2 => &mut destination_pop.consumption.luxuries_centi,
+            3 => &mut destination_pop.consumption.food_niceties_centi,
             _ => &mut destination_pop.clothing_state.balance_tenths,
         };
         *target = target.checked_add(moved).ok_or_else(fail)?;

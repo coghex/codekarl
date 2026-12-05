@@ -3081,6 +3081,7 @@ GUARDS: tuple[Guard, ...] = (
     Guard("crates/economy/src/disease.rs", "economy.core", ("assets/game/diseases.toml",)),
     Guard("crates/economy/src/disease_data.rs", "economy.core", ("assets/game/diseases.toml",)),
     Guard("crates/economy/src/weight.rs", "economy.core", ("assets/game/economy.toml",)),
+    Guard("crates/economy/src/food_energy.rs", "economy.core", ("assets/game/economy.toml",)),
     # CK-445: budget tests exercise the shipped near-tier rules.
     Guard("crates/economy/src/budget.rs", "economy.core", ("assets/game/economy.toml",)),
     # CK-398: fuel ordering tests read the shipped economy rules.

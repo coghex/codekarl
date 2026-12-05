@@ -4,7 +4,7 @@
 # design notes it cites. A draft for the owner: not in the game; a change to a shipped entry's text needs the owner's approval.
 #
 # Format: as assets/ui/glossary.toml. [term.<key>] with `title` and `text`; {key} or {key|words} links another term (this file's,
-# or the game glossary's: pop, satisfaction, culture, religion, food_days ...).
+# or the game glossary's: pop, satisfaction, culture, religion, food_for_year ...).
 #
 # Tracking (owner r77: "keep track of what effects what"): the comment line above each entry lists
 #   affects: system (status), ...     what the value feeds

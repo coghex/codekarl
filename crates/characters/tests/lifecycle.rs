@@ -70,6 +70,7 @@ struct Pops {
     heads: u64,
     religion: &'static str,
     necessities: u16,
+    vitamin_d_pm: u16,
     refuse_births: bool,
     refuse_heads: bool,
     calls: RefCell<Vec<String>>,
@@ -80,6 +81,7 @@ impl Pops {
             heads: 1_000_000,
             religion: "",
             necessities: 1000,
+            vitamin_d_pm: 1000,
             refuse_births: false,
             refuse_heads: false,
             calls: RefCell::new(Vec::new()),
@@ -90,6 +92,16 @@ impl Pops {
     }
 }
 impl Populations for Pops {
+    fn nutrient_status(
+        &self,
+        _: &PopLocator,
+        _: usize,
+        _: usize,
+    ) -> Option<num_rational::BigRational> {
+        Some(num_rational::BigRational::from_integer(
+            self.vitamin_d_pm.into(),
+        ))
+    }
     fn age_person(
         &self,
         _: &PopLocator,
@@ -301,6 +313,31 @@ fn census_counts_named_cells_by_pop_and_sex() {
 fn store_of(characters: Vec<Character>) -> CharacterStore {
     let next = characters.iter().map(|c| c.id).max().unwrap_or(0) + 1;
     store_with_next(characters, next)
+}
+
+#[test]
+fn named_rickets_mark_follows_todays_status_and_survives_reload() {
+    let child = person(1, date(760, 1, 1), "a", Sex::Female);
+    let mut store = store_of(vec![child]);
+    let mut pops = Pops::new();
+    let day = date(768, 1, 1);
+    let food = &rules().food_energy;
+    for seed in 0..2000 {
+        store.run_named_rickets(&pops, food, seed, day).unwrap();
+    }
+    assert!(!store.get(1).unwrap().life.pelvis_mark);
+    pops.vitamin_d_pm = 399;
+    for seed in 0..10000 {
+        store.run_named_rickets(&pops, food, seed, day).unwrap();
+        if store.get(1).unwrap().life.pelvis_mark {
+            break;
+        }
+    }
+    assert!(store.get(1).unwrap().life.pelvis_mark);
+    let mut bytes = Vec::new();
+    store.encode(&mut bytes).unwrap();
+    let restored = CharacterStore::decode(&mut ck_sim::Reader::new(&bytes)).unwrap();
+    assert!(restored.get(1).unwrap().life.pelvis_mark);
 }
 
 #[test]
@@ -1049,6 +1086,38 @@ fn named_live_birth_inherits_the_parents_and_marks_an_affected_infant() {
         < 512;
     assert_eq!(baby.sex == Sex::Male, boy);
     assert_eq!(pops.calls(), ["births a 1"]);
+}
+
+#[test]
+fn named_pelvis_mark_changes_the_maternal_outcome() {
+    let when = date(768, 10, 1);
+    let seed = (0..100_000_u64)
+        .find(|&seed| {
+            let mut multiple =
+                ck_characters::character_stream(seed, 1, "named.delivery.multiplicity", when);
+            let mut mother =
+                ck_characters::character_stream(seed, 1, "named.delivery.mother", when);
+            let draw = mother.draw();
+            multiple.draw() > u64::MAX / 10
+                && draw > u64::MAX / 1000 * 12
+                && draw < u64::MAX / 1000 * 36
+        })
+        .unwrap();
+    let mut unmarked = store_of(expecting("a"));
+    let mut marked_pair = expecting("a");
+    marked_pair[0].life.pelvis_mark = true;
+    let mut marked = store_of(marked_pair);
+    let pops = Pops::new();
+    let mut normal_env = Env::new("maternal-unmarked");
+    let mut marked_env = Env::new("maternal-marked");
+    let mut normal_world = world(quiet(), &rules().lifecycle, &mut normal_env, &pops);
+    normal_world.seed = seed;
+    let mut marked_world = world(quiet(), &rules().lifecycle, &mut marked_env, &pops);
+    marked_world.seed = seed;
+    unmarked.deliver_named(&mut normal_world, 1, when).unwrap();
+    marked.deliver_named(&mut marked_world, 1, when).unwrap();
+    assert!(unmarked.get(1).is_some());
+    assert!(marked.get(1).is_none());
 }
 
 #[test]

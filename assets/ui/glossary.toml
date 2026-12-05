@@ -246,10 +246,6 @@ title = "vitamin D"
 text = "The body makes vitamin D in sunlight and also draws it from {food|foods} such as {oily_fish|oily fish} and {eels}. At higher latitudes, the winter sun may be too weak to supply it. When both vitamin D and {calcium} are scarce, infants and children may develop {rickets}. Pneumonia, influenza, tuberculosis, and measles are also more likely to prove fatal."
 proposed = true
 
-[term.food_days]
-title = "food days"
-text = "How many whole days a {pop} could feed everyone from its stored {food}."
-
 [term.food_for_the_year]
 title = "food for the year"
 text = "How much of the coming year's food needs a {pop} expects to meet. It counts both {food} already in store and food expected over the next twelve months."
@@ -912,3 +908,51 @@ text = "The amount of milk a {herd} yields varies with the season."
 title = "shearing"
 tooltip_only = true
 text = "In June, {worker|workers} clip the fleece from {sheep} for {wool}."
+
+[term.kcal]
+title = "kcal"
+text = "A measure of food energy. Foods supply different amounts of energy and nutrients."
+
+[term.food_burn]
+title = "food burn"
+text = "The energy people need each day for their bodies, activity and nursing."
+
+[term.food_for_year]
+title = "food for the year"
+text = "Food held and expected in over twelve months, divided by a year's food burn. One means enough for the year at current burn."
+
+
+
+
+
+[term.vitamin_d_calcium]
+title = "vitamin D and calcium"
+text = "Nutrients for healthy bones. Sun and calcium can each help meet the need. A shortage can cause rickets."
+
+[term.rationing]
+title = "rationing"
+text = "A pop cuts its food intake when the food it holds and expects falls short of a year's burn."
+
+[term.gorging]
+title = "gorging"
+text = "Eating more energy than the body burns. The surplus can increase weight."
+
+[term.epidemic]
+title = "epidemic"
+text = "An infectious disease affects more than two percent of the pop."
+
+[term.cold_exposure]
+title = "cold exposure"
+text = "Cold pressure after heating and clothing, compared with an unheated day."
+
+[term.thin]
+title = "thin"
+text = "At least one adult cell is below 85% of its baseline weight."
+
+[term.ragged_clothing]
+title = "ragged clothing"
+text = "Clothing condition below 50%. It provides less protection from cold."
+
+[term.nutrient_shortage]
+title = "nutrient shortage"
+text = "A nutrient store has fallen below a threshold where it affects health or work."
