@@ -251,6 +251,10 @@ impl Drop for Game {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "One witness follows the same fuel state across both save boundaries."
+)]
 fn fuel_levels_and_stacks_survive_saves_before_and_after_noon() {
     let (rules, initial) = start();
     let mut economy = initial.clone();
@@ -295,6 +299,8 @@ fn fuel_levels_and_stacks_survive_saves_before_and_after_noon() {
             paydays: ck_economy::MATURE_PAYDAYS,
             unpaid_work: BTreeMap::new(),
             last_switch: None,
+            paydays_at_pause: None,
+            paused_month: None,
         })
         .collect();
     let definition = rules.buildings.iter().find(|b| b.id == "farm").unwrap();

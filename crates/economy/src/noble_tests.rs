@@ -1682,6 +1682,8 @@ fn intervening_store_receipt_is_reconciled_before_a_lost_rent() {
         paydays: MATURE_PAYDAYS,
         unpaid_work: BTreeMap::new(),
         last_switch: None,
+        paydays_at_pause: None,
+        paused_month: None,
     });
     place.buildings[0].stock[hides] =
         u64::try_from(store_capacity_ml(&rules, &place.buildings[0]).unwrap()).unwrap();

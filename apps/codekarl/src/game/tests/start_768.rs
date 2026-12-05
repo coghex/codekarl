@@ -2820,7 +2820,7 @@ fn ck467_accepted_seed_768_reference() {
                 0x282e_7858_5c69_d2d0,
                 2_109_934,
                 0x0545_8b69_31e6_73b1,
-                0x16f9_3884_2957_2c73,
+                0xbedb_97ff_dac7_b7da,
             )
         } else {
             (
@@ -2828,7 +2828,7 @@ fn ck467_accepted_seed_768_reference() {
                 0x2efa_6d5f_4319_8017,
                 2_130_366,
                 0xf26d_7ecd_2a35_8831,
-                0x32b5_ec44_d1cd_8026,
+                0x0a36_d8bb_fdeb_d466,
             )
         };
         actuals.push((

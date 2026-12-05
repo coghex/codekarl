@@ -1305,6 +1305,8 @@ mod tests {
                 paydays: 13,
                 unpaid_work: std::collections::BTreeMap::new(),
                 last_switch: None,
+                paydays_at_pause: None,
+                paused_month: None,
                 paused: number == 0,
             })
             .collect();
@@ -1611,6 +1613,8 @@ mod tests {
             paydays: ck_economy::MATURE_PAYDAYS,
             unpaid_work: std::collections::BTreeMap::new(),
             last_switch: None,
+            paydays_at_pause: None,
+            paused_month: None,
         }];
         monastery.herds = vec![0; 4];
         monastery.employment.clear();
@@ -2586,6 +2590,8 @@ mod tests {
             paydays: 13,
             unpaid_work: BTreeMap::new(),
             last_switch: None,
+            paydays_at_pause: None,
+            paused_month: None,
             paused: false,
         }];
         (farm.method_suitability, farm.herd_grazing_sums) =
