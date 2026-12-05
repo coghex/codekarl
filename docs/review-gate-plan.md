@@ -629,7 +629,7 @@ check through the docs flush. Every one of these must hold:
   candidate's added patches; fresh AI submission coverage (an owner submission receipt alone does not qualify); no `rejected`,
   `cancelled` or `failed` record and no non-approving batch receipt; and the CI log, whose digest `ci_log_sha256` was bound at
   prepare, has exactly one full-level recipe header, one finite timing per listed step and a final full PASS, with the slowest step
-  at most a tenth of the header's watchdog. These are evaluated here, under the locks;
+  at most 270 s (CK-516; a tenth of the header's watchdog before it). These are evaluated here, under the locks;
 - the current pointer's digest equals the batch base digest;
 - the candidate is clean and its fingerprint digest is unchanged;
 - the CI receipt digest is unchanged and the receipt passed;
@@ -643,7 +643,7 @@ The steps are:
 2. Atomically replace `accepted-v2.json`. The new pointer records the CI
    receipt and an `integration` field naming the approving receipts. On the single-submission basis it records
    `basis: single-submission`, the submission ID, the submission receipts, an empty batch-receipt list and the timing evidence
-   (log digest, slowest step and margin); no batch receipt is invented. `published.json` records the same basis.
+   (log digest, slowest step and the 270 s bound; records before CK-516 carry the margin ratio instead, and both forms are read); no batch receipt is invented. `published.json` records the same basis.
 3. Write `published.json`.
 4. Flush docs (§8.3).
 5. Release the locks.
