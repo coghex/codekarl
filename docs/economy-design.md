@@ -1201,7 +1201,7 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
     the expedition is or how much of a delay is left; the point on the map follows the movement, not the time, and a waiting expedition
     stays at the way's frozen end (the plan's arrival point where the way has no leg):
     the stretches are walked in order at the pace held, a landing's or a boarding's delay is waited out at the shore (the start or the end
-    of its leg), and a ford, wade or tide is spread along its stretch, so a leg of two speeds is not placed by the share of its hours. `travel_network`'s `expedition_route` builds the legs from CK-402's quickest itinerary, clipped at 2 km from each
+    of its leg), a tidal stretch's wait is waited out at its start for the tide (below), and a ford or wade is spread along its stretch, so a leg of two speeds is not placed by the share of its hours. `travel_network`'s `expedition_route` builds the legs from CK-402's quickest itinerary, clipped at 2 km from each
     centre by an exact search (the samples, the path's bends and the nearest point of each straight piece, so a shallow crossing
     between samples is found), **on land joined to the place** (CK-489): a trader has arrived only when within 2 km of the place with no
     crossing between (a *crossing* is a water way, a strait, a tidal stretch or the delay of a transfer, a boarding or a landing; the
@@ -1209,16 +1209,45 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
     last crossing** (where the route ends when it ends with a crossing), and starts at the first point at or over the radius from home
     **or where the route first leaves land**, whichever comes first, so no crossing is ever cut off by the straight-line radius: a trader
     on the mainland shore within 2 km of an island place boards, crosses and lands (or waits the tide) before it has arrived. Every
-    crossing between the two cuts is on the way whole: one of no length, one at a cut, one charged no time (a tide wait of 0), a
-    boarding or landing delay counted in full and a tidal stretch with its whole wait, not a share. A way with a crossing is a way of its
+    crossing between the two cuts is on the way whole: one of no length, one at a cut, one charged no time (a tidal stretch whose tide is open in every hour of its sample), a
+    boarding or landing delay counted in full and a tidal stretch with its whole worst wait, not a share. A way with a crossing is a way of its
     own legs, never the way that stays within the radius: the opening's nearness reads its hours and an expedition is given it (a way of
     no time, and its refusal for an expedition, remain for a route with no crossing that never leaves the radius). The values of the
-    delays, the choice of route and the fixed tide wait are unchanged (real tides are their own design); at pace 1000 they take exactly CK-402's hours (a test). A clip keeps what lies on the kept journey: a
+    delays and the choice of route are unchanged; at pace 1000 a route with no tidal stretch takes exactly CK-402's hours (a test), and one with a tidal stretch takes CK-402's hours with the stretch's worst wait for its tide wait (CK-493). A clip keeps what lies on the kept journey: a
     water leg's work step by step at each step's own speed, a landing's delay at the shore. The one approximation is a land stretch's
     wades and fords, whose positions the data does not give: they are kept in proportion to the length of the stretch
-    kept (a tidal stretch is a crossing and is kept whole with its tide wait, CK-489). A delay-only transfer (as at a strait) needs no carriers of its own and takes the mode of the leg before it (the one after it when it is first). Each leg freezes the points of its path, every bend of the network among them with its distance along the leg (and a point every
+    kept (a tidal stretch is a crossing and is kept whole with its worst tide wait, CK-489, CK-493). A delay-only transfer (as at a strait) needs no carriers of its own and takes the mode of the leg before it (the one after it when it is first). Each leg freezes the points of its path, every bend of the network among them with its distance along the leg (and a point every
     100 m where no bend says otherwise), so a saved expedition is placed on the network's own line, not across its corners, and the same after a
     reload whatever the network becomes.
+  - **The tide (CK-493).** A tidal stretch (a place marked `offshore_at_high_tide` joined to its landing) is no longer a fixed six-hour
+    wait: it is open or shut by the hour, and a party enters it only while it is open. The tide at a place is computed from the game's
+    clock in whole numbers and never saved or loaded (`crates/sim/src/tide.rs`): the sum, over the `[tide]` components of `travel.toml`
+    (eleven shipped, the standard speeds of M2, S2, N2, K2, K1, O1, P1, Q1, Mf, Mm and Ssa with placeholder strengths), of
+    `weight(kind, latitude) x strength x cos(speed x hours + turns x longitude)`, where the weight is the idealised ocean's (twice-daily
+    waves `twice_daily_gain x cos^2(latitude)`, daily `sin(2 latitude)`, long `(3 sin^2(latitude) - 1) / 2`), turns are 2, 1 and 0 and the
+    cosine is the weather rules' table (millionths at tenth-degree steps) interpolated linearly. Every division rounds to the nearest
+    whole number, a half going away from zero, so the tide is the same on every machine. A stretch is **open** in an hour when the
+    height at the place it serves, times 1000, is at or under `open_thousandths` times the place's greatest height (0 is the middle level);
+    `twice_daily_gain_thousandths` (3000, the owner's "B is fine for now") and `open_thousandths` are the owner's to set, and the
+    strengths are placeholders to be checked against a primary table. Real coasts, currents and shallow-water components, a moon and the
+    boats' use of the tide are out of scope.
+    **Movement plays the real tide.** A party about to enter a tidal stretch, from either end (on the way in and on the way out), waits
+    where it stands while the stretch is shut and enters in the first hour it is open. It enters during a tick only if the stretch is
+    open in that tick's hour and the party still has some of that tick's travel left when it stands at the stretch (a stretch of no
+    length too), so a party that reaches the strand with the hour's travel used up waits for the next hour's tide. A crossing under way
+    goes on when the stretch shuts. Waiting hours are hours of the trip: the limit, the supplies eaten and the wear count them as they
+    count the hours of a walk. The opening's staged history reads the tide of each hour it plays, the last the hour before the first tick,
+    and the first live tick reads its own hour: no hour is read twice. A party that has set out and has not moved because the stretch that
+    is its next leg has been shut since (a departure at noon from a tidal home, out or homeward) is a valid saved state, on its way and not
+    waiting at its destination.
+    **Planning counts the worst wait.** The sample of a stretch is the 8,766 hours from the scenario's start and its worst wait is the
+    longest run of shut hours in it (a run counted within the sample only), worked out when the routes are prepared and never stored.
+    Everything that plans reads the stretch as its walking time plus that wait: the route search and the store's whole seconds, the
+    trimmed way's hours, a look's limit, supplies and wear, the opening's nearness; a round trip counts it twice. A trip played with the
+    real tide may run ahead of its plan, and a later year can hold a longer shut run than the sample's: the party goes on waiting and
+    eating, and if its supplies run short it goes on as any expedition short of supplies does. A stretch shut in every hour of the
+    sample cannot be crossed in planning: no route goes over it, a place joined to the rest only by it has no destination and is none, and
+    every other route stands. The fixed `tide_thousandths` of the travel rules is removed and refused as any unknown key is.
   - **What moves, and the pace.** On land the vehicles with a pace move and a boat rides whole in one of them; on water the boats move and
     the land vehicles and live animals ride; on foot each person's pack is a carrier. Items go first-fit by decreasing space, then weight,
     then kind and number, into carriers in kind order. People are assigned the fewest crew of each moving vehicle, then the drovers
