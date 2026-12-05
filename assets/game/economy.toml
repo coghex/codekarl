@@ -328,7 +328,7 @@ luxuries_centi=0
 base_price=8
 pop_limit_milli=30000
 [[goods]]
-id="fish"
+id="white_fish"
 kcal=1320
 protein_g=285
 vitamin_a_ug=30
@@ -345,7 +345,109 @@ luxuries_centi=0
 base_price=30
 pop_limit_milli=30000
 [[goods]]
-id="seabirds"
+id="oily_fish"
+kcal=990
+protein_g=86
+vitamin_a_ug=145
+iron_mg=5
+iodine_ug=135
+vitamin_d_ug=73
+calcium_mg=340
+tags=["food"]
+unit="pound salted"
+weight_g=450
+volume_ml=800
+niceties_centi=20
+luxuries_centi=0
+base_price=25
+pop_limit_milli=30000
+[[goods]]
+id="salmon"
+kcal=820
+protein_g=85
+vitamin_a_ug=180
+iron_mg=3
+iodine_ug=135
+vitamin_d_ug=50
+calcium_mg=60
+tags=["food"]
+unit="pound salted or smoked"
+weight_g=450
+volume_ml=800
+niceties_centi=40
+luxuries_centi=0
+base_price=50
+pop_limit_milli=20000
+[[goods]]
+id="eels"
+kcal=1500
+protein_g=84
+vitamin_a_ug=4500
+iron_mg=2
+iodine_ug=60
+vitamin_d_ug=105
+calcium_mg=90
+tags=["food"]
+unit="pound smoked"
+weight_g=450
+volume_ml=800
+niceties_centi=30
+luxuries_centi=0
+base_price=35
+pop_limit_milli=20000
+[[goods]]
+id="freshwater_fish"
+kcal=1360
+protein_g=270
+vitamin_a_ug=50
+iron_mg=9
+iodine_ug=23
+vitamin_d_ug=23
+calcium_mg=4500
+tags=["food"]
+unit="pound dried"
+weight_g=450
+volume_ml=1000
+niceties_centi=20
+luxuries_centi=0
+base_price=25
+pop_limit_milli=20000
+[[goods]]
+id="shellfish"
+kcal=390
+protein_g=54
+vitamin_c_mg=36
+vitamin_a_ug=230
+iron_mg=30
+iodine_ug=630
+calcium_mg=140
+tags=["food"]
+unit="pound shelled"
+weight_g=450
+volume_ml=600
+niceties_centi=10
+luxuries_centi=0
+base_price=10
+pop_limit_milli=10000
+[[goods]]
+id="seaweed"
+kcal=1000
+protein_g=90
+vitamin_c_mg=27
+vitamin_a_ug=1360
+iron_mg=150
+iodine_ug=32000
+calcium_mg=1130
+tags=["food"]
+unit="pound dried"
+weight_g=450
+volume_ml=2000
+niceties_centi=10
+luxuries_centi=0
+base_price=5
+pop_limit_milli=10000
+[[goods]]
+id="bird_game"
 kcal=1000
 protein_g=120
 vitamin_a_ug=250
@@ -360,6 +462,34 @@ volume_ml=3000
 niceties_centi=20
 luxuries_centi=0
 base_price=20
+pop_limit_milli=5000
+[[goods]]
+id="seabird_eggs"
+kcal=125
+protein_g=10
+vitamin_a_ug=130
+# CK-458 fractional per-egg nutrients round half up to the stored integer units.
+iron_mg=2
+iodine_ug=40
+vitamin_d_ug=2
+calcium_mg=45
+tags=["food"]
+unit="egg"
+weight_g=80
+volume_ml=120
+niceties_centi=2
+luxuries_centi=0
+base_price=2
+pop_limit_milli=50000
+[[goods]]
+id="feathers"
+unit="pound"
+weight_g=450
+volume_ml=10000
+necessities_centi=0
+niceties_centi=50
+luxuries_centi=0
+base_price=40
 pop_limit_milli=5000
 [[goods]]
 id="ale"
@@ -382,7 +512,7 @@ weight_g=5000
 volume_ml=5000
 niceties_centi=400
 luxuries_centi=400
-base_price=300
+base_price=450
 pop_limit_milli=2000
 [[goods]]
 id="wine"
@@ -617,13 +747,14 @@ suitability="crops"
 annual_output={ oats=300, barley=50, peas_beans=6, vegetables=32, linen=10, hemp=10 }
 score_share_pm={ oats=760, barley=120, peas_beans=30, vegetables=80, linen=5, hemp=5 }
 [[buildings.methods]]
-size_units=5
-id="coastal_subsistence"
-jobs=[{ id="peasant_labour", activity=3, places=10, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
-resource="sea"
-suitability="sea"
-annual_output={ fish=8000, seabirds=1500 }
-score_share_pm={ fish=850, seabirds=150 }
+id="sea_fishing"
+size_units=2
+resource="none"
+suitability="none"
+jobs=[{ id="peasant_labour", activity=4, places=6, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
+made_by={ white_fish="peasant_labour", oily_fish="peasant_labour" }
+annual_output={ white_fish=3500, oily_fish=1500 }
+score_share_pm={ white_fish=700, oily_fish=300 }
 [[buildings.methods]]
 size_units=5
 id="wood_focus"
@@ -698,6 +829,68 @@ suitability="none"
 producer="peasant_labour"
 jobs=[{ id="peasant_labour", activity=3, places=2, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
 recipes=[{input={kind="shear",id="sheep"}, work_milli=50, outputs_milli={wool=1500}}]
+[[buildings.methods]]
+id="beekeeping"
+size_units=1
+grows=true
+resource="none"
+suitability="none"
+jobs=[{ id="peasant_labour", activity=2, places=1, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
+made_by={ honey="peasant_labour", beeswax="peasant_labour" }
+annual_output={ honey=40, beeswax=10 }
+score_share_pm={ honey=800, beeswax=200 }
+[[buildings.methods]]
+id="brewing"
+size_units=1
+resource="none"
+suitability="none"
+producer="peasant_labour"
+jobs=[{ id="peasant_labour", activity=3, places=1, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
+recipes=[{input={kind="good",id="barley"}, work_milli=800, outputs_milli={ale=8000}}]
+[[buildings.methods]]
+id="mead_making"
+size_units=1
+resource="none"
+suitability="none"
+producer="peasant_labour"
+jobs=[{ id="peasant_labour", activity=3, places=1, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
+recipes=[{input={kind="good",id="honey"}, input_units=3, work_milli=50, outputs_milli={mead=1000}}]
+[[buildings.methods]]
+id="river_fishing"
+size_units=1
+resource="none"
+suitability="none"
+jobs=[{ id="peasant_labour", activity=4, places=2, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
+made_by={ salmon="peasant_labour", eels="peasant_labour", freshwater_fish="peasant_labour" }
+annual_output={ salmon=300, eels=400, freshwater_fish=300 }
+score_share_pm={ salmon=300, eels=400, freshwater_fish=300 }
+[[buildings.methods]]
+id="pond_fishing"
+size_units=1
+resource="none"
+suitability="none"
+jobs=[{ id="peasant_labour", activity=4, places=2, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
+made_by={ freshwater_fish="peasant_labour" }
+annual_output={ freshwater_fish=400 }
+score_share_pm={ freshwater_fish=1000 }
+[[buildings.methods]]
+id="shore_gathering"
+size_units=1
+resource="none"
+suitability="none"
+jobs=[{ id="peasant_labour", activity=3, places=2, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
+made_by={ shellfish="peasant_labour", seaweed="peasant_labour" }
+annual_output={ shellfish=800, seaweed=1000 }
+score_share_pm={ shellfish=444, seaweed=556 }
+[[buildings.methods]]
+id="seabird_fowling"
+size_units=1
+resource="none"
+suitability="none"
+jobs=[{ id="peasant_labour", activity=4, places=2, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
+made_by={ bird_game="peasant_labour", seabird_eggs="peasant_labour", feathers="peasant_labour" }
+annual_output={ bird_game=300, seabird_eggs=1500, feathers=20 }
+score_share_pm={ bird_game=165, seabird_eggs=824, feathers=11 }
 [[buildings]]
 id="monastery"
 look="none"
@@ -712,21 +905,31 @@ market_capacity_ml_per_unit=20000
 size_units=5
 id="monastic_farming"
 grows=true
-jobs=[{ id="prior", activity=2, sex_target={ women=0, men=1000 }, sex_max={ women=0, men=1000 }, places=1, pop_types=["clergy"], wage_weight_pm=1500, manager=true }, { id="monks", activity=2, sex_target={ women=0, men=1000 }, sex_max={ women=0, men=1000 }, places=5, pop_types=["clergy"], wage_weight_pm=1000, manager=false }, { id="field_hands", activity=4, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=5, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
-made_by={ vegetables="monks", herbs="monks", beeswax="monks", honey="monks", mead="monks", ale="monks", apples="monks", oats="field_hands", barley="field_hands", peas_beans="field_hands" }
+jobs=[{ id="prior", activity=2, sex_target={ women=0, men=1000 }, sex_max={ women=0, men=1000 }, places=1, pop_types=["clergy"], wage_weight_pm=1500, manager=true }, { id="field_hands", activity=4, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=5, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+made_by={ apples="field_hands", oats="field_hands", barley="field_hands", peas_beans="field_hands" }
 resource="usable_land"
 suitability="crops"
-annual_output={ oats=300, barley=50, peas_beans=6, vegetables=32, ale=400, honey=40, mead=40, apples=30, herbs=20, beeswax=10 }
-score_share_pm={ oats=515, barley=80, peas_beans=20, vegetables=50, ale=120, honey=30, mead=60, apples=60, herbs=50, beeswax=15 }
+annual_output={ oats=300, barley=50, peas_beans=6, apples=30 }
+score_share_pm={ oats=700, barley=120, peas_beans=40, apples=140 }
 [[buildings.methods]]
-size_units=5
-id="monastic_fishing"
-jobs=[{ id="prior", activity=2, sex_target={ women=0, men=1000 }, sex_max={ women=0, men=1000 }, places=1, pop_types=["clergy"], wage_weight_pm=1500, manager=true }, { id="monks", activity=2, sex_target={ women=0, men=1000 }, sex_max={ women=0, men=1000 }, places=5, pop_types=["clergy"], wage_weight_pm=1000, manager=false }, { id="fishermen", activity=4, sex_target={ women=100, men=900 }, sex_max={ women=100, men=1000 }, places=5, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
-made_by={ vegetables="monks", herbs="monks", fish="fishermen", seabirds="fishermen" }
-resource="sea"
-suitability="sea"
-annual_output={ fish=8000, seabirds=1500, vegetables=20, herbs=10 }
-score_share_pm={ fish=800, seabirds=150, vegetables=30, herbs=20 }
+id="sea_fishing"
+size_units=2
+resource="none"
+suitability="none"
+jobs=[{ id="fishers", activity=4, sex_target={ women=100, men=900 }, sex_max={ women=100, men=1000 }, places=6, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+made_by={ white_fish="fishers", oily_fish="fishers" }
+annual_output={ white_fish=3500, oily_fish=1500 }
+score_share_pm={ white_fish=700, oily_fish=300 }
+[[buildings.methods]]
+id="monastic_garden"
+size_units=1
+grows=true
+jobs=[{ id="monks", activity=2, sex_target={ women=0, men=1000 }, sex_max={ women=0, men=1000 }, places=1, pop_types=["clergy"], wage_weight_pm=1000, manager=false }]
+resource="none"
+suitability="none"
+made_by={ vegetables="monks", herbs="monks" }
+annual_output={ vegetables=20, herbs=10 }
+score_share_pm={ vegetables=500, herbs=500 }
 [[buildings.methods]]
 id="cattle_herding"
 size_units=1
@@ -781,6 +984,68 @@ suitability="none"
 producer="shearers"
 jobs=[{ id="shearers", activity=3, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
 recipes=[{input={kind="shear",id="sheep"}, work_milli=50, outputs_milli={wool=1500}}]
+[[buildings.methods]]
+id="beekeeping"
+size_units=1
+grows=true
+resource="none"
+suitability="none"
+jobs=[{ id="monks", activity=2, sex_target={ women=0, men=1000 }, sex_max={ women=0, men=1000 }, places=1, pop_types=["clergy"], wage_weight_pm=1000, manager=false }]
+made_by={ honey="monks", beeswax="monks" }
+annual_output={ honey=40, beeswax=10 }
+score_share_pm={ honey=800, beeswax=200 }
+[[buildings.methods]]
+id="brewing"
+size_units=1
+resource="none"
+suitability="none"
+producer="monks"
+jobs=[{ id="monks", activity=2, sex_target={ women=0, men=1000 }, sex_max={ women=0, men=1000 }, places=1, pop_types=["clergy"], wage_weight_pm=1000, manager=false }]
+recipes=[{input={kind="good",id="barley"}, work_milli=800, outputs_milli={ale=8000}}]
+[[buildings.methods]]
+id="mead_making"
+size_units=1
+resource="none"
+suitability="none"
+producer="monks"
+jobs=[{ id="monks", activity=2, sex_target={ women=0, men=1000 }, sex_max={ women=0, men=1000 }, places=1, pop_types=["clergy"], wage_weight_pm=1000, manager=false }]
+recipes=[{input={kind="good",id="honey"}, input_units=3, work_milli=50, outputs_milli={mead=1000}}]
+[[buildings.methods]]
+id="river_fishing"
+size_units=1
+resource="none"
+suitability="none"
+jobs=[{ id="fishers", activity=4, sex_target={ women=100, men=900 }, sex_max={ women=100, men=1000 }, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+made_by={ salmon="fishers", eels="fishers", freshwater_fish="fishers" }
+annual_output={ salmon=300, eels=400, freshwater_fish=300 }
+score_share_pm={ salmon=300, eels=400, freshwater_fish=300 }
+[[buildings.methods]]
+id="pond_fishing"
+size_units=1
+resource="none"
+suitability="none"
+jobs=[{ id="fishers", activity=4, sex_target={ women=100, men=900 }, sex_max={ women=100, men=1000 }, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+made_by={ freshwater_fish="fishers" }
+annual_output={ freshwater_fish=400 }
+score_share_pm={ freshwater_fish=1000 }
+[[buildings.methods]]
+id="shore_gathering"
+size_units=1
+resource="none"
+suitability="none"
+jobs=[{ id="gatherers", activity=3, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+made_by={ shellfish="gatherers", seaweed="gatherers" }
+annual_output={ shellfish=800, seaweed=1000 }
+score_share_pm={ shellfish=444, seaweed=556 }
+[[buildings.methods]]
+id="seabird_fowling"
+size_units=1
+resource="none"
+suitability="none"
+jobs=[{ id="gatherers", activity=4, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+made_by={ bird_game="gatherers", seabird_eggs="gatherers", feathers="gatherers" }
+annual_output={ bird_game=300, seabird_eggs=1500, feathers=20 }
+score_share_pm={ bird_game=165, seabird_eggs=824, feathers=11 }
 [[buildings]]
 id="nunnery"
 labour_share_pm=400
@@ -794,12 +1059,12 @@ market_capacity_ml_per_unit=20000
 size_units=5
 id="nunnery_farming"
 grows=true
-jobs=[{ id="abbess", activity=2, sex_target={ women=1000, men=0 }, sex_max={ women=1000, men=0 }, places=1, pop_types=["clergy"], wage_weight_pm=1500, manager=true }, { id="nuns", activity=2, sex_target={ women=1000, men=0 }, sex_max={ women=1000, men=0 }, places=5, pop_types=["clergy"], wage_weight_pm=1000, manager=false }, { id="field_hands", activity=4, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=5, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
-made_by={ vegetables="nuns", herbs="nuns", beeswax="nuns", honey="nuns", mead="nuns", ale="nuns", apples="nuns", linen="nuns", oats="field_hands", barley="field_hands", peas_beans="field_hands" }
+jobs=[{ id="abbess", activity=2, sex_target={ women=1000, men=0 }, sex_max={ women=1000, men=0 }, places=1, pop_types=["clergy"], wage_weight_pm=1500, manager=true }, { id="nuns", activity=2, sex_target={ women=1000, men=0 }, sex_max={ women=1000, men=0 }, places=2, pop_types=["clergy"], wage_weight_pm=1000, manager=false }, { id="field_hands", activity=4, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=5, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+made_by={ oats="field_hands", barley="field_hands", peas_beans="field_hands", apples="field_hands", linen="nuns" }
 resource="usable_land"
 suitability="crops"
-annual_output={ oats=259, barley=43, peas_beans=5, vegetables=28, ale=345, honey=34, mead=34, apples=26, herbs=17, beeswax=9, linen=100 }
-score_share_pm={ oats=465, barley=80, peas_beans=20, vegetables=50, ale=120, honey=30, mead=60, apples=60, herbs=50, beeswax=15, linen=50 }
+annual_output={ oats=259, barley=43, peas_beans=5, apples=26, linen=100 }
+score_share_pm={ oats=630, barley=108, peas_beans=36, apples=126, linen=100 }
 [[buildings.methods]]
 id="cattle_herding"
 size_units=1
@@ -854,6 +1119,42 @@ suitability="none"
 producer="shearers"
 jobs=[{ id="shearers", activity=3, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
 recipes=[{input={kind="shear",id="sheep"}, work_milli=50, outputs_milli={wool=1500}}]
+[[buildings.methods]]
+id="monastic_garden"
+size_units=1
+grows=true
+jobs=[{ id="nuns", activity=2, sex_target={ women=1000, men=0 }, sex_max={ women=1000, men=0 }, places=1, pop_types=["clergy"], wage_weight_pm=1000, manager=false }]
+resource="none"
+suitability="none"
+made_by={ vegetables="nuns", herbs="nuns" }
+annual_output={ vegetables=20, herbs=10 }
+score_share_pm={ vegetables=500, herbs=500 }
+[[buildings.methods]]
+id="beekeeping"
+size_units=1
+grows=true
+resource="none"
+suitability="none"
+jobs=[{ id="nuns", activity=2, sex_target={ women=1000, men=0 }, sex_max={ women=1000, men=0 }, places=1, pop_types=["clergy"], wage_weight_pm=1000, manager=false }]
+made_by={ honey="nuns", beeswax="nuns" }
+annual_output={ honey=40, beeswax=10 }
+score_share_pm={ honey=800, beeswax=200 }
+[[buildings.methods]]
+id="brewing"
+size_units=1
+resource="none"
+suitability="none"
+producer="nuns"
+jobs=[{ id="nuns", activity=2, sex_target={ women=1000, men=0 }, sex_max={ women=1000, men=0 }, places=1, pop_types=["clergy"], wage_weight_pm=1000, manager=false }]
+recipes=[{input={kind="good",id="barley"}, work_milli=800, outputs_milli={ale=8000}}]
+[[buildings.methods]]
+id="mead_making"
+size_units=1
+resource="none"
+suitability="none"
+producer="nuns"
+jobs=[{ id="nuns", activity=2, sex_target={ women=1000, men=0 }, sex_max={ women=1000, men=0 }, places=1, pop_types=["clergy"], wage_weight_pm=1000, manager=false }]
+recipes=[{input={kind="good",id="honey"}, input_units=3, work_milli=50, outputs_milli={mead=1000}}]
 [[buildings]]
 id="demesne"
 look="winter"
@@ -867,13 +1168,22 @@ market_capacity_ml_per_unit=20000
 size_units=5
 id="demesne_farming"
 grows=true
-jobs=[{ id="steward", activity=2, places=1, pop_types=["noble","labourer"], wage_weight_pm=1500, manager=true }, { id="field_hands", activity=4, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=4, pop_types=["labourer"], wage_weight_pm=1000, manager=false }, { id="beekeeper", activity=2, places=1, pop_types=["labourer"], wage_weight_pm=1000, manager=false }, { id="brewer", activity=3, places=1, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
-made_by={ oats="field_hands", barley="field_hands", peas_beans="field_hands", vegetables="field_hands", apples="field_hands", honey="beekeeper", ale="brewer", mead="brewer" }
+jobs=[{ id="steward", activity=2, places=1, pop_types=["noble","labourer"], wage_weight_pm=1500, manager=true }, { id="field_hands", activity=4, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=4, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+made_by={ oats="field_hands", barley="field_hands", peas_beans="field_hands", vegetables="field_hands", apples="field_hands" }
 resource="usable_land"
 suitability="crops"
 # Cattle-rich (a lord's wealth was his herds), with ale, mead and honey for his table; no herbs or beeswax (the monks' specialties).
-annual_output={ oats=300, barley=80, peas_beans=6, vegetables=20, ale=300, honey=30, mead=60, apples=20 }
-score_share_pm={ oats=525, barley=110, peas_beans=20, vegetables=30, ale=150, honey=40, mead=100, apples=25 }
+annual_output={ oats=300, barley=80, peas_beans=6, vegetables=20, apples=20 }
+score_share_pm={ oats=700, barley=180, peas_beans=40, vegetables=40, apples=40 }
+[[buildings.methods]]
+id="sea_fishing"
+size_units=2
+resource="none"
+suitability="none"
+jobs=[{ id="fishers", activity=4, sex_target={ women=100, men=900 }, sex_max={ women=100, men=1000 }, places=6, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+made_by={ white_fish="fishers", oily_fish="fishers" }
+annual_output={ white_fish=3500, oily_fish=1500 }
+score_share_pm={ white_fish=700, oily_fish=300 }
 [[buildings.methods]]
 id="cattle_herding"
 size_units=1
@@ -938,6 +1248,68 @@ suitability="none"
 producer="shearers"
 jobs=[{ id="shearers", activity=3, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
 recipes=[{input={kind="shear",id="sheep"}, work_milli=50, outputs_milli={wool=1500}}]
+[[buildings.methods]]
+id="beekeeping"
+size_units=1
+grows=true
+resource="none"
+suitability="none"
+jobs=[{ id="beekeeper", activity=2, places=1, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+made_by={ honey="beekeeper", beeswax="beekeeper" }
+annual_output={ honey=40, beeswax=10 }
+score_share_pm={ honey=800, beeswax=200 }
+[[buildings.methods]]
+id="brewing"
+size_units=1
+resource="none"
+suitability="none"
+producer="brewer"
+jobs=[{ id="brewer", activity=3, places=1, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+recipes=[{input={kind="good",id="barley"}, work_milli=800, outputs_milli={ale=8000}}]
+[[buildings.methods]]
+id="mead_making"
+size_units=1
+resource="none"
+suitability="none"
+producer="mead_maker"
+jobs=[{ id="mead_maker", activity=3, places=1, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+recipes=[{input={kind="good",id="honey"}, input_units=3, work_milli=50, outputs_milli={mead=1000}}]
+[[buildings.methods]]
+id="river_fishing"
+size_units=1
+resource="none"
+suitability="none"
+jobs=[{ id="fishers", activity=4, sex_target={ women=100, men=900 }, sex_max={ women=100, men=1000 }, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+made_by={ salmon="fishers", eels="fishers", freshwater_fish="fishers" }
+annual_output={ salmon=300, eels=400, freshwater_fish=300 }
+score_share_pm={ salmon=300, eels=400, freshwater_fish=300 }
+[[buildings.methods]]
+id="pond_fishing"
+size_units=1
+resource="none"
+suitability="none"
+jobs=[{ id="fishers", activity=4, sex_target={ women=100, men=900 }, sex_max={ women=100, men=1000 }, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+made_by={ freshwater_fish="fishers" }
+annual_output={ freshwater_fish=400 }
+score_share_pm={ freshwater_fish=1000 }
+[[buildings.methods]]
+id="shore_gathering"
+size_units=1
+resource="none"
+suitability="none"
+jobs=[{ id="gatherers", activity=3, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+made_by={ shellfish="gatherers", seaweed="gatherers" }
+annual_output={ shellfish=800, seaweed=1000 }
+score_share_pm={ shellfish=444, seaweed=556 }
+[[buildings.methods]]
+id="seabird_fowling"
+size_units=1
+resource="none"
+suitability="none"
+jobs=[{ id="gatherers", activity=4, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
+made_by={ bird_game="gatherers", seabird_eggs="gatherers", feathers="gatherers" }
+annual_output={ bird_game=300, seabird_eggs=1500, feathers=20 }
+score_share_pm={ bird_game=165, seabird_eggs=824, feathers=11 }
 [[buildings]]
 id="storehouse"
 jobs=[{ id="keepers", activity=2, places=2, pop_types=[], wage_weight_pm=1000, manager=false }]
@@ -956,8 +1328,16 @@ apples=[0,0,0,0,0,0,0,250,250,250,250,0]
 cow_milk=[20,20,40,80,130,150,150,130,110,80,50,40]
 sheep_milk=[0,0,0,250,300,300,150,0,0,0,0,0]
 wool=[0,0,0,0,0,1000,0,0,0,0,0,0]
-fish=[29,29,29,29,160,160,160,160,160,28,28,28]
-seabirds=[0,0,0,0,334,333,333,0,0,0,0,0]
+white_fish=[29,29,29,29,160,160,160,160,160,28,28,28]
+oily_fish=[0,0,0,0,0,100,200,250,250,200,0,0]
+salmon=[0,0,0,0,150,250,250,200,150,0,0,0]
+eels=[0,0,0,0,0,0,0,100,300,400,200,0]
+freshwater_fish=[50,50,80,100,110,110,110,100,90,80,60,60]
+shellfish=[120,120,110,90,60,40,40,40,60,90,110,120]
+seaweed=[0,0,0,50,150,200,200,200,150,50,0,0]
+bird_game=[0,0,0,0,334,333,333,0,0,0,0,0]
+seabird_eggs=[0,0,0,0,500,500,0,0,0,0,0,0]
+feathers=[0,0,0,0,334,333,333,0,0,0,0,0]
 ale=[84,84,84,84,83,83,83,83,83,83,83,83]
 mead=[84,84,84,84,83,83,83,83,83,83,83,83]
 honey=[0,0,0,0,0,0,0,500,500,0,0,0]
@@ -990,7 +1370,7 @@ pork=33
 mutton=33
 peas_beans=70
 vegetables=50
-fish=30
+white_fish=30
 [diet_profiles.labourer]
 oats=350
 barley=150
@@ -1000,7 +1380,7 @@ pork=50
 mutton=50
 peas_beans=70
 vegetables=50
-fish=30
+white_fish=30
 [diet_profiles.clergy]
 oats=350
 barley=150
@@ -1010,7 +1390,7 @@ pork=16
 mutton=16
 peas_beans=70
 vegetables=80
-fish=100
+white_fish=100
 
 [diet_profiles.noble]    # meat and cow_milk heavy, less grain
 oats=250
@@ -1021,7 +1401,7 @@ pork=100
 mutton=50
 peas_beans=40
 vegetables=40
-fish=50
+white_fish=50
 
 [comfort_profiles.labourer.niceties]
 ale=952

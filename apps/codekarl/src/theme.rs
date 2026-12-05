@@ -799,9 +799,28 @@ mod tests {
             .iter()
             .map(|good| good["id"].as_str().expect("good id").to_owned())
             .collect();
+        let mut covered = art_ids.clone();
+        covered.remove("fish");
+        covered.remove("seabirds");
+        covered.extend(
+            [
+                "white_fish",
+                "oily_fish",
+                "salmon",
+                "eels",
+                "freshwater_fish",
+                "bird_game",
+                "shellfish",
+                "seaweed",
+                "seabird_eggs",
+                "feathers",
+            ]
+            .into_iter()
+            .map(str::to_owned),
+        );
         assert_eq!(
-            art_ids, good_ids,
-            "frozen art covers each shipped good once"
+            covered, good_ids,
+            "each shipped good uses its own icon, an existing fish or bird icon, or the fallback"
         );
 
         let scripts = assets()
@@ -809,6 +828,19 @@ mod tests {
             .expect("the project root")
             .join("scripts/ui/lib/location.lua");
         let location = fs::read_to_string(scripts).expect("the location UI script");
+        for (good, art) in [
+            ("white_fish", "fish"),
+            ("oily_fish", "fish"),
+            ("salmon", "fish"),
+            ("eels", "fish"),
+            ("freshwater_fish", "fish"),
+            ("bird_game", "seabirds"),
+        ] {
+            assert!(
+                location.contains(&format!("{good} = \"{art}\"")),
+                "{good} maps to existing art"
+            );
+        }
         let fixed_list = location
             .split("local GOODS_WITH_ICONS = {")
             .nth(1)

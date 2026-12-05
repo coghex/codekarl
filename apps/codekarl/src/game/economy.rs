@@ -10,14 +10,16 @@ pub(crate) fn land_counts(
     scenario: &Scenario,
     terrain_order: &[String],
 ) -> Result<Vec<LandCounts>, String> {
-    land_counts_from_cells(
+    let mut counts = land_counts_from_cells(
         &scenario.catchment_owners,
         &scenario.map.data.cells,
         &scenario.map.data.fertility,
         &scenario.map.data.glacier,
         terrain_order,
         scenario.locations.len(),
-    )
+    )?;
+    add_water_access(scenario, terrain_order, &mut counts)?;
+    Ok(counts)
 }
 
 fn land_counts_from_cells(
@@ -79,10 +81,148 @@ fn land_counts_from_cells(
                         .ok_or_else(|| format!("{name} fertile cell count overflow"))?;
                 }
             }
-            Surface::Lake => {}
+            Surface::Lake => {
+                count.lake = count
+                    .lake
+                    .checked_add(1)
+                    .ok_or_else(|| "lake cell count overflow".to_owned())?;
+            }
         }
     }
     Ok(counts)
+}
+
+// The landmass is global, not restricted to a place's catchment. Each component is visited once.
+#[expect(
+    clippy::too_many_lines,
+    reason = "The map pass derives the related water predicates together"
+)]
+fn add_water_access(
+    scenario: &Scenario,
+    terrain_order: &[String],
+    counts: &mut [LandCounts],
+) -> Result<(), String> {
+    use ck_map::{Cell, FIXED_PER_CELL};
+    use std::collections::VecDeque;
+    let data = &scenario.map.data;
+    let width = usize::try_from(data.crop.width).map_err(|_| "map width overflow")?;
+    let height = usize::try_from(data.crop.height).map_err(|_| "map height overflow")?;
+    let index = |x: i64, y: i64| -> Option<usize> {
+        let x = usize::try_from(x - i64::from(data.crop.origin.x)).ok()?;
+        let y = usize::try_from(y - i64::from(data.crop.origin.y)).ok()?;
+        (x < width && y < height).then_some(y * width + x)
+    };
+    let neighbours = |at: usize| {
+        let x = at % width;
+        let y = at / width;
+        [
+            x.checked_sub(1).map(|x| y * width + x),
+            (x + 1 < width).then_some(y * width + x + 1),
+            y.checked_sub(1).map(|y| y * width + x),
+            (y + 1 < height).then_some((y + 1) * width + x),
+        ]
+    };
+    for (i, surface) in data.cells.iter().enumerate() {
+        if !matches!(surface, Surface::Sea { .. }) {
+            continue;
+        }
+        let Some(owner) = scenario.catchment_owners[i] else {
+            continue;
+        };
+        let mut shore = false;
+        let mut cliff = false;
+        for neighbour in neighbours(i).into_iter().flatten() {
+            if let Surface::Land { terrain, .. } = data.cells[neighbour] {
+                shore = true;
+                cliff |= terrain_order
+                    .get(usize::from(terrain))
+                    .is_some_and(|t| t == "mountain");
+            }
+        }
+        if shore {
+            counts[owner].shore = counts[owner].shore.checked_add(1).ok_or("shore overflow")?;
+        }
+        if cliff {
+            counts[owner].cliff = counts[owner].cliff.checked_add(1).ok_or("cliff overflow")?;
+        }
+    }
+    let mut component = vec![usize::MAX; data.cells.len()];
+    let mut islands = Vec::new();
+    for start in 0..data.cells.len() {
+        if component[start] != usize::MAX || !matches!(data.cells[start], Surface::Land { .. }) {
+            continue;
+        }
+        let id = islands.len();
+        let mut queue = VecDeque::from([start]);
+        component[start] = id;
+        let mut size = 0_u64;
+        let mut touches_sea = false;
+        while let Some(at) = queue.pop_front() {
+            size += 1;
+            for neighbour in neighbours(at).into_iter().flatten() {
+                match data.cells[neighbour] {
+                    Surface::Sea { .. } => touches_sea = true,
+                    Surface::Land { .. } if component[neighbour] == usize::MAX => {
+                        component[neighbour] = id;
+                        queue.push_back(neighbour);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        islands.push(size <= 400 && touches_sea);
+    }
+    for (place, location) in scenario.locations.iter().enumerate() {
+        let Cell { x, y } = location.cell;
+        if let Some(at) = index(i64::from(x), i64::from(y)) {
+            counts[place].marine_island = islands.get(component[at]).copied().unwrap_or(false);
+        }
+    }
+    if let Some(network) = &scenario.map.river_network {
+        for stretch in &network.stretches {
+            for pair in stretch.points.windows(2) {
+                let (x0, y0) = (i64::from(pair[0].x), i64::from(pair[0].y));
+                let (x1, y1) = (i64::from(pair[1].x), i64::from(pair[1].y));
+                let (dx, dy) = (x1 - x0, y1 - y0);
+                let (mut x, mut y) = (x0.div_euclid(FIXED_PER_CELL), y0.div_euclid(FIXED_PER_CELL));
+                let (end_x, end_y) = (x1.div_euclid(FIXED_PER_CELL), y1.div_euclid(FIXED_PER_CELL));
+                let (sx, sy) = (dx.signum(), dy.signum());
+                loop {
+                    if let Some(owner) = index(x, y).and_then(|i| scenario.catchment_owners[i]) {
+                        counts[owner].river = true;
+                    }
+                    if x == end_x && y == end_y {
+                        break;
+                    }
+                    let next_x = if sx > 0 {
+                        (x + 1) * FIXED_PER_CELL - x0
+                    } else {
+                        x0 - x * FIXED_PER_CELL
+                    };
+                    let next_y = if sy > 0 {
+                        (y + 1) * FIXED_PER_CELL - y0
+                    } else {
+                        y0 - y * FIXED_PER_CELL
+                    };
+                    if x == end_x {
+                        y += sy;
+                    } else if y == end_y {
+                        x += sx;
+                    } else {
+                        let a = i128::from(next_x) * i128::from(dy.abs());
+                        let b = i128::from(next_y) * i128::from(dx.abs());
+                        if a <= b {
+                            x += sx;
+                        }
+                        if b <= a {
+                            y += sy;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The shared economy rules of `asset_root`, or `None` for assets that predate M9 (no `game/economy.toml`), which have no
@@ -231,6 +371,75 @@ mod tests {
     use std::collections::BTreeMap;
     use std::path::PathBuf;
 
+    #[test]
+    fn map_water_counts_river_crossings_and_marine_islands() {
+        let mut scenario = ck_map::fixture::location_scenario();
+        scenario.locations.truncate(1);
+        let crop = scenario.map.data.crop;
+        let width = crop.width as usize;
+        let index = |x: usize, y: usize| y * width + x;
+        scenario.locations[0].cell = ck_map::Cell {
+            x: crop.origin.x + 4,
+            y: crop.origin.y + 4,
+        };
+        scenario.map.data.cells.fill(Surface::Lake);
+        scenario.map.data.glacier.fill(false);
+        scenario.catchment_owners.fill(None);
+        scenario.catchment_owners[index(4, 4)] = Some(0);
+        scenario.map.data.cells[index(4, 4)] = Surface::Land {
+            terrain: 0,
+            usable: true,
+        };
+        scenario.map.river_network = None;
+        let terrain = vec!["pasture".to_owned(), "mountain".to_owned()];
+        let lake_island = land_counts(&scenario, &terrain).unwrap();
+        assert!(!lake_island[0].marine_island);
+        assert!(!lake_island[0].river);
+        scenario.catchment_owners[index(4, 3)] = Some(0);
+        let lake = land_counts(&scenario, &terrain).unwrap();
+        assert_eq!(lake[0].lake, 1);
+        assert!(ck_economy::water_access(&lake[0], "river_fishing"));
+        scenario.map.data.cells[index(4, 3)] = Surface::Sea { depth: 0 };
+        let island = land_counts(&scenario, &terrain).unwrap();
+        assert!(island[0].marine_island);
+        assert_eq!(island[0].shore, 1);
+        assert!(ck_economy::water_access(&island[0], "seabird_fowling"));
+        let mut network = ck_map::fixture::location_scenario()
+            .map
+            .river_network
+            .unwrap();
+        network.stretches.truncate(1);
+        let point = |x: i32, y: i32| ck_map::FixedPoint {
+            x: (crop.origin.x + x) * 32768 + 16384,
+            y: (crop.origin.y + y) * 32768 + 16384,
+        };
+        network.stretches[0].points = vec![point(1, 4), point(7, 4)];
+        scenario.map.river_network = Some(network);
+        assert!(land_counts(&scenario, &terrain).unwrap()[0].river);
+        scenario.map.river_network.as_mut().unwrap().stretches[0].points =
+            vec![point(1, 6), point(7, 6)];
+        assert!(!land_counts(&scenario, &terrain).unwrap()[0].river);
+
+        scenario.map.river_network = None;
+        scenario.map.data.crop.width = 25;
+        scenario.map.data.crop.height = 20;
+        scenario.map.data.cells = vec![
+            Surface::Land {
+                terrain: 0,
+                usable: true
+            };
+            500
+        ];
+        scenario.map.data.cells[0] = Surface::Sea { depth: 0 };
+        scenario.map.data.fertility = vec![1000; 500];
+        scenario.map.data.glacier = vec![false; 500];
+        scenario.catchment_owners = vec![Some(0); 500];
+        let mainland = land_counts(&scenario, &terrain).unwrap();
+        assert_eq!(mainland[0].cliff, 0);
+        assert!(!mainland[0].marine_island);
+        assert!(!ck_economy::water_access(&mainland[0], "seabird_fowling"));
+    }
+
     fn ireland_assets() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets")
     }
@@ -250,7 +459,8 @@ mod tests {
                     .unwrap();
                 for (method, levels) in kind.methods.iter().zip(&building.method_levels) {
                     assert!(
-                        method.resource != "sea" || *levels == 0,
+                        !["sea_fishing", "shore_gathering"].contains(&method.id.as_str())
+                            || *levels == 0,
                         "{}: {} starts with {levels} levels of the sea method {}",
                         place.id,
                         building.kind,
@@ -302,7 +512,13 @@ mod tests {
         eprintln!(
             "fuel start: wood={wood_places} turf={turf_places} neither_started={neither_places} cannot_cut={cannot_cut}"
         );
+        let mut water_levels = 0;
         for place in &state.places {
+            let location_index = scenario
+                .locations
+                .iter()
+                .position(|location| location.id == place.id)
+                .unwrap();
             for building in &place.buildings {
                 if building.kind == "storehouse" {
                     continue;
@@ -320,6 +536,24 @@ mod tests {
                     building.kind
                 );
                 for (method, count) in definition.methods.iter().zip(&building.method_levels) {
+                    if *count > 0 {
+                        assert!(
+                            ck_economy::water_access(&counts[location_index], &method.id),
+                            "{}: {}",
+                            place.id,
+                            method.id
+                        );
+                        if [
+                            "sea_fishing",
+                            "river_fishing",
+                            "shore_gathering",
+                            "seabird_fowling",
+                        ]
+                        .contains(&method.id.as_str())
+                        {
+                            water_levels += *count;
+                        }
+                    }
                     if ["forest", "bog"].contains(&method.resource.as_str()) {
                         fuel_levels += *count;
                     }
@@ -327,6 +561,7 @@ mod tests {
             }
         }
         assert!(fuel_levels > 0);
+        assert!(water_levels > 0);
     }
 
     #[test]
@@ -385,7 +620,7 @@ mod tests {
         let fish = rules
             .goods
             .iter()
-            .position(|good| good.id == "fish")
+            .position(|good| good.id == "white_fish")
             .unwrap();
         let inland = scenario
             .locations
@@ -410,7 +645,7 @@ mod tests {
                     shares.values().map(|share| u32::from(*share)).sum::<u32>(),
                     1000
                 );
-                let share = u128::from(shares.get("fish").copied().unwrap_or(0));
+                let share = u128::from(shares.get("white_fish").copied().unwrap_or(0));
                 let people = u128::from(pop.workers + pop.dependents);
                 let target = (share * people * 100 * 240).div_ceil(1000 * hunger);
                 let account: u128 = place
@@ -496,7 +731,9 @@ mod tests {
                     fertility_pm: BTreeMap::from([("pasture".to_owned(), 600)]),
                     fertile_cells: 1,
                     fertile_cells_by_terrain: BTreeMap::from([("pasture".to_owned(), 1)]),
-                    sea: 1
+                    sea: 1,
+                    lake: 1,
+                    ..Default::default()
                 },
                 LandCounts {
                     land_cells: BTreeMap::from([("forest".to_owned(), 1)]),
@@ -504,6 +741,7 @@ mod tests {
                     fertile_cells: 1,
                     fertile_cells_by_terrain: BTreeMap::from([("forest".to_owned(), 1)]),
                     sea: 0,
+                    ..Default::default()
                 },
             ]
         );
@@ -548,9 +786,10 @@ mod tests {
                             .or_default() += 1;
                     }
                 }
-                Surface::Lake => {}
+                Surface::Lake => expected[*owner].lake += 1,
             }
         }
+        add_water_access(&scenario, &rules.terrain_order, &mut expected).unwrap();
         assert_eq!(
             counts, expected,
             "owned glaciers and lakes are excluded from land and fertility"

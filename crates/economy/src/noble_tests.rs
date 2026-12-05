@@ -69,7 +69,7 @@ fn the_noble_pop_type_loads_at_exactly_the_approved_values() {
             ("mutton".to_owned(), 50),
             ("peas_beans".to_owned(), 40),
             ("vegetables".to_owned(), 40),
-            ("fish".to_owned(), 50),
+            ("white_fish".to_owned(), 50),
         ])
     );
     assert_eq!(
@@ -97,7 +97,7 @@ fn the_noble_pop_type_loads_at_exactly_the_approved_values() {
 fn the_demesne_loads_crop_and_animal_methods_at_the_approved_values() {
     let rules = rules();
     let demesne = building(&rules, "demesne");
-    assert_eq!(ordinary_places_per_level(demesne), 6);
+    assert_eq!(ordinary_places_per_level(demesne), 4);
     assert_eq!(demesne.land_per_level, 2);
     assert_eq!(demesne.methods[0].jobs[0].id, "steward");
     assert_eq!(demesne.penalty_pm, 500);
@@ -106,7 +106,7 @@ fn the_demesne_loads_crop_and_animal_methods_at_the_approved_values() {
     assert_eq!(rules.footprint_m2_per_unit["demesne"], 800);
     assert_eq!(rules.housing_milli_per_unit["demesne"], 7400);
     assert_eq!(rules.housing_class["demesne"], "basic");
-    assert_eq!(demesne.methods.len(), 8);
+    assert_eq!(demesne.methods.len(), 16);
     let method = &demesne.methods[0];
     assert_eq!(method.id, "demesne_farming");
     assert_eq!(method.resource, "usable_land");
@@ -119,9 +119,6 @@ fn the_demesne_loads_crop_and_animal_methods_at_the_approved_values() {
                 ("barley", 80),
                 ("peas_beans", 6),
                 ("vegetables", 20),
-                ("ale", 300),
-                ("honey", 30),
-                ("mead", 60),
                 ("apples", 20),
             ]
             .map(|(id, units)| (id.to_owned(), units))
@@ -131,14 +128,11 @@ fn the_demesne_loads_crop_and_animal_methods_at_the_approved_values() {
         method.score_share_pm,
         BTreeMap::from(
             [
-                ("oats", 525),
-                ("barley", 110),
-                ("peas_beans", 20),
-                ("vegetables", 30),
-                ("ale", 150),
-                ("honey", 40),
-                ("mead", 100),
-                ("apples", 25),
+                ("oats", 700),
+                ("barley", 180),
+                ("peas_beans", 40),
+                ("vegetables", 40),
+                ("apples", 40),
             ]
             .map(|(id, share)| (id.to_owned(), share))
         )
@@ -150,7 +144,7 @@ fn the_demesne_loads_crop_and_animal_methods_at_the_approved_values() {
             .iter()
             .map(|job| u64::from(job.places))
             .sum::<u64>(),
-        11
+        6
     );
     assert_eq!(building(&rules, "monastery").penalty_pm, 500);
     assert_eq!(building(&rules, "monastery").labour_share_pm, 400);
@@ -182,6 +176,7 @@ fn pasture(cells: u32, fertility_each: u64) -> LandCounts {
         fertile_cells: cells,
         fertile_cells_by_terrain: BTreeMap::from([("pasture".to_owned(), cells)]),
         sea: 0,
+        ..Default::default()
     }
 }
 
@@ -365,37 +360,13 @@ fn a_noble_house_starts_with_its_pop_a_demesne_and_labourers_on_the_demesne_leve
 }
 
 #[test]
-fn the_demesne_takes_land_before_the_monastery_and_the_peasant_farm() {
+fn the_demesne_takes_land_before_the_monastery_and_the_farm() {
     let mut rules = rules();
-    // Only one crop level fits. Every estate requests one and has no alternative use for the ground.
-    for kind in ["demesne", "monastery", "farm"] {
-        let estate = rules.buildings.iter_mut().find(|b| b.id == kind).unwrap();
-        estate.methods.retain(|method| method.grows);
+    // Isolate the land budget: enclosure methods need no field or water access.
+    for building in &mut rules.buildings {
+        building.methods.retain(|method| method.resource != "none");
     }
-    let data = start_data(Some(house("ulaid", 40, 1)), 10, 1, 1);
-    for (cells, expected) in [(4, [0, 1, 0]), (8, [1, 1, 0])] {
-        let (state, _) = start(&rules, &data, pasture(cells, 500)).unwrap();
-        let buildings = &state.places[0].buildings;
-        let picks: Vec<_> = buildings
-            .iter()
-            .map(|b| (b.kind.as_str(), b.levels))
-            .collect();
-        // Building slots are stable even though the demesne claims its ground first.
-        assert_eq!(
-            picks,
-            [
-                ("monastery", expected[0]),
-                ("demesne", expected[1]),
-                ("farm", expected[2])
-            ]
-        );
-    }
-}
-
-#[test]
-fn scarce_land_cuts_are_reported_in_noble_monastic_then_peasant_order() {
-    let rules = rules();
-    // Three crop levels would fit. With herding and processing enabled the demesne mixes methods.
+    // Three crop levels fit: the demesne takes two, then the monastery takes one.
     let data = start_data(Some(house("ulaid", 40, 2)), 10, 1, 4);
     let (state, report) = start(&rules, &data, pasture(12, 500)).unwrap();
     let place = &state.places[0];
@@ -406,15 +377,17 @@ fn scarce_land_cuts_are_reported_in_noble_monastic_then_peasant_order() {
             .find(|item| item.kind == kind)
             .map(|item| item.levels)
     };
-    assert_eq!(levels("monastery"), Some(0));
-    assert_eq!(levels("demesne"), Some(5));
+    assert_eq!(levels("monastery"), Some(1));
+    assert_eq!(levels("demesne"), Some(2));
     assert_eq!(levels("farm"), Some(0));
     assert_eq!(
         report,
         [
-            "fort demesne: cut units 10 -> 9 (no method has enough land or sea)",
-            "fort monastery: cut units 5 -> 0 (no method has enough land or sea)",
+            "fort demesne: cut units 10 -> 6 (a method has room, but none serves food or an unmet need)",
+            "fort monastery: brewing companion not placed: no unit left",
             "fort farm: cut units 20 -> 0 (no method has enough land or sea)",
+            "fort: building 0 (monastery) job prior: 1 vacancies",
+            "fort: building 0 (monastery) job field_hands: 5 vacancies",
         ]
     );
     assert_eq!(
@@ -429,7 +402,11 @@ fn scarce_land_cuts_are_reported_in_noble_monastic_then_peasant_order() {
 
 #[test]
 fn a_demesne_cut_to_the_land_adds_fewer_labourers_and_reports_the_cut() {
-    let rules = rules();
+    let mut rules = rules();
+    // Isolate the land budget: enclosure methods need no field or water access.
+    for building in &mut rules.buildings {
+        building.methods.retain(|method| method.resource != "none");
+    }
     let data = start_data(Some(house("ulaid", 60, 3)), 0, 0, 0);
     // 4500 of fertility is two levels' worth at 2000 each, so the third authored level is cut.
     let (state, report) = start(&rules, &data, pasture(9, 500)).unwrap();
@@ -437,6 +414,7 @@ fn a_demesne_cut_to_the_land_adds_fewer_labourers_and_reports_the_cut() {
         report,
         [
             "fort demesne: cut units 15 -> 6 (no method has enough land or sea)",
+            "fort: building 0 (demesne) job field_hands: 1 vacancies",
             "fort: building 0 (demesne) job herder: 1 vacancies"
         ]
     );
@@ -453,7 +431,7 @@ fn a_demesne_cut_to_the_land_adds_fewer_labourers_and_reports_the_cut() {
     assert_eq!(
         place.buildings[building_index(place, "demesne")].employment[kind_index(place, "labourer")]
             .workers
-            + 1,
+            + 2,
         workers
     );
     assert_eq!(
@@ -681,9 +659,9 @@ fn the_start_household_joins_the_places_existing_labourer_pop_as_one_cohort() {
         report,
         [
             "fort demesne: sheep without shearers: no unit left",
+            "fort monastery: brewing companion not placed: no unit left",
             "fort: building 0 (monastery) job prior: 1 vacancies",
-            "fort: building 0 (monastery) job monks: 5 vacancies",
-            "fort: building 0 (monastery) job field_hands: 3 vacancies"
+            "fort: building 0 (monastery) job field_hands: 4 vacancies"
         ]
     );
     let place = &state.places[0];
@@ -716,7 +694,7 @@ fn the_start_household_joins_the_places_existing_labourer_pop_as_one_cohort() {
         "exactly the demesne's positions"
     );
     assert_eq!(
-        monastery.employment[index].workers, 2,
+        monastery.employment[index].workers, 1,
         "the monastery' eligible labourer positions"
     );
 }
@@ -1242,6 +1220,7 @@ fn place_of(
         dh_month_days: vec![31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31],
         dh_month_now: 0,
         dh_days_now: 0,
+        waters: PlaceWaters::default(),
         last_market_orders: None,
         counters: CounterBuckets::for_place(goods),
         trade: PlaceTrade::default(),
@@ -1898,6 +1877,7 @@ fn the_rent_counters_roll_with_the_existing_counters_on_the_first_and_are_saved(
 
     // They are saved with the flag, byte for byte.
     let state = EconomyState {
+        waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
         places: vec![place.clone()],
@@ -2080,6 +2060,7 @@ fn the_live_housing_read_keeps_the_months_priority_until_the_next_first_and_surv
     place.buildings[0].method_levels[0] = 1;
     place.buildings[0].level_records = vec![tests::level(0, 0, Some("pasture"), 13)];
     let mut state = EconomyState {
+        waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
         places: vec![place],

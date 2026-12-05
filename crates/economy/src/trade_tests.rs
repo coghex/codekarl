@@ -77,6 +77,7 @@ fn hours(date: Date) -> u64 {
 
 fn state_of(place: PlaceState) -> EconomyState {
     EconomyState {
+        waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
         places: vec![place],
@@ -1917,7 +1918,23 @@ fn daily_sick_work_combines_conditions_and_reduces_payday_days() {
 
 #[test]
 fn heavy_work_uses_pooled_sex_rates_and_excludes_held_hands() {
-    let rules = demography_fixture_rules();
+    let mut rules = demography_fixture_rules();
+    let fowling = fixtures::shipped()
+        .buildings
+        .iter()
+        .find(|b| b.id == "farm")
+        .unwrap()
+        .methods
+        .iter()
+        .find(|m| m.id == "seabird_fowling")
+        .unwrap()
+        .clone();
+    rules
+        .buildings
+        .iter_mut()
+        .find(|b| b.id == "farm")
+        .unwrap()
+        .methods[1] = fowling;
     let mut place = place(&rules, 1);
     let building = add_building(&rules, &mut place, "farm", 4);
     place.buildings[building].method_levels = vec![1, 3, 0, 0];
@@ -5415,7 +5432,7 @@ fn staged_assets_floor_each_share_and_last_originals_take_only_the_remainder() {
     place.pops[0].clothing_state.balance_tenths = 5;
     place.pops[1].clothing_state.balance_tenths = 0;
     place.pops[2].clothing_state.balance_tenths = 0;
-    let fish = good(&rules, "fish");
+    let fish = good(&rules, "white_fish");
     let house = add_building(&rules, &mut place, "storehouse", 1);
     let mut accounts = empty_storehouse_accounts(&rules, 3);
     accounts.pops[0][fish] = 5;
@@ -6134,9 +6151,19 @@ fn chosen_movement_creates_a_local_destination_and_settles_it() {
     place.pops[0].condition_states =
         Some(conditions::ConditionStates::new(vec!["pku_mark".into()], memberships).unwrap());
     let destination = add_building(&rules, &mut place, "demesne", 1);
-    place.buildings[destination].method_levels = vec![1];
+    place.buildings[destination].method_levels = vec![
+        0;
+        rules
+            .buildings
+            .iter()
+            .find(|item| item.id == "demesne")
+            .unwrap()
+            .methods
+            .len()
+    ];
+    place.buildings[destination].method_levels[0] = 1;
     let definition = rules.buildings.iter().find(|b| b.id == "demesne").unwrap();
-    let pool = building_job_pools(definition, &[1])
+    let pool = building_job_pools(definition, &place.buildings[destination].method_levels)
         .unwrap()
         .into_iter()
         .find(|p| p.job.id == "field_hands")
@@ -6442,7 +6469,17 @@ fn monthly_fill_recruits_a_nearby_adult_and_settles_the_new_pop() {
     let mut destination = place(&rules, 0);
     destination.id = "destination".into();
     let building = add_building(&rules, &mut destination, "demesne", 1);
-    destination.buildings[building].method_levels = vec![1];
+    destination.buildings[building].method_levels = vec![
+        0;
+        rules
+            .buildings
+            .iter()
+            .find(|item| item.id == "demesne")
+            .unwrap()
+            .methods
+            .len()
+    ];
+    destination.buildings[building].method_levels[0] = 1;
     destination.buildings[building]
         .wage_offers
         .insert("field_hands".into(), 100_000);
@@ -6518,7 +6555,17 @@ fn ck456_monastery_hires_a_man_when_a_christian_source_has_leave() {
     let mut destination = place(&rules, 0);
     destination.id = "monastery".into();
     let building = add_building(&rules, &mut destination, "monastery", 1);
-    destination.buildings[building].method_levels = vec![1, 0];
+    destination.buildings[building].method_levels = vec![
+        0;
+        rules
+            .buildings
+            .iter()
+            .find(|item| item.id == "monastery")
+            .unwrap()
+            .methods
+            .len()
+    ];
+    destination.buildings[building].method_levels[0] = 1;
     for job in ["prior", "monks"] {
         destination.buildings[building]
             .wage_offers
@@ -6598,7 +6645,17 @@ fn ck486_small_source_refills_monastery_after_reload() {
     let mut destination = place(&rules, 0);
     destination.id = "monastery".into();
     let building = add_building(&rules, &mut destination, "monastery", 1);
-    destination.buildings[building].method_levels = vec![1, 0];
+    let methods = &rules
+        .buildings
+        .iter()
+        .find(|item| item.id == "monastery")
+        .unwrap()
+        .methods;
+    destination.buildings[building].method_levels = vec![0; methods.len()];
+    destination.buildings[building].method_levels[methods
+        .iter()
+        .position(|method| method.id == "monastic_farming")
+        .unwrap()] = 1;
     for job in ["prior", "monks"] {
         destination.buildings[building]
             .wage_offers
@@ -6678,7 +6735,17 @@ fn ck486_one_primary_budget_is_shared_and_does_not_charge_the_child() {
         let mut place = place(&rules, 0);
         place.id = name.into();
         let building = add_building(&rules, &mut place, "demesne", 1);
-        place.buildings[building].method_levels = vec![1];
+        let methods = &rules
+            .buildings
+            .iter()
+            .find(|item| item.id == "demesne")
+            .unwrap()
+            .methods;
+        place.buildings[building].method_levels = vec![0; methods.len()];
+        place.buildings[building].method_levels[methods
+            .iter()
+            .position(|method| method.id == "demesne_farming")
+            .unwrap()] = 1;
         place.buildings[building]
             .wage_offers
             .insert("field_hands".into(), 100_000);
@@ -7456,7 +7523,10 @@ fn full_milkers_budget_stays_zero_when_a_fallback_man_quits_in_pass_two() {
         .iter_mut()
         .find(|item| item.id == "demesne")
         .unwrap()
-        .methods[0]
+        .methods
+        .iter_mut()
+        .find(|method| method.id == "brewing")
+        .unwrap()
         .jobs
         .iter_mut()
         .find(|job| job.id == "brewer")
@@ -7479,7 +7549,7 @@ fn full_milkers_budget_stays_zero_when_a_fallback_man_quits_in_pass_two() {
         .iter()
         .find(|item| item.id == "demesne")
         .unwrap();
-    for method in ["demesne_farming", "milking"] {
+    for method in ["brewing", "milking"] {
         let index = def
             .methods
             .iter()

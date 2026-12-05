@@ -2099,7 +2099,7 @@ mod tests {
         let rules = crate::fixtures::rules();
         let mut prices = vec![u64::MAX; rules.goods.len()];
         let oats = crate::fixtures::good(&rules, "oats");
-        let fish = crate::fixtures::good(&rules, "fish");
+        let fish = crate::fixtures::good(&rules, "white_fish");
         prices[oats] = 406;
         prices[fish] = 132;
         assert_eq!(
@@ -2119,7 +2119,11 @@ mod tests {
             (oats.kcal, oats.protein_g, oats.iron_mg, oats.calcium_mg),
             (40_600, 1_250, 490, 5_600)
         );
-        let fish = rules.goods.iter().find(|good| good.id == "fish").unwrap();
+        let fish = rules
+            .goods
+            .iter()
+            .find(|good| good.id == "white_fish")
+            .unwrap();
         assert_eq!((fish.kcal, fish.iodine_ug), (1_320, 1_350));
         let meal = meal_nutrients(&[(fish, integer(660)), (oats, integer(20_300))]).unwrap();
         assert_eq!(meal.protein_g, ratio(1_535, 2));
@@ -2400,7 +2404,7 @@ mod tests {
     fn inbound_cargo_leaves_forecast_when_it_unloads_into_store() {
         let mut rules = crate::fixtures::herd_rules();
         let mut state = crate::expedition_tests::two_places(&mut rules);
-        let fish = crate::fixtures::good(&rules, "fish");
+        let fish = crate::fixtures::good(&rules, "white_fish");
         let made = crate::expedition_tests::hours(crate::expedition_tests::at(10, 5));
         state
             .order_trade(

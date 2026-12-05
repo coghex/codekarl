@@ -19,12 +19,13 @@ fn hunger_rules() -> Rules {
     rules.food_energy.basal_pm = 1000;
     rules.food_energy.basal[1][0] = [0, 999];
     rules.food_energy.nonjob_activity_half_met[1] = 2;
-    let fish = good(&rules, "fish");
+    let fish = good(&rules, "white_fish");
     rules.goods[fish].kcal = 600;
     for kind in ["peasant", "clergy", "labourer", "noble"] {
-        rules
-            .diet_profiles
-            .insert(kind.to_owned(), BTreeMap::from([("fish".to_owned(), 1000)]));
+        rules.diet_profiles.insert(
+            kind.to_owned(),
+            BTreeMap::from([("white_fish".to_owned(), 1000)]),
+        );
         rules.comfort_profiles.insert(
             kind.to_owned(),
             BTreeMap::from([
@@ -157,6 +158,7 @@ fn position(rules: &Rules, place: &PlaceState, pop: usize, id: &str) -> (u128, u
 
 pub(crate) fn exchange(rules: &Rules, place: &mut PlaceState) {
     let mut state = EconomyState {
+        waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
         places: vec![place.clone()],
@@ -205,13 +207,13 @@ fn example_a(starter: usize, ml: u64) -> (Rules, PlaceState) {
     let mut rules = rules();
     let mut place = place(&rules, 2);
     set_price(&rules, &mut place, "oats", 101);
-    set_price(&rules, &mut place, "fish", 30);
+    set_price(&rules, &mut place, "white_fish", 30);
     spare(&rules, &mut place, PEASANT, "oats", 20);
-    want(&rules, &mut place, PEASANT, "fish", 40);
-    spare(&rules, &mut place, CLERGY, "fish", 25);
+    want(&rules, &mut place, PEASANT, "white_fish", 40);
+    spare(&rules, &mut place, CLERGY, "white_fish", 25);
     want(&rules, &mut place, CLERGY, "oats", 6);
     // The other goods sit at their targets, so nothing else is offered or wanted.
-    settle_the_rest(&rules, &mut place, &["oats", "fish"]);
+    settle_the_rest(&rules, &mut place, &["oats", "white_fish"]);
     capacity(&mut rules, &mut place, starter, ml);
     (rules, place)
 }
@@ -221,19 +223,19 @@ fn scarce_fish_is_shared_between_both_buyers() {
     for reverse in [false, true] {
         let mut rules = rules();
         let oats = good(&rules, "oats");
-        let fish = good(&rules, "fish");
+        let fish = good(&rules, "white_fish");
         rules.goods[fish].base_price = rules.goods[oats].base_price;
         let mut place = place(&rules, 3);
         set_price(&rules, &mut place, "oats", 1);
-        set_price(&rules, &mut place, "fish", 1);
+        set_price(&rules, &mut place, "white_fish", 1);
         for buyer in [PEASANT, THIRD] {
             spare(&rules, &mut place, buyer, "oats", 4);
-            want(&rules, &mut place, buyer, "fish", 4);
+            want(&rules, &mut place, buyer, "white_fish", 4);
             capacity(&mut rules, &mut place, buyer, 1_000_000);
         }
-        spare(&rules, &mut place, CLERGY, "fish", 4);
+        spare(&rules, &mut place, CLERGY, "white_fish", 4);
         want(&rules, &mut place, CLERGY, "oats", 4);
-        settle_the_rest(&rules, &mut place, &["oats", "fish"]);
+        settle_the_rest(&rules, &mut place, &["oats", "white_fish"]);
         if reverse {
             place.pops.swap(PEASANT, THIRD);
             for building in &mut place.buildings {
@@ -248,11 +250,11 @@ fn scarce_fish_is_shared_between_both_buyers() {
             }
         }
         let before = total(&rules, &place);
-        let peasants = stock(&rules, &place, PEASANT, "fish");
-        let labourers = stock(&rules, &place, THIRD, "fish");
+        let peasants = stock(&rules, &place, PEASANT, "white_fish");
+        let labourers = stock(&rules, &place, THIRD, "white_fish");
         exchange(&rules, &mut place);
-        assert_eq!(stock(&rules, &place, PEASANT, "fish"), peasants + 2);
-        assert_eq!(stock(&rules, &place, THIRD, "fish"), labourers + 2);
+        assert_eq!(stock(&rules, &place, PEASANT, "white_fish"), peasants + 2);
+        assert_eq!(stock(&rules, &place, THIRD, "white_fish"), labourers + 2);
         assert_eq!(total(&rules, &place), before);
     }
 }
@@ -261,31 +263,31 @@ fn scarce_fish_is_shared_between_both_buyers() {
 fn personal_source_is_followed_by_building_source() {
     let mut rules = rules();
     let base = rules.goods[good(&rules, "oats")].base_price;
-    let other = good(&rules, "fish");
+    let other = good(&rules, "white_fish");
     rules.goods[other].base_price = base;
     let mut place = place(&rules, 2);
     set_price(&rules, &mut place, "oats", 1);
-    set_price(&rules, &mut place, "fish", 1);
+    set_price(&rules, &mut place, "white_fish", 1);
     spare(&rules, &mut place, PEASANT, "oats", 5);
-    want(&rules, &mut place, PEASANT, "fish", 5);
-    spare(&rules, &mut place, CLERGY, "fish", 2);
+    want(&rules, &mut place, PEASANT, "white_fish", 5);
+    spare(&rules, &mut place, CLERGY, "white_fish", 2);
     want(&rules, &mut place, CLERGY, "oats", 5);
-    settle_the_rest(&rules, &mut place, &["oats", "fish"]);
+    settle_the_rest(&rules, &mut place, &["oats", "white_fish"]);
     capacity(&mut rules, &mut place, PEASANT, 1_000_000);
     let building = add_building(&rules, &mut place, "monastery", 1);
     own(&mut place, building, CLERGY, 1);
-    let fish = good(&rules, "fish");
+    let fish = good(&rules, "white_fish");
     let people = place.pops[CLERGY].workers + place.pops[CLERGY].dependents;
     let reserve = food_target_units(&rules, &place.pops[CLERGY].kind, people, fish, 60).unwrap();
     place.buildings[building].stock[fish] = u64::try_from(reserve).unwrap() + 10;
-    spare(&rules, &mut place, CLERGY, "fish", 2);
+    spare(&rules, &mut place, CLERGY, "white_fish", 2);
     let before = total(&rules, &place);
-    let monk_fish = stock(&rules, &place, CLERGY, "fish");
+    let monk_fish = stock(&rules, &place, CLERGY, "white_fish");
     let building_fish = place.buildings[building].stock[fish];
-    let buyer_fish = stock(&rules, &place, PEASANT, "fish");
+    let buyer_fish = stock(&rules, &place, PEASANT, "white_fish");
     exchange(&rules, &mut place);
-    assert_eq!(stock(&rules, &place, PEASANT, "fish"), buyer_fish + 5);
-    assert_eq!(stock(&rules, &place, CLERGY, "fish"), monk_fish - 2);
+    assert_eq!(stock(&rules, &place, PEASANT, "white_fish"), buyer_fish + 5);
+    assert_eq!(stock(&rules, &place, CLERGY, "white_fish"), monk_fish - 2);
     assert_eq!(place.buildings[building].stock[fish], building_fish - 3);
     assert_eq!(total(&rules, &place), before);
 }
@@ -293,23 +295,26 @@ fn personal_source_is_followed_by_building_source() {
 #[test]
 fn building_fish_pays_for_six_oats_at_the_example_prices() {
     let (rules, mut place) = example_a(PEASANT, 10_000_000);
-    spare(&rules, &mut place, CLERGY, "fish", 0);
+    spare(&rules, &mut place, CLERGY, "white_fish", 0);
     let building = add_building(&rules, &mut place, "monastery", 1);
     own(&mut place, building, CLERGY, 1);
-    let fish = good(&rules, "fish");
+    let fish = good(&rules, "white_fish");
     let people = place.pops[CLERGY].workers + place.pops[CLERGY].dependents;
     let reserve = u64::try_from(
         food_target_units(&rules, &place.pops[CLERGY].kind, people, fish, 60).unwrap(),
     )
     .unwrap();
     place.buildings[building].stock[fish] = reserve + 100;
-    spare(&rules, &mut place, CLERGY, "fish", 0);
+    spare(&rules, &mut place, CLERGY, "white_fish", 0);
     let before = total(&rules, &place);
     let monk_oats = stock(&rules, &place, CLERGY, "oats");
-    let buyer_fish = stock(&rules, &place, PEASANT, "fish");
+    let buyer_fish = stock(&rules, &place, PEASANT, "white_fish");
     exchange(&rules, &mut place);
     assert_eq!(stock(&rules, &place, CLERGY, "oats"), monk_oats + 6);
-    assert_eq!(stock(&rules, &place, PEASANT, "fish"), buyer_fish + 20);
+    assert_eq!(
+        stock(&rules, &place, PEASANT, "white_fish"),
+        buyer_fish + 20
+    );
     assert_eq!(place.buildings[building].stock[fish], reserve + 80);
     assert_eq!(total(&rules, &place), before);
 }
@@ -318,18 +323,18 @@ fn building_fish_pays_for_six_oats_at_the_example_prices() {
 fn sharing_case() -> (Rules, PlaceState) {
     let mut rules = rules();
     let oats = good(&rules, "oats");
-    let fish = good(&rules, "fish");
+    let fish = good(&rules, "white_fish");
     rules.goods[fish].base_price = rules.goods[oats].base_price;
     let mut place = place(&rules, 3);
     set_price(&rules, &mut place, "oats", 1);
-    set_price(&rules, &mut place, "fish", 1);
+    set_price(&rules, &mut place, "white_fish", 1);
     for pop in [PEASANT, THIRD] {
         spare(&rules, &mut place, pop, "oats", 4);
-        want(&rules, &mut place, pop, "fish", 4);
+        want(&rules, &mut place, pop, "white_fish", 4);
     }
-    spare(&rules, &mut place, CLERGY, "fish", 4);
+    spare(&rules, &mut place, CLERGY, "white_fish", 4);
     want(&rules, &mut place, CLERGY, "oats", 4);
-    settle_the_rest(&rules, &mut place, &["oats", "fish"]);
+    settle_the_rest(&rules, &mut place, &["oats", "white_fish"]);
     (rules, place)
 }
 
@@ -340,11 +345,11 @@ fn a_buyer_without_payment_gets_no_share() {
     capacity(&mut rules, &mut place, PEASANT, 1_000_000);
     capacity(&mut rules, &mut place, THIRD, 1_000_000);
     let before = total(&rules, &place);
-    let first = stock(&rules, &place, PEASANT, "fish");
-    let third = stock(&rules, &place, THIRD, "fish");
+    let first = stock(&rules, &place, PEASANT, "white_fish");
+    let third = stock(&rules, &place, THIRD, "white_fish");
     exchange(&rules, &mut place);
-    assert_eq!(stock(&rules, &place, PEASANT, "fish"), first + 4);
-    assert_eq!(stock(&rules, &place, THIRD, "fish"), third);
+    assert_eq!(stock(&rules, &place, PEASANT, "white_fish"), first + 4);
+    assert_eq!(stock(&rules, &place, THIRD, "white_fish"), third);
     assert_eq!(total(&rules, &place), before);
 }
 
@@ -357,42 +362,42 @@ fn second_pass_redistributes_only_to_a_buyer_who_used_its_share() {
     let wool = good(&rules, "wool");
     rules.goods[wool].volume_ml = 1;
     let people = place.pops[THIRD].workers + place.pops[THIRD].dependents;
-    let (_, limit) = pop_store_limits(&rules, people, good(&rules, "fish")).unwrap();
+    let (_, limit) = pop_store_limits(&rules, people, good(&rules, "white_fish")).unwrap();
     let used = volume_used(&rules, &place.pops[THIRD].stock, None).unwrap();
-    let fish_volume = u128::from(rules.goods[good(&rules, "fish")].volume_ml);
+    let fish_volume = u128::from(rules.goods[good(&rules, "white_fish")].volume_ml);
     place.pops[THIRD].stock[wool] = u64::try_from(limit - used - fish_volume).unwrap();
     let before = total(&rules, &place);
-    let first = stock(&rules, &place, PEASANT, "fish");
-    let third = stock(&rules, &place, THIRD, "fish");
+    let first = stock(&rules, &place, PEASANT, "white_fish");
+    let third = stock(&rules, &place, THIRD, "white_fish");
     exchange(&rules, &mut place);
-    assert_eq!(stock(&rules, &place, PEASANT, "fish"), first + 3);
-    assert_eq!(stock(&rules, &place, THIRD, "fish"), third + 1);
+    assert_eq!(stock(&rules, &place, PEASANT, "white_fish"), first + 3);
+    assert_eq!(stock(&rules, &place, THIRD, "white_fish"), third + 1);
     assert_eq!(total(&rules, &place), before);
 }
 
 #[test]
 fn second_share_is_capped_at_the_remaining_want_even_with_plenty_left() {
     let (mut rules, mut place) = sharing_case();
-    spare(&rules, &mut place, CLERGY, "fish", 6);
+    spare(&rules, &mut place, CLERGY, "white_fish", 6);
     want(&rules, &mut place, CLERGY, "oats", 6);
-    want(&rules, &mut place, PEASANT, "fish", 2);
+    want(&rules, &mut place, PEASANT, "white_fish", 2);
     spare(&rules, &mut place, PEASANT, "oats", 2);
-    want(&rules, &mut place, THIRD, "fish", 10);
+    want(&rules, &mut place, THIRD, "white_fish", 10);
     spare(&rules, &mut place, THIRD, "oats", 10);
     capacity(&mut rules, &mut place, PEASANT, 1_000_000);
     capacity(&mut rules, &mut place, THIRD, 1_000_000);
     let wool = good(&rules, "wool");
     rules.goods[wool].volume_ml = 1;
     let people = place.pops[THIRD].workers + place.pops[THIRD].dependents;
-    let (_, limit) = pop_store_limits(&rules, people, good(&rules, "fish")).unwrap();
+    let (_, limit) = pop_store_limits(&rules, people, good(&rules, "white_fish")).unwrap();
     let used = volume_used(&rules, &place.pops[THIRD].stock, None).unwrap();
     place.pops[THIRD].stock[wool] = u64::try_from(limit - used).unwrap();
     let before = total(&rules, &place);
-    let first = stock(&rules, &place, PEASANT, "fish");
-    let third = stock(&rules, &place, THIRD, "fish");
+    let first = stock(&rules, &place, PEASANT, "white_fish");
+    let third = stock(&rules, &place, THIRD, "white_fish");
     exchange(&rules, &mut place);
-    assert_eq!(stock(&rules, &place, PEASANT, "fish"), first + 2);
-    assert_eq!(stock(&rules, &place, THIRD, "fish"), third);
+    assert_eq!(stock(&rules, &place, PEASANT, "white_fish"), first + 2);
+    assert_eq!(stock(&rules, &place, THIRD, "white_fish"), third);
     assert_eq!(total(&rules, &place), before);
 }
 
@@ -403,16 +408,16 @@ fn holder_can_deliver_a_second_share_to_a_buyer_without_capacity() {
     let wool = good(&rules, "wool");
     rules.goods[wool].volume_ml = 1;
     let people = place.pops[THIRD].workers + place.pops[THIRD].dependents;
-    let (_, limit) = pop_store_limits(&rules, people, good(&rules, "fish")).unwrap();
+    let (_, limit) = pop_store_limits(&rules, people, good(&rules, "white_fish")).unwrap();
     let used = volume_used(&rules, &place.pops[THIRD].stock, None).unwrap();
-    let fish_volume = u128::from(rules.goods[good(&rules, "fish")].volume_ml);
+    let fish_volume = u128::from(rules.goods[good(&rules, "white_fish")].volume_ml);
     place.pops[THIRD].stock[wool] = u64::try_from(limit - used - fish_volume).unwrap();
     let before = total(&rules, &place);
-    let first = stock(&rules, &place, PEASANT, "fish");
-    let third = stock(&rules, &place, THIRD, "fish");
+    let first = stock(&rules, &place, PEASANT, "white_fish");
+    let third = stock(&rules, &place, THIRD, "white_fish");
     exchange(&rules, &mut place);
-    assert_eq!(stock(&rules, &place, PEASANT, "fish"), first + 3);
-    assert_eq!(stock(&rules, &place, THIRD, "fish"), third + 1);
+    assert_eq!(stock(&rules, &place, PEASANT, "white_fish"), first + 3);
+    assert_eq!(stock(&rules, &place, THIRD, "white_fish"), third + 1);
     assert_eq!(total(&rules, &place), before);
 }
 
@@ -421,11 +426,11 @@ fn holder_spends_its_capacity_for_buyers_without_turns() {
     let (mut rules, mut place) = sharing_case();
     capacity(&mut rules, &mut place, CLERGY, 1_000_000);
     let before = total(&rules, &place);
-    let first = stock(&rules, &place, PEASANT, "fish");
-    let third = stock(&rules, &place, THIRD, "fish");
+    let first = stock(&rules, &place, PEASANT, "white_fish");
+    let third = stock(&rules, &place, THIRD, "white_fish");
     exchange(&rules, &mut place);
-    assert_eq!(stock(&rules, &place, PEASANT, "fish"), first + 2);
-    assert_eq!(stock(&rules, &place, THIRD, "fish"), third + 2);
+    assert_eq!(stock(&rules, &place, PEASANT, "white_fish"), first + 2);
+    assert_eq!(stock(&rules, &place, THIRD, "white_fish"), third + 2);
     assert_eq!(total(&rules, &place), before);
 }
 
@@ -433,16 +438,16 @@ fn holder_spends_its_capacity_for_buyers_without_turns() {
 fn indivisible_fish_goes_to_the_wealthier_buyer() {
     for wealthy in [PEASANT, THIRD] {
         let (mut rules, mut place) = sharing_case();
-        spare(&rules, &mut place, CLERGY, "fish", 1);
+        spare(&rules, &mut place, CLERGY, "white_fish", 1);
         place.pops[wealthy].stock[good(&rules, "wool")] = 1_000;
         capacity(&mut rules, &mut place, PEASANT, 1_000_000);
         capacity(&mut rules, &mut place, THIRD, 1_000_000);
         let before = total(&rules, &place);
-        let fish = [PEASANT, THIRD].map(|p| stock(&rules, &place, p, "fish"));
+        let fish = [PEASANT, THIRD].map(|p| stock(&rules, &place, p, "white_fish"));
         exchange(&rules, &mut place);
         for (index, pop) in [PEASANT, THIRD].into_iter().enumerate() {
             assert_eq!(
-                stock(&rules, &place, pop, "fish"),
+                stock(&rules, &place, pop, "white_fish"),
                 fish[index] + u64::from(pop == wealthy)
             );
         }
@@ -456,7 +461,7 @@ fn communal_stock_is_reserved_for_its_owners() {
     capacity(&mut rules, &mut place, PEASANT, 1_000_000);
     capacity(&mut rules, &mut place, THIRD, 1_000_000);
     let house = storehouse(&rules, &mut place);
-    let fish = good(&rules, "fish");
+    let fish = good(&rules, "white_fish");
     place.buildings[house]
         .storehouse_accounts
         .as_mut()
@@ -468,11 +473,11 @@ fn communal_stock_is_reserved_for_its_owners() {
         4
     );
     let before = total(&rules, &place);
-    let first = stock(&rules, &place, PEASANT, "fish");
-    let third = stock(&rules, &place, THIRD, "fish");
+    let first = stock(&rules, &place, PEASANT, "white_fish");
+    let third = stock(&rules, &place, THIRD, "white_fish");
     exchange(&rules, &mut place);
-    assert_eq!(stock(&rules, &place, PEASANT, "fish"), first + 2);
-    assert_eq!(stock(&rules, &place, THIRD, "fish"), third + 2);
+    assert_eq!(stock(&rules, &place, PEASANT, "white_fish"), first + 2);
+    assert_eq!(stock(&rules, &place, THIRD, "white_fish"), third + 2);
     assert_eq!(place.buildings[house].stock[fish], 4);
     assert_eq!(total(&rules, &place), before);
 }
@@ -481,21 +486,21 @@ fn communal_stock_is_reserved_for_its_owners() {
 fn each_owner_can_only_give_its_part_of_a_building() {
     let mut rules = rules();
     let base = rules.goods[good(&rules, "oats")].base_price;
-    let other = good(&rules, "fish");
+    let other = good(&rules, "white_fish");
     rules.goods[other].base_price = base;
     let mut place = place(&rules, 3);
-    for id in ["oats", "fish"] {
+    for id in ["oats", "white_fish"] {
         set_price(&rules, &mut place, id, 1);
     }
     settle_the_rest(&rules, &mut place, &[]);
     spare(&rules, &mut place, THIRD, "oats", 30);
-    want(&rules, &mut place, THIRD, "fish", 30);
+    want(&rules, &mut place, THIRD, "white_fish", 30);
     want(&rules, &mut place, PEASANT, "oats", 20);
     capacity(&mut rules, &mut place, THIRD, 10_000_000);
     let building = add_building(&rules, &mut place, "farm", 1);
     own(&mut place, building, PEASANT, 2);
     own(&mut place, building, CLERGY, 1);
-    let fish = good(&rules, "fish");
+    let fish = good(&rules, "white_fish");
     let reserve = [PEASANT, CLERGY]
         .into_iter()
         .map(|p| {
@@ -506,12 +511,12 @@ fn each_owner_can_only_give_its_part_of_a_building() {
     place.buildings[building].stock[fish] = u64::try_from(reserve).unwrap() + 30;
     settle_the_rest(&rules, &mut place, &[]);
     spare(&rules, &mut place, THIRD, "oats", 30);
-    want(&rules, &mut place, THIRD, "fish", 30);
+    want(&rules, &mut place, THIRD, "white_fish", 30);
     want(&rules, &mut place, PEASANT, "oats", 20);
     let before = total(&rules, &place);
-    let buyer = stock(&rules, &place, THIRD, "fish");
+    let buyer = stock(&rules, &place, THIRD, "white_fish");
     exchange(&rules, &mut place);
-    assert_eq!(stock(&rules, &place, THIRD, "fish"), buyer + 20);
+    assert_eq!(stock(&rules, &place, THIRD, "white_fish"), buyer + 20);
     assert_eq!(
         place.buildings[building].stock[fish],
         u64::try_from(reserve).unwrap() + 10
@@ -523,21 +528,21 @@ fn each_owner_can_only_give_its_part_of_a_building() {
 fn food_below_the_owners_reserve_has_no_tradable_part() {
     let mut rules = rules();
     let mut place = place(&rules, 2);
-    for id in ["oats", "fish"] {
+    for id in ["oats", "white_fish"] {
         set_price(&rules, &mut place, id, 1);
     }
     settle_the_rest(&rules, &mut place, &[]);
     spare(&rules, &mut place, PEASANT, "oats", 4);
-    want(&rules, &mut place, PEASANT, "fish", 4);
+    want(&rules, &mut place, PEASANT, "white_fish", 4);
     want(&rules, &mut place, CLERGY, "oats", 4);
     capacity(&mut rules, &mut place, PEASANT, 1_000_000);
     let building = add_building(&rules, &mut place, "monastery", 1);
     own(&mut place, building, CLERGY, 1);
-    let fish = good(&rules, "fish");
+    let fish = good(&rules, "white_fish");
     let people = place.pops[CLERGY].workers + place.pops[CLERGY].dependents;
     let reserve = food_target_units(&rules, &place.pops[CLERGY].kind, people, fish, 60).unwrap();
     place.buildings[building].stock[fish] = u64::try_from(reserve - 1).unwrap();
-    spare(&rules, &mut place, CLERGY, "fish", 0);
+    spare(&rules, &mut place, CLERGY, "white_fish", 0);
     let before = goods_everywhere(&place);
     exchange(&rules, &mut place);
     assert_eq!(goods_everywhere(&place), before);
@@ -552,30 +557,30 @@ fn source_pair_is_not_retried_when_payment_reopens_room() {
         pop.dependents = 0;
         pop.cells = population::Population::opening(pop.workers, 0, false);
     }
-    for id in ["oats", "fish", "wool"] {
+    for id in ["oats", "white_fish", "wool"] {
         let index = good(&rules, id);
         rules.goods[index].volume_ml = 1;
     }
     set_price(&rules, &mut place, "oats", 1);
-    set_price(&rules, &mut place, "fish", 1);
+    set_price(&rules, &mut place, "white_fish", 1);
     spare(&rules, &mut place, PEASANT, "oats", 10_000_000);
-    want(&rules, &mut place, PEASANT, "fish", 10_000_000);
-    spare(&rules, &mut place, CLERGY, "fish", 10_000_000);
+    want(&rules, &mut place, PEASANT, "white_fish", 10_000_000);
+    spare(&rules, &mut place, CLERGY, "white_fish", 10_000_000);
     want(&rules, &mut place, CLERGY, "oats", 10_000_000);
-    settle_the_rest(&rules, &mut place, &["oats", "fish"]);
+    settle_the_rest(&rules, &mut place, &["oats", "white_fish"]);
     for pop in [PEASANT, CLERGY] {
         let people = place.pops[pop].workers;
-        let (_, limit) = pop_store_limits(&rules, people, good(&rules, "fish")).unwrap();
+        let (_, limit) = pop_store_limits(&rules, people, good(&rules, "white_fish")).unwrap();
         let used = volume_used(&rules, &place.pops[pop].stock, None).unwrap();
         place.pops[pop].stock[good(&rules, "wool")] = u64::try_from(limit - used - 1).unwrap();
     }
     capacity(&mut rules, &mut place, PEASANT, 20_000_001);
     let before = total(&rules, &place);
     let oats = stock(&rules, &place, PEASANT, "oats");
-    let fish = stock(&rules, &place, PEASANT, "fish");
+    let fish = stock(&rules, &place, PEASANT, "white_fish");
     exchange(&rules, &mut place);
     assert_eq!(stock(&rules, &place, PEASANT, "oats"), oats - 1);
-    assert_eq!(stock(&rules, &place, PEASANT, "fish"), fish + 1);
+    assert_eq!(stock(&rules, &place, PEASANT, "white_fish"), fish + 1);
     assert_eq!(total(&rules, &place), before);
 }
 
@@ -583,17 +588,17 @@ fn source_pair_is_not_retried_when_payment_reopens_room() {
 fn a_storehouse_owner_trades_communal_stock_without_touching_pop_accounts() {
     let mut rules = rules();
     let mut place = place(&rules, 2);
-    for id in ["oats", "fish"] {
+    for id in ["oats", "white_fish"] {
         set_price(&rules, &mut place, id, 1);
     }
     settle_the_rest(&rules, &mut place, &[]);
     spare(&rules, &mut place, PEASANT, "oats", 4);
-    want(&rules, &mut place, PEASANT, "fish", 4);
+    want(&rules, &mut place, PEASANT, "white_fish", 4);
     want(&rules, &mut place, CLERGY, "oats", 4);
     capacity(&mut rules, &mut place, PEASANT, 1_000_000);
     let house = storehouse(&rules, &mut place);
     own(&mut place, house, CLERGY, 1);
-    let fish = good(&rules, "fish");
+    let fish = good(&rules, "white_fish");
     let people = place.pops[CLERGY].workers + place.pops[CLERGY].dependents;
     let reserve = u64::try_from(
         food_target_units(&rules, &place.pops[CLERGY].kind, people, fish, 60).unwrap(),
@@ -632,19 +637,19 @@ fn a_storehouse_owner_trades_communal_stock_without_touching_pop_accounts() {
 fn both_personal_sources_precede_both_communal_parts() {
     let mut rules = rules();
     let mut place = place(&rules, 2);
-    for id in ["oats", "fish"] {
+    for id in ["oats", "white_fish"] {
         set_price(&rules, &mut place, id, 1);
     }
     settle_the_rest(&rules, &mut place, &[]);
     spare(&rules, &mut place, PEASANT, "oats", 1);
-    want(&rules, &mut place, PEASANT, "fish", 1);
-    spare(&rules, &mut place, CLERGY, "fish", 1);
+    want(&rules, &mut place, PEASANT, "white_fish", 1);
+    spare(&rules, &mut place, CLERGY, "white_fish", 1);
     want(&rules, &mut place, CLERGY, "oats", 1);
     capacity(&mut rules, &mut place, PEASANT, 1_000_000);
     let house = storehouse(&rules, &mut place);
     own(&mut place, house, PEASANT, 1);
     own(&mut place, house, CLERGY, 1);
-    for id in ["oats", "fish"] {
+    for id in ["oats", "white_fish"] {
         let good = good(&rules, id);
         place.buildings[house].stock[good] = 100_000;
         place.buildings[house]
@@ -661,16 +666,16 @@ fn both_personal_sources_precede_both_communal_parts() {
         before[PEASANT][good(&rules, "oats")] - 1
     );
     assert_eq!(
-        place.pops[PEASANT].stock[good(&rules, "fish")],
-        before[PEASANT][good(&rules, "fish")] + 1
+        place.pops[PEASANT].stock[good(&rules, "white_fish")],
+        before[PEASANT][good(&rules, "white_fish")] + 1
     );
     assert_eq!(
         place.pops[CLERGY].stock[good(&rules, "oats")],
         before[CLERGY][good(&rules, "oats")] + 1
     );
     assert_eq!(
-        place.pops[CLERGY].stock[good(&rules, "fish")],
-        before[CLERGY][good(&rules, "fish")] - 1
+        place.pops[CLERGY].stock[good(&rules, "white_fish")],
+        before[CLERGY][good(&rules, "white_fish")] - 1
     );
     assert_eq!(&goods_everywhere(&place)[2..], &before[2..]);
     assert_eq!(total(&rules, &place), total_before);
@@ -680,17 +685,17 @@ fn both_personal_sources_precede_both_communal_parts() {
 fn a_receipt_does_not_spill_into_a_storehouse_or_building() {
     let mut rules = rules();
     let mut place = place(&rules, 2);
-    for id in ["oats", "fish"] {
+    for id in ["oats", "white_fish"] {
         set_price(&rules, &mut place, id, 1);
     }
     settle_the_rest(&rules, &mut place, &[]);
     spare(&rules, &mut place, PEASANT, "oats", 2);
-    want(&rules, &mut place, PEASANT, "fish", 2);
+    want(&rules, &mut place, PEASANT, "white_fish", 2);
     want(&rules, &mut place, CLERGY, "oats", 2);
     capacity(&mut rules, &mut place, PEASANT, 1_000_000);
     let house = storehouse(&rules, &mut place);
     own(&mut place, house, CLERGY, 1);
-    let fish = good(&rules, "fish");
+    let fish = good(&rules, "white_fish");
     let oats = good(&rules, "oats");
     let people = place.pops[CLERGY].workers + place.pops[CLERGY].dependents;
     let reserve = u64::try_from(
@@ -720,16 +725,16 @@ fn a_receipt_does_not_spill_into_a_storehouse_or_building() {
 fn second_share_excludes_a_buyer_that_has_run_out_of_payment() {
     let mut rules = rules();
     let oats = good(&rules, "oats");
-    let fish = good(&rules, "fish");
+    let fish = good(&rules, "white_fish");
     rules.goods[fish].base_price = rules.goods[oats].base_price;
     let mut place = place(&rules, 3);
     place.pops.push(place.pops[THIRD].clone());
-    for id in ["oats", "fish"] {
+    for id in ["oats", "white_fish"] {
         set_price(&rules, &mut place, id, 1);
     }
     settle_the_rest(&rules, &mut place, &[]);
     for pop in [PEASANT, THIRD, 3] {
-        want(&rules, &mut place, pop, "fish", 4);
+        want(&rules, &mut place, pop, "white_fish", 4);
         spare(
             &rules,
             &mut place,
@@ -738,20 +743,20 @@ fn second_share_excludes_a_buyer_that_has_run_out_of_payment() {
             if pop == PEASANT { 2 } else { 4 },
         );
     }
-    spare(&rules, &mut place, CLERGY, "fish", 6);
+    spare(&rules, &mut place, CLERGY, "white_fish", 6);
     want(&rules, &mut place, CLERGY, "oats", 6);
     capacity(&mut rules, &mut place, PEASANT, 1_000_000);
     capacity(&mut rules, &mut place, THIRD, 1_000_000);
     let wool = good(&rules, "wool");
     rules.goods[wool].volume_ml = 1;
     let people = place.pops[3].workers + place.pops[3].dependents;
-    let (_, limit) = pop_store_limits(&rules, people, good(&rules, "fish")).unwrap();
+    let (_, limit) = pop_store_limits(&rules, people, good(&rules, "white_fish")).unwrap();
     let used = volume_used(&rules, &place.pops[3].stock, None).unwrap();
     place.pops[3].stock[wool] = u64::try_from(limit - used).unwrap();
     let before = total(&rules, &place);
     let fish: Vec<_> = [PEASANT, THIRD, 3]
         .into_iter()
-        .map(|p| stock(&rules, &place, p, "fish"))
+        .map(|p| stock(&rules, &place, p, "white_fish"))
         .collect();
     exchange(&rules, &mut place);
     for (pop, gained) in [(PEASANT, 2), (THIRD, 4), (3, 0)] {
@@ -762,7 +767,10 @@ fn second_share_excludes_a_buyer_that_has_run_out_of_payment() {
         } else {
             2
         };
-        assert_eq!(stock(&rules, &place, pop, "fish"), fish[index] + gained);
+        assert_eq!(
+            stock(&rules, &place, pop, "white_fish"),
+            fish[index] + gained
+        );
     }
     assert_eq!(total(&rules, &place), before);
 }
@@ -1023,12 +1031,12 @@ fn a_an_ordinary_swap_is_six_bushels_for_twenty_pounds() {
     // The peasants gave 6 bushels and received 20 lb.
     assert_eq!(stock(&rules, &place, PEASANT, "oats"), oats_target + 14);
     assert_eq!(
-        stock(&rules, &place, PEASANT, "fish"),
-        target(&rules, &place, PEASANT, "fish") - 20
+        stock(&rules, &place, PEASANT, "white_fish"),
+        target(&rules, &place, PEASANT, "white_fish") - 20
     );
     assert_eq!(position(&rules, &place, PEASANT, "oats"), (14, 0));
-    assert_eq!(position(&rules, &place, PEASANT, "fish"), (0, 20));
-    assert_eq!(position(&rules, &place, CLERGY, "fish"), (5, 0));
+    assert_eq!(position(&rules, &place, PEASANT, "white_fish"), (0, 20));
+    assert_eq!(position(&rules, &place, CLERGY, "white_fish"), (5, 0));
     assert_eq!(position(&rules, &place, CLERGY, "oats"), (0, 0));
     // The peasants' capacity is down by 6 x 35 + 20 = 230 litres; the monks' by nothing.
     let capacities = market_capacities(&rules, &place).unwrap();
@@ -1165,9 +1173,9 @@ fn a_swap_not_the_peasants_alone_but_the_other_pop_starts_when_it_is_first_in_th
     let (rules, mut place) = example_a(CLERGY, 1_000_000);
     exchange(&rules, &mut place);
     assert_eq!(position(&rules, &place, CLERGY, "oats"), (0, 0));
-    assert_eq!(position(&rules, &place, CLERGY, "fish"), (4, 0));
+    assert_eq!(position(&rules, &place, CLERGY, "white_fish"), (4, 0));
     assert_eq!(position(&rules, &place, PEASANT, "oats"), (14, 0));
-    assert_eq!(position(&rules, &place, PEASANT, "fish"), (0, 19));
+    assert_eq!(position(&rules, &place, PEASANT, "white_fish"), (0, 19));
 }
 
 #[test]
@@ -1193,8 +1201,8 @@ fn the_capacity_case_three_bushels_for_ten_pounds_and_five_litres_left() {
     let (rules, mut place) = example_a(PEASANT, 120_000);
     exchange(&rules, &mut place);
     assert_eq!(position(&rules, &place, PEASANT, "oats"), (17, 0));
-    assert_eq!(position(&rules, &place, PEASANT, "fish"), (0, 30));
-    assert_eq!(position(&rules, &place, CLERGY, "fish"), (15, 0));
+    assert_eq!(position(&rules, &place, PEASANT, "white_fish"), (0, 30));
+    assert_eq!(position(&rules, &place, CLERGY, "white_fish"), (15, 0));
     assert_eq!(position(&rules, &place, CLERGY, "oats"), (0, 3));
 }
 
@@ -1212,7 +1220,7 @@ fn a_swap_never_makes_or_loses_a_unit() {
 
 /// The peasants' store can take `room` more pounds of fish.
 fn narrow_fish_room(rules: &mut Rules, place: &mut PlaceState, room: u64) {
-    let fish = good(rules, "fish");
+    let fish = good(rules, "white_fish");
     let people = place.pops[PEASANT].workers + place.pops[PEASANT].dependents;
     let held = place.pops[PEASANT].stock[fish];
     rules.goods[fish].pop_limit_milli = (held + room) * 1000 / people;
@@ -1227,7 +1235,7 @@ fn a_full_store_takes_nothing_even_of_a_good_that_takes_no_room() {
     // Rule 13: a pop whose store is full or over its volume takes nothing. The fish takes no room (0 ml), the peasants' store is at its
     // volume limit and their fish stock is below the good's limit: the example's swap must not happen.
     let (mut rules, mut place) = example_a(PEASANT, 10_000_000);
-    let (fish, barley) = (good(&rules, "fish"), good(&rules, "barley"));
+    let (fish, barley) = (good(&rules, "white_fish"), good(&rules, "barley"));
     rules.goods[fish].volume_ml = 0;
     let people = place.pops[PEASANT].workers + place.pops[PEASANT].dependents;
     // Barley fills the peasants' store (720 litres a person) to its volume limit: the oats and the fish still have room by their limits.
@@ -1311,7 +1319,7 @@ fn the_room_case_three_bushels_for_ten_pounds() {
     exchange(&rules, &mut place);
     assert_eq!(position(&rules, &place, CLERGY, "oats"), (0, 3));
     assert_eq!(position(&rules, &place, PEASANT, "oats"), (17, 0));
-    assert_eq!(position(&rules, &place, PEASANT, "fish"), (0, 30));
+    assert_eq!(position(&rules, &place, PEASANT, "white_fish"), (0, 30));
 }
 
 #[test]
@@ -1372,17 +1380,17 @@ fn goods_given_leave_the_store_before_the_account() {
     let mut place = place(&rules, 2);
     small(&mut place, 10);
     set_price(&rules, &mut place, "oats", 101);
-    set_price(&rules, &mut place, "fish", 30);
+    set_price(&rules, &mut place, "white_fish", 30);
     let house = storehouse(&rules, &mut place);
     let oats = good(&rules, "oats");
     // The peasants hold their 20 spare bushels as 4 in the store and the rest in the account.
     let goal = target(&rules, &place, PEASANT, "oats");
     place.pops[PEASANT].stock[oats] = 4;
     account(&mut place, house, PEASANT, oats, goal + 16);
-    want(&rules, &mut place, PEASANT, "fish", 40);
-    spare(&rules, &mut place, CLERGY, "fish", 25);
+    want(&rules, &mut place, PEASANT, "white_fish", 40);
+    spare(&rules, &mut place, CLERGY, "white_fish", 25);
     want(&rules, &mut place, CLERGY, "oats", 6);
-    settle_the_rest(&rules, &mut place, &["oats", "fish"]);
+    settle_the_rest(&rules, &mut place, &["oats", "white_fish"]);
     capacity(&mut rules, &mut place, PEASANT, 10_000_000);
     assert_eq!(position(&rules, &place, PEASANT, "oats"), (20, 0));
     exchange(&rules, &mut place);
@@ -1438,24 +1446,24 @@ fn scarce_fish_goes_to_the_wealthier_claimant_before_want_order() {
     for third_has_capacity in [false, true] {
         let mut rules = rules();
         let base = rules.goods[good(&rules, "oats")].base_price;
-        let index = good(&rules, "fish");
+        let index = good(&rules, "white_fish");
         rules.goods[index].base_price = base;
         let index = good(&rules, "barley");
         rules.goods[index].base_price = base;
         let mut place = place(&rules, 3);
         set_price(&rules, &mut place, "oats", 100);
         set_price(&rules, &mut place, "barley", 100);
-        set_price(&rules, &mut place, "fish", 100);
+        set_price(&rules, &mut place, "white_fish", 100);
         let barley = good(&rules, "barley");
         rules.goods[barley].volume_ml = 1;
-        spare(&rules, &mut place, PEASANT, "fish", 1);
+        spare(&rules, &mut place, PEASANT, "white_fish", 1);
         want(&rules, &mut place, PEASANT, "barley", 1);
         want(&rules, &mut place, PEASANT, "oats", 1);
-        want(&rules, &mut place, CLERGY, "fish", 1);
+        want(&rules, &mut place, CLERGY, "white_fish", 1);
         spare(&rules, &mut place, CLERGY, "oats", 1);
-        want(&rules, &mut place, THIRD, "fish", 1);
+        want(&rules, &mut place, THIRD, "white_fish", 1);
         spare(&rules, &mut place, THIRD, "barley", 1);
-        settle_the_rest(&rules, &mut place, &["oats", "barley", "fish"]);
+        settle_the_rest(&rules, &mut place, &["oats", "barley", "white_fish"]);
         // The other payment good is at target for each buyer.
         place.pops[CLERGY].stock[good(&rules, "barley")] = target(&rules, &place, CLERGY, "barley");
         place.pops[THIRD].stock[good(&rules, "oats")] = target(&rules, &place, THIRD, "oats");
@@ -1471,8 +1479,8 @@ fn scarce_fish_goes_to_the_wealthier_claimant_before_want_order() {
         assert!(rank("barley") < rank("oats"));
         exchange(&rules, &mut place);
         // Equal wealth is decided by pop order, so the oats holder receives the fish.
-        assert_eq!(position(&rules, &place, CLERGY, "fish"), (0, 0));
-        assert_eq!(position(&rules, &place, THIRD, "fish"), (0, 1));
+        assert_eq!(position(&rules, &place, CLERGY, "white_fish"), (0, 0));
+        assert_eq!(position(&rules, &place, THIRD, "white_fish"), (0, 1));
         assert_eq!(position(&rules, &place, PEASANT, "oats"), (0, 0));
         assert_eq!(position(&rules, &place, PEASANT, "barley"), (0, 1));
     }
@@ -1503,8 +1511,8 @@ fn wants_go_food_first_then_the_least_bulky_for_its_worth_then_the_goods_order()
     }
     // Within food, the smaller volume for a value unit comes first: honey (350 ml at 120) before fish (1,000 ml at 30) before oats
     // (35,000 ml at 100).
-    assert!(rank("honey") < rank("fish"));
-    assert!(rank("fish") < rank("oats"));
+    assert!(rank("honey") < rank("white_fish"));
+    assert!(rank("white_fish") < rank("oats"));
     // The same price for oats and barley and the same volume: the goods' order.
     let mut level = prices.clone();
     level[good(&rules, "oats")] = 100_000;
@@ -1526,23 +1534,23 @@ fn a_starter_tries_the_partners_in_the_places_order_and_each_try_makes_the_swap(
     // The first pop wants fish, and both others want its oats. The scarce oats are shared even though it tries partners in order.
     let mut rules = rules();
     let base = rules.goods[good(&rules, "oats")].base_price;
-    let index = good(&rules, "fish");
+    let index = good(&rules, "white_fish");
     rules.goods[index].base_price = base;
     let mut place = place(&rules, 3);
     set_price(&rules, &mut place, "oats", 100);
-    set_price(&rules, &mut place, "fish", 100);
+    set_price(&rules, &mut place, "white_fish", 100);
     spare(&rules, &mut place, PEASANT, "oats", 10);
-    want(&rules, &mut place, PEASANT, "fish", 10);
-    spare(&rules, &mut place, CLERGY, "fish", 6);
+    want(&rules, &mut place, PEASANT, "white_fish", 10);
+    spare(&rules, &mut place, CLERGY, "white_fish", 6);
     want(&rules, &mut place, CLERGY, "oats", 6);
-    spare(&rules, &mut place, THIRD, "fish", 6);
+    spare(&rules, &mut place, THIRD, "white_fish", 6);
     want(&rules, &mut place, THIRD, "oats", 6);
-    settle_the_rest(&rules, &mut place, &["oats", "fish"]);
+    settle_the_rest(&rules, &mut place, &["oats", "white_fish"]);
     capacity(&mut rules, &mut place, PEASANT, 10_000_000);
     exchange(&rules, &mut place);
-    assert_eq!(position(&rules, &place, PEASANT, "fish"), (0, 0));
-    assert_eq!(position(&rules, &place, CLERGY, "fish"), (1, 0));
-    assert_eq!(position(&rules, &place, THIRD, "fish"), (1, 0));
+    assert_eq!(position(&rules, &place, PEASANT, "white_fish"), (0, 0));
+    assert_eq!(position(&rules, &place, CLERGY, "white_fish"), (1, 0));
+    assert_eq!(position(&rules, &place, THIRD, "white_fish"), (1, 0));
     assert_eq!(position(&rules, &place, PEASANT, "oats"), (0, 0));
     assert_eq!(position(&rules, &place, CLERGY, "oats"), (0, 1));
     assert_eq!(position(&rules, &place, THIRD, "oats"), (0, 1));
@@ -1564,7 +1572,7 @@ fn hunger_place() -> Hunger {
     rules.goods[wool].stacked_outside = true;
     let mut place = place(&rules, 3);
     small(&mut place, 6);
-    for id in ["fish", "herbs", "beeswax"] {
+    for id in ["white_fish", "herbs", "beeswax"] {
         set_price(&rules, &mut place, id, 10);
     }
     settle_the_rest(&rules, &mut place, &[]);
@@ -1593,7 +1601,7 @@ fn a_pop_with_59_days_in_its_store_and_2_in_its_account_is_not_hungry_and_works_
         mut place,
         house,
     } = hunger_place();
-    let fish = good(&rules, "fish");
+    let fish = good(&rules, "white_fish");
     // The pop being tested is the second; the first has beeswax to spare and wants nothing; the third is the swap's partner.
     place.pops[CLERGY].stock[fish] = days_of_fish(59);
     account(&mut place, house, CLERGY, fish, days_of_fish(2));
@@ -1625,12 +1633,12 @@ fn a_hungry_pop_that_a_first_swap_takes_past_sixty_days_still_leaves_its_comfort
         mut place,
         ..
     } = hunger_place();
-    let fish = good(&rules, "fish");
+    let fish = good(&rules, "white_fish");
     place.pops[CLERGY].stock[fish] = days_of_fish(59);
     spare(&rules, &mut place, CLERGY, "beeswax", 50);
     want(&rules, &mut place, CLERGY, "herbs", 20);
     // The third pop has fish and herbs to spare and wants beeswax: a food swap first, then a comfort swap that is not made.
-    spare(&rules, &mut place, THIRD, "fish", 30);
+    spare(&rules, &mut place, THIRD, "white_fish", 30);
     spare(&rules, &mut place, THIRD, "herbs", 20);
     want(&rules, &mut place, THIRD, "beeswax", 50);
     capacity(&mut rules, &mut place, CLERGY, 10_000_000);
@@ -1650,7 +1658,7 @@ fn the_same_hungry_pop_as_a_partner_receives_a_good_without_a_hunger_value() {
         mut place,
         ..
     } = hunger_place();
-    let fish = good(&rules, "fish");
+    let fish = good(&rules, "white_fish");
     // The peasants, not hungry, start for beeswax; the hungry monks (59 days) want herbs and have beeswax to spare.
     place.pops[CLERGY].stock[fish] = days_of_fish(59);
     spare(&rules, &mut place, CLERGY, "beeswax", 20);
@@ -1668,7 +1676,7 @@ fn opened_kcal_in_the_pantry_counts_toward_the_hunger_threshold() {
     let Hunger {
         rules, mut place, ..
     } = hunger_place();
-    let fish = good(&rules, "fish");
+    let fish = good(&rules, "white_fish");
     place.pops[CLERGY].stock[fish] = 599;
     assert!(swap::trader_view(&rules, &place, CLERGY).unwrap().hungry);
     place.pops[CLERGY].consumption.pantry_kcal[fish] = 300;
@@ -1697,6 +1705,7 @@ fn the_price_step_sees_a_pops_spare_wool_as_a_sell_order() {
     place.pops[PEASANT].stock[wool] = 1;
     place.prices_milli[wool] = 40_000;
     let mut state = EconomyState {
+        waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
         places: vec![place],
@@ -1728,6 +1737,7 @@ fn pasture(cells: u32) -> LandCounts {
         fertile_cells: cells,
         fertile_cells_by_terrain: BTreeMap::from([("pasture".to_owned(), cells)]),
         sea: 0,
+        ..Default::default()
     }
 }
 
@@ -1832,12 +1842,12 @@ fn a_pop_that_swaps_for_food_at_noon_eats_it_the_same_day() {
         place.pops[pop].stock = vec![0; rules.goods.len()];
     }
     spare(&rules, place, nobles, "wool", 100_000);
-    let fish_target = |place: &PlaceState, pop: usize| target(&rules, place, pop, "fish");
+    let fish_target = |place: &PlaceState, pop: usize| target(&rules, place, pop, "white_fish");
     spare(&rules, place, labourers, "beeswax", 6);
     want(&rules, place, nobles, "beeswax", 6);
     let held = fish_target(place, nobles) + 60;
-    place.pops[nobles].stock[good(&rules, "fish")] = held;
-    for id in ["fish", "beeswax"] {
+    place.pops[nobles].stock[good(&rules, "white_fish")] = held;
+    for id in ["white_fish", "beeswax"] {
         set_price(&rules, place, id, 10);
     }
     let day = on(9, 15);
@@ -1848,7 +1858,7 @@ fn a_pop_that_swaps_for_food_at_noon_eats_it_the_same_day() {
     // Without the exchange the labourers have nothing to eat; with it they ate the fish they swapped for that noon.
     assert_eq!(idle_ledger.intake_pm[0][labourers], 0);
     assert!(ledger.intake_pm[0][labourers] > 0);
-    let fish = good(&rules, "fish");
+    let fish = good(&rules, "white_fish");
     assert!(swapped.places[0].pops[nobles].stock[fish] < held);
 }
 
@@ -1874,7 +1884,7 @@ fn goods_paid_on_the_first_are_swapped_that_noon_and_not_before_the_payday() {
         kind_of(&state.places[0], "noble"),
     );
     let oats = good(&rules, "oats");
-    let fish = good(&rules, "fish");
+    let fish = good(&rules, "white_fish");
     // What the demesne's payday gives the labourers in oats.
     let mut paid = state.clone();
     run_monthly_production(&rules, &mut paid, on(9, 1)).unwrap();
@@ -1892,8 +1902,10 @@ fn goods_paid_on_the_first_are_swapped_that_noon_and_not_before_the_payday() {
         }
     }
     place.pops[nobles].stock[oats] = 0;
-    spare(&rules, place, nobles, "fish", 8_000);
-    want(&rules, place, labourers, "fish", 80);
+    spare(&rules, place, nobles, "white_fish", 8_000);
+    place.pops[labourers].stock[fish] = 0;
+    let spare_oats = u64::try_from(position(&rules, place, labourers, "oats").0).unwrap();
+    place.pops[labourers].stock[oats] -= spare_oats;
     // Before the payday the labourers have nothing to give: a swap run then makes none.
     let mut early = state.clone();
     swap::run_daily_swaps(&rules, &mut early).unwrap();
@@ -1910,7 +1922,14 @@ fn goods_paid_on_the_first_are_swapped_that_noon_and_not_before_the_payday() {
         .saturating_sub(idle.places[0].pops[nobles].stock[oats]);
     assert!(payday_want > 0);
     let oats_moved = gained(&day, nobles, oats) - gained(&idle, nobles, oats);
-    assert!(oats_moved > 0 && oats_moved <= i128::from(payday_want));
+    assert!(
+        oats_moved > 0 && oats_moved <= i128::from(payday_want),
+        "pay={pay} wanted={payday_want} oats_moved={oats_moved} labourer_oats={:?} noble_fish={:?} labourer_fish={:?} noble_oats={:?}",
+        position(&rules, &idle.places[0], labourers, "oats"),
+        position(&rules, &idle.places[0], nobles, "white_fish"),
+        position(&rules, &idle.places[0], labourers, "white_fish"),
+        position(&rules, &idle.places[0], nobles, "oats")
+    );
     assert_eq!(
         gained(&idle, labourers, oats) - gained(&day, labourers, oats),
         oats_moved
@@ -1932,6 +1951,7 @@ fn rule_20_the_price_after_the_first_noon_is_the_literal_the_formula_gives_for_t
     place.pops[PEASANT].stock[wool] = 1;
     set_price(&rules, &mut place, "wool", 40);
     let mut state = EconomyState {
+        waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
         places: vec![place],
@@ -1958,26 +1978,26 @@ fn a_short_good_is_shared_across_turns() {
     for (first, second) in [(PEASANT, CLERGY), (CLERGY, PEASANT)] {
         let mut rules = rules();
         let oats = good(&rules, "oats");
-        let fish = good(&rules, "fish");
+        let fish = good(&rules, "white_fish");
         rules.goods[fish].base_price = rules.goods[oats].base_price;
         let mut place = place(&rules, 3);
         set_price(&rules, &mut place, "oats", 100);
-        set_price(&rules, &mut place, "fish", 100);
+        set_price(&rules, &mut place, "white_fish", 100);
         for pop in [PEASANT, CLERGY] {
-            want(&rules, &mut place, pop, "fish", 5);
+            want(&rules, &mut place, pop, "white_fish", 5);
             spare(&rules, &mut place, pop, "oats", 5);
         }
-        spare(&rules, &mut place, THIRD, "fish", 5);
+        spare(&rules, &mut place, THIRD, "white_fish", 5);
         want(&rules, &mut place, THIRD, "oats", 10);
-        settle_the_rest(&rules, &mut place, &["oats", "fish"]);
+        settle_the_rest(&rules, &mut place, &["oats", "white_fish"]);
         capacity(&mut rules, &mut place, first, 10_000_000);
         capacity(&mut rules, &mut place, second, 10_000_000);
         // Both receive their share regardless of which capacity building was added first.
         exchange(&rules, &mut place);
         let earlier = first.min(second);
         let later = first.max(second);
-        assert_eq!(position(&rules, &place, earlier, "fish"), (0, 3));
-        assert_eq!(position(&rules, &place, later, "fish"), (0, 2));
+        assert_eq!(position(&rules, &place, earlier, "white_fish"), (0, 3));
+        assert_eq!(position(&rules, &place, later, "white_fish"), (0, 2));
     }
 }
 
@@ -1996,21 +2016,24 @@ fn a_huge_want_and_spare_with_a_small_allowance_is_one_for_one_at_once() {
         pop.cells = population::Population::opening(pop.workers, 0, false);
     }
     set_price(&rules, &mut place, "oats", 100);
-    set_price(&rules, &mut place, "fish", 100);
+    set_price(&rules, &mut place, "white_fish", 100);
     spare(&rules, &mut place, PEASANT, "oats", 1);
-    want(&rules, &mut place, PEASANT, "fish", 8_000_000_000);
-    spare(&rules, &mut place, CLERGY, "fish", 8_000_000_000);
+    want(&rules, &mut place, PEASANT, "white_fish", 8_000_000_000);
+    spare(&rules, &mut place, CLERGY, "white_fish", 8_000_000_000);
     want(&rules, &mut place, CLERGY, "oats", 1);
-    settle_the_rest(&rules, &mut place, &["oats", "fish"]);
+    settle_the_rest(&rules, &mut place, &["oats", "white_fish"]);
     capacity(&mut rules, &mut place, PEASANT, 50_000);
     exchange(&rules, &mut place);
     assert_eq!(position(&rules, &place, PEASANT, "oats"), (0, 0));
     assert_eq!(
-        position(&rules, &place, PEASANT, "fish"),
+        position(&rules, &place, PEASANT, "white_fish"),
         (0, 7_999_999_999)
     );
     assert_eq!(position(&rules, &place, CLERGY, "oats"), (0, 0));
-    assert_eq!(position(&rules, &place, CLERGY, "fish"), (7_999_999_999, 0));
+    assert_eq!(
+        position(&rules, &place, CLERGY, "white_fish"),
+        (7_999_999_999, 0)
+    );
 }
 
 /// The first pop starts for fish with `litres` of allowance. The second and third each have 6 fish to spare and want 6 bushels (oats
@@ -2018,18 +2041,18 @@ fn a_huge_want_and_spare_with_a_small_allowance_is_one_for_one_at_once() {
 fn two_partners(starter_ml: u64) -> (Rules, PlaceState) {
     let mut rules = rules();
     let base = rules.goods[good(&rules, "oats")].base_price;
-    let other = good(&rules, "fish");
+    let other = good(&rules, "white_fish");
     rules.goods[other].base_price = base;
     let mut place = place(&rules, 3);
     set_price(&rules, &mut place, "oats", 100);
-    set_price(&rules, &mut place, "fish", 100);
+    set_price(&rules, &mut place, "white_fish", 100);
     spare(&rules, &mut place, PEASANT, "oats", 12);
-    want(&rules, &mut place, PEASANT, "fish", 12);
+    want(&rules, &mut place, PEASANT, "white_fish", 12);
     for pop in [CLERGY, THIRD] {
-        spare(&rules, &mut place, pop, "fish", 6);
+        spare(&rules, &mut place, pop, "white_fish", 6);
         want(&rules, &mut place, pop, "oats", 6);
     }
-    settle_the_rest(&rules, &mut place, &["oats", "fish"]);
+    settle_the_rest(&rules, &mut place, &["oats", "white_fish"]);
     capacity(&mut rules, &mut place, PEASANT, starter_ml);
     (rules, place)
 }
@@ -2040,23 +2063,23 @@ fn the_starters_allowance_is_spent_by_both_loads_of_each_swap_and_the_next_partn
     // 216 litres is exactly the first partner's pair; the second partner's otherwise eligible swap finds nothing left.
     let (rules, mut place) = two_partners(216_000);
     exchange(&rules, &mut place);
-    assert_eq!(position(&rules, &place, CLERGY, "fish"), (0, 0));
+    assert_eq!(position(&rules, &place, CLERGY, "white_fish"), (0, 0));
     assert_eq!(position(&rules, &place, CLERGY, "oats"), (0, 0));
-    assert_eq!(position(&rules, &place, THIRD, "fish"), (6, 0));
+    assert_eq!(position(&rules, &place, THIRD, "white_fish"), (6, 0));
     assert_eq!(position(&rules, &place, THIRD, "oats"), (0, 6));
-    assert_eq!(position(&rules, &place, PEASANT, "fish"), (0, 6));
+    assert_eq!(position(&rules, &place, PEASANT, "white_fish"), (0, 6));
     // 288 litres leaves 72: the second pair is cut to the 2 bushels and 2 lb that fit (72), not the 6 and 6.
     let (rules, mut place) = two_partners(288_000);
     exchange(&rules, &mut place);
     assert_eq!(position(&rules, &place, CLERGY, "oats"), (0, 0));
-    assert_eq!(position(&rules, &place, THIRD, "fish"), (4, 0));
+    assert_eq!(position(&rules, &place, THIRD, "white_fish"), (4, 0));
     assert_eq!(position(&rules, &place, THIRD, "oats"), (0, 4));
-    assert_eq!(position(&rules, &place, PEASANT, "fish"), (0, 4));
+    assert_eq!(position(&rules, &place, PEASANT, "white_fish"), (0, 4));
     // Each day's allowance is worked out afresh: the next exchange has another 288 litres.
     exchange(&rules, &mut place);
-    assert_eq!(position(&rules, &place, THIRD, "fish"), (0, 0));
+    assert_eq!(position(&rules, &place, THIRD, "white_fish"), (0, 0));
     assert_eq!(position(&rules, &place, THIRD, "oats"), (0, 0));
-    assert_eq!(position(&rules, &place, PEASANT, "fish"), (0, 0));
+    assert_eq!(position(&rules, &place, PEASANT, "white_fish"), (0, 0));
 }
 
 #[test]
@@ -2065,33 +2088,33 @@ fn a_partner_is_not_charged_and_keeps_its_own_allowance_for_its_own_turn() {
     // in its own turn on a swap of one bushel of barley for one pound of fish (35 + 1).
     let mut rules = rules();
     let base = rules.goods[good(&rules, "oats")].base_price;
-    let index = good(&rules, "fish");
+    let index = good(&rules, "white_fish");
     rules.goods[index].base_price = base;
     let index = good(&rules, "barley");
     rules.goods[index].base_price = base;
     let mut place = place(&rules, 3);
-    for id in ["oats", "barley", "fish"] {
+    for id in ["oats", "barley", "white_fish"] {
         set_price(&rules, &mut place, id, 100);
     }
     spare(&rules, &mut place, PEASANT, "oats", 6);
-    want(&rules, &mut place, PEASANT, "fish", 6);
-    spare(&rules, &mut place, CLERGY, "fish", 7);
+    want(&rules, &mut place, PEASANT, "white_fish", 6);
+    spare(&rules, &mut place, CLERGY, "white_fish", 7);
     want(&rules, &mut place, CLERGY, "oats", 6);
     want(&rules, &mut place, CLERGY, "barley", 1);
     spare(&rules, &mut place, THIRD, "barley", 1);
-    want(&rules, &mut place, THIRD, "fish", 1);
-    settle_the_rest(&rules, &mut place, &["oats", "barley", "fish"]);
+    want(&rules, &mut place, THIRD, "white_fish", 1);
+    settle_the_rest(&rules, &mut place, &["oats", "barley", "white_fish"]);
     place.pops[PEASANT].stock[good(&rules, "barley")] = target(&rules, &place, PEASANT, "barley");
     place.pops[THIRD].stock[good(&rules, "oats")] = target(&rules, &place, THIRD, "oats");
     capacity(&mut rules, &mut place, PEASANT, 216_000);
     capacity(&mut rules, &mut place, CLERGY, 36_000);
     exchange(&rules, &mut place);
-    assert_eq!(position(&rules, &place, PEASANT, "fish"), (0, 0));
+    assert_eq!(position(&rules, &place, PEASANT, "white_fish"), (0, 0));
     assert_eq!(position(&rules, &place, CLERGY, "oats"), (0, 0));
     assert_eq!(position(&rules, &place, CLERGY, "barley"), (0, 0));
-    assert_eq!(position(&rules, &place, THIRD, "fish"), (0, 0));
+    assert_eq!(position(&rules, &place, THIRD, "white_fish"), (0, 0));
     assert_eq!(position(&rules, &place, THIRD, "barley"), (0, 0));
-    assert_eq!(position(&rules, &place, CLERGY, "fish"), (0, 0));
+    assert_eq!(position(&rules, &place, CLERGY, "white_fish"), (0, 0));
 }
 
 // ---------------------------------------------------------------- rule 20: the accepted build's day
@@ -2103,14 +2126,15 @@ fn nothing_to_swap() -> (Rules, EconomyState) {
     let mut rules = rules();
     let mut place = place(&rules, 2);
     spare(&rules, &mut place, PEASANT, "oats", 10);
-    want(&rules, &mut place, PEASANT, "fish", 5);
+    want(&rules, &mut place, PEASANT, "white_fish", 5);
     spare(&rules, &mut place, CLERGY, "oats", 3);
-    want(&rules, &mut place, CLERGY, "fish", 7);
-    settle_the_rest(&rules, &mut place, &["oats", "fish"]);
+    want(&rules, &mut place, CLERGY, "white_fish", 7);
+    settle_the_rest(&rules, &mut place, &["oats", "white_fish"]);
     capacity(&mut rules, &mut place, PEASANT, 10_000_000);
     (
         rules,
         EconomyState {
+            waters: Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
             places: vec![place],
@@ -2166,7 +2190,7 @@ fn a_day_with_no_swap_keeps_the_expected_stocks_and_prices() {
 const ACCEPTED_PEASANTS: [(&str, u64); 6] = [
     ("oats", 4908),
     ("barley", 1470),
-    ("fish", 75321),
+    ("white_fish", 75321),
     ("honey", 72051),
     ("herbs", 11999),
     ("hardwood", 7280),
@@ -2174,7 +2198,7 @@ const ACCEPTED_PEASANTS: [(&str, u64); 6] = [
 const ACCEPTED_CLERGYS: [(&str, u64); 6] = [
     ("oats", 5053),
     ("barley", 1516),
-    ("fish", 77646),
+    ("white_fish", 77646),
     ("honey", 74277),
     ("herbs", 11994),
     ("hardwood", 7280),
@@ -2190,10 +2214,10 @@ const ACCEPTED_PRICES: [(&str, u64); 23] = [
     ("beef", 10_000),
     ("pork", 9_000),
     ("mutton", 8_000),
-    ("fish", 31_500),
-    ("seabirds", 20_000),
+    ("white_fish", 31_500),
+    ("bird_game", 20_000),
     ("ale", 60_000),
-    ("mead", 300_000),
+    ("mead", 450_000),
     ("wine", 600_000),
     ("honey", 120_000),
     ("herbs", 100_000),
@@ -2225,7 +2249,7 @@ fn exchange_promptly(rules: &Rules, place: &mut PlaceState) {
 /// (21 a person, 21,000) when `starter_full`, and the monks' oats store at theirs when not.
 fn full_store(starter_full: bool) -> (Rules, PlaceState) {
     let mut rules = rules();
-    let (oats, fish) = (good(&rules, "oats"), good(&rules, "fish"));
+    let (oats, fish) = (good(&rules, "oats"), good(&rules, "white_fish"));
     rules.goods[oats].volume_ml = 1;
     rules.goods[fish].volume_ml = 1;
     rules.diet_profiles.insert(
@@ -2240,15 +2264,15 @@ fn full_store(starter_full: bool) -> (Rules, PlaceState) {
     place.pops[PEASANT].dependents = 0;
     place.pops[PEASANT].cells = population::Population::opening(1_000, 0, false);
     set_price(&rules, &mut place, "oats", 100);
-    set_price(&rules, &mut place, "fish", 100);
+    set_price(&rules, &mut place, "white_fish", 100);
     spare(&rules, &mut place, PEASANT, "oats", 51_000);
-    want(&rules, &mut place, PEASANT, "fish", 59_000);
+    want(&rules, &mut place, PEASANT, "white_fish", 59_000);
     want(&rules, &mut place, CLERGY, "oats", 51_000);
-    spare(&rules, &mut place, CLERGY, "fish", 51_000);
-    settle_the_rest(&rules, &mut place, &["oats", "fish"]);
+    spare(&rules, &mut place, CLERGY, "white_fish", 51_000);
+    settle_the_rest(&rules, &mut place, &["oats", "white_fish"]);
     capacity(&mut rules, &mut place, PEASANT, 100_000);
     if starter_full {
-        at_its_limit(&mut rules, &place, PEASANT, "fish");
+        at_its_limit(&mut rules, &place, PEASANT, "white_fish");
     } else {
         // The mirror: the monks' oats store is at its limit, so the starter's payment cannot be taken at all.
         at_its_limit(&mut rules, &place, CLERGY, "oats");
@@ -2260,7 +2284,7 @@ fn full_store(starter_full: bool) -> (Rules, PlaceState) {
 fn a_full_store_that_can_take_no_receipt_makes_no_swap_without_staging_pair_by_pair() {
     let (rules, mut place) = full_store(true);
     // The starter's fish store is at its limit and it has no storehouse: nothing it pays with can make room for a receipt.
-    assert_eq!(position(&rules, &place, PEASANT, "fish").1, 59_000);
+    assert_eq!(position(&rules, &place, PEASANT, "white_fish").1, 59_000);
     let before = goods_everywhere(&place);
     exchange_promptly(&rules, &mut place);
     assert_eq!(goods_everywhere(&place), before);
@@ -2282,7 +2306,7 @@ fn a_receipt_that_only_volume_rules_out_is_not_searched_pair_by_pair() {
     let (mut rules, mut place) = full_store(false);
     let (oats, fish, wool) = (
         good(&rules, "oats"),
-        good(&rules, "fish"),
+        good(&rules, "white_fish"),
         good(&rules, "wool"),
     );
     rules.goods[fish].volume_ml = 1000;
@@ -2321,7 +2345,7 @@ fn goods_received_go_into_the_store_and_never_into_an_account() {
     let (mut rules, mut place) = example_a(PEASANT, 10_000_000);
     narrow_fish_room(&mut rules, &mut place, 12);
     let house = storehouse(&rules, &mut place);
-    let fish = good(&rules, "fish");
+    let fish = good(&rules, "white_fish");
     let held = place.pops[PEASANT].stock[fish];
     exchange(&rules, &mut place);
     assert_eq!(place.pops[PEASANT].stock[fish], held + 10);
@@ -2359,11 +2383,11 @@ fn a_full_store_makes_no_swap_though_the_bushels_given_would_free_room() {
         let hungry_before = place.pops[THIRD].stock.clone();
         let (oats, fish) = (
             stock(&rules, &place, PEASANT, "oats"),
-            stock(&rules, &place, PEASANT, "fish"),
+            stock(&rules, &place, PEASANT, "white_fish"),
         );
         exchange(&rules, &mut place);
         assert_eq!(stock(&rules, &place, PEASANT, "oats"), oats - bushels);
-        assert_eq!(stock(&rules, &place, PEASANT, "fish"), fish + pounds);
+        assert_eq!(stock(&rules, &place, PEASANT, "white_fish"), fish + pounds);
         assert_eq!(place.buildings, buildings_before);
         assert_eq!(place.pops[THIRD].stock, hungry_before);
     }
@@ -2558,7 +2582,7 @@ fn fuel_for_oats_moves_whole_loads_and_leaves_hearth_untouched() {
     let oats = good(&rules, "oats");
     let peat = good(&rules, "peat");
     let wood = good(&rules, "hardwood");
-    for id in ["barley", "fish", "honey"] {
+    for id in ["barley", "white_fish", "honey"] {
         spare(&rules, &mut place, PEASANT, id, 0);
         spare(&rules, &mut place, CLERGY, id, 0);
     }
@@ -2608,7 +2632,7 @@ fn fuel_fixture(pops: usize) -> (Rules, PlaceState, u64) {
     }
     capacity(&mut rules, &mut place, PEASANT, 10_000_000);
     for pop in 0..pops {
-        for id in ["oats", "barley", "fish", "honey"] {
+        for id in ["oats", "barley", "white_fish", "honey"] {
             spare(&rules, &mut place, pop, id, 0);
         }
         let target = fuel::fuel_year_target(&rules, &place, &place.pops[pop]).unwrap();
@@ -2675,15 +2699,15 @@ fn a_hungry_starter_seeks_food_even_when_fuel_is_offered() {
     let wool = good(&rules, "wool");
     rules.goods[wool].stacked_outside = true;
     spare(&rules, &mut place, CLERGY, "wool", 1000);
-    let fish = good(&rules, "fish");
+    let fish = good(&rules, "white_fish");
     let peat = good(&rules, "peat");
-    for id in ["oats", "barley", "fish", "honey"] {
+    for id in ["oats", "barley", "white_fish", "honey"] {
         place.pops[PEASANT].stock[good(&rules, id)] = 0;
     }
     // Pay with a comfort good, while holding less than 60 days of food.
     spare(&rules, &mut place, PEASANT, "herbs", 1000);
     want(&rules, &mut place, CLERGY, "herbs", 20);
-    spare(&rules, &mut place, CLERGY, "fish", 30);
+    spare(&rules, &mut place, CLERGY, "white_fish", 30);
     place.pops[PEASANT].consumption.hearth_milli = target - 1_000;
     place.pops[CLERGY].stock[peat] = 3;
     exchange(&rules, &mut place);
@@ -2758,7 +2782,7 @@ fn a_buildings_spare_fuel_is_paid_from_it_into_the_buyers_store() {
     let wood = good(&rules, "hardwood");
     let oats = good(&rules, "oats");
     place.pops[CLERGY].workers = 30;
-    for id in ["barley", "fish", "honey"] {
+    for id in ["barley", "white_fish", "honey"] {
         spare(&rules, &mut place, CLERGY, id, 0);
     }
     let monk_target = fuel::fuel_year_target(&rules, &place, &place.pops[CLERGY]).unwrap();
@@ -2856,6 +2880,7 @@ fn opening_fuel_prices_rank_the_swap_but_moved_prices_value_it() {
     set_price(&rules, &mut place, "peat", 90);
     let before = place.pops[PEASANT].stock[oats];
     let mut state = EconomyState {
+        waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
         places: vec![place],
@@ -2895,6 +2920,7 @@ fn a_month_without_fuel_offers_preserves_the_nonfuel_day() {
             .retain(|tag| tag != "fuel");
     }
     let mut actual = EconomyState {
+        waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
         places: vec![place],
@@ -3000,6 +3026,7 @@ fn the_real_price_step_can_reverse_the_fuel_ranking() {
     place.pops[THIRD].stock[wood] = 1;
     let opening = place.prices_milli.clone();
     let mut state = EconomyState {
+        waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
         places: vec![place],
@@ -3276,6 +3303,7 @@ fn the_want_for_an_animal_is_a_buy_order_that_moves_the_places_price() {
     );
     let base = place.prices_milli[cattle];
     let mut state = EconomyState {
+        waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
         places: vec![place],
@@ -3513,6 +3541,7 @@ fn neighbour_exchange_uses_each_sellers_price_and_does_not_cross_a_chain() {
     capacity(&mut rules, &mut a, 0, 10_000_000);
     let c_before = c.clone();
     let mut state = EconomyState {
+        waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
         places: vec![a, b, c],
@@ -3569,6 +3598,7 @@ fn neighbour_herd_sale_pays_its_building_and_delivers_the_head() {
     capacity(&mut rules, &mut buyer, 0, 100_000_000);
     let before = stock(&rules, &buyer, 0, "oats");
     let mut state = EconomyState {
+        waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
         places: vec![seller, buyer],
@@ -3627,6 +3657,7 @@ fn neighbour_scarcity_remainder_goes_to_the_wealthier_claimant_across_pairs() {
     let ch = cattle_farm(&rules, &mut c, 6, &[(0, 1)]);
     capacity(&mut rules, &mut b, 0, 100_000_000);
     let mut state = EconomyState {
+        waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
         places: vec![a, b, c],
@@ -3714,6 +3745,7 @@ fn neighbour_relation_is_strict_and_not_transitive() {
             )])
         };
         let mut state = EconomyState {
+            waters: Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
             places: vec![a, b, c],
@@ -3809,6 +3841,7 @@ fn neighbour_worked_sheep_example_uses_one_share_and_the_starters_capacity() {
     let before_a = a.pops[0].stock.clone();
     let before_c = c.pops[0].stock[good(&rules, "barley")];
     let mut state = EconomyState {
+        waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
         places: vec![a, b, c],
@@ -3854,7 +3887,7 @@ fn neighbour_worked_sheep_example_uses_one_share_and_the_starters_capacity() {
 fn local_then_neighbour_pairs_spend_one_shared_capacity() {
     let mut rules = rules();
     let oats = good(&rules, "oats");
-    let fish = good(&rules, "fish");
+    let fish = good(&rules, "white_fish");
     rules.goods[fish].base_price = rules.goods[oats].base_price;
     let mut a = place(&rules, 1);
     a.id = "a".into();
@@ -3864,19 +3897,20 @@ fn local_then_neighbour_pairs_spend_one_shared_capacity() {
     c.id = "c".into();
     for p in [&mut a, &mut b, &mut c] {
         set_price(&rules, p, "oats", 1);
-        set_price(&rules, p, "fish", 1);
+        set_price(&rules, p, "white_fish", 1);
         settle_the_rest(&rules, p, &[]);
     }
-    spare(&rules, &mut b, 0, "fish", 3);
+    spare(&rules, &mut b, 0, "white_fish", 3);
     want(&rules, &mut b, 0, "oats", 3);
     for (p, pop) in [(&mut a, 0), (&mut b, 1), (&mut c, 0)] {
         spare(&rules, p, pop, "oats", 1);
-        want(&rules, p, pop, "fish", 1);
+        want(&rules, p, pop, "white_fish", 1);
     }
-    let load =
-        rules.goods[good(&rules, "oats")].volume_ml + rules.goods[good(&rules, "fish")].volume_ml;
+    let load = rules.goods[good(&rules, "oats")].volume_ml
+        + rules.goods[good(&rules, "white_fish")].volume_ml;
     capacity(&mut rules, &mut b, 0, 2 * load);
     let mut state = EconomyState {
+        waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
         places: vec![a, b, c],
@@ -3905,17 +3939,17 @@ fn local_then_neighbour_pairs_spend_one_shared_capacity() {
     ]);
     swap::run_neighbour_swaps_at_prices(&rules, &mut state, &opening, &adjacent).unwrap();
     assert_eq!(
-        position(&rules, &state.places[1], 1, "fish").1,
+        position(&rules, &state.places[1], 1, "white_fish").1,
         0,
         "local first"
     );
     assert_eq!(
-        position(&rules, &state.places[0], 0, "fish").1,
+        position(&rules, &state.places[0], 0, "white_fish").1,
         0,
         "first pair next"
     );
     assert_eq!(
-        position(&rules, &state.places[2], 0, "fish").1,
+        position(&rules, &state.places[2], 0, "white_fish").1,
         1,
         "capacity spent before second pair"
     );
@@ -3925,7 +3959,7 @@ fn local_then_neighbour_pairs_spend_one_shared_capacity() {
 fn second_pass_reallocates_an_unspent_local_share_to_a_neighbour() {
     let mut rules = rules();
     let oats = good(&rules, "oats");
-    let fish = good(&rules, "fish");
+    let fish = good(&rules, "white_fish");
     rules.goods[fish].base_price = rules.goods[oats].base_price;
     let mut a = place(&rules, 1);
     a.id = "a".into();
@@ -3933,17 +3967,18 @@ fn second_pass_reallocates_an_unspent_local_share_to_a_neighbour() {
     b.id = "b".into();
     for p in [&mut a, &mut b] {
         set_price(&rules, p, "oats", 1);
-        set_price(&rules, p, "fish", 1);
+        set_price(&rules, p, "white_fish", 1);
         settle_the_rest(&rules, p, &[]);
     }
-    spare(&rules, &mut b, 0, "fish", 2);
+    spare(&rules, &mut b, 0, "white_fish", 2);
     want(&rules, &mut b, 0, "oats", 2);
     spare(&rules, &mut b, 1, "oats", 100_000_000);
-    want(&rules, &mut b, 1, "fish", 1);
+    want(&rules, &mut b, 1, "white_fish", 1);
     spare(&rules, &mut a, 0, "oats", 2);
-    want(&rules, &mut a, 0, "fish", 2);
+    want(&rules, &mut a, 0, "white_fish", 2);
     capacity(&mut rules, &mut b, 0, 1_000_000);
     let mut state = EconomyState {
+        waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
         places: vec![a, b],
@@ -3963,16 +3998,16 @@ fn second_pass_reallocates_an_unspent_local_share_to_a_neighbour() {
     )]);
     swap::run_neighbour_swaps_at_prices(&rules, &mut state, &opening, &adjacent).unwrap();
     assert_eq!(
-        position(&rules, &state.places[0], 0, "fish").1,
+        position(&rules, &state.places[0], 0, "white_fish").1,
         0,
         "neighbour receives both shares across the passes"
     );
     assert_eq!(
-        position(&rules, &state.places[1], 1, "fish").1,
+        position(&rules, &state.places[1], 1, "white_fish").1,
         1,
         "the full local store cannot receive its share"
     );
-    assert_eq!(position(&rules, &state.places[1], 0, "fish").0, 0);
+    assert_eq!(position(&rules, &state.places[1], 0, "white_fish").0, 0);
 }
 
 #[test]

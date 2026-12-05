@@ -1375,6 +1375,7 @@ mod tests {
             dh_month_days: vec![31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31],
             dh_month_now: 0,
             dh_days_now: 0,
+            waters: ck_economy::PlaceWaters::default(),
             last_market_orders: None,
             trade: PlaceTrade::default(),
         }
@@ -1383,6 +1384,7 @@ mod tests {
     fn field_room_for(rules: &Rules, mut place: PlaceState) -> u64 {
         place.id = "fixture".to_owned();
         let state = EconomyState {
+            waters: ck_economy::Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
             places: vec![place],
@@ -1396,6 +1398,7 @@ mod tests {
                 fertile_cells: 10,
                 fertile_cells_by_terrain: BTreeMap::new(),
                 sea: 0,
+                ..Default::default()
             },
         )]);
         build_with_land(
@@ -1415,6 +1418,7 @@ mod tests {
         let view = build(
             Some(rules),
             &EconomyState {
+                waters: ck_economy::Waters::default(),
                 next_pop_serial: 1,
                 provisional_opening: false,
                 places: vec![place],
@@ -1603,6 +1607,7 @@ mod tests {
         farm.paid_years[1] = 769;
         let make = |date| {
             let state = EconomyState {
+                waters: ck_economy::Waters::default(),
                 next_pop_serial: 1,
                 provisional_opening: false,
                 places: vec![place.clone()],
@@ -1778,6 +1783,7 @@ mod tests {
         monastery.wage_history = vec![100; 12];
 
         let mut state = EconomyState {
+            waters: ck_economy::Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
             places: vec![dying, source, destination],
@@ -2033,6 +2039,7 @@ mod tests {
         let view = build(
             Some(&rules),
             &EconomyState {
+                waters: ck_economy::Waters::default(),
                 next_pop_serial: 1,
                 provisional_opening: false,
                 places: vec![place],
@@ -2113,6 +2120,7 @@ mod tests {
             build(
                 Some(&rules),
                 &EconomyState {
+                    waters: ck_economy::Waters::default(),
                     next_pop_serial: 1,
                     provisional_opening: false,
                     places: vec![place.clone()],
@@ -2228,6 +2236,7 @@ mod tests {
     fn a_fixture_place_derives_every_number_the_panel_shows() {
         let rules = shipped_rules();
         let state = EconomyState {
+            waters: ck_economy::Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
             places: vec![fixture(&rules)],
@@ -2241,6 +2250,7 @@ mod tests {
                 fertile_cells: 10,
                 fertile_cells_by_terrain: BTreeMap::new(),
                 sea: 0,
+                ..Default::default()
             },
         )]);
         let view = build_with_land(
@@ -2390,8 +2400,8 @@ mod tests {
         }];
         monastery.buildings[0].stock.fill(0);
         let view = view_for_place(&rules, monastery);
-        assert_eq!(view.buildings[0].store_capacity_ml, 38_610_000);
-        assert_eq!(view.storage_capacity_ml, 38_610_000);
+        assert_eq!(view.buildings[0].store_capacity_ml, 21_060_000);
+        assert_eq!(view.storage_capacity_ml, 21_060_000);
 
         let mut owners_only = fixture(&rules);
         owners_only.pops.clear();
@@ -2533,6 +2543,7 @@ mod tests {
         empty.pops.clear();
         empty.buildings.clear();
         let state = EconomyState {
+            waters: ck_economy::Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
             places: vec![empty],
@@ -2639,6 +2650,7 @@ mod tests {
         let mut place = fixture(rules);
         change(&mut place.buildings[0]);
         let state = EconomyState {
+            waters: ck_economy::Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
             places: vec![place],
@@ -2649,6 +2661,7 @@ mod tests {
 
     fn yield_with_fertility(rules: &Rules, place: PlaceState, fertility_pm: Option<u16>) -> u64 {
         let state = EconomyState {
+            waters: ck_economy::Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
             places: vec![place],
@@ -2663,6 +2676,7 @@ mod tests {
                     fertile_cells: u32::from(fertility_pm > 0),
                     fertile_cells_by_terrain: BTreeMap::new(),
                     sea: 0,
+                    ..Default::default()
                 },
             )])
         });
@@ -2759,7 +2773,7 @@ mod tests {
         // A method with no levels adds nothing, whatever its suitability.
         assert_eq!(
             yield_with(&rules, |farm| {
-                farm.method_suitability[1][index_of(&rules, "fish")] = 5_000;
+                farm.method_suitability[1][index_of(&rules, "white_fish")] = 5_000;
             }),
             dairy_only
         );
@@ -2872,6 +2886,7 @@ mod tests {
                     fertile_cells: 1,
                     fertile_cells_by_terrain: BTreeMap::new(),
                     sea: 0,
+                    ..Default::default()
                 },
             ),
             (
@@ -2882,12 +2897,14 @@ mod tests {
                     fertile_cells: 1,
                     fertile_cells_by_terrain: BTreeMap::new(),
                     sea: 0,
+                    ..Default::default()
                 },
             ),
         ]);
         let view = build_with_land(
             Some(&rules),
             &EconomyState {
+                waters: ck_economy::Waters::default(),
                 next_pop_serial: 1,
                 provisional_opening: false,
                 places: vec![rich, poor],

@@ -1629,6 +1629,7 @@ mod tests {
                     fertile_cells: 100,
                     fertile_cells_by_terrain: BTreeMap::new(),
                     sea: 0,
+                    ..Default::default()
                 },
             }],
             1,
@@ -1651,6 +1652,7 @@ mod tests {
                 fertile_cells: 100,
                 fertile_cells_by_terrain: BTreeMap::new(),
                 sea: 0,
+                ..Default::default()
             },
         )]);
         let output = simulate_with_supply(

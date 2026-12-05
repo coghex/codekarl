@@ -790,8 +790,14 @@ pub(crate) fn monthly_goods_values(
             }
             candidates.push((
                 input,
-                BigRational::new(recipe.work_milli.into(), 1000.into()),
-                BigRational::new(output, 1000.into()),
+                BigRational::new(
+                    recipe.work_milli.into(),
+                    BigInt::from(1000) * BigInt::from(recipe.input_units),
+                ),
+                BigRational::new(
+                    output,
+                    BigInt::from(1000) * BigInt::from(recipe.input_units),
+                ),
             ));
         }
         candidates.sort_by(|a, b| (&b.2 * &a.1).cmp(&(&a.2 * &b.1)));
@@ -1886,8 +1892,11 @@ pub(crate) fn settle_goods_exact(
                 candidates.push(Candidate {
                     input: Some(input),
                     limit: ledger[input].clone(),
-                    work_per_unit: BigRational::new(BigInt::from(item.work_milli), 1000.into()),
-                    output_value: BigRational::from_integer(value),
+                    work_per_unit: BigRational::new(
+                        BigInt::from(item.work_milli),
+                        BigInt::from(1000) * BigInt::from(item.input_units),
+                    ),
+                    output_value: BigRational::new(value, BigInt::from(item.input_units)),
                 });
                 mapping.push((input, item));
             }
@@ -1906,8 +1915,11 @@ pub(crate) fn settle_goods_exact(
                 capacity -=
                     BigRational::new(BigInt::from(milli), 1000.into()) * &candidate.work_per_unit;
                 for (name, amount) in &item.outputs_milli {
-                    let made = u64::try_from(u128::from(milli) * u128::from(*amount) / 1000)
-                        .map_err(|_| missing_data("recipe.goods".into(), "output overflow"))?;
+                    let made = u64::try_from(
+                        u128::from(milli) * u128::from(*amount)
+                            / (1000 * u128::from(item.input_units)),
+                    )
+                    .map_err(|_| missing_data("recipe.goods".into(), "output overflow"))?;
                     credit_output(rules, building, output, name, made)?;
                 }
             }
@@ -2071,8 +2083,11 @@ fn credit_recipe_amount(
     share: u64,
 ) {
     for (id, quantity) in &recipe.outputs_milli {
-        *made.entry(id.clone()).or_insert_with(zero) +=
-            amount * BigRational::new(BigInt::from(*quantity) * BigInt::from(share), 1000.into());
+        *made.entry(id.clone()).or_insert_with(zero) += amount
+            * BigRational::new(
+                BigInt::from(*quantity) * BigInt::from(share),
+                BigInt::from(1000) * BigInt::from(recipe.input_units),
+            );
     }
 }
 
@@ -2341,7 +2356,10 @@ pub(crate) fn settle_all_exact(
         let culture = building.recipe_state.culture.clone();
         let mut candidates = Vec::new();
         for recipe in &method.recipes {
-            let work = BigRational::new(recipe.work_milli.into(), 1000.into());
+            let work = BigRational::new(
+                recipe.work_milli.into(),
+                BigInt::from(1000) * BigInt::from(recipe.input_units),
+            );
             let mut share = 1000_u64;
             let mut species_index = None;
             match &recipe.input {
@@ -2411,7 +2429,7 @@ pub(crate) fn settle_all_exact(
                     .ok_or_else(|| missing_data("recipe.mixed".into(), "unknown output"))?;
                 value += BigRational::new(
                     BigInt::from(*amount) * BigInt::from(share) * BigInt::from(prices[good]),
-                    1_000_000.into(),
+                    BigInt::from(1_000_000) * BigInt::from(recipe.input_units),
                 );
             }
             if let RecipeInput::Butcher(species) = &recipe.input {

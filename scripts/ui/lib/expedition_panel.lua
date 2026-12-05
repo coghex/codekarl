@@ -63,7 +63,9 @@ end
 local goods_art = {}
 for _, id in ipairs({'oats','barley','peas_beans','vegetables','apples','cow_milk','sheep_milk','beef','pork','mutton','fish','seabirds',
   'ale','mead','wine','honey','herbs','wool','beeswax','hides','linen','hemp','hardwood','peat','cattle','pigs','sheep','horses'}) do goods_art[id] = true end
+local GOOD_ART_ALIAS = {white_fish = "fish", oily_fish = "fish", salmon = "fish", eels = "fish", freshwater_fish = "fish", bird_game = "seabirds"}
 local function good_icon(view, group, id, x, y)
+  id = GOOD_ART_ALIAS[id] or id
   local path = goods_art[id] and id or 'fallback/unknown'
   local quad = render.create_quad{texture = ui.texture('ui/goods/' .. path .. '.png'), x = x * P, y = y * P,
     width = 9 * P, height = 9 * P, group = group}

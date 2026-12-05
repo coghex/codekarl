@@ -230,7 +230,7 @@ fn a_trip_that_pays_is_made_a_job_and_the_trader_has_looked() {
     assert_eq!(report.by_first, 6);
     let plan = the_job(&state, 0).expect("the peasant's trip pays");
     assert_eq!(plan.destination, 1);
-    assert!(plan.wanted[good(&rules, "fish")] > 0);
+    assert!(plan.wanted[good(&rules, "white_fish")] > 0);
     assert!(plan.cargo[good(&rules, "barley")] > 0);
     // The peasant's look is recorded, with nothing pending.
     let look = state.places[0].trade.looks[&u32::try_from(PEASANT).unwrap()];
@@ -239,7 +239,10 @@ fn a_trip_that_pays_is_made_a_job_and_the_trader_has_looked() {
         ways.frozen, 2,
         "only the way chosen, out and back, has its geometry frozen"
     );
-    let _ = (THIRD, stock(&rules, &state.places[0], PEASANT, "fish"));
+    let _ = (
+        THIRD,
+        stock(&rules, &state.places[0], PEASANT, "white_fish"),
+    );
 }
 
 /// One game hour as the scheduler runs it with looks on: at noon the economy's daily step first, then the trade hour and the looks.
@@ -282,7 +285,7 @@ fn a_trip_that_does_not_gain_is_refused_and_the_look_is_still_recorded() {
     // The destination has fish to spare but home values fish no more than the destination does: what is brought is worth what is given
     // up, and the trip costs its supplies.
     let mut home = home_place(&rules, "home", 40, 40);
-    set_price(&rules, &mut home, "fish", 1);
+    set_price(&rules, &mut home, "white_fish", 1);
     let mut state = world(vec![home, dest_place(&rules, "dest", 100, 100)]);
     let mut ways = Table::default().both("home", "dest", vec![fixed(6)], vec![fixed(6)]);
     let report = look(&rules, &mut state, &mut ways, at(10, 2));
@@ -688,7 +691,7 @@ fn the_supplies_are_found_by_a_fixed_point_and_the_dispatched_load_decides_again
 fn a_return_load_that_slows_the_cart_takes_the_travel_over_the_limit() {
     let mut rules = rules_with(&["hand_cart"]);
     for item in &mut rules.goods {
-        if item.id == "fish" {
+        if item.id == "white_fish" {
             item.weight_g = 20_000;
         }
     }
@@ -915,7 +918,7 @@ fn two_traders_in_one_hour_the_first_ones_forecast_changes_the_seconds_choice() 
     }
     let mut home = home_place(&rules, "home", 40, 40);
     // A second trader, the labourers, wants the same fish with the same barley to give, and has a cart of its own.
-    want(&rules, &mut home, THIRD, "fish", 40);
+    want(&rules, &mut home, THIRD, "white_fish", 40);
     spare(&rules, &mut home, THIRD, "barley", 40);
     home.trade.vehicles.push(Vehicle {
         number: 2,
@@ -968,7 +971,7 @@ fn two_traders_in_one_hour_the_first_ones_forecast_changes_the_seconds_choice() 
     );
     // Alone, the second trader would have gone to the richer place.
     let mut alone = home;
-    want(&rules, &mut alone, PEASANT, "fish", 0);
+    want(&rules, &mut alone, PEASANT, "white_fish", 0);
     let state = build(alone);
     assert_eq!(destination(&state, THIRD).as_deref(), Some("rich"));
 }
@@ -1262,7 +1265,7 @@ fn when_it_cannot_have_all_it_wants_the_worth_it_can_pay_is_divided_among_the_go
     let mut ways = Table::default().both("home", "dest", vec![fixed(6)], vec![fixed(6)]);
     look(&rules, &mut state, &mut ways, at(10, 2));
     let plan = plan_of(&state);
-    let (fish, honey) = (good(&rules, "fish"), good(&rules, "honey"));
+    let (fish, honey) = (good(&rules, "white_fish"), good(&rules, "honey"));
     assert_eq!(
         (plan.wanted[fish], plan.wanted[honey]),
         (9, 3),
@@ -1294,7 +1297,7 @@ fn only_a_plan_that_gains_is_a_candidate_so_a_cheap_plan_that_does_nothing_does_
 fn storehouse_dest(rules: &Rules, id: &str, fish: u64, barley: u64) -> PlaceState {
     let mut dest = dest_place(rules, id, 0, barley);
     let house = storehouse(rules, &mut dest);
-    let index = good(rules, "fish");
+    let index = good(rules, "white_fish");
     let goal = std::mem::take(&mut dest.pops[CLERGY].stock[index]);
     account(&mut dest, house, CLERGY, index, goal + fish);
     dest
@@ -1303,7 +1306,7 @@ fn storehouse_dest(rules: &Rules, id: &str, fish: u64, barley: u64) -> PlaceStat
 #[test]
 fn goods_spoken_for_leave_what_a_place_would_offer_and_the_storehouse_accounts_still_balance() {
     let rules = rules();
-    let fish = good(&rules, "fish");
+    let fish = good(&rules, "white_fish");
     let mut dest = storehouse_dest(&rules, "dest", 30, 100);
     // What the monks keep for themselves, which no offer touches.
     let kept = {
@@ -1365,7 +1368,7 @@ fn two_successive_looks_at_a_destination_that_offers_account_backed_stock_both_s
         }
     }
     let mut home = home_place(&rules, "home", 40, 40);
-    want(&rules, &mut home, THIRD, "fish", 40);
+    want(&rules, &mut home, THIRD, "white_fish", 40);
     spare(&rules, &mut home, THIRD, "barley", 40);
     home.trade.vehicles.push(Vehicle {
         number: 2,
@@ -1378,7 +1381,7 @@ fn two_successive_looks_at_a_destination_that_offers_account_backed_stock_both_s
     let mut ways = Table::default().both("home", "rich", vec![fixed(6)], vec![fixed(6)]);
     // The second look used to fail with "storehouse physical stock differs from its accounts" on the first trip's staged copy.
     look(&rules, &mut state, &mut ways, at(10, 2));
-    let fish = good(&rules, "fish");
+    let fish = good(&rules, "white_fish");
     let wanted = |pop: usize| {
         state.places[0]
             .trade
@@ -1668,7 +1671,7 @@ fn the_yearly_test_counts_the_trips_the_need_left_unmet_needs_not_the_year_s_gro
         set_price(&rules, &mut home, "hardwood", hardwood);
         // What another pop of the place has to spare of the fish the trader lacks.
         if at_home > 0 {
-            spare(&rules, &mut home, THIRD, "fish", at_home);
+            spare(&rules, &mut home, THIRD, "white_fish", at_home);
         }
         let mut state = world(vec![home, dest_place(&rules, "dest", 100, 100)]);
         let mut ways = Table::default().both("home", "dest", vec![fixed(6)], vec![fixed(6)]);
@@ -1871,7 +1874,7 @@ fn when_the_pack_binds_the_return_load_is_shared_among_the_wanted_goods_in_the_r
     let mut rules = rules_with(&[]);
     for item in &mut rules.goods {
         match item.id.as_str() {
-            "fish" | "honey" => {
+            "white_fish" | "honey" => {
                 item.weight_g = 1000;
                 item.volume_ml = 2000;
             }
@@ -1884,7 +1887,7 @@ fn when_the_pack_binds_the_return_load_is_shared_among_the_wanted_goods_in_the_r
     }
     rules.expedition.foot_people = 1;
     let mut home = home_place(&rules, "home", 30, 40);
-    set_price(&rules, &mut home, "fish", 40);
+    set_price(&rules, &mut home, "white_fish", 40);
     set_price(&rules, &mut home, "honey", 40);
     want(&rules, &mut home, PEASANT, "honey", 10);
     let mut dest = dest_place(&rules, "dest", 100, 100);
@@ -1895,7 +1898,7 @@ fn when_the_pack_binds_the_return_load_is_shared_among_the_wanted_goods_in_the_r
     look(&rules, &mut state, &mut ways, at(10, 2));
     let plan = plan_of(&state);
     let (fish, honey) = (
-        plan.wanted[good(&rules, "fish")],
+        plan.wanted[good(&rules, "white_fish")],
         plan.wanted[good(&rules, "honey")],
     );
     assert!(
@@ -1975,7 +1978,7 @@ fn the_payment_out_is_fitted_to_the_modes_of_the_way_out_and_the_return_to_those
                 item.weight_g = 120_000;
                 item.volume_ml = 1000;
             }
-            "fish" => {
+            "white_fish" => {
                 item.weight_g = 10_000;
                 item.volume_ml = 1000;
             }
@@ -1985,7 +1988,7 @@ fn the_payment_out_is_fitted_to_the_modes_of_the_way_out_and_the_return_to_those
     let mut home = home_place(&rules, "home", 40, 40);
     // The supplies are oats, which are light, not the heavy barley, and a fish is worth the trip.
     set_price(&rules, &mut home, "barley", 5);
-    set_price(&rules, &mut home, "fish", 400);
+    set_price(&rules, &mut home, "white_fish", 400);
     home.trade.vehicles.push(Vehicle {
         number: 2,
         kind: 1,
@@ -2016,7 +2019,7 @@ fn four_identical_foot_packs_with_the_real_packer_take_the_load_a_refused_unit_d
     let mut rules = rules_with(&[]);
     rules.expedition.pack_g = 14_000;
     rules.expedition.pack_ml = 21_000;
-    let goods = ["oats", "barley", "fish", "honey"].map(|id| good(&rules, id));
+    let goods = ["oats", "barley", "white_fish", "honey"].map(|id| good(&rules, id));
     for (index, (volume, weight)) in [(5000, 1000), (6000, 1000), (7000, 1000), (1000, 6000)]
         .into_iter()
         .enumerate()
@@ -2097,7 +2100,7 @@ fn a_look_plans_from_the_traders_own_shortfall_not_from_what_its_market_budget_f
     // of what it has to spare) is another thing and does not limit the trip, nor does a waiting job's lack of the same fish take the
     // household's want away.
     let rules = rules();
-    let fish = good(&rules, "fish");
+    let fish = good(&rules, "white_fish");
     let mut home = home_place(&rules, "home", 40, 40);
     assert_eq!(
         swap::trader_view(&rules, &home, PEASANT).unwrap().deficit[fish],
@@ -2140,7 +2143,7 @@ fn a_waiting_ox_carts_draught_cattle_are_the_jobs_want_not_the_traders_deficit_o
     // (the exchange funds it), so the look's cattle deficit and share target stay what the pop's own herd position makes them, as the
     // fish case keeps the household's own.
     let rules = rules();
-    let (cattle, fish) = (good(&rules, "cattle"), good(&rules, "fish"));
+    let (cattle, fish) = (good(&rules, "cattle"), good(&rules, "white_fish"));
     let species = rules
         .herd_species
         .iter()

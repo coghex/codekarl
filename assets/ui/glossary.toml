@@ -667,6 +667,51 @@ title = "monastic farming"
 tooltip_only = true
 text = "{field_hands|Field hands} tend to the {monastery}'s land under the {prior}'s direction. {monk|Monks} tend gardens, keep bees, and brew under various {method|methods}."
 
+[term.sea_fishing]
+tooltip_only = true
+title = "sea fishing"
+text = "A {method} catching white and oily fish at sea."
+
+[term.river_fishing]
+tooltip_only = true
+title = "river fishing"
+text = "A {method} fishing rivers and lakes."
+
+[term.pond_fishing]
+tooltip_only = true
+title = "pond fishing"
+text = "A {method} fishing a built pond."
+
+[term.shore_gathering]
+tooltip_only = true
+title = "shore gathering"
+text = "A {method} gathering shellfish and seaweed."
+
+[term.seabird_fowling]
+tooltip_only = true
+title = "seabird fowling"
+text = "A {method} taking birds, eggs and feathers from cliffs and islands."
+
+[term.monastic_garden]
+tooltip_only = true
+title = "monastic garden"
+text = "A small garden worked by monks within a monastery."
+
+[term.beekeeping]
+tooltip_only = true
+title = "beekeeping"
+text = "A {method} keeping bees for honey and wax."
+
+[term.brewing]
+tooltip_only = true
+title = "brewing"
+text = "A {method} turning barley into ale."
+
+[term.mead_making]
+tooltip_only = true
+title = "mead making"
+text = "A {method} turning honey into mead."
+
 [term.monastic_fishing]
 title = "monastic fishing"
 tooltip_only = true

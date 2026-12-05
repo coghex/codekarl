@@ -82,6 +82,7 @@ fn fort(rules: &Rules) -> EconomyState {
                 fertile_cells: 40,
                 fertile_cells_by_terrain: BTreeMap::from([("pasture".to_owned(), 40)]),
                 sea: 0,
+                ..Default::default()
             },
         }],
         9,
@@ -109,7 +110,7 @@ fn fort(rules: &Rules) -> EconomyState {
     // stores' limits.
     let (noble_heads, peasant_heads) = (heads(place, nobles), heads(place, peasants));
     place.pops[nobles].stock[good("oats")] = 15 * noble_heads;
-    place.pops[peasants].stock[good("fish")] = 25 * peasant_heads;
+    place.pops[peasants].stock[good("white_fish")] = 25 * peasant_heads;
     state
 }
 
@@ -231,7 +232,7 @@ fn the_noon_exchange_makes_one_capacity_cut_swap_and_a_save_at_eleven_or_thirtee
     assert_eq!(
         (
             moved(&unbroken, &control, "oats"),
-            moved(&unbroken, &control, "fish")
+            moved(&unbroken, &control, "white_fish")
         ),
         (-5, 15),
         "one swap, to the literal pair"
@@ -242,7 +243,7 @@ fn the_noon_exchange_makes_one_capacity_cut_swap_and_a_save_at_eleven_or_thirtee
     assert_eq!(
         (
             moved(&unbroken, &control, "oats"),
-            moved(&unbroken, &control, "fish")
+            moved(&unbroken, &control, "white_fish")
         ),
         (-5, 15)
     );
@@ -289,7 +290,11 @@ fn a_building_payment_for_scarce_fish_survives_saves_around_noon() {
     let mut economy = fort(&rules);
     let place = &mut economy.places[0];
     let oats = rules.goods.iter().position(|g| g.id == "oats").unwrap();
-    let fish = rules.goods.iter().position(|g| g.id == "fish").unwrap();
+    let fish = rules
+        .goods
+        .iter()
+        .position(|g| g.id == "white_fish")
+        .unwrap();
     let peasants = place.pops.iter().position(|p| p.kind == "peasant").unwrap();
     let nobles = place.pops.iter().position(|p| p.kind == "noble").unwrap();
     let labourers = place
@@ -308,7 +313,7 @@ fn a_building_payment_for_scarce_fish_survives_saves_around_noon() {
     }
     place.pops[labourers].stock[oats] = 400;
     place.pops[peasants].stock[fish] =
-        ck_economy::fixtures::target(&rules, place, peasants, "fish") + 100;
+        ck_economy::fixtures::target(&rules, place, peasants, "white_fish") + 100;
     place.buildings[demesne].stock[oats] = 1_000;
     let before = at(2, 0);
     let mut unbroken = game(&rules, economy.clone(), before);
@@ -375,7 +380,12 @@ fn a_fuel_swap_survives_saves_before_and_after_noon() {
     let mut economy = fort(&rules);
     let place = &mut economy.places[0];
     let good = |id: &str| rules.goods.iter().position(|g| g.id == id).unwrap();
-    let (wood, peat, fish, oats) = (good("hardwood"), good("peat"), good("fish"), good("oats"));
+    let (wood, peat, fish, oats) = (
+        good("hardwood"),
+        good("peat"),
+        good("white_fish"),
+        good("oats"),
+    );
     let noble = place.pops.iter().position(|p| p.kind == "noble").unwrap();
     let peasant = place.pops.iter().position(|p| p.kind == "peasant").unwrap();
     let noble_heads = place.pops[noble].workers + place.pops[noble].dependents;

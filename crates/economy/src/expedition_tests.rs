@@ -387,7 +387,7 @@ pub(crate) fn two_places(rules: &mut Rules) -> EconomyState {
     let mut dest = place(rules, 3);
     dest.id = "dest".to_owned();
     for place in [&mut home, &mut dest] {
-        for id in ["oats", "barley", "fish"] {
+        for id in ["oats", "barley", "white_fish"] {
             set_price(rules, place, id, 1);
         }
         settle_the_rest(rules, place, &[]);
@@ -395,7 +395,7 @@ pub(crate) fn two_places(rules: &mut Rules) -> EconomyState {
     home.pops[PEASANT].stock[good(rules, "barley")] += 10;
     home.pops[PEASANT].stock[good(rules, "oats")] += 8;
     want(rules, &mut dest, CLERGY, "barley", 10);
-    dest.pops[CLERGY].stock[good(rules, "fish")] += 10;
+    dest.pops[CLERGY].stock[good(rules, "white_fish")] += 10;
     // Keep the resident's payment order funded at base values as the visiting cargo trades at local prices.
     spare(rules, &mut dest, CLERGY, "herbs", 1000);
     home.trade.vehicles.push(Vehicle {
@@ -406,6 +406,7 @@ pub(crate) fn two_places(rules: &mut Rules) -> EconomyState {
         materials: None,
     });
     let mut state = EconomyState {
+        waters: Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
         places: vec![home, dest],
@@ -436,7 +437,7 @@ pub(crate) fn the_plan(rules: &Rules, out: u64, back: u64) -> Plan {
         arrival: None,
     };
     plan.cargo[good(rules, "barley")] = 10;
-    plan.wanted[good(rules, "fish")] = 10;
+    plan.wanted[good(rules, "white_fish")] = 10;
     plan.supplies[good(rules, "oats")] = 8;
     plan
 }
@@ -633,10 +634,10 @@ fn an_expedition_that_arrives_at_11_trades_that_noon_starts_back_and_unloads_in_
     track.cells[adult_index] = disease::DiseaseCell::new(0, adults, 0);
     let (barley, fish, oats) = (
         good(&rules, "barley"),
-        good(&rules, "fish"),
+        good(&rules, "white_fish"),
         good(&rules, "oats"),
     );
-    let fish_before = stock(&rules, &state.places[0], PEASANT, "fish");
+    let fish_before = stock(&rules, &state.places[0], PEASANT, "white_fish");
     let made = hours(at(10, 5));
     state
         .order_trade(&rules, 0, PEASANT, the_plan(&rules, 6, 5), made)
@@ -682,8 +683,8 @@ fn an_expedition_that_arrives_at_11_trades_that_noon_starts_back_and_unloads_in_
     assert!(expedition.traded);
     assert_eq!((expedition.cargo[fish], expedition.cargo[barley]), (10, 0));
     assert_eq!(
-        stock(&rules, &state.places[1], CLERGY, "fish"),
-        target(&rules, &state.places[1], CLERGY, "fish")
+        stock(&rules, &state.places[1], CLERGY, "white_fish"),
+        target(&rules, &state.places[1], CLERGY, "white_fish")
     );
     assert_eq!(
         state.places[1].pops[CLERGY].stock[barley],
@@ -715,7 +716,7 @@ fn an_expedition_that_arrives_at_11_trades_that_noon_starts_back_and_unloads_in_
     );
     // What it brought and what is left of its supplies are in the trader's store, and nothing is lost.
     assert_eq!(
-        stock(&rules, &state.places[0], PEASANT, "fish"),
+        stock(&rules, &state.places[0], PEASANT, "white_fish"),
         fish_before + 10
     );
     assert!(state.places[0].pops[PEASANT].stock[oats] > 0);
@@ -780,7 +781,7 @@ fn returning_expedition_offers_a_flagged_worker_a_place() {
 fn one_that_arrives_at_12_waits_for_the_next_noon() {
     let mut rules = herd_rules();
     let mut state = two_places(&mut rules);
-    let fish = good(&rules, "fish");
+    let fish = good(&rules, "white_fish");
     state
         .order_trade(&rules, 0, PEASANT, the_plan(&rules, 7, 5), hours(at(10, 5)))
         .unwrap();
@@ -949,7 +950,7 @@ fn a_cart_and_a_boat_change_what_moves_at_a_transfer_and_the_return_load_sets_th
     let (barley, oats, fish) = (
         good(&rules, "barley"),
         good(&rules, "oats"),
-        good(&rules, "fish"),
+        good(&rules, "white_fish"),
     );
     let mut plan = the_plan(&rules, 1, 1);
     plan.vehicles = vec![1, boat];
@@ -1178,13 +1179,13 @@ fn a_swap_is_made_only_up_to_what_still_assigns_on_every_leg_home_and_what_does_
 fn a_visiting_expedition_takes_its_share_of_a_scarce_good_like_any_pop() {
     let mut rules = herd_rules();
     let mut state = two_places(&mut rules);
-    let fish = good(&rules, "fish");
+    let fish = good(&rules, "white_fish");
     // Ten fish are spare, and the visitor and a pop of the place each want ten and have barley the monks want.
     capacity(&mut rules, &mut state.places[1], THIRD, 1_000_000);
-    want(&rules, &mut state.places[1], THIRD, "fish", 10);
+    want(&rules, &mut state.places[1], THIRD, "white_fish", 10);
     spare(&rules, &mut state.places[1], THIRD, "barley", 10);
     state.places[1].pops[CLERGY].stock[fish] =
-        target(&rules, &state.places[1], CLERGY, "fish") + 10;
+        target(&rules, &state.places[1], CLERGY, "white_fish") + 10;
     let mut plan = the_plan(&rules, 6, 5);
     plan.cargo[good(&rules, "barley")] = 10;
     state
@@ -1197,7 +1198,7 @@ fn a_visiting_expedition_takes_its_share_of_a_scarce_good_like_any_pop() {
     assert_eq!(trip_expedition(&state).cargo[fish], 5);
     assert_eq!(
         state.places[1].pops[THIRD].stock[fish],
-        target(&rules, &state.places[1], THIRD, "fish") - 10 + 5
+        target(&rules, &state.places[1], THIRD, "white_fish") - 10 + 5
     );
 }
 
@@ -1743,7 +1744,7 @@ fn a_visitor_and_a_resident_claim_one_scarce_good_together_when_the_world_has_ne
     let mut rules = herd_rules();
     let mut state = two_places(&mut rules);
     capacity(&mut rules, &mut state.places[1], THIRD, 1_000_000);
-    want(&rules, &mut state.places[1], THIRD, "fish", 20);
+    want(&rules, &mut state.places[1], THIRD, "white_fish", 20);
     spare(&rules, &mut state.places[1], THIRD, "barley", 10);
     state
         .order_trade(&rules, 0, PEASANT, the_plan(&rules, 6, 5), hours(at(10, 5)))
@@ -1769,7 +1770,7 @@ fn a_visitor_and_a_resident_claim_one_scarce_good_together_when_the_world_has_ne
         .iter()
         .map(|place| place.prices_milli.clone())
         .collect();
-    let fish = good(&rules, "fish");
+    let fish = good(&rules, "white_fish");
     let mut apart = state.clone();
     swap::run_noon_exchange(
         &rules,
@@ -2130,7 +2131,7 @@ fn a_homeward_save_after_the_supplies_were_eaten_before_the_exchange_reloads() {
     let mut rules = herd_rules();
     let (barley, fish, oats) = (
         good(&rules, "barley"),
-        good(&rules, "fish"),
+        good(&rules, "white_fish"),
         good(&rules, "oats"),
     );
     rules.goods[barley].weight_g = 33_000;
@@ -2204,7 +2205,7 @@ fn first_fit_finds_a_valid_run_far_below_the_cap_by_the_exhaustive_oracle() {
         .find(|row| row.animal == "cattle")
         .unwrap()
         .aboard_ml = 2;
-    let ids = ["cattle", "oats", "fish", "barley"];
+    let ids = ["cattle", "oats", "white_fish", "barley"];
     let indexes = ids.map(|id| good(&rules, id));
     for (index, (space, weight)) in
         indexes
@@ -2254,9 +2255,10 @@ fn a_pace_one_unit_above_the_dispatch_load_gives_is_refused() {
 fn a_visitors_cargo_does_not_make_a_residents_stock_abundant_for_neighbours() {
     let mut rules = herd_rules();
     let mut state = two_places(&mut rules);
-    let fish = good(&rules, "fish");
+    let fish = good(&rules, "white_fish");
     state.places[0].pops[PEASANT].stock[fish] += 10;
-    state.places[1].pops[CLERGY].stock[fish] = target(&rules, &state.places[1], CLERGY, "fish") + 1;
+    state.places[1].pops[CLERGY].stock[fish] =
+        target(&rules, &state.places[1], CLERGY, "white_fish") + 1;
     let mut plan = the_plan(&rules, 6, 5);
     plan.cargo.fill(0);
     plan.cargo[fish] = 10;
@@ -2272,8 +2274,8 @@ fn a_visitors_cargo_does_not_make_a_residents_stock_abundant_for_neighbours() {
     settle_the_rest(&rules, &mut a, &[]);
     capacity(&mut rules, &mut a, 0, 1_000_000);
     set_price(&rules, &mut a, "barley", 1);
-    set_price(&rules, &mut a, "fish", 1);
-    want(&rules, &mut a, 0, "fish", 1);
+    set_price(&rules, &mut a, "white_fish", 1);
+    want(&rules, &mut a, 0, "white_fish", 1);
     spare(&rules, &mut a, 0, "barley", 1);
     let mut b = a.clone();
     b.id = "b".to_owned();
@@ -2480,11 +2482,12 @@ fn an_on_offer_head_survives_loading_at_the_clock_of_its_due_hour() {
 fn stock_a_visitor_will_not_swap_cannot_cancel_scarcity_for_a_local_claimant() {
     let mut rules = herd_rules();
     let mut state = two_places(&mut rules);
-    let fish = good(&rules, "fish");
+    let fish = good(&rules, "white_fish");
     state.places[0].pops[PEASANT].stock[fish] += 10;
-    state.places[1].pops[CLERGY].stock[fish] = target(&rules, &state.places[1], CLERGY, "fish") + 1;
+    state.places[1].pops[CLERGY].stock[fish] =
+        target(&rules, &state.places[1], CLERGY, "white_fish") + 1;
     capacity(&mut rules, &mut state.places[1], THIRD, 1_000_000);
-    want(&rules, &mut state.places[1], THIRD, "fish", 1);
+    want(&rules, &mut state.places[1], THIRD, "white_fish", 1);
     spare(&rules, &mut state.places[1], THIRD, "barley", 1);
     let mut plan = the_plan(&rules, 6, 5);
     plan.cargo.fill(0);
@@ -2501,8 +2504,8 @@ fn stock_a_visitor_will_not_swap_cannot_cancel_scarcity_for_a_local_claimant() {
     settle_the_rest(&rules, &mut neighbour, &[]);
     capacity(&mut rules, &mut neighbour, 0, 1_000_000);
     set_price(&rules, &mut neighbour, "barley", 1);
-    set_price(&rules, &mut neighbour, "fish", 1);
-    want(&rules, &mut neighbour, 0, "fish", 1);
+    set_price(&rules, &mut neighbour, "white_fish", 1);
+    want(&rules, &mut neighbour, 0, "white_fish", 1);
     spare(&rules, &mut neighbour, 0, "barley", 1);
     neighbour.pops[0].stock[good(&rules, "hardwood")] += 100_000;
     let local_before = state.places[1].pops[THIRD].stock[fish];
@@ -2603,7 +2606,7 @@ fn a_pending_yield_saved_after_the_slaughter_hour_ran_reloads_and_the_state_befo
 fn a_driven_head_is_kept_and_one_can_be_bought_to_drive_home_by_an_expedition_on_foot() {
     let mut rules = herd_rules();
     let mut state = two_places(&mut rules);
-    let (cattle, fish) = (good(&rules, "cattle"), good(&rules, "fish"));
+    let (cattle, fish) = (good(&rules, "cattle"), good(&rules, "white_fish"));
     // The destination's herd owner has a head to spare and wants the visitor's barley; the visitor, on foot, wants one head and drives it
     // home with its one person as the drover (cattle are not carried on land, so they take no room in a 25 kg pack).
     let mut plan = the_plan(&rules, 6, 5);
@@ -2635,14 +2638,14 @@ fn a_driven_head_is_kept_and_one_can_be_bought_to_drive_home_by_an_expedition_on
 fn a_local_claimants_visitor_allowance_cannot_spend_the_resident_stock_reserved_for_a_neighbour() {
     let mut rules = herd_rules();
     let mut state = two_places(&mut rules);
-    let (fish, barley) = (good(&rules, "fish"), good(&rules, "barley"));
+    let (fish, barley) = (good(&rules, "white_fish"), good(&rules, "barley"));
     state.places[0].pops[PEASANT].stock[fish] += 1;
     capacity(&mut rules, &mut state.places[1], THIRD, 1_000_000);
-    set_price(&rules, &mut state.places[1], "fish", 9);
+    set_price(&rules, &mut state.places[1], "white_fish", 9);
     set_price(&rules, &mut state.places[1], "barley", 10);
-    spare(&rules, &mut state.places[1], CLERGY, "fish", 1);
+    spare(&rules, &mut state.places[1], CLERGY, "white_fish", 1);
     want(&rules, &mut state.places[1], CLERGY, "barley", 1);
-    want(&rules, &mut state.places[1], THIRD, "fish", 1);
+    want(&rules, &mut state.places[1], THIRD, "white_fish", 1);
     spare(&rules, &mut state.places[1], THIRD, "barley", 2);
 
     let mut plan = the_plan(&rules, 6, 5);
@@ -2662,9 +2665,9 @@ fn a_local_claimants_visitor_allowance_cannot_spend_the_resident_stock_reserved_
     neighbour.id = "neighbour".to_owned();
     settle_the_rest(&rules, &mut neighbour, &[]);
     capacity(&mut rules, &mut neighbour, 0, 1_000_000);
-    set_price(&rules, &mut neighbour, "fish", 9);
+    set_price(&rules, &mut neighbour, "white_fish", 9);
     set_price(&rules, &mut neighbour, "barley", 10);
-    want(&rules, &mut neighbour, 0, "fish", 2);
+    want(&rules, &mut neighbour, 0, "white_fish", 2);
     spare(&rules, &mut neighbour, 0, "barley", 1);
     neighbour.pops[0].stock[good(&rules, "hardwood")] += 100_000;
     let before_local = state.places[1].pops[THIRD].stock[fish];
@@ -2743,16 +2746,16 @@ fn a_save_cannot_claim_the_supplies_are_gone_while_food_is_aboard() {
 fn an_unspendable_visitor_share_does_not_block_the_second_pass_for_resident_stock() {
     let mut rules = herd_rules();
     let mut state = two_places(&mut rules);
-    let (fish, barley) = (good(&rules, "fish"), good(&rules, "barley"));
+    let (fish, barley) = (good(&rules, "white_fish"), good(&rules, "barley"));
     state.places[0].pops[PEASANT].stock[fish] += 1;
     capacity(&mut rules, &mut state.places[1], THIRD, 1_000_000);
-    for (id, price) in [("fish", 10), ("oats", 10), ("barley", 13)] {
+    for (id, price) in [("white_fish", 10), ("oats", 10), ("barley", 13)] {
         set_price(&rules, &mut state.places[1], id, price);
     }
-    spare(&rules, &mut state.places[1], CLERGY, "fish", 2);
+    spare(&rules, &mut state.places[1], CLERGY, "white_fish", 2);
     want(&rules, &mut state.places[1], CLERGY, "oats", 2);
     state.places[1].pops[CLERGY].stock[barley] = target(&rules, &state.places[1], CLERGY, "barley");
-    want(&rules, &mut state.places[1], THIRD, "fish", 3);
+    want(&rules, &mut state.places[1], THIRD, "white_fish", 3);
     spare(&rules, &mut state.places[1], THIRD, "oats", 2);
     spare(&rules, &mut state.places[1], THIRD, "barley", 1);
 
@@ -2773,9 +2776,9 @@ fn an_unspendable_visitor_share_does_not_block_the_second_pass_for_resident_stoc
     settle_the_rest(&rules, &mut neighbour, &[]);
     capacity(&mut rules, &mut neighbour, 0, 1_000_000);
     // A high value for the fish the neighbour already holds makes it wealthier. It buys at the destination's price.
-    set_price(&rules, &mut neighbour, "fish", 1000);
+    set_price(&rules, &mut neighbour, "white_fish", 1000);
     set_price(&rules, &mut neighbour, "oats", 30);
-    want(&rules, &mut neighbour, 0, "fish", 1);
+    want(&rules, &mut neighbour, 0, "white_fish", 1);
     spare(&rules, &mut neighbour, 0, "oats", 1);
     let before_local = state.places[1].pops[THIRD].stock[fish];
     let before_near = neighbour.pops[0].stock[fish];
@@ -2928,7 +2931,7 @@ fn a_valid_load_still_reloads_after_consuming_one_unit_of_provisions() {
     for (id, space, weight) in [
         ("oats", 2, 5),
         ("barley", 1, 9),
-        ("fish", 1, 5),
+        ("white_fish", 1, 5),
         ("hides", 1, 1),
     ] {
         let index = good(&rules, id);
@@ -2941,7 +2944,7 @@ fn a_valid_load_still_reloads_after_consuming_one_unit_of_provisions() {
     let mut plan = the_plan(&rules, 30, 5);
     plan.vehicles = vec![1, 2, 3];
     plan.people = vec![(u32::try_from(PEASANT).unwrap(), 3)];
-    plan.cargo = goods(&rules, &[("barley", 2), ("fish", 1), ("hides", 3)]);
+    plan.cargo = goods(&rules, &[("barley", 2), ("white_fish", 1), ("hides", 3)]);
     plan.wanted.fill(0);
     plan.supplies = goods(&rules, &[("oats", 3)]);
     for (good, units) in plan.cargo.iter().enumerate() {
@@ -3001,7 +3004,7 @@ fn a_noon_departure_that_already_moved_cannot_erase_its_noon_feeding() {
 fn a_residents_unspent_resident_share_does_not_block_a_visitor_share_when_neighbours_drop_out() {
     let mut rules = herd_rules();
     let mut state = two_places(&mut rules);
-    let (fish, oats) = (good(&rules, "fish"), good(&rules, "oats"));
+    let (fish, oats) = (good(&rules, "white_fish"), good(&rules, "oats"));
     state.places[0].pops[PEASANT].stock[fish] += 1;
     let mut plan = the_plan(&rules, 6, 5);
     plan.cargo.fill(0);
@@ -3016,17 +3019,22 @@ fn a_residents_unspent_resident_share_does_not_block_a_visitor_share_when_neighb
     }
 
     let dest = &mut state.places[1];
-    for (id, price) in [("fish", 10), ("oats", 3), ("barley", 3), ("hides", 100_000)] {
+    for (id, price) in [
+        ("white_fish", 10),
+        ("oats", 3),
+        ("barley", 3),
+        ("hides", 100_000),
+    ] {
         set_price(&rules, dest, id, price);
     }
     // The wealthier local wins the first visitor share but has only one of the three oats needed.
     dest.pops[PEASANT].stock[good(&rules, "hides")] += 10;
     capacity(&mut rules, dest, THIRD, 1_000_000);
-    want(&rules, dest, PEASANT, "fish", 1);
+    want(&rules, dest, PEASANT, "white_fish", 1);
     spare(&rules, dest, PEASANT, "oats", 1);
-    want(&rules, dest, THIRD, "fish", 2);
+    want(&rules, dest, THIRD, "white_fish", 2);
     spare(&rules, dest, THIRD, "oats", 3);
-    spare(&rules, dest, CLERGY, "fish", 2);
+    spare(&rules, dest, CLERGY, "white_fish", 2);
     want(&rules, dest, CLERGY, "barley", 3);
     let before = dest.pops[THIRD].stock[fish];
 
@@ -3034,7 +3042,7 @@ fn a_residents_unspent_resident_share_does_not_block_a_visitor_share_when_neighb
     neighbour.id = "neighbour".to_owned();
     settle_the_rest(&rules, &mut neighbour, &[]);
     set_price(&rules, &mut neighbour, "barley", 3);
-    want(&rules, &mut neighbour, 0, "fish", 2);
+    want(&rules, &mut neighbour, 0, "white_fish", 2);
     spare(&rules, &mut neighbour, 0, "barley", 1);
     state.places.push(neighbour);
     let adjacent = BTreeMap::from([(
@@ -3054,7 +3062,7 @@ fn a_residents_unspent_resident_share_does_not_block_a_visitor_share_when_neighb
     // Control: with only the buyer who can pay, the visitor's share buys its one fish.
     let mut control = state.clone();
     control.places[1].pops[PEASANT].stock[fish] =
-        target(&rules, &control.places[1], PEASANT, "fish");
+        target(&rules, &control.places[1], PEASANT, "white_fish");
     swap::run_noon_exchange(&rules, &mut control, &prices, &adjacent, noon).unwrap();
     assert_eq!(control.places[1].pops[THIRD].stock[fish], before + 1);
     assert_eq!(trip_expedition(&control).cargo[fish], 0);
@@ -3097,7 +3105,7 @@ fn three_carrier_convoy() -> (Rules, EconomyState, Plan) {
     for (id, space, weight) in [
         ("oats", 2, 5),
         ("barley", 1, 9),
-        ("fish", 1, 5),
+        ("white_fish", 1, 5),
         ("hides", 1, 1),
     ] {
         let index = good(&rules, id);
@@ -3110,7 +3118,7 @@ fn three_carrier_convoy() -> (Rules, EconomyState, Plan) {
     let mut plan = the_plan(&rules, 30, 5);
     plan.vehicles = vec![1, 2, 3];
     plan.people = vec![(u32::try_from(PEASANT).unwrap(), 3)];
-    plan.cargo = goods(&rules, &[("barley", 2), ("fish", 1), ("hides", 3)]);
+    plan.cargo = goods(&rules, &[("barley", 2), ("white_fish", 1), ("hides", 3)]);
     plan.wanted.fill(0);
     plan.supplies = goods(&rules, &[("oats", 3)]);
     for (good, units) in plan.cargo.iter().enumerate() {
@@ -3388,7 +3396,7 @@ fn exchange_world(
 ) -> (Rules, EconomyState, BTreeMap<String, Vec<NearbyPlace>>, u64) {
     let mut rules = herd_rules();
     let mut state = two_places(&mut rules);
-    let (fish, oats) = (good(&rules, "fish"), good(&rules, "oats"));
+    let (fish, oats) = (good(&rules, "white_fish"), good(&rules, "oats"));
     // The visitor takes fish and wants oats home.
     let carried = 1 + roll(4);
     state.places[0].pops[PEASANT].stock[fish] += carried;
@@ -3405,7 +3413,7 @@ fn exchange_world(
     }
     let dest = &mut state.places[1];
     for (id, price) in [
-        ("fish", 1 + roll(3)),
+        ("white_fish", 1 + roll(3)),
         ("oats", 1 + roll(3)),
         ("barley", 1 + roll(3)),
     ] {
@@ -3419,11 +3427,11 @@ fn exchange_world(
         units.min(target(rules, dest, pop, id))
     };
     for pop in [PEASANT, THIRD] {
-        let units = clamp(&rules, dest, pop, "fish", roll(4));
-        want(&rules, dest, pop, "fish", units);
+        let units = clamp(&rules, dest, pop, "white_fish", roll(4));
+        want(&rules, dest, pop, "white_fish", units);
         spare(&rules, dest, pop, "oats", roll(4));
     }
-    spare(&rules, dest, CLERGY, "fish", roll(4));
+    spare(&rules, dest, CLERGY, "white_fish", roll(4));
     let units = clamp(&rules, dest, CLERGY, "barley", roll(4));
     want(&rules, dest, CLERGY, "barley", units);
     let mut neighbour = place(&rules, 1);
@@ -3432,11 +3440,11 @@ fn exchange_world(
     capacity(&mut rules, &mut neighbour, 0, 1_000_000);
     // The neighbour's prices run wide, so it sometimes buys all it wants in the first pass (the last buyer gone) and sometimes cannot
     // pay at all.
-    for (id, price) in [("fish", 1 + roll(4)), ("barley", 1 + roll(4))] {
+    for (id, price) in [("white_fish", 1 + roll(4)), ("barley", 1 + roll(4))] {
         set_price(&rules, &mut neighbour, id, price);
     }
-    let units = clamp(&rules, &neighbour, 0, "fish", roll(4));
-    want(&rules, &mut neighbour, 0, "fish", units);
+    let units = clamp(&rules, &neighbour, 0, "white_fish", roll(4));
+    want(&rules, &mut neighbour, 0, "white_fish", units);
     spare(&rules, &mut neighbour, 0, "barley", roll(3));
     state.places.push(neighbour);
     let near = roll(3) != 0;
@@ -3470,7 +3478,7 @@ fn one_noon_exchange_conserves_every_pool_across_both_passes_with_pops_a_visitor
     for case in 0..400 {
         let (rules, mut state, adjacent, carried) = exchange_world(&mut roll);
         let (fish, oats, barley) = (
-            good(&rules, "fish"),
+            good(&rules, "white_fish"),
             good(&rules, "oats"),
             good(&rules, "barley"),
         );
@@ -3574,7 +3582,7 @@ fn a_waiting_expedition_has_the_same_arrival_position_after_a_save() {
 fn a_neighbour_finishing_its_purchase_does_not_merge_the_stock_pools_in_the_second_pass() {
     let mut rules = herd_rules();
     let mut state = two_places(&mut rules);
-    let (fish, oats) = (good(&rules, "fish"), good(&rules, "oats"));
+    let (fish, oats) = (good(&rules, "white_fish"), good(&rules, "oats"));
     state.places[0].pops[PEASANT].stock[fish] += 1;
     let mut plan = the_plan(&rules, 6, 5);
     plan.cargo.fill(0);
@@ -3589,27 +3597,32 @@ fn a_neighbour_finishing_its_purchase_does_not_merge_the_stock_pools_in_the_seco
     }
 
     let dest = &mut state.places[1];
-    for (id, price) in [("fish", 10), ("oats", 3), ("barley", 3), ("hides", 100_000)] {
+    for (id, price) in [
+        ("white_fish", 10),
+        ("oats", 3),
+        ("barley", 3),
+        ("hides", 100_000),
+    ] {
         set_price(&rules, dest, id, price);
     }
     // The wealthier local wins the first visitor share but has only one of the three oats needed.
     dest.pops[PEASANT].stock[good(&rules, "hides")] += 10;
     capacity(&mut rules, dest, THIRD, 1_000_000);
-    want(&rules, dest, PEASANT, "fish", 1);
+    want(&rules, dest, PEASANT, "white_fish", 1);
     spare(&rules, dest, PEASANT, "oats", 1);
-    want(&rules, dest, THIRD, "fish", 2);
+    want(&rules, dest, THIRD, "white_fish", 2);
     spare(&rules, dest, THIRD, "oats", 3);
-    spare(&rules, dest, CLERGY, "fish", 2);
+    spare(&rules, dest, CLERGY, "white_fish", 2);
     want(&rules, dest, CLERGY, "barley", 3);
     let before = dest.pops[THIRD].stock[fish];
 
     let mut neighbour = place(&rules, 1);
     neighbour.id = "neighbour".to_owned();
     settle_the_rest(&rules, &mut neighbour, &[]);
-    set_price(&rules, &mut neighbour, "fish", 10_000);
+    set_price(&rules, &mut neighbour, "white_fish", 10_000);
     capacity(&mut rules, &mut neighbour, 0, 1_000_000);
     set_price(&rules, &mut neighbour, "barley", 10);
-    want(&rules, &mut neighbour, 0, "fish", 1);
+    want(&rules, &mut neighbour, 0, "white_fish", 1);
     spare(&rules, &mut neighbour, 0, "barley", 1);
     let neighbour_before = neighbour.pops[0].stock[fish];
     state.places.push(neighbour);
@@ -3630,7 +3643,7 @@ fn a_neighbour_finishing_its_purchase_does_not_merge_the_stock_pools_in_the_seco
     // Control: with only the buyer who can pay, the visitor's share buys its one fish.
     let mut control = state.clone();
     control.places[1].pops[PEASANT].stock[fish] =
-        target(&rules, &control.places[1], PEASANT, "fish");
+        target(&rules, &control.places[1], PEASANT, "white_fish");
     swap::run_noon_exchange(&rules, &mut control, &prices, &adjacent, noon).unwrap();
     assert_eq!(control.places[1].pops[THIRD].stock[fish], before + 1);
     assert_eq!(trip_expedition(&control).cargo[fish], 0);
