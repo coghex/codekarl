@@ -2381,11 +2381,6 @@ impl Visit {
         })
     }
 
-    /// What it traded for, which with any unsold cargo that fits is what it brings home.
-    pub(crate) fn received(&self) -> &[u64] {
-        &self.received
-    }
-
     /// Whether it can bring home `units` more of a good beside what it has traded for: the units and what it holds from the trade, with
     /// the supplies, must still assign on every leg home (11b.3 rule 9). Unsold cargo gives way and is not counted (r5 3.6).
     fn fits(&self, rules: &Rules, good: usize, units: u128) -> bool {
@@ -2931,26 +2926,12 @@ impl PlaceDay {
     }
 }
 
-/// The exchange a visitor would find at `place` as it stands, worked on a copy of the place: nothing in the real state moves (r5 3.5 item
-/// 2: the swap of 3.7 worked forward against the destination's pops as they stand today, at its prices). The visitor comes back as the
-/// exchange leaves it: what it received, and what it loads for home.
-pub(crate) fn forecast_exchange(
-    rules: &Rules,
-    place: &PlaceState,
-    visit: Visit,
-) -> Result<Visit, DataError> {
-    let mut copy = place.clone();
-    let opening = place.prices_milli.clone();
-    let mut done = run_place_exchange(rules, &mut copy, &opening, vec![visit])?;
-    done.pop()
-        .ok_or_else(|| missing_data("swap.forecast".to_owned(), "the visitor was lost"))
-}
-
 /// Takes the goods that trips already under way are to take from a place out of what it could offer, on a copy (r5 3.5 item 9: a
 /// forecast moves no goods and reserves none in the game, so this is only for the copy a look works on). Only the goods the place's
 /// owners and pops would offer today go: a building's share of its stock that it sells, then each pop's spare above its own target,
 /// never what they keep. A storehouse's goods leave its accounts as well as its physical stock, so the copy still passes the market's
 /// accounting; the pop's own store goes before its account.
+#[cfg(test)]
 pub(crate) fn take_spoken(
     rules: &Rules,
     place: &mut PlaceState,
@@ -3026,6 +3007,7 @@ pub(crate) fn take_spoken(
 
 /// Takes up to `units` of a good out of a pop's holding on a copy: its own store first, then its account in a storehouse (whose physical
 /// stock falls with it, so the accounts still balance). Returns how many it could not take.
+#[cfg(test)]
 fn take_from_pop(place: &mut PlaceState, pop: usize, good: usize, units: u64) -> u64 {
     let own = units.min(place.pops[pop].stock[good]);
     place.pops[pop].stock[good] -= own;
@@ -3050,6 +3032,7 @@ fn take_from_pop(place: &mut PlaceState, pop: usize, good: usize, units: u64) ->
 ///
 /// # Errors
 /// A holding that cannot be read.
+#[cfg(test)]
 pub(crate) fn stage_departure(
     rules: &Rules,
     place: &mut PlaceState,

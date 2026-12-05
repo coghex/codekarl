@@ -318,6 +318,10 @@ fn of_two_destinations_the_trader_goes_to_the_one_with_the_greater_gain_whatever
             places.reverse();
         }
         let mut state = world(places);
+        // Isolate this trader: other places looking first can reserve their own trips.
+        all_looked(&mut state, hours(at(10, 2)));
+        let home = state.places.iter().position(|p| p.id == "home").unwrap();
+        state.places[home].trade.looks.remove(&peasant());
         let mut ways = Table {
             reverse,
             ..Table::default()
@@ -325,7 +329,6 @@ fn of_two_destinations_the_trader_goes_to_the_one_with_the_greater_gain_whatever
         .both("home", "near", vec![fixed(6)], vec![fixed(6)])
         .both("home", "rich", vec![fixed(8)], vec![fixed(8)]);
         look(&rules, &mut state, &mut ways, at(10, 2));
-        let home = state.places.iter().position(|p| p.id == "home").unwrap();
         let plan = the_job(&state, home).expect("a trip").clone();
         (
             state.places[plan.destination as usize].id.clone(),

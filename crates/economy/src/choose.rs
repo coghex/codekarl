@@ -4,7 +4,7 @@
 //! of its has unloaded, the hour a vehicle it was building is done, or when it never has (r134). A look **evaluates exactly** every place
 //! the network reaches from home but its neighbours (11d.2 rule 3): for each, the plans of rule 12, each worked as the trip would be,
 //! with its clipped itineraries out and back at the pace its load gives, the supplies it needs by a fixed point (rule 4), the noon wait,
-//! the exchange at the destination worked forward on a copy of the place, and what the trip gains. The cheapest plan of a destination is
+//! the forecast from the destination's funded demand and day prices, and what the trip gains. The cheapest plan of a destination is
 //! kept (T22), the destination with the greatest gain wins, and the trip is made a job if it gains (T4) or a vehicle is built for it if
 //! the year's gain pays for the vehicle (T13).
 //!
@@ -12,14 +12,16 @@
 
 use num_bigint::BigInt;
 use num_rational::BigRational;
+mod forecast;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use crate::expedition::{
-    Expedition, ExpeditionVehicle, Group, Hours, Leg, Limiter, Mode, Phase, Plan, assign_leg,
-    pace_of, species_of, ticks_of, whole,
+    ExpeditionVehicle, Hours, Leg, Mode, Phase, Plan, assign_leg, pace_of, species_of, ticks_of,
+    whole,
 };
-use crate::swap::{self, Visit};
+use crate::swap;
 use crate::trade::{self, Look, Trip};
 use crate::{DataError, EconomyState, PlaceState, Rules, missing_data};
 
@@ -2438,110 +2440,87 @@ impl Evaluation<'_, '_> {
         cargo
     }
 
-    /// The exchange at the destination worked forward on a copy of the place with the trips already spoken for there taken out of its
-    /// stock (r5 3.5 items 2 and 3, item 9). Returns what the trader would receive and what it would load for home. When it wants
-    /// several goods and cannot have all, the worth of what it receives is divided among them in the ratio of their deficits and the
-    /// exchange worked again with those amounts as its wants.
+    /// Forecasts the destination's funded demand and day prices without playing out the swap.
     fn exchange(
         &mut self,
         vehicles: &[ExpeditionVehicle],
         plan: &Plan,
     ) -> Result<Exchanged, DataError> {
         let rules = self.rules();
-        let state = self.looker.state;
-        let home = &state.places[self.home];
-        let other = &state.places[self.destination];
-        let mut staged = other.clone();
-        swap::take_spoken(rules, &mut staged, self.spoken)?;
-        let mut first_plan = plan.clone();
-        let mut outcome = self.visit(home, &staged, vehicles, &first_plan)?;
-        // The worth of the return load divided in the ratio of the deficits of the goods wanted (item 3).
-        let wanted_goods: Vec<usize> = (0..plan.wanted.len())
-            .filter(|good| plan.wanted[*good] > 0)
+        let other = &self.looker.state.places[self.destination];
+        let prices = &other.prices_milli;
+        let mut rows = crate::budget::orders(rules, other, prices)?;
+        let fuels: Vec<_> = rules
+            .goods
+            .iter()
+            .map(|good| (good.category_supplied("fuel", 1), good.base_price))
             .collect();
-        if wanted_goods.len() > 1 {
-            let total: i128 = outcome
-                .0
+        let clothing: Vec<_> = rules
+            .goods
+            .iter()
+            .map(|good| u128::from(good.clothing_person_days) * 10)
+            .collect();
+        let allocated =
+            forecast::allocate_with_clothing(&mut rows, &plan.cargo, prices, &fuels, &clothing);
+        let weights = self.share_weights(
+            plan.wanted
                 .iter()
                 .enumerate()
-                .map(|(good, units)| {
-                    i128::try_from(u128::from(*units) * price(other, good)).unwrap_or(i128::MAX)
+                .filter(|(good, amount)| {
+                    **amount > 0 && self.dest_spare[*good] > u128::from(self.spoken[*good])
                 })
-                .fold(0_i128, i128::saturating_add);
-            // The shares of target as they stand after the trips already coming (the shares the wants were ranked by).
-            let deficits = self.share_weights(wanted_goods.iter().map(|good| {
-                let after = self
-                    .wants
+                .map(|(good, _)| {
+                    let deficit = self
+                        .wants
+                        .iter()
+                        .find(|want| want.good == good)
+                        .map_or(self.view.deficit[good], |want| want.deficit);
+                    (good, deficit)
+                }),
+        );
+        let received = forecast::purchases(
+            &plan.wanted,
+            self.dest_spare,
+            self.spoken,
+            &weights,
+            &allocated,
+            prices,
+        );
+        let received_worth = received
+            .iter()
+            .zip(prices)
+            .fold(0_u128, |sum, (amount, price)| {
+                sum.saturating_add(u128::from(*amount) * u128::from(*price))
+            });
+        let given = forecast::payment(&allocated, &plan.cargo, prices, received_worth);
+        let people = plan
+            .people
+            .iter()
+            .fold(0_u64, |sum, (_, count)| sum.saturating_add(*count));
+        let bulk: Vec<_> = rules.goods.iter().map(|good| good.volume_ml).collect();
+        let bounds: Vec<_> = (0..rules.goods.len())
+            .map(|good| {
+                plan.back
                     .iter()
-                    .find(|want| want.good == *good)
-                    .map_or(self.view.deficit[*good], |want| want.deficit);
-                (*good, after)
-            }));
-            let shares = divide_worth(total, &deficits, &plan.wanted, |good| price(other, good));
-            if shares != outcome.0 {
-                first_plan.wanted = shares;
-                outcome = self.visit(home, &staged, vehicles, &first_plan)?;
-            }
-        }
-        Ok(outcome)
-    }
-
-    /// The exchange for one visitor: `(received, loaded for home)`.
-    fn visit(
-        &self,
-        home: &PlaceState,
-        stage: &PlaceState,
-        vehicles: &[ExpeditionVehicle],
-        plan: &Plan,
-    ) -> Result<Exchanged, DataError> {
-        let rules = self.rules();
-        let expedition = Expedition {
-            food: plan.planning_food.clone(),
-            number: u64::MAX,
-            trader: trade::convert(self.pop),
-            plan: plan.clone(),
-            groups: plan
-                .people
-                .iter()
-                .map(|(pop, count)| Group {
-                    pop: *pop,
-                    count: *count,
-                    by_building: Vec::new(),
-                    rows: Vec::new(),
-                    paid: Vec::new(),
+                    .map(|leg| carrier_bound(rules, vehicles, people, good, leg.mode))
+                    .min()
+                    .unwrap_or(crate::expedition::MOST_UNITS)
+            })
+            .collect();
+        let loaded = forecast::pack(
+            &received,
+            &plan.cargo,
+            &given,
+            prices,
+            &bulk,
+            &bounds,
+            |trial| {
+                plan.back.iter().all(|leg| {
+                    assign_leg(rules, vehicles, people, trial, &plan.supplies, leg.mode).is_some()
                 })
-                .collect(),
-            vehicles: vehicles.to_vec(),
-            cargo: plan.cargo.clone(),
-            fleece: BTreeMap::default(),
-            supplies: plan.supplies.clone(),
-            gone: false,
-            fed: None,
-            phase: Phase::Waiting,
-            traded: false,
-            leg: u32::try_from(plan.out.len()).unwrap_or(u32::MAX),
-            done: whole(0),
-            pace_pm: rules.expedition.walking_pace_pm,
-            limiter: Limiter::Nothing,
-            reckoned: Vec::new(),
-            reckoned_mode: Mode::Land,
-            left: self.looker.now,
-            arrived: Some(self.looker.now),
-            daily: false,
-            loaded: plan.supplies.clone(),
-        };
-        // The goods the job gathers for the trip have left the trader's holding by the time it trades: the visit counts them aboard once.
-        let mut departed = home.clone();
-        swap::stage_departure(
-            rules,
-            &mut departed,
-            self.pop,
-            &expedition.cargo,
-            &expedition.supplies,
-        )?;
-        let visit = Visit::new(rules, &departed, self.home, expedition)?;
-        let done = swap::forecast_exchange(rules, stage, visit)?;
-        Ok((done.received().to_vec(), done.expedition.cargo.clone()))
+            },
+        );
+        Ok((received, loaded))
     }
 }
 
@@ -2820,6 +2799,146 @@ impl EconomyState {
 #[cfg(test)]
 mod shape_tests {
     use super::*;
+
+    struct NoWays;
+    impl Ways for NoWays {
+        fn neighbours(&self, _: &str, _: &str) -> bool {
+            false
+        }
+        fn destinations(&mut self, _: &str, _: &Party) -> Result<Vec<String>, String> {
+            Ok(Vec::new())
+        }
+        fn journey(
+            &mut self,
+            _: &str,
+            _: &str,
+            _: &Party,
+            _: Modes,
+            _: Way,
+        ) -> Result<Option<Journey>, String> {
+            Ok(Some(Journey {
+                legs: vec![Leg {
+                    mode: Mode::Land,
+                    terms: Vec::new(),
+                    fixed: whole(1),
+                    delays: crate::expedition::Delays::Along,
+                    key: [0; 4],
+                    along: Vec::new(),
+                    path: Vec::new(),
+                }],
+                arrival: [0, 0],
+            }))
+        }
+        fn freeze(
+            &mut self,
+            _: &str,
+            _: &str,
+            _: &Party,
+            _: Modes,
+            _: Way,
+        ) -> Result<Option<Journey>, String> {
+            Ok(None)
+        }
+    }
+
+    #[test]
+    fn chooser_forecast_packs_purchases_before_unsold_cargo() {
+        use crate::fixtures::{self, CLERGY, PEASANT};
+        let mut rules = fixtures::rules_with(&[]);
+        for good in &mut rules.goods {
+            good.weight_g = 1;
+            good.volume_ml = 1;
+        }
+        rules.expedition.pack_g = 10;
+        rules.expedition.pack_ml = 10;
+        let home = fixtures::home_place(&rules, "home", 8, 8);
+        let mut dest = fixtures::dest_place(&rules, "dest", 30, 50);
+        fixtures::spare(&rules, &mut dest, CLERGY, "oats", 1000);
+        fixtures::set_price(&rules, &mut dest, "barley", 20);
+        fixtures::set_price(&rules, &mut dest, "white_fish", 5);
+        let state = fixtures::world(vec![home, dest]);
+        let fish = fixtures::good(&rules, "white_fish");
+        let barley = fixtures::good(&rules, "barley");
+        let (dest_want, dest_spare) = swap::place_totals(&rules, &state.places[1]).unwrap();
+        let view = swap::trader_view(&rules, &state.places[0], PEASANT).unwrap();
+        let wants = [Want {
+            good: fish,
+            deficit: 8,
+            tier: 0,
+            share_pm: 1000,
+        }];
+        let spoken = vec![0; rules.goods.len()];
+        let leg = Leg {
+            mode: Mode::Land,
+            terms: Vec::new(),
+            fixed: whole(1),
+            delays: crate::expedition::Delays::Along,
+            key: [0; 4],
+            along: Vec::new(),
+            path: Vec::new(),
+        };
+        let mut plan = Plan {
+            planning_food: crate::food_expedition::FoodRoster::default(),
+            planned_food_kcal: BigRational::default(),
+            destination: 1,
+            out: vec![leg.clone()],
+            back: vec![leg],
+            vehicles: Vec::new(),
+            people: vec![(u32::try_from(PEASANT).unwrap(), 1)],
+            cargo: vec![0; rules.goods.len()],
+            wanted: vec![0; rules.goods.len()],
+            supplies: vec![0; rules.goods.len()],
+            arrival: None,
+        };
+        plan.cargo[barley] = 8;
+        plan.wanted[fish] = 8;
+        let mut ways = NoWays;
+        let mut observer = ();
+        let mut looker = Looker {
+            rules: &rules,
+            state: &state,
+            now: 0,
+            ways: &mut ways,
+            observer: &mut observer,
+            opening: false,
+            reason: "",
+            chosen: None,
+        };
+        let mut evaluation = Evaluation {
+            looker: &mut looker,
+            home: 0,
+            pop: PEASANT,
+            destination: 1,
+            limit: 48,
+            view: &view,
+            wants: &wants,
+            dest_want: &dest_want,
+            dest_spare: &dest_spare,
+            spoken: &spoken,
+            available: None,
+        };
+        let (received, loaded) = evaluation.exchange(&[], &plan).unwrap();
+        assert_eq!(received[fish], 8);
+        assert_eq!(loaded[fish], 8);
+        assert_eq!(loaded[barley], 2);
+        assert_eq!(plan.cargo[barley] - loaded[barley], 6);
+        let shape = Shape {
+            land: None,
+            boat: None,
+            crew: Crew::Foot(1),
+            boat_only: false,
+            out_only: None,
+            back_only: None,
+        };
+        let timing = evaluation
+            .timing(&shape, &[], 1, &plan.cargo, &loaded, &plan.supplies)
+            .unwrap()
+            .expect("the actual return load fits and can be timed");
+        assert_eq!(timing.back.legs.len(), 1);
+        let gained = worth(&state.places[0], &received)
+            - i128::from(6_u8) * i128::try_from(price(&state.places[0], barley)).unwrap();
+        assert_eq!(gained, 26_000);
+    }
 
     fn mixed(out_only: Option<Mode>, back_only: Option<Mode>) -> Shape {
         let held = Held {
