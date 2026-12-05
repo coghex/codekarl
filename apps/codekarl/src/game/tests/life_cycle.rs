@@ -56,6 +56,15 @@ fn the_pop(state: &EconomyState) -> PopLocator {
     panic!("the start has a populous pop");
 }
 
+/// The start's economy cut to the place of one pop (CK-514): a test of a month's bookkeeping of that pop's deaths and births needs the pop's
+/// place and its daily system, not the other places' three weeks of the shipped economy.
+fn one_place(state: &EconomyState, pop: &PopLocator) -> EconomyState {
+    let mut cut = state.clone();
+    cut.places.retain(|place| place.id == pop.place);
+    assert_eq!(cut.places.len(), 1);
+    cut
+}
+
 fn heads(state: &EconomyState, pop: &PopLocator) -> (u64, u64) {
     let pop = pop_of(state, pop);
     (pop.workers, pop.dependents)
@@ -125,7 +134,9 @@ struct Game {
 
 impl Game {
     fn new(rules: Rules, characters: Vec<Character>, from: GameTime, tag: &str) -> Self {
-        Self::with_economy(rules, start().1.clone(), characters, from, tag)
+        // CK-514: the place of the pop the characters live in, not the other places' days of the shipped economy.
+        let economy = one_place(&start().1, &the_pop(&start().1));
+        Self::with_economy(rules, economy, characters, from, tag)
     }
 
     fn with_economy(
@@ -1062,7 +1073,13 @@ fn a_fatal_event_in_phase_c_of_the_1st_and_the_next_months_step_count_it_once() 
     let before = heads(economy, &pop);
     // 30 on 768-2-1: the birthday pass, after the economy's step, kills it.
     let doomed = character(1, at(738, 2, 1, 0), &pop, Sex::Male);
-    let mut game = Game::new(rules, vec![doomed], at(768, 1, 31, 0), "phase-c");
+    let mut game = Game::with_economy(
+        rules,
+        one_place(economy, &pop),
+        vec![doomed],
+        at(768, 1, 31, 0),
+        "phase-c",
+    );
     assert!(game.through(noon(768, 2, 1)).is_empty());
     assert!(game.state().characters.get(1).is_none());
     assert_eq!(
@@ -1088,7 +1105,13 @@ fn a_named_death_survives_a_failed_step_without_a_debit() {
     let mut broken = rules.clone();
     broken.weight.relaxation_days = 0;
     let old = character(1, at(663, 2, 1, 0), &pop, Sex::Male);
-    let mut game = Game::new(rules.clone(), vec![old], at(768, 1, 31, 0), "debit");
+    let mut game = Game::with_economy(
+        rules.clone(),
+        one_place(economy, &pop),
+        vec![old],
+        at(768, 1, 31, 0),
+        "debit",
+    );
     assert!(game.through(noon(768, 1, 31)).is_empty());
     while game.simulation.time() < at(768, 2, 1, 0) {
         assert!(game.simulation.step().unwrap().is_empty());

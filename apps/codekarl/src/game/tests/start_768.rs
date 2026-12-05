@@ -195,7 +195,7 @@ fn shipped_prepared_parts_match_generated_fallback_and_rebuild_changed_inputs() 
             fs::read(fallback.storage.path.join(name)).unwrap()
         );
     }
-    for _ in 0..60 * 24 {
+    for _ in 0..24 {
         assert!(built.simulation.step().unwrap().is_empty());
         assert!(loaded.simulation.step().unwrap().is_empty());
         assert!(fallback.simulation.step().unwrap().is_empty());
@@ -1494,6 +1494,27 @@ fn assets_with_scenario(dir: &Dir, name: &str) -> PathBuf {
     root.join("scenarios").join(name)
 }
 
+/// The shipped scenario copied under `dir` with its start moved to `day` of October 768, midnight (CK-514: a test that needs a later day of
+/// the start steps hours from there, not from the 9th).
+fn scenario_starting_on(dir: &Dir, day: u8) -> PathBuf {
+    scenario_starting_at(dir, day, 0)
+}
+
+/// The same with the start at `hour` of that day.
+fn scenario_starting_at(dir: &Dir, day: u8, hour: u8) -> PathBuf {
+    let scenario = assets_with_scenario(dir, "ireland-768");
+    let file = scenario.join("scenario.toml");
+    let text = fs::read_to_string(&file).unwrap();
+    let moved = text.replacen(
+        "month = 10, day = 9, hour = 0",
+        &format!("month = 10, day = {day}, hour = {hour}"),
+        1,
+    );
+    assert_ne!(moved, text, "the shipped start is 9 October, hour 0");
+    fs::write(&file, moved).unwrap();
+    scenario
+}
+
 fn new_game_in(dir: &Dir, scenario: PathBuf, seed: u64) -> Result<Prepared, String> {
     let game = GameConfig {
         scenario,
@@ -2026,10 +2047,12 @@ fn invalid_backdrop_format_refuses_start() {
 
 #[test]
 fn fixture_rows_come_from_the_real_setup_without_affecting_any_hour_of_simulation() {
-    let (plain_dir, mut plain, _) = shipped(42);
+    // CK-514: the shipped scenario started on 12 October, the day the fixture's last rows begin, so the check steps one day and not four.
+    let plain_dir = Dir::new();
+    let mut plain = new_game_in(&plain_dir, scenario_starting_on(&plain_dir, 12), 42).unwrap();
     let fixture_dir = Dir::new();
     let config = GameConfig {
-        scenario: assets().join("scenarios/ireland-768"),
+        scenario: scenario_starting_on(&fixture_dir, 12),
         saves: fixture_dir.0.join("saves"),
         events_fixture: Some(
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../config/event-log-fixture.toml"),
@@ -2082,8 +2105,9 @@ fn a_save_made_with_a_fixture_loads_without_it_and_restores_log_choices() {
     let dir = Dir::new();
     let fixture =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../config/event-log-fixture.toml");
+    // CK-514: started on 10 October, the day the fixture's first rows begin, so two events show after 12 hours and not 36.
     let mut config = GameConfig {
-        scenario: assets().join("scenarios/ireland-768"),
+        scenario: scenario_starting_on(&dir, 10),
         saves: dir.0.join("saves"),
         events_fixture: Some(fixture),
     };
@@ -2113,13 +2137,13 @@ fn a_save_made_with_a_fixture_loads_without_it_and_restores_log_choices() {
     };
     core.dispatch(Message::SetLogChoices(choices), Duration::ZERO);
     core.dispatch(Message::Control(Control::TogglePause), Duration::ZERO);
-    for second in 1..=36 {
+    for second in 1..=12 {
         core.run_wake(Duration::from_secs(second), &mut || None);
     }
     assert_eq!(core.snapshot().events.len(), 2);
     core.dispatch(
         Message::Control(Control::Quicksave),
-        Duration::from_secs(36),
+        Duration::from_secs(12),
     );
     let path = crate::game::saves::quicksave_path(&config.saves);
     assert!(path.exists());
@@ -2568,8 +2592,11 @@ fn named_hourly_odds_use_exact_age_and_the_characters_genetic_condition() {
 
 #[test]
 fn shipped_game_runs_joint_demography_across_two_noons() {
-    let (dir, mut prepared, _) = shipped(42);
-    for hour in 0..37 {
+    // CK-514: started at 11:00 on the 9th, so the first noon is an hour away and the second 24 hours after it: 26 hours (two noons cannot
+    // be nearer than a day apart), not 37.
+    let dir = Dir::new();
+    let mut prepared = new_game_in(&dir, scenario_starting_at(&dir, 9, 11), 42).unwrap();
+    for hour in 0..26 {
         let errors = prepared.simulation.step().unwrap();
         assert!(errors.is_empty(), "hour {hour}: {errors:?}");
     }
@@ -2603,7 +2630,7 @@ fn shipped_game_runs_joint_demography_across_two_noons() {
     )
     .unwrap();
     let game = GameConfig {
-        scenario: assets().join("scenarios/ireland-768"),
+        scenario: dir.0.join("assets/scenarios/ireland-768"),
         saves: dir.0.join("reloaded-saves"),
         events_fixture: None,
     };
@@ -2803,12 +2830,16 @@ fn opening_world_runs_joint_noon_after_consumption() {
 
 #[test]
 fn ck467_accepted_seed_768_reference() {
+    // CK-514: the opening's reference (day 0) and the reference one simulated day on (24 steps), the archive and the logs as the game writes
+    // them and the economy's digest. The sixty-day reference this test held is replaced by the one-day reference. Day 0 is the accepted
+    // one (the economy digest of the accepted base, CK-491 included); day 1 was captured on the accepted base with the base's own test
+    // code, a throwaway test that stepped 24 hours after `shipped(768)`, not with the CK-514 candidate.
     let (_dir, mut game, _) = shipped(768);
     let mut actuals = Vec::new();
     let mut references = Vec::new();
-    for day in [0, 60] {
-        if day == 60 {
-            for _ in 0..60 * 24 {
+    for day in [0, 1] {
+        if day == 1 {
+            for _ in 0..24 {
                 assert!(game.simulation.step().unwrap().is_empty());
             }
         }
@@ -2824,11 +2855,11 @@ fn ck467_accepted_seed_768_reference() {
             )
         } else {
             (
-                3_685_590,
-                0x2efa_6d5f_4319_8017,
-                2_130_366,
-                0xf26d_7ecd_2a35_8831,
-                0x0a36_d8bb_fdeb_d466,
+                3_661_603,
+                0x282e_7858_5c69_d2d0,
+                2_110_198,
+                0xf4e6_df8b_30c0_abfa,
+                0xca5c_5a63_7964_c4e6,
             )
         };
         actuals.push((

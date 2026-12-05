@@ -112,7 +112,7 @@ compile-only.
   without the build slot and without `CK_REQUIRE_FULL_SPEC`.
 
 A manual run holds no project lock; only batch validation holds `ci.lock`. Exit status: 0 pass, 1
-failure, 2 a refused command line, 75 when a step outlived the 45-minute watchdog (an infrastructure
+failure, 2 a refused command line, 75 when a step outlived the 15-minute watchdog (an infrastructure
 failure, not a patch failure). Report the planned check's plan (the selected groups and why) with your
 result; a Metal or window group the planned selection skips is not covered by that batch and is
 deferred to the milestone's full-level run. Dependency breakage is found at that milestone run.

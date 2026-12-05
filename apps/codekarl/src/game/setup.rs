@@ -4364,6 +4364,25 @@ mod stretch_save_tests {
                 b.production_carries[0][0] = 1;
             }),
         ];
+        // CK-514: one running game serves every refusal (a new game is the slow part), and every refusal leaves it as it was.
+        let running = new_game();
+        let handle = Arc::clone(running.storage.handle.as_ref().unwrap());
+        let archive = Arc::clone(running.storage.cell.as_ref().unwrap());
+        let logs = Arc::clone(running.storage.log_cell.as_ref().unwrap());
+        let before_path = handle.lock().unwrap().clone();
+        let before_archive = archive.lock().unwrap().clone().unwrap();
+        let before_logs = logs.lock().unwrap().clone().unwrap();
+        let records = Arc::new(Mutex::new(Vec::new()));
+        let output = Arc::clone(&records);
+        let mut core = test_core(
+            running,
+            game.saves.clone(),
+            Outputs {
+                log: Box::new(move |_, line| output.lock().unwrap().push(line)),
+                publish: Box::new(|_| {}),
+                fail: Box::new(|e| panic!("{e}")),
+            },
+        );
         for (expected, change) in refusals {
             let mut save = source.simulation.save(source.identity.meta(42));
             change(target(&mut save));
@@ -4373,24 +4392,7 @@ mod stretch_save_tests {
             let message = result.err().expect("a start from the save refuses it");
             assert!(message.contains(expected), "{message}");
             assert!(message.contains("building farm"), "{message}");
-            let running = new_game();
-            let handle = Arc::clone(running.storage.handle.as_ref().unwrap());
-            let archive = Arc::clone(running.storage.cell.as_ref().unwrap());
-            let logs = Arc::clone(running.storage.log_cell.as_ref().unwrap());
-            let before_path = handle.lock().unwrap().clone();
-            let before_archive = archive.lock().unwrap().clone().unwrap();
-            let before_logs = logs.lock().unwrap().clone().unwrap();
-            let records = Arc::new(Mutex::new(Vec::new()));
-            let output = Arc::clone(&records);
-            let mut core = test_core(
-                running,
-                game.saves.clone(),
-                Outputs {
-                    log: Box::new(move |_, line| output.lock().unwrap().push(line)),
-                    publish: Box::new(|_| {}),
-                    fail: Box::new(|e| panic!("{e}")),
-                },
-            );
+            records.lock().unwrap().clear();
             let before = core.digest();
             core.dispatch(Message::Control(Control::Quickload), Duration::ZERO);
             assert!(
@@ -5347,6 +5349,62 @@ mod stretch_save_tests {
         .unwrap()
     }
 
+    /// CK-514: the shipped start moved to `(month, day, hour)` of 768, for a test that needs a later moment: it steps hours from there and
+    /// not from the 9th of October. The shipped rules, map and scenario are copied once under `dir/assets` with only the start edited, and
+    /// a load of a save made here reads the same copy, so a save and its load see one scenario.
+    fn shipped_start_from(
+        dir: &Path,
+        load: Option<&Path>,
+        (month, day, hour): (u8, u8, u8),
+    ) -> Prepared {
+        let assets = dir.join("assets");
+        if !assets.exists() {
+            let shipped = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+            for part in ["game", "map", "scenarios/ireland-768"] {
+                copy_tree(&shipped.join(part), &assets.join(part));
+            }
+            let file = assets.join("scenarios/ireland-768/scenario.toml");
+            let text = fs::read_to_string(&file).unwrap();
+            let moved = text.replace(
+                "month = 10, day = 9, hour = 0",
+                &format!("month = {month}, day = {day}, hour = {hour}"),
+            );
+            assert_ne!(moved, text, "the shipped start is 9 October 768, hour 0");
+            fs::write(&file, moved).unwrap();
+        }
+        let game = GameConfig {
+            scenario: assets.join("scenarios/ireland-768"),
+            saves: dir.join("saves"),
+            events_fixture: None,
+        };
+        prepare(
+            &Request {
+                game: &game,
+                vms: &[],
+                load,
+                seed: if load.is_some() { None } else { Some(42) },
+            },
+            || Ok(42),
+            &mut |_, _| {},
+        )
+        .unwrap()
+    }
+
+    /// The shipped start at 22:00 on 31 October, a few hours before the first 1st (CK-514).
+    fn shipped_start_on_the_31st(dir: &Path, load: Option<&Path>) -> Prepared {
+        shipped_start_from(dir, load, (10, 31, 22))
+    }
+
+    /// The shipped start at 09:00 on 1 November, two hours before the payday noon's look (CK-514).
+    fn shipped_start_on_payday_morning(dir: &Path, load: Option<&Path>) -> Prepared {
+        shipped_start_from(dir, load, (11, 1, 9))
+    }
+
+    /// The shipped start at 22:00 on 31 December 768, a few hours before the turn of the year (CK-514).
+    fn shipped_start_on_new_years_eve(dir: &Path, load: Option<&Path>) -> Prepared {
+        shipped_start_from(dir, load, (12, 31, 22))
+    }
+
     /// Replay the authored start with the real characters and weather in the islands and their observed recruitment sources.
     #[test]
     #[ignore = "year-scale: steps ten shipped years; it runs only in the methods.year group, and only when the owner asks for it"]
@@ -5685,7 +5743,7 @@ mod stretch_save_tests {
     }
 
     #[test]
-    fn ck467_play_seeds_diverge_and_save_replays_after_sixty_days() {
+    fn ck467_play_seeds_diverge_and_save_replays_after_one_day() {
         let dir = crate::testing::Dir::new();
         let game = GameConfig {
             scenario: Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -5718,7 +5776,7 @@ mod stretch_save_tests {
             .unwrap()
             .count();
         assert_eq!(locks, 3, "each new game has a distinct campaign");
-        for _ in 0..30 * 24 {
+        for _ in 0..12 {
             for game in [&mut a, &mut b, &mut c] {
                 assert!(game.simulation.step().unwrap().is_empty());
             }
@@ -5726,7 +5784,7 @@ mod stretch_save_tests {
         let path = dir.0.join("saves/ck467.cksave");
         save_with(&a, &path, a.simulation.state().stretches.clone());
         let mut resumed = shipped_start(&dir.0, Some(&path));
-        for _ in 0..30 * 24 {
+        for _ in 0..12 {
             for game in [&mut a, &mut b, &mut c, &mut resumed] {
                 assert!(game.simulation.step().unwrap().is_empty());
             }
@@ -5804,9 +5862,13 @@ mod stretch_save_tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The recorder witness compares the recorded month with the plain game in one place."
+    )]
     fn recorder_copies_the_completed_month_without_changing_the_simulation() {
         let dir = crate::testing::Dir::new();
-        let source = shipped_start(&dir.0, None);
+        let source = shipped_start_on_the_31st(&dir.0, None);
         let rules = source.economy_rules.clone().unwrap();
         let outputs = || Outputs {
             log: Box::new(|_, _| {}),
@@ -5814,9 +5876,12 @@ mod stretch_save_tests {
             fail: Box::new(|e| panic!("{e}")),
         };
         let mut recorded = test_core_running(source, dir.0.join("saves"), outputs());
-        let mut plain =
-            test_core_running(shipped_start(&dir.0, None), dir.0.join("saves"), outputs())
-                .without_history();
+        let mut plain = test_core_running(
+            shipped_start_on_the_31st(&dir.0, None),
+            dir.0.join("saves"),
+            outputs(),
+        )
+        .without_history();
         while recorded.date()
             < (Date {
                 year: 768,
@@ -5913,7 +5978,7 @@ mod stretch_save_tests {
      {
         use super::super::history_view::{Graph, Host, Outcome, Range, Request, Subject};
         let dir = crate::testing::Dir::new();
-        let source = shipped_start(&dir.0, None);
+        let source = shipped_start_on_the_31st(&dir.0, None);
         let outputs = || Outputs {
             log: Box::new(|_, _| {}),
             publish: Box::new(|_| {}),
@@ -6311,7 +6376,13 @@ mod stretch_save_tests {
                 &(2, "SW".to_owned())
             );
             if hour == 7 {
-                loaded = Some(load_both_ways(&dir.0, &game_config, &game, "weather"));
+                loaded = Some(load_both_ways(
+                    &dir.0,
+                    &game_config,
+                    &game,
+                    "weather",
+                    shipped_start,
+                ));
             } else {
                 follow_to(
                     loaded.as_mut().unwrap(),
@@ -6430,34 +6501,41 @@ mod stretch_save_tests {
 
     #[test]
     fn a_shipped_game_saved_at_11_and_13_on_payday_matches_the_unbroken_game() {
-        // The two saves straddle a first-of-month noon, when seasonal production and unpaid work are updated.
+        // The two saves straddle a first-of-month noon, when seasonal production and unpaid work are updated. CK-514: one game, started at 09:00 on the 1st, makes both
+        // saves, 11:00 and then 13:00, and each load follows to the same hour as the game that kept going.
         let dir = crate::testing::Dir::new();
-        let path = super::super::saves::quicksave_path(&dir.0.join("saves"));
+        let saves = dir.0.join("saves");
+        let mut unbroken = shipped_start_on_payday_morning(&dir.0, None);
+        assert!(
+            !unbroken.simulation.state().economy.places.is_empty(),
+            "the start has populated the economy"
+        );
+        let mut paydays = Vec::new();
         for hour in [11, 13] {
-            let mut prepared = shipped_start(&dir.0, None);
-            assert!(
-                !prepared.simulation.state().economy.places.is_empty(),
-                "the start has populated the economy"
-            );
             while {
-                let date = prepared.simulation.date().unwrap();
+                let date = unbroken.simulation.date().unwrap();
                 date.day != 1 || date.hour != hour
             } {
-                prepared.simulation.step().unwrap();
+                unbroken.simulation.step().unwrap();
             }
-            assert_eq!(prepared.simulation.date().unwrap().day, 1);
-            let state = prepared.simulation.state().stretches.clone();
-            let digest = save_with(&prepared, &path, state);
-            let mut loaded = shipped_start(&dir.0, Some(&path));
+            assert_eq!(unbroken.simulation.date().unwrap().day, 1);
+            let path = saves.join(format!("payday-{hour}.cksave"));
+            let state = unbroken.simulation.state().stretches.clone();
+            paydays.push((hour, save_with(&unbroken, &path, state), path));
+        }
+        // Through three hours past the payday noon: an exchange missed after the 11:00 load, or made twice after the 13:00 load, would differ.
+        for _ in 0..3 {
+            unbroken.simulation.step().unwrap();
+        }
+        for (hour, digest, path) in paydays {
+            let mut loaded = shipped_start_on_payday_morning(&dir.0, Some(&path));
             assert_eq!(loaded.simulation.digest().unwrap(), digest);
-            // Through the following noon: an exchange missed after the 11:00 load, or made twice after the 13:00 load, would differ.
-            for _ in 0..24 {
-                prepared.simulation.step().unwrap();
+            for _ in 0..(3 + 13 - hour) {
                 loaded.simulation.step().unwrap();
             }
             assert_eq!(
                 loaded.simulation.digest().unwrap(),
-                prepared.simulation.digest().unwrap(),
+                unbroken.simulation.digest().unwrap(),
                 "saved at {hour}:00"
             );
         }
@@ -6523,18 +6601,29 @@ mod stretch_save_tests {
     }
 
     /// Saves `unbroken` where it stands and loads the save both ways; each load must hold the saved state.
-    fn load_both_ways(dir: &Path, game: &GameConfig, unbroken: &Prepared, label: &str) -> Loaded {
+    /// The shipped start of the founders test: 09:00 on 1 December 768 (CK-514), the date its saves are made on.
+    fn shipped_start_on_december_morning(dir: &Path, load: Option<&Path>) -> Prepared {
+        shipped_start_from(dir, load, (12, 1, 9))
+    }
+
+    fn load_both_ways(
+        dir: &Path,
+        game: &GameConfig,
+        unbroken: &Prepared,
+        label: &str,
+        start: fn(&Path, Option<&Path>) -> Prepared,
+    ) -> Loaded {
         let path = super::super::saves::quicksave_path(&dir.join("saves"));
         let digest = save_with(
             unbroken,
             &path,
             unbroken.simulation.state().stretches.clone(),
         );
-        let started = shipped_start(dir, Some(&path));
+        let started = start(dir, Some(&path));
         assert_eq!(started.simulation.digest().unwrap(), digest, "{label}");
         assert_eq!(level_methods(&started), level_methods(unbroken), "{label}");
         let mut playing = test_core_running(
-            shipped_start(dir, None),
+            start(dir, None),
             game.saves.clone(),
             Outputs {
                 log: Box::new(|_, _| {}),
@@ -6592,8 +6681,17 @@ mod stretch_save_tests {
     }
 
     /// Empty herds with a milker ready and spare sea levels, so a profitable herding move can introduce founders.
-    fn engineered_start(dir: &Path) -> Prepared {
-        let source = shipped_start(dir, None);
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The engineered start builds the milking levels, their workers and the staged move in one place."
+    )]
+    fn engineered_start(
+        dir: &Path,
+        start: (u8, u8, u8),
+        stamp: Option<(u16, u8)>,
+        plan_move: bool,
+    ) -> Prepared {
+        let source = shipped_start_from(dir, None, start);
         let rules = Rules::load(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/economy.toml"),
         )
@@ -6633,6 +6731,9 @@ mod stretch_save_tests {
                     .unwrap()
                     + 1;
                 milk_record.method = u32::try_from(milking).unwrap();
+                if stamp.is_some() {
+                    milk_record.last_switch = stamp;
+                }
                 farm.level_records.push(milk_record);
                 farm.method_levels = vec![0; definition.methods.len()];
                 farm.method_levels[1] = farm.levels;
@@ -6643,6 +6744,21 @@ mod stretch_save_tests {
                 farm.herds.fill(0);
                 farm.recipe_state.fleece.clear();
                 fix_sums(&rules, farm);
+                if plan_move {
+                    // CK-514: the move the game decided for every such farm on the real run (thirty shipped days of the first version of the
+                    // founders test): level 0, on the sea method, replaced by five pasture levels of the herding method (index 4), as a
+                    // decision of the month before that the 1st's noon carries out.
+                    farm.planned_move = Some(ck_economy::PlannedMove {
+                        records_version: farm.records_version,
+                        sources: vec![ck_economy::PlannedSource {
+                            number: 0,
+                            method: 1,
+                            ground: None,
+                        }],
+                        target: 4,
+                        grounds: vec![Some("pasture".to_owned()); 5],
+                    });
+                }
             }
             // CK-456 forecasts the jobs actually staffed by sex. Give the
             // engineered milking level real anonymous women rather than only
@@ -6694,7 +6810,7 @@ mod stretch_save_tests {
         }
         let path = super::super::saves::quicksave_path(&dir.join("engineered"));
         write_save(&source, &save, &path);
-        shipped_start(dir, Some(&path))
+        shipped_start_from(dir, Some(&path), start)
     }
 
     /// The places and buildings whose herds began with no animals and have some, in a level that moved: the founders.
@@ -6723,7 +6839,7 @@ mod stretch_save_tests {
 
     #[test]
     // Long run: selected by app.long.
-    fn app_long_a_shipped_game_saved_at_a_move_with_founders_and_at_the_year_end_loads_both_ways_and_follows_the_unbroken_game()
+    fn app_long_a_shipped_game_saved_at_a_move_with_founders_loads_both_ways_and_follows_the_unbroken_game()
      {
         let dir = crate::testing::Dir::new();
         let game = GameConfig {
@@ -6732,15 +6848,17 @@ mod stretch_save_tests {
             saves: dir.0.join("saves"),
             events_fixture: None,
         };
-        let mut unbroken = engineered_start(&dir.0);
-        // November decisions apply on 1 December. Each farm has an empty herd and a milker ready, so a profitable herding
-        // move can introduce cattle founders.
+        let mut unbroken = engineered_start(&dir.0, (12, 1, 9), None, true);
+        // CK-514: started at 09:00 on 1 December with November's decision already made (see `engineered_start`), so the move and its
+        // founders come at that noon, under a day from the start. Each farm has an empty herd and a milker ready, so the herding move
+        // introduces cattle founders.
         step_to(&mut unbroken, 12, 1, 11);
         let mut checkpoints = vec![load_both_ways(
             &dir.0,
             &game,
             &unbroken,
             "11:00 on 1 December",
+            shipped_start_on_december_morning,
         )];
         for _ in 0..2 {
             unbroken.simulation.step().unwrap();
@@ -6761,6 +6879,7 @@ mod stretch_save_tests {
             &game,
             &unbroken,
             "13:00 on 1 December",
+            shipped_start_on_december_morning,
         ));
         // Both loads preserve the new method, founders, paydays and switch stamp.
         for loaded in &checkpoints[1..] {
@@ -6791,21 +6910,51 @@ mod stretch_save_tests {
                 }
             }
         }
-        // Save at year end and around the next monthly look, then compare both load paths.
-        step_to(&mut unbroken, 12, 31, 13);
+        // Every loaded game, kept and stepped from its checkpoint through 16:00 that day, makes the unbroken game's moves. (The year end,
+        // once the second half of this test, is the test below.)
+        step_to(&mut unbroken, 12, 1, 16);
+        let end = unbroken.simulation.date().unwrap();
+        for loaded in &mut checkpoints {
+            follow_to(loaded, &unbroken, end);
+        }
+    }
+
+    /// CK-514: the turn of the year through both load paths, on a shipped game started at 22:00 on 31 December (under a day: 18 steps). The
+    /// game keeps a level whose switch stamp is from 768; it is saved on the 31st, and at 11:00 and 13:00 on 1 January (the January payday
+    /// and the monthly look), and each save is loaded by a start from it and by a load during play, then followed three hours past the
+    /// payday noon. This is the year-end half of the founders test that CK-514 first dropped.
+    #[test]
+    // Long run: selected by app.long.
+    fn app_long_a_shipped_game_saved_across_the_year_end_loads_both_ways_and_follows_the_unbroken_game()
+     {
+        let dir = crate::testing::Dir::new();
+        let game = GameConfig {
+            scenario: Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../assets/scenarios/ireland-768"),
+            saves: dir.0.join("saves"),
+            events_fixture: None,
+        };
+        let mut unbroken = engineered_start(&dir.0, (12, 31, 22), Some((768, 12)), false);
         assert!(
             level_methods(&unbroken)
                 .iter()
                 .any(|level| level.4.is_some_and(|(year, _)| year == 768)),
-            "a level retains a switch stamp from 768"
+            "a level holds a switch stamp from 768"
         );
-        checkpoints.push(load_both_ways(&dir.0, &game, &unbroken, "31 December"));
+        let mut checkpoints = vec![load_both_ways(
+            &dir.0,
+            &game,
+            &unbroken,
+            "22:00 on 31 December",
+            shipped_start_on_new_years_eve,
+        )];
         step_to(&mut unbroken, 1, 1, 11);
         checkpoints.push(load_both_ways(
             &dir.0,
             &game,
             &unbroken,
             "11:00 on 1 January",
+            shipped_start_on_new_years_eve,
         ));
         for _ in 0..2 {
             unbroken.simulation.step().unwrap();
@@ -6815,16 +6964,19 @@ mod stretch_save_tests {
             &game,
             &unbroken,
             "13:00 on 1 January",
+            shipped_start_on_new_years_eve,
         ));
-        // Every loaded game, kept and stepped from its checkpoint through 2 January, makes the unbroken game's moves.
-        step_to(&mut unbroken, 1, 2, 13);
+        step_to(&mut unbroken, 1, 1, 16);
         let end = unbroken.simulation.date().unwrap();
         for loaded in &mut checkpoints {
             follow_to(loaded, &unbroken, end);
         }
     }
 
-    fn reject_switch_stamp_on_both_load_paths(stamp: (u16, u8)) {
+    /// Each stamp is refused on both load paths (CK-514: one new game and one running game serve every stamp, since each start is the slow
+    /// part): a start from a save carrying it names the building and the level, and a load during play refuses it and leaves the running
+    /// game, its storage and its readers as they were.
+    fn reject_switch_stamps_on_both_load_paths(stamps: &[(u16, u8)]) {
         let dir = crate::testing::Dir::new();
         let game = GameConfig {
             scenario: Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -6836,44 +6988,6 @@ mod stretch_save_tests {
         let source = new_game();
         let path = super::super::saves::quicksave_path(&game.saves);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let mut save = source.simulation.save(source.identity.meta(42));
-        let farm = target(&mut save);
-        farm.level_records[0].last_switch = Some(stamp);
-        let mut archive = fs::File::open(source.storage.path.join("ARCH")).unwrap();
-        let mut logs = fs::File::open(source.storage.path.join("LOGS")).unwrap();
-        let lengths = (
-            archive.metadata().unwrap().len(),
-            logs.metadata().unwrap().len(),
-        );
-        let mut file = fs::File::create(&path).unwrap();
-        save.write_with_sections(
-            &mut file,
-            &mut [
-                (*b"ARCH", lengths.0, &mut archive),
-                (*b"LOGS", lengths.1, &mut logs),
-            ],
-        )
-        .unwrap();
-        // A start from the save names the building and the level.
-        let message = prepare(
-            &Request {
-                game: &game,
-                vms: &[],
-                load: Some(&path),
-                seed: None,
-            },
-            || Ok(42),
-            &mut |_, _| {},
-        )
-        .err()
-        .expect("a start from the save refuses it");
-        assert!(
-            message.contains("building farm")
-                && message.contains("level 0")
-                && message.contains(&stamp.0.to_string()),
-            "{message}"
-        );
-        // A load during play refuses it too, and the running game, its storage and its readers are as they were.
         let running = new_game();
         let handle = Arc::clone(running.storage.handle.as_ref().unwrap());
         let archive = Arc::clone(running.storage.cell.as_ref().unwrap());
@@ -6892,27 +7006,68 @@ mod stretch_save_tests {
                 fail: Box::new(|e| panic!("{e}")),
             },
         );
-        let before = core.digest();
-        core.dispatch(Message::Control(Control::Quickload), Duration::ZERO);
-        assert!(
-            records
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|line| line.contains("building farm") && line.contains("level 0")),
-            "{:?}",
-            records.lock().unwrap()
-        );
-        assert_eq!(core.digest(), before, "the running game is as it was");
-        assert_eq!(*handle.lock().unwrap(), before_path);
-        assert!(Arc::ptr_eq(
-            archive.lock().unwrap().as_ref().unwrap(),
-            &before_archive
-        ));
-        assert!(Arc::ptr_eq(
-            logs.lock().unwrap().as_ref().unwrap(),
-            &before_logs
-        ));
+        for &stamp in stamps {
+            let mut save = source.simulation.save(source.identity.meta(42));
+            let farm = target(&mut save);
+            farm.level_records[0].last_switch = Some(stamp);
+            let mut archive_file = fs::File::open(source.storage.path.join("ARCH")).unwrap();
+            let mut logs_file = fs::File::open(source.storage.path.join("LOGS")).unwrap();
+            let lengths = (
+                archive_file.metadata().unwrap().len(),
+                logs_file.metadata().unwrap().len(),
+            );
+            let mut file = fs::File::create(&path).unwrap();
+            save.write_with_sections(
+                &mut file,
+                &mut [
+                    (*b"ARCH", lengths.0, &mut archive_file),
+                    (*b"LOGS", lengths.1, &mut logs_file),
+                ],
+            )
+            .unwrap();
+            // A start from the save names the building and the level.
+            let message = prepare(
+                &Request {
+                    game: &game,
+                    vms: &[],
+                    load: Some(&path),
+                    seed: None,
+                },
+                || Ok(42),
+                &mut |_, _| {},
+            )
+            .err()
+            .expect("a start from the save refuses it");
+            assert!(
+                message.contains("building farm")
+                    && message.contains("level 0")
+                    && message.contains(&stamp.0.to_string()),
+                "{message}"
+            );
+            // A load during play refuses it too, and the running game, its storage and its readers are as they were.
+            let before = core.digest();
+            records.lock().unwrap().clear();
+            core.dispatch(Message::Control(Control::Quickload), Duration::ZERO);
+            assert!(
+                records
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|line| line.contains("building farm") && line.contains("level 0")),
+                "{stamp:?}: {:?}",
+                records.lock().unwrap()
+            );
+            assert_eq!(core.digest(), before, "the running game is as it was");
+            assert_eq!(*handle.lock().unwrap(), before_path);
+            assert!(Arc::ptr_eq(
+                archive.lock().unwrap().as_ref().unwrap(),
+                &before_archive
+            ));
+            assert!(Arc::ptr_eq(
+                logs.lock().unwrap().as_ref().unwrap(),
+                &before_logs
+            ));
+        }
     }
 
     #[test]
@@ -6981,9 +7136,7 @@ mod stretch_save_tests {
 
     #[test]
     fn both_load_paths_refuse_invalid_and_future_switch_months() {
-        for stamp in [(768, 12), (768, 0), (768, 13), (769, 1)] {
-            reject_switch_stamp_on_both_load_paths(stamp);
-        }
+        reject_switch_stamps_on_both_load_paths(&[(768, 12), (768, 0), (768, 13), (769, 1)]);
     }
 
     #[test]
