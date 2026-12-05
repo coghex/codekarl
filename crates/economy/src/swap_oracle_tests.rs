@@ -4,7 +4,7 @@
 //! trying amounts. Reading it is not proof, so these tests set it beside the plain statement of rules 10, 11 and 13: every pair of
 //! amounts, the most received and of those the fewest given, each tested whole against spare and want, worth, loss, capacity and the
 //! room of each pop's own store as it stands. The cases are small and drawn from a fixed generator, so every run is the same; each
-//! sets the prices, volumes, limits, holdings, room, capacity and loss limit at random.
+//! sets the prices, volumes, limits, monastery, room, capacity and loss limit at random.
 
 use std::fmt::Write as _;
 
@@ -57,8 +57,8 @@ fn draw(rng: &mut Rng) -> Case {
     let mut rules = swap_tests::rules();
     let mut place = swap_tests::place(&rules, 2);
     let (give_id, get_id) = rng.pick(&[
-        ("oats", "fish"),
-        ("fish", "barley"),
+        ("oats", "white_fish"),
+        ("white_fish", "barley"),
         ("honey", "oats"),
         ("barley", "herbs"),
     ]);
@@ -291,7 +291,7 @@ fn explicit(
     let mut place = swap_tests::place(&rules, 2);
     let (give_good, get_good) = (
         swap_tests::good(&rules, "oats"),
-        swap_tests::good(&rules, "fish"),
+        swap_tests::good(&rules, "white_fish"),
     );
     rules.swap_loss_limit_pm = loss_pm;
     rules.goods[give_good].volume_ml = give_volume;

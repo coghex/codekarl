@@ -2674,7 +2674,7 @@ local classes = require("lib.classes")
 local function pop(kind, culture, religion, workers, dependents)
   return {kind = kind, culture = culture, religion = religion, workers = workers, dependents = dependents}
 end
-local goods = {"oats", "barley", "peas_beans", "vegetables", "apples", "cow_milk", "beef", "pork", "mutton", "fish", "seabirds", "ale", "mead"}
+local goods = {"oats", "barley", "peas_beans", "vegetables", "apples", "cow_milk", "beef", "pork", "mutton", "white_fish", "bird_game", "ale", "mead"}
 local produced, used = {}, {}
 for index, good in ipairs(goods) do
   produced[index] = {good = good, units = index,
@@ -2725,7 +2725,7 @@ local breakdown = {
       employed = 60, unemployed = 0, jobs = {{building = "farm", job = "peasant_labour", workers = 60}}, food_days = 2, food = {
         {good = "oats", units = 300, unit = "bushel", share_pm = 658},
         {good = "barley", units = 100, unit = "bushel", share_pm = 341},
-        {good = "fish", units = 2, unit = "pound dried", share_pm = 1},
+        {good = "white_fish", units = 2, unit = "pound dried", share_pm = 1},
       }, necessities = 0, niceties = 0, luxuries = 0,
       satisfaction = 0, births = 0, deaths = 0, basic_housing = 80, makeshift_housing = 20, crowding_pm = 750},
     {kind = "labourer", culture = "laigin", religion = "christianity", workers = 60, dependents = 40,
@@ -2836,7 +2836,7 @@ expect("pop_size", joined("pop_size", {place = "breakdown", pop = 2}), "workers 
 assert(tooltip.content("pop_size", {place = "breakdown", pop = 9}) == nil, "invalid pop index")
 assert(tooltip.content("pop_size", {place = "not_in_view", pop = 1}) == nil, "missing place")
 expect("pop_food", joined("pop_food", {place = "breakdown", pop = 1}),
-  "Food balance is not available yet.\noats 300 bushels, 65% of meals\nbarley 100 bushels, 34% of meals\nfish 2 pound dried, 0% of meals")
+  "Food balance is not available yet.\noats 300 bushels, 65% of meals\nbarley 100 bushels, 34% of meals\nwhite_fish 2 pound dried, 0% of meals")
 expect("jobs", joined("jobs", {place = "breakdown", pop = 1}), "employed 60\nunemployed 0\nsubsistence farm peasant labour 60")
 expect("pop_housing", joined("pop_housing", {place = "breakdown", pop = 1}), "basic 80\nmakeshift 20")
 expect("pop_crowding", joined("pop_crowding", {place = "breakdown", pop = 1}), "crowding 75%\nhousing 100")

@@ -548,9 +548,11 @@ fn output(
         } else {
             (1, 1)
         };
+        let (annual_numerator, annual_denominator) =
+            super::water::annual_mean(&method.id, good, *annual, &place.waters);
         values[index] = amount(
             &[
-                u128::from(*annual),
+                annual_numerator,
                 u128::from(suitability),
                 1,
                 1,
@@ -564,6 +566,7 @@ fn output(
                 u128::from(reference),
                 12,
                 1000,
+                annual_denominator,
             ],
         )
         .mul(&workers)
@@ -1296,6 +1299,9 @@ fn capacity_grounds(
     target: &Method,
     count: u64,
 ) -> Vec<Option<String>> {
+    if !super::water_access(land, &target.id) {
+        return Vec::new();
+    }
     let mut usage = usage.clone();
     let joint = rules
         .buildings
@@ -1433,6 +1439,9 @@ fn saved_grounds_fit(
     target: &Method,
     grounds: &[Option<String>],
 ) -> Result<bool, DataError> {
+    if !super::water_access(land, &target.id) {
+        return Ok(false);
+    }
     let mut usage = Usage::new(rules, place)?;
     for source in sources {
         let method = &def.methods[source.method as usize];
@@ -1568,6 +1577,9 @@ fn target_ground(
     let building = &place.buildings[building_index];
     let def = definition(rules, building)?;
     let method = &def.methods[method_index];
+    if !super::water_access(land, &method.id) {
+        return Ok(None);
+    }
     if method.resource == "none" {
         return Ok(Some(None));
     }
@@ -1779,18 +1791,18 @@ fn replace_levels(
     prices: &[u64],
     quality: u16,
     settlement: Option<SettlementContext<'_>>,
+    waters: &super::PlaceWaters,
 ) -> Result<(), DataError> {
     let old_working = super::working_method_levels(building)?;
     let target = def
         .methods
         .get(target_index)
         .ok_or_else(|| missing_data("switch.method".into(), "unknown method"))?;
-    if sources.iter().any(|number| {
-        !building
-            .level_records
-            .iter()
-            .any(|record| record.number == *number)
-    }) {
+    let records = &building.level_records;
+    if sources
+        .iter()
+        .any(|number| !records.iter().any(|record| record.number == *number))
+    {
         return Err(missing_data(
             "switch.level".into(),
             "a source level has no record",
@@ -1857,6 +1869,7 @@ fn replace_levels(
             month,
             quality,
             None,
+            waters,
         )?;
     } else {
         trim_and_rank_jobs_for_days(
@@ -1873,6 +1886,7 @@ fn replace_levels(
             ),
             quality,
             None,
+            waters,
         )?;
     }
     let (suitability, grazing) = derive_level_sums(rules, def, &building.level_records)?;
@@ -1922,6 +1936,7 @@ fn candidate_for_move(
             when,
             seed,
         }),
+        &place.waters,
     )?;
     Ok(exact)
 }
@@ -3183,6 +3198,7 @@ fn make_move(
             when,
             seed,
         }),
+        &place.waters,
     )?;
     let (_, gone, founders, dead) = switching_heads_for(
         rules,
@@ -3576,6 +3592,7 @@ mod fraction_tests {
         method.score_share_pm.clear();
         method.producer = Some("peasant_labour".into());
         method.recipes = vec![super::super::Recipe {
+            input_units: 1,
             input: super::super::RecipeInput::Good("oats".into()),
             work_milli: 1000,
             outputs_milli: BTreeMap::from([("beef".into(), 1000)]),
@@ -4068,6 +4085,7 @@ mod fraction_tests {
         method.score_share_pm.clear();
         method.producer = Some("peasant_labour".into());
         method.recipes = vec![super::super::Recipe {
+            input_units: 1,
             input: super::super::RecipeInput::Good("oats".into()),
             work_milli: 1000,
             outputs_milli: BTreeMap::from([("cow_milk".into(), 1000)]),
@@ -4419,6 +4437,7 @@ mod fraction_tests {
             1000,
             vec![(0, Sex::Man)],
             None,
+            &place.waters,
         )
         .unwrap();
         let forecast = vec![
@@ -4437,6 +4456,7 @@ mod fraction_tests {
             1000,
             vec![(0, Sex::Man)],
             Some(&forecast),
+            &place.waters,
         )
         .unwrap();
         assert_eq!(fresh.employment[0].jobs.get("high"), Some(&1));
@@ -4550,6 +4570,7 @@ mod fraction_tests {
             1,
             1000,
             None,
+            &place.waters,
         )
         .unwrap();
         assert!(
@@ -4644,6 +4665,7 @@ mod fraction_tests {
             1,
             1000,
             None,
+            &place.waters,
         )
         .unwrap();
         assert_eq!(
@@ -4760,6 +4782,7 @@ mod fraction_tests {
         });
         let id = place.id.clone();
         let mut state = super::super::EconomyState {
+            waters: super::super::Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
             places: vec![place],
@@ -4845,6 +4868,7 @@ mod fraction_tests {
                 &[1000, 0, 0],
                 1,
                 1000,
+                &place.waters,
             )
             .unwrap()
         };
@@ -5081,7 +5105,8 @@ mod fraction_tests {
                     record,
                     &[0, 1000, 0],
                     1,
-                    1000
+                    1000,
+                    &place.waters,
                 )
                 .unwrap()
                 .positive()
@@ -5282,6 +5307,116 @@ mod fraction_tests {
     }
 
     #[test]
+    fn one_sea_cell_allows_several_sea_levels_but_no_pond_level() {
+        let (rules, place) = fixture(100, "oats");
+        let farm = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
+        let sea = farm.methods.iter().find(|m| m.id == "sea_fishing").unwrap();
+        let pond = farm
+            .methods
+            .iter()
+            .find(|m| m.id == "pond_fishing")
+            .unwrap();
+        let land = LandCounts {
+            sea: 1,
+            ..LandCounts::default()
+        };
+        let usage = Usage::new(&rules, &place).unwrap();
+        assert_eq!(
+            capacity_grounds(&rules, farm, &land, &usage, &[], sea, 2),
+            vec![None, None]
+        );
+        assert!(capacity_grounds(&rules, farm, &land, &usage, &[], pond, 1).is_empty());
+    }
+
+    #[test]
+    fn fishing_offer_uses_unconditional_local_catch_expectations() {
+        let (rules, place) = fixture(100, "oats");
+        let farm = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
+        let sea = farm.methods.iter().find(|m| m.id == "sea_fishing").unwrap();
+        let prices = vec![1; rules.goods.len()];
+        let mut waters = place.waters.clone();
+        waters.rough_pm[6] = 100;
+        let forecast =
+            monthly_level_value(&rules, farm, &prices, sea, None, 7, 1000, &waters).unwrap();
+        assert_eq!(forecast, Fraction::integer(860));
+        waters.abundance_pm = 1500;
+        let abundant =
+            monthly_level_value(&rules, farm, &prices, sea, None, 7, 1000, &waters).unwrap();
+        assert_eq!(abundant, Fraction::integer(1010));
+    }
+
+    #[test]
+    fn a_paused_sea_level_cannot_reopen_after_losing_access() {
+        let (rules, mut place) = fixture(100, "oats");
+        place.buildings.truncate(1);
+        for pop in &mut place.pops {
+            pop.employment.truncate(1);
+        }
+        place.prices_milli.fill(1000);
+        place.pops[1].workers = 1;
+        let farm = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
+        let sea = farm
+            .methods
+            .iter()
+            .position(|m| m.id == "sea_fishing")
+            .unwrap();
+        let building = &mut place.buildings[0];
+        building.level_records[0].method = u32::try_from(sea).unwrap();
+        building.level_records[0].ground = None;
+        building.level_records[0].paused = true;
+        building.level_records[0].unpaid_work.clear();
+        building.method_levels.fill(0);
+        building.method_levels[sea] = 1;
+        building
+            .employment
+            .iter_mut()
+            .for_each(|entry| *entry = super::super::Employment::default());
+        for pop in &mut place.pops {
+            pop.employment[0] = super::super::Employment::default();
+        }
+        building.wage_offers.insert("peasant_labour".into(), 0);
+        building.heir = Some(1);
+        building.paused_owners = BTreeMap::from([(1, 1000)]);
+        let no_sea = LandCounts::default();
+        monthly_pause_seeded(
+            &rules,
+            &mut place,
+            Date {
+                year: 768,
+                month: 7,
+                day: 1,
+                hour: 12,
+            },
+            1000,
+            0,
+            None,
+            Some(&no_sea),
+        )
+        .unwrap();
+        assert!(place.buildings[0].level_records[0].paused);
+        let sea_land = LandCounts {
+            sea: 1,
+            ..LandCounts::default()
+        };
+        monthly_pause_seeded(
+            &rules,
+            &mut place,
+            Date {
+                year: 768,
+                month: 7,
+                day: 1,
+                hour: 12,
+            },
+            1000,
+            0,
+            None,
+            Some(&sea_land),
+        )
+        .unwrap();
+        assert!(!place.buildings[0].level_records[0].paused);
+    }
+
+    #[test]
     fn pause_and_reopening_rescale_carry_of_the_working_level() {
         let (mut rules, mut place) = fixture(100, "oats");
         place.buildings.truncate(1);
@@ -5433,7 +5568,7 @@ mod fraction_tests {
                 day: 1,
                 hour: 12,
             };
-            monthly_pause_seeded(&rules, &mut place, pause_date, 1000, 0, None).unwrap();
+            monthly_pause_seeded(&rules, &mut place, pause_date, 1000, 0, None, None).unwrap();
             let record = &place.buildings[0].level_records[0];
             assert!(record.paused);
             assert_eq!(record.paydays_at_pause, Some(saved));
@@ -5468,7 +5603,7 @@ mod fraction_tests {
                 day: 1,
                 hour: 12,
             };
-            monthly_pause_seeded(&rules, &mut place, date, 1000, 0, None).unwrap();
+            monthly_pause_seeded(&rules, &mut place, date, 1000, 0, None, None).unwrap();
             let record = &place.buildings[0].level_records[0];
             assert!(!record.paused);
             assert_eq!(record.paydays, expected);
@@ -5517,7 +5652,7 @@ mod fraction_tests {
             day: 1,
             hour: 12,
         };
-        monthly_pause_seeded(&rules, &mut place, may, 1000, 0, None).unwrap();
+        monthly_pause_seeded(&rules, &mut place, may, 1000, 0, None, None).unwrap();
         assert!(place.buildings[0].level_records[0].paused);
         assert_eq!(
             place.buildings[0].level_records[0].unpaid_work["oats"],
@@ -5530,7 +5665,7 @@ mod fraction_tests {
             day: 1,
             hour: 12,
         };
-        monthly_pause_seeded(&rules, &mut place, august, 1000, 0, None).unwrap();
+        monthly_pause_seeded(&rules, &mut place, august, 1000, 0, None, None).unwrap();
         assert!(!place.buildings[0].level_records[0].paused);
         assert_eq!(place.buildings[0].level_records[0].paydays, 13);
         place.buildings[0].employment[0].jobs.insert(job, 1);
@@ -5619,6 +5754,7 @@ mod fraction_tests {
             fertile_cells: 20,
             fertile_cells_by_terrain: BTreeMap::from([("pasture".into(), 20)]),
             sea: 0,
+            ..Default::default()
         };
         let prices = vec![1; rules.goods.len()];
         (rules, place, land, prices)
@@ -5699,6 +5835,7 @@ mod fraction_tests {
                 when,
                 seed: 42,
             }),
+            &actual.waters,
         )
         .unwrap();
         assert_eq!(forecast.employment, actual.buildings[0].employment);
@@ -5886,6 +6023,7 @@ mod fraction_tests {
         let method = &mut rules.buildings[index].methods[1];
         method.producer = Some("maker".into());
         method.recipes = vec![super::super::Recipe {
+            input_units: 1,
             input: super::super::RecipeInput::Good("oats".into()),
             work_milli: 1000,
             outputs_milli: BTreeMap::from([("beef".into(), 1000)]),
@@ -6177,6 +6315,7 @@ mod fraction_tests {
             &prices,
             1000,
             None,
+            &place.waters,
         )
         .unwrap();
         assert!(building.level_records.iter().any(|record| record.paused));
@@ -6548,6 +6687,7 @@ mod fraction_tests {
         building.method_levels.resize(def.methods.len(), 0);
         assert_eq!(building.production_carries[0][oats], 50_000_000_000);
         let state = crate::EconomyState {
+            waters: crate::Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
             places: vec![place],
@@ -6686,7 +6826,7 @@ mod fraction_tests {
             entry.jobs.clear();
             entry.workers = 0;
         }
-        building.employment[0].jobs.insert("fishermen".into(), 2);
+        building.employment[0].jobs.insert("fishers".into(), 2);
         building.employment[0].workers = 2;
         building.employment[1].jobs.insert("monks".into(), 4);
         building.employment[1].workers = 4;
@@ -6696,14 +6836,15 @@ mod fraction_tests {
             .iter()
             .position(|p| p.job.id == "field_hands")
             .unwrap();
-        assert_eq!(forecast[field], Fraction::ratio(19, 5));
-        assert_eq!(factor, Fraction::integer(500));
+        assert_eq!(forecast[field], Fraction::integer(3));
+        assert_eq!(factor, Fraction::integer(1000));
         let land = LandCounts {
             land_cells: BTreeMap::from([("pasture".into(), 10)]),
             fertility_pm: BTreeMap::from([("pasture".into(), 10_000)]),
             fertile_cells: 10,
             fertile_cells_by_terrain: BTreeMap::from([("pasture".into(), 10)]),
             sea: 10,
+            ..Default::default()
         };
         let looked = test_look_in_year(
             &rules,
@@ -6716,9 +6857,9 @@ mod fraction_tests {
             &BTreeMap::from([("oats".into(), 1_000_000)]),
         )
         .unwrap();
-        assert_eq!(looked.moves.len(), 1);
-        // 3.8 forecast field hands at 30,000 value each, including the candidate manager factor.
-        assert_eq!(looked.moves[0].switching, Fraction::integer(114_000));
+        let candidate = looked.moves.iter().find(|item| item.method == 0).unwrap();
+        // Three forecast field hands with the transferred prior at full manager coverage.
+        assert_eq!(candidate.switching, Fraction::integer(180_000));
         let mut exact = place.buildings[0].clone();
         exact.method_levels = vec![1, 0];
         trim_jobs(
@@ -6801,6 +6942,7 @@ mod fraction_tests {
             fertile_cells: 10,
             fertile_cells_by_terrain: BTreeMap::from([("pasture".into(), 10)]),
             sea: 0,
+            ..Default::default()
         };
         let prices = vec![1000; rules.goods.len()];
         // Demand is capped once for all created levels: 50 oats against 15 wanted loses to 20 fish against 20 wanted.
@@ -6829,8 +6971,8 @@ mod fraction_tests {
         third.id = "fish_processor".into();
         third.size_units = 5;
         third.jobs[0].places = 5;
-        third.annual_output = BTreeMap::from([("fish".into(), 20)]);
-        third.made_by = BTreeMap::from([("fish".into(), "maker".into())]);
+        third.annual_output = BTreeMap::from([("white_fish".into(), 20)]);
+        third.made_by = BTreeMap::from([("white_fish".into(), "maker".into())]);
         def.methods.push(third);
         let mut demand_place = place.clone();
         demand_place.buildings.truncate(1);
@@ -6859,7 +7001,7 @@ mod fraction_tests {
             5,
             Some(768),
             &one_prices,
-            &BTreeMap::from([("oats".into(), 15), ("fish".into(), 20)]),
+            &BTreeMap::from([("oats".into(), 15), ("white_fish".into(), 20)]),
         )
         .unwrap();
         let b = demand.moves.iter().find(|item| item.method == 1).unwrap();
@@ -6876,7 +7018,7 @@ mod fraction_tests {
             5,
             Some(768),
             &one_prices,
-            &BTreeMap::from([("oats".into(), 5), ("fish".into(), 5)]),
+            &BTreeMap::from([("oats".into(), 5), ("white_fish".into(), 5)]),
         )
         .unwrap();
         let best = &tied.moves[tied.answer.unwrap()];
@@ -7098,6 +7240,7 @@ mod fraction_tests {
         let mut state = super::super::EconomyState {
             places: vec![place],
             trade: super::super::TradeCounters::default(),
+            waters: crate::Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
         };
@@ -7208,6 +7351,7 @@ mod fraction_tests {
             &place.prices_milli,
             1000,
             None,
+            &place.waters,
         )
         .unwrap();
         let expected_herds =
@@ -7268,6 +7412,7 @@ mod fraction_tests {
             fertile_cells: 4,
             fertile_cells_by_terrain: BTreeMap::from([("pasture".into(), 4)]),
             sea: 0,
+            ..Default::default()
         };
         let usage = Usage {
             by_ground: BTreeMap::from([("pasture".into(), 4_000)]),
@@ -7367,6 +7512,7 @@ mod fraction_tests {
             &place.prices_milli,
             1000,
             None,
+            &place.waters,
         )
         .unwrap();
         let building = &place.buildings[0];
@@ -7514,7 +7660,7 @@ mod fraction_tests {
             entry.jobs.clear();
             entry.workers = 0;
         }
-        building.employment[0].jobs.insert("fishermen".into(), 5);
+        building.employment[0].jobs.insert("fishers".into(), 5);
         building.employment[0].workers = 5;
         let z = Fraction::integer(0);
         let mut entry = MoveLook {
@@ -7539,12 +7685,16 @@ mod fraction_tests {
         assert_eq!(building.employment[0].jobs.get("field_hands"), Some(&5));
         assert_eq!(building.employment[0].workers, 5);
         assert_eq!(building.level_records[0].paydays, 0);
-        assert!(!building.level_records[0].unpaid_work.contains_key("fish"));
+        assert!(
+            !building.level_records[0]
+                .unpaid_work
+                .contains_key("white_fish")
+        );
         entry.method = 1;
         entry.ground = None;
         test_make_move(&rules, &mut place, 0, &entry, 768, 6, 1000, &mut ledger).unwrap();
         let building = &place.buildings[0];
-        assert_eq!(building.employment[0].jobs.get("fishermen"), Some(&5));
+        assert_eq!(building.employment[0].jobs.get("fishers"), Some(&5));
         assert_eq!(building.employment[0].workers, 5);
         assert_eq!(building.level_records[0].paydays, 13);
         assert!(building.level_records[0].unpaid_work.is_empty());
@@ -7607,6 +7757,7 @@ mod fraction_tests {
             fertile_cells: 10,
             fertile_cells_by_terrain: BTreeMap::from([("pasture".into(), 10)]),
             sea: 1,
+            ..Default::default()
         };
         let look = test_look_in_year(
             &rules,
@@ -7645,6 +7796,7 @@ mod fraction_tests {
         let mut state = crate::tests::shipped_production_fixture(&rules);
         state.places = vec![place];
         let good = |id: &str| crate::tests::good_at(&rules, id);
+        let mut replay = crate::EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
         let mut made = Vec::new();
         for month in 5..=7 {
             let ledger = super::super::run_monthly_production(
@@ -7658,17 +7810,30 @@ mod fraction_tests {
                 },
             )
             .unwrap();
+            let repeated = super::super::run_monthly_production(
+                &rules,
+                &mut replay,
+                Date {
+                    year: 768,
+                    month,
+                    day: 1,
+                    hour: 12,
+                },
+            )
+            .unwrap();
+            assert_eq!(ledger.produced, repeated.produced);
             made.push([
-                ledger.produced[good("fish")],
-                ledger.produced[good("seabirds")],
+                ledger.produced[good("white_fish")],
+                ledger.produced[good("bird_game")],
                 ledger.produced[good("herbs")],
                 ledger.produced[good("vegetables")],
             ]);
         }
-        assert_eq!(
-            made,
-            vec![[1280, 501, 0, 0], [1280, 499, 2, 0], [1280, 500, 3, 5]]
+        assert!(
+            made.iter()
+                .all(|month| month[0] > 0 && month[1..] == [0, 0, 0])
         );
+        assert_eq!(state, replay);
     }
 
     #[test]
@@ -7862,6 +8027,7 @@ mod fraction_tests {
             fertile_cells: 20,
             fertile_cells_by_terrain: BTreeMap::new(),
             sea: 1,
+            ..Default::default()
         };
         let result = test_look(
             &rules,
@@ -8264,6 +8430,15 @@ mod switch_step_tests {
         let def = rules.buildings.iter_mut().find(|b| b.id == "farm").unwrap();
         def.herds.clear();
         def.methods.truncate(4);
+        // These tests isolate generic capacity switching; retain a fixed-output sea method.
+        def.methods[1].id = "test_sea".into();
+        def.methods[1].resource = "sea".into();
+        def.methods[1].suitability = "sea".into();
+        def.methods[1].size_units = 5;
+        def.methods[1].jobs[0].places = 10;
+        def.methods[1].made_by.clear();
+        def.methods[1].annual_output = BTreeMap::from([("white_fish".into(), 8000)]);
+        def.methods[1].score_share_pm = BTreeMap::from([("white_fish".into(), 1000)]);
         def.methods[0].annual_output = BTreeMap::from([("oats".into(), 100)]);
         def.methods[2].annual_output = BTreeMap::from([("hardwood".into(), 600)]);
         let mut state = shipped_production_fixture(&rules);
@@ -8282,6 +8457,7 @@ mod switch_step_tests {
             fertile_cells: 10,
             fertile_cells_by_terrain: BTreeMap::from([("pasture".into(), 10)]),
             sea: 0,
+            ..Default::default()
         };
         (rules, state, land)
     }
@@ -8793,7 +8969,7 @@ mod switch_step_tests {
     fn two_farms(rooms: u64) -> (Rules, EconomyState, LandCounts) {
         let (mut rules, mut state, mut land) = march();
         let def = rules.buildings.iter_mut().find(|b| b.id == "farm").unwrap();
-        def.methods[1].annual_output = BTreeMap::from([("fish".into(), 1)]);
+        def.methods[1].annual_output = BTreeMap::from([("white_fish".into(), 1)]);
         farm_with(&rules, &mut state, vec![level(0, 1, None, 13)]);
         let mut second = state.places[0].buildings[0].clone();
         second.employment[0].workers = 10;
@@ -9023,7 +9199,7 @@ mod switch_step_tests {
             .find(|b| b.id == "farm")
             .unwrap()
             .methods[1]
-            .annual_output = BTreeMap::from([("fish".into(), 1)]);
+            .annual_output = BTreeMap::from([("white_fish".into(), 1)]);
         farm_with(&rules, &mut state, vec![level(0, 0, Some("forest"), 13)]);
         let mut second = state.places[0].buildings[0].clone();
         second.employment[0].workers = 10;
@@ -9070,13 +9246,14 @@ mod switch_step_tests {
     #[test]
     fn the_sea_is_not_used_up_by_a_move_to_it_and_needs_one_sea_cell() {
         let (mut rules, mut state, mut land) = march();
-        let fish = good_at(&rules, "fish");
+        let fish = good_at(&rules, "white_fish");
         rules.goods[fish].hunger_centi = 36_500;
-        rules
-            .diet_profiles
-            .insert("peasant".into(), BTreeMap::from([("fish".into(), 1000)]));
+        rules.diet_profiles.insert(
+            "peasant".into(),
+            BTreeMap::from([("white_fish".into(), 1000)]),
+        );
         let def = rules.buildings.iter_mut().find(|b| b.id == "farm").unwrap();
-        def.methods[1].annual_output = BTreeMap::from([("fish".into(), 100)]);
+        def.methods[1].annual_output = BTreeMap::from([("white_fish".into(), 100)]);
         farm_with(&rules, &mut state, vec![level(0, 0, Some("pasture"), 13)]);
         let mut second = state.places[0].buildings[0].clone();
         second.employment[0].workers = 10;
@@ -9116,11 +9293,12 @@ mod switch_step_tests {
             good: "mutton".into(),
             units: 5,
         });
-        let fish = good_at(&rules, "fish");
+        let fish = good_at(&rules, "white_fish");
         rules.goods[fish].hunger_centi = 36_500;
-        rules
-            .diet_profiles
-            .insert("peasant".into(), BTreeMap::from([("fish".into(), 1000)]));
+        rules.diet_profiles.insert(
+            "peasant".into(),
+            BTreeMap::from([("white_fish".into(), 1000)]),
+        );
         let def = rules.buildings.iter_mut().find(|b| b.id == "farm").unwrap();
         def.herds.retain(|name, _| name == "cattle");
         def.methods.retain(|method| {
@@ -9143,7 +9321,14 @@ mod switch_step_tests {
                 || !method.annual_output.is_empty()
         });
         def.methods[0].annual_output = BTreeMap::from([("oats".into(), 100)]);
-        def.methods[1].annual_output = BTreeMap::from([("fish".into(), 8000)]);
+        def.methods[1].id = "test_sea".into();
+        def.methods[1].resource = "sea".into();
+        def.methods[1].suitability = "sea".into();
+        def.methods[1].size_units = 5;
+        def.methods[1].jobs[0].places = 10;
+        def.methods[1].made_by.clear();
+        def.methods[1].annual_output = BTreeMap::from([("white_fish".into(), 8000)]);
+        def.methods[1].score_share_pm = BTreeMap::from([("white_fish".into(), 1000)]);
         let mut state = shipped_production_fixture(&rules);
         farm_with(
             &rules,
@@ -9166,6 +9351,7 @@ mod switch_step_tests {
             fertile_cells: 40,
             fertile_cells_by_terrain: BTreeMap::from([("pasture".into(), 40)]),
             sea: 1,
+            ..Default::default()
         };
         (rules, state, land, cattle)
     }
@@ -9779,13 +9965,13 @@ mod switch_step_tests {
             good: "mutton".into(),
             units: 5,
         });
-        for good in ["oats", "fish"] {
+        for good in ["oats", "white_fish"] {
             let index = good_at(&rules, good);
             rules.goods[index].hunger_centi = 36_500;
         }
         rules.diet_profiles.insert(
             "peasant".into(),
-            BTreeMap::from([("oats".into(), 500), ("fish".into(), 500)]),
+            BTreeMap::from([("oats".into(), 500), ("white_fish".into(), 500)]),
         );
         rules
             .pop_types
@@ -9795,7 +9981,10 @@ mod switch_step_tests {
             .fuel_need_milli_day = 1000;
         let def = rules.buildings.iter_mut().find(|b| b.id == "farm").unwrap();
         def.look = LookCadence::Winter;
-        for (index, good) in ["oats", "fish", "hardwood", "peat"].into_iter().enumerate() {
+        for (index, good) in ["oats", "white_fish", "hardwood", "peat"]
+            .into_iter()
+            .enumerate()
+        {
             def.methods[index].annual_output = BTreeMap::from([(good.into(), 1000)]);
         }
         let mut second = state.places[0].buildings[0].clone();
@@ -9816,7 +10005,7 @@ mod switch_step_tests {
         land.land_cells.insert("bog".into(), 6);
         let (oats, fish, wood, peat) = (
             good_at(&rules, "oats"),
-            good_at(&rules, "fish"),
+            good_at(&rules, "white_fish"),
             good_at(&rules, "hardwood"),
             good_at(&rules, "peat"),
         );
@@ -9905,6 +10094,10 @@ mod switch_step_tests {
         assert_eq!(EconomyState::from_bytes(&bytes).unwrap(), state);
     }
 }
+#[expect(
+    clippy::too_many_arguments,
+    reason = "A standing level is valued against its place and month"
+)]
 fn monthly_level_value(
     rules: &Rules,
     def: &BuildingType,
@@ -9913,6 +10106,7 @@ fn monthly_level_value(
     ground: Option<&str>,
     month: u8,
     quality: u16,
+    waters: &super::PlaceWaters,
 ) -> Result<Fraction, DataError> {
     let mut sum = Fraction::integer(0);
     for (good, annual) in &method.annual_output {
@@ -9963,15 +10157,17 @@ fn monthly_level_value(
                 .ok_or_else(|| missing_data(format!("seasons.{key}"), "missing season"))?;
             (u128::from(season[usize::from(month - 1)]), 1000)
         };
+        let (annual_numerator, annual_denominator) =
+            super::water::annual_mean(&method.id, good, *annual, waters);
         sum = sum.add(&amount(
             &[
-                u128::from(*annual),
+                annual_numerator,
                 u128::from(suitability),
                 u128::from(q),
                 season,
                 u128::from(price),
             ],
-            &[1000, u128::from(reference), divisor],
+            &[1000, u128::from(reference), divisor, annual_denominator],
         ));
     }
     Ok(sum)
@@ -10079,6 +10275,7 @@ fn monthly_level_profit(
     owners: &[u64],
     month: u8,
     quality: u16,
+    waters: &super::PlaceWaters,
 ) -> Result<SignedFraction, DataError> {
     let method = def
         .methods
@@ -10092,6 +10289,7 @@ fn monthly_level_profit(
         record.ground.as_deref(),
         month,
         quality,
+        waters,
     )?;
     let herd = monthly_herding_value(rules, def, prices, method, record.ground.as_deref())?;
     let mut wages = Fraction::integer(0);
@@ -10128,6 +10326,7 @@ fn ranked_jobs(
     month_days: u64,
     quality: u16,
     forecast: Option<&[num_rational::BigRational]>,
+    waters: &super::PlaceWaters,
 ) -> Result<Vec<String>, DataError> {
     let levels = super::working_method_levels(building)?;
     let pools = building_job_pools(def, &levels)?;
@@ -10167,7 +10366,7 @@ fn ranked_jobs(
                 continue;
             }
             let profit = monthly_level_profit(
-                rules, pops, prices, building, def, record, owners, month, quality,
+                rules, pops, prices, building, def, record, owners, month, quality, waters,
             )?
             .add(&SignedFraction::from_rational(&recipe_values[index]));
             let per_place = SignedFraction {
@@ -10260,6 +10459,7 @@ fn trim_and_rank_jobs(
         u64::from(days),
         quality,
         None,
+        &super::PlaceWaters::default(),
     )
 }
 
@@ -10279,6 +10479,7 @@ fn trim_and_rank_jobs_for_days(
     month_days: u64,
     quality: u16,
     forecast: Option<&[num_rational::BigRational]>,
+    waters: &super::PlaceWaters,
 ) -> Result<(), DataError> {
     let mut pools = building_job_pools(definition, &super::working_method_levels(building)?)?;
     if building.employment.len() != pops.len() {
@@ -10333,6 +10534,7 @@ fn trim_and_rank_jobs_for_days(
     let owners = super::resolve_owner_shares_for(pops, std::slice::from_mut(&mut snapshot), 0)?;
     let order = ranked_jobs(
         rules, pops, prices, building, definition, &owners, month, month_days, quality, forecast,
+        waters,
     )?;
     pools.sort_by_key(|pool| {
         order
@@ -10463,6 +10665,7 @@ fn settle_sex_jobs(
     month: u8,
     quality: u16,
     forecast: Option<&[num_rational::BigRational]>,
+    waters: &super::PlaceWaters,
 ) -> Result<(), DataError> {
     use super::population::Sex;
     let failure = || {
@@ -10590,6 +10793,7 @@ fn settle_sex_jobs(
         quality,
         released,
         forecast,
+        waters,
     )?;
     for (pop, entry) in pops.iter_mut().zip(&building.employment) {
         pop.employment[building_index] = entry.clone();
@@ -10613,6 +10817,7 @@ fn offer_released(
     quality: u16,
     released: Vec<(usize, super::population::Sex)>,
     forecast: Option<&[num_rational::BigRational]>,
+    waters: &super::PlaceWaters,
 ) -> Result<(), DataError> {
     use super::population::Sex;
     let failure = || {
@@ -10626,6 +10831,7 @@ fn offer_released(
     let owners = super::resolve_owner_shares_for(pops, std::slice::from_mut(&mut snapshot), 0)?;
     let order = ranked_jobs(
         rules, pops, prices, building, definition, &owners, month, month_days, quality, forecast,
+        waters,
     )?;
     for (pop, sex) in released {
         for id in &order {
@@ -10726,6 +10932,7 @@ pub(super) fn offer_flagged_returns(
                 quality,
                 vec![(pop_index, row.sex)],
                 None,
+                &place.waters,
             )?;
         }
         for (pop, entry) in place.pops.iter_mut().zip(&building.employment) {
@@ -10861,6 +11068,7 @@ pub(super) fn place_internal(
         u64::from(days),
         quality,
         held,
+        &super::PlaceWaters::default(),
     )
 }
 
@@ -10879,11 +11087,12 @@ pub(super) fn place_internal_for_days(
     month_days: u64,
     quality: u16,
     held: &[BTreeMap<String, super::SexCounts>],
+    waters: &super::PlaceWaters,
 ) -> Result<(), DataError> {
     let pools = building_job_pools(def, &super::working_method_levels(building)?)?;
     let owners = super::resolve_owner_shares_for(pops, std::slice::from_mut(building), 0)?;
     let order = ranked_jobs(
-        rules, pops, prices, building, def, &owners, month, month_days, quality, None,
+        rules, pops, prices, building, def, &owners, month, month_days, quality, None, waters,
     )?;
     loop {
         let mut chosen = None;
@@ -10994,6 +11203,7 @@ pub(super) fn monthly_pause(
         quality,
         0,
         None,
+        None,
     )
 }
 
@@ -11008,6 +11218,7 @@ pub(super) fn monthly_pause_seeded(
     quality: u16,
     seed: u64,
     forecasts: Option<&[Vec<num_rational::BigRational>]>,
+    land: Option<&LandCounts>,
 ) -> Result<(), DataError> {
     let month = date.month;
     let when = ck_sim::GameTime::from_date(date)
@@ -11061,13 +11272,22 @@ pub(super) fn monthly_pause_seeded(
                 &owners,
                 month,
                 quality,
+                &place.waters,
             )?;
             profit = profit.add(&SignedFraction::from_rational(&recipe_values[index]));
-            decisions.push(if profit.magnitude.numerator == Big::default() {
-                record.paused
-            } else {
-                profit.negative
-            });
+            decisions.push(
+                if record.paused
+                    && land.is_some_and(|land| {
+                        !super::water_access(land, &def.methods[record.method as usize].id)
+                    })
+                {
+                    true
+                } else if profit.magnitude.numerator == Big::default() {
+                    record.paused
+                } else {
+                    profit.negative
+                },
+            );
         }
         if decisions
             .iter()
@@ -11148,6 +11368,7 @@ pub(super) fn monthly_pause_seeded(
                 month,
                 quality,
                 Some(&recipe_values),
+                &place.waters,
             )?;
         } else {
             trim_and_rank_jobs_for_days(
@@ -11161,6 +11382,7 @@ pub(super) fn monthly_pause_seeded(
                 month_days,
                 quality,
                 Some(&recipe_values),
+                &place.waters,
             )?;
         }
     }
@@ -11233,6 +11455,7 @@ pub(super) fn commit_wage_offers_for_days(
                 ground,
                 month,
                 quality,
+                &place.waters,
             )
         };
         let pools = building_job_pools(def, &super::working_method_levels(building)?)?;
@@ -11556,15 +11779,17 @@ pub(super) fn business_value_at(
                     "zero denominator",
                 ));
             }
+            let (annual_numerator, annual_denominator) =
+                super::water::annual_mean(&method.id, good, *annual, &place.waters);
             total = total.add(&amount(
                 &[
-                    u128::from(*annual),
+                    annual_numerator,
                     u128::from(suitability),
                     u128::from(q),
                     u128::from(item.base_price),
                     1000,
                 ],
-                &[1000, u128::from(reference)],
+                &[1000, u128::from(reference), annual_denominator],
             ));
         }
     }

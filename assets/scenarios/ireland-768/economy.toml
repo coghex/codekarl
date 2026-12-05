@@ -10,7 +10,7 @@ labourers=20
 farm_levels=8
 monastery_levels=2
 storehouse_levels=1
-pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
+pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, white_fish=0 }
 building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 [defaults.monastery."2"]
 peasants=300
@@ -19,7 +19,7 @@ labourers=40
 farm_levels=15
 monastery_levels=5
 storehouse_levels=2
-pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
+pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, white_fish=0 }
 building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 [defaults.monastery."3"]
 peasants=600
@@ -28,7 +28,7 @@ labourers=80
 farm_levels=30
 monastery_levels=10
 storehouse_levels=4
-pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
+pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, white_fish=0 }
 building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 [defaults.monastery."4"]
 peasants=1000
@@ -37,7 +37,7 @@ labourers=150
 farm_levels=50
 monastery_levels=20
 storehouse_levels=8
-pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
+pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, white_fish=0 }
 building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 
 [defaults.cashel."1"]
@@ -47,7 +47,7 @@ labourers=0
 farm_levels=15
 monastery_levels=0
 storehouse_levels=1
-pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
+pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, white_fish=0 }
 building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 [defaults.cashel."2"]
 peasants=600
@@ -56,7 +56,7 @@ labourers=0
 farm_levels=30
 monastery_levels=0
 storehouse_levels=2
-pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
+pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, white_fish=0 }
 building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 [defaults.cashel."3"]
 peasants=1000
@@ -65,7 +65,7 @@ labourers=0
 farm_levels=50
 monastery_levels=0
 storehouse_levels=4
-pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
+pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, white_fish=0 }
 building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 
 [defaults.hillfort."1"]
@@ -75,7 +75,7 @@ labourers=0
 farm_levels=15
 monastery_levels=0
 storehouse_levels=1
-pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
+pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, white_fish=0 }
 building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 [defaults.hillfort."2"]
 peasants=600
@@ -84,7 +84,7 @@ labourers=0
 farm_levels=30
 monastery_levels=0
 storehouse_levels=2
-pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
+pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, white_fish=0 }
 building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 [defaults.hillfort."3"]
 peasants=1000
@@ -93,7 +93,7 @@ labourers=0
 farm_levels=50
 monastery_levels=0
 storehouse_levels=4
-pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
+pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, white_fish=0 }
 building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 
 [defaults.ceremonial_ground."1"]
@@ -103,7 +103,7 @@ labourers=0
 farm_levels=15
 monastery_levels=0
 storehouse_levels=1
-pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
+pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, white_fish=0 }
 building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 [defaults.ceremonial_ground."2"]
 peasants=600
@@ -112,7 +112,7 @@ labourers=0
 farm_levels=30
 monastery_levels=0
 storehouse_levels=2
-pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
+pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, white_fish=0 }
 building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 [defaults.ceremonial_ground."3"]
 peasants=1000
@@ -121,7 +121,7 @@ labourers=0
 farm_levels=50
 monastery_levels=0
 storehouse_levels=4
-pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
+pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, white_fish=0 }
 building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 
 [defaults.ringfort."1"]
@@ -131,7 +131,7 @@ labourers=0
 farm_levels=4
 monastery_levels=0
 storehouse_levels=1
-pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
+pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, white_fish=0 }
 building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 [defaults.ringfort."2"]
 peasants=150
@@ -140,7 +140,7 @@ labourers=0
 farm_levels=8
 monastery_levels=0
 storehouse_levels=1
-pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
+pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, white_fish=0 }
 building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 
 [defaults.promontory_fort."1"]
@@ -150,7 +150,7 @@ labourers=0
 farm_levels=4
 monastery_levels=0
 storehouse_levels=1
-pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
+pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, white_fish=0 }
 building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 [defaults.promontory_fort."2"]
 peasants=150
@@ -159,7 +159,7 @@ labourers=0
 farm_levels=8
 monastery_levels=0
 storehouse_levels=1
-pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
+pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, white_fish=0 }
 building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 
 [defaults.crannog."1"]
@@ -169,7 +169,7 @@ labourers=0
 farm_levels=3
 monastery_levels=0
 storehouse_levels=1
-pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
+pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, white_fish=0 }
 building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 [defaults.crannog."2"]
 peasants=120
@@ -178,7 +178,7 @@ labourers=0
 farm_levels=6
 monastery_levels=0
 storehouse_levels=1
-pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, fish=0 }
+pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, white_fish=0 }
 building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 
 [places.armagh]

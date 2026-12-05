@@ -39,7 +39,7 @@ pub fn rules() -> Rules {
     let diet = BTreeMap::from([
         ("oats".to_owned(), 400),
         ("barley".to_owned(), 200),
-        ("fish".to_owned(), 200),
+        ("white_fish".to_owned(), 200),
         ("honey".to_owned(), 200),
     ]);
     for kind in ["peasant", "clergy", "labourer", "noble"] {
@@ -135,6 +135,7 @@ pub fn place(rules: &Rules, pops: usize) -> PlaceState {
         dh_month_days: vec![31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31],
         dh_month_now: 0,
         dh_days_now: 0,
+        waters: crate::PlaceWaters::default(),
         last_market_orders: None,
         counters: CounterBuckets::for_place(goods),
         trade: PlaceTrade::default(),
@@ -277,9 +278,9 @@ pub fn home_place(rules: &Rules, id: &str, fish: u64, barley: u64) -> PlaceState
         set_price(rules, &mut home, item, 1);
     }
     // Home is short of fish and dearer for it than the destination, so a trip that brings fish for barley gains.
-    set_price(rules, &mut home, "fish", 4);
+    set_price(rules, &mut home, "white_fish", 4);
     settle_the_rest(rules, &mut home, &[]);
-    want(rules, &mut home, PEASANT, "fish", fish);
+    want(rules, &mut home, PEASANT, "white_fish", fish);
     spare(rules, &mut home, PEASANT, "barley", barley);
     home
 }
@@ -288,11 +289,11 @@ pub fn home_place(rules: &Rules, id: &str, fish: u64, barley: u64) -> PlaceState
 pub fn dest_place(rules: &Rules, id: &str, fish: u64, barley: u64) -> PlaceState {
     let mut dest = place(rules, 3);
     id.clone_into(&mut dest.id);
-    for item in ["oats", "barley", "fish"] {
+    for item in ["oats", "barley", "white_fish"] {
         set_price(rules, &mut dest, item, 1);
     }
     settle_the_rest(rules, &mut dest, &[]);
-    spare(rules, &mut dest, CLERGY, "fish", fish);
+    spare(rules, &mut dest, CLERGY, "white_fish", fish);
     want(rules, &mut dest, CLERGY, "barley", barley);
     dest
 }
@@ -308,6 +309,7 @@ pub fn world(places: Vec<PlaceState>) -> EconomyState {
             vehicles,
             ..TradeCounters::default()
         },
+        waters: crate::Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
     };
@@ -325,7 +327,7 @@ pub fn fishery(rules: &Rules, place: &mut PlaceState) {
     let (goods, methods) = (rules.goods.len(), definition.methods.len());
     let mut method_levels = vec![0; methods];
     for (index, method) in definition.methods.iter().enumerate() {
-        if method.resource == "sea" {
+        if method.id == "sea_fishing" {
             method_levels[index] = 1;
         }
     }
@@ -335,7 +337,7 @@ pub fn fishery(rules: &Rules, place: &mut PlaceState) {
         abandoned: false,
         kind: "farm".to_owned(),
         levels: 1,
-        units: 1,
+        units: 2,
         method_levels,
         level_records: Vec::new(),
         herds: Vec::new(),

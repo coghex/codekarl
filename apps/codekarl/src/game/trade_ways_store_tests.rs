@@ -875,7 +875,7 @@ fn fish_given(
     donor.clone_into(&mut donor_place.id);
     ck_economy::fixtures::fishery(economy, &mut donor_place);
     for place in [&mut home_place, &mut donor_place] {
-        ck_economy::fixtures::settle_the_rest(economy, place, &["fish", "oats"]);
+        ck_economy::fixtures::settle_the_rest(economy, place, &["white_fish", "oats"]);
     }
     let mut state = ck_economy::fixtures::world(vec![home_place, donor_place]);
     let start = ck_sim::GameTime::from_date(ck_sim::Date {
@@ -887,7 +887,7 @@ fn fish_given(
     .unwrap()
     .hours();
     let report = ck_economy::run_opening(economy, &mut state, start, 42, ways, &mut ()).unwrap();
-    let fish = ck_economy::fixtures::good(economy, "fish");
+    let fish = ck_economy::fixtures::good(economy, "white_fish");
     (state.places[0].pops[0].stock[fish], report.goods[fish])
 }
 

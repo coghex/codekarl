@@ -178,6 +178,11 @@ impl StartDemand {
             .fold(0_u128, u128::saturating_add)
     }
 
+    /// Calories contributed by the opening's expected annual output.
+    pub(super) fn food_credit(rules: &Rules, output: &LevelOutput) -> u128 {
+        Self::contribution(rules, FOOD, output)
+    }
+
     /// The needs not yet met, the least covered first and food when they are equally covered.
     ///
     /// The shares are compared exactly, as products of amounts that may each be near the limit of `u128`: `Big` does not overflow.

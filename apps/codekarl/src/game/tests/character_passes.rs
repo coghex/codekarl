@@ -71,6 +71,7 @@ fn store_of(characters: Vec<Character>) -> CharacterStore {
 /// every daily step: the injected fault.
 fn economy(broken: bool) -> EconomyState {
     EconomyState {
+        waters: ck_economy::Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
         places: if broken {
@@ -87,6 +88,7 @@ fn economy(broken: bool) -> EconomyState {
                 dh_month_days: vec![31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31],
                 dh_month_now: 0,
                 dh_days_now: 0,
+                waters: ck_economy::PlaceWaters::default(),
                 last_market_orders: None,
                 counters: CounterBuckets::default(),
                 trade: PlaceTrade::default(),

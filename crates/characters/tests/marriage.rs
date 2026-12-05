@@ -1475,6 +1475,7 @@ fn place(id: &str, pop: PopState) -> PlaceState {
         dh_month_days: vec![31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31],
         dh_month_now: 0,
         dh_days_now: 0,
+        waters: ck_economy::PlaceWaters::default(),
         last_market_orders: None,
         counters: CounterBuckets::default(),
         trade: PlaceTrade::default(),
@@ -1482,6 +1483,7 @@ fn place(id: &str, pop: PopState) -> PlaceState {
 }
 fn economy(source: PopState, destination: PopState) -> EconomyState {
     EconomyState {
+        waters: ck_economy::Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
         places: vec![place("a", destination), place("b", source)],

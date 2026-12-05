@@ -343,3 +343,149 @@ method = "horse_herding"
 job = "herder"
 death_ppm_year = [1000, 500]
 injury_ppm_year = [2000, 1000]
+
+# CK-453: the split methods retain their own pooled-job work risks.
+
+[[work_risk]]
+method = "sea_fishing"
+job = "fishers"
+death_ppm_year = [5000, 500]
+injury_ppm_year = [10000, 1000]
+
+[[work_risk]]
+method = "sea_fishing"
+job = "peasant_labour"
+death_ppm_year = [5000, 500]
+injury_ppm_year = [10000, 1000]
+
+[[work_risk]]
+method = "river_fishing"
+job = "fishers"
+death_ppm_year = [5000, 500]
+injury_ppm_year = [10000, 1000]
+
+[[work_risk]]
+method = "river_fishing"
+job = "peasant_labour"
+death_ppm_year = [5000, 500]
+injury_ppm_year = [10000, 1000]
+
+[[work_risk]]
+method = "pond_fishing"
+job = "fishers"
+death_ppm_year = [5000, 500]
+injury_ppm_year = [10000, 1000]
+
+[[work_risk]]
+method = "pond_fishing"
+job = "peasant_labour"
+death_ppm_year = [5000, 500]
+injury_ppm_year = [10000, 1000]
+
+[[work_risk]]
+method = "shore_gathering"
+job = "gatherers"
+death_ppm_year = [1000, 500]
+injury_ppm_year = [2000, 1000]
+
+[[work_risk]]
+method = "shore_gathering"
+job = "peasant_labour"
+death_ppm_year = [1000, 500]
+injury_ppm_year = [2000, 1000]
+
+[[work_risk]]
+method = "seabird_fowling"
+job = "gatherers"
+death_ppm_year = [5000, 2500]
+injury_ppm_year = [10000, 5000]
+
+[[work_risk]]
+method = "seabird_fowling"
+job = "peasant_labour"
+death_ppm_year = [5000, 2500]
+injury_ppm_year = [10000, 5000]
+
+[[work_risk]]
+method = "monastic_garden"
+job = "monks"
+death_ppm_year = [300, 300]
+injury_ppm_year = [600, 600]
+
+[[work_risk]]
+method = "monastic_garden"
+job = "nuns"
+death_ppm_year = [300, 300]
+injury_ppm_year = [600, 600]
+
+[[work_risk]]
+method = "beekeeping"
+job = "beekeeper"
+death_ppm_year = [300, 300]
+injury_ppm_year = [600, 600]
+
+[[work_risk]]
+method = "beekeeping"
+job = "monks"
+death_ppm_year = [300, 300]
+injury_ppm_year = [600, 600]
+
+[[work_risk]]
+method = "beekeeping"
+job = "nuns"
+death_ppm_year = [300, 300]
+injury_ppm_year = [600, 600]
+
+[[work_risk]]
+method = "beekeeping"
+job = "peasant_labour"
+death_ppm_year = [300, 300]
+injury_ppm_year = [600, 600]
+
+[[work_risk]]
+method = "brewing"
+job = "brewer"
+death_ppm_year = [1000, 1000]
+injury_ppm_year = [2000, 2000]
+
+[[work_risk]]
+method = "brewing"
+job = "monks"
+death_ppm_year = [1000, 1000]
+injury_ppm_year = [2000, 2000]
+
+[[work_risk]]
+method = "brewing"
+job = "nuns"
+death_ppm_year = [1000, 1000]
+injury_ppm_year = [2000, 2000]
+
+[[work_risk]]
+method = "brewing"
+job = "peasant_labour"
+death_ppm_year = [1000, 1000]
+injury_ppm_year = [2000, 2000]
+
+[[work_risk]]
+method = "mead_making"
+job = "mead_maker"
+death_ppm_year = [1000, 1000]
+injury_ppm_year = [2000, 2000]
+
+[[work_risk]]
+method = "mead_making"
+job = "monks"
+death_ppm_year = [1000, 1000]
+injury_ppm_year = [2000, 2000]
+
+[[work_risk]]
+method = "mead_making"
+job = "nuns"
+death_ppm_year = [1000, 1000]
+injury_ppm_year = [2000, 2000]
+
+[[work_risk]]
+method = "mead_making"
+job = "peasant_labour"
+death_ppm_year = [1000, 1000]
+injury_ppm_year = [2000, 2000]

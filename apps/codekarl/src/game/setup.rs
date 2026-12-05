@@ -291,6 +291,8 @@ pub(crate) fn prepare(
         if let Some(rules) = economy_rules.as_deref() {
             ck_economy::validate_level_records(rules, &quality_by_place, &save.state.economy)
                 .map_err(|error| format!("save {}: {error}", path.display()))?;
+            ck_economy::validate_water_access(rules, &land_for_switching, &save.state.economy)
+                .map_err(|error| format!("save {}: {error}", path.display()))?;
             let date = save
                 .time
                 .date()
@@ -557,6 +559,7 @@ pub(crate) fn prepare(
                 }
             }
         }
+        state.economy.waters.seed = seed;
         state
             .characters
             .set_play_seed(scenario.start_seed, seed, start_time);
@@ -1153,6 +1156,7 @@ impl ViewWiring {
     ) -> impl Fn(&GameState, Date) -> Result<(), String> + Send + 'static {
         let rules = self.rules.clone();
         let weather = self.weather.clone();
+        let lands = self.land_by_place.clone();
         let quality = self
             .land_by_place
             .iter()
@@ -1163,6 +1167,7 @@ impl ViewWiring {
             match rules.as_deref() {
                 Some(rules) => {
                     ck_economy::validate_level_records(rules, &quality, &state.economy)?;
+                    ck_economy::validate_water_access(rules, &lands, &state.economy)?;
                     ck_economy::validate_switch_years(&state.economy, date.year, date.month)
                 }
                 None => Ok(()),
@@ -6340,10 +6345,14 @@ mod stretch_save_tests {
         let mut a = make(42);
         let mut b = make(42);
         let mut c = make(100);
+        let mut other_opening = c.simulation.state().economy.clone();
+        assert_eq!(other_opening.waters.seed, 100);
+        assert_eq!(a.simulation.state().economy.waters.seed, 42);
+        other_opening.waters.seed = 42;
         assert_eq!(
             a.simulation.state().economy,
-            c.simulation.state().economy,
-            "opening disease and every other starting economy detail use the scenario seed"
+            other_opening,
+            "opening disease and other starting economy details use the scenario seed"
         );
         let locks = fs::read_dir(game.saves.join("history/locks"))
             .unwrap()
@@ -6900,7 +6909,7 @@ mod stretch_save_tests {
         assert_eq!(
             hashes::rules_hash(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"))
                 .unwrap(),
-            "12666af43f96a966"
+            "591b147ed81d8331"
         );
         let mut save = source.simulation.save(source.identity.meta(42));
         let weather = source.weather.as_ref().unwrap();
@@ -7322,6 +7331,11 @@ mod stretch_save_tests {
         )
         .unwrap();
         let definition = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
+        let initial_method = definition
+            .methods
+            .iter()
+            .position(|method| method.id == "beekeeping")
+            .unwrap();
         let milk = rules
             .goods
             .iter()
@@ -7337,15 +7351,24 @@ mod stretch_save_tests {
         for place in &mut save.state.economy.places {
             // A ready milker makes a new herd valuable to the whole building.
             place.prices_milli[milk] = rules.goods[milk].base_price * 5_000;
-            for farm in place
+            for (index, farm) in place
                 .buildings
                 .iter_mut()
-                .filter(|b| b.kind == "farm" && !b.level_records.is_empty())
+                .enumerate()
+                .filter(|(_, b)| b.kind == "farm" && !b.level_records.is_empty())
             {
                 for record in &mut farm.level_records {
-                    record.method = 1;
+                    record.method = u32::try_from(initial_method).unwrap();
                     record.ground = None;
-                    record.unpaid_work.clear();
+                    record.paused = false;
+                    record.paydays = ck_economy::MATURE_PAYDAYS;
+                    record.paydays_at_pause = None;
+                    record.paused_month = None;
+                    record.unpaid_work = definition.methods[initial_method]
+                        .annual_output
+                        .keys()
+                        .map(|good| (good.clone(), ck_economy::bigint::Big::default()))
+                        .collect();
                 }
                 let mut milk_record = farm.level_records[0].clone();
                 milk_record.number = farm
@@ -7356,32 +7379,46 @@ mod stretch_save_tests {
                     .unwrap()
                     + 1;
                 milk_record.method = u32::try_from(milking).unwrap();
+                milk_record.unpaid_work.clear();
                 if stamp.is_some() {
                     milk_record.last_switch = stamp;
                 }
                 farm.level_records.push(milk_record);
                 farm.method_levels = vec![0; definition.methods.len()];
-                farm.method_levels[1] = farm.levels;
+                farm.method_levels[initial_method] = farm.levels;
                 farm.method_levels[milking] = 1;
-                farm.units = farm.levels * definition.methods[1].size_units
+                farm.units = farm.levels * definition.methods[initial_method].size_units
                     + definition.methods[milking].size_units;
                 farm.levels += 1;
                 farm.herds.fill(0);
                 farm.recipe_state.fleece.clear();
                 fix_sums(&rules, farm);
+                // The replacement methods have smaller pools than the old fishing levels.
+                // Clear the old assignments before staffing the engineered milkers below.
+                for (pop, employment) in place.pops.iter_mut().zip(&mut farm.employment) {
+                    *employment = ck_economy::Employment::default();
+                    pop.employment[index] = ck_economy::Employment::default();
+                }
                 if plan_move {
-                    // CK-514: the move the game decided for every such farm on the real run (thirty shipped days of the first version of the
-                    // founders test): level 0, on the sea method, replaced by five pasture levels of the herding method (index 4), as a
-                    // decision of the month before that the 1st's noon carries out.
+                    // Reproduce the prior-month decision using methods available at every farm.
+                    let cattle = definition
+                        .methods
+                        .iter()
+                        .position(|method| method.id == "cattle_herding")
+                        .unwrap();
+                    assert_eq!(
+                        definition.methods[initial_method].size_units,
+                        definition.methods[cattle].size_units
+                    );
                     farm.planned_move = Some(ck_economy::PlannedMove {
                         records_version: farm.records_version,
                         sources: vec![ck_economy::PlannedSource {
                             number: 0,
-                            method: 1,
+                            method: u32::try_from(initial_method).unwrap(),
                             ground: None,
                         }],
-                        target: 4,
-                        grounds: vec![Some("pasture".to_owned()); 5],
+                        target: u32::try_from(cattle).unwrap(),
+                        grounds: vec![Some("pasture".to_owned())],
                     });
                 }
             }
@@ -7450,10 +7487,10 @@ mod stretch_save_tests {
             .zip(&after.simulation.state().economy.places)
         {
             for (index, (b, a)) in was.buildings.iter().zip(&now.buildings).enumerate() {
-                let moved = a
-                    .level_records
-                    .iter()
-                    .any(|r| r.method != 1 && r.last_switch == Some((768, 12)));
+                let original_method = b.level_records.first().map(|record| record.method);
+                let moved = a.level_records.iter().any(|record| {
+                    Some(record.method) != original_method && record.last_switch == Some((768, 12))
+                });
                 if moved && b.herds.iter().all(|h| *h == 0) && a.herds.iter().any(|h| *h > 0) {
                     found.push((now.id.clone(), index));
                 }
@@ -7517,6 +7554,18 @@ mod stretch_save_tests {
                     .iter()
                     .find(|p| &p.id == place)
                     .unwrap();
+                let original_method = checkpoints[0]
+                    .started
+                    .simulation
+                    .state()
+                    .economy
+                    .places
+                    .iter()
+                    .find(|p| &p.id == place)
+                    .unwrap()
+                    .buildings[*index]
+                    .level_records[0]
+                    .method;
                 for state in [loaded.started.simulation.state(), loaded.playing.state()] {
                     let got = state
                         .economy
@@ -7526,12 +7575,9 @@ mod stretch_save_tests {
                         .unwrap();
                     assert_eq!(got.buildings[*index], want.buildings[*index], "{place}");
                     assert!(got.buildings[*index].herds.iter().any(|h| *h > 0));
-                    assert!(
-                        got.buildings[*index]
-                            .level_records
-                            .iter()
-                            .any(|r| { r.method != 1 && r.last_switch == Some((768, 12)) })
-                    );
+                    assert!(got.buildings[*index].level_records.iter().any(|r| {
+                        r.method != original_method && r.last_switch == Some((768, 12))
+                    }));
                 }
             }
         }
@@ -7940,6 +7986,7 @@ mod switch_replay_tests {
             fertile_cells: 40,
             fertile_cells_by_terrain: BTreeMap::from([("pasture".to_owned(), 40)]),
             sea: 1,
+            ..Default::default()
         }
     }
 
@@ -8009,6 +8056,41 @@ mod switch_replay_tests {
             building.recipe_state.fleece.clear();
             (building.method_suitability, building.herd_grazing_sums) =
                 ck_economy::derive_level_sums(rules, definition, &building.level_records).unwrap();
+        }
+        let place = &mut state.places[0];
+        for index in 0..place.buildings.len() {
+            if !["farm", "monastery"].contains(&place.buildings[index].kind.as_str()) {
+                continue;
+            }
+            for pop in 0..place.pops.len() {
+                let workers =
+                    if place.buildings[index].kind == "farm" && place.pops[pop].kind == "peasant" {
+                        place.pops[pop].workers.min(6)
+                    } else {
+                        0
+                    };
+                let employment = ck_economy::Employment {
+                    sex_jobs: if workers == 0 {
+                        BTreeMap::new()
+                    } else {
+                        BTreeMap::from([(
+                            "peasant_labour".into(),
+                            ck_economy::SexCounts {
+                                men: workers,
+                                women: 0,
+                            },
+                        )])
+                    },
+                    jobs: if workers == 0 {
+                        BTreeMap::new()
+                    } else {
+                        BTreeMap::from([("peasant_labour".into(), workers)])
+                    },
+                    workers,
+                };
+                place.buildings[index].employment[pop] = employment.clone();
+                place.pops[pop].employment[index] = employment;
+            }
         }
         state
     }
@@ -8356,6 +8438,25 @@ mod switch_replay_tests {
             .map(|employment| employment.workers)
             .sum();
         initialize_fort(&rules, &mut economy, start_hour);
+        // Keep every available worker in the shared farm pool so the build's three hands
+        // carry paid absences instead of being drawn from the unemployed.
+        let place = &mut economy.places[0];
+        let farm = place
+            .buildings
+            .iter()
+            .position(|building| building.kind == "farm")
+            .unwrap();
+        assert_eq!(place.pops[0].workers, 8);
+        let employment = ck_economy::Employment {
+            sex_jobs: BTreeMap::from([(
+                "peasant_labour".into(),
+                ck_economy::SexCounts { men: 4, women: 4 },
+            )]),
+            jobs: BTreeMap::from([("peasant_labour".into(), 8)]),
+            workers: 8,
+        };
+        place.buildings[farm].employment[0] = employment.clone();
+        place.pops[0].employment[farm] = employment;
         let good = |id: &str| rules.goods.iter().position(|g| g.id == id).unwrap();
         assert_eq!(economy.places[0].pops[0].kind, "peasant");
         economy.places[0].pops[0].stock[good("hardwood")] += 8;

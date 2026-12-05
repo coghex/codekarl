@@ -1638,6 +1638,7 @@ pub fn fill_places(
                     placement.month_days,
                     quality,
                     &held,
+                    &place.waters,
                 )
                 .map_err(|mut error| {
                     error.problem = format!(

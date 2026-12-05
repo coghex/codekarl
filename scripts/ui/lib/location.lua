@@ -60,7 +60,9 @@ local GOODS_WITH_ICONS = {
 local HAS_GOODS_ICON = {}
 for _, good in ipairs(GOODS_WITH_ICONS) do HAS_GOODS_ICON[good] = true end
 
+local GOOD_ART_ALIAS = {white_fish = "fish", oily_fish = "fish", salmon = "fish", eels = "fish", freshwater_fish = "fish", bird_game = "seabirds"}
 local function good_icon(good)
+  good = GOOD_ART_ALIAS[good] or good
   return HAS_GOODS_ICON[good] and ("goods/" .. good) or "goods/fallback/unknown"
 end
 

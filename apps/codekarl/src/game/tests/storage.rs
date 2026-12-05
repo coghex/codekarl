@@ -529,6 +529,7 @@ fn quicksave_then_quickload_continues_to_the_uninterrupted_digest() {
 #[test]
 fn same_build_saves_and_digests_ignore_derived_daily_market_orders() {
     let economy = ck_economy::EconomyState {
+        waters: ck_economy::Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
         places: vec![ck_economy::PlaceState {
@@ -544,6 +545,7 @@ fn same_build_saves_and_digests_ignore_derived_daily_market_orders() {
             dh_month_days: vec![31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31],
             dh_month_now: 0,
             dh_days_now: 0,
+            waters: ck_economy::PlaceWaters::default(),
             last_market_orders: Some(ck_economy::DailyMarketOrders {
                 buy_units: vec![1240],
                 sell_units: vec![1410],
@@ -1294,6 +1296,7 @@ fn character_archive_logs_and_live_state_survive_streamed_save() {
         dh_month_days: vec![31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31],
         dh_month_now: 0,
         dh_days_now: 0,
+        waters: ck_economy::PlaceWaters::default(),
         last_market_orders: None,
         counters: ck_economy::CounterBuckets::default(),
         trade: ck_economy::PlaceTrade::default(),

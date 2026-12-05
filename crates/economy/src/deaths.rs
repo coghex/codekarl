@@ -1069,15 +1069,15 @@ mod tests {
         assert_eq!(
             men,
             (
-                BigRational::from_integer(4000.into()),
-                BigRational::from_integer(8000.into())
+                BigRational::new(25_000.into(), 7.into()),
+                BigRational::new(50_000.into(), 7.into())
             )
         );
         assert_eq!(
             women,
             (
-                BigRational::from_integer(2000.into()),
-                BigRational::from_integer(4000.into())
+                BigRational::from_integer(500.into()),
+                BigRational::from_integer(1000.into())
             )
         );
         assert!(

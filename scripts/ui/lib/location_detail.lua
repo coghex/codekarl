@@ -34,7 +34,9 @@ end
 local GOODS = {}
 for _, name in ipairs({"oats", "barley", "peas_beans", "vegetables", "apples", "cow_milk", "sheep_milk", "beef", "pork", "mutton", "fish", "seabirds",
   "ale", "mead", "wine", "honey", "herbs", "wool", "beeswax", "hides", "linen", "hemp", "hardwood", "peat", "cattle", "pigs", "sheep", "horses"}) do GOODS[name] = true end
+local GOOD_ART_ALIAS = {white_fish = "fish", oily_fish = "fish", salmon = "fish", eels = "fish", freshwater_fish = "fish", bird_game = "seabirds"}
 local function icon(result, group, folder, name, x, y)
+  if folder == "goods" then name = GOOD_ART_ALIAS[name] or name end
   if folder == "goods" and not GOODS[name] then name = "fallback/unknown" end
   local quad = render.create_quad{texture = ui.texture("ui/" .. folder .. "/" .. name .. ".png"), x = x * P, y = y * P,
     width = 9 * P, height = (folder == "location" and 11 or 9) * P, group = group}

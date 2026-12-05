@@ -390,7 +390,7 @@ fn want_order_at_prices(rules: &Rules, prices_milli: &[u64], opening: &[u64]) ->
     order
 }
 
-/// What every pop of the place holds and aims at for the day's exchange. Targets do not change in it; holdings follow the swaps, a
+/// What every pop of the place holds and aims at for the day's exchange. Targets do not change in it; monastery follow the swaps, a
 /// pop's holding being its store and its account together, which a swap moves goods into and out of but never between.
 pub(crate) struct Book {
     fuel_round: u8,
@@ -417,7 +417,7 @@ pub(crate) struct Book {
 }
 
 impl Book {
-    /// A book of the given targets and holdings, for the tests that set a pair's positions directly.
+    /// A book of the given targets and monastery, for the tests that set a pair's positions directly.
     #[cfg(test)]
     pub(crate) fn from_parts(target: Vec<Vec<u128>>, holding: Vec<Vec<u128>>) -> Self {
         let hungry = vec![false; target.len()];
@@ -807,11 +807,11 @@ impl BuildingParts {
                 let offer = sells[b][good];
                 let shares = wide_shares(offer, &weights)
                     .map_err(|e| missing_data("swap.parts".to_owned(), e))?;
-                let holdings = wide_shares(amount, &weights)
+                let monastery = wide_shares(amount, &weights)
                     .map_err(|e| missing_data("swap.parts".to_owned(), e))?;
                 for pop in 0..place.pops.len() {
                     spare[b][pop][good] = shares[pop];
-                    held[b][pop][good] = holdings[pop];
+                    held[b][pop][good] = monastery[pop];
                 }
             }
         }
@@ -3729,7 +3729,7 @@ mod share_tests {
         let mut rules = swap_tests::rules();
         let wood = swap_tests::good(&rules, "hardwood");
         let oats = swap_tests::good(&rules, "oats");
-        let fish = swap_tests::good(&rules, "fish");
+        let fish = swap_tests::good(&rules, "white_fish");
         rules.goods[fish].volume_ml = 0;
         let mut place = swap_tests::place(&rules, 1);
         place.pops[0].workers = 1;
@@ -3849,7 +3849,7 @@ mod share_tests {
         }
         place.pops[0].workers = 2;
         place.pops[1].workers = 3;
-        let fish = swap_tests::good(&rules, "fish");
+        let fish = swap_tests::good(&rules, "white_fish");
         let wood = swap_tests::good(&rules, "hardwood");
         place.prices_milli.fill(1);
         place.pops[0].stock[fish] = 10;
@@ -3888,7 +3888,7 @@ mod visit_tests {
     #[test]
     fn free_unsold_food_follows_raw_need_without_spending_buy_orders() {
         let rules = crate::swap_tests::rules();
-        let fish = good(&rules, "fish");
+        let fish = good(&rules, "white_fish");
         let wool = good(&rules, "wool");
         for with_surplus in [false, true] {
             let mut place = crate::swap_tests::place(&rules, 1);
@@ -3929,7 +3929,7 @@ mod visit_tests {
     fn visitor_gives_unsold_food_to_a_resident_with_no_surplus() {
         let mut rules = herd_rules();
         let mut state = two_places(&mut rules);
-        let fish = good(&rules, "fish");
+        let fish = good(&rules, "white_fish");
         state
             .order_trade(&rules, 0, PEASANT, the_plan(&rules, 6, 5), hours(at(10, 5)))
             .unwrap();
@@ -3964,16 +3964,16 @@ mod visit_tests {
     fn a_resident_starts_a_swap_with_a_visitor_and_spends_no_capacity() {
         let mut rules = herd_rules();
         let mut state = two_places(&mut rules);
-        let (barley, fish) = (good(&rules, "barley"), good(&rules, "fish"));
+        let (barley, fish) = (good(&rules, "barley"), good(&rules, "white_fish"));
         // The destination's third pop wants the visitor's barley and has the fish the visitor wants, with a day's capacity.
         crate::swap_tests::capacity(&mut rules, &mut state.places[1], THIRD, 1_000_000);
         want(&rules, &mut state.places[1], THIRD, "barley", 10);
-        spare(&rules, &mut state.places[1], THIRD, "fish", 10);
+        spare(&rules, &mut state.places[1], THIRD, "white_fish", 10);
         // The monks, who were the visitor's partners in the other cases, want and hold nothing here.
         state.places[1].pops[1].stock[barley] = target(&rules, &state.places[1], 1, "barley");
-        state.places[1].pops[1].stock[fish] = target(&rules, &state.places[1], 1, "fish");
+        state.places[1].pops[1].stock[fish] = target(&rules, &state.places[1], 1, "white_fish");
         set_price(&rules, &mut state.places[1], "barley", 9);
-        set_price(&rules, &mut state.places[1], "fish", 10);
+        set_price(&rules, &mut state.places[1], "white_fish", 10);
         state
             .order_trade(&rules, 0, PEASANT, the_plan(&rules, 6, 5), hours(at(10, 5)))
             .unwrap();
@@ -4020,14 +4020,14 @@ mod visit_tests {
     fn rounding_day() -> (Rules, EconomyState, PlaceDay, usize, usize) {
         let mut rules = herd_rules();
         let mut state = two_places(&mut rules);
-        let (barley, fish) = (good(&rules, "barley"), good(&rules, "fish"));
+        let (barley, fish) = (good(&rules, "barley"), good(&rules, "white_fish"));
         crate::swap_tests::capacity(&mut rules, &mut state.places[1], THIRD, 1_000_000);
         want(&rules, &mut state.places[1], THIRD, "barley", 10);
-        spare(&rules, &mut state.places[1], THIRD, "fish", 10);
+        spare(&rules, &mut state.places[1], THIRD, "white_fish", 10);
         state.places[1].pops[1].stock[barley] = target(&rules, &state.places[1], 1, "barley");
-        state.places[1].pops[1].stock[fish] = target(&rules, &state.places[1], 1, "fish");
+        state.places[1].pops[1].stock[fish] = target(&rules, &state.places[1], 1, "white_fish");
         set_price(&rules, &mut state.places[1], "barley", 10);
-        set_price(&rules, &mut state.places[1], "fish", 11);
+        set_price(&rules, &mut state.places[1], "white_fish", 11);
         let mut plan = the_plan(&rules, 6, 5);
         plan.cargo[barley] = 1;
         state

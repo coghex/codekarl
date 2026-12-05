@@ -99,7 +99,7 @@ fn farming(id: &str) -> Method {
 }
 
 fn fishing() -> Method {
-    method("fishing", "sea", "food", &[("fish", 800)])
+    method("fishing", "sea", "food", &[("white_fish", 800)])
 }
 
 fn wood() -> Method {
@@ -188,14 +188,14 @@ fn pop_type(id: &str, fuel_need_milli_day: u64) -> PopType {
 fn rules_with(buildings: Vec<BuildingType>, fuel_need_milli_day: u64) -> Rules {
     let mut rules = tiny_rules();
     rules.seasons.remove("food");
-    for key in ["fish", "beef", "hardwood", "peat", "ale"] {
+    for key in ["white_fish", "beef", "hardwood", "peat", "ale"] {
         rules
             .seasons
             .insert(key.to_owned(), vec![0, 0, 0, 0, 0, 0, 0, 0, 1000, 0, 0, 0]);
     }
     rules.goods = vec![
         good("oats", 365, 0, 2, false),
-        good("fish", 365, 0, 3, false),
+        good("white_fish", 365, 0, 3, false),
         good("beef", 365, 0, 4, false),
         good("ale", 0, 365, 5, false),
         good("hardwood", 0, 0, 1, true),
@@ -240,7 +240,7 @@ fn rules_with(buildings: Vec<BuildingType>, fuel_need_milli_day: u64) -> Rules {
             kind.to_owned(),
             BTreeMap::from([
                 ("oats".to_owned(), 800),
-                ("fish".to_owned(), 150),
+                ("white_fish".to_owned(), 150),
                 ("beef".to_owned(), 50),
             ]),
         );
@@ -295,6 +295,7 @@ fn land(field_levels: u32, sea: u32) -> LandCounts {
         fertile_cells: cells,
         fertile_cells_by_terrain: BTreeMap::from([("pasture".to_owned(), cells)]),
         sea,
+        ..Default::default()
     }
 }
 
@@ -493,7 +494,7 @@ fn peasants(rules: &Rules, people: u64) -> Vec<PopState> {
 
 /// What the levels placed provide of each good, oats, fish, beef, ale, hardwood and peat in that order.
 fn supply(rules: &Rules, demand: &StartDemand) -> [u128; 6] {
-    ["oats", "fish", "beef", "ale", "hardwood", "peat"]
+    ["oats", "white_fish", "beef", "ale", "hardwood", "peat"]
         .map(|id| demand.provided_goods()[units(rules, id)])
 }
 
@@ -508,6 +509,21 @@ fn units(rules: &Rules, id: &str) -> usize {
 // ---------------------------------------------------------------- needs and orders
 
 #[test]
+fn opening_food_credit_uses_calories_and_ignores_nonfood() {
+    let mut rules = farm_of(vec![farming("farming")], 4);
+    let oats = units(&rules, "oats");
+    let hardwood = units(&rules, "hardwood");
+    rules.goods[oats].kcal = 1320;
+    rules.goods[oats].hunger_centi = 0;
+    rules.goods[hardwood].kcal = 0;
+    rules.goods[hardwood].hunger_centi = 900;
+    assert_eq!(
+        StartDemand::food_credit(&rules, &vec![(oats, 3), (hardwood, 7)]),
+        3960
+    );
+}
+
+#[test]
 fn the_fixture_people_need_and_order_what_the_spec_states() {
     let rules = farm_of(vec![farming("farming")], 4);
     let demand = StartDemand::new(&rules, &peasants(&rules, 50)).unwrap();
@@ -515,11 +531,11 @@ fn the_fixture_people_need_and_order_what_the_spec_states() {
     assert_eq!(demand.fuel_need(), 73_000);
     let mut orders = vec![0_u128; rules.goods.len()];
     orders[units(&rules, "oats")] = 4000;
-    orders[units(&rules, "fish")] = 750;
+    orders[units(&rules, "white_fish")] = 750;
     orders[units(&rules, "beef")] = 250;
     assert_eq!(demand.orders(), orders);
     // A food's order is the existing yearly projection.
-    for food in ["oats", "fish", "beef"] {
+    for food in ["oats", "white_fish", "beef"] {
         assert_eq!(
             demand.orders()[units(&rules, food)],
             projected_buy_units(&rules, &peasants(&rules, 50), food).unwrap(),
@@ -900,7 +916,7 @@ fn case_g_the_method_that_fills_more_of_what_is_ordered_wins_whatever_its_order_
             "pre",
             "sea",
             "food",
-            &[("oats", 3700), ("beef", 800), ("fish", fish)],
+            &[("oats", 3700), ("beef", 800), ("white_fish", fish)],
         )])
     };
     for (fish, winner, provided) in [
@@ -933,7 +949,8 @@ fn case_g_the_method_that_fills_more_of_what_is_ordered_wins_whatever_its_order_
             letter(winner).to_string(),
             "{winner}"
         );
-        let got = ["oats", "fish", "beef"].map(|id| demand.provided_goods()[units(&rules, id)]);
+        let got =
+            ["oats", "white_fish", "beef"].map(|id| demand.provided_goods()[units(&rules, id)]);
         assert_eq!(got, provided, "{winner}: oats, fish and beef provided");
     }
 }
@@ -1064,7 +1081,7 @@ fn fuel_has_no_opening_order_even_where_a_comfort_profile_names_it() {
                 "pre",
                 "sea",
                 "food",
-                &[("oats", 5000), ("beef", 800), ("fish", 800)],
+                &[("oats", 5000), ("beef", 800), ("white_fish", 800)],
             )]),
             building(
                 "farm",
@@ -1109,7 +1126,7 @@ fn needs_are_compared_exactly_through_the_start_when_their_products_overflow_128
     // 2.7 x 10^39, beyond `u128`, so the comparison is exact in any size. The second level goes to the less covered need, fuel.
     let rules = farm_of(
         vec![
-            method("fishing", "sea", "food", &[("fish", 1_000_000_000)]),
+            method("fishing", "sea", "food", &[("white_fish", 1_000_000_000)]),
             wood(),
         ],
         1_000_000_000_000_000_000,

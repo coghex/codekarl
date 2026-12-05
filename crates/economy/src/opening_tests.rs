@@ -141,7 +141,14 @@ fn start() -> u64 {
 
 /// The farm of a producer place with a level on the sea method, so the place makes fish (and the farming methods' own goods).
 fn fishery(rules: &Rules, place: &mut PlaceState) {
-    farm_with(rules, place, &["sea"]);
+    let building = add_building(rules, place, "farm", 1);
+    let definition = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
+    let index = definition
+        .methods
+        .iter()
+        .position(|method| method.id == "sea_fishing")
+        .unwrap();
+    place.buildings[building].method_levels[index] = 1;
 }
 
 /// A farm of the place with a level on each method of the resources named, so the place makes what they make.
@@ -149,14 +156,16 @@ fn farm_with(rules: &Rules, place: &mut PlaceState, resources: &[&str]) {
     let building = add_building(rules, place, "farm", 1);
     let definition = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
     for (index, method) in definition.methods.iter().enumerate() {
-        if resources.contains(&method.resource.as_str()) {
+        if resources.contains(&method.resource.as_str())
+            || (resources.contains(&"sea") && method.id == "sea_fishing")
+        {
             place.buildings[building].method_levels[index] = 1;
         }
     }
 }
 
 fn fish() -> usize {
-    good(&herd_rules(), "fish")
+    good(&herd_rules(), "white_fish")
 }
 
 /// What the opening gave a pop of a good: the stock now, since the cases start with nothing.
@@ -208,7 +217,7 @@ fn goods_the_place_does_not_make_come_by_the_nearness_of_a_producer_and_an_unrea
     // `lost` is the only place that makes oats (the farming method) and no way leads to it.
     farm_with(&rules, &mut lost, &["usable_land"]);
     for item in [&mut home, &mut near, &mut far, &mut lost] {
-        settle_the_rest(&rules, item, &["fish", "oats"]);
+        settle_the_rest(&rules, item, &["white_fish", "oats"]);
     }
     let mut state = world(vec![home, near, far, lost]);
     let mut net = Net::default()
@@ -220,19 +229,21 @@ fn goods_the_place_does_not_make_come_by_the_nearness_of_a_producer_and_an_unrea
     let limits = [(PEASANT, 48_u64), (CLERGY, 144)];
     for (pop, limit) in limits {
         let share = rules.expedition.opening.share_pm[0]
-            + herd_draw(seed, &["home", &pop.to_string(), "opening-share", "fish"])
-                % (rules.expedition.opening.share_pm[1] - rules.expedition.opening.share_pm[0] + 1);
-        let target = u128::from(target(&rules, &state.places[0], pop, "fish"));
+            + herd_draw(
+                seed,
+                &["home", &pop.to_string(), "opening-share", "white_fish"],
+            ) % (rules.expedition.opening.share_pm[1] - rules.expedition.opening.share_pm[0] + 1);
+        let target = u128::from(target(&rules, &state.places[0], pop, "white_fish"));
         assert_eq!(
-            given(&state, 0, pop, "fish", &rules),
+            given(&state, 0, pop, "white_fish", &rules),
             opening_amount(&rules.expedition.opening, target, share, &whole(12), limit),
             "pop {pop}"
         );
-        assert!(given(&state, 0, pop, "fish", &rules) > 0);
+        assert!(given(&state, 0, pop, "white_fish", &rules) > 0);
     }
     // The goods the near place makes itself are not given there, and a good no place makes (honey comes from no building here) is not
     // given anywhere.
-    assert_eq!(given(&state, 1, PEASANT, "fish", &rules), 0);
+    assert_eq!(given(&state, 1, PEASANT, "white_fish", &rules), 0);
     assert_eq!(
         given(&state, 0, PEASANT, "honey", &rules),
         target(&rules, &state.places[0], PEASANT, "honey")
@@ -254,14 +265,14 @@ fn a_producer_too_far_for_a_pop_gives_it_nothing_while_a_pop_with_a_longer_limit
     let mut far = empty_home(&rules, "far");
     fishery(&rules, &mut far);
     for item in [&mut home, &mut far] {
-        settle_the_rest(&rules, item, &["fish"]);
+        settle_the_rest(&rules, item, &["white_fish"]);
     }
     let mut state = world(vec![home, far]);
     let mut net = Net::default().both("home", "far", 40);
     run_opening(&rules, &mut state, start(), 7, &mut net, &mut ()).unwrap();
     // 40 hours is past half the peasant's 48-hour limit (24) and well within half the monk's 144 (72).
-    assert_eq!(given(&state, 0, PEASANT, "fish", &rules), 0);
-    assert!(given(&state, 0, CLERGY, "fish", &rules) > 0);
+    assert_eq!(given(&state, 0, PEASANT, "white_fish", &rules), 0);
+    assert!(given(&state, 0, CLERGY, "white_fish", &rules) > 0);
 }
 
 #[test]
@@ -270,7 +281,7 @@ fn two_goods_competing_for_a_store_are_capped_in_data_order_and_the_later_takes_
     rules.expedition.looks = true;
     // Each of oats and fish may fill a quarter of the people's holding limit; the room left of a store whose volume is short is what the
     // later good takes.
-    let (oats, fish_good) = (good(&rules, "oats"), good(&rules, "fish"));
+    let (oats, fish_good) = (good(&rules, "oats"), good(&rules, "white_fish"));
     assert!(oats < fish_good, "oats come before fish in the goods' data");
     let mut home = empty_home(&rules, "home");
     home.pops[PEASANT].workers = 6;
@@ -294,7 +305,7 @@ fn two_goods_competing_for_a_store_are_capped_in_data_order_and_the_later_takes_
         "ten people at 300 per-mille of a unit each: 3 whole units"
     );
     assert!(
-        given(&state, 0, PEASANT, "fish", &rules) > 0,
+        given(&state, 0, PEASANT, "white_fish", &rules) > 0,
         "the later good took what room was left"
     );
 }
@@ -310,7 +321,7 @@ fn the_same_seed_gives_the_same_opening_and_another_seed_another() {
         fishery(&rules, &mut near);
         fishery(&rules, &mut other);
         for item in [&mut home, &mut near, &mut other] {
-            settle_the_rest(&rules, item, &["fish", "oats"]);
+            settle_the_rest(&rules, item, &["white_fish", "oats"]);
         }
         world(vec![home, near, other])
     };
@@ -742,7 +753,7 @@ fn a_save_before_the_first_tick_advanced_past_the_first_noon_equals_the_unbroken
     // food nor wear are counted exactly once, in the stores, a gathering job's stock or an expedition.
     let after = totals(&state);
     for (index, item) in rules.goods.iter().enumerate() {
-        let eaten_or_worn = item.hunger_centi > 0 || item.id == "hardwood" || item.id == "hides";
+        let eaten_or_worn = item.kcal > 0 || item.id == "hardwood" || item.id == "hides";
         if !eaten_or_worn {
             assert_eq!(
                 after[index],
@@ -783,7 +794,7 @@ fn the_grant_follows_the_clipped_hours_where_they_cross_half_the_limit_and_the_c
         let mut far = empty_home(&rules, "far");
         fishery(&rules, &mut far);
         for item in [&mut home, &mut far] {
-            settle_the_rest(&rules, item, &["fish"]);
+            settle_the_rest(&rules, item, &["white_fish"]);
         }
         let mut state = world(vec![home, far]);
         let mut net = Net {
@@ -791,7 +802,7 @@ fn the_grant_follows_the_clipped_hours_where_they_cross_half_the_limit_and_the_c
             ..Net::default().both("home", "far", 24)
         };
         run_opening(&rules, &mut state, start(), 7, &mut net, &mut ()).unwrap();
-        given(&state, 0, PEASANT, "fish", &rules)
+        given(&state, 0, PEASANT, "white_fish", &rules)
     };
     // 24 hours centre to centre is half the peasant's 48-hour limit: nothing. Clipped by 2 hours it is 22, and the grant is made.
     assert_eq!(build(0), 0);
@@ -835,7 +846,7 @@ fn a_producer_that_overtakes_an_earlier_one_after_clipping_is_the_nearest() {
     fishery(&rules, &mut first);
     fishery(&rules, &mut second);
     for item in [&mut home, &mut first, &mut second] {
-        settle_the_rest(&rules, item, &["fish"]);
+        settle_the_rest(&rules, item, &["white_fish"]);
     }
     let mut state = world(vec![home, first, second]);
     // `first` is 25 hours centre to centre and stays 25 (past half the limit: nothing); `second` is 28 and clips to 20.
@@ -848,14 +859,14 @@ fn a_producer_that_overtakes_an_earlier_one_after_clipping_is_the_nearest() {
     let share = rules.expedition.opening.share_pm[0]
         + herd_draw(
             seed,
-            &["home", &PEASANT.to_string(), "opening-share", "fish"],
+            &["home", &PEASANT.to_string(), "opening-share", "white_fish"],
         ) % (rules.expedition.opening.share_pm[1] - rules.expedition.opening.share_pm[0] + 1);
-    let target = u128::from(target(&rules, &state.places[0], PEASANT, "fish"));
+    let target = u128::from(target(&rules, &state.places[0], PEASANT, "white_fish"));
     assert_eq!(
-        given(&state, 0, PEASANT, "fish", &rules),
+        given(&state, 0, PEASANT, "white_fish", &rules),
         opening_amount(&rules.expedition.opening, target, share, &whole(20), 48)
     );
-    assert!(given(&state, 0, PEASANT, "fish", &rules) > 0);
+    assert!(given(&state, 0, PEASANT, "white_fish", &rules) > 0);
 }
 
 #[test]
