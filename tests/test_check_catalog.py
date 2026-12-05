@@ -2697,6 +2697,23 @@ GUARDS: tuple[Guard, ...] = (
         "rust.app",
         ("assets/game/travel.toml", "assets/scenarios/ireland-768/", "crates/map/tests/network/"),
     ),
+    # CK-494: the whole-number trimmer's tests read the shipped travel rules, Ireland's network and the map crate's fixture network.
+    Guard(
+        "apps/codekarl/src/game/expedition_route/whole_clip.rs",
+        "rust.app",
+        ("assets/game/travel.toml", "crates/map/tests/network/scenarios/fixture"),
+    ),
+    Guard(
+        "apps/codekarl/src/game/expedition_route_whole_tests.rs",
+        "rust.app",
+        (
+            "assets/game/travel.toml",
+            "assets/scenarios/ireland-768/",
+            "crates/map/tests/network/",
+            # The ways the two clippers make at a boundary, which the economy's meal and tide tests read.
+            "crates/economy/src/clipped_boundary_ways.txt",
+        ),
+    ),
     # CK-478: the game-owned routes' tests (the opening works the game's routes; a load builds them again) read the shipped travel rules and
     # Ireland's network.
     Guard(

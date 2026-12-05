@@ -222,6 +222,8 @@ pub fn land_step_mm(first: u64, second: u64, dx: i64, dy: i64) -> Option<BigRati
 pub struct LandMeasure {
     base: BigRational,
     weighted: BigRational,
+    /// The same two sums in whole micrometres (CK-494), when every step is a whole number of them.
+    whole: Option<(i128, i128)>,
 }
 
 impl LandMeasure {
@@ -230,13 +232,44 @@ impl LandMeasure {
     pub fn from_steps(steps: &[LandStep], climb_thousandths: u32) -> Self {
         let mut base = BigRational::from_integer(0.into());
         let mut weighted = BigRational::from_integer(0.into());
+        let mut whole = Some((0_i128, 0_i128));
         for step in steps {
             let climbed = &step.length_mm + BigInt::from(step.rise_mm) * climb_thousandths;
-            weighted +=
-                &climbed * BigInt::from(u32::from(step.ground_from) + u32::from(step.ground_to));
+            let grounds = u32::from(step.ground_from) + u32::from(step.ground_to);
+            weighted += &climbed * BigInt::from(grounds);
+            // The step in whole micrometres: its length and its climb, when they are a whole number of them.
+            whole = whole.and_then(|(sum, heavy)| {
+                let micrometres = &climbed * BigInt::from(1000);
+                if !micrometres.is_integer() {
+                    return None;
+                }
+                let climbed_um = i128::try_from(micrometres.to_integer()).ok()?;
+                Some((
+                    sum.checked_add(climbed_um)?,
+                    heavy.checked_add(climbed_um.checked_mul(i128::from(grounds))?)?,
+                ))
+            });
             base += climbed;
         }
-        Self { base, weighted }
+        Self {
+            base,
+            weighted,
+            whole,
+        }
+    }
+
+    /// The course's weighted length at a level, in whole micrometres times 10,000 (`base x 10,000 + weighted x (5 - level)`, the numerator
+    /// of [`Self::hours`] before it is divided by 10,000,000 and by the speed), when every step is a whole number of micrometres: the
+    /// integer from which the work of a part of the course is made in whole millionths (CK-494).
+    ///
+    /// # Panics
+    /// Panics if the level exceeds five.
+    #[must_use]
+    pub fn scaled_um(&self, level: u8) -> Option<i128> {
+        assert!(level <= 5);
+        let (base, weighted) = self.whole?;
+        base.checked_mul(10_000)?
+            .checked_add(weighted.checked_mul(i128::from(5 - level))?)
     }
 
     /// Exact hours at a level from zero to five and a positive speed in metres per hour.

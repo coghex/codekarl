@@ -347,6 +347,33 @@ pub enum Speed {
 }
 
 impl Speed {
+    /// [`Self::at`] as a fraction of machine whole numbers, or `None` when it cannot be held.
+    fn at_whole(&self, pace_pm: u32) -> Option<Frac> {
+        let scale = |speed: u64| {
+            u128::from(speed)
+                .saturating_mul(u128::from(pace_pm))
+                .checked_div(1000)
+                .unwrap_or(0)
+                .max(1)
+        };
+        match self {
+            Self::Plain(speed) => Frac::new(scale(*speed), 1),
+            Self::Road {
+                path,
+                road,
+                condition,
+            } => {
+                let condition = u128::from((*condition).min(1000));
+                Frac::new(
+                    scale(*path)
+                        .checked_mul(1000 - condition)?
+                        .checked_add(scale(*road).checked_mul(condition)?)?,
+                    1000,
+                )
+            }
+        }
+    }
+
     /// The speed at a pace (11b.3 rule 6): each profile speed times the pace over 1000, rounded down, at least 1, and a road's two
     /// speeds then mixed as CK-402 mixes them.
     fn at(&self, pace_pm: u32) -> Hours {
@@ -679,12 +706,148 @@ impl Leg {
         Some((index, rest))
     }
 
-    /// The hours the leg takes at a pace, exactly.
+    /// The hours the leg takes at a pace, exactly. A leg whose work and delay are whole millionths is timed in machine whole numbers
+    /// ([`Self::hours_whole`], CK-494 rule 5), the value being the same: whenever a term or a sum cannot be held in them, and for a leg
+    /// whose values are not whole millionths, it is worked in fractions of unlimited size ([`Self::hours_exact`]).
     #[must_use]
     pub fn hours(&self, pace_pm: u32) -> Hours {
+        self.hours_whole(pace_pm)
+            .unwrap_or_else(|| self.hours_exact(pace_pm))
+    }
+
+    /// The hours the leg takes at a pace, in fractions of unlimited size.
+    #[must_use]
+    pub fn hours_exact(&self, pace_pm: u32) -> Hours {
         self.terms.iter().fold(self.fixed.clone(), |sum, term| {
             sum + &term.work / term.speed.at(pace_pm)
         })
+    }
+
+    /// The hours the leg takes at a pace in machine whole numbers, exactly, or `None` when the leg's work and delay are not whole
+    /// millionths or when any term, speed or sum cannot be held in them (values that each fit can still give a fraction that does not).
+    #[must_use]
+    pub fn hours_whole(&self, pace_pm: u32) -> Option<Hours> {
+        self.hours_frac(pace_pm).map(|sum| ratio(sum.n, sum.d))
+    }
+
+    /// [`Self::hours_whole`] as the fraction of machine whole numbers it is worked as.
+    fn hours_frac(&self, pace_pm: u32) -> Option<Frac> {
+        let millionths = |value: &Hours| Frac::of(value).filter(|frac| 1_000_000 % frac.d == 0);
+        let mut sum = millionths(&self.fixed)?;
+        for term in &self.terms {
+            let part = millionths(&term.work)?.over(term.speed.at_whole(pace_pm)?)?;
+            sum = sum.plus(part)?;
+        }
+        Some(sum)
+    }
+}
+
+/// A running total of the hours of legs, which is the sum a plan makes over a way (CK-494 rule 5): worked in machine whole numbers, exactly,
+/// while every leg and the total are held by them, and in fractions of unlimited size from the first leg or total that is not. The value is
+/// the exact one in every case.
+#[derive(Clone, Debug)]
+pub(crate) struct HoursTotal {
+    /// The total in machine whole numbers, while it is held by them.
+    machine: Option<Frac>,
+    /// The total in fractions of unlimited size, once it is not.
+    exact: Option<Hours>,
+}
+
+impl Default for HoursTotal {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl HoursTotal {
+    /// A total of no hours.
+    #[must_use]
+    pub(crate) const fn new() -> Self {
+        Self {
+            machine: Some(Frac { n: 0, d: 1 }),
+            exact: None,
+        }
+    }
+
+    /// Adds the hours of a leg at a pace.
+    pub(crate) fn add(&mut self, leg: &Leg, pace_pm: u32) {
+        self.add_hours(leg.hours_frac(pace_pm), || leg.hours(pace_pm));
+    }
+
+    /// Adds hours that are held by machine whole numbers or not (`frac` is `None`) and are `exact` as fractions of unlimited size.
+    fn add_hours(&mut self, frac: Option<Frac>, exact: impl FnOnce() -> Hours) {
+        if let (Some(total), Some(part)) = (self.machine, frac)
+            && let Some(sum) = total.plus(part)
+        {
+            self.machine = Some(sum);
+            return;
+        }
+        let held = match self.machine.take() {
+            Some(total) => ratio(total.n, total.d),
+            None => self.exact.take().unwrap_or_else(|| whole(0)),
+        };
+        self.exact = Some(held + exact());
+    }
+
+    /// The total, exactly.
+    #[must_use]
+    pub(crate) fn total(&self) -> Hours {
+        match (&self.machine, &self.exact) {
+            (Some(total), _) => ratio(total.n, total.d),
+            (None, Some(total)) => total.clone(),
+            (None, None) => whole(0),
+        }
+    }
+}
+
+/// A non-negative fraction of machine whole numbers, in lowest terms (the denominator is positive).
+#[derive(Clone, Copy, Debug)]
+struct Frac {
+    n: u128,
+    d: u128,
+}
+
+fn gcd(mut a: u128, mut b: u128) -> u128 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
+impl Frac {
+    fn new(n: u128, d: u128) -> Option<Self> {
+        if d == 0 {
+            return None;
+        }
+        let g = gcd(n, d).max(1);
+        Some(Self { n: n / g, d: d / g })
+    }
+
+    /// The fraction a value of unlimited size is, when it fits.
+    fn of(value: &Hours) -> Option<Self> {
+        Self::new(
+            u128::try_from(value.numer()).ok()?,
+            u128::try_from(value.denom()).ok()?,
+        )
+    }
+
+    /// The sum, or `None` when it cannot be held.
+    fn plus(self, other: Self) -> Option<Self> {
+        let g = gcd(self.d, other.d).max(1);
+        let common = (self.d / g).checked_mul(other.d)?;
+        let n = self
+            .n
+            .checked_mul(common / self.d)?
+            .checked_add(other.n.checked_mul(common / other.d)?)?;
+        Self::new(n, common)
+    }
+
+    /// This over a speed (which is not zero), or `None` when the result cannot be held.
+    fn over(self, speed: Self) -> Option<Self> {
+        if speed.n == 0 {
+            return None;
+        }
+        Self::new(self.n.checked_mul(speed.d)?, self.d.checked_mul(speed.n)?)
     }
 }
 
@@ -1853,7 +2016,7 @@ fn plan_days(
     first: u64,
 ) -> Option<u64> {
     let paced = |legs: &[Leg], cargo: &[u64]| -> Option<u64> {
-        let mut total = whole(0);
+        let mut total = HoursTotal::new();
         for leg in legs {
             let assigned = assign_leg(rules, vehicles, people, cargo, &plan.supplies, leg.mode)?;
             let (pace, _) = pace_of(
@@ -1864,9 +2027,9 @@ fn plan_days(
                 false,
                 vehicles.is_empty(),
             );
-            total += leg.hours(pace);
+            total.add(leg, pace);
         }
-        ticks_of(&total)
+        ticks_of(&total.total())
     };
     let out = paced(&plan.out, &plan.cargo)?;
     let back = paced(&plan.back, &plan.wanted)?;

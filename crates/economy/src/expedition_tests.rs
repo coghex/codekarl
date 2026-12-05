@@ -3985,3 +3985,164 @@ fn wear_spends_the_quantity_in_vehicle_rules() {
     assert_eq!(trip.vehicles[0].worn_hours, ratio(0, 1));
     assert_eq!(trip.supplies[hardwood], 1);
 }
+
+// ---- CK-494 rule 5: a leg timed in machine whole numbers ----
+
+fn leg_of(terms: Vec<Term>, fixed: Hours) -> Leg {
+    Leg {
+        tide: None,
+        mode: Mode::Land,
+        terms,
+        fixed,
+        delays: Delays::Along,
+        key: [0; 4],
+        along: Vec::new(),
+        path: Vec::new(),
+    }
+}
+
+/// A leg whose work and delay are whole millionths is timed in machine whole numbers, and the value is the fraction arithmetic's exactly: for
+/// legs of every kind of speed (a plain one and a road's, at every condition) at paces from the least to the fastest.
+#[test]
+fn legs_of_whole_millionths_are_timed_in_machine_numbers_to_exactly_the_fraction_arithmetics_value()
+{
+    let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+    let mut next = move |most: u64| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) % most
+    };
+    let paces = [1, 250, 560, 600, 750, 800, 1000, 1300, 2000, 3000];
+    let (mut whole_numbers, mut total) = (0_u32, 0_u32);
+    for _ in 0..400 {
+        let count = usize::try_from(next(5)).unwrap() + 1;
+        let terms = (0..count)
+            .map(|_| Term {
+                work: ratio(u128::from(next(40_000_000_000)), 1_000_000),
+                speed: if next(2) == 0 {
+                    Speed::Plain(next(3000) + 1)
+                } else {
+                    Speed::Road {
+                        path: next(3000) + 1,
+                        road: next(3000) + 1,
+                        condition: u16::try_from(next(1001)).unwrap(),
+                    }
+                },
+            })
+            .collect();
+        let leg = leg_of(terms, ratio(u128::from(next(100_000_000)), 1_000_000));
+        for pace in paces {
+            total += 1;
+            let exact = leg.hours_exact(pace);
+            if let Some(held) = leg.hours_whole(pace) {
+                whole_numbers += 1;
+                assert_eq!(held, exact, "pace {pace}: {leg:?}");
+            }
+            assert_eq!(leg.hours(pace), exact, "pace {pace}: {leg:?}");
+        }
+    }
+    assert!(
+        whole_numbers * 10 >= total * 9,
+        "most legs are held in machine numbers: {whole_numbers} of {total}"
+    );
+}
+
+/// A leg whose values are not whole millionths (one saved before this change, say) is timed as it was.
+#[test]
+fn a_leg_that_is_not_whole_millionths_is_timed_as_before() {
+    let thirds = leg_of(
+        vec![Term {
+            work: ratio(1, 3),
+            speed: Speed::Plain(1500),
+        }],
+        ratio(1, 7),
+    );
+    for pace in [250, 1000, 3000] {
+        assert_eq!(thirds.hours_whole(pace), None);
+        assert_eq!(thirds.hours(pace), thirds.hours_exact(pace));
+    }
+    // A delay alone, whole millionths: the delay itself.
+    let delay = leg_of(Vec::new(), ratio(2_500_000, 1_000_000));
+    assert_eq!(delay.hours_whole(1000), Some(ratio(5, 2)));
+}
+
+/// Values that each fit the machine's whole numbers can give a fraction that does not: five terms of one millionth each at the plain speeds
+/// below (distinct primes near a billion) sum to a fraction whose denominator is over `u128`. The value is the exact one, by the fallback.
+#[test]
+fn a_leg_whose_hours_do_not_fit_machine_numbers_gives_the_exact_value_by_the_fallback() {
+    let speeds = [
+        1_000_000_007_u64,
+        1_000_000_009,
+        998_244_353,
+        1_000_000_033,
+        1_000_000_087,
+    ];
+    let terms: Vec<Term> = speeds
+        .iter()
+        .map(|speed| Term {
+            work: ratio(1, 1_000_000),
+            speed: Speed::Plain(*speed),
+        })
+        .collect();
+    let leg = leg_of(terms, ratio(0, 1));
+    assert_eq!(leg.hours_whole(1000), None, "the sum cannot be held");
+    let expected = speeds.iter().fold(ratio(0, 1), |sum, speed| {
+        sum + ratio(1, 1_000_000 * u128::from(*speed))
+    });
+    assert_eq!(leg.hours(1000), expected);
+    assert_eq!(leg.hours(1000), leg.hours_exact(1000));
+}
+
+/// CK-494 rule 5, the sums a plan makes: every leg of a way is held by machine whole numbers and the way's total is not (five legs of one
+/// millionth each at plain speeds that are distinct primes near a billion: each leg's hours have a denominator near 10^15, and their sum a
+/// denominator over `u128`). The way's hours, and a plan's running total over its legs, are the exact value by the fallback.
+#[test]
+fn a_way_whose_legs_each_fit_machine_numbers_and_whose_total_does_not_is_summed_exactly() {
+    let speeds = [
+        1_000_000_007_u64,
+        1_000_000_009,
+        998_244_353,
+        1_000_000_033,
+        1_000_000_087,
+    ];
+    let legs: Vec<Leg> = speeds
+        .iter()
+        .map(|speed| {
+            leg_of(
+                vec![Term {
+                    work: ratio(1, 1_000_000),
+                    speed: Speed::Plain(*speed),
+                }],
+                ratio(0, 1),
+            )
+        })
+        .collect();
+    for leg in &legs {
+        assert!(leg.hours_whole(1000).is_some(), "each leg is held");
+    }
+    let expected = speeds.iter().fold(ratio(0, 1), |sum, speed| {
+        sum + ratio(1, 1_000_000 * u128::from(*speed))
+    });
+    let way = Journey {
+        legs: legs.clone(),
+        arrival: [0, 0],
+    };
+    assert_eq!(way.hours(Paces::uniform(1000)), expected);
+    let mut total = expedition::HoursTotal::new();
+    for leg in &legs {
+        total.add(leg, 1000);
+    }
+    assert_eq!(total.total(), expected);
+    // Fewer legs, held throughout, are the same value by machine numbers.
+    let mut held = expedition::HoursTotal::new();
+    for leg in &legs[..2] {
+        held.add(leg, 1000);
+    }
+    assert_eq!(
+        held.total(),
+        legs[..2]
+            .iter()
+            .fold(ratio(0, 1), |sum, leg| sum + leg.hours_exact(1000))
+    );
+}

@@ -1,0 +1,28 @@
+way meal_out exact scenario shipped pace 431 target 1 from 136 to 142 cut 1:1-1:408762
+leg mode Land fixed 179446079/557076481 delays Along key 0,221,1,0 tide - terms 408761/1000@road:1000,1400,1000
+way meal_out whole scenario shipped pace 431 target 1 from 136 to 142 cut 1:1-1:408762
+leg mode Land fixed 322121/1000000 delays Along key 0,221,1,0 tide - terms 408761/1000@road:1000,1400,1000
+way meal_back exact scenario shipped pace 431 target 24 from 142 to 136 cut 0:41-3:6463636
+leg mode Land fixed 854160759/996769000 delays Along key 0,198,1,0 tide - terms 1113069144303/1993538000@plain:1000
+leg mode Land fixed 0/1 delays Along key 0,0,0,0 tide - terms 56657193/15625@road:1000,1400,1000
+leg mode Land fixed 439/500 delays Along key 0,221,0,0 tide - terms 567076481/500000@road:1000,1400,1000
+leg mode Land fixed 0/1 delays Along key 0,222,0,0 tide - terms 963950940444283/122259471750@road:1000,1400,1000
+way meal_back whole scenario shipped pace 431 target 24 from 142 to 136 cut 0:41-3:6463636
+leg mode Land fixed 856929/1000000 delays Along key 0,198,1,0 tide - terms 139584641/250000@plain:1000
+leg mode Land fixed 0/1 delays Along key 0,0,0,0 tide - terms 56657193/15625@road:1000,1400,1000
+leg mode Land fixed 439/500 delays Along key 0,221,0,0 tide - terms 567076481/500000@road:1000,1400,1000
+leg mode Land fixed 0/1 delays Along key 0,222,0,0 tide - terms 788446839/100000@road:1000,1400,1000
+way tide_approach exact scenario fixture variant 1 pace 316 target 8 from 1 to 10 cut 0:398846-5:0
+leg mode Land fixed 0/1 delays Along key 0,3,0,0 tide - terms 21156491603/29671500@road:600,1200,1000
+leg mode Land fixed 0/1 delays Along key 0,4,0,0 tide - terms 76843/125@road:600,1200,1000
+leg mode Land fixed 0/1 delays Along key 0,6,0,0 tide - terms 59343/125@road:600,1200,1000
+leg mode Land fixed 0/1 delays Along key 0,7,0,0 tide - terms 76843/125@road:600,1200,1000
+leg mode Land fixed 0/1 delays Along key 0,8,0,0 tide - terms 76843/125@road:600,1200,1000
+leg mode Land fixed 15/1 delays AtStart key 1,11,0,0 tide 555390,-108464 terms 0/1@plain:600
+way tide_approach whole scenario fixture variant 1 pace 316 target 8 from 1 to 10 cut 0:398846-5:0
+leg mode Land fixed 0/1 delays Along key 0,3,0,0 tide - terms 89128/125@road:600,1200,1000
+leg mode Land fixed 0/1 delays Along key 0,4,0,0 tide - terms 76843/125@road:600,1200,1000
+leg mode Land fixed 0/1 delays Along key 0,6,0,0 tide - terms 59343/125@road:600,1200,1000
+leg mode Land fixed 0/1 delays Along key 0,7,0,0 tide - terms 76843/125@road:600,1200,1000
+leg mode Land fixed 0/1 delays Along key 0,8,0,0 tide - terms 76843/125@road:600,1200,1000
+leg mode Land fixed 15/1 delays AtStart key 1,11,0,0 tide 555390,-108464 terms 0/1@plain:600

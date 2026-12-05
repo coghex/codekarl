@@ -135,11 +135,11 @@ impl Journey {
     /// The hours of the way at the paces: each leg at the pace of its own mode.
     #[must_use]
     pub fn hours(&self, paces: Paces) -> Hours {
-        let mut hours = whole(0);
+        let mut hours = crate::expedition::HoursTotal::new();
         for leg in &self.legs {
-            hours += leg.hours(paces.on(leg.mode));
+            hours.add(leg, paces.on(leg.mode));
         }
-        hours
+        hours.total()
     }
 }
 
@@ -1888,14 +1888,15 @@ impl Evaluation<'_, '_> {
         let Some(journey) = journey else {
             return Ok(None);
         };
-        let mut hours = whole(0);
+        let mut total = crate::expedition::HoursTotal::new();
         for leg in &journey.legs {
             let pace = paces.on(leg.mode);
             if pace == 0 {
                 return Ok(None);
             }
-            hours += leg.hours(pace);
+            total.add(leg, pace);
         }
+        let hours = total.total();
         Ok(Some((journey, hours, paces)))
     }
 
@@ -1936,7 +1937,10 @@ impl Evaluation<'_, '_> {
             .saturating_sub(1);
         let travel = &out_hours + &back_hours;
         let hours = &travel + whole(noon - arrival);
-        let (mut land, mut water) = (whole(0), whole(0));
+        let (mut land, mut water) = (
+            crate::expedition::HoursTotal::new(),
+            crate::expedition::HoursTotal::new(),
+        );
         let mut pace_cache: BTreeMap<(bool, u8), u32> = BTreeMap::new();
         for (is_out, journey, load) in [(true, &out, cargo), (false, &back, wanted)] {
             for leg in &journey.legs {
@@ -1951,8 +1955,8 @@ impl Evaluation<'_, '_> {
                     pace
                 };
                 match leg.mode {
-                    Mode::Land => land += leg.hours(pace),
-                    Mode::Water => water += leg.hours(pace),
+                    Mode::Land => land.add(leg, pace),
+                    Mode::Water => water.add(leg, pace),
                 }
             }
         }
@@ -1963,8 +1967,8 @@ impl Evaluation<'_, '_> {
             hours,
             travel,
             home_tick,
-            land,
-            water,
+            land: land.total(),
+            water: water.total(),
             days: (home_tick.saturating_sub(now)).div_ceil(24).max(1),
         }))
     }

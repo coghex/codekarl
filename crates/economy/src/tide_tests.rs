@@ -7,6 +7,7 @@
 
 use super::expedition::{Delays, ratio};
 use super::expedition_tests::{at, date_of, hours, the_plan, tick, trip_expedition, two_places};
+use super::fixtures::clipped_way;
 use super::swap_tests::{PEASANT, herd_rules};
 use super::*;
 use ck_sim::tide::{Tide, TideComponent, TideKind, TideRules};
@@ -600,5 +601,62 @@ fn the_tide_the_party_waits_on_is_computed_over_the_asset_roots_weather_table() 
         loaded.height(&here, 1),
         shipped.height(&there, 1),
         "not the embedded table"
+    );
+}
+
+/// CK-494 rule 6, with the tides: one approach to one tidal crossing, trimmed by the exact clipper and in whole numbers, with the same cut
+/// and the same crossing, on the real ways the two clippers make (`fixtures::clipped_way`, which the application's tests hold are what the
+/// clippers make): the way to the fixture network's tidal place, its approach legs and the tidal stretch they end at, with that
+/// stretch's own gate. The exact approach ends just before a tick's end and the whole-number approach, made longer by its rounding, ends
+/// on it or after. The hour of that tick is open and the next is shut: the party on the exact way enters in the first tick; the party on
+/// the whole-number way has no travel left, waits, and enters at the next opening.
+#[test]
+fn an_approach_made_longer_by_its_rounding_reaches_the_strand_with_no_travel_left_and_waits_for_the_next_opening()
+ {
+    let tide = tide(0);
+    let (exact, whole) = (
+        clipped_way("tide_approach", "exact"),
+        clipped_way("tide_approach", "whole"),
+    );
+    let ticks = exact.target;
+    // The two ways end at the same crossing, which is gated by the tide of the same place.
+    let crossing = |way: &fixtures::ClippedWay| way.legs.last().unwrap().clone();
+    let gate = crossing(&exact)
+        .tide
+        .expect("the crossing is gated by the tide");
+    assert_eq!(crossing(&exact).tide, crossing(&whole).tide);
+    assert_eq!(crossing(&exact).key, crossing(&whole).key);
+    let open_at = |hour: u64| tide.is_open(&tide.place(gate[0], gate[1]), hour);
+    // The first tick it moves in, `moving`, is open and the next is shut. It leaves `ticks` hours before, which starts it.
+    let moving = find(|hour| open_at(hour) && !open_at(hour + 1));
+    let left = moving - ticks;
+    let crossing_tick = |way: &fixtures::ClippedWay| {
+        let (mut rules, mut state) = world(0);
+        // On foot, at the pace the ways were searched at (their hours are the hours of that pace).
+        rules.expedition.walking_pace_pm = way.pace;
+        let mut plan = the_plan(&rules, 1, 5);
+        // On foot: a party that carries little.
+        plan.vehicles = Vec::new();
+        plan.cargo.iter_mut().for_each(|units| *units = 0);
+        plan.wanted.iter_mut().for_each(|units| *units = 0);
+        plan.supplies.iter_mut().for_each(|units| *units = 0);
+        plan.supplies[fixtures::good(&rules, "oats")] = 2;
+        plan.out = way.legs.clone();
+        plan.out.push(walk(1));
+        let seen = run(&rules, &mut state, plan, left, 40);
+        passed(&seen, u32::try_from(way.legs.len() - 1).unwrap()).expect("it crosses")
+    };
+    let first_open_after = (moving + 1..moving + 400)
+        .find(|hour| open_at(*hour))
+        .unwrap();
+    assert_eq!(
+        crossing_tick(&exact),
+        moving,
+        "the exact approach leaves travel in the tick, and the tick's hour is open"
+    );
+    assert_eq!(
+        crossing_tick(&whole),
+        first_open_after,
+        "the whole-number approach ends on the tick's end, waits, and enters at the next opening"
     );
 }

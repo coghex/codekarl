@@ -28,6 +28,116 @@ pub fn shipped() -> Rules {
         .unwrap()
 }
 
+/// A way the exact clipper or the whole-number clipper makes (CK-494), as the application's tests record it from the real network
+/// (`clipped_boundary_ways.txt`, written and replayed by `expedition_route_whole_tests.rs` there; the economy's tests cannot make a way
+/// themselves).
+pub struct ClippedWay {
+    /// The whole number of hours its trip is set at: the exact way and the whole-number way of one cut are either side of it.
+    pub target: u64,
+    /// The pace in metres an hour per thousand the way is searched and walked at (a party on foot).
+    pub pace: u32,
+    /// The nodes it runs between.
+    pub nodes: (u64, u64),
+    /// Its legs, with their keys and tide gates.
+    pub legs: Vec<super::expedition::Leg>,
+}
+
+/// The way `name` as the `clipper` ("exact" or "whole") makes it, from the record.
+pub fn clipped_way(name: &str, clipper: &str) -> ClippedWay {
+    use super::expedition::{Delays, Hours, Leg, Mode, Speed, Term};
+    use num_bigint::BigInt;
+    use std::str::FromStr;
+    let recorded = include_str!("clipped_boundary_ways.txt");
+    let fraction = |text: &str| -> Hours {
+        let (numer, denom) = text.split_once('/').unwrap();
+        Hours::new(
+            BigInt::from_str(numer).unwrap(),
+            BigInt::from_str(denom).unwrap(),
+        )
+    };
+    let word_after = |words: &[&str], key: &str| -> String {
+        let at = words.iter().position(|word| *word == key).unwrap();
+        words[at + 1].to_owned()
+    };
+    let mut lines = recorded.lines().peekable();
+    while let Some(line) = lines.next() {
+        let words: Vec<&str> = line.split(' ').collect();
+        if words[0] != "way" || words[1] != name || words[2] != clipper {
+            continue;
+        }
+        let mut legs = Vec::new();
+        while let Some(next) = lines.peek().filter(|next| next.starts_with("leg ")) {
+            let words: Vec<&str> = next.split(' ').collect();
+            let key: Vec<u64> = word_after(&words, "key")
+                .split(',')
+                .map(|part| part.parse().unwrap())
+                .collect();
+            let terms = word_after(&words, "terms");
+            legs.push(Leg {
+                mode: match word_after(&words, "mode").as_str() {
+                    "Land" => Mode::Land,
+                    "Water" => Mode::Water,
+                    other => panic!("a mode {other}"),
+                },
+                terms: if terms == "-" {
+                    Vec::new()
+                } else {
+                    terms
+                        .split(';')
+                        .map(|term| {
+                            let (work, speed) = term.split_once('@').unwrap();
+                            let speed = match speed.split_once(':').unwrap() {
+                                ("plain", value) => Speed::Plain(value.parse().unwrap()),
+                                ("road", value) => {
+                                    let parts: Vec<&str> = value.split(',').collect();
+                                    Speed::Road {
+                                        path: parts[0].parse().unwrap(),
+                                        road: parts[1].parse().unwrap(),
+                                        condition: parts[2].parse().unwrap(),
+                                    }
+                                }
+                                other => panic!("a speed {other:?}"),
+                            };
+                            Term {
+                                work: fraction(work),
+                                speed,
+                            }
+                        })
+                        .collect()
+                },
+                fixed: fraction(&word_after(&words, "fixed")),
+                delays: match word_after(&words, "delays").as_str() {
+                    "Along" => Delays::Along,
+                    "AtStart" => Delays::AtStart,
+                    "AtEnd" => Delays::AtEnd,
+                    other => panic!("delays {other}"),
+                },
+                key: [key[0], key[1], key[2], key[3]],
+                path: Vec::new(),
+                along: Vec::new(),
+                tide: match word_after(&words, "tide").as_str() {
+                    "-" => None,
+                    gate => {
+                        let (latitude, longitude) = gate.split_once(',').unwrap();
+                        Some([latitude.parse().unwrap(), longitude.parse().unwrap()])
+                    }
+                },
+            });
+            lines.next();
+        }
+        return ClippedWay {
+            target: word_after(&words, "target").parse().unwrap(),
+            pace: word_after(&words, "pace").parse().unwrap(),
+            nodes: (
+                word_after(&words, "from").parse().unwrap(),
+                word_after(&words, "to").parse().unwrap(),
+            ),
+            legs,
+        };
+    }
+    panic!("no recorded way {name} by the {clipper} clipper")
+}
+
 pub fn good(rules: &Rules, id: &str) -> usize {
     rules.goods.iter().position(|item| item.id == id).unwrap()
 }
