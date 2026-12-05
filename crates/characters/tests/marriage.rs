@@ -1432,6 +1432,7 @@ fn pop(workers: u64, dependents: u64, mean: i64) -> PopState {
     genetics.maternal.insert("m".to_owned(), 1000);
     PopState {
         delivery_plan: ck_economy::births::DeliveryPlan::default(),
+        leave_carry: 0,
         ageing: ck_economy::population::Ageing::default(),
         employment_allocations: Default::default(),
         condition_states: None,

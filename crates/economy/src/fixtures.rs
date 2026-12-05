@@ -80,6 +80,7 @@ pub fn place(rules: &Rules, pops: usize) -> PlaceState {
         pops: (0..pops)
             .map(|index| PopState {
                 delivery_plan: crate::births::DeliveryPlan::default(),
+                leave_carry: 0,
                 ageing: crate::population::Ageing::default(),
                 employment_allocations: Default::default(),
                 condition_states: None,

@@ -302,6 +302,7 @@ fn economy_with_a_noble_pop() -> EconomyState {
     let mut state = economy(true);
     state.places[0].pops.push(ck_economy::PopState {
         delivery_plan: ck_economy::births::DeliveryPlan::default(),
+        leave_carry: 0,
         ageing: ck_economy::population::Ageing::default(),
         employment_allocations: Default::default(),
         condition_states: None,

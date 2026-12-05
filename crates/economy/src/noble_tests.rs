@@ -1277,6 +1277,7 @@ fn place_of(
         }
         place.pops.push(PopState {
             delivery_plan: births::DeliveryPlan::default(),
+            leave_carry: 0,
             ageing: population::Ageing::default(),
             employment_allocations: Default::default(),
             condition_states: None,

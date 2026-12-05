@@ -2833,8 +2833,7 @@ fn opening_world_runs_joint_noon_after_consumption() {
 #[test]
 fn ck467_accepted_seed_768_reference() {
     // CK-514: the opening's reference (day 0) and the reference one simulated day on (24 steps), the archive and the logs as the game writes
-    // them and the economy's digest. The sixty-day reference this test held is replaced by the one-day reference. Day 0 is the accepted
-    // one (the economy digest of the accepted base, CK-491 included); day 1 reflects CK-458 food and named weight on the CK-514 base.
+    // them and the economy's digest. CK-486 adds the saved leave carry, so both economy digests include the new field.
     let (_dir, mut game, _) = shipped(768);
     let mut actuals = Vec::new();
     let mut references = Vec::new();
@@ -2852,7 +2851,7 @@ fn ck467_accepted_seed_768_reference() {
                 678_749_937_946_672_099,
                 2_109_934,
                 0x0545_8b69_31e6_73b1,
-                10_426_530_858_702_539_107,
+                9_192_544_679_967_215_404,
             )
         } else {
             (
@@ -2860,7 +2859,7 @@ fn ck467_accepted_seed_768_reference() {
                 678_749_937_946_672_099,
                 2_110_198,
                 0xf4e6_df8b_30c0_abfa,
-                466_338_948_365_492_164,
+                3_173_544_841_649_555_339,
             )
         };
         actuals.push((

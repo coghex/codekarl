@@ -634,6 +634,30 @@ fn a_household_merged_into_a_cohort_blends_its_genetic_state() {
 }
 
 #[test]
+fn ck486_merged_pop_carries_the_fraction_modulo_one_person() {
+    let rules = shipped_rules();
+    let make = || {
+        crate::make_pop(
+            &rules,
+            "labourer",
+            "ulaid",
+            "christianity",
+            20,
+            &BTreeMap::new(),
+        )
+        .unwrap()
+    };
+    let mut first = make();
+    first.leave_carry = 700;
+    let mut second = make();
+    second.leave_carry = 600;
+    let mut pops = vec![first];
+    crate::merge_into_cohort(&mut pops, second).unwrap();
+    assert_eq!(pops.len(), 1);
+    assert_eq!(pops[0].leave_carry, 300);
+}
+
+#[test]
 fn a_table_named_other_is_refused_because_the_name_is_reserved() {
     for (kind, text) in [
         (
