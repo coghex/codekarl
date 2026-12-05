@@ -1226,7 +1226,7 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
     `weight(kind, latitude) x strength x cos(speed x hours + turns x longitude)`, where the weight is the idealised ocean's (twice-daily
     waves `twice_daily_gain x cos^2(latitude)`, daily `sin(2 latitude)`, long `(3 sin^2(latitude) - 1) / 2`), turns are 2, 1 and 0 and the
     cosine is the table of the weather rules the game is played under (millionths at tenth-degree steps, read from the same asset root
-    by the planning and by the party's movement) interpolated linearly. Every division rounds to the nearest
+    by the planning and by the party's movement, and held to the weather rules' own range of ±1,000,000) interpolated linearly. A game with no weather rules has no tide: its travel rules are validated all the same, and a scenario with a tidal stretch is refused at the start rather than played with every strand open. Every division rounds to the nearest
     whole number, a half going away from zero, so the tide is the same on every machine. A stretch is **open** in an hour when the
     height at the place it serves, times 1000, is at or under `open_thousandths` times the place's greatest height (0 is the middle level);
     `twice_daily_gain_thousandths` (3000, the owner's "B is fine for now") and `open_thousandths` are the owner's to set (the rules load refuses a gain over 10^6, a strength over 10^9, a speed over
