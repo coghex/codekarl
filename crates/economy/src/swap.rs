@@ -482,6 +482,13 @@ pub(crate) struct Book {
     lack: Vec<Vec<u128>>,
 }
 
+/// Parts of a receipt routed outside the resident's personal store.
+#[derive(Clone, Copy, Default)]
+struct RoutedReceipt {
+    job: u64,
+    building_input: u64,
+}
+
 impl Book {
     /// A book of the given targets and monastery, for the tests that set a pair's positions directly.
     #[cfg(test)]
@@ -837,16 +844,14 @@ impl Book {
         }
     }
 
-    /// Follows goods a pop received that went on to its job: they were counted in the pop's holding by [`Self::settle`] and are not
-    /// in its store, and the job lacks that much less.
-    fn deliver(&mut self, pop: usize, good: usize, units: u64) {
-        if units == 0 {
+    /// Removes routed job and building inputs from the credited personal holding; jobs also lack that much less.
+    fn deliver(&mut self, pop: usize, good: usize, routed: RoutedReceipt) {
+        if routed.job == 0 && routed.building_input == 0 {
             return;
         }
-        let units = u128::from(units);
-        self.lack[pop][good] -= units;
+        self.lack[pop][good] -= u128::from(routed.job);
         if self.fuel[pop][good].is_none() {
-            self.holding[pop][good] -= units;
+            self.holding[pop][good] -= u128::from(routed.job) + u128::from(routed.building_input);
         }
     }
 
@@ -1748,9 +1753,14 @@ impl Exchange<'_> {
         fleece: u64,
         to_building: Option<usize>,
         route: Option<crate::budget::Route>,
-    ) -> Result<u64, DataError> {
+    ) -> Result<RoutedReceipt, DataError> {
         let Some(route) = route else {
-            return self.receive(place, herds, pop, good, units, fleece, to_building);
+            return self
+                .receive(place, herds, pop, good, units, fleece, to_building)
+                .map(|job| RoutedReceipt {
+                    job,
+                    building_input: 0,
+                });
         };
         if self.live(good).is_none() && fleece != 0 {
             return Err(missing_data(
@@ -1764,7 +1774,7 @@ impl Exchange<'_> {
                 "funded route is shorter than the swap",
             ));
         }
-        let mut job_goods = 0_u64;
+        let mut routed = RoutedReceipt::default();
         let mut remaining_heads = units;
         let mut remaining_fleece = fleece;
         for (destination, amount) in route.deliveries {
@@ -1829,7 +1839,7 @@ impl Exchange<'_> {
                         job.stock[good] = job.stock[good].checked_add(amount).ok_or_else(|| {
                             missing_data("swap.route".into(), "job stock overflow")
                         })?;
-                        job_goods = job_goods.checked_add(amount).ok_or_else(|| {
+                        routed.job = routed.job.checked_add(amount).ok_or_else(|| {
                             missing_data("swap.route".into(), "job receipts overflow")
                         })?;
                     }
@@ -1845,6 +1855,13 @@ impl Exchange<'_> {
                         receive_building(self.rules, &mut place.buildings[building], good, amount)?;
                     if rejected != 0 {
                         return Err(missing_data("swap.route".into(), "destination lost room"));
+                    }
+                    // Funded live-animal receipts are never added to the personal book.
+                    if self.live(good).is_none() {
+                        routed.building_input =
+                            routed.building_input.checked_add(amount).ok_or_else(|| {
+                                missing_data("swap.route".into(), "building receipts overflow")
+                            })?;
                     }
                 }
                 crate::budget::Destination::Herd {
@@ -1878,7 +1895,7 @@ impl Exchange<'_> {
             ));
         }
         book.funded.as_mut().expect("funded route has a book")[pop] = route.rows;
-        Ok(job_goods)
+        Ok(routed)
     }
 
     /// The herd species a good is the live animal of.
@@ -2084,7 +2101,7 @@ impl Exchange<'_> {
         book: &mut Book,
         herds: &mut HerdWants,
         trade: Trade,
-    ) -> Result<[u64; 2], DataError> {
+    ) -> Result<[RoutedReceipt; 2], DataError> {
         let starter_route = self.funded_route(
             place,
             book,
@@ -3911,6 +3928,68 @@ impl Turn<'_> {
 mod share_tests {
     use super::*;
     use crate::swap_tests;
+
+    #[test]
+    fn ck522_building_input_receipt_is_not_personal_spare() {
+        let rules = swap_tests::rules();
+        let honey = swap_tests::good(&rules, "honey");
+        for household in [0_u64, 2] {
+            let mut place = swap_tests::place(&rules, 1);
+            place.pops[0].stock[honey] = 0;
+            let building = swap_tests::add_building(&rules, &mut place, "farm", 1);
+            place.buildings[building].method_levels[0] = 1;
+            let width = rules.goods.len();
+            let mut book = Book::from_parts(vec![vec![0; width]], vec![vec![0; width]]);
+            book.fuel_data = vec![(0, 0); width];
+            book.funded = Some(vec![vec![
+                crate::budget::Want {
+                    tier: 0,
+                    units: 5,
+                    value: 5,
+                    funded: 5,
+                    funded_value: 5,
+                    destination: crate::budget::Destination::BuildingInput {
+                        building,
+                        good: honey,
+                    },
+                },
+                crate::budget::Want {
+                    tier: 1,
+                    units: u128::from(household),
+                    value: u128::from(household),
+                    funded: u128::from(household),
+                    funded_value: u128::from(household),
+                    destination: crate::budget::Destination::Household(honey),
+                },
+            ]]);
+            let exchange = Exchange {
+                estate_locks: None,
+                rules: &rules,
+                house: None,
+            };
+            let total = 5 + household;
+            let route = exchange
+                .funded_route(&place, &book, 0, honey, u128::from(total), None)
+                .unwrap();
+            let mut herds = herd_wants(&rules, &place).unwrap();
+            let delivered = exchange
+                .receive_funded(
+                    &mut place, &mut book, &mut herds, 0, honey, total, 0, None, route,
+                )
+                .unwrap();
+            book.settle_side(0, honey, 0, false, honey, total, false);
+            book.deliver(0, honey, delivered);
+            assert_eq!(place.buildings[building].stock[honey], 5);
+            assert_eq!(place.pops[0].stock[honey], household);
+            // A later turn in this same book may offer only the household part.
+            assert_eq!(book.position(0, honey).spare, u128::from(household));
+            if household > 0 {
+                exchange.pay(&mut place, 0, honey, household).unwrap();
+            }
+            assert!(exchange.pay(&mut place, 0, honey, 1).is_err());
+            assert_eq!(place.buildings[building].stock[honey], 5);
+        }
+    }
 
     #[test]
     fn partial_resale_takes_the_held_animals_proportional_fleece() {
