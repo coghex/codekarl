@@ -741,10 +741,11 @@ mod fuel_tests {
 
     #[test]
     fn fuel_order_and_spare_use_price_per_fuel_unit_and_skip_unspareable_loads() {
-        let rules = Rules::load(
+        let mut rules = Rules::load(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/economy.toml"),
         )
         .unwrap();
+        crate::fixtures::without_brushwood_fuel(&mut rules);
         let hardwood = rules
             .goods
             .iter()

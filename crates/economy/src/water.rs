@@ -116,6 +116,30 @@ pub(super) fn spread(method: &str) -> Option<u16> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static ZERO_SPREADS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The level spread and the per-good spread of a water method's draw, or `None` for ordinary production.
+pub(super) fn spreads(method: &str) -> Option<(u16, u16)> {
+    let sigma = spread(method)?;
+    #[cfg(test)]
+    if ZERO_SPREADS.with(std::cell::Cell::get) {
+        return Some((0, 0));
+    }
+    Some((sigma, 200))
+}
+
+/// Run `run` with every water draw's spreads at zero, so that a water method makes exactly its mean (a test witness of CK-495).
+#[cfg(test)]
+pub(super) fn with_zero_spreads<T>(run: impl FnOnce() -> T) -> T {
+    ZERO_SPREADS.with(|flag| flag.set(true));
+    let result = run();
+    ZERO_SPREADS.with(|flag| flag.set(false));
+    result
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "The draw key includes the level and calendar date"

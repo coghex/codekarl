@@ -447,6 +447,27 @@ pub struct Method {
     /// placed on a method only for the need it serves.
     #[serde(default = "default_serves")]
     pub serves: String,
+    /// Goods the method makes besides its annual output, a fixed amount a year per level on any ground and at any fertility (CK-495:
+    /// the brushwood of land work). They are staffed, seasonal and carried like the annual output and are no part of what the land is
+    /// scored on or of what the opening places a level for.
+    #[serde(default)]
+    pub byproducts: BTreeMap<String, u64>,
+    /// Goods made of the weight of the grain this method harvests (CK-495: straw), from the exact yield of the same harvest.
+    #[serde(default)]
+    pub weight_byproducts: Vec<WeightByproduct>,
+}
+
+/// A good made at a fixed ratio of the weight of the grain a method harvests, from the exact yield of the harvest before it is rounded
+/// to whole units.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct WeightByproduct {
+    /// The good made.
+    pub good: String,
+    /// The goods of the method's annual output whose weight it is made of.
+    pub from: Vec<String>,
+    /// The weight made, in thousandths of the weight of grain.
+    pub ratio_pm: u64,
 }
 
 /// The need a method serves when its data names none.
@@ -1249,16 +1270,15 @@ impl Rules {
             }
         }
         for good in &self.goods {
-            for (category, supply) in &good.supplies {
+            // A supply of nothing is authored as such (CK-495: brushwood is of the raw-wood class and supplies none of the `wood`
+            // category a vehicle's inputs read).
+            for category in good.supplies.keys() {
                 let entry = format!("goods.{}.supplies.{category}", good.id);
                 if !good.tags.contains(category) {
                     return Err(refuse(
                         entry,
                         "category is not among the good's tags".to_owned(),
                     ));
-                }
-                if *supply == 0 {
-                    return Err(refuse(entry, "supply must be positive".to_owned()));
                 }
             }
         }
@@ -1307,7 +1327,7 @@ impl Rules {
                     "entry is missing".to_owned(),
                 ));
             };
-            if *capacity == 0 && !matches!(building.id.as_str(), "barn" | "granary") {
+            if *capacity == 0 && !matches!(building.id.as_str(), "wright" | "barn" | "granary") {
                 return Err(refuse(
                     format!("{key}.{}", building.id),
                     "must be positive".to_owned(),
@@ -1769,12 +1789,13 @@ impl Rules {
                     }
                 }
                 for (good, job) in &method.made_by {
-                    if !method.annual_output.contains_key(good)
+                    if !(method.annual_output.contains_key(good)
+                        || method.byproducts.contains_key(good))
                         || !method.jobs.iter().any(|item| item.id == *job)
                     {
                         return Err(refuse(
                             format!("buildings[{index}].methods.{}.made_by.{good}", method.id),
-                            "must name an output and a job of this method".to_owned(),
+                            "must name an output or by-product and a job of this method".to_owned(),
                         ));
                     }
                 }
@@ -1786,6 +1807,37 @@ impl Rules {
                                 method.id
                             ),
                             "unknown good".to_owned(),
+                        ));
+                    }
+                }
+                for (good, amount) in &method.byproducts {
+                    if !goods.contains(good.as_str())
+                        || *amount == 0
+                        || method.annual_output.contains_key(good)
+                    {
+                        return Err(refuse(
+                            format!("buildings[{index}].methods.{}.byproducts.{good}", method.id),
+                            "must name a known good that is not an annual output, with a positive amount".to_owned(),
+                        ));
+                    }
+                }
+                for byproduct in &method.weight_byproducts {
+                    if !goods.contains(byproduct.good.as_str())
+                        || byproduct.ratio_pm == 0
+                        || byproduct.from.is_empty()
+                        || byproduct
+                            .from
+                            .iter()
+                            .any(|from| !goods.contains(from.as_str()))
+                        || method.annual_output.contains_key(&byproduct.good)
+                        || method.byproducts.contains_key(&byproduct.good)
+                    {
+                        return Err(refuse(
+                            format!(
+                                "buildings[{index}].methods.{}.weight_byproducts.{}",
+                                method.id, byproduct.good
+                            ),
+                            "must name a known good that is no other output, made of known goods, at a positive ratio".to_owned(),
                         ));
                     }
                 }
@@ -2187,6 +2239,9 @@ pub struct StartDefaults {
     pub monastery_levels: u32,
     /// Guessed storehouse levels.
     pub storehouse_levels: u32,
+    /// Authored wright's workshop levels (CK-495): a workshop where there is wood to hew, and none elsewhere.
+    #[serde(default)]
+    pub wright_levels: u32,
     /// Starting per-person stock by good.
     #[serde(default)]
     pub pop_stock: BTreeMap<String, u64>,
@@ -2219,6 +2274,8 @@ pub struct StartOverride {
     pub labourers: Option<u64>,
     /// Override building levels: farm, monastery, storehouse.
     pub levels: Option<[u32; 3]>,
+    /// Override the wright's workshop levels (CK-495).
+    pub wright_levels: Option<u32>,
     /// Independently authored pop-owned storage buildings at this place.
     #[serde(default)]
     pub storage: Vec<StorageStart>,
@@ -2838,6 +2895,110 @@ fn opening_fleece_for_payday(
     herd::opening_fleece(heads, settled_month, months)
 }
 
+/// A wright's workshop of `levels` levels of its one method, standing unstaffed (CK-495).
+///
+/// # Errors
+/// Returns an error when the rules have no wright's workshop or the units overflow.
+pub fn wright_workshop(
+    rules: &Rules,
+    pops: usize,
+    levels: u32,
+    culture: Option<String>,
+) -> Result<BuildingState, DataError> {
+    let definition = rules
+        .buildings
+        .iter()
+        .find(|item| item.id == "wright")
+        .ok_or_else(|| missing_data("buildings.wright".into(), "definition is missing"))?;
+    let records = (0..levels)
+        .map(|number| LevelRecord {
+            paused: false,
+            number,
+            method: 0,
+            ground: None,
+            paydays: MATURE_PAYDAYS,
+            unpaid_work: BTreeMap::new(),
+            last_switch: None,
+            byproduct_carries: BTreeMap::new(),
+            upkeep_year: BTreeMap::new(),
+            paydays_at_pause: None,
+            paused_month: None,
+        })
+        .collect::<Vec<_>>();
+    let (method_suitability, herd_grazing_sums) = derive_level_sums(rules, definition, &records)?;
+    let species = rules.herd_species.len();
+    Ok(BuildingState {
+        storage: None,
+        hire_carries: BTreeMap::new(),
+        records_version: 0,
+        planned_move: None,
+        paused_owners: BTreeMap::new(),
+        heir: None,
+        opening_owner: None,
+        abandoned: false,
+        kind: "wright".to_owned(),
+        levels,
+        units: levels
+            .checked_mul(definition.methods[0].size_units)
+            .ok_or_else(|| missing_data("buildings.wright".into(), "units overflow"))?,
+        method_levels: vec![levels],
+        level_records: records,
+        herds: vec![0; species],
+        employment: vec![Employment::default(); pops],
+        stock: vec![0; rules.goods.len()],
+        storehouse_accounts: None,
+        production_carries: vec![vec![0; rules.goods.len()]; definition.methods.len()],
+        method_suitability,
+        herd_grazing_sums,
+        herd_birth_carries: vec![0; species],
+        herd_death_carries: vec![0; species],
+        recipe_state: RecipeState {
+            culture,
+            ..RecipeState::default()
+        },
+        herd_product_carries: vec![0; rules.herd_species.iter().map(|s| s.products.len()).sum()],
+        wage_offers: BTreeMap::new(),
+        wage_arrears: BTreeMap::new(),
+        wage_current: BTreeMap::new(),
+        fee_pending: vec![0; rules.goods.len()],
+        last_made: Vec::new(),
+        fee_carries: Vec::new(),
+        wage_history: vec![0; 12],
+        paid_history: vec![0; WAGE_HISTORY_MONTHS],
+        paid_years: vec![0; WAGE_HISTORY_MONTHS],
+    })
+}
+
+/// An authored workshop nobody was hired to at the opening is owned until its first hire by the place's largest peasant pop, or with
+/// no peasant pop its largest labourer pop, and with neither it is abandoned (CK-495). Ties go to the first pop.
+fn assign_opening_owners(pops: &[PopState], buildings: &mut [BuildingState]) {
+    let largest = |kind: &str| {
+        pops.iter()
+            .enumerate()
+            .filter(|(_, pop)| pop.kind == kind && pop.workers + pop.dependents > 0)
+            .max_by(|(a, left), (b, right)| {
+                (left.workers + left.dependents)
+                    .cmp(&(right.workers + right.dependents))
+                    .then_with(|| b.cmp(a))
+            })
+            .and_then(|(index, _)| u32::try_from(index).ok())
+    };
+    for building in buildings.iter_mut().filter(|building| {
+        building.kind == "wright"
+            && building.opening_owner.is_none()
+            && building.employment.iter().all(|entry| entry.workers == 0)
+    }) {
+        // Ownership resolved while the workshop stood unstaffed may have left it with nobody: the opening owner is its owner.
+        match largest("peasant").or_else(|| largest("labourer")) {
+            Some(slot) => {
+                building.opening_owner = Some(slot);
+                building.abandoned = false;
+            }
+            None => building.abandoned = true,
+        }
+    }
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "The startup sequence preserves its placement and employment ordering."
@@ -3398,6 +3559,7 @@ fn starting_state_with_payday(
                 planned_move: None,
                 paused_owners: BTreeMap::new(),
                 heir: None,
+                opening_owner: None,
                 abandoned: false,
                 kind: kind.to_owned(),
                 levels: actual,
@@ -3436,6 +3598,16 @@ fn starting_state_with_payday(
             let _ = (assignment.used_land, assignment.used_sea);
         }
         buildings.extend([monastery, demesne, farm].into_iter().flatten());
+        // An authored wright's workshop (CK-495): levels of the one method, staffed and owned like a farm's.
+        let wright_levels = override_.wright_levels.unwrap_or(defaults.wright_levels);
+        if wright_levels > 0 {
+            buildings.push(wright_workshop(
+                rules,
+                pops.len(),
+                wright_levels,
+                opening_recipe_culture(&pops, "wright"),
+            )?);
+        }
         if let Some(noble) = noble {
             // The new pops are added after every level is assigned, so the estimates that chose
             // the farm's and monastery’s methods are the ones they always saw.
@@ -3504,6 +3676,7 @@ fn starting_state_with_payday(
                 planned_move: None,
                 paused_owners: BTreeMap::new(),
                 heir: None,
+                opening_owner: None,
                 abandoned: false,
                 kind: "storehouse".to_owned(),
                 levels: store_levels,
@@ -3543,6 +3716,7 @@ fn starting_state_with_payday(
             )?);
         }
         fill_starting_employment(rules, &mut pops, &mut buildings);
+        assign_opening_owners(&pops, &mut buildings);
         let mut annual_food = vec![0_u64; pops.len()];
         for (building_index, output) in food_forecasts.iter().enumerate() {
             let shares = resolve_owner_shares_for(&pops, &mut buildings, building_index)?;
@@ -4316,6 +4490,7 @@ fn place_opening_shearing(
         unpaid_work: seasonal_accounts(rules, building, method),
         upkeep_year: BTreeMap::new(),
         last_switch: None,
+        byproduct_carries: BTreeMap::new(),
         paydays_at_pause: None,
         paused_month: None,
     });
@@ -4468,6 +4643,7 @@ fn level_candidates(
                 unpaid_work: BTreeMap::new(),
                 upkeep_year: BTreeMap::new(),
                 last_switch: None,
+                byproduct_carries: BTreeMap::new(),
                 paydays_at_pause: None,
                 paused_month: None,
             });
@@ -4499,6 +4675,7 @@ fn level_candidates(
                         unpaid_work: BTreeMap::new(),
                         upkeep_year: BTreeMap::new(),
                         last_switch: None,
+                        byproduct_carries: BTreeMap::new(),
                         paydays_at_pause: None,
                         paused_month: None,
                     });
@@ -4547,6 +4724,7 @@ fn level_candidates(
                     unpaid_work: BTreeMap::new(),
                     upkeep_year: BTreeMap::new(),
                     last_switch: None,
+                    byproduct_carries: BTreeMap::new(),
                     paydays_at_pause: None,
                     paused_month: None,
                 });
@@ -4572,6 +4750,7 @@ fn level_candidates(
                         unpaid_work: BTreeMap::new(),
                         upkeep_year: BTreeMap::new(),
                         last_switch: None,
+                        byproduct_carries: BTreeMap::new(),
                         paydays_at_pause: None,
                         paused_month: None,
                     });
@@ -4698,6 +4877,7 @@ fn assign_building_levels_with_budget(
             unpaid_work: BTreeMap::new(),
             upkeep_year: BTreeMap::new(),
             last_switch: None,
+            byproduct_carries: BTreeMap::new(),
             paydays_at_pause: None,
             paused_month: None,
         });
@@ -4768,6 +4948,7 @@ fn assign_building_levels_with_budget(
             unpaid_work: seasonal_accounts(rules, building, method),
             upkeep_year: BTreeMap::new(),
             last_switch: None,
+            byproduct_carries: BTreeMap::new(),
             paydays_at_pause: None,
             paused_month: None,
         });
@@ -4796,6 +4977,7 @@ fn assign_building_levels_with_budget(
                 unpaid_work: BTreeMap::new(),
                 upkeep_year: BTreeMap::new(),
                 last_switch: None,
+                byproduct_carries: BTreeMap::new(),
                 paydays_at_pause: None,
                 paused_month: None,
             });
@@ -4993,7 +5175,7 @@ pub fn validate_level_records(
                     .paused_owners
                     .values()
                     .try_fold(0_u64, |sum, share| sum.checked_add(*share));
-                if building.kind != "farm"
+                if !is_farm_like(&building.kind)
                     || building.abandoned
                     || building.employment.iter().any(|entry| entry.workers > 0)
                     || shares != Some(1000)
@@ -5016,6 +5198,7 @@ pub fn validate_level_records(
             }) {
                 return Err(format!("{name}: heir has no people"));
             }
+            check_opening_owner(place, building, &name)?;
             if !building.last_made.is_empty() && building.last_made.len() != rules.goods.len() {
                 return Err(format!("{name}: last payday output does not match goods"));
             }
@@ -5056,6 +5239,29 @@ fn validate_storage_identity(
         (None, kind) if kind != "barn" && kind != "granary" => Ok(()),
         _ => Err(format!("{name}: invalid storage identity")),
     }
+}
+
+/// An opening owner is the owner of a workshop of a wright's kind that nobody was hired to: no heir, no retained owners and a pop with
+/// people. A hire since the last resolution of ownership has not cleared it yet, as a lost heir is cleared when ownership is next
+/// resolved.
+fn check_opening_owner(
+    place: &PlaceState,
+    building: &BuildingState,
+    name: &str,
+) -> Result<(), String> {
+    if let Some(slot) = building.opening_owner
+        && (building.kind != "wright"
+            || building.abandoned
+            || building.heir.is_some()
+            || !building.paused_owners.is_empty()
+            || place
+                .pops
+                .get(slot as usize)
+                .is_none_or(|pop| pop.workers == 0 && pop.dependents == 0))
+    {
+        return Err(format!("{name}: invalid opening owner"));
+    }
+    Ok(())
 }
 
 fn check_recipe_state(
@@ -5366,6 +5572,25 @@ fn check_production_carries(
                 return Err(format!(
                     "{name} method {} good {}: carry {} is invalid for denominator {}",
                     method.id, good.id, carry, denominator
+                ));
+            }
+        }
+    }
+    for record in &building.level_records {
+        let method = definition
+            .methods
+            .get(usize::try_from(record.method).unwrap_or(usize::MAX))
+            .ok_or_else(|| format!("{name}: a level record names no method"))?;
+        for (good, carry) in &record.byproduct_carries {
+            if !method
+                .weight_byproducts
+                .iter()
+                .any(|byproduct| byproduct.good == *good)
+                || recipe::fraction_value(Some(carry)).is_err()
+            {
+                return Err(format!(
+                    "{name} level {} good {good}: carry is invalid",
+                    record.number
                 ));
             }
         }
@@ -7833,6 +8058,7 @@ fn opening_storage(
         planned_move: None,
         paused_owners: BTreeMap::new(),
         heir: None,
+        opening_owner: None,
         abandoned: false,
         kind: authored.kind.clone(),
         levels: authored.levels,
@@ -8776,6 +9002,11 @@ pub struct LevelRecord {
     /// The calendar year of the level's last switch of method, and none for a level that has never switched. A level that
     /// switched in a year does not switch again in that year (owner, S6).
     pub last_switch: Option<(u16, u8)>,
+    /// The fraction of a unit of each good made of the weight of the grain this level harvests (CK-495: straw) that its paydays left
+    /// unmade, exactly, keyed by good ID (a good with no fraction is absent). It is a reduced proper fraction whatever the staffing was
+    /// when it arose, so that no harvest rounds it. Each level keeps its own; a level that pauses keeps it and a level that is replaced
+    /// loses it.
+    pub byproduct_carries: BTreeMap<String, RecipeFraction>,
 }
 
 /// A non-negative proper fraction, encoded as little-endian numerator and denominator.
@@ -8902,6 +9133,9 @@ pub struct BuildingState {
     pub paused_owners: BTreeMap<u32, u64>,
     /// Saved inheriting pop slot.
     pub heir: Option<u32>,
+    /// The pop slot that owns an authored workshop (a wright's) nobody was hired to at the opening, until its first hire clears it for
+    /// good (CK-495). It is no heir: it is cleared too the day its pop has no people, and a later pop of the slot never revives it.
+    pub opening_owner: Option<u32>,
     /// Whether the building currently has no owner.
     pub abandoned: bool,
     /// Building type key.
@@ -9478,7 +9712,7 @@ pub fn store_capacity_ml(rules: &Rules, building: &BuildingState) -> Result<u128
         return Ok(u128::from(building.levels) * 50_000_000);
     }
     let per_place = match building.kind.as_str() {
-        "farm" => 100_000,
+        "farm" | "wright" => 100_000,
         "monastery" | "nunnery" | "demesne" => 1_170_000,
         _ => return Ok(0),
     };
@@ -9551,7 +9785,7 @@ fn building_good_cap(
         return Ok(u64::MAX);
     }
     let days = match building.kind.as_str() {
-        "farm" => 60_u128,
+        "farm" | "wright" => 60_u128,
         "monastery" | "nunnery" | "demesne" => 730,
         _ => 0,
     };
@@ -13489,6 +13723,84 @@ fn water_output(
     Ok((output, carry))
 }
 
+/// The exact yield of each grain this payday of each working level of a method, as the numerator over one shared denominator (CK-495):
+/// the grain's good ID to the levels' record indexes with their numerators, and the denominator.
+type GrainExact<'a> = BTreeMap<&'a str, (Vec<(usize, num_bigint::BigInt)>, u128)>;
+
+/// The units of a good made of the weight of the grain a method harvested this payday (CK-495): the weight of each grain's exact yield
+/// (its numerator over its denominator, before the rounding to whole units) at the byproduct's ratio, in units of the good, made level
+/// by level, each with the carry of the good's own fraction that the level keeps. Returns the good's index and the whole units made.
+///
+/// # Errors
+/// Returns an error for an unknown good or an overflow.
+fn weight_byproduct_output(
+    rules: &Rules,
+    byproduct: &WeightByproduct,
+    grain_exact: &GrainExact<'_>,
+    records: &mut [LevelRecord],
+) -> Result<(usize, u64), DataError> {
+    let good_index = rules
+        .goods
+        .iter()
+        .position(|good| good.id == byproduct.good)
+        .ok_or_else(|| {
+            missing_data(
+                format!("goods.{}", byproduct.good),
+                "method byproduct references unknown good",
+            )
+        })?;
+    let weight = u128::from(rules.goods[good_index].weight_g);
+    if weight == 0 {
+        return Ok((good_index, 0));
+    }
+    // Each level's weight of grain this payday, in units of the good.
+    let mut levels: BTreeMap<usize, num_rational::BigRational> = BTreeMap::new();
+    for from in &byproduct.from {
+        let Some((yields, denominator)) = grain_exact.get(from.as_str()) else {
+            continue;
+        };
+        let grain = rules
+            .goods
+            .iter()
+            .find(|good| good.id == *from)
+            .ok_or_else(|| missing_data(format!("goods.{from}"), "grain is unknown"))?;
+        for (record, product) in yields {
+            // The grain's units, times its weight at the ratio, over the weight of a unit of the good.
+            let exact = num_rational::BigRational::new(
+                product
+                    * num_bigint::BigInt::from(
+                        u128::from(grain.weight_g) * u128::from(byproduct.ratio_pm),
+                    ),
+                num_bigint::BigInt::from(*denominator)
+                    * num_bigint::BigInt::from(1000_u128 * weight),
+            );
+            *levels.entry(*record).or_insert_with(|| {
+                num_rational::BigRational::from_integer(num_bigint::BigInt::from(0))
+            }) += exact;
+        }
+    }
+    let mut total = 0_u64;
+    for (record, mut exact) in levels {
+        let saved = records[record].byproduct_carries.get(&byproduct.good);
+        exact += recipe::fraction_value(saved)?;
+        let (units, kept) = recipe::split_fraction(&exact)?;
+        match kept {
+            Some(fraction) => {
+                records[record]
+                    .byproduct_carries
+                    .insert(byproduct.good.clone(), fraction);
+            }
+            None => {
+                records[record].byproduct_carries.remove(&byproduct.good);
+            }
+        }
+        total = total
+            .checked_add(units)
+            .ok_or_else(|| missing_data("production.byproduct".into(), "output overflow"))?;
+    }
+    Ok((good_index, total))
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "The monthly production and herd updates stay together inside the daily rollback boundary."
@@ -13986,7 +14298,20 @@ fn monthly_production(
                 if method_levels == 0 {
                     continue;
                 }
-                for (good_id, annual) in &method.annual_output {
+                // The annual output, then the fixed by-products (CK-495), which no ground, fertility or growing season changes.
+                let entries = method
+                    .annual_output
+                    .iter()
+                    .map(|(good, annual)| (good, annual, false))
+                    .chain(
+                        method
+                            .byproducts
+                            .iter()
+                            .map(|(good, annual)| (good, annual, true)),
+                    );
+                // The exact yield of each grain this payday, as a fraction over its denominator, for the goods made of its weight.
+                let mut grain_exact: GrainExact<'_> = BTreeMap::new();
+                for (good_id, annual, fixed) in entries {
                     let (good_filled, good_places) =
                         good_staffing(method, good_id, &job_pools, &job_staffed, day_scale)?;
                     if good_places == 0 {
@@ -14035,7 +14360,8 @@ fn monthly_production(
                             .iter_mut()
                             .zip(&factors)
                             .filter(|(record, _)| {
-                                method.grows
+                                !fixed
+                                    && method.grows
                                     && !record.paused
                                     && record.method as usize == method_index
                             })
@@ -14082,13 +14408,17 @@ fn monthly_production(
                             !record.paused && record.method as usize == method_index
                         })
                         .try_fold(0_u128, |sum, (record, factor)| {
-                            let level_suitability = u128::from(method_suitability_pm(
-                                rules,
-                                definition,
-                                method,
-                                good_id,
-                                record.ground.as_deref(),
-                            ));
+                            let level_suitability = if fixed {
+                                1000
+                            } else {
+                                u128::from(method_suitability_pm(
+                                    rules,
+                                    definition,
+                                    method,
+                                    good_id,
+                                    record.ground.as_deref(),
+                                ))
+                            };
                             let factor = u128::try_from(
                                 (factor * num_bigint::BigInt::from(1000)).to_integer(),
                             )
@@ -14108,7 +14438,7 @@ fn monthly_production(
                                 "level suitability sum overflow",
                             )
                         })?;
-                    let farming = method.resource == "usable_land";
+                    let farming = method.resource == "usable_land" && !fixed;
                     let (quality_factor, reference_factor) = if farming {
                         reduced_ratio(quality_pm, rules.fertility_reference_pm)
                     } else {
@@ -14149,7 +14479,7 @@ fn monthly_production(
                             month_days,
                             building.production_carries[method_index][good_index],
                             denominator / u128::from(day_scale),
-                            (water::spread(&method.id).expect("water method"), 200),
+                            water::spreads(&method.id).expect("water method"),
                             Some(&factors),
                         )?;
                         building.production_carries[method_index][good_index] = carry;
@@ -14164,6 +14494,50 @@ fn monthly_production(
                             "production denominator overflow",
                         )
                     })?;
+                    if method
+                        .weight_byproducts
+                        .iter()
+                        .any(|byproduct| byproduct.from.iter().any(|from| from == good_id))
+                    {
+                        // Each working level's own exact yield: its own ground's suitability, its own day's count less one in
+                        // twelfths and its own upkeep factor, as the levels add up to the whole yield below.
+                        let mut levels = Vec::new();
+                        for (record_index, (record, factor)) in
+                            building.level_records.iter().zip(&factors).enumerate()
+                        {
+                            if record.paused || record.method as usize != method_index {
+                                continue;
+                            }
+                            let factor = u128::try_from(
+                                (factor * num_bigint::BigInt::from(1000)).to_integer(),
+                            )
+                            .map_err(|_| {
+                                missing_data("production.upkeep".into(), "invalid factor")
+                            })?;
+                            let level = u128::from(method_suitability_pm(
+                                rules,
+                                definition,
+                                method,
+                                good_id,
+                                record.ground.as_deref(),
+                            )) * u128::from(record.paydays.saturating_sub(1))
+                                * factor;
+                            let product = [
+                                u128::from(*annual),
+                                level,
+                                month_share,
+                                u128::from(good_filled),
+                                u128::from(manager_efficiency),
+                                u128::from(quality_factor),
+                            ]
+                            .iter()
+                            .fold(num_bigint::BigInt::from(1), |total, factor| {
+                                total * num_bigint::BigInt::from(*factor)
+                            });
+                            levels.push((record_index, product));
+                        }
+                        grain_exact.insert(good_id.as_str(), (levels, scaled_denominator));
+                    }
                     let (mut quotient, mut remainder) = payday_division(
                         &[
                             u128::from(*annual),
@@ -14243,6 +14617,28 @@ fn monthly_production(
                                 format!(
                                     "places.{}.buildings.{}.stock.{good_id}",
                                     place.id, building.kind
+                                ),
+                                "monthly stock overflow",
+                            )
+                        })?;
+                }
+                // The goods made of the weight of the grain just harvested (CK-495), from its exact yield before the rounding to
+                // whole bushels, each with a carry of its own.
+                for byproduct in &method.weight_byproducts {
+                    let made = weight_byproduct_output(
+                        rules,
+                        byproduct,
+                        &grain_exact,
+                        &mut building.level_records,
+                    )?;
+                    let (good_index, units) = made;
+                    monthly_output[good_index] = monthly_output[good_index]
+                        .checked_add(units)
+                        .ok_or_else(|| {
+                            missing_data(
+                                format!(
+                                    "places.{}.buildings.{}.stock.{}",
+                                    place.id, building.kind, byproduct.good
                                 ),
                                 "monthly stock overflow",
                             )
@@ -15544,7 +15940,7 @@ fn unemployed_workers(place: &PlaceState, pop_index: usize) -> Result<u64, DataE
 
 fn opening_recipe_culture(pops: &[PopState], kind: &str) -> Option<String> {
     let owner_kind = match kind {
-        "farm" => "peasant",
+        "farm" | "wright" => "peasant",
         "monastery" | "nunnery" => "clergy",
         "demesne" => "noble",
         _ => "",
@@ -15579,6 +15975,12 @@ fn update_recipe_culture(pops: &[PopState], building: &mut BuildingState, shares
     {
         building.recipe_state.culture = Some(pop.culture.clone());
     }
+}
+
+/// Whether a building's owners are the pops that work it, as a farm's are (the wright's workshop is one: CK-495).
+#[must_use]
+pub fn is_farm_like(kind: &str) -> bool {
+    matches!(kind, "farm" | "wright")
 }
 
 /// Resolve ownership in pop order, persisting inheritance and abandonment.
@@ -15693,6 +16095,50 @@ fn storage_keeper_pool(place: &mut PlaceState, building: usize) -> Result<Vec<bo
         .collect())
 }
 
+/// The shares of the opening owner of an unstaffed workshop, its sole owner until the first hire, which clears it for good, or the day
+/// its pop has no people, which clears it as it clears an heir (the workshop is then resolved like any building with nobody employed).
+/// `None` when there is no opening owner left.
+fn opening_owner_shares(
+    pops: &[PopState],
+    building: &mut BuildingState,
+    people: &[u64],
+) -> Option<Vec<u64>> {
+    let slot = usize::try_from(building.opening_owner?).ok();
+    let staffed = building.employment.iter().any(|entry| entry.workers > 0);
+    let alive = slot
+        .and_then(|index| people.get(index))
+        .is_some_and(|count| *count > 0);
+    if staffed || !alive {
+        building.opening_owner = None;
+        return None;
+    }
+    let mut shares = vec![0; people.len()];
+    *shares.get_mut(slot?)? = 1000;
+    update_recipe_culture(pops, building, &shares);
+    Some(shares)
+}
+
+/// The weights of a storehouse's owners: the pops that own any building before it.
+fn storehouse_owner_weights(
+    pops: &[PopState],
+    buildings: &mut [BuildingState],
+    building_index: usize,
+    people: &[u64],
+) -> Result<Vec<u64>, DataError> {
+    let mut served = vec![false; people.len()];
+    for prior in 0..building_index {
+        let prior_shares = resolve_owner_shares_for(pops, buildings, prior)?;
+        for (owned, share) in served.iter_mut().zip(prior_shares) {
+            *owned |= share > 0;
+        }
+    }
+    Ok(people
+        .iter()
+        .zip(served)
+        .map(|(count, owns)| if owns { *count } else { 0 })
+        .collect())
+}
+
 fn resolve_owner_shares_for(
     pops: &[PopState],
     buildings: &mut [BuildingState],
@@ -15722,7 +16168,11 @@ fn resolve_owner_shares_for(
     let mut shares = vec![0; people.len()];
     if buildings[building_index].abandoned {
         buildings[building_index].paused_owners.clear();
+        buildings[building_index].opening_owner = None;
         return Ok(shares);
+    }
+    if let Some(owner) = opening_owner_shares(pops, &mut buildings[building_index], &people) {
+        return Ok(owner);
     }
     if let Some(retained) = retained_paused_owners(&mut buildings[building_index], &people)? {
         update_recipe_culture(pops, &mut buildings[building_index], &retained);
@@ -15737,18 +16187,7 @@ fn resolve_owner_shares_for(
     let weights = if let Some(storage) = &buildings[building_index].storage {
         storage_owner_weights(storage, pops, &people)?
     } else if kind == "storehouse" {
-        let mut served = vec![false; people.len()];
-        for prior in 0..building_index {
-            let prior_shares = resolve_owner_shares_for(pops, buildings, prior)?;
-            for (owned, share) in served.iter_mut().zip(prior_shares) {
-                *owned |= share > 0;
-            }
-        }
-        people
-            .iter()
-            .zip(served)
-            .map(|(count, owns)| if owns { *count } else { 0 })
-            .collect::<Vec<_>>()
+        storehouse_owner_weights(pops, buildings, building_index, &people)?
     } else {
         let employment = &buildings[building_index].employment;
         if employment.len() != people.len() {
@@ -15763,7 +16202,7 @@ fn resolve_owner_shares_for(
             .map(|(index, count)| match kind.as_str() {
                 "demesne" if pops[index].kind == "noble" => *count,
                 "monastery" | "nunnery" if pops[index].kind == "clergy" => *count,
-                "farm" if *count > 0 => employment[index].workers,
+                "farm" | "wright" if *count > 0 => employment[index].workers,
                 _ => 0,
             })
             .collect()
@@ -16221,6 +16660,13 @@ fn transfer_pop(
         for building in &mut places[source_place_index].buildings {
             if building.heir.and_then(|slot| usize::try_from(slot).ok()) == Some(source_pop_index) {
                 building.heir = None;
+            }
+            if building
+                .opening_owner
+                .and_then(|slot| usize::try_from(slot).ok())
+                == Some(source_pop_index)
+            {
+                building.opening_owner = None;
             }
         }
     }
@@ -17290,6 +17736,8 @@ struct StagedHead {
     release: Option<(usize, String, Option<population::Sex>)>,
     /// Heir slots cleared by the removal, restored if it is undone.
     cleared_heirs: Vec<usize>,
+    /// Opening owners cleared by the removal, restored if it is undone.
+    cleared_openers: Vec<usize>,
     /// Claims cleared by an extinction death, restored if the death is undone.
     cleared_claims: Vec<(usize, Option<u64>, Option<u64>)>,
     /// A hold created for this death, removed again if the staged death is undone.
@@ -17781,12 +18229,21 @@ impl EconomyState {
         pop.pending_deaths = pending;
         let empty = pop.workers == 0 && pop.dependents == 0;
         let mut cleared_heirs = Vec::new();
+        let mut cleared_openers = Vec::new();
         let mut cleared_claims = Vec::new();
         if empty {
             for (index, building) in place_state.buildings.iter_mut().enumerate() {
                 if building.heir.and_then(|heir| usize::try_from(heir).ok()) == Some(slot) {
                     building.heir = None;
                     cleared_heirs.push(index);
+                }
+                if building
+                    .opening_owner
+                    .and_then(|owner| usize::try_from(owner).ok())
+                    == Some(slot)
+                {
+                    building.opening_owner = None;
+                    cleared_openers.push(index);
                 }
                 if death && let Ok(key) = u32::try_from(slot) {
                     let arrears = building.wage_arrears.remove(&key);
@@ -17809,6 +18266,7 @@ impl EconomyState {
                 person: named,
                 release,
                 cleared_heirs,
+                cleared_openers,
                 cleared_claims,
                 estate: estate_id,
                 counted: death && named.is_none(),
@@ -17850,6 +18308,11 @@ impl EconomyState {
         for index in &staged.cleared_heirs {
             if let Some(building) = place.buildings.get_mut(*index) {
                 building.heir = u32::try_from(staged.slot).ok();
+            }
+        }
+        for index in &staged.cleared_openers {
+            if let Some(building) = place.buildings.get_mut(*index) {
+                building.opening_owner = u32::try_from(staged.slot).ok();
             }
         }
         if let Ok(slot) = u32::try_from(staged.slot) {
@@ -18736,6 +19199,7 @@ impl Canonical for EconomyState {
                 building.records_version.encode(out)?;
                 building.planned_move.encode(out)?;
                 building.heir.encode(out)?;
+                building.opening_owner.encode(out)?;
                 building.abandoned.encode(out)?;
                 building.paused_owners.encode(out)?;
                 building.kind.encode(out)?;
@@ -18862,6 +19326,7 @@ impl Canonical for EconomyState {
                 let records_version = u64::decode(input)?;
                 let planned_move = Option::<PlannedMove>::decode(input)?;
                 let heir = Option::<u32>::decode(input)?;
+                let opening_owner = Option::<u32>::decode(input)?;
                 let abandoned = bool::decode(input)?;
                 let paused_owners = BTreeMap::decode(input)?;
                 let kind = String::decode(input)?;
@@ -18874,6 +19339,7 @@ impl Canonical for EconomyState {
                     planned_move,
                     paused_owners,
                     heir,
+                    opening_owner,
                     abandoned,
                     kind,
                     levels: if !producing || is_storage {
@@ -19002,6 +19468,7 @@ fn encode_level_records(records: &[LevelRecord], out: &mut Vec<u8>) -> Result<()
             }
             None => false.encode(out)?,
         }
+        record.byproduct_carries.encode(out)?;
     }
     Ok(())
 }
@@ -19033,6 +19500,7 @@ fn decode_level_records(input: &mut Reader<'_>) -> Result<Vec<LevelRecord>, Cano
             } else {
                 None
             },
+            byproduct_carries: BTreeMap::decode(input)?,
         });
     }
     Ok(records)
@@ -19165,6 +19633,8 @@ fn decode_employment(input: &mut Reader<'_>) -> Result<Vec<Employment>, Canonica
     Ok(result)
 }
 
+#[cfg(test)]
+mod building_materials_tests;
 #[cfg(test)]
 mod choose_tests;
 #[cfg(test)]
@@ -20370,6 +20840,8 @@ pub(crate) mod tests {
                         suitability: "crops".to_owned(),
                         score_share_pm: BTreeMap::from([("food".to_owned(), 1000)]),
                         serves: "food".to_owned(),
+                        byproducts: BTreeMap::new(),
+                        weight_byproducts: Vec::new(),
                     }],
                 },
                 BuildingType {
@@ -20955,6 +21427,7 @@ pub(crate) mod tests {
             planned_move: None,
             paused_owners: BTreeMap::new(),
             heir: None,
+            opening_owner: None,
             abandoned: false,
             kind: "storehouse".to_owned(),
             levels: 1,
@@ -20993,6 +21466,7 @@ pub(crate) mod tests {
             planned_move: None,
             paused_owners: BTreeMap::new(),
             heir: None,
+            opening_owner: None,
             abandoned: false,
             kind: "farm".to_owned(),
             levels: 1,
@@ -21007,6 +21481,7 @@ pub(crate) mod tests {
                 unpaid_work: BTreeMap::new(),
                 upkeep_year: BTreeMap::new(),
                 last_switch: None,
+                byproduct_carries: BTreeMap::new(),
                 paydays_at_pause: None,
                 paused_month: None,
             }],
@@ -21305,6 +21780,7 @@ pub(crate) mod tests {
                     unpaid_work: seasonal_accounts(rules, definition, method),
                     upkeep_year: BTreeMap::new(),
                     last_switch: None,
+                    byproduct_carries: BTreeMap::new(),
                     paydays_at_pause: None,
                     paused_month: None,
                 });
@@ -21436,6 +21912,7 @@ pub(crate) mod tests {
                         planned_move: None,
                         paused_owners: BTreeMap::new(),
                         heir: None,
+                        opening_owner: None,
                         abandoned: false,
                         kind: "farm".to_owned(),
                         levels: 1,
@@ -21450,6 +21927,7 @@ pub(crate) mod tests {
                             unpaid_work: BTreeMap::new(),
                             upkeep_year: BTreeMap::new(),
                             last_switch: None,
+                            byproduct_carries: BTreeMap::new(),
                             paydays_at_pause: None,
                             paused_month: None,
                         }],
@@ -21502,6 +21980,7 @@ pub(crate) mod tests {
                         planned_move: None,
                         paused_owners: BTreeMap::new(),
                         heir: None,
+                        opening_owner: None,
                         abandoned: false,
                         kind: "monastery".to_owned(),
                         levels: 1,
@@ -21551,6 +22030,7 @@ pub(crate) mod tests {
                         planned_move: None,
                         paused_owners: BTreeMap::new(),
                         heir: None,
+                        opening_owner: None,
                         abandoned: false,
                         kind: "storehouse".to_owned(),
                         levels: 1,
@@ -21611,7 +22091,7 @@ pub(crate) mod tests {
         building.stock[hemp] = building.stock[hemp].max(50);
     }
 
-    fn two_method_staffing_fixture(annual: u64) -> (Rules, EconomyState) {
+    pub(super) fn two_method_staffing_fixture(annual: u64) -> (Rules, EconomyState) {
         let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
         let mut rules = Rules::load(assets.join("game/economy.toml")).unwrap();
         let monastery = rules
@@ -21660,7 +22140,7 @@ pub(crate) mod tests {
         (rules, state)
     }
 
-    fn set_monastery_staffing(
+    pub(super) fn set_monastery_staffing(
         state: &mut EconomyState,
         _monk_owners: u64,
         monk_workers: u64,
@@ -22021,6 +22501,7 @@ pub(crate) mod tests {
             planned_move: None,
             paused_owners: BTreeMap::new(),
             heir: None,
+            opening_owner: None,
             abandoned: false,
             kind: "farm".to_owned(),
             levels: 1,
@@ -22035,6 +22516,7 @@ pub(crate) mod tests {
                 unpaid_work: BTreeMap::new(),
                 upkeep_year: BTreeMap::new(),
                 last_switch: None,
+                byproduct_carries: BTreeMap::new(),
                 paydays_at_pause: None,
                 paused_month: None,
             }],
@@ -22079,6 +22561,7 @@ pub(crate) mod tests {
             planned_move: None,
             paused_owners: BTreeMap::new(),
             heir: None,
+            opening_owner: None,
             abandoned: false,
             kind: "storehouse".to_owned(),
             levels: 1,
@@ -22138,6 +22621,7 @@ pub(crate) mod tests {
             planned_move: None,
             paused_owners: BTreeMap::new(),
             heir: None,
+            opening_owner: None,
             abandoned: false,
             kind: "monastery".to_owned(),
             levels: 1,
@@ -22230,6 +22714,7 @@ pub(crate) mod tests {
             planned_move: None,
             paused_owners: BTreeMap::new(),
             heir: None,
+            opening_owner: None,
             abandoned: false,
             kind: "farm".to_owned(),
             levels: 1,
@@ -22244,6 +22729,7 @@ pub(crate) mod tests {
                 unpaid_work: BTreeMap::new(),
                 upkeep_year: BTreeMap::new(),
                 last_switch: None,
+                byproduct_carries: BTreeMap::new(),
                 paydays_at_pause: None,
                 paused_month: None,
             }],
@@ -22284,6 +22770,7 @@ pub(crate) mod tests {
             planned_move: None,
             paused_owners: BTreeMap::new(),
             heir: None,
+            opening_owner: None,
             abandoned: false,
             kind: "storehouse".to_owned(),
             levels: 1,
@@ -22402,6 +22889,7 @@ pub(crate) mod tests {
                         farm_levels: 1,
                         monastery_levels: 0,
                         storehouse_levels: 1,
+                        wright_levels: 0,
                         pop_stock: BTreeMap::from([("food".to_owned(), 1)]),
                         building_stock: BTreeMap::from([("food".to_owned(), 2)]),
                     },
@@ -22750,6 +23238,7 @@ pub(crate) mod tests {
             planned_move: None,
             paused_owners: BTreeMap::new(),
             heir: None,
+            opening_owner: None,
             abandoned: false,
             kind: "farm".to_owned(),
             levels: 1,
@@ -22955,6 +23444,7 @@ pub(crate) mod tests {
             planned_move: None,
             paused_owners: BTreeMap::new(),
             heir: None,
+            opening_owner: None,
             abandoned: false,
             kind: "storehouse".to_owned(),
             levels: 1,
@@ -22999,6 +23489,7 @@ pub(crate) mod tests {
             planned_move: None,
             paused_owners: BTreeMap::new(),
             heir: None,
+            opening_owner: None,
             abandoned: false,
             kind: "farm".to_owned(),
             levels: 1,
@@ -23015,6 +23506,7 @@ pub(crate) mod tests {
                 unpaid_work: BTreeMap::new(),
                 upkeep_year: BTreeMap::new(),
                 last_switch: None,
+                byproduct_carries: BTreeMap::new(),
                 paydays_at_pause: None,
                 paused_month: None,
             }],
@@ -23233,7 +23725,7 @@ pub(crate) mod tests {
                 && place.religion.as_deref() == Some("christianity")
                 && place.clergy_religion.as_deref() == Some("christianity")
         }));
-        assert_eq!(rules.goods.len(), 41);
+        assert_eq!(rules.goods.len(), 44);
         assert_eq!(rules.pop_types.len(), 4);
         assert_eq!(
             rules.curves.keys().map(String::as_str).collect::<Vec<_>>(),
@@ -23398,16 +23890,16 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn supplies_must_be_positive_and_belong_to_a_tag() {
+    fn supplies_belong_to_a_tag_and_may_be_none() {
         let mut rules = tiny_rules();
         rules.goods[0].supplies.insert("fabric".to_owned(), 0);
         let error = rules.validate("fixture").unwrap_err();
         assert_eq!(error.entry, "goods.food.supplies.fabric");
         assert!(error.problem.contains("not among"));
+        // A good of a class that supplies none of it (CK-495: brushwood of the raw-wood class) is valid.
         rules.goods[0].tags.push("fabric".to_owned());
-        let error = rules.validate("fixture").unwrap_err();
-        assert_eq!(error.entry, "goods.food.supplies.fabric");
-        assert!(error.problem.contains("positive"));
+        rules.validate("fixture").unwrap();
+        assert_eq!(rules.goods[0].category_supplied("fabric", 7), 0);
     }
 
     #[test]
@@ -24149,8 +24641,14 @@ pub(crate) mod tests {
             ("hides", &["clothing", "fabric"][..]),
             ("linen", &["clothing", "fabric", "cordage"][..]),
             ("hemp", &["fabric", "cordage"][..]),
-            ("hardwood", &["wood", "fuel", "tools", "container"][..]),
+            (
+                "hardwood",
+                &["wood", "fuel", "roundwood", "tools", "container"][..],
+            ),
             ("peat", &["fuel"][..]),
+            ("brushwood", &["wood", "fuel"][..]),
+            ("straw", &["straw"][..]),
+            ("hewn_timber_hard", &["timber"][..]),
             ("cattle", &["herd"][..]),
             ("pigs", &["herd"][..]),
             ("sheep", &["herd"][..]),
@@ -25283,6 +25781,7 @@ pub(crate) mod tests {
                         planned_move: None,
                         paused_owners: BTreeMap::new(),
                         heir: None,
+                        opening_owner: None,
                         abandoned: false,
                         kind: "farm".to_owned(),
                         levels: 1,
@@ -25297,6 +25796,7 @@ pub(crate) mod tests {
                             unpaid_work: BTreeMap::new(),
                             upkeep_year: BTreeMap::new(),
                             last_switch: None,
+                            byproduct_carries: BTreeMap::new(),
                             paydays_at_pause: None,
                             paused_month: None,
                         }],
@@ -25343,6 +25843,7 @@ pub(crate) mod tests {
                         planned_move: None,
                         paused_owners: BTreeMap::new(),
                         heir: None,
+                        opening_owner: None,
                         abandoned: false,
                         kind: "storehouse".to_owned(),
                         levels: 1,
@@ -28203,6 +28704,8 @@ pub(crate) mod tests {
             suitability: "sea".to_owned(),
             score_share_pm: BTreeMap::from([("white_fish".to_owned(), 1000)]),
             serves: "food".to_owned(),
+            byproducts: BTreeMap::new(),
+            weight_byproducts: Vec::new(),
         });
         let mut data = tiny_start_data();
         data.defaults
@@ -28448,6 +28951,7 @@ pub(crate) mod tests {
     #[test]
     fn fuel_orders_choose_cheapest_per_unit_and_preserve_fractional_target() {
         let mut rules = shipped_rules();
+        fixtures::without_brushwood_fuel(&mut rules);
         flatten_pasture(&mut rules);
         let mut state = shipped_production_fixture(&rules);
         let place = &mut state.places[0];
@@ -28589,6 +29093,7 @@ pub(crate) mod tests {
     #[test]
     fn noon_burn_uses_the_price_before_the_price_step() {
         let mut rules = shipped_rules();
+        fixtures::without_brushwood_fuel(&mut rules);
         flatten_pasture(&mut rules);
         let wool_index = good_at(&rules, "wool");
         rules.goods[wool_index].stacked_outside = true;
@@ -28649,6 +29154,7 @@ pub(crate) mod tests {
     #[test]
     fn noon_draw_uses_opening_price_without_a_building_reserve() {
         let mut rules = shipped_rules();
+        fixtures::without_brushwood_fuel(&mut rules);
         flatten_pasture(&mut rules);
         let wool_index = good_at(&rules, "wool");
         rules.goods[wool_index].stacked_outside = true;
@@ -29115,6 +29621,7 @@ pub(crate) mod tests {
     #[test]
     fn fuel_orders_follow_price_and_abundant_fuels_settle_apart() {
         let mut rules = shipped_rules();
+        fixtures::without_brushwood_fuel(&mut rules);
         flatten_pasture(&mut rules);
         let mut initial = shipped_production_fixture(&rules);
         let place = &mut initial.places[0];
@@ -29339,16 +29846,34 @@ pub(crate) mod tests {
     #[test]
     fn shipped_fuel_goods_have_the_authored_properties() {
         let rules = shipped_rules();
-        for (id, tags, supply, volume, price, cap) in [
+        for (id, tags, supply, (unit, weight), volume, price, cap) in [
             (
                 "hardwood",
-                vec!["wood", "fuel", "tools", "container"],
+                vec!["wood", "fuel", "roundwood", "tools", "container"],
                 1000,
+                ("load", 50_000),
                 100_000,
                 10,
                 45_000,
             ),
-            ("peat", vec!["fuel"], 700, 150_000, 6, 60_000),
+            (
+                "peat",
+                vec!["fuel"],
+                700,
+                ("load", 50_000),
+                150_000,
+                6,
+                60_000,
+            ),
+            (
+                "brushwood",
+                vec!["wood", "fuel"],
+                250,
+                ("faggot", 15_000),
+                100_000,
+                2,
+                20_000,
+            ),
         ] {
             let good = &rules.goods[good_at(&rules, id)];
             assert_eq!(good.tags, tags);
@@ -29361,7 +29886,7 @@ pub(crate) mod tests {
                     good.base_price,
                     good.pop_limit_milli
                 ),
-                ("load", 50_000, volume, price, cap)
+                (unit, weight, volume, price, cap)
             );
             assert!(good.stacked_outside);
             assert_eq!(
@@ -37065,6 +37590,8 @@ method = "raised_timber"
             suitability: "sea".to_owned(),
             score_share_pm: BTreeMap::from([("white_fish".to_owned(), 1000)]),
             serves: "food".to_owned(),
+            byproducts: BTreeMap::new(),
+            weight_byproducts: Vec::new(),
         });
         let mut data = tiny_start_data();
         data.defaults
@@ -37438,6 +37965,7 @@ method = "raised_timber"
                         planned_move: None,
                         paused_owners: BTreeMap::new(),
                         heir: None,
+                        opening_owner: None,
                         abandoned: false,
                         kind: "farm".to_owned(),
                         levels: 1,
@@ -37452,6 +37980,7 @@ method = "raised_timber"
                             unpaid_work: BTreeMap::new(),
                             upkeep_year: BTreeMap::new(),
                             last_switch: None,
+                            byproduct_carries: BTreeMap::new(),
                             paydays_at_pause: None,
                             paused_month: None,
                         }],
@@ -37489,6 +38018,7 @@ method = "raised_timber"
                         planned_move: None,
                         paused_owners: BTreeMap::new(),
                         heir: None,
+                        opening_owner: None,
                         abandoned: false,
                         kind: "storehouse".to_owned(),
                         levels: 1,
@@ -37958,6 +38488,7 @@ method = "raised_timber"
             planned_move: None,
             paused_owners: BTreeMap::new(),
             heir: None,
+            opening_owner: None,
             abandoned: false,
             kind: "farm".to_owned(),
             levels: 1,
@@ -37972,6 +38503,7 @@ method = "raised_timber"
                 unpaid_work: BTreeMap::new(),
                 upkeep_year: BTreeMap::new(),
                 last_switch: None,
+                byproduct_carries: BTreeMap::new(),
                 paydays_at_pause: None,
                 paused_month: None,
             }],
@@ -38011,6 +38543,7 @@ method = "raised_timber"
             planned_move: None,
             paused_owners: BTreeMap::new(),
             heir: None,
+            opening_owner: None,
             abandoned: false,
             kind: "storehouse".to_owned(),
             levels: 1,
@@ -39149,6 +39682,7 @@ method = "raised_timber"
             planned_move: None,
             paused_owners: BTreeMap::new(),
             heir: None,
+            opening_owner: None,
             abandoned: false,
             kind: "storehouse".to_owned(),
             levels: 1,
@@ -39187,6 +39721,7 @@ method = "raised_timber"
             planned_move: None,
             paused_owners: BTreeMap::new(),
             heir: None,
+            opening_owner: None,
             abandoned: false,
             kind: "farm".to_owned(),
             levels: 1,
@@ -39201,6 +39736,7 @@ method = "raised_timber"
                 unpaid_work: BTreeMap::new(),
                 upkeep_year: BTreeMap::new(),
                 last_switch: None,
+                byproduct_carries: BTreeMap::new(),
                 paydays_at_pause: None,
                 paused_month: None,
             }],
@@ -39677,6 +40213,7 @@ method = "raised_timber"
                 planned_move: None,
                 paused_owners: BTreeMap::new(),
                 heir: None,
+                opening_owner: None,
                 abandoned: false,
                 kind: "farm".to_owned(),
                 levels: 1,
@@ -39691,6 +40228,7 @@ method = "raised_timber"
                     unpaid_work: BTreeMap::new(),
                     upkeep_year: BTreeMap::new(),
                     last_switch: None,
+                    byproduct_carries: BTreeMap::new(),
                     paydays_at_pause: None,
                     paused_month: None,
                 }],
@@ -40003,6 +40541,7 @@ method = "raised_timber"
             planned_move: None,
             paused_owners: BTreeMap::new(),
             heir: None,
+            opening_owner: None,
             abandoned: false,
             kind: "farm".to_owned(),
             levels: 1,
@@ -40017,6 +40556,7 @@ method = "raised_timber"
                 unpaid_work: BTreeMap::new(),
                 upkeep_year: BTreeMap::new(),
                 last_switch: None,
+                byproduct_carries: BTreeMap::new(),
                 paydays_at_pause: None,
                 paused_month: None,
             }],
@@ -40126,6 +40666,7 @@ method = "raised_timber"
             planned_move: None,
             paused_owners: BTreeMap::new(),
             heir: None,
+            opening_owner: None,
             abandoned: false,
             kind: "farm".to_owned(),
             levels: 1,
@@ -40140,6 +40681,7 @@ method = "raised_timber"
                 unpaid_work: BTreeMap::new(),
                 upkeep_year: BTreeMap::new(),
                 last_switch: None,
+                byproduct_carries: BTreeMap::new(),
                 paydays_at_pause: None,
                 paused_month: None,
             }],
@@ -40198,6 +40740,10 @@ method = "raised_timber"
         assert_eq!(fill.crowding_pm, 1350);
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The housing fixture spells out one place with its building literal."
+    )]
     fn housing_test_place(
         rules: &mut Rules,
         per_level: u32,
@@ -40218,6 +40764,7 @@ method = "raised_timber"
                 planned_move: None,
                 paused_owners: BTreeMap::new(),
                 heir: None,
+                opening_owner: None,
                 abandoned: false,
                 kind: "farm".to_owned(),
                 levels: *level,
@@ -42452,6 +42999,7 @@ method = "raised_timber"
             planned_move: None,
             paused_owners: BTreeMap::new(),
             heir: None,
+            opening_owner: None,
             abandoned: false,
             kind: "monastery".to_owned(),
             levels: 1,
@@ -43001,6 +43549,7 @@ method = "raised_timber"
             planned_move: None,
             paused_owners: BTreeMap::new(),
             heir: None,
+            opening_owner: None,
             abandoned: false,
             kind: "farm".to_owned(),
             levels: 1,
@@ -43015,6 +43564,7 @@ method = "raised_timber"
                 unpaid_work: BTreeMap::new(),
                 upkeep_year: BTreeMap::new(),
                 last_switch: None,
+                byproduct_carries: BTreeMap::new(),
                 paydays_at_pause: None,
                 paused_month: None,
             }],
@@ -43339,6 +43889,7 @@ method = "raised_timber"
             unpaid_work: BTreeMap::new(),
             upkeep_year: BTreeMap::new(),
             last_switch: None,
+            byproduct_carries: BTreeMap::new(),
             paydays_at_pause: None,
             paused_month: None,
         }
@@ -43498,6 +44049,7 @@ method = "raised_timber"
                         farm_levels: 12,
                         monastery_levels: 0,
                         storehouse_levels: 0,
+                        wright_levels: 0,
                         pop_stock: BTreeMap::from([("oats".to_owned(), 3)]),
                         building_stock: BTreeMap::from([("oats".to_owned(), 2)]),
                     },
@@ -45150,6 +45702,7 @@ method = "raised_timber"
                         farm_levels: 12,
                         monastery_levels: 6,
                         storehouse_levels: 3,
+                        wright_levels: 0,
                         pop_stock: BTreeMap::from([
                             ("oats".to_owned(), 30),
                             ("cow_milk".to_owned(), 4),

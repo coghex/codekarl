@@ -113,6 +113,7 @@ barn = 100
 granary = 20
 
 [footprint_m2_per_unit]
+wright = 20
 farm = 400
 monastery = 800
 nunnery = 800
@@ -124,12 +125,14 @@ barn = 0
 granary = 0
 
 [housing_milli_per_unit]
+wright = 0
 farm = 3400
 monastery = 2800
 nunnery = 2800
 demesne = 7400
 
 [housing_class]
+wright = "basic"
 farm = "basic"
 monastery = "basic"
 nunnery = "basic"
@@ -214,7 +217,7 @@ ceiling_pm = 2000
 expiry_days = 365
 
 [culture_goods.isles]
-known = ["oats", "barley", "peas_beans", "vegetables", "apples", "cow_milk", "sheep_milk", "butter", "buttermilk", "cow_cheese", "sheep_cheese", "sea_salt", "beef", "pork", "mutton", "white_fish", "oily_fish", "salmon", "eels", "freshwater_fish", "shellfish", "seaweed", "bird_game", "seabird_eggs", "feathers", "ale", "mead", "wine", "honey", "herbs", "wool", "beeswax", "hides", "linen", "hemp", "cattle", "pigs", "sheep", "hardwood", "peat", "horses"]
+known = ["oats", "barley", "peas_beans", "vegetables", "apples", "cow_milk", "sheep_milk", "butter", "buttermilk", "cow_cheese", "sheep_cheese", "sea_salt", "beef", "pork", "mutton", "white_fish", "oily_fish", "salmon", "eels", "freshwater_fish", "shellfish", "seaweed", "bird_game", "seabird_eggs", "feathers", "ale", "mead", "wine", "honey", "herbs", "wool", "beeswax", "hides", "linen", "hemp", "cattle", "pigs", "sheep", "hardwood", "peat", "horses", "straw", "brushwood", "hewn_timber_hard"]
 
 [[categories]]
 id = "grain"
@@ -257,6 +260,9 @@ id = "livestock"
 
 [[categories]]
 id = "horses"
+
+[[categories]]
+id = "building_materials"
 
 [[goods]]
 id="oats"
@@ -776,7 +782,7 @@ pop_limit_milli=0
 [[goods]]
 id="hardwood"
 category = "fuel"
-tags=["wood", "fuel", "tools", "container"]
+tags=["wood", "fuel", "roundwood", "tools", "container"]
 supplies={wood=1000, fuel=1000, tools=1000, container=1000}
 unit="load"
 weight_g=50000
@@ -913,7 +919,46 @@ niceties_centi=0
 luxuries_centi=0
 base_price=15
 pop_limit_milli=20000
-
+[[goods]]
+id="straw"
+category = "building_materials"
+tags=["straw"]
+unit="truss"
+weight_g=25000
+volume_ml=250000
+stacked_outside=true
+necessities_centi=0
+niceties_centi=0
+luxuries_centi=0
+base_price=3
+pop_limit_milli=4000
+[[goods]]
+id="brushwood"
+category = "fuel"
+tags=["wood", "fuel"]
+supplies={wood=0, fuel=250}
+unit="faggot"
+weight_g=15000
+volume_ml=100000
+stacked_outside=true
+necessities_centi=0
+niceties_centi=0
+luxuries_centi=0
+base_price=2
+pop_limit_milli=20000
+[[goods]]
+id="hewn_timber_hard"
+category = "building_materials"
+tags=["timber"]
+unit="beam"
+weight_g=70000
+volume_ml=100000
+stacked_outside=true
+necessities_centi=0
+niceties_centi=0
+luxuries_centi=0
+base_price=40
+pop_limit_milli=2000
 [[pop_types]]
 fuel_need_milli_day=20
 fuel_heat_micro_per_degree_day=9400
@@ -986,6 +1031,8 @@ resource="usable_land"
 suitability="crops"
 annual_output={ oats=300, barley=50, peas_beans=6, vegetables=32, linen=10, hemp=10 }
 score_share_pm={ oats=760, barley=120, peas_beans=30, vegetables=80, linen=5, hemp=5 }
+byproducts={ brushwood=270 }
+weight_byproducts=[{ good="straw", from=["oats", "barley"], ratio_pm=1500 }]
 [[buildings.methods]]
 id="sea_fishing"
 gear_annual_milli={tools=3000, cordage=20000}
@@ -1006,6 +1053,7 @@ cells_per_level=4
 suitability="hardwood"
 annual_output={ hardwood=3000 }
 score_share_pm={ hardwood=1000 }
+byproducts={ brushwood=3000 }
 [[buildings.methods]]
 size_units=5
 id="turf_cutting"
@@ -1016,6 +1064,7 @@ cells_per_level=2
 suitability="peat"
 annual_output={ peat=4000 }
 score_share_pm={ peat=1000 }
+byproducts={ brushwood=35 }
 [[buildings.methods]]
 id="cattle_herding"
 size_units=1
@@ -1123,7 +1172,8 @@ size_units=1
 resource="none"
 suitability="none"
 jobs=[{ id="peasant_labour", activity=3, places=2, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
-made_by={ shellfish="peasant_labour", seaweed="peasant_labour" }
+made_by={ shellfish="peasant_labour", seaweed="peasant_labour", brushwood="peasant_labour" }
+byproducts={ brushwood=70 }
 annual_output={ shellfish=800, seaweed=1000 }
 score_share_pm={ shellfish=444, seaweed=556 }
 [[buildings.methods]]
@@ -1179,11 +1229,13 @@ size_units=5
 id="monastic_farming"
 grows=true
 jobs=[{ id="prior", activity=2, sex_target={ women=0, men=1000 }, sex_max={ women=0, men=1000 }, places=1, pop_types=["clergy"], wage_weight_pm=1500, manager=true }, { id="field_hands", activity=4, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=5, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
-made_by={ apples="field_hands", oats="field_hands", barley="field_hands", peas_beans="field_hands" }
+made_by={ apples="field_hands", oats="field_hands", barley="field_hands", peas_beans="field_hands", brushwood="field_hands" }
 resource="usable_land"
 suitability="crops"
 annual_output={ oats=300, barley=50, peas_beans=6, apples=30 }
 score_share_pm={ oats=700, barley=120, peas_beans=40, apples=140 }
+byproducts={ brushwood=270 }
+weight_byproducts=[{ good="straw", from=["oats", "barley"], ratio_pm=1500 }]
 [[buildings.methods]]
 id="sea_fishing"
 gear_annual_milli={tools=3000, cordage=20000}
@@ -1311,7 +1363,8 @@ size_units=1
 resource="none"
 suitability="none"
 jobs=[{ id="gatherers", activity=3, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
-made_by={ shellfish="gatherers", seaweed="gatherers" }
+made_by={ shellfish="gatherers", seaweed="gatherers", brushwood="gatherers" }
+byproducts={ brushwood=70 }
 annual_output={ shellfish=800, seaweed=1000 }
 score_share_pm={ shellfish=444, seaweed=556 }
 [[buildings.methods]]
@@ -1366,11 +1419,13 @@ size_units=5
 id="nunnery_farming"
 grows=true
 jobs=[{ id="abbess", activity=2, sex_target={ women=1000, men=0 }, sex_max={ women=1000, men=0 }, places=1, pop_types=["clergy"], wage_weight_pm=1500, manager=true }, { id="nuns", activity=2, sex_target={ women=1000, men=0 }, sex_max={ women=1000, men=0 }, places=2, pop_types=["clergy"], wage_weight_pm=1000, manager=false }, { id="field_hands", activity=4, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=5, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
-made_by={ oats="field_hands", barley="field_hands", peas_beans="field_hands", apples="field_hands", linen="nuns" }
+made_by={ oats="field_hands", barley="field_hands", peas_beans="field_hands", apples="field_hands", linen="nuns", brushwood="field_hands" }
 resource="usable_land"
 suitability="crops"
 annual_output={ oats=259, barley=43, peas_beans=5, apples=26, linen=100 }
 score_share_pm={ oats=630, barley=108, peas_beans=36, apples=126, linen=100 }
+byproducts={ brushwood=270 }
+weight_byproducts=[{ good="straw", from=["oats", "barley"], ratio_pm=1500 }]
 [[buildings.methods]]
 id="cattle_herding"
 size_units=1
@@ -1477,12 +1532,14 @@ size_units=5
 id="demesne_farming"
 grows=true
 jobs=[{ id="steward", activity=2, places=1, pop_types=["noble","labourer"], wage_weight_pm=1500, manager=true }, { id="field_hands", activity=4, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=4, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
-made_by={ oats="field_hands", barley="field_hands", peas_beans="field_hands", vegetables="field_hands", apples="field_hands" }
+made_by={ oats="field_hands", barley="field_hands", peas_beans="field_hands", vegetables="field_hands", apples="field_hands", brushwood="field_hands" }
 resource="usable_land"
 suitability="crops"
 # Cattle-rich (a lord's wealth was his herds), with ale, mead and honey for his table; no herbs or beeswax (the monks' specialties).
 annual_output={ oats=300, barley=80, peas_beans=6, vegetables=20, apples=20 }
 score_share_pm={ oats=700, barley=180, peas_beans=40, vegetables=40, apples=40 }
+byproducts={ brushwood=270 }
+weight_byproducts=[{ good="straw", from=["oats", "barley"], ratio_pm=1500 }]
 [[buildings.methods]]
 id="sea_fishing"
 gear_annual_milli={tools=3000, cordage=20000}
@@ -1610,7 +1667,8 @@ size_units=1
 resource="none"
 suitability="none"
 jobs=[{ id="gatherers", activity=3, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
-made_by={ shellfish="gatherers", seaweed="gatherers" }
+made_by={ shellfish="gatherers", seaweed="gatherers", brushwood="gatherers" }
+byproducts={ brushwood=70 }
 annual_output={ shellfish=800, seaweed=1000 }
 score_share_pm={ shellfish=444, seaweed=556 }
 [[buildings.methods]]
@@ -1652,6 +1710,19 @@ jobs=[{ id="salt_boilers", activity=3, places=2, pop_types=["labourer"], wage_we
 containers_per_output={sea_salt={numerator=1,denominator=2000}}
 recipes=[{input={kind="class",id="fuel"}, input_units=127, input_denominator=2, work_milli=50, outputs_milli={sea_salt=1000}, season="sea_salt"}]
 [[buildings]]
+id="wright"
+land_per_level=0
+penalty_pm=0
+recruit_range_m=30000
+[[buildings.methods]]
+id="hewing"
+size_units=5
+resource="none"
+suitability="none"
+producer="wrights"
+jobs=[{ id="wrights", activity=4, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=4, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false }]
+recipes=[{input={kind="good",id="hardwood"}, work_milli=160, outputs_milli={hewn_timber_hard=400, brushwood=1000}}]
+[[buildings]]
 id="storehouse"
 jobs=[{ id="keepers", activity=2, places=2, pop_types=[], wage_weight_pm=1000, manager=false }]
 land_per_level=0
@@ -1676,6 +1747,7 @@ build_methods=[{id="raised_timber", name="raised timber"}, {id="wattle_clay", na
 
 [seasons]
 hardwood=[250,250,0,0,0,0,0,0,0,0,250,250]
+brushwood=[250,250,0,0,0,0,0,0,0,0,250,250]
 peat=[0,0,0,0,0,0,0,500,500,0,0,0]
 hemp=[0,0,0,0,0,0,0,0,1000,0,0,0]
 linen=[0,0,0,0,0,0,0,0,0,500,500,0]

@@ -1596,7 +1596,9 @@ mod tests {
     #[test]
     fn opening_fills_recipe_fuel_before_tools_with_the_same_good() {
         use crate::swap_tests::{add_building, good};
-        let rules = rules();
+        let mut rules = rules();
+        // Brushwood is the cheapest fuel per unit (CK-495); this case is written for hardwood and peat.
+        crate::fixtures::without_brushwood_fuel(&mut rules);
         let mut place = crate::swap_tests::place(&rules, 1);
         let wood = good(&rules, "hardwood");
         let peat = good(&rules, "peat");

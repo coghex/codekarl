@@ -2929,7 +2929,7 @@ fn opening_world_runs_joint_noon_after_consumption() {
 #[test]
 fn ck467_accepted_seed_768_reference() {
     // CK-514: the opening's reference (day 0) and the reference one simulated day on (24 steps), the archive and the logs as the game writes
-    // them and the economy's digest. CK-486 adds the saved leave carry, so both economy digests include the new field.
+    // them and the economy's digest. CK-486 adds the saved leave carry, so both economy digests include the new field. CK-495 adds three goods, the wright's workshop and its opening owner, so both economy digests move: the archive and the logs do not.
     let (_dir, mut game, _) = shipped(768);
     let mut actuals = Vec::new();
     let mut references = Vec::new();
@@ -2947,7 +2947,7 @@ fn ck467_accepted_seed_768_reference() {
                 0x096b_6778_eea1_3be3,
                 2_109_934,
                 0x0545_8b69_31e6_73b1,
-                0xa00d_bed6_9ac8_aa2c,
+                0xa071_f6fa_baf7_a1f7,
             )
         } else {
             (
@@ -2955,7 +2955,7 @@ fn ck467_accepted_seed_768_reference() {
                 0x096b_6778_eea1_3be3,
                 2_110_198,
                 0xf4e6_df8b_30c0_abfa,
-                0xa2fc_e55e_fc24_3f11,
+                0x4257_1821_ff6d_acf0,
             )
         };
         actuals.push((
@@ -2968,4 +2968,113 @@ fn ck467_accepted_seed_768_reference() {
         references.push(expected);
     }
     assert_eq!(actuals, references);
+}
+
+/// CK-495 section 5: the 768 start places a wright's workshop where the rule says and nowhere else. A place whose radius holds at least
+/// four forest cells (one woodcutting level's claim) has one, of two levels at the largest places (a settlement of size 3 or more, or a
+/// monastery of size 4) and of one level elsewhere; a place with fewer has none. The placement is ordinary scenario data, so a scenario
+/// with a workshop added or taken away loads without complaint.
+#[test]
+fn the_768_start_places_a_wrights_workshop_exactly_where_the_rule_says() {
+    use crate::game::economy::land_counts;
+    let directory = assets().join("scenarios/ireland-768");
+    let scenario = ck_map::load_scenario(&directory).unwrap();
+    let rules = ck_economy::Rules::load(assets().join("game/economy.toml")).unwrap();
+    let (economy, _) = starting_economy(&assets(), &directory, &scenario).unwrap();
+    let land = land_counts(&scenario, &rules.terrain_order).unwrap();
+    let (mut with, mut two) = (0, 0);
+    for (location, land) in scenario
+        .locations
+        .iter()
+        .zip(land)
+        .filter(|(location, _)| !location.abandoned)
+    {
+        let kind = &scenario.location_kinds.kinds[location.kind_index].id;
+        let forest = land.land_cells.get("forest").copied().unwrap_or(0);
+        let expected = if forest < 4 {
+            0
+        } else if (kind == "monastery" && location.size == 4)
+            || (kind != "monastery" && location.size >= 3)
+        {
+            2
+        } else {
+            1
+        };
+        let place = economy
+            .places
+            .iter()
+            .find(|place| place.id == location.id)
+            .unwrap();
+        let levels: u32 = place
+            .buildings
+            .iter()
+            .filter(|building| building.kind == "wright")
+            .map(|building| building.levels)
+            .sum();
+        assert_eq!(
+            levels, expected,
+            "{} ({kind}, size {}, {forest} forest cells)",
+            location.id, location.size
+        );
+        with += u32::from(expected > 0);
+        two += u32::from(expected == 2);
+    }
+    assert!(
+        with > 0 && two > 0,
+        "{with} places have a workshop, {two} of two levels"
+    );
+    // The same scenario, edited by hand: one workshop taken from the first place that has one and one added to a place that has none.
+    let has = economy
+        .places
+        .iter()
+        .find(|place| place.buildings.iter().any(|b| b.kind == "wright"))
+        .unwrap()
+        .id
+        .clone();
+    let has_not = economy
+        .places
+        .iter()
+        .find(|place| place.buildings.iter().all(|b| b.kind != "wright"))
+        .unwrap()
+        .id
+        .clone();
+    let text = fs::read_to_string(directory.join("economy.toml")).unwrap();
+    let mut edited_text = Vec::new();
+    let mut inside = false;
+    for line in text.lines() {
+        if line.starts_with("[places.") {
+            inside = line == format!("[places.{has}]");
+            if line == format!("[places.{has_not}]") {
+                edited_text.push(line.to_owned());
+                edited_text.push("wright_levels=1".to_owned());
+                continue;
+            }
+        }
+        if inside && line.starts_with("wright_levels=") {
+            continue;
+        }
+        edited_text.push(line.to_owned());
+    }
+    let edited_directory = Dir::new();
+    fs::write(
+        edited_directory.0.join("economy.toml"),
+        edited_text.join("\n"),
+    )
+    .unwrap();
+    let (edited, _) = starting_economy(&assets(), &edited_directory.0, &scenario)
+        .unwrap_or_else(|error| panic!("the edited scenario loads: {error}"));
+    let wrights = |state: &EconomyState, id: &str| -> u32 {
+        state
+            .places
+            .iter()
+            .find(|place| place.id == id)
+            .unwrap()
+            .buildings
+            .iter()
+            .filter(|building| building.kind == "wright")
+            .map(|building| building.levels)
+            .sum()
+    };
+    assert_eq!(wrights(&edited, &has), 0);
+    assert_eq!(wrights(&edited, &has_not), 1);
 }

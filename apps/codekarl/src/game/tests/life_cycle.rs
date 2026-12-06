@@ -311,6 +311,7 @@ fn fuel_levels_and_stacks_survive_saves_before_and_after_noon() {
             unpaid_work: BTreeMap::new(),
             upkeep_year: BTreeMap::new(),
             last_switch: None,
+            byproduct_carries: BTreeMap::new(),
             paydays_at_pause: None,
             paused_month: None,
         })

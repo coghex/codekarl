@@ -108,6 +108,8 @@ fn method(id: &str, resource: &str, serves: &str, outputs: &[(&str, u64)]) -> Me
         suitability: if land { "crops" } else { "sea" }.to_owned(),
         score_share_pm: BTreeMap::from([(outputs[0].0.to_owned(), 1000)]),
         serves: serves.to_owned(),
+        byproducts: BTreeMap::new(),
+        weight_byproducts: Vec::new(),
     }
 }
 
@@ -356,6 +358,7 @@ impl Place {
                         farm_levels: self.farm,
                         monastery_levels: self.monastery,
                         storehouse_levels: 0,
+                        wright_levels: 0,
                         pop_stock: BTreeMap::new(),
                         building_stock: BTreeMap::new(),
                     },

@@ -5248,6 +5248,7 @@ mod stretch_save_tests {
                 unpaid_work: unpaid_work.clone(),
                 upkeep_year: BTreeMap::new(),
                 last_switch: None,
+                byproduct_carries: BTreeMap::new(),
                 paydays_at_pause: None,
                 paused_month: None,
             })
@@ -7008,7 +7009,7 @@ mod stretch_save_tests {
         assert_eq!(
             hashes::rules_hash(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"))
                 .unwrap(),
-            "72250123506a8708"
+            "20cba3d6103c995b"
         );
         let mut save = source.simulation.save(source.identity.meta(42));
         let weather = source.weather.as_ref().unwrap();
@@ -8261,6 +8262,10 @@ mod switch_replay_tests {
 
     /// One fort of 400 peasants and 20 monks, with a farm of fourteen levels and monastery of four, every level at sea and no animals:
     /// the place wants oats, so the farm can switch after its winter look while the monastery retains its authored methods.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The authored fort is one literal of the scenario's data."
+    )]
     fn fort(rules: &Rules) -> ck_economy::EconomyState {
         let data = ScenarioEconomy {
             horses_always: Vec::new(),
@@ -8275,6 +8280,7 @@ mod switch_replay_tests {
                         farm_levels: 14,
                         monastery_levels: 4,
                         storehouse_levels: 1,
+                        wright_levels: 0,
                         pop_stock: BTreeMap::new(),
                         building_stock: BTreeMap::new(),
                     },

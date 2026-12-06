@@ -68,6 +68,7 @@ pub(crate) fn building_state(rules: &Rules, kind: &str, levels: u32, pops: usize
         planned_move: None,
         paused_owners: std::collections::BTreeMap::new(),
         heir: None,
+        opening_owner: None,
         abandoned: false,
         kind: kind.to_owned(),
         levels,
@@ -1832,6 +1833,7 @@ fn fort(rules: &Rules) -> EconomyState {
                     farm_levels: 0,
                     monastery_levels: 0,
                     storehouse_levels: 0,
+                    wright_levels: 0,
                     pop_stock: BTreeMap::new(),
                     building_stock: BTreeMap::new(),
                 },
@@ -3175,6 +3177,7 @@ pub(crate) fn cattle_farm(
         unpaid_work: BTreeMap::new(),
         upkeep_year: BTreeMap::new(),
         last_switch: None,
+        byproduct_carries: BTreeMap::new(),
         paydays_at_pause: None,
         paused_month: None,
     }];
@@ -3926,6 +3929,7 @@ fn neighbour_worked_sheep_example_uses_one_share_and_the_starters_capacity() {
             unpaid_work: BTreeMap::new(),
             upkeep_year: BTreeMap::new(),
             last_switch: None,
+            byproduct_carries: BTreeMap::new(),
             paydays_at_pause: None,
             paused_month: None,
         }];
@@ -4160,6 +4164,7 @@ fn funded_herds_barter_live_animals_for_live_animals() {
             unpaid_work: BTreeMap::new(),
             upkeep_year: BTreeMap::new(),
             last_switch: None,
+            byproduct_carries: BTreeMap::new(),
             paydays_at_pause: None,
             paused_month: None,
         });

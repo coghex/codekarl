@@ -632,7 +632,7 @@ note('after_all ' .. #panel_shown)",
         pnote(&rig, "pbar_filter_rect "),
         format!("pbar_filter_rect {} {} 26 30", width - 58, height - 34)
     );
-    assert_eq!(pnote(&rig, "goods "), "goods 34");
+    assert_eq!(pnote(&rig, "goods "), "goods 35");
     assert_eq!(pnote(&rig, "untagged "), "untagged herbs,beeswax");
     assert_eq!(
         pnote(&rig, "pcount "),
@@ -643,23 +643,29 @@ note('after_all ' .. #panel_shown)",
     rig.opened();
     assert_eq!(
         pnote(&rig, "ppicker "),
-        "ppicker filter clothing,container,cordage,dairy,fabric,fish,food,fuel,herd,milk,tools,wood",
+        "ppicker filter clothing,container,cordage,dairy,fabric,fish,food,fuel,herd,milk,roundwood,tools,wood",
         "the tags the goods carry, with no heading"
     );
     ppick_click(&mut rig, "herd");
     rig.opened();
     assert_eq!(pnote(&rig, "herd_order "), "herd_order cattle,pigs,sheep");
-    assert_eq!(pnote(&rig, "pcount "), "pcount 3 of 34");
+    assert_eq!(pnote(&rig, "pcount "), "pcount 3 of 35");
     assert_eq!(pnote(&rig, "figures_same "), "figures_same true");
     rig.opened();
     assert_eq!(pnote(&rig, "untagged_in_filters "), "untagged_in_filters 0");
-    assert_eq!(pnote(&rig, "after_all "), "after_all 34");
+    assert_eq!(pnote(&rig, "after_all "), "after_all 35");
     assert_eq!(
         pnote(&rig, "fabric_order "),
         "fabric_order hemp,hides,linen"
     );
-    assert_eq!(pnote(&rig, "fuel_order "), "fuel_order peat,raw hardwood");
-    assert_eq!(pnote(&rig, "wood_order "), "wood_order raw hardwood");
+    assert_eq!(
+        pnote(&rig, "fuel_order "),
+        "fuel_order brushwood,peat,raw hardwood"
+    );
+    assert_eq!(
+        pnote(&rig, "wood_order "),
+        "wood_order brushwood,raw hardwood"
+    );
     pclick(&mut rig, "pbar_sort");
     rig.opened();
     assert_eq!(
