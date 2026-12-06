@@ -43890,6 +43890,8 @@ method = "raised_timber"
             "hardwood".into(),
             vec![250, 250, 0, 0, 0, 0, 0, 0, 0, 0, 250, 250],
         );
+        // Keep this cost-accounting fixture's harvest positions within the corrected look window.
+        rules.seasons.get_mut("hardwood").unwrap().rotate_left(1);
         let def = rules.buildings.iter_mut().find(|b| b.id == "farm").unwrap();
         def.herds.clear();
         def.methods.truncate(4);
@@ -43940,7 +43942,7 @@ method = "raised_timber"
                 item.staying.numerator.clone(),
                 item.staying.denominator.clone()
             ),
-            (bigint::Big::new(100_329), bigint::Big::new(1000))
+            (bigint::Big::new(100_337), bigint::Big::new(1000))
         );
         assert_eq!(
             (
@@ -43968,14 +43970,14 @@ method = "raised_timber"
                 item.surplus.magnitude.numerator.clone(),
                 item.surplus.magnitude.denominator.clone()
             ),
-            (bigint::Big::new(636_513), bigint::Big::new(2500))
+            (bigint::Big::new(636_489), bigint::Big::new(2500))
         );
         assert!(!item.surplus.negative);
         assert_eq!(first.answer.map(|i| first.moves[i].method), Some(2));
         for (month, wood, account, slow_num, slow_den, loss_num, loss_den) in [
-            (8, 400, 13_200_000, 850, 3, 238_487, 2500),
-            (10, 400, 1_200_000, 350, 1, 589_723, 7500),
-            (8, 600, 13_200_000, 425, 1, 277_961, 7500),
+            (8, 400, 13_200_000, 850, 3, 238_511, 2500),
+            (10, 400, 1_200_000, 350, 1, 589_777, 7500),
+            (8, 600, 13_200_000, 425, 1, 278_033, 7500),
         ] {
             let mut case_rules = rules.clone();
             case_rules
@@ -44047,7 +44049,7 @@ method = "raised_timber"
                 item.staying.numerator.to_u128(),
                 item.staying.denominator.to_u128()
             ),
-            (Some(100_329), Some(1000))
+            (Some(100_337), Some(1000))
         );
         assert_eq!(
             (
@@ -44061,7 +44063,7 @@ method = "raised_timber"
                 item.surplus.magnitude.numerator.to_u128(),
                 item.surplus.magnitude.denominator.to_u128()
             ),
-            (Some(24_013), Some(2500))
+            (Some(23_989), Some(2500))
         );
         assert!(!item.surplus.negative);
         let mut partial_rules = rules.clone();
@@ -44092,7 +44094,7 @@ method = "raised_timber"
         )
         .unwrap();
         let wood = partial.moves.iter().find(|m| m.method == 2).unwrap();
-        assert_eq!(wood.staying.numerator.to_u128(), Some(751));
+        assert_eq!(wood.staying.numerator.to_u128(), Some(37_551));
         assert_eq!(wood.switching.numerator.to_u128(), Some(180));
         let mut two_methods = rules.clone();
         two_methods
@@ -44133,11 +44135,11 @@ method = "raised_timber"
             .methods[2]
             .annual_output
             .insert("hardwood".into(), 240);
-        // Rebalance the unpaid amount by the new 0.329 upkeep-aware forecast so this remains an exact tie.
+        // Rebalance the unpaid amount by the new 0.337 upkeep-aware forecast so this remains an exact tie.
         let mut tied_state = state.clone();
         tied_state.places[0].buildings[0].level_records[0]
             .unpaid_work
-            .insert("oats".into(), bigint::Big::new(70 * 144_000 - 47_376));
+            .insert("oats".into(), bigint::Big::new(70 * 144_000 - 48_528));
         let tied = switching::look_with_test_offers(
             &tied_rules,
             &tied_state.places[0],
@@ -44386,6 +44388,8 @@ method = "raised_timber"
             "grain".into(),
             vec![83, 83, 83, 83, 84, 84, 84, 84, 83, 83, 83, 83],
         );
+        // Keep the fixture's seasonal shares at the same maturities in the corrected window.
+        rules.seasons.get_mut("grain").unwrap().rotate_left(1);
         let farm = rules.buildings.iter_mut().find(|b| b.id == "farm").unwrap();
         farm.herds.clear();
         farm.methods.truncate(4);

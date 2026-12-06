@@ -539,7 +539,7 @@ fn output(
             } else {
                 paydays.saturating_add(next).min(13)
             };
-            let m = usize::from((month - 1 + next) % 12);
+            let m = usize::from((month - 1 + (next - 1)) % 12);
             seasonal_weight += u128::from(count - 1) * u128::from(season[m]);
         }
         let suitability = method_suitability_pm(rules, def, method, good, ground);
@@ -1019,13 +1019,8 @@ fn joint_projection_with_upkeep(
         )?;
         if let Some(context) = upkeep {
             use num_rational::BigRational;
-            let upkeep_month = month % 12 + 1;
-            let upkeep_year = if month == 12 {
-                year.checked_add(1)
-                    .ok_or_else(|| missing_data("look.upkeep".into(), "year overflow"))?
-            } else {
-                year
-            };
+            let upkeep_month = month;
+            let upkeep_year = year;
             let upkeep_days = u64::from(
                 ck_sim::days_in_month(upkeep_year, upkeep_month)
                     .map_err(|error| missing_data("look.upkeep".into(), &error.to_string()))?,
@@ -4332,6 +4327,58 @@ mod fraction_tests {
         assert_eq!(result.debit, Fraction::integer(0));
     }
 
+    fn assert_november_ordinary_maturity() {
+        let (mut rules, place) = fixture(1200, "oats");
+        let (year, month) = forecast_start(Date {
+            year: 768,
+            month: 11,
+            day: 14,
+            hour: 12,
+        })
+        .unwrap();
+        assert_eq!((year, month), (768, 12));
+        let building = &place.buildings[1];
+        let oats = crate::tests::good_at(&rules, "oats");
+        for (season_month, numerator) in [(11, 1), (10, 12)] {
+            let mut season = vec![0; 12];
+            season[season_month] = 1000;
+            rules.seasons.insert("grain".into(), season);
+            let def = definition(&rules, building).unwrap();
+            let record = &building.level_records[0];
+            let forecast = |full| {
+                output(
+                    &rules,
+                    &place,
+                    building,
+                    def,
+                    &def.methods[0],
+                    record.ground.as_deref(),
+                    1,
+                    month,
+                    1000,
+                    full,
+                    None,
+                )
+                .unwrap()[oats]
+                    .clone()
+            };
+            let mature = forecast(true);
+            let growing = forecast(false);
+            assert_ne!(mature, Fraction::integer(0));
+            assert_eq!(
+                growing.mul(&Fraction::integer(12)),
+                mature.mul(&Fraction::integer(numerator)),
+                "season month {}",
+                season_month + 1
+            );
+        }
+    }
+
+    #[test]
+    fn november_look_pairs_december_and_november_shares_with_their_maturity() {
+        assert_november_ordinary_maturity();
+    }
+
     #[test]
     fn november_look_forecasts_december_through_the_next_november_once() {
         let (mut rules, mut place) = fixture(100, "oats");
@@ -4411,6 +4458,7 @@ mod fraction_tests {
         )
         .unwrap();
         assert_eq!(projection.output[milk], Fraction::integer(30));
+        assert_november_ordinary_maturity();
     }
     #[test]
     fn joint_projection_applies_birth_season_before_that_months_milk() {
@@ -4902,6 +4950,55 @@ mod fraction_tests {
     }
 
     #[test]
+    fn december_upkeep_loss_uses_decembers_growing_level_maturity() {
+        let (mut rules, mut place) = fixture(1200, "oats");
+        rules
+            .seasons
+            .insert("grain".into(), vec![0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1000]);
+        let oats = crate::tests::good_at(&rules, "oats");
+        let def = rules
+            .buildings
+            .iter()
+            .find(|building| building.id == "farm")
+            .unwrap();
+        let building = &mut place.buildings[0];
+        building.level_records[0].paydays = 1;
+        building.stock.fill(0);
+        building.recipe_state.pantry_milli.clear();
+        let pools =
+            building_job_pools(def, &super::super::working_method_levels(building).unwrap())
+                .unwrap();
+        let staffed = pools
+            .iter()
+            .map(|pool| num_rational::BigRational::from_integer(pool.places.into()))
+            .collect::<Vec<_>>();
+        let reserved = vec![0; rules.goods.len()];
+        let context = LookUpkeep {
+            place: &place,
+            quality: 1000,
+            reserved: &reserved,
+        };
+        let projection = joint_projection_with_upkeep(
+            &rules,
+            &place.buildings[0],
+            def,
+            &pools,
+            &staffed,
+            1000,
+            768,
+            12,
+            &place.prices_milli,
+            Some(&context),
+        )
+        .unwrap();
+        assert_ne!(projection.lost_mature[oats], Fraction::integer(0));
+        assert_eq!(
+            projection.lost_ramped[oats].mul(&Fraction::integer(12)),
+            projection.lost_mature[oats]
+        );
+    }
+
+    #[test]
     fn january_look_starts_a_new_upkeep_schedule() {
         let (mut rules, mut place) = fixture(100, "oats");
         rules
@@ -4947,8 +5044,8 @@ mod fraction_tests {
                 &pools,
                 &staffed,
                 1000,
-                768,
-                12,
+                769,
+                1,
                 &place.prices_milli,
                 Some(&context),
             )
@@ -7184,6 +7281,8 @@ mod fraction_tests {
     fn capacity_split_charges_one_combined_ramp_under_the_demand_cap() {
         let (mut rules, mut place, land, prices) = capacity_review_fixture();
         crate::tests::stock_fixture_upkeep(&rules, &mut place.buildings[0]);
+        // Keep the isolated harvest at the same point in the corrected forecast window.
+        rules.seasons.get_mut("grain").unwrap().rotate_left(1);
         // The cap is for oats jobs; household diets use another kcal food.
         for profile in rules.diet_profiles.values_mut() {
             *profile = BTreeMap::from([("barley".into(), 1000)]);
@@ -9963,18 +10062,19 @@ mod switch_step_tests {
 
     #[test]
     fn a_level_waits_for_the_harvest_is_paid_its_crop_and_then_moves() {
-        // Wood is worth 600 from 1 August. The level has worked 13,200,000 144,000ths of oats (91 and two thirds) and not been
+        // Wood is worth 500 from 1 August. The level has worked 13,200,000 144,000ths of oats (91 and two thirds) and not been
         // paid, and in September it is paid its whole crop.
         let (mut rules, mut state, land) = march();
         crate::tests::stock_fixture_upkeep(&rules, &mut state.places[0].buildings[0]);
         // A growing candidate keeps the slow-start cost in this harvest witness.
-        rules
+        let wood = &mut rules
             .buildings
             .iter_mut()
             .find(|b| b.id == "farm")
             .unwrap()
-            .methods[2]
-            .grows = true;
+            .methods[2];
+        wood.grows = true;
+        wood.annual_output.insert("hardwood".into(), 500);
         let oats = good_at(&rules, "oats");
         // The month's production adds to the account, so what is seeded is what makes the account 13,200,000 afterwards.
         let mut probe = state.clone();
@@ -9994,7 +10094,7 @@ mod switch_step_tests {
         );
         assert_eq!(
             wood_surplus(&rules, &state, &land, 8),
-            (true, 107_987, 3_000),
+            (true, 70_487, 3_000),
             "the surplus includes the forecast upkeep cost"
         );
         // The September payday pays the crop. A later look sees no unpaid work and can plan the move.
@@ -10005,7 +10105,10 @@ mod switch_step_tests {
             paid.places[0].buildings[0].level_records[0].unpaid_work["oats"],
             Big::default()
         );
-        assert_eq!(wood_surplus(&rules, &paid, &land, 9), (false, 5_671, 1_000));
+        assert_eq!(
+            wood_surplus(&rules, &paid, &land, 9),
+            (false, 79_513, 3_000)
+        );
         let ledger = apply_plans(&rules, &mut state, &land, on(9, YEAR), 1);
         assert_eq!(ledger.produced[oats], 100, "the crop is paid once");
         assert_eq!(
