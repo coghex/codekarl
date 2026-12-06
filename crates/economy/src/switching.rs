@@ -12457,6 +12457,25 @@ pub(super) fn commit_wage_offers_for_days(
             "month is outside 1..=12",
         ));
     }
+    let mut keeper_rates = vec![None; place.buildings.len()];
+    for (index, rate) in keeper_rates.iter_mut().enumerate() {
+        if place.buildings[index].storage.is_none() {
+            continue;
+        }
+        let eligible = super::storage_keeper_pool(place, index)?;
+        let mut highest = 0;
+        for (pop, eligible) in place.pops.iter().zip(eligible) {
+            if eligible {
+                let minimum =
+                    super::wages::pop_minimum_wage(rules, &place.prices_milli, pop, &pop.kind)
+                        .ok_or_else(|| {
+                            missing_data("wages.minimum".into(), "minimum wage cannot be computed")
+                        })?;
+                highest = highest.max(minimum);
+            }
+        }
+        *rate = Some(highest);
+    }
     let usage = land.map(|_| Usage::new(rules, place)).transpose()?;
     let reserves = super::no_building_fuel_reserves(rules, place, &place.prices_milli);
     let mut committed = Vec::with_capacity(place.buildings.len());
@@ -12464,7 +12483,11 @@ pub(super) fn commit_wage_offers_for_days(
     for (building_index, building) in place.buildings.iter().enumerate() {
         let def = definition(rules, building)?;
         if def.methods.is_empty() {
-            committed.push(BTreeMap::new());
+            committed.push(
+                keeper_rates[building_index].map_or_else(BTreeMap::new, |rate| {
+                    BTreeMap::from([("keepers".to_owned(), rate)])
+                }),
+            );
             forecasts.push(Vec::new());
             continue;
         }

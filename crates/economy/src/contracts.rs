@@ -1103,6 +1103,8 @@ pub struct ContractBook {
     year: Option<u16>,
     /// Active records; both parties refer to the same saved record.
     pub records: std::collections::BTreeMap<u64, Contract>,
+    /// Saved value principal for keeper debts, keyed by contract creation number.
+    pub keeper_debts: std::collections::BTreeMap<u64, crate::keeper_debt::KeeperDebt>,
     /// Each live or unsettled pop's saved credit.
     pub credit: std::collections::BTreeMap<u64, Credit>,
     /// The current calendar year's saved clean-year flags.
@@ -1299,6 +1301,7 @@ impl Default for ContractBook {
             next_number: 1,
             year: None,
             records: std::collections::BTreeMap::new(),
+            keeper_debts: std::collections::BTreeMap::new(),
             credit: std::collections::BTreeMap::new(),
             years: std::collections::BTreeMap::new(),
             new_counts: std::collections::BTreeMap::new(),
@@ -1311,6 +1314,50 @@ impl Default for ContractBook {
 }
 
 impl ContractBook {
+    /// Open a keeper debt or add wages to the existing debtor-creditor pair.
+    /// This does not deliver wages or charge credit; payday performs those steps.
+    pub fn add_keeper_debt(
+        &mut self,
+        creditor: u64,
+        debtor: u64,
+        today: Date,
+        amount_milli: u128,
+    ) -> Option<u64> {
+        if creditor == debtor || amount_milli == 0 {
+            return None;
+        }
+        if let Some(number) = self.records.iter().find_map(|(&number, contract)| {
+            (contract.kind == "debt" && contract.parties == [creditor, debtor]).then_some(number)
+        }) {
+            self.keeper_debts.get_mut(&number)?.add(amount_milli)?;
+            let year = self.years.entry(debtor).or_default();
+            year.owed = true;
+            year.short = true;
+            return Some(number);
+        }
+        let start = GameTime::from_date(today).ok()?.hours();
+        let schedule = Schedule::new(today, Period::Monthly, None)?;
+        let number = self.insert(Contract {
+            kind: "debt".into(),
+            parties: [creditor, debtor],
+            start,
+            number: 0,
+            schedule,
+            directions: Vec::new(),
+        })?;
+        self.keeper_debts.insert(
+            number,
+            crate::keeper_debt::KeeperDebt {
+                principal_milli: amount_milli,
+                given_value: 0,
+            },
+        );
+        let year = self.years.entry(debtor).or_default();
+        year.owed = true;
+        year.short = true;
+        Some(number)
+    }
+
     /// Capture the last living ownership state before removing a pop's final person.
     ///
     /// # Errors
@@ -1447,6 +1494,9 @@ impl ContractBook {
             }
             !both_dead
         });
+        for number in &removed {
+            self.keeper_debts.remove(number);
+        }
         removed
     }
 
@@ -1697,6 +1747,25 @@ impl ContractBook {
             }
             record.parties[0] != record.parties[1]
         });
+        next.keeper_debts
+            .retain(|number, _| next.records.contains_key(number));
+        let mut older = std::collections::BTreeMap::new();
+        let mut duplicate = Vec::new();
+        for (&number, record) in &next.records {
+            if record.kind != "debt" {
+                continue;
+            }
+            if let Some(&first) = older.get(&record.parties) {
+                duplicate.push((first, number));
+            } else {
+                older.insert(record.parties, number);
+            }
+        }
+        for (first, later) in duplicate {
+            let additional = next.keeper_debts.remove(&later)?;
+            next.keeper_debts.get_mut(&first)?.merge(&additional)?;
+            next.records.remove(&later)?;
+        }
         for pop in &mut next.merged_pops {
             if *pop == source {
                 *pop = destination;
@@ -1886,6 +1955,9 @@ impl ContractBook {
         let mut assets = host.clone();
         let mut closing = Vec::new();
         for (number, record) in &mut book.records {
+            if record.kind == "debt" {
+                continue;
+            }
             let Some(last) = record.schedule.take_due(today)? else {
                 continue;
             };
@@ -2276,6 +2348,7 @@ impl Canonical for ContractBook {
         self.next_number.encode(out)?;
         self.year.encode(out)?;
         self.records.encode(out)?;
+        self.keeper_debts.encode(out)?;
         self.credit.encode(out)?;
         self.years.encode(out)?;
         self.new_counts.encode(out)?;
@@ -2289,6 +2362,8 @@ impl Canonical for ContractBook {
         let next_number = u64::decode(input)?;
         let year = Option::<u16>::decode(input)?;
         let records = std::collections::BTreeMap::<u64, Contract>::decode(input)?;
+        let keeper_debts =
+            std::collections::BTreeMap::<u64, crate::keeper_debt::KeeperDebt>::decode(input)?;
         let credit = std::collections::BTreeMap::<u64, Credit>::decode(input)?;
         let years = std::collections::BTreeMap::<u64, CleanYear>::decode(input)?;
         let new_counts = std::collections::BTreeMap::<u64, Vec<NewCounter>>::decode(input)?;
@@ -2297,10 +2372,24 @@ impl Canonical for ContractBook {
         let range_checks = Vec::<RangeCheck>::decode(input)?;
         let merged_pops = Vec::<u64>::decode(input)?;
         let order_set: std::collections::BTreeSet<_> = estate_order.iter().copied().collect();
+        let mut debt_pairs = std::collections::BTreeSet::new();
+        let invalid_debts = keeper_debts.iter().any(|(number, debt)| {
+            let Some(record) = records.get(number) else {
+                return true;
+            };
+            record.kind != "debt"
+                || !record.directions.is_empty()
+                || debt.principal_milli == 0
+                || !debt_pairs.insert(record.parties)
+        });
         if next_number == 0
             || records
                 .iter()
                 .any(|(key, record)| *key == 0 || *key >= next_number || *key != record.number)
+            || invalid_debts
+            || records
+                .iter()
+                .any(|(number, record)| record.kind == "debt" && !keeper_debts.contains_key(number))
             || estates.iter().any(|(key, estate)| *key != estate.pop)
             || order_set.len() != estate_order.len()
             || order_set.len() != estates.len()
@@ -2320,6 +2409,7 @@ impl Canonical for ContractBook {
             next_number,
             year,
             records,
+            keeper_debts,
             credit,
             years,
             new_counts,
@@ -2735,7 +2825,15 @@ impl PlaceAssetStage {
                 (share > 0 && building.storehouse_accounts.is_none()).then_some((index, share))
             })
             .collect();
-        ordered.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        ordered.sort_by_key(|&(index, share)| {
+            let building = &next.buildings[index];
+            let tier = match building.kind.as_str() {
+                "barn" if building.storage.is_some() => 1,
+                "granary" if building.storage.is_some() => 2,
+                _ => 0,
+            };
+            (tier, std::cmp::Reverse(share), index)
+        });
         for (index, _) in ordered {
             if remaining == 0 {
                 break;
@@ -2872,13 +2970,38 @@ impl PlaceAssetStage {
         };
         let mut remaining =
             crate::receive_pop(rules, next.pops.get_mut(pop)?, good, offered).ok()?;
-        for (index, building) in next.buildings.iter_mut().enumerate() {
+        let mut owned = next
+            .buildings
+            .iter()
+            .enumerate()
+            .filter_map(|(index, building)| {
+                (self.shares[index][pop] > 0 && building.storehouse_accounts.is_none())
+                    .then_some(index)
+            })
+            .collect::<Vec<_>>();
+        owned.sort_by_key(|&index| {
+            let building = &next.buildings[index];
+            let tier = match building.kind.as_str() {
+                "granary" if building.storage.is_some() => 1,
+                "barn" if building.storage.is_some() => 2,
+                _ => 0,
+            };
+            (
+                tier,
+                std::cmp::Reverse(if tier == 0 {
+                    0
+                } else {
+                    self.shares[index][pop]
+                }),
+                index,
+            )
+        });
+        for index in owned {
             if remaining == 0 {
                 break;
             }
-            if self.shares[index][pop] > 0 && building.storehouse_accounts.is_none() {
-                remaining = crate::receive_building(rules, building, good, remaining).ok()?;
-            }
+            remaining =
+                crate::receive_building(rules, &mut next.buildings[index], good, remaining).ok()?;
         }
         for (index, building) in next.buildings.iter_mut().enumerate() {
             if remaining == 0 {
@@ -3255,6 +3378,229 @@ impl<'a> WorldAssets<'a> {
     }
 }
 
+/// Pay the current month's keeper claims after the debt pass. Claims are in
+/// building, owner, then keeper order and are valued in milli-price units.
+/// The caller derives them from the committed offer and staffed days.
+///
+/// # Errors
+/// Rejects invalid parties, stocks, prices, credits or arithmetic atomically.
+pub fn pay_keeper_wages(
+    rules: &crate::Rules,
+    state: &mut crate::EconomyState,
+    today: Date,
+    claims: &[(u64, u64, u64)],
+    opening_prices: &[Vec<u64>],
+) -> Result<(), &'static str> {
+    let mut book = state.contracts.clone();
+    let now = GameTime::from_date(today)
+        .map_err(|_| "invalid keeper payday")?
+        .hours();
+    let mut world =
+        WorldAssets::new(rules, state, &book, now).ok_or("invalid keeper wage world")?;
+    if opening_prices.len() != world.state.places.len() {
+        return Err("keeper wage prices missing");
+    }
+    let mut totals = std::collections::BTreeMap::<(u64, u64), (u128, u128)>::new();
+    for &(debtor, creditor, due) in claims {
+        if debtor == creditor {
+            return Err("keeper cannot pay its own pop");
+        }
+        if due == 0 {
+            continue;
+        }
+        let (place_index, pop_index) =
+            world.location(debtor).ok_or("keeper wage debtor missing")?;
+        if world.estates.contains(&debtor) || world.estates.contains(&creditor) {
+            return Err("keeper wage party has an unsettled estate");
+        }
+        let place = &world.state.places[place_index];
+        let locks = PlaceEstateLocks::snapshot(place, &book).ok_or("invalid keeper wage locks")?;
+        let mut available = Vec::with_capacity(rules.goods.len());
+        for (good, definition) in rules.goods.iter().enumerate() {
+            let physical = *place.pops[pop_index]
+                .stock
+                .get(good)
+                .ok_or("keeper wage stock missing")?;
+            available.push(
+                if rules
+                    .herd_species
+                    .iter()
+                    .any(|species| species.animal == definition.id)
+                {
+                    0
+                } else {
+                    locks
+                        .personal_available(pop_index, good, physical)
+                        .ok_or("invalid keeper wage lock")?
+                },
+            );
+        }
+        let (units, unpaid) = crate::wages::personal_payment(
+            opening_prices
+                .get(place_index)
+                .ok_or("keeper wage prices missing")?,
+            &available,
+            due,
+        )
+        .ok_or("invalid keeper wage prices")?;
+        for (good, amount) in units.into_iter().enumerate() {
+            if amount == 0 {
+                continue;
+            }
+            let stock = &mut world.state.places[place_index].pops[pop_index].stock[good];
+            *stock = stock
+                .checked_sub(amount)
+                .ok_or("keeper wage stock underflow")?;
+            world.receive_good_payment(creditor, good, amount)?;
+        }
+        let pair = totals.entry((debtor, creditor)).or_default();
+        pair.0 = pair
+            .0
+            .checked_add(u128::from(due))
+            .ok_or("keeper wage total overflow")?;
+        pair.1 = pair
+            .1
+            .checked_add(u128::from(unpaid))
+            .ok_or("keeper wage total overflow")?;
+        if unpaid > 0 {
+            book.add_keeper_debt(creditor, debtor, today, u128::from(unpaid))
+                .ok_or("keeper wage debt failed")?;
+        }
+    }
+    for ((debtor, _), (due, unpaid)) in totals {
+        if unpaid > 0 {
+            book.credit
+                .get_mut(&debtor)
+                .ok_or("keeper wage debtor credit missing")?
+                .proportional_loss(50, unpaid, due)
+                .ok_or("keeper wage credit loss invalid")?;
+        }
+    }
+    world.state.contracts = book;
+    *state = world.state;
+    Ok(())
+}
+
+/// Repay all live keeper debts in creation order, holding receipts until every
+/// debtor has paid. Completion uses CK-520's saved food reference and the
+/// debtor's current household size.
+///
+/// # Errors
+/// Refuses invalid assets, credits, value arithmetic or completion context atomically.
+#[expect(
+    clippy::too_many_lines,
+    reason = "The debt pass keeps its ordered debits, completion rewards and held deliveries together."
+)]
+pub fn pay_keeper_debts(
+    rules: &crate::Rules,
+    state: &mut crate::EconomyState,
+    today: Date,
+    opening_prices: &[Vec<u64>],
+) -> Result<(), &'static str> {
+    let mut book = state.contracts.clone();
+    let now = GameTime::from_date(today)
+        .map_err(|_| "invalid keeper payday")?
+        .hours();
+    let mut world =
+        WorldAssets::new(rules, state, &book, now).ok_or("invalid keeper debt world")?;
+    if opening_prices.len() != world.state.places.len() {
+        return Err("keeper debt prices missing");
+    }
+    let mut held = Vec::<(u64, usize, u64)>::new();
+    let mut completed = Vec::<(u64, u64, u128)>::new();
+    let debts = book.keeper_debts.keys().copied().collect::<Vec<_>>();
+    for number in debts {
+        let [creditor, debtor] = book
+            .records
+            .get(&number)
+            .ok_or("keeper debt record missing")?
+            .parties;
+        if world.estates.contains(&creditor) || world.estates.contains(&debtor) {
+            continue;
+        }
+        let (place_index, pop_index) =
+            world.location(debtor).ok_or("keeper debt debtor missing")?;
+        let locks = PlaceEstateLocks::snapshot(&world.state.places[place_index], &book)
+            .ok_or("invalid keeper debt locks")?;
+        book.years.entry(debtor).or_default().owed = true;
+        for (good, definition) in rules.goods.iter().enumerate() {
+            if rules
+                .herd_species
+                .iter()
+                .any(|species| species.animal == definition.id)
+            {
+                continue;
+            }
+            let place = &mut world.state.places[place_index];
+            let price = *opening_prices
+                .get(place_index)
+                .and_then(|prices| prices.get(good))
+                .ok_or("keeper debt price missing")?;
+            if price == 0 {
+                continue;
+            }
+            let stock = place.pops[pop_index]
+                .stock
+                .get_mut(good)
+                .ok_or("keeper debt stock missing")?;
+            let available = locks
+                .personal_available(pop_index, good, *stock)
+                .ok_or("invalid keeper debt lock")?;
+            let debt = book
+                .keeper_debts
+                .get_mut(&number)
+                .ok_or("keeper debt principal missing")?;
+            let amount = u64::try_from(
+                (debt.principal_milli / u128::from(price)).min(u128::from(available)),
+            )
+            .map_err(|_| "keeper debt units overflow")?;
+            if amount == 0 {
+                continue;
+            }
+            let paid = u128::from(amount)
+                .checked_mul(u128::from(price))
+                .ok_or("keeper debt payment overflow")?;
+            debt.repay(paid).ok_or("keeper debt repayment invalid")?;
+            *stock = stock
+                .checked_sub(amount)
+                .ok_or("keeper debt stock underflow")?;
+            held.push((creditor, good, amount));
+        }
+        let debt = book
+            .keeper_debts
+            .get(&number)
+            .ok_or("keeper debt principal missing")?;
+        if debt.principal_milli == 0 {
+            completed.push((number, debtor, debt.given_value));
+        } else {
+            book.years.entry(debtor).or_default().short = true;
+        }
+    }
+    for (number, debtor, given) in completed {
+        let (people, reference) = world
+            .completion_context(debtor)?
+            .ok_or("keeper debt completion context missing")?;
+        let amount =
+            completion_reward(given, people, reference).ok_or("keeper debt reward invalid")?;
+        book.credit
+            .get_mut(&debtor)
+            .ok_or("keeper debt credit missing")?
+            .award(amount);
+        book.records
+            .remove(&number)
+            .ok_or("keeper debt record missing")?;
+        book.keeper_debts
+            .remove(&number)
+            .ok_or("keeper debt principal missing")?;
+    }
+    for (creditor, good, amount) in held {
+        world.receive_good_payment(creditor, good, amount)?;
+    }
+    world.state.contracts = book;
+    *state = world.state;
+    Ok(())
+}
+
 impl SettlementHost for WorldAssets<'_> {
     fn transfer(
         &mut self,
@@ -3535,6 +3881,67 @@ impl CloseoutHost for EstateAssets<'_> {
     }
 }
 
+// Keeper debts are valued claims, so exhaust each estate source before trying
+// the next, ranking the goods in that source by unit value.
+fn settle_keeper_debt_estate(
+    assets: &mut EstateAssets<'_>,
+    debtor: u64,
+    creditor: u64,
+    principal_milli: u128,
+) -> Result<(), &'static str> {
+    let mut left = principal_milli
+        .checked_mul(1_000_000)
+        .ok_or("debt value overflow")?;
+    for source in 0..3 {
+        let full = assets.hold.clone();
+        if source != 0 {
+            assets.hold.personal.clear();
+        }
+        if source != 1 {
+            assets.hold.buildings.clear();
+        }
+        if source != 2 {
+            assets.hold.accounts.clear();
+        }
+        let mut goods = assets
+            .substitutable()
+            .into_iter()
+            .enumerate()
+            .map(|(order, resource)| Ok((resource, assets.unit_value(debtor, resource)?, order)))
+            .collect::<Result<Vec<_>, &'static str>>()?;
+        goods.sort_by_key(|(_, value, order)| (std::cmp::Reverse(*value), *order));
+        for (resource, value, _) in goods {
+            if left == 0 {
+                break;
+            }
+            if value == 0 {
+                continue;
+            }
+            let available = assets.available(debtor, resource)?;
+            let amount = u64::try_from((left / value).min(u128::from(available)))
+                .map_err(|_| "debt unit overflow")?;
+            if amount == 0 {
+                continue;
+            }
+            let paid = assets.transfer(debtor, creditor, resource, amount)?;
+            left = left
+                .checked_sub(
+                    u128::from(paid)
+                        .checked_mul(value)
+                        .ok_or("debt value overflow")?,
+                )
+                .ok_or("debt overpayment")?;
+        }
+        let filtered = std::mem::replace(&mut assets.hold, full);
+        match source {
+            0 => assets.hold.personal = filtered.personal,
+            1 => assets.hold.buildings = filtered.buildings,
+            _ => assets.hold.accounts = filtered.accounts,
+        }
+    }
+    Ok(())
+}
+
 /// Settle and remove contracts with at least one dead party, leaving their remaining holds for release.
 /// Both-dead contracts dissolve; amounts owed to a dead party lapse, without changing credit.
 ///
@@ -3580,6 +3987,25 @@ pub fn settle_held_contracts_in_world(
             .records
             .remove(&number)
             .ok_or("estate contract missing")?;
+        if record.kind == "debt" {
+            let debt = next
+                .keeper_debts
+                .remove(&number)
+                .ok_or("estate debt missing")?;
+            let [creditor, debtor] = record.parties;
+            if !next.estates.contains_key(&creditor)
+                && let Some(hold) = next.estates.remove(&debtor)
+            {
+                let mut assets = EstateAssets {
+                    world: staged,
+                    hold,
+                };
+                settle_keeper_debt_estate(&mut assets, debtor, creditor, debt.principal_milli)?;
+                next.estates.insert(debtor, assets.hold);
+                staged = assets.world;
+            }
+            continue;
+        }
         if record
             .parties
             .iter()
@@ -5976,6 +6402,527 @@ mod tests {
         assert_eq!(state.places[0].pops[0].stock[oats], 0);
         assert_eq!(state.places[1].pops[0].stock[oats], 4);
         assert_eq!(book.estates[&42].personal[&u32::try_from(oats).unwrap()], 0);
+    }
+
+    #[test]
+    fn keeper_debt_payday_holds_receipts_until_all_debtors_have_paid() {
+        let rules = crate::fixtures::rules();
+        let oats = crate::fixtures::good(&rules, "oats");
+        let mut place = crate::fixtures::place(&rules, 3);
+        for (index, pop) in place.pops.iter_mut().enumerate() {
+            pop.id = u64::try_from(index + 1).unwrap();
+        }
+        place.pops[0].stock[oats] = 10;
+        place.pops[0].workers = 1;
+        place.pops[0].dependents = 0;
+        place.month_food_reference = Some(FoodReference {
+            price_milli: 20_000,
+            kcal: 72_000,
+        });
+        place.prices_milli[oats] = 1_000;
+        let mut state = crate::fixtures::world(vec![place]);
+        for pop in [1, 2, 3] {
+            state
+                .contracts
+                .credit
+                .insert(pop, Credit::new(500).unwrap());
+        }
+        state
+            .contracts
+            .add_keeper_debt(2, 1, date(768, 1, 1), 10_000)
+            .unwrap();
+        let second = state
+            .contracts
+            .add_keeper_debt(3, 2, date(768, 1, 1), 10_000)
+            .unwrap();
+        state.contracts.years.clear();
+        let prices = state
+            .places
+            .iter()
+            .map(|place| place.prices_milli.clone())
+            .collect::<Vec<_>>();
+        pay_keeper_debts(&rules, &mut state, date(768, 2, 1), &prices).unwrap();
+        assert_eq!(state.places[0].pops[0].stock[oats], 0);
+        assert_eq!(state.places[0].pops[1].stock[oats], 10);
+        assert_eq!(state.places[0].pops[2].stock[oats], 0);
+        assert_eq!(
+            state.contracts.keeper_debts[&second].principal_milli,
+            10_000
+        );
+        assert_eq!(state.contracts.credit[&1].value(), 510);
+        assert!(state.contracts.years[&1].owed && !state.contracts.years[&1].short);
+        assert!(state.contracts.years[&2].owed && state.contracts.years[&2].short);
+    }
+
+    #[test]
+    fn keeper_debt_payday_holds_cross_place_receipts_before_other_debts() {
+        let rules = crate::fixtures::rules();
+        let oats = crate::fixtures::good(&rules, "oats");
+        let mut first = crate::fixtures::place(&rules, 1);
+        first.id = "first".into();
+        first.pops[0].id = 1;
+        first.pops[0].stock[oats] = 10;
+        first.month_food_reference = Some(FoodReference {
+            price_milli: 20_000,
+            kcal: 72_000,
+        });
+        first.prices_milli[oats] = 1_000;
+        let mut second = crate::fixtures::place(&rules, 2);
+        second.id = "second".into();
+        second.pops[0].id = 2;
+        second.pops[1].id = 3;
+        second.prices_milli[oats] = 1_000;
+        let mut state = crate::fixtures::world(vec![first, second]);
+        for pop in [1, 2, 3] {
+            state
+                .contracts
+                .credit
+                .insert(pop, Credit::new(500).unwrap());
+        }
+        state
+            .contracts
+            .add_keeper_debt(2, 1, date(768, 1, 1), 10_000)
+            .unwrap();
+        let second_debt = state
+            .contracts
+            .add_keeper_debt(3, 2, date(768, 1, 1), 10_000)
+            .unwrap();
+        let prices = state
+            .places
+            .iter()
+            .map(|place| place.prices_milli.clone())
+            .collect::<Vec<_>>();
+        let mut reversed = state.clone();
+        reversed.places.reverse();
+        let mut reversed_prices = prices.clone();
+        reversed_prices.reverse();
+        pay_keeper_debts(&rules, &mut state, date(768, 2, 1), &prices).unwrap();
+        pay_keeper_debts(&rules, &mut reversed, date(768, 2, 1), &reversed_prices).unwrap();
+        assert_eq!(state.places[1].pops[0].stock[oats], 10);
+        assert_eq!(state.places[1].pops[1].stock[oats], 0);
+        assert_eq!(
+            state.contracts.keeper_debts[&second_debt].principal_milli,
+            10_000
+        );
+        reversed.places.reverse();
+        assert_eq!(
+            state, reversed,
+            "place order cannot change held debt receipts"
+        );
+    }
+
+    #[test]
+    fn keeper_wages_use_personal_stock_and_charge_one_pair_once() {
+        let rules = crate::fixtures::rules();
+        let oats = crate::fixtures::good(&rules, "oats");
+        let mut place = crate::fixtures::place(&rules, 2);
+        place.pops[0].id = 1;
+        place.pops[1].id = 2;
+        place.pops[0].stock[oats] = 10;
+        place.prices_milli[oats] = 1_000;
+        let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
+        crate::swap_tests::own(&mut place, farm, 0, 1);
+        place.buildings[farm].stock[oats] = 10;
+        let mut state = crate::fixtures::world(vec![place]);
+        state.contracts.credit.insert(1, Credit::new(500).unwrap());
+        state.contracts.credit.insert(2, Credit::new(500).unwrap());
+        let prices = state
+            .places
+            .iter()
+            .map(|place| place.prices_milli.clone())
+            .collect::<Vec<_>>();
+        state.places[0].prices_milli[oats] = 2_000;
+        pay_keeper_wages(
+            &rules,
+            &mut state,
+            date(768, 1, 1),
+            &[(1, 2, 10_000), (1, 2, 10_000)],
+            &prices,
+        )
+        .unwrap();
+        assert_eq!(state.places[0].pops[0].stock[oats], 0);
+        assert_eq!(state.places[0].pops[1].stock[oats], 10);
+        assert_eq!(state.places[0].buildings[farm].stock[oats], 10);
+        assert_eq!(state.contracts.credit[&1].value(), 475);
+        assert_eq!(
+            state
+                .contracts
+                .keeper_debts
+                .values()
+                .next()
+                .unwrap()
+                .principal_milli,
+            10_000
+        );
+    }
+
+    #[test]
+    fn held_keeper_debt_deliveries_use_creation_order_and_receiver_overflow() {
+        let mut rules = crate::fixtures::rules();
+        let oats = crate::fixtures::good(&rules, "oats");
+        let barley = crate::fixtures::good(&rules, "barley");
+        for good in [oats, barley] {
+            rules.goods[good].volume_ml = 720_000;
+            rules.goods[good].pop_limit_milli = 1_000;
+            rules.goods[good].stacked_outside = false;
+        }
+        let mut places = (0..3)
+            .map(|index| {
+                let mut place = crate::fixtures::place(&rules, 1);
+                place.id = format!("place-{index}");
+                place.pops[0].id = u64::try_from(index + 1).unwrap();
+                place.pops[0].workers = 1;
+                place.pops[0].dependents = 0;
+                place.pops[0].stock.fill(0);
+                place.prices_milli[oats] = 1_000;
+                place.prices_milli[barley] = 1_000;
+                place.month_food_reference = Some(FoodReference {
+                    price_milli: 20_000,
+                    kcal: 72_000,
+                });
+                place
+            })
+            .collect::<Vec<_>>();
+        places[0].pops[0].stock[oats] = 1;
+        places[1].pops[0].stock[barley] = 1;
+        let mut state = crate::fixtures::world(places);
+        for id in [1, 2, 3] {
+            state.contracts.credit.insert(id, Credit::new(500).unwrap());
+        }
+        state
+            .contracts
+            .add_keeper_debt(3, 1, date(768, 1, 1), 1_000)
+            .unwrap();
+        state
+            .contracts
+            .add_keeper_debt(3, 2, date(768, 1, 1), 1_000)
+            .unwrap();
+        let prices = state
+            .places
+            .iter()
+            .map(|place| place.prices_milli.clone())
+            .collect::<Vec<_>>();
+        let mut reversed = state.clone();
+        reversed.places.reverse();
+        let mut reversed_prices = prices.clone();
+        reversed_prices.reverse();
+        pay_keeper_debts(&rules, &mut state, date(768, 2, 1), &prices).unwrap();
+        pay_keeper_debts(&rules, &mut reversed, date(768, 2, 1), &reversed_prices).unwrap();
+        assert_eq!(state.places[2].pops[0].stock[oats], 1);
+        assert_eq!(state.places[2].pops[0].stock[barley], 0);
+        assert_eq!(state.places[2].counters.current.lost[barley], 1);
+        assert!(state.contracts.keeper_debts.is_empty());
+        reversed.places.reverse();
+        assert_eq!(state, reversed);
+    }
+
+    #[test]
+    fn keeper_debt_size_rewards_and_january_flags_use_the_correct_year() {
+        let rules = crate::fixtures::rules();
+        let oats = crate::fixtures::good(&rules, "oats");
+        let mut place = crate::fixtures::place(&rules, 3);
+        for (index, pop) in place.pops.iter_mut().enumerate() {
+            pop.id = u64::try_from(index + 1).unwrap();
+            pop.workers = if index == 2 { 100 } else { 30 };
+            pop.dependents = 0;
+            pop.stock.fill(0);
+        }
+        place.pops[0].stock[oats] = 11;
+        place.pops[1].stock[oats] = 91;
+        place.prices_milli[oats] = 1_000;
+        place.month_food_reference = Some(FoodReference {
+            price_milli: 6_000,
+            kcal: 72_000,
+        });
+        let mut state = crate::fixtures::world(vec![place]);
+        for id in [1, 2, 3] {
+            state.contracts.credit.insert(id, Credit::new(500).unwrap());
+        }
+        state.contracts.begin_year(768).unwrap();
+        state
+            .contracts
+            .add_keeper_debt(3, 1, date(769, 1, 1), 10_000)
+            .unwrap();
+        state
+            .contracts
+            .add_keeper_debt(3, 2, date(769, 1, 1), 90_000)
+            .unwrap();
+        state.contracts.begin_year(769).unwrap();
+        assert_eq!(state.contracts.credit[&1].value(), 500);
+        assert_eq!(state.contracts.credit[&2].value(), 500);
+        let prices = vec![state.places[0].prices_milli.clone()];
+        pay_keeper_debts(&rules, &mut state, date(769, 2, 1), &prices).unwrap();
+        assert_eq!(state.contracts.credit[&1].value(), 501);
+        assert_eq!(state.contracts.credit[&2].value(), 510);
+        assert!(state.contracts.years[&1].owed && !state.contracts.years[&1].short);
+        assert!(state.contracts.years[&2].owed && !state.contracts.years[&2].short);
+        pay_keeper_wages(
+            &rules,
+            &mut state,
+            date(770, 1, 1),
+            &[(1, 3, 1_000), (2, 3, 1_000)],
+            &prices,
+        )
+        .unwrap();
+        state.contracts.begin_year(770).unwrap();
+        assert_eq!(state.contracts.credit[&1].value(), 506);
+        assert_eq!(state.contracts.credit[&2].value(), 515);
+    }
+
+    #[test]
+    fn merged_keeper_debt_reward_includes_both_saved_payment_histories() {
+        let rules = crate::fixtures::rules();
+        let oats = crate::fixtures::good(&rules, "oats");
+        let mut place = crate::fixtures::place(&rules, 2);
+        place.pops[0].id = 2;
+        place.pops[0].workers = 1;
+        place.pops[0].dependents = 0;
+        place.pops[0].stock.fill(0);
+        place.pops[0].stock[oats] = 7;
+        place.pops[1].id = 3;
+        place.prices_milli[oats] = 1_000;
+        place.month_food_reference = Some(FoodReference {
+            price_milli: 20_000,
+            kcal: 72_000,
+        });
+        let mut state = crate::fixtures::world(vec![place]);
+        for id in [1, 2, 3] {
+            state.contracts.credit.insert(id, Credit::new(500).unwrap());
+        }
+        let old = state
+            .contracts
+            .add_keeper_debt(3, 1, date(768, 1, 1), 6_000)
+            .unwrap();
+        let other = state
+            .contracts
+            .add_keeper_debt(3, 2, date(768, 1, 1), 4_000)
+            .unwrap();
+        state
+            .contracts
+            .keeper_debts
+            .get_mut(&old)
+            .unwrap()
+            .repay(2_000)
+            .unwrap();
+        state
+            .contracts
+            .keeper_debts
+            .get_mut(&other)
+            .unwrap()
+            .repay(1_000)
+            .unwrap();
+        state.contracts.merge_full(1, 2, 1, 1).unwrap();
+        assert_eq!(state.contracts.keeper_debts[&old].principal_milli, 7_000);
+        assert_eq!(
+            state.contracts.keeper_debts[&old].given_value,
+            3_000_000_000
+        );
+        let mut bytes = Vec::new();
+        state.contracts.encode(&mut bytes).unwrap();
+        state.contracts = ContractBook::decode(&mut Reader::new(&bytes)).unwrap();
+        let prices = vec![state.places[0].prices_milli.clone()];
+        pay_keeper_debts(&rules, &mut state, date(768, 2, 1), &prices).unwrap();
+        assert!(state.contracts.keeper_debts.is_empty());
+        assert_eq!(state.contracts.credit[&2].value(), 510);
+    }
+
+    #[test]
+    fn old_keeper_debt_is_visited_once_before_new_wage_shortfalls() {
+        let rules = crate::fixtures::rules();
+        let oats = crate::fixtures::good(&rules, "oats");
+        let mut place = crate::fixtures::place(&rules, 3);
+        for (index, pop) in place.pops.iter_mut().enumerate() {
+            pop.id = u64::try_from(index + 1).unwrap();
+            pop.stock.fill(0);
+        }
+        place.pops[0].stock[oats] = 10;
+        place.prices_milli[oats] = 1_000;
+        let mut state = crate::fixtures::world(vec![place]);
+        for id in [1, 2, 3] {
+            state.contracts.credit.insert(id, Credit::new(500).unwrap());
+        }
+        let old = state
+            .contracts
+            .add_keeper_debt(2, 1, date(768, 1, 1), 20_000)
+            .unwrap();
+        state.contracts.years.clear();
+        let prices = vec![state.places[0].prices_milli.clone()];
+        pay_keeper_debts(&rules, &mut state, date(768, 2, 1), &prices).unwrap();
+        assert_eq!(state.contracts.keeper_debts[&old].principal_milli, 10_000);
+        pay_keeper_wages(
+            &rules,
+            &mut state,
+            date(768, 2, 1),
+            &[(1, 2, 10_000), (1, 3, 10_000)],
+            &prices,
+        )
+        .unwrap();
+        assert_eq!(state.contracts.keeper_debts[&old].principal_milli, 20_000);
+        assert_eq!(state.contracts.keeper_debts.len(), 2);
+        assert_eq!(
+            state
+                .contracts
+                .keeper_debts
+                .values()
+                .map(|debt| debt.principal_milli)
+                .sum::<u128>(),
+            30_000
+        );
+        assert_eq!(state.contracts.credit[&1].value(), 400);
+        assert!(state.contracts.years[&1].owed && state.contracts.years[&1].short);
+    }
+
+    #[test]
+    fn keeper_wages_follow_building_order_and_book_the_later_shortfall() {
+        let rules = crate::fixtures::rules();
+        let oats = crate::fixtures::good(&rules, "oats");
+        let mut place = crate::fixtures::place(&rules, 3);
+        for (index, pop) in place.pops.iter_mut().enumerate() {
+            pop.id = u64::try_from(index + 1).unwrap();
+            pop.stock.fill(0);
+        }
+        place.pops[0].stock[oats] = 1;
+        place.prices_milli[oats] = 1_000;
+        let mut state = crate::fixtures::world(vec![place]);
+        for id in [1, 2, 3] {
+            state.contracts.credit.insert(id, Credit::new(500).unwrap());
+        }
+        let prices = vec![state.places[0].prices_milli.clone()];
+        pay_keeper_wages(
+            &rules,
+            &mut state,
+            date(768, 4, 1),
+            &[(1, 2, 1_000), (1, 3, 1_000)],
+            &prices,
+        )
+        .unwrap();
+        assert_eq!(state.places[0].pops[0].stock[oats], 0);
+        assert_eq!(state.places[0].pops[1].stock[oats], 1);
+        assert_eq!(state.places[0].pops[2].stock[oats], 0);
+        assert_eq!(state.contracts.credit[&1].value(), 450);
+        let (&number, debt) = state.contracts.keeper_debts.iter().next().unwrap();
+        assert_eq!(state.contracts.keeper_debts.len(), 1);
+        assert_eq!(state.contracts.records[&number].parties, [3, 1]);
+        assert_eq!(debt.principal_milli, 1_000);
+    }
+
+    #[test]
+    fn keeper_debt_is_cancelled_when_its_creditor_dies() {
+        let rules = crate::fixtures::rules();
+        let oats = crate::fixtures::good(&rules, "oats");
+        let mut place = crate::fixtures::place(&rules, 2);
+        place.pops[0].id = 1;
+        place.pops[1].id = 2;
+        place.pops[1].stock[oats] = 10;
+        let mut book = ContractBook::default();
+        book.add_keeper_debt(1, 2, date(768, 1, 1), 10_000).unwrap();
+        book.capture_estate(&place, 0).unwrap();
+        place.pops[0].workers = 0;
+        place.pops[0].dependents = 0;
+        let mut state = crate::fixtures::world(vec![place]);
+        settle_held_contracts(&rules, &mut state, &mut book, 0).unwrap();
+        assert!(book.records.is_empty() && book.keeper_debts.is_empty());
+        assert_eq!(state.places[0].pops[1].stock[oats], 10);
+    }
+
+    #[test]
+    fn keeper_debt_dissolves_when_both_estates_are_held() {
+        let rules = crate::fixtures::rules();
+        let oats = crate::fixtures::good(&rules, "oats");
+        let mut place = crate::fixtures::place(&rules, 2);
+        place.pops[0].id = 1;
+        place.pops[1].id = 2;
+        place.pops[1].stock[oats] = 10;
+        let mut book = ContractBook::default();
+        book.add_keeper_debt(1, 2, date(768, 1, 1), 10_000).unwrap();
+        book.capture_estate(&place, 0).unwrap();
+        book.capture_estate(&place, 1).unwrap();
+        for pop in &mut place.pops {
+            pop.workers = 0;
+            pop.dependents = 0;
+        }
+        let mut state = crate::fixtures::world(vec![place]);
+        settle_held_contracts(&rules, &mut state, &mut book, 0).unwrap();
+        assert!(book.records.is_empty() && book.keeper_debts.is_empty());
+        assert_eq!(state.places[0].pops[1].stock[oats], 10);
+    }
+
+    #[test]
+    fn keeper_debt_estate_does_not_overpay_with_a_cow() {
+        let rules = crate::fixtures::rules();
+        let oats = crate::fixtures::good(&rules, "oats");
+        let cattle = rules
+            .herd_species
+            .iter()
+            .position(|species| species.animal == "cattle")
+            .unwrap();
+        let cattle_good = crate::fixtures::good(&rules, "cattle");
+        let mut place = crate::fixtures::place(&rules, 2);
+        place.pops[0].id = 1;
+        place.pops[1].id = 2;
+        for pop in &mut place.pops {
+            pop.stock.fill(0);
+        }
+        let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
+        crate::swap_tests::own(&mut place, farm, 0, 1);
+        place.buildings[farm].stock.fill(0);
+        place.buildings[farm].stock[oats] = 2;
+        place.buildings[farm].herds = vec![0; rules.herd_species.len()];
+        place.buildings[farm].herds[cattle] = 1;
+        place.market.enter(u32::try_from(oats).unwrap(), 3_000);
+        place
+            .market
+            .enter(u32::try_from(cattle_good).unwrap(), 12_000);
+        let mut book = ContractBook::default();
+        book.add_keeper_debt(2, 1, date(768, 1, 1), 7_000).unwrap();
+        book.capture_estate(&place, 0).unwrap();
+        place.pops[0].workers = 0;
+        place.pops[0].dependents = 0;
+        let mut state = crate::fixtures::world(vec![place]);
+        settle_held_contracts(&rules, &mut state, &mut book, 0).unwrap();
+        assert_eq!(state.places[0].buildings[farm].herds[cattle], 1);
+        assert_eq!(state.places[0].buildings[farm].stock[oats], 0);
+        assert_eq!(state.places[0].pops[1].stock[oats], 2);
+        assert!(book.keeper_debts.is_empty());
+    }
+
+    #[test]
+    fn keeper_debt_estate_exhausts_personal_goods_before_more_valuable_building_goods() {
+        let rules = crate::fixtures::rules();
+        let oats = crate::fixtures::good(&rules, "oats");
+        let barley = crate::fixtures::good(&rules, "barley");
+        let mut place = crate::fixtures::place(&rules, 2);
+        place.pops[0].id = 1;
+        place.pops[1].id = 2;
+        place.pops[0].stock[oats] = 1;
+        place.market.enter(u32::try_from(oats).unwrap(), 1_000);
+        place.market.enter(u32::try_from(barley).unwrap(), 10_000);
+        let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
+        crate::swap_tests::own(&mut place, farm, 0, 1);
+        place.buildings[farm].stock[oats] = 9;
+        place.buildings[farm].stock[barley] = 1;
+        let mut book = ContractBook::default();
+        book.add_keeper_debt(2, 1, date(768, 1, 1), 10_000).unwrap();
+        book.capture_estate(&place, 0).unwrap();
+        place.pops[0].workers = 0;
+        place.pops[0].dependents = 0;
+        let mut state = crate::fixtures::world(vec![place]);
+        state.contracts = book.clone();
+        let prices = vec![state.places[0].prices_milli.clone()];
+        pay_keeper_debts(&rules, &mut state, date(768, 2, 1), &prices).unwrap();
+        assert_eq!(
+            state.places[0].pops[0].stock[oats], 1,
+            "payday must not draw the held estate"
+        );
+        assert_eq!(state.places[0].buildings[farm].stock[oats], 9);
+        assert_eq!(state.contracts.keeper_debts.len(), 1);
+        book = state.contracts.clone();
+        settle_held_contracts(&rules, &mut state, &mut book, 0).unwrap();
+        assert!(book.records.is_empty() && book.keeper_debts.is_empty());
+        assert_eq!(state.places[0].pops[0].stock[oats], 0);
+        assert_eq!(state.places[0].buildings[farm].stock[oats], 0);
+        assert_eq!(state.places[0].buildings[farm].stock[barley], 1);
+        assert_eq!(state.places[0].pops[1].stock[oats], 10);
     }
 
     #[test]

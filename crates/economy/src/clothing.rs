@@ -323,10 +323,11 @@ pub(super) fn draw_with_locks(
     let (_, protected) =
         crate::building_supply_protection(rules, view.as_ref().unwrap_or(place), prices)?;
     let target = need.checked_mul(365).ok_or_else(fail)?;
-    for (building_index, owner_shares) in owners.iter().enumerate().take(place.buildings.len()) {
+    for building_index in crate::needs_draw_order(&place.buildings) {
         if holding >= target {
             break;
         }
+        let owner_shares = owners.get(building_index).ok_or_else(fail)?;
         if owner_shares[pop_index] == 0 {
             continue;
         }

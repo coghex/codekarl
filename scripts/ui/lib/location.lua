@@ -235,7 +235,11 @@ end
 
 local function building_label(building)
   local status = building.abandoned and "abandoned " or (building.paused and "paused " or "")
-  return status .. location.building_title(building.kind)
+  local label = status .. location.building_title(building.kind)
+  if building.storage_method then
+    label = label .. " " .. building.levels .. " · " .. building.storage_method:gsub("_", " ")
+  end
+  return label
 end
 
 local function building_icon(kind)
@@ -632,6 +636,11 @@ local function building_card(building, place_id, building_index)
       if line.storage_bar ~= nil then
         draw_bar(result, group, dx + line.storage_bar.x, dy + 30, line.storage_bar.width,
           building.store_used_l, building.store_capacity_l)
+        if building.storage_receipt_limit_ml and building.store_capacity_l > 0 then
+          local x = math.min(line.storage_bar.width - 1, math.floor(
+            line.storage_bar.width * building.storage_receipt_limit_ml / (building.store_capacity_l * 1000)))
+          put_quad(result, group, dx + line.storage_bar.x + x, dy + 29, 1, 5, theme.colour("dim"))
+        end
       end
       for _, entry in ipairs(layout.herds) do
         local herd, hx, hy = entry.herd, dx + entry.x, dy + entry.y

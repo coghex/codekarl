@@ -54,6 +54,22 @@ duration_periods = 12
 allow_open_ended = false
 rate_pm = 10
 
+[[contract_kinds]]
+id = "debt"
+sides = ["creditor", "debtor"]
+offering_side = 0
+timing = "daily"
+seeking_rule = "never"
+term_rule = "principal"
+offering_rule = "credit_and_assets"
+seeker_rule = "receive_initial"
+minimum_credit_pm = 0
+breakable_sides = [false, false]
+forced_end = ["close_out", "close_out"]
+tradable_sides = [false, false]
+allow_open_ended = true
+rate_pm = 0
+
 [[herd_species]]
 animal="cattle"
 head_per_herder=40
@@ -93,6 +109,8 @@ yields=[{good="hides", units=1}]
 
 [footprint_m2]
 storehouse = 200
+barn = 100
+granary = 20
 
 [footprint_m2_per_unit]
 farm = 400
@@ -102,6 +120,8 @@ demesne = 800
 
 [housing_per_level]
 storehouse = 3
+barn = 0
+granary = 0
 
 [housing_milli_per_unit]
 farm = 3400
@@ -115,6 +135,8 @@ monastery = "basic"
 nunnery = "basic"
 demesne = "basic"
 storehouse = "basic"
+barn = "basic"
+granary = "basic"
 
 [shelter_pm]
 pasture = 50
@@ -1635,6 +1657,22 @@ jobs=[{ id="keepers", activity=2, places=2, pop_types=[], wage_weight_pm=1000, m
 land_per_level=0
 penalty_pm=0
 recruit_range_m=0
+
+[[buildings]]
+id="barn"
+jobs=[{ id="keepers", activity=2, places=1, pop_types=[], wage_weight_pm=1000, manager=false }]
+land_per_level=0
+penalty_pm=0
+recruit_range_m=0
+build_methods=[{id="timber_wattle", name="timber and wattle"}, {id="wattle_clay", name="wattle and clay"}, {id="drystone", name="drystone"}]
+
+[[buildings]]
+id="granary"
+jobs=[{ id="keepers", activity=2, places=1, pop_types=[], wage_weight_pm=1000, manager=false }]
+land_per_level=0
+penalty_pm=0
+recruit_range_m=0
+build_methods=[{id="raised_timber", name="raised timber"}, {id="wattle_clay", name="wattle and clay"}, {id="masonry", name="masonry"}]
 
 [seasons]
 hardwood=[250,250,0,0,0,0,0,0,0,0,250,250]

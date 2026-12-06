@@ -303,6 +303,21 @@ end)
 tooltip.define("store", function(args)
   local building = building_view(args)
   if building == nil then return nil end
+  if building.storage_method then
+    local lines = {
+      {string.format("used %.2f / %.2f m³", building.store_used_l / 1000, building.store_capacity_l / 1000)},
+      {string.format("keepers admit up to %.2f m³", building.storage_receipt_limit_ml / 1000000)},
+      {"method ", (building.storage_method:gsub("_", " "))},
+      {"owner type ", building.storage_owner_type},
+    }
+    for _, owner in ipairs(building.storage_owners or {}) do
+      lines[#lines + 1] = {"pop ", number(owner.pop), string.format(" · %.1f%%", owner.share_pm / 10)}
+    end
+    for _, stock in ipairs(building.stock or {}) do
+      lines[#lines + 1] = {term(stock.good), " ", number(stock.amount)}
+    end
+    return lines
+  end
   return {{"used ", limited_number(building.store_used_l, building.store_used_l > building.store_capacity_l),
     " L of ", number(building.store_capacity_l), " L"}}
 end)

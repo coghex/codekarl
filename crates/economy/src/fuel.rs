@@ -443,8 +443,10 @@ pub(super) fn draw_and_burn_with_locks(
     // Survival draws exhaust unassigned stock before assigned stock; comfort uses only unassigned stock.
     for pass in 0..3 {
         let mut assigned_drawn = false;
-        for (building_index, owner_shares) in owners.iter().enumerate().take(place.buildings.len())
-        {
+        for building_index in super::needs_draw_order(&place.buildings) {
+            let Some(owner_shares) = owners.get(building_index) else {
+                continue;
+            };
             if owner_shares[pop_index] == 0 {
                 continue;
             }

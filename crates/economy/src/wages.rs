@@ -66,9 +66,45 @@ pub fn allocate_claims(claims: &[u64], price: u64, units: u64) -> Vec<u64> {
     result
 }
 
+/// Plan a single personal-store payment in goods order, never overpaying.
+/// The caller supplies only stock eligible for payment (after locks and exclusions).
+#[must_use]
+pub fn personal_payment(
+    prices: &[u64],
+    available: &[u64],
+    mut claim: u64,
+) -> Option<(Vec<u64>, u64)> {
+    if prices.len() != available.len() {
+        return None;
+    }
+    let mut units = vec![0; prices.len()];
+    for (index, (&price, &stock)) in prices.iter().zip(available).enumerate() {
+        if price == 0 {
+            continue;
+        }
+        let amount = stock.min(claim / price);
+        units[index] = amount;
+        claim -= amount * price;
+    }
+    Some((units, claim))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::allocate_claims;
+    use super::{allocate_claims, personal_payment};
+
+    #[test]
+    fn personal_payment_uses_goods_order_and_never_overpays() {
+        assert_eq!(
+            personal_payment(&[7, 3, 0], &[1, 4, 9], 15),
+            Some((vec![1, 2, 0], 2))
+        );
+        assert_eq!(
+            personal_payment(&[7, 3], &[0, 4], 15),
+            Some((vec![0, 4], 3))
+        );
+        assert!(personal_payment(&[7], &[], 15).is_none());
+    }
 
     #[test]
     fn whole_units_never_overpay_and_capped_shares_are_redistributed() {

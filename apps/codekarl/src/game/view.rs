@@ -194,6 +194,10 @@ pub(crate) struct BuildingView {
     pub(crate) herds: Vec<HerdView>,
     pub(crate) store_used_ml: u64,
     pub(crate) store_capacity_ml: u64,
+    pub(crate) storage_method: Option<String>,
+    pub(crate) storage_owner_type: Option<String>,
+    pub(crate) storage_receipt_limit_ml: Option<u64>,
+    pub(crate) storage_owners: Vec<(u64, u64)>,
     /// The mean of the building's last twelve monthly wages in thousandths.
     pub(crate) wage: u64,
     /// Twelve calendar-month payday records, newest first.
@@ -802,6 +806,10 @@ fn building_methods(
         .unwrap_or_default()
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "The building view collects the complete display snapshot."
+)]
 fn building_view(
     rules: &Rules,
     building: &BuildingState,
@@ -884,6 +892,20 @@ fn building_view(
         herds,
         store_used_ml: volume_ml(rules, &building.stock),
         store_capacity_ml: building_capacity_ml(rules, building),
+        storage_method: building
+            .storage
+            .as_ref()
+            .map(|storage| storage.method.clone()),
+        storage_owner_type: building
+            .storage
+            .as_ref()
+            .map(|storage| storage.owner_type.clone()),
+        storage_receipt_limit_ml: building.storage.as_ref().map(|_| {
+            ck_economy::receipt_capacity_ml(rules, building)
+                .map(|limit| u64::try_from(limit).unwrap_or(u64::MAX))
+                .unwrap_or_default()
+        }),
+        storage_owners: Vec::new(),
         wage: if building.storehouse_accounts.is_some() {
             building.posted_wage()
         } else {
@@ -968,7 +990,7 @@ fn place_view(
             )
         })
         .collect();
-    let buildings: Vec<BuildingView> = place
+    let mut buildings: Vec<BuildingView> = place
         .buildings
         .iter()
         .enumerate()
@@ -985,6 +1007,29 @@ fn place_view(
             )
         })
         .collect();
+    if place
+        .buildings
+        .iter()
+        .any(|building| building.storage.is_some())
+    {
+        let mut ownership = place.clone();
+        for (index, building) in buildings.iter_mut().enumerate() {
+            if building.storage_method.is_some()
+                && let Ok(shares) = ck_economy::resolve_owner_shares(&mut ownership, index)
+            {
+                building.storage_owners = shares
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(|(pop, share)| {
+                        (share > 0).then_some((
+                            u64::try_from(pop).unwrap_or(u64::MAX).saturating_add(1),
+                            share,
+                        ))
+                    })
+                    .collect();
+            }
+        }
+    }
     let workers = place
         .pops
         .iter()
@@ -1313,6 +1358,7 @@ mod tests {
             }],
             buildings: vec![
                 BuildingState {
+                    storage: None,
                     hire_carries: BTreeMap::new(),
                     records_version: 0,
                     planned_move: None,
@@ -1354,6 +1400,7 @@ mod tests {
                     paid_years: vec![0; 12],
                 },
                 BuildingState {
+                    storage: None,
                     hire_carries: BTreeMap::new(),
                     records_version: 0,
                     planned_move: None,
@@ -1554,6 +1601,29 @@ mod tests {
             )
             .paused
         );
+    }
+
+    #[test]
+    fn storage_view_reports_method_and_keeper_limited_room() {
+        let rules = shipped_rules();
+        let mut place = fixture(&rules);
+        let granary = &mut place.buildings[0];
+        granary.kind = "granary".into();
+        granary.levels = 5;
+        granary.storage = Some(ck_economy::StorageIdentity {
+            owner_type: "noble".into(),
+            method: "raised_timber".into(),
+        });
+        granary.employment.fill(Employment::default());
+        assert!(granary.employment[0].add_sex_job("keepers", ck_economy::population::Sex::Man, 1));
+        let view = building_view(&rules, granary, 0, test_date());
+        assert_eq!(view.storage_method.as_deref(), Some("raised_timber"));
+        assert_eq!(view.storage_owner_type.as_deref(), Some("noble"));
+        assert_eq!(view.store_capacity_ml, 250_000_000);
+        assert_eq!(view.storage_receipt_limit_ml, Some(125_000_000));
+        granary.storage.as_mut().unwrap().owner_type = "peasant".into();
+        let place_view = view_for_place(&rules, place);
+        assert_eq!(place_view.buildings[0].storage_owners, [(1, 1_000)]);
     }
 
     #[test]

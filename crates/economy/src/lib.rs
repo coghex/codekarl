@@ -42,6 +42,7 @@ pub mod genetics;
 pub mod good_categories;
 pub mod good_market;
 mod herd;
+pub mod keeper_debt;
 mod land_claims;
 pub mod lifecycle;
 mod opening;
@@ -522,6 +523,9 @@ pub struct HerdCapacity {
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct BuildingType {
+    /// Named construction methods; materials and founding are separate work.
+    #[serde(default)]
+    pub build_methods: Vec<BuildMethod>,
     /// Positions for a building without production methods.
     #[serde(default)]
     pub jobs: Vec<ProductionJob>,
@@ -552,6 +556,16 @@ pub struct BuildingType {
     /// Ordered methods; their order resolves equal estimates.
     #[serde(default)]
     pub methods: Vec<Method>,
+}
+
+/// A named method for constructing a building.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct BuildMethod {
+    /// Stable method key.
+    pub id: String,
+    /// Display name.
+    pub name: String,
 }
 
 /// Decision windows for production method switching.
@@ -1290,7 +1304,7 @@ impl Rules {
                     "entry is missing".to_owned(),
                 ));
             };
-            if *capacity == 0 {
+            if *capacity == 0 && !matches!(building.id.as_str(), "barn" | "granary") {
                 return Err(refuse(
                     format!("{key}.{}", building.id),
                     "must be positive".to_owned(),
@@ -1554,10 +1568,13 @@ impl Rules {
             }
         }
         for (index, building) in self.buildings.iter().enumerate() {
+            let storage_building = matches!(building.id.as_str(), "barn" | "granary");
             if building.id.is_empty()
                 || building.penalty_pm > 1000
                 || building.labour_share_pm >= 500
-                || (building.methods.is_empty() && building.id != "storehouse")
+                || (building.methods.is_empty() && building.id != "storehouse" && !storage_building)
+                || (storage_building
+                    && (building.build_methods.is_empty() || !building.methods.is_empty()))
             {
                 return Err(refuse(
                     format!("buildings[{index}]"),
@@ -1569,6 +1586,21 @@ impl Rules {
                 &format!("buildings[{}].methods", building.id),
                 building.methods.iter().map(|item| item.id.as_str()),
             )?;
+            unique_ids(
+                file,
+                &format!("buildings[{}].build_methods", building.id),
+                building.build_methods.iter().map(|item| item.id.as_str()),
+            )?;
+            if building
+                .build_methods
+                .iter()
+                .any(|method| method.id.is_empty() || method.name.is_empty())
+            {
+                return Err(refuse(
+                    format!("buildings[{index}].build_methods"),
+                    "build methods need an id and name".to_owned(),
+                ));
+            }
             for job in building
                 .jobs
                 .iter()
@@ -1586,7 +1618,9 @@ impl Rules {
                         .sex_target
                         .as_ref()
                         .is_some_and(|s| u32::from(s.women) + u32::from(s.men) != 1000)
-                    || (job.pop_types.is_empty() && building.id != "storehouse")
+                    || (job.pop_types.is_empty()
+                        && building.id != "storehouse"
+                        && !storage_building)
                     || job
                         .pop_types
                         .iter()
@@ -2182,6 +2216,23 @@ pub struct StartOverride {
     pub labourers: Option<u64>,
     /// Override building levels: farm, monastery, storehouse.
     pub levels: Option<[u32; 3]>,
+    /// Independently authored pop-owned storage buildings at this place.
+    #[serde(default)]
+    pub storage: Vec<StorageStart>,
+}
+
+/// A scenario's manually placed barn or granary.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct StorageStart {
+    /// `barn` or `granary`.
+    pub kind: String,
+    /// Number of standing levels.
+    pub levels: u32,
+    /// Original owner type: noble, religious or peasant.
+    pub owner_type: String,
+    /// Authored build method for this building.
+    pub method: String,
 }
 
 /// The noble house a place starts with: its noble pop and the lord's demesne (CK-359).
@@ -2295,6 +2346,22 @@ impl ScenarioEconomy {
                         file: file.to_owned(),
                         entry: format!("places.{id}.peasant_cultures_pm"),
                         problem: "culture shares must be positive and sum to 1000".to_owned(),
+                    });
+                }
+            }
+            for (index, storage) in place.storage.iter().enumerate() {
+                if storage.levels == 0
+                    || !matches!(
+                        storage.owner_type.as_str(),
+                        "noble" | "religious" | "peasant"
+                    )
+                    || !matches!(storage.kind.as_str(), "barn" | "granary")
+                    || storage.method.is_empty()
+                {
+                    return Err(DataError {
+                        file: file.to_owned(),
+                        entry: format!("places.{id}.storage.{index}"),
+                        problem: "invalid storage kind, levels, owner type or method".to_owned(),
                     });
                 }
             }
@@ -3322,6 +3389,7 @@ fn starting_state_with_payday(
                 }
             }
             *slot = Some(BuildingState {
+                storage: None,
                 hire_carries: BTreeMap::new(),
                 records_version: 0,
                 planned_move: None,
@@ -3427,6 +3495,7 @@ fn starting_state_with_payday(
             let kinds = storehouse_kinds(rules, &production, store_levels);
             let accounts = empty_storehouse_accounts(rules, pops.len());
             buildings.push(BuildingState {
+                storage: None,
                 hire_carries: BTreeMap::new(),
                 records_version: 0,
                 planned_move: None,
@@ -3460,6 +3529,15 @@ fn starting_state_with_payday(
                 paid_years: vec![0; WAGE_HISTORY_MONTHS],
                 herd_grazing_sums: Vec::new(),
             });
+        }
+        for (index, authored) in override_.storage.iter().enumerate() {
+            buildings.push(opening_storage(
+                rules,
+                &pops,
+                authored,
+                &location.id,
+                index,
+            )?);
         }
         fill_starting_employment(rules, &mut pops, &mut buildings);
         let mut annual_food = vec![0_u64; pops.len()];
@@ -4867,6 +4945,7 @@ pub fn validate_level_records(
                 continue;
             };
             let name = format!("place {} building {}", place.id, building.kind);
+            validate_storage_identity(definition, building, &name)?;
             if building.employment.len() != place.pops.len() {
                 return Err(format!("{name}: employment dimensions do not match pops"));
             }
@@ -4951,6 +5030,28 @@ pub fn validate_level_records(
         }
     }
     Ok(())
+}
+
+fn validate_storage_identity(
+    definition: &BuildingType,
+    building: &BuildingState,
+    name: &str,
+) -> Result<(), String> {
+    match (&building.storage, building.kind.as_str()) {
+        (Some(storage), "barn" | "granary")
+            if matches!(
+                storage.owner_type.as_str(),
+                "noble" | "religious" | "peasant"
+            ) && definition
+                .build_methods
+                .iter()
+                .any(|method| method.id == storage.method) =>
+        {
+            Ok(())
+        }
+        (None, kind) if kind != "barn" && kind != "granary" => Ok(()),
+        _ => Err(format!("{name}: invalid storage identity")),
+    }
 }
 
 fn check_recipe_state(
@@ -7697,11 +7798,91 @@ fn starting_vacancies(
     Ok(report)
 }
 
+fn opening_storage(
+    rules: &Rules,
+    pops: &[PopState],
+    authored: &StorageStart,
+    place: &str,
+    index: usize,
+) -> Result<BuildingState, DataError> {
+    let entry = format!("places.{place}.storage.{index}");
+    let definition = rules
+        .buildings
+        .iter()
+        .find(|item| item.id == authored.kind)
+        .ok_or_else(|| missing_data(entry.clone(), "storage building kind is missing"))?;
+    if !definition
+        .build_methods
+        .iter()
+        .any(|method| method.id == authored.method)
+    {
+        return Err(missing_data(entry, "unknown storage build method"));
+    }
+    let owner = match authored.owner_type.as_str() {
+        "religious" => "clergy",
+        "noble" => "noble",
+        "peasant" => "peasant",
+        _ => return Err(missing_data(entry, "unknown storage owner type")),
+    };
+    if authored.kind == "granary"
+        && !pops
+            .iter()
+            .any(|pop| pop.kind == owner && (pop.workers > 0 || pop.dependents > 0))
+    {
+        return Err(missing_data(entry, "granary has no pop of its owner type"));
+    }
+    Ok(BuildingState {
+        storage: Some(StorageIdentity {
+            owner_type: authored.owner_type.clone(),
+            method: authored.method.clone(),
+        }),
+        hire_carries: BTreeMap::new(),
+        records_version: 0,
+        planned_move: None,
+        paused_owners: BTreeMap::new(),
+        heir: None,
+        abandoned: false,
+        kind: authored.kind.clone(),
+        levels: authored.levels,
+        units: 0,
+        method_levels: vec![authored.levels],
+        level_records: Vec::new(),
+        herds: Vec::new(),
+        employment: vec![Employment::default(); pops.len()],
+        stock: vec![0; rules.goods.len()],
+        storehouse_accounts: None,
+        production_carries: Vec::new(),
+        method_suitability: Vec::new(),
+        herd_birth_carries: Vec::new(),
+        herd_death_carries: Vec::new(),
+        recipe_state: RecipeState::default(),
+        herd_product_carries: Vec::new(),
+        herd_grazing_sums: Vec::new(),
+        wage_offers: BTreeMap::new(),
+        wage_arrears: BTreeMap::new(),
+        wage_current: BTreeMap::new(),
+        fee_pending: vec![0; rules.goods.len()],
+        last_made: Vec::new(),
+        fee_carries: Vec::new(),
+        wage_history: vec![0; 12],
+        paid_history: vec![0; WAGE_HISTORY_MONTHS],
+        paid_years: vec![0; WAGE_HISTORY_MONTHS],
+    })
+}
+
 fn opening_eligible(
     pops: &[PopState],
     buildings: &mut [BuildingState],
     turn: &OpeningTurn,
 ) -> Vec<usize> {
+    if buildings[turn.building].storage.is_some() {
+        return resolve_owner_shares_for(pops, buildings, turn.building)
+            .expect("valid storage ownership")
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, share)| (share > 0).then_some(index))
+            .collect();
+    }
     if buildings[turn.building].kind == "storehouse" {
         let mut eligible = vec![false; pops.len()];
         for prior in 0..turn.building {
@@ -8717,6 +8898,8 @@ impl Canonical for RecipeState {
 /// A building in the initial economy state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BuildingState {
+    /// Original ownership type and build method for a barn or granary.
+    pub storage: Option<StorageIdentity>,
     /// Saved target-sex hiring carries by job.
     pub hire_carries: BTreeMap<String, population::HireCarry>,
     /// Version of the ordered level records, incremented whenever their identities can change.
@@ -8782,6 +8965,29 @@ pub struct BuildingState {
     pub paid_history: Vec<u64>,
     /// Year of the payday that last wrote each calendar-month slot, zero while seeded.
     pub paid_years: Vec<u16>,
+}
+
+/// Saved identity of a pop-owned storage building.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StorageIdentity {
+    /// Original owner type, retained through inheritance.
+    pub owner_type: String,
+    /// The selected authored build method.
+    pub method: String,
+}
+
+impl Canonical for StorageIdentity {
+    fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
+        self.owner_type.encode(out)?;
+        self.method.encode(out)
+    }
+
+    fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
+        Ok(Self {
+            owner_type: String::decode(input)?,
+            method: String::decode(input)?,
+        })
+    }
 }
 
 /// A source record as identified when the building decided to move.
@@ -8872,7 +9078,12 @@ pub fn building_job_pools(
             .iter()
             .try_fold(0_u64, |sum, level| sum.checked_add(u64::from(*level)))
             .ok_or_else(|| missing_data("employment.jobs".to_owned(), "levels overflow"))?;
-        vec![(&definition.jobs, total)]
+        let count = if definition.id == "granary" {
+            total.div_ceil(4)
+        } else {
+            total
+        };
+        vec![(&definition.jobs, count)]
     } else {
         definition
             .methods
@@ -9271,6 +9482,9 @@ fn standing_places(rules: &Rules, building: &BuildingState) -> Result<u128, Data
 /// # Errors
 /// Returns an error for an invalid building definition or overflowing capacity.
 pub fn store_capacity_ml(rules: &Rules, building: &BuildingState) -> Result<u128, DataError> {
+    if matches!(building.kind.as_str(), "barn" | "granary") {
+        return Ok(u128::from(building.levels) * 50_000_000);
+    }
     let per_place = match building.kind.as_str() {
         "farm" => 100_000,
         "monastery" | "nunnery" | "demesne" => 1_170_000,
@@ -9279,6 +9493,30 @@ pub fn store_capacity_ml(rules: &Rules, building: &BuildingState) -> Result<u128
     standing_places(rules, building)?
         .checked_mul(per_place)
         .ok_or_else(|| missing_data("storage.capacity".to_owned(), "building capacity overflow"))
+}
+
+/// The capacity open to new receipts, which depends on storage keepers.
+///
+/// # Errors
+/// Returns an error if the capacity or the keeper count overflows.
+pub fn receipt_capacity_ml(rules: &Rules, building: &BuildingState) -> Result<u128, DataError> {
+    let capacity = store_capacity_ml(rules, building)?;
+    let places = match building.kind.as_str() {
+        "barn" => u64::from(building.levels),
+        "granary" => u64::from(building.levels).div_ceil(4),
+        _ => return Ok(capacity),
+    };
+    if places == 0 {
+        return Ok(0);
+    }
+    let keepers = building
+        .employment
+        .iter()
+        .try_fold(0_u64, |sum, entry| {
+            sum.checked_add(entry.jobs.get("keepers").copied().unwrap_or(0))
+        })
+        .ok_or_else(|| missing_data("storage.keepers".into(), "keeper count overflow"))?;
+    Ok(capacity * u128::from(keepers.min(places)) / u128::from(places))
 }
 
 fn building_good_cap(
@@ -9290,6 +9528,36 @@ fn building_good_cap(
         .goods
         .get(good_index)
         .ok_or_else(|| missing_data("storage.good".to_owned(), "good index is outside rules"))?;
+    if matches!(building.kind.as_str(), "barn" | "granary") {
+        if good.stacked_outside
+            || rules
+                .herd_species
+                .iter()
+                .any(|species| species.animal == good.id)
+        {
+            return Ok(0);
+        }
+        if building.kind == "granary" {
+            let mut category = Some(good.category.as_str());
+            let mut is_grain = false;
+            for _ in 0..=rules.categories.len() {
+                let Some(id) = category else { break };
+                if id == "grain" {
+                    is_grain = true;
+                    break;
+                }
+                category = rules
+                    .categories
+                    .iter()
+                    .find(|node| node.id == id)
+                    .and_then(|node| node.parent.as_deref());
+            }
+            if !is_grain {
+                return Ok(0);
+            }
+        }
+        return Ok(u64::MAX);
+    }
     let days = match building.kind.as_str() {
         "farm" => 60_u128,
         "monastery" | "nunnery" | "demesne" => 730,
@@ -9448,7 +9716,7 @@ fn receive_building(
             "stock dimensions do not match goods",
         ));
     }
-    let capacity = store_capacity_ml(rules, building)?;
+    let capacity = receipt_capacity_ml(rules, building)?;
     let cap = building_good_cap(rules, building, good_index)?;
     let accepted = room_by_cap_and_volume(
         rules,
@@ -9671,9 +9939,27 @@ fn route_pop_surplus(
     route_pop_surplus_excluding(rules, pops, buildings, giver, good, remaining, None, &[])
 }
 
+fn needs_draw_order(buildings: &[BuildingState]) -> Vec<usize> {
+    let mut order = (0..buildings.len()).collect::<Vec<_>>();
+    order.sort_by_key(|&index| {
+        let building = &buildings[index];
+        let tier = match building.kind.as_str() {
+            "barn" if building.storage.is_some() => 1,
+            "granary" if building.storage.is_some() => 2,
+            _ => 0,
+        };
+        (tier, index)
+    });
+    order
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "Liquidation carries its excluded debtor and owners through every surplus route."
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The full surplus route keeps ownership and overflow ordering together."
 )]
 fn route_pop_surplus_excluding(
     rules: &Rules,
@@ -9709,6 +9995,9 @@ fn route_pop_surplus_excluding(
         let mut caps = Vec::new();
         for (index, building) in buildings.iter().enumerate() {
             if Some(index) == excluded_building {
+                continue;
+            }
+            if building.storage.is_some() {
                 continue;
             }
             let weight = if church {
@@ -9754,6 +10043,29 @@ fn route_pop_surplus_excluding(
                 receive_building(rules, building, good, share)?
             };
             remaining -= share - left;
+        }
+        if !church && owns && remaining > 0 {
+            let mut storage = buildings
+                .iter()
+                .enumerate()
+                .filter_map(|(index, building)| {
+                    if Some(index) == excluded_building
+                        || building.storage.is_none()
+                        || owner_shares[index][giver] == 0
+                    {
+                        return None;
+                    }
+                    let tier = u8::from(building.kind != "granary");
+                    Some((tier, std::cmp::Reverse(owner_shares[index][giver]), index))
+                })
+                .collect::<Vec<_>>();
+            storage.sort_unstable();
+            for (_, _, index) in storage {
+                remaining = receive_building(rules, &mut buildings[index], good, remaining)?;
+                if remaining == 0 {
+                    break;
+                }
+            }
         }
     }
     if remaining == 0 {
@@ -12209,6 +12521,77 @@ fn finish_pop_consumption(
 /// not fit where they were sent (a store the receiver had no room in, or the building's overhead), by building and good.
 type PendingOverflow = Vec<(usize, usize, Vec<(Option<usize>, u64)>)>;
 
+/// Keeper wages owed by each owner pop to each keeper pop, in thousandths of value.
+/// A pop's own share of its keeper earnings is omitted.
+///
+/// # Errors
+/// Rejects inconsistent ownership or employment dimensions and overflowing amounts.
+pub fn storage_keeper_claims(
+    rules: &Rules,
+    building: &BuildingState,
+    owners: &[u64],
+    away: &[u64],
+    days: u64,
+) -> Result<Vec<Vec<u64>>, DataError> {
+    if building.storage.is_none()
+        || owners.len() != building.employment.len()
+        || (!away.is_empty() && away.len() != owners.len())
+    {
+        return Err(missing_data(
+            "wages.storage".into(),
+            "invalid keeper claim dimensions",
+        ));
+    }
+    let mut claims = vec![vec![0; owners.len()]; owners.len()];
+    if owners.iter().all(|share| *share == 0) {
+        return Ok(claims);
+    }
+    if owners
+        .iter()
+        .try_fold(0_u64, |sum, share| sum.checked_add(*share))
+        != Some(1000)
+    {
+        return Err(missing_data(
+            "wages.storage".into(),
+            "owner shares do not total 1000",
+        ));
+    }
+    let definition = rules
+        .buildings
+        .iter()
+        .find(|item| item.id == building.kind)
+        .ok_or_else(|| missing_data("wages.storage".into(), "missing storage definition"))?;
+    let pools = building_job_pools(definition, &[building.levels])?;
+    for (keeper, employment) in building.employment.iter().enumerate() {
+        let staffed = staffed_job_days(
+            &pools,
+            employment,
+            days,
+            away.get(keeper).copied().unwrap_or(0),
+        )?;
+        let jobs = pools
+            .iter()
+            .zip(staffed)
+            .map(|(pool, staffed)| {
+                (
+                    building.wage_offers.get(&pool.job.id).copied().unwrap_or(0),
+                    staffed,
+                )
+            })
+            .collect::<Vec<_>>();
+        let earned = wages::monthly_earnings(&jobs, days)
+            .ok_or_else(|| missing_data("wages.storage".into(), "invalid keeper earnings"))?;
+        let shares = largest_remainder(earned, owners)
+            .map_err(|error| missing_data("wages.storage".into(), error))?;
+        for (owner, amount) in shares.into_iter().enumerate() {
+            if owner != keeper {
+                claims[owner][keeper] = amount;
+            }
+        }
+    }
+    Ok(claims)
+}
+
 fn record_food_receipt(
     rules: &Rules,
     pop: &mut PopState,
@@ -13107,6 +13490,19 @@ fn monthly_production(
     place_hour::prepare_counters(&mut next, date);
     let mut ledger = ProductionLedger::new(rules.goods.len(), rules.herd_species.len());
     let water_seed = next.waters.seed;
+    let opening_prices = next
+        .places
+        .iter()
+        .enumerate()
+        .map(|(index, place)| {
+            switch_inputs
+                .and_then(|(_, prices)| prices.get(index))
+                .unwrap_or(&place.prices_milli)
+                .clone()
+        })
+        .collect::<Vec<_>>();
+    let mut keeper_claims = Vec::new();
+    let mut staged_place_ledgers = Vec::with_capacity(next.places.len());
     for (place_index, place) in next.places.iter_mut().enumerate() {
         place.supply_year = date.year;
         let mut locks = contracts::PlaceEstateLocks::snapshot(place, &next.contracts)
@@ -13166,6 +13562,25 @@ fn monthly_production(
         let mut owner_shares = Vec::with_capacity(place.buildings.len());
         for index in 0..place.buildings.len() {
             owner_shares.push(resolve_owner_shares(place, index)?);
+        }
+        for (index, building) in place.buildings.iter().enumerate() {
+            if building.storage.is_none() {
+                continue;
+            }
+            let claims = storage_keeper_claims(
+                rules,
+                building,
+                &owner_shares[index],
+                &away_by_building[index],
+                month_days,
+            )?;
+            for (owner, recipients) in claims.iter().enumerate() {
+                for (keeper, &amount) in recipients.iter().enumerate() {
+                    if amount > 0 {
+                        keeper_claims.push((place.pops[owner].id, place.pops[keeper].id, amount));
+                    }
+                }
+            }
         }
         let opening_prices = switch_inputs
             .and_then(|(_, prices)| prices.get(place_index))
@@ -13851,6 +14266,42 @@ fn monthly_production(
                 true,
             )?;
         }
+        staged_place_ledgers.push(place_ledger);
+    }
+    let losses_before = next
+        .places
+        .iter()
+        .map(|place| place.counters.current.lost.clone())
+        .collect::<Vec<_>>();
+    if !next.contracts.keeper_debts.is_empty() {
+        contracts::pay_keeper_debts(rules, &mut next, date, &opening_prices)
+            .map_err(|error| missing_data("wages.debt".into(), error))?;
+    }
+    if !keeper_claims.is_empty() {
+        contracts::pay_keeper_wages(rules, &mut next, date, &keeper_claims, &opening_prices)
+            .map_err(|error| missing_data("wages.keeper".into(), error))?;
+    }
+    for (place_index, (place, mut place_ledger)) in
+        next.places.iter_mut().zip(staged_place_ledgers).enumerate()
+    {
+        for (good, (&before, &after)) in losses_before[place_index]
+            .iter()
+            .zip(&place.counters.current.lost)
+            .enumerate()
+        {
+            let lost = after
+                .checked_sub(before)
+                .ok_or_else(|| missing_data("wages.loss".into(), "loss counter went backwards"))?;
+            place_ledger.lost[good] = place_ledger.lost[good]
+                .checked_add(lost)
+                .ok_or_else(|| missing_data("wages.loss".into(), "loss overflow"))?;
+        }
+        let locks = contracts::PlaceEstateLocks::snapshot(place, &next.contracts)
+            .ok_or_else(|| missing_data("production.estate".into(), "invalid estate locks"))?;
+        let quality_pm = quality_by_place
+            .get(&place.id)
+            .copied()
+            .unwrap_or(rules.fertility_reference_pm);
         for building_index in 0..place.buildings.len() {
             liquidate_insolvent_with_locks(
                 rules,
@@ -14820,7 +15271,9 @@ pub fn validate_wage_state(rules: &Rules, state: &EconomyState) -> Result<(), Da
                 .ok_or_else(|| {
                     missing_data("wages.building".into(), "building definition missing")
                 })?;
-            let expected = if def.methods.is_empty() {
+            let expected = if building.storage.is_some() {
+                std::collections::BTreeSet::from(["keepers".to_owned()])
+            } else if def.methods.is_empty() {
                 std::collections::BTreeSet::new()
             } else {
                 building_job_pools(def, &vec![1; def.methods.len()])?
@@ -15154,6 +15607,64 @@ fn retained_paused_owners(
     Ok(None)
 }
 
+fn storage_owner_weights(
+    storage: &StorageIdentity,
+    pops: &[PopState],
+    people: &[u64],
+) -> Result<Vec<u64>, DataError> {
+    let owner = match storage.owner_type.as_str() {
+        "religious" => "clergy",
+        "noble" => "noble",
+        "peasant" => "peasant",
+        _ => {
+            return Err(missing_data(
+                "ownership.storage".into(),
+                "unknown storage owner type",
+            ));
+        }
+    };
+    Ok(pops
+        .iter()
+        .zip(people)
+        .map(|(pop, count)| if pop.kind == owner { *count } else { 0 })
+        .collect())
+}
+
+fn storage_keeper_pool(place: &mut PlaceState, building: usize) -> Result<Vec<bool>, DataError> {
+    if !place.buildings[building].abandoned {
+        return Ok(resolve_owner_shares(place, building)?
+            .into_iter()
+            .map(|share| share > 0)
+            .collect());
+    }
+    let people = place
+        .pops
+        .iter()
+        .map(|pop| {
+            pop.workers
+                .checked_add(pop.dependents)
+                .ok_or_else(|| missing_data("ownership".into(), "population overflow"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let storage = place.buildings[building]
+        .storage
+        .as_ref()
+        .ok_or_else(|| missing_data("ownership.storage".into(), "missing storage identity"))?;
+    let original = storage_owner_weights(storage, &place.pops, &people)?;
+    let has_original = original.iter().any(|&count| count > 0);
+    Ok(original
+        .iter()
+        .zip(people)
+        .map(|(original, people)| {
+            if has_original {
+                *original > 0
+            } else {
+                people > 0
+            }
+        })
+        .collect())
+}
+
 fn resolve_owner_shares_for(
     pops: &[PopState],
     buildings: &mut [BuildingState],
@@ -15195,7 +15706,9 @@ fn resolve_owner_shares_for(
         return Ok(shares);
     }
     let kind = buildings[building_index].kind.clone();
-    let weights = if kind == "storehouse" {
+    let weights = if let Some(storage) = &buildings[building_index].storage {
+        storage_owner_weights(storage, pops, &people)?
+    } else if kind == "storehouse" {
         let mut served = vec![false; people.len()];
         for prior in 0..building_index {
             let prior_shares = resolve_owner_shares_for(pops, buildings, prior)?;
@@ -18191,6 +18704,7 @@ impl Canonical for EconomyState {
             }
             encode_length(place.buildings.len(), out)?;
             for building in &place.buildings {
+                building.storage.encode(out)?;
                 building.records_version.encode(out)?;
                 building.planned_move.encode(out)?;
                 building.heir.encode(out)?;
@@ -18199,7 +18713,9 @@ impl Canonical for EconomyState {
                 building.kind.encode(out)?;
                 let producing = building.storehouse_accounts.is_none();
                 producing.encode(out)?;
-                if producing {
+                if building.storage.is_some() {
+                    building.levels
+                } else if producing {
                     building.units
                 } else {
                     building.levels
@@ -18314,6 +18830,7 @@ impl Canonical for EconomyState {
             let count = input.length()?;
             let mut buildings = Vec::with_capacity(count);
             for _ in 0..count {
+                let storage = Option::<StorageIdentity>::decode(input)?;
                 let records_version = u64::decode(input)?;
                 let planned_move = Option::<PlannedMove>::decode(input)?;
                 let heir = Option::<u32>::decode(input)?;
@@ -18322,15 +18839,25 @@ impl Canonical for EconomyState {
                 let kind = String::decode(input)?;
                 let producing = bool::decode(input)?;
                 let capacity = u32::decode(input)?;
+                let is_storage = storage.is_some();
                 let mut building = BuildingState {
+                    storage,
                     records_version,
                     planned_move,
                     paused_owners,
                     heir,
                     abandoned,
                     kind,
-                    levels: if producing { 0 } else { capacity },
-                    units: if producing { capacity } else { 0 },
+                    levels: if !producing || is_storage {
+                        capacity
+                    } else {
+                        0
+                    },
+                    units: if producing && !is_storage {
+                        capacity
+                    } else {
+                        0
+                    },
                     method_levels: Vec::<u32>::decode(input)?,
                     level_records: decode_level_records(input)?,
                     herds: Vec::<u64>::decode(input)?,
@@ -18369,7 +18896,7 @@ impl Canonical for EconomyState {
                         tag: u8::from(producing),
                     });
                 }
-                if producing {
+                if producing && building.storage.is_none() {
                     building.levels =
                         u32::try_from(building.level_records.len()).map_err(|_| {
                             CanonicalError::TooLong {
@@ -19770,6 +20297,7 @@ pub(crate) mod tests {
             fertility_reference_pm: 550,
             buildings: vec![
                 BuildingType {
+                    build_methods: Vec::new(),
                     look: LookCadence::Quarterly,
                     jobs: Vec::new(),
                     id: "farm".to_owned(),
@@ -19815,6 +20343,7 @@ pub(crate) mod tests {
                     }],
                 },
                 BuildingType {
+                    build_methods: Vec::new(),
                     look: LookCadence::Quarterly,
                     jobs: vec![ProductionJob {
                         activity: 2,
@@ -20390,6 +20919,7 @@ pub(crate) mod tests {
         let mut drawer_account = vec![0; goods];
         drawer_account[food_index] = 1;
         let storehouse = BuildingState {
+            storage: None,
             hire_carries: BTreeMap::new(),
             records_version: 0,
             planned_move: None,
@@ -20427,6 +20957,7 @@ pub(crate) mod tests {
             paid_years: vec![0; WAGE_HISTORY_MONTHS],
         };
         let farm = BuildingState {
+            storage: None,
             hire_carries: BTreeMap::new(),
             records_version: 0,
             planned_move: None,
@@ -20867,6 +21398,7 @@ pub(crate) mod tests {
                 ],
                 buildings: vec![
                     BuildingState {
+                        storage: None,
                         hire_carries: BTreeMap::new(),
                         records_version: 0,
                         planned_move: None,
@@ -20932,6 +21464,7 @@ pub(crate) mod tests {
                         paid_years: vec![0; WAGE_HISTORY_MONTHS],
                     },
                     BuildingState {
+                        storage: None,
                         hire_carries: BTreeMap::new(),
                         records_version: 0,
                         planned_move: None,
@@ -20980,6 +21513,7 @@ pub(crate) mod tests {
                         paid_years: vec![0; WAGE_HISTORY_MONTHS],
                     },
                     BuildingState {
+                        storage: None,
                         hire_carries: BTreeMap::new(),
                         records_version: 0,
                         planned_move: None,
@@ -21449,6 +21983,7 @@ pub(crate) mod tests {
 
         rules.goods[0].pop_limit_milli = 1_000_000;
         let mut farm = BuildingState {
+            storage: None,
             hire_carries: BTreeMap::new(),
             records_version: 0,
             planned_move: None,
@@ -21506,6 +22041,7 @@ pub(crate) mod tests {
         );
 
         let mut storehouse = BuildingState {
+            storage: None,
             hire_carries: BTreeMap::new(),
             records_version: 0,
             planned_move: None,
@@ -21564,6 +22100,7 @@ pub(crate) mod tests {
         definition.methods[0].jobs[0].places = 10;
         rules.buildings.push(definition);
         let mut monastery = BuildingState {
+            storage: None,
             hire_carries: BTreeMap::new(),
             records_version: 0,
             planned_move: None,
@@ -21655,6 +22192,7 @@ pub(crate) mod tests {
         };
         let mut pops = vec![pop("peasant"), pop("labourer")];
         let farm = BuildingState {
+            storage: None,
             hire_carries: BTreeMap::new(),
             records_version: 0,
             planned_move: None,
@@ -21708,6 +22246,7 @@ pub(crate) mod tests {
             paid_years: vec![0; WAGE_HISTORY_MONTHS],
         };
         let storehouse = BuildingState {
+            storage: None,
             hire_carries: BTreeMap::new(),
             records_version: 0,
             planned_move: None,
@@ -22171,6 +22710,7 @@ pub(crate) mod tests {
 
     fn reserve_test_building(workers: u64, food_stock: u64) -> BuildingState {
         BuildingState {
+            storage: None,
             hire_carries: BTreeMap::new(),
             records_version: 0,
             planned_move: None,
@@ -22374,6 +22914,7 @@ pub(crate) mod tests {
             pending_deaths: 0,
         };
         let storehouse = BuildingState {
+            storage: None,
             hire_carries: BTreeMap::new(),
             records_version: 0,
             planned_move: None,
@@ -22417,6 +22958,7 @@ pub(crate) mod tests {
             .methods
             .len();
         let farm = BuildingState {
+            storage: None,
             hire_carries: BTreeMap::new(),
             records_version: 0,
             planned_move: None,
@@ -24694,6 +25236,7 @@ pub(crate) mod tests {
                 }],
                 buildings: vec![
                     BuildingState {
+                        storage: None,
                         hire_carries: BTreeMap::from([(
                             "peasant_labour".into(),
                             population::HireCarry::from_permille(437).unwrap()
@@ -24753,6 +25296,7 @@ pub(crate) mod tests {
                         paid_years: vec![0; WAGE_HISTORY_MONTHS],
                     },
                     BuildingState {
+                        storage: None,
                         hire_carries: BTreeMap::from([(
                             "keepers".into(),
                             population::HireCarry::from_permille(500).unwrap()
@@ -26922,6 +27466,7 @@ pub(crate) mod tests {
         rules.buildings.insert(
             1,
             BuildingType {
+                build_methods: Vec::new(),
                 look: LookCadence::Quarterly,
                 jobs: Vec::new(),
                 id: "monastery".to_owned(),
@@ -28133,6 +28678,105 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn storage_fuel_draw_uses_unassigned_barn_before_assigned_workshop() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let place = &mut state.places[0];
+        place.pops.truncate(1);
+        place.buildings.truncate(1);
+        place.pops[0].workers = 1;
+        place.pops[0].dependents = 0;
+        place.pops[0].stock.fill(0);
+        place.pops[0].employment.truncate(1);
+        place.buildings[0].employment.truncate(1);
+        place.buildings[0].stock.fill(0);
+        let wood = good_at(&rules, "hardwood");
+        place.buildings[0].stock[wood] = 1;
+        let row = StorageStart {
+            kind: "barn".into(),
+            levels: 1,
+            owner_type: "peasant".into(),
+            method: "timber_wattle".into(),
+        };
+        let mut barn = opening_storage(&rules, &place.pops, &row, "fixture", 0).unwrap();
+        barn.stock[wood] = 1;
+        place.buildings.push(barn);
+        let grain = good_at(&rules, "oats");
+        let granary_row = StorageStart {
+            kind: "granary".into(),
+            levels: 1,
+            owner_type: "peasant".into(),
+            method: "raised_timber".into(),
+        };
+        let mut granary = opening_storage(&rules, &place.pops, &granary_row, "fixture", 1).unwrap();
+        granary.stock[grain] = 1;
+        place.buildings.push(granary);
+        place.pops[0]
+            .employment
+            .extend([Employment::default(), Employment::default()]);
+        let prices = rules
+            .goods
+            .iter()
+            .map(|good| good.base_price * 1_000)
+            .collect::<Vec<_>>();
+        let (_, protected) = building_supply_protection(&rules, place, &prices).unwrap();
+        assert_eq!(protected[0][wood], 1);
+        assert_eq!(protected[1][wood], 0);
+        let target = fuel::fuel_year_target(&rules, place, &place.pops[0]).unwrap();
+        place.pops[0].consumption.hearth_milli = u64::try_from(target - 300).unwrap();
+        let mut no_barn_wood = place.clone();
+        no_barn_wood.buildings[1].stock[wood] = 0;
+        let mut ledger = DailyConsumptionLedger {
+            opened: vec![0; rules.goods.len()],
+            ..Default::default()
+        };
+        fuel::draw_and_burn(&rules, place, 0, &prices, &mut ledger).unwrap();
+        assert_eq!(place.buildings[0].stock[wood], 1);
+        assert_eq!(place.buildings[1].stock[wood], 0);
+        fuel::draw_and_burn(&rules, &mut no_barn_wood, 0, &prices, &mut ledger).unwrap();
+        assert_eq!(no_barn_wood.buildings[0].stock[wood], 0);
+        assert_eq!(place.buildings[2].stock[grain], 1);
+        assert_eq!(no_barn_wood.buildings[2].stock[grain], 1);
+    }
+
+    #[test]
+    fn storage_opening_upkeep_grants_no_stock() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let place = &mut state.places[0];
+        let barn = StorageStart {
+            kind: "barn".into(),
+            levels: 1,
+            owner_type: "peasant".into(),
+            method: "timber_wattle".into(),
+        };
+        let granary = StorageStart {
+            kind: "granary".into(),
+            levels: 1,
+            owner_type: "peasant".into(),
+            method: "raised_timber".into(),
+        };
+        place.buildings = vec![
+            opening_storage(&rules, &place.pops, &barn, "fixture", 0).unwrap(),
+            opening_storage(&rules, &place.pops, &granary, "fixture", 1).unwrap(),
+        ];
+        place.prices_milli = rules
+            .goods
+            .iter()
+            .map(|good| good.base_price * 1_000)
+            .collect();
+        supply::seed_opening_upkeep(&rules, place).unwrap();
+        assert!(
+            place
+                .buildings
+                .iter()
+                .all(|building| building.stock.iter().all(|&units| units == 0))
+        );
+    }
+
+    #[test]
     fn fuel_draw_uses_building_order_and_obeys_the_pop_cap() {
         let mut rules = shipped_rules();
         flatten_pasture(&mut rules);
@@ -28182,6 +28826,14 @@ pub(crate) mod tests {
             .fuel_need_milli_day = 1000;
         fuel::draw_and_burn(&rules, place, 0, &prices, &mut ledger).unwrap();
         assert_eq!(place.buildings[0].stock[wood], 2);
+        place.pops[0].stock.fill(0);
+        place.pops[0].consumption.hearth_milli = 0;
+        fuel::draw_and_burn_with_owners(&rules, place, 0, &prices, &mut ledger, &[], &mut [], 0)
+            .unwrap();
+        assert_eq!(
+            place.buildings[0].stock[wood], 2,
+            "no owner rows means no building draw"
+        );
     }
 
     #[test]
@@ -29254,6 +29906,999 @@ pub(crate) mod tests {
         assert_eq!(with_arrears.places[0].pops[1].stock[cow_milk], 0);
         assert_eq!(with_arrears.places[0].buildings[0].stock[cow_milk], 0);
         assert!(!with_arrears.places[0].buildings[0].wage_arrears.is_empty());
+    }
+
+    #[test]
+    fn shipped_scenario_authors_seven_granaries() {
+        use std::collections::BTreeSet;
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/scenarios/ireland-768/economy.toml");
+        let data = ScenarioEconomy::load(path).unwrap();
+        let granaries = data
+            .places
+            .iter()
+            .flat_map(|(place, data)| {
+                data.storage
+                    .iter()
+                    .filter(|row| row.kind == "granary")
+                    .map(move |row| (place.as_str(), row.levels, row.owner_type.as_str()))
+            })
+            .collect::<BTreeSet<_>>();
+        assert_eq!(
+            granaries,
+            BTreeSet::from([
+                ("ailech", 2, "noble"),
+                ("cashel", 1, "noble"),
+                ("rathcroghan", 1, "noble"),
+                ("lyons_hill", 1, "noble"),
+                ("downpatrick", 1, "noble"),
+                ("armagh", 1, "religious"),
+                ("kildare", 1, "religious"),
+            ])
+        );
+    }
+
+    #[test]
+    fn authored_empty_barn_starts_with_an_owner_keeper_and_granary_needs_owner() {
+        let rules = shipped_rules();
+        let mut pops = fixtures::place(&rules, 1).pops;
+        let authored = StorageStart {
+            kind: "barn".into(),
+            levels: 1,
+            owner_type: "peasant".into(),
+            method: "timber_wattle".into(),
+        };
+        let mut buildings = vec![opening_storage(&rules, &pops, &authored, "test", 0).unwrap()];
+        fill_starting_employment(&rules, &mut pops, &mut buildings);
+        assert_eq!(buildings[0].employment[0].jobs.get("keepers"), Some(&1));
+        assert!(buildings[0].stock.iter().all(|stock| *stock == 0));
+        let oats = good_at(&rules, "oats");
+        assert_eq!(
+            route_pop_surplus(&rules, &mut pops, &mut buildings, 0, oats, 2_000).unwrap(),
+            572
+        );
+        assert_eq!(buildings[0].stock[oats], 1_428);
+        let absent = StorageStart {
+            kind: "granary".into(),
+            owner_type: "noble".into(),
+            method: "raised_timber".into(),
+            ..authored
+        };
+        assert_eq!(
+            opening_storage(&rules, &pops, &absent, "test", 3)
+                .unwrap_err()
+                .entry,
+            "places.test.storage.3"
+        );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The same live payday fixture compares shared, indebted, vacant and self-owned barns."
+    )]
+    fn monthly_payday_pays_keeper_shares_from_the_owners_personal_stores() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let place = &mut state.places[0];
+        place.pops.truncate(2);
+        for (index, (pop, people)) in place.pops.iter_mut().zip([30, 10]).enumerate() {
+            pop.id = u64::try_from(index + 1).unwrap();
+            pop.kind = "peasant".into();
+            pop.workers = people;
+            pop.dependents = 0;
+            pop.employment = vec![Employment::default()];
+            pop.stock.fill(0);
+        }
+        place.prices_milli = rules
+            .goods
+            .iter()
+            .map(|good| good.base_price * 1_000)
+            .collect();
+        place.price_drift_carries = vec![0; rules.goods.len()];
+        let oats = good_at(&rules, "oats");
+        place.prices_milli[oats] = 100_000;
+        place.pops[0].stock[oats] = 3;
+        let row = StorageStart {
+            kind: "barn".into(),
+            levels: 2,
+            owner_type: "peasant".into(),
+            method: "timber_wattle".into(),
+        };
+        let mut barn = opening_storage(&rules, &place.pops, &row, "fixture", 0).unwrap();
+        for (pop, employment) in place.pops.iter_mut().zip(&mut barn.employment) {
+            assert!(employment.add_sex_job("keepers", population::Sex::Man, 1));
+            pop.employment[0] = employment.clone();
+        }
+        barn.wage_offers.insert("keepers".into(), 400_000);
+        place.buildings = vec![barn];
+        state
+            .contracts
+            .credit
+            .insert(1, contracts::Credit::new(500).unwrap());
+        state
+            .contracts
+            .credit
+            .insert(2, contracts::Credit::new(500).unwrap());
+        let mut vacant = state.clone();
+        let vacant_place = &mut vacant.places[0];
+        for (pop, employment) in vacant_place
+            .pops
+            .iter_mut()
+            .zip(&mut vacant_place.buildings[0].employment)
+        {
+            *employment = Employment::default();
+            pop.employment[0] = Employment::default();
+        }
+        let mut self_owned = vacant.clone();
+        self_owned.places[0].pops[1].kind = "labourer".into();
+        assert!(self_owned.places[0].buildings[0].employment[0].add_sex_job(
+            "keepers",
+            population::Sex::Man,
+            1
+        ));
+        self_owned.places[0].pops[0].employment[0] =
+            self_owned.places[0].buildings[0].employment[0].clone();
+        let mut with_old_debt = state.clone();
+        with_old_debt.places[0].pops[1].stock[oats] = 1;
+        let old_debt = with_old_debt
+            .contracts
+            .add_keeper_debt(
+                1,
+                2,
+                Date {
+                    year: 768,
+                    month: 1,
+                    day: 1,
+                    hour: 0,
+                },
+                200_000,
+            )
+            .unwrap();
+        let ledger = run_monthly_production(
+            &rules,
+            &mut state,
+            Date {
+                year: 768,
+                month: 2,
+                day: 1,
+                hour: 0,
+            },
+        )
+        .unwrap();
+        assert_eq!(state.places[0].pops[0].stock[oats], 1);
+        assert_eq!(state.places[0].pops[1].stock[oats], 2);
+        assert_eq!(state.places[0].buildings[0].stock[oats], 0);
+        assert!(state.contracts.keeper_debts.is_empty());
+        assert_eq!(ledger.stock_before[oats], ledger.stock_after[oats]);
+        let ledger = run_monthly_production(
+            &rules,
+            &mut with_old_debt,
+            Date {
+                year: 768,
+                month: 2,
+                day: 1,
+                hour: 0,
+            },
+        )
+        .unwrap();
+        assert_eq!(with_old_debt.places[0].pops[0].stock[oats], 2);
+        assert_eq!(with_old_debt.places[0].pops[1].stock[oats], 2);
+        assert_eq!(
+            with_old_debt.contracts.keeper_debts[&old_debt].principal_milli,
+            100_000
+        );
+        assert_eq!(ledger.stock_before[oats], ledger.stock_after[oats]);
+        for fixture in [&mut vacant, &mut self_owned] {
+            run_monthly_production(
+                &rules,
+                fixture,
+                Date {
+                    year: 768,
+                    month: 2,
+                    day: 1,
+                    hour: 0,
+                },
+            )
+            .unwrap();
+            assert_eq!(fixture.places[0].pops[0].stock[oats], 3);
+            assert_eq!(fixture.places[0].pops[1].stock[oats], 0);
+            assert_eq!(fixture.places[0].buildings[0].stock[oats], 0);
+            assert!(fixture.contracts.keeper_debts.is_empty());
+        }
+    }
+
+    #[test]
+    fn later_keeper_hire_earns_the_saved_offer_and_a_departure_earns_nothing() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let place = &mut state.places[0];
+        place.pops.truncate(2);
+        for (index, pop) in place.pops.iter_mut().enumerate() {
+            pop.id = u64::try_from(index + 1).unwrap();
+            pop.kind = if index == 0 { "peasant" } else { "labourer" }.into();
+            pop.workers = 1;
+            pop.dependents = 0;
+            pop.employment = vec![Employment::default()];
+            pop.stock.fill(0);
+        }
+        place.prices_milli = rules
+            .goods
+            .iter()
+            .map(|good| good.base_price * 1_000)
+            .collect();
+        place.price_drift_carries = vec![0; rules.goods.len()];
+        let oats = good_at(&rules, "oats");
+        place.prices_milli[oats] = 100_000;
+        place.market.enter(u32::try_from(oats).unwrap(), 100_000);
+        place.counters = CounterBuckets::for_place(rules.goods.len());
+        place.pops[0].stock[oats] = 4;
+        let row = StorageStart {
+            kind: "barn".into(),
+            levels: 1,
+            owner_type: "peasant".into(),
+            method: "timber_wattle".into(),
+        };
+        let mut barn = opening_storage(&rules, &place.pops, &row, "fixture", 0).unwrap();
+        barn.wage_offers.insert("keepers".into(), 400_000);
+        assert!(barn.employment[1].add_sex_job("keepers", population::Sex::Man, 1));
+        place.pops[1].employment[0] = barn.employment[1].clone();
+        place.buildings = vec![barn];
+        for id in [1, 2] {
+            state
+                .contracts
+                .credit
+                .insert(id, contracts::Credit::new(500).unwrap());
+        }
+        rehydrate_market_prices(&rules, &mut state).unwrap();
+        let mut reloaded = EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
+        rehydrate_market_prices(&rules, &mut reloaded).unwrap();
+        let mut departed = state.clone();
+        departed.places[0].buildings[0].employment[1] = Employment::default();
+        departed.places[0].pops[1].employment[0] = Employment::default();
+        let payday = Date {
+            year: 768,
+            month: 4,
+            day: 1,
+            hour: 0,
+        };
+        run_monthly_production(&rules, &mut state, payday).unwrap();
+        run_monthly_production(&rules, &mut reloaded, payday).unwrap();
+        assert_eq!(state, reloaded);
+        assert_eq!(state.places[0].pops[1].stock[oats], 4);
+        run_monthly_production(&rules, &mut departed, payday).unwrap();
+        assert_eq!(departed.places[0].pops[1].stock[oats], 0);
+        assert_eq!(departed.places[0].pops[0].stock[oats], 4);
+        assert!(departed.contracts.keeper_debts.is_empty());
+    }
+
+    #[test]
+    fn keeper_claims_prorate_each_pop_then_split_and_omit_self_payment() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let state = shipped_production_fixture(&rules);
+        let pops = &state.places[0].pops[..2];
+        let row = StorageStart {
+            kind: "barn".into(),
+            levels: 2,
+            owner_type: "peasant".into(),
+            method: "timber_wattle".into(),
+        };
+        let mut barn = opening_storage(&rules, pops, &row, "fixture", 0).unwrap();
+        assert!(barn.employment[0].add_sex_job("keepers", population::Sex::Man, 1));
+        assert!(barn.employment[1].add_sex_job("keepers", population::Sex::Man, 1));
+        barn.wage_offers.insert("keepers".into(), 40_000);
+        assert_eq!(
+            storage_keeper_claims(&rules, &barn, &[750, 250], &[0, 0], 30).unwrap(),
+            [vec![0, 30_000], vec![10_000, 0]]
+        );
+        assert_eq!(
+            storage_keeper_claims(&rules, &barn, &[750, 250], &[0, 15], 30).unwrap(),
+            [vec![0, 15_000], vec![10_000, 0]]
+        );
+        assert!(storage_keeper_claims(&rules, &barn, &[750, 251], &[], 30).is_err());
+    }
+
+    #[test]
+    fn shipped_keeper_debt_is_forced_open_ended_and_not_tradable() {
+        let rules = shipped_rules();
+        let debt = rules
+            .contract_kinds
+            .iter()
+            .find(|kind| kind.id == "debt")
+            .unwrap();
+        assert_eq!(debt.sides, ["creditor", "debtor"]);
+        assert_eq!(debt.seeking_rule, "never");
+        assert!(debt.active_limits.is_empty() && debt.new_limits.is_empty());
+        assert_eq!(debt.range_m, None);
+        assert_eq!(debt.breakable_sides, [false, false]);
+        assert_eq!(debt.tradable_sides, [false, false]);
+        assert_eq!(debt.duration_periods, None);
+        assert!(debt.allow_open_ended);
+        assert_eq!(debt.rate_pm, 0);
+    }
+
+    #[test]
+    fn shipped_storage_methods_and_keeper_places_are_data() {
+        let rules = shipped_rules();
+        for (id, levels, expected) in [("barn", 5, 5), ("granary", 5, 2), ("granary", 2, 1)] {
+            let building = rules
+                .buildings
+                .iter()
+                .find(|building| building.id == id)
+                .unwrap();
+            assert_eq!(building.build_methods.len(), 3);
+            let pools = building_job_pools(building, &[levels]).unwrap();
+            assert_eq!(pools.len(), 1);
+            assert_eq!(pools[0].job.id, "keepers");
+            assert_eq!(pools[0].places, expected);
+        }
+    }
+
+    #[test]
+    fn storage_footprints_contribute_to_place_land_use() {
+        let rules = shipped_rules();
+        let mut pops = fixtures::place(&rules, 1).pops;
+        pops[0].kind = "noble".into();
+        let barn = StorageStart {
+            kind: "barn".into(),
+            levels: 2,
+            owner_type: "noble".into(),
+            method: "drystone".into(),
+        };
+        let granary = StorageStart {
+            kind: "granary".into(),
+            levels: 5,
+            owner_type: "noble".into(),
+            method: "raised_timber".into(),
+        };
+        let buildings = [
+            opening_storage(&rules, &pops, &barn, "test", 0).unwrap(),
+            opening_storage(&rules, &pops, &granary, "test", 1).unwrap(),
+        ];
+        assert_eq!(building_footprint(&rules, &buildings).unwrap(), 300);
+    }
+
+    #[test]
+    fn storage_original_owners_share_by_people_and_heir_stays_owner() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let state = shipped_production_fixture(&rules);
+        let mut pops = state.places[0].pops[..2].to_vec();
+        for (pop, people) in pops.iter_mut().zip([30, 10]) {
+            pop.kind = "noble".into();
+            pop.workers = people;
+            pop.dependents = 0;
+        }
+        let mut barn = state.places[0].buildings[0].clone();
+        barn.kind = "barn".into();
+        barn.storage = Some(StorageIdentity {
+            owner_type: "noble".into(),
+            method: "drystone".into(),
+        });
+        barn.employment = vec![Employment::default(); 2];
+        let mut buildings = vec![barn];
+        assert_eq!(
+            resolve_owner_shares_for(&pops, &mut buildings, 0).unwrap(),
+            [750, 250]
+        );
+        buildings[0].heir = Some(1);
+        assert_eq!(
+            resolve_owner_shares_for(&pops, &mut buildings, 0).unwrap(),
+            [0, 1000]
+        );
+    }
+
+    #[test]
+    fn loaded_storage_validates_its_owner_type_and_construction_method() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let place = &mut state.places[0];
+        for pop in &mut place.pops {
+            pop.employment = vec![Employment::default()];
+        }
+        let row = StorageStart {
+            kind: "barn".into(),
+            levels: 1,
+            owner_type: "peasant".into(),
+            method: "timber_wattle".into(),
+        };
+        place.buildings = vec![opening_storage(&rules, &place.pops, &row, "fixture", 0).unwrap()];
+        let mut decoded = EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
+        validate_level_records(&rules, &BTreeMap::new(), &decoded).unwrap();
+        decoded.places[0].buildings[0]
+            .storage
+            .as_mut()
+            .unwrap()
+            .method = "masonry".into();
+        assert!(
+            validate_level_records(&rules, &BTreeMap::new(), &decoded)
+                .unwrap_err()
+                .contains("invalid storage identity")
+        );
+        decoded.places[0].buildings[0].storage = None;
+        assert!(validate_level_records(&rules, &BTreeMap::new(), &decoded).is_err());
+    }
+
+    #[test]
+    fn storage_identity_and_standing_levels_survive_a_save() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let storage = &mut state.places[0].buildings[0];
+        storage.kind = "granary".into();
+        storage.storage = Some(StorageIdentity {
+            owner_type: "religious".into(),
+            method: "raised_timber".into(),
+        });
+        storage.levels = 5;
+        storage.units = 0;
+        storage.level_records.clear();
+        let mut bytes = Vec::new();
+        state.encode(&mut bytes).unwrap();
+        let loaded = EconomyState::decode(&mut Reader::new(&bytes)).unwrap();
+        let storage = &loaded.places[0].buildings[0];
+        assert_eq!(storage.levels, 5);
+        assert_eq!(storage.units, 0);
+        assert_eq!(storage.storage.as_ref().unwrap().owner_type, "religious");
+        assert_eq!(storage.storage.as_ref().unwrap().method, "raised_timber");
+    }
+
+    #[test]
+    fn scenario_storage_rows_are_independent_and_name_invalid_entries() {
+        let mut data = tiny_start_data();
+        let placed: StartOverride = toml::from_str(
+            r#"[[storage]]
+kind = "barn"
+levels = 3
+owner_type = "noble"
+method = "drystone"
+[[storage]]
+kind = "granary"
+levels = 2
+owner_type = "religious"
+method = "raised_timber"
+"#,
+        )
+        .unwrap();
+        data.places.insert("fort".into(), placed);
+        data.validate("scenario").unwrap();
+        data.places.get_mut("fort").unwrap().storage[0].levels = 0;
+        assert_eq!(
+            data.validate("scenario").unwrap_err().entry,
+            "places.fort.storage.0"
+        );
+    }
+
+    #[test]
+    fn clothing_draw_uses_working_buildings_before_barns() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let clothing = rules
+            .goods
+            .iter()
+            .position(|good| good.clothing_person_days > 0)
+            .unwrap();
+        for good in &mut rules.goods {
+            good.clothing_person_days = 0;
+        }
+        rules.goods[clothing].clothing_person_days = 1;
+        rules.goods[clothing].volume_ml = 1;
+        rules.goods[clothing].pop_limit_milli = 1_000_000;
+        let mut state = shipped_production_fixture(&rules);
+        let place = &mut state.places[0];
+        place.pops[0].workers = 1;
+        place.pops[0].dependents = 0;
+        place.pops[0].cells = population::Population::default();
+        place.pops[0].cells.men.adults = 1;
+        place.pops[0].stock.fill(0);
+        let mut farm = place.buildings[0].clone();
+        farm.stock.fill(0);
+        farm.stock[clothing] = 100;
+        let row = StorageStart {
+            kind: "barn".into(),
+            levels: 1,
+            owner_type: "peasant".into(),
+            method: "timber_wattle".into(),
+        };
+        let mut barn = opening_storage(&rules, &place.pops, &row, "fixture", 0).unwrap();
+        barn.stock[clothing] = 500;
+        place.buildings = vec![barn, farm];
+        let owners = vec![vec![1000, 0, 0]; 2];
+        let mut allowances = vec![vec![0; rules.goods.len()]; place.pops.len()];
+        clothing::draw(
+            &rules,
+            place,
+            0,
+            &vec![1_000; rules.goods.len()],
+            &owners,
+            &mut allowances,
+        )
+        .unwrap();
+        assert_eq!(place.buildings[1].stock[clothing], 0);
+        assert_eq!(place.buildings[0].stock[clothing], 235);
+    }
+
+    #[test]
+    fn food_draw_uses_barns_before_granary_reserves() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let place = &mut state.places[0];
+        let oats = good_at(&rules, "oats");
+        place.pops[0].stock.fill(0);
+        let mut farm = place.buildings[0].clone();
+        farm.stock.fill(0);
+        farm.stock[oats] = 5;
+        let make_storage = |kind: &str, method: &str, stock| {
+            let row = StorageStart {
+                kind: kind.into(),
+                levels: 1,
+                owner_type: "peasant".into(),
+                method: method.into(),
+            };
+            let mut building = opening_storage(&rules, &place.pops, &row, "fixture", 0).unwrap();
+            building.stock[oats] = stock;
+            building
+        };
+        let granary = make_storage("granary", "raised_timber", 8);
+        let barn = make_storage("barn", "timber_wattle", 7);
+        place.buildings = vec![granary, barn, farm];
+        let owners = vec![vec![1000, 0, 0]; 3];
+        let mut allowances = vec![vec![0; rules.goods.len()]; place.pops.len()];
+        food_energy::draw_kcal(
+            &rules,
+            place,
+            0,
+            &owners,
+            &mut allowances,
+            u128::from(rules.goods[oats].kcal) * 10,
+        )
+        .unwrap();
+        assert_eq!(place.buildings[2].stock[oats], 0);
+        assert_eq!(place.buildings[1].stock[oats], 2);
+        assert_eq!(place.buildings[0].stock[oats], 8);
+    }
+
+    #[test]
+    fn contract_payments_draw_ordinary_buildings_then_barns_then_granaries() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let place = &mut state.places[0];
+        let oats = good_at(&rules, "oats");
+        place.pops[0].stock[oats] = 0;
+        let mut farm = place.buildings[0].clone();
+        farm.stock.fill(0);
+        farm.stock[oats] = 5;
+        let make_storage = |kind: &str, method: &str, stock| {
+            let row = StorageStart {
+                kind: kind.into(),
+                levels: 1,
+                owner_type: "peasant".into(),
+                method: method.into(),
+            };
+            let mut building = opening_storage(&rules, &place.pops, &row, "fixture", 0).unwrap();
+            building.stock[oats] = stock;
+            building
+        };
+        let granary = make_storage("granary", "raised_timber", 8);
+        let barn = make_storage("barn", "timber_wattle", 7);
+        place.buildings = vec![granary, barn, farm];
+        let mut assets = contracts::PlaceAssetStage::snapshot(place).unwrap();
+        assert_eq!(
+            assets.draw_good(place, 0, oats, 10, &BTreeMap::new()),
+            Some(10)
+        );
+        assert_eq!(place.buildings[2].stock[oats], 0);
+        assert_eq!(place.buildings[1].stock[oats], 2);
+        assert_eq!(place.buildings[0].stock[oats], 8);
+    }
+
+    #[test]
+    fn contract_receipts_fill_ordinary_buildings_then_granaries_then_barns() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let place = &mut state.places[0];
+        let oats = good_at(&rules, "oats");
+        let (_, capacity) = pop_store_limits(
+            &rules,
+            place.pops[0].workers + place.pops[0].dependents,
+            oats,
+        )
+        .unwrap();
+        place.pops[0].stock[oats] =
+            u64::try_from(capacity / u128::from(rules.goods[oats].volume_ml)).unwrap();
+        let mut farm = place.buildings[0].clone();
+        farm.stock.fill(0);
+        receive_building(&rules, &mut farm, oats, u64::MAX).unwrap();
+        farm.stock[oats] -= 10;
+        let initial_farm = farm.stock[oats];
+        let make_storage = |kind: &str, method: &str| {
+            let row = StorageStart {
+                kind: kind.into(),
+                levels: 1,
+                owner_type: "peasant".into(),
+                method: method.into(),
+            };
+            let mut building = opening_storage(&rules, &place.pops, &row, "fixture", 0).unwrap();
+            assert!(building.employment[0].add_sex_job("keepers", population::Sex::Man, 1));
+            building
+        };
+        let barn = make_storage("barn", "timber_wattle");
+        let granary = make_storage("granary", "raised_timber");
+        place.buildings = vec![farm, barn, granary];
+        let assets = contracts::PlaceAssetStage::snapshot(place).unwrap();
+        let receipt = assets
+            .receive_good(&rules, place, 0, oats, 2_000, false)
+            .unwrap();
+        assert_eq!((receipt.held, receipt.unplaced), (2_000, 0));
+        assert_eq!(place.buildings[0].stock[oats], initial_farm + 10);
+        assert_eq!(place.buildings[2].stock[oats], 1_428);
+        assert_eq!(place.buildings[1].stock[oats], 562);
+    }
+
+    #[test]
+    fn surplus_fills_owned_buildings_then_granaries_then_barns() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let state = shipped_production_fixture(&rules);
+        let mut pops = state.places[0].pops.clone();
+        let oats = good_at(&rules, "oats");
+        let mut farm = state.places[0].buildings[0].clone();
+        farm.stock.fill(0);
+        receive_building(&rules, &mut farm, oats, u64::MAX).unwrap();
+        assert!(farm.stock[oats] >= 10);
+        farm.stock[oats] -= 10;
+        let original_farm = farm.stock[oats];
+        let make_storage = |kind: &str, method: &str| {
+            let start = StorageStart {
+                kind: kind.into(),
+                levels: 1,
+                owner_type: "peasant".into(),
+                method: method.into(),
+            };
+            let mut building = opening_storage(&rules, &pops, &start, "test", 0).unwrap();
+            assert!(building.employment[0].add_sex_job("keepers", population::Sex::Man, 1));
+            building
+        };
+        let barn = make_storage("barn", "timber_wattle");
+        let granary = make_storage("granary", "raised_timber");
+        let mut buildings = vec![farm, barn, granary];
+        assert_eq!(
+            route_pop_surplus(&rules, &mut pops, &mut buildings, 0, oats, 2_000).unwrap(),
+            0
+        );
+        assert_eq!(buildings[0].stock[oats], original_farm + 10);
+        assert_eq!(buildings[2].stock[oats], 1_428);
+        assert_eq!(buildings[1].stock[oats], 562);
+    }
+
+    #[test]
+    fn abandoned_storage_prefers_a_returning_original_owner() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let place = &mut state.places[0];
+        place.pops.truncate(2);
+        place.pops[1].kind = "noble".into();
+        for pop in &mut place.pops {
+            pop.workers = 1;
+            pop.dependents = 0;
+            pop.cells = population::Population::default();
+            pop.cells.men.adults = 1;
+            pop.employment = vec![Employment::default()];
+        }
+        let row = StorageStart {
+            kind: "barn".into(),
+            levels: 1,
+            owner_type: "noble".into(),
+            method: "timber_wattle".into(),
+        };
+        place.buildings = vec![opening_storage(&rules, &place.pops, &row, "fixture", 0).unwrap()];
+        place.buildings[0].abandoned = true;
+        let named =
+            BTreeMap::from([("fixture".into(), vec![population::Population::default(); 2])]);
+        place_hiring::fill_places(
+            &rules,
+            &mut state,
+            &place_hiring::FillInputs {
+                named: &named,
+                nearby: &BTreeMap::new(),
+                degree_hours: &BTreeMap::new(),
+                placement: None,
+            },
+        )
+        .unwrap();
+        let place = &state.places[0];
+        assert_eq!(place.buildings[0].employment[0].workers, 0);
+        assert_eq!(place.buildings[0].employment[1].workers, 1);
+        assert!(!place.buildings[0].abandoned);
+        assert_eq!(place.buildings[0].heir, None);
+    }
+
+    #[test]
+    fn abandoned_storage_hires_an_heir_who_keeps_it_when_original_type_returns() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let place = &mut state.places[0];
+        place.pops.truncate(1);
+        place.pops[0].workers = 1;
+        place.pops[0].dependents = 0;
+        place.pops[0].cells = population::Population::default();
+        place.pops[0].cells.men.adults = 1;
+        place.pops[0].employment = vec![Employment::default()];
+        let row = StorageStart {
+            kind: "barn".into(),
+            levels: 1,
+            owner_type: "noble".into(),
+            method: "timber_wattle".into(),
+        };
+        place.buildings = vec![opening_storage(&rules, &place.pops, &row, "fixture", 0).unwrap()];
+        place.buildings[0].abandoned = true;
+        let named = BTreeMap::from([("fixture".into(), vec![population::Population::default()])]);
+        place_hiring::fill_places(
+            &rules,
+            &mut state,
+            &place_hiring::FillInputs {
+                named: &named,
+                nearby: &BTreeMap::new(),
+                degree_hours: &BTreeMap::new(),
+                placement: None,
+            },
+        )
+        .unwrap();
+        let mut state = EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
+        let place = &mut state.places[0];
+        assert!(!place.buildings[0].abandoned);
+        assert_eq!(place.buildings[0].heir, Some(0));
+        let mut noble = place.pops[0].clone();
+        noble.kind = "noble".into();
+        noble.employment = vec![Employment::default()];
+        place.pops.push(noble);
+        place.buildings[0].employment.push(Employment::default());
+        assert_eq!(resolve_owner_shares(place, 0).unwrap(), [1000, 0]);
+    }
+
+    #[test]
+    fn monthly_storage_hiring_fills_all_keeper_places_without_intake_cap() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        rules.hire_pm = 1;
+        assert!(hiring_cap(3, rules.hire_pm).unwrap() < 3);
+        let mut state = shipped_production_fixture(&rules);
+        let place = &mut state.places[0];
+        place.pops.truncate(1);
+        let pop = &mut place.pops[0];
+        pop.workers = 3;
+        pop.dependents = 0;
+        pop.cells = population::Population::default();
+        pop.cells.men.adults = 3;
+        pop.employment = vec![Employment::default()];
+        let row = StorageStart {
+            kind: "barn".into(),
+            levels: 3,
+            owner_type: "peasant".into(),
+            method: "timber_wattle".into(),
+        };
+        place.buildings = vec![opening_storage(&rules, &place.pops, &row, "fixture", 0).unwrap()];
+        let named = BTreeMap::from([("fixture".into(), vec![population::Population::default()])]);
+        let empty = BTreeMap::new();
+        place_hiring::fill_places(
+            &rules,
+            &mut state,
+            &place_hiring::FillInputs {
+                named: &named,
+                nearby: &empty,
+                degree_hours: &BTreeMap::new(),
+                placement: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            state.places[0].buildings[0].employment[0]
+                .jobs
+                .get("keepers"),
+            Some(&3)
+        );
+        rules
+            .pop_types
+            .iter_mut()
+            .find(|kind| kind.id == "peasant")
+            .unwrap()
+            .min_wage_pm = 1_000;
+        let place = &mut state.places[0];
+        place.prices_milli.fill(10_000);
+        place.pops[0].consumption.necessities_pm = 1_000;
+        place.pops[0].consumption.food_part_pm = 1_000;
+        assert!(
+            wages::pop_minimum_wage(&rules, &place.prices_milli, &place.pops[0], "peasant")
+                .unwrap()
+                > 0
+        );
+        place.buildings[0].wage_offers.insert("keepers".into(), 0);
+        let mut rival = place.buildings[0].clone();
+        rival.employment = vec![Employment::default()];
+        place.buildings.push(rival);
+        place.pops[0].employment.push(Employment::default());
+        fill_monthly_hiring(&rules, place).unwrap();
+        assert_eq!(
+            place.buildings[0].employment[0].jobs.get("keepers"),
+            Some(&3)
+        );
+        let eligible = [true];
+        let leave = [3];
+        let named = [population::Population::default()];
+        let quitters = place_hiring::quitters(
+            &rules,
+            place,
+            &place_hiring::QuitterInputs {
+                named: &named,
+                destination_building: 1,
+                offer: 50_000,
+                leave: &leave,
+                eligible: &eligible,
+                pass: 1,
+            },
+        )
+        .unwrap();
+        assert!(
+            quitters.is_empty(),
+            "keepers do not leave for a better offer"
+        );
+    }
+
+    #[test]
+    fn storage_keeper_offer_uses_highest_eligible_household_minimum() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let place = &mut state.places[0];
+        place.pops.truncate(2);
+        place.prices_milli = rules
+            .goods
+            .iter()
+            .map(|good| good.base_price * 1_000)
+            .collect();
+        for (pop, food_part) in place.pops.iter_mut().zip([1_000, 500]) {
+            pop.kind = "peasant".into();
+            pop.consumption.food_part_pm = food_part;
+        }
+        let minima = place
+            .pops
+            .iter()
+            .map(|pop| {
+                wages::pop_minimum_wage(&rules, &place.prices_milli, pop, &pop.kind).unwrap()
+            })
+            .collect::<Vec<_>>();
+        assert!(minima[0] > minima[1]);
+        let expected = minima[0];
+        let row = StorageStart {
+            kind: "barn".into(),
+            levels: 1,
+            owner_type: "peasant".into(),
+            method: "timber_wattle".into(),
+        };
+        place.buildings = vec![opening_storage(&rules, &place.pops, &row, "test", 0).unwrap()];
+        switching::commit_wage_offers(&rules, place, None, 1, rules.fertility_reference_pm)
+            .unwrap();
+        assert_eq!(
+            place.buildings[0].wage_offers.get("keepers"),
+            Some(&expected)
+        );
+        place.buildings[0].abandoned = true;
+        for pop in &mut place.pops {
+            pop.workers = 0;
+            pop.dependents = 0;
+        }
+        switching::commit_wage_offers(&rules, place, None, 1, rules.fertility_reference_pm)
+            .unwrap();
+        assert_eq!(place.buildings[0].wage_offers.get("keepers"), Some(&0));
+        let mut restored = EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
+        validate_wage_state(&rules, &restored).unwrap();
+        restored.places[0].buildings[0].wage_offers.clear();
+        assert!(validate_wage_state(&rules, &restored).is_err());
+    }
+
+    #[test]
+    fn surplus_prefers_the_larger_storage_owner_share() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let state = shipped_production_fixture(&rules);
+        let mut pops = state.places[0].pops[..2].to_vec();
+        for (pop, people) in pops.iter_mut().zip([30, 10]) {
+            pop.kind = "peasant".into();
+            pop.workers = people;
+            pop.dependents = 0;
+        }
+        let start = StorageStart {
+            kind: "granary".into(),
+            levels: 1,
+            owner_type: "peasant".into(),
+            method: "raised_timber".into(),
+        };
+        let mut shared = opening_storage(&rules, &pops, &start, "test", 0).unwrap();
+        let mut inherited = opening_storage(&rules, &pops, &start, "test", 1).unwrap();
+        inherited.heir = Some(0);
+        assert!(shared.employment[0].add_sex_job("keepers", population::Sex::Man, 1));
+        assert!(inherited.employment[0].add_sex_job("keepers", population::Sex::Man, 1));
+        let mut buildings = vec![shared, inherited];
+        let oats = good_at(&rules, "oats");
+        assert_eq!(
+            route_pop_surplus(&rules, &mut pops, &mut buildings, 0, oats, 100).unwrap(),
+            0
+        );
+        assert_eq!(buildings[0].stock[oats], 0);
+        assert_eq!(buildings[1].stock[oats], 100);
+    }
+
+    #[test]
+    fn barn_and_granary_receipts_obey_capacity_goods_and_keepers() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let state = shipped_production_fixture(&rules);
+        let mut storage = state.places[0].buildings[0].clone();
+        let oats = good_at(&rules, "oats");
+        let barley = good_at(&rules, "barley");
+        let beef = good_at(&rules, "beef");
+        let hardwood = good_at(&rules, "hardwood");
+        let cattle = good_at(&rules, "cattle");
+        storage.kind = "barn".into();
+        storage.levels = 1;
+        storage.stock.fill(0);
+        storage.employment.fill(Employment::default());
+        assert_eq!(
+            receive_building(&rules, &mut storage, oats, 10).unwrap(),
+            10
+        );
+        assert!(storage.employment[0].add_sex_job("keepers", population::Sex::Man, 1));
+        assert_eq!(store_capacity_ml(&rules, &storage).unwrap(), 50_000_000);
+        assert_eq!(
+            receive_building(&rules, &mut storage, oats, 2_000).unwrap(),
+            572
+        );
+        assert_eq!(storage.stock[oats], 1_428);
+        assert_eq!(
+            receive_building(&rules, &mut storage, hardwood, 1).unwrap(),
+            1
+        );
+        assert_eq!(
+            receive_building(&rules, &mut storage, cattle, 1).unwrap(),
+            1
+        );
+        storage.kind = "granary".into();
+        storage.levels = 2;
+        storage.stock.fill(0);
+        assert_eq!(store_capacity_ml(&rules, &storage).unwrap(), 100_000_000);
+        assert_eq!(
+            receive_building(&rules, &mut storage, oats, 1_000).unwrap(),
+            0
+        );
+        assert_eq!(
+            receive_building(&rules, &mut storage, barley, 2_000).unwrap(),
+            143
+        );
+        storage.employment.fill(Employment::default());
+        assert_eq!(receive_building(&rules, &mut storage, oats, 1).unwrap(), 1);
+        assert_eq!(storage.stock[oats], 1_000);
+        assert!(storage.employment[0].add_sex_job("keepers", population::Sex::Man, 1));
+        storage.levels = 5;
+        storage.stock.fill(0);
+        assert_eq!(store_capacity_ml(&rules, &storage).unwrap(), 250_000_000);
+        assert_eq!(receive_building(&rules, &mut storage, beef, 1).unwrap(), 1);
+        assert_eq!(
+            receive_building(&rules, &mut storage, oats, 1_000).unwrap(),
+            0
+        );
+        assert_eq!(
+            receive_building(&rules, &mut storage, barley, 10_000).unwrap(),
+            7_429
+        );
     }
 
     #[test]
@@ -35433,6 +37078,7 @@ pub(crate) mod tests {
         rules.buildings.insert(
             1,
             BuildingType {
+                build_methods: Vec::new(),
                 look: LookCadence::Quarterly,
                 jobs: Vec::new(),
                 id: "monastery".to_owned(),
@@ -35745,6 +37391,7 @@ pub(crate) mod tests {
                 }],
                 buildings: vec![
                     BuildingState {
+                        storage: None,
                         hire_carries: BTreeMap::new(),
                         records_version: 0,
                         planned_move: None,
@@ -35795,6 +37442,7 @@ pub(crate) mod tests {
                         paid_years: vec![768; WAGE_HISTORY_MONTHS],
                     },
                     BuildingState {
+                        storage: None,
                         hire_carries: BTreeMap::new(),
                         records_version: 0,
                         planned_move: None,
@@ -36263,6 +37911,7 @@ pub(crate) mod tests {
             pending_deaths: 0,
         };
         let farm = BuildingState {
+            storage: None,
             hire_carries: BTreeMap::new(),
             records_version: 0,
             planned_move: None,
@@ -36315,6 +37964,7 @@ pub(crate) mod tests {
             paid_years: vec![0; WAGE_HISTORY_MONTHS],
         };
         let storehouse = BuildingState {
+            storage: None,
             hire_carries: BTreeMap::new(),
             records_version: 0,
             planned_move: None,
@@ -37448,6 +39098,7 @@ pub(crate) mod tests {
             Employment::default(),
         ];
         let storehouse = BuildingState {
+            storage: None,
             hire_carries: BTreeMap::new(),
             records_version: 0,
             planned_move: None,
@@ -37485,6 +39136,7 @@ pub(crate) mod tests {
             paid_years: vec![0; WAGE_HISTORY_MONTHS],
         };
         let farm = BuildingState {
+            storage: None,
             hire_carries: BTreeMap::new(),
             records_version: 0,
             planned_move: None,
@@ -37971,6 +39623,7 @@ pub(crate) mod tests {
                 pending_deaths: 0,
             };
             let building = BuildingState {
+                storage: None,
                 hire_carries: BTreeMap::new(),
                 records_version: 0,
                 planned_move: None,
@@ -38295,6 +39948,7 @@ pub(crate) mod tests {
             pending_deaths: 0,
         };
         let building = BuildingState {
+            storage: None,
             hire_carries: BTreeMap::new(),
             records_version: 0,
             planned_move: None,
@@ -38416,6 +40070,7 @@ pub(crate) mod tests {
             pending_deaths: 0,
         };
         let farm = BuildingState {
+            storage: None,
             hire_carries: BTreeMap::new(),
             records_version: 0,
             planned_move: None,
@@ -38506,6 +40161,7 @@ pub(crate) mod tests {
             .iter()
             .enumerate()
             .map(|(building_index, level)| BuildingState {
+                storage: None,
                 hire_carries: BTreeMap::new(),
                 records_version: 0,
                 planned_move: None,
@@ -40666,6 +42322,7 @@ pub(crate) mod tests {
         rules.leave_pm = 1000;
         rules.hire_pm = 100;
         rules.buildings.push(BuildingType {
+            build_methods: Vec::new(),
             look: LookCadence::Quarterly,
             jobs: vec![
                 ProductionJob {
@@ -40737,6 +42394,7 @@ pub(crate) mod tests {
             pending_deaths: 0,
         };
         let building = BuildingState {
+            storage: None,
             hire_carries: BTreeMap::new(),
             records_version: 0,
             planned_move: None,
@@ -41283,6 +42941,7 @@ pub(crate) mod tests {
             pending_deaths: 0,
         };
         let building = BuildingState {
+            storage: None,
             hire_carries: BTreeMap::new(),
             records_version: 0,
             planned_move: None,

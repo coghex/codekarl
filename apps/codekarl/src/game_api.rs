@@ -1459,6 +1459,10 @@ fn building_methods_table(building: &BuildingView) -> ConfigValue {
     )
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "The Lua building snapshot exposes its related fields together."
+)]
 fn building_table(building: &BuildingView) -> ConfigValue {
     table([
         ("stock", stock_table(&building.stock)),
@@ -1475,6 +1479,38 @@ fn building_table(building: &BuildingView) -> ConfigValue {
             ),
         ),
         ("store_capacity_ml", integer(building.store_capacity_ml)),
+        (
+            "storage_method",
+            building
+                .storage_method
+                .as_deref()
+                .map_or(ConfigValue::Bool(false), text),
+        ),
+        (
+            "storage_owner_type",
+            building
+                .storage_owner_type
+                .as_deref()
+                .map_or(ConfigValue::Bool(false), text),
+        ),
+        (
+            "storage_receipt_limit_ml",
+            building
+                .storage_receipt_limit_ml
+                .map_or(ConfigValue::Bool(false), integer),
+        ),
+        (
+            "storage_owners",
+            ConfigValue::Array(
+                building
+                    .storage_owners
+                    .iter()
+                    .map(|(pop, share)| {
+                        table([("pop", integer(*pop)), ("share_pm", integer(*share))])
+                    })
+                    .collect(),
+            ),
+        ),
         ("kind", text(&building.kind)),
         ("levels", integer(building.levels)),
         ("has_methods", ConfigValue::Bool(building.has_methods)),
@@ -3197,6 +3233,10 @@ mod tests {
                 }],
                 store_used_ml: 1_500,
                 store_capacity_ml: 3_500_000,
+                storage_method: None,
+                storage_owner_type: None,
+                storage_receipt_limit_ml: None,
+                storage_owners: Vec::new(),
                 wage: 0,
                 wages: vec![crate::game::view::WageView {
                     month: 5,
