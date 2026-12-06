@@ -1974,8 +1974,9 @@ fodder), so they are made, stored to their room and the rest overflows by the ex
   311.22 kg, 12.4488 trusses: 12 made and 0.4488 carried. No field hands, no grain and no straw. A method says it in data
   (`weight_byproducts = [{ good, from, ratio_pm }]`); CK-519's daily production converts it later.
 - **Brushwood** is a fixed by-product of land and shore work (`byproducts = { brushwood = N }` on a method), N a year a level whatever the
-  ground or fertility, in the hardwood season (November to February): 3,000 from woodcutting, 270 from the farming methods, 70 from the sea
-  methods, 35 from turf cutting; none from herding or the processors. It is a fuel by the accepted fuel rules, the cheapest per unit of fuel
+  ground or fertility, in the hardwood season (November to February): 3,000 from woodcutting, 270 from the farming methods, 70 of driftwood from
+  shore gathering (the farm, the monastery and the demesne; a water method, so its catch follows brushwood's own draw, paid the month after),
+  35 from turf cutting; none from herding, the fisheries or the processors. It is a fuel by the accepted fuel rules, the cheapest per unit of fuel
   at base prices (8 for a thousand units, peat 8.57, hardwood 10), and keeps its small reserve through the pops' demand for fuel.
 - **The wright's workshop** (`wright`, footprint 100 m² a level, no land, housing or herds): one method, `hewing`, 5 units a level, 4
   `wrights` a level (peasants and labourers, men first, women at most a tenth), 2.5 loads of `hardwood` into 1 beam and 2.5 faggots (the
@@ -1985,7 +1986,7 @@ fodder), so they are made, stored to their room and the rest overflows by the ex
   storage capacity). An authored workshop nobody was hired to at the opening saves an **opening owner**, the place's largest peasant pop (a
   labourer pop with no peasant pop; with neither it is abandoned), its sole owner while it has no wright; the first hire clears it for
   good, the day its pop has no people clears it too (the workshop is then abandoned and keeps its stock), and a later pop in the slot never
-  revives it. The saved building gains the field, so earlier saves are refused by the load identity check.
+  revives it. A pause before the first hire keeps the opening owner as the one ownership state (no retained owners beside it), so the save loads. The saved building gains the field, so earlier saves are refused by the load identity check.
 - **The 768 placement** is ordinary scenario data (`[places.<id>] wright_levels`), written once by the rule: a workshop where the radius
   holds at least four forest cells, of two levels at a settlement of size 3 or more or a size-4 monastery and of one elsewhere (69 places,
   four of them of two levels).
