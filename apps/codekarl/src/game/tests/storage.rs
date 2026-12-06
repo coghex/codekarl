@@ -529,6 +529,7 @@ fn quicksave_then_quickload_continues_to_the_uninterrupted_digest() {
 #[test]
 fn same_build_saves_and_digests_ignore_derived_daily_market_orders() {
     let economy = ck_economy::EconomyState {
+        contracts: ck_economy::contracts::ContractBook::default(),
         culture_goods: std::collections::BTreeMap::new(),
         waters: ck_economy::Waters::default(),
         next_pop_serial: 1,

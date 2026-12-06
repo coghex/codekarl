@@ -234,6 +234,7 @@ pub(super) fn spare(
 }
 
 /// Draw toward a year of clothing when holdings fall below sixty days.
+#[cfg(test)]
 pub(super) fn draw(
     rules: &crate::Rules,
     place: &mut crate::PlaceState,
@@ -241,6 +242,26 @@ pub(super) fn draw(
     prices: &[u64],
     owners: &[Vec<u64>],
     allowances: &mut [Vec<u64>],
+) -> Result<(), crate::DataError> {
+    draw_with_locks(
+        rules,
+        place,
+        pop_index,
+        prices,
+        owners,
+        allowances,
+        &crate::contracts::PlaceEstateLocks::default(),
+    )
+}
+
+pub(super) fn draw_with_locks(
+    rules: &crate::Rules,
+    place: &mut crate::PlaceState,
+    pop_index: usize,
+    prices: &[u64],
+    owners: &[Vec<u64>],
+    allowances: &mut [Vec<u64>],
+    locks: &crate::contracts::PlaceEstateLocks,
 ) -> Result<(), crate::DataError> {
     let fail = || {
         crate::missing_data(
@@ -266,9 +287,25 @@ pub(super) fn draw(
             .cmp(&(u128::from(prices[b]) * u128::from(rules.goods[a].clothing_person_days)))
             .then_with(|| a.cmp(&b))
     });
+    let stock = &place.pops[pop_index].stock;
+    let available = if locks.is_empty() {
+        None
+    } else {
+        Some(
+            stock
+                .iter()
+                .enumerate()
+                .map(|(good, &amount)| {
+                    locks
+                        .personal_available(pop_index, good, amount)
+                        .ok_or_else(fail)
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+        )
+    };
     let mut holding = holding(
         rules,
-        &place.pops[pop_index].stock,
+        available.as_deref().unwrap_or(stock),
         place.pops[pop_index].clothing_state.balance_tenths,
     )?;
     if holding >= need.checked_mul(60).ok_or_else(fail)? {
@@ -290,12 +327,22 @@ pub(super) fn draw(
             let storehouse = place.buildings[building_index]
                 .storehouse_accounts
                 .is_some();
-            let available =
+            let physical =
                 if let Some(accounts) = &place.buildings[building_index].storehouse_accounts {
-                    accounts.communal[i].min(allowances[pop_index][i])
+                    accounts.communal[i]
                 } else {
                     place.buildings[building_index].stock[i]
                 };
+            let mut available = locks
+                .building_available(
+                    building_index,
+                    crate::contracts::Resource::Good(u32::try_from(i).map_err(|_| fail())?),
+                    physical,
+                )
+                .ok_or_else(fail)?;
+            if storehouse {
+                available = available.min(allowances[pop_index][i]);
+            }
             let wanted = (target - holding)
                 .div_ceil(supply)
                 .min(u128::from(available));
@@ -316,11 +363,30 @@ pub(super) fn draw(
     Ok(())
 }
 
+#[cfg(test)]
 pub(super) fn consume(
     rules: &crate::Rules,
     pop: &mut crate::PopState,
     prices: &[u64],
     ledger: &mut crate::DailyConsumptionLedger,
+) -> Result<(), crate::DataError> {
+    consume_with_locks(
+        rules,
+        pop,
+        0,
+        prices,
+        ledger,
+        &crate::contracts::PlaceEstateLocks::default(),
+    )
+}
+
+pub(super) fn consume_with_locks(
+    rules: &crate::Rules,
+    pop: &mut crate::PopState,
+    pop_index: usize,
+    prices: &[u64],
+    ledger: &mut crate::DailyConsumptionLedger,
+    locks: &crate::contracts::PlaceEstateLocks,
 ) -> Result<(), crate::DataError> {
     let fail = || {
         crate::missing_data(
@@ -342,16 +408,27 @@ pub(super) fn consume(
         .collect::<Vec<_>>();
     let mut goods = indices
         .iter()
-        .map(|&i| ClothingGood {
-            units: pop.stock[i],
-            price_milli: prices[i],
-            person_days: rules.goods[i].clothing_person_days,
+        .map(|&i| {
+            Ok(ClothingGood {
+                units: locks
+                    .personal_available(pop_index, i, pop.stock[i])
+                    .ok_or_else(fail)?,
+                price_milli: prices[i],
+                person_days: rules.goods[i].clothing_person_days,
+            })
         })
-        .collect::<Vec<_>>();
+        .collect::<Result<Vec<_>, crate::DataError>>()?;
     let need = daily_need(&pop.cells).ok_or_else(fail)?;
     let (_, opened) = pop.clothing_state.day(need, &mut goods).ok_or_else(fail)?;
     for ((&index, good), opened) in indices.iter().zip(goods).zip(opened) {
-        pop.stock[index] = good.units;
+        let reserved = pop.stock[index]
+            .checked_sub(
+                locks
+                    .personal_available(pop_index, index, pop.stock[index])
+                    .ok_or_else(fail)?,
+            )
+            .ok_or_else(fail)?;
+        pop.stock[index] = good.units.checked_add(reserved).ok_or_else(fail)?;
         ledger.opened[index] = ledger.opened[index].checked_add(opened).ok_or_else(fail)?;
         ledger.record_culture_opening(&pop.culture, index, opened)?;
     }

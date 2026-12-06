@@ -34,7 +34,7 @@ const INHERITED: [&str; 7] = [
 /// Rejects inconsistent state, unavailable genetic rules, or counter overflow without mutation.
 pub fn hour(rules: &Rules, place: &mut PlaceState, named: &[Population]) -> Result<(), DataError> {
     let mut next = place.clone();
-    hour_in_place(rules, &mut next, named)?;
+    hour_in_place(rules, &mut next, named, None)?;
     *place = next;
     Ok(())
 }
@@ -47,6 +47,7 @@ pub(crate) fn hour_in_place(
     rules: &Rules,
     place: &mut PlaceState,
     named: &[Population],
+    mut book: Option<&mut crate::contracts::ContractBook>,
 ) -> Result<(), DataError> {
     if named.len() != place.pops.len() {
         return Err(fail());
@@ -136,20 +137,31 @@ pub(crate) fn hour_in_place(
                 .mother_dies_with_factor(babies, &maternal_factor)
                 .ok_or_else(fail)?
             {
-                crate::place_deaths::remove(
-                    rules,
-                    &mut *next,
-                    index,
-                    census,
-                    Sex::Woman,
-                    stage,
-                    mark_counts.map(|_| {
-                        crate::place_deaths::CausePool::Condition(
-                            "pelvis_mark",
-                            usize::from(marked),
-                        )
-                    }),
-                )?;
+                let fixed = mark_counts.map(|_| {
+                    crate::place_deaths::CausePool::Condition("pelvis_mark", usize::from(marked))
+                });
+                if let Some(book) = book.as_deref_mut() {
+                    crate::place_deaths::remove_with_estates(
+                        rules,
+                        &mut *next,
+                        index,
+                        census,
+                        Sex::Woman,
+                        stage,
+                        fixed,
+                        book,
+                    )?;
+                } else {
+                    crate::place_deaths::remove(
+                        rules,
+                        &mut *next,
+                        index,
+                        census,
+                        Sex::Woman,
+                        stage,
+                        fixed,
+                    )?;
+                }
                 let pop = &mut next.pops[index];
                 if !pop.demography.death("childbirth", Sex::Woman) {
                     return Err(fail());

@@ -1274,7 +1274,10 @@ impl Looker<'_> {
         let forecasts = Forecasts::new(rules, state);
         let home_day = look_taste(rules, state, place)?;
         let home_taste = home_day.as_ref().map(LookTaste::snapshot);
-        let view = swap::trader_view_with_taste(rules, place, pop, home_taste.as_ref())?;
+        let home_locks = crate::contracts::PlaceEstateLocks::snapshot(place, &state.contracts)
+            .ok_or_else(|| missing_data("trade.look".into(), "invalid estate locks"))?;
+        let view =
+            swap::trader_view_with_locks(rules, place, pop, home_taste.as_ref(), &home_locks)?;
         let expected = forecasts.expected.get(&(home, trade::convert(pop)));
         let wants = self.wants(&view, expected);
         if wants.is_empty() {
@@ -1360,8 +1363,10 @@ impl Looker<'_> {
             // What the destination can give and wants today, less what trips under way have spoken for there.
             let destination_day = look_taste(rules, state, other)?;
             let taste = destination_day.as_ref().map(LookTaste::snapshot);
+            let locks = crate::contracts::PlaceEstateLocks::snapshot(other, &state.contracts)
+                .ok_or_else(|| missing_data("trade.look".into(), "invalid estate locks"))?;
             let (dest_want, dest_spare) =
-                swap::place_totals_with_taste(rules, other, taste.as_ref())?;
+                swap::place_totals_with_locks(rules, other, taste.as_ref(), &locks)?;
             let mut cheapest: Option<Worked> = None;
             for shape in &shapes {
                 let party = shape.party(rules);
@@ -1521,9 +1526,17 @@ impl Looker<'_> {
         let place = &self.state.places[home];
         let day = look_taste(self.rules, self.state, place)?;
         let taste = day.as_ref().map(LookTaste::snapshot);
-        let (_, home_offers) = swap::place_totals_with_taste(self.rules, place, taste.as_ref())?;
-        let others_want =
-            swap::market_claims_of_others_with_taste(self.rules, place, pop, taste.as_ref())?;
+        let locks = crate::contracts::PlaceEstateLocks::snapshot(place, &self.state.contracts)
+            .ok_or_else(|| missing_data("trade.look".into(), "invalid estate locks"))?;
+        let (_, home_offers) =
+            swap::place_totals_with_locks(self.rules, place, taste.as_ref(), &locks)?;
+        let others_want = swap::market_claims_of_others_with_locks(
+            self.rules,
+            place,
+            pop,
+            taste.as_ref(),
+            &locks,
+        )?;
         let unmet: Vec<(u128, u64)> = worked
             .plan
             .wanted
@@ -1650,24 +1663,42 @@ impl Looker<'_> {
         let place = &self.state.places[home];
         let day = look_taste(self.rules, self.state, place)?;
         let taste = day.as_ref().map(LookTaste::snapshot);
-        let (_, offered) = swap::place_totals_with_taste(self.rules, place, taste.as_ref())?;
+        let locks = crate::contracts::PlaceEstateLocks::snapshot(place, &self.state.contracts)
+            .ok_or_else(|| missing_data("trade.look".into(), "invalid estate locks"))?;
+        let (_, offered) =
+            swap::place_totals_with_locks(self.rules, place, taste.as_ref(), &locks)?;
         let goods = offered
             .iter()
             .zip(&view.spare)
             .zip(&place.pops[pop].stock)
-            .map(|((offered, own_spare), stock)| {
-                offered
+            .enumerate()
+            .map(|(good, ((offered, own_spare), stock))| {
+                let available = locks.personal_available(pop, good, *stock).ok_or_else(|| {
+                    missing_data("trade.look".into(), "invalid estate stock lock")
+                })?;
+                Ok(offered
                     .saturating_sub(*own_spare)
-                    .saturating_add(u128::from(*stock))
+                    .saturating_add(u128::from(available)))
             })
-            .collect();
+            .collect::<Result<Vec<_>, DataError>>()?;
         let mut animals = vec![0_u64; self.rules.herd_species.len()];
-        for building in &place.buildings {
+        for (index, building) in place.buildings.iter().enumerate() {
             for (species, (above, _)) in crate::herd_levels(self.rules, building)?
                 .into_iter()
                 .enumerate()
             {
-                animals[species] = animals[species].saturating_add(above);
+                let resource = crate::contracts::Resource::Herd(
+                    u32::try_from(species)
+                        .map_err(|_| missing_data("trade.look".into(), "herd index overflow"))?,
+                );
+                let unlocked = locks
+                    .building_available(
+                        index,
+                        resource,
+                        building.herds.get(species).copied().unwrap_or(0),
+                    )
+                    .ok_or_else(|| missing_data("trade.look".into(), "invalid estate herd lock"))?;
+                animals[species] = animals[species].saturating_add(above.min(unlocked));
             }
         }
         Ok(Available { goods, animals })
@@ -2403,8 +2434,11 @@ impl Evaluation<'_, '_> {
             }
         }
         options.sort_unstable();
+        let locks =
+            crate::contracts::PlaceEstateLocks::snapshot(home, &self.looker.state.contracts)
+                .ok_or_else(|| missing_data("trade.wage".into(), "invalid estate locks"))?;
         for (wage, other) in options {
-            if trade::wage_goods(rules, home, self.pop, other, wage)?.is_some() {
+            if trade::wage_goods_with_locks(rules, home, self.pop, other, wage, &locks)?.is_some() {
                 groups.push((trade::convert(other), rest));
                 return Ok(Some((groups, i128::try_from(wage).unwrap_or(i128::MAX))));
             }
@@ -2499,7 +2533,26 @@ impl Evaluation<'_, '_> {
         let prices = &other.prices_milli;
         let day = look_taste(rules, self.looker.state, other)?;
         let taste = day.as_ref().map(LookTaste::snapshot);
-        let mut rows = crate::budget::orders_with_taste(rules, other, prices, taste.as_ref())?.0;
+        let locks =
+            crate::contracts::PlaceEstateLocks::snapshot(other, &self.looker.state.contracts)
+                .ok_or_else(|| missing_data("trade.look".into(), "invalid estate locks"))?;
+        let view = if locks.is_empty() {
+            None
+        } else {
+            Some(
+                locks
+                    .supply_view(other)
+                    .ok_or_else(|| missing_data("trade.look".into(), "invalid estate locks"))?,
+            )
+        };
+        let mut rows = crate::budget::orders_with_views(
+            rules,
+            other,
+            view.as_ref().unwrap_or(other),
+            prices,
+            taste.as_ref(),
+        )?
+        .0;
         let fuels: Vec<_> = rules
             .goods
             .iter()

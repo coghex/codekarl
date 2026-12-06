@@ -253,10 +253,40 @@ pub(super) fn comfort_target(
         .ok_or_else(overflow)
 }
 
+#[cfg(test)]
 pub(super) fn assign_comfort(rules: &Rules, place: &mut PlaceState) -> Result<(), DataError> {
+    assign_comfort_with_locks(rules, place, &crate::contracts::PlaceEstateLocks::default())
+}
+
+pub(super) fn assign_comfort_with_locks(
+    rules: &Rules,
+    place: &mut PlaceState,
+    locks: &crate::contracts::PlaceEstateLocks,
+) -> Result<(), DataError> {
     for index in 0..place.pops.len() {
         let pop = &place.pops[index];
-        let holding = fuel_holding(rules, &pop.stock, pop.consumption.hearth_milli)?;
+        let available = if locks.is_empty() {
+            None
+        } else {
+            Some(
+                pop.stock
+                    .iter()
+                    .enumerate()
+                    .map(|(good, &amount)| {
+                        locks
+                            .personal_available(index, good, amount)
+                            .ok_or_else(|| {
+                                missing_data("fuel.estate".into(), "invalid personal lock")
+                            })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?,
+            )
+        };
+        let holding = fuel_holding(
+            rules,
+            available.as_deref().unwrap_or(&pop.stock),
+            pop.consumption.hearth_milli,
+        )?;
         let survival = fuel_year_target(rules, place, pop)?;
         let comfort = comfort_target(rules, place, pop)?;
         let assigned = u128::from(pop.consumption.comfort_milli)
@@ -299,6 +329,7 @@ pub(super) fn draw_and_burn(
     clippy::too_many_arguments,
     reason = "The daily draw shares ownership, allowances, prices, ledger and weather."
 )]
+#[cfg(test)]
 pub(super) fn draw_and_burn_with_owners(
     rules: &Rules,
     place: &mut PlaceState,
@@ -309,14 +340,59 @@ pub(super) fn draw_and_burn_with_owners(
     allowances: &mut [Vec<u64>],
     degree_hours: u64,
 ) -> Result<(), DataError> {
+    draw_and_burn_with_locks(
+        rules,
+        place,
+        pop_index,
+        prices,
+        ledger,
+        owners,
+        allowances,
+        degree_hours,
+        &crate::contracts::PlaceEstateLocks::default(),
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "The daily draw shares ownership, allowances, locks, prices, ledger and weather."
+)]
+pub(super) fn draw_and_burn_with_locks(
+    rules: &Rules,
+    place: &mut PlaceState,
+    pop_index: usize,
+    prices: &[u64],
+    ledger: &mut DailyConsumptionLedger,
+    owners: &[Vec<u64>],
+    allowances: &mut [Vec<u64>],
+    degree_hours: u64,
+    locks: &crate::contracts::PlaceEstateLocks,
+) -> Result<(), DataError> {
     let need = fuel_daily_need_at(rules, &place.pops[pop_index], degree_hours)?;
     let target = fuel_year_target(rules, place, &place.pops[pop_index])?
         .checked_add(comfort_target(rules, place, &place.pops[pop_index])?)
         .ok_or_else(|| missing_data("fuel.draw".to_owned(), "target overflow"))?;
     let ranking = fuel_ranking(rules, prices, false)?;
+    let stock = &place.pops[pop_index].stock;
+    let available = if locks.is_empty() {
+        None
+    } else {
+        Some(
+            stock
+                .iter()
+                .enumerate()
+                .map(|(good, &amount)| {
+                    locks
+                        .personal_available(pop_index, good, amount)
+                        .ok_or_else(|| missing_data("fuel.estate".into(), "invalid personal lock"))
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+        )
+    };
     let mut holding = fuel_holding(
         rules,
-        &place.pops[pop_index].stock,
+        available.as_deref().unwrap_or(stock),
         place.pops[pop_index].consumption.hearth_milli,
     )?;
     for (building_index, owner_shares) in owners.iter().enumerate().take(place.buildings.len()) {
@@ -334,16 +410,28 @@ pub(super) fn draw_and_burn_with_owners(
             let is_storehouse = place.buildings[building_index]
                 .storehouse_accounts
                 .is_some();
-            let available = if is_storehouse {
+            let physical = if is_storehouse {
                 place.buildings[building_index]
                     .storehouse_accounts
                     .as_ref()
                     .expect("storehouse")
                     .communal[index]
-                    .min(allowances[pop_index][index])
             } else {
                 place.buildings[building_index].stock[index]
             };
+            let mut available = locks
+                .building_available(
+                    building_index,
+                    crate::contracts::Resource::Good(
+                        u32::try_from(index)
+                            .map_err(|_| missing_data("fuel.estate".into(), "good overflow"))?,
+                    ),
+                    physical,
+                )
+                .ok_or_else(|| missing_data("fuel.estate".into(), "invalid building lock"))?;
+            if is_storehouse {
+                available = available.min(allowances[pop_index][index]);
+            }
             let wanted = (target - holding)
                 .div_ceil(supply)
                 .min(u128::from(available));
@@ -360,7 +448,7 @@ pub(super) fn draw_and_burn_with_owners(
             holding += u128::from(moved) * supply;
         }
     }
-    assign_comfort(rules, place)?;
+    assign_comfort_with_locks(rules, place, locks)?;
     let pop = &mut place.pops[pop_index];
     let mut balance = u128::from(pop.consumption.hearth_milli);
     for &index in &ranking {
@@ -368,9 +456,10 @@ pub(super) fn draw_and_burn_with_owners(
             break;
         }
         let supply = rules.goods[index].category_supplied("fuel", 1);
-        let opened = (need - balance)
-            .div_ceil(supply)
-            .min(u128::from(pop.stock[index]));
+        let available = locks
+            .personal_available(pop_index, index, pop.stock[index])
+            .ok_or_else(|| missing_data("fuel.estate".into(), "invalid personal lock"))?;
+        let opened = (need - balance).div_ceil(supply).min(u128::from(available));
         let opened = u64::try_from(opened)
             .map_err(|_| missing_data("fuel.burn".to_owned(), "opened exceeds u64"))?;
         pop.stock[index] -= opened;

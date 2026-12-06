@@ -1326,6 +1326,8 @@ fn yearly_recipe_projection(
                 heads,
                 births: 0,
                 deaths: 0,
+                natural_deaths: 0,
+                cap_deaths: 0,
                 birth_carry: 0,
                 death_carry: 0,
             };
@@ -1488,6 +1490,8 @@ pub(crate) fn yearly_shearing_value(
                 heads,
                 births: 0,
                 deaths: 0,
+                natural_deaths: 0,
+                cap_deaths: 0,
                 birth_carry: 0,
                 death_carry: 0,
             };
@@ -2215,7 +2219,6 @@ impl ForecastTrace {
 /// Settle each method's recipes against one work budget and shared input ledgers.
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
     reason = "Mixed recipes must rank and consume their inputs against one shared method budget."
 )]
 pub(crate) fn settle_all_exact(
@@ -2234,9 +2237,58 @@ pub(crate) fn settle_all_exact(
     slaughter: &mut [u64],
     head_months: &mut [BigRational],
     soft_limits: &[Option<u64>],
+    trace: Option<&mut ForecastTrace>,
+    business_surplus: Option<&mut [u64]>,
+    milk_made: Option<&mut [BigRational]>,
+) -> Result<(), DataError> {
+    settle_all_exact_with_locks(
+        rules,
+        definition,
+        building,
+        pools,
+        staffed,
+        day_scale,
+        month_days,
+        manager_pm,
+        month,
+        prices,
+        output,
+        opened,
+        slaughter,
+        head_months,
+        soft_limits,
+        trace,
+        business_surplus,
+        milk_made,
+        None,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "Mixed recipes rank and consume their inputs against one shared method budget and estate locks."
+)]
+pub(crate) fn settle_all_exact_with_locks(
+    rules: &Rules,
+    definition: &BuildingType,
+    building: &mut BuildingState,
+    pools: &[JobPool],
+    staffed: &[BigRational],
+    day_scale: u64,
+    month_days: u64,
+    manager_pm: u64,
+    month: u8,
+    prices: &[u64],
+    output: &mut [u64],
+    opened: &mut [u64],
+    slaughter: &mut [u64],
+    head_months: &mut [BigRational],
+    soft_limits: &[Option<u64>],
     mut trace: Option<&mut ForecastTrace>,
     mut business_surplus: Option<&mut [u64]>,
     mut milk_made: Option<&mut [BigRational]>,
+    estate: Option<(&crate::contracts::PlaceEstateLocks, usize)>,
 ) -> Result<(), DataError> {
     if day_scale == 0
         || !(1..=12).contains(&month)
@@ -2478,11 +2530,34 @@ pub(crate) fn settle_all_exact(
                             .unwrap_or(0);
                         let pantry = BigRational::from_integer(pantry_whole.into())
                             + fraction_value(building.recipe_state.pantry_fractions.get(id))?;
-                        let available = pantry.clone()
-                            + BigRational::from_integer(
-                                BigInt::from(if pantry_only { 0 } else { building.stock[good] })
-                                    * 1000,
-                            );
+                        let physical = building
+                            .storehouse_accounts
+                            .as_ref()
+                            .map_or(building.stock[good], |accounts| accounts.communal[good]);
+                        let stock = if pantry_only {
+                            0
+                        } else if let Some((locks, building_index)) = estate {
+                            locks
+                                .building_available(
+                                    building_index,
+                                    crate::contracts::Resource::Good(u32::try_from(good).map_err(
+                                        |_| {
+                                            missing_data(
+                                                "recipe.estate".into(),
+                                                "good index overflow",
+                                            )
+                                        },
+                                    )?),
+                                    physical,
+                                )
+                                .ok_or_else(|| {
+                                    missing_data("recipe.estate".into(), "invalid stock lock")
+                                })?
+                        } else {
+                            physical
+                        };
+                        let available =
+                            pantry.clone() + BigRational::from_integer(BigInt::from(stock) * 1000);
                         let milli = (&capacity / work * BigInt::from(1000)).min(available);
                         if milli == zero() {
                             continue;
@@ -2525,10 +2600,14 @@ pub(crate) fn settle_all_exact(
                                 }
                             }
                         }
-                        building.stock[good] =
-                            building.stock[good].checked_sub(units).ok_or_else(|| {
-                                missing_data("recipe.mixed".into(), "stock underflow")
-                            })?;
+                        if building.storehouse_accounts.is_some() {
+                            crate::debit_storehouse(building, None, good, units)?;
+                        } else {
+                            building.stock[good] =
+                                building.stock[good].checked_sub(units).ok_or_else(|| {
+                                    missing_data("recipe.mixed".into(), "stock underflow")
+                                })?;
+                        }
                         opened[good] = opened[good]
                             .checked_add(units)
                             .ok_or_else(|| missing_data("recipe.mixed".into(), "input overflow"))?;
@@ -2581,7 +2660,38 @@ pub(crate) fn settle_all_exact(
                     RecipeInput::Butcher(name) if !pantry_only => {
                         let index = species.expect("butcher species was resolved");
                         let line = herd_standard_level(rules, soft_limits[index].unwrap_or(0));
+                        let physical = building.herds[index];
+                        let locked = if let Some((locks, building_index)) = estate {
+                            physical
+                                .checked_sub(
+                                    locks
+                                        .building_available(
+                                            building_index,
+                                            crate::contracts::Resource::Herd(
+                                                u32::try_from(index).map_err(|_| {
+                                                    missing_data(
+                                                        "recipe.estate".into(),
+                                                        "herd index overflow",
+                                                    )
+                                                })?,
+                                            ),
+                                            physical,
+                                        )
+                                        .ok_or_else(|| {
+                                            missing_data(
+                                                "recipe.estate".into(),
+                                                "invalid herd lock",
+                                            )
+                                        })?,
+                                )
+                                .ok_or_else(|| {
+                                    missing_data("recipe.estate".into(), "invalid herd lock")
+                                })?
+                        } else {
+                            0
+                        };
                         while capacity > zero()
+                            && building.herds[index] > locked
                             && business_surplus.as_ref().map_or_else(
                                 || building.herds[index] > line,
                                 |surplus| surplus[index] > 0,

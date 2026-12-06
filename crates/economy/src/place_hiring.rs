@@ -1209,13 +1209,17 @@ fn commit_hire_inner(
                 let culture = next.places[destination].pops[*source_pop].culture.clone();
                 let religion = next.places[destination].pops[*source_pop].religion.clone();
                 let old_len = next.places[destination].pops.len();
-                let target = crate::ensure_pop(
+                let target = crate::ensure_pop_with_estates(
                     &mut next.places[destination],
                     kind,
                     &culture,
                     &religion,
                     &mut next.next_pop_serial,
+                    &next.contracts,
                 )?;
+                let formed = target == old_len
+                    || (next.places[destination].pops[target].workers == 0
+                        && next.places[destination].pops[target].dependents == 0);
                 while next_named[destination].len() < next.places[destination].pops.len() {
                     next_named[destination].push(Population::default());
                 }
@@ -1238,7 +1242,7 @@ fn commit_hire_inner(
                     &request,
                     next_ledger,
                 )?;
-                if target == old_len {
+                if formed {
                     next_ledger.mark_new_destination(destination, target, input.degree_hours)?;
                 }
                 moved_to = Some(target);

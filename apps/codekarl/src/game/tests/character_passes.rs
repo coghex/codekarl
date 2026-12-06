@@ -71,6 +71,7 @@ fn store_of(characters: Vec<Character>) -> CharacterStore {
 /// every daily step: the injected fault.
 fn economy(broken: bool) -> EconomyState {
     EconomyState {
+        contracts: ck_economy::contracts::ContractBook::default(),
         culture_goods: BTreeMap::new(),
         waters: ck_economy::Waters::default(),
         next_pop_serial: 1,

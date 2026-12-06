@@ -36,7 +36,36 @@ pub fn remove(
     stage: Stage,
     fixed: Option<CausePool<'_>>,
 ) -> Result<(), DataError> {
-    remove_inner(rules, place, pop_index, named, sex, stage, fixed, None)
+    remove_inner(
+        rules, place, pop_index, named, sex, stage, fixed, None, None,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The event and optional saved estate book are passed together."
+)]
+pub(crate) fn remove_with_estates(
+    rules: &Rules,
+    place: &mut PlaceState,
+    pop_index: usize,
+    named: &Population,
+    sex: Sex,
+    stage: Stage,
+    fixed: Option<CausePool<'_>>,
+    book: &mut crate::contracts::ContractBook,
+) -> Result<(), DataError> {
+    remove_inner(
+        rules,
+        place,
+        pop_index,
+        named,
+        sex,
+        stage,
+        fixed,
+        None,
+        Some(book),
+    )
 }
 
 /// Remove an adult selected from a particular job without advancing employment allocation.
@@ -63,6 +92,32 @@ pub fn remove_from_job(
         Stage::Adult,
         None,
         Some(job),
+        None,
+    )
+}
+
+pub(crate) fn remove_from_job_with_estates(
+    rules: &Rules,
+    place: &mut PlaceState,
+    pop_index: usize,
+    named: &Population,
+    sex: Sex,
+    job: &EmploymentChoice,
+    book: &mut crate::contracts::ContractBook,
+) -> Result<(), DataError> {
+    if !matches!(job, EmploymentChoice::Job { .. }) {
+        return Err(fail());
+    }
+    remove_inner(
+        rules,
+        place,
+        pop_index,
+        named,
+        sex,
+        Stage::Adult,
+        None,
+        Some(job),
+        Some(book),
     )
 }
 
@@ -79,9 +134,18 @@ fn remove_inner(
     stage: Stage,
     fixed: Option<CausePool<'_>>,
     fixed_job: Option<&EmploymentChoice>,
+    book: Option<&mut crate::contracts::ContractBook>,
 ) -> Result<(), DataError> {
     let mut next = place.clone();
     let pop = next.pops.get(pop_index).ok_or_else(fail)?;
+    let mut staged_book = if pop.workers.checked_add(pop.dependents) == Some(1) {
+        book.as_deref().cloned()
+    } else {
+        None
+    };
+    if let Some(book) = &mut staged_book {
+        book.capture_estate(&next, pop_index).map_err(|_| fail())?;
+    }
     let home = next
         .trade
         .anonymous_at_home(pop_index, &pop.cells, named)
@@ -158,5 +222,8 @@ fn remove_inner(
     pop.workers = pop.cells.workers();
     pop.dependents = pop.cells.dependents();
     *place = next;
+    if let (Some(book), Some(staged)) = (book, staged_book) {
+        *book = staged;
+    }
     Ok(())
 }

@@ -171,6 +171,7 @@ fn building(id: &str, mut methods: Vec<Method>) -> BuildingType {
 
 fn pop_type(id: &str, fuel_need_milli_day: u64) -> PopType {
     PopType {
+        opening_credit_pm: Some([0, 1000]),
         id: id.to_owned(),
         dependent_pm: 400,
         min_wage_pm: 0,

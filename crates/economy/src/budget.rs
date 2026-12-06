@@ -370,19 +370,30 @@ pub(super) fn orders_with_food(
     orders_with_taste(rules, place, prices, None)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "One snapshot keeps the shared budget and its six destination tiers together."
-)]
+#[cfg(test)]
 pub(super) fn orders_with_taste(
     rules: &Rules,
     place: &PlaceState,
     prices: &[u64],
     taste: Option<&crate::TasteSnapshot<'_>>,
 ) -> Result<(FundedOrders, FoodTargets), DataError> {
+    orders_with_views(rules, place, place, prices, taste)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "One snapshot keeps the shared budget and its six destination tiers together."
+)]
+pub(super) fn orders_with_views(
+    rules: &Rules,
+    place: &PlaceState,
+    supply: &PlaceState,
+    prices: &[u64],
+    taste: Option<&crate::TasteSnapshot<'_>>,
+) -> Result<(FundedOrders, FoodTargets), DataError> {
     let live = live_species(rules);
     let herds = herd_wants(rules, place)?;
-    let building_parts = swap::BuildingParts::new_with(rules, place, prices, 0)?;
+    let building_parts = swap::BuildingParts::new_with(rules, supply, prices, 0)?;
     let mut parts = vec![vec![0_u128; rules.goods.len()]; place.pops.len()];
     for building in &building_parts.spare {
         for (pop, shares) in building.iter().enumerate() {
@@ -417,6 +428,7 @@ pub(super) fn orders_with_taste(
     let mut result = Vec::with_capacity(place.pops.len());
     let mut food_by_pop = Vec::with_capacity(place.pops.len());
     for (pop_index, pop) in place.pops.iter().enumerate() {
+        let supply_pop = supply.pops.get(pop_index).ok_or_else(overflow)?;
         let (food_targets, comfort_targets) = if let Some(snapshot) = taste {
             let culture = snapshot.cultures.get(&pop.culture).ok_or_else(overflow)?;
             (
@@ -438,11 +450,11 @@ pub(super) fn orders_with_taste(
             (live_food_targets(rules, place, pop_index)?, None)
         };
         let heat_target = fuel::fuel_year_target(rules, place, pop)?;
-        let heat = fuel::fuel_holding(rules, &pop.stock, pop.consumption.hearth_milli)?
+        let heat = fuel::fuel_holding(rules, &supply_pop.stock, pop.consumption.hearth_milli)?
             .saturating_sub(u128::from(pop.consumption.comfort_milli));
         let budget = surplus_value_with_targets(
             rules,
-            place,
+            supply,
             pop_index,
             prices,
             &parts[pop_index],
@@ -457,7 +469,7 @@ pub(super) fn orders_with_taste(
             if live[g].is_some() {
                 continue;
             }
-            let held = pop_market_holding(place, pop_index, g)?;
+            let held = pop_market_holding(supply, pop_index, g)?;
             let necessity = food_targets[g];
             let target = if let Some(comfort) = &comfort_targets {
                 necessity.max(comfort[g])
@@ -485,8 +497,11 @@ pub(super) fn orders_with_taste(
         if let Some((_, reference_good)) = clothing_reference {
             let target =
                 u128::from(crate::clothing::daily_need(&pop.cells).ok_or_else(overflow)?) * 365;
-            let held =
-                crate::clothing::holding(rules, &pop.stock, pop.clothing_state.balance_tenths)?;
+            let held = crate::clothing::holding(
+                rules,
+                &supply_pop.stock,
+                pop.clothing_state.balance_tenths,
+            )?;
             let near = mul_div_floor(target, u128::from(rules.clothing_near_pm), 1000)
                 .ok_or_else(overflow)?
                 .saturating_sub(held);

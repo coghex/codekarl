@@ -184,6 +184,8 @@ fn exchange_phases(
         .all(|row| row.iter().all(|neighbour| !neighbour))
     {
         for (index, (place, opening)) in state.places.iter_mut().zip(prices).enumerate() {
+            let locks = crate::contracts::PlaceEstateLocks::snapshot(place, &state.contracts)
+                .ok_or_else(|| missing_data("swap.estate".into(), "invalid estate locks"))?;
             let taste = (!cultures.is_empty()).then(|| crate::TasteSnapshot {
                 cultures,
                 present: &presence[index],
@@ -194,6 +196,7 @@ fn exchange_phases(
                 opening,
                 std::mem::take(&mut visits[index]),
                 taste.as_ref(),
+                locks,
             )?;
         }
         return Ok(());
@@ -210,12 +213,15 @@ fn exchange_phases(
                 cultures,
                 present: &presence[index],
             });
-            PlaceDay::new_with_taste(
+            let locks = crate::contracts::PlaceEstateLocks::snapshot(place, &state.contracts)
+                .ok_or_else(|| missing_data("swap.estate".into(), "invalid estate locks"))?;
+            PlaceDay::new_with_locks(
                 rules,
                 place,
                 opening,
                 std::mem::take(&mut visits[index]),
                 taste.as_ref(),
+                locks,
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -517,10 +523,7 @@ impl Book {
         Self::new_with_taste(rules, place, opening, visits, None)
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "The market snapshot constructs all claimant and visitor orders together."
-    )]
+    #[cfg(test)]
     fn new_with_taste(
         rules: &Rules,
         place: &PlaceState,
@@ -528,8 +531,25 @@ impl Book {
         visits: &[Visit],
         taste: Option<&crate::TasteSnapshot<'_>>,
     ) -> Result<Self, DataError> {
+        Self::new_with_views(rules, place, place, opening, visits, taste, None)
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The physical and spendable views build one consistent market snapshot."
+    )]
+    fn new_with_views(
+        rules: &Rules,
+        place: &PlaceState,
+        supply: &PlaceState,
+        opening: &[u64],
+        visits: &[Visit],
+        taste: Option<&crate::TasteSnapshot<'_>>,
+        locks: Option<&crate::contracts::PlaceEstateLocks>,
+    ) -> Result<Self, DataError> {
         let rows = place.pops.len() + visits.len();
-        let (funded, food_by_pop) = crate::budget::orders_with_taste(rules, place, opening, taste)?;
+        let (funded, food_by_pop) =
+            crate::budget::orders_with_views(rules, place, supply, opening, taste)?;
         let mut book = Self {
             fuel_round: 0,
             pops: place.pops.len(),
@@ -577,7 +597,7 @@ impl Book {
             // The alms rule's count: less than 60 days of food, the store and the account, the pantry left out.
             let mut food = 0_u128;
             for (good_index, good) in rules.goods.iter().enumerate() {
-                let held = pop_market_holding(place, pop_index, good_index)?;
+                let held = pop_market_holding(supply, pop_index, good_index)?;
                 if good.category_supplied("fuel", 1) > 0 {
                     target.push(0);
                     holding.push(held);
@@ -648,7 +668,7 @@ impl Book {
         }
         book.fuel = vec![vec![None; rules.goods.len()]; rows];
         for pop in 0..place.pops.len() {
-            book.refresh_fuel(rules, place, pop)?;
+            book.refresh_fuel(rules, place, pop, locks)?;
         }
         Ok(book)
     }
@@ -658,13 +678,32 @@ impl Book {
         rules: &Rules,
         place: &PlaceState,
         pop_index: usize,
+        locks: Option<&crate::contracts::PlaceEstateLocks>,
     ) -> Result<(), DataError> {
         let pop = &place.pops[pop_index];
+        let available = if let Some(locks) = locks.filter(|locks| !locks.is_empty()) {
+            Some(
+                pop.stock
+                    .iter()
+                    .enumerate()
+                    .map(|(good, &amount)| {
+                        locks
+                            .personal_available(pop_index, good, amount)
+                            .ok_or_else(|| {
+                                missing_data("swap.estate".into(), "invalid personal lock")
+                            })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?,
+            )
+        } else {
+            None
+        };
+        let stock = available.as_deref().unwrap_or(&pop.stock);
         let target = fuel::fuel_year_target(rules, place, pop)?;
-        let holding = fuel::fuel_holding(rules, &pop.stock, pop.consumption.hearth_milli)?;
+        let holding = fuel::fuel_holding(rules, stock, pop.consumption.hearth_milli)?;
         let spare = fuel::fuel_spare(
             rules,
-            &pop.stock,
+            stock,
             pop.consumption.hearth_milli,
             target
                 .checked_add(u128::from(pop.consumption.comfort_milli))
@@ -699,10 +738,10 @@ impl Book {
                 .ok_or_else(|| missing_data("clothing.target".into(), "need overflow"))?,
         ) * 365;
         let clothing_holding =
-            crate::clothing::holding(rules, &pop.stock, pop.clothing_state.balance_tenths)?;
+            crate::clothing::holding(rules, stock, pop.clothing_state.balance_tenths)?;
         let clothing_spare = crate::clothing::spare(
             rules,
-            &pop.stock,
+            stock,
             pop.clothing_state.balance_tenths,
             clothing_target,
             &self.fuel_prices,
@@ -1544,6 +1583,7 @@ struct Trade {
 
 pub(crate) struct Exchange<'a> {
     pub(crate) rules: &'a Rules,
+    pub(crate) estate_locks: Option<&'a crate::contracts::PlaceEstateLocks>,
     /// The place's storehouse, where it has one: a pop's goods given leave its account there after its store.
     pub(crate) house: Option<usize>,
 }
@@ -1849,7 +1889,14 @@ impl Exchange<'_> {
         good_index: usize,
         units: u64,
     ) -> Result<(), DataError> {
-        let from_store = place.pops[pop].stock[good_index].min(units);
+        let stock = place.pops[pop].stock[good_index];
+        let available = self
+            .estate_locks
+            .map_or(Some(stock), |locks| {
+                locks.personal_available(pop, good_index, stock)
+            })
+            .ok_or_else(|| missing_data("swap.estate".into(), "invalid personal lock"))?;
+        let from_store = available.min(units);
         let from_account = units - from_store;
         if from_account > 0 {
             let short = || missing_data("swap.pair".to_owned(), "a pop gives more than it holds");
@@ -1861,7 +1908,13 @@ impl Exchange<'_> {
                 .and_then(|accounts| accounts.pops.get_mut(pop))
                 .and_then(|account| account.get_mut(good_index))
                 .ok_or_else(short)?;
-            if *held < from_account {
+            let available = self
+                .estate_locks
+                .map_or(Some(*held), |locks| {
+                    locks.account_available(house, pop, good_index, *held)
+                })
+                .ok_or_else(|| missing_data("swap.estate".into(), "invalid account lock"))?;
+            if available < from_account {
                 return Err(short());
             }
             *held -= from_account;
@@ -1871,6 +1924,10 @@ impl Exchange<'_> {
         Ok(())
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Each source and its estate lock are debited in one path."
+    )]
     fn pay_source(
         &self,
         place: &mut PlaceState,
@@ -1926,6 +1983,22 @@ impl Exchange<'_> {
                 .herds
                 .get(species)
                 .ok_or_else(|| missing_data("swap.parts".into(), "missing herd"))?;
+            let available = self
+                .estate_locks
+                .map_or(Some(heads), |locks| {
+                    locks.building_available(
+                        source - 1,
+                        crate::contracts::Resource::Herd(u32::try_from(species).ok()?),
+                        heads,
+                    )
+                })
+                .ok_or_else(|| missing_data("swap.estate".into(), "invalid herd lock"))?;
+            if units > available {
+                return Err(missing_data(
+                    "swap.estate".into(),
+                    "held herd cannot be spent",
+                ));
+            }
             if let Some(total) = building.recipe_state.fleece.get_mut(name) {
                 fleece = crate::herd::fleece_share(*total, heads, units)?;
                 *total -= fleece;
@@ -1940,6 +2013,26 @@ impl Exchange<'_> {
             return Ok(0);
         }
         let building = &mut place.buildings[source - 1];
+        let held = building
+            .storehouse_accounts
+            .as_ref()
+            .map_or(building.stock[good], |accounts| accounts.communal[good]);
+        let available = self
+            .estate_locks
+            .map_or(Some(held), |locks| {
+                locks.building_available(
+                    source - 1,
+                    crate::contracts::Resource::Good(u32::try_from(good).ok()?),
+                    held,
+                )
+            })
+            .ok_or_else(|| missing_data("swap.estate".into(), "invalid building lock"))?;
+        if units > available {
+            return Err(missing_data(
+                "swap.estate".into(),
+                "held goods cannot be spent",
+            ));
+        }
         if let Some(accounts) = &mut building.storehouse_accounts {
             accounts.communal[good] = accounts.communal[good]
                 .checked_sub(units)
@@ -2497,6 +2590,7 @@ struct VisitPair {
 
 /// The exchange's opening positions and remaining capacity persist through all of its phases.
 struct PlaceDay {
+    estate_locks: crate::contracts::PlaceEstateLocks,
     order: Vec<usize>,
     book: Book,
     parts: BuildingParts,
@@ -2532,12 +2626,31 @@ impl PlaceDay {
         Self::new_with_taste(rules, place, opening, visitors, None)
     }
 
+    #[cfg(test)]
     fn new_with_taste(
         rules: &Rules,
         place: &PlaceState,
         opening: &[u64],
         visitors: Vec<Visit>,
         taste: Option<&crate::TasteSnapshot<'_>>,
+    ) -> Result<Self, DataError> {
+        Self::new_with_locks(
+            rules,
+            place,
+            opening,
+            visitors,
+            taste,
+            crate::contracts::PlaceEstateLocks::default(),
+        )
+    }
+
+    fn new_with_locks(
+        rules: &Rules,
+        place: &PlaceState,
+        opening: &[u64],
+        visitors: Vec<Visit>,
+        taste: Option<&crate::TasteSnapshot<'_>>,
+        estate_locks: crate::contracts::PlaceEstateLocks,
     ) -> Result<Self, DataError> {
         if place.prices_milli.len() != rules.goods.len() || opening.len() != rules.goods.len() {
             return Err(missing_data(
@@ -2546,10 +2659,29 @@ impl PlaceDay {
             ));
         }
         let capacity = market_capacities(rules, place)?;
-        let book = Book::new_with_taste(rules, place, opening, &visitors, taste)?;
-        let parts = BuildingParts::new_with(rules, place, opening, visitors.len())?;
-        let shares = Shares::new_with(&book, &parts, place, &visitors)?;
+        let view = if estate_locks.is_empty() {
+            None
+        } else {
+            Some(
+                estate_locks
+                    .supply_view(place)
+                    .ok_or_else(|| missing_data("swap.estate".into(), "invalid estate locks"))?,
+            )
+        };
+        let supply = view.as_ref().unwrap_or(place);
+        let book = Book::new_with_views(
+            rules,
+            place,
+            supply,
+            opening,
+            &visitors,
+            taste,
+            Some(&estate_locks),
+        )?;
+        let parts = BuildingParts::new_with(rules, supply, opening, visitors.len())?;
+        let shares = Shares::new_with(&book, &parts, supply, &visitors)?;
         Ok(Self {
+            estate_locks,
             order: want_order_at_prices(rules, &place.prices_milli, opening),
             book,
             parts,
@@ -2824,7 +2956,8 @@ impl PlaceDay {
             || rules.goods[visitor_gives].clothing_person_days > 0
             || rules.goods[visitor_gets].clothing_person_days > 0
         {
-            self.book.refresh_fuel(rules, place, resident)?;
+            self.book
+                .refresh_fuel(rules, place, resident, exchange.estate_locks)?;
         }
         if resident_source > 0 {
             self.parts.spare[resident_source - 1][resident][visitor_gets] -= u128::from(get);
@@ -2873,7 +3006,9 @@ impl PlaceDay {
     /// aboard; then its unsold cargo as far as it fits, the goods worth most for their bulk first; what does not fit is given for
     /// nothing to the pops there that want it and have room, the neediest first, and thrown away only when nobody does (T38).
     fn finish(mut self, rules: &Rules, place: &mut PlaceState) -> Result<Vec<Visit>, DataError> {
+        let locks = self.estate_locks.clone();
         let exchange = Exchange {
+            estate_locks: Some(&locks),
             rules,
             house: place
                 .buildings
@@ -2969,7 +3104,9 @@ impl PlaceDay {
         place: &mut PlaceState,
         second: bool,
     ) -> Result<(), DataError> {
+        let locks = self.estate_locks.clone();
         let exchange = Exchange {
+            estate_locks: Some(&locks),
             rules,
             house: place
                 .buildings
@@ -3152,13 +3289,46 @@ pub(crate) fn place_totals(
     place_totals_with_taste(rules, place, None)
 }
 
+#[cfg(test)]
 pub(crate) fn place_totals_with_taste(
     rules: &Rules,
     place: &PlaceState,
     taste: Option<&crate::TasteSnapshot<'_>>,
 ) -> Result<(Vec<u128>, Vec<u128>), DataError> {
-    let book = Book::new_with_taste(rules, place, &place.prices_milli, &[], taste)?;
-    let parts = BuildingParts::new_with(rules, place, &place.prices_milli, 0)?;
+    place_totals_with_locks(
+        rules,
+        place,
+        taste,
+        &crate::contracts::PlaceEstateLocks::default(),
+    )
+}
+
+pub(crate) fn place_totals_with_locks(
+    rules: &Rules,
+    place: &PlaceState,
+    taste: Option<&crate::TasteSnapshot<'_>>,
+    locks: &crate::contracts::PlaceEstateLocks,
+) -> Result<(Vec<u128>, Vec<u128>), DataError> {
+    let view = if locks.is_empty() {
+        None
+    } else {
+        Some(
+            locks
+                .supply_view(place)
+                .ok_or_else(|| missing_data("swap.estate".into(), "invalid estate locks"))?,
+        )
+    };
+    let supply = view.as_ref().unwrap_or(place);
+    let book = Book::new_with_views(
+        rules,
+        place,
+        supply,
+        &place.prices_milli,
+        &[],
+        taste,
+        Some(locks),
+    )?;
+    let parts = BuildingParts::new_with(rules, supply, &place.prices_milli, 0)?;
     let goods = rules.goods.len();
     let (mut want, mut spare) = (vec![0_u128; goods], vec![0_u128; goods]);
     for pop in 0..place.pops.len() {
@@ -3199,8 +3369,42 @@ pub(crate) fn trader_view_with_taste(
     pop: usize,
     taste: Option<&crate::TasteSnapshot<'_>>,
 ) -> Result<TraderView, DataError> {
-    let book = Book::new_with_taste(rules, place, &place.prices_milli, &[], taste)?;
-    let parts = BuildingParts::new_with(rules, place, &place.prices_milli, 0)?;
+    trader_view_with_locks(
+        rules,
+        place,
+        pop,
+        taste,
+        &crate::contracts::PlaceEstateLocks::default(),
+    )
+}
+
+pub(crate) fn trader_view_with_locks(
+    rules: &Rules,
+    place: &PlaceState,
+    pop: usize,
+    taste: Option<&crate::TasteSnapshot<'_>>,
+    locks: &crate::contracts::PlaceEstateLocks,
+) -> Result<TraderView, DataError> {
+    let view = if locks.is_empty() {
+        None
+    } else {
+        Some(
+            locks
+                .supply_view(place)
+                .ok_or_else(|| missing_data("swap.estate".into(), "invalid estate locks"))?,
+        )
+    };
+    let supply = view.as_ref().unwrap_or(place);
+    let book = Book::new_with_views(
+        rules,
+        place,
+        supply,
+        &place.prices_milli,
+        &[],
+        taste,
+        Some(locks),
+    )?;
+    let parts = BuildingParts::new_with(rules, supply, &place.prices_milli, 0)?;
     let goods = rules.goods.len();
     let (mut deficit, mut target, mut spare) = (
         vec![0_u128; goods],
@@ -3234,13 +3438,48 @@ pub(crate) fn trader_view_with_taste(
 
 /// What the other pops of a place want of each good in its market, on the funded basis the market's own totals use ([`place_totals`]): what
 /// a trader's home market has to give it is what is offered less what these pops claim.
-pub(crate) fn market_claims_of_others_with_taste(
+#[cfg(test)]
+fn market_claims_of_others_with_taste(
     rules: &Rules,
     place: &PlaceState,
     pop: usize,
     taste: Option<&crate::TasteSnapshot<'_>>,
 ) -> Result<Vec<u128>, DataError> {
-    let book = Book::new_with_taste(rules, place, &place.prices_milli, &[], taste)?;
+    market_claims_of_others_with_locks(
+        rules,
+        place,
+        pop,
+        taste,
+        &crate::contracts::PlaceEstateLocks::default(),
+    )
+}
+
+pub(crate) fn market_claims_of_others_with_locks(
+    rules: &Rules,
+    place: &PlaceState,
+    pop: usize,
+    taste: Option<&crate::TasteSnapshot<'_>>,
+    locks: &crate::contracts::PlaceEstateLocks,
+) -> Result<Vec<u128>, DataError> {
+    let view = if locks.is_empty() {
+        None
+    } else {
+        Some(
+            locks
+                .supply_view(place)
+                .ok_or_else(|| missing_data("swap.estate".into(), "invalid estate locks"))?,
+        )
+    };
+    let supply = view.as_ref().unwrap_or(place);
+    let book = Book::new_with_views(
+        rules,
+        place,
+        supply,
+        &place.prices_milli,
+        &[],
+        taste,
+        Some(locks),
+    )?;
     let goods = rules.goods.len();
     let mut claims = vec![0_u128; goods];
     for other in (0..place.pops.len()).filter(|other| *other != pop) {
@@ -3257,11 +3496,12 @@ fn run_place_exchange_with_taste(
     opening: &[u64],
     visitors: Vec<Visit>,
     taste: Option<&crate::TasteSnapshot<'_>>,
+    locks: crate::contracts::PlaceEstateLocks,
 ) -> Result<Vec<Visit>, DataError> {
     if place.pops.len() < 2 && visitors.is_empty() {
         return Ok(visitors);
     }
-    let mut day = PlaceDay::new_with_taste(rules, place, opening, visitors, taste)?;
+    let mut day = PlaceDay::new_with_locks(rules, place, opening, visitors, taste, locks)?;
     day.local_pass(rules, place, false)?;
     day.shares.second_pass(&day.book, &day.parts)?;
     day.local_pass(rules, place, true)?;
@@ -3285,7 +3525,10 @@ fn neighbour_turn(
     partner_index: usize,
     second: bool,
 ) -> Result<(), DataError> {
+    let starter_locks = starter_day.estate_locks.clone();
+    let partner_locks = partner_day.estate_locks.clone();
     let se = Exchange {
+        estate_locks: Some(&starter_locks),
         rules,
         house: starter_place
             .buildings
@@ -3293,6 +3536,7 @@ fn neighbour_turn(
             .position(|b| b.storehouse_accounts.is_some()),
     };
     let pe = Exchange {
+        estate_locks: Some(&partner_locks),
         rules,
         house: partner_place
             .buildings
@@ -3486,12 +3730,18 @@ fn neighbour_turn(
                                 || rules.goods[give_good].clothing_person_days > 0
                                 || rules.goods[get_good].clothing_person_days > 0
                             {
-                                starter_day
-                                    .book
-                                    .refresh_fuel(rules, starter_place, starter)?;
-                                partner_day
-                                    .book
-                                    .refresh_fuel(rules, partner_place, partner)?;
+                                starter_day.book.refresh_fuel(
+                                    rules,
+                                    starter_place,
+                                    starter,
+                                    Some(&starter_locks),
+                                )?;
+                                partner_day.book.refresh_fuel(
+                                    rules,
+                                    partner_place,
+                                    partner,
+                                    Some(&partner_locks),
+                                )?;
                             }
                         }
                     }
@@ -3595,8 +3845,13 @@ impl Turn<'_> {
                             || rules.goods[give_good].clothing_person_days > 0
                             || rules.goods[self.get_good].clothing_person_days > 0
                         {
-                            book.refresh_fuel(rules, place, self.starter)?;
-                            book.refresh_fuel(rules, place, partner)?;
+                            book.refresh_fuel(
+                                rules,
+                                place,
+                                self.starter,
+                                self.exchange.estate_locks,
+                            )?;
+                            book.refresh_fuel(rules, place, partner, self.exchange.estate_locks)?;
                         }
                         if starter_source > 0 {
                             parts.spare[starter_source - 1][self.starter][give_good] -=
@@ -3646,6 +3901,7 @@ mod share_tests {
             given_up: Some(0),
         });
         let exchange = Exchange {
+            estate_locks: None,
             rules: &rules,
             house: None,
         };
@@ -3684,6 +3940,7 @@ mod share_tests {
             destination: crate::budget::Destination::ComfortFuel,
         }]]);
         let exchange = Exchange {
+            estate_locks: None,
             rules: &rules,
             house: None,
         };
@@ -3800,6 +4057,7 @@ mod share_tests {
         let oats = swap_tests::good(&rules, "oats");
         place.pops[0].stock[oats] = u64::MAX / 100_000;
         let exchange = Exchange {
+            estate_locks: None,
             rules: &rules,
             house: None,
         };
@@ -3837,6 +4095,7 @@ mod share_tests {
             place.pops[0].stock[oats] = stock_oats;
             place.pops[0].stock[wood] = held_wood;
             let exchange = Exchange {
+                estate_locks: None,
                 rules: &rules,
                 house: None,
             };
@@ -3895,7 +4154,7 @@ mod share_tests {
             );
             if deficit == 1000 {
                 place.pops[0].stock[peat] = 1;
-                book.refresh_fuel(&rules, &place, 0).unwrap();
+                book.refresh_fuel(&rules, &place, 0, None).unwrap();
                 assert_eq!(
                     (book.position(0, wood).want, book.position(0, peat).want),
                     (0, 1),
@@ -3929,7 +4188,7 @@ mod share_tests {
             (0, 1)
         );
         place.pops[0].stock[peat] = 0;
-        book.refresh_fuel(&rules, &place, 0).unwrap();
+        book.refresh_fuel(&rules, &place, 0, None).unwrap();
         assert_eq!(
             (book.position(0, wood).spare, book.position(0, peat).spare),
             (0, 0)
@@ -4347,6 +4606,7 @@ mod visit_tests {
             }
             assert!(day.book.raw_position(0, fish).want >= 3);
             let exchange = Exchange {
+                estate_locks: None,
                 rules: &rules,
                 house: None,
             };
@@ -4426,6 +4686,7 @@ mod visit_tests {
         .unwrap();
         let capacity_before = day.capacity.clone();
         let exchange = Exchange {
+            estate_locks: None,
             rules: &rules,
             house: None,
         };
@@ -4503,6 +4764,7 @@ mod visit_tests {
                 &rules,
                 &mut place,
                 &Exchange {
+                    estate_locks: None,
                     rules: &rules,
                     house: None,
                 },
@@ -4524,5 +4786,110 @@ mod visit_tests {
                 assert_eq!(day.visitors[0].cargo[barley], 0);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod estate_exchange_tests {
+    use super::*;
+
+    #[test]
+    fn market_orders_exclude_held_stock_without_changing_physical_storage() {
+        let rules = crate::fixtures::rules();
+        let oats = crate::fixtures::good(&rules, "oats");
+        let mut place = crate::fixtures::place(&rules, 1);
+        place.pops[0].id = 42;
+        place.pops[0].stock[oats] = 1_000_000;
+        let mut holds = crate::contracts::ContractBook::default();
+        holds.capture_estate(&place, 0).unwrap();
+        let locks = crate::contracts::PlaceEstateLocks::snapshot(&place, &holds).unwrap();
+        let supply = locks.supply_view(&place).unwrap();
+        let unreserved =
+            crate::daily_market_orders_with_views(&rules, &place, &place, None).unwrap();
+        let reserved =
+            crate::daily_market_orders_with_views(&rules, &place, &supply, None).unwrap();
+        assert!(unreserved.sell_units[oats] > 0);
+        assert_eq!(reserved.sell_units[oats], 0);
+        let (_, unrestricted_offers) = place_totals_with_taste(&rules, &place, None).unwrap();
+        let (_, locked_offers) = place_totals_with_locks(&rules, &place, None, &locks).unwrap();
+        let trader = trader_view_with_locks(&rules, &place, 0, None, &locks).unwrap();
+        assert!(unrestricted_offers[oats] > 0);
+        assert_eq!(locked_offers[oats], 0);
+        assert_eq!(trader.spare[oats], 0);
+        assert_eq!(place.pops[0].stock[oats], 1_000_000);
+    }
+
+    #[test]
+    fn fuel_refresh_excludes_reserved_personal_stock() {
+        let rules = crate::fixtures::rules();
+        let peat = crate::fixtures::good(&rules, "peat");
+        let mut place = crate::fixtures::place(&rules, 1);
+        place.pops[0].id = 42;
+        place.pops[0].stock[peat] = 10;
+        let mut holds = crate::contracts::ContractBook::default();
+        holds.capture_estate(&place, 0).unwrap();
+        place.pops[0].stock[peat] += 3;
+        let locks = crate::contracts::PlaceEstateLocks::snapshot(&place, &holds).unwrap();
+        let supply = locks.supply_view(&place).unwrap();
+        let mut actual = Book::new_with_views(
+            &rules,
+            &place,
+            &supply,
+            &place.prices_milli,
+            &[],
+            None,
+            Some(&locks),
+        )
+        .unwrap();
+        let expected = Book::new(&rules, &supply, &place.prices_milli).unwrap();
+        actual
+            .refresh_fuel(&rules, &place, 0, Some(&locks))
+            .unwrap();
+        assert_eq!(actual.fuel[0], expected.fuel[0]);
+        assert_eq!(place.pops[0].stock[peat], 13);
+    }
+
+    #[test]
+    fn payment_skips_locked_personal_goods_and_uses_only_unlocked_account() {
+        let rules = crate::fixtures::rules();
+        let oats = crate::fixtures::good(&rules, "oats");
+        let mut place = crate::fixtures::place(&rules, 1);
+        place.pops[0].id = 42;
+        place.pops[0].stock[oats] = 4;
+        let house = crate::swap_tests::storehouse(&rules, &mut place);
+        crate::swap_tests::account(&mut place, house, 0, oats, 3);
+        let mut book = crate::contracts::ContractBook::default();
+        book.capture_estate(&place, 0).unwrap();
+        crate::swap_tests::account(&mut place, house, 0, oats, 5);
+        let locks = crate::contracts::PlaceEstateLocks::snapshot(&place, &book).unwrap();
+        let day = PlaceDay::new_with_locks(
+            &rules,
+            &place,
+            &place.prices_milli,
+            Vec::new(),
+            None,
+            locks.clone(),
+        )
+        .unwrap();
+        assert_eq!(day.book.holding[0][oats], 5);
+        assert_eq!(place.pops[0].stock[oats], 4);
+        assert_eq!(place.buildings[house].stock[oats], 8);
+        let exchange = Exchange {
+            rules: &rules,
+            house: Some(house),
+            estate_locks: Some(&locks),
+        };
+        exchange.pay(&mut place, 0, oats, 5).unwrap();
+        assert_eq!(place.pops[0].stock[oats], 4);
+        assert_eq!(place.buildings[house].stock[oats], 3);
+        assert_eq!(
+            place.buildings[house]
+                .storehouse_accounts
+                .as_ref()
+                .unwrap()
+                .pops[0][oats],
+            3
+        );
+        assert!(exchange.pay(&mut place, 0, oats, 1).is_err());
     }
 }

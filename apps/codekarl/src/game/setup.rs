@@ -3132,6 +3132,12 @@ pub(crate) fn max_recruit_range_m(rules: &Rules) -> u32 {
         .buildings
         .iter()
         .filter_map(|building| building.recruit_range_m)
+        // Contract matching and range breaks use the same ground-distance table.
+        // Keep enough neighbours even when a contract reaches beyond any job.
+        .chain(rules.contract_kinds.iter().filter_map(|kind| {
+            kind.range_m
+                .map(|range| u32::try_from(range).unwrap_or(u32::MAX))
+        }))
         .max()
         .unwrap_or(0)
 }
@@ -3368,8 +3374,8 @@ pub(crate) fn register_gameplay_lua_callbacks(
 #[cfg(test)]
 mod nearby_place_tests {
     use super::{
-        ground_distance_m, marriage_reach, nearby_places, nearby_places_for_locations,
-        sea_neighbours_for_positions,
+        ground_distance_m, marriage_reach, max_recruit_range_m, nearby_places,
+        nearby_places_for_locations, sea_neighbours_for_positions,
     };
     use ck_map::Cell;
     use std::{collections::BTreeMap, path::Path};
@@ -3578,6 +3584,15 @@ mod nearby_place_tests {
             .find(|place| place.id == "drumcliff")
             .expect("Drumcliff is inside the 100 km list");
         assert!(drumcliff.distance_m <= 30_000);
+    }
+
+    #[test]
+    fn ground_neighbour_table_covers_contract_range_beyond_hiring() {
+        let mut rules = ck_economy::fixtures::shipped();
+        let hiring = max_recruit_range_m(&rules);
+        let contract_range = hiring.checked_add(10_000).unwrap();
+        rules.contract_kinds[0].range_m = Some(u64::from(contract_range));
+        assert_eq!(max_recruit_range_m(&rules), contract_range);
     }
 
     #[test]
@@ -6976,7 +6991,7 @@ mod stretch_save_tests {
         assert_eq!(
             hashes::rules_hash(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"))
                 .unwrap(),
-            "2bb5e748919cd25d"
+            "e12bbc4ed5bfa939"
         );
         let mut save = source.simulation.save(source.identity.meta(42));
         let weather = source.weather.as_ref().unwrap();

@@ -484,6 +484,7 @@ pub fn world(places: Vec<PlaceState>) -> EconomyState {
         .map(|place| place.trade.vehicles.len() as u64)
         .sum();
     let mut state = EconomyState {
+        contracts: crate::contracts::ContractBook::default(),
         culture_goods: BTreeMap::new(),
         places,
         trade: TradeCounters {

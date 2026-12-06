@@ -411,6 +411,7 @@ pub(crate) fn two_places(rules: &mut Rules) -> EconomyState {
         materials: None,
     });
     let mut state = EconomyState {
+        contracts: contracts::ContractBook::default(),
         culture_goods: BTreeMap::new(),
         waters: Waters::default(),
         next_pop_serial: 1,

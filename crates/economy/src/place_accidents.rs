@@ -144,7 +144,7 @@ pub fn hour(
     when: ck_sim::GameTime,
 ) -> Result<(), DataError> {
     let mut next = place.clone();
-    hour_in_place(rules, &mut next, named, seed, when)?;
+    hour_in_place(rules, &mut next, named, seed, when, None)?;
     *place = next;
     Ok(())
 }
@@ -159,6 +159,7 @@ pub(crate) fn hour_in_place(
     named: &[Population],
     seed: u64,
     when: ck_sim::GameTime,
+    mut book: Option<&mut crate::contracts::ContractBook>,
 ) -> Result<(), DataError> {
     if named.len() != place.pops.len() {
         return Err(fail());
@@ -299,14 +300,26 @@ pub(crate) fn hour_in_place(
                         .min(BigRational::from_integer(1.into()));
                     let death = roll(&mut stream, &death_chance)?;
                     if death {
-                        crate::place_deaths::remove_from_job(
-                            rules,
-                            &mut *next,
-                            pop,
-                            &named[pop],
-                            sex,
-                            &job,
-                        )?;
+                        if let Some(book) = book.as_deref_mut() {
+                            crate::place_deaths::remove_from_job_with_estates(
+                                rules,
+                                &mut *next,
+                                pop,
+                                &named[pop],
+                                sex,
+                                &job,
+                                book,
+                            )?;
+                        } else {
+                            crate::place_deaths::remove_from_job(
+                                rules,
+                                &mut *next,
+                                pop,
+                                &named[pop],
+                                sex,
+                                &job,
+                            )?;
+                        }
                         if !next.pops[pop].demography.death("work", sex) {
                             return Err(fail());
                         }

@@ -1878,6 +1878,7 @@ fn the_rent_counters_roll_with_the_existing_counters_on_the_first_and_are_saved(
 
     // They are saved with the flag, byte for byte.
     let state = EconomyState {
+        contracts: contracts::ContractBook::default(),
         culture_goods: BTreeMap::new(),
         waters: Waters::default(),
         next_pop_serial: 1,
@@ -2063,6 +2064,7 @@ fn the_live_housing_read_keeps_the_months_priority_until_the_next_first_and_surv
     place.buildings[0].method_levels[0] = 1;
     place.buildings[0].level_records = vec![tests::level(0, 0, Some("pasture"), 13)];
     let mut state = EconomyState {
+        contracts: contracts::ContractBook::default(),
         culture_goods: BTreeMap::new(),
         waters: Waters::default(),
         next_pop_serial: 1,
