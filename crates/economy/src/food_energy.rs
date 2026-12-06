@@ -1052,7 +1052,6 @@ pub struct NoonMeal {
 /// Feed one household atomically after ownership has been resolved.
 /// Inbound kcal is food cargo still in transit, never an edible holding.
 #[expect(
-    clippy::too_many_lines,
     clippy::too_many_arguments,
     reason = "The atomic meal updates the same pop, allowances and ledger together."
 )]
@@ -1066,6 +1065,37 @@ pub fn feed_noon(
     latitude_e4: i32,
     month: u8,
     ledger: &mut crate::DailyConsumptionLedger,
+) -> Option<NoonMeal> {
+    feed_noon_with_locks(
+        rules,
+        place,
+        pop,
+        owners,
+        allowances,
+        inbound,
+        latitude_e4,
+        month,
+        ledger,
+        &crate::contracts::PlaceEstateLocks::default(),
+    )
+}
+
+#[expect(
+    clippy::too_many_lines,
+    clippy::too_many_arguments,
+    reason = "The atomic meal updates the same pop, allowances, locks and ledger together."
+)]
+pub(crate) fn feed_noon_with_locks(
+    rules: &crate::Rules,
+    place: &mut crate::PlaceState,
+    pop: usize,
+    owners: &[Vec<u64>],
+    allowances: &mut [Vec<u64>],
+    inbound: &BigRational,
+    latitude_e4: i32,
+    month: u8,
+    ledger: &mut crate::DailyConsumptionLedger,
+    locks: &crate::contracts::PlaceEstateLocks,
 ) -> Option<NoonMeal> {
     if inbound < &integer(0) {
         return None;
@@ -1093,7 +1123,12 @@ pub fn feed_noon(
             cells: vec![None; 10],
         });
     }
-    let held = held_kcal(rules, &next, pop, owners)?;
+    let supply = if locks.is_empty() {
+        None
+    } else {
+        Some(locks.supply_view(&next)?)
+    };
+    let held = held_kcal(rules, supply.as_ref().unwrap_or(&next), pop, owners)?;
     let expected = BigRational::from_integer(
         next.pops[pop]
             .consumption
@@ -1110,13 +1145,43 @@ pub fn feed_noon(
             .to_integer(),
     )
     .ok()?;
-    draw_kcal_in_place(rules, &mut next, pop, owners, &mut next_allowances, target)?;
+    draw_kcal_in_place(
+        rules,
+        &mut next,
+        pop,
+        owners,
+        &mut next_allowances,
+        target,
+        locks,
+    )?;
     let floor = u128::try_from((&burn / integer(2)).ceil().to_integer()).ok()?;
-    if drawable_kcal(rules, &next.pops[pop])? < floor {
-        crate::butcher_emergency_metric(rules, &mut next, pop, floor, &mut next_ledger).ok()?;
+    let supply = if locks.is_empty() {
+        None
+    } else {
+        Some(locks.supply_view(&next)?)
+    };
+    if drawable_kcal(rules, &supply.as_ref().unwrap_or(&next).pops[pop])? < floor {
+        crate::butcher_emergency_with_locks(rules, &mut next, pop, floor, &mut next_ledger, locks)
+            .ok()?;
     }
     let before = next.pops[pop].stock.clone();
-    let eaten = eat_kcal_in_place(rules, &mut next.pops[pop], &requested)?;
+    let eaten = if locks.is_empty() {
+        eat_kcal_in_place(rules, &mut next.pops[pop], &requested)?
+    } else {
+        let mut available = next.pops[pop].clone();
+        let mut reserved = Vec::with_capacity(available.stock.len());
+        for (good, stock) in available.stock.iter_mut().enumerate() {
+            let free = locks.personal_available(pop, good, *stock)?;
+            reserved.push(*stock - free);
+            *stock = free;
+        }
+        let eaten = eat_kcal_in_place(rules, &mut available, &requested)?;
+        for (stock, held) in available.stock.iter_mut().zip(reserved) {
+            *stock = stock.checked_add(held)?;
+        }
+        next.pops[pop] = available;
+        eaten
+    };
     let after = next.pops[pop].stock.clone();
     for (index, (&old, &new)) in before.iter().zip(&after).enumerate() {
         let opened = old.checked_sub(new)?;
@@ -1550,6 +1615,7 @@ pub fn draw_kcal(
         owners,
         &mut remaining_allowances,
         target,
+        &crate::contracts::PlaceEstateLocks::default(),
     )?;
     *place = next;
     allowances.clone_from_slice(&remaining_allowances);
@@ -1564,6 +1630,7 @@ fn draw_kcal_in_place(
     owners: &[Vec<u64>],
     remaining_allowances: &mut [Vec<u64>],
     target: u128,
+    locks: &crate::contracts::PlaceEstateLocks,
 ) -> Option<()> {
     if owners.len() != next.buildings.len()
         || remaining_allowances.len() != next.pops.len()
@@ -1583,10 +1650,13 @@ fn draw_kcal_in_place(
         .iter()
         .enumerate()
         .try_fold(0_u128, |sum, (i, good)| {
-            sum.checked_add(u128::from(local.stock[i]) * u128::from(good.kcal))?
-                .checked_add(u128::from(
-                    local.consumption.pantry_kcal.get(i).copied().unwrap_or(0),
-                ))
+            sum.checked_add(
+                u128::from(locks.personal_available(pop, i, local.stock[i])?)
+                    * u128::from(good.kcal),
+            )?
+            .checked_add(u128::from(
+                local.consumption.pantry_kcal.get(i).copied().unwrap_or(0),
+            ))
         })?;
     let storehouse = next
         .buildings
@@ -1607,12 +1677,13 @@ fn draw_kcal_in_place(
     };
     if let Some(index) = storehouse {
         for good in 0..rules.goods.len() {
-            let available = *next.buildings[index]
+            let physical = *next.buildings[index]
                 .storehouse_accounts
                 .as_ref()?
                 .pops
                 .get(pop)?
                 .get(good)?;
+            let available = locks.account_available(index, pop, good, physical)?;
             let moved = draw(next, good, available)?;
             crate::debit_storehouse(&mut next.buildings[index], Some(pop), good, moved).ok()?;
         }
@@ -1623,21 +1694,32 @@ fn draw_kcal_in_place(
             continue;
         }
         for good in 0..rules.goods.len() {
-            let available = *next.buildings[index].stock.get(good)?;
+            let physical = *next.buildings[index].stock.get(good)?;
+            let available = locks.building_available(
+                index,
+                crate::contracts::Resource::Good(u32::try_from(good).ok()?),
+                physical,
+            )?;
             let moved = draw(next, good, available)?;
-            next.buildings[index].stock[good] = available.checked_sub(moved)?;
+            next.buildings[index].stock[good] = physical.checked_sub(moved)?;
         }
     }
     if let Some(index) = storehouse
         && *owners.get(index)?.get(pop)? > 0
     {
         for good in 0..rules.goods.len() {
-            let available = (*next.buildings[index]
+            let physical = *next.buildings[index]
                 .storehouse_accounts
                 .as_ref()?
                 .communal
-                .get(good)?)
-            .min(*remaining_allowances.get(pop)?.get(good)?);
+                .get(good)?;
+            let available = locks
+                .building_available(
+                    index,
+                    crate::contracts::Resource::Good(u32::try_from(good).ok()?),
+                    physical,
+                )?
+                .min(*remaining_allowances.get(pop)?.get(good)?);
             let moved = draw(next, good, available)?;
             crate::debit_storehouse(&mut next.buildings[index], None, good, moved).ok()?;
             remaining_allowances[pop][good] = remaining_allowances[pop][good].checked_sub(moved)?;
@@ -2568,6 +2650,77 @@ mod tests {
         assert_eq!(cell.burn, burn);
         assert_eq!(meal.cells.iter().flatten().count(), 1);
         assert_eq!(ledger.opened[food], 1);
+    }
+
+    #[test]
+    fn noon_eats_only_unreserved_personal_food() {
+        let mut rules = crate::fixtures::rules();
+        let food = crate::fixtures::good(&rules, "oats");
+        rules.goods[food].kcal = 600;
+        let mut place = crate::fixtures::place(&rules, 1);
+        place.pops[0].id = 42;
+        place.pops[0].cells = crate::population::Population::default();
+        place.pops[0].cells.men.adults = 1;
+        place.pops[0].workers = 1;
+        place.pops[0].dependents = 0;
+        place.pops[0].stock[food] = 4;
+        let mut book = crate::contracts::ContractBook::default();
+        book.capture_estate(&place, 0).unwrap();
+        place.pops[0].stock[food] += 1;
+        let locks = crate::contracts::PlaceEstateLocks::snapshot(&place, &book).unwrap();
+        let mut ledger = crate::DailyConsumptionLedger {
+            opened: vec![0; rules.goods.len()],
+            butchered: vec![0; rules.goods.len()],
+            lost: vec![0; rules.goods.len()],
+            herd_slaughter: vec![0; rules.herd_species.len()],
+            ..Default::default()
+        };
+        let mut allowances = vec![vec![0; rules.goods.len()]];
+        let meal = feed_noon_with_locks(
+            &rules,
+            &mut place,
+            0,
+            &[],
+            &mut allowances,
+            &integer(0),
+            530_000,
+            1,
+            &mut ledger,
+            &locks,
+        )
+        .unwrap();
+        assert_eq!(place.pops[0].stock[food], 4);
+        assert_eq!(ledger.opened[food], 1);
+        assert_eq!(meal.realised, integer(600));
+    }
+
+    #[test]
+    fn food_draw_leaves_the_other_owners_reserved_building_stock() {
+        let rules = crate::fixtures::rules();
+        let oats = crate::fixtures::good(&rules, "oats");
+        let mut place = crate::fixtures::place(&rules, 2);
+        place.pops[0].id = 42;
+        place.pops[1].id = 99;
+        let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
+        crate::swap_tests::own(&mut place, farm, 0, 1);
+        crate::swap_tests::own(&mut place, farm, 1, 1);
+        place.buildings[farm].stock[oats] = 100;
+        let mut book = crate::contracts::ContractBook::default();
+        book.capture_estate(&place, 0).unwrap();
+        let locks = crate::contracts::PlaceEstateLocks::snapshot(&place, &book).unwrap();
+        let mut allowances = vec![vec![0; rules.goods.len()]; 2];
+        draw_kcal_in_place(
+            &rules,
+            &mut place,
+            1,
+            &[vec![500, 500]],
+            &mut allowances,
+            u128::MAX,
+            &locks,
+        )
+        .unwrap();
+        assert_eq!(place.buildings[farm].stock[oats], 50);
+        assert_eq!(place.pops[1].stock[oats], 50);
     }
 
     #[test]

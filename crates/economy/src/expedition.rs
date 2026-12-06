@@ -2072,6 +2072,7 @@ pub(crate) fn start_trade(
     index: usize,
     now: u64,
     moves_now: bool,
+    locks: &crate::contracts::PlaceEstateLocks,
 ) -> Result<bool, DataError> {
     let job = &place.trade.jobs[index];
     let JobKind::Trade { plan } = &job.kind else {
@@ -2132,10 +2133,12 @@ pub(crate) fn start_trade(
                 .saturating_mul(days)
                 / 30
                 + 1;
-            let Some((good, units)) = trade::wage_goods(rules, &work, trader, pop, wage)? else {
+            let Some((good, units)) =
+                trade::wage_goods_with_locks(rules, &work, trader, pop, wage, locks)?
+            else {
                 return Ok(false);
             };
-            trade::pay_from(rules, &mut work, trader, good, units)?;
+            trade::pay_from_with_locks(rules, &mut work, trader, good, units, locks)?;
             if crate::receive_pop(rules, &mut work.pops[pop], good, units)? != 0 {
                 return Err(missing_data(
                     "trade.wage".to_owned(),
@@ -3426,6 +3429,8 @@ impl crate::EconomyState {
         validate_plan(rules, self, place, pop, &plan)
             .map_err(|problem| missing_data(entry(), problem))?;
         let state = &mut self.places[place];
+        let locks = crate::contracts::PlaceEstateLocks::snapshot(state, &self.contracts)
+            .ok_or_else(|| missing_data(entry(), "invalid estate locks"))?;
         if plan.vehicles.iter().any(|number| {
             state
                 .trade
@@ -3460,7 +3465,7 @@ impl crate::EconomyState {
         });
         let index = state.trade.jobs.len() - 1;
         let prices = state.prices_milli.clone();
-        if let Err(error) = trade::fill_job(rules, state, &prices, index) {
+        if let Err(error) = trade::fill_job_with_locks(rules, state, &prices, index, &locks) {
             state.trade.jobs.pop();
             for vehicle in &mut state.trade.vehicles {
                 if reserved.contains(&vehicle.number) {

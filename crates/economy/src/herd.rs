@@ -23,6 +23,8 @@ pub(crate) struct ResultStep {
     pub heads: u64,
     pub births: u64,
     pub deaths: u64,
+    pub natural_deaths: u64,
+    pub cap_deaths: u64,
     pub birth_carry: u64,
     pub death_carry: u64,
 }
@@ -78,6 +80,8 @@ pub(crate) fn step(input: &Step<'_>) -> Result<ResultStep, DataError> {
         deaths: natural_deaths
             .checked_add(cap_deaths)
             .ok_or_else(|| missing_data("herds.step".into(), "death count overflow"))?,
+        natural_deaths,
+        cap_deaths,
         birth_carry,
         death_carry,
     })
@@ -187,6 +191,8 @@ mod tests {
             heads: 100,
             births: 0,
             deaths: 0,
+            natural_deaths: 0,
+            cap_deaths: 0,
             birth_carry: 0,
             death_carry: 0,
         };

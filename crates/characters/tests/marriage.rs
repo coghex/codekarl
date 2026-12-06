@@ -1484,6 +1484,7 @@ fn place(id: &str, pop: PopState) -> PlaceState {
 }
 fn economy(source: PopState, destination: PopState) -> EconomyState {
     EconomyState {
+        contracts: ck_economy::contracts::ContractBook::default(),
         culture_goods: BTreeMap::new(),
         waters: ck_economy::Waters::default(),
         next_pop_serial: 1,

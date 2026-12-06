@@ -211,6 +211,7 @@ fn compare(seed: u64, count: u64) -> u64 {
     for index in 0..count {
         let case = draw(&mut rng);
         let exchange = Exchange {
+            estate_locks: None,
             rules: &case.rules,
             house: None,
         };
@@ -251,6 +252,7 @@ fn share_limits_on_both_legs_match_exhaustive_pairs() {
         let case = draw(&mut rng);
         let caps = [u128::from(rng.below(40)), u128::from(rng.below(40))];
         let exchange = Exchange {
+            estate_locks: None,
             rules: &case.rules,
             house: None,
         };
@@ -325,6 +327,7 @@ fn explicit(
 
 fn size_of(case: &Case) -> Option<(u64, u64)> {
     let exchange = Exchange {
+        estate_locks: None,
         rules: &case.rules,
         house: None,
     };

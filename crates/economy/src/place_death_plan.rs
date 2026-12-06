@@ -198,7 +198,7 @@ pub fn hour(
     cold: &[[num_rational::BigRational; 10]],
 ) -> Result<(), DataError> {
     let mut next = place.clone();
-    hour_in_place(rules, &mut next, named, cold)?;
+    hour_in_place(rules, &mut next, named, cold, None)?;
     *place = next;
     Ok(())
 }
@@ -208,6 +208,7 @@ pub(crate) fn hour_in_place(
     place: &mut PlaceState,
     named: &[Population],
     cold: &[[num_rational::BigRational; 10]],
+    mut book: Option<&mut crate::contracts::ContractBook>,
 ) -> Result<(), DataError> {
     if named.len() != place.pops.len() || cold.len() != named.len() {
         return Err(fail());
@@ -271,9 +272,15 @@ pub(crate) fn hour_in_place(
                         }),
                         _ => None,
                     };
-                    crate::place_deaths::remove(
-                        rules, &mut *next, pop_index, census, sex, stage, fixed,
-                    )?;
+                    if let Some(book) = book.as_deref_mut() {
+                        crate::place_deaths::remove_with_estates(
+                            rules, &mut *next, pop_index, census, sex, stage, fixed, book,
+                        )?;
+                    } else {
+                        crate::place_deaths::remove(
+                            rules, &mut *next, pop_index, census, sex, stage, fixed,
+                        )?;
+                    }
                     if !next.pops[pop_index].demography.death(&cause.id, sex) {
                         return Err(fail());
                     }
@@ -363,7 +370,7 @@ pub fn hour_at_temperature(
     temperature_tenths: i64,
 ) -> Result<(), DataError> {
     let mut next = place.clone();
-    hour_at_temperature_in_place(rules, &mut next, named, temperature_tenths)?;
+    hour_at_temperature_in_place(rules, &mut next, named, temperature_tenths, None)?;
     *place = next;
     Ok(())
 }
@@ -373,6 +380,7 @@ pub(crate) fn hour_at_temperature_in_place(
     place: &mut PlaceState,
     named: &[Population],
     temperature_tenths: i64,
+    book: Option<&mut crate::contracts::ContractBook>,
 ) -> Result<(), DataError> {
     if named.len() != place.pops.len() {
         return Err(fail());
@@ -414,6 +422,6 @@ pub(crate) fn hour_at_temperature_in_place(
         }
         cold.push(amounts);
     }
-    hour_in_place(rules, &mut *next, named, &cold)?;
+    hour_in_place(rules, &mut *next, named, &cold, book)?;
     Ok(())
 }

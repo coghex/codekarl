@@ -27,6 +27,7 @@ pub mod condition_opening;
 pub mod condition_seed;
 pub mod condition_start;
 pub mod conditions;
+pub mod contracts;
 pub mod culture_goods;
 pub mod deaths;
 pub mod disease;
@@ -235,6 +236,9 @@ impl Good {
 pub struct PopType {
     /// Stable lower-case key.
     pub id: String,
+    /// Inclusive opening credit bounds in whole per-mille; required for every pop type.
+    #[serde(default)]
+    pub opening_credit_pm: Option<[u16; 2]>,
     /// Dependents per 1000 people.
     pub dependent_pm: u16,
     /// Share of a household's necessities cost accepted as a minimum wage, in per-mille.
@@ -557,6 +561,9 @@ impl Default for HerdOpening {
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Rules {
+    /// Data-defined contracts between pops.
+    #[serde(default)]
+    pub contract_kinds: Vec<contracts::ContractKind>,
     /// Display-only category tree.
     #[serde(default)]
     pub categories: Vec<good_categories::Category>,
@@ -938,6 +945,34 @@ impl Rules {
             entry,
             problem,
         };
+        unique_ids(
+            file,
+            "contract_kinds",
+            self.contract_kinds.iter().map(|kind| kind.id.as_str()),
+        )?;
+        let mut limit_groups = BTreeMap::new();
+        for kind in &self.contract_kinds {
+            if let Some((field, problem)) = kind.invalid() {
+                return Err(refuse(
+                    format!("contract_kinds.{}.{}", kind.id, field),
+                    problem.to_owned(),
+                ));
+            }
+            for limit in kind.new_limits.values() {
+                let definition = (limit.count, limit.window);
+                if let Some(previous) = limit_groups.insert(limit.group.as_str(), definition)
+                    && previous != definition
+                {
+                    return Err(refuse(
+                        format!("contract_kinds.{}.new_limits", kind.id),
+                        format!(
+                            "limit group {} has inconsistent count or window",
+                            limit.group
+                        ),
+                    ));
+                }
+            }
+        }
         if !self.goods.iter().any(|good| good.kcal > 0) {
             return Err(refuse(
                 "goods".to_owned(),
@@ -1259,6 +1294,15 @@ impl Rules {
             }
         }
         for kind in &self.pop_types {
+            match kind.opening_credit_pm {
+                Some([low, high]) if low <= high && high <= 1000 => {}
+                _ => {
+                    return Err(refuse(
+                        format!("pop_types.{}.opening_credit_pm", kind.id),
+                        "a range within 0..=1000 is required".to_owned(),
+                    ));
+                }
+            }
             if kind.fuel_comfort_niceties_pm > 1000 {
                 return Err(refuse(
                     format!("pop_types.{}.fuel_comfort_niceties_pm", kind.id),
@@ -3359,6 +3403,25 @@ fn starting_state_with_payday(
         }
         for pop in &mut pops {
             pop.id = allocate_pop_id(&mut state.next_pop_serial)?;
+            let credit_range = rules
+                .pop_types
+                .iter()
+                .find(|kind| kind.id == pop.kind)
+                .and_then(|kind| kind.opening_credit_pm)
+                .ok_or_else(|| {
+                    missing_data(
+                        format!("pop_types.{}.opening_credit_pm", pop.kind),
+                        "opening credit range is missing",
+                    )
+                })?;
+            let credit = contracts::opening_credit(seed, &location.id, pop.id, credit_range)
+                .ok_or_else(|| {
+                    missing_data(
+                        format!("pop_types.{}.opening_credit_pm", pop.kind),
+                        "opening credit range is invalid",
+                    )
+                })?;
+            state.contracts.credit.insert(pop.id, credit);
         }
         state.places.push(PlaceState {
             market: good_market::Market::default(),
@@ -5116,13 +5179,10 @@ fn starting_method_output(
 }
 
 #[expect(
-    clippy::too_many_lines,
-    reason = "The fee debit and credit share one transactional storehouse accounting step."
-)]
-#[expect(
     clippy::too_many_arguments,
     reason = "The local prices and month index belong to the atomic fee accounting step."
 )]
+#[cfg(test)]
 fn pay_storehouse_fee(
     rules: &Rules,
     place_id: &str,
@@ -5134,6 +5194,42 @@ fn pay_storehouse_fee(
     building_index: usize,
     place_counters: &mut CounterBuckets,
     ledger: &mut PlaceProductionLedger,
+) -> Result<(), DataError> {
+    pay_storehouse_fee_with_locks(
+        rules,
+        place_id,
+        prices_milli,
+        month_index,
+        year,
+        pops,
+        buildings,
+        building_index,
+        place_counters,
+        ledger,
+        &contracts::PlaceEstateLocks::default(),
+    )
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "Fee debits and credits are one storehouse accounting step."
+)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The fee step shares the live state and its estate-lock snapshot."
+)]
+fn pay_storehouse_fee_with_locks(
+    rules: &Rules,
+    place_id: &str,
+    prices_milli: &[u64],
+    month_index: usize,
+    year: u16,
+    pops: &mut [PopState],
+    buildings: &mut [BuildingState],
+    building_index: usize,
+    place_counters: &mut CounterBuckets,
+    ledger: &mut PlaceProductionLedger,
+    locks: &contracts::PlaceEstateLocks,
 ) -> Result<(), DataError> {
     let (fees, worker_weights) = {
         let building = buildings
@@ -5159,7 +5255,8 @@ fn pay_storehouse_fee(
         }
         let mut fees = vec![0_u64; rules.goods.len()];
         for account_index in 0..=accounts.pops.len() {
-            let account = if account_index == accounts.pops.len() {
+            let communal = account_index == accounts.pops.len();
+            let account = if communal {
                 &mut accounts.communal
             } else {
                 &mut accounts.pops[account_index]
@@ -5173,7 +5270,25 @@ fn pay_storehouse_fee(
                 ));
             }
             for good_index in 0..rules.goods.len() {
-                let numerator = u128::from(account[good_index])
+                let available = if communal {
+                    let good = u32::try_from(good_index).map_err(|_| {
+                        missing_data("storehouse.fee".into(), "good index overflow")
+                    })?;
+                    locks.building_available(
+                        building_index,
+                        contracts::Resource::Good(good),
+                        account[good_index],
+                    )
+                } else {
+                    locks.account_available(
+                        building_index,
+                        account_index,
+                        good_index,
+                        account[good_index],
+                    )
+                }
+                .ok_or_else(|| missing_data("storehouse.fee".into(), "invalid estate lock"))?;
+                let numerator = u128::from(available)
                     .checked_mul(10)
                     .and_then(|value| {
                         value.checked_add(u128::from(
@@ -6055,13 +6170,23 @@ fn daily_market_orders(rules: &Rules, place: &PlaceState) -> Result<DailyMarketO
     daily_market_orders_with_taste(rules, place, None)
 }
 
+#[cfg(any(test, feature = "test-fixtures"))]
+fn daily_market_orders_with_taste(
+    rules: &Rules,
+    place: &PlaceState,
+    taste: Option<&TasteSnapshot<'_>>,
+) -> Result<DailyMarketOrders, DataError> {
+    daily_market_orders_with_views(rules, place, place, taste)
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "The price step combines household, fuel, herd and building orders in one snapshot."
 )]
-fn daily_market_orders_with_taste(
+fn daily_market_orders_with_views(
     rules: &Rules,
     place: &PlaceState,
+    supply: &PlaceState,
     taste: Option<&TasteSnapshot<'_>>,
 ) -> Result<DailyMarketOrders, DataError> {
     let goods = rules.goods.len();
@@ -6070,6 +6195,10 @@ fn daily_market_orders_with_taste(
         sell_units: vec![0; goods],
     };
     for (pop_index, pop) in place.pops.iter().enumerate() {
+        let supply_pop = supply
+            .pops
+            .get(pop_index)
+            .ok_or_else(|| missing_data("market.supply".into(), "population missing"))?;
         let (food_targets, comfort_targets) = if let Some(snapshot) = taste {
             let culture = snapshot
                 .cultures
@@ -6090,7 +6219,7 @@ fn daily_market_orders_with_taste(
         let target = fuel::fuel_year_target(rules, place, pop)?;
         let spare = fuel::fuel_spare(
             rules,
-            &pop.stock,
+            &supply_pop.stock,
             pop.consumption.hearth_milli,
             target
                 .checked_add(u128::from(pop.consumption.comfort_milli))
@@ -6108,7 +6237,7 @@ fn daily_market_orders_with_taste(
         ) * 365;
         let clothing_spare = clothing::spare(
             rules,
-            &pop.stock,
+            &supply_pop.stock,
             pop.clothing_state.balance_tenths,
             clothing_target,
             &place.prices_milli,
@@ -6123,7 +6252,7 @@ fn daily_market_orders_with_taste(
             if good.category_supplied("fuel", 1) > 0 {
                 continue;
             }
-            let holding = pop_market_holding(place, pop_index, good_index)?;
+            let holding = pop_market_holding(supply, pop_index, good_index)?;
             let target = if let Some(comfort) = &comfort_targets {
                 food_targets[good_index].max(comfort[good_index])
             } else {
@@ -6138,7 +6267,7 @@ fn daily_market_orders_with_taste(
         }
     }
     let live = live_species(rules);
-    for (pop, rows) in budget::orders_with_taste(rules, place, &place.prices_milli, taste)?
+    for (pop, rows) in budget::orders_with_views(rules, place, supply, &place.prices_milli, taste)?
         .0
         .iter()
         .enumerate()
@@ -6216,7 +6345,7 @@ fn daily_market_orders_with_taste(
             }
         }
     }
-    for building in building_market_sells(rules, place, &place.prices_milli)? {
+    for building in building_market_sells(rules, supply, &place.prices_milli)? {
         for (good, sell) in building.into_iter().enumerate() {
             orders.sell_units[good] = orders.sell_units[good]
                 .checked_add(sell)
@@ -6670,6 +6799,10 @@ fn update_daily_prices(rules: &Rules, state: &mut EconomyState) -> Result<(), Da
     update_daily_prices_at(rules, state, 0)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "Each place's order snapshot and price caches are updated together."
+)]
 fn update_daily_prices_at(
     rules: &Rules,
     state: &mut EconomyState,
@@ -6704,7 +6837,23 @@ fn update_daily_prices_at(
             cultures,
             present: &presence[place_index],
         });
-        let orders = daily_market_orders_with_taste(rules, place, taste.as_ref())?;
+        let locks = contracts::PlaceEstateLocks::snapshot(place, &state.contracts)
+            .ok_or_else(|| missing_data("market.estate".into(), "invalid estate locks"))?;
+        let view = if locks.is_empty() {
+            None
+        } else {
+            Some(
+                locks
+                    .supply_view(place)
+                    .ok_or_else(|| missing_data("market.estate".into(), "invalid estate locks"))?,
+            )
+        };
+        let orders = daily_market_orders_with_views(
+            rules,
+            place,
+            view.as_ref().unwrap_or(place),
+            taste.as_ref(),
+        )?;
         if sparse {
             good_market::step_prices(rules, &mut place.market, &orders)?;
             for (&good, entry) in &place.market.0 {
@@ -9973,6 +10122,8 @@ fn give(capacity: u64, demands: &[u64]) -> Result<Vec<u64>, DataError> {
 /// Canonical saved economy state; all lookup maps are represented in stable vectors.
 #[derive(Clone, PartialEq, Eq)]
 pub struct EconomyState {
+    /// Shared contract records, credit and unsettled estate holds.
+    pub contracts: contracts::ContractBook,
     /// Saved knowledge, taste and annual counters by culture and good order.
     pub culture_goods: BTreeMap<String, Vec<culture_goods::CultureGood>>,
     /// Places in scenario-file order.
@@ -9996,6 +10147,7 @@ pub struct EconomyState {
 impl fmt::Debug for EconomyState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("EconomyState")
+            .field("contracts", &self.contracts)
             .field("culture_goods", &self.culture_goods)
             .field("places", &self.places)
             .field("trade", &self.trade)
@@ -10007,6 +10159,7 @@ impl fmt::Debug for EconomyState {
 impl Default for EconomyState {
     fn default() -> Self {
         Self {
+            contracts: contracts::ContractBook::default(),
             culture_goods: BTreeMap::new(),
             places: Vec::new(),
             trade: TradeCounters::default(),
@@ -10704,22 +10857,40 @@ fn butcher_emergency(
     threshold: u128,
     ledger: &mut DailyConsumptionLedger,
 ) -> Result<(), DataError> {
-    butcher_emergency_metric(rules, place, pop_index, threshold, ledger)
+    butcher_emergency_with_locks(
+        rules,
+        place,
+        pop_index,
+        threshold,
+        ledger,
+        &contracts::PlaceEstateLocks::default(),
+    )
 }
 
 #[expect(
     clippy::too_many_lines,
     reason = "Emergency slaughter keeps owner access, the breeding floor, species order and per-head yields auditable together."
 )]
-fn butcher_emergency_metric(
+fn butcher_emergency_with_locks(
     rules: &Rules,
     place: &mut PlaceState,
     pop_index: usize,
     threshold: u128,
     ledger: &mut DailyConsumptionLedger,
+    locks: &contracts::PlaceEstateLocks,
 ) -> Result<(), DataError> {
     let drawable = |rules: &Rules, pop: &PopState| {
-        food_energy::drawable_kcal(rules, pop)
+        if locks.is_empty() {
+            return food_energy::drawable_kcal(rules, pop)
+                .ok_or_else(|| missing_data("food.drawable".into(), "invalid food holdings"));
+        }
+        let mut copy = pop.clone();
+        for (good, stock) in copy.stock.iter_mut().enumerate() {
+            *stock = locks
+                .personal_available(pop_index, good, *stock)
+                .ok_or_else(|| missing_data("food.estate".into(), "invalid personal lock"))?;
+        }
+        food_energy::drawable_kcal(rules, &copy)
             .ok_or_else(|| missing_data("food.drawable".into(), "invalid food holdings"))
     };
     let food = place.pops[pop_index].consumption.food_part_pm;
@@ -10787,7 +10958,16 @@ fn butcher_emergency_metric(
                         .checked_mul(2)
                         .ok_or_else(|| missing_data("herds.floor".into(), "floor overflow"))?
                 };
-                if herd <= floor {
+                let available = locks
+                    .building_available(
+                        building_index,
+                        contracts::Resource::Herd(u32::try_from(species).map_err(|_| {
+                            missing_data("food.estate".into(), "herd index overflow")
+                        })?),
+                        herd,
+                    )
+                    .ok_or_else(|| missing_data("food.estate".into(), "invalid herd lock"))?;
+                if herd <= floor || available == 0 {
                     break;
                 }
                 let before = drawable(rules, &place.pops[pop_index])?;
@@ -10952,20 +11132,35 @@ pub fn run_daily_consumption(
     run_daily_consumption_with_ledger(rules, state, date).map(|(intake, _)| intake)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "Surplus limits, reserved stock and the overflow route are handled together."
+)]
 fn shed_pop_surplus(
     rules: &Rules,
     place: &mut PlaceState,
     giver: usize,
     ledger: &mut DailyConsumptionLedger,
+    locks: &contracts::PlaceEstateLocks,
 ) -> Result<(), DataError> {
     let people = place.pops[giver]
         .workers
         .checked_add(place.pops[giver].dependents)
         .ok_or_else(|| missing_data("pop.size".to_owned(), "population size overflow"))?;
     let mut shed = Vec::new();
+    for (good, &stock) in place.pops[giver].stock.iter().enumerate() {
+        locks
+            .personal_available(giver, good, stock)
+            .ok_or_else(|| missing_data("surplus.estate".into(), "invalid personal lock"))?;
+    }
     for good in 0..rules.goods.len() {
         let (cap, _) = pop_store_limits(rules, people, good)?;
-        let extra = place.pops[giver].stock[good].saturating_sub(cap);
+        let stock = place.pops[giver].stock[good];
+        let extra = stock.saturating_sub(cap).min(
+            locks
+                .personal_available(giver, good, stock)
+                .ok_or_else(|| missing_data("surplus.estate".into(), "invalid personal lock"))?,
+        );
         if extra > 0 {
             fuel::debit_comfort_first(rules, &mut place.pops[giver], good, extra);
             place.pops[giver].stock[good] -= extra;
@@ -10977,6 +11172,9 @@ fn shed_pop_surplus(
         let good = (0..rules.goods.len())
             .filter(|&i| {
                 place.pops[giver].stock[i] > 0
+                    && locks
+                        .personal_available(giver, i, place.pops[giver].stock[i])
+                        .is_some_and(|available| available > 0)
                     && !rules.goods[i].stacked_outside
                     && rules.goods[i].volume_ml > 0
             })
@@ -10986,18 +11184,35 @@ fn shed_pop_surplus(
                         &(u128::from(place.prices_milli[b]) * u128::from(rules.goods[a].volume_ml)),
                     )
                     .then(a.cmp(&b))
-            })
-            .ok_or_else(|| {
-                missing_data(
-                    "surplus.volume".to_owned(),
-                    "over capacity without a stored good",
-                )
-            })?;
+            });
+        let Some(good) = good else {
+            let held = place.pops[giver]
+                .stock
+                .iter()
+                .enumerate()
+                .any(|(index, &stock)| {
+                    locks
+                        .personal_available(giver, index, stock)
+                        .is_some_and(|available| available < stock)
+                });
+            if held {
+                break;
+            }
+            return Err(missing_data(
+                "surplus.volume".to_owned(),
+                "over capacity without a stored good",
+            ));
+        };
         let over = volume_used(rules, &place.pops[giver].stock, None)? - capacity;
         let volume = u128::from(rules.goods[good].volume_ml);
         let units = u64::try_from(
-            over.div_ceil(volume)
-                .min(u128::from(place.pops[giver].stock[good])),
+            over.div_ceil(volume).min(u128::from(
+                locks
+                    .personal_available(giver, good, place.pops[giver].stock[good])
+                    .ok_or_else(|| {
+                        missing_data("surplus.estate".into(), "invalid personal lock")
+                    })?,
+            )),
         )
         .expect("bounded by stock");
         fuel::debit_comfort_first(rules, &mut place.pops[giver], good, units);
@@ -11072,6 +11287,10 @@ fn run_daily_consumption_with_ledger(
     )
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "Each daily consumption phase shares the same transactional ledger and estate locks."
+)]
 fn run_daily_consumption_at_prices(
     rules: &Rules,
     state: &mut EconomyState,
@@ -11095,6 +11314,8 @@ fn run_daily_consumption_at_prices(
     };
     let mut intake_by_place = Vec::with_capacity(next.places.len());
     for (place, day_prices) in next.places.iter_mut().zip(prices) {
+        let locks = contracts::PlaceEstateLocks::snapshot(place, &next.contracts)
+            .ok_or_else(|| missing_data("consumption.estate".into(), "invalid estate locks"))?;
         let place_degree_hours = *degree_hours.get(&place.id).unwrap_or(&0);
         prepare_place_counters(&mut place.counters, rules.goods.len())?;
         let mut place_intake = Vec::with_capacity(place.pops.len());
@@ -11108,7 +11329,7 @@ fn run_daily_consumption_at_prices(
         while index < place.pops.len() {
             let old_need = place.pops[index].consumption.fuel_need_month;
             let old_burned = place.pops[index].consumption.fuel_burned_month;
-            fuel::draw_and_burn_with_owners(
+            fuel::draw_and_burn_with_locks(
                 rules,
                 place,
                 index,
@@ -11117,9 +11338,25 @@ fn run_daily_consumption_at_prices(
                 &owners,
                 &mut allowances,
                 place_degree_hours,
+                &locks,
             )?;
-            clothing::draw(rules, place, index, day_prices, &owners, &mut allowances)?;
-            clothing::consume(rules, &mut place.pops[index], day_prices, &mut ledger)?;
+            clothing::draw_with_locks(
+                rules,
+                place,
+                index,
+                day_prices,
+                &owners,
+                &mut allowances,
+                &locks,
+            )?;
+            clothing::consume_with_locks(
+                rules,
+                &mut place.pops[index],
+                index,
+                day_prices,
+                &mut ledger,
+                &locks,
+            )?;
             let fuel_need = place.pops[index].consumption.fuel_need_month - old_need;
             let fuel_burned = place.pops[index].consumption.fuel_burned_month - old_burned;
             let intake_pm = consume_pop_energy(
@@ -11134,12 +11371,13 @@ fn run_daily_consumption_at_prices(
                 latitude,
                 date.month,
                 &mut ledger,
+                &locks,
             )?;
             place_intake.push(intake_pm);
             index += 1;
         }
         for giver in 0..place.pops.len() {
-            shed_pop_surplus(rules, place, giver, &mut ledger)?;
+            shed_pop_surplus(rules, place, giver, &mut ledger, &locks)?;
         }
         for good_index in 0..rules.goods.len() {
             let opened = ledger.opened[good_index] - opened_before[good_index];
@@ -11201,12 +11439,13 @@ fn consume_pop_energy(
     latitude_e4: i32,
     month: u8,
     ledger: &mut DailyConsumptionLedger,
+    locks: &contracts::PlaceEstateLocks,
 ) -> Result<u16, DataError> {
     use num_bigint::BigInt;
     use num_rational::BigRational;
     let inbound = food_energy::inbound_kcal(rules, place, pop_index)
         .ok_or_else(|| missing_data("food.inbound".into(), "invalid inbound cargo"))?;
-    let meal = food_energy::feed_noon(
+    let meal = food_energy::feed_noon_with_locks(
         rules,
         place,
         pop_index,
@@ -11216,6 +11455,7 @@ fn consume_pop_energy(
         latitude_e4,
         month,
         ledger,
+        locks,
     )
     .ok_or_else(|| missing_data("food.noon".into(), "invalid food cohort or arithmetic"))?;
     std::sync::Arc::make_mut(&mut ledger.cell_energy)
@@ -11489,6 +11729,7 @@ fn record_food_receipt(
     clippy::too_many_arguments,
     reason = "Settlement updates each creditor, both sources and overflow together."
 )]
+#[cfg(test)]
 fn settle_claim_class(
     rules: &Rules,
     prices: &[u64],
@@ -11499,6 +11740,36 @@ fn settle_claim_class(
     allow_stock: bool,
     building_index: usize,
     overflow: &mut PendingOverflow,
+) -> Result<(), DataError> {
+    settle_claim_class_with_locks(
+        rules,
+        prices,
+        pops,
+        building,
+        output,
+        claims,
+        allow_stock,
+        building_index,
+        overflow,
+        &contracts::PlaceEstateLocks::default(),
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Payday settles one claim class against its output and unlocked stock."
+)]
+fn settle_claim_class_with_locks(
+    rules: &Rules,
+    prices: &[u64],
+    pops: &mut [PopState],
+    building: &mut BuildingState,
+    output: &mut [u64],
+    claims: &mut [u64],
+    allow_stock: bool,
+    building_index: usize,
+    overflow: &mut PendingOverflow,
+    locks: &contracts::PlaceEstateLocks,
 ) -> Result<(), DataError> {
     for source in 0..=usize::from(allow_stock) {
         for (good, output_units) in output.iter_mut().enumerate() {
@@ -11512,7 +11783,19 @@ fn settle_claim_class(
             let available = if source == 0 {
                 *output_units
             } else {
-                building.stock[good]
+                let physical = building
+                    .storehouse_accounts
+                    .as_ref()
+                    .map_or(building.stock[good], |accounts| accounts.communal[good]);
+                locks
+                    .building_available(
+                        building_index,
+                        contracts::Resource::Good(u32::try_from(good).map_err(|_| {
+                            missing_data("wages.estate".into(), "good index overflow")
+                        })?),
+                        physical,
+                    )
+                    .ok_or_else(|| missing_data("wages.estate".into(), "invalid building lock"))?
             };
             let price = *prices
                 .get(good)
@@ -11536,6 +11819,8 @@ fn settle_claim_class(
             }
             if source == 0 {
                 *output_units -= spent;
+            } else if building.storehouse_accounts.is_some() {
+                debit_storehouse(building, None, good, spent)?;
             } else {
                 building.stock[good] -= spent;
             }
@@ -11551,10 +11836,7 @@ fn settle_claim_class(
     clippy::too_many_arguments,
     reason = "Payday settles a building against its workers, owners, output and opening prices."
 )]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The three claim classes settle together before arrears are saved."
-)]
+#[cfg(test)]
 fn pay_committed_wages(
     rules: &Rules,
     prices: &[u64],
@@ -11566,6 +11848,39 @@ fn pay_committed_wages(
     away: &[u64],
     days: u64,
     owners: &[u64],
+) -> Result<PendingOverflow, DataError> {
+    pay_committed_wages_with_locks(
+        rules,
+        prices,
+        pops,
+        building,
+        definition,
+        building_index,
+        output,
+        away,
+        days,
+        owners,
+        &contracts::PlaceEstateLocks::default(),
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "The three claim classes settle together against output and unlocked stock."
+)]
+fn pay_committed_wages_with_locks(
+    rules: &Rules,
+    prices: &[u64],
+    pops: &mut [PopState],
+    building: &mut BuildingState,
+    definition: &BuildingType,
+    building_index: usize,
+    output: &[u64],
+    away: &[u64],
+    days: u64,
+    owners: &[u64],
+    locks: &contracts::PlaceEstateLocks,
 ) -> Result<PendingOverflow, DataError> {
     if pops.len() != building.employment.len()
         || pops.len() != owners.len()
@@ -11620,7 +11935,7 @@ fn pay_committed_wages(
     }
     let mut output = output.to_vec();
     let mut overflow = Vec::new();
-    settle_claim_class(
+    settle_claim_class_with_locks(
         rules,
         prices,
         pops,
@@ -11630,8 +11945,9 @@ fn pay_committed_wages(
         true,
         building_index,
         &mut overflow,
+        locks,
     )?;
-    settle_claim_class(
+    settle_claim_class_with_locks(
         rules,
         prices,
         pops,
@@ -11641,8 +11957,9 @@ fn pay_committed_wages(
         true,
         building_index,
         &mut overflow,
+        locks,
     )?;
-    settle_claim_class(
+    settle_claim_class_with_locks(
         rules,
         prices,
         pops,
@@ -11652,6 +11969,7 @@ fn pay_committed_wages(
         false,
         building_index,
         &mut overflow,
+        locks,
     )?;
     building.wage_arrears.clear();
     building.wage_current.clear();
@@ -11733,7 +12051,7 @@ fn liquidate_insolvent(
     quality: u16,
     ledger: &mut PlaceProductionLedger,
 ) -> Result<(), DataError> {
-    liquidate_insolvent_at(
+    liquidate_insolvent_with_locks(
         rules,
         place,
         debtor,
@@ -11745,6 +12063,7 @@ fn liquidate_insolvent(
             day: 1,
             hour: 12,
         },
+        &contracts::PlaceEstateLocks::default(),
     )
 }
 
@@ -11752,13 +12071,14 @@ fn liquidate_insolvent(
     clippy::too_many_lines,
     reason = "Liquidation atomically abandons and distributes both goods and herds."
 )]
-fn liquidate_insolvent_at(
+fn liquidate_insolvent_with_locks(
     rules: &Rules,
     place: &mut PlaceState,
     debtor: usize,
     quality: u16,
     ledger: &mut PlaceProductionLedger,
     date: Date,
+    locks: &contracts::PlaceEstateLocks,
 ) -> Result<(), DataError> {
     if place.buildings[debtor].abandoned || place.buildings[debtor].storehouse_accounts.is_some() {
         return Ok(());
@@ -11791,6 +12111,40 @@ fn liquidate_insolvent_at(
                 .unwrap_or(0)
         })
         .collect::<Vec<_>>();
+    let reserved_stock = place.buildings[debtor]
+        .stock
+        .iter()
+        .enumerate()
+        .map(|(good, &physical)| {
+            let available = locks
+                .building_available(
+                    debtor,
+                    contracts::Resource::Good(u32::try_from(good).map_err(|_| {
+                        missing_data("liquidation.estate".into(), "good index overflow")
+                    })?),
+                    physical,
+                )
+                .ok_or_else(|| missing_data("liquidation.estate".into(), "invalid stock lock"))?;
+            Ok(physical - available)
+        })
+        .collect::<Result<Vec<_>, DataError>>()?;
+    let reserved_herds = place.buildings[debtor]
+        .herds
+        .iter()
+        .enumerate()
+        .map(|(species, &physical)| {
+            let available = locks
+                .building_available(
+                    debtor,
+                    contracts::Resource::Herd(u32::try_from(species).map_err(|_| {
+                        missing_data("liquidation.estate".into(), "herd index overflow")
+                    })?),
+                    physical,
+                )
+                .ok_or_else(|| missing_data("liquidation.estate".into(), "invalid herd lock"))?;
+            Ok(physical - available)
+        })
+        .collect::<Result<Vec<_>, DataError>>()?;
     let (stock, herds, mut fleece) = {
         let building = &mut place.buildings[debtor];
         building.abandoned = true;
@@ -11807,8 +12161,34 @@ fn liquidate_insolvent_at(
             std::mem::take(&mut building.recipe_state.fleece),
         )
     };
-    place.buildings[debtor].stock = vec![0; rules.goods.len()];
-    place.buildings[debtor].herds = vec![0; rules.herd_species.len()];
+    let mut stock = stock;
+    for (units, &reserved) in stock.iter_mut().zip(&reserved_stock) {
+        *units -= reserved;
+    }
+    let mut herds = herds;
+    for (species, (heads, &reserved)) in herds.iter_mut().zip(&reserved_herds).enumerate() {
+        if reserved > 0 {
+            let name = &rules.herd_species[species].animal;
+            if let Some(total) = fleece.get_mut(name) {
+                let free_fleece = herd::fleece_share(*total, *heads, *heads - reserved)?;
+                let held_fleece = *total - free_fleece;
+                *total = free_fleece;
+                if held_fleece > 0 {
+                    place.buildings[debtor]
+                        .recipe_state
+                        .fleece
+                        .insert(name.clone(), held_fleece);
+                }
+            }
+        }
+        *heads -= reserved;
+    }
+    place.buildings[debtor].stock = reserved_stock;
+    place.buildings[debtor].herds = if reserved_herds.is_empty() {
+        vec![0; rules.herd_species.len()]
+    } else {
+        reserved_herds
+    };
     for pop in &mut place.pops {
         pop.employment[debtor] = Employment::default();
     }
@@ -12120,6 +12500,8 @@ fn monthly_production(
     let mut ledger = ProductionLedger::new(rules.goods.len(), rules.herd_species.len());
     let water_seed = next.waters.seed;
     for (place_index, place) in next.places.iter_mut().enumerate() {
+        let mut locks = contracts::PlaceEstateLocks::snapshot(place, &next.contracts)
+            .ok_or_else(|| missing_data("production.estate".into(), "invalid estate locks"))?;
         let waters = &mut place.waters;
         if waters.oily_share_pm > 1000
             || waters.rough_pm.len() != 12
@@ -12241,7 +12623,7 @@ fn monthly_production(
                 record.paydays = (record.paydays + 1).min(MATURE_PAYDAYS);
             }
             if positions == 0 && !uses_herding_methods {
-                pending_overflow.extend(pay_committed_wages(
+                pending_overflow.extend(pay_committed_wages_with_locks(
                     rules,
                     &place.prices_milli,
                     &mut place.pops,
@@ -12252,6 +12634,7 @@ fn monthly_production(
                     &away,
                     month_days,
                     &owner_shares[building_index],
+                    &locks,
                 )?);
                 continue;
             }
@@ -12578,6 +12961,17 @@ fn monthly_production(
                                 .insert(species_rules.animal.clone(), total);
                         }
                         building.herds[species] = settled.heads;
+                        let species_id = u32::try_from(species).map_err(|_| {
+                            missing_data("production.estate".into(), "herd index overflow")
+                        })?;
+                        let building_id = u32::try_from(building_index).map_err(|_| {
+                            missing_data("production.estate".into(), "building index overflow")
+                        })?;
+                        let reserved_heads = next
+                            .contracts
+                            .reconcile_herd_step(&place.id, building_id, species_id, herd, &settled)
+                            .map_err(|problem| missing_data("production.estate".into(), problem))?;
+                        locks.set_herd_total(building_index, species_id, reserved_heads);
                         building.herd_birth_carries[species] = settled.birth_carry;
                         building.herd_death_carries[species] = settled.death_carry;
                     }
@@ -12605,7 +12999,7 @@ fn monthly_production(
                     .collect::<Vec<_>>();
                 let limits = herd_maximums(rules, building)?;
                 let mut opened = vec![0_u64; rules.goods.len()];
-                recipe::settle_all_exact(
+                recipe::settle_all_exact_with_locks(
                     rules,
                     definition,
                     building,
@@ -12624,6 +13018,7 @@ fn monthly_production(
                     None,
                     None,
                     None,
+                    Some((&locks, building_index)),
                 )?;
                 for (total, amount) in place_ledger.recipe_inputs_opened.iter_mut().zip(opened) {
                     *total = total
@@ -12648,7 +13043,7 @@ fn monthly_production(
                         missing_data("ledger.production".to_owned(), "production total overflow")
                     })?;
             }
-            let overflow = pay_committed_wages(
+            let overflow = pay_committed_wages_with_locks(
                 rules,
                 &place.prices_milli,
                 &mut place.pops,
@@ -12659,6 +13054,7 @@ fn monthly_production(
                 &away,
                 month_days,
                 &owner_shares[building_index],
+                &locks,
             )?;
             pending_overflow.extend(overflow);
         }
@@ -12676,13 +13072,14 @@ fn monthly_production(
             )?;
         }
         for building_index in 0..place.buildings.len() {
-            liquidate_insolvent_at(
+            liquidate_insolvent_with_locks(
                 rules,
                 place,
                 building_index,
                 quality_pm,
                 &mut place_ledger,
                 date,
+                &locks,
             )?;
         }
         let land = switch_inputs.and_then(|(lands, _)| lands.get(&place.id));
@@ -12716,7 +13113,7 @@ fn monthly_production(
                     "the day's prices do not cover every place",
                 )
             })?;
-            switching::run_place_switches(
+            switching::run_place_switches_with_estates(
                 rules,
                 place,
                 land,
@@ -12724,6 +13121,7 @@ fn monthly_production(
                 prices,
                 &mut place_ledger,
                 seed,
+                Some(&mut next.contracts),
             )?;
         } else if switch_inputs.is_some() {
             for building in &mut place.buildings {
@@ -13296,7 +13694,9 @@ fn run_daily_economy_impl(
             date.day == 1,
             *degree_hours.get(&place.id).unwrap_or(&0),
         )?;
-        fuel::assign_comfort(rules, place)?;
+        let locks = contracts::PlaceEstateLocks::snapshot(place, &next.contracts)
+            .ok_or_else(|| missing_data("fuel.estate".into(), "invalid estate locks"))?;
+        fuel::assign_comfort_with_locks(rules, place, &locks)?;
     }
     update_daily_prices_at(rules, &mut next, now)?;
     let committed_prices: Vec<Vec<u64>> = next
@@ -13318,7 +13718,9 @@ fn run_daily_economy_impl(
     }
     // Each waiting job takes again what its trader has come to hold of what it lacks, before the exchange (11c.1, r5 3.4).
     for (place, prices) in next.places.iter_mut().zip(&day_prices) {
-        trade::take_waiting(rules, place, prices)?;
+        let locks = contracts::PlaceEstateLocks::snapshot(place, &next.contracts)
+            .ok_or_else(|| missing_data("contracts.estate".into(), "invalid estate locks"))?;
+        trade::take_waiting_with_locks(rules, place, prices, &locks)?;
     }
     // The exchange uses moved prices; fuel uses the price as the day began.
     swap::run_noon_exchange(rules, &mut next, &day_prices, trade_by_place, now)?;
@@ -13326,10 +13728,13 @@ fn run_daily_economy_impl(
         good_market::admit_present(rules, &mut next, now)
             .ok_or_else(|| missing_data("market.presence".into(), "invalid market signals"))?;
     }
+    contracts::run_noon_stage(rules, &mut next, date, nearby_by_place, now)?;
     // Jobs start after the exchange and before the day's eating, in the order of their numbers; the noon just spent counts as a day
     // away for the hands of every build under way (11c.1 rule 1, r5 3.6).
     for place in &mut next.places {
-        trade::start_ready(rules, place, &mut next.trade, now, true)?;
+        let locks = contracts::PlaceEstateLocks::snapshot(place, &next.contracts)
+            .ok_or_else(|| missing_data("trade.estate".into(), "invalid estate locks"))?;
+        trade::start_ready_with_locks(rules, place, &mut next.trade, now, true, &locks)?;
         trade::count_days_away(place);
         // The people of an expedition eat from its supplies, not at home (3.8 step 8).
         expedition::feed(rules, place, now)?;
@@ -14179,6 +14584,7 @@ fn pop_wage_per_head(
         .map_err(|_| missing_data("movement.wage".to_owned(), "wage per head exceeds u64"))
 }
 
+#[cfg(test)]
 fn ensure_pop(
     place: &mut PlaceState,
     kind: &str,
@@ -14186,10 +14592,35 @@ fn ensure_pop(
     religion: &str,
     next: &mut u64,
 ) -> Result<usize, DataError> {
+    ensure_pop_with_estates(
+        place,
+        kind,
+        culture,
+        religion,
+        next,
+        &contracts::ContractBook::default(),
+    )
+}
+
+fn ensure_pop_with_estates(
+    place: &mut PlaceState,
+    kind: &str,
+    culture: &str,
+    religion: &str,
+    next: &mut u64,
+    book: &contracts::ContractBook,
+) -> Result<usize, DataError> {
+    let matches = |pop: &PopState| {
+        pop.kind == kind
+            && pop.culture == culture
+            && pop.religion == religion
+            && !book.estates.contains_key(&pop.id)
+    };
     if let Some(index) = place
         .pops
         .iter()
-        .position(|pop| pop.kind == kind && pop.culture == culture && pop.religion == religion)
+        .position(|pop| matches(pop) && (pop.workers > 0 || pop.dependents > 0))
+        .or_else(|| place.pops.iter().position(matches))
     {
         return Ok(index);
     }
@@ -15520,6 +15951,8 @@ struct StagedHead {
     cleared_heirs: Vec<usize>,
     /// Claims cleared by an extinction death, restored if the death is undone.
     cleared_claims: Vec<(usize, Option<u64>, Option<u64>)>,
+    /// A hold created for this death, removed again if the staged death is undone.
+    estate: Option<u64>,
     /// Whether the removal was counted as a pending death (a death), not a move between pops (CK-366).
     counted: bool,
 }
@@ -15538,6 +15971,8 @@ struct StagedMove {
     worker: bool,
     genetics: PopGenetics,
     claims: Vec<(BTreeMap<u32, u64>, BTreeMap<u32, u64>)>,
+    /// Contract state before a last-person move, for transactional rollback.
+    contracts: Option<contracts::ContractBook>,
 }
 
 impl EconomyState {
@@ -15892,6 +16327,14 @@ impl EconomyState {
                 "the pop has no head to remove",
             ));
         }
+        let estate = if death && pop.workers.checked_add(pop.dependents) == Some(1) {
+            let mut book = self.contracts.clone();
+            book.capture_estate(place_state, slot)
+                .map_err(|problem| missing_data("contracts.estate".into(), problem))?;
+            Some((pop.id, book))
+        } else {
+            None
+        };
         let mut cells = pop.cells.clone();
         if named.is_some_and(|person| !cells.remove_person(person)) {
             return Err(missing_data(
@@ -16013,6 +16456,10 @@ impl EconomyState {
                 }
             }
         }
+        let estate_id = estate.as_ref().map(|(id, _)| *id);
+        if let Some((_, book)) = estate {
+            self.contracts = book;
+        }
         Ok(HeadUndo {
             staged: Some(StagedHead {
                 place: place.to_owned(),
@@ -16022,6 +16469,7 @@ impl EconomyState {
                 release,
                 cleared_heirs,
                 cleared_claims,
+                estate: estate_id,
                 counted: death && named.is_none(),
                 named_death: None,
             }),
@@ -16103,6 +16551,9 @@ impl EconomyState {
         if staged.counted {
             pop.pending_deaths = pop.pending_deaths.saturating_sub(1);
         }
+        if let Some(id) = staged.estate {
+            self.contracts.cancel_estate(id);
+        }
     }
 
     /// Move the head of a married character from one pop to another (CK-366, marriage): the head leaves the source by the cohort rule
@@ -16160,6 +16611,10 @@ impl EconomyState {
         )
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The move and its undo cover the head, claims, genetics and contracts together."
+    )]
     fn move_character_head_inner(
         &mut self,
         from: (&str, usize),
@@ -16202,6 +16657,41 @@ impl EconomyState {
             .workers
             .checked_add(destination.dependents)
             .ok_or_else(overflow)?;
+        if self.contracts.estates.contains_key(&destination.id) {
+            return Err(missing_data(
+                "contracts.move".into(),
+                "destination estate is unsettled",
+            ));
+        }
+        let contract_move = if (source_size == 1 || size == 0) && !self.contracts.credit.is_empty()
+        {
+            let mut after = self.contracts.clone();
+            if size == 0 {
+                after
+                    .form_arrival(source.id, destination.id)
+                    .ok_or_else(|| missing_data("contracts.move".into(), "invalid new pop"))?;
+            }
+            if source_size == 1 {
+                if from.0 != to.0 {
+                    let locations: BTreeMap<_, _> = self
+                        .places
+                        .iter()
+                        .flat_map(|place| place.pops.iter().map(|pop| (pop.id, place.id.clone())))
+                        .collect();
+                    after
+                        .note_movement(source.id, destination.id, to.0, &locations)
+                        .ok_or_else(|| {
+                            missing_data("contracts.move".into(), "counterparty place is missing")
+                        })?;
+                }
+                after
+                    .merge_full(source.id, destination.id, 1, size)
+                    .ok_or_else(|| missing_data("contracts.move".into(), "invalid pop merge"))?;
+            }
+            Some(after)
+        } else {
+            None
+        };
         // The arrival must leave the destination's *total* representable, whichever cohort it joins.
         size.checked_add(1).ok_or_else(overflow)?;
         let mut genetics = destination.genetics.clone();
@@ -16217,6 +16707,7 @@ impl EconomyState {
         }
         let head = self.take_character_head(from.0, from.1, minor, false, provisional, named)?;
         let worker = head.staged.as_ref().is_some_and(|staged| staged.worker);
+        let previous_contracts = contract_move.as_ref().map(|_| self.contracts.clone());
         let arrived = self.pop_mut(to.0, to.1)?;
         if named.is_some() {
             arrived.cells = destination_cells;
@@ -16228,6 +16719,7 @@ impl EconomyState {
                 worker,
                 genetics: std::mem::replace(&mut arrived.genetics, genetics),
                 claims,
+                contracts: previous_contracts,
             }),
         };
         if worker {
@@ -16250,6 +16742,9 @@ impl EconomyState {
             self.restore_character_move(&undo);
             return Err(error);
         }
+        if let Some(book) = contract_move {
+            self.contracts = book;
+        }
         Ok(undo)
     }
 
@@ -16263,6 +16758,9 @@ impl EconomyState {
         let Some(staged) = &undo.staged else {
             return;
         };
+        if let Some(book) = &staged.contracts {
+            self.contracts.clone_from(book);
+        }
         let (place, slot) = (&staged.destination.0, staged.destination.1);
         if let Some(pop) = self
             .places
@@ -16688,6 +17186,8 @@ fn charge_storehouse_fees(
         ));
     }
     for (place_index, place) in state.places.iter_mut().enumerate() {
+        let locks = contracts::PlaceEstateLocks::snapshot(place, &state.contracts)
+            .ok_or_else(|| missing_data("storehouse.fee".into(), "invalid estate locks"))?;
         let place_ledger = ledger
             .places
             .get_mut(place_index)
@@ -16704,7 +17204,7 @@ fn charge_storehouse_fees(
                 .storehouse_accounts
                 .is_some()
             {
-                pay_storehouse_fee(
+                pay_storehouse_fee_with_locks(
                     rules,
                     &place.id,
                     &place.prices_milli,
@@ -16715,6 +17215,7 @@ fn charge_storehouse_fees(
                     building_index,
                     &mut place.counters,
                     place_ledger,
+                    &locks,
                 )?;
             }
         }
@@ -16949,7 +17450,8 @@ impl Canonical for EconomyState {
         self.trade.encode(out)?;
         self.next_pop_serial.encode(out)?;
         self.culture_goods.encode(out)?;
-        self.waters.encode(out)
+        self.waters.encode(out)?;
+        self.contracts.encode(out)
     }
     #[expect(
         clippy::too_many_lines,
@@ -17101,6 +17603,7 @@ impl Canonical for EconomyState {
             culture_goods: BTreeMap::decode(input)?,
             provisional_opening: false,
             waters: Waters::decode(input)?,
+            contracts: contracts::ContractBook::decode(input)?,
         })
     }
 }
@@ -18221,6 +18724,7 @@ pub(crate) mod tests {
     )]
     pub(crate) fn tiny_rules() -> Rules {
         Rules {
+            contract_kinds: Vec::new(),
             tide: None,
             goods_foundation: culture_goods::Parameters::default(),
             culture_goods: BTreeMap::new(),
@@ -18263,6 +18767,7 @@ pub(crate) mod tests {
                 pop_limit_milli: 1000,
             }],
             pop_types: vec![PopType {
+                opening_credit_pm: Some([0, 1000]),
                 id: "peasant".to_owned(),
                 dependent_pm: 400,
                 min_wage_pm: 0,
@@ -19012,6 +19517,7 @@ pub(crate) mod tests {
         drawer.employment = vec![Employment::default(); 2];
         starver.employment = vec![Employment::default(), farm.employment[1].clone()];
         let state = EconomyState {
+            contracts: contracts::ContractBook::default(),
             culture_goods: BTreeMap::new(),
             waters: Waters::default(),
             next_pop_serial: 1,
@@ -19337,6 +19843,7 @@ pub(crate) mod tests {
             pending_deaths: 0,
         };
         EconomyState {
+            contracts: contracts::ContractBook::default(),
             culture_goods: BTreeMap::new(),
             waters: Waters::default(),
             next_pop_serial: 1,
@@ -19825,6 +20332,7 @@ pub(crate) mod tests {
         building.fee_pending[early] = 1;
         building.fee_pending[later] = 2;
         let mut monthly = EconomyState {
+            contracts: contracts::ContractBook::default(),
             culture_goods: BTreeMap::new(),
             waters: Waters::default(),
             next_pop_serial: 1,
@@ -21058,6 +21566,7 @@ pub(crate) mod tests {
             trade: PlaceTrade::default(),
         };
         let mut state = EconomyState {
+            contracts: contracts::ContractBook::default(),
             culture_goods: BTreeMap::new(),
             waters: Waters::default(),
             next_pop_serial: 1,
@@ -24565,6 +25074,7 @@ pub(crate) mod tests {
         };
         place.counters.current.produced[0] = 12;
         let mut state = EconomyState {
+            contracts: contracts::ContractBook::default(),
             culture_goods: BTreeMap::new(),
             waters: Waters::default(),
             next_pop_serial: 1,
@@ -25144,6 +25654,7 @@ pub(crate) mod tests {
         let mut rules = tiny_rules();
         rules.pop_types.extend([
             PopType {
+                opening_credit_pm: Some([0, 1000]),
                 id: "clergy".to_owned(),
                 dependent_pm: 100,
                 min_wage_pm: 0,
@@ -25158,6 +25669,7 @@ pub(crate) mod tests {
                 fuel_comfort_niceties_pm: 0,
             },
             PopType {
+                opening_credit_pm: Some([0, 1000]),
                 id: "labourer".to_owned(),
                 dependent_pm: 400,
                 min_wage_pm: 0,
@@ -27534,6 +28046,10 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The dairy fixture compares ordinary and estate-held production together."
+    )]
     fn demesne_dairy_uses_milkers_and_manager_factor() {
         let mut rules = shipped_rules();
         flatten_pasture(&mut rules);
@@ -27590,8 +28106,36 @@ pub(crate) mod tests {
         };
         for (index, pop) in place.pops.iter_mut().enumerate() {
             pop.employment[0] = farm.employment[index].clone();
+            pop.id = u64::try_from(index + 1).unwrap();
         }
+        farm.heir = Some(0);
         sync_levels(&rules, farm);
+        let mut locked_state = state.clone();
+        locked_state
+            .contracts
+            .capture_estate(&locked_state.places[0], 0)
+            .unwrap();
+        let cattle_id = u32::try_from(
+            rules
+                .herd_species
+                .iter()
+                .position(|species| species.animal == "cattle")
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            locked_state.contracts.estates[&1].buildings[&0][&contracts::Resource::Herd(cattle_id)],
+            40
+        );
+        let mut mortality_state = locked_state.clone();
+        let mut mortality_rules = rules.clone();
+        mortality_rules.seasons.insert(
+            "herd_births".into(),
+            vec![0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1000],
+        );
+        mortality_rules.herd_species[cattle_id as usize].births_pm_year = 100;
+        mortality_rules.herd_species[cattle_id as usize].deaths_pm_year = 300;
+        mortality_state.places[0].buildings[0].herd_grazing_sums[cattle_id as usize] = 2000;
         let ledger = run_monthly_production(
             &rules,
             &mut state,
@@ -27605,6 +28149,41 @@ pub(crate) mod tests {
         .unwrap();
         // Two milkers have 62 December work-days, scaled to 54.25 by the three of four stewards.
         assert_eq!(ledger.produced[good_at(&rules, "cow_milk")], 2712);
+        let held_ledger = run_monthly_production(
+            &rules,
+            &mut locked_state,
+            Date {
+                year: 768,
+                month: 1,
+                day: 1,
+                hour: 12,
+            },
+        )
+        .unwrap();
+        assert_eq!(held_ledger.produced[good_at(&rules, "cow_milk")], 2712);
+        assert_eq!(
+            locked_state.places[0].buildings[0].herds[cattle_id as usize],
+            40
+        );
+        let mortality = run_monthly_production(
+            &mortality_rules,
+            &mut mortality_state,
+            Date {
+                year: 768,
+                month: 1,
+                day: 1,
+                hour: 12,
+            },
+        )
+        .unwrap();
+        assert_eq!(mortality.herd_deaths[cattle_id as usize], 1);
+        assert!(mortality.herd_births[cattle_id as usize] > 0);
+        assert_eq!(
+            mortality_state.contracts.estates[&1].buildings[&0]
+                [&contracts::Resource::Herd(cattle_id)],
+            39
+        );
+        assert!(mortality_state.places[0].buildings[0].herds[cattle_id as usize] > 39);
     }
 
     #[test]
@@ -29049,6 +29628,44 @@ pub(crate) mod tests {
         let mut slaughter = vec![0; rules.herd_species.len()];
         let mut heads =
             vec![num_rational::BigRational::from_integer(0.into()); rules.herd_species.len()];
+        let mut holder = fixtures::place(&rules, 1);
+        holder.pops[0].id = 42;
+        let mut locked_building = building.clone();
+        locked_building.employment.truncate(1);
+        holder.pops[0].employment = vec![locked_building.employment[0].clone()];
+        holder.buildings.push(locked_building);
+        let mut estate_book = contracts::ContractBook::default();
+        estate_book.capture_estate(&holder, 0).unwrap();
+        let estate_locks = contracts::PlaceEstateLocks::snapshot(&holder, &estate_book).unwrap();
+        let mut locked_output = vec![0; rules.goods.len()];
+        let mut locked_opened = vec![0; rules.goods.len()];
+        let mut locked_slaughter = vec![0; rules.herd_species.len()];
+        let mut locked_heads = heads.clone();
+        recipe::settle_all_exact_with_locks(
+            &rules,
+            farm,
+            &mut holder.buildings[0],
+            &pools,
+            &staffed,
+            1,
+            30,
+            1000,
+            5,
+            &prices,
+            &mut locked_output,
+            &mut locked_opened,
+            &mut locked_slaughter,
+            &mut locked_heads,
+            &vec![Some(0); rules.herd_species.len()],
+            None,
+            None,
+            None,
+            Some((&estate_locks, 0)),
+        )
+        .unwrap();
+        assert_eq!(holder.buildings[0].stock[oats], 1);
+        assert_eq!(locked_opened[oats], 0);
+        assert_eq!(locked_output[cow] + locked_output[sheep], 0);
         recipe::settle_all_exact(
             &rules,
             farm,
@@ -29300,6 +29917,54 @@ pub(crate) mod tests {
             .unwrap(),
             shared
         );
+        let mut holder = fixtures::place(&rules, 1);
+        holder.pops[0].id = 42;
+        let mut locked_building = building.clone();
+        locked_building.employment.truncate(1);
+        holder.pops[0].employment = vec![locked_building.employment[0].clone()];
+        holder.buildings.push(locked_building);
+        let mut estate_book = contracts::ContractBook::default();
+        estate_book.capture_estate(&holder, 0).unwrap();
+        let estate_locks = contracts::PlaceEstateLocks::snapshot(&holder, &estate_book).unwrap();
+        let staffed_exact = staffed
+            .iter()
+            .map(|n| num_rational::BigRational::from_integer((*n).into()))
+            .collect::<Vec<_>>();
+        let mut locked_output = vec![0; rules.goods.len()];
+        let mut locked_opened = vec![0; rules.goods.len()];
+        let mut locked_slaughter = vec![0; rules.herd_species.len()];
+        let mut locked_heads =
+            vec![num_rational::BigRational::from_integer(0.into()); rules.herd_species.len()];
+        recipe::settle_all_exact_with_locks(
+            &rules,
+            farm,
+            &mut holder.buildings[0],
+            &pools,
+            &staffed_exact,
+            1,
+            1,
+            1000,
+            1,
+            &prices,
+            &mut locked_output,
+            &mut locked_opened,
+            &mut locked_slaughter,
+            &mut locked_heads,
+            &vec![Some(0); rules.herd_species.len()],
+            None,
+            None,
+            None,
+            Some((&estate_locks, 0)),
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                holder.buildings[0].herds[cattle],
+                holder.buildings[0].herds[pigs]
+            ),
+            (10, 10)
+        );
+        assert!(locked_slaughter.iter().all(|&count| count == 0));
         let mut output = vec![0; rules.goods.len()];
         let mut slaughter = vec![0; rules.herd_species.len()];
         let settle = |building: &mut BuildingState,
@@ -32877,6 +33542,7 @@ pub(crate) mod tests {
         let rules = shipped_rules();
         let fish = good_at(&rules, "white_fish");
         let mut state = EconomyState {
+            contracts: contracts::ContractBook::default(),
             culture_goods: BTreeMap::new(),
             waters: Waters::default(),
             next_pop_serial: 1,
@@ -32911,6 +33577,7 @@ pub(crate) mod tests {
         let rules = shipped_rules();
         let oats = good_at(&rules, "oats");
         let mut state = EconomyState {
+            contracts: contracts::ContractBook::default(),
             culture_goods: BTreeMap::new(),
             waters: Waters::default(),
             next_pop_serial: 1,
@@ -33093,6 +33760,7 @@ pub(crate) mod tests {
             .housing_class
             .insert("monastery".to_owned(), "basic".to_owned());
         rules.pop_types.push(PopType {
+            opening_credit_pm: Some([0, 1000]),
             id: "clergy".to_owned(),
             dependent_pm: 100,
             min_wage_pm: 0,
@@ -33115,6 +33783,7 @@ pub(crate) mod tests {
             BTreeMap::from([("food".to_owned(), 1000)]),
         );
         rules.pop_types.push(PopType {
+            opening_credit_pm: Some([0, 1000]),
             id: "labourer".to_owned(),
             dependent_pm: 400,
             min_wage_pm: 0,
@@ -33247,6 +33916,7 @@ pub(crate) mod tests {
     )]
     fn canonical_economy_round_trip_is_byte_stable() {
         let state = EconomyState {
+            contracts: contracts::ContractBook::default(),
             culture_goods: BTreeMap::new(),
             waters: Waters::default(),
             next_pop_serial: 1,
@@ -34414,6 +35084,7 @@ pub(crate) mod tests {
         assert_eq!(
             satisfaction_baseline(
                 &PopType {
+                    opening_credit_pm: Some([0, 1000]),
                     id: "peasant".to_owned(),
                     dependent_pm: 400,
                     min_wage_pm: 0,
@@ -34532,6 +35203,7 @@ pub(crate) mod tests {
             pending_deaths: 0,
         };
         let mut state = EconomyState {
+            contracts: contracts::ContractBook::default(),
             culture_goods: BTreeMap::new(),
             waters: Waters::default(),
             next_pop_serial: 1,
@@ -34672,6 +35344,7 @@ pub(crate) mod tests {
         let rules = tiny_rules();
         let goods = rules.goods.len();
         let mut state = EconomyState {
+            contracts: contracts::ContractBook::default(),
             culture_goods: BTreeMap::new(),
             waters: Waters::default(),
             next_pop_serial: 1,
@@ -34812,6 +35485,7 @@ pub(crate) mod tests {
         });
         let goods = rules.goods.len();
         let mut state = EconomyState {
+            contracts: contracts::ContractBook::default(),
             culture_goods: BTreeMap::new(),
             waters: Waters::default(),
             next_pop_serial: 1,
@@ -34953,6 +35627,7 @@ pub(crate) mod tests {
             pending_deaths: 0,
         };
         let mut state = EconomyState {
+            contracts: contracts::ContractBook::default(),
             culture_goods: BTreeMap::new(),
             waters: Waters::default(),
             next_pop_serial: 1,
@@ -35246,6 +35921,7 @@ pub(crate) mod tests {
             BTreeMap::from([("peasant".to_owned(), 500_000)]),
         );
         let mut state = EconomyState {
+            contracts: contracts::ContractBook::default(),
             culture_goods: BTreeMap::new(),
             waters: Waters::default(),
             next_pop_serial: 1,
@@ -35389,6 +36065,7 @@ pub(crate) mod tests {
             });
         }
         let mut state = EconomyState {
+            contracts: contracts::ContractBook::default(),
             culture_goods: BTreeMap::new(),
             waters: Waters::default(),
             next_pop_serial: 1,
@@ -35628,6 +36305,7 @@ pub(crate) mod tests {
         };
         let protected = make(400);
         let mut protected_state = EconomyState {
+            contracts: contracts::ContractBook::default(),
             culture_goods: BTreeMap::new(),
             waters: Waters::default(),
             next_pop_serial: 1,
@@ -35655,6 +36333,7 @@ pub(crate) mod tests {
         let mut starving = make(200);
         starving.pops[0].consumption.necessities_pm = 600;
         let mut state = EconomyState {
+            contracts: contracts::ContractBook::default(),
             culture_goods: BTreeMap::new(),
             waters: Waters::default(),
             next_pop_serial: 1,
@@ -36538,6 +37217,7 @@ pub(crate) mod tests {
     /// A one-place state for the character accounting tests: one peasant pop of `workers` and `dependents`.
     fn accounting_state(workers: u64, dependents: u64) -> EconomyState {
         let mut state = EconomyState {
+            contracts: contracts::ContractBook::default(),
             culture_goods: BTreeMap::new(),
             waters: Waters::default(),
             next_pop_serial: 1,
@@ -36613,6 +37293,7 @@ pub(crate) mod tests {
         let mut pop = reserve_test_pop(workers);
         pop.employment = buildings.iter().map(|b| b.employment[0].clone()).collect();
         EconomyState {
+            contracts: contracts::ContractBook::default(),
             culture_goods: BTreeMap::new(),
             waters: Waters::default(),
             next_pop_serial: 1,
@@ -36754,6 +37435,8 @@ pub(crate) mod tests {
         let undo = state
             .remove_character_head("owner_reserve", 0, false)
             .unwrap();
+        let pop_id = state.places[0].pops[0].id;
+        assert!(state.contracts.estates.contains_key(&pop_id));
         assert!(state.places[0].buildings[0].wage_arrears.is_empty());
         assert!(state.places[0].buildings[0].wage_current.is_empty());
         state.restore_character_head(&undo);
@@ -36928,6 +37611,101 @@ pub(crate) mod tests {
         assert_eq!(state.places[0].pops[0].genetics, source);
         assert_eq!(state.places[0].pops[0].stock, vec![0]);
         assert_eq!(state.places[1].pops[0].stock, vec![0]);
+    }
+
+    #[test]
+    fn last_character_move_merges_contracts_and_undo_restores_them() {
+        let mut state = marriage_state(1, 0, &[], 3);
+        state.places[0].pops[0].id = 20;
+        state.places[1].pops[0].id = 30;
+        let mut other = state.places[1].pops[0].clone();
+        other.id = 40;
+        state.places[1].pops.push(other);
+        state
+            .contracts
+            .credit
+            .insert(20, contracts::Credit::new(400).unwrap());
+        state
+            .contracts
+            .credit
+            .insert(30, contracts::Credit::new(700).unwrap());
+        let record = |parties| contracts::Contract {
+            kind: "fixture".into(),
+            parties,
+            start: 0,
+            number: 0,
+            schedule: contracts::Schedule::new(
+                Date {
+                    year: 768,
+                    month: 3,
+                    day: 1,
+                    hour: 12,
+                },
+                contracts::Period::Monthly,
+                Some(2),
+            )
+            .unwrap(),
+            directions: Vec::new(),
+        };
+        state.contracts.insert(record([20, 30])).unwrap();
+        state.contracts.insert(record([20, 40])).unwrap();
+        let before = state.clone();
+        let undo = state
+            .move_character_head(("from", 0), ("to", 0), false)
+            .unwrap();
+        assert!(!state.contracts.credit.contains_key(&20));
+        assert_eq!(state.contracts.credit[&30].value(), 640);
+        assert!(!state.contracts.records.contains_key(&1));
+        assert_eq!(state.contracts.records[&2].parties, [30, 40]);
+        assert!(state.contracts.estates.is_empty());
+        state.restore_character_move(&undo);
+        assert_eq!(state, before);
+    }
+
+    #[test]
+    fn character_move_into_empty_slot_replaces_old_credit_and_can_undo() {
+        let mut state = marriage_state(2, 0, &[], 0);
+        state.places[1].pops[0].dependents = 0;
+        state.places[0].pops[0].id = 20;
+        state.places[1].pops[0].id = 30;
+        state
+            .contracts
+            .credit
+            .insert(20, contracts::Credit::new(400).unwrap());
+        state
+            .contracts
+            .credit
+            .insert(30, contracts::Credit::new(900).unwrap());
+        let before = state.clone();
+        let undo = state
+            .move_character_head(("from", 0), ("to", 0), false)
+            .unwrap();
+        assert_eq!(state.contracts.credit[&30].value(), 400);
+        assert_eq!(state.contracts.credit[&20].value(), 400);
+        state.restore_character_move(&undo);
+        assert_eq!(state, before);
+    }
+
+    #[test]
+    fn named_move_into_held_empty_slot_is_refused_without_mutation() {
+        let mut state = marriage_state(2, 0, &[], 0);
+        state.places[0].pops[0].id = 20;
+        state.places[1].pops[0].id = 30;
+        state.places[1].pops[0].dependents = 0;
+        state.contracts.estates.insert(
+            30,
+            contracts::EstateHold {
+                pop: 30,
+                place: "to".into(),
+                ..contracts::EstateHold::default()
+            },
+        );
+        let before = state.clone();
+        let error = state
+            .move_character_head(("from", 0), ("to", 0), false)
+            .unwrap_err();
+        assert!(error.problem.contains("destination estate is unsettled"));
+        assert_eq!(state, before);
     }
 
     #[test]
@@ -37196,6 +37974,38 @@ pub(crate) mod tests {
         building.stock.fill(0);
         building.stock[0] = 5;
         building.wage_arrears.insert(0, 10_000);
+        let mut held_place = place.clone();
+        for (index, pop) in held_place.pops.iter_mut().enumerate() {
+            pop.id = u64::try_from(index + 1).unwrap();
+        }
+        let mut book = contracts::ContractBook::default();
+        book.capture_estate(&held_place, 1).unwrap();
+        assert_eq!(
+            book.estates[&2].buildings[&1][&contracts::Resource::Good(0)],
+            5
+        );
+        held_place.buildings[1].stock[0] += 3;
+        let locks = contracts::PlaceEstateLocks::snapshot(&held_place, &book).unwrap();
+        let mut held_ledger =
+            PlaceProductionLedger::new(&held_place.id, rules.goods.len(), rules.herd_species.len());
+        liquidate_insolvent_with_locks(
+            &rules,
+            &mut held_place,
+            1,
+            rules.fertility_reference_pm,
+            &mut held_ledger,
+            Date {
+                year: 1,
+                month: 1,
+                day: 1,
+                hour: 12,
+            },
+            &locks,
+        )
+        .unwrap();
+        assert!(held_place.buildings[1].abandoned);
+        assert_eq!(held_place.buildings[1].stock[0], 5);
+        assert_eq!(held_place.pops[0].stock[0], 3);
         let mut ledger =
             PlaceProductionLedger::new(&place.id, rules.goods.len(), rules.herd_species.len());
         liquidate_insolvent(&rules, place, 1, rules.fertility_reference_pm, &mut ledger).unwrap();
@@ -38028,6 +38838,7 @@ pub(crate) mod tests {
 
         // The state is saved with the pop.
         let saved = EconomyState {
+            contracts: contracts::ContractBook::default(),
             culture_goods: BTreeMap::new(),
             waters: Waters::default(),
             next_pop_serial: 1,
@@ -38946,6 +39757,37 @@ pub(crate) mod tests {
         .unwrap();
         assert_eq!(index, before.len());
         assert_eq!(&place.pops[..before.len()], &before);
+    }
+
+    #[test]
+    fn movement_does_not_reuse_a_slot_with_an_unsettled_estate() {
+        let (_, mut place) = monastery_movement_fixture();
+        place.pops[0].id = 42;
+        place.pops[0].workers = 0;
+        place.pops[0].dependents = 0;
+        let kind = place.pops[0].kind.clone();
+        let culture = place.pops[0].culture.clone();
+        let religion = place.pops[0].religion.clone();
+        let mut book = contracts::ContractBook::default();
+        book.estates.insert(
+            42,
+            contracts::EstateHold {
+                pop: 42,
+                place: place.id.clone(),
+                ..contracts::EstateHold::default()
+            },
+        );
+        let old_len = place.pops.len();
+        let index =
+            ensure_pop_with_estates(&mut place, &kind, &culture, &religion, &mut 100, &book)
+                .unwrap();
+        assert_eq!(index, old_len);
+        assert_eq!(place.pops[0].id, 42);
+        assert_ne!(place.pops[index].id, 42);
+        place.pops[index].workers = 1;
+        let next = ensure_pop_with_estates(&mut place, &kind, &culture, &religion, &mut 101, &book)
+            .unwrap();
+        assert_eq!(next, index);
     }
 
     #[test]

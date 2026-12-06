@@ -1407,6 +1407,7 @@ mod tests {
     fn field_room_for(rules: &Rules, mut place: PlaceState) -> u64 {
         place.id = "fixture".to_owned();
         let state = EconomyState {
+            contracts: ck_economy::contracts::ContractBook::default(),
             culture_goods: BTreeMap::new(),
             waters: ck_economy::Waters::default(),
             next_pop_serial: 1,
@@ -1442,6 +1443,7 @@ mod tests {
         let view = build(
             Some(rules),
             &EconomyState {
+                contracts: ck_economy::contracts::ContractBook::default(),
                 culture_goods: BTreeMap::new(),
                 waters: ck_economy::Waters::default(),
                 next_pop_serial: 1,
@@ -1658,6 +1660,7 @@ mod tests {
         farm.paid_years[1] = 769;
         let make = |date| {
             let state = EconomyState {
+                contracts: ck_economy::contracts::ContractBook::default(),
                 culture_goods: BTreeMap::new(),
                 waters: ck_economy::Waters::default(),
                 next_pop_serial: 1,
@@ -1835,6 +1838,7 @@ mod tests {
         monastery.wage_history = vec![100; 12];
 
         let mut state = EconomyState {
+            contracts: ck_economy::contracts::ContractBook::default(),
             culture_goods: BTreeMap::new(),
             waters: ck_economy::Waters::default(),
             next_pop_serial: 1,
@@ -2099,6 +2103,7 @@ mod tests {
         let view = build(
             Some(&rules),
             &EconomyState {
+                contracts: ck_economy::contracts::ContractBook::default(),
                 culture_goods: BTreeMap::new(),
                 waters: ck_economy::Waters::default(),
                 next_pop_serial: 1,
@@ -2181,6 +2186,7 @@ mod tests {
             build(
                 Some(&rules),
                 &EconomyState {
+                    contracts: ck_economy::contracts::ContractBook::default(),
                     culture_goods: BTreeMap::new(),
                     waters: ck_economy::Waters::default(),
                     next_pop_serial: 1,
@@ -2298,6 +2304,7 @@ mod tests {
     fn a_fixture_place_derives_every_number_the_panel_shows() {
         let rules = shipped_rules();
         let state = EconomyState {
+            contracts: ck_economy::contracts::ContractBook::default(),
             culture_goods: BTreeMap::new(),
             waters: ck_economy::Waters::default(),
             next_pop_serial: 1,
@@ -2607,6 +2614,7 @@ mod tests {
         empty.pops.clear();
         empty.buildings.clear();
         let state = EconomyState {
+            contracts: ck_economy::contracts::ContractBook::default(),
             culture_goods: BTreeMap::new(),
             waters: ck_economy::Waters::default(),
             next_pop_serial: 1,
@@ -2715,6 +2723,7 @@ mod tests {
         let mut place = fixture(rules);
         change(&mut place.buildings[0]);
         let state = EconomyState {
+            contracts: ck_economy::contracts::ContractBook::default(),
             culture_goods: BTreeMap::new(),
             waters: ck_economy::Waters::default(),
             next_pop_serial: 1,
@@ -2727,6 +2736,7 @@ mod tests {
 
     fn yield_with_fertility(rules: &Rules, place: PlaceState, fertility_pm: Option<u16>) -> u64 {
         let state = EconomyState {
+            contracts: ck_economy::contracts::ContractBook::default(),
             culture_goods: BTreeMap::new(),
             waters: ck_economy::Waters::default(),
             next_pop_serial: 1,
@@ -2971,6 +2981,7 @@ mod tests {
         let view = build_with_land(
             Some(&rules),
             &EconomyState {
+                contracts: ck_economy::contracts::ContractBook::default(),
                 culture_goods: BTreeMap::new(),
                 waters: ck_economy::Waters::default(),
                 next_pop_serial: 1,

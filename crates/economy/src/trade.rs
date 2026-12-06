@@ -38,6 +38,82 @@ pub struct VehicleInput {
     pub amount: u64,
 }
 
+#[cfg(test)]
+mod estate_lock_tests {
+    use super::*;
+
+    #[test]
+    fn job_collection_leaves_personal_and_account_estate_goods_in_place() {
+        let rules = crate::fixtures::rules();
+        let oats = crate::fixtures::good(&rules, "oats");
+        let mut place = crate::fixtures::place(&rules, 2);
+        place.pops[0].id = 42;
+        place.pops[1].id = 99;
+        place.pops[0].stock[oats] = 4;
+        let house = crate::swap_tests::storehouse(&rules, &mut place);
+        crate::swap_tests::account(&mut place, house, 0, oats, 3);
+        crate::swap_tests::account(&mut place, house, 1, oats, 15);
+        let mut book = crate::contracts::ContractBook::default();
+        book.capture_estate(&place, 0).unwrap();
+        let locks = crate::contracts::PlaceEstateLocks::snapshot(&place, &book).unwrap();
+        let mut goods = vec![0; rules.goods.len()];
+        goods[oats] = 10;
+        let animals = vec![0; rules.herd_species.len()];
+        let prices = place.prices_milli.clone();
+        assert_eq!(
+            wage_goods_with_locks(&rules, &place, 0, 1, 1, &locks).unwrap(),
+            None
+        );
+        assert!(pay_from_with_locks(&rules, &mut place, 0, oats, 1, &locks).is_err());
+        let (held, _, _) = take(&rules, &mut place, &prices, 0, &goods, &animals, &locks).unwrap();
+        assert_eq!(held[oats], 0);
+        assert_eq!(place.pops[0].stock[oats], 4);
+        assert_eq!(
+            place.buildings[house]
+                .storehouse_accounts
+                .as_ref()
+                .unwrap()
+                .pops[0][oats],
+            3
+        );
+        let (other, _, _) = take(&rules, &mut place, &prices, 1, &goods, &animals, &locks).unwrap();
+        assert_eq!(other[oats], 10);
+        assert_eq!(
+            place.buildings[house]
+                .storehouse_accounts
+                .as_ref()
+                .unwrap()
+                .pops[1][oats],
+            5
+        );
+        assert_eq!(place.buildings[house].stock[oats], 8);
+    }
+
+    #[test]
+    fn job_collection_cannot_draw_another_owners_building_lock() {
+        let rules = crate::fixtures::rules();
+        let oats = crate::fixtures::good(&rules, "oats");
+        let mut place = crate::fixtures::place(&rules, 2);
+        place.pops[0].id = 42;
+        place.pops[1].id = 99;
+        let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
+        crate::swap_tests::own(&mut place, farm, 0, 1);
+        crate::swap_tests::own(&mut place, farm, 1, 1);
+        place.buildings[farm].stock[oats] = 1_000_000;
+        let mut book = crate::contracts::ContractBook::default();
+        book.capture_estate(&place, 0).unwrap();
+        let locks = crate::contracts::PlaceEstateLocks::snapshot(&place, &book).unwrap();
+        let mut goods = vec![0; rules.goods.len()];
+        goods[oats] = 1_000_000;
+        let animals = vec![0; rules.herd_species.len()];
+        let prices = place.prices_milli.clone();
+        let (got, _, _) = take(&rules, &mut place, &prices, 1, &goods, &animals, &locks).unwrap();
+        assert!(got[oats] > 0);
+        assert!(got[oats] <= 500_000);
+        assert!(place.buildings[farm].stock[oats] >= 500_000);
+    }
+}
+
 /// A live animal a vehicle is built with and keeps (r139).
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -629,6 +705,10 @@ pub(crate) fn place_head(
     clippy::type_complexity,
     reason = "The returned goods, heads and fleece are transferred together"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Collection keeps each locked source and its transfer together."
+)]
 fn take(
     rules: &Rules,
     place: &mut PlaceState,
@@ -636,12 +716,16 @@ fn take(
     pop: usize,
     goods: &[u64],
     animals: &[u64],
+    locks: &crate::contracts::PlaceEstateLocks,
 ) -> Result<(Vec<u64>, Vec<u64>, BTreeMap<String, u64>), DataError> {
     let mut got = vec![0_u64; goods.len()];
     let mut head = vec![0_u64; animals.len()];
     let mut fleece = BTreeMap::<String, u64>::new();
     for (good, lack) in goods.iter().enumerate() {
-        let moved = (*lack).min(place.pops[pop].stock[good]);
+        let available = locks
+            .personal_available(pop, good, place.pops[pop].stock[good])
+            .ok_or_else(|| missing_data("trade.take".into(), "invalid personal estate lock"))?;
+        let moved = (*lack).min(available);
         super::fuel::debit_comfort_first(rules, &mut place.pops[pop], good, moved);
         place.pops[pop].stock[good] -= moved;
         got[good] += moved;
@@ -654,14 +738,28 @@ fn take(
         let building = &mut place.buildings[house];
         if let Some(accounts) = &mut building.storehouse_accounts {
             for (good, lack) in goods.iter().enumerate() {
-                let moved = (*lack - got[good]).min(accounts.pops[pop][good]);
+                let available = locks
+                    .account_available(house, pop, good, accounts.pops[pop][good])
+                    .ok_or_else(|| {
+                        missing_data("trade.take".into(), "invalid account estate lock")
+                    })?;
+                let moved = (*lack - got[good]).min(available);
                 accounts.pops[pop][good] -= moved;
                 building.stock[good] -= moved;
                 got[good] += moved;
             }
         }
     }
-    let sells = building_market_sells(rules, place, prices)?;
+    let locked_view = if locks.is_empty() {
+        None
+    } else {
+        Some(
+            locks
+                .supply_view(place)
+                .ok_or_else(|| missing_data("trade.take".into(), "invalid estate locks"))?,
+        )
+    };
+    let sells = building_market_sells(rules, locked_view.as_ref().unwrap_or(&*place), prices)?;
     let ownership = (0..place.buildings.len())
         .map(|index| resolve_owner_shares(place, index))
         .collect::<Result<Vec<_>, _>>()?;
@@ -691,7 +789,12 @@ fn take(
                 .ok_or_else(|| missing_data("trade.take".to_owned(), "building stock underflow"))?;
             got[good] += moved;
         }
-        let offers = herd_levels(rules, building)?;
+        let offers = herd_levels(
+            rules,
+            locked_view
+                .as_ref()
+                .map_or(&*building, |view| &view.buildings[b]),
+        )?;
         for (species, lack) in animals.iter().enumerate() {
             let wanted = *lack - head[species];
             if wanted == 0 {
@@ -720,11 +823,12 @@ fn take(
 }
 
 /// Makes a job take, from its trader, what it lacks and the trader holds.
-pub(crate) fn fill_job(
+pub(crate) fn fill_job_with_locks(
     rules: &Rules,
     place: &mut PlaceState,
     prices: &[u64],
     index: usize,
+    locks: &crate::contracts::PlaceEstateLocks,
 ) -> Result<(), DataError> {
     let job = &place.trade.jobs[index];
     let pop = job.pop as usize;
@@ -735,7 +839,7 @@ pub(crate) fn fill_job(
     if goods.iter().chain(&animals).all(|lack| *lack == 0) {
         return Ok(());
     }
-    let (got, head, fleece) = take(rules, place, prices, pop, &goods, &animals)?;
+    let (got, head, fleece) = take(rules, place, prices, pop, &goods, &animals, locks)?;
     let job = &mut place.trade.jobs[index];
     for (stock, more) in job.stock.iter_mut().zip(got) {
         *stock += more;
@@ -754,14 +858,29 @@ pub(crate) fn fill_job(
 
 /// Each waiting job takes again what its trader has come to hold of what it lacks, the jobs of a trader oldest first (r5 3.4). Run
 /// each noon before the exchange, at the prices the exchange begins with.
+#[cfg(test)]
 pub(crate) fn take_waiting(
     rules: &Rules,
     place: &mut PlaceState,
     prices: &[u64],
 ) -> Result<(), DataError> {
+    take_waiting_with_locks(
+        rules,
+        place,
+        prices,
+        &crate::contracts::PlaceEstateLocks::default(),
+    )
+}
+
+pub(crate) fn take_waiting_with_locks(
+    rules: &Rules,
+    place: &mut PlaceState,
+    prices: &[u64],
+    locks: &crate::contracts::PlaceEstateLocks,
+) -> Result<(), DataError> {
     for index in 0..place.trade.jobs.len() {
         if place.trade.jobs[index].waiting() {
-            fill_job(rules, place, prices, index)?;
+            fill_job_with_locks(rules, place, prices, index, locks)?;
         }
     }
     Ok(())
@@ -838,6 +957,8 @@ impl EconomyState {
             .places
             .get_mut(place)
             .ok_or_else(|| missing_data(entry(), "place is outside the economy"))?;
+        let locks = crate::contracts::PlaceEstateLocks::snapshot(state, &self.contracts)
+            .ok_or_else(|| missing_data(entry(), "invalid estate locks"))?;
         let culture = state
             .pops
             .get(pop)
@@ -886,7 +1007,7 @@ impl EconomyState {
         });
         let index = state.trade.jobs.len() - 1;
         let prices = state.prices_milli.clone();
-        let result = fill_job(rules, state, &prices, index);
+        let result = fill_job_with_locks(rules, state, &prices, index, &locks);
         if let Err(error) = result {
             state.trade.jobs.pop();
             return Err(error);
@@ -1208,13 +1329,24 @@ pub(crate) fn reserve_hands(
 /// What the trader pays a hired pop and in what goods: the fewest whole units of one good worth at least the wage, from the goods the
 /// hired pop has buy orders for, the biggest deficit first, then any food, in the first of which the trader holds enough and the hired
 /// pop's store takes all of it (r5 3.4). `None` when nothing can pay it.
-pub(crate) fn wage_goods(
+pub(crate) fn wage_goods_with_locks(
     rules: &Rules,
     place: &PlaceState,
     payer: usize,
     hired: usize,
     wage_milli: u128,
+    locks: &crate::contracts::PlaceEstateLocks,
 ) -> Result<Option<(usize, u64)>, DataError> {
+    let view = if locks.is_empty() {
+        None
+    } else {
+        Some(
+            locks
+                .supply_view(place)
+                .ok_or_else(|| missing_data("trade.wage".into(), "invalid estate locks"))?,
+        )
+    };
+    let supply = view.as_ref().unwrap_or(place);
     let food_targets = crate::live_food_targets(rules, place, hired)?;
     let mut candidates = Vec::new();
     for (good, item) in rules.goods.iter().enumerate() {
@@ -1251,7 +1383,7 @@ pub(crate) fn wage_goods(
         }
         let units = u64::try_from(wage_milli.div_ceil(price).max(1))
             .map_err(|_| missing_data("trade.wage".to_owned(), "wage units exceed u64"))?;
-        if pop_market_holding(place, payer, good)? < u128::from(units) {
+        if pop_market_holding(supply, payer, good)? < u128::from(units) {
             continue;
         }
         let people = place.pops[hired]
@@ -1268,6 +1400,7 @@ pub(crate) fn wage_goods(
 }
 
 /// Takes `units` of a good from a pop: its store first, then its storehouse account.
+#[cfg(test)]
 pub(crate) fn pay_from(
     rules: &Rules,
     place: &mut PlaceState,
@@ -1275,7 +1408,28 @@ pub(crate) fn pay_from(
     good: usize,
     units: u64,
 ) -> Result<(), DataError> {
-    let from_store = place.pops[pop].stock[good].min(units);
+    pay_from_with_locks(
+        rules,
+        place,
+        pop,
+        good,
+        units,
+        &crate::contracts::PlaceEstateLocks::default(),
+    )
+}
+
+pub(crate) fn pay_from_with_locks(
+    rules: &Rules,
+    place: &mut PlaceState,
+    pop: usize,
+    good: usize,
+    units: u64,
+    locks: &crate::contracts::PlaceEstateLocks,
+) -> Result<(), DataError> {
+    let from_store = locks
+        .personal_available(pop, good, place.pops[pop].stock[good])
+        .ok_or_else(|| missing_data("trade.wage".into(), "invalid estate lock"))?
+        .min(units);
     let from_account = units - from_store;
     if from_account > 0 {
         let house = place
@@ -1290,6 +1444,15 @@ pub(crate) fn pay_from(
             .and_then(|accounts| accounts.pops.get_mut(pop))
             .and_then(|account| account.get_mut(good))
             .ok_or_else(|| missing_data("trade.wage".to_owned(), "the payer holds too little"))?;
+        if locks
+            .account_available(house, pop, good, *held)
+            .is_none_or(|available| available < from_account)
+        {
+            return Err(missing_data(
+                "trade.wage".into(),
+                "the payer holds too little",
+            ));
+        }
         *held = held
             .checked_sub(from_account)
             .ok_or_else(|| missing_data("trade.wage".to_owned(), "the payer holds too little"))?;
@@ -1310,6 +1473,7 @@ fn try_start(
     index: usize,
     now: u64,
     moves_now: bool,
+    locks: &crate::contracts::PlaceEstateLocks,
 ) -> Result<bool, DataError> {
     let job = &place.trade.jobs[index];
     if !job.ready() {
@@ -1318,7 +1482,9 @@ fn try_start(
     let vehicle = match &job.kind {
         JobKind::Build { vehicle, .. } => *vehicle,
         JobKind::Trade { .. } => {
-            return crate::expedition::start_trade(rules, place, counters, index, now, moves_now);
+            return crate::expedition::start_trade(
+                rules, place, counters, index, now, moves_now, locks,
+            );
         }
         JobKind::Held { .. } => return Ok(false),
     };
@@ -1346,10 +1512,12 @@ fn try_start(
     for (wage, pop) in options {
         let mut paid = Vec::new();
         if wage > 0 {
-            let Some((good, units)) = wage_goods(rules, place, trader, pop, wage)? else {
+            let Some((good, units)) =
+                wage_goods_with_locks(rules, place, trader, pop, wage, locks)?
+            else {
                 continue;
             };
-            pay_from(rules, place, trader, good, units)?;
+            pay_from_with_locks(rules, place, trader, good, units, locks)?;
             let unaccepted = receive_pop(rules, &mut place.pops[pop], good, units)?;
             if unaccepted != 0 {
                 return Err(missing_data(
@@ -1377,6 +1545,7 @@ fn try_start(
 /// Starts every ready job of a place, in the order of their numbers (11b.2 rule 4).
 /// `moves_now` is whether an expedition started in this call moves in this very tick: a job started in the noon's daily step does (the
 /// hourly step follows it in the same tick), one started in an hour's own step moves from the next tick.
+#[cfg(test)]
 pub(crate) fn start_ready(
     rules: &Rules,
     place: &mut PlaceState,
@@ -1384,11 +1553,29 @@ pub(crate) fn start_ready(
     now: u64,
     moves_now: bool,
 ) -> Result<(), DataError> {
+    start_ready_with_locks(
+        rules,
+        place,
+        counters,
+        now,
+        moves_now,
+        &crate::contracts::PlaceEstateLocks::default(),
+    )
+}
+
+pub(crate) fn start_ready_with_locks(
+    rules: &Rules,
+    place: &mut PlaceState,
+    counters: &mut TradeCounters,
+    now: u64,
+    moves_now: bool,
+    locks: &crate::contracts::PlaceEstateLocks,
+) -> Result<(), DataError> {
     // A trade job that starts leaves the list, so the next job takes its index.
     let mut index = 0;
     while index < place.trade.jobs.len() {
         let before = place.trade.jobs.len();
-        try_start(rules, place, counters, index, now, moves_now)?;
+        try_start(rules, place, counters, index, now, moves_now, locks)?;
         if place.trade.jobs.len() == before {
             index += 1;
         }
@@ -1405,7 +1592,17 @@ pub(crate) fn start_new_job(
     now: u64,
 ) -> Result<(), DataError> {
     let mut counters = state.trade.clone();
-    start_ready(rules, &mut state.places[place], &mut counters, now, false)?;
+    let locks =
+        crate::contracts::PlaceEstateLocks::snapshot(&state.places[place], &state.contracts)
+            .ok_or_else(|| missing_data("trade.estate".into(), "invalid estate locks"))?;
+    start_ready_with_locks(
+        rules,
+        &mut state.places[place],
+        &mut counters,
+        now,
+        false,
+        &locks,
+    )?;
     state.trade = counters;
     Ok(())
 }
@@ -1852,6 +2049,8 @@ fn run_hour(
             continue;
         }
         let mut place = original.clone();
+        let locks = crate::contracts::PlaceEstateLocks::snapshot(original, &state.contracts)
+            .ok_or_else(|| missing_data("trade.estate".into(), "invalid estate locks"))?;
         for pop in hour_of_place(
             rules,
             &mut place,
@@ -1862,6 +2061,7 @@ fn run_hour(
                 .and_then(|q| q.get(&original.id))
                 .copied()
                 .unwrap_or(1000),
+            &locks,
         )? {
             built.push((index, pop));
         }
@@ -1881,6 +2081,7 @@ fn hour_of_place(
     date: Date,
     now: u64,
     quality: u16,
+    locks: &crate::contracts::PlaceEstateLocks,
 ) -> Result<Vec<u32>, DataError> {
     let (mut released, built) = complete_builds(rules, date.month, quality, place, counters, now)?;
     // Expeditions move one hour, arrive and unload, before the day's jobs start (11c.1 rule 2), so the people and vehicles that come
@@ -1899,7 +2100,7 @@ fn hour_of_place(
         .map(|job| job.number)
         .collect();
     let first_new = counters.expeditions;
-    start_ready(rules, place, counters, now, false)?;
+    start_ready_with_locks(rules, place, counters, now, false, locks)?;
     if date.hour == NOON {
         // The noon's count has run in the daily step; a job that starts now has spent this noon too (11c.1 rule 1), but a hand a build
         // has just released was counted at that noon in the build, at the building it worked in, and is one person away for one day,

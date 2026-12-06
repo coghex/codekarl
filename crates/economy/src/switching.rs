@@ -3292,7 +3292,24 @@ fn make_move(
 }
 
 /// Recheck and apply saved moves in building order after the month's payday.
+#[cfg(test)]
 pub(super) fn run_place_switches(
+    rules: &Rules,
+    place: &mut PlaceState,
+    land: &LandCounts,
+    date: Date,
+    prices: &[u64],
+    ledger: &mut super::PlaceProductionLedger,
+    seed: u64,
+) -> Result<(), DataError> {
+    run_place_switches_with_estates(rules, place, land, date, prices, ledger, seed, None)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Switches update the place, its production ledger and saved estate holds together."
+)]
+pub(super) fn run_place_switches_with_estates(
     rules: &Rules,
     place: &mut PlaceState,
     land: &LandCounts,
@@ -3300,6 +3317,7 @@ pub(super) fn run_place_switches(
     _prices: &[u64],
     ledger: &mut super::PlaceProductionLedger,
     seed: u64,
+    mut book: Option<&mut crate::contracts::ContractBook>,
 ) -> Result<(), DataError> {
     for building_index in 0..place.buildings.len() {
         let Some(plan) = place.buildings[building_index].planned_move.take() else {
@@ -3384,6 +3402,20 @@ pub(super) fn run_place_switches(
             ledger,
             seed,
         )?;
+        if let Some(book) = book.as_deref_mut() {
+            for (species, &heads) in place.buildings[building_index].herds.iter().enumerate() {
+                book.reconcile_herd_locks(
+                    &place.id,
+                    u32::try_from(building_index).map_err(|_| {
+                        missing_data("switch.estate".into(), "building index overflow")
+                    })?,
+                    u32::try_from(species)
+                        .map_err(|_| missing_data("switch.estate".into(), "herd index overflow"))?,
+                    heads,
+                )
+                .map_err(|problem| missing_data("switch.estate".into(), problem))?;
+            }
+        }
     }
     Ok(())
 }
@@ -4782,6 +4814,7 @@ mod fraction_tests {
         });
         let id = place.id.clone();
         let mut state = super::super::EconomyState {
+            contracts: crate::contracts::ContractBook::default(),
             culture_goods: BTreeMap::new(),
             waters: super::super::Waters::default(),
             next_pop_serial: 1,
@@ -6689,6 +6722,7 @@ mod fraction_tests {
         building.method_levels.resize(def.methods.len(), 0);
         assert_eq!(building.production_carries[0][oats], 50_000_000_000);
         let state = crate::EconomyState {
+            contracts: crate::contracts::ContractBook::default(),
             culture_goods: BTreeMap::new(),
             waters: crate::Waters::default(),
             next_pop_serial: 1,
@@ -6766,6 +6800,101 @@ mod fraction_tests {
                 deaths[cattle]
             ),
             (50, 0, 0, 10)
+        );
+    }
+
+    #[test]
+    fn room_cut_reconciles_held_herd_immediately() {
+        let (mut rules, mut place) = fixture(100, "oats");
+        place.buildings.truncate(1);
+        for (index, pop) in place.pops.iter_mut().enumerate() {
+            pop.id = u64::try_from(index + 1).unwrap();
+            pop.employment.truncate(1);
+        }
+        place.pops[0].workers = 1;
+        let def = rules
+            .buildings
+            .iter_mut()
+            .find(|item| item.id == "farm")
+            .unwrap();
+        def.herds.get_mut("cattle").unwrap().maximum = 4;
+        let cattle_method = def
+            .methods
+            .iter()
+            .position(|method| method.herding.as_deref() == Some("cattle"))
+            .unwrap();
+        let cattle = rules
+            .herd_species
+            .iter()
+            .position(|species| species.animal == "cattle")
+            .unwrap();
+        let building = &mut place.buildings[0];
+        building.level_records = vec![
+            crate::tests::level(
+                0,
+                u32::try_from(cattle_method).unwrap(),
+                Some("pasture"),
+                13,
+            ),
+            crate::tests::level(
+                1,
+                u32::try_from(cattle_method).unwrap(),
+                Some("pasture"),
+                13,
+            ),
+        ];
+        building.method_levels.fill(0);
+        building.method_levels[cattle_method] = 2;
+        building.levels = 2;
+        building.units = def.methods[0].size_units + def.methods[cattle_method].size_units;
+        building.herds.fill(0);
+        building.herds[cattle] = 10;
+        building.planned_move = Some(crate::PlannedMove {
+            records_version: building.records_version,
+            sources: vec![crate::PlannedSource {
+                number: 1,
+                method: u32::try_from(cattle_method).unwrap(),
+                ground: Some("pasture".into()),
+            }],
+            target: 0,
+            grounds: vec![Some("pasture".into())],
+        });
+        test_offers(def, building);
+        crate::swap_tests::own(&mut place, 0, 0, 1);
+        let mut book = crate::contracts::ContractBook::default();
+        book.capture_estate(&place, 0).unwrap();
+        let mut land = LandCounts::default();
+        land.land_cells.insert("pasture".into(), 100);
+        land.fertile_cells = 100;
+        land.fertile_cells_by_terrain.insert("pasture".into(), 100);
+        land.fertility_pm.insert("pasture".into(), 100_000);
+        let prices = place.prices_milli.clone();
+        let mut ledger = super::super::PlaceProductionLedger::new(
+            &place.id,
+            rules.goods.len(),
+            rules.herd_species.len(),
+        );
+        run_place_switches_with_estates(
+            &rules,
+            &mut place,
+            &land,
+            Date {
+                year: 768,
+                month: 5,
+                day: 1,
+                hour: 12,
+            },
+            &prices,
+            &mut ledger,
+            0,
+            Some(&mut book),
+        )
+        .unwrap();
+        assert_eq!(place.buildings[0].herds[cattle], 8);
+        assert_eq!(
+            book.estates[&1].buildings[&0]
+                [&crate::contracts::Resource::Herd(u32::try_from(cattle).unwrap())],
+            8
         );
     }
 
@@ -7241,6 +7370,7 @@ mod fraction_tests {
         assert_eq!(place.buildings[0].employment[0].workers, 2);
         rules.buildings.retain(|building| building.id != "other");
         let mut state = super::super::EconomyState {
+            contracts: crate::contracts::ContractBook::default(),
             culture_goods: BTreeMap::new(),
             places: vec![place],
             trade: super::super::TradeCounters::default(),

@@ -82,6 +82,7 @@ pub fn apply(
     }
     let date = inputs.when.date().map_err(|_| fail())?;
     let mut staged = Vec::with_capacity(economy.places.len());
+    let mut contracts = economy.contracts.clone();
     for place in &economy.places {
         let named = inputs.named.get(&place.id).ok_or_else(fail)?;
         let temperature = *inputs.temperature.get(&place.id).ok_or_else(fail)?;
@@ -103,13 +104,15 @@ pub fn apply(
                 named,
                 inputs.seed,
                 inputs.when,
+                Some(&mut contracts),
             )?;
-            crate::place_deliveries::hour_in_place(rules, &mut next, named)?;
+            crate::place_deliveries::hour_in_place(rules, &mut next, named, Some(&mut contracts))?;
             crate::place_death_plan::hour_at_temperature_in_place(
                 rules,
                 &mut next,
                 named,
                 temperature,
+                Some(&mut contracts),
             )?;
             staged.push(Staged::Events(Box::new(next)));
         }
@@ -127,6 +130,7 @@ pub fn apply(
             }
         }
     }
+    economy.contracts = contracts;
     Ok(())
 }
 

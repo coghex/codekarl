@@ -452,6 +452,9 @@ impl StagedLedger {
         let mut sources = self.sources.clone();
         let mut pending = BTreeMap::<(usize, usize), [u64; 10]>::new();
         let mut new_destinations = BTreeMap::<(usize, usize), u64>::new();
+        // Keep the individual source-to-destination totals: an extinct source's
+        // contracts follow the destination receiving the most of its people.
+        let mut arrivals_by_source = BTreeMap::<(usize, usize), Vec<((usize, usize), u64)>>::new();
         let mut staged_households = BTreeMap::<(usize, usize), [u64; 10]>::new();
         let mut stages = BTreeMap::new();
         for (&(place, pop, _, _), pair) in &self.pairs {
@@ -461,6 +464,19 @@ impl StagedLedger {
             let row = pending.entry((place, pop)).or_default();
             for (value, add) in row.iter_mut().zip(pair.primaries) {
                 *value = value.checked_add(add).ok_or_else(fail)?;
+            }
+        }
+        // A freshly formed pop inherits the credit of the people who formed it.
+        // Older fixture worlds without a contract ledger retain their old behavior.
+        if !next.contracts.credit.is_empty() {
+            for (&(dp, di, sp, si), pair) in &self.pairs {
+                if pair.created {
+                    let source = next.places[sp].pops[si].id;
+                    let destination = next.places[dp].pops[di].id;
+                    next.contracts
+                        .form_arrival(source, destination)
+                        .ok_or_else(fail)?;
+                }
             }
         }
         let mut total_household = 0_u64;
@@ -589,6 +605,10 @@ impl StagedLedger {
                 .try_fold(0_u64, |n, &count| n.checked_add(count))
                 .ok_or_else(fail)?;
             movement[dp][di] = movement[dp][di].checked_add(people).ok_or_else(fail)?;
+            arrivals_by_source
+                .entry((sp, si))
+                .or_default()
+                .push(((dp, di), people));
             crate::staged_assets::transfer(
                 rules,
                 &mut next,
@@ -627,6 +647,53 @@ impl StagedLedger {
                 .ok_or_else(fail)?;
             destination.cold_state.cover_pm =
                 crate::fuel::initial_cold_coverage(rules, destination, degree_hours)?;
+        }
+        if !next.contracts.credit.is_empty() {
+            let locations: BTreeMap<_, _> = next
+                .places
+                .iter()
+                .flat_map(|place| place.pops.iter().map(|pop| (pop.id, place.id.clone())))
+                .collect();
+            for (source, arrivals) in arrivals_by_source {
+                let source_pop = &next.places[source.0].pops[source.1];
+                if source_pop.workers != 0 || source_pop.dependents != 0 {
+                    continue;
+                }
+                let source_id = source_pop.id;
+                let original = &sources.get(&source).ok_or_else(fail)?.snapshot.pop;
+                let source_people = original
+                    .workers
+                    .checked_add(original.dependents)
+                    .ok_or_else(fail)?;
+                let &(destination, moved) = arrivals
+                    .iter()
+                    .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)))
+                    .ok_or_else(fail)?;
+                let destination_pop = &next.places[destination.0].pops[destination.1];
+                let destination_people = destination_pop
+                    .workers
+                    .checked_add(destination_pop.dependents)
+                    .and_then(|total| total.checked_sub(moved))
+                    .ok_or_else(fail)?;
+                if source.0 != destination.0 {
+                    next.contracts
+                        .note_movement(
+                            source_id,
+                            destination_pop.id,
+                            &next.places[destination.0].id,
+                            &locations,
+                        )
+                        .ok_or_else(fail)?;
+                }
+                next.contracts
+                    .merge_full(
+                        source_id,
+                        destination_pop.id,
+                        source_people,
+                        destination_people,
+                    )
+                    .ok_or_else(fail)?;
+            }
         }
         *economy = next;
         #[cfg(feature = "test-fixtures")]
@@ -1398,6 +1465,10 @@ pub struct RemoteMove<'a> {
 ///
 /// # Errors
 /// Rejects invalid selected states, destination capacity, or arithmetic without mutation.
+#[expect(
+    clippy::too_many_lines,
+    reason = "The deferred move validates and stages both sides together."
+)]
 pub fn move_remote_primary_deferred(
     rules: &Rules,
     economy: &mut crate::EconomyState,
@@ -1426,13 +1497,17 @@ pub fn move_remote_primary_deferred(
     let culture = source.culture.clone();
     let religion = source.religion.clone();
     let previous_len = next.places[request.destination_place].pops.len();
-    let destination_pop = crate::ensure_pop(
+    let destination_pop = crate::ensure_pop_with_estates(
         &mut next.places[request.destination_place],
         request.destination_kind,
         &culture,
         &religion,
         &mut next.next_pop_serial,
+        &next.contracts,
     )?;
+    let formed = destination_pop == previous_len
+        || (next.places[request.destination_place].pops[destination_pop].workers == 0
+            && next.places[request.destination_place].pops[destination_pop].dependents == 0);
     let local = LocalMove {
         source_pop: request.source_pop,
         destination_pop,
@@ -1488,7 +1563,7 @@ pub fn move_remote_primary_deferred(
             primary.sex,
             primary.employment == EmploymentChoice::Unemployed,
             request.alone,
-            destination_pop == previous_len && index == 0,
+            formed && index == 0,
             request.degree_hours,
         )?;
         next_ledger.record_incoming_job(
@@ -1529,12 +1604,13 @@ pub fn move_remote(
     let culture = source.culture.clone();
     let religion = source.religion.clone();
     let previous_len = next.places[request.destination_place].pops.len();
-    let destination_pop = crate::ensure_pop(
+    let destination_pop = crate::ensure_pop_with_estates(
         &mut next.places[request.destination_place],
         request.destination_kind,
         &culture,
         &religion,
         &mut next.next_pop_serial,
+        &next.contracts,
     )?;
     let created = destination_pop == previous_len;
     let local = LocalMove {

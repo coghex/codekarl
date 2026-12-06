@@ -158,6 +158,7 @@ fn position(rules: &Rules, place: &PlaceState, pop: usize, id: &str) -> (u128, u
 
 pub(crate) fn exchange(rules: &Rules, place: &mut PlaceState) {
     let mut state = EconomyState {
+        contracts: contracts::ContractBook::default(),
         culture_goods: BTreeMap::new(),
         waters: Waters::default(),
         next_pop_serial: 1,
@@ -1067,6 +1068,76 @@ fn b1_equal_prices_ten_for_ten() {
     assert_eq!(position(&rules, &place, CLERGY, "barley"), (0, 0));
 }
 
+#[test]
+fn noon_exchange_goods_can_pay_a_contract_due_the_same_day() {
+    let mut rules = rules();
+    let oats = good(&rules, "oats");
+    let barley = good(&rules, "barley");
+    rules.goods[barley].base_price = rules.goods[oats].base_price;
+    let mut place = place(&rules, 3);
+    set_price(&rules, &mut place, "oats", 50);
+    set_price(&rules, &mut place, "barley", 50);
+    want(&rules, &mut place, PEASANT, "oats", 10);
+    spare(&rules, &mut place, PEASANT, "barley", 10);
+    spare(&rules, &mut place, CLERGY, "oats", 10);
+    want(&rules, &mut place, CLERGY, "barley", 10);
+    settle_the_rest(&rules, &mut place, &["oats", "barley"]);
+    capacity(&mut rules, &mut place, PEASANT, 10_000_000);
+    for (index, pop) in place.pops.iter_mut().enumerate() {
+        pop.id = u64::try_from(index + 1).unwrap();
+    }
+    let initial = place.pops[PEASANT].stock[oats];
+    let mut after_exchange = fixtures::world(vec![place.clone()]);
+    swap::run_daily_swaps(&rules, &mut after_exchange).unwrap();
+    assert!(after_exchange.places[0].pops[PEASANT].stock[oats] > initial);
+    let due = initial + 1;
+    let mut state = fixtures::world(vec![place]);
+    let payer = state.places[0].pops[PEASANT].id;
+    let creditor = state.places[0].pops[THIRD].id;
+    state
+        .contracts
+        .credit
+        .insert(payer, contracts::Credit::new(500).unwrap());
+    state
+        .contracts
+        .credit
+        .insert(creditor, contracts::Credit::new(500).unwrap());
+    let resource = contracts::Resource::Good(u32::try_from(oats).unwrap());
+    state
+        .contracts
+        .insert(contracts::Contract {
+            kind: "loan".into(),
+            parties: [payer, creditor],
+            start: 0,
+            number: 0,
+            schedule: contracts::Schedule::new(on(1, 2), contracts::Period::Days(31), Some(2))
+                .unwrap(),
+            directions: vec![contracts::Direction {
+                payer: 0,
+                initial: contracts::OrderedBundle::default(),
+                final_payment: contracts::OrderedBundle::default(),
+                principal: contracts::OrderedBundle::default(),
+                term: BTreeMap::from([(
+                    resource,
+                    contracts::TermItem {
+                        base_millionths: u128::from(due) * 1_000_000,
+                        arrears: 0,
+                        carry: contracts::TermCarry::default(),
+                    },
+                )])
+                .into(),
+                rate_pm: 1000,
+                term_due_once: false,
+            }],
+        })
+        .unwrap();
+    run_daily_economy(&rules, &mut state, on(2, 2)).unwrap();
+    assert_eq!(
+        state.contracts.records[&1].directions[0].term[&resource].arrears, 0,
+        "the borrower could not have paid before the exchange"
+    );
+}
+
 /// B2: oats 100, honey 70; the peasants start with `oats` bushels spare and want `honey` lb of honey, which the monks have spare
 /// and want oats for.
 fn example_b2(honey: u64) -> (Rules, PlaceState) {
@@ -1706,6 +1777,7 @@ fn the_price_step_sees_a_pops_spare_wool_as_a_sell_order() {
     place.pops[PEASANT].stock[wool] = 1;
     place.prices_milli[wool] = 40_000;
     let mut state = EconomyState {
+        contracts: contracts::ContractBook::default(),
         culture_goods: BTreeMap::new(),
         waters: Waters::default(),
         next_pop_serial: 1,
@@ -1953,6 +2025,7 @@ fn rule_20_the_price_after_the_first_noon_is_the_literal_the_formula_gives_for_t
     place.pops[PEASANT].stock[wool] = 1;
     set_price(&rules, &mut place, "wool", 40);
     let mut state = EconomyState {
+        contracts: contracts::ContractBook::default(),
         culture_goods: BTreeMap::new(),
         waters: Waters::default(),
         next_pop_serial: 1,
@@ -2137,6 +2210,7 @@ fn nothing_to_swap() -> (Rules, EconomyState) {
     (
         rules,
         EconomyState {
+            contracts: contracts::ContractBook::default(),
             culture_goods: BTreeMap::new(),
             waters: Waters::default(),
             next_pop_serial: 1,
@@ -2884,6 +2958,7 @@ fn opening_fuel_prices_rank_the_swap_but_moved_prices_value_it() {
     set_price(&rules, &mut place, "peat", 90);
     let before = place.pops[PEASANT].stock[oats];
     let mut state = EconomyState {
+        contracts: contracts::ContractBook::default(),
         culture_goods: BTreeMap::new(),
         waters: Waters::default(),
         next_pop_serial: 1,
@@ -2925,6 +3000,7 @@ fn a_month_without_fuel_offers_preserves_the_nonfuel_day() {
             .retain(|tag| tag != "fuel");
     }
     let mut actual = EconomyState {
+        contracts: contracts::ContractBook::default(),
         culture_goods: BTreeMap::new(),
         waters: Waters::default(),
         next_pop_serial: 1,
@@ -3032,6 +3108,7 @@ fn the_real_price_step_can_reverse_the_fuel_ranking() {
     place.pops[THIRD].stock[wood] = 1;
     let opening = place.prices_milli.clone();
     let mut state = EconomyState {
+        contracts: contracts::ContractBook::default(),
         culture_goods: BTreeMap::new(),
         waters: Waters::default(),
         next_pop_serial: 1,
@@ -3310,6 +3387,7 @@ fn the_want_for_an_animal_is_a_buy_order_that_moves_the_places_price() {
     );
     let base = place.prices_milli[cattle];
     let mut state = EconomyState {
+        contracts: contracts::ContractBook::default(),
         culture_goods: BTreeMap::new(),
         waters: Waters::default(),
         next_pop_serial: 1,
@@ -3549,6 +3627,7 @@ fn neighbour_exchange_uses_each_sellers_price_and_does_not_cross_a_chain() {
     capacity(&mut rules, &mut a, 0, 10_000_000);
     let c_before = c.clone();
     let mut state = EconomyState {
+        contracts: contracts::ContractBook::default(),
         culture_goods: BTreeMap::new(),
         waters: Waters::default(),
         next_pop_serial: 1,
@@ -3607,6 +3686,7 @@ fn neighbour_herd_sale_pays_its_building_and_delivers_the_head() {
     capacity(&mut rules, &mut buyer, 0, 100_000_000);
     let before = stock(&rules, &buyer, 0, "oats");
     let mut state = EconomyState {
+        contracts: contracts::ContractBook::default(),
         culture_goods: BTreeMap::new(),
         waters: Waters::default(),
         next_pop_serial: 1,
@@ -3667,6 +3747,7 @@ fn neighbour_scarcity_remainder_goes_to_the_wealthier_claimant_across_pairs() {
     let ch = cattle_farm(&rules, &mut c, 6, &[(0, 1)]);
     capacity(&mut rules, &mut b, 0, 100_000_000);
     let mut state = EconomyState {
+        contracts: contracts::ContractBook::default(),
         culture_goods: BTreeMap::new(),
         waters: Waters::default(),
         next_pop_serial: 1,
@@ -3756,6 +3837,7 @@ fn neighbour_relation_is_strict_and_not_transitive() {
             )])
         };
         let mut state = EconomyState {
+            contracts: contracts::ContractBook::default(),
             culture_goods: BTreeMap::new(),
             waters: Waters::default(),
             next_pop_serial: 1,
@@ -3853,6 +3935,7 @@ fn neighbour_worked_sheep_example_uses_one_share_and_the_starters_capacity() {
     let before_a = a.pops[0].stock.clone();
     let before_c = c.pops[0].stock[good(&rules, "barley")];
     let mut state = EconomyState {
+        contracts: contracts::ContractBook::default(),
         culture_goods: BTreeMap::new(),
         waters: Waters::default(),
         next_pop_serial: 1,
@@ -3923,6 +4006,7 @@ fn local_then_neighbour_pairs_spend_one_shared_capacity() {
         + rules.goods[good(&rules, "white_fish")].volume_ml;
     capacity(&mut rules, &mut b, 0, 2 * load);
     let mut state = EconomyState {
+        contracts: contracts::ContractBook::default(),
         culture_goods: BTreeMap::new(),
         waters: Waters::default(),
         next_pop_serial: 1,
@@ -3992,6 +4076,7 @@ fn second_pass_reallocates_an_unspent_local_share_to_a_neighbour() {
     want(&rules, &mut a, 0, "white_fish", 2);
     capacity(&mut rules, &mut b, 0, 1_000_000);
     let mut state = EconomyState {
+        contracts: contracts::ContractBook::default(),
         culture_goods: BTreeMap::new(),
         waters: Waters::default(),
         next_pop_serial: 1,

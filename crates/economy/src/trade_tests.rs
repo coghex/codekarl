@@ -77,6 +77,7 @@ fn hours(date: Date) -> u64 {
 
 fn state_of(place: PlaceState) -> EconomyState {
     EconomyState {
+        contracts: contracts::ContractBook::default(),
         culture_goods: BTreeMap::new(),
         waters: Waters::default(),
         next_pop_serial: 1,
@@ -863,6 +864,137 @@ fn competing_hands(day: u8) -> (Rules, EconomyState) {
             .unwrap();
     }
     (rules, state)
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Compare both orderings in one complete fixture."
+)]
+fn noon_contract_payment_precedes_waiting_build_wages() {
+    let (mut rules, mut state) = competing_hands(2);
+    for building in &mut rules.buildings {
+        building.market_capacity_ml_per_unit = 0;
+    }
+    state.places[0]
+        .trade
+        .jobs
+        .retain(|job| job.pop as usize == CLERGY);
+    for (index, pop) in state.places[0].pops.iter_mut().enumerate() {
+        pop.id = u64::try_from(index + 1).unwrap();
+    }
+    let oats = good(&rules, "oats");
+    state.places[0].pops[CLERGY].stock.fill(0);
+    state.places[0].pops[CLERGY].stock[oats] = 10;
+    let mut creditor = place(&rules, 1);
+    creditor.id = "creditor".into();
+    creditor.pops[0].id = 99;
+    creditor.pops[0].stock.fill(0);
+    state.places.push(creditor);
+    let farm = state.places[0]
+        .buildings
+        .iter()
+        .position(|building| building.kind == "farm")
+        .unwrap();
+    let mut prices = state.clone();
+    update_daily_prices_at(&rules, &mut prices, hours(at(2, 12))).unwrap();
+    let wage_offer = prices.places[0].prices_milli[oats] * 270;
+    state.places[0].buildings[farm]
+        .wage_offers
+        .insert("peasant_labour".into(), wage_offer);
+    let receipt_before = state.places[1].pops[0]
+        .consumption
+        .food_history
+        .expected_kcal();
+    let mut baseline = state.clone();
+    run_daily_economy(&rules, &mut baseline, at(2, 12)).unwrap();
+    assert!(
+        baseline.places[0].trade.jobs[0].hands.is_some(),
+        "without a due payment the wage starts the build: oats {}, price {}, wage {}, job {:?}",
+        baseline.places[0].pops[CLERGY].stock[oats],
+        baseline.places[0].prices_milli[oats],
+        trade::pop_wage(&rules, &baseline.places[0], PEASANT),
+        baseline.places[0].trade.jobs[0]
+    );
+    assert_eq!(
+        baseline.places[0].trade.jobs[0]
+            .hands
+            .as_ref()
+            .unwrap()
+            .paid,
+        vec![(u32::try_from(oats).unwrap(), 10)],
+        "hands {:?}, source wage {}, oats price {}",
+        baseline.places[0].trade.jobs[0].hands,
+        trade::pop_wage(&rules, &state.places[0], PEASANT),
+        baseline.places[0].prices_milli[oats]
+    );
+    let payer = state.places[0].pops[CLERGY].id;
+    let receiver = state.places[1].pops[0].id;
+    state
+        .contracts
+        .credit
+        .insert(payer, contracts::Credit::new(500).unwrap());
+    state
+        .contracts
+        .credit
+        .insert(receiver, contracts::Credit::new(500).unwrap());
+    let resource = contracts::Resource::Good(u32::try_from(oats).unwrap());
+    state
+        .contracts
+        .insert(contracts::Contract {
+            kind: "loan".into(),
+            parties: [payer, receiver],
+            start: 0,
+            number: 0,
+            schedule: contracts::Schedule::new(at(1, 12), contracts::Period::Days(1), Some(2))
+                .unwrap(),
+            directions: vec![contracts::Direction {
+                payer: 0,
+                initial: contracts::OrderedBundle::default(),
+                final_payment: contracts::OrderedBundle::default(),
+                term: BTreeMap::from([(
+                    resource,
+                    contracts::TermItem {
+                        base_millionths: 10_000_000,
+                        arrears: 0,
+                        carry: contracts::TermCarry::default(),
+                    },
+                )])
+                .into(),
+                principal: contracts::OrderedBundle::default(),
+                rate_pm: 1000,
+                term_due_once: false,
+            }],
+        })
+        .unwrap();
+    let mut reversed = state.clone();
+    reversed.places[0].prices_milli[oats] = baseline.places[0].prices_milli[oats];
+    run_trade_hour(&rules, &mut reversed, at(2, 11)).unwrap();
+    run_daily_economy(&rules, &mut reversed, at(2, 12)).unwrap();
+    assert_eq!(
+        reversed.contracts.records[&1].directions[0].term[&resource].arrears,
+        10
+    );
+    run_daily_economy(&rules, &mut state, at(2, 12)).unwrap();
+    assert!(
+        state.places[0].trade.jobs[0].hands.is_none(),
+        "the contract takes the wage goods first: hands={:?}, payer={:?}, receiver={:?}, contract={:?}",
+        state.places[0].trade.jobs[0].hands,
+        state.places[0].pops[CLERGY].stock,
+        state.places[0].pops[THIRD].stock,
+        state.contracts.records[&1].directions[0]
+    );
+    assert_eq!(
+        state.contracts.records[&1].directions[0].term[&resource].arrears,
+        0
+    );
+    assert_eq!(
+        state.places[1].pops[0]
+            .consumption
+            .food_history
+            .expected_kcal(),
+        receipt_before + 10 * u128::from(rules.goods[oats].kcal)
+    );
 }
 
 #[test]
@@ -2357,6 +2489,22 @@ fn death_removes_the_fixed_infected_person_and_all_other_memberships() {
     );
     assert_eq!(place.pops[0].workers, 1);
     assert_eq!(place.pops[0].cells.men.adults, 1);
+    let mut last = place.clone();
+    let mut book = contracts::ContractBook::default();
+    let pop_id = last.pops[0].id;
+    place_deaths::remove_with_estates(
+        &rules,
+        &mut last,
+        0,
+        &named,
+        population::Sex::Man,
+        population::Stage::Adult,
+        None,
+        &mut book,
+    )
+    .unwrap();
+    assert_eq!(last.pops[0].workers, 0);
+    assert!(book.estates.contains_key(&pop_id));
     assert_eq!(
         place.buildings[building].employment[0].sex_jobs["peasant_labour"].men,
         1
@@ -5138,6 +5286,12 @@ fn remote_household_creates_destination_pop_and_preserves_memberships() {
     assert_eq!(deferred.places[0].pops[0].clothing_state.balance_tenths, 12);
     assert_eq!(deferred.places[1].pops[0].clothing_state.balance_tenths, 0);
     let mut staged = economy.clone();
+    staged.next_pop_serial = 100;
+    let source_id = staged.places[0].pops[0].id;
+    staged
+        .contracts
+        .credit
+        .insert(source_id, contracts::Credit::new(730).unwrap());
     let mut ledger = place_movement::StagedLedger::default();
     ledger.begin_source(&rules, &staged, (0, 0)).unwrap();
     let alone_request = place_movement::RemoteMove {
@@ -5153,6 +5307,72 @@ fn remote_household_creates_destination_pop_and_preserves_memberships() {
             &[vec![Population::default()], vec![Population::default()]],
         )
         .unwrap();
+    let destination_id = staged.places[1].pops[0].id;
+    assert_eq!(staged.contracts.credit[&source_id].value(), 730);
+    assert_eq!(staged.contracts.credit[&destination_id].value(), 730);
+    let mut extinct = economy.clone();
+    extinct.next_pop_serial = 100;
+    let mut creditor = place(&rules, 1);
+    creditor.id = "creditor".into();
+    creditor.pops[0].id = 999;
+    extinct.places.push(creditor);
+    let extinct_id = extinct.places[0].pops[0].id;
+    extinct
+        .contracts
+        .credit
+        .insert(extinct_id, contracts::Credit::new(730).unwrap());
+    extinct
+        .contracts
+        .credit
+        .insert(999, contracts::Credit::new(500).unwrap());
+    extinct
+        .contracts
+        .insert(contracts::Contract {
+            kind: "fixture".into(),
+            parties: [extinct_id, 999],
+            start: 0,
+            number: 0,
+            schedule: contracts::Schedule::new(at(1, 12), contracts::Period::Monthly, Some(2))
+                .unwrap(),
+            directions: Vec::new(),
+        })
+        .unwrap();
+    let mut extinct_ledger =
+        place_movement::StagedLedger::snapshot_world(&rules, &extinct).unwrap();
+    let all_primaries = [
+        selected[0].clone(),
+        place_movement::Primary {
+            sex: Sex::Man,
+            employment: EmploymentChoice::Unemployed,
+        },
+    ];
+    let extinct_request = place_movement::RemoteMove {
+        primaries: &all_primaries,
+        ..request
+    };
+    place_movement::move_remote_primary_deferred(
+        &rules,
+        &mut extinct,
+        &extinct_request,
+        &mut extinct_ledger,
+    )
+    .unwrap();
+    extinct_ledger
+        .settle(
+            &rules,
+            &mut extinct,
+            &[
+                vec![Population::default()],
+                vec![Population::default()],
+                vec![Population::default()],
+            ],
+        )
+        .unwrap();
+    let successor_id = extinct.places[1].pops[0].id;
+    assert!(!extinct.contracts.credit.contains_key(&extinct_id));
+    assert_eq!(extinct.contracts.credit[&successor_id].value(), 730);
+    assert_eq!(extinct.contracts.records[&1].parties, [successor_id, 999]);
+    assert!(extinct.contracts.estates.is_empty());
     assert_eq!(staged.places[1].pops[0].clothing_state.balance_tenths, 3);
     assert_eq!(staged.places[0].pops[0].clothing_state.balance_tenths, 9);
     assert_eq!(
