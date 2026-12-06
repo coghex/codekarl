@@ -1163,6 +1163,28 @@ mod tests {
     }
 
     #[test]
+    fn ck522_shipped_payday_keeps_building_input_out_of_personal_offer() {
+        let assets = ireland_assets();
+        let directory = assets.join("scenarios/ireland-768");
+        let mut scenario = ck_map::load_scenario(&directory).unwrap();
+        scenario.start.month = 8;
+        scenario.start.day = 30;
+        let rules = Rules::load(assets.join("game/economy.toml")).unwrap();
+        let (mut state, _) = starting_economy(&assets, &directory, &scenario).unwrap();
+        let date = |month, day| ck_sim::Date {
+            year: 768,
+            month,
+            day,
+            hour: 12,
+        };
+        for day in [30, 31] {
+            ck_economy::run_daily_economy(&rules, &mut state, date(8, day)).unwrap();
+        }
+        ck_economy::run_monthly_production(&rules, &mut state, date(9, 1)).unwrap();
+        ck_economy::run_daily_economy(&rules, &mut state, date(9, 2)).unwrap();
+    }
+
+    #[test]
     fn starting_wage_handoff_uses_the_authored_scenario_month() {
         let assets = ireland_assets();
         let directory = assets.join("scenarios/ireland-768");
