@@ -2022,12 +2022,18 @@ fodder), so they are made, stored to their room and the rest overflows by the ex
   was: crediting it measured, on the shipped start, a turf level fewer at four places (Kildare, Roscrea, Ardagh and Ailech, down to 60%
   of their fuel capacity). A camp that does not fit refuses the load, naming the place and the camp. The opening gives each camp its year
   of tools like any building (CK-454 section 2.8). Pops' opening fuel is the accepted seeder, which reads the place's land and prices.
-- **The general forestry rule.** CK-454's forestry rule is no longer named for a method: a level whose method's annual output includes a
-  member of the `tools` class meets its tools need from that nominal output first, counted once in forecasts. By-products do not count.
+- **One forest budget.** Every camp claims its cells from the place's shared land budget, with or without a herding or recipe method
+  in the rules, so two camps of different owner types never occupy the same four cells; a later pick sees what the camps took.
+- **The general forestry rule.** CK-454's forestry rule is no longer named for a method or for hardwood: a level whose method's annual
+  output includes a member of the `tools` class meets its tools need from that nominal output of that good first, counted once in
+  forecasts, and the withheld amount is taken from the output of the method whose level held it back, each level once. By-products do
+  not count. The rules load refuses a method whose annual output makes more than one tools good.
 - **Measured on the shipped start** (the opening only, no day stepped): no place changes a turf level or its seeded fuel, every place
-  keeps 100% of its fuel capacity at full staffing, and every one of the 365 pops has the same opening fuel at matched inputs (paired by
-  place, pop type, culture and religion; Tory's two peasant cohorts included). The camps are fully staffed at the opening with and
-  without the women cap, 246,000 loads of hardwood a year either way, the old total at full staffing. Work risk and activity: the
+  keeps 100% of its fuel capacity at full staffing, and every one of the 365 pops has the same opening fuel at matched inputs, read at
+  the starting fuel seeder's own boundary (the place's land, the prices it chose by, the pop's people and the fuel it held before
+  seeding; paired by place, pop type, culture and religion; Tory's two peasant cohorts included). The annual hardwood estimate at the
+  staffing each opening hired is 246,000 loads for the accepted opening's woodcutting levels and for the camps with the women cap and
+  without it: the old levels were fully staffed, and so are the camps. Work risk and activity: the
   `woodcutting`/`fellers` row has the wood row `wood_focus` had (men 2 and 4 per thousand, women half), and `wood_focus` has none.
 - **Not run.** Year-scale tests are owner-only: the change moves the shipped daily trace, the yearly digest and the soak CSV (woodcutting
   changes building and job), and they are left as they are.
