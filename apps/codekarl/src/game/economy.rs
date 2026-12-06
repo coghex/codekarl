@@ -620,8 +620,10 @@ mod tests {
         let fish = rules
             .goods
             .iter()
-            .position(|good| good.id == "white_fish")
-            .unwrap();
+            .enumerate()
+            .filter_map(|(index, good)| (good.category_supplied("fish", 1) > 0).then_some(index))
+            .collect::<Vec<_>>();
+        assert!(!fish.is_empty(), "the shipped fish class has members");
         let inland = scenario
             .locations
             .iter()
@@ -634,39 +636,37 @@ mod tests {
             "the shipped scenario has places with no sea cell"
         );
         assert_no_sea_levels(&rules, &state, &inland);
-        // The expected places come from the opening state: a pop is short of fish when what it holds, in its stock and in
-        // its storehouse account, is below its 240-day target of the profile's own fish share (every shipped profile sums
-        // to 1000 permille, so the share needs no scaling).
-        let hunger = u128::from(rules.goods[fish].kcal);
-        let short_of_fish = |place: &ck_economy::PlaceState| {
-            place.pops.iter().enumerate().any(|(index, pop)| {
-                let shares = &rules.diet_profiles[&pop.kind];
-                assert_eq!(
-                    shares.values().map(|share| u32::from(*share)).sum::<u32>(),
-                    1000
-                );
-                let share = u128::from(shares.get("white_fish").copied().unwrap_or(0));
-                let people = u128::from(pop.workers + pop.dependents);
-                let target = (share * people * 100 * 240).div_ceil(1000 * hunger);
-                let account: u128 = place
-                    .buildings
-                    .iter()
-                    .filter_map(|building| building.storehouse_accounts.as_ref())
-                    .map(|accounts| u128::from(accounts.pops[index][fish]))
-                    .sum();
-                u128::from(pop.stock[fish]) + account < target
-            })
-        };
-        let expected = state
+        // All shipped goods are known at the opening, so presence does not add a trial.
+        let present = vec![true; rules.goods.len()];
+        let mut deficits = BTreeMap::new();
+        for place in state
             .places
             .iter()
-            .filter(|place| inland.contains(&place.id) && short_of_fish(place))
-            .map(|place| place.id.clone())
-            .collect::<Vec<_>>();
-        assert!(
-            !expected.is_empty(),
-            "some place with no sea cell starts short of fish"
-        );
+            .filter(|place| inland.contains(&place.id))
+        {
+            let mut by_good = vec![0_u128; rules.goods.len()];
+            for (index, pop) in place.pops.iter().enumerate() {
+                let targets = ck_economy::live_food_targets_cultured(
+                    &rules,
+                    place,
+                    index,
+                    &state.culture_goods[&pop.culture],
+                    &present,
+                )
+                .unwrap();
+                for &good in &fish {
+                    let account: u128 = place
+                        .buildings
+                        .iter()
+                        .filter_map(|building| building.storehouse_accounts.as_ref())
+                        .map(|accounts| u128::from(accounts.pops[index][good]))
+                        .sum();
+                    let holding = u128::from(pop.stock[good]) + account;
+                    by_good[good] += targets[good].saturating_sub(holding);
+                }
+            }
+            deficits.insert(place.id.clone(), by_good);
+        }
         // The orders the first noon's price step cached, on the scenario's own start date.
         ck_economy::run_daily_economy(
             &rules,
@@ -679,6 +679,7 @@ mod tests {
             },
         )
         .unwrap();
+        let mut places_buying_fish = 0;
         for place in state
             .places
             .iter()
@@ -688,13 +689,27 @@ mod tests {
                 .last_market_orders
                 .as_ref()
                 .expect("the day's orders are kept");
+            for &good in &fish {
+                assert!(
+                    orders.buy_units[good] <= deficits[&place.id][good],
+                    "{}: {} ordered above the opening deficit",
+                    place.id,
+                    rules.goods[good].id,
+                );
+            }
+            let short = fish.iter().any(|&index| deficits[&place.id][index] > 0);
+            let buys = fish.iter().any(|&index| orders.buy_units[index] > 0);
             assert_eq!(
-                orders.buy_units[fish] > 0,
-                expected.contains(&place.id),
-                "{}: the first noon's fish buy order must match the opening deficit",
+                buys, short,
+                "{}: fish-class orders must match the opening deficit",
                 place.id
             );
+            places_buying_fish += usize::from(buys);
         }
+        assert!(
+            places_buying_fish > 0,
+            "some inland place orders a member of the fish class"
+        );
     }
 
     #[test]

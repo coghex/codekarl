@@ -324,7 +324,16 @@ pub fn accrue_daily_wanted(
             let culture = state.culture_goods.get(&pop.culture)?;
             let wealth = 500_u16.checked_add(pop.consumption.luxuries_pm / 2)?;
             let profile = rules.diet_profiles.get(&pop.kind)?;
-            let rows = profile_rows(rules, profile, culture, &present)?;
+            let weights = crate::diet_classes::profile_weights(rules, profile)?;
+            let knowledge = culture
+                .iter()
+                .zip(&present)
+                .map(|(good, &present)| crate::diet_classes::Knowledge {
+                    known: good.known,
+                    present,
+                    factor_pm: good.factor_pm,
+                })
+                .collect::<Vec<_>>();
             let (cells, _) = crate::food_energy::household_burn(rules, place, pop_index)?;
             let burn = cells
                 .into_iter()
@@ -332,12 +341,18 @@ pub fn accrue_daily_wanted(
                     sum + cell.food_burn
                 });
             let food_units: Vec<u64> = rules.goods.iter().map(|good| good.kcal).collect();
-            let food = daily_known_wanted_exact(
+            let targets = crate::diet_classes::group_targets(
                 &burn,
-                &rows,
-                &food_units,
+                &weights,
+                &knowledge,
                 rules.goods_foundation.trial_pm,
                 wealth,
+            )?;
+            let food = crate::diet_classes::known_wanted_milli(
+                &weights,
+                &knowledge,
+                &food_units,
+                &targets,
             )?;
             let kind = rules.pop_types.iter().find(|kind| kind.id == pop.kind)?;
             let people = u128::from(pop.workers.checked_add(pop.dependents)?);

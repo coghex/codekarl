@@ -63,13 +63,13 @@ fn the_noble_pop_type_loads_at_exactly_the_approved_values() {
         BTreeMap::from([
             ("oats".to_owned(), 250),
             ("barley".to_owned(), 100),
-            ("cow_milk".to_owned(), 250),
+            ("dairy".to_owned(), 250),
             ("beef".to_owned(), 120),
             ("pork".to_owned(), 100),
             ("mutton".to_owned(), 50),
             ("peas_beans".to_owned(), 40),
             ("vegetables".to_owned(), 40),
-            ("white_fish".to_owned(), 50),
+            ("fish".to_owned(), 50),
         ])
     );
     assert_eq!(
@@ -106,7 +106,7 @@ fn the_demesne_loads_crop_and_animal_methods_at_the_approved_values() {
     assert_eq!(rules.footprint_m2_per_unit["demesne"], 800);
     assert_eq!(rules.housing_milli_per_unit["demesne"], 7400);
     assert_eq!(rules.housing_class["demesne"], "basic");
-    assert_eq!(demesne.methods.len(), 16);
+    assert_eq!(demesne.methods.len(), 19);
     let method = &demesne.methods[0];
     assert_eq!(method.id, "demesne_farming");
     assert_eq!(method.resource, "usable_land");
@@ -1204,6 +1204,7 @@ fn place_of(
         month_food_reference: None,
         market: good_market::Market::default(),
         month_opening_prices_milli: Vec::new(),
+        supply_year: 768,
         id: "fixture".to_owned(),
         pops: Vec::new(),
         buildings: buildings
@@ -1663,6 +1664,7 @@ fn intervening_store_receipt_is_reconciled_before_a_lost_rent() {
         ground: Some("pasture".into()),
         paydays: MATURE_PAYDAYS,
         unpaid_work: BTreeMap::new(),
+        upkeep_year: BTreeMap::new(),
         last_switch: None,
         paydays_at_pause: None,
         paused_month: None,

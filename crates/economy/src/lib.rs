@@ -30,6 +30,7 @@ pub mod conditions;
 pub mod contracts;
 pub mod culture_goods;
 pub mod deaths;
+pub mod diet_classes;
 pub mod disease;
 pub mod disease_data;
 pub mod events;
@@ -63,13 +64,16 @@ pub mod place_steady;
 pub mod population;
 pub mod population_transfer;
 pub mod recipe;
+pub mod recipe_batch;
 pub mod roster;
 pub mod staged_assets;
 mod start_levels;
+pub mod supply;
 mod swap;
 /// Read-only comparisons of production methods.
 pub mod switching;
 mod trade;
+pub mod upkeep;
 pub mod wages;
 mod water;
 pub mod weight;
@@ -317,6 +321,30 @@ pub enum RecipeInput {
     Shear(String),
     /// An input from the building's stock and pantry.
     Good(String),
+    /// A functional class drawn from its member goods.
+    Class(String),
+}
+
+/// An additional exact good or class input for one recipe batch.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct RecipeIngredient {
+    /// Direct good or functional class consumed by this ingredient.
+    pub input: RecipeInput,
+    /// Quantity per batch in the input's authored units.
+    pub quantity: ProductionRatio,
+}
+
+/// An output proportional to the physical amount of an input class consumed.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PhysicalByproduct {
+    /// Class whose physical member quantities are counted.
+    pub input_class: String,
+    /// Specific good made by this byproduct.
+    pub output_good: String,
+    /// Output units per physical input unit.
+    pub quantity: ProductionRatio,
 }
 
 /// One method recipe, in data order for ties in output value per work-day.
@@ -328,6 +356,15 @@ pub struct Recipe {
     /// Whole input units in the recipe's batch (one unless specified).
     #[serde(default = "one_recipe_input")]
     pub input_units: u64,
+    /// Denominator of the primary input's exact quantity per batch.
+    #[serde(default = "one_recipe_input")]
+    pub input_denominator: u64,
+    /// Additional goods or class inputs consumed per batch.
+    #[serde(default)]
+    pub extra_inputs: Vec<RecipeIngredient>,
+    /// Outputs tied to the physical quantity of a class input.
+    #[serde(default)]
+    pub physical_byproducts: Vec<PhysicalByproduct>,
     /// Thousandths of a work-day per input batch.
     pub work_milli: u64,
     /// Thousandths of each output per input batch, before any season share.
@@ -339,6 +376,16 @@ pub struct Recipe {
 
 fn one_recipe_input() -> u64 {
     1
+}
+
+/// A positive exact coefficient in authored production rules.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ProductionRatio {
+    /// Whole numerator.
+    pub numerator: u64,
+    /// Positive whole denominator.
+    pub denominator: u64,
 }
 
 /// Data describing one production method available to a building.
@@ -369,6 +416,15 @@ pub struct Method {
     /// Recipes this method can run, in tie-break order.
     #[serde(default)]
     pub recipes: Vec<Recipe>,
+    /// Input-good quality for this method, in per-mille; omitted goods use 1000.
+    #[serde(default)]
+    pub input_quality_pm: BTreeMap<String, u64>,
+    /// Extra annual gear per crew, in thousandths of a class unit.
+    #[serde(default)]
+    pub gear_annual_milli: BTreeMap<String, u64>,
+    /// Container class units per nominal output unit, by output good.
+    #[serde(default)]
+    pub containers_per_output: BTreeMap<String, ProductionRatio>,
     /// Stable key.
     pub id: String,
     /// Capacity units consumed by one method level.
@@ -1590,17 +1646,74 @@ impl Rules {
                         "terrain restrictions require a herding method".to_owned(),
                     ));
                 }
+                if method
+                    .input_quality_pm
+                    .iter()
+                    .any(|(good, quality)| !goods.contains(good.as_str()) || *quality == 0)
+                {
+                    return Err(refuse(
+                        format!("buildings[{index}].methods.{}.input_quality_pm", method.id),
+                        "quality needs a known good and a positive value".to_owned(),
+                    ));
+                }
+                if method.gear_annual_milli.iter().any(|(class, amount)| {
+                    !matches!(class.as_str(), "tools" | "cordage") || *amount == 0
+                }) {
+                    return Err(refuse(
+                        format!("buildings[{index}].methods.{}.gear_annual_milli", method.id),
+                        "gear needs a known upkeep class and a positive amount".to_owned(),
+                    ));
+                }
+                if method.containers_per_output.iter().any(|(good, ratio)| {
+                    !goods.contains(good.as_str())
+                        || (!method.annual_output.contains_key(good)
+                            && !method
+                                .recipes
+                                .iter()
+                                .any(|recipe| recipe.outputs_milli.contains_key(good)))
+                        || ratio.numerator == 0
+                        || ratio.denominator == 0
+                }) {
+                    return Err(refuse(
+                        format!(
+                            "buildings[{index}].methods.{}.containers_per_output",
+                            method.id
+                        ),
+                        "containers need a known output and a positive ratio".to_owned(),
+                    ));
+                }
                 for (recipe_index, recipe) in method.recipes.iter().enumerate() {
                     let input_exists = match &recipe.input {
                         RecipeInput::Good(id) => goods.contains(id.as_str()),
+                        RecipeInput::Class(id) => self
+                            .goods
+                            .iter()
+                            .any(|good| good.category_supplied(id, 1) > 0),
                         RecipeInput::Butcher(id)
                         | RecipeInput::Milk(id)
                         | RecipeInput::Shear(id) => building.herds.contains_key(id),
                     };
                     if !input_exists
                         || recipe.input_units == 0
+                        || recipe.input_denominator == 0
                         || (recipe.input_units != 1
-                            && !matches!(recipe.input, RecipeInput::Good(_)))
+                            && !matches!(recipe.input, RecipeInput::Good(_) | RecipeInput::Class(_)))
+                        || (recipe.input_denominator != 1
+                            && !matches!(recipe.input, RecipeInput::Good(_) | RecipeInput::Class(_)))
+                        || recipe.extra_inputs.iter().any(|ingredient| {
+                            ingredient.quantity.numerator == 0 || ingredient.quantity.denominator == 0
+                                || match &ingredient.input {
+                                    RecipeInput::Good(id) => !goods.contains(id.as_str()),
+                                    RecipeInput::Class(id) => !self.goods.iter().any(|good| good.category_supplied(id, 1) > 0),
+                                    _ => true,
+                                }
+                        })
+                        || recipe.physical_byproducts.iter().any(|product| {
+                            product.quantity.numerator == 0 || product.quantity.denominator == 0
+                                || !goods.contains(product.output_good.as_str())
+                                || !(matches!(&recipe.input, RecipeInput::Class(id) if id == &product.input_class)
+                                    || recipe.extra_inputs.iter().any(|ingredient| matches!(&ingredient.input, RecipeInput::Class(id) if id == &product.input_class)))
+                        })
                         || recipe.work_milli == 0
                         || recipe.outputs_milli.is_empty()
                         || recipe
@@ -1768,7 +1881,12 @@ impl Rules {
                 ));
             }
             for good in shares.keys() {
-                if !goods.contains(good.as_str()) {
+                if !goods.contains(good.as_str())
+                    && !self
+                        .goods
+                        .iter()
+                        .any(|item| item.kcal > 0 && item.category_supplied(good, 1) > 0)
+                {
                     return Err(refuse(
                         format!("diet_profiles.{profile}.{good}"),
                         "unknown good".to_owned(),
@@ -2415,6 +2533,18 @@ pub struct LandCounts {
     pub river: bool,
     /// The centre lies on a small landmass touching the sea.
     pub marine_island: bool,
+}
+
+/// Top up the opening fuel after the scenario's named population is installed.
+///
+/// # Errors
+/// Returns an error if fuel targets or inventory receipt cannot be computed.
+pub fn seed_opening_pop_fuel(
+    rules: &Rules,
+    place: &mut PlaceState,
+    land: &LandCounts,
+) -> Result<(), DataError> {
+    fuel::seed_starting_fuel(rules, place, land)
 }
 
 /// Whether a water method may exist at this place. Water is never allocated.
@@ -3373,13 +3503,6 @@ fn starting_state_with_payday(
             mean_fertility(&location.land)?,
             first_payday,
         )?;
-        fuel::seed_starting_fuel_for_year(
-            rules,
-            &mut pops,
-            &buildings,
-            normal.map_or(365, |c| c.year_days),
-            annual_dh,
-        )?;
         let prices_milli = rules
             .goods
             .iter()
@@ -3433,6 +3556,7 @@ fn starting_state_with_payday(
             month_food_reference: contracts::month_food_reference(rules, &prices_milli),
             market: good_market::Market::default(),
             month_opening_prices_milli: prices_milli.clone(),
+            supply_year: start_year,
             id: location.id.clone(),
             pops,
             buildings,
@@ -3456,6 +3580,8 @@ fn starting_state_with_payday(
             .places
             .last_mut()
             .expect("the place was just inserted");
+        fuel::seed_starting_fuel(rules, place, &location.land)?;
+        supply::seed_opening_upkeep(rules, place)?;
         switching::commit_wage_offers_for_days(
             rules,
             place,
@@ -4106,6 +4232,7 @@ fn place_opening_shearing(
         ground: None,
         paydays: MATURE_PAYDAYS,
         unpaid_work: seasonal_accounts(rules, building, method),
+        upkeep_year: BTreeMap::new(),
         last_switch: None,
         paydays_at_pause: None,
         paused_month: None,
@@ -4257,6 +4384,7 @@ fn level_candidates(
                 ground: terrain.clone(),
                 paydays: MATURE_PAYDAYS,
                 unpaid_work: BTreeMap::new(),
+                upkeep_year: BTreeMap::new(),
                 last_switch: None,
                 paydays_at_pause: None,
                 paused_month: None,
@@ -4287,6 +4415,7 @@ fn level_candidates(
                         ground: None,
                         paydays: MATURE_PAYDAYS,
                         unpaid_work: BTreeMap::new(),
+                        upkeep_year: BTreeMap::new(),
                         last_switch: None,
                         paydays_at_pause: None,
                         paused_month: None,
@@ -4334,6 +4463,7 @@ fn level_candidates(
                     ground: terrain.clone(),
                     paydays: MATURE_PAYDAYS,
                     unpaid_work: BTreeMap::new(),
+                    upkeep_year: BTreeMap::new(),
                     last_switch: None,
                     paydays_at_pause: None,
                     paused_month: None,
@@ -4358,6 +4488,7 @@ fn level_candidates(
                         ground: None,
                         paydays: MATURE_PAYDAYS,
                         unpaid_work: BTreeMap::new(),
+                        upkeep_year: BTreeMap::new(),
                         last_switch: None,
                         paydays_at_pause: None,
                         paused_month: None,
@@ -4483,6 +4614,7 @@ fn assign_building_levels_with_budget(
             ground: Some("pasture".into()),
             paydays: MATURE_PAYDAYS,
             unpaid_work: BTreeMap::new(),
+            upkeep_year: BTreeMap::new(),
             last_switch: None,
             paydays_at_pause: None,
             paused_month: None,
@@ -4552,6 +4684,7 @@ fn assign_building_levels_with_budget(
             ground: terrain.clone(),
             paydays: MATURE_PAYDAYS,
             unpaid_work: seasonal_accounts(rules, building, method),
+            upkeep_year: BTreeMap::new(),
             last_switch: None,
             paydays_at_pause: None,
             paused_month: None,
@@ -4579,6 +4712,7 @@ fn assign_building_levels_with_budget(
                 ground: None,
                 paydays: MATURE_PAYDAYS,
                 unpaid_work: BTreeMap::new(),
+                upkeep_year: BTreeMap::new(),
                 last_switch: None,
                 paydays_at_pause: None,
                 paused_month: None,
@@ -5515,6 +5649,38 @@ fn accrue_unpaid_work(
     quality: u16,
     reference: u16,
 ) {
+    accrue_unpaid_work_with_factor(
+        account,
+        annual,
+        suitability,
+        count,
+        month_share,
+        staffed,
+        positions,
+        coverage,
+        quality,
+        reference,
+        1000,
+    );
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The accrued work follows the production factors."
+)]
+fn accrue_unpaid_work_with_factor(
+    account: &mut bigint::Big,
+    annual: u64,
+    suitability: u16,
+    count: u8,
+    month_share: u128,
+    staffed: u64,
+    positions: u64,
+    coverage: u64,
+    quality: u16,
+    reference: u16,
+    factor_pm: u64,
+) {
     let seasonal = i128::try_from(month_share).unwrap_or(0) * 12;
     let balance = 1000_i128 - seasonal;
     let factors = [
@@ -5525,8 +5691,9 @@ fn accrue_unpaid_work(
         u128::from(staffed),
         u128::from(coverage),
         u128::from(quality),
+        u128::from(factor_pm),
     ];
-    let denominator = u128::from(positions) * 1_000_000 * u128::from(reference);
+    let denominator = u128::from(positions) * 1_000_000_000 * u128::from(reference);
     let small = factors
         .iter()
         .try_fold(1_u128, |product, factor| product.checked_mul(*factor));
@@ -5615,6 +5782,19 @@ fn projected_pop_food_units(
         .diet_profiles
         .get(&pop.kind)
         .ok_or_else(|| missing_data(format!("diet_profiles.{}", pop.kind), "profile is missing"))?;
+    if shares
+        .keys()
+        .any(|id| !rules.goods.iter().any(|good| &good.id == id))
+    {
+        let people = pop
+            .workers
+            .checked_add(pop.dependents)
+            .ok_or_else(|| missing_data("projection".into(), "population sum overflow"))?;
+        return default_class_food_orders(rules, shares, people, 365)?
+            .get(good_index)
+            .copied()
+            .ok_or_else(|| missing_data("projection".into(), "good index is outside rules"));
+    }
     let normalized = normalized_diet_shares(rules, shares)?;
     let share = normalized.get(good_index).copied().unwrap_or(0);
     if share == 0 {
@@ -5637,6 +5817,7 @@ fn projected_pop_food_units(
 
 /// The whole units of a good one pop orders for a year when the opening places levels: the larger
 /// of its food amount and its comfort amount, as the live market takes the larger within a pop.
+#[cfg(test)]
 fn projected_pop_order_units(
     rules: &Rules,
     pop: &PopState,
@@ -5651,6 +5832,39 @@ fn projected_pop_order_units(
         tier_target_units_for_days(rules, &pop.kind, people, good_index, 2, 365)?,
     );
     Ok(food.max(comfort))
+}
+
+/// Compute the complete yearly order once, sharing a class allocation across goods.
+fn projected_pop_orders(rules: &Rules, pop: &PopState) -> Result<Vec<u128>, DataError> {
+    let people = pop
+        .workers
+        .checked_add(pop.dependents)
+        .ok_or_else(|| missing_data("projection".into(), "population sum overflow"))?;
+    let profile = rules
+        .diet_profiles
+        .get(&pop.kind)
+        .ok_or_else(|| missing_data(format!("diet_profiles.{}", pop.kind), "profile is missing"))?;
+    let class_food = if profile
+        .keys()
+        .any(|id| !rules.goods.iter().any(|good| &good.id == id))
+    {
+        Some(default_class_food_orders(rules, profile, people, 365)?)
+    } else {
+        None
+    };
+    (0..rules.goods.len())
+        .map(|index| {
+            let food = if let Some(food) = &class_food {
+                food[index]
+            } else {
+                projected_pop_food_units(rules, pop, index)?
+            };
+            let comfort = tier_target_units_for_days(rules, &pop.kind, people, index, 1, 365)?.max(
+                tier_target_units_for_days(rules, &pop.kind, people, index, 2, 365)?,
+            );
+            Ok(food.max(comfort))
+        })
+        .collect()
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -5680,6 +5894,15 @@ fn food_target_units(
         .diet_profiles
         .get(pop_kind)
         .ok_or_else(|| missing_data(format!("diet_profiles.{pop_kind}"), "profile is missing"))?;
+    if profile
+        .keys()
+        .any(|id| !rules.goods.iter().any(|good| &good.id == id))
+    {
+        return default_class_food_orders(rules, profile, people, days)?
+            .get(good_index)
+            .copied()
+            .ok_or_else(|| missing_data("market.good".into(), "good index is outside rules"));
+    }
     let shares = normalized_diet_shares(rules, profile)?;
     let share = u128::from(shares[good_index]);
     if share == 0 {
@@ -5706,6 +5929,41 @@ fn food_target_units(
     whole
         .checked_add(u128::from(numerator % denominator != 0))
         .ok_or_else(|| missing_data("market.food_target".to_owned(), "target units overflow"))
+}
+
+fn default_class_food_orders(
+    rules: &Rules,
+    profile: &BTreeMap<String, u16>,
+    people: u64,
+    days: u64,
+) -> Result<Vec<u128>, DataError> {
+    use num_bigint::BigInt;
+    use num_rational::BigRational;
+    let fail = || missing_data("market.food".into(), "invalid class projection or overflow");
+    let total =
+        BigRational::from_integer(BigInt::from(people) * BigInt::from(days) * BigInt::from(2400));
+    let knowledge = vec![
+        diet_classes::Knowledge {
+            known: true,
+            present: false,
+            factor_pm: 1000
+        };
+        rules.goods.len()
+    ];
+    let prices = rules
+        .goods
+        .iter()
+        .map(|good| good.base_price)
+        .collect::<Vec<_>>();
+    let prepared = diet_classes::prepare_diet(rules, profile, &knowledge, &prices, &total, 0, 1000)
+        .ok_or_else(fail)?;
+    let kcal = rules.goods.iter().map(|good| good.kcal).collect::<Vec<_>>();
+    let limits = rules
+        .goods
+        .iter()
+        .map(|good| u128::from(good.pop_limit_milli) * u128::from(people) / 1000)
+        .collect::<Vec<_>>();
+    diet_classes::orders_without_trials(&kcal, &limits, &prepared.entries).ok_or_else(fail)
 }
 
 fn tier_target_units(
@@ -5921,6 +6179,7 @@ fn food_target_components(
         })
         .collect::<Vec<_>>();
     let mut buildings = place.buildings.clone();
+    let (_, protected) = building_supply_protection(rules, place, &place.prices_milli)?;
     for index in 0..buildings.len() {
         if buildings[index].storehouse_accounts.is_some() {
             continue;
@@ -5935,6 +6194,7 @@ fn food_target_components(
         for (good_index, (good, &stock)) in
             rules.goods.iter().zip(&buildings[index].stock).enumerate()
         {
+            let stock = stock.saturating_sub(protected[index][good_index]);
             other[good_index] += BigRational::new(
                 BigInt::from(stock) * BigInt::from(good.kcal) * BigInt::from(owners[pop_index]),
                 1000.into(),
@@ -5959,6 +6219,27 @@ fn live_food_targets(
         .diet_profiles
         .get(&pop.kind)
         .ok_or_else(|| missing_data(format!("diet_profiles.{}", pop.kind), "profile is missing"))?;
+    if profile
+        .keys()
+        .any(|id| !rules.goods.iter().any(|good| &good.id == id))
+    {
+        let culture = vec![
+            culture_goods::CultureGood {
+                known: true,
+                factor_pm: 1000,
+                used_year: 0,
+                wanted_year: 0
+            };
+            rules.goods.len()
+        ];
+        return live_class_food_targets(
+            rules,
+            place,
+            pop_index,
+            &culture,
+            &vec![false; rules.goods.len()],
+        );
+    }
     let shares = normalized_diet_shares(rules, profile)?;
     let (target, other) = food_target_components(rules, place, pop_index)?;
     rules
@@ -5998,6 +6279,12 @@ pub fn live_food_targets_cultured(
     };
     let pop = place.pops.get(pop_index).ok_or_else(fail)?;
     let profile = rules.diet_profiles.get(&pop.kind).ok_or_else(fail)?;
+    if profile
+        .keys()
+        .any(|id| !rules.goods.iter().any(|good| &good.id == id))
+    {
+        return live_class_food_targets(rules, place, pop_index, culture, present);
+    }
     let rows = culture_goods::profile_rows(rules, profile, culture, present).ok_or_else(fail)?;
     let shares = culture_goods::known_shares(&rows).ok_or_else(fail)?;
     let wealth = 500_u16
@@ -6052,6 +6339,90 @@ pub fn live_food_targets_cultured(
         };
     }
     Ok(direct)
+}
+
+fn live_class_food_targets(
+    rules: &Rules,
+    place: &PlaceState,
+    pop_index: usize,
+    culture: &[culture_goods::CultureGood],
+    present: &[bool],
+) -> Result<Vec<u128>, DataError> {
+    use num_bigint::BigInt;
+    use num_rational::BigRational;
+    let fail = || {
+        missing_data(
+            "market.food".into(),
+            "invalid class target or arithmetic overflow",
+        )
+    };
+    let pop = place.pops.get(pop_index).ok_or_else(fail)?;
+    let profile = rules.diet_profiles.get(&pop.kind).ok_or_else(fail)?;
+    if culture.len() != rules.goods.len() || present.len() != rules.goods.len() {
+        return Err(fail());
+    }
+    let knowledge = culture
+        .iter()
+        .zip(present)
+        .map(|(good, &present)| diet_classes::Knowledge {
+            known: good.known,
+            present,
+            factor_pm: good.factor_pm,
+        })
+        .collect::<Vec<_>>();
+    let wealth = 500_u16
+        .checked_add(pop.consumption.luxuries_pm / 2)
+        .ok_or_else(fail)?;
+    let (total, other) = food_target_components(rules, place, pop_index)?;
+    let prepared = diet_classes::prepare_diet(
+        rules,
+        profile,
+        &knowledge,
+        &place.prices_milli,
+        &total,
+        rules.goods_foundation.trial_pm,
+        wealth,
+    )
+    .ok_or_else(fail)?;
+    let kcal = rules.goods.iter().map(|good| good.kcal).collect::<Vec<_>>();
+    let held = (0..rules.goods.len())
+        .map(|index| pop_market_holding(place, pop_index, index))
+        .collect::<Result<Vec<_>, _>>()?;
+    let people = pop.workers.checked_add(pop.dependents).ok_or_else(fail)?;
+    let limits = rules
+        .goods
+        .iter()
+        .map(|good| u128::from(good.pop_limit_milli) * u128::from(people) / 1000)
+        .collect::<Vec<_>>();
+    let assignment =
+        diet_classes::assign_held_with_other(&kcal, &held, &other, &limits, &prepared.entries)
+            .ok_or_else(fail)?;
+    let orders = diet_classes::convert_food(&diet_classes::FoodConversion {
+        total: &total,
+        kcal: &kcal,
+        held: &held,
+        other_kcal: &other,
+        person_limits: &limits,
+        entries: &prepared.entries,
+        trials: &prepared.targets.trials,
+    })
+    .ok_or_else(fail)?;
+    let mut targets = orders;
+    for row in assignment.assigned {
+        for (target, amount) in targets.iter_mut().zip(row) {
+            *target = target.checked_add(amount).ok_or_else(fail)?;
+        }
+    }
+    let zero = BigRational::from_integer(0.into());
+    for trial in &prepared.targets.trials {
+        let good = trial.good;
+        let shortfall = (&trial.shortfall - &other[good]).max(zero.clone());
+        let units = u128::try_from((shortfall / BigInt::from(kcal[good])).ceil().to_integer())
+            .map_err(|_| fail())?
+            .min(held[good]);
+        targets[good] = targets[good].checked_add(units).ok_or_else(fail)?;
+    }
+    Ok(targets)
 }
 
 /// Comfort wants for a cultural profile, taking the larger whole-unit want across tiers.
@@ -6313,6 +6684,7 @@ fn daily_market_orders_with_views(
                 }
                 budget::Destination::Household(good)
                 | budget::Destination::Herd { good, .. }
+                | budget::Destination::BuildingInput { good, .. }
                 | budget::Destination::Job { good, .. } => {
                     orders.buy_units[good] = orders.buy_units[good]
                         .checked_add(row.funded)
@@ -6677,6 +7049,64 @@ pub(crate) fn herd_wants(
 }
 
 /// Each building's offer above its owners' food reserve, also used by the exchange.
+/// Zero reserve for each building: survival fuel is held in personal stores.
+fn no_building_fuel_reserves(rules: &Rules, place: &PlaceState, _prices: &[u64]) -> Vec<Vec<u64>> {
+    vec![vec![0; rules.goods.len()]; place.buildings.len()]
+}
+
+type BuildingStock = Vec<Vec<u64>>;
+
+fn building_supply_protection(
+    rules: &Rules,
+    place: &PlaceState,
+    prices: &[u64],
+) -> Result<(BuildingStock, BuildingStock), DataError> {
+    let survival = no_building_fuel_reserves(rules, place, prices);
+    let mut protected = Vec::with_capacity(place.buildings.len());
+    for (index, building) in place.buildings.iter().enumerate() {
+        if building.storehouse_accounts.is_some() || building.level_records.is_empty() {
+            protected.push(survival[index].clone());
+            continue;
+        }
+        let definition = rules
+            .buildings
+            .iter()
+            .find(|item| item.id == building.kind)
+            .ok_or_else(|| missing_data("supply.protection".into(), "unknown building"))?;
+        let targets =
+            supply::annual_targets(rules, definition, building, place.supply_year, prices)?;
+        protected.push(supply::plan_stock(rules, building, prices, &targets)?.protected);
+    }
+    Ok((survival, protected))
+}
+
+fn owner_food_targets(rules: &Rules, kind: &str, people: u64) -> Result<Vec<u128>, DataError> {
+    let profile = rules
+        .diet_profiles
+        .get(kind)
+        .ok_or_else(|| missing_data(format!("diet_profiles.{kind}"), "profile is missing"))?;
+    if profile
+        .keys()
+        .any(|id| !rules.goods.iter().any(|good| &good.id == id))
+    {
+        let mut targets = default_class_food_orders(rules, profile, people, 60)?;
+        for (target, good) in targets.iter_mut().zip(&rules.goods) {
+            if good.kcal == 0 {
+                *target = 0;
+            }
+        }
+        Ok(targets)
+    } else {
+        (0..rules.goods.len())
+            .map(|good| food_target_units(rules, kind, people, good, 60))
+            .collect()
+    }
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "Owner shares and each building's protected stock determine one sale allocation."
+)]
 fn building_market_sells(
     rules: &Rules,
     place: &PlaceState,
@@ -6721,33 +7151,70 @@ fn building_market_sells(
         if resolved.buildings[building_index].abandoned {
             continue;
         }
-        let mut reserve = 0_u128;
-        for (pop_index, people) in owner_people_by_building[building_index]
-            .iter()
-            .copied()
-            .enumerate()
-        {
-            let mut pop = place.pops[pop_index].clone();
-            pop.workers = people;
-            pop.dependents = 0;
-            reserve = reserve
-                .checked_add(fuel::fuel_year_target(rules, place, &pop)?)
-                .ok_or_else(|| missing_data("fuel.reserve".to_owned(), "reserve overflow"))?;
-        }
-        reserve /= 6;
         let available = building
             .storehouse_accounts
             .as_ref()
             .map_or(building.stock.as_slice(), |accounts| {
                 accounts.communal.as_slice()
             });
-        let spare = fuel::fuel_spare(rules, available, 0, reserve, prices)?;
+        let spare = fuel::fuel_spare(rules, available, 0, 0, prices)?;
+        let survival: Vec<_> = rules
+            .goods
+            .iter()
+            .enumerate()
+            .map(|(index, good)| {
+                if good.category_supplied("fuel", 1) > 0 {
+                    available[index] - spare[index]
+                } else {
+                    0
+                }
+            })
+            .collect();
+        let protected =
+            if building.storehouse_accounts.is_none() && !building.level_records.is_empty() {
+                let definition = rules
+                    .buildings
+                    .iter()
+                    .find(|item| item.id == building.kind)
+                    .ok_or_else(|| missing_data("supply.offers".into(), "unknown building"))?;
+                let targets =
+                    supply::annual_targets(rules, definition, building, place.supply_year, prices)?;
+                supply::plan_stock(rules, building, prices, &targets)?.protected
+            } else {
+                survival
+            };
         for (index, units) in spare.into_iter().enumerate() {
             sells[building_index][index] = sells[building_index][index]
-                .checked_add(u128::from(units))
+                .checked_add(u128::from(
+                    units.min(available[index].saturating_sub(protected[index])),
+                ))
                 .ok_or_else(|| missing_data("fuel.sell".to_owned(), "sell overflow"))?;
         }
         let herd_offers = herd_levels(rules, building)?;
+        let mut owner_reserves = vec![0_u128; rules.goods.len()];
+        for (pop_index, people) in owner_people_by_building[building_index]
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(|(_, people)| *people > 0)
+        {
+            let pop = &place.pops[pop_index];
+            let targets = owner_food_targets(rules, &pop.kind, people)?;
+            for (good_index, good) in rules.goods.iter().enumerate() {
+                if good.kcal == 0
+                    || good.category_supplied("fuel", 1) > 0
+                    || live[good_index].is_some()
+                {
+                    continue;
+                }
+                let target = targets[good_index];
+                owner_reserves[good_index] = owner_reserves[good_index]
+                    .checked_add(target)
+                    .ok_or_else(|| {
+                        missing_data("market.owner_reserve".to_owned(), "owner reserve overflow")
+                    })?;
+            }
+        }
         for (good_index, good) in rules.goods.iter().enumerate() {
             if good.category_supplied("fuel", 1) > 0 {
                 continue;
@@ -6758,25 +7225,11 @@ fn building_market_sells(
                 continue;
             }
             let holding = building_market_holding(rules, place, building, good_index)?;
-            let mut owner_reserve = 0_u128;
-            for (pop_index, people) in owner_people_by_building[building_index]
-                .iter()
-                .copied()
-                .enumerate()
-            {
-                if people == 0 {
-                    continue;
-                }
-                let pop = &place.pops[pop_index];
-                let target = food_target_units(rules, &pop.kind, people, good_index, 60)?;
-                owner_reserve = owner_reserve.checked_add(target).ok_or_else(|| {
-                    missing_data("market.owner_reserve".to_owned(), "owner reserve overflow")
-                })?;
-            }
+            let free = holding.saturating_sub(u128::from(protected[good_index]));
             sells[building_index][good_index] = if good.kcal > 0 {
-                holding.saturating_sub(owner_reserve)
+                free.saturating_sub(owner_reserves[good_index])
             } else {
-                holding
+                free
             };
         }
     }
@@ -8057,6 +8510,8 @@ pub struct PopConsumption {
     pub food_history: food_energy::FoodHistory,
     /// Per-good kcal opened but not yet eaten.
     pub pantry_kcal: Vec<u64>,
+    /// Sea salt opened for household use, in thousandths of a pound.
+    pub salt_pantry_milli: u64,
     /// Fractional requested kcal carried between meals.
     pub meal_carry: u32,
     /// Share of the meal's energy supplied by protein, per-mille.
@@ -8143,6 +8598,8 @@ pub struct LevelRecord {
     pub paused_month: Option<(u16, u8)>,
     /// Unpaid seasonal work, in 144,000ths of a good, keyed by good ID.
     pub unpaid_work: BTreeMap<String, bigint::Big>,
+    /// Per-class staffed time and scheduled upkeep in the current year.
+    pub upkeep_year: BTreeMap<String, upkeep::YearToDate>,
     /// The calendar year of the level's last switch of method, and none for a level that has never switched. A level that
     /// switched in a year does not switch again in that year (owner, S6).
     pub last_switch: Option<(u16, u8)>,
@@ -8846,8 +9303,22 @@ fn building_good_cap(
         .and_then(|value| value.checked_mul(days))
         .ok_or_else(|| missing_data("storage.cap".to_owned(), "building good cap overflow"))?
         / (450 * 1000);
-    u64::try_from(cap)
-        .map_err(|_| missing_data("storage.cap".to_owned(), "building good cap exceeds u64"))
+    let mut cap = u64::try_from(cap)
+        .map_err(|_| missing_data("storage.cap".to_owned(), "building good cap exceeds u64"))?;
+    if let Some(definition) = rules.buildings.iter().find(|item| item.id == building.kind)
+        && building.level_records.iter().any(|record| {
+            definition
+                .methods
+                .get(record.method as usize)
+                .is_some_and(|method| recipe::method_uses_input(method, good))
+        })
+    {
+        let base_prices: Vec<_> = rules.goods.iter().map(|item| item.base_price).collect();
+        // A leap year is the larger possible annual target; physical volume still limits receipts.
+        let targets = supply::annual_targets(rules, definition, building, 768, &base_prices)?;
+        cap = cap.max(supply::target_cap(rules, good_index, &targets)?);
+    }
+    Ok(cap)
 }
 
 fn storehouse_group_levels(building: &BuildingState, group: usize) -> Result<u32, DataError> {
@@ -9481,6 +9952,8 @@ pub struct PlaceState {
     pub market: good_market::Market,
     /// Derived current-month opening prices in good order, rebuilt from the market and rules.
     pub month_opening_prices_milli: Vec<u64>,
+    /// Calendar year used by annual building supply targets.
+    pub supply_year: u16,
     /// Scenario-local location key.
     pub id: String,
     /// Pop slots are append-only: existing indices never move or disappear.
@@ -11298,7 +11771,7 @@ fn run_daily_consumption_with_ledger(
 
 #[expect(
     clippy::too_many_lines,
-    reason = "Each daily consumption phase shares the same transactional ledger and estate locks."
+    reason = "The daily consumption transaction shares one place and ledger snapshot."
 )]
 fn run_daily_consumption_at_prices(
     rules: &Rules,
@@ -11322,6 +11795,7 @@ fn run_daily_consumption_at_prices(
         ..DailyConsumptionLedger::default()
     };
     let mut intake_by_place = Vec::with_capacity(next.places.len());
+    let cultures = &next.culture_goods;
     for (place, day_prices) in next.places.iter_mut().zip(prices) {
         let locks = contracts::PlaceEstateLocks::snapshot(place, &next.contracts)
             .ok_or_else(|| missing_data("consumption.estate".into(), "invalid estate locks"))?;
@@ -11368,6 +11842,7 @@ fn run_daily_consumption_at_prices(
             )?;
             let fuel_need = place.pops[index].consumption.fuel_need_month - old_need;
             let fuel_burned = place.pops[index].consumption.fuel_burned_month - old_burned;
+            let culture = cultures.get(&place.pops[index].culture).map(Vec::as_slice);
             let intake_pm = consume_pop_energy(
                 rules,
                 place,
@@ -11380,6 +11855,8 @@ fn run_daily_consumption_at_prices(
                 latitude,
                 date.month,
                 &mut ledger,
+                day_prices,
+                culture,
                 &locks,
             )?;
             place_intake.push(intake_pm);
@@ -11434,6 +11911,7 @@ struct EnergyNeeds {
 
 #[expect(
     clippy::too_many_arguments,
+    clippy::too_many_lines,
     reason = "The meal, housing and fuel are read together for necessities."
 )]
 fn consume_pop_energy(
@@ -11448,13 +11926,15 @@ fn consume_pop_energy(
     latitude_e4: i32,
     month: u8,
     ledger: &mut DailyConsumptionLedger,
+    prices: &[u64],
+    culture: Option<&[culture_goods::CultureGood]>,
     locks: &contracts::PlaceEstateLocks,
 ) -> Result<u16, DataError> {
     use num_bigint::BigInt;
     use num_rational::BigRational;
     let inbound = food_energy::inbound_kcal(rules, place, pop_index)
         .ok_or_else(|| missing_data("food.inbound".into(), "invalid inbound cargo"))?;
-    let meal = food_energy::feed_noon_with_locks(
+    let meal = food_energy::feed_noon_at_prices(
         rules,
         place,
         pop_index,
@@ -11464,6 +11944,8 @@ fn consume_pop_energy(
         latitude_e4,
         month,
         ledger,
+        prices,
+        culture,
         locks,
     )
     .ok_or_else(|| missing_data("food.noon".into(), "invalid food cohort or arithmetic"))?;
@@ -11482,6 +11964,20 @@ fn consume_pop_energy(
         *total = total
             .checked_add(units)
             .ok_or_else(|| missing_data("culture_goods.used_year".into(), "use overflow"))?;
+    }
+    if meal.salt_used_milli > 0 {
+        let salt = rules
+            .goods
+            .iter()
+            .position(|good| good.id == "sea_salt")
+            .ok_or_else(|| missing_data("goods.sea_salt".into(), "salt is missing"))?;
+        let total = ledger
+            .culture_used
+            .entry((place.pops[pop_index].culture.clone(), salt))
+            .or_default();
+        *total = total
+            .checked_add(u128::from(meal.salt_used_milli))
+            .ok_or_else(|| missing_data("culture_goods.used_year".into(), "salt use overflow"))?;
     }
     let size = place.pops[pop_index]
         .workers
@@ -12102,7 +12598,7 @@ fn liquidate_insolvent_with_locks(
     if debt == 0
         || debt
             <= u128::from(switching::business_value_at(
-                rules, place, building, quality, date,
+                rules, place, building, debtor, quality, date,
             )?)
     {
         return Ok(());
@@ -12375,6 +12871,103 @@ pub fn run_monthly_production_switching(
 
 #[expect(
     clippy::too_many_arguments,
+    reason = "Forestry uses the same payday inputs as ordinary production."
+)]
+fn forestry_level_nominal(
+    rules: &Rules,
+    definition: &BuildingType,
+    building: &BuildingState,
+    pools: &[JobPool],
+    staffed: &[u64],
+    day_scale: u64,
+    manager: u64,
+    month: u8,
+) -> Result<Vec<num_rational::BigRational>, DataError> {
+    let exact = staffed
+        .iter()
+        .map(|n| num_rational::BigRational::from_integer((*n).into()))
+        .collect::<Vec<_>>();
+    forestry_level_nominal_exact(
+        rules, definition, building, pools, &exact, day_scale, manager, month,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Forestry projections use exact pooled staffing."
+)]
+fn forestry_level_nominal_exact(
+    rules: &Rules,
+    definition: &BuildingType,
+    building: &BuildingState,
+    pools: &[JobPool],
+    staffed: &[num_rational::BigRational],
+    day_scale: u64,
+    manager: u64,
+    month: u8,
+) -> Result<Vec<num_rational::BigRational>, DataError> {
+    use num_bigint::BigInt;
+    use num_rational::BigRational;
+    let mut result = vec![BigRational::from_integer(0.into()); building.level_records.len()];
+    for (index, record) in building.level_records.iter().enumerate() {
+        let method = definition
+            .methods
+            .get(record.method as usize)
+            .ok_or_else(|| missing_data("upkeep.forestry".into(), "unknown method"))?;
+        if record.paused || method.id != "wood_focus" {
+            continue;
+        }
+        let Some(annual) = method.annual_output.get("hardwood") else {
+            continue;
+        };
+        let season = rules
+            .seasons
+            .get("hardwood")
+            .and_then(|shares| shares.get(usize::from(month - 1)))
+            .ok_or_else(|| missing_data("upkeep.forestry".into(), "missing hardwood season"))?;
+        if pools.len() != staffed.len() || day_scale == 0 {
+            return Err(missing_data(
+                "upkeep.forestry".into(),
+                "staffing dimensions differ",
+            ));
+        }
+        let selected = method.made_by.get("hardwood");
+        let mut filled = BigRational::from_integer(0.into());
+        let mut places = 0_u64;
+        for (pool, amount) in pools.iter().zip(staffed) {
+            if selected.map_or(!pool.job.manager, |id| *id == pool.job.id) {
+                filled += amount;
+                places = places
+                    .checked_add(pool.places.checked_mul(day_scale).ok_or_else(|| {
+                        missing_data("upkeep.forestry".into(), "capacity overflow")
+                    })?)
+                    .ok_or_else(|| missing_data("upkeep.forestry".into(), "capacity overflow"))?;
+            }
+        }
+        if places == 0 {
+            continue;
+        }
+        filled = filled.min(BigRational::from_integer(places.into()));
+        let suitability = method_suitability_pm(
+            rules,
+            definition,
+            method,
+            "hardwood",
+            record.ground.as_deref(),
+        );
+        let numerator = BigInt::from(*annual)
+            * BigInt::from(suitability)
+            * BigInt::from(record.paydays - 1)
+            * BigInt::from(*season)
+            * BigInt::from(manager);
+        let denominator = BigInt::from(places) * BigInt::from(12_000_000_000_u64);
+        result[index] = BigRational::new(numerator, denominator) * filled;
+    }
+    Ok(result)
+}
+
+#[expect(
+    clippy::too_many_arguments,
     reason = "Water output uses one level's dated production inputs"
 )]
 fn water_output(
@@ -12397,6 +12990,7 @@ fn water_output(
     carry: u128,
     denominator: u128,
     spreads: (u16, u16),
+    level_factors: Option<&[num_rational::BigRational]>,
 ) -> Result<(u64, u128), DataError> {
     use num_bigint::BigInt;
     use num_rational::BigRational;
@@ -12417,7 +13011,7 @@ fn water_output(
     };
     let mut sum = BigRational::from_integer(0.into());
     if share != 0 {
-        for (record, staffed) in building.level_records.iter().zip(days) {
+        for (index, (record, staffed)) in building.level_records.iter().zip(days).enumerate() {
             if record.paused || record.method as usize != method_index {
                 continue;
             }
@@ -12434,7 +13028,12 @@ fn water_output(
                 spreads.1,
                 rough,
             );
+            let factor = level_factors.map_or_else(
+                || BigRational::from_integer(1.into()),
+                |factors| factors[index].clone(),
+            );
             sum += staffed
+                * factor
                 * BigRational::new(
                     BigInt::from(factors),
                     BigInt::from(job.places)
@@ -12509,6 +13108,7 @@ fn monthly_production(
     let mut ledger = ProductionLedger::new(rules.goods.len(), rules.herd_species.len());
     let water_seed = next.waters.seed;
     for (place_index, place) in next.places.iter_mut().enumerate() {
+        place.supply_year = date.year;
         let mut locks = contracts::PlaceEstateLocks::snapshot(place, &next.contracts)
             .ok_or_else(|| missing_data("production.estate".into(), "invalid estate locks"))?;
         let waters = &mut place.waters;
@@ -12567,6 +13167,11 @@ fn monthly_production(
         for index in 0..place.buildings.len() {
             owner_shares.push(resolve_owner_shares(place, index)?);
         }
+        let opening_prices = switch_inputs
+            .and_then(|(_, prices)| prices.get(place_index))
+            .unwrap_or(&place.prices_milli)
+            .clone();
+        let survival_reserves = no_building_fuel_reserves(rules, place, &opening_prices);
         for (building_index, building) in place.buildings.iter_mut().enumerate() {
             building.last_made.clear();
             let Some(definition) = rules.buildings.iter().find(|item| item.id == building.kind)
@@ -12623,7 +13228,7 @@ fn monthly_production(
             let job_staffed = pool_staffing(&job_pools, &building.employment, &away, day_scale)?;
             // A payday counts itself first: each level's count for the day is its completed paydays and one more, at most
             // thirteen, and after the day that is the number it has completed.
-            let level_groups = payday_groups(&place.id, building, definition)?;
+            let _level_groups = payday_groups(&place.id, building, definition)?;
             for record in building
                 .level_records
                 .iter_mut()
@@ -12654,222 +13259,6 @@ fn monthly_production(
                 ));
             }
             let mut monthly_output = vec![0_u64; rules.goods.len()];
-            for (method_index, method) in definition.methods.iter().enumerate() {
-                if positions == 0 {
-                    break;
-                }
-                if building.production_carries[method_index].len() != rules.goods.len()
-                    || building.method_suitability[method_index].len() != rules.goods.len()
-                {
-                    return Err(missing_data(
-                        format!(
-                            "places.{}.buildings.{}.methods[{}]",
-                            place.id, building.kind, method.id
-                        ),
-                        "saved carry or suitability dimensions do not match goods",
-                    ));
-                }
-                let method_levels = working_levels[method_index];
-                if method_levels == 0 {
-                    continue;
-                }
-                for (good_id, annual) in &method.annual_output {
-                    let (good_filled, good_places) =
-                        good_staffing(method, good_id, &job_pools, &job_staffed, day_scale)?;
-                    if good_places == 0 {
-                        continue;
-                    }
-                    if herd_supplies(rules, definition, good_id) {
-                        continue;
-                    }
-                    let good_index = rules
-                        .goods
-                        .iter()
-                        .position(|good| &good.id == good_id)
-                        .ok_or_else(|| {
-                            missing_data(
-                                format!("goods.{good_id}"),
-                                "method output references unknown good",
-                            )
-                        })?;
-                    let season_key = if ["oats", "barley", "peas_beans"].contains(&good_id.as_str())
-                    {
-                        "grain"
-                    } else {
-                        good_id.as_str()
-                    };
-                    let season = rules.seasons.get(season_key).ok_or_else(|| {
-                        missing_data(format!("seasons.{season_key}"), "season table is missing")
-                    })?;
-                    let output_month = if water::spread(&method.id).is_some() {
-                        previous_month
-                    } else {
-                        date.month
-                    };
-                    let month_share = u128::from(
-                        *season
-                            .get(usize::from(output_month.saturating_sub(1)))
-                            .ok_or_else(|| {
-                                missing_data(
-                                    format!("seasons.{good_id}"),
-                                    "month is outside 1..=12",
-                                )
-                            })?,
-                    );
-                    for record in building.level_records.iter_mut().filter(|record| {
-                        method.grows && !record.paused && record.method as usize == method_index
-                    }) {
-                        let level_suitability = method_suitability_pm(
-                            rules,
-                            definition,
-                            method,
-                            good_id,
-                            record.ground.as_deref(),
-                        );
-                        let (quality, reference) = if method.resource == "usable_land" {
-                            (quality_pm, rules.fertility_reference_pm)
-                        } else {
-                            (1, 1)
-                        };
-                        let account = record.unpaid_work.entry(good_id.clone()).or_default();
-                        accrue_unpaid_work(
-                            account,
-                            *annual,
-                            level_suitability,
-                            record.paydays,
-                            month_share,
-                            good_filled,
-                            good_places,
-                            manager_efficiency,
-                            quality,
-                            reference,
-                        );
-                    }
-                    // Each level's suitability for the good on its own ground is multiplied by its count for the day
-                    // less one (its share, in twelfths) before the levels are added.
-                    let suitability = level_groups[method_index]
-                        .iter()
-                        .try_fold(0_u128, |sum, ((ground, count), levels)| {
-                            let level_suitability = u128::from(method_suitability_pm(
-                                rules,
-                                definition,
-                                method,
-                                good_id,
-                                ground.as_deref(),
-                            ));
-                            sum.checked_add(
-                                level_suitability
-                                    .checked_mul(u128::from(*count - 1))?
-                                    .checked_mul(u128::from(*levels))?,
-                            )
-                        })
-                        .ok_or_else(|| {
-                            missing_data(
-                                format!(
-                                    "places.{}.buildings.{}.production.{good_id}",
-                                    place.id, building.kind
-                                ),
-                                "level suitability sum overflow",
-                            )
-                        })?;
-                    let farming = method.resource == "usable_land";
-                    let (quality_factor, reference_factor) = if farming {
-                        reduced_ratio(quality_pm, rules.fertility_reference_pm)
-                    } else {
-                        (1, 1)
-                    };
-                    // Twelve times the old denominator: the level counts are in twelfths.
-                    let denominator = u128::from(good_places)
-                        .checked_mul(12_000_000_000)
-                        .and_then(|value| value.checked_mul(u128::from(reference_factor)))
-                        .ok_or_else(|| {
-                            missing_data(
-                                "production.denominator".to_owned(),
-                                "production denominator overflow",
-                            )
-                        })?;
-                    if water::spread(&method.id).is_some() {
-                        let catch_date = Date {
-                            year: previous_year,
-                            month: previous_month,
-                            ..date
-                        };
-                        let (output, carry) = water_output(
-                            &water_now,
-                            water_seed,
-                            &place.id,
-                            building_index,
-                            building,
-                            definition,
-                            method_index,
-                            good_id,
-                            *annual,
-                            month_share,
-                            &job_pools,
-                            &job_staffed,
-                            day_scale,
-                            manager_efficiency,
-                            catch_date,
-                            month_days,
-                            building.production_carries[method_index][good_index],
-                            denominator / u128::from(day_scale),
-                            (water::spread(&method.id).expect("water method"), 200),
-                        )?;
-                        building.production_carries[method_index][good_index] = carry;
-                        monthly_output[good_index] = monthly_output[good_index]
-                            .checked_add(output)
-                            .ok_or_else(|| missing_data("water.output".into(), "catch overflow"))?;
-                        continue;
-                    }
-                    let (quotient, remainder) = payday_division(
-                        &[
-                            u128::from(*annual),
-                            suitability,
-                            month_share,
-                            u128::from(good_filled),
-                            u128::from(manager_efficiency),
-                            u128::from(quality_factor),
-                        ],
-                        // The carry is in units of one over the denominator: a payday worked in days of the month takes it in days,
-                        // and what it leaves is floored back to the carry's own unit (the part below it, under one over the
-                        // denominator of a good's unit, is the one thing a day-counted payday rounds away).
-                        building.production_carries[method_index][good_index]
-                            * u128::from(day_scale),
-                        denominator,
-                    )
-                    .ok_or_else(|| {
-                        missing_data(
-                            format!(
-                                "places.{}.buildings.{}.production.{good_id}",
-                                place.id, building.kind
-                            ),
-                            "monthly output numerator overflow",
-                        )
-                    })?;
-                    let output = u64::try_from(quotient).map_err(|_| {
-                        missing_data(
-                            format!(
-                                "places.{}.buildings.{}.production.{good_id}",
-                                place.id, building.kind
-                            ),
-                            "monthly output exceeds u64",
-                        )
-                    })?;
-                    building.production_carries[method_index][good_index] =
-                        remainder / u128::from(day_scale);
-                    monthly_output[good_index] = monthly_output[good_index]
-                        .checked_add(output)
-                        .ok_or_else(|| {
-                            missing_data(
-                                format!(
-                                    "places.{}.buildings.{}.stock.{good_id}",
-                                    place.id, building.kind
-                                ),
-                                "monthly stock overflow",
-                            )
-                        })?;
-                }
-            }
             if !building.herds.is_empty() {
                 let species_count = rules.herd_species.len();
                 let product_count: usize = rules
@@ -12986,6 +13375,7 @@ fn monthly_production(
                     }
                 }
             }
+            let mut nominal = vec![BTreeMap::new(); building.level_records.len()];
             let has_recipes = definition
                 .methods
                 .iter()
@@ -13008,7 +13398,16 @@ fn monthly_production(
                     .collect::<Vec<_>>();
                 let limits = herd_maximums(rules, building)?;
                 let mut opened = vec![0_u64; rules.goods.len()];
-                recipe::settle_all_exact_with_locks(
+                for (amount, reserved) in building
+                    .stock
+                    .iter_mut()
+                    .zip(&survival_reserves[building_index])
+                {
+                    *amount = amount.checked_sub(*reserved).ok_or_else(|| {
+                        missing_data("recipe.reserve".into(), "survival reserve exceeds stock")
+                    })?;
+                }
+                recipe::settle_all_exact_combined(
                     rules,
                     definition,
                     building,
@@ -13018,7 +13417,7 @@ fn monthly_production(
                     month_days,
                     manager_efficiency,
                     previous_month,
-                    &place.prices_milli,
+                    &opening_prices,
                     &mut monthly_output,
                     &mut opened,
                     &mut place_ledger.herd_slaughter,
@@ -13027,12 +13426,384 @@ fn monthly_production(
                     None,
                     None,
                     None,
+                    Some(&mut nominal),
                     Some((&locks, building_index)),
                 )?;
+                for (amount, reserved) in building
+                    .stock
+                    .iter_mut()
+                    .zip(&survival_reserves[building_index])
+                {
+                    *amount = amount.checked_add(*reserved).ok_or_else(|| {
+                        missing_data("recipe.reserve".into(), "survival reserve overflow")
+                    })?;
+                }
                 for (total, amount) in place_ledger.recipe_inputs_opened.iter_mut().zip(opened) {
                     *total = total
                         .checked_add(amount)
                         .ok_or_else(|| missing_data("ledger.recipe".into(), "input overflow"))?;
+                }
+            }
+            let year_days = if days_in_month(previous_year, 2)
+                .map_err(|error| missing_data("upkeep.year".into(), &error.to_string()))?
+                == 29
+            {
+                366
+            } else {
+                365
+            };
+            let mut upkeep_needs = upkeep::schedule_levels(
+                definition,
+                building,
+                &job_pools,
+                &job_staffed,
+                upkeep::Period {
+                    day_scale,
+                    month_days,
+                    year_days,
+                    closes_year: previous_month == 12,
+                },
+            )?;
+            upkeep_needs.extend(upkeep::container_needs(definition, building, &nominal)?);
+            let original_needs = upkeep_needs.clone();
+            let forestry_nominal = forestry_level_nominal(
+                rules,
+                definition,
+                building,
+                &job_pools,
+                &job_staffed,
+                day_scale,
+                manager_efficiency,
+                date.month,
+            )?;
+            let forestry_wood = upkeep::forestry_own_wood(
+                rules,
+                definition,
+                building,
+                &forestry_nominal,
+                &mut upkeep_needs,
+            )?;
+            let stock_before_upkeep = building.stock.clone();
+            let estate_reserve = building
+                .stock
+                .iter()
+                .enumerate()
+                .map(|(good, &physical)| {
+                    let id = u32::try_from(good)
+                        .map_err(|_| missing_data("upkeep.estate".into(), "good index overflow"))?;
+                    let free = locks
+                        .building_available(building_index, contracts::Resource::Good(id), physical)
+                        .ok_or_else(|| {
+                            missing_data("upkeep.estate".into(), "invalid stock lock")
+                        })?;
+                    Ok(physical - free)
+                })
+                .collect::<Result<Vec<_>, DataError>>()?;
+            let upkeep_allocation = upkeep::allocate_building(
+                rules,
+                &opening_prices,
+                building,
+                &estate_reserve,
+                &upkeep_needs,
+            )?;
+            for (good, (before, after)) in
+                stock_before_upkeep.iter().zip(&building.stock).enumerate()
+            {
+                place_ledger.recipe_inputs_opened[good] = place_ledger.recipe_inputs_opened[good]
+                    .checked_add(before - after)
+                    .ok_or_else(|| missing_data("ledger.upkeep".into(), "input overflow"))?;
+            }
+            let factors = upkeep::factors_after_own_wood(
+                nominal.len(),
+                &original_needs,
+                &upkeep_needs,
+                &upkeep_allocation,
+            )?;
+            #[cfg(any(test, feature = "test-fixtures"))]
+            fixtures::record_upkeep_witness(&place.id, building, &factors);
+            for (id, milli) in upkeep::reduce_outputs(&nominal, &factors)? {
+                recipe::credit_output(rules, building, &mut monthly_output, &id, milli)?;
+            }
+            for (method_index, method) in definition.methods.iter().enumerate() {
+                if positions == 0 {
+                    break;
+                }
+                if building.production_carries[method_index].len() != rules.goods.len()
+                    || building.method_suitability[method_index].len() != rules.goods.len()
+                {
+                    return Err(missing_data(
+                        format!(
+                            "places.{}.buildings.{}.methods[{}]",
+                            place.id, building.kind, method.id
+                        ),
+                        "saved carry or suitability dimensions do not match goods",
+                    ));
+                }
+                let method_levels = working_levels[method_index];
+                if method_levels == 0 {
+                    continue;
+                }
+                for (good_id, annual) in &method.annual_output {
+                    let (good_filled, good_places) =
+                        good_staffing(method, good_id, &job_pools, &job_staffed, day_scale)?;
+                    if good_places == 0 {
+                        continue;
+                    }
+                    if herd_supplies(rules, definition, good_id) {
+                        continue;
+                    }
+                    let good_index = rules
+                        .goods
+                        .iter()
+                        .position(|good| &good.id == good_id)
+                        .ok_or_else(|| {
+                            missing_data(
+                                format!("goods.{good_id}"),
+                                "method output references unknown good",
+                            )
+                        })?;
+                    let season_key = if ["oats", "barley", "peas_beans"].contains(&good_id.as_str())
+                    {
+                        "grain"
+                    } else {
+                        good_id.as_str()
+                    };
+                    let season = rules.seasons.get(season_key).ok_or_else(|| {
+                        missing_data(format!("seasons.{season_key}"), "season table is missing")
+                    })?;
+                    let output_month = if water::spread(&method.id).is_some() {
+                        previous_month
+                    } else {
+                        date.month
+                    };
+                    let month_share = u128::from(
+                        *season
+                            .get(usize::from(output_month.saturating_sub(1)))
+                            .ok_or_else(|| {
+                                missing_data(
+                                    format!("seasons.{good_id}"),
+                                    "month is outside 1..=12",
+                                )
+                            })?,
+                    );
+                    for (record, factor) in
+                        building
+                            .level_records
+                            .iter_mut()
+                            .zip(&factors)
+                            .filter(|(record, _)| {
+                                method.grows
+                                    && !record.paused
+                                    && record.method as usize == method_index
+                            })
+                    {
+                        let level_suitability = method_suitability_pm(
+                            rules,
+                            definition,
+                            method,
+                            good_id,
+                            record.ground.as_deref(),
+                        );
+                        let (quality, reference) = if method.resource == "usable_land" {
+                            (quality_pm, rules.fertility_reference_pm)
+                        } else {
+                            (1, 1)
+                        };
+                        let account = record.unpaid_work.entry(good_id.clone()).or_default();
+                        let factor_pm =
+                            u64::try_from((factor * num_bigint::BigInt::from(1000)).to_integer())
+                                .map_err(|_| {
+                                missing_data("production.upkeep".into(), "invalid factor")
+                            })?;
+                        accrue_unpaid_work_with_factor(
+                            account,
+                            *annual,
+                            level_suitability,
+                            record.paydays,
+                            month_share,
+                            good_filled,
+                            good_places,
+                            manager_efficiency,
+                            quality,
+                            reference,
+                            factor_pm,
+                        );
+                    }
+                    // Each level's suitability for the good on its own ground is multiplied by its count for the day
+                    // less one (its share, in twelfths) before the levels are added.
+                    let suitability = building
+                        .level_records
+                        .iter()
+                        .zip(&factors)
+                        .filter(|(record, _)| {
+                            !record.paused && record.method as usize == method_index
+                        })
+                        .try_fold(0_u128, |sum, (record, factor)| {
+                            let level_suitability = u128::from(method_suitability_pm(
+                                rules,
+                                definition,
+                                method,
+                                good_id,
+                                record.ground.as_deref(),
+                            ));
+                            let factor = u128::try_from(
+                                (factor * num_bigint::BigInt::from(1000)).to_integer(),
+                            )
+                            .ok()?;
+                            sum.checked_add(
+                                level_suitability
+                                    .checked_mul(u128::from(record.paydays - 1))?
+                                    .checked_mul(factor)?,
+                            )
+                        })
+                        .ok_or_else(|| {
+                            missing_data(
+                                format!(
+                                    "places.{}.buildings.{}.production.{good_id}",
+                                    place.id, building.kind
+                                ),
+                                "level suitability sum overflow",
+                            )
+                        })?;
+                    let farming = method.resource == "usable_land";
+                    let (quality_factor, reference_factor) = if farming {
+                        reduced_ratio(quality_pm, rules.fertility_reference_pm)
+                    } else {
+                        (1, 1)
+                    };
+                    // Twelve times the old denominator: the level counts are in twelfths.
+                    let denominator = u128::from(good_places)
+                        .checked_mul(12_000_000_000)
+                        .and_then(|value| value.checked_mul(u128::from(reference_factor)))
+                        .ok_or_else(|| {
+                            missing_data(
+                                "production.denominator".to_owned(),
+                                "production denominator overflow",
+                            )
+                        })?;
+                    if water::spread(&method.id).is_some() {
+                        let catch_date = Date {
+                            year: previous_year,
+                            month: previous_month,
+                            ..date
+                        };
+                        let (output, carry) = water_output(
+                            &water_now,
+                            water_seed,
+                            &place.id,
+                            building_index,
+                            building,
+                            definition,
+                            method_index,
+                            good_id,
+                            *annual,
+                            month_share,
+                            &job_pools,
+                            &job_staffed,
+                            day_scale,
+                            manager_efficiency,
+                            catch_date,
+                            month_days,
+                            building.production_carries[method_index][good_index],
+                            denominator / u128::from(day_scale),
+                            (water::spread(&method.id).expect("water method"), 200),
+                            Some(&factors),
+                        )?;
+                        building.production_carries[method_index][good_index] = carry;
+                        monthly_output[good_index] = monthly_output[good_index]
+                            .checked_add(output)
+                            .ok_or_else(|| missing_data("water.output".into(), "catch overflow"))?;
+                        continue;
+                    }
+                    let scaled_denominator = denominator.checked_mul(1000).ok_or_else(|| {
+                        missing_data(
+                            "production.denominator".into(),
+                            "production denominator overflow",
+                        )
+                    })?;
+                    let (mut quotient, mut remainder) = payday_division(
+                        &[
+                            u128::from(*annual),
+                            suitability,
+                            month_share,
+                            u128::from(good_filled),
+                            u128::from(manager_efficiency),
+                            u128::from(quality_factor),
+                        ],
+                        // The carry is in units of one over the denominator: a payday worked in days of the month takes it in days,
+                        // and what it leaves is floored back to the carry's own unit (the part below it, under one over the
+                        // denominator of a good's unit, is the one thing a day-counted payday rounds away).
+                        building.production_carries[method_index][good_index]
+                            .checked_mul(u128::from(day_scale))
+                            .and_then(|carry| carry.checked_mul(1000))
+                            .ok_or_else(|| {
+                                missing_data("production.carry".into(), "carry overflow")
+                            })?,
+                        scaled_denominator,
+                    )
+                    .ok_or_else(|| {
+                        missing_data(
+                            format!(
+                                "places.{}.buildings.{}.production.{good_id}",
+                                place.id, building.kind
+                            ),
+                            "monthly output numerator overflow",
+                        )
+                    })?;
+                    if method.id == "wood_focus" && good_id == "hardwood" {
+                        use num_bigint::BigInt;
+                        use num_rational::BigRational;
+                        let withheld = forestry_wood.iter().zip(&factors).fold(
+                            BigRational::from_integer(0.into()),
+                            |sum, (wood, factor)| sum + wood * factor,
+                        );
+                        let total = BigRational::from_integer(BigInt::from(quotient))
+                            + BigRational::new(
+                                BigInt::from(remainder),
+                                BigInt::from(scaled_denominator),
+                            )
+                            - withheld;
+                        if total < BigRational::from_integer(0.into()) {
+                            return Err(missing_data(
+                                "production.forestry".into(),
+                                "own tools exceed output",
+                            ));
+                        }
+                        let whole = total.to_integer();
+                        quotient = u128::try_from(whole.clone()).map_err(|_| {
+                            missing_data("production.forestry".into(), "output overflow")
+                        })?;
+                        remainder = u128::try_from(
+                            ((total - BigRational::from_integer(whole))
+                                * BigInt::from(scaled_denominator))
+                            .to_integer(),
+                        )
+                        .map_err(|_| {
+                            missing_data("production.forestry".into(), "carry overflow")
+                        })?;
+                    }
+                    let output = u64::try_from(quotient).map_err(|_| {
+                        missing_data(
+                            format!(
+                                "places.{}.buildings.{}.production.{good_id}",
+                                place.id, building.kind
+                            ),
+                            "monthly output exceeds u64",
+                        )
+                    })?;
+                    building.production_carries[method_index][good_index] =
+                        remainder / u128::from(day_scale) / 1000;
+                    monthly_output[good_index] = monthly_output[good_index]
+                        .checked_add(output)
+                        .ok_or_else(|| {
+                            missing_data(
+                                format!(
+                                    "places.{}.buildings.{}.stock.{good_id}",
+                                    place.id, building.kind
+                                ),
+                                "monthly stock overflow",
+                            )
+                        })?;
                 }
             }
             if monthly_output.iter().any(|amount| *amount != 0) {
@@ -13690,6 +14461,7 @@ fn run_daily_economy_impl(
         .collect();
     place_hour::prepare_counters(&mut next, date);
     for place in &mut next.places {
+        place.supply_year = date.year;
         let refresh_food = date.day == 1 || place.month_food_reference.is_none();
         if date.day == 1 || place.month_opening_prices_milli.is_empty() {
             place
@@ -15008,6 +15780,20 @@ pub(crate) fn transfer_movement_assets(
             *amount -= share;
         }
     }
+    let salt_share = scaled_share(
+        source_snapshot.consumption.salt_pantry_milli,
+        moved_people,
+        source_size,
+    )?;
+    places[source_place_index].pops[source_pop_index]
+        .consumption
+        .salt_pantry_milli -= salt_share;
+    let destination_salt = &mut places[destination_place_index].pops[destination_pop_index]
+        .consumption
+        .salt_pantry_milli;
+    *destination_salt = destination_salt
+        .checked_add(salt_share)
+        .ok_or_else(|| missing_data("movement.salt".into(), "pantry overflow"))?;
     if fuel_before > 0 && fuel_moved > 0 {
         let share = u128::from(source_snapshot.consumption.comfort_milli)
             .checked_mul(fuel_moved)
@@ -17452,6 +18238,7 @@ impl Canonical for EconomyState {
                 building.paid_years.encode(out)?;
             }
             place.market.encode(out)?;
+            place.supply_year.encode(out)?;
             place.prepared_m2.encode(out)?;
             place.development_pm.encode(out)?;
             place.dh_months.encode(out)?;
@@ -17596,6 +18383,7 @@ impl Canonical for EconomyState {
                 month_food_reference,
                 market: good_market::Market::decode(input)?,
                 month_opening_prices_milli: Vec::new(),
+                supply_year: u16::decode(input)?,
                 id,
                 pops,
                 buildings,
@@ -17649,6 +18437,7 @@ fn encode_level_records(records: &[LevelRecord], out: &mut Vec<u8>) -> Result<()
             None => false.encode(out)?,
         }
         record.unpaid_work.encode(out)?;
+        record.upkeep_year.encode(out)?;
         match record.last_switch {
             Some((year, month)) => {
                 true.encode(out)?;
@@ -17682,6 +18471,7 @@ fn decode_level_records(input: &mut Reader<'_>) -> Result<Vec<LevelRecord>, Cano
                 None
             },
             unpaid_work: BTreeMap::decode(input)?,
+            upkeep_year: BTreeMap::decode(input)?,
             last_switch: if bool::decode(input)? {
                 Some((u16::decode(input)?, u8::decode(input)?))
             } else {
@@ -17716,6 +18506,7 @@ fn encode_pop_consumption(value: &PopConsumption, out: &mut Vec<u8>) -> Result<(
     value.dependent_drift_carry.encode(out)?;
     value.food_history.encode(out)?;
     value.pantry_kcal.encode(out)?;
+    value.salt_pantry_milli.encode(out)?;
     value.meal_carry.encode(out)?;
     value.protein_pm.encode(out)?;
     food_energy::encode_saved_millionths(&value.last_food_burn, out)?;
@@ -17767,6 +18558,7 @@ fn decode_pop_consumption(input: &mut Reader<'_>) -> Result<PopConsumption, Cano
         dependent_drift_carry: i64::decode(input)?,
         food_history: food_energy::FoodHistory::decode(input)?,
         pantry_kcal: Vec::<u64>::decode(input)?,
+        salt_pantry_milli: u64::decode(input)?,
         meal_carry: u32::decode(input)?,
         protein_pm: u16::decode(input)?,
         last_food_burn: food_energy::decode_saved_millionths(input)?,
@@ -17951,6 +18743,45 @@ pub(crate) mod tests {
         let saved = state.to_bytes().unwrap();
         let loaded = EconomyState::from_bytes(&saved).unwrap();
         assert_eq!(loaded.culture_goods[&culture][oats].used_year, used);
+    }
+
+    #[test]
+    fn household_salt_use_is_credited_to_its_culture_and_survives_reload() {
+        let rules = fixtures::rules();
+        let mut place = fixtures::place(&rules, 1);
+        let salt = fixtures::good(&rules, "sea_salt");
+        place.pops[0].stock[salt] = 100;
+        let culture = place.pops[0].culture.clone();
+        let ids = rules
+            .goods
+            .iter()
+            .map(|good| good.id.clone())
+            .collect::<Vec<_>>();
+        let entries = culture_goods::opening(
+            &ids,
+            &rules.culture_goods["isles"],
+            &culture_goods::Defaults::default(),
+        );
+        let mut state = EconomyState {
+            places: vec![place],
+            culture_goods: BTreeMap::from([(culture.clone(), entries)]),
+            ..EconomyState::default()
+        };
+        run_daily_consumption(
+            &rules,
+            &mut state,
+            Date {
+                year: 768,
+                month: 2,
+                day: 2,
+                hour: 12,
+            },
+        )
+        .unwrap();
+        let used = state.culture_goods[&culture][salt].used_year;
+        assert!(used > 0);
+        let loaded = EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
+        assert_eq!(loaded.culture_goods[&culture][salt].used_year, used);
     }
 
     #[test]
@@ -18203,7 +19034,15 @@ pub(crate) mod tests {
 
     #[test]
     fn ck462_cultural_food_targets_keep_opening_parity_and_admit_a_trial() {
-        let rules = fixtures::rules();
+        let mut rules = fixtures::rules();
+        for profile in rules.diet_profiles.values_mut() {
+            if let Some(share) = profile.remove("dairy") {
+                profile.insert("cow_milk".into(), share);
+            }
+            if let Some(share) = profile.remove("fish") {
+                profile.insert("white_fish".into(), share);
+            }
+        }
         let mut place = fixtures::place(&rules, 1);
         place.buildings.clear();
         place.pops[0].employment.clear();
@@ -18225,6 +19064,41 @@ pub(crate) mod tests {
         present[fish] = true;
         let targets = live_food_targets_cultured(&rules, &place, 0, &culture, &present).unwrap();
         assert!(targets[fish] > 0);
+    }
+
+    #[test]
+    fn cultured_market_targets_route_dairy_to_the_cheapest_known_member() {
+        let mut rules = fixtures::rules();
+        for good in &mut rules.goods {
+            if good.category_supplied("dairy", 1) > 0 {
+                good.pop_limit_milli = 1_000_000_000;
+            }
+        }
+        let mut place = fixtures::place(&rules, 1);
+        place.buildings.clear();
+        place.pops[0].employment.clear();
+        place.pops[0].stock.fill(0);
+        place.pops[0].consumption.pantry_kcal.fill(0);
+        rules.diet_profiles.insert(
+            place.pops[0].kind.clone(),
+            BTreeMap::from([("dairy".into(), 1000)]),
+        );
+        let ids = rules
+            .goods
+            .iter()
+            .map(|good| good.id.clone())
+            .collect::<Vec<_>>();
+        let culture = culture_goods::opening(
+            &ids,
+            &rules.culture_goods["isles"],
+            &culture_goods::Defaults::default(),
+        );
+        let present = vec![false; rules.goods.len()];
+        let targets = live_food_targets_cultured(&rules, &place, 0, &culture, &present).unwrap();
+        let buttermilk = fixtures::good(&rules, "buttermilk");
+        let cow = fixtures::good(&rules, "cow_milk");
+        assert!(targets[buttermilk] > 0);
+        assert_eq!(targets[cow], 0);
     }
 
     #[test]
@@ -18556,6 +19430,7 @@ pub(crate) mod tests {
                 0,
                 denom,
                 (0, 0),
+                None,
             )
             .unwrap();
             num_rational::BigRational::from_integer(whole.into())
@@ -18926,6 +19801,9 @@ pub(crate) mod tests {
                         herding_terrain: Vec::new(),
                         herding_land_size: None,
                         recipes: Vec::new(),
+                        input_quality_pm: BTreeMap::new(),
+                        gear_annual_milli: BTreeMap::new(),
+                        containers_per_output: BTreeMap::new(),
                         id: "mixed".to_owned(),
                         size_units: 5,
                         resource: "usable_land".to_owned(),
@@ -19272,7 +20150,6 @@ pub(crate) mod tests {
                 months[usize::from(month - 1)] += daily;
             }
         }
-        let annual_dh = months.iter().sum();
         months.rotate_left(9);
         let mut rules = shipped_rules();
         flatten_pasture(&mut rules);
@@ -19287,14 +20164,11 @@ pub(crate) mod tests {
         place.pops[0].stock.fill(0);
         place.pops[0].consumption = PopConsumption::default();
         place.dh_months = months.to_vec();
-        fuel::seed_starting_fuel_for_year(
-            &rules,
-            &mut place.pops,
-            &place.buildings,
-            366,
-            annual_dh,
-        )
-        .unwrap();
+        let land = LandCounts {
+            land_cells: BTreeMap::from([("bog".into(), 1)]),
+            ..Default::default()
+        };
+        fuel::seed_starting_fuel(&rules, place, &land).unwrap();
         let prices: Vec<_> = rules
             .goods
             .iter()
@@ -19395,6 +20269,20 @@ pub(crate) mod tests {
         assert!(validate_death_plans(&rules, &state).is_ok());
         rules.causes.cause[0].hours[0] += 1;
         assert!(validate_death_plans(&rules, &state).is_err());
+    }
+
+    fn stock_daily_fixture_upkeep(rules: &mut Rules, state: &mut EconomyState) {
+        let tools = good_at(rules, "beeswax");
+        rules.goods[tools].tags.push("tools".into());
+        rules.goods[tools].supplies.insert("tools".into(), 1000);
+        for place in &mut state.places {
+            place.prices_milli[tools] = 0;
+            for building in &mut place.buildings {
+                if building.storehouse_accounts.is_none() {
+                    building.stock[tools] = 100;
+                }
+            }
+        }
     }
 
     #[expect(
@@ -19556,6 +20444,7 @@ pub(crate) mod tests {
                 ground: Some("pasture".to_owned()),
                 paydays: MATURE_PAYDAYS,
                 unpaid_work: BTreeMap::new(),
+                upkeep_year: BTreeMap::new(),
                 last_switch: None,
                 paydays_at_pause: None,
                 paused_month: None,
@@ -19601,6 +20490,7 @@ pub(crate) mod tests {
                 month_food_reference: None,
                 market: good_market::Market::default(),
                 month_opening_prices_milli: Vec::new(),
+                supply_year: 768,
                 id: "daily_fixture".to_owned(),
                 pops: vec![drawer, starver],
                 buildings: vec![storehouse, farm],
@@ -19851,6 +20741,7 @@ pub(crate) mod tests {
                     ground: ground.clone(),
                     paydays: MATURE_PAYDAYS,
                     unpaid_work: seasonal_accounts(rules, definition, method),
+                    upkeep_year: BTreeMap::new(),
                     last_switch: None,
                     paydays_at_pause: None,
                     paused_month: None,
@@ -19928,6 +20819,7 @@ pub(crate) mod tests {
                 month_food_reference: None,
                 market: good_market::Market::default(),
                 month_opening_prices_milli: Vec::new(),
+                supply_year: 768,
                 id: "fixture".to_owned(),
                 pops: vec![
                     pop(
@@ -19992,6 +20884,7 @@ pub(crate) mod tests {
                             ground: Some("pasture".to_owned()),
                             paydays: MATURE_PAYDAYS,
                             unpaid_work: BTreeMap::new(),
+                            upkeep_year: BTreeMap::new(),
                             last_switch: None,
                             paydays_at_pause: None,
                             paused_month: None,
@@ -20141,6 +21034,17 @@ pub(crate) mod tests {
         }
     }
 
+    pub(super) fn stock_fixture_upkeep(rules: &Rules, building: &mut BuildingState) {
+        // These production fixtures isolate staffing or timing with full upkeep.
+        if building.storehouse_accounts.is_some() {
+            return;
+        }
+        let wood = good_at(rules, "hardwood");
+        let hemp = good_at(rules, "hemp");
+        building.stock[wood] = building.stock[wood].max(20);
+        building.stock[hemp] = building.stock[hemp].max(50);
+    }
+
     fn two_method_staffing_fixture(annual: u64) -> (Rules, EconomyState) {
         let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
         let mut rules = Rules::load(assets.join("game/economy.toml")).unwrap();
@@ -20186,6 +21090,7 @@ pub(crate) mod tests {
         place.buildings[1].method_levels = vec![1, 1];
         sync_all_levels(&rules, &mut state);
         set_monastery_staffing(&mut state, 0, 7, 0, 5);
+        stock_fixture_upkeep(&rules, &mut state.places[0].buildings[1]);
         (rules, state)
     }
 
@@ -20561,6 +21466,7 @@ pub(crate) mod tests {
                 ground: Some("pasture".to_owned()),
                 paydays: MATURE_PAYDAYS,
                 unpaid_work: BTreeMap::new(),
+                upkeep_year: BTreeMap::new(),
                 last_switch: None,
                 paydays_at_pause: None,
                 paused_month: None,
@@ -20766,6 +21672,7 @@ pub(crate) mod tests {
                 ground: Some("pasture".to_owned()),
                 paydays: MATURE_PAYDAYS,
                 unpaid_work: BTreeMap::new(),
+                upkeep_year: BTreeMap::new(),
                 last_switch: None,
                 paydays_at_pause: None,
                 paused_month: None,
@@ -21103,6 +22010,7 @@ pub(crate) mod tests {
             month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
+            supply_year: 768,
             id: "luxury_market".to_owned(),
             pops: vec![pop],
             buildings: Vec::new(),
@@ -21133,8 +22041,7 @@ pub(crate) mod tests {
 
     #[test]
     fn comfort_goods_use_the_same_target_for_pop_buys_and_sells() {
-        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
-        let mut rules = Rules::load(assets.join("game/economy.toml")).unwrap();
+        let mut rules = direct_diet_fixture();
         let ale = rules
             .goods
             .iter()
@@ -21164,6 +22071,7 @@ pub(crate) mod tests {
                 month_food_reference: None,
                 market: good_market::Market::default(),
                 month_opening_prices_milli: Vec::new(),
+                supply_year: 768,
                 id: "comfort_order".to_owned(),
                 pops: vec![PopState {
                     delivery_plan: births::DeliveryPlan::default(),
@@ -21311,6 +22219,7 @@ pub(crate) mod tests {
             month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
+            supply_year: 768,
             id: "owner_reserve".to_owned(),
             pops: vec![pop],
             buildings,
@@ -21412,8 +22321,7 @@ pub(crate) mod tests {
         reason = "The fixture spells out one full pop state, which now carries the rent flags."
     )]
     fn pop_comfort_orders_subtract_pop_storehouse_accounts_once() {
-        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
-        let mut rules = Rules::load(assets.join("game/economy.toml")).unwrap();
+        let mut rules = direct_diet_fixture();
         rules
             .diet_profiles
             .get_mut("clergy")
@@ -21528,6 +22436,7 @@ pub(crate) mod tests {
                 ground: Some("pasture".to_owned()),
                 paydays: MATURE_PAYDAYS,
                 unpaid_work: BTreeMap::new(),
+                upkeep_year: BTreeMap::new(),
                 last_switch: None,
                 paydays_at_pause: None,
                 paused_month: None,
@@ -21566,6 +22475,7 @@ pub(crate) mod tests {
             month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
+            supply_year: 768,
             id: "market_fixture".to_owned(),
             pops: vec![pop],
             buildings: vec![storehouse, farm],
@@ -21598,6 +22508,7 @@ pub(crate) mod tests {
             month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
+            supply_year: 768,
             id: "balanced".to_owned(),
             pops: vec![PopState {
                 delivery_plan: births::DeliveryPlan::default(),
@@ -21743,7 +22654,7 @@ pub(crate) mod tests {
                 && place.religion.as_deref() == Some("christianity")
                 && place.clergy_religion.as_deref() == Some("christianity")
         }));
-        assert_eq!(rules.goods.len(), 36);
+        assert_eq!(rules.goods.len(), 41);
         assert_eq!(rules.pop_types.len(), 4);
         assert_eq!(
             rules.curves.keys().map(String::as_str).collect::<Vec<_>>(),
@@ -21992,6 +22903,7 @@ pub(crate) mod tests {
         }
         for workers in [10, 5] {
             let mut state = shipped_production_fixture(&rules);
+            stock_fixture_upkeep(&rules, &mut state.places[0].buildings[0]);
             let entry = Employment {
                 sex_jobs: BTreeMap::new(),
                 jobs: BTreeMap::from([("peasant_labour".into(), workers)]),
@@ -22155,6 +23067,7 @@ pub(crate) mod tests {
                                     building.method_levels.fill(0);
                                     building.level_records.clear();
                                     building.herds.clear();
+                                    building.recipe_state.fleece.clear();
                                     building.herd_birth_carries.clear();
                                     building.herd_death_carries.clear();
                                     building.herd_grazing_sums.clear();
@@ -22178,9 +23091,13 @@ pub(crate) mod tests {
                     let place = &state.places[0];
                     // The accepted literals predate horses and fuel goods. Project the added species and goods
                     // from the output, while the full shipped rules and state drive the simulation.
-                    let goods = rules.goods.len() - 3;
+                    let goods = rules
+                        .goods
+                        .iter()
+                        .position(|good| good.id == "hardwood")
+                        .unwrap();
                     assert_eq!(
-                        rules.goods[goods..]
+                        rules.goods[goods..goods + 3]
                             .iter()
                             .map(|g| g.id.as_str())
                             .collect::<Vec<_>>(),
@@ -22502,6 +23419,126 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn dairy_and_salt_goods_carry_their_authored_nutrients_and_classes() {
+        let rules = shipped_rules();
+        for (id, kcal, protein, nutrients, price, limit, class) in [
+            (
+                "butter",
+                3250,
+                4,
+                [0, 3100, 0, 10, 7, 110],
+                250,
+                10_000,
+                "dairy",
+            ),
+            (
+                "buttermilk",
+                1850,
+                150,
+                [47, 700, 1, 230, 0, 5400],
+                20,
+                10_000,
+                "dairy",
+            ),
+            (
+                "cow_cheese",
+                1800,
+                113,
+                [0, 1180, 3, 135, 3, 3180],
+                90,
+                20_000,
+                "dairy",
+            ),
+            (
+                "sheep_cheese",
+                1750,
+                118,
+                [0, 900, 3, 135, 2, 4800],
+                130,
+                20_000,
+                "dairy",
+            ),
+            ("sea_salt", 0, 0, [0, 0, 0, 450, 0, 0], 15, 20_000, "salt"),
+        ] {
+            let good = rules.goods.iter().find(|good| good.id == id).unwrap();
+            assert_eq!((good.kcal, good.protein_g), (kcal, protein));
+            assert_eq!(
+                [
+                    good.vitamin_c_mg,
+                    good.vitamin_a_ug,
+                    good.iron_mg,
+                    good.iodine_ug,
+                    good.vitamin_d_ug,
+                    good.calcium_mg
+                ],
+                nutrients
+            );
+            assert_eq!((good.base_price, good.pop_limit_milli), (price, limit));
+            assert_eq!(good.category_supplied(class, 1), 1000);
+            assert_eq!(good.category, class);
+            assert_eq!(good.learn_pm, 50);
+            assert!(
+                rules.culture_goods["isles"]
+                    .known
+                    .iter()
+                    .any(|known| known == id)
+            );
+        }
+    }
+
+    #[test]
+    fn a_butter_building_can_hold_a_year_of_salt_within_its_physical_volume() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let farm = rules
+            .buildings
+            .iter()
+            .find(|building| building.id == "farm")
+            .unwrap();
+        let butter = farm
+            .methods
+            .iter()
+            .position(|method| method.id == "butter_making")
+            .unwrap();
+        let building = &mut state.places[0].buildings[0];
+        building.level_records[0].method = u32::try_from(butter).unwrap();
+        building.level_records[0].paused = true;
+        let salt = rules
+            .goods
+            .iter()
+            .position(|good| good.id == "sea_salt")
+            .unwrap();
+        assert!(building_good_cap(&rules, building, salt).unwrap() >= 286);
+    }
+
+    #[test]
+    fn shipped_goods_can_supply_several_input_and_diet_classes() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/economy.toml");
+        let rules = Rules::load(path).unwrap();
+        for (id, expected) in [
+            ("hardwood", &["wood", "fuel", "tools", "container"][..]),
+            ("cow_milk", &["milk", "dairy"][..]),
+            ("sheep_milk", &["milk", "dairy"][..]),
+            ("hemp", &["cordage"][..]),
+            ("linen", &["cordage"][..]),
+            ("white_fish", &["fish"][..]),
+            ("oily_fish", &["fish"][..]),
+            ("salmon", &["fish"][..]),
+            ("eels", &["fish"][..]),
+            ("freshwater_fish", &["fish"][..]),
+            ("shellfish", &["fish"][..]),
+        ] {
+            let good = rules.goods.iter().find(|good| good.id == id).unwrap();
+            for class in expected {
+                assert_eq!(good.supplies.get(*class), Some(&1_000), "{id}: {class}");
+            }
+        }
+        let peat = rules.goods.iter().find(|good| good.id == "peat").unwrap();
+        assert_eq!(peat.supplies.get("fuel"), Some(&700));
+    }
+
+    #[test]
     fn shipped_goods_have_the_owner_approved_tags() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/economy.toml");
         let rules = Rules::load(path).unwrap();
@@ -22511,17 +23548,17 @@ pub(crate) mod tests {
             ("peas_beans", &["food"][..]),
             ("vegetables", &["food"][..]),
             ("apples", &["food"][..]),
-            ("cow_milk", &["food"][..]),
-            ("sheep_milk", &["food"][..]),
+            ("cow_milk", &["food", "milk", "dairy"][..]),
+            ("sheep_milk", &["food", "milk", "dairy"][..]),
             ("beef", &["food"][..]),
             ("pork", &["food"][..]),
             ("mutton", &["food"][..]),
-            ("white_fish", &["food"][..]),
-            ("oily_fish", &["food"][..]),
-            ("salmon", &["food"][..]),
-            ("eels", &["food"][..]),
-            ("freshwater_fish", &["food"][..]),
-            ("shellfish", &["food"][..]),
+            ("white_fish", &["food", "fish"][..]),
+            ("oily_fish", &["food", "fish"][..]),
+            ("salmon", &["food", "fish"][..]),
+            ("eels", &["food", "fish"][..]),
+            ("freshwater_fish", &["food", "fish"][..]),
+            ("shellfish", &["food", "fish"][..]),
             ("seaweed", &["food"][..]),
             ("bird_game", &["food"][..]),
             ("seabird_eggs", &["food"][..]),
@@ -22531,14 +23568,19 @@ pub(crate) mod tests {
             ("honey", &["food"][..]),
             ("wool", &["clothing"][..]),
             ("hides", &["clothing", "fabric"][..]),
-            ("linen", &["clothing", "fabric"][..]),
-            ("hemp", &["fabric"][..]),
-            ("hardwood", &["wood", "fuel"][..]),
+            ("linen", &["clothing", "fabric", "cordage"][..]),
+            ("hemp", &["fabric", "cordage"][..]),
+            ("hardwood", &["wood", "fuel", "tools", "container"][..]),
             ("peat", &["fuel"][..]),
             ("cattle", &["herd"][..]),
             ("pigs", &["herd"][..]),
             ("sheep", &["herd"][..]),
             ("horses", &["herd"][..]),
+            ("butter", &["food", "dairy"][..]),
+            ("buttermilk", &["food", "dairy"][..]),
+            ("cow_cheese", &["food", "dairy"][..]),
+            ("sheep_cheese", &["food", "dairy"][..]),
+            ("sea_salt", &["salt"][..]),
         ]);
         for good in &rules.goods {
             let expected_tags = expected.get(good.id.as_str()).copied().unwrap_or_default();
@@ -23583,6 +24625,7 @@ pub(crate) mod tests {
                     }
                 )])),
                 month_opening_prices_milli: vec![100_000],
+                supply_year: 1,
                 id: "fort".to_owned(),
                 price_drift_carries: vec![0],
                 dh_months: vec![0; 12],
@@ -23671,6 +24714,7 @@ pub(crate) mod tests {
                             ground: Some("pasture".to_owned()),
                             paydays: MATURE_PAYDAYS,
                             unpaid_work: BTreeMap::new(),
+                            upkeep_year: BTreeMap::new(),
                             last_switch: None,
                             paydays_at_pause: None,
                             paused_month: None,
@@ -24023,6 +25067,7 @@ pub(crate) mod tests {
     #[test]
     fn payday_uses_the_old_offer_before_committing_the_new_one() {
         let (mut rules, mut state) = daily_accounting_fixture();
+        stock_daily_fixture_upkeep(&mut rules, &mut state);
         rules.goods[0].pop_limit_milli = 2_000_000;
         let mut def = rules.buildings[0].clone();
         def.id = "monastery".into();
@@ -24060,6 +25105,8 @@ pub(crate) mod tests {
         building.herd_death_carries.clear();
         building.herd_grazing_sums.clear();
         building.stock.fill(0);
+        let tools = good_at(&rules, "beeswax");
+        building.stock[tools] = 100;
         building.wage_offers.insert("peasant_labour".into(), 8_000);
         building.employment = vec![
             Employment {
@@ -24159,6 +25206,12 @@ pub(crate) mod tests {
         rules.goods[oats].hunger_centi = 0;
         // This witness isolates storehouse fees from food draws.
         rules.goods[oats].kcal = 0;
+        // The isolated non-food fixture must not retain oats as a diet entry.
+        for profile in rules.diet_profiles.values_mut() {
+            if let Some(share) = profile.remove("oats") {
+                *profile.values_mut().next().unwrap() += share;
+            }
+        }
         let place = &mut state.places[0];
         let storehouse_index = place
             .buildings
@@ -24210,6 +25263,12 @@ pub(crate) mod tests {
         rules.goods[oats].hunger_centi = 0;
         // This witness isolates storehouse fees from food draws.
         rules.goods[oats].kcal = 0;
+        // The isolated non-food fixture must not retain oats as a diet entry.
+        for profile in rules.diet_profiles.values_mut() {
+            if let Some(share) = profile.remove("oats") {
+                *profile.values_mut().next().unwrap() += share;
+            }
+        }
         let place = &mut state.places[0];
         let storehouse_index = 2;
         let storehouse = &mut place.buildings[storehouse_index];
@@ -24596,6 +25655,7 @@ pub(crate) mod tests {
     fn monthly_production_keeps_fractional_seasonal_output_and_defers_storehouse_fee() {
         let mut rules = tiny_rules();
         rules.goods[0].pop_limit_milli = 1_000_000_000;
+        rules.goods[0].tags.push("tools".into());
         rules.seasons.insert(
             "food".to_owned(),
             vec![500, 500, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -24634,6 +25694,10 @@ pub(crate) mod tests {
             .iter()
             .position(|building| building.kind == "storehouse")
             .unwrap();
+        state.places[0].buildings[farm]
+            .recipe_state
+            .pantry_milli
+            .insert(rules.goods[0].id.clone(), 1000);
         let accounts = state.places[0].buildings[storehouse]
             .storehouse_accounts
             .as_mut()
@@ -24774,6 +25838,65 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn forestry_supplies_its_tools_from_its_own_hardwood() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let farm = rules
+            .buildings
+            .iter()
+            .find(|building| building.id == "farm")
+            .unwrap();
+        let method = farm
+            .methods
+            .iter()
+            .position(|method| method.id == "wood_focus")
+            .unwrap();
+        let wood = good_at(&rules, "hardwood");
+        let building = &mut state.places[0].buildings[0];
+        building.levels = 1;
+        building.level_records.truncate(1);
+        building.level_records[0].method = u32::try_from(method).unwrap();
+        building.level_records[0].ground = Some(FLAT.into());
+        building.level_records[0].paydays = 13;
+        building.method_levels = vec![0; farm.methods.len()];
+        building.method_levels[method] = 1;
+        building.stock[wood] = 0;
+        let ledger = run_monthly_production(
+            &rules,
+            &mut state,
+            Date {
+                year: 768,
+                month: 1,
+                day: 1,
+                hour: 12,
+            },
+        )
+        .unwrap();
+        assert_eq!(ledger.produced[wood], 749);
+        assert_eq!(ledger.recipe_inputs_opened[wood], 0);
+    }
+
+    #[test]
+    fn a_field_without_tools_produces_at_the_upkeep_floor() {
+        let (rules, mut empty) = two_method_staffing_fixture(1200);
+        let wood = good_at(&rules, "hardwood");
+        let oats = good_at(&rules, "oats");
+        empty.places[0].buildings[1].stock[wood] = 0;
+        let mut supplied = empty.clone();
+        supplied.places[0].buildings[1].stock[wood] = 1000;
+        let date = Date {
+            year: 768,
+            month: 1,
+            day: 1,
+            hour: 12,
+        };
+        let short = run_monthly_production(&rules, &mut empty, date).unwrap();
+        let full = run_monthly_production(&rules, &mut supplied, date).unwrap();
+        assert_eq!((short.produced[oats], full.produced[oats]), (96, 120));
+    }
+
+    #[test]
     fn uneven_method_levels_use_their_pooled_job_carries() {
         let (rules, mut state) = two_method_staffing_fixture(1000);
         state.places[0].buildings[1].levels = 3;
@@ -24888,6 +26011,16 @@ pub(crate) mod tests {
     fn monthly_farm_output_scales_by_fertility_without_changing_the_reference_carry() {
         let run_year = |quality_pm: Option<u16>| {
             let mut rules = tiny_rules();
+            let mut tools = rules.goods[0].clone();
+            tools.id = "fixture_tools".into();
+            tools.kcal = 0;
+            tools.tags = vec!["tools".into()];
+            tools.supplies = BTreeMap::from([("tools".into(), 1000)]);
+            rules.goods.push(tools);
+            // Make the annual result large enough to exercise exact doubling in whole units.
+            rules.buildings[0].methods[0]
+                .annual_output
+                .insert("food".into(), 1000);
             rules.seasons.insert(
                 "food".to_owned(),
                 vec![83, 83, 83, 83, 83, 83, 83, 83, 83, 83, 83, 87],
@@ -24915,6 +26048,7 @@ pub(crate) mod tests {
                 10,
             )
             .unwrap();
+            state.places[0].buildings[0].stock[1] = 20;
             let qualities = quality_pm
                 .map(|quality| BTreeMap::from([("farm".to_owned(), quality)]))
                 .unwrap_or_default();
@@ -25110,6 +26244,7 @@ pub(crate) mod tests {
             month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
+            supply_year: 768,
             id: "fixture".to_owned(),
             pops: vec![PopState {
                 delivery_plan: births::DeliveryPlan::default(),
@@ -26473,6 +27608,9 @@ pub(crate) mod tests {
             herding_terrain: Vec::new(),
             herding_land_size: None,
             recipes: Vec::new(),
+            input_quality_pm: BTreeMap::new(),
+            gear_annual_milli: BTreeMap::new(),
+            containers_per_output: BTreeMap::new(),
             id: "coastal".to_owned(),
             size_units: 5,
             resource: "sea".to_owned(),
@@ -26925,7 +28063,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn noon_draw_uses_the_opening_price_and_respects_owner_reserve() {
+    fn noon_draw_uses_opening_price_without_a_building_reserve() {
         let mut rules = shipped_rules();
         flatten_pasture(&mut rules);
         let wool_index = good_at(&rules, "wool");
@@ -26967,7 +28105,7 @@ pub(crate) mod tests {
                 orders.sell_units[wood],
                 orders.sell_units[peat]
             ),
-            (9, 0, 0)
+            (9, 0, 1)
         );
         run_daily_economy(
             &rules,
@@ -26981,7 +28119,8 @@ pub(crate) mod tests {
         )
         .unwrap();
         let place = &state.places[0];
-        assert_eq!(place.prices_milli[peat], 7199);
+        // The unassigned peat is now offered, so the price step sees one unit of supply.
+        assert_eq!(place.prices_milli[peat], 7139);
         assert_eq!(place.pops[0].consumption.hearth_milli, 480);
         assert_eq!(
             (
@@ -27098,29 +28237,57 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn one_person_starts_with_a_year_of_wood_or_peat() {
+    fn opening_fuel_follows_land_and_price_not_farm_methods() {
         let mut rules = shipped_rules();
         flatten_pasture(&mut rules);
         let original = shipped_production_fixture(&rules);
         let wood = good_at(&rules, "hardwood");
         let peat = good_at(&rules, "peat");
-        for (levels, expected) in [
-            (vec![0, 0, 1, 0], (8, 0)),
-            (vec![0, 0, 0, 1], (0, 11)),
-            (vec![0, 0, 1, 1], (8, 0)),
-            (vec![1, 0, 0, 0], (0, 0)),
+        for (forest, bog, wood_price, peat_price, chosen) in [
+            (1, 0, 10, 1, Some(wood)),
+            (0, 1, 1, 10, Some(peat)),
+            (1, 1, 10, 10, Some(wood)),
+            (1, 1, 20, 1, Some(peat)),
+            (1, 1, 10, 7, Some(wood)),
+            (0, 0, 10, 1, None),
         ] {
             let mut place = original.places[0].clone();
             place.pops.truncate(1);
             place.pops[0].workers = 1;
             place.pops[0].dependents = 0;
-            place.buildings[0].method_levels = levels;
-            fuel::seed_starting_fuel(&rules, &mut place.pops, &place.buildings).unwrap();
-            assert_eq!(
-                (place.pops[0].stock[wood], place.pops[0].stock[peat]),
-                expected
-            );
+            place.pops[0].stock.fill(0);
+            place.pops[0].consumption = PopConsumption::default();
+            place.prices_milli[wood] = wood_price;
+            place.prices_milli[peat] = peat_price;
+            let land = LandCounts {
+                land_cells: BTreeMap::from([("forest".into(), forest), ("bog".into(), bog)]),
+                ..Default::default()
+            };
+            fuel::seed_starting_fuel(&rules, &mut place, &land).unwrap();
+            assert_eq!(place.pops[0].stock[wood] > 0, chosen == Some(wood));
+            assert_eq!(place.pops[0].stock[peat] > 0, chosen == Some(peat));
         }
+    }
+
+    #[test]
+    fn opening_fuel_preserves_an_existing_surplus() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let place = &mut state.places[0];
+        place.pops.truncate(1);
+        let wood = good_at(&rules, "hardwood");
+        place.pops[0].workers = 1;
+        place.pops[0].dependents = 0;
+        place.pops[0].stock.fill(0);
+        place.pops[0].stock[wood] = 1_000;
+        let before = place.pops[0].stock.clone();
+        let land = LandCounts {
+            land_cells: BTreeMap::from([("forest".into(), 1)]),
+            ..Default::default()
+        };
+        fuel::seed_starting_fuel(&rules, place, &land).unwrap();
+        assert_eq!(place.pops[0].stock, before);
     }
 
     #[test]
@@ -27301,7 +28468,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn fuel_owner_reserve_spares_whole_loads_at_mixed_boundary() {
+    fn fuel_sale_protects_inputs_without_a_building_reserve() {
         let mut rules = shipped_rules();
         flatten_pasture(&mut rules);
         let mut state = shipped_production_fixture(&rules);
@@ -27322,10 +28489,10 @@ pub(crate) mod tests {
         place.buildings[0].stock[wood] = 2;
         place.buildings[0].stock[peat] = 1;
         let orders = daily_market_orders(&rules, place).unwrap();
-        assert_eq!((orders.sell_units[wood], orders.sell_units[peat]), (1, 0));
+        assert_eq!((orders.sell_units[wood], orders.sell_units[peat]), (1, 1));
         place.buildings[0].stock[wood] = 1;
         let orders = daily_market_orders(&rules, place).unwrap();
-        assert_eq!((orders.sell_units[wood], orders.sell_units[peat]), (0, 0));
+        assert_eq!((orders.sell_units[wood], orders.sell_units[peat]), (0, 1));
     }
 
     #[test]
@@ -27408,7 +28575,9 @@ pub(crate) mod tests {
                 )
                 .unwrap()
             );
+            let mut baseline = None;
             for quality in [0, 1000] {
+                let mut produced = Vec::new();
                 let mut land = LandCounts {
                     land_cells: BTreeMap::from([(
                         terrain.to_owned(),
@@ -27434,6 +28603,7 @@ pub(crate) mod tests {
                 building.level_records = assignment.level_records;
                 building.method_suitability = assignment.method_suitability;
                 building.herd_grazing_sums = assignment.herd_grazing_sums;
+                building.stock[good_at(&rules, "hardwood")] = 10;
                 for month in 1..=12 {
                     let ledger = run_monthly_production_with_quality(
                         &rules,
@@ -27452,12 +28622,24 @@ pub(crate) mod tests {
                     } else {
                         [8, 9].contains(&month)
                     };
-                    assert_eq!(
-                        ledger.produced[good_at(&rules, good)],
-                        if cutting { monthly } else { 0 }
-                    );
+                    let amount = ledger.produced[good_at(&rules, good)];
+                    if method_index != 2 {
+                        assert_eq!(amount, if cutting { monthly } else { 0 });
+                    }
+                    produced.push(amount);
                     assert_eq!(ledger.produced[good_at(&rules, "oats")], 0);
                     assert_eq!(ledger.produced[good_at(&rules, "cow_milk")], 0);
+                }
+                if method_index == 2 {
+                    assert_eq!(produced, [749, 750, 0, 0, 0, 0, 0, 0, 0, 0, 750, 750]);
+                }
+                if let Some(expected) = &baseline {
+                    assert_eq!(
+                        &produced, expected,
+                        "field quality must not change fuel output"
+                    );
+                } else {
+                    baseline = Some(produced);
                 }
             }
         }
@@ -27467,7 +28649,14 @@ pub(crate) mod tests {
     fn shipped_fuel_goods_have_the_authored_properties() {
         let rules = shipped_rules();
         for (id, tags, supply, volume, price, cap) in [
-            ("hardwood", vec!["wood", "fuel"], 1000, 100_000, 10, 45_000),
+            (
+                "hardwood",
+                vec!["wood", "fuel", "tools", "container"],
+                1000,
+                100_000,
+                10,
+                45_000,
+            ),
             ("peat", vec!["fuel"], 700, 150_000, 6, 60_000),
         ] {
             let good = &rules.goods[good_at(&rules, id)];
@@ -28149,6 +29338,7 @@ pub(crate) mod tests {
             species.deaths_pm_year = 0;
         }
         let mut state = shipped_production_fixture(&rules);
+        stock_fixture_upkeep(&rules, &mut state.places[0].buildings[0]);
         let place = &mut state.places[0];
         place.buildings.truncate(1);
         for pop in &mut place.pops {
@@ -28202,6 +29392,11 @@ pub(crate) mod tests {
             .contracts
             .capture_estate(&locked_state.places[0], 0)
             .unwrap();
+        // Keep upkeep available outside the captured estate while this checks held herd production.
+        let wood = good_at(&rules, "hardwood");
+        let hemp = good_at(&rules, "hemp");
+        locked_state.places[0].buildings[0].stock[wood] += 20;
+        locked_state.places[0].buildings[0].stock[hemp] += 50;
         let cattle_id = u32::try_from(
             rules
                 .herd_species
@@ -29158,10 +30353,12 @@ pub(crate) mod tests {
             suitability = "none"
             score_share_pm = {}
             producer = "milkers"
+            input_quality_pm = { sheep_milk = 1700 }
             jobs = [{ id = "milkers", places = 2, pop_types = ["labourer"], wage_weight_pm = 1000, manager = false }]
             recipes = [{ input = { kind = "milk", id = "cattle" }, work_milli = 2400, outputs_milli = { cow_milk = 120000 }, season = "cow_milk" }]
         "#).unwrap();
         assert_eq!(method.producer.as_deref(), Some("milkers"));
+        assert_eq!(method.input_quality_pm["sheep_milk"], 1700);
         assert_eq!(method.recipes[0].input, RecipeInput::Milk("cattle".into()));
         assert_eq!(method.recipes[0].work_milli, 2400);
         assert!(method.annual_output.is_empty());
@@ -29238,6 +30435,211 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn butter_uses_pooled_production_path_for_milk_salt_and_byproduct() {
+        use num_rational::BigRational;
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let farm = rules
+            .buildings
+            .iter()
+            .find(|building| building.id == "farm")
+            .unwrap();
+        let method = farm
+            .methods
+            .iter()
+            .position(|method| method.id == "butter_making")
+            .unwrap();
+        let cow = good_at(&rules, "cow_milk");
+        let salt = good_at(&rules, "sea_salt");
+        let butter = good_at(&rules, "butter");
+        let buttermilk = good_at(&rules, "buttermilk");
+        let building = &mut state.places[0].buildings[0];
+        building.level_records.truncate(1);
+        building.level_records[0].method = u32::try_from(method).unwrap();
+        building.level_records[0].ground = None;
+        building.method_levels = vec![0; farm.methods.len()];
+        building.method_levels[method] = 1;
+        building.stock.fill(0);
+        building.stock[cow] = 300;
+        building.stock[salt] = 8;
+        building.employment[0]
+            .jobs
+            .insert("peasant_labour".into(), 1);
+        let pools = building_job_pools(farm, &building.method_levels).unwrap();
+        let staffed = vec![BigRational::from_integer(1.into())];
+        let prices: Vec<_> = rules.goods.iter().map(|good| good.base_price).collect();
+        let mut output = vec![0; rules.goods.len()];
+        let mut opened = output.clone();
+        let mut slaughter = vec![0; rules.herd_species.len()];
+        let mut heads = vec![BigRational::from_integer(0.into()); rules.herd_species.len()];
+        let mut nominal = vec![BTreeMap::new(); building.level_records.len()];
+        recipe::settle_all_exact_with_nominal(
+            &rules,
+            farm,
+            building,
+            &pools,
+            &staffed,
+            1,
+            30,
+            1000,
+            6,
+            &prices,
+            &mut output,
+            &mut opened,
+            &mut slaughter,
+            &mut heads,
+            &vec![Some(0); rules.herd_species.len()],
+            None,
+            None,
+            None,
+            Some(&mut nominal),
+        )
+        .unwrap();
+        assert_eq!((output[butter], output[buttermilk]), (0, 0));
+        assert_eq!(nominal[0]["butter"], BigRational::from_integer(120.into()));
+        assert_eq!(
+            nominal[0]["buttermilk"],
+            BigRational::from_integer(240.into())
+        );
+        let reduced =
+            upkeep::reduce_outputs(&nominal, &[BigRational::from_integer(1.into())]).unwrap();
+        for (id, milli) in reduced {
+            recipe::credit_output(&rules, building, &mut output, &id, milli).unwrap();
+        }
+        assert_eq!((output[butter], output[buttermilk]), (120, 240));
+        assert_eq!((opened[cow], opened[salt]), (300, 8));
+        assert_eq!(building.recipe_state.pantry_milli["sea_salt"], 500);
+    }
+
+    #[test]
+    fn constrained_butter_pool_fills_levels_in_record_order() {
+        use num_rational::BigRational;
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let farm = rules
+            .buildings
+            .iter()
+            .find(|building| building.id == "farm")
+            .unwrap();
+        let method = farm
+            .methods
+            .iter()
+            .position(|method| method.id == "butter_making")
+            .unwrap();
+        let cow = good_at(&rules, "cow_milk");
+        let salt = good_at(&rules, "sea_salt");
+        let building = &mut state.places[0].buildings[0];
+        building.level_records.truncate(1);
+        building.level_records[0].method = u32::try_from(method).unwrap();
+        building.level_records[0].ground = None;
+        let mut second = building.level_records[0].clone();
+        second.number = 1;
+        building.level_records.push(second);
+        building.method_levels = vec![0; farm.methods.len()];
+        building.method_levels[method] = 2;
+        building.stock.fill(0);
+        building.stock[cow] = 50;
+        building.stock[salt] = 2;
+        let pools = building_job_pools(farm, &building.method_levels).unwrap();
+        let staffed = vec![BigRational::from_integer(2.into())];
+        let prices = rules
+            .goods
+            .iter()
+            .map(|good| good.base_price)
+            .collect::<Vec<_>>();
+        let mut output = vec![0; rules.goods.len()];
+        let mut opened = output.clone();
+        let mut slaughter = vec![0; rules.herd_species.len()];
+        let mut heads = vec![BigRational::from_integer(0.into()); rules.herd_species.len()];
+        let mut nominal = vec![BTreeMap::new(); 2];
+        recipe::settle_all_exact_with_nominal(
+            &rules,
+            farm,
+            building,
+            &pools,
+            &staffed,
+            1,
+            1,
+            1000,
+            6,
+            &prices,
+            &mut output,
+            &mut opened,
+            &mut slaughter,
+            &mut heads,
+            &vec![Some(0); rules.herd_species.len()],
+            None,
+            None,
+            None,
+            Some(&mut nominal),
+        )
+        .unwrap();
+        assert_eq!(nominal[0]["butter"], BigRational::new(25.into(), 2.into()));
+        assert_eq!(nominal[1]["butter"], BigRational::new(15.into(), 2.into()));
+        assert_eq!(
+            nominal[0]["buttermilk"],
+            BigRational::from_integer(25.into())
+        );
+        assert_eq!(
+            nominal[1]["buttermilk"],
+            BigRational::from_integer(15.into())
+        );
+    }
+
+    #[test]
+    fn monthly_butter_output_uses_upkeep_after_the_recipe() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let farm = rules
+            .buildings
+            .iter()
+            .find(|building| building.id == "farm")
+            .unwrap();
+        let method = farm
+            .methods
+            .iter()
+            .position(|method| method.id == "butter_making")
+            .unwrap();
+        let cow = good_at(&rules, "cow_milk");
+        let salt = good_at(&rules, "sea_salt");
+        let butter = good_at(&rules, "butter");
+        let buttermilk = good_at(&rules, "buttermilk");
+        let building = &mut state.places[0].buildings[0];
+        building.levels = 1;
+        building.level_records.truncate(1);
+        building.level_records[0].method = u32::try_from(method).unwrap();
+        building.level_records[0].ground = None;
+        building.method_levels = vec![0; farm.methods.len()];
+        building.method_levels[method] = 1;
+        building.stock.fill(0);
+        building.stock[cow] = 300;
+        building.stock[salt] = 8;
+        building.employment[0].workers = 1;
+        building.employment[0].jobs = BTreeMap::from([("peasant_labour".into(), 1)]);
+        state.places[0].pops[0].employment[0] = building.employment[0].clone();
+        let ledger = run_monthly_production(
+            &rules,
+            &mut state,
+            Date {
+                year: 768,
+                month: 6,
+                day: 1,
+                hour: 12,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            (ledger.produced[butter], ledger.produced[buttermilk]),
+            (96, 192)
+        );
+        assert_eq!(ledger.recipe_inputs_opened[cow], 300);
+        assert_eq!(ledger.recipe_inputs_opened[salt], 8);
+    }
+
+    #[test]
     fn brewing_draws_barley_and_makes_eight_ale() {
         let mut rules = shipped_rules();
         flatten_pasture(&mut rules);
@@ -29304,6 +30706,120 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn ale_and_mead_methods_store_the_exact_container_coefficient() {
+        let rules = shipped_rules();
+        let mut seen = 0;
+        for method in rules
+            .buildings
+            .iter()
+            .flat_map(|building| &building.methods)
+        {
+            let good = match method.id.as_str() {
+                "brewing" => "ale",
+                "mead_making" => "mead",
+                _ => continue,
+            };
+            assert_eq!(
+                method.containers_per_output[good],
+                ProductionRatio {
+                    numerator: 1,
+                    denominator: 500
+                }
+            );
+            seen += 1;
+        }
+        assert_eq!(seen, 8);
+    }
+
+    #[test]
+    fn fishing_methods_carry_their_annual_crew_gear() {
+        let rules = shipped_rules();
+        for building in rules
+            .buildings
+            .iter()
+            .filter(|building| ["farm", "demesne", "monastery"].contains(&building.id.as_str()))
+        {
+            for (id, tools, cordage) in
+                [("sea_fishing", 3000, 20_000), ("river_fishing", 2000, 5000)]
+            {
+                let method = building
+                    .methods
+                    .iter()
+                    .find(|method| method.id == id)
+                    .unwrap();
+                assert_eq!(
+                    method.gear_annual_milli,
+                    BTreeMap::from([("tools".into(), tools), ("cordage".into(), cordage)])
+                );
+            }
+            for id in ["shore_gathering", "seabird_fowling"] {
+                let method = building
+                    .methods
+                    .iter()
+                    .find(|method| method.id == id)
+                    .unwrap();
+                assert!(method.gear_annual_milli.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn class_recipe_loads_exact_extra_inputs_and_a_physical_byproduct() {
+        let method: Method = toml::from_str(r#"
+            id = "butter_making"
+            size_units = 1
+            resource = "none"
+            suitability = "none"
+            score_share_pm = {}
+            producer = "peasant_labour"
+            jobs = [{ id = "peasant_labour", activity = 3, places = 1, pop_types = ["peasant"], wage_weight_pm = 1000, manager = false }]
+            input_quality_pm = { sheep_milk = 1700 }
+            recipes = [{ input = { kind = "class", id = "milk" }, input_units = 2500,
+                extra_inputs = [{ input = { kind = "class", id = "salt" }, quantity = { numerator = 125, denominator = 2 } }],
+                physical_byproducts = [{ input_class = "milk", output_good = "buttermilk", quantity = { numerator = 4, denominator = 5 } }],
+                work_milli = 80, outputs_milli = { butter = 1000 } }]
+        "#).unwrap();
+        assert_eq!(method.recipes[0].input, RecipeInput::Class("milk".into()));
+        assert_eq!(
+            method.recipes[0].extra_inputs[0].quantity,
+            ProductionRatio {
+                numerator: 125,
+                denominator: 2
+            }
+        );
+        assert_eq!(
+            method.recipes[0].physical_byproducts[0].output_good,
+            "buttermilk"
+        );
+        let mut rules = shipped_rules();
+        let existing = rules.buildings[0]
+            .methods
+            .iter()
+            .position(|item| item.id == method.id)
+            .unwrap();
+        rules.buildings[0].methods[existing] = method;
+        rules.validate("fixture").unwrap();
+    }
+
+    #[test]
+    fn input_quality_requires_a_known_good_and_positive_value() {
+        let mut rules = shipped_rules();
+        rules.buildings[0].methods[0]
+            .input_quality_pm
+            .insert("sheep_milk".into(), 1700);
+        rules.validate("fixture").unwrap();
+        rules.buildings[0].methods[0]
+            .input_quality_pm
+            .insert("sheep_milk".into(), 0);
+        assert!(rules.validate("fixture").is_err());
+        rules.buildings[0].methods[0].input_quality_pm.clear();
+        rules.buildings[0].methods[0]
+            .input_quality_pm
+            .insert("missing".into(), 1000);
+        assert!(rules.validate("fixture").is_err());
+    }
+
+    #[test]
     fn recipe_method_validation_checks_inputs_and_producer() {
         let mut rules = shipped_rules();
         let method = &mut rules.buildings[0].methods[0];
@@ -29313,6 +30829,9 @@ pub(crate) mod tests {
         method.producer = Some("peasant_labour".into());
         method.recipes = vec![Recipe {
             input_units: 1,
+            input_denominator: 1,
+            extra_inputs: Vec::new(),
+            physical_byproducts: Vec::new(),
             input: RecipeInput::Milk("cattle".into()),
             work_milli: 2400,
             outputs_milli: BTreeMap::from([("cow_milk".into(), 120_000)]),
@@ -29348,6 +30867,9 @@ pub(crate) mod tests {
         milking.recipes = vec![
             Recipe {
                 input_units: 1,
+                input_denominator: 1,
+                extra_inputs: Vec::new(),
+                physical_byproducts: Vec::new(),
                 input: RecipeInput::Milk("cattle".into()),
                 work_milli: 2400,
                 outputs_milli: BTreeMap::from([("cow_milk".into(), 120_000)]),
@@ -29355,6 +30877,9 @@ pub(crate) mod tests {
             },
             Recipe {
                 input_units: 1,
+                input_denominator: 1,
+                extra_inputs: Vec::new(),
+                physical_byproducts: Vec::new(),
                 input: RecipeInput::Milk("sheep".into()),
                 work_milli: 750,
                 outputs_milli: BTreeMap::from([("wool".into(), 12_000)]),
@@ -29439,9 +30964,10 @@ pub(crate) mod tests {
             hour: 12,
         };
         let with_milk =
-            switching::business_value_at(&rules, place, &place.buildings[0], 1000, date).unwrap();
+            switching::business_value_at(&rules, place, &place.buildings[0], 0, 1000, date)
+                .unwrap();
         let without_milk =
-            switching::business_value_at(&rules, place, &no_culture, 1000, date).unwrap();
+            switching::business_value_at(&rules, place, &no_culture, 0, 1000, date).unwrap();
         assert!(with_milk > without_milk);
     }
 
@@ -29470,6 +30996,9 @@ pub(crate) mod tests {
         method.recipes = vec![
             Recipe {
                 input_units: 1,
+                input_denominator: 1,
+                extra_inputs: Vec::new(),
+                physical_byproducts: Vec::new(),
                 input: RecipeInput::Good("oats".into()),
                 work_milli: 31_000,
                 outputs_milli: BTreeMap::from([("beef".into(), 1000)]),
@@ -29477,6 +31006,9 @@ pub(crate) mod tests {
             },
             Recipe {
                 input_units: 1,
+                input_denominator: 1,
+                extra_inputs: Vec::new(),
+                physical_byproducts: Vec::new(),
                 input: RecipeInput::Milk("cattle".into()),
                 work_milli: 31_000,
                 outputs_milli: BTreeMap::from([("cow_milk".into(), 1000)]),
@@ -29522,6 +31054,7 @@ pub(crate) mod tests {
         building.herds.fill(0);
         building.herds[cattle] = 1;
         building.stock.fill(0);
+        stock_fixture_upkeep(&rules, building);
         building.stock[oats] = 1;
         building.recipe_state.culture = Some("connachta".into());
         building.employment[0].workers = 1;
@@ -29599,6 +31132,9 @@ pub(crate) mod tests {
             .into_iter()
             .map(|output| Recipe {
                 input_units: 1,
+                input_denominator: 1,
+                extra_inputs: Vec::new(),
+                physical_byproducts: Vec::new(),
                 input: RecipeInput::Good("oats".into()),
                 work_milli: 1000,
                 outputs_milli: BTreeMap::from([(output.into(), 1000)]),
@@ -29884,6 +31420,9 @@ pub(crate) mod tests {
         butcher.recipes = vec![
             Recipe {
                 input_units: 1,
+                input_denominator: 1,
+                extra_inputs: Vec::new(),
+                physical_byproducts: Vec::new(),
                 input: RecipeInput::Butcher("cattle".into()),
                 work_milli: 2000,
                 outputs_milli: BTreeMap::from([("beef".into(), 220_000)]),
@@ -29891,6 +31430,9 @@ pub(crate) mod tests {
             },
             Recipe {
                 input_units: 1,
+                input_denominator: 1,
+                extra_inputs: Vec::new(),
+                physical_byproducts: Vec::new(),
                 input: RecipeInput::Butcher("pigs".into()),
                 work_milli: 800,
                 outputs_milli: BTreeMap::from([("pork".into(), 88_000)]),
@@ -30149,6 +31691,9 @@ pub(crate) mod tests {
         shearing.producer = Some("peasant_labour".into());
         shearing.recipes = vec![Recipe {
             input_units: 1,
+            input_denominator: 1,
+            extra_inputs: Vec::new(),
+            physical_byproducts: Vec::new(),
             input: RecipeInput::Shear("sheep".into()),
             work_milli: 50,
             outputs_milli: BTreeMap::from([("wool".into(), 1500)]),
@@ -31409,6 +32954,9 @@ pub(crate) mod tests {
         milk.recipes = vec![
             Recipe {
                 input_units: 1,
+                input_denominator: 1,
+                extra_inputs: Vec::new(),
+                physical_byproducts: Vec::new(),
                 input: RecipeInput::Milk("cattle".into()),
                 work_milli: 2400,
                 outputs_milli: BTreeMap::from([("cow_milk".into(), 120_000)]),
@@ -31416,6 +32964,9 @@ pub(crate) mod tests {
             },
             Recipe {
                 input_units: 1,
+                input_denominator: 1,
+                extra_inputs: Vec::new(),
+                physical_byproducts: Vec::new(),
                 input: RecipeInput::Milk("sheep".into()),
                 work_milli: 750,
                 outputs_milli: BTreeMap::from([("wool".into(), 120_000)]),
@@ -31599,6 +33150,7 @@ pub(crate) mod tests {
         let mut rules = shipped_rules();
         flatten_pasture(&mut rules);
         let mut state = shipped_production_fixture(&rules);
+        stock_fixture_upkeep(&rules, &mut state.places[0].buildings[0]);
         let sheep_index = rules
             .herd_species
             .iter()
@@ -31628,6 +33180,9 @@ pub(crate) mod tests {
         shearing.herding_land_size = None;
         shearing.recipes = vec![Recipe {
             input_units: 1,
+            input_denominator: 1,
+            extra_inputs: Vec::new(),
+            physical_byproducts: Vec::new(),
             input: RecipeInput::Shear("sheep".into()),
             work_milli: 50,
             outputs_milli: BTreeMap::from([("wool".into(), 1500)]),
@@ -31936,6 +33491,10 @@ pub(crate) mod tests {
     #[test]
     fn noons_charge_ordinary_jobs_and_the_payday_uses_those_days() {
         let (mut rules, mut state) = daily_accounting_fixture();
+        let tools = good_at(&rules, "beeswax");
+        rules.goods[tools].tags.push("tools".into());
+        rules.goods[tools].supplies.insert("tools".into(), 1000);
+        state.places[0].buildings[1].stock[tools] = 10;
 
         rules.buildings[0].penalty_pm = 500;
         rules.buildings[0].methods[0].annual_output = BTreeMap::from([("food".into(), 90)]);
@@ -32231,6 +33790,10 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The witness follows the same farm through herd, staffing and dairy production."
+    )]
     fn sheep_only_farm_makes_dairy_as_an_ordinary_crop() {
         let mut rules = shipped_rules();
         let farm_index = rules.buildings.iter().position(|b| b.id == "farm").unwrap();
@@ -32245,7 +33808,7 @@ pub(crate) mod tests {
         });
         for method in &mut rules.buildings[farm_index].methods {
             method.recipes.retain(|recipe| match &recipe.input {
-                RecipeInput::Good(_) => true,
+                RecipeInput::Good(_) | RecipeInput::Class(_) => true,
                 RecipeInput::Milk(species)
                 | RecipeInput::Butcher(species)
                 | RecipeInput::Shear(species) => species == "sheep",
@@ -32276,6 +33839,7 @@ pub(crate) mod tests {
             .unwrap()
             .insert("cow_milk".to_owned(), 700);
         let mut state = shipped_production_fixture(&rules);
+        stock_fixture_upkeep(&rules, &mut state.places[0].buildings[0]);
         let cow_milk = good_at(&rules, "cow_milk");
         let farm = &mut state.places[0].buildings[0];
         farm.herds = vec![0, 0, 1, 0];
@@ -32318,6 +33882,7 @@ pub(crate) mod tests {
         );
         flatten_pasture(&mut rules);
         let mut with_cattle = shipped_production_fixture(&rules);
+        stock_fixture_upkeep(&rules, &mut with_cattle.places[0].buildings[0]);
         with_cattle.places[0].buildings[0].herds = vec![1, 0, 1, 0];
         let january = run_monthly_production(
             &rules,
@@ -32426,6 +33991,7 @@ pub(crate) mod tests {
             level(3, index("shearing"), None, 13),
         ];
         let mut state = shipped_production_fixture(&rules);
+        stock_fixture_upkeep(&rules, &mut state.places[0].buildings[0]);
         farm_with(&rules, &mut state, records);
         let farm = &mut state.places[0].buildings[0];
         farm.units = 4;
@@ -33235,6 +34801,34 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn owner_reserve_vector_matches_the_per_good_food_contract() {
+        let shipped = fixtures::shipped();
+        let mut direct = shipped.clone();
+        for profile in direct.diet_profiles.values_mut() {
+            for (class, good) in [("fish", "white_fish"), ("dairy", "cow_milk")] {
+                if let Some(share) = profile.remove(class) {
+                    profile.insert(good.into(), share);
+                }
+            }
+        }
+        for rules in [&shipped, &direct] {
+            for kind in rules.diet_profiles.keys() {
+                for people in [1, 17, 1000] {
+                    let targets = owner_food_targets(rules, kind, people).unwrap();
+                    for (good, &target) in targets.iter().enumerate() {
+                        assert_eq!(
+                            target,
+                            food_target_units(rules, kind, people, good, 60).unwrap(),
+                            "{kind}, {people}, {}",
+                            rules.goods[good].id
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn herd_rules_validate_species_products_capacities_and_grazing() {
         let rules = shipped_rules();
         assert_eq!(
@@ -33370,6 +34964,19 @@ pub(crate) mod tests {
         rules.goods.iter().position(|good| good.id == id).unwrap()
     }
 
+    fn direct_diet_fixture() -> Rules {
+        let mut rules = shipped_rules();
+        // These inland tests exercise the still-supported direct-good diet contract.
+        for profile in rules.diet_profiles.values_mut() {
+            for (class, good) in [("dairy", "cow_milk"), ("fish", "white_fish")] {
+                if let Some(share) = profile.remove(class) {
+                    profile.insert(good.into(), share);
+                }
+            }
+        }
+        rules
+    }
+
     fn inland_pop(rules: &Rules, kind: &str, people: u64, held: &[(&str, u64)]) -> PopState {
         let goods = rules.goods.len();
         let mut stock = vec![0; goods];
@@ -33433,6 +35040,7 @@ pub(crate) mod tests {
             month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
+            supply_year: 768,
             id: "inland".to_owned(),
             pops,
             buildings,
@@ -33457,7 +35065,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_place_with_no_sea_posts_fish_buy_orders_and_no_fish_sell_order() {
-        let rules = shipped_rules();
+        let rules = direct_diet_fixture();
         let fish = good_at(&rules, "white_fish");
         for (kind, wanted) in [
             ("peasant", 1269),
@@ -33478,7 +35086,7 @@ pub(crate) mod tests {
 
     #[test]
     fn inland_pops_keep_the_profile_share_of_every_other_food() {
-        let rules = shipped_rules();
+        let rules = direct_diet_fixture();
         let oats = good_at(&rules, "oats");
         assert_eq!(
             normalized_diet_shares(&rules, &rules.diet_profiles["peasant"]).unwrap()[oats],
@@ -33497,7 +35105,7 @@ pub(crate) mod tests {
 
     #[test]
     fn owner_reserve_and_rent_basket_hold_fish_at_a_place_with_no_sea() {
-        let rules = shipped_rules();
+        let rules = direct_diet_fixture();
         let fish = good_at(&rules, "white_fish");
         let mut building = reserve_test_building(1, 0);
         building.stock = vec![0; rules.goods.len()];
@@ -33627,7 +35235,7 @@ pub(crate) mod tests {
 
     #[test]
     fn fish_wanted_and_never_offered_climbs_to_one_and_a_half_times_base_and_stays() {
-        let rules = shipped_rules();
+        let rules = direct_diet_fixture();
         let fish = good_at(&rules, "white_fish");
         let mut state = EconomyState {
             contracts: contracts::ContractBook::default(),
@@ -33662,7 +35270,7 @@ pub(crate) mod tests {
 
     #[test]
     fn eating_does_not_depend_on_the_fish_share() {
-        let rules = shipped_rules();
+        let rules = direct_diet_fixture();
         let oats = good_at(&rules, "oats");
         let mut state = EconomyState {
             contracts: contracts::ContractBook::default(),
@@ -33705,7 +35313,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_start_up_projection_sees_the_whole_diet_at_a_place_with_no_sea() {
-        let rules = shipped_rules();
+        let rules = direct_diet_fixture();
         let pop = inland_pop(&rules, "peasant", 100, &[]);
         assert_eq!(
             projected_buy_units(&rules, std::slice::from_ref(&pop), "oats"),
@@ -33761,6 +35369,9 @@ pub(crate) mod tests {
             herding_terrain: Vec::new(),
             herding_land_size: None,
             recipes: Vec::new(),
+            input_quality_pm: BTreeMap::new(),
+            gear_annual_milli: BTreeMap::new(),
+            containers_per_output: BTreeMap::new(),
             id: "coastal".to_owned(),
             size_units: 5,
             resource: "sea".to_owned(),
@@ -34022,6 +35633,7 @@ pub(crate) mod tests {
                     },
                 )])),
                 month_opening_prices_milli: vec![120_000],
+                supply_year: 768,
                 id: "a".to_owned(),
                 price_drift_carries: vec![-321],
                 dh_months: vec![0; 12],
@@ -34099,6 +35711,7 @@ pub(crate) mod tests {
                         dependent_drift_carry: -321_654,
                         food_history: food_energy::FoodHistory::seeded(1200),
                         pantry_kcal: vec![700],
+                        salt_pantry_milli: 975,
                         meal_carry: 333_333,
                         protein_pm: 120,
                         last_food_burn: num_rational::BigRational::from_integer(2200.into()),
@@ -34149,6 +35762,7 @@ pub(crate) mod tests {
                             ground: Some("pasture".to_owned()),
                             paydays: MATURE_PAYDAYS,
                             unpaid_work: BTreeMap::new(),
+                            upkeep_year: BTreeMap::new(),
                             last_switch: None,
                             paydays_at_pause: None,
                             paused_month: None,
@@ -34519,6 +36133,9 @@ pub(crate) mod tests {
         let mut rules = Rules::load(assets.join("game/economy.toml")).unwrap();
         flatten_pasture(&mut rules);
         let mut spring = shipped_production_fixture(&rules);
+        for building in &mut spring.places[0].buildings {
+            stock_fixture_upkeep(&rules, building);
+        }
         let ledger = run_monthly_production(
             &rules,
             &mut spring,
@@ -34544,6 +36161,9 @@ pub(crate) mod tests {
 
         flatten_pasture(&mut rules);
         let mut harvest = shipped_production_fixture(&rules);
+        for building in &mut harvest.places[0].buildings {
+            stock_fixture_upkeep(&rules, building);
+        }
         harvest.places[0].buildings[1].method_levels = vec![1, 0];
         harvest.places[0].buildings[1].employment[1] = Employment {
             sex_jobs: BTreeMap::new(),
@@ -34559,6 +36179,9 @@ pub(crate) mod tests {
         sync_levels(&rules, &mut harvest.places[0].buildings[1]);
         flatten_pasture(&mut rules);
         let mut fishing = shipped_production_fixture(&rules);
+        for building in &mut fishing.places[0].buildings {
+            stock_fixture_upkeep(&rules, building);
+        }
         let mut apples_by_month = Vec::new();
         for month in 8..=11 {
             let ledger = run_monthly_production(
@@ -34657,6 +36280,7 @@ pub(crate) mod tests {
                 ground: Some("pasture".to_owned()),
                 paydays: MATURE_PAYDAYS,
                 unpaid_work: BTreeMap::new(),
+                upkeep_year: BTreeMap::new(),
                 last_switch: None,
                 paydays_at_pause: None,
                 paused_month: None,
@@ -35257,7 +36881,7 @@ pub(crate) mod tests {
     #[test]
     #[expect(
         clippy::too_many_lines,
-        reason = "The monthly drift fixture exercises both sides of the date boundary."
+        reason = "The fixture compares consecutive daily satisfaction snapshots."
     )]
     fn monthly_satisfaction_drift_runs_on_day_one_only() {
         let rules = tiny_rules();
@@ -35305,6 +36929,7 @@ pub(crate) mod tests {
                 month_food_reference: None,
                 market: good_market::Market::default(),
                 month_opening_prices_milli: Vec::new(),
+                supply_year: 768,
                 id: "empty".to_owned(),
                 pops: vec![pop],
                 buildings: Vec::new(),
@@ -35447,6 +37072,7 @@ pub(crate) mod tests {
                 month_food_reference: None,
                 market: good_market::Market::default(),
                 month_opening_prices_milli: Vec::new(),
+                supply_year: 768,
                 id: "test".to_owned(),
                 pops: vec![PopState {
                     delivery_plan: births::DeliveryPlan::default(),
@@ -35589,6 +37215,7 @@ pub(crate) mod tests {
                 month_food_reference: None,
                 market: good_market::Market::default(),
                 month_opening_prices_milli: Vec::new(),
+                supply_year: 768,
                 id: "test".to_owned(),
                 pops: vec![PopState {
                     delivery_plan: births::DeliveryPlan::default(),
@@ -35661,7 +37288,7 @@ pub(crate) mod tests {
     #[test]
     #[expect(
         clippy::too_many_lines,
-        reason = "The ticking-rate fixture checks the named error through the full path."
+        reason = "The complete fixture verifies the missing good-specific rate in production."
     )]
     fn missing_ticking_rate_is_refused_by_good_name() {
         let mut rules = tiny_rules();
@@ -35736,6 +37363,7 @@ pub(crate) mod tests {
                 month_food_reference: None,
                 market: good_market::Market::default(),
                 month_opening_prices_milli: Vec::new(),
+                supply_year: 768,
                 id: "test".to_owned(),
                 pops: vec![pop.clone()],
                 buildings: Vec::new(),
@@ -35874,6 +37502,7 @@ pub(crate) mod tests {
                 ground: Some("pasture".to_owned()),
                 paydays: MATURE_PAYDAYS,
                 unpaid_work: BTreeMap::new(),
+                upkeep_year: BTreeMap::new(),
                 last_switch: None,
                 paydays_at_pause: None,
                 paused_month: None,
@@ -35908,6 +37537,7 @@ pub(crate) mod tests {
             month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
+            supply_year: 768,
             id: "test".to_owned(),
             pops: vec![pop],
             buildings: vec![farm, storehouse],
@@ -36032,6 +37662,7 @@ pub(crate) mod tests {
                 month_food_reference: None,
                 market: good_market::Market::default(),
                 month_opening_prices_milli: Vec::new(),
+                supply_year: 768,
                 id: "test".to_owned(),
                 pops: vec![PopState {
                     delivery_plan: births::DeliveryPlan::default(),
@@ -36177,6 +37808,7 @@ pub(crate) mod tests {
                 month_food_reference: None,
                 market: good_market::Market::default(),
                 month_opening_prices_milli: Vec::new(),
+                supply_year: 768,
                 id: "test".to_owned(),
                 pops: vec![PopState {
                     delivery_plan: births::DeliveryPlan::default(),
@@ -36356,6 +37988,7 @@ pub(crate) mod tests {
                     ground: Some("pasture".to_owned()),
                     paydays: MATURE_PAYDAYS,
                     unpaid_work: BTreeMap::new(),
+                    upkeep_year: BTreeMap::new(),
                     last_switch: None,
                     paydays_at_pause: None,
                     paused_month: None,
@@ -36391,6 +38024,7 @@ pub(crate) mod tests {
                 month_food_reference: None,
                 market: good_market::Market::default(),
                 month_opening_prices_milli: Vec::new(),
+                supply_year: 768,
                 id: "test".to_owned(),
                 pops: vec![pop],
                 buildings: vec![building],
@@ -36678,6 +38312,7 @@ pub(crate) mod tests {
                 ground: Some("pasture".to_owned()),
                 paydays: MATURE_PAYDAYS,
                 unpaid_work: BTreeMap::new(),
+                upkeep_year: BTreeMap::new(),
                 last_switch: None,
                 paydays_at_pause: None,
                 paused_month: None,
@@ -36713,6 +38348,7 @@ pub(crate) mod tests {
             month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
+            supply_year: 768,
             id: "test".to_owned(),
             pops: vec![pop],
             buildings: vec![building],
@@ -36797,6 +38433,7 @@ pub(crate) mod tests {
                 ground: Some("pasture".to_owned()),
                 paydays: MATURE_PAYDAYS,
                 unpaid_work: BTreeMap::new(),
+                upkeep_year: BTreeMap::new(),
                 last_switch: None,
                 paydays_at_pause: None,
                 paused_month: None,
@@ -36827,6 +38464,7 @@ pub(crate) mod tests {
             month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
+            supply_year: 768,
             id: "fort".to_owned(),
             pops: vec![pop],
             buildings: vec![farm],
@@ -36943,6 +38581,7 @@ pub(crate) mod tests {
             month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
+            supply_year: 768,
             id: "housing-fixture".to_owned(),
             pops,
             buildings,
@@ -38161,14 +39800,20 @@ pub(crate) mod tests {
             &rules,
             place,
             &place.buildings[1],
+            1,
             rules.fertility_reference_pm,
         )
         .unwrap();
         let mut without_herd = place.buildings[1].clone();
         without_herd.herds.fill(0);
-        let empty_value =
-            switching::business_value(&rules, place, &without_herd, rules.fertility_reference_pm)
-                .unwrap();
+        let empty_value = switching::business_value(
+            &rules,
+            place,
+            &without_herd,
+            1,
+            rules.fertility_reference_pm,
+        )
+        .unwrap();
         assert_eq!(value - empty_value, 12 * 2_400_000);
     }
 
@@ -38185,7 +39830,13 @@ pub(crate) mod tests {
         cattle_herding.herding_land_size = Some(2);
         cattle_herding.producer = Some("peasant_labour".into());
         definition.methods.push(cattle_herding);
+        let method_count = definition.methods.len();
         let place = &mut state.places[0];
+        for building in &mut place.buildings {
+            if building.kind == "farm" {
+                building.method_levels.resize(method_count, 0);
+            }
+        }
         place.pops[0].workers = 1000;
         let mut third = place.pops[0].clone();
         third.stock.fill(0);
@@ -38452,6 +40103,7 @@ pub(crate) mod tests {
     #[test]
     fn wage_offers_share_one_building_profit_across_levels() {
         let (mut rules, mut state) = daily_accounting_fixture();
+        stock_daily_fixture_upkeep(&mut rules, &mut state);
         let def = rules.buildings.iter_mut().find(|b| b.id == "farm").unwrap();
         def.herds.clear();
         let method = &mut def.methods[0];
@@ -38488,6 +40140,7 @@ pub(crate) mod tests {
     #[test]
     fn committed_offers_use_last_rival_and_cap_at_profit() {
         let (mut rules, mut state) = daily_accounting_fixture();
+        stock_daily_fixture_upkeep(&mut rules, &mut state);
         let def = rules.buildings.iter_mut().find(|b| b.id == "farm").unwrap();
         def.herds.clear();
         def.methods[0].grows = true;
@@ -38513,6 +40166,7 @@ pub(crate) mod tests {
     #[test]
     fn committed_offer_uses_household_minimum_as_a_floor() {
         let (mut rules, mut state) = daily_accounting_fixture();
+        stock_daily_fixture_upkeep(&mut rules, &mut state);
         let def = rules.buildings.iter_mut().find(|b| b.id == "farm").unwrap();
         def.herds.clear();
         def.methods[0].grows = true;
@@ -38724,6 +40378,7 @@ pub(crate) mod tests {
         source_pop.stock[0] = 100;
         source_pop.consumption.pantry_kcal = vec![0; rules.goods.len()];
         source_pop.consumption.pantry_kcal[0] = 140;
+        source_pop.consumption.salt_pantry_milli = 980;
         source_pop.consumption.necessities_centi = 1000;
         source_pop.consumption.necessities_pm = 800;
         source_pop.literacy_pm = 600;
@@ -38793,6 +40448,8 @@ pub(crate) mod tests {
         );
         assert_eq!(source_pop.consumption.pantry_kcal[0], 126);
         assert_eq!(moved_pop.consumption.pantry_kcal[0], 14);
+        assert_eq!(source_pop.consumption.salt_pantry_milli, 882);
+        assert_eq!(moved_pop.consumption.salt_pantry_milli, 98);
         assert_eq!(moved_pop.consumption.necessities_centi, 100);
         assert_eq!(moved_pop.literacy_pm, 600);
     }
@@ -39129,6 +40786,7 @@ pub(crate) mod tests {
             month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
+            supply_year: 768,
             id: "monastery-fixture".to_owned(),
             pops: vec![
                 pop("peasant", 30, Employment::default()),
@@ -39415,6 +41073,7 @@ pub(crate) mod tests {
             month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
+            supply_year: 768,
             id: "source".to_owned(),
             pops: vec![PopState {
                 delivery_plan: births::DeliveryPlan::default(),
@@ -39641,6 +41300,7 @@ pub(crate) mod tests {
                 ground: Some("pasture".to_owned()),
                 paydays: MATURE_PAYDAYS,
                 unpaid_work: BTreeMap::new(),
+                upkeep_year: BTreeMap::new(),
                 last_switch: None,
                 paydays_at_pause: None,
                 paused_month: None,
@@ -39671,6 +41331,7 @@ pub(crate) mod tests {
             month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
+            supply_year: 768,
             id: "wage-fixture".to_owned(),
             pops: vec![
                 pop(
@@ -39962,6 +41623,7 @@ pub(crate) mod tests {
             ground: ground.map(str::to_owned),
             paydays,
             unpaid_work: BTreeMap::new(),
+            upkeep_year: BTreeMap::new(),
             last_switch: None,
             paydays_at_pause: None,
             paused_month: None,
@@ -40014,6 +41676,7 @@ pub(crate) mod tests {
     ) -> (u128, EconomyState) {
         let mut state = shipped_production_fixture(rules);
         farm_with(rules, &mut state, records);
+        stock_fixture_upkeep(rules, &mut state.places[0].buildings[0]);
         let oats = good_at(rules, "oats");
         let before = state.clone();
         let ledger = run_monthly_production(rules, &mut state, date).unwrap();
@@ -40352,6 +42015,9 @@ pub(crate) mod tests {
             .map(|n| level(n, 0, Some("pasture"), 13))
             .collect();
         farm_with(&rules, &mut state, records);
+        stock_fixture_upkeep(&rules, &mut state.places[0].buildings[0]);
+        let wood = good_at(&rules, "hardwood");
+        state.places[0].buildings[0].stock[wood] = 1_000_000;
         let farm = &mut state.places[0].buildings[0];
         farm.herds.clear();
         farm.herd_birth_carries.clear();
@@ -40438,6 +42104,9 @@ pub(crate) mod tests {
             &mut state,
             (0..100).map(|n| level(n, 0, Some("pasture"), 13)).collect(),
         );
+        stock_fixture_upkeep(&rules, &mut state.places[0].buildings[0]);
+        let wood = good_at(&rules, "hardwood");
+        state.places[0].buildings[0].stock[wood] = 1_000_000;
         let farm = &mut state.places[0].buildings[0];
         farm.herds.clear();
         farm.herd_birth_carries.clear();
@@ -40513,8 +42182,13 @@ pub(crate) mod tests {
         def.methods[0].annual_output = BTreeMap::from([("oats".into(), 100)]);
         def.methods[2].grows = true;
         def.methods[2].annual_output = BTreeMap::from([("hardwood".into(), 600)]);
+        // Isolate the historical look from tool pricing with a distinct free fixture input.
+        let hemp = good_at(&rules, "hemp");
+        rules.goods[hemp].tags.push("tools".into());
+        rules.goods[hemp].supplies.insert("tools".into(), 1000);
         let mut state = shipped_production_fixture(&rules);
         farm_with(&rules, &mut state, vec![level(0, 0, Some("pasture"), 13)]);
+        stock_fixture_upkeep(&rules, &mut state.places[0].buildings[0]);
         let place = &mut state.places[0];
         place.buildings.truncate(1);
         place.buildings[0].herds.fill(0);
@@ -40533,7 +42207,8 @@ pub(crate) mod tests {
             sea: 0,
             ..Default::default()
         };
-        let prices = vec![1; rules.goods.len()];
+        let mut prices = vec![1; rules.goods.len()];
+        prices[hemp] = 0;
         let jobs = BTreeMap::from([("oats".into(), 1000), ("hardwood".into(), 1000)]);
         let before = state.to_bytes().unwrap();
         let first =
@@ -40551,7 +42226,7 @@ pub(crate) mod tests {
                 item.staying.numerator.clone(),
                 item.staying.denominator.clone()
             ),
-            fraction(100)
+            (bigint::Big::new(100_329), bigint::Big::new(1000))
         );
         assert_eq!(
             (
@@ -40579,14 +42254,14 @@ pub(crate) mod tests {
                 item.surplus.magnitude.numerator.clone(),
                 item.surplus.magnitude.denominator.clone()
             ),
-            fraction(255)
+            (bigint::Big::new(636_513), bigint::Big::new(2500))
         );
         assert!(!item.surplus.negative);
         assert_eq!(first.answer.map(|i| first.moves[i].method), Some(2));
         for (month, wood, account, slow_num, slow_den, loss_num, loss_den) in [
-            (8, 400, 13_200_000, 850, 3, 95, 1),
-            (10, 400, 1_200_000, 350, 1, 235, 3),
-            (8, 600, 13_200_000, 425, 1, 110, 3),
+            (8, 400, 13_200_000, 850, 3, 238_487, 2500),
+            (10, 400, 1_200_000, 350, 1, 589_723, 7500),
+            (8, 600, 13_200_000, 425, 1, 277_961, 7500),
         ] {
             let mut case_rules = rules.clone();
             case_rules
@@ -40658,7 +42333,7 @@ pub(crate) mod tests {
                 item.staying.numerator.to_u128(),
                 item.staying.denominator.to_u128()
             ),
-            (Some(100), Some(1))
+            (Some(100_329), Some(1000))
         );
         assert_eq!(
             (
@@ -40672,7 +42347,7 @@ pub(crate) mod tests {
                 item.surplus.magnitude.numerator.to_u128(),
                 item.surplus.magnitude.denominator.to_u128()
             ),
-            (Some(10), Some(1))
+            (Some(24_013), Some(2500))
         );
         assert!(!item.surplus.negative);
         let mut partial_rules = rules.clone();
@@ -40703,7 +42378,7 @@ pub(crate) mod tests {
         )
         .unwrap();
         let wood = partial.moves.iter().find(|m| m.method == 2).unwrap();
-        assert_eq!(wood.staying.numerator.to_u128(), Some(75));
+        assert_eq!(wood.staying.numerator.to_u128(), Some(751));
         assert_eq!(wood.switching.numerator.to_u128(), Some(180));
         let mut two_methods = rules.clone();
         two_methods
@@ -40735,6 +42410,7 @@ pub(crate) mod tests {
             Some(1)
         );
         let mut tied_rules = rules.clone();
+        tied_rules.method_switch_margin_pm = 0;
         tied_rules
             .buildings
             .iter_mut()
@@ -40743,9 +42419,14 @@ pub(crate) mod tests {
             .methods[2]
             .annual_output
             .insert("hardwood".into(), 240);
+        // Rebalance the unpaid amount by the new 0.329 upkeep-aware forecast so this remains an exact tie.
+        let mut tied_state = state.clone();
+        tied_state.places[0].buildings[0].level_records[0]
+            .unpaid_work
+            .insert("oats".into(), bigint::Big::new(70 * 144_000 - 47_376));
         let tied = switching::look_with_test_offers(
             &tied_rules,
-            &state.places[0],
+            &tied_state.places[0],
             &land,
             0,
             3,
@@ -41004,6 +42685,7 @@ pub(crate) mod tests {
                 level(1, 0, Some("pasture"), 0),
             ],
         );
+        stock_fixture_upkeep(&rules, &mut state.places[0].buildings[0]);
         let place = &mut state.places[0];
         place.buildings.truncate(1);
         place.buildings[0].herds.fill(0);
@@ -41021,6 +42703,8 @@ pub(crate) mod tests {
             ..Default::default()
         };
         let jobs = BTreeMap::from([("oats".into(), 120)]);
+        let mut prices = vec![0; rules.goods.len()];
+        prices[good_at(&rules, "oats")] = 1;
         let result = switching::look_in_year_with_test_offers(
             &rules,
             &state.places[0],
@@ -41028,7 +42712,7 @@ pub(crate) mod tests {
             0,
             12,
             Some(768),
-            &vec![1; rules.goods.len()],
+            &prices,
             &jobs,
         )
         .unwrap();
@@ -41479,6 +43163,23 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn level_upkeep_year_round_trips_with_scheduled_baseline() {
+        let mut record = level(0, 0, Some("pasture"), 13);
+        record.upkeep_year.insert(
+            "tools".into(),
+            upkeep::YearToDate {
+                worker_days_micro: 310_000_000,
+                scheduled_milli: 85,
+            },
+        );
+        let mut bytes = Vec::new();
+        encode_level_records(&[record.clone()], &mut bytes).unwrap();
+        let mut reader = Reader::new(&bytes);
+        assert_eq!(decode_level_records(&mut reader).unwrap(), vec![record]);
+        reader.finish().unwrap();
+    }
+
+    #[test]
     fn unpaid_accounts_round_trip_without_a_fixed_integer_limit() {
         let mut record = level(0, 0, Some("pasture"), 13);
         let amount = bigint::Big::new(u128::MAX).add(&bigint::Big::new(1));
@@ -41903,6 +43604,7 @@ pub(crate) mod tests {
                                 if other != index {
                                     clear_levels(building);
                                     building.herds.clear();
+                                    building.recipe_state.fleece.clear();
                                     building.herd_birth_carries.clear();
                                     building.herd_death_carries.clear();
                                     building.herd_grazing_sums.clear();

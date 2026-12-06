@@ -401,12 +401,12 @@ mod tests {
     }
 
     #[test]
-    fn shipped_glossary_has_295_sorted_entries() {
+    fn shipped_glossary_has_301_sorted_entries() {
         let fonts = fonts();
         let shipped = load(&assets(), &fonts).expect("the shipped glossary");
         let keys = shipped.keys().collect::<Vec<_>>();
-        // The game's 217 terms and the 78 of the character glossary (CK-375).
-        assert_eq!(keys.len(), 217 + 78);
+        // The game's 223 terms and the 78 of the character glossary (CK-375).
+        assert_eq!(keys.len(), 223 + 78);
         assert!(keys.windows(2).all(|pair| pair[0] < pair[1]));
         assert!(!assets().join("ui/glossary-r1.toml").exists());
     }

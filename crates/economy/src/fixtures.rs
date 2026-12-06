@@ -23,6 +23,15 @@ pub const PEASANT: usize = 0;
 pub const CLERGY: usize = 1;
 pub const THIRD: usize = 2;
 
+/// Survival holding and target at the live fuel draw.
+pub fn survival_fuel_at_noon(rules: &Rules, place: &PlaceState, pop: &PopState) -> (u128, u128) {
+    let holding = fuel::fuel_holding(rules, &pop.stock, pop.consumption.hearth_milli).unwrap();
+    (
+        holding.saturating_sub(u128::from(pop.consumption.comfort_milli)),
+        fuel::fuel_year_target(rules, place, pop).unwrap(),
+    )
+}
+
 pub fn shipped() -> Rules {
     Rules::load(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/economy.toml"))
         .unwrap()
@@ -264,6 +273,7 @@ pub fn place(rules: &Rules, pops: usize) -> PlaceState {
         ),
         market: crate::good_market::Market::default(),
         month_opening_prices_milli: Vec::new(),
+        supply_year: 768,
         id: "fixture".to_owned(),
         pops: (0..pops)
             .map(|index| PopState {
@@ -407,7 +417,7 @@ pub fn herd_rules() -> Rules {
         let herds = &building.herds;
         for method in &mut building.methods {
             method.recipes.retain(|recipe| match &recipe.input {
-                super::RecipeInput::Good(_) => true,
+                super::RecipeInput::Good(_) | super::RecipeInput::Class(_) => true,
                 super::RecipeInput::Butcher(species)
                 | super::RecipeInput::Milk(species)
                 | super::RecipeInput::Shear(species) => herds.contains_key(species),
@@ -613,4 +623,46 @@ pub(crate) fn save_fixture_prices(state: &mut EconomyState) {
             );
         }
     }
+}
+
+#[cfg(any(test, feature = "test-fixtures"))]
+type UpkeepWitness = Vec<(String, String, u32, bool)>;
+
+#[cfg(any(test, feature = "test-fixtures"))]
+thread_local! {
+    static UPKEEP_WITNESS: std::cell::RefCell<Option<UpkeepWitness>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Begin collecting the actual payday factors on the calling test thread.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn begin_upkeep_witness() {
+    UPKEEP_WITNESS.with(|slot| *slot.borrow_mut() = Some(Vec::new()));
+}
+
+/// Finish collecting the place, building, level and whether its factor was full.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn finish_upkeep_witness() -> Vec<(String, String, u32, bool)> {
+    UPKEEP_WITNESS.with(|slot| slot.borrow_mut().take().unwrap_or_default())
+}
+
+#[cfg(any(test, feature = "test-fixtures"))]
+pub(crate) fn record_upkeep_witness(
+    place: &str,
+    building: &BuildingState,
+    factors: &[num_rational::BigRational],
+) {
+    UPKEEP_WITNESS.with(|slot| {
+        if let Some(observations) = slot.borrow_mut().as_mut() {
+            for (record, factor) in building.level_records.iter().zip(factors) {
+                if !record.paused {
+                    observations.push((
+                        place.to_owned(),
+                        building.kind.clone(),
+                        record.number,
+                        *factor == num_rational::BigRational::from_integer(1.into()),
+                    ));
+                }
+            }
+        }
+    });
 }

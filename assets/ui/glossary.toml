@@ -492,6 +492,11 @@ title = "sheep cheese"
 text = "Cheese made from {sheep_milk|sheep milk} and salt. It is rich in {calcium}."
 proposed = true
 
+[term.cow_cheese]
+title = "cow cheese"
+text = "Cheese made from {cow_milk|cow milk} and {sea_salt|salt}. It is rich in {calcium}."
+proposed = true
+
 [term.beef]
 title = "beef"
 text = "The meat of {cattle}."
@@ -880,6 +885,14 @@ text = "{labourer|Labourers} hired to tend and harvest crops."
 title = "milkers"
 text = "{labourer|Labourers} hired to milk {herd} animals."
 
+[term.dairy_maid]
+title = "dairy maid"
+text = "A {labourer} who makes {butter} and cheese from milk."
+
+[term.salt_boilers]
+title = "salt boilers"
+text = "{labourer|Labourers} who heat seawater to make {sea_salt|sea salt}."
+
 [term.herder]
 title = "herder"
 text = "A {labourer} hired to tend a {herd}."
@@ -948,6 +961,21 @@ text = "A {method} of slaughtering surplus animals from a {herd} for meat. {catt
 title = "milking"
 tooltip_only = true
 text = "The amount of milk a {herd} yields varies with the season."
+
+[term.butter_making]
+title = "butter making"
+tooltip_only = true
+text = "A {method|production method} that churns milk and salt into {butter} and {buttermilk}."
+
+[term.cheese_making]
+title = "cheese making"
+tooltip_only = true
+text = "A {method|production method} that makes cheese from milk and {sea_salt|salt}."
+
+[term.salt_boiling]
+title = "salt boiling"
+tooltip_only = true
+text = "A {method|production method} that heats seawater to make {sea_salt|sea salt}."
 
 [term.shearing]
 title = "shearing"

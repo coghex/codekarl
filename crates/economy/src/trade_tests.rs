@@ -5661,6 +5661,7 @@ fn staged_assets_floor_each_share_and_last_originals_take_only_the_remainder() {
     place.pops[0].stock[oats] = 5;
     place.pops[0].consumption.pantry_kcal = vec![0; rules.goods.len()];
     place.pops[0].consumption.pantry_kcal[oats] = 7;
+    place.pops[0].consumption.salt_pantry_milli = 975;
     place.pops[0].consumption.food_niceties_centi = 5;
     place.pops[0].clothing_state.balance_tenths = 5;
     place.pops[1].clothing_state.balance_tenths = 0;
@@ -5683,6 +5684,7 @@ fn staged_assets_floor_each_share_and_last_originals_take_only_the_remainder() {
     assert_eq!(economy.places[0].pops[0].stock[oats], 3);
     assert_eq!(economy.places[0].pops[1].stock[oats], 2);
     assert_eq!(economy.places[0].pops[1].consumption.pantry_kcal[oats], 3);
+    assert_eq!(economy.places[0].pops[1].consumption.salt_pantry_milli, 487);
     assert_eq!(economy.places[0].pops[1].consumption.food_niceties_centi, 2);
     assert_eq!(economy.places[0].pops[1].clothing_state.balance_tenths, 2);
     assert_eq!(economy.places[0].pops[1].stock[fish], 2);
@@ -5695,6 +5697,8 @@ fn staged_assets_floor_each_share_and_last_originals_take_only_the_remainder() {
     assert_eq!(economy.places[0].pops[0].stock[oats], 4);
     assert_eq!(economy.places[0].pops[2].stock[oats], 3);
     assert_eq!(economy.places[0].pops[2].consumption.pantry_kcal[oats], 4);
+    assert_eq!(economy.places[0].pops[2].consumption.salt_pantry_milli, 488);
+    assert_eq!(economy.places[0].pops[0].consumption.salt_pantry_milli, 0);
     assert_eq!(economy.places[0].pops[2].consumption.food_niceties_centi, 3);
     assert_eq!(economy.places[0].pops[2].stock[fish], 3);
     assert!(

@@ -770,6 +770,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The witness checks the complete generated and shipped goods icon lists together."
+    )]
     fn goods_icons_match_the_generator_and_the_fixed_ui_list() {
         let generator = assets().join("ui/goods/make_goods.py");
         let output = output_guarded(
@@ -814,6 +818,11 @@ mod tests {
                 "seaweed",
                 "seabird_eggs",
                 "feathers",
+                "butter",
+                "buttermilk",
+                "cow_cheese",
+                "sheep_cheese",
+                "sea_salt",
             ]
             .into_iter()
             .map(str::to_owned),
@@ -835,6 +844,10 @@ mod tests {
             ("eels", "fish"),
             ("freshwater_fish", "fish"),
             ("bird_game", "seabirds"),
+            ("butter", "cow_milk"),
+            ("buttermilk", "cow_milk"),
+            ("cow_cheese", "cow_milk"),
+            ("sheep_cheese", "sheep_milk"),
         ] {
             assert!(
                 location.contains(&format!("{good} = \"{art}\"")),

@@ -15,6 +15,18 @@
 use std::collections::BTreeMap;
 
 use super::*;
+
+#[test]
+fn shared_opening_order_matches_each_individual_good() {
+    for rules in [fixtures::rules(), fixtures::shipped()] {
+        let place = fixtures::place(&rules, 1);
+        let pop = &place.pops[0];
+        let expected = (0..rules.goods.len())
+            .map(|good| projected_pop_order_units(&rules, pop, good).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(projected_pop_orders(&rules, pop).unwrap(), expected);
+    }
+}
 use crate::tests::tiny_rules;
 
 /// Ample room: levels of field room and sea cells.
@@ -85,6 +97,9 @@ fn method(id: &str, resource: &str, serves: &str, outputs: &[(&str, u64)]) -> Me
         herding_terrain: Vec::new(),
         herding_land_size: None,
         recipes: Vec::new(),
+        input_quality_pm: BTreeMap::new(),
+        gear_annual_milli: BTreeMap::new(),
+        containers_per_output: BTreeMap::new(),
         id: id.to_owned(),
         size_units: 5,
         resource: resource.to_owned(),

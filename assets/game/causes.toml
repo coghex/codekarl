@@ -489,3 +489,51 @@ method = "mead_making"
 job = "peasant_labour"
 death_ppm_year = [1000, 1000]
 injury_ppm_year = [2000, 2000]
+
+[[work_risk]]
+method = "butter_making"
+job = "peasant_labour"
+death_ppm_year = [300, 300]
+injury_ppm_year = [600, 600]
+
+[[work_risk]]
+method = "butter_making"
+job = "dairy_maid"
+death_ppm_year = [300, 300]
+injury_ppm_year = [600, 600]
+
+[[work_risk]]
+method = "butter_making"
+job = "nuns"
+death_ppm_year = [300, 300]
+injury_ppm_year = [600, 600]
+
+[[work_risk]]
+method = "cheese_making"
+job = "peasant_labour"
+death_ppm_year = [300, 300]
+injury_ppm_year = [600, 600]
+
+[[work_risk]]
+method = "cheese_making"
+job = "dairy_maid"
+death_ppm_year = [300, 300]
+injury_ppm_year = [600, 600]
+
+[[work_risk]]
+method = "cheese_making"
+job = "nuns"
+death_ppm_year = [300, 300]
+injury_ppm_year = [600, 600]
+
+[[work_risk]]
+method = "salt_boiling"
+job = "peasant_labour"
+death_ppm_year = [1000, 500]
+injury_ppm_year = [2000, 1000]
+
+[[work_risk]]
+method = "salt_boiling"
+job = "salt_boilers"
+death_ppm_year = [1000, 500]
+injury_ppm_year = [2000, 1000]

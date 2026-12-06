@@ -808,6 +808,7 @@ impl Book {
                 }
                 crate::budget::Destination::Household(g)
                 | crate::budget::Destination::Herd { good: g, .. }
+                | crate::budget::Destination::BuildingInput { good: g, .. }
                 | crate::budget::Destination::Job { good: g, .. }
                     if g == good =>
                 {
@@ -1653,6 +1654,23 @@ impl Exchange<'_> {
             self.store_room(place, pop, good)?
         };
         let data = &self.rules.goods[good];
+        let mut input_rooms = Vec::new();
+        for row in rows {
+            if let crate::budget::Destination::BuildingInput {
+                building,
+                good: wanted,
+            } = row.destination
+                && wanted == good
+            {
+                if input_rooms.is_empty() {
+                    input_rooms.resize(place.buildings.len(), 0);
+                }
+                let room = input_rooms
+                    .get_mut(building)
+                    .ok_or_else(|| missing_data("swap.route".into(), "unknown input building"))?;
+                *room = self.building_room(place, building, good)?;
+            }
+        }
         let route = crate::budget::route(
             rows,
             good,
@@ -1675,6 +1693,7 @@ impl Exchange<'_> {
                     })
                 }
                 crate::budget::Destination::Herd { .. } => u128::MAX,
+                crate::budget::Destination::BuildingInput { building, .. } => input_rooms[building],
                 _ => 0,
             },
         )?;
@@ -1812,6 +1831,19 @@ impl Exchange<'_> {
                         job_goods = job_goods.checked_add(amount).ok_or_else(|| {
                             missing_data("swap.route".into(), "job receipts overflow")
                         })?;
+                    }
+                }
+                crate::budget::Destination::BuildingInput { building, good } => {
+                    if carried != 0 {
+                        return Err(missing_data(
+                            "swap.route".into(),
+                            "animal routed to building input",
+                        ));
+                    }
+                    let rejected =
+                        receive_building(self.rules, &mut place.buildings[building], good, amount)?;
+                    if rejected != 0 {
+                        return Err(missing_data("swap.route".into(), "destination lost room"));
                     }
                 }
                 crate::budget::Destination::Herd {
@@ -4228,8 +4260,8 @@ mod share_tests {
         assert!(
             building_market_sells(&rules, &place, &place.prices_milli).unwrap()[house][wood] > 0
         );
-        assert_eq!(parts.total(&book, 0, wood), 3_598);
-        assert_eq!(parts.total(&book, 1, wood), 5_398);
+        assert_eq!(parts.total(&book, 0, wood), 3_600);
+        assert_eq!(parts.total(&book, 1, wood), 5_400);
         assert_eq!(shares.wealth, [(3_634, 2), (5_438, 3)]);
     }
 }
@@ -4242,6 +4274,238 @@ mod visit_tests {
     use super::*;
     use crate::expedition_tests::{at, hours, the_plan, tick, two_places};
     use crate::swap_tests::{PEASANT, THIRD, good, herd_rules, set_price, spare, target, want};
+
+    #[test]
+    fn ck454_price_and_exchange_books_share_partly_funded_building_salt() {
+        use crate::swap_tests::{add_building, own};
+        let mut rules = herd_rules();
+        let farm = rules
+            .buildings
+            .iter_mut()
+            .find(|building| building.id == "farm")
+            .unwrap();
+        let method = farm
+            .methods
+            .iter()
+            .position(|method| method.id == "butter_making")
+            .unwrap();
+        farm.methods[method].recipes[0].work_milli = 366_000;
+        farm.methods[method].recipes[0].extra_inputs[0]
+            .quantity
+            .numerator = 2000;
+        farm.methods[method].recipes[0].extra_inputs[0]
+            .quantity
+            .denominator = 1;
+        let salt = good(&rules, "sea_salt");
+        let hardwood = good(&rules, "hardwood");
+        rules.goods[hardwood].base_price = 15;
+        let mut place = crate::swap_tests::place(&rules, 1);
+        let building = add_building(&rules, &mut place, "farm", 1);
+        own(&mut place, building, 0, 1);
+        place.pops[0].stock.fill(0);
+        place.pops[0].consumption.hearth_milli = 7300;
+        place.pops[0].workers = 1;
+        place.pops[0].dependents = 0;
+        place.pops[0].cells = crate::population::Population::default();
+        place.buildings[building].units = 100;
+        place.buildings[building].method_levels[method] = 1;
+        place.buildings[building]
+            .level_records
+            .push(crate::tests::level(
+                0,
+                u32::try_from(method).unwrap(),
+                None,
+                13,
+            ));
+        place.buildings[building]
+            .recipe_state
+            .pantry_milli
+            .insert("cow_milk".into(), 2500);
+        place.buildings[building]
+            .recipe_state
+            .pantry_milli
+            .insert("hardwood".into(), 1000);
+        // One load is assigned to tools; the other funds one salt unit.
+        place.buildings[building].stock[hardwood] = 2;
+        let orders = crate::daily_market_orders(&rules, &place).unwrap();
+        let book = Book::new(&rules, &place, &place.prices_milli).unwrap();
+        let row = book.funded.as_ref().unwrap()[0]
+            .iter()
+            .find(|row| {
+                row.destination
+                    == crate::budget::Destination::BuildingInput {
+                        building,
+                        good: salt,
+                    }
+            })
+            .unwrap();
+        assert_eq!(
+            (row.units, row.funded, row.funded_value),
+            (2, 1, 15_000),
+            "rows: {:?}",
+            book.funded
+        );
+        assert_eq!(orders.buy_units[salt], 1);
+    }
+
+    #[test]
+    fn ck454_building_input_snapshots_do_not_pool_two_owners_budgets() {
+        use crate::swap_tests::{add_building, own};
+        let mut rules = herd_rules();
+        let farm = rules
+            .buildings
+            .iter_mut()
+            .find(|building| building.id == "farm")
+            .unwrap();
+        let method = farm
+            .methods
+            .iter()
+            .position(|method| method.id == "butter_making")
+            .unwrap();
+        farm.methods[method].recipes[0].work_milli = 366_000;
+        farm.methods[method].recipes[0].extra_inputs.clear();
+        let feathers = good(&rules, "feathers");
+        let hardwood = good(&rules, "hardwood");
+        rules.goods[feathers].base_price = 1;
+        let mut place = crate::swap_tests::place(&rules, 2);
+        let building = add_building(&rules, &mut place, "farm", 1);
+        for owner in 0..2 {
+            own(&mut place, building, owner, 1);
+            let pop = &mut place.pops[owner];
+            pop.stock.fill(0);
+            pop.stock[feathers] = 5;
+            pop.workers = 1;
+            pop.dependents = 0;
+            pop.cells = crate::population::Population::default();
+            pop.consumption.hearth_milli = 7300;
+        }
+        place.buildings[building].units = 100;
+        place.buildings[building].method_levels[method] = 1;
+        place.buildings[building]
+            .level_records
+            .push(crate::tests::level(
+                0,
+                u32::try_from(method).unwrap(),
+                None,
+                13,
+            ));
+        place.buildings[building]
+            .recipe_state
+            .pantry_milli
+            .insert("cow_milk".into(), 1_000_000);
+        place.buildings[building]
+            .recipe_state
+            .pantry_milli
+            .insert("hardwood".into(), 1_000_000);
+        let snapshots = |place: &PlaceState| {
+            let orders = crate::daily_market_orders(&rules, place).unwrap();
+            let book = Book::new(&rules, place, &place.prices_milli).unwrap();
+            let rows = book.funded.unwrap();
+            let funded: Vec<_> = rows
+                .iter()
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter(|row| {
+                            row.destination
+                                == crate::budget::Destination::BuildingInput {
+                                    building,
+                                    good: hardwood,
+                                }
+                        })
+                        .map(|row| row.funded)
+                        .sum::<u128>()
+                })
+                .collect();
+            (orders.buy_units[hardwood], funded)
+        };
+        assert_eq!(snapshots(&place), (0, vec![0, 0]));
+        place.pops[1].stock[feathers] = 12;
+        assert_eq!(snapshots(&place), (1, vec![0, 1]));
+    }
+
+    #[test]
+    fn ck454_herd_and_input_share_the_same_tier_at_both_snapshots() {
+        use crate::swap_tests::{add_building, cattle_farm, own};
+        let mut rules = herd_rules();
+        let cattle = good(&rules, "cattle");
+        let hardwood = good(&rules, "hardwood");
+        let feathers = good(&rules, "feathers");
+        rules.goods[cattle].base_price = 10;
+        rules.goods[hardwood].base_price = 10;
+        rules.goods[feathers].base_price = 1;
+        let farm = rules
+            .buildings
+            .iter_mut()
+            .find(|building| building.id == "farm")
+            .unwrap();
+        let method = farm
+            .methods
+            .iter()
+            .position(|method| method.id == "butter_making")
+            .unwrap();
+        farm.methods[method].recipes[0].work_milli = 366_000;
+        farm.methods[method].recipes[0].extra_inputs.clear();
+        let mut place = crate::swap_tests::place(&rules, 1);
+        let herd = cattle_farm(&rules, &mut place, 6, &[(0, 1)]);
+        let building = add_building(&rules, &mut place, "farm", 1);
+        own(&mut place, building, 0, 1);
+        place.pops[0].stock.fill(0);
+        place.pops[0].stock[feathers] = 10;
+        place.pops[0].workers = 1;
+        place.pops[0].dependents = 0;
+        place.pops[0].cells = crate::population::Population::default();
+        place.pops[0].consumption.hearth_milli = 7300;
+        place.buildings[building].units = 100;
+        place.buildings[building].method_levels[method] = 1;
+        place.buildings[building]
+            .level_records
+            .push(crate::tests::level(
+                0,
+                u32::try_from(method).unwrap(),
+                None,
+                13,
+            ));
+        place.buildings[building]
+            .recipe_state
+            .pantry_milli
+            .insert("cow_milk".into(), 1_000_000);
+        place.buildings[building]
+            .recipe_state
+            .pantry_milli
+            .insert("hardwood".into(), 1_000_000);
+        place.buildings[herd]
+            .recipe_state
+            .pantry_milli
+            .insert("hardwood".into(), 1_000_000);
+        let snapshots = |place: &PlaceState| {
+            let orders = crate::daily_market_orders(&rules, place).unwrap();
+            let book = Book::new(&rules, place, &place.prices_milli).unwrap();
+            let rows = &book.funded.as_ref().unwrap()[0];
+            let funded = |destination| {
+                rows.iter()
+                    .filter(|row| row.destination == destination)
+                    .map(|row| row.funded)
+                    .sum::<u128>()
+            };
+            (
+                orders.buy_units[cattle],
+                orders.buy_units[hardwood],
+                funded(crate::budget::Destination::Herd {
+                    building: herd,
+                    species: 0,
+                    good: cattle,
+                }),
+                funded(crate::budget::Destination::BuildingInput {
+                    building,
+                    good: hardwood,
+                }),
+            )
+        };
+        assert_eq!(snapshots(&place), (0, 0, 0, 0));
+        place.pops[0].stock[feathers] = 20;
+        assert_eq!(snapshots(&place), (1, 1, 1, 1));
+    }
 
     #[test]
     fn ck462_price_and_exchange_books_share_a_funded_trial() {
@@ -4418,6 +4682,129 @@ mod visit_tests {
                 (book.position(0, oats).want, book.position(0, fish).want),
                 (expected_oats, 1)
             );
+        }
+    }
+
+    #[test]
+    fn class_food_and_trial_share_one_room_at_both_market_snapshots() {
+        let mut rules = crate::fixtures::rules();
+        let dairy = good(&rules, "buttermilk");
+        let fish = good(&rules, "white_fish");
+        let wool = good(&rules, "wool");
+        rules.goods[dairy].kcal = 100;
+        rules.goods[fish].kcal = 100;
+        rules.food_energy.weaned_kcal = 1000;
+        rules.food_energy.nursing_kcal = 1000;
+        rules.food_energy.forecast_days = 1;
+        rules.food_energy.target_min_days = 1;
+        rules.diet_profiles.insert(
+            "peasant".into(),
+            BTreeMap::from([("dairy".into(), 600), ("white_fish".into(), 400)]),
+        );
+        let mut place = crate::fixtures::place(&rules, 1);
+        let pop = &mut place.pops[0];
+        pop.workers = 0;
+        pop.dependents = 1;
+        pop.cells = crate::population::Population::default();
+        pop.cells.women.infants = 1;
+        pop.consumption.luxuries_pm = 1000;
+        pop.stock.fill(0);
+        pop.stock[wool] = 1_000_000;
+        let ids = rules
+            .goods
+            .iter()
+            .map(|good| good.id.clone())
+            .collect::<Vec<_>>();
+        let mut entries = crate::culture_goods::opening(
+            &ids,
+            &rules.culture_goods["isles"],
+            &crate::culture_goods::Defaults::default(),
+        );
+        for (index, good) in rules.goods.iter().enumerate() {
+            if good.category_supplied("dairy", 1) > 0 {
+                entries[index].known = index == dairy;
+            }
+        }
+        entries[fish].known = false;
+        let cultures = BTreeMap::from([(pop.culture.clone(), entries)]);
+        let mut present = vec![false; rules.goods.len()];
+        present[fish] = true;
+        let taste = crate::TasteSnapshot {
+            cultures: &cultures,
+            present: &present,
+        };
+        let orders = crate::daily_market_orders_with_taste(&rules, &place, Some(&taste)).unwrap();
+        let book =
+            Book::new_with_taste(&rules, &place, &place.prices_milli, &[], Some(&taste)).unwrap();
+        assert_eq!((orders.buy_units[dairy], orders.buy_units[fish]), (9, 1));
+        assert_eq!(
+            (book.position(0, dairy).want, book.position(0, fish).want),
+            (9, 1)
+        );
+    }
+
+    #[test]
+    fn overlapping_diet_entries_place_one_trial_in_both_market_books() {
+        let mut rules = crate::fixtures::rules();
+        let cow = good(&rules, "cow_milk");
+        let wool = good(&rules, "wool");
+        rules.food_energy.weaned_kcal = 10_000;
+        rules.food_energy.nursing_kcal = 10_000;
+        rules.food_energy.forecast_days = 1;
+        rules.food_energy.target_min_days = 1;
+        rules.diet_profiles.insert(
+            "peasant".into(),
+            BTreeMap::from([
+                ("oats".into(), 600),
+                ("cow_milk".into(), 100),
+                ("milk".into(), 100),
+                ("dairy".into(), 200),
+            ]),
+        );
+        let ids = rules
+            .goods
+            .iter()
+            .map(|good| good.id.clone())
+            .collect::<Vec<_>>();
+        let mut entries = crate::culture_goods::opening(
+            &ids,
+            &rules.culture_goods["isles"],
+            &crate::culture_goods::Defaults::default(),
+        );
+        entries[cow].known = false;
+        for held in [0, 1] {
+            let mut place = crate::fixtures::place(&rules, 1);
+            let pop = &mut place.pops[0];
+            pop.workers = 0;
+            pop.dependents = 1;
+            pop.cells = crate::population::Population::default();
+            pop.cells.women.infants = 1;
+            pop.consumption.luxuries_pm = 1000;
+            pop.stock.fill(0);
+            pop.stock[cow] = held;
+            pop.stock[wool] = 1_000_000;
+            let cultures = BTreeMap::from([(pop.culture.clone(), entries.clone())]);
+            let mut present = vec![false; rules.goods.len()];
+            present[cow] = true;
+            let taste = crate::TasteSnapshot {
+                cultures: &cultures,
+                present: &present,
+            };
+            let orders =
+                crate::daily_market_orders_with_taste(&rules, &place, Some(&taste)).unwrap();
+            let book = Book::new_with_taste(&rules, &place, &place.prices_milli, &[], Some(&taste))
+                .unwrap();
+            let expected = u128::from(held == 0);
+            assert_eq!(orders.buy_units[cow], expected);
+            assert_eq!(book.position(0, cow).want, expected);
+            let other_kcal: u128 = rules
+                .goods
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| *index != cow)
+                .map(|(index, good)| orders.buy_units[index] * u128::from(good.kcal))
+                .sum();
+            assert!(other_kcal <= 7000);
         }
     }
 

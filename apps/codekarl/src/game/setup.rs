@@ -414,6 +414,22 @@ pub(crate) fn prepare(
                     start_time,
                     log,
                 )?;
+                if let Some(rules) = economy_rules.as_deref() {
+                    let land = economy::land_counts(&scenario, &rules.terrain_order)?;
+                    let land_by_place: BTreeMap<_, _> = scenario
+                        .locations
+                        .iter()
+                        .zip(land)
+                        .map(|(location, land)| (location.id.as_str(), land))
+                        .collect();
+                    for place in &mut economy_state.places {
+                        let land = land_by_place.get(place.id.as_str()).ok_or_else(|| {
+                            format!("[game] missing opening land for {}", place.id)
+                        })?;
+                        ck_economy::seed_opening_pop_fuel(rules, place, land)
+                            .map_err(|error| format!("[game] opening fuel: {error}"))?;
+                    }
+                }
                 let state = GameState {
                     economy: economy_state,
                     characters,
@@ -5230,6 +5246,7 @@ mod stretch_save_tests {
                 ground: Some("pasture".to_owned()),
                 paydays: ck_economy::MATURE_PAYDAYS,
                 unpaid_work: unpaid_work.clone(),
+                upkeep_year: BTreeMap::new(),
                 last_switch: None,
                 paydays_at_pause: None,
                 paused_month: None,
@@ -6991,7 +7008,7 @@ mod stretch_save_tests {
         assert_eq!(
             hashes::rules_hash(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"))
                 .unwrap(),
-            "e12bbc4ed5bfa939"
+            "c8a5fa9fdec35df6"
         );
         let mut save = source.simulation.save(source.identity.meta(42));
         let weather = source.weather.as_ref().unwrap();
@@ -7117,8 +7134,17 @@ mod stretch_save_tests {
             }
         }
         let mut october = original.clone();
+        let hardwood = rules
+            .goods
+            .iter()
+            .position(|good| good.id == "hardwood")
+            .unwrap();
         for place in &mut october.places {
             for building in &mut place.buildings {
+                // The seeded work represents prior months of normal running, with full upkeep.
+                if building.storehouse_accounts.is_none() {
+                    building.stock[hardwood] = building.stock[hardwood].saturating_add(1_000_000);
+                }
                 for level in &mut building.level_records {
                     for value in level.unpaid_work.values_mut() {
                         *value = ck_economy::bigint::Big::default();
@@ -7161,6 +7187,165 @@ mod stretch_save_tests {
             }
         }
         assert!(positive > 0);
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The shipped witness compares first-noon fuel and reports every place at first payday."
+    )]
+    fn shipped_october_opening_reports_first_payday_wood_supply() {
+        let dir = crate::testing::Dir::new();
+        let mut game = shipped_start(&dir.0, None);
+        let rules = game.economy_rules.as_ref().unwrap();
+        let hardwood = rules
+            .goods
+            .iter()
+            .position(|good| good.id == "hardwood")
+            .unwrap();
+        let peat = rules
+            .goods
+            .iter()
+            .position(|good| good.id == "peat")
+            .unwrap();
+        let armagh = game
+            .simulation
+            .state()
+            .economy
+            .places
+            .iter()
+            .find(|p| p.id == "armagh")
+            .unwrap();
+        let land = &game.view_wiring().land_by_place["armagh"];
+        let supplied = land.land_cells.get("forest").copied().unwrap_or(0) > 0
+            || land.land_cells.get("bog").copied().unwrap_or(0) > 0;
+        if supplied {
+            assert!(
+                armagh
+                    .pops
+                    .iter()
+                    .all(|pop| pop.stock[hardwood] + pop.stock[peat] > 0)
+            );
+        }
+        let opening: Vec<_> = armagh
+            .buildings
+            .iter()
+            .filter(|b| b.kind == "farm" || b.kind == "monastery")
+            .map(|b| (b.kind.clone(), b.stock[hardwood]))
+            .collect();
+        let mut first_day_short = Vec::new();
+        while {
+            let now = game.simulation.date().unwrap();
+            now.month == 10 || (now.month == 11 && now.day == 1 && now.hour < 11)
+        } {
+            let errors = game.simulation.step().unwrap();
+            assert!(errors.is_empty(), "{errors:?}");
+            let now = game.simulation.date().unwrap();
+            if now.month == 10 && now.day == 9 && now.hour == 11 && supplied {
+                let armagh = game
+                    .simulation
+                    .state()
+                    .economy
+                    .places
+                    .iter()
+                    .find(|p| p.id == "armagh")
+                    .unwrap();
+                for pop in &armagh.pops {
+                    let (holding, target) = ck_economy::fixtures::survival_fuel_at_noon(
+                        game.economy_rules.as_ref().unwrap(),
+                        armagh,
+                        pop,
+                    );
+                    assert!(
+                        holding >= target,
+                        "Armagh {} survival holding {holding} is below {target}",
+                        pop.kind
+                    );
+                }
+            }
+            if now.month == 10 && now.day == 9 && now.hour == 13 && supplied {
+                let armagh = game
+                    .simulation
+                    .state()
+                    .economy
+                    .places
+                    .iter()
+                    .find(|p| p.id == "armagh")
+                    .unwrap();
+                for (kind, amount) in &opening {
+                    let building = armagh.buildings.iter().find(|b| &b.kind == kind).unwrap();
+                    if building.stock[hardwood] != *amount {
+                        first_day_short.push((kind.clone(), *amount, building.stock[hardwood]));
+                    }
+                }
+            }
+        }
+        ck_economy::fixtures::begin_upkeep_witness();
+        while {
+            let now = game.simulation.date().unwrap();
+            now.month == 11 && now.day == 1 && now.hour < 13
+        } {
+            let errors = game.simulation.step().unwrap();
+            assert!(errors.is_empty(), "{errors:?}");
+        }
+        let observed = ck_economy::fixtures::finish_upkeep_witness();
+        assert!(!observed.is_empty(), "the first payday must run production");
+        let rules = game.economy_rules.as_ref().unwrap();
+        let hardwood = rules
+            .goods
+            .iter()
+            .position(|good| good.id == "hardwood")
+            .unwrap();
+        let mut supplied = 0_usize;
+        let mut short_total = 0_usize;
+        for place in &game.simulation.state().economy.places {
+            let own_cutting = place.buildings.iter().any(|building| {
+                let definition = rules
+                    .buildings
+                    .iter()
+                    .find(|def| def.id == building.kind)
+                    .unwrap();
+                building.level_records.iter().any(|record| {
+                    !record.paused
+                        && definition
+                            .methods
+                            .get(record.method as usize)
+                            .is_some_and(|method| method.id == "wood_focus")
+                })
+            });
+            let market = place
+                .last_market_orders
+                .as_ref()
+                .and_then(|orders| orders.sell_units.get(hardwood))
+                .is_some_and(|units| *units > 0);
+            let supply = if own_cutting {
+                "cutting"
+            } else if market {
+                "market"
+            } else {
+                "none"
+            };
+            supplied += usize::from(own_cutting || market);
+            let (total, short) = observed
+                .iter()
+                .filter(|(id, _, _, _)| id == &place.id)
+                .fold((0_usize, 0_usize), |(total, short), (_, _, _, full)| {
+                    (total + 1, short + usize::from(!full))
+                });
+            short_total += short;
+            println!("{} supply={} short={}/{}", place.id, supply, short, total);
+        }
+        println!(
+            "total supplied={}/{} short_levels={}/{}",
+            supplied,
+            game.simulation.state().economy.places.len(),
+            short_total,
+            observed.len()
+        );
+        assert!(
+            first_day_short.is_empty(),
+            "Armagh opening upkeep after the first noon: {first_day_short:?}"
+        );
     }
 
     #[test]
