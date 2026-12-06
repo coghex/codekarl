@@ -2027,7 +2027,9 @@ fodder), so they are made, stored to their room and the rest overflows by the ex
 - **The general forestry rule.** CK-454's forestry rule is no longer named for a method or for hardwood: a level whose method's annual
   output includes a member of the `tools` class meets its tools need from that nominal output of that good first, counted once in
   forecasts, and the withheld amount is taken from the output of the method whose level held it back, each level once. By-products do
-  not count. The rules load refuses a method whose annual output makes more than one tools good.
+  not count. A method whose annual output makes several tools goods is valid: its level draws them one after another in the rules' good
+  order, each up to its own nominal output, the need falling by what each good supplies of the tools class, and each good's withheld
+  amount is used and valued once in the forecasts and in the month's settlement.
 - **Measured on the shipped start** (the opening only, no day stepped): no place changes a turf level or its seeded fuel, every place
   keeps 100% of its fuel capacity at full staffing, and every one of the 365 pops has the same opening fuel at matched inputs, read at
   the starting fuel seeder's own boundary (the place's land, the prices it chose by, the pop's people and the fuel it held before
