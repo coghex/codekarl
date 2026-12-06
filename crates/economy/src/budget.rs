@@ -504,7 +504,7 @@ pub(super) fn orders_with_views(
             (
                 crate::live_food_targets_cultured(
                     rules,
-                    place,
+                    supply,
                     pop_index,
                     culture,
                     snapshot.present,
@@ -517,7 +517,7 @@ pub(super) fn orders_with_views(
                 )?),
             )
         } else {
-            (live_food_targets(rules, place, pop_index)?, None)
+            (live_food_targets(rules, supply, pop_index)?, None)
         };
         let heat_target = fuel::fuel_year_target(rules, place, pop)?;
         let heat = fuel::fuel_holding(rules, &supply_pop.stock, pop.consumption.hearth_milli)?

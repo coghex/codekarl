@@ -608,12 +608,16 @@ fn a_storehouse_owner_trades_communal_stock_without_touching_pop_accounts() {
         food_target_units(&rules, &place.pops[CLERGY].kind, people, fish, 60).unwrap(),
     )
     .unwrap();
-    place.pops[CLERGY].stock[fish] -= 5;
+    // Shared food reduces the personal food target by its owned share.
+    place.pops[CLERGY].stock[fish] -= reserve + 15;
     let accounts = place.buildings[house].storehouse_accounts.as_mut().unwrap();
     accounts.pops[CLERGY][fish] = 5;
     accounts.communal[fish] = reserve + 10;
     place.buildings[house].stock[fish] = reserve + 15;
     fill_grain_room_to(&mut rules, &mut place, house, 0);
+    // Shared food changes the household's food targets; set the want against
+    // the completed fixture so this still exercises the communal payment path.
+    want(&rules, &mut place, CLERGY, "oats", 4);
     for room in [true, false] {
         let mut trial_rules = rules.clone();
         let mut trial = place.clone();
@@ -645,9 +649,9 @@ fn both_personal_sources_precede_both_communal_parts() {
         set_price(&rules, &mut place, id, 1);
     }
     settle_the_rest(&rules, &mut place, &[]);
-    spare(&rules, &mut place, PEASANT, "oats", 1);
+    spare(&rules, &mut place, PEASANT, "oats", 100);
     want(&rules, &mut place, PEASANT, "white_fish", 1);
-    spare(&rules, &mut place, CLERGY, "white_fish", 1);
+    spare(&rules, &mut place, CLERGY, "white_fish", 100);
     want(&rules, &mut place, CLERGY, "oats", 1);
     capacity(&mut rules, &mut place, PEASANT, 1_000_000);
     let house = storehouse(&rules, &mut place);
@@ -655,13 +659,17 @@ fn both_personal_sources_precede_both_communal_parts() {
     own(&mut place, house, CLERGY, 1);
     for id in ["oats", "white_fish"] {
         let good = good(&rules, id);
-        place.buildings[house].stock[good] = 100_000;
+        place.buildings[house].stock[good] = 1;
         place.buildings[house]
             .storehouse_accounts
             .as_mut()
             .unwrap()
-            .communal[good] = 100_000;
+            .communal[good] = 1;
     }
+    spare(&rules, &mut place, PEASANT, "oats", 100);
+    want(&rules, &mut place, PEASANT, "white_fish", 1);
+    spare(&rules, &mut place, CLERGY, "white_fish", 100);
+    want(&rules, &mut place, CLERGY, "oats", 1);
     let before = goods_everywhere(&place);
     let total_before = total(&rules, &place);
     exchange(&rules, &mut place);
@@ -706,12 +714,14 @@ fn a_receipt_does_not_spill_into_a_storehouse_or_building() {
         food_target_units(&rules, &place.pops[CLERGY].kind, people, fish, 60).unwrap(),
     )
     .unwrap();
+    place.pops[CLERGY].stock[fish] -= reserve + 10;
     place.buildings[house].stock[fish] = reserve + 10;
     place.buildings[house]
         .storehouse_accounts
         .as_mut()
         .unwrap()
         .communal[fish] = reserve + 10;
+    want(&rules, &mut place, CLERGY, "oats", 2);
     rules.goods[oats].pop_limit_milli = (place.pops[CLERGY].stock[oats] + 1) * 1000 / people;
     let before = total(&rules, &place);
     let monk_oats = place.pops[CLERGY].stock[oats];

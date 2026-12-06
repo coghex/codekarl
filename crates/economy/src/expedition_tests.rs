@@ -1278,6 +1278,14 @@ fn hired_hands_are_paid_when_the_trip_starts_held_while_away_and_counted_as_days
     state
         .order_trade(&rules, 0, PEASANT, plan, hours(at(10, 5)))
         .unwrap();
+    let before_out = state.places[0].pops[PEASANT]
+        .consumption
+        .food_out_history
+        .expected_kcal();
+    let before_in = state.places[0].pops[CLERGY]
+        .consumption
+        .food_history
+        .expected_kcal();
     tick(&rules, &mut state, at(10, 5));
     let expedition = trip_expedition(&state);
     assert_eq!(expedition.groups.len(), 2);
@@ -1322,6 +1330,23 @@ fn hired_hands_are_paid_when_the_trip_starts_held_while_away_and_counted_as_days
         paid.len(),
         1,
         "the wage is paid in one good, once, at the start"
+    );
+    let paid_kcal = u128::from(paid[0].1) * u128::from(rules.goods[paid[0].0 as usize].kcal);
+    assert_eq!(
+        state.places[0].pops[PEASANT]
+            .consumption
+            .food_out_history
+            .expected_kcal()
+            - before_out,
+        paid_kcal
+    );
+    assert_eq!(
+        state.places[0].pops[CLERGY]
+            .consumption
+            .food_history
+            .expected_kcal()
+            - before_in,
+        paid_kcal
     );
     assert!(
         state.places[0].pops[CLERGY].stock[paid[0].0 as usize] >= paid[0].1,

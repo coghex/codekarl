@@ -1163,6 +1163,82 @@ mod tests {
     }
 
     #[test]
+    fn ck517_shipped_september_payday_food_journal_is_bounded_by_production_and_losses() {
+        let assets = ireland_assets();
+        let directory = assets.join("scenarios/ireland-768");
+        let mut scenario = ck_map::load_scenario(&directory).unwrap();
+        scenario.start.month = 8;
+        scenario.start.day = 30;
+        let rules = Rules::load(assets.join("game/economy.toml")).unwrap();
+        let (mut state, _) = starting_economy(&assets, &directory, &scenario).unwrap();
+        let date = |month, day| ck_sim::Date {
+            year: 768,
+            month,
+            day,
+            hour: 12,
+        };
+        for day in [30, 31] {
+            ck_economy::run_daily_economy(&rules, &mut state, date(8, day)).unwrap();
+        }
+        let before = state
+            .places
+            .iter()
+            .flat_map(|place| place.pops.iter())
+            .map(|pop| {
+                let incoming = &pop.consumption.food_history;
+                let outgoing = &pop.consumption.food_out_history;
+                (
+                    incoming.expected_kcal(),
+                    incoming.forecast_months()[1],
+                    outgoing.expected_kcal(),
+                    outgoing.forecast_months()[1],
+                )
+            })
+            .collect::<Vec<_>>();
+        // The economy-only opening lacks the named-character census needed by the full monthly hiring stage.
+        // Exercise the payday production transaction directly; the surrounding noons are ordinary daily ticks.
+        let ledger = ck_economy::run_monthly_production(&rules, &mut state, date(9, 1)).unwrap();
+        let mut incoming = 0_u128;
+        let mut outgoing = 0_u128;
+        for (pop, (old_in, expired_in, old_out, expired_out)) in state
+            .places
+            .iter()
+            .flat_map(|place| place.pops.iter())
+            .zip(before)
+        {
+            incoming +=
+                pop.consumption.food_history.expected_kcal() + u128::from(expired_in) - old_in;
+            outgoing += pop.consumption.food_out_history.expected_kcal() + u128::from(expired_out)
+                - old_out;
+        }
+        let produced: u128 = ledger
+            .produced
+            .iter()
+            .zip(&rules.goods)
+            .map(|(units, good)| u128::from(*units) * u128::from(good.kcal))
+            .sum();
+        let lost: u128 = ledger
+            .lost
+            .iter()
+            .zip(&rules.goods)
+            .map(|(units, good)| u128::from(*units) * u128::from(good.kcal))
+            .sum();
+        assert!(
+            produced > 0 && incoming > 0,
+            "the shipped payday must produce and credit food"
+        );
+        assert!(
+            incoming <= outgoing + produced,
+            "net receipts cannot exceed gross food output"
+        );
+        assert!(
+            outgoing <= incoming + lost,
+            "unmatched payments cannot exceed all food lost to capacity"
+        );
+        ck_economy::run_daily_economy(&rules, &mut state, date(9, 2)).unwrap();
+    }
+
+    #[test]
     fn ck522_shipped_payday_keeps_building_input_out_of_personal_offer() {
         let assets = ireland_assets();
         let directory = assets.join("scenarios/ireland-768");

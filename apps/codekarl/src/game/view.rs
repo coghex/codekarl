@@ -345,6 +345,11 @@ pub(crate) fn build_with_census(
                 (Some(rules), Some(row)) => place_view(
                     rules,
                     row,
+                    ck_economy::contracts::PlaceEstateLocks::snapshot(row, &state.contracts)
+                        .filter(|locks| !locks.is_empty())
+                        .and_then(|locks| locks.supply_view(row))
+                        .as_ref()
+                        .unwrap_or(row),
                     land_by_place.get(id),
                     date,
                     census.and_then(|all| all.get(id)).map(Vec::as_slice),
@@ -402,6 +407,7 @@ fn stock_view(rules: &Rules, stock: &[u64]) -> Vec<StockView> {
 fn pop_view(
     rules: &Rules,
     place: &PlaceState,
+    food_supply: &PlaceState,
     index: usize,
     housing: Option<&ck_economy::PopHousing>,
     named: Option<&ck_economy::population::Population>,
@@ -463,7 +469,7 @@ fn pop_view(
         employed,
         jobs,
         unemployed,
-        food_energy: food_energy_view(rules, place, index, date),
+        food_energy: food_energy_view(rules, food_supply, index, date),
         food: food_view(rules, pop),
         necessities: u64::from(pop.consumption.necessities_pm),
         niceties: u64::from(pop.consumption.niceties_pm),
@@ -967,6 +973,7 @@ fn wage_views(building: &BuildingState, date: Date) -> Vec<WageView> {
 fn place_view(
     rules: &Rules,
     place: &PlaceState,
+    food_supply: &PlaceState,
     land: Option<&LandCounts>,
     date: Date,
     named: Option<&[ck_economy::population::Population]>,
@@ -983,6 +990,7 @@ fn place_view(
             pop_view(
                 rules,
                 place,
+                food_supply,
                 index,
                 housing.as_ref().and_then(|fill| fill.pops.get(index)),
                 named.and_then(|rows| rows.get(index)),
