@@ -1260,6 +1260,7 @@ mod tests {
             market.enter(u32::try_from(index).unwrap(), good.base_price * 1000);
         }
         PlaceState {
+            month_food_reference: None,
             market,
             month_opening_prices_milli: Vec::new(),
             id: "fixture".to_owned(),

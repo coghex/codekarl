@@ -1463,6 +1463,7 @@ fn pop(workers: u64, dependents: u64, mean: i64) -> PopState {
 }
 fn place(id: &str, pop: PopState) -> PlaceState {
     PlaceState {
+        month_food_reference: None,
         market: ck_economy::good_market::Market::default(),
         month_opening_prices_milli: Vec::new(),
         id: id.to_owned(),

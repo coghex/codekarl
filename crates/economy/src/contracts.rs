@@ -2,6 +2,82 @@
 
 use ck_sim::{Canonical, CanonicalError, Date, GameTime, Reader};
 
+/// Cheapest food's month-opening price and calories, retained until the next price step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FoodReference {
+    /// Price in thousandths of a price unit per whole good.
+    pub price_milli: u64,
+    /// Kilocalories per whole good.
+    pub kcal: u64,
+}
+
+impl Canonical for FoodReference {
+    fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
+        self.price_milli.encode(out)?;
+        self.kcal.encode(out)
+    }
+    fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
+        let result = Self {
+            price_milli: u64::decode(input)?,
+            kcal: u64::decode(input)?,
+        };
+        if result.price_milli == 0 || result.kcal == 0 {
+            return Err(CanonicalError::BadTag {
+                ty: "month food reference",
+                tag: 0,
+            });
+        }
+        Ok(result)
+    }
+}
+
+/// Find the least month-opening food price per calorie, breaking ties in good order.
+#[must_use]
+pub fn month_food_reference(rules: &crate::Rules, prices: &[u64]) -> Option<FoodReference> {
+    if prices.len() != rules.goods.len() {
+        return None;
+    }
+    let mut best: Option<FoodReference> = None;
+    for (good, &price_milli) in rules.goods.iter().zip(prices) {
+        if good.kcal == 0 {
+            continue;
+        }
+        if price_milli == 0 {
+            return None;
+        }
+        let candidate = FoodReference {
+            price_milli,
+            kcal: good.kcal,
+        };
+        if best.is_none_or(|old| {
+            u128::from(candidate.price_milli) * u128::from(old.kcal)
+                < u128::from(old.price_milli) * u128::from(candidate.kcal)
+        }) {
+            best = Some(candidate);
+        }
+    }
+    best
+}
+
+/// Completion reward in whole per-mille, using exact integer arithmetic.
+#[must_use]
+pub fn completion_reward(given: u128, people: u64, reference: FoodReference) -> Option<u16> {
+    if reference.price_milli == 0 || reference.kcal == 0 {
+        return None;
+    }
+    if people == 0 {
+        return Some(0);
+    }
+    let numerator = num_bigint::BigUint::from(given) * 20_u32 * reference.kcal;
+    let denominator =
+        num_bigint::BigUint::from(people) * 72_000_u32 * reference.price_milli * 1_000_000_u32;
+    let quotient = numerator / denominator;
+    if quotient >= num_bigint::BigUint::from(20_u8) {
+        return Some(20);
+    }
+    u16::try_from(quotient.to_u32_digits().first().copied().unwrap_or(0)).ok()
+}
+
 /// When a contract kind considers new matches.
 #[derive(Clone, Copy, Debug, serde::Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -447,6 +523,8 @@ impl Canonical for TermItem {
 /// One payer-to-receiver direction of a contract's terms and outstanding obligations.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Direction {
+    /// Value actually paid after creation, in billionths of a price unit.
+    pub given_value: u128,
     /// Payer's side, zero or one; the other side receives.
     pub payer: u8,
     /// Whole-unit initial payment in its declared order.
@@ -465,6 +543,7 @@ pub struct Direction {
 
 impl Canonical for Direction {
     fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
+        self.given_value.encode(out)?;
         self.payer.encode(out)?;
         self.initial.encode(out)?;
         self.final_payment.encode(out)?;
@@ -475,6 +554,7 @@ impl Canonical for Direction {
     }
 
     fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
+        let given_value = u128::decode(input)?;
         let payer = u8::decode(input)?;
         if payer > 1 {
             return Err(CanonicalError::BadTag {
@@ -483,6 +563,7 @@ impl Canonical for Direction {
             });
         }
         Ok(Self {
+            given_value,
             payer,
             initial: OrderedBundle::decode(input)?,
             final_payment: OrderedBundle::decode(input)?,
@@ -1078,6 +1159,16 @@ pub trait CloseoutHost: SettlementHost {
     /// # Errors
     /// Refuses malformed assets, ownership or locks.
     fn available(&self, payer: u64, resource: Resource) -> Result<u64, &'static str>;
+    /// Population and saved month food reference used for completion credit.
+    ///
+    /// # Errors
+    /// Refuses a missing payer, missing food reference or overflowing population.
+    fn completion_context(
+        &self,
+        _payer: u64,
+    ) -> Result<Option<(u64, FoodReference)>, &'static str> {
+        Ok(None)
+    }
 }
 
 /// Unpaid named quantities after the in-kind pass of a close-out.
@@ -1840,7 +1931,7 @@ impl ContractBook {
                     book.years.entry(payer).or_default().owed = true;
                 }
                 // Every old arrear in this direction is settled before any new term unit.
-                for (resource, _, _) in &due_items {
+                for (resource, _, value) in &due_items {
                     let item = direction
                         .term
                         .get_mut(*resource)
@@ -1852,6 +1943,14 @@ impl ContractBook {
                     if paid > item.arrears {
                         return Err("contract transfer exceeds arrears");
                     }
+                    direction.given_value = direction
+                        .given_value
+                        .checked_add(
+                            u128::from(paid)
+                                .checked_mul(*value)
+                                .ok_or("contract value overflow")?,
+                        )
+                        .ok_or("contract value overflow")?;
                     item.arrears -= paid;
                 }
                 for (resource, fresh, value) in due_items {
@@ -1867,6 +1966,14 @@ impl ContractBook {
                     if paid > fresh {
                         return Err("contract transfer exceeds due");
                     }
+                    direction.given_value = direction
+                        .given_value
+                        .checked_add(
+                            u128::from(paid)
+                                .checked_mul(value)
+                                .ok_or("contract value overflow")?,
+                        )
+                        .ok_or("contract value overflow")?;
                     item.arrears = item
                         .arrears
                         .checked_add(fresh - paid)
@@ -1902,6 +2009,10 @@ impl ContractBook {
     ///
     /// # Errors
     /// Refuses missing records or credit, invalid terms, failed transfers or arithmetic overflow without committing changes.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Close-out orders transfers, credit and successor creation atomically."
+    )]
     pub fn close_records<H: CloseoutHost>(
         &mut self,
         host: &mut H,
@@ -1922,6 +2033,11 @@ impl ContractBook {
                 .records
                 .remove(&number)
                 .ok_or("close-out record missing")?;
+            let after_creation = GameTime::from_date(today)
+                .map_err(|_| "invalid contract close date")?
+                .hours()
+                / 24
+                > record.start / 24;
             for direction in &record.directions {
                 let side = usize::from(direction.payer);
                 if side > 1 {
@@ -1950,11 +2066,22 @@ impl ContractBook {
                     record.kind == "loan",
                 )?;
                 match closed.outcome {
-                    DebtResolution::Paid => book
-                        .credit
-                        .get_mut(&payer)
-                        .ok_or("contract payer credit missing")?
-                        .award(20),
+                    DebtResolution::Paid => {
+                        let given = direction
+                            .given_value
+                            .checked_add(if after_creation { closed.paid_value } else { 0 })
+                            .ok_or("contract value overflow")?;
+                        let reward = assets
+                            .completion_context(payer)?
+                            .and_then(|(people, reference)| {
+                                completion_reward(given, people, reference)
+                            })
+                            .unwrap_or(0);
+                        book.credit
+                            .get_mut(&payer)
+                            .ok_or("contract payer credit missing")?
+                            .award(reward);
+                    }
                     DebtResolution::WrittenOff { loss_pm } => {
                         book.years.entry(payer).or_default().short = true;
                         let credit = book
@@ -2291,6 +2418,7 @@ pub fn successor_loan(
         number: 0,
         schedule: Schedule::new(today, Period::Monthly, Some(duration))?,
         directions: vec![Direction {
+            given_value: 0,
             payer: 1,
             initial: OrderedBundle::default(),
             final_payment: OrderedBundle::default(),
@@ -3222,6 +3350,24 @@ impl InitialPaymentHost for WorldAssets<'_> {
 }
 
 impl CloseoutHost for WorldAssets<'_> {
+    fn completion_context(&self, payer: u64) -> Result<Option<(u64, FoodReference)>, &'static str> {
+        let (place, pop) = self.location(payer).ok_or("contract payer missing")?;
+        let place = self
+            .state
+            .places
+            .get(place)
+            .ok_or("contract place missing")?;
+        let pop = place.pops.get(pop).ok_or("contract payer missing")?;
+        let people = pop
+            .workers
+            .checked_add(pop.dependents)
+            .ok_or("contract population overflow")?;
+        let reference = place
+            .month_food_reference
+            .ok_or("month food reference missing")?;
+        Ok(Some((people, reference)))
+    }
+
     fn substitutable(&self) -> Vec<Resource> {
         let mut resources = Vec::new();
         for (index, good) in self.rules.goods.iter().enumerate() {
@@ -4108,6 +4254,8 @@ pub fn pay_substitutes<H: CloseoutHost>(
 /// Result of one close-out direction, with the resource order of a booked principal.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClosedDirection {
+    /// Value transferred while closing, including tolerated overpayment.
+    pub paid_value: u128,
     /// Resources corresponding to the principal in a successor or renewal.
     pub resources: Vec<Resource>,
     /// The outcome after in-kind and substitute payments.
@@ -4235,8 +4383,17 @@ pub fn close_direction<H: CloseoutHost>(
         if loan_maturity { cheapest } else { None },
     )
     .ok_or("invalid close-out outcome")?;
+    let paid_value = named
+        .due_value
+        .checked_sub(remainder)
+        .and_then(|value| value.checked_add(paid.overpaid))
+        .ok_or("contract value overflow")?;
     *host = next;
-    Ok(ClosedDirection { resources, outcome })
+    Ok(ClosedDirection {
+        paid_value,
+        resources,
+        outcome,
+    })
 }
 
 /// First monthly payment: the first 1st at least a month after the start.
@@ -4549,6 +4706,210 @@ impl Canonical for TermCarry {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn completion_reward_scales_with_value_people_and_month_food_cost() {
+        let reference = FoodReference {
+            price_milli: 6_000,
+            kcal: 72_000,
+        };
+        for (given, people, expected) in [
+            (10, 30, 1),
+            (90, 30, 10),
+            (400, 30, 20),
+            (10, 56, 0),
+            (1, 30, 0),
+        ] {
+            assert_eq!(
+                completion_reward(given * 1_000_000_000, people, reference),
+                Some(expected)
+            );
+        }
+        assert_eq!(completion_reward(u128::MAX, 1, reference), Some(20));
+        assert_eq!(completion_reward(0, 30, reference), Some(0));
+        assert_eq!(completion_reward(100, 0, reference), Some(0));
+        assert_eq!(
+            (0..100)
+                .map(|_| completion_reward(1_000_000_000, 30, reference).unwrap())
+                .sum::<u16>(),
+            0
+        );
+    }
+
+    #[test]
+    fn rules_without_caloric_food_refuse_the_missing_reference() {
+        let mut rules = crate::fixtures::rules();
+        for good in &mut rules.goods {
+            good.kcal = 0;
+        }
+        let error = rules.validate("fixture").unwrap_err();
+        assert_eq!(error.entry, "goods.food_reference");
+        assert!(error.problem.contains("kcal-positive"));
+    }
+
+    #[test]
+    fn due_payment_value_survives_reload_and_uses_month_reference_at_completion() {
+        #[derive(Clone)]
+        struct Wallet(u64);
+        impl SettlementHost for Wallet {
+            fn transfer(
+                &mut self,
+                _: u64,
+                _: u64,
+                _: Resource,
+                requested: u64,
+            ) -> Result<u64, &'static str> {
+                let paid = requested.min(self.0);
+                self.0 -= paid;
+                Ok(paid)
+            }
+            fn unit_value(&self, _: u64, _: Resource) -> Result<u128, &'static str> {
+                Ok(10_000_000_000)
+            }
+        }
+        impl CloseoutHost for Wallet {
+            fn substitutable(&self) -> Vec<Resource> {
+                vec![Resource::Good(0)]
+            }
+            fn available(&self, _: u64, _: Resource) -> Result<u64, &'static str> {
+                Ok(self.0)
+            }
+            fn completion_context(
+                &self,
+                _: u64,
+            ) -> Result<Option<(u64, FoodReference)>, &'static str> {
+                Ok(Some((
+                    30,
+                    FoodReference {
+                        price_milli: 6_000,
+                        kcal: 72_000,
+                    },
+                )))
+            }
+        }
+        let mut book = ContractBook::default();
+        book.credit.insert(1, Credit::new(500).unwrap());
+        book.insert(Contract {
+            kind: "fixture".into(),
+            parties: [1, 2],
+            start: 0,
+            number: 0,
+            schedule: Schedule::new(date(768, 10, 1), Period::Monthly, Some(1)).unwrap(),
+            directions: vec![Direction {
+                given_value: 0,
+                payer: 0,
+                initial: OrderedBundle::default(),
+                final_payment: OrderedBundle::default(),
+                principal: OrderedBundle::default(),
+                term: std::collections::BTreeMap::from([(
+                    Resource::Good(0),
+                    TermItem {
+                        base_millionths: 9_000_000,
+                        arrears: 0,
+                        carry: TermCarry::default(),
+                    },
+                )])
+                .into(),
+                rate_pm: 1000,
+                term_due_once: false,
+            }],
+        })
+        .unwrap();
+        let mut wallet = Wallet(9);
+        let closing = book.pay_due(&mut wallet, date(768, 11, 1)).unwrap();
+        assert_eq!(book.records[&1].directions[0].given_value, 90_000_000_000);
+        let mut book = ContractBook::from_bytes(&book.to_bytes().unwrap()).unwrap();
+        book.close_records(&mut wallet, date(768, 11, 1), &closing, 10, 12)
+            .unwrap();
+        assert_eq!(book.credit[&1].value(), 510);
+    }
+
+    #[test]
+    fn saved_month_food_reference_survives_market_exit_reload_and_reentry() {
+        let mut rules = crate::fixtures::rules();
+        let oats = crate::fixtures::good(&rules, "oats");
+        for good in &mut rules.goods {
+            good.kcal = 0;
+        }
+        rules.goods[oats].kcal = 72_000;
+        rules.goods[oats].base_price = 12;
+        let mut payer = crate::fixtures::place(&rules, 1);
+        payer.id = "payer".into();
+        payer.pops[0].id = 11;
+        payer.pops[0].workers = 30;
+        payer.pops[0].dependents = 0;
+        payer.pops[0].stock[oats] = 9;
+        payer.month_food_reference = Some(FoodReference {
+            price_milli: 6_000,
+            kcal: 72_000,
+        });
+        let mut receiver = crate::fixtures::place(&rules, 1);
+        receiver.id = "receiver".into();
+        receiver.pops[0].id = 22;
+        let resource = Resource::Good(u32::try_from(oats).unwrap());
+        let mut state = crate::fixtures::world(vec![payer, receiver]);
+        state.contracts.credit.insert(11, Credit::new(500).unwrap());
+        state
+            .contracts
+            .insert(Contract {
+                kind: "fixture".into(),
+                parties: [11, 22],
+                start: 0,
+                number: 0,
+                schedule: Schedule::new(date(768, 11, 19), Period::Days(1), Some(1)).unwrap(),
+                directions: vec![Direction {
+                    given_value: 0,
+                    payer: 0,
+                    initial: OrderedBundle::default(),
+                    final_payment: OrderedBundle::default(),
+                    principal: OrderedBundle::default(),
+                    term: std::collections::BTreeMap::from([(
+                        resource,
+                        TermItem {
+                            base_millionths: 9_000_000,
+                            arrears: 0,
+                            carry: TermCarry::default(),
+                        },
+                    )])
+                    .into(),
+                    rate_pm: 1000,
+                    term_due_once: false,
+                }],
+            })
+            .unwrap();
+        let key = u32::try_from(oats).unwrap();
+        state.places[0].market.enter(key, 6_000);
+        state.places[0].market.0.remove(&key);
+        let mut state = crate::EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
+        assert_eq!(
+            state.places[0].month_food_reference.unwrap().price_milli,
+            6_000
+        );
+        state.places[0].market.enter(key, 10_000);
+        crate::rehydrate_market_prices(&rules, &mut state).unwrap();
+        let mut book = state.contracts.clone();
+        let now = GameTime::from_date(date(768, 11, 20)).unwrap().hours();
+        let mut assets = WorldAssets::new(&rules, &state, &book, now).unwrap();
+        let closing = book.pay_due(&mut assets, date(768, 11, 20)).unwrap();
+        assert_eq!(book.records[&1].directions[0].given_value, 90_000_000_000);
+        book.close_records(&mut assets, date(768, 11, 20), &closing, 10, 12)
+            .unwrap();
+        assert_eq!(book.credit[&11].value(), 510);
+        let mut opening = vec![u64::MAX; rules.goods.len()];
+        opening[oats] = 12_000;
+        assert_eq!(
+            month_food_reference(&rules, &opening).unwrap().price_milli,
+            12_000
+        );
+        assert_eq!(
+            completion_reward(
+                90_000_000_000,
+                30,
+                month_food_reference(&rules, &opening).unwrap()
+            ),
+            Some(5)
+        );
+    }
+
     use super::*;
 
     fn date(year: u16, month: u8, day: u8) -> Date {
@@ -4632,6 +4993,18 @@ mod tests {
             }
         }
         impl CloseoutHost for Wallet {
+            fn completion_context(
+                &self,
+                _: u64,
+            ) -> Result<Option<(u64, FoodReference)>, &'static str> {
+                Ok(Some((
+                    1,
+                    FoodReference {
+                        price_milli: 6_000,
+                        kcal: 72_000,
+                    },
+                )))
+            }
             fn substitutable(&self) -> Vec<Resource> {
                 vec![Resource::Good(0)]
             }
@@ -4656,6 +5029,11 @@ mod tests {
         for month in 1..=12 {
             let today = date(768, month, 1);
             let closing = book.pay_due(&mut wallet, today).unwrap();
+            if month == 10 {
+                assert_eq!(book.records[&1].directions[0].given_value, 1_000_000_000);
+                book = ContractBook::from_bytes(&book.to_bytes().unwrap()).unwrap();
+                assert_eq!(book.records[&1].directions[0].given_value, 1_000_000_000);
+            }
             book.close_records(&mut wallet, today, &closing, 10, 12)
                 .unwrap();
         }
@@ -4761,6 +5139,7 @@ mod tests {
             number: 0,
             schedule: Schedule::new(date(768, 3, 1), Period::Monthly, Some(12)).unwrap(),
             directions: vec![Direction {
+                given_value: 0,
                 payer: 1,
                 initial: OrderedBundle::default(),
                 final_payment: OrderedBundle::default(),
@@ -5040,6 +5419,7 @@ mod tests {
                 number: 0,
                 schedule: Schedule::new(date(768, 1, 1), Period::Monthly, Some(2)).unwrap(),
                 directions: vec![Direction {
+                    given_value: 0,
                     payer: 0,
                     initial: OrderedBundle::default(),
                     final_payment: OrderedBundle::default(),
@@ -5513,6 +5893,7 @@ mod tests {
         let mut assets = EstateAssets { world, hold };
         let resource = Resource::Good(u32::try_from(oats).unwrap());
         let direction = Direction {
+            given_value: 0,
             payer: 0,
             initial: OrderedBundle::default(),
             final_payment: BTreeMap::from([(resource, 10)]).into(),
@@ -5558,6 +5939,7 @@ mod tests {
             number: 0,
             schedule: Schedule::new(date(768, 1, 1), Period::Monthly, Some(12)).unwrap(),
             directions: vec![Direction {
+                given_value: 0,
                 payer: 0,
                 initial: OrderedBundle::default(),
                 final_payment: BTreeMap::from([(resource, 10)]).into(),
@@ -5624,6 +6006,7 @@ mod tests {
             number: 0,
             schedule: Schedule::new(date(768, 1, 1), Period::Monthly, Some(12)).unwrap(),
             directions: vec![Direction {
+                given_value: 0,
                 payer: 0,
                 initial: OrderedBundle::default(),
                 term: OrderedBundle::default(),
@@ -5683,6 +6066,7 @@ mod tests {
             number: 0,
             schedule: Schedule::new(date(768, 1, 1), Period::Monthly, Some(12)).unwrap(),
             directions: vec![Direction {
+                given_value: 0,
                 payer: 1,
                 initial: OrderedBundle::default(),
                 term: OrderedBundle::default(),
@@ -5740,6 +6124,7 @@ mod tests {
                 number: 0,
                 schedule: Schedule::new(date(768, 1, 1), Period::Monthly, Some(12)).unwrap(),
                 directions: vec![Direction {
+                    given_value: 0,
                     payer: 0,
                     initial: OrderedBundle::default(),
                     term: OrderedBundle::default(),
@@ -6430,6 +6815,7 @@ mod tests {
             number: 0,
             schedule: Schedule::new(date(768, 10, 1), Period::Monthly, Some(2)).unwrap(),
             directions: vec![Direction {
+                given_value: 0,
                 payer: 0,
                 initial: OrderedBundle::default(),
                 final_payment: OrderedBundle::default(),
@@ -6748,6 +7134,7 @@ window = "month"
         let mut carry = TermCarry::default();
         assert_eq!(carry.accrue(10_000_000, 10, false), Some(0));
         let direction = Direction {
+            given_value: 0,
             payer: 1,
             initial: OrderedBundle::default(),
             final_payment: BTreeMap::from([(oats, 10)]).into(),
@@ -6875,6 +7262,7 @@ window = "month"
             number: 0,
             schedule: Schedule::new(date(768, 3, 1), Period::Monthly, Some(1)).unwrap(),
             directions: vec![Direction {
+                given_value: 0,
                 payer: 0,
                 initial: OrderedBundle::new(
                     order
@@ -6938,6 +7326,7 @@ window = "month"
             number: 0,
             schedule: Schedule::new(date(768, 3, 1), Period::Monthly, Some(1)).unwrap(),
             directions: vec![Direction {
+                given_value: 0,
                 payer: 0,
                 initial: OrderedBundle::default(),
                 final_payment: OrderedBundle::default(),
@@ -6985,6 +7374,7 @@ window = "month"
         }
         let order = [Resource::Good(5), Resource::Good(1)];
         let direction = Direction {
+            given_value: 0,
             payer: 0,
             initial: OrderedBundle::default(),
             final_payment: OrderedBundle::new(
@@ -7282,6 +7672,7 @@ window = "month"
             number: 0,
             schedule: Schedule::new(date(768, 1, 1), Period::Monthly, Some(12)).unwrap(),
             directions: vec![Direction {
+                given_value: 0,
                 payer: 1,
                 initial: OrderedBundle::default(),
                 term: OrderedBundle::default(),
@@ -7374,6 +7765,7 @@ window = "month"
         book.capture_estate(&b, 0).unwrap();
         let resource = Resource::Good(u32::try_from(oats).unwrap());
         let direction = |payer| Direction {
+            given_value: 0,
             payer,
             initial: OrderedBundle::default(),
             final_payment: BTreeMap::from([(resource, 10)]).into(),
@@ -7577,6 +7969,7 @@ window = "month"
         }
         let mut wallet = Wallet(BTreeMap::from([(Resource::Good(2), 3)]));
         let direction = Direction {
+            given_value: 0,
             payer: 0,
             initial: OrderedBundle::default(),
             term: OrderedBundle::default(),
@@ -7587,6 +7980,7 @@ window = "month"
         };
         let closed = close_direction(&mut wallet, 1, 2, &direction, false).unwrap();
         assert_eq!(wallet.0[&Resource::Good(2)], 1);
+        assert_eq!(closed.paid_value, 12_000_000_000);
         assert_eq!(closed.resources, vec![Resource::Good(0), Resource::Good(1)]);
         assert_eq!(
             closed.outcome,
@@ -7635,6 +8029,18 @@ window = "month"
             }
         }
         impl CloseoutHost for Wallet {
+            fn completion_context(
+                &self,
+                _: u64,
+            ) -> Result<Option<(u64, FoodReference)>, &'static str> {
+                Ok(Some((
+                    1,
+                    FoodReference {
+                        price_milli: 6_000,
+                        kcal: 72_000,
+                    },
+                )))
+            }
             fn substitutable(&self) -> Vec<Resource> {
                 vec![Resource::Good(0), Resource::Good(1), Resource::Good(2)]
             }
@@ -7647,6 +8053,7 @@ window = "month"
             ((2, Resource::Good(0)), 1),
         ]));
         let direction = |payer, final_payment| Direction {
+            given_value: 0,
             payer,
             initial: OrderedBundle::default(),
             term: OrderedBundle::default(),
@@ -7798,6 +8205,7 @@ window = "month"
             number: 0,
             schedule: Schedule::new(date(768, 10, 1), Period::Monthly, Some(2)).unwrap(),
             directions: vec![Direction {
+                given_value: 0,
                 payer: 0,
                 initial: OrderedBundle::default(),
                 final_payment: OrderedBundle::default(),
@@ -7882,6 +8290,7 @@ window = "month"
             number: 0,
             schedule: Schedule::new(date(768, 10, 1), Period::Monthly, Some(2)).unwrap(),
             directions: vec![Direction {
+                given_value: 0,
                 payer: 0,
                 initial: OrderedBundle::default(),
                 final_payment: OrderedBundle::default(),
@@ -7987,6 +8396,7 @@ window = "month"
                 number: 0,
                 schedule: Schedule::new(date(768, 1, 2), Period::Days(31), Some(2)).unwrap(),
                 directions: vec![Direction {
+                    given_value: 0,
                     payer: 0,
                     initial: OrderedBundle::default(),
                     final_payment: OrderedBundle::default(),
@@ -8053,6 +8463,7 @@ window = "month"
             number: 0,
             schedule: Schedule::new(date(768, 1, 1), Period::Monthly, Some(2)).unwrap(),
             directions: vec![Direction {
+                given_value: 0,
                 payer: 0,
                 initial: std::collections::BTreeMap::from([(resource, 10)]).into(),
                 term: OrderedBundle::default(),
@@ -8208,6 +8619,7 @@ window = "month"
                 number: 0,
                 schedule: Schedule::new(date(768, 12, 1), Period::Monthly, Some(2)).unwrap(),
                 directions: vec![Direction {
+                    given_value: 0,
                     payer: 0,
                     initial: OrderedBundle::default(),
                     final_payment: OrderedBundle::default(),
@@ -8291,6 +8703,7 @@ window = "month"
             number: 0,
             schedule: Schedule::new(date(768, 10, 1), Period::Monthly, Some(12)).unwrap(),
             directions: vec![Direction {
+                given_value: 0,
                 payer: 0,
                 initial: OrderedBundle::new(vec![BundleItem {
                     resource: Resource::Good(0),
@@ -8343,6 +8756,7 @@ window = "month"
             number: 0,
             schedule: Schedule::new(date(768, 10, 1), Period::Monthly, Some(12)).unwrap(),
             directions: vec![Direction {
+                given_value: 0,
                 payer: 0,
                 initial: OrderedBundle::new(vec![BundleItem {
                     resource: Resource::Good(0),
@@ -8533,6 +8947,7 @@ window = "month"
             number: 0,
             schedule: Schedule::new(date(768, 10, 1), Period::Monthly, Some(2)).unwrap(),
             directions: vec![Direction {
+                given_value: 0,
                 payer: 0,
                 initial: OrderedBundle::default(),
                 final_payment: OrderedBundle::default(),

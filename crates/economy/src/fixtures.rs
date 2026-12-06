@@ -254,6 +254,14 @@ pub fn place(rules: &Rules, pops: usize) -> PlaceState {
     let goods = rules.goods.len();
     let kinds = ["peasant", "clergy", "labourer"];
     PlaceState {
+        month_food_reference: crate::contracts::month_food_reference(
+            rules,
+            &rules
+                .goods
+                .iter()
+                .map(|good| good.base_price * 1000)
+                .collect::<Vec<_>>(),
+        ),
         market: crate::good_market::Market::default(),
         month_opening_prices_milli: Vec::new(),
         id: "fixture".to_owned(),

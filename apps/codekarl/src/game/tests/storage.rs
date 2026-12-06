@@ -535,6 +535,7 @@ fn same_build_saves_and_digests_ignore_derived_daily_market_orders() {
         next_pop_serial: 1,
         provisional_opening: false,
         places: vec![ck_economy::PlaceState {
+            month_food_reference: None,
             market: ck_economy::good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
             id: "fixture".to_owned(),
@@ -1258,6 +1259,7 @@ fn character_archive_logs_and_live_state_survive_streamed_save() {
     let storage = Storage::empty(&directory.0).unwrap();
     let mut state = GameState::default();
     state.economy.places.push(ck_economy::PlaceState {
+        month_food_reference: None,
         market: ck_economy::good_market::Market::default(),
         month_opening_prices_milli: Vec::new(),
         id: "p".into(),
