@@ -156,6 +156,12 @@ death_ppm_year = [2000, 1000]
 injury_ppm_year = [4000, 2000]
 
 [[work_risk]]
+method = "hewing"
+job = "wrights"
+death_ppm_year = [1500, 750]
+injury_ppm_year = [3000, 1500]
+
+[[work_risk]]
 method = "turf_cutting"
 job = "peasant_labour"
 death_ppm_year = [1000, 500]

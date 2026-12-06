@@ -373,6 +373,10 @@ text = "A religious {building} where {nun|nuns} live and work under an {abbess},
 title = "demesne"
 text = "A {noble|noble} household's own estate, worked by hired {labourer|labourers}."
 
+[term.wright]
+title = "wright's workshop"
+text = "A {building} where wrights square {hardwood} into beams by {hewing}. The chips and offcuts come out as {brushwood}. {peasant|Peasants} and {labourer|labourers} take the work, mostly men."
+
 [term.storehouse]
 title = "storehouse"
 text = "A {building} where {good|goods} are held for later use. Each {pop} may draw on its own account. Goods held in common are kept on a separate account."
@@ -630,6 +634,18 @@ text = "Timber cut from forests. Used as fuel."
 title = "peat"
 text = "Turf cut from {bog|bogs}. Used as fuel."
 
+[term.straw]
+title = "straw"
+text = "The stalks left when {oats} and {barley} are harvested, a truss for every 25 kg: one and a half times the weight of the grain. For building and bedding in time."
+
+[term.brushwood]
+title = "brushwood"
+text = "Faggots of lops, scrub and driftwood, made by anyone who works land or shore, and by wrights' chips. A small fuel, cheap and quick to burn, and no use for building carts."
+
+[term.hewn_timber_hard]
+title = "hewn hardwood"
+text = "Beams squared with the axe from {hardwood} in a wright's workshop. For building in time."
+
 [term.cattle]
 title = "cattle"
 text = "Live cattle, kept for {cow_milk|milk}, {beef|meat} and {hides}."
@@ -651,6 +667,11 @@ text = "{peasant|Peasants} grow food and fibre crops together on one {level} of 
 title = "wood focus"
 tooltip_only = true
 text = "{peasant|Peasants} on a {farm|subsistence farm} fell trees in nearby forests for fuel. The {hardwood|hardwood} comes in from November through February."
+
+[term.hewing]
+title = "hewing"
+tooltip_only = true
+text = "Wrights square {hardwood} into beams, and the chips and shavings come out as {brushwood}. Mostly men's work."
 
 [term.turf_cutting]
 title = "turf cutting"

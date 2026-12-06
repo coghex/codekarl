@@ -2909,6 +2909,8 @@ GUARDS: tuple[Guard, ...] = (
     Guard("crates/economy/src/peoples.rs", "economy.core", ("assets/game/peoples.toml",)),
     # CK-493: the tide tests load a copy of the shipped game rules, with the travel and weather rules changed, as the game loads them.
     Guard("crates/economy/src/tide_tests.rs", "economy.core", ("assets/game/",)),
+    # CK-495: the cases of straw, brushwood, hewn timber and the wright's workshop load the shipped economy rules.
+    Guard("crates/economy/src/building_materials_tests.rs", "economy.core", ("assets/game/",)),
     # CK-225: economy's shipped-data validation tests load both rules and Ireland's authored starts.
     Guard(
         "crates/economy/src/lib.rs",

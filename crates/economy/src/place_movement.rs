@@ -623,6 +623,13 @@ impl StagedLedger {
                     if building.heir.and_then(|slot| usize::try_from(slot).ok()) == Some(si) {
                         building.heir = None;
                     }
+                    if building
+                        .opening_owner
+                        .and_then(|slot| usize::try_from(slot).ok())
+                        == Some(si)
+                    {
+                        building.opening_owner = None;
+                    }
                 }
             }
             total_household = total_household
@@ -850,6 +857,13 @@ pub fn move_household(
             if building.heir.and_then(|slot| usize::try_from(slot).ok()) == Some(request.source_pop)
             {
                 building.heir = None;
+            }
+            if building
+                .opening_owner
+                .and_then(|slot| usize::try_from(slot).ok())
+                == Some(request.source_pop)
+            {
+                building.opening_owner = None;
             }
         }
     }
@@ -1243,6 +1257,13 @@ pub fn move_local(
             if building.heir.and_then(|slot| usize::try_from(slot).ok()) == Some(request.source_pop)
             {
                 building.heir = None;
+            }
+            if building
+                .opening_owner
+                .and_then(|slot| usize::try_from(slot).ok())
+                == Some(request.source_pop)
+            {
+                building.opening_owner = None;
             }
         }
     }
@@ -1659,6 +1680,13 @@ pub fn move_remote(
             if building.heir.and_then(|slot| usize::try_from(slot).ok()) == Some(request.source_pop)
             {
                 building.heir = None;
+            }
+            if building
+                .opening_owner
+                .and_then(|slot| usize::try_from(slot).ok())
+                == Some(request.source_pop)
+            {
+                building.opening_owner = None;
             }
         }
     }

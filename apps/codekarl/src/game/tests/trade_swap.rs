@@ -55,6 +55,7 @@ fn fort(rules: &Rules) -> EconomyState {
                     farm_levels: 0,
                     monastery_levels: 0,
                     storehouse_levels: 0,
+                    wright_levels: 0,
                     pop_stock: BTreeMap::new(),
                     building_stock: BTreeMap::new(),
                 },

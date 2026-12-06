@@ -57,6 +57,7 @@ end
 local GOODS_WITH_ICONS = {
   "oats", "barley", "peas_beans", "vegetables", "apples", "cow_milk", "sheep_milk", "beef", "pork", "mutton", "fish", "seabirds",
   "ale", "mead", "wine", "honey", "herbs", "wool", "beeswax", "hides", "linen", "hemp", "hardwood", "peat", "cattle", "pigs", "sheep", "horses",
+  "straw", "brushwood", "hewn_timber_hard",
 }
 local HAS_GOODS_ICON = {}
 for _, good in ipairs(GOODS_WITH_ICONS) do HAS_GOODS_ICON[good] = true end

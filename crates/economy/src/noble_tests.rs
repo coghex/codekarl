@@ -209,6 +209,7 @@ fn start_data(
                     farm_levels,
                     monastery_levels,
                     storehouse_levels: 0,
+                    wright_levels: 0,
                     pop_stock: BTreeMap::from([("oats".to_owned(), 3), ("cow_milk".to_owned(), 1)]),
                     building_stock: BTreeMap::from([("oats".to_owned(), 2)]),
                 },
@@ -366,6 +367,23 @@ fn the_demesne_takes_land_before_the_monastery_and_the_farm() {
     for building in &mut rules.buildings {
         building.methods.retain(|method| method.resource != "none");
     }
+    // A building left with no method is a place of work this case does not use.
+    rules
+        .buildings
+        .retain(|building| !building.methods.is_empty() || building.id == "storehouse");
+    for table in [
+        &mut rules.housing_milli_per_unit,
+        &mut rules.housing_per_level,
+    ] {
+        for kind in ["wright", "barn", "granary"] {
+            table.remove(kind);
+        }
+    }
+    for kind in ["wright", "barn", "granary"] {
+        rules.housing_class.remove(kind);
+        rules.footprint_m2_per_unit.remove(kind);
+        rules.footprint_m2.remove(kind);
+    }
     // Three crop levels fit: the demesne takes two, then the monastery takes one.
     let data = start_data(Some(house("ulaid", 40, 2)), 10, 1, 4);
     let (state, report) = start(&rules, &data, pasture(12, 500)).unwrap();
@@ -406,6 +424,23 @@ fn a_demesne_cut_to_the_land_adds_fewer_labourers_and_reports_the_cut() {
     // Isolate the land budget: enclosure methods need no field or water access.
     for building in &mut rules.buildings {
         building.methods.retain(|method| method.resource != "none");
+    }
+    // A building left with no method is a place of work this case does not use.
+    rules
+        .buildings
+        .retain(|building| !building.methods.is_empty() || building.id == "storehouse");
+    for table in [
+        &mut rules.housing_milli_per_unit,
+        &mut rules.housing_per_level,
+    ] {
+        for kind in ["wright", "barn", "granary"] {
+            table.remove(kind);
+        }
+    }
+    for kind in ["wright", "barn", "granary"] {
+        rules.housing_class.remove(kind);
+        rules.footprint_m2_per_unit.remove(kind);
+        rules.footprint_m2.remove(kind);
     }
     let data = start_data(Some(house("ulaid", 60, 3)), 0, 0, 0);
     // 4500 of fertility is two levels' worth at 2000 each, so the third authored level is cut.
@@ -1163,6 +1198,7 @@ fn building_state(rules: &Rules, kind: &str, levels: u32, pops: usize) -> Buildi
         planned_move: None,
         paused_owners: std::collections::BTreeMap::new(),
         heir: None,
+        opening_owner: None,
         abandoned: false,
         kind: kind.to_owned(),
         levels,
@@ -1668,6 +1704,7 @@ fn intervening_store_receipt_is_reconciled_before_a_lost_rent() {
         unpaid_work: BTreeMap::new(),
         upkeep_year: BTreeMap::new(),
         last_switch: None,
+        byproduct_carries: BTreeMap::new(),
         paydays_at_pause: None,
         paused_month: None,
     });

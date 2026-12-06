@@ -222,8 +222,19 @@ pub fn assert_ck462_shipped_opening_parity(rules: &Rules, state: &EconomyState, 
 
 /// The shipped rules with every pop kind on one diet and comfort profile, so each pop has a target for oats, barley, fish and honey
 /// (food) and for herbs (a comfort good with no hunger value), and with room for the stores unless a case narrows it.
+/// The rules of a case written for the two fuels, hardwood and peat: brushwood (CK-495) is made and burnt in its own cases, and supplies
+/// no fuel here.
+pub fn without_brushwood_fuel(rules: &mut Rules) {
+    for good in &mut rules.goods {
+        if good.id == "brushwood" {
+            good.supplies.insert("fuel".to_owned(), 0);
+        }
+    }
+}
+
 pub fn rules() -> Rules {
     let mut rules = shipped();
+    without_brushwood_fuel(&mut rules);
     let diet = BTreeMap::from([
         ("oats".to_owned(), 400),
         ("barley".to_owned(), 200),
@@ -536,6 +547,7 @@ pub fn fishery(rules: &Rules, place: &mut PlaceState) {
         storage: None,
         paused_owners: BTreeMap::new(),
         heir: None,
+        opening_owner: None,
         abandoned: false,
         kind: "farm".to_owned(),
         levels: 1,
@@ -667,4 +679,21 @@ pub(crate) fn record_upkeep_witness(
             }
         }
     });
+}
+
+/// Rules whose methods make their annual output alone: no fixed by-product (CK-495: brushwood) and no good made of the weight of a
+/// grain (straw), for the cases that weigh the primary output of a method without them.
+#[cfg(test)]
+pub(crate) fn without_byproducts(rules: &mut Rules) {
+    for method in rules
+        .buildings
+        .iter_mut()
+        .flat_map(|building| &mut building.methods)
+    {
+        for good in method.byproducts.keys() {
+            method.made_by.remove(good);
+        }
+        method.byproducts.clear();
+        method.weight_byproducts.clear();
+    }
 }

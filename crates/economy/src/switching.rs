@@ -460,6 +460,10 @@ fn projected_staffing_candidate(
     clippy::too_many_arguments,
     reason = "The formula needs the place, level and alternative at a stated moment."
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The output and the fixed by-products share one staffing and seasonal projection."
+)]
 fn output(
     rules: &Rules,
     place: &PlaceState,
@@ -478,7 +482,18 @@ fn output(
     let projection = candidate
         .map(|exact| projected_staffing_candidate(place, building, def, exact))
         .transpose()?;
-    for (good, annual) in &method.annual_output {
+    // The annual output, then the fixed by-products (CK-495), which no ground, fertility or water changes.
+    let entries = method
+        .annual_output
+        .iter()
+        .map(|(good, annual)| (good, annual, false))
+        .chain(
+            method
+                .byproducts
+                .iter()
+                .map(|(good, annual)| (good, annual, true)),
+        );
+    for (good, annual, fixed) in entries {
         let (workers, positions, factor) = if let Some((pools, forecast, factor)) = &projection {
             let selected = pools
                 .iter()
@@ -542,14 +557,21 @@ fn output(
             let m = usize::from((month - 1 + (next - 1)) % 12);
             seasonal_weight += u128::from(count - 1) * u128::from(season[m]);
         }
-        let suitability = method_suitability_pm(rules, def, method, good, ground);
-        let (q, reference) = if method.resource == "usable_land" {
+        let suitability = if fixed {
+            1000
+        } else {
+            method_suitability_pm(rules, def, method, good, ground)
+        };
+        let (q, reference) = if method.resource == "usable_land" && !fixed {
             (quality, rules.fertility_reference_pm)
         } else {
             (1, 1)
         };
-        let (annual_numerator, annual_denominator) =
-            super::water::annual_mean(&method.id, good, *annual, &place.waters);
+        let (annual_numerator, annual_denominator) = if fixed {
+            (u128::from(*annual), 1)
+        } else {
+            super::water::annual_mean(&method.id, good, *annual, &place.waters)
+        };
         values[index] = amount(
             &[
                 annual_numerator,
@@ -572,7 +594,41 @@ fn output(
         .mul(&workers)
         .mul(&factor);
     }
+    add_weight_byproducts(rules, method, &mut values)?;
     Ok(values)
+}
+
+/// The goods a method makes of the weight of the grain it harvests (CK-495: straw), added to the values of its output: the weight of each
+/// grain's value at the ratio, in units of the good.
+fn add_weight_byproducts(
+    rules: &Rules,
+    method: &Method,
+    values: &mut [Fraction],
+) -> Result<(), DataError> {
+    for byproduct in &method.weight_byproducts {
+        let index = rules
+            .goods
+            .iter()
+            .position(|good| good.id == byproduct.good)
+            .ok_or_else(|| missing_data(format!("goods.{}", byproduct.good), "missing good"))?;
+        let weight = u128::from(rules.goods[index].weight_g);
+        if weight == 0 {
+            continue;
+        }
+        for from in &byproduct.from {
+            let from_index = rules
+                .goods
+                .iter()
+                .position(|good| good.id == *from)
+                .ok_or_else(|| missing_data(format!("goods.{from}"), "missing good"))?;
+            let made = values[from_index].mul(&Fraction::ratio(
+                u128::from(rules.goods[from_index].weight_g) * u128::from(byproduct.ratio_pm),
+                1000 * weight,
+            ));
+            values[index] = values[index].add(&made);
+        }
+    }
+    Ok(())
 }
 #[expect(
     clippy::unnecessary_wraps,
@@ -718,7 +774,18 @@ fn look_month_output(
     if record.paused {
         return Ok(values);
     }
-    for (good, annual) in &method.annual_output {
+    // The annual output, then the fixed by-products (CK-495), which an upkeep shortage reduces with the rest of the level's output.
+    let entries = method
+        .annual_output
+        .iter()
+        .map(|(good, annual)| (good, annual, false))
+        .chain(
+            method
+                .byproducts
+                .iter()
+                .map(|(good, annual)| (good, annual, true)),
+        );
+    for (good, annual, fixed) in entries {
         if herd_supplies(rules, def, good) {
             continue;
         }
@@ -751,14 +818,21 @@ fn look_month_output(
             .get(key)
             .and_then(|values| values.get(usize::from(month - 1)))
             .ok_or_else(|| missing_data("look.upkeep".into(), "missing output season"))?;
-        let suitability = method_suitability_pm(rules, def, method, good, record.ground.as_deref());
-        let (q, reference) = if method.resource == "usable_land" {
+        let suitability = if fixed {
+            1000
+        } else {
+            method_suitability_pm(rules, def, method, good, record.ground.as_deref())
+        };
+        let (q, reference) = if method.resource == "usable_land" && !fixed {
             (quality, rules.fertility_reference_pm)
         } else {
             (1, 1)
         };
-        let (annual_numerator, annual_denominator) =
-            super::water::annual_mean(&method.id, good, *annual, &place.waters);
+        let (annual_numerator, annual_denominator) = if fixed {
+            (u128::from(*annual), 1)
+        } else {
+            super::water::annual_mean(&method.id, good, *annual, &place.waters)
+        };
         values[index] = amount(
             &[
                 annual_numerator,
@@ -780,6 +854,7 @@ fn look_month_output(
         .mul(&SignedFraction::from_rational(&workers).magnitude)
         .mul(&Fraction::integer(u128::from(manager)));
     }
+    add_weight_byproducts(rules, method, &mut values)?;
     Ok(values)
 }
 
@@ -2129,6 +2204,7 @@ fn replace_levels(
                 unpaid_work: seasonal_accounts(rules, def, target),
                 upkeep_year: BTreeMap::new(),
                 last_switch: Some((year, month)),
+                byproduct_carries: BTreeMap::new(),
                 paydays_at_pause: None,
                 paused_month: None,
             },
@@ -4998,6 +5074,158 @@ mod fraction_tests {
         );
     }
 
+    /// The look's upkeep loss counts the by-products with the rest of a level's output (review 5 of CK-495): a tool-short winter level
+    /// loses its faggots and, at the harvest, its straw in the proportion its grain loses, and a level whose tools are supplied loses none.
+    #[test]
+    fn the_look_charges_an_upkeep_shortage_to_the_brushwood_and_the_straw() {
+        let (mut rules, mut place) = fixture(1200, "oats");
+        rules
+            .seasons
+            .insert("grain".into(), vec![0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1000]);
+        let (oats, straw, brushwood, hardwood, hemp) = (
+            crate::tests::good_at(&rules, "oats"),
+            crate::tests::good_at(&rules, "straw"),
+            crate::tests::good_at(&rules, "brushwood"),
+            crate::tests::good_at(&rules, "hardwood"),
+            crate::tests::good_at(&rules, "hemp"),
+        );
+        let def = rules
+            .buildings
+            .iter()
+            .find(|building| building.id == "farm")
+            .unwrap();
+        let building = &mut place.buildings[0];
+        building.recipe_state.pantry_milli.clear();
+        let pools =
+            building_job_pools(def, &super::super::working_method_levels(building).unwrap())
+                .unwrap();
+        let staffed = pools
+            .iter()
+            .map(|pool| num_rational::BigRational::from_integer(pool.places.into()))
+            .collect::<Vec<_>>();
+        let reserved = vec![0; rules.goods.len()];
+        let project = |place: &PlaceState| {
+            let context = LookUpkeep {
+                place,
+                quality: 1000,
+                reserved: &reserved,
+            };
+            joint_projection_with_upkeep(
+                &rules,
+                &place.buildings[0],
+                def,
+                &pools,
+                &staffed,
+                1000,
+                768,
+                12,
+                &place.prices_milli,
+                Some(&context),
+            )
+            .unwrap()
+        };
+        // Unsupplied tools: the level loses grain, straw and faggots alike.
+        place.buildings[0].stock.fill(0);
+        let short = project(&place);
+        assert_ne!(short.lost_mature[oats], Fraction::integer(0));
+        assert_ne!(short.lost_mature[brushwood], Fraction::integer(0));
+        // The straw lost is the weight of the oats and the barley lost, at one and a half, in trusses of 25 kg.
+        let barley = crate::tests::good_at(&rules, "barley");
+        let truss = |grain: usize| {
+            Fraction::ratio(
+                u128::from(rules.goods[grain].weight_g) * 1500,
+                1000 * u128::from(rules.goods[straw].weight_g),
+            )
+        };
+        assert_eq!(
+            short.lost_mature[straw],
+            short.lost_mature[oats]
+                .mul(&truss(oats))
+                .add(&short.lost_mature[barley].mul(&truss(barley)))
+        );
+        // Supplied tools: nothing is lost of any of them.
+        place.buildings[0].stock[hardwood] = 10_000;
+        place.buildings[0].stock[hemp] = 10_000;
+        let full = project(&place);
+        assert_eq!(full.lost_mature[brushwood], Fraction::integer(0));
+        assert_eq!(full.lost_mature[straw], Fraction::integer(0));
+        assert_eq!(full.lost_mature[oats], Fraction::integer(0));
+    }
+
+    /// A tool-short winter shore level on the look path (review 5 of CK-495): its 70 faggots a year are 17.5 a winter month at full
+    /// staffing, and the look's loss is the share of that its upkeep factor takes: the look values less than the nominal 17.5.
+    #[test]
+    fn the_look_values_a_tool_short_winter_shore_level_below_its_nominal_driftwood() {
+        let (rules, mut place) = fixture(100, "oats");
+        let brushwood = crate::tests::good_at(&rules, "brushwood");
+        let def = rules
+            .buildings
+            .iter()
+            .find(|building| building.id == "farm")
+            .unwrap();
+        let shore = def
+            .methods
+            .iter()
+            .position(|method| method.id == "shore_gathering")
+            .unwrap();
+        let building = &mut place.buildings[0];
+        building.level_records[0].method = u32::try_from(shore).unwrap();
+        building.level_records[0].ground = None;
+        building.level_records[0].unpaid_work.clear();
+        building.method_levels = vec![0; def.methods.len()];
+        building.method_levels[shore] = 1;
+        building.stock.fill(0);
+        building.recipe_state.pantry_milli.clear();
+        let pools =
+            building_job_pools(def, &super::super::working_method_levels(building).unwrap())
+                .unwrap();
+        let staffed = pools
+            .iter()
+            .map(|pool| num_rational::BigRational::from_integer(pool.places.into()))
+            .collect::<Vec<_>>();
+        let nominal = look_month_output(
+            &rules,
+            &place,
+            def,
+            &place.buildings[0].level_records[0],
+            &pools,
+            &staffed,
+            1000,
+            1,
+            1000,
+            13,
+        )
+        .unwrap();
+        assert_eq!(
+            nominal[brushwood],
+            Fraction::ratio(35, 2),
+            "17.5 a winter month"
+        );
+        let reserved = vec![0; rules.goods.len()];
+        let context = LookUpkeep {
+            place: &place,
+            quality: 1000,
+            reserved: &reserved,
+        };
+        let projection = joint_projection_with_upkeep(
+            &rules,
+            &place.buildings[0],
+            def,
+            &pools,
+            &staffed,
+            1000,
+            768,
+            1,
+            &place.prices_milli,
+            Some(&context),
+        )
+        .unwrap();
+        let lost = &projection.lost_mature[brushwood];
+        assert_ne!(*lost, Fraction::integer(0), "the shortage costs faggots");
+        // The shortage takes part of the year's 70, never more.
+        assert!(lost.cmp(&Fraction::integer(70)) == Ordering::Less);
+    }
+
     #[test]
     fn january_look_starts_a_new_upkeep_schedule() {
         let (mut rules, mut place) = fixture(100, "oats");
@@ -6065,6 +6293,7 @@ mod fraction_tests {
     fn zero_monthly_profit_keeps_the_previous_pause_state() {
         let (mut rules, mut place) = fixture(100, "oats");
         crate::tests::stock_fixture_upkeep(&rules, &mut place.buildings[0]);
+        crate::fixtures::without_byproducts(&mut rules);
         place.buildings.truncate(1);
         for pop in &mut place.pops {
             pop.employment.truncate(1);
@@ -6416,6 +6645,7 @@ mod fraction_tests {
     fn marginal_crop_reopens_before_harvest_at_its_previous_maturity() {
         let (mut rules, mut place) = fixture(100, "oats");
         crate::tests::stock_fixture_upkeep(&rules, &mut place.buildings[0]);
+        crate::fixtures::without_byproducts(&mut rules);
         rules
             .buildings
             .retain(|definition| definition.id != "other");
@@ -6559,6 +6789,210 @@ mod fraction_tests {
         };
         let prices = vec![1; rules.goods.len()];
         (rules, place, land, prices)
+    }
+
+    #[test]
+    fn the_decision_readers_value_a_methods_byproducts_with_its_output() {
+        let (mut rules, place, land, mut prices) = capacity_review_fixture();
+        let brushwood = crate::tests::good_at(&rules, "brushwood");
+        let straw = crate::tests::good_at(&rules, "straw");
+        let oats = crate::tests::good_at(&rules, "oats");
+        prices[brushwood] = 2;
+        let def = rules
+            .buildings
+            .iter_mut()
+            .find(|def| def.id == "farm")
+            .unwrap();
+        def.methods[0].annual_output.insert("oats".into(), 1200);
+        def.methods[0].byproducts = BTreeMap::from([("brushwood".into(), 12_000)]);
+        def.methods[0]
+            .made_by
+            .insert("brushwood".into(), "maker".into());
+        def.methods[0].weight_byproducts = vec![crate::WeightByproduct {
+            good: "straw".into(),
+            from: vec!["oats".into()],
+            ratio_pm: 1500,
+        }];
+        let def = def.clone();
+        let values = output(
+            &rules,
+            &place,
+            &place.buildings[0],
+            &def,
+            &def.methods[0],
+            Some("pasture"),
+            13,
+            1,
+            1000,
+            true,
+            None,
+        )
+        .unwrap();
+        // Five workers in five places on a method of one level: the fixed 12,000 a year in the winter months the season gives it.
+        assert_eq!(values[brushwood], Fraction::integer(12_000));
+        // The straw is the weight of the oats at the ratio, in trusses of 25 kg: 14.5 kg a bushel at one and a half.
+        let weight = u128::from(rules.goods[oats].weight_g);
+        assert_eq!(
+            values[straw],
+            values[oats].mul(&Fraction::ratio(
+                weight * 1500,
+                1000 * u128::from(rules.goods[straw].weight_g)
+            ))
+        );
+        assert!(values[straw].cmp(&Fraction::integer(0)) == Ordering::Greater);
+        // The look weighs the value of staying on the method against the value of switching: with the faggots the level's own method is
+        // worth more than the processor's ten bushels, and without them it is worth nothing and the level moves.
+        rules
+            .buildings
+            .iter_mut()
+            .find(|def| def.id == "farm")
+            .unwrap()
+            .methods[0]
+            .annual_output
+            .insert("oats".into(), 0);
+        let orders = BTreeMap::from([("oats".into(), 100_000), ("brushwood".into(), 100_000)]);
+        let weighed = |rules: &Rules| {
+            let look =
+                test_look_in_year(rules, &place, &land, 0, 1, Some(768), &prices, &orders).unwrap();
+            let entry = look
+                .moves
+                .iter()
+                .find(|entry| entry.method == 1 && entry.level == 0)
+                .unwrap();
+            (entry.staying.clone(), entry.switching.clone())
+        };
+        let (staying, switching) = weighed(&rules);
+        assert!(staying.cmp(&switching) == Ordering::Greater);
+        assert!(staying.cmp(&Fraction::integer(12_000)) != Ordering::Less);
+        let mut bare = rules.clone();
+        let farm = bare
+            .buildings
+            .iter_mut()
+            .find(|def| def.id == "farm")
+            .unwrap();
+        farm.methods[0].byproducts.clear();
+        farm.methods[0].weight_byproducts.clear();
+        let (staying, switching) = weighed(&bare);
+        assert!(staying.cmp(&Fraction::integer(12_000)) == Ordering::Less);
+        assert!(switching.cmp(&staying) == Ordering::Greater);
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "One fixture is read three ways: wages, the pause and the estate value."
+    )]
+    fn the_wage_pause_and_business_readers_value_a_methods_byproducts() {
+        let (mut rules, mut place, _land, mut prices) = capacity_review_fixture();
+        let (brushwood, straw, oats) = (
+            crate::tests::good_at(&rules, "brushwood"),
+            crate::tests::good_at(&rules, "straw"),
+            crate::tests::good_at(&rules, "oats"),
+        );
+        prices[brushwood] = 2;
+        prices[straw] = 4;
+        prices[oats] = 1;
+        let def = rules
+            .buildings
+            .iter_mut()
+            .find(|def| def.id == "farm")
+            .unwrap();
+        def.methods[0].annual_output.insert("oats".into(), 1200);
+        def.methods[0].byproducts = BTreeMap::from([("brushwood".into(), 12_000)]);
+        def.methods[0]
+            .made_by
+            .insert("brushwood".into(), "maker".into());
+        def.methods[0].weight_byproducts = vec![crate::WeightByproduct {
+            good: "straw".into(),
+            from: vec!["oats".into()],
+            ratio_pm: 1500,
+        }];
+        let mut bare = rules.clone();
+        let farm = bare
+            .buildings
+            .iter_mut()
+            .find(|def| def.id == "farm")
+            .unwrap();
+        farm.methods[0].byproducts.clear();
+        farm.methods[0].weight_byproducts.clear();
+        farm.methods[0].made_by.remove("brushwood");
+        let value = |rules: &Rules, month: u8| {
+            let def = rules.buildings.iter().find(|def| def.id == "farm").unwrap();
+            monthly_level_value(
+                rules,
+                def,
+                &prices,
+                &def.methods[0],
+                Some("pasture"),
+                month,
+                1000,
+                &place.waters,
+            )
+            .unwrap()
+        };
+        // In the cutting months the faggots are worth their season share of 12,000 at the price of 2: a quarter, 6,000.
+        let gain = value(&rules, 1).sub(&value(&bare, 1)).unwrap();
+        assert_eq!(gain, Fraction::integer(6000));
+        // At the harvest the straw is worth the weight of the oats at the ratio, in trusses, at its price.
+        let oats_value = value(&bare, 9);
+        assert!(oats_value.cmp(&Fraction::integer(0)) == Ordering::Greater);
+        let ratio = Fraction::ratio(
+            u128::from(rules.goods[oats].weight_g) * 1500,
+            1000 * u128::from(rules.goods[straw].weight_g),
+        );
+        let harvest = value(&rules, 9).sub(&value(&bare, 9)).unwrap();
+        assert_eq!(harvest, oats_value.mul(&ratio).mul(&Fraction::integer(4)));
+
+        // The wage and pause reader: a level whose faggots outweigh its wage in the cutting months is not at a loss with them and is
+        // without them.
+        for building in &mut place.buildings {
+            building.wage_offers.insert("maker".into(), 800);
+        }
+        let profit = |rules: &Rules| {
+            let def = rules.buildings.iter().find(|def| def.id == "farm").unwrap();
+            let building = &place.buildings[0];
+            monthly_level_profit(
+                rules,
+                &place.pops,
+                &prices,
+                building,
+                def,
+                &building.level_records[0],
+                &[1000, 0, 0],
+                1,
+                1000,
+                &place.waters,
+            )
+            .unwrap()
+        };
+        assert!(profit(&rules).positive());
+        assert!(!profit(&bare).positive());
+
+        // The estate value counts them at base prices over a mature year.
+        let date = Date {
+            year: 768,
+            month: 1,
+            day: 1,
+            hour: 12,
+        };
+        let building = &place.buildings[0];
+        let with = business_value_at(&rules, &place, building, 0, 1000, date).unwrap();
+        let without = business_value_at(&bare, &place, building, 0, 1000, date).unwrap();
+        let def = rules.buildings.iter().find(|def| def.id == "farm").unwrap();
+        let units = method_units(
+            &rules,
+            def,
+            &def.methods[0],
+            Some("pasture"),
+            1000,
+            &place.waters,
+            Span::Year,
+        )
+        .unwrap();
+        // 12,000 faggots at the base price of 2 are at least 24,000 of it.
+        assert!(units[brushwood] == Fraction::integer(12_000));
+        assert!(with - without >= 24_000);
+        assert!(units[straw].cmp(&Fraction::integer(0)) == Ordering::Greater);
     }
 
     #[test]
@@ -8928,6 +9362,7 @@ mod fraction_tests {
         for building in &mut place.buildings {
             crate::tests::stock_fixture_upkeep(&rules, building);
         }
+        crate::fixtures::without_byproducts(&mut rules);
         let oats = crate::tests::good_at(&rules, "oats");
         // Four thousand people require 4,000 of these test units per year at 2,400 kcal/day.
         rules.goods[oats].kcal = 876_000;
@@ -8977,6 +9412,7 @@ mod fraction_tests {
         for building in &mut place.buildings {
             crate::tests::stock_fixture_upkeep(&rules, building);
         }
+        crate::fixtures::without_byproducts(&mut rules);
         place.pops[0].workers = 200;
         rules
             .pop_types
@@ -9327,6 +9763,8 @@ mod switch_step_tests {
     /// get, since the monthly step has no jobs: a level's oats are worth 100 a year to it, and its wood 600.
     fn march() -> (Rules, EconomyState, LandCounts) {
         let mut rules = level_rules();
+        // The march weighs the oats and the wood of its levels; their by-products have their own witness.
+        crate::fixtures::without_byproducts(&mut rules);
         rules.fertility_reference_pm = 1000;
         rules
             .seasons
@@ -9686,6 +10124,7 @@ mod switch_step_tests {
                 unpaid_work: BTreeMap::new(),
                 upkeep_year: BTreeMap::new(),
                 last_switch: Some((YEAR, 3)),
+                byproduct_carries: BTreeMap::new(),
                 paydays_at_pause: None,
                 paused_month: None,
             }]
@@ -11063,8 +11502,61 @@ fn monthly_level_value(
     quality: u16,
     waters: &super::PlaceWaters,
 ) -> Result<Fraction, DataError> {
+    let units = method_units(
+        rules,
+        def,
+        method,
+        ground,
+        quality,
+        waters,
+        Span::Month(month),
+    )?;
     let mut sum = Fraction::integer(0);
-    for (good, annual) in &method.annual_output {
+    for (index, quantity) in units.iter().enumerate() {
+        if quantity.numerator == Big::default() {
+            continue;
+        }
+        let price = *prices
+            .get(index)
+            .ok_or_else(|| missing_data("wages.prices".into(), "missing price"))?;
+        sum = sum.add(&quantity.mul(&Fraction::integer(u128::from(price))));
+    }
+    Ok(sum)
+}
+
+/// The span a method's units are projected over.
+#[derive(Clone, Copy)]
+enum Span {
+    /// A mature year.
+    Year,
+    /// One month, the numbered one: a growing method's twelfth of its year, any other method's season share.
+    Month(u8),
+}
+
+/// The units of each good one standing level makes over a span at full staffing and maturity: its annual output on its ground and its
+/// fixed by-products (CK-495: brushwood, which no ground, fertility or water changes and which keeps its season on a growing method),
+/// and the goods made of the weight of its grain (straw). A good no job of the method makes counts for nothing.
+fn method_units(
+    rules: &Rules,
+    def: &BuildingType,
+    method: &Method,
+    ground: Option<&str>,
+    quality: u16,
+    waters: &super::PlaceWaters,
+    span: Span,
+) -> Result<Vec<Fraction>, DataError> {
+    let mut units = vec![Fraction::integer(0); rules.goods.len()];
+    let entries = method
+        .annual_output
+        .iter()
+        .map(|(good, annual)| (good, annual, false))
+        .chain(
+            method
+                .byproducts
+                .iter()
+                .map(|(good, annual)| (good, annual, true)),
+        );
+    for (good, annual, fixed) in entries {
         if herd_supplies(rules, def, good) {
             continue;
         }
@@ -11083,14 +11575,20 @@ fn monthly_level_value(
             .iter()
             .position(|item| item.id == *good)
             .ok_or_else(|| missing_data(format!("goods.{good}"), "missing good"))?;
-        let price = *prices
-            .get(idx)
-            .ok_or_else(|| missing_data("wages.prices".into(), "missing price"))?;
-        let suitability = method_suitability_pm(rules, def, method, good, ground);
-        let (q, reference) = if method.resource == "usable_land" {
-            (quality, rules.fertility_reference_pm)
+        let (suitability, q, reference) = if fixed {
+            (1000, 1, 1)
+        } else if method.resource == "usable_land" {
+            (
+                method_suitability_pm(rules, def, method, good, ground),
+                quality,
+                rules.fertility_reference_pm,
+            )
         } else {
-            (1, 1)
+            (
+                method_suitability_pm(rules, def, method, good, ground),
+                1,
+                1,
+            )
         };
         if reference == 0 {
             return Err(missing_data(
@@ -11098,34 +11596,39 @@ fn monthly_level_value(
                 "zero denominator",
             ));
         }
-        let (season, divisor) = if method.grows {
-            (1_u128, 12_u128)
-        } else {
-            let key = if ["oats", "barley", "peas_beans"].contains(&good.as_str()) {
-                "grain"
-            } else {
-                good.as_str()
-            };
-            let season = rules
-                .seasons
-                .get(key)
-                .ok_or_else(|| missing_data(format!("seasons.{key}"), "missing season"))?;
-            (u128::from(season[usize::from(month - 1)]), 1000)
+        let (season, divisor) = match span {
+            Span::Year => (1_u128, 1_u128),
+            Span::Month(_) if method.grows && !fixed => (1, 12),
+            Span::Month(month) => {
+                let key = if ["oats", "barley", "peas_beans"].contains(&good.as_str()) {
+                    "grain"
+                } else {
+                    good.as_str()
+                };
+                let season = rules
+                    .seasons
+                    .get(key)
+                    .ok_or_else(|| missing_data(format!("seasons.{key}"), "missing season"))?;
+                (u128::from(season[usize::from(month - 1)]), 1000)
+            }
         };
-        let (annual_numerator, annual_denominator) =
-            super::water::annual_mean(&method.id, good, *annual, waters);
-        sum = sum.add(&amount(
+        let (annual_numerator, annual_denominator) = if fixed {
+            (u128::from(*annual), 1)
+        } else {
+            super::water::annual_mean(&method.id, good, *annual, waters)
+        };
+        units[idx] = units[idx].add(&amount(
             &[
                 annual_numerator,
                 u128::from(suitability),
                 u128::from(q),
                 season,
-                u128::from(price),
             ],
             &[1000, u128::from(reference), divisor, annual_denominator],
         ));
     }
-    Ok(sum)
+    add_weight_byproducts(rules, method, &mut units)?;
+    Ok(units)
 }
 
 #[expect(
@@ -11533,7 +12036,7 @@ fn ranked_jobs(
     Ok(ranked.into_iter().map(|(_, _, id, _)| id).collect())
 }
 
-fn rescale_carries_between(
+pub(super) fn rescale_carries_between(
     rules: &Rules,
     building: &mut BuildingState,
     definition: &BuildingType,
@@ -12439,7 +12942,12 @@ pub(super) fn monthly_pause_seeded(
         let last_paused =
             !building.level_records.is_empty() && decisions.iter().all(|paused| *paused);
         let building = &mut place.buildings[building_index];
-        if last_paused && building.kind == "farm" && building.paused_owners.is_empty() {
+        // A workshop nobody was hired to keeps its opening owner through the pause: that is its one ownership state (CK-495).
+        if last_paused
+            && super::is_farm_like(&building.kind)
+            && building.paused_owners.is_empty()
+            && building.opening_owner.is_none()
+        {
             building.paused_owners = owners
                 .iter()
                 .enumerate()
@@ -12866,10 +13374,6 @@ pub(super) fn business_value(
     )
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "The valuation combines projected production and held assets"
-)]
 pub(super) fn business_value_at(
     rules: &Rules,
     place: &PlaceState,
@@ -12926,49 +13430,18 @@ pub(super) fn business_value_at(
         } else {
             total = total.add(&yearly);
         }
-        for (good, annual) in &method.annual_output {
-            if herd_supplies(rules, def, good) {
-                continue;
-            }
-            if !method.jobs.iter().any(|job| {
-                job.places > 0
-                    && method
-                        .made_by
-                        .get(good)
-                        .map_or(!job.manager, |id| *id == job.id)
-            }) {
-                continue;
-            }
-            let item = rules
-                .goods
-                .iter()
-                .find(|item| item.id == *good)
-                .ok_or_else(|| missing_data(format!("goods.{good}"), "missing good"))?;
-            let suitability =
-                method_suitability_pm(rules, def, method, good, record.ground.as_deref());
-            let (q, reference) = if method.resource == "usable_land" {
-                (quality, rules.fertility_reference_pm)
-            } else {
-                (1, 1)
-            };
-            if reference == 0 {
-                return Err(missing_data(
-                    "fertility_reference_pm".into(),
-                    "zero denominator",
-                ));
-            }
-            let (annual_numerator, annual_denominator) =
-                super::water::annual_mean(&method.id, good, *annual, &place.waters);
-            total = total.add(&amount(
-                &[
-                    annual_numerator,
-                    u128::from(suitability),
-                    u128::from(q),
-                    u128::from(item.base_price),
-                    1000,
-                ],
-                &[1000, u128::from(reference), annual_denominator],
-            ));
+        let units = method_units(
+            rules,
+            def,
+            method,
+            record.ground.as_deref(),
+            quality,
+            &place.waters,
+            Span::Year,
+        )?;
+        for (quantity, good) in units.iter().zip(&rules.goods) {
+            total =
+                total.add(&quantity.mul(&Fraction::integer(u128::from(good.base_price) * 1000)));
         }
     }
     let products = herd_output(
