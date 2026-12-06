@@ -1979,7 +1979,7 @@ fodder), so they are made, stored to their room and the rest overflows by the ex
   at base prices (8 for a thousand units, peat 8.57, hardwood 10), and keeps its small reserve through the pops' demand for fuel.
 - **The wright's workshop** (`wright`, footprint 100 m² a level, no land, housing or herds): one method, `hewing`, 5 units a level, 4
   `wrights` a level (peasants and labourers, men first, women at most a tenth), 2.5 loads of `hardwood` into 1 beam and 2.5 faggots (the
-  chips) for 0.4 work-days a beam: a level of four wrights makes 300 beams and 750 faggots in a month of thirty days from 750 loads. Its
+  chips) for 0.4 work-days a beam: a level of four wrights makes 240 beams and 600 faggots in a month of 24 working days from 600 loads. Its
   input is the good `hardwood` until CK-497 gives recipes class inputs, when it takes `roundwood`.
 - **Ownership:** the wright is a farm-like kind (owner resolution by employed workers, the pause writer, the saved-owner validator, the
   storage capacity). An authored workshop nobody was hired to at the opening saves an **opening owner**, the place's largest peasant pop (a
@@ -1993,7 +1993,7 @@ fodder), so they are made, stored to their room and the rest overflows by the ex
   staffing and season, straw from the grain's value), at each reader's own horizon, staffing and price snapshot; they count only what the place
   wants, as any good. A method that names who makes its goods (`made_by`) names who makes its brushwood too, so a fishery nobody works makes
   none while a farming level beside it does.
-- **What moved:** the opening digests, the recorded daily traces of the levels witness (every digest of 731 lines: each level record gains its carries) and of the herd pause witness (101 of 731 lines
+- **What moved:** the opening digests, the recorded daily traces of the levels witness (every digest of 731 lines: each level record gains its carries) and of the herd pause witness (609 of 731 lines
   from the wages paid out of the added by-product values), the fixture look trace (47 of 200 lines, only the vectors' length; no look
   decision changed) and the seed-768 economy digests.
 
