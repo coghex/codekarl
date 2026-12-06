@@ -182,11 +182,13 @@ pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=
 building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 
 [places.armagh]
+storage = [{kind="barn", levels=2, owner_type="noble", method="timber_wattle"}, {kind="barn", levels=4, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=5, owner_type="peasant", method="timber_wattle"}, {kind="granary", levels=1, owner_type="religious", method="raised_timber"}]
 culture="airgialla"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.clonmacnoise]
+storage = [{kind="barn", levels=4, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=5, owner_type="peasant", method="timber_wattle"}]
 culture="mide_brega"
 religion="christianity"
 clergy_culture="mide_brega"
@@ -194,61 +196,73 @@ clergy_religion="christianity"
 peasant_cultures_pm={ connachta=500, mide_brega=500 }
 
 [places.kildare]
+storage = [{kind="barn", levels=4, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=5, owner_type="peasant", method="timber_wattle"}, {kind="granary", levels=1, owner_type="religious", method="raised_timber"}]
 culture="laigin"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.glendalough]
+storage = [{kind="barn", levels=2, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=3, owner_type="peasant", method="timber_wattle"}]
 culture="laigin"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.bangor]
+storage = [{kind="barn", levels=2, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=3, owner_type="peasant", method="timber_wattle"}]
 culture="ulaid"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.durrow]
+storage = [{kind="barn", levels=2, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=3, owner_type="peasant", method="timber_wattle"}]
 culture="mide_brega"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.clonard]
+storage = [{kind="barn", levels=2, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=3, owner_type="peasant", method="timber_wattle"}]
 culture="mide_brega"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.lismore]
+storage = [{kind="barn", levels=2, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=3, owner_type="peasant", method="timber_wattle"}]
 culture="mumu"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.clonfert]
+storage = [{kind="barn", levels=2, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=3, owner_type="peasant", method="timber_wattle"}]
 culture="connachta"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.iniscealtra]
+storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="mumu"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.emly]
+storage = [{kind="barn", levels=2, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=3, owner_type="peasant", method="timber_wattle"}]
 culture="mumu"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.cork]
+storage = [{kind="barn", levels=2, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=3, owner_type="peasant", method="timber_wattle"}]
 culture="mumu"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.movilla]
+storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="ulaid"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.derry]
+storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="northern_ui_neill"
 religion="christianity"
 clergy_religion="christianity"
@@ -272,56 +286,67 @@ labourers=10
 levels=[0, 2, 1]
 
 [places.monasterboice]
+storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="mide_brega"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.finglas]
+storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="mide_brega"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.lusk]
+storage = [{kind="barn", levels=2, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=3, owner_type="peasant", method="timber_wattle"}]
 culture="mide_brega"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.swords]
+storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="mide_brega"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.terryglass]
+storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="mumu"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.birr]
+storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="mumu"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.seirkieran]
+storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="mumu"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.roscrea]
+storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="mumu"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.lorrha]
+storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="mumu"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.mungret]
+storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="mumu"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.ardfert]
+storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="mumu"
 religion="christianity"
 clergy_religion="christianity"
@@ -334,16 +359,19 @@ peasants=0
 levels=[0, 2, 1]
 
 [places.cloyne]
+storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="mumu"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.ardmore]
+storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="mumu"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.ferns]
+storage = [{kind="barn", levels=4, owner_type="noble", method="timber_wattle"}, {kind="barn", levels=2, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=3, owner_type="peasant", method="timber_wattle"}]
 culture="laigin"
 religion="christianity"
 clergy_religion="christianity"
@@ -354,36 +382,43 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.aghaboe]
+storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="mumu"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.old_leighlin]
+storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="laigin"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.clonenagh]
+storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="laigin"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.slane]
+storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="mide_brega"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.duleek]
+storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="mide_brega"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.trim]
+storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="mide_brega"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.louth]
+storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="airgialla"
 religion="christianity"
 clergy_religion="christianity"
@@ -394,21 +429,25 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.dunleer]
+storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="mide_brega"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.fore]
+storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="mide_brega"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.clones]
+storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="airgialla"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.devenish]
+storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="airgialla"
 religion="christianity"
 clergy_religion="christianity"
@@ -419,11 +458,13 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.raphoe]
+storage = [{kind="barn", levels=2, owner_type="noble", method="timber_wattle"}]
 culture="northern_ui_neill"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.fahan]
+storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="northern_ui_neill"
 religion="christianity"
 clergy_religion="christianity"
@@ -434,6 +475,7 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.drumcliff]
+storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="northern_ui_neill"
 religion="christianity"
 clergy_religion="christianity"
@@ -445,6 +487,7 @@ clergy_religion="christianity"
 pagan_share_pm=150
 
 [places.mayo]
+storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="connachta"
 religion="christianity"
 clergy_culture="northumbrian"
@@ -466,6 +509,7 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.killeany]
+storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="connachta"
 religion="christianity"
 clergy_religion="christianity"
@@ -482,6 +526,7 @@ clergy_religion="christianity"
 pagan_share_pm=100
 
 [places.roscommon]
+storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="connachta"
 religion="christianity"
 clergy_religion="christianity"
@@ -492,21 +537,25 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.ardagh]
+storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="mide_brega"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.scattery]
+storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="mumu"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.nendrum]
+storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="ulaid"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.connor]
+storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="cruthin"
 religion="christianity"
 clergy_religion="christianity"
@@ -527,16 +576,19 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.clondalkin]
+storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="laigin"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.rahan]
+storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="mide_brega"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.killeigh]
+storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="laigin"
 religion="christianity"
 clergy_religion="christianity"
@@ -568,36 +620,43 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.tara]
+storage = [{kind="barn", levels=5, owner_type="peasant", method="timber_wattle"}]
 culture="mide_brega"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.cashel]
+storage = [{kind="barn", levels=8, owner_type="noble", method="drystone"}, {kind="barn", levels=5, owner_type="peasant", method="drystone"}, {kind="granary", levels=1, owner_type="noble", method="raised_timber"}]
 culture="mumu"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.rathcroghan]
+storage = [{kind="barn", levels=8, owner_type="noble", method="timber_wattle"}, {kind="barn", levels=5, owner_type="peasant", method="timber_wattle"}, {kind="granary", levels=1, owner_type="noble", method="raised_timber"}]
 culture="connachta"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.ailech]
+storage = [{kind="barn", levels=8, owner_type="noble", method="drystone"}, {kind="barn", levels=5, owner_type="peasant", method="drystone"}, {kind="granary", levels=2, owner_type="noble", method="raised_timber"}]
 culture="northern_ui_neill"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.naas]
+storage = [{kind="barn", levels=4, owner_type="noble", method="timber_wattle"}]
 culture="laigin"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.downpatrick]
+storage = [{kind="barn", levels=4, owner_type="noble", method="timber_wattle"}, {kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}, {kind="granary", levels=1, owner_type="noble", method="raised_timber"}]
 culture="ulaid"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.clogher]
+storage = [{kind="barn", levels=4, owner_type="noble", method="timber_wattle"}, {kind="barn", levels=3, owner_type="peasant", method="timber_wattle"}]
 culture="airgialla"
 religion="christianity"
 clergy_religion="christianity"
@@ -606,108 +665,129 @@ labourers=10
 levels=[30, 1, 2]
 
 [places.uisneach]
+storage = [{kind="barn", levels=4, owner_type="noble", method="timber_wattle"}, {kind="barn", levels=3, owner_type="peasant", method="timber_wattle"}]
 culture="mide_brega"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.knowth]
+storage = [{kind="barn", levels=4, owner_type="noble", method="timber_wattle"}]
 culture="mide_brega"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.lyons_hill]
+storage = [{kind="barn", levels=4, owner_type="noble", method="timber_wattle"}, {kind="barn", levels=3, owner_type="peasant", method="timber_wattle"}, {kind="granary", levels=1, owner_type="noble", method="raised_timber"}]
 culture="laigin"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.rathangan]
+storage = [{kind="barn", levels=4, owner_type="noble", method="timber_wattle"}]
 culture="laigin"
 religion="christianity"
 clergy_religion="christianity"
 
 
 [places.knockainey]
+storage = [{kind="barn", levels=4, owner_type="noble", method="timber_wattle"}, {kind="barn", levels=3, owner_type="peasant", method="timber_wattle"}]
 culture="mumu"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.bruree]
+storage = [{kind="barn", levels=4, owner_type="noble", method="timber_wattle"}]
 culture="mumu"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.rathmore]
+storage = [{kind="barn", levels=4, owner_type="noble", method="timber_wattle"}]
 culture="cruthin"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.dunseverick]
+storage = [{kind="barn", levels=2, owner_type="noble", method="drystone"}]
 culture="ulaid"
 religion="christianity"
 clergy_religion="christianity"
 
 
 [places.carraig_aille]
+storage = [{kind="barn", levels=2, owner_type="noble", method="drystone"}, {kind="barn", levels=3, owner_type="peasant", method="drystone"}]
 culture="mumu"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.lagore]
+storage = [{kind="barn", levels=4, owner_type="noble", method="timber_wattle"}]
 culture="mide_brega"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.moynagh]
+storage = [{kind="barn", levels=2, owner_type="noble", method="timber_wattle"}]
 culture="mide_brega"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.croaghan_hill]
+storage = [{kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="northern_ui_neill"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.gowran]
+storage = [{kind="barn", levels=4, owner_type="noble", method="timber_wattle"}]
 culture="mumu"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.mullaghmast]
+storage = [{kind="barn", levels=4, owner_type="noble", method="timber_wattle"}]
 culture="laigin"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.locha_lein]
+storage = [{kind="barn", levels=4, owner_type="noble", method="timber_wattle"}]
 culture="mumu"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.ui_maine_seat]
+storage = [{kind="barn", levels=4, owner_type="noble", method="timber_wattle"}]
 culture="connachta"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.tailtiu]
+storage = [{kind="barn", levels=3, owner_type="peasant", method="timber_wattle"}]
 culture="mide_brega"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.tir_amalgaid]
+storage = [{kind="barn", levels=4, owner_type="noble", method="timber_wattle"}]
 culture="connachta"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.corco_modruad]
+storage = [{kind="barn", levels=2, owner_type="noble", method="timber_wattle"}]
 culture="connachta"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.ui_echach_seat]
+storage = [{kind="barn", levels=2, owner_type="noble", method="timber_wattle"}]
 culture="cruthin"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.aidne_seat]
+storage = [{kind="barn", levels=2, owner_type="noble", method="timber_wattle"}]
 culture="connachta"
 religion="christianity"
 clergy_religion="christianity"
@@ -718,11 +798,13 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.inchcleraun]
+storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="mide_brega"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.rechru]
+storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="mide_brega"
 religion="christianity"
 clergy_religion="christianity"
@@ -753,6 +835,7 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.tethbae_seat]
+storage = [{kind="barn", levels=2, owner_type="noble", method="timber_wattle"}]
 culture="mide_brega"
 religion="christianity"
 clergy_religion="christianity"
@@ -804,26 +887,31 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.cairpre_seat]
+storage = [{kind="barn", levels=2, owner_type="noble", method="timber_wattle"}]
 culture="northern_ui_neill"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.granard]
+storage = [{kind="barn", levels=2, owner_type="noble", method="timber_wattle"}]
 culture="mide_brega"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.loegaire_seat]
+storage = [{kind="barn", levels=2, owner_type="noble", method="timber_wattle"}]
 culture="mide_brega"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.uliathain_seat]
+storage = [{kind="barn", levels=2, owner_type="noble", method="timber_wattle"}]
 culture="mumu"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.ciarraige_seat]
+storage = [{kind="barn", levels=2, owner_type="noble", method="timber_wattle"}]
 culture="mumu"
 religion="christianity"
 clergy_religion="christianity"

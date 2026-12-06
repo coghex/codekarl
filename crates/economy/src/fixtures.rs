@@ -532,6 +532,7 @@ pub fn fishery(rules: &Rules, place: &mut PlaceState) {
         }
     }
     place.buildings.push(BuildingState {
+        storage: None,
         paused_owners: BTreeMap::new(),
         heir: None,
         abandoned: false,

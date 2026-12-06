@@ -353,6 +353,46 @@ tip("pop_mood", pop, 80, 49)
 }
 
 #[test]
+fn storage_tooltip_shows_method_owner_limit_and_goods() {
+    let mut rig = rig(&[r"local b = VIEWS[1].cards.buildings[1]
+b.storage_method = 'raised_timber'; b.storage_owner_type = 'noble'
+b.storage_receipt_limit_ml = 125000000; b.storage_owners = {{pop = 1, share_pm = 750}, {pop = 2, share_pm = 250}}
+b.store_used_l = 20000; b.store_capacity_l = 250000
+b.stock = {{good = 'oats', amount = 20, charged_ml = 700000, outside = false}}
+time(1, 1); select_place('cards', 'Cards'); tabs_by_title.Cards:select('buildings', true)
+local P = require('lib.ui').P
+local width = card_object.width // P
+local pw, sw = font.layout('positions').width, font.layout('storage').width
+local count_width = font.layout('80/88').width
+local room = width - (5 + pw + 4 + 4 + count_width + 12 + sw + 4 + 6)
+local pb = room >= 34 and 24 or math.floor(room / 2)
+local x = 5 + pw + 4 + pb + 4 + count_width + 12 + sw + 4
+local content, part = card_object.items[1].tooltip(x + 1, 31)
+note('storage part=' .. tostring(part))
+for _, line in ipairs(content) do
+  local chunks = {}; for _, span in ipairs(line) do chunks[#chunks + 1] = type(span) == 'table' and span.text or tostring(span) end
+  note('storage ' .. table.concat(chunks))
+end"]);
+    rig.opened();
+    let captured = notes(&rig);
+    for expected in [
+        "storage part=store_bar",
+        "storage used 20.00 / 250.00 m³",
+        "storage keepers admit up to 125.00 m³",
+        "storage method raised timber",
+        "storage owner type noble",
+        "storage pop 1 · 75.0%",
+        "storage pop 2 · 25.0%",
+        "storage oats 20",
+    ] {
+        assert!(
+            captured.iter().any(|line| line == expected),
+            "missing {expected}: {captured:?}"
+        );
+    }
+}
+
+#[test]
 fn building_card_fields_route_to_their_shared_tooltips() {
     let mut rig = rig(&[r#"VIEWS[1].cards.buildings[1].herds = {
   {species = "cattle", head = 27, maximum = 36},

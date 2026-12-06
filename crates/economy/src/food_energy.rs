@@ -1761,7 +1761,7 @@ fn draw_kcal_in_place(
             crate::debit_storehouse(&mut next.buildings[index], Some(pop), good, moved).ok()?;
         }
     }
-    for index in 0..next.buildings.len() {
+    for index in crate::needs_draw_order(&next.buildings) {
         if next.buildings[index].storehouse_accounts.is_some() || *owners.get(index)?.get(pop)? == 0
         {
             continue;

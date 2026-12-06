@@ -10,8 +10,9 @@ use crate::expedition::Expedition;
 use crate::{
     DataError, EconomyState, PlaceState, Rules, building_good_cap, building_market_holding,
     building_market_sells, fuel, herd_wants, live_species, missing_data, mul_div_floor,
-    pop_market_holding, pop_store_limits, pop_target_from_food, receive_building, receive_pop,
-    resolve_owner_shares, room_by_cap_and_volume, store_capacity_ml, trade, volume_used,
+    pop_market_holding, pop_store_limits, pop_target_from_food, receipt_capacity_ml,
+    receive_building, receive_pop, resolve_owner_shares, room_by_cap_and_volume, trade,
+    volume_used,
 };
 
 /// Every owner pop's remaining want of each building's herds below standard, `[building][pop][species]` (CK-430): fixed when the
@@ -1906,7 +1907,7 @@ impl Exchange<'_> {
             &building.stock,
             good_index,
             building_good_cap(self.rules, building, good_index)?,
-            store_capacity_ml(self.rules, building)?,
+            receipt_capacity_ml(self.rules, building)?,
             None,
             u64::MAX,
         )?;

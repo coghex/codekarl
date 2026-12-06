@@ -853,6 +853,7 @@ pub fn next_hire(
         pass: input.pass,
     };
     let special = place.buildings[input.building].kind == "storehouse"
+        || place.buildings[input.building].storage.is_some()
         || (!input.job.pop_types.is_empty()
             && input.job.pop_types.iter().all(|kind| kind == "clergy"));
     let quitters = if special {
@@ -1375,6 +1376,9 @@ fn run_turn_inner(
         let storehouse = next.places[input.destination_place].buildings[input.destination_building]
             .kind
             == "storehouse";
+        let storage = next.places[input.destination_place].buildings[input.destination_building]
+            .storage
+            .is_some();
         let religious = !input.job.pop_types.is_empty()
             && input.job.pop_types.iter().all(|kind| kind == "clergy");
         let mut owns = vec![false; next.places[input.destination_place].pops.len()];
@@ -1388,6 +1392,11 @@ fn run_turn_inner(
                     *flag |= share > 0;
                 }
             }
+        } else if storage {
+            owns = crate::storage_keeper_pool(
+                &mut next.places[input.destination_place],
+                input.destination_building,
+            )?;
         }
         let place = &next.places[input.destination_place];
         let eligible = place
@@ -1395,7 +1404,7 @@ fn run_turn_inner(
             .iter()
             .enumerate()
             .map(|(index, pop)| {
-                if storehouse {
+                if storehouse || storage {
                     return Ok(owns[index]);
                 }
                 if !input.job.pop_types.is_empty() && !input.job.pop_types.contains(&pop.kind) {
@@ -1508,7 +1517,7 @@ fn place_jobs(rules: &Rules, place: &PlaceState) -> Result<Vec<PlaceJob>, DataEr
             .into_iter()
             .enumerate()
         {
-            let special = if state.kind == "storehouse" {
+            let special = if state.kind == "storehouse" || state.storage.is_some() {
                 2
             } else {
                 u8::from(
@@ -1737,8 +1746,15 @@ pub fn fill_places(
                     n.checked_add(entry.jobs.get(&row.pool.job.id).copied().unwrap_or(0))
                 })
                 .ok_or_else(fail)?;
-            let budget =
-                crate::hiring_cap(row.pool.places.saturating_sub(occupied), rules.hire_pm)?;
+            let open = row.pool.places.saturating_sub(occupied);
+            let budget = if next.places[destination].buildings[row.building]
+                .storage
+                .is_some()
+            {
+                open
+            } else {
+                crate::hiring_cap(open, rules.hire_pm)?
+            };
             let degree_hours = input
                 .degree_hours
                 .get(&next.places[destination].id)

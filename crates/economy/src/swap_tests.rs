@@ -62,6 +62,7 @@ pub(crate) fn building_state(rules: &Rules, kind: &str, levels: u32, pops: usize
         .methods
         .len();
     BuildingState {
+        storage: None,
         hire_carries: BTreeMap::new(),
         records_version: 0,
         planned_move: None,

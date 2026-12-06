@@ -1,6 +1,33 @@
 use super::*;
 
 #[test]
+fn storage_keeper_limit_renders_a_tick_on_the_capacity_bar() {
+    let make = |limit: &str| {
+        let first = format!(
+            r"local b = VIEWS[1].cards.buildings[1]
+b.storage_method = 'raised_timber'; b.storage_owner_type = 'noble'
+b.store_used_l = 20000; b.store_capacity_l = 250000
+{limit}
+time(1, 1) select_place('cards', 'Cards')"
+        );
+        let mut rig = rig_at(&[&first, "announce_tabs()"], 1280, 800, 2);
+        rig.opened();
+        rig.opened();
+        click_tab_at(&mut rig, "pops", (1280, 800));
+        click_tab_at(&mut rig, "buildings", (1280, 800));
+        notes(&rig)
+    };
+    let baseline = make("");
+    let limited = make("VIEWS[1].cards.buildings[1].storage_receipt_limit_ml = 125000000");
+    assert!(
+        limited.iter().any(|line| line.starts_with("cardquad ")
+            && line.ends_with(" 2 10 #9a927e")
+            && !baseline.contains(line)),
+        "a half-capacity keeper limit adds a visible tick: {limited:?}"
+    );
+}
+
+#[test]
 fn herd_counts_use_full_colour_icons_on_cards() {
     let mut rig = rig(&[
         "time(1, 1) select_place('cards', 'Cards'); tabs_by_title.Cards:select('buildings', true)",

@@ -771,6 +771,55 @@ fn shipped_sheep_buildings_place_shearers_or_report_the_shortfall() {
 }
 
 #[test]
+fn shipped_opening_places_authored_storage_with_empty_stock_and_keepers() {
+    let directory = assets().join("scenarios/ireland-768");
+    let scenario = ck_map::load_scenario(&directory).unwrap();
+    let starts = ck_economy::ScenarioEconomy::load(directory.join("economy.toml")).unwrap();
+    let (economy, _) = starting_economy(&assets(), &directory, &scenario).unwrap();
+    let mut rows = 0;
+    let mut staffed = 0;
+    for place in &economy.places {
+        let authored = starts
+            .places
+            .get(&place.id)
+            .map_or(&[][..], |entry| entry.storage.as_slice());
+        let placed = place
+            .buildings
+            .iter()
+            .filter(|building| building.storage.is_some())
+            .collect::<Vec<_>>();
+        assert_eq!(placed.len(), authored.len(), "{}", place.id);
+        for (building, row) in placed.iter().zip(authored) {
+            let identity = building.storage.as_ref().unwrap();
+            assert_eq!(
+                (
+                    &building.kind,
+                    building.levels,
+                    &identity.owner_type,
+                    &identity.method
+                ),
+                (&row.kind, row.levels, &row.owner_type, &row.method),
+                "{}",
+                place.id
+            );
+            assert!(
+                building.stock.iter().all(|amount| *amount == 0),
+                "{}",
+                place.id
+            );
+            staffed += building
+                .employment
+                .iter()
+                .map(|entry| entry.jobs.get("keepers").copied().unwrap_or(0))
+                .sum::<u64>();
+            rows += 1;
+        }
+    }
+    assert_eq!(rows, 160);
+    assert!(staffed > 0);
+}
+
+#[test]
 fn shipped_start_keeps_a_mature_record_for_every_level_and_they_add_up() {
     let directory = assets().join("scenarios/ireland-768");
     let scenario = ck_map::load_scenario(&directory).unwrap();
@@ -2898,7 +2947,7 @@ fn ck467_accepted_seed_768_reference() {
                 0x096b_6778_eea1_3be3,
                 2_109_934,
                 0x0545_8b69_31e6_73b1,
-                0xc2e0_db71_fc93_b2cf,
+                0xa00d_bed6_9ac8_aa2c,
             )
         } else {
             (
@@ -2906,7 +2955,7 @@ fn ck467_accepted_seed_768_reference() {
                 0x096b_6778_eea1_3be3,
                 2_110_198,
                 0xf4e6_df8b_30c0_abfa,
-                0x2cc5_7f04_4024_a0e3,
+                0xa2fc_e55e_fc24_3f11,
             )
         };
         actuals.push((
