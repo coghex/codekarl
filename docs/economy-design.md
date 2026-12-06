@@ -1969,7 +1969,7 @@ fodder), so they are made, stored to their room and the rest overflows by the ex
   gains the class `roundwood` (hardwood now, softwood later, never brushwood). Every culture knows all three. A good may now be of a class
   it supplies none of (an authored supply of nothing), and a building may house nobody.
 - **Straw** is made at 1.5 times the weight of the grain, at the grain's payday, from the **exact** grain yield of that harvest before it
-  is rounded to whole bushels: the same staffing, land, suitability, fertility and maturity as the grain, with a carry of its own on each level (saved on the level's record in a fixed unit of a thousand-million-millionth of a truss, which no staffing, pause or resume rescales: two levels that each yield one bushel of oats make 0.87 of a truss each, not a truss and 0.74 together). A mixed
+  is rounded to whole bushels: the same staffing, land, suitability, fertility and maturity as the grain, with a carry of its own on each level (saved on the level's record as an exact fraction, which no staffing, pause or resume rounds or rescales: two levels that each yield one bushel of oats make 0.87 of a truss each, not a truss and 0.74 together). A mixed
   harvest adds the exact kilograms of its oats and barley, so 10.4 bushels of oats and 2.6 of barley make (10.4 × 14.5 + 2.6 × 21.8) × 1.5 =
   311.22 kg, 12.4488 trusses: 12 made and 0.4488 carried. No field hands, no grain and no straw. A method says it in data
   (`weight_byproducts = [{ good, from, ratio_pm }]`); CK-519's daily production converts it later.
@@ -1979,7 +1979,7 @@ fodder), so they are made, stored to their room and the rest overflows by the ex
   at base prices (8 for a thousand units, peat 8.57, hardwood 10), and keeps its small reserve through the pops' demand for fuel.
 - **The wright's workshop** (`wright`, footprint 100 m² a level, no land, housing or herds): one method, `hewing`, 5 units a level, 4
   `wrights` a level (peasants and labourers, men first, women at most a tenth), 2.5 loads of `hardwood` into 1 beam and 2.5 faggots (the
-  chips) for 0.4 work-days a beam: a level of four wrights makes 240 beams and 600 faggots in a month of 24 working days from 600 loads. Its
+  chips) for 0.4 work-days a beam: a level of four wrights makes 300 beams and 750 faggots in a month of thirty days from 750 loads, with its upkeep tools stocked beside the loads; one short of its tools makes four fifths of that (CK-454's shortage factor), 240 beams and 600 faggots. Its
   input is the good `hardwood` until CK-497 gives recipes class inputs, when it takes `roundwood`.
 - **Ownership:** the wright is a farm-like kind (owner resolution by employed workers, the pause writer, the saved-owner validator, the
   storage capacity). An authored workshop nobody was hired to at the opening saves an **opening owner**, the place's largest peasant pop (a
