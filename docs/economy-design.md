@@ -1969,7 +1969,7 @@ fodder), so they are made, stored to their room and the rest overflows by the ex
   gains the class `roundwood` (hardwood now, softwood later, never brushwood). Every culture knows all three. A good may now be of a class
   it supplies none of (an authored supply of nothing), and a building may house nobody.
 - **Straw** is made at 1.5 times the weight of the grain, at the grain's payday, from the **exact** grain yield of that harvest before it
-  is rounded to whole bushels: the same staffing, land, suitability, fertility and maturity as the grain, with a carry of its own. A mixed
+  is rounded to whole bushels: the same staffing, land, suitability, fertility and maturity as the grain, with a carry of its own on each level (saved on the level's record: two levels that each yield one bushel of oats make 0.87 of a truss each, not a truss and 0.74 together). A mixed
   harvest adds the exact kilograms of its oats and barley, so 10.4 bushels of oats and 2.6 of barley make (10.4 × 14.5 + 2.6 × 21.8) × 1.5 =
   311.22 kg, 12.4488 trusses: 12 made and 0.4488 carried. No field hands, no grain and no straw. A method says it in data
   (`weight_byproducts = [{ good, from, ratio_pm }]`); CK-519's daily production converts it later.
@@ -1989,7 +1989,11 @@ fodder), so they are made, stored to their room and the rest overflows by the ex
 - **The 768 placement** is ordinary scenario data (`[places.<id>] wright_levels`), written once by the rule: a workshop where the radius
   holds at least four forest cells, of two levels at a settlement of size 3 or more or a size-4 monastery and of one elsewhere (69 places,
   four of them of two levels).
-- **What moved:** the opening digests, the recorded daily traces of the levels witnesses and of the herd pause witness (101 of 731 lines
+- **Decisions and staffing:** the look, the offers and the pause value a method's by-products with its output (brushwood at the method's own
+  staffing and season, straw from the grain's value), at each reader's own horizon, staffing and price snapshot; they count only what the place
+  wants, as any good. A method that names who makes its goods (`made_by`) names who makes its brushwood too, so a fishery nobody works makes
+  none while a farming level beside it does.
+- **What moved:** the opening digests, the recorded daily traces of the levels witness (every digest of 731 lines: each level record gains its carries) and of the herd pause witness (101 of 731 lines
   from the wages paid out of the added by-product values), the fixture look trace (47 of 200 lines, only the vectors' length; no look
   decision changed) and the seed-768 economy digests.
 
