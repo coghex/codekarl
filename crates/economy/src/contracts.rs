@@ -2933,6 +2933,10 @@ impl PlaceAssetStage {
 
     /// Receive into personal stock, eligible owned buildings and owned storehouse accounts, then optionally overflow.
     /// Call on a cloned place with `overflow` false to check a potential initial payment can fit in full.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The atomic receipt and its final landing attribution share one transaction."
+    )]
     pub fn receive_good(
         &self,
         rules: &crate::Rules,
@@ -2965,6 +2969,19 @@ impl PlaceAssetStage {
             (0..next.pops.len())
                 .map(|slot| held_for_pop(&next, slot))
                 .collect::<Option<Vec<_>>>()?
+        } else {
+            Vec::new()
+        };
+        let shared_before = if record_food {
+            next.buildings
+                .iter()
+                .map(|building| {
+                    building
+                        .storehouse_accounts
+                        .as_ref()
+                        .map_or(building.stock[good], |accounts| accounts.communal[good])
+                })
+                .collect::<Vec<_>>()
         } else {
             Vec::new()
         };
@@ -3026,6 +3043,23 @@ impl PlaceAssetStage {
             .ok()?;
         }
         if record_food {
+            for (index, previous) in shared_before.into_iter().enumerate() {
+                let building = &next.buildings[index];
+                let now = building
+                    .storehouse_accounts
+                    .as_ref()
+                    .map_or(building.stock[good], |accounts| accounts.communal[good]);
+                let received = now.checked_sub(previous)?;
+                crate::record_shared_food_receipt(
+                    rules,
+                    &mut next.pops,
+                    &mut next.buildings,
+                    index,
+                    good,
+                    received,
+                )
+                .ok()?;
+            }
             for (slot, previous) in before.into_iter().enumerate() {
                 let received = held_for_pop(&next, slot)?.checked_sub(previous)?;
                 crate::record_food_receipt(rules, &mut next.pops[slot], good, received).ok()?;
@@ -3451,6 +3485,13 @@ pub fn pay_keeper_wages(
             *stock = stock
                 .checked_sub(amount)
                 .ok_or("keeper wage stock underflow")?;
+            crate::record_food_payment(
+                rules,
+                &mut world.state.places[place_index].pops[pop_index],
+                good,
+                amount,
+            )
+            .map_err(|_| "keeper wage food history overflow")?;
             world.receive_good_payment(creditor, good, amount)?;
         }
         let pair = totals.entry((debtor, creditor)).or_default();
@@ -3564,6 +3605,8 @@ pub fn pay_keeper_debts(
             *stock = stock
                 .checked_sub(amount)
                 .ok_or("keeper debt stock underflow")?;
+            crate::record_food_payment(rules, &mut place.pops[pop_index], good, amount)
+                .map_err(|_| "keeper debt food history overflow")?;
             held.push((creditor, good, amount));
         }
         let debt = book
@@ -3625,6 +3668,13 @@ impl SettlementHost for WorldAssets<'_> {
                         &self.locks[source],
                     )
                     .ok_or("contract good draw failed")?;
+                crate::record_food_payment(
+                    self.rules,
+                    &mut self.state.places[source].pops[pop],
+                    good,
+                    paid,
+                )
+                .map_err(|_| "contract food payment history overflow")?;
                 self.receive_good_payment(receiver, good, paid)?;
                 Ok(paid)
             }
@@ -4094,7 +4144,6 @@ fn estate_alms(
         {
             continue;
         }
-        let offered = remaining;
         remaining = crate::receive_pop(rules, &mut place.pops[index], good, remaining)
             .map_err(|_| "estate alms receipt failed")?;
         for building in &mut place.buildings {
@@ -4107,8 +4156,6 @@ fn estate_alms(
                         .map_err(|_| "estate alms account failed")?;
             }
         }
-        crate::record_food_receipt(rules, &mut place.pops[index], good, offered - remaining)
-            .map_err(|_| "estate food receipt failed")?;
     }
     Ok(remaining)
 }
@@ -5820,6 +5867,66 @@ mod tests {
     }
 
     #[test]
+    fn ck517_contract_payment_from_a_coowned_building_debits_only_the_payer() {
+        let rules = crate::fixtures::rules();
+        let oats = crate::fixtures::good(&rules, "oats");
+        let mut place = crate::fixtures::place(&rules, 3);
+        for (index, pop) in place.pops.iter_mut().enumerate() {
+            pop.id = u64::try_from(index + 1).unwrap();
+            pop.stock.fill(0);
+            pop.consumption.food_history = crate::food_energy::FoodHistory::default();
+            pop.consumption.food_out_history = crate::food_energy::FoodHistory::default();
+        }
+        place.pops[1].kind = "peasant".into();
+        let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
+        crate::swap_tests::own(&mut place, farm, 0, 1);
+        crate::swap_tests::own(&mut place, farm, 1, 1);
+        place.buildings[farm].stock[oats] = 12;
+        let shares = vec![vec![500, 500, 0]];
+        let held = |place: &crate::PlaceState, pop| {
+            crate::food_energy::held_kcal(&rules, place, pop, &shares).unwrap()
+        };
+        assert_eq!(
+            held(&place, 0),
+            num_rational::BigRational::from_integer(243_600.into())
+        );
+        assert_eq!(
+            held(&place, 1),
+            num_rational::BigRational::from_integer(243_600.into())
+        );
+        let state = crate::fixtures::world(vec![place]);
+        let book = ContractBook::default();
+        let mut assets = WorldAssets::new(&rules, &state, &book, 0).unwrap();
+        assert_eq!(
+            assets.transfer(1, 3, Resource::Good(u32::try_from(oats).unwrap()), 5),
+            Ok(5)
+        );
+        let place = &assets.state.places[0];
+        assert_eq!(place.buildings[farm].stock[oats], 7);
+        assert_eq!(
+            held(place, 0),
+            num_rational::BigRational::from_integer(142_100.into())
+        );
+        assert_eq!(
+            held(place, 1),
+            num_rational::BigRational::from_integer(142_100.into())
+        );
+        assert_eq!(
+            place.pops[0].consumption.food_out_history.expected_kcal(),
+            203_000
+        );
+        assert_eq!(place.pops[1].consumption.food_history.expected_kcal(), 0);
+        assert_eq!(
+            place.pops[1].consumption.food_out_history.expected_kcal(),
+            0
+        );
+        assert_eq!(
+            place.pops[2].consumption.food_history.expected_kcal(),
+            203_000
+        );
+    }
+
+    #[test]
     fn two_due_contracts_share_one_coowned_building_allowance() {
         let rules = crate::fixtures::rules();
         let oats = crate::fixtures::good(&rules, "oats");
@@ -5937,6 +6044,120 @@ mod tests {
                 place.buildings[house].stock[oats]
             ),
             (1, 9, 10)
+        );
+    }
+
+    #[test]
+    fn ck517_shared_barn_deposit_and_contract_receipt_follow_held_shares() {
+        let rules = crate::fixtures::rules();
+        let oats = crate::fixtures::good(&rules, "oats");
+        let mut place = crate::fixtures::place(&rules, 2);
+        for (index, pop) in place.pops.iter_mut().enumerate() {
+            pop.kind = "peasant".into();
+            pop.workers = if index == 0 { 75 } else { 25 };
+            pop.dependents = 0;
+            pop.stock.fill(0);
+            pop.consumption.pantry_kcal.fill(0);
+            pop.consumption.food_history = crate::food_energy::FoodHistory::default();
+            pop.consumption.food_out_history = crate::food_energy::FoodHistory::default();
+        }
+        place.pops[0].stock[oats] = 4;
+        let start = crate::StorageStart {
+            kind: "barn".into(),
+            levels: 1,
+            owner_type: "peasant".into(),
+            method: "timber_wattle".into(),
+        };
+        let mut barn = crate::opening_storage(&rules, &place.pops, &start, "test", 0).unwrap();
+        assert!(barn.employment[0].add_sex_job("keepers", crate::population::Sex::Man, 1));
+        barn.stock[oats] = 4;
+        place.buildings.push(barn);
+        for pop in &mut place.pops {
+            pop.employment.push(crate::Employment::default());
+        }
+        let shares = vec![vec![750, 250]];
+        let held = |place: &crate::PlaceState, pop| {
+            crate::food_energy::held_kcal(&rules, place, pop, &shares).unwrap()
+        };
+        assert_eq!(
+            held(&place, 0),
+            num_rational::BigRational::from_integer(284_200.into())
+        );
+        assert_eq!(
+            held(&place, 1),
+            num_rational::BigRational::from_integer(40_600.into())
+        );
+        place.pops[0].stock[oats] -= 4;
+        assert_eq!(
+            crate::route_pop_surplus(&rules, &mut place.pops, &mut place.buildings, 0, oats, 4)
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            held(&place, 0),
+            num_rational::BigRational::from_integer(243_600.into())
+        );
+        assert_eq!(
+            held(&place, 1),
+            num_rational::BigRational::from_integer(81_200.into())
+        );
+        assert!(
+            place
+                .pops
+                .iter()
+                .all(|pop| pop.consumption.food_history.expected_kcal() == 0
+                    && pop.consumption.food_out_history.expected_kcal() == 0)
+        );
+        place.pops[0].stock[oats] =
+            crate::pop_store_accepts(&rules, 75, &place.pops[0].stock, oats, u64::MAX).unwrap();
+        let stage = PlaceAssetStage::snapshot(&place).unwrap();
+        let receipt = stage
+            .receive_good(&rules, &mut place, 0, oats, 2, false)
+            .unwrap();
+        assert_eq!((receipt.held, receipt.unplaced), (2, 0));
+        assert_eq!(place.buildings[0].stock[oats], 10);
+        assert_eq!(
+            place.pops[0].consumption.food_history.expected_kcal(),
+            60_900
+        );
+        assert_eq!(
+            place.pops[1].consumption.food_history.expected_kcal(),
+            20_300
+        );
+    }
+
+    #[test]
+    fn ck517_contract_receipt_in_shared_building_splits_kcal_not_units() {
+        let rules = crate::fixtures::rules();
+        let barley = crate::fixtures::good(&rules, "barley");
+        let mut place = crate::fixtures::place(&rules, 2);
+        for pop in &mut place.pops {
+            pop.kind = "peasant".into();
+            pop.workers = 1;
+            pop.dependents = 0;
+            pop.stock.fill(0);
+            pop.consumption.food_history = crate::food_energy::FoodHistory::default();
+        }
+        let (_, capacity) = crate::pop_store_limits(&rules, 1, barley).unwrap();
+        place.pops[0].stock[barley] =
+            u64::try_from(capacity / u128::from(rules.goods[barley].volume_ml)).unwrap();
+        let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 100);
+        place.buildings[farm].method_levels[0] = 100;
+        crate::swap_tests::own(&mut place, farm, 0, 2);
+        crate::swap_tests::own(&mut place, farm, 1, 1);
+        let stage = PlaceAssetStage::snapshot(&place).unwrap();
+        let receipt = stage
+            .receive_good(&rules, &mut place, 0, barley, 3, false)
+            .unwrap();
+        assert_eq!((receipt.held, receipt.unplaced), (3, 0));
+        assert_eq!(place.buildings[farm].stock[barley], 3);
+        assert_eq!(
+            place.pops[0].consumption.food_history.expected_kcal(),
+            135_268
+        );
+        assert_eq!(
+            place.pops[1].consumption.food_history.expected_kcal(),
+            67_532
         );
     }
 
@@ -6272,6 +6493,7 @@ mod tests {
         let mut claims = vec![0, prices[oats] * 100];
         let mut output = vec![0; rules.goods.len()];
         let mut overflow = Vec::new();
+        let mut output_lots = crate::food_credit::output_lots(&rules, None, &output, None).unwrap();
         crate::settle_claim_class_with_locks(
             &rules,
             &prices,
@@ -6283,12 +6505,103 @@ mod tests {
             house,
             &mut overflow,
             &locks,
+            &[0, 1000],
+            &mut output_lots,
         )
         .unwrap();
         let accounts = place.buildings[house].storehouse_accounts.as_ref().unwrap();
         assert_eq!((accounts.communal[oats], accounts.pops[1][oats]), (5, 15));
         assert_eq!(place.buildings[house].stock[oats], 20);
         assert_eq!(place.pops[1].stock[oats], 7);
+    }
+
+    #[test]
+    fn ck517_storehouse_estate_settlement_keeps_living_private_account() {
+        let rules = crate::fixtures::rules();
+        let oats = crate::fixtures::good(&rules, "oats");
+        let mut place = crate::fixtures::place(&rules, 3);
+        for (index, pop) in place.pops.iter_mut().enumerate() {
+            pop.id = u64::try_from(index + 1).unwrap();
+            pop.stock.fill(0);
+            pop.consumption.pantry_kcal.fill(0);
+            pop.consumption.food_history = crate::food_energy::FoodHistory::default();
+        }
+        let house = crate::swap_tests::storehouse(&rules, &mut place);
+        crate::swap_tests::own(&mut place, house, 0, 1);
+        crate::swap_tests::account(&mut place, house, 2, oats, 15);
+        place.buildings[house]
+            .storehouse_accounts
+            .as_mut()
+            .unwrap()
+            .communal[oats] = 5;
+        place.buildings[house].stock[oats] += 5;
+        let mut book = ContractBook::default();
+        book.capture_estate(&place, 0).unwrap();
+        let resource = Resource::Good(u32::try_from(oats).unwrap());
+        book.insert(Contract {
+            kind: "loan".into(),
+            parties: [1, 3],
+            start: 0,
+            number: 0,
+            schedule: Schedule::new(date(768, 1, 1), Period::Monthly, Some(12)).unwrap(),
+            directions: vec![Direction {
+                given_value: 0,
+                payer: 0,
+                initial: OrderedBundle::default(),
+                term: OrderedBundle::default(),
+                final_payment: std::collections::BTreeMap::from([(resource, 3)]).into(),
+                principal: OrderedBundle::default(),
+                rate_pm: 0,
+                term_due_once: false,
+            }],
+        })
+        .unwrap();
+        place.pops[0].workers = 0;
+        place.pops[0].dependents = 0;
+        crate::swap_tests::own(&mut place, house, 0, 0);
+        crate::swap_tests::own(&mut place, house, 1, 1);
+        let mut world = crate::fixtures::world(vec![place]);
+        world.contracts = book;
+        world = crate::EconomyState::from_bytes(&world.to_bytes().unwrap()).unwrap();
+        crate::rehydrate_market_prices(&rules, &mut world).unwrap();
+        let locks = PlaceEstateLocks::snapshot(&world.places[0], &world.contracts).unwrap();
+        let supply = locks.supply_view(&world.places[0]).unwrap();
+        let shares = vec![vec![0, 1000, 0]];
+        assert_eq!(
+            crate::food_energy::held_kcal(&rules, &supply, 1, &shares).unwrap(),
+            num_rational::BigRational::from_integer(0.into())
+        );
+        assert_eq!(
+            crate::food_energy::held_kcal(&rules, &supply, 2, &shares).unwrap(),
+            num_rational::BigRational::from_integer(609_000.into())
+        );
+        run_noon_stage(
+            &rules,
+            &mut world,
+            date(768, 2, 1),
+            &std::collections::BTreeMap::new(),
+            0,
+        )
+        .unwrap();
+        let place = &world.places[0];
+        let accounts = place.buildings[house].storehouse_accounts.as_ref().unwrap();
+        assert_eq!(
+            (
+                accounts.communal[oats],
+                accounts.pops[2][oats],
+                place.buildings[house].stock[oats]
+            ),
+            (2, 15, 17)
+        );
+        assert_eq!(
+            crate::food_energy::held_kcal(&rules, place, 1, &shares).unwrap(),
+            num_rational::BigRational::from_integer(81_200.into())
+        );
+        assert_eq!(
+            place.pops[2].consumption.food_history.expected_kcal(),
+            121_800
+        );
+        assert_eq!(place.pops[1].consumption.food_history.expected_kcal(), 0);
     }
 
     #[test]
@@ -6441,7 +6754,31 @@ mod tests {
             .iter()
             .map(|place| place.prices_milli.clone())
             .collect::<Vec<_>>();
+        let before_out = state.places[0].pops[0]
+            .consumption
+            .food_out_history
+            .expected_kcal();
+        let before_in = state.places[0].pops[1]
+            .consumption
+            .food_history
+            .expected_kcal();
         pay_keeper_debts(&rules, &mut state, date(768, 2, 1), &prices).unwrap();
+        assert_eq!(
+            state.places[0].pops[0]
+                .consumption
+                .food_out_history
+                .expected_kcal()
+                - before_out,
+            406_000
+        );
+        assert_eq!(
+            state.places[0].pops[1]
+                .consumption
+                .food_history
+                .expected_kcal()
+                - before_in,
+            406_000
+        );
         assert_eq!(state.places[0].pops[0].stock[oats], 0);
         assert_eq!(state.places[0].pops[1].stock[oats], 10);
         assert_eq!(state.places[0].pops[2].stock[oats], 0);
@@ -6532,6 +6869,14 @@ mod tests {
             .map(|place| place.prices_milli.clone())
             .collect::<Vec<_>>();
         state.places[0].prices_milli[oats] = 2_000;
+        let before_out = state.places[0].pops[0]
+            .consumption
+            .food_out_history
+            .expected_kcal();
+        let before_in = state.places[0].pops[1]
+            .consumption
+            .food_history
+            .expected_kcal();
         pay_keeper_wages(
             &rules,
             &mut state,
@@ -6540,6 +6885,22 @@ mod tests {
             &prices,
         )
         .unwrap();
+        assert_eq!(
+            state.places[0].pops[0]
+                .consumption
+                .food_out_history
+                .expected_kcal()
+                - before_out,
+            406_000
+        );
+        assert_eq!(
+            state.places[0].pops[1]
+                .consumption
+                .food_history
+                .expected_kcal()
+                - before_in,
+            406_000
+        );
         assert_eq!(state.places[0].pops[0].stock[oats], 0);
         assert_eq!(state.places[0].pops[1].stock[oats], 10);
         assert_eq!(state.places[0].buildings[farm].stock[oats], 10);
@@ -6602,6 +6963,14 @@ mod tests {
             .iter()
             .map(|place| place.prices_milli.clone())
             .collect::<Vec<_>>();
+        let debtor_out = state.places[1].pops[0]
+            .consumption
+            .food_out_history
+            .expected_kcal();
+        let recipient_in = state.places[2].pops[0]
+            .consumption
+            .food_history
+            .expected_kcal();
         let mut reversed = state.clone();
         reversed.places.reverse();
         let mut reversed_prices = prices.clone();
@@ -6611,6 +6980,22 @@ mod tests {
         assert_eq!(state.places[2].pops[0].stock[oats], 1);
         assert_eq!(state.places[2].pops[0].stock[barley], 0);
         assert_eq!(state.places[2].counters.current.lost[barley], 1);
+        assert_eq!(
+            state.places[1].pops[0]
+                .consumption
+                .food_out_history
+                .expected_kcal()
+                - debtor_out,
+            67_600
+        );
+        assert_eq!(
+            state.places[2].pops[0]
+                .consumption
+                .food_history
+                .expected_kcal()
+                - recipient_in,
+            40_600
+        );
         assert!(state.contracts.keeper_debts.is_empty());
         reversed.places.reverse();
         assert_eq!(state, reversed);
@@ -6926,12 +7311,107 @@ mod tests {
     }
 
     #[test]
+    fn ck517_sole_owner_estate_collection_and_release_after_reload() {
+        let rules = crate::fixtures::rules();
+        let oats = crate::fixtures::good(&rules, "oats");
+        let mut place = crate::fixtures::place(&rules, 3);
+        for (index, pop) in place.pops.iter_mut().enumerate() {
+            pop.id = u64::try_from(index + 1).unwrap();
+            pop.stock.fill(0);
+            pop.consumption.pantry_kcal.fill(0);
+            pop.consumption.food_history = crate::food_energy::FoodHistory::default();
+        }
+        place.pops[1].kind = "peasant".into();
+        let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
+        crate::swap_tests::own(&mut place, farm, 0, 1);
+        place.buildings[farm].stock[oats] = 12;
+        let mut book = ContractBook::default();
+        book.capture_estate(&place, 0).unwrap();
+        let resource = Resource::Good(u32::try_from(oats).unwrap());
+        book.insert(Contract {
+            kind: "loan".into(),
+            parties: [1, 3],
+            start: 0,
+            number: 0,
+            schedule: Schedule::new(date(768, 1, 1), Period::Monthly, Some(12)).unwrap(),
+            directions: vec![Direction {
+                given_value: 0,
+                payer: 0,
+                initial: OrderedBundle::default(),
+                term: OrderedBundle::default(),
+                final_payment: std::collections::BTreeMap::from([(resource, 6)]).into(),
+                principal: OrderedBundle::default(),
+                rate_pm: 0,
+                term_due_once: false,
+            }],
+        })
+        .unwrap();
+        place.pops[0].workers = 0;
+        place.pops[0].dependents = 0;
+        crate::swap_tests::own(&mut place, farm, 0, 0);
+        crate::swap_tests::own(&mut place, farm, 1, 1);
+        let mut world = crate::fixtures::world(vec![place]);
+        world.contracts = book;
+        let held = |world: &crate::EconomyState| {
+            let locks = PlaceEstateLocks::snapshot(&world.places[0], &world.contracts).unwrap();
+            let mut supply = locks.supply_view(&world.places[0]).unwrap();
+            let shares = crate::resolve_owner_shares(&mut supply, farm).unwrap();
+            crate::food_energy::held_kcal(&rules, &supply, 1, &[shares]).unwrap()
+        };
+        assert_eq!(
+            held(&world),
+            num_rational::BigRational::from_integer(0.into())
+        );
+        world = crate::EconomyState::from_bytes(&world.to_bytes().unwrap()).unwrap();
+        crate::rehydrate_market_prices(&rules, &mut world).unwrap();
+        assert_eq!(
+            held(&world),
+            num_rational::BigRational::from_integer(0.into())
+        );
+        run_noon_stage(
+            &rules,
+            &mut world,
+            date(768, 2, 1),
+            &std::collections::BTreeMap::new(),
+            0,
+        )
+        .unwrap();
+        assert_eq!(world.places[0].buildings[farm].stock[oats], 6);
+        assert_eq!(
+            held(&world),
+            num_rational::BigRational::from_integer(243_600.into())
+        );
+        assert_eq!(
+            world.places[0].pops[2]
+                .consumption
+                .food_history
+                .expected_kcal(),
+            243_600
+        );
+        assert_eq!(
+            world.places[0].pops[1]
+                .consumption
+                .food_history
+                .expected_kcal(),
+            0
+        );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Both estate settlement branches share one saved fixture."
+    )]
     fn saved_estate_settles_its_locked_building_stock_at_noon() {
         let rules = crate::fixtures::rules();
         let oats = crate::fixtures::good(&rules, "oats");
         let mut place = crate::fixtures::place(&rules, 3);
         for (index, pop) in place.pops.iter_mut().enumerate() {
             pop.id = u64::try_from(index + 1).unwrap();
+            pop.stock.fill(0);
+            pop.consumption.pantry_kcal.fill(0);
+            pop.consumption.food_history = crate::food_energy::FoodHistory::default();
+            pop.consumption.food_out_history = crate::food_energy::FoodHistory::default();
         }
         place.pops[1].kind = "peasant".into();
         let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
@@ -6970,6 +7450,38 @@ mod tests {
         world.contracts = book;
         world = crate::EconomyState::from_bytes(&world.to_bytes().unwrap()).unwrap();
         crate::rehydrate_market_prices(&rules, &mut world).unwrap();
+        let held = |world: &crate::EconomyState| {
+            let place = &world.places[0];
+            let locks = PlaceEstateLocks::snapshot(place, &world.contracts).unwrap();
+            let mut supply = locks.supply_view(place).unwrap();
+            let shares = crate::resolve_owner_shares(&mut supply, farm).unwrap();
+            crate::food_energy::held_kcal(&rules, &supply, 1, &[shares]).unwrap()
+        };
+        assert_eq!(
+            held(&world),
+            num_rational::BigRational::from_integer(243_600.into())
+        );
+        let mut released = world.clone();
+        released.contracts.records.clear();
+        run_noon_stage(
+            &rules,
+            &mut released,
+            date(768, 2, 1),
+            &std::collections::BTreeMap::new(),
+            0,
+        )
+        .unwrap();
+        assert_eq!(
+            held(&released),
+            num_rational::BigRational::from_integer(487_200.into())
+        );
+        assert_eq!(
+            released.places[0].pops[1]
+                .consumption
+                .food_history
+                .expected_kcal(),
+            0
+        );
         run_noon_stage(
             &rules,
             &mut world,
@@ -6980,6 +7492,24 @@ mod tests {
         .unwrap();
         assert_eq!(world.places[0].buildings[farm].stock[oats], 6);
         assert_eq!(world.places[0].pops[2].stock[oats], 6);
+        assert_eq!(
+            held(&world),
+            num_rational::BigRational::from_integer(243_600.into())
+        );
+        assert_eq!(
+            world.places[0].pops[2]
+                .consumption
+                .food_history
+                .expected_kcal(),
+            243_600
+        );
+        assert_eq!(
+            world.places[0].pops[1]
+                .consumption
+                .food_history
+                .expected_kcal(),
+            0
+        );
         assert!(world.contracts.estates.is_empty());
         assert!(world.contracts.records.is_empty());
     }
@@ -9865,6 +10395,77 @@ window = "month"
     }
 
     #[test]
+    fn ck517_initial_food_transfer_records_both_legs_and_refusal_records_neither() {
+        let rules = crate::fixtures::rules();
+        let oats = crate::fixtures::good(&rules, "oats");
+        let mut place = crate::fixtures::place(&rules, 2);
+        for (index, pop) in place.pops.iter_mut().enumerate() {
+            pop.id = u64::try_from(index + 1).unwrap();
+            pop.workers = 100;
+            pop.dependents = 0;
+            pop.stock.fill(0);
+            pop.consumption.food_history = crate::food_energy::FoodHistory::default();
+            pop.consumption.food_out_history = crate::food_energy::FoodHistory::default();
+        }
+        place.pops[0].stock[oats] = 2;
+        let state = crate::fixtures::world(vec![place]);
+        let offer = Contract {
+            kind: "loan".into(),
+            parties: [1, 2],
+            start: 0,
+            number: 0,
+            schedule: Schedule::new(date(768, 10, 1), Period::Monthly, Some(2)).unwrap(),
+            directions: vec![Direction {
+                given_value: 0,
+                payer: 0,
+                initial: OrderedBundle::new(vec![BundleItem {
+                    resource: Resource::Good(u32::try_from(oats).unwrap()),
+                    value: 2,
+                }])
+                .unwrap(),
+                final_payment: OrderedBundle::default(),
+                term: OrderedBundle::default(),
+                principal: OrderedBundle::default(),
+                rate_pm: 0,
+                term_due_once: false,
+            }],
+        };
+        let mut book = ContractBook::default();
+        let mut assets = WorldAssets::new(&rules, &state, &book, 0).unwrap();
+        assert_eq!(
+            book.commit_initial(&mut assets, offer.clone(), 2, None),
+            Ok(Some(1))
+        );
+        assert_eq!(
+            assets.state.places[0].pops[0]
+                .consumption
+                .food_out_history
+                .expected_kcal(),
+            81_200
+        );
+        assert_eq!(
+            assets.state.places[0].pops[1]
+                .consumption
+                .food_history
+                .expected_kcal(),
+            81_200
+        );
+
+        let mut blocked_state = state;
+        let pop = &mut blocked_state.places[0].pops[1];
+        pop.stock[oats] =
+            crate::pop_store_accepts(&rules, pop.workers, &pop.stock, oats, u64::MAX).unwrap();
+        let mut blocked_book = ContractBook::default();
+        let mut blocked = WorldAssets::new(&rules, &blocked_state, &blocked_book, 0).unwrap();
+        assert_eq!(
+            blocked_book.commit_initial(&mut blocked, offer, 2, None),
+            Ok(None)
+        );
+        assert_eq!(blocked.state, blocked_state);
+        assert!(blocked_book.records.is_empty());
+    }
+
+    #[test]
     fn due_receipt_overflow_never_becomes_arrears() {
         use std::collections::BTreeMap;
         let mut rules = crate::fixtures::rules();
@@ -9916,6 +10517,18 @@ window = "month"
         let now = GameTime::from_date(date(768, 11, 1)).unwrap().hours();
         let assets = WorldAssets::new(&rules, &state, &book, now).unwrap();
         assert_eq!(assets.can_receive_good(22, oats, 10), Some(false));
+        let payer_out = state.places[0].pops[0]
+            .consumption
+            .food_out_history
+            .expected_kcal();
+        let receiver_in = state.places[1].pops[0]
+            .consumption
+            .food_history
+            .expected_kcal();
+        let alms_in = state.places[1].pops[1]
+            .consumption
+            .food_history
+            .expected_kcal();
         let mut noon = state.clone();
         noon.contracts = book.clone();
         run_noon_stage(&rules, &mut noon, date(768, 11, 1), &BTreeMap::new(), now).unwrap();
@@ -9931,6 +10544,22 @@ window = "month"
         assert_eq!(r.pops[0].stock[oats], people);
         assert_eq!(r.pops[1].stock[oats], 7);
         assert_eq!(r.counters.current.losses, 0);
+        assert_eq!(
+            noon.places[0].pops[0]
+                .consumption
+                .food_out_history
+                .expected_kcal()
+                - payer_out,
+            406_000
+        );
+        assert_eq!(
+            r.pops[0].consumption.food_history.expected_kcal() - receiver_in,
+            121_800
+        );
+        assert_eq!(
+            r.pops[1].consumption.food_history.expected_kcal() - alms_in,
+            284_200
+        );
     }
 
     #[test]

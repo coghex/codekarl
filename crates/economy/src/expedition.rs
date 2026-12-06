@@ -2148,6 +2148,11 @@ pub(crate) fn start_trade(
             paid.push((trade::convert(good), units));
         }
         let (by_building, rows) = trade::reserve_hands(rules, &mut work, pop, *count)?;
+        for &(good, units) in &paid {
+            let good = usize::try_from(good)
+                .map_err(|_| missing_data("trade.wage".into(), "good index overflow"))?;
+            trade::record_hired_wage(rules, &mut work, trader, pop, good, units)?;
+        }
         groups.push(Group {
             pop: trade::convert(pop),
             count: *count,

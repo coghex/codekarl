@@ -338,10 +338,34 @@ fn hired_hands_are_paid_in_goods_when_the_job_starts_and_eat_that_noon() {
     state
         .order_build(&rules, 0, PEASANT, "hand_cart", hours(at(14, 8)))
         .unwrap();
+    let before_out = state.places[0].pops[PEASANT]
+        .consumption
+        .food_out_history
+        .expected_kcal();
+    let before_in = state.places[0].pops[CLERGY]
+        .consumption
+        .food_history
+        .expected_kcal();
     // Before noon nothing has started on its own accord at 08:00 but the hand is hired by the hourly phase at once; this case wants
     // the noon's step, so no hourly run comes first.
     run_daily_economy(&rules, &mut state, at(14, 12)).unwrap();
     let hands = state.places[0].trade.jobs[0].hands.clone().unwrap();
+    assert_eq!(
+        state.places[0].pops[PEASANT]
+            .consumption
+            .food_out_history
+            .expected_kcal()
+            - before_out,
+        40_600
+    );
+    assert_eq!(
+        state.places[0].pops[CLERGY]
+            .consumption
+            .food_history
+            .expected_kcal()
+            - before_in,
+        40_600
+    );
     assert_eq!(
         hands.pop as usize, CLERGY,
         "the only pop with a hand at home"
@@ -376,6 +400,43 @@ fn hired_hands_are_paid_in_goods_when_the_job_starts_and_eat_that_noon() {
 }
 
 #[test]
+fn ck517_hired_wage_history_overflow_leaves_build_start_uncommitted() {
+    let rules = herd_rules();
+    let mut place = place(&rules, 3);
+    set_price(&rules, &mut place, "oats", 1);
+    settle_the_rest(&rules, &mut place, &["oats", "hardwood"]);
+    only_workers(&mut place, CLERGY, 5);
+    farm_workers(&rules, &mut place, CLERGY, 5);
+    place.pops[CLERGY].stock[good(&rules, "oats")] = 0;
+    spare(&rules, &mut place, PEASANT, "oats", 5);
+    place.pops[PEASANT].stock[wood(&rules)] = 2;
+    let mut state = state_of(place);
+    state
+        .order_build(&rules, 0, PEASANT, "hand_cart", hours(at(14, 8)))
+        .unwrap();
+    assert!(
+        state.places[0].pops[PEASANT]
+            .consumption
+            .food_out_history
+            .receive(u64::MAX)
+    );
+    let before = state.places[0].clone();
+    let mut counters = state.trade.clone();
+    assert!(
+        trade::start_ready(
+            &rules,
+            &mut state.places[0],
+            &mut counters,
+            hours(at(14, 8)),
+            false
+        )
+        .is_err()
+    );
+    assert_eq!(state.places[0], before);
+    assert_eq!(counters, state.trade);
+}
+
+#[test]
 fn a_job_that_cannot_pay_does_not_start() {
     let rules = herd_rules();
     let mut place = place(&rules, 3);
@@ -391,7 +452,28 @@ fn a_job_that_cannot_pay_does_not_start() {
     state
         .order_build(&rules, 0, PEASANT, "hand_cart", hours(at(1, 0)))
         .unwrap();
+    let histories = state.places[0]
+        .pops
+        .iter()
+        .map(|pop| {
+            (
+                pop.consumption.food_history.clone(),
+                pop.consumption.food_out_history.clone(),
+            )
+        })
+        .collect::<Vec<_>>();
     run_trade_hour(&rules, &mut state, at(1, 0)).unwrap();
+    assert_eq!(
+        histories,
+        state.places[0]
+            .pops
+            .iter()
+            .map(|pop| (
+                pop.consumption.food_history.clone(),
+                pop.consumption.food_out_history.clone()
+            ))
+            .collect::<Vec<_>>()
+    );
     assert!(state.places[0].trade.jobs[0].hands.is_none());
     assert_eq!(state.places[0].trade.held(CLERGY), 0, "nobody is held");
 }

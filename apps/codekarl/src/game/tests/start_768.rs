@@ -2929,7 +2929,7 @@ fn opening_world_runs_joint_noon_after_consumption() {
 #[test]
 fn ck467_accepted_seed_768_reference() {
     // CK-514: the opening's reference (day 0) and the reference one simulated day on (24 steps), the archive and the logs as the game writes
-    // them and the economy's digest. CK-486 adds the saved leave carry, so both economy digests include the new field. CK-495 adds three goods, the wright's workshop and its opening owner, so both economy digests move: the archive and the logs do not.
+    // them and the economy's digest. CK-495 adds goods and the wright's workshop; CK-517 adds saved food-outflow history.
     let (_dir, mut game, _) = shipped(768);
     let mut actuals = Vec::new();
     let mut references = Vec::new();
@@ -2947,7 +2947,7 @@ fn ck467_accepted_seed_768_reference() {
                 0x096b_6778_eea1_3be3,
                 2_109_934,
                 0x0545_8b69_31e6_73b1,
-                0xa071_f6fa_baf7_a1f7,
+                0x4075_bcba_8e3a_424d,
             )
         } else {
             (
@@ -2955,7 +2955,7 @@ fn ck467_accepted_seed_768_reference() {
                 0x096b_6778_eea1_3be3,
                 2_110_198,
                 0xf4e6_df8b_30c0_abfa,
-                0x4257_1821_ff6d_acf0,
+                0x9ba7_e0c8_8250_f2be,
             )
         };
         actuals.push((

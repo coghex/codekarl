@@ -1347,7 +1347,7 @@ pub(crate) fn wage_goods_with_locks(
         )
     };
     let supply = view.as_ref().unwrap_or(place);
-    let food_targets = crate::live_food_targets(rules, place, hired)?;
+    let food_targets = crate::live_food_targets(rules, supply, hired)?;
     let mut candidates = Vec::new();
     for (good, item) in rules.goods.iter().enumerate() {
         if rules
@@ -1397,6 +1397,33 @@ pub(crate) fn wage_goods_with_locks(
         }
     }
     Ok(None)
+}
+
+/// Record both sides of a committed hired-crew wage in the current month.
+pub(crate) fn record_hired_wage(
+    rules: &Rules,
+    place: &mut PlaceState,
+    payer: usize,
+    hired: usize,
+    good: usize,
+    units: u64,
+) -> Result<(), DataError> {
+    let kcal = rules
+        .goods
+        .get(good)
+        .and_then(|item| item.kcal.checked_mul(units))
+        .ok_or_else(|| missing_data("trade.wage".into(), "wage food kcal overflow"))?;
+    let mut out = place.pops[payer].consumption.food_out_history.clone();
+    let mut incoming = place.pops[hired].consumption.food_history.clone();
+    if !out.receive(kcal) || !incoming.receive(kcal) {
+        return Err(missing_data(
+            "trade.wage".into(),
+            "wage food history overflow",
+        ));
+    }
+    place.pops[payer].consumption.food_out_history = out;
+    place.pops[hired].consumption.food_history = incoming;
+    Ok(())
 }
 
 /// Takes `units` of a good from a pop: its store first, then its storehouse account.
@@ -1510,6 +1537,7 @@ fn try_start(
     }
     options.sort_unstable();
     for (wage, pop) in options {
+        let mut work = place.clone();
         let mut paid = Vec::new();
         if wage > 0 {
             let Some((good, units)) =
@@ -1517,8 +1545,8 @@ fn try_start(
             else {
                 continue;
             };
-            pay_from_with_locks(rules, place, trader, good, units, locks)?;
-            let unaccepted = receive_pop(rules, &mut place.pops[pop], good, units)?;
+            pay_from_with_locks(rules, &mut work, trader, good, units, locks)?;
+            let unaccepted = receive_pop(rules, &mut work.pops[pop], good, units)?;
             if unaccepted != 0 {
                 return Err(missing_data(
                     "trade.wage".to_owned(),
@@ -1527,8 +1555,13 @@ fn try_start(
             }
             paid.push((convert(good), units));
         }
-        let (by_building, rows) = reserve_hands(rules, place, pop, count)?;
-        place.trade.jobs[index].hands = Some(Hands {
+        let (by_building, rows) = reserve_hands(rules, &mut work, pop, count)?;
+        for &(good, units) in &paid {
+            let good = usize::try_from(good)
+                .map_err(|_| missing_data("trade.wage".into(), "good index overflow"))?;
+            record_hired_wage(rules, &mut work, trader, pop, good, units)?;
+        }
+        work.trade.jobs[index].hands = Some(Hands {
             pop: convert(pop),
             count,
             by_building,
@@ -1537,6 +1570,7 @@ fn try_start(
             done: now.saturating_add(u64::from(kind.build_hours)),
             paid,
         });
+        *place = work;
         return Ok(true);
     }
     Ok(false)

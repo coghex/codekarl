@@ -35,6 +35,7 @@ pub mod disease;
 pub mod disease_data;
 pub mod events;
 mod expedition;
+mod food_credit;
 pub mod food_energy;
 pub mod food_expedition;
 pub mod fuel;
@@ -6488,9 +6489,13 @@ fn food_target_components(
     } else {
         burn.clone()
     };
-    let expected = BigRational::from_integer(pop.consumption.food_history.expected_kcal().into())
-        + food_energy::inbound_kcal(rules, place, pop_index)
-            .ok_or_else(|| missing_data("market.food".into(), "invalid inbound cargo"))?;
+    let expected = BigRational::from_integer(
+        pop.consumption
+            .food_history
+            .net_expected_kcal(&pop.consumption.food_out_history)
+            .into(),
+    ) + food_energy::inbound_kcal(rules, place, pop_index)
+        .ok_or_else(|| missing_data("market.food".into(), "invalid inbound cargo"))?;
     let target = food_energy::household_target(&rules.food_energy, &burn, &all_home, &expected)
         .ok_or_else(|| missing_data("market.food".into(), "invalid target"))?;
     let mut other = rules
@@ -6511,19 +6516,18 @@ fn food_target_components(
     let mut buildings = place.buildings.clone();
     let (_, protected) = building_supply_protection(rules, place, &place.prices_milli)?;
     for index in 0..buildings.len() {
-        if buildings[index].storehouse_accounts.is_some() {
-            continue;
-        }
         let owners = resolve_owner_shares_for(&place.pops, &mut buildings, index)?;
-        if buildings[index].stock.len() != rules.goods.len() {
+        let shared = buildings[index]
+            .storehouse_accounts
+            .as_ref()
+            .map_or(&buildings[index].stock, |accounts| &accounts.communal);
+        if shared.len() != rules.goods.len() {
             return Err(missing_data(
                 "market.food".into(),
                 "building stock dimension mismatch",
             ));
         }
-        for (good_index, (good, &stock)) in
-            rules.goods.iter().zip(&buildings[index].stock).enumerate()
-        {
+        for (good_index, (good, &stock)) in rules.goods.iter().zip(shared).enumerate() {
             let stock = stock.saturating_sub(protected[index][good_index]);
             other[good_index] += BigRational::new(
                 BigInt::from(stock) * BigInt::from(good.kcal) * BigInt::from(owners[pop_index]),
@@ -6913,7 +6917,7 @@ fn daily_market_orders_with_views(
                 .get(&pop.culture)
                 .ok_or_else(|| missing_data("market.culture".into(), "culture is missing"))?;
             (
-                live_food_targets_cultured(rules, place, pop_index, culture, snapshot.present)?,
+                live_food_targets_cultured(rules, supply, pop_index, culture, snapshot.present)?,
                 Some(live_comfort_targets_cultured(
                     rules,
                     pop,
@@ -6922,7 +6926,7 @@ fn daily_market_orders_with_views(
                 )?),
             )
         } else {
-            (live_food_targets(rules, place, pop_index)?, None)
+            (live_food_targets(rules, supply, pop_index)?, None)
         };
         let target = fuel::fuel_year_target(rules, place, pop)?;
         let spare = fuel::fuel_spare(
@@ -8907,6 +8911,8 @@ pub struct PopState {
 pub struct PopConsumption {
     /// Food received over the current and preceding eleven months.
     pub food_history: food_energy::FoodHistory,
+    /// Food paid out over the current and preceding eleven months.
+    pub food_out_history: food_energy::FoodHistory,
     /// Per-good kcal opened but not yet eaten.
     pub pantry_kcal: Vec<u64>,
     /// Sea salt opened for household use, in thousandths of a pound.
@@ -10337,10 +10343,6 @@ fn settle_overflow(
     clippy::too_many_arguments,
     reason = "Production receipts are recorded during the same overflow routing."
 )]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The routing order and receipt attribution are checked in one transaction."
-)]
 fn settle_overflow_tracked(
     rules: &Rules,
     pops: &mut [PopState],
@@ -10352,11 +10354,59 @@ fn settle_overflow_tracked(
     ledger: &mut PlaceProductionLedger,
     record_food: bool,
 ) -> Result<(), DataError> {
+    let kcal = rules
+        .goods
+        .get(good_index)
+        .ok_or_else(|| missing_data("food.receipt".into(), "unknown good"))?
+        .kcal;
+    let lots = contributions
+        .iter()
+        .map(|(pop, units)| {
+            let total = units
+                .checked_mul(kcal)
+                .ok_or_else(|| missing_data("food.receipt".into(), "kcal overflow"))?;
+            Ok((
+                *pop,
+                food_credit::CreditLot::new(*units, total)
+                    .ok_or_else(|| missing_data("food.receipt".into(), "invalid credit lot"))?,
+            ))
+        })
+        .collect::<Result<Vec<_>, DataError>>()?;
+    settle_overflow_credited(
+        rules,
+        pops,
+        buildings,
+        source_building,
+        good_index,
+        &lots,
+        place_counters,
+        ledger,
+        record_food,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "Food credit follows every overflow landing."
+)]
+fn settle_overflow_credited(
+    rules: &Rules,
+    pops: &mut [PopState],
+    buildings: &mut [BuildingState],
+    source_building: usize,
+    good_index: usize,
+    contributions: &[(Option<usize>, food_credit::CreditLot)],
+    place_counters: &mut CounterBuckets,
+    ledger: &mut PlaceProductionLedger,
+    record_food: bool,
+) -> Result<(), DataError> {
     let storehouse_index = buildings
         .iter()
         .position(|building| building.storehouse_accounts.is_some());
-    for (account_pop, amount) in contributions {
-        let mut remaining = *amount;
+    for (account_pop, initial_lot) in contributions {
+        let mut lot = initial_lot.clone();
+        let mut remaining = lot.units;
         if let Some(giver) = account_pop {
             let account_before = storehouse_index
                 .and_then(|index| buildings[index].storehouse_accounts.as_ref())
@@ -10369,15 +10419,22 @@ fn settle_overflow_tracked(
             } else {
                 Vec::new()
             };
+            let shared_before: Vec<u64> = if record_food {
+                buildings
+                    .iter()
+                    .map(|building| {
+                        building
+                            .storehouse_accounts
+                            .as_ref()
+                            .map_or(building.stock[good_index], |accounts| {
+                                accounts.communal[good_index]
+                            })
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
             remaining = route_pop_surplus(rules, pops, buildings, *giver, good_index, remaining)?;
-            if record_food {
-                for (pop, before) in pops.iter_mut().zip(stocks_before) {
-                    let received = pop.stock[good_index]
-                        .checked_sub(before)
-                        .ok_or_else(|| missing_data("food.receipt".into(), "stock decreased"))?;
-                    record_food_receipt(rules, pop, good_index, received)?;
-                }
-            }
             let account_after = storehouse_index
                 .and_then(|index| buildings[index].storehouse_accounts.as_ref())
                 .and_then(|accounts| accounts.pops.get(*giver))
@@ -10385,14 +10442,32 @@ fn settle_overflow_tracked(
                 .copied()
                 .unwrap_or(0);
             if record_food {
-                record_food_receipt(
-                    rules,
-                    &mut pops[*giver],
-                    good_index,
-                    account_after
-                        .checked_sub(account_before)
-                        .ok_or_else(|| missing_data("food.receipt".into(), "account decreased"))?,
-                )?;
+                let received = account_after
+                    .checked_sub(account_before)
+                    .ok_or_else(|| missing_data("food.receipt".into(), "account decreased"))?;
+                record_food_kcal(&mut pops[*giver], take_food_credit(&mut lot, received)?)?;
+            }
+            if record_food {
+                for (index, before) in shared_before.into_iter().enumerate() {
+                    let building = &buildings[index];
+                    let after = building
+                        .storehouse_accounts
+                        .as_ref()
+                        .map_or(building.stock[good_index], |accounts| {
+                            accounts.communal[good_index]
+                        });
+                    let received = after.checked_sub(before).ok_or_else(|| {
+                        missing_data("food.receipt".into(), "shared stock decreased")
+                    })?;
+                    let kcal = take_food_credit(&mut lot, received)?;
+                    record_shared_food_kcal(pops, buildings, index, kcal)?;
+                }
+                for (pop, before) in pops.iter_mut().zip(stocks_before) {
+                    let received = pop.stock[good_index]
+                        .checked_sub(before)
+                        .ok_or_else(|| missing_data("food.receipt".into(), "stock decreased"))?;
+                    record_food_kcal(pop, take_food_credit(&mut lot, received)?)?;
+                }
             }
         } else {
             let offered = remaining;
@@ -10402,13 +10477,9 @@ fn settle_overflow_tracked(
                 })?;
                 remaining = receive_building(rules, source, good_index, remaining)?;
             }
-            if record_food && offered != remaining && rules.goods[good_index].kcal > 0 {
-                let shares = resolve_owner_shares_for(pops, buildings, source_building)?;
-                let credited = largest_remainder(offered - remaining, &shares)
-                    .map_err(|error| missing_data("food.receipt".into(), error))?;
-                for (pop, units) in pops.iter_mut().zip(credited) {
-                    record_food_receipt(rules, pop, good_index, units)?;
-                }
+            if record_food && offered != remaining {
+                let kcal = take_food_credit(&mut lot, offered - remaining)?;
+                record_shared_food_kcal(pops, buildings, source_building, kcal)?;
             }
             if remaining == 0 {
                 continue;
@@ -10428,13 +10499,14 @@ fn settle_overflow_tracked(
                 let offered = remaining;
                 remaining = receive_pop(rules, pop, good_index, remaining)?;
                 if record_food {
-                    record_food_receipt(rules, pop, good_index, offered - remaining)?;
+                    record_food_kcal(pop, take_food_credit(&mut lot, offered - remaining)?)?;
                 }
             }
             if remaining == 0 {
                 continue;
             }
             if let Some(index) = storehouse_index {
+                let offered = remaining;
                 remaining = receive_storehouse_at(
                     rules,
                     buildings,
@@ -10443,6 +10515,10 @@ fn settle_overflow_tracked(
                     good_index,
                     remaining,
                 )?;
+                if record_food {
+                    let kcal = take_food_credit(&mut lot, offered - remaining)?;
+                    record_shared_food_kcal(pops, buildings, index, kcal)?;
+                }
             }
         }
         if remaining > 0 {
@@ -12781,7 +12857,7 @@ fn finish_pop_consumption(
 
 /// What one payday-style split of a building's output left to settle: the wages' worth, and for each good the amounts that did
 /// not fit where they were sent (a store the receiver had no room in, or the building's overhead), by building and good.
-type PendingOverflow = Vec<(usize, usize, Vec<(Option<usize>, u64)>)>;
+type PendingOverflow = Vec<(usize, usize, Vec<(Option<usize>, food_credit::CreditLot)>)>;
 
 /// Keeper wages owed by each owner pop to each keeper pop, in thousandths of value.
 /// A pop's own share of its keeper earnings is omitted.
@@ -12868,8 +12944,113 @@ fn record_food_receipt(
     let amount = units
         .checked_mul(kcal)
         .ok_or_else(|| missing_data("food.receipt".into(), "kcal overflow"))?;
+    record_food_kcal(pop, amount)
+}
+
+fn record_food_kcal(pop: &mut PopState, amount: u64) -> Result<(), DataError> {
     if !pop.consumption.food_history.receive(amount) {
         return Err(missing_data("food.receipt".into(), "history overflow"));
+    }
+    Ok(())
+}
+
+fn take_food_credit(lot: &mut food_credit::CreditLot, units: u64) -> Result<u64, DataError> {
+    lot.take(units)
+        .and_then(|part| part.kcal())
+        .ok_or_else(|| missing_data("food.receipt".into(), "invalid credit allocation"))
+}
+
+fn record_food_payment(
+    rules: &Rules,
+    pop: &mut PopState,
+    good: usize,
+    units: u64,
+) -> Result<(), DataError> {
+    let kcal = rules
+        .goods
+        .get(good)
+        .and_then(|item| item.kcal.checked_mul(units))
+        .ok_or_else(|| missing_data("food.payment".into(), "unknown good or kcal overflow"))?;
+    if !pop.consumption.food_out_history.receive(kcal) {
+        return Err(missing_data("food.payment".into(), "history overflow"));
+    }
+    Ok(())
+}
+
+// Split food entering shared stock in whole kcal, not whole goods.
+fn record_shared_food_receipt(
+    rules: &Rules,
+    pops: &mut [PopState],
+    buildings: &mut [BuildingState],
+    building_index: usize,
+    good: usize,
+    units: u64,
+) -> Result<(), DataError> {
+    let item = rules
+        .goods
+        .get(good)
+        .ok_or_else(|| missing_data("food.receipt".into(), "unknown good"))?;
+    let amount = item
+        .kcal
+        .checked_mul(units)
+        .ok_or_else(|| missing_data("food.receipt".into(), "kcal overflow"))?;
+    record_shared_food_kcal(pops, buildings, building_index, amount)
+}
+
+fn record_shared_food_kcal(
+    pops: &mut [PopState],
+    buildings: &mut [BuildingState],
+    building_index: usize,
+    amount: u64,
+) -> Result<(), DataError> {
+    if amount == 0 {
+        return Ok(());
+    }
+    let shares = resolve_owner_shares_for(pops, buildings, building_index)?;
+    if !shares.iter().any(|share| *share > 0) {
+        return Ok(());
+    }
+    let portions = largest_remainder(amount, &shares)
+        .map_err(|error| missing_data("food.receipt".into(), error))?;
+    let mut histories: Vec<_> = pops
+        .iter()
+        .map(|pop| pop.consumption.food_history.clone())
+        .collect();
+    for (history, kcal) in histories.iter_mut().zip(portions) {
+        if !history.receive(kcal) {
+            return Err(missing_data("food.receipt".into(), "history overflow"));
+        }
+    }
+    for (pop, history) in pops.iter_mut().zip(histories) {
+        pop.consumption.food_history = history;
+    }
+    Ok(())
+}
+
+fn record_shared_food_payment(
+    rules: &Rules,
+    pops: &mut [PopState],
+    owners: &[u64],
+    good: usize,
+    units: u64,
+) -> Result<(), DataError> {
+    let kcal = rules.goods[good]
+        .kcal
+        .checked_mul(units)
+        .ok_or_else(|| missing_data("food.payment".into(), "kcal overflow"))?;
+    let portions = largest_remainder(kcal, owners)
+        .map_err(|error| missing_data("food.payment".into(), error))?;
+    let mut histories: Vec<_> = pops
+        .iter()
+        .map(|pop| pop.consumption.food_out_history.clone())
+        .collect();
+    for (history, amount) in histories.iter_mut().zip(portions) {
+        if !history.receive(amount) {
+            return Err(missing_data("food.payment".into(), "history overflow"));
+        }
+    }
+    for (pop, history) in pops.iter_mut().zip(histories) {
+        pop.consumption.food_out_history = history;
     }
     Ok(())
 }
@@ -12891,6 +13072,8 @@ fn settle_claim_class(
     building_index: usize,
     overflow: &mut PendingOverflow,
 ) -> Result<(), DataError> {
+    let owners = vec![0; claims.len()];
+    let mut output_lots = food_credit::output_lots(rules, None, output, None)?;
     settle_claim_class_with_locks(
         rules,
         prices,
@@ -12902,6 +13085,8 @@ fn settle_claim_class(
         building_index,
         overflow,
         &contracts::PlaceEstateLocks::default(),
+        &owners,
+        &mut output_lots,
     )
 }
 
@@ -12920,6 +13105,8 @@ fn settle_claim_class_with_locks(
     building_index: usize,
     overflow: &mut PendingOverflow,
     locks: &contracts::PlaceEstateLocks,
+    owners: &[u64],
+    output_lots: &mut [std::collections::VecDeque<food_credit::CreditLot>],
 ) -> Result<(), DataError> {
     for source in 0..=usize::from(allow_stock) {
         for (good, output_units) in output.iter_mut().enumerate() {
@@ -12961,18 +13148,37 @@ fn settle_claim_class_with_locks(
                     .checked_add(units)
                     .ok_or_else(|| missing_data("wages.delivery".into(), "units overflow"))?;
                 claims[pop] -= units * price;
-                let rest = receive_pop(rules, &mut pops[pop], good, units)?;
-                record_food_receipt(rules, &mut pops[pop], good, units - rest)?;
-                if rest > 0 {
-                    contributions.push((Some(pop), rest));
+                let lots =
+                    if source == 0 {
+                        food_credit::take_lots(&mut output_lots[good], units).ok_or_else(|| {
+                            missing_data("food.credit".into(), "output lots underflow")
+                        })?
+                    } else {
+                        let kcal = units.checked_mul(rules.goods[good].kcal).ok_or_else(|| {
+                            missing_data("food.credit".into(), "stock credit overflow")
+                        })?;
+                        vec![food_credit::CreditLot::new(units, kcal).ok_or_else(|| {
+                            missing_data("food.credit".into(), "invalid stock lot")
+                        })?]
+                    };
+                for mut lot in lots {
+                    let rest = receive_pop(rules, &mut pops[pop], good, lot.units)?;
+                    let accepted = lot.units - rest;
+                    record_food_kcal(&mut pops[pop], take_food_credit(&mut lot, accepted)?)?;
+                    if rest > 0 {
+                        contributions.push((Some(pop), lot));
+                    }
                 }
             }
             if source == 0 {
                 *output_units -= spent;
-            } else if building.storehouse_accounts.is_some() {
-                debit_storehouse(building, None, good, spent)?;
             } else {
-                building.stock[good] -= spent;
+                record_shared_food_payment(rules, pops, owners, good, spent)?;
+                if building.storehouse_accounts.is_some() {
+                    debit_storehouse(building, None, good, spent)?;
+                } else {
+                    building.stock[good] -= spent;
+                }
             }
             if !contributions.is_empty() {
                 overflow.push((building_index, good, contributions));
@@ -13011,6 +13217,8 @@ fn pay_committed_wages(
         days,
         owners,
         &contracts::PlaceEstateLocks::default(),
+        None,
+        None,
     )
 }
 
@@ -13031,6 +13239,8 @@ fn pay_committed_wages_with_locks(
     days: u64,
     owners: &[u64],
     locks: &contracts::PlaceEstateLocks,
+    recipe_output: Option<&[u64]>,
+    recipe_rates: Option<&[Option<num_rational::BigRational>]>,
 ) -> Result<PendingOverflow, DataError> {
     if pops.len() != building.employment.len()
         || pops.len() != owners.len()
@@ -13083,6 +13293,7 @@ fn pay_committed_wages_with_locks(
                 .ok_or_else(|| missing_data("wages.claim".into(), "claim overflow"))?;
         }
     }
+    let mut output_lots = food_credit::output_lots(rules, recipe_rates, output, recipe_output)?;
     let mut output = output.to_vec();
     let mut overflow = Vec::new();
     settle_claim_class_with_locks(
@@ -13096,6 +13307,8 @@ fn pay_committed_wages_with_locks(
         building_index,
         &mut overflow,
         locks,
+        owners,
+        &mut output_lots,
     )?;
     settle_claim_class_with_locks(
         rules,
@@ -13108,6 +13321,8 @@ fn pay_committed_wages_with_locks(
         building_index,
         &mut overflow,
         locks,
+        owners,
+        &mut output_lots,
     )?;
     settle_claim_class_with_locks(
         rules,
@@ -13120,6 +13335,8 @@ fn pay_committed_wages_with_locks(
         building_index,
         &mut overflow,
         locks,
+        owners,
+        &mut output_lots,
     )?;
     building.wage_arrears.clear();
     building.wage_current.clear();
@@ -13135,7 +13352,13 @@ fn pay_committed_wages_with_locks(
     }
     for (good, units) in output.into_iter().enumerate() {
         if units > 0 {
-            overflow.push((building_index, good, vec![(None, units)]));
+            let lots = food_credit::take_lots(&mut output_lots[good], units)
+                .ok_or_else(|| missing_data("food.credit".into(), "output lots underflow"))?;
+            overflow.push((
+                building_index,
+                good,
+                lots.into_iter().map(|lot| (None, lot)).collect(),
+            ));
         }
     }
     Ok(overflow)
@@ -13843,6 +14066,8 @@ fn monthly_production(
         .collect::<Vec<_>>();
     let mut keeper_claims = Vec::new();
     let mut staged_place_ledgers = Vec::with_capacity(next.places.len());
+    let mut recipe_rates_by_kind =
+        BTreeMap::<String, Vec<Option<num_rational::BigRational>>>::new();
     for (place_index, place) in next.places.iter_mut().enumerate() {
         place.supply_year = date.year;
         let mut locks = contracts::PlaceEstateLocks::snapshot(place, &next.contracts)
@@ -13882,12 +14107,13 @@ fn monthly_production(
         for pop in &mut place.pops {
             roll_counter_month_preserving_demography(&mut pop.counters, None)?;
             pop.consumption.food_history.advance_month();
+            pop.consumption.food_out_history.advance_month();
         }
         let mut place_ledger =
             PlaceProductionLedger::new(&place.id, rules.goods.len(), rules.herd_species.len());
         place_ledger.stock_before = total_stored_goods(rules, place)?;
         place_ledger.herds_before = total_herds(place, rules.herd_species.len())?;
-        let mut pending_overflow = Vec::<(usize, usize, Vec<(Option<usize>, u64)>)>::new();
+        let mut pending_overflow = PendingOverflow::new();
         // The days each building's workers were away on jobs since its last payday, which this payday counts and clears (r5 3.6), and
         // the days of the month just ended, which a day away is a share of.
         let mut away_by_building: Vec<Vec<u64>> = (0..place.buildings.len())
@@ -14004,6 +14230,8 @@ fn monthly_production(
                     month_days,
                     &owner_shares[building_index],
                     &locks,
+                    None,
+                    None,
                 )?);
                 continue;
             }
@@ -14279,6 +14507,7 @@ fn monthly_production(
             for (id, milli) in upkeep::reduce_outputs(&nominal, &factors)? {
                 recipe::credit_output(rules, building, &mut monthly_output, &id, milli)?;
             }
+            let recipe_output = monthly_output.clone();
             for (method_index, method) in definition.methods.iter().enumerate() {
                 if positions == 0 {
                     break;
@@ -14662,6 +14891,15 @@ fn monthly_production(
                         missing_data("ledger.production".to_owned(), "production total overflow")
                     })?;
             }
+            if recipe_output.iter().any(|units| *units > 0)
+                && !recipe_rates_by_kind.contains_key(&building.kind)
+            {
+                recipe_rates_by_kind.insert(
+                    building.kind.clone(),
+                    food_credit::building_recipe_rates(rules, definition)?,
+                );
+            }
+            let recipe_rates = recipe_rates_by_kind.get(&building.kind).map(Vec::as_slice);
             let overflow = pay_committed_wages_with_locks(
                 rules,
                 &place.prices_milli,
@@ -14674,11 +14912,13 @@ fn monthly_production(
                 month_days,
                 &owner_shares[building_index],
                 &locks,
+                Some(&recipe_output),
+                recipe_rates,
             )?;
             pending_overflow.extend(overflow);
         }
         for (building_index, good_index, contributions) in pending_overflow {
-            settle_overflow_tracked(
+            settle_overflow_credited(
                 rules,
                 &mut place.pops,
                 &mut place.buildings,
@@ -19529,6 +19769,7 @@ fn encode_pop_consumption(value: &PopConsumption, out: &mut Vec<u8>) -> Result<(
     value.fuel_death_carry.encode(out)?;
     value.dependent_drift_carry.encode(out)?;
     value.food_history.encode(out)?;
+    value.food_out_history.encode(out)?;
     value.pantry_kcal.encode(out)?;
     value.salt_pantry_milli.encode(out)?;
     value.meal_carry.encode(out)?;
@@ -19581,6 +19822,7 @@ fn decode_pop_consumption(input: &mut Reader<'_>) -> Result<PopConsumption, Cano
         fuel_death_carry: u64::decode(input)?,
         dependent_drift_carry: i64::decode(input)?,
         food_history: food_energy::FoodHistory::decode(input)?,
+        food_out_history: food_energy::FoodHistory::decode(input)?,
         pantry_kcal: Vec::<u64>::decode(input)?,
         salt_pantry_milli: u64::decode(input)?,
         meal_carry: u32::decode(input)?,
@@ -21550,6 +21792,1011 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn ck517_communal_overflow_credits_coowners_and_unowned_stock_credits_no_one() {
+        let rules = fixtures::rules();
+        let oats = fixtures::good(&rules, "oats");
+        let mut place = fixtures::place(&rules, 2);
+        for (index, pop) in place.pops.iter_mut().enumerate() {
+            pop.kind = "peasant".into();
+            pop.workers = if index == 0 { 75 } else { 25 };
+            pop.dependents = 0;
+            pop.stock.fill(0);
+            pop.consumption.food_history = food_energy::FoodHistory::default();
+            pop.stock[oats] =
+                pop_store_accepts(&rules, pop.workers, &pop.stock, oats, u64::MAX).unwrap();
+        }
+        let farm = swap_tests::add_building(&rules, &mut place, "farm", 100);
+        place.buildings[farm].method_levels[0] = 100;
+        swap_tests::own(&mut place, farm, 0, 3);
+        swap_tests::own(&mut place, farm, 1, 1);
+        let cap = building_good_cap(&rules, &place.buildings[farm], oats).unwrap();
+        let volume = receipt_capacity_ml(&rules, &place.buildings[farm]).unwrap()
+            / u128::from(rules.goods[oats].volume_ml);
+        place.buildings[farm].stock[oats] = cap.min(u64::try_from(volume).unwrap());
+        let house = swap_tests::storehouse(&rules, &mut place);
+        place.buildings[house]
+            .storehouse_accounts
+            .as_mut()
+            .unwrap()
+            .communal[oats] = 6;
+        place.buildings[house].stock[oats] = 6;
+        let mut unowned = place.clone();
+        swap_tests::own(&mut unowned, farm, 0, 0);
+        swap_tests::own(&mut unowned, farm, 1, 0);
+        let deposit = |place: &mut PlaceState| {
+            let mut ledger =
+                PlaceProductionLedger::new(&place.id, rules.goods.len(), rules.herd_species.len());
+            settle_overflow_tracked(
+                &rules,
+                &mut place.pops,
+                &mut place.buildings,
+                farm,
+                oats,
+                &[(None, 1)],
+                &mut place.counters,
+                &mut ledger,
+                true,
+            )
+            .unwrap();
+        };
+        deposit(&mut place);
+        assert_eq!(
+            place.buildings[house]
+                .storehouse_accounts
+                .as_ref()
+                .unwrap()
+                .communal[oats],
+            7
+        );
+        assert_eq!(
+            place.pops[0].consumption.food_history.expected_kcal(),
+            30_450
+        );
+        assert_eq!(
+            place.pops[1].consumption.food_history.expected_kcal(),
+            10_150
+        );
+
+        deposit(&mut unowned);
+        assert_eq!(
+            unowned.buildings[house]
+                .storehouse_accounts
+                .as_ref()
+                .unwrap()
+                .communal[oats],
+            7
+        );
+        assert!(
+            unowned
+                .pops
+                .iter()
+                .all(|pop| pop.consumption.food_history.expected_kcal() == 0)
+        );
+        let shares = vec![vec![0, 0], vec![0, 0]];
+        for index in 0..2 {
+            let held = food_energy::held_kcal(&rules, &unowned, index, &shares).unwrap();
+            let personal = num_rational::BigRational::from_integer(
+                (unowned.pops[index].stock[oats] * rules.goods[oats].kcal).into(),
+            );
+            assert_eq!(held, personal);
+        }
+    }
+
+    #[test]
+    fn ck517_shared_production_receipt_splits_calories() {
+        let rules = fixtures::rules();
+        let good = fixtures::good(&rules, "oats");
+        let mut place = fixtures::place(&rules, 2);
+        let farm = swap_tests::add_building(&rules, &mut place, "farm", 100);
+        place.buildings[farm].method_levels[0] = 100;
+        swap_tests::own(&mut place, farm, 0, 2);
+        swap_tests::own(&mut place, farm, 1, 1);
+        for pop in &mut place.pops {
+            pop.consumption.food_history = food_energy::FoodHistory::default();
+        }
+        let shares = resolve_owner_shares_for(&place.pops, &mut place.buildings, farm).unwrap();
+        assert_eq!(shares, vec![667, 333]);
+        let mut ledger =
+            PlaceProductionLedger::new(&place.id, rules.goods.len(), place.buildings.len());
+        settle_overflow_tracked(
+            &rules,
+            &mut place.pops,
+            &mut place.buildings,
+            farm,
+            good,
+            &[(None, 1)],
+            &mut place.counters,
+            &mut ledger,
+            true,
+        )
+        .unwrap();
+        assert_eq!(place.buildings[farm].stock[good], 1);
+        assert_eq!(
+            place.pops[0].consumption.food_history.expected_kcal(),
+            27_080
+        );
+        assert_eq!(
+            place.pops[1].consumption.food_history.expected_kcal(),
+            13_520
+        );
+    }
+
+    #[test]
+    fn ck517_stock_wage_debits_each_owner_and_credits_the_worker() {
+        let rules = fixtures::rules();
+        let oats = fixtures::good(&rules, "oats");
+        let mut place = fixtures::place(&rules, 3);
+        for pop in &mut place.pops {
+            pop.workers = 100;
+            pop.dependents = 0;
+            pop.stock.fill(0);
+            pop.consumption.food_history = food_energy::FoodHistory::default();
+            pop.consumption.food_out_history = food_energy::FoodHistory::default();
+        }
+        let farm = swap_tests::add_building(&rules, &mut place, "farm", 1);
+        place.buildings[farm].stock[oats] = 5;
+        let mut output = vec![0; rules.goods.len()];
+        let mut claims = vec![0, 0, 5_000];
+        let mut overflow = Vec::new();
+        let mut prices = place.prices_milli.clone();
+        prices[oats] = 1_000;
+        let mut output_lots = food_credit::output_lots(&rules, None, &output, None).unwrap();
+        settle_claim_class_with_locks(
+            &rules,
+            &prices,
+            &mut place.pops,
+            &mut place.buildings[farm],
+            &mut output,
+            &mut claims,
+            true,
+            farm,
+            &mut overflow,
+            &contracts::PlaceEstateLocks::default(),
+            &[750, 250, 0],
+            &mut output_lots,
+        )
+        .unwrap();
+        assert_eq!(place.buildings[farm].stock[oats], 0);
+        assert!(overflow.is_empty());
+        assert_eq!(
+            place.pops[0].consumption.food_out_history.expected_kcal(),
+            152_250
+        );
+        assert_eq!(
+            place.pops[1].consumption.food_out_history.expected_kcal(),
+            50_750
+        );
+        assert_eq!(
+            place.pops[2].consumption.food_history.expected_kcal(),
+            203_000
+        );
+    }
+
+    #[test]
+    fn ck517_stock_wage_overflow_credits_its_actual_building_owners() {
+        let rules = fixtures::rules();
+        let oats = fixtures::good(&rules, "oats");
+        let mut place = fixtures::place(&rules, 3);
+        for pop in &mut place.pops {
+            pop.workers = 100;
+            pop.dependents = 0;
+            pop.stock.fill(0);
+            pop.consumption.food_history = food_energy::FoodHistory::default();
+            pop.consumption.food_out_history = food_energy::FoodHistory::default();
+        }
+        place.pops[0].kind = "peasant".into();
+        place.pops[1].kind = "labourer".into();
+        place.pops[2].kind = "clergy".into();
+        place.pops[1].stock[oats] =
+            pop_store_accepts(&rules, 100, &place.pops[1].stock, oats, u64::MAX).unwrap();
+        let farm = swap_tests::add_building(&rules, &mut place, "farm", 1);
+        swap_tests::own(&mut place, farm, 0, 1);
+        place.buildings[farm].stock[oats] = 2;
+        let church = swap_tests::add_building(&rules, &mut place, "monastery", 100);
+        place.buildings[church].method_levels[0] = 100;
+        swap_tests::own(&mut place, church, 2, 1);
+        let mut prices = place.prices_milli.clone();
+        prices[oats] = 1000;
+        let mut output = vec![0; rules.goods.len()];
+        let mut lots = food_credit::output_lots(&rules, None, &output, None).unwrap();
+        let mut claims = vec![0, 2000, 0];
+        let mut pending = Vec::new();
+        settle_claim_class_with_locks(
+            &rules,
+            &prices,
+            &mut place.pops,
+            &mut place.buildings[farm],
+            &mut output,
+            &mut claims,
+            true,
+            farm,
+            &mut pending,
+            &contracts::PlaceEstateLocks::default(),
+            &[1000, 0, 0],
+            &mut lots,
+        )
+        .unwrap();
+        let mut ledger =
+            PlaceProductionLedger::new(&place.id, rules.goods.len(), rules.herd_species.len());
+        for (source, good, contributions) in pending {
+            settle_overflow_credited(
+                &rules,
+                &mut place.pops,
+                &mut place.buildings,
+                source,
+                good,
+                &contributions,
+                &mut place.counters,
+                &mut ledger,
+                true,
+            )
+            .unwrap();
+        }
+        assert_eq!(place.buildings[farm].stock[oats], 0);
+        assert_eq!(place.buildings[church].stock[oats], 2);
+        assert_eq!(
+            place.pops[0].consumption.food_out_history.expected_kcal(),
+            81_200
+        );
+        assert_eq!(place.pops[1].consumption.food_history.expected_kcal(), 0);
+        assert_eq!(
+            place.pops[2].consumption.food_history.expected_kcal(),
+            81_200
+        );
+    }
+
+    #[test]
+    fn ck517_harvest_and_stock_wages_count_every_calorie_once() {
+        let rules = fixtures::rules();
+        let oats = fixtures::good(&rules, "oats");
+        let mut place = fixtures::place(&rules, 2);
+        for pop in &mut place.pops {
+            pop.workers = 100;
+            pop.dependents = 0;
+            pop.stock.fill(0);
+            pop.consumption.food_history = food_energy::FoodHistory::default();
+            pop.consumption.food_out_history = food_energy::FoodHistory::default();
+        }
+        let farm = swap_tests::add_building(&rules, &mut place, "farm", 100);
+        place.buildings[farm].method_levels[0] = 100;
+        swap_tests::own(&mut place, farm, 0, 1);
+        let mut ledger =
+            PlaceProductionLedger::new(&place.id, rules.goods.len(), rules.herd_species.len());
+        let harvest = food_credit::CreditLot::new(100, 4_060_000).unwrap();
+        settle_overflow_credited(
+            &rules,
+            &mut place.pops,
+            &mut place.buildings,
+            farm,
+            oats,
+            &[(None, harvest)],
+            &mut place.counters,
+            &mut ledger,
+            true,
+        )
+        .unwrap();
+        assert_eq!(place.buildings[farm].stock[oats], 100);
+        let mut prices = place.prices_milli.clone();
+        prices[oats] = 1000;
+        let mut output = vec![0; rules.goods.len()];
+        let mut lots = food_credit::output_lots(&rules, None, &output, None).unwrap();
+        let mut claims = vec![0, 5000];
+        let mut pending = Vec::new();
+        settle_claim_class_with_locks(
+            &rules,
+            &prices,
+            &mut place.pops,
+            &mut place.buildings[farm],
+            &mut output,
+            &mut claims,
+            true,
+            farm,
+            &mut pending,
+            &contracts::PlaceEstateLocks::default(),
+            &[1000, 0],
+            &mut lots,
+        )
+        .unwrap();
+        assert!(pending.is_empty());
+        assert_eq!(
+            place.pops[0].consumption.food_history.expected_kcal(),
+            4_060_000
+        );
+        assert_eq!(
+            place.pops[0].consumption.food_out_history.expected_kcal(),
+            203_000
+        );
+        assert_eq!(
+            place.pops[1].consumption.food_history.expected_kcal(),
+            203_000
+        );
+        let net: i128 = place
+            .pops
+            .iter()
+            .map(|pop| {
+                pop.consumption
+                    .food_history
+                    .net_expected_kcal(&pop.consumption.food_out_history)
+            })
+            .sum();
+        assert_eq!(net, 4_060_000);
+    }
+
+    #[test]
+    fn ck517_mead_credit_follows_fresh_wages_and_retained_output() {
+        let rules = fixtures::rules();
+        let mead = fixtures::good(&rules, "mead");
+        let mut place = fixtures::place(&rules, 2);
+        for pop in &mut place.pops {
+            pop.workers = 100;
+            pop.dependents = 0;
+            pop.stock.fill(0);
+            pop.consumption.food_history = food_energy::FoodHistory::default();
+            pop.consumption.food_out_history = food_energy::FoodHistory::default();
+        }
+        let farm = swap_tests::add_building(&rules, &mut place, "farm", 100);
+        place.buildings[farm].method_levels[0] = 100;
+        swap_tests::own(&mut place, farm, 0, 1);
+        let definition = rules
+            .buildings
+            .iter()
+            .find(|kind| kind.id == "farm")
+            .unwrap();
+        let mut output = vec![0; rules.goods.len()];
+        output[mead] = 1;
+        let recipe_output = output.clone();
+        let rates = food_credit::building_recipe_rates(&rules, definition).unwrap();
+        let mut output_lots =
+            food_credit::output_lots(&rules, Some(&rates), &output, Some(&recipe_output)).unwrap();
+        let mut prices = place.prices_milli.clone();
+        prices[mead] = 1000;
+        let mut claims = vec![0, 1000];
+        let mut pending = Vec::new();
+        settle_claim_class_with_locks(
+            &rules,
+            &prices,
+            &mut place.pops,
+            &mut place.buildings[farm],
+            &mut output,
+            &mut claims,
+            false,
+            farm,
+            &mut pending,
+            &contracts::PlaceEstateLocks::default(),
+            &[1000, 0],
+            &mut output_lots,
+        )
+        .unwrap();
+        assert!(pending.is_empty());
+        assert_eq!(place.pops[1].consumption.food_history.expected_kcal(), 1360);
+        assert_eq!(
+            place.pops[0].consumption.food_out_history.expected_kcal(),
+            0
+        );
+
+        let mut ledger =
+            PlaceProductionLedger::new(&place.id, rules.goods.len(), rules.herd_species.len());
+        let lot = food_credit::CreditLot::new(1, 1360).unwrap();
+        settle_overflow_credited(
+            &rules,
+            &mut place.pops,
+            &mut place.buildings,
+            farm,
+            mead,
+            &[(None, lot)],
+            &mut place.counters,
+            &mut ledger,
+            true,
+        )
+        .unwrap();
+        assert_eq!(place.buildings[farm].stock[mead], 1);
+        assert_eq!(place.pops[0].consumption.food_history.expected_kcal(), 1360);
+    }
+
+    #[test]
+    fn ck517_mixed_raw_and_recipe_mead_pays_the_recipe_lot_first() {
+        let rules = fixtures::rules();
+        let mead = fixtures::good(&rules, "mead");
+        let mut place = fixtures::place(&rules, 2);
+        for pop in &mut place.pops {
+            pop.workers = 100;
+            pop.dependents = 0;
+            pop.stock.fill(0);
+            pop.consumption.food_history = food_energy::FoodHistory::default();
+        }
+        let farm = swap_tests::add_building(&rules, &mut place, "farm", 1);
+        let definition = rules
+            .buildings
+            .iter()
+            .find(|kind| kind.id == "farm")
+            .unwrap();
+        let rates = food_credit::building_recipe_rates(&rules, definition).unwrap();
+        let mut output = vec![0; rules.goods.len()];
+        output[mead] = 2;
+        let mut recipe_output = vec![0; rules.goods.len()];
+        recipe_output[mead] = 1;
+        let mut lots =
+            food_credit::output_lots(&rules, Some(&rates), &output, Some(&recipe_output)).unwrap();
+        let mut prices = place.prices_milli.clone();
+        prices[mead] = 1000;
+        let mut claims = vec![0, 1000];
+        let mut pending = Vec::new();
+        settle_claim_class_with_locks(
+            &rules,
+            &prices,
+            &mut place.pops,
+            &mut place.buildings[farm],
+            &mut output,
+            &mut claims,
+            false,
+            farm,
+            &mut pending,
+            &contracts::PlaceEstateLocks::default(),
+            &[1000, 0],
+            &mut lots,
+        )
+        .unwrap();
+        assert_eq!(place.pops[1].stock[mead], 1);
+        assert_eq!(place.pops[1].consumption.food_history.expected_kcal(), 1360);
+        assert_eq!(output[mead], 1);
+        assert_eq!(
+            food_credit::take_lots(&mut lots[mead], 1).unwrap()[0].kcal(),
+            Some(5500)
+        );
+    }
+
+    #[test]
+    fn ck517_mead_credit_follows_overflow_into_communal_stock_or_is_lost() {
+        let rules = fixtures::rules();
+        let mead = fixtures::good(&rules, "mead");
+        let mut place = fixtures::place(&rules, 2);
+        for pop in &mut place.pops {
+            pop.workers = 100;
+            pop.dependents = 0;
+            pop.stock.fill(0);
+            pop.consumption.food_history = food_energy::FoodHistory::default();
+            let people = pop.workers;
+            pop.stock[mead] =
+                pop_store_accepts(&rules, people, &pop.stock, mead, u64::MAX).unwrap();
+        }
+        let farm = swap_tests::add_building(&rules, &mut place, "farm", 100);
+        place.buildings[farm].method_levels[0] = 100;
+        swap_tests::own(&mut place, farm, 0, 1);
+        let cap = building_good_cap(&rules, &place.buildings[farm], mead).unwrap();
+        let volume_cap = receipt_capacity_ml(&rules, &place.buildings[farm]).unwrap()
+            / u128::from(rules.goods[mead].volume_ml);
+        place.buildings[farm].stock[mead] = cap.min(u64::try_from(volume_cap).unwrap());
+        let house = swap_tests::storehouse(&rules, &mut place);
+        let before = place.clone();
+        let lot = food_credit::CreditLot::new(1, 1360).unwrap();
+        let mut ledger =
+            PlaceProductionLedger::new(&place.id, rules.goods.len(), rules.herd_species.len());
+        settle_overflow_credited(
+            &rules,
+            &mut place.pops,
+            &mut place.buildings,
+            farm,
+            mead,
+            &[(None, lot.clone())],
+            &mut place.counters,
+            &mut ledger,
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            place.buildings[house]
+                .storehouse_accounts
+                .as_ref()
+                .unwrap()
+                .communal[mead],
+            1
+        );
+        assert_eq!(place.pops[0].consumption.food_history.expected_kcal(), 1360);
+        assert_eq!(place.pops[1].consumption.food_history.expected_kcal(), 0);
+
+        let mut full = before;
+        let house_units = 36_000_000 / rules.goods[mead].volume_ml;
+        full.buildings[house]
+            .storehouse_accounts
+            .as_mut()
+            .unwrap()
+            .communal[mead] = house_units;
+        full.buildings[house].stock[mead] = house_units;
+        let mut ledger =
+            PlaceProductionLedger::new(&full.id, rules.goods.len(), rules.herd_species.len());
+        settle_overflow_credited(
+            &rules,
+            &mut full.pops,
+            &mut full.buildings,
+            farm,
+            mead,
+            &[(None, lot)],
+            &mut full.counters,
+            &mut ledger,
+            true,
+        )
+        .unwrap();
+        assert_eq!(full.counters.current.lost[mead], 1);
+        assert_eq!(full.pops[0].consumption.food_history.expected_kcal(), 0);
+        assert_eq!(full.pops[1].consumption.food_history.expected_kcal(), 0);
+    }
+
+    #[test]
+    fn ck517_recipe_rate_survives_a_method_switch_and_output_carry_reload() {
+        let mut rules = fixtures::rules();
+        let farm_kind = rules
+            .buildings
+            .iter()
+            .position(|kind| kind.id == "farm")
+            .unwrap();
+        let honey_method = rules.buildings[farm_kind]
+            .methods
+            .iter()
+            .position(|method| method.id == "mead_making")
+            .unwrap();
+        let mut grain = rules.buildings[farm_kind].methods[honey_method].clone();
+        grain.id = "grain_mead_fixture".into();
+        grain.recipes[0].input = RecipeInput::Good("barley".into());
+        grain.recipes[0].input_units = 1;
+        rules.buildings[farm_kind].methods.push(grain);
+        let grain_method = rules.buildings[farm_kind].methods.len() - 1;
+        let mead = fixtures::good(&rules, "mead");
+        let mut place = fixtures::place(&rules, 1);
+        let farm = swap_tests::add_building(&rules, &mut place, "farm", 1);
+        place.buildings[farm].method_levels[grain_method] = 1;
+        let mut first = vec![0; rules.goods.len()];
+        recipe::credit_output(&rules, &mut place.buildings[farm], &mut first, "mead", 500).unwrap();
+        assert_eq!(first[mead], 0);
+        place.buildings[farm].method_levels[grain_method] = 0;
+        place.buildings[farm].method_levels[honey_method] = 1;
+        let state = fixtures::world(vec![place]);
+        let mut bytes = Vec::new();
+        state.encode(&mut bytes).unwrap();
+        let mut reader = Reader::new(&bytes);
+        let mut loaded = EconomyState::decode(&mut reader).unwrap();
+        reader.finish().unwrap();
+        let mut second = vec![0; rules.goods.len()];
+        recipe::credit_output(
+            &rules,
+            &mut loaded.places[0].buildings[farm],
+            &mut second,
+            "mead",
+            500,
+        )
+        .unwrap();
+        assert_eq!(second[mead], 1);
+        let rates =
+            food_credit::building_recipe_rates(&rules, &rules.buildings[farm_kind]).unwrap();
+        let mut lots =
+            food_credit::output_lots(&rules, Some(&rates), &second, Some(&second)).unwrap();
+        assert_eq!(
+            food_credit::take_lots(&mut lots[mead], 1).unwrap()[0].kcal(),
+            Some(0)
+        );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Both recipe orders use the same real settlement and credit routing."
+    )]
+    fn ck517_cheese_and_mead_credit_is_independent_of_recipe_order() {
+        let mut rules = fixtures::rules();
+        let kind = rules
+            .buildings
+            .iter()
+            .position(|kind| kind.id == "demesne")
+            .unwrap();
+        let cheese_method = rules.buildings[kind]
+            .methods
+            .iter()
+            .position(|method| method.id == "cheese_making")
+            .unwrap();
+        let mead_method = rules.buildings[kind]
+            .methods
+            .iter()
+            .position(|method| method.id == "mead_making")
+            .unwrap();
+        let method = &mut rules.buildings[kind].methods[cheese_method];
+        method
+            .recipes
+            .retain(|recipe| matches!(&recipe.input, RecipeInput::Good(id) if id == "cow_milk"));
+        method.recipes[0].extra_inputs.clear();
+        method.containers_per_output.clear();
+        rules.buildings[kind].methods[mead_method]
+            .containers_per_output
+            .clear();
+        let milk = fixtures::good(&rules, "cow_milk");
+        let honey = fixtures::good(&rules, "honey");
+        let cheese = fixtures::good(&rules, "cow_cheese");
+        let mead = fixtures::good(&rules, "mead");
+        for order in [[cheese_method, mead_method], [mead_method, cheese_method]] {
+            let mut place = fixtures::place(&rules, 1);
+            place.pops[0].kind = "noble".into();
+            place.pops[0].stock.fill(0);
+            place.pops[0].consumption.food_history = food_energy::FoodHistory::default();
+            place.pops[0].consumption.food_out_history = food_energy::FoodHistory::default();
+            let building = swap_tests::add_building(&rules, &mut place, "demesne", 1);
+            swap_tests::own(&mut place, building, 0, 1);
+            place.buildings[building].stock[milk] = 3;
+            place.buildings[building].stock[honey] = 3;
+            let rates = food_credit::building_recipe_rates(&rules, &rules.buildings[kind]).unwrap();
+            for method in order {
+                place.buildings[building].method_levels.fill(0);
+                place.buildings[building].method_levels[method] = 1;
+                sync_levels(&rules, &mut place.buildings[building]);
+                let definition = &rules.buildings[kind];
+                let pools =
+                    building_job_pools(definition, &place.buildings[building].method_levels)
+                        .unwrap();
+                let staffed = vec![1; pools.len()];
+                let mut output = vec![0; rules.goods.len()];
+                recipe::settle_goods(
+                    &rules,
+                    definition,
+                    &mut place.buildings[building],
+                    &pools,
+                    &staffed,
+                    1,
+                    1,
+                    1000,
+                    8,
+                    &place.prices_milli,
+                    &mut output,
+                )
+                .unwrap();
+                let expected = if method == cheese_method {
+                    (cheese, 3, 0)
+                } else {
+                    (mead, 1, 1360)
+                };
+                assert_eq!(output[expected.0], expected.1);
+                let before = place.pops[0].consumption.food_history.expected_kcal();
+                let mut lots =
+                    food_credit::output_lots(&rules, Some(&rates), &output, Some(&output)).unwrap();
+                let portions = food_credit::take_lots(&mut lots[expected.0], expected.1).unwrap();
+                let rows = portions
+                    .into_iter()
+                    .map(|lot| (None, lot))
+                    .collect::<Vec<_>>();
+                let mut ledger = PlaceProductionLedger::new(
+                    &place.id,
+                    rules.goods.len(),
+                    rules.herd_species.len(),
+                );
+                settle_overflow_credited(
+                    &rules,
+                    &mut place.pops,
+                    &mut place.buildings,
+                    building,
+                    expected.0,
+                    &rows,
+                    &mut place.counters,
+                    &mut ledger,
+                    true,
+                )
+                .unwrap();
+                assert_eq!(
+                    place.pops[0].consumption.food_history.expected_kcal() - before,
+                    expected.2
+                );
+            }
+            assert_eq!(place.pops[0].consumption.food_history.expected_kcal(), 1360);
+            assert_eq!(
+                place.pops[0].consumption.food_out_history.expected_kcal(),
+                0
+            );
+        }
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The witness compares both half-run timelines and a reload."
+    )]
+    fn ck517_half_cheese_runs_keep_milk_credit_across_month_and_reload() {
+        let mut rules = fixtures::rules();
+        let farm_kind = rules
+            .buildings
+            .iter()
+            .position(|kind| kind.id == "farm")
+            .unwrap();
+        let method = rules.buildings[farm_kind]
+            .methods
+            .iter()
+            .position(|method| method.id == "cheese_making")
+            .unwrap();
+        let cheese_method = &mut rules.buildings[farm_kind].methods[method];
+        cheese_method
+            .recipes
+            .retain(|recipe| matches!(&recipe.input, RecipeInput::Good(id) if id == "cow_milk"));
+        cheese_method.recipes[0].extra_inputs.clear();
+        cheese_method.recipes[0].work_milli = 1000;
+        cheese_method.containers_per_output.clear();
+        let milk = fixtures::good(&rules, "cow_milk");
+        let cheese = fixtures::good(&rules, "cow_cheese");
+        let mut place = fixtures::place(&rules, 1);
+        place.pops[0].stock.fill(0);
+        place.pops[0].consumption.food_history = food_energy::FoodHistory::default();
+        place.pops[0].consumption.food_out_history = food_energy::FoodHistory::default();
+        let farm = swap_tests::add_building(&rules, &mut place, "farm", 1);
+        place.buildings[farm].method_levels[method] = 1;
+        swap_tests::own(&mut place, farm, 0, 1);
+        sync_levels(&rules, &mut place.buildings[farm]);
+        let mut ledger =
+            PlaceProductionLedger::new(&place.id, rules.goods.len(), rules.herd_species.len());
+        settle_overflow_tracked(
+            &rules,
+            &mut place.pops,
+            &mut place.buildings,
+            farm,
+            milk,
+            &[(None, 1)],
+            &mut place.counters,
+            &mut ledger,
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            place.pops[0].consumption.food_history.expected_kcal(),
+            3_000
+        );
+        let process = |place: &mut PlaceState| {
+            let definition = &rules.buildings[farm_kind];
+            let pools =
+                building_job_pools(definition, &place.buildings[farm].method_levels).unwrap();
+            let staffed = vec![1; pools.len()];
+            let mut output = vec![0; rules.goods.len()];
+            recipe::settle_goods(
+                &rules,
+                definition,
+                &mut place.buildings[farm],
+                &pools,
+                &staffed,
+                2,
+                1,
+                1000,
+                8,
+                &place.prices_milli,
+                &mut output,
+            )
+            .unwrap();
+            let rates = food_credit::building_recipe_rates(&rules, definition).unwrap();
+            let mut lots =
+                food_credit::output_lots(&rules, Some(&rates), &output, Some(&output)).unwrap();
+            let emitted = output[cheese];
+            if emitted > 0 {
+                let portions = food_credit::take_lots(&mut lots[cheese], emitted).unwrap();
+                let rows = portions
+                    .into_iter()
+                    .map(|lot| (None, lot))
+                    .collect::<Vec<_>>();
+                let mut ledger = PlaceProductionLedger::new(
+                    &place.id,
+                    rules.goods.len(),
+                    rules.herd_species.len(),
+                );
+                settle_overflow_credited(
+                    &rules,
+                    &mut place.pops,
+                    &mut place.buildings,
+                    farm,
+                    cheese,
+                    &rows,
+                    &mut place.counters,
+                    &mut ledger,
+                    true,
+                )
+                .unwrap();
+            }
+            emitted
+        };
+        let mut same_month = place.clone();
+        assert_eq!(process(&mut same_month), 0);
+        assert_eq!(process(&mut same_month), 1);
+        assert_eq!(
+            same_month.pops[0].consumption.food_history.expected_kcal(),
+            3_000
+        );
+        assert_eq!(process(&mut place), 0);
+        assert_eq!(
+            place.buildings[farm]
+                .recipe_state
+                .pantry_milli
+                .get("cow_milk"),
+            Some(&500)
+        );
+        let mut world = fixtures::world(vec![place]);
+        world = EconomyState::from_bytes(&world.to_bytes().unwrap()).unwrap();
+        rehydrate_market_prices(&rules, &mut world).unwrap();
+        let place = &mut world.places[0];
+        place.pops[0].consumption.food_history.advance_month();
+        place.pops[0].consumption.food_out_history.advance_month();
+        assert_eq!(process(place), 1);
+        assert_eq!(
+            place.pops[0].consumption.food_history.forecast_months()[11],
+            3_000
+        );
+        assert_eq!(
+            place.pops[0].consumption.food_history.expected_kcal(),
+            3_000
+        );
+        assert_eq!(
+            place.pops[0].consumption.food_out_history.expected_kcal(),
+            0
+        );
+    }
+
+    #[test]
+    fn ck517_cheese_from_made_bought_or_granted_milk_credits_only_the_milk() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let farm_kind = rules
+            .buildings
+            .iter()
+            .position(|kind| kind.id == "farm")
+            .unwrap();
+        let method = rules.buildings[farm_kind]
+            .methods
+            .iter()
+            .position(|method| method.id == "cheese_making")
+            .unwrap();
+        rules.buildings[farm_kind].methods[method]
+            .containers_per_output
+            .clear();
+        let milk = good_at(&rules, "cow_milk");
+        let cheese = good_at(&rules, "cow_cheese");
+        let salt = good_at(&rules, "sea_salt");
+        let place = &mut state.places[0];
+        place.pops.truncate(1);
+        place.buildings.truncate(1);
+        place.pops[0].workers = 100;
+        place.pops[0].dependents = 0;
+        place.pops[0].stock.fill(0);
+        place.pops[0].employment.truncate(1);
+        place.pops[0].consumption.food_history = food_energy::FoodHistory::default();
+        place.pops[0].consumption.food_out_history = food_energy::FoodHistory::default();
+        let farm = &mut place.buildings[0];
+        farm.employment.truncate(1);
+        farm.employment[0].workers = 1;
+        farm.employment[0].jobs = BTreeMap::from([("peasant_labour".into(), 1)]);
+        farm.method_levels.fill(0);
+        farm.method_levels[method] = 1;
+        farm.levels = 1;
+        farm.units = 1;
+        farm.stock.fill(0);
+        farm.stock[salt] = 10;
+        farm.wage_offers.clear();
+        sync_levels(&rules, farm);
+        place.pops[0].employment[0] = farm.employment[0].clone();
+        stock_daily_fixture_upkeep(&mut rules, &mut state);
+        for source in ["made", "bought", "granted"] {
+            let mut trial = state.clone();
+            let place = &mut trial.places[0];
+            if source == "made" {
+                let mut ledger = PlaceProductionLedger::new(
+                    &place.id,
+                    rules.goods.len(),
+                    rules.herd_species.len(),
+                );
+                settle_overflow_tracked(
+                    &rules,
+                    &mut place.pops,
+                    &mut place.buildings,
+                    0,
+                    milk,
+                    &[(None, 3)],
+                    &mut place.counters,
+                    &mut ledger,
+                    true,
+                )
+                .unwrap();
+                assert_eq!(
+                    place.pops[0].consumption.food_history.expected_kcal(),
+                    9_000
+                );
+            } else {
+                place.buildings[0].stock[milk] = 3;
+            }
+            let ledger = run_monthly_production(
+                &rules,
+                &mut trial,
+                Date {
+                    year: 768,
+                    month: 9,
+                    day: 1,
+                    hour: 12,
+                },
+            )
+            .unwrap();
+            assert_eq!(ledger.produced[cheese], 3, "{source}");
+            let pop = &trial.places[0].pops[0];
+            assert_eq!(
+                pop.consumption.food_history.expected_kcal(),
+                if source == "made" { 9_000 } else { 0 },
+                "{source}"
+            );
+            assert_eq!(
+                pop.consumption.food_out_history.expected_kcal(),
+                0,
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn ck517_monthly_mead_production_credits_only_the_recipe_gain() {
+        let mut rules = shipped_rules();
+        flatten_pasture(&mut rules);
+        let mut state = shipped_production_fixture(&rules);
+        let farm_kind = rules
+            .buildings
+            .iter()
+            .position(|kind| kind.id == "farm")
+            .unwrap();
+        let method = rules.buildings[farm_kind]
+            .methods
+            .iter()
+            .position(|method| method.id == "mead_making")
+            .unwrap();
+        rules.buildings[farm_kind].methods[method]
+            .containers_per_output
+            .clear();
+        let honey = good_at(&rules, "honey");
+        let mead = good_at(&rules, "mead");
+        let place = &mut state.places[0];
+        place.pops.truncate(1);
+        place.buildings.truncate(1);
+        place.pops[0].workers = 100;
+        place.pops[0].dependents = 0;
+        place.pops[0].stock.fill(0);
+        place.pops[0].employment.truncate(1);
+        place.pops[0].consumption.food_history = food_energy::FoodHistory::default();
+        place.pops[0].consumption.food_out_history = food_energy::FoodHistory::default();
+        let farm = &mut place.buildings[0];
+        farm.employment.truncate(1);
+        farm.employment[0].workers = 1;
+        farm.employment[0].jobs = BTreeMap::from([("peasant_labour".into(), 1)]);
+        farm.method_levels.fill(0);
+        farm.method_levels[method] = 1;
+        farm.levels = 1;
+        farm.units = 1;
+        farm.stock.fill(0);
+        farm.stock[honey] = 3;
+        farm.wage_offers.clear();
+        sync_levels(&rules, farm);
+        place.pops[0].employment[0] = farm.employment[0].clone();
+        stock_daily_fixture_upkeep(&mut rules, &mut state);
+        let ledger = run_monthly_production(
+            &rules,
+            &mut state,
+            Date {
+                year: 768,
+                month: 9,
+                day: 1,
+                hour: 12,
+            },
+        )
+        .unwrap();
+        assert_eq!(ledger.produced[mead], 1);
+        assert_eq!(
+            state.places[0].pops[0]
+                .consumption
+                .food_history
+                .expected_kcal(),
+            1360
+        );
+        assert_eq!(
+            state.places[0].pops[0]
+                .consumption
+                .food_out_history
+                .expected_kcal(),
+            0
+        );
+    }
+
+    #[test]
     fn ck458_rules_require_a_food_with_kcal() {
         let mut rules = tiny_rules();
         for good in &mut rules.goods {
@@ -21634,7 +22881,7 @@ pub(crate) mod tests {
         )
         .unwrap();
         for (building, good, contributions) in overflow {
-            settle_overflow_tracked(
+            settle_overflow_credited(
                 &rules,
                 &mut place.pops,
                 &mut place.buildings,
@@ -22308,7 +23555,10 @@ pub(crate) mod tests {
         .unwrap();
         assert_eq!(place.pops[1].stock[later], 1);
         assert_eq!(place.pops[1].stock[early], 0);
-        assert_eq!(pending, vec![(1, early, vec![(Some(0), 1)])]);
+        assert_eq!(pending.len(), 1);
+        assert_eq!((pending[0].0, pending[0].1), (1, early));
+        assert_eq!(pending[0].2.len(), 1);
+        assert_eq!((pending[0].2[0].0, pending[0].2[0].1.units), (Some(0), 1));
     }
 
     #[test]
@@ -37924,6 +39174,7 @@ method = "raised_timber"
                         fuel_death_carry: 0,
                         dependent_drift_carry: -321_654,
                         food_history: food_energy::FoodHistory::seeded(1200),
+                        food_out_history: food_energy::FoodHistory::seeded(600),
                         pantry_kcal: vec![700],
                         salt_pantry_milli: 975,
                         meal_carry: 333_333,
@@ -38601,8 +39852,7 @@ method = "raised_timber"
         account.storehouse_accounts.as_mut().unwrap().communal[0] = 22_498;
         let mut route_pops = vec![pop("labourer", 450), pop("peasant", 0)];
         let mut route_buildings = vec![workplace, church, account];
-        // A production payment counts only the two units in the giver's account
-        // and the two units delivered as alms, not the four routed to buildings.
+        // CK-517 §1.5 also credits the two units landing in each owned building.
         let mut paid_pops = route_pops.clone();
         let mut paid_buildings = route_buildings.clone();
         let mut paid_counters = CounterBuckets::default();
@@ -38621,11 +39871,11 @@ method = "raised_timber"
         .unwrap();
         assert_eq!(
             paid_pops[0].consumption.food_history.expected_kcal(),
-            u128::from(route_rules.goods[0].kcal) * 2
+            u128::from(route_rules.goods[0].kcal) * 4
         );
         assert_eq!(
             paid_pops[1].consumption.food_history.expected_kcal(),
-            u128::from(route_rules.goods[0].kcal) * 2
+            u128::from(route_rules.goods[0].kcal) * 4
         );
         let lost = route_pop_surplus(&route_rules, &mut route_pops, &mut route_buildings, 0, 0, 8)
             .unwrap();
