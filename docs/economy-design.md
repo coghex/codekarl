@@ -1998,6 +1998,40 @@ fodder), so they are made, stored to their room and the rest overflows by the ex
   from the wages paid out of the added by-product values), the fixture look trace (47 of 200 lines, only the vectors' length; no look
   decision changed) and the seed-768 economy digests.
 
+### 3.27 The lumber camp: woodcutting moves out of farms (CK-498; owner r261, r262, r278, r279)
+
+- **The building.** `lumber_camp` is universal, with one method, `woodcutting`: today's farm `wood_focus` moved. It is 5 units a level,
+  resource `forest` at 4 cells a level from the place's terrain budget, suitability `hardwood`, serving fuel, 3,000 loads of hardwood
+  a year in November to February and the brushwood by-product of 3,000 faggots (§3.26). Its job `fellers` has 10 places a level, takes
+  peasants and labourers, has activity 4 and CK-456's wood sex row (men by target, women at most a tenth). It has no footprint, housing
+  or herds beyond its land claim (the loader accepts a zero footprint for this one building). The farm no longer offers woodcutting, and
+  no other building offers a forest fuel method.
+- **Owners by owner type.** A camp is placed with an owner type, `peasant`, `noble` or `religious`, saved on the building
+  (`BuildingState.owner_type`). Its owners are the place's pops of that type, by their people, as CK-481's storage. With none left, the
+  pop with the most fellers employed inherits it; with none employed either it is abandoned and keeps its stock, and hires as usual
+  (CK-481's keeper pool does not apply: fellers come by the ordinary hiring). Owner pops' own fellers cost them no wages; a religious
+  camp's labourer fellers are paid by the monks.
+- **Authored as data.** A place's override gains `lumber_camps = [{ levels, owner_type }]`, at most one per owner type, and `farm_units`,
+  the farm's capacity in units, replacing the farm levels times five when present: the farm is written in units because its methods cost
+  1, 2 or 5 each, and a remainder below 5 is held exactly. The 768 start moves the woodcutting the accepted opening placed on its farms
+  (82 levels at 59 places) into peasant camps of the same levels and lowers each farm to `U - 5L` units, so the peasants' land work is
+  unchanged and the moved units are not refilled with food.
+- **The opening places camps first.** Before the demesne, the monastery and the farm, each camp level claims four cells of the place's
+  owned forest from the shared budget and is credited to the fuel need by the function that credits any picked level: the terrain-adjusted
+  estimate of its annual output, 3,000,000 fuel units of hardwood. The brushwood is no part of the credit, as no method's by-product ever
+  was: crediting it measured, on the shipped start, a turf level fewer at four places (Kildare, Roscrea, Ardagh and Ailech, down to 60%
+  of their fuel capacity). A camp that does not fit refuses the load, naming the place and the camp. The opening gives each camp its year
+  of tools like any building (CK-454 section 2.8). Pops' opening fuel is the accepted seeder, which reads the place's land and prices.
+- **The general forestry rule.** CK-454's forestry rule is no longer named for a method: a level whose method's annual output includes a
+  member of the `tools` class meets its tools need from that nominal output first, counted once in forecasts. By-products do not count.
+- **Measured on the shipped start** (the opening only, no day stepped): no place changes a turf level or its seeded fuel, every place
+  keeps 100% of its fuel capacity at full staffing, and every one of the 365 pops has the same opening fuel at matched inputs (paired by
+  place, pop type, culture and religion; Tory's two peasant cohorts included). The camps are fully staffed at the opening with and
+  without the women cap, 246,000 loads of hardwood a year either way, the old total at full staffing. Work risk and activity: the
+  `woodcutting`/`fellers` row has the wood row `wood_focus` had (men 2 and 4 per thousand, women half), and `wood_focus` has none.
+- **Not run.** Year-scale tests are owner-only: the change moves the shipped daily trace, the yearly digest and the soak CSV (woodcutting
+  changes building and job), and they are left as they are.
+
 ## 4. Still open (next sessions)
 
 - **Known limits (C8):**
