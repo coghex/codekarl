@@ -254,6 +254,10 @@ pub(super) fn draw(
     )
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "The owner draw coordinates supply assignments and estate locks in priority order."
+)]
 pub(super) fn draw_with_locks(
     rules: &crate::Rules,
     place: &mut crate::PlaceState,
@@ -311,6 +315,13 @@ pub(super) fn draw_with_locks(
     if holding >= need.checked_mul(60).ok_or_else(fail)? {
         return Ok(());
     }
+    let view = if locks.is_empty() {
+        None
+    } else {
+        Some(locks.supply_view(place).ok_or_else(fail)?)
+    };
+    let (_, protected) =
+        crate::building_supply_protection(rules, view.as_ref().unwrap_or(place), prices)?;
     let target = need.checked_mul(365).ok_or_else(fail)?;
     for (building_index, owner_shares) in owners.iter().enumerate().take(place.buildings.len()) {
         if holding >= target {
@@ -339,7 +350,8 @@ pub(super) fn draw_with_locks(
                     crate::contracts::Resource::Good(u32::try_from(i).map_err(|_| fail())?),
                     physical,
                 )
-                .ok_or_else(fail)?;
+                .ok_or_else(fail)?
+                .saturating_sub(protected[building_index][i]);
             if storehouse {
                 available = available.min(allowances[pop_index][i]);
             }

@@ -20,10 +20,20 @@ use super::{date, identity};
 use crate::game::{GameCommand, GameState, apply, setup::register_economy_callback_with_storage};
 
 fn rules() -> Rules {
-    Rules::load(
+    let mut rules = Rules::load(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/economy.toml"),
     )
-    .unwrap()
+    .unwrap();
+    // These exchange/save fixtures exercise a specific oats-for-white-fish trade.
+    for profile in rules.diet_profiles.values_mut() {
+        if let Some(share) = profile.remove("fish") {
+            profile.insert("white_fish".into(), share);
+        }
+        if let Some(share) = profile.remove("dairy") {
+            profile.insert("cow_milk".into(), share);
+        }
+    }
+    rules
 }
 
 fn at(day: u8, hour: u8) -> GameTime {
@@ -222,8 +232,8 @@ fn the_noon_exchange_makes_one_capacity_cut_swap_and_a_save_at_eleven_or_thirtee
     }
     let mut control = game(&no_capacity, economy.clone(), before);
     run_to(&mut control, at(2, 13));
-    // The nobles' draws are the same either way, so what differs is the swap: 5 bushels of oats for 15 lb of fish, which takes
-    // 5 x 35 + 15 = 190 of the nobles' 200 litres; a sixth bushel and the 17 lb it is worth would take 228.
+    // The nobles' draws are the same either way, so what differs is the swap: 5 bushels of oats for 12 lb of fish, which takes
+    // 5 x 35 + 12 = 187 of the nobles' 200 litres; a sixth bushel would exceed that capacity.
     let moved = |unbroken: &Simulation<GameState, GameCommand>,
                  control: &Simulation<GameState, GameCommand>,
                  id: &str| {
@@ -235,7 +245,7 @@ fn the_noon_exchange_makes_one_capacity_cut_swap_and_a_save_at_eleven_or_thirtee
             moved(&unbroken, &control, "oats"),
             moved(&unbroken, &control, "white_fish")
         ),
-        (-5, 15),
+        (-5, 12),
         "one swap, to the literal pair"
     );
     // And no more that day: nothing runs again before the next noon.
@@ -246,7 +256,7 @@ fn the_noon_exchange_makes_one_capacity_cut_swap_and_a_save_at_eleven_or_thirtee
             moved(&unbroken, &control, "oats"),
             moved(&unbroken, &control, "white_fish")
         ),
-        (-5, 15)
+        (-5, 12)
     );
     assert_eq!(
         canonical(&unbroken).1.places[0].pops,
@@ -338,7 +348,7 @@ fn a_building_payment_for_scarce_fish_survives_saves_around_noon() {
             - i128::from(idle.buildings[demesne].stock[oats]),
         i128::from(actual.pops[nobles].stock[fish]) - i128::from(idle.pops[nobles].stock[fish]),
     );
-    assert_eq!(moved, (-4, 14));
+    assert_eq!(moved, (-4, 10));
     let mut larger = rules.clone();
     for building in &mut larger.buildings {
         building.market_capacity_ml_per_unit = 1_000_000_000;
@@ -389,6 +399,12 @@ fn a_fuel_swap_survives_saves_before_and_after_noon() {
     );
     let noble = place.pops.iter().position(|p| p.kind == "noble").unwrap();
     let peasant = place.pops.iter().position(|p| p.kind == "peasant").unwrap();
+    // The fuel witness leaves unrelated household wants satisfied so they do not spend its trade budget.
+    ck_economy::fixtures::settle_the_rest(
+        &rules,
+        place,
+        &["hardwood", "peat", "white_fish", "oats"],
+    );
     let noble_heads = place.pops[noble].workers + place.pops[noble].dependents;
     let peasant_heads = place.pops[peasant].workers + place.pops[peasant].dependents;
     place.pops[noble].stock[fish] = noble_heads * 25;
@@ -398,7 +414,14 @@ fn a_fuel_swap_survives_saves_before_and_after_noon() {
     place.pops[peasant].stock[wood] = 2;
     place.pops[peasant].consumption.hearth_milli = peasant_heads * 20 * 365;
     place.prices_milli[wood] = 100_000;
-    place.prices_milli[oats] = 100_000;
+    // Keep a whole oat payment within the swap's loss limit after the noon price drift.
+    place.prices_milli[oats] = 107_000;
+    place
+        .market
+        .0
+        .get_mut(&u32::try_from(oats).unwrap())
+        .unwrap()
+        .price_milli = 107_000;
 
     let mut no_capacity = rules.clone();
     for building in &mut no_capacity.buildings {
@@ -413,6 +436,7 @@ fn a_fuel_swap_survives_saves_before_and_after_noon() {
     run_to(&mut early, at(2, 13));
     let after = canonical(&unbroken);
     assert_eq!(canonical(&early), after);
+
     assert!(
         units(&unbroken, &rules, "peasant", "hardwood")
             < units(&control, &rules, "peasant", "hardwood"),

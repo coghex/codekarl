@@ -309,6 +309,7 @@ fn fuel_levels_and_stacks_survive_saves_before_and_after_noon() {
             ground: Some(ground.to_owned()),
             paydays: ck_economy::MATURE_PAYDAYS,
             unpaid_work: BTreeMap::new(),
+            upkeep_year: BTreeMap::new(),
             last_switch: None,
             paydays_at_pause: None,
             paused_month: None,

@@ -8,7 +8,6 @@ use std::cmp::Ordering;
 
 use super::{
     BuildingType, DataError, FOOD_NEED, FUEL_NEED, PopState, Rules, bigint::product, missing_data,
-    projected_pop_order_units,
 };
 
 /// The yearly count of days the opening's needs and orders are worked for.
@@ -93,13 +92,14 @@ impl StartDemand {
             need[FUEL] = need[FUEL]
                 .checked_add(fuel)
                 .ok_or_else(|| missing_data("projection".to_owned(), "fuel need sum overflow"))?;
+            let pop_orders = super::projected_pop_orders(rules, pop)?;
             for (good_index, total) in order.iter_mut().enumerate() {
                 // Fuel has no order here: the fuel need is what it is bought for, and the needs step fills it.
                 if rules.goods[good_index].tags.iter().any(|tag| tag == "fuel") {
                     continue;
                 }
                 *total = total
-                    .checked_add(projected_pop_order_units(rules, pop, good_index)?)
+                    .checked_add(pop_orders[good_index])
                     .ok_or_else(|| missing_data("projection".to_owned(), "order sum overflow"))?;
             }
         }

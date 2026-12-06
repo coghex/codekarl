@@ -17,6 +17,64 @@ fn zero() -> BigRational {
     BigRational::from_integer(0.into())
 }
 
+pub(crate) fn method_uses_input(method: &crate::Method, good: &crate::Good) -> bool {
+    let uses = |input: &RecipeInput| match input {
+        RecipeInput::Good(id) => id == &good.id,
+        RecipeInput::Class(class) => good.category_supplied(class, 1) > 0,
+        _ => false,
+    };
+    method.recipes.iter().any(|recipe| {
+        uses(&recipe.input) || recipe.extra_inputs.iter().any(|input| uses(&input.input))
+    }) || (!method.jobs.is_empty() && good.category_supplied("tools", 1) > 0)
+        || (!method.containers_per_output.is_empty() && good.category_supplied("container", 1) > 0)
+        || method
+            .gear_annual_milli
+            .keys()
+            .any(|class| good.category_supplied(class, 1) > 0)
+}
+
+/// Draw physical input amounts in ascending price per effective unit of a class.
+///
+/// The returned vector is indexed by good. The stock is reduced by those exact
+/// physical amounts; callers manage whole-unit opening and pantry remainders.
+///
+/// # Errors
+/// Returns an error for inconsistent dimensions, negative amounts or zero quality.
+pub fn draw_class(
+    rules: &Rules,
+    prices: &[u64],
+    stock: &mut [BigRational],
+    class: &str,
+    quality: &BTreeMap<String, u64>,
+    need: &BigRational,
+) -> Result<Vec<BigRational>, DataError> {
+    if stock.len() != rules.goods.len()
+        || stock.iter().any(|value| value < &zero())
+        || need < &zero()
+    {
+        return Err(missing_data("recipe.class".into(), "invalid stock or need"));
+    }
+    let order = crate::fuel::class_ranking(rules, prices, class, quality, false)?;
+    let mut drawn = vec![zero(); stock.len()];
+    let mut left = need.clone();
+    for index in order {
+        if left == zero() {
+            break;
+        }
+        let good = &rules.goods[index];
+        let effective = BigRational::new(
+            BigInt::from(good.category_supplied(class, 1))
+                * BigInt::from(quality.get(&good.id).copied().unwrap_or(1000)),
+            1_000_000.into(),
+        );
+        let amount = stock[index].clone().min(&left / &effective);
+        stock[index] -= &amount;
+        left -= &amount * effective;
+        drawn[index] = amount;
+    }
+    Ok(drawn)
+}
+
 pub(crate) fn fraction_value(value: Option<&RecipeFraction>) -> Result<BigRational, DataError> {
     let Some(value) = value else {
         return Ok(zero());
@@ -43,7 +101,9 @@ pub(crate) fn fraction_value(value: Option<&RecipeFraction>) -> Result<BigRation
     Ok(fraction)
 }
 
-fn split_fraction(value: &BigRational) -> Result<(u64, Option<RecipeFraction>), DataError> {
+pub(crate) fn split_fraction(
+    value: &BigRational,
+) -> Result<(u64, Option<RecipeFraction>), DataError> {
     if value < &zero() {
         return Err(missing_data("recipe.fraction".into(), "negative quantity"));
     }
@@ -863,10 +923,14 @@ pub(crate) fn monthly_goods_values(
     Ok(values)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "The forecast binds herd births and recipe allocation to the same staffing snapshot."
-)]
+pub(crate) struct MonthlyRecipeProjection {
+    pub values: Vec<BigRational>,
+    pub projected: BuildingState,
+    pub nominal: Vec<BTreeMap<String, BigRational>>,
+    pub pools: Vec<JobPool>,
+    pub staffed: Vec<BigRational>,
+}
+
 pub(crate) fn monthly_recipe_values(
     rules: &Rules,
     definition: &BuildingType,
@@ -875,6 +939,21 @@ pub(crate) fn monthly_recipe_values(
     month_days: u64,
     prices: &[u64],
 ) -> Result<Vec<BigRational>, DataError> {
+    Ok(monthly_recipe_projection(rules, definition, building, month, month_days, prices)?.values)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "The projection binds herd births and recipe allocation to one staffing snapshot."
+)]
+pub(crate) fn monthly_recipe_projection(
+    rules: &Rules,
+    definition: &BuildingType,
+    building: &BuildingState,
+    month: u8,
+    month_days: u64,
+    prices: &[u64],
+) -> Result<MonthlyRecipeProjection, DataError> {
     let mut projected = building.clone();
     let mut trace = ForecastTrace::new(rules, definition, building, month_days)?;
     for record in &mut projected.level_records {
@@ -961,7 +1040,8 @@ pub(crate) fn monthly_recipe_values(
             BigRational::from_integer(building.herds.get(index).copied().unwrap_or(0).into())
         })
         .collect::<Vec<_>>();
-    settle_all_exact(
+    let mut nominal = vec![BTreeMap::new(); projected.level_records.len()];
+    settle_all_exact_with_nominal(
         rules,
         definition,
         &mut projected,
@@ -980,8 +1060,15 @@ pub(crate) fn monthly_recipe_values(
         Some(&mut trace),
         None,
         None,
+        Some(&mut nominal),
     )?;
-    Ok(trace.finish(prices))
+    Ok(MonthlyRecipeProjection {
+        values: trace.finish(prices),
+        projected,
+        nominal,
+        pools,
+        staffed,
+    })
 }
 
 /// Project good-input recipes for a year, drawing each stored input only once.
@@ -1206,6 +1293,7 @@ pub(crate) fn yearly_butcher_value(
 }
 
 /// Project all recipe methods together for business value, holding the herd at today's heads.
+#[cfg(test)]
 pub(crate) fn yearly_recipe_value(
     rules: &Rules,
     definition: &BuildingType,
@@ -1217,28 +1305,82 @@ pub(crate) fn yearly_recipe_value(
     Ok(yearly_recipe_projection(rules, definition, building, year, month, prices)?.0)
 }
 
+pub(crate) struct BusinessUpkeep<'a> {
+    pub reserved: &'a [u64],
+    pub quality: u16,
+    pub waters: &'a crate::PlaceWaters,
+}
+
+pub(crate) fn yearly_business_value(
+    rules: &Rules,
+    definition: &BuildingType,
+    building: &BuildingState,
+    year: u16,
+    month: u8,
+    prices: &[u64],
+    context: &BusinessUpkeep<'_>,
+) -> Result<BigRational, DataError> {
+    Ok(yearly_recipe_projection_inner(
+        rules,
+        definition,
+        building,
+        year,
+        month,
+        prices,
+        Some(context),
+    )?
+    .0)
+}
+
+fn yearly_recipe_projection(
+    rules: &Rules,
+    definition: &BuildingType,
+    building: &BuildingState,
+    year: u16,
+    month: u8,
+    prices: &[u64],
+) -> Result<(BigRational, Vec<BigRational>), DataError> {
+    yearly_recipe_projection_inner(rules, definition, building, year, month, prices, None)
+}
+
 #[expect(
     clippy::too_many_lines,
-    reason = "The yearly forecast follows the twelve monthly settlements in order"
+    reason = "The yearly forecast follows the twelve monthly settlements in order."
 )]
-fn yearly_recipe_projection(
+fn yearly_recipe_projection_inner(
     rules: &Rules,
     definition: &BuildingType,
     building: &BuildingState,
     mut year: u16,
     mut month: u8,
     prices: &[u64],
+    upkeep: Option<&BusinessUpkeep<'_>>,
 ) -> Result<(BigRational, Vec<BigRational>), DataError> {
-    if !building.level_records.iter().any(|record| {
-        definition
-            .methods
-            .get(record.method as usize)
-            .is_some_and(|method| !method.recipes.is_empty())
-    }) {
+    if upkeep.is_none()
+        && !building.level_records.iter().any(|record| {
+            definition
+                .methods
+                .get(record.method as usize)
+                .is_some_and(|method| !method.recipes.is_empty())
+        })
+    {
         return Ok((zero(), vec![zero(); rules.goods.len()]));
     }
     let limits = herd_maximums(rules, building)?;
     let mut projected = building.clone();
+    if let Some(context) = upkeep {
+        if context.reserved.len() != projected.stock.len() {
+            return Err(missing_data(
+                "business.upkeep".into(),
+                "reserve dimensions differ",
+            ));
+        }
+        for (stock, &reserved) in projected.stock.iter_mut().zip(context.reserved) {
+            *stock = stock.checked_sub(reserved).ok_or_else(|| {
+                missing_data("business.upkeep".into(), "survival reserve exceeds stock")
+            })?;
+        }
+    }
     for record in &mut projected.level_records {
         record.paused = false;
     }
@@ -1284,6 +1426,7 @@ fn yearly_recipe_projection(
         }
     }
     let mut value = BigInt::from(0);
+    let mut upkeep_adjustment = zero();
     let mut milk_made = vec![zero(); rules.goods.len()];
     for step in 0..12 {
         for (index, species) in rules.herd_species.iter().enumerate() {
@@ -1354,7 +1497,8 @@ fn yearly_recipe_projection(
                 BigRational::from_integer(projected.herds.get(index).copied().unwrap_or(0).into())
             })
             .collect::<Vec<_>>();
-        settle_all_exact(
+        let mut nominal = vec![BTreeMap::new(); projected.level_records.len()];
+        settle_all_exact_with_nominal(
             rules,
             definition,
             &mut projected,
@@ -1373,7 +1517,107 @@ fn yearly_recipe_projection(
             None,
             Some(&mut surplus),
             Some(&mut milk_made),
+            upkeep.map(|_| nominal.as_mut_slice()),
         )?;
+        if let Some(context) = upkeep {
+            let year_days = if ck_sim::days_in_month(year, 2)
+                .map_err(|error| missing_data("business.upkeep".into(), &error.to_string()))?
+                == 29
+            {
+                366
+            } else {
+                365
+            };
+            let mut needs = crate::upkeep::schedule_levels_exact(
+                definition,
+                &mut projected,
+                &pools,
+                &staffed,
+                crate::upkeep::Period {
+                    day_scale: 1,
+                    month_days: u64::from(days),
+                    year_days,
+                    closes_year: month == 12,
+                },
+            )?;
+            needs.extend(crate::upkeep::container_needs(
+                definition, &projected, &nominal,
+            )?);
+            let original = needs.clone();
+            let mut mature = projected.clone();
+            for record in &mut mature.level_records {
+                record.paydays = 13;
+            }
+            let full_staff = pools.iter().map(|pool| pool.places).collect::<Vec<_>>();
+            let forestry_nominal = crate::forestry_level_nominal(
+                rules,
+                definition,
+                &mature,
+                &pools,
+                &full_staff,
+                1,
+                1000,
+                month,
+            )?;
+            let own_wood = crate::upkeep::forestry_own_wood(
+                rules,
+                definition,
+                &projected,
+                &forestry_nominal,
+                &mut needs,
+            )?;
+            let allocated = crate::upkeep::allocate_building(
+                rules,
+                prices,
+                &mut projected,
+                &vec![0; rules.goods.len()],
+                &needs,
+            )?;
+            let factors = crate::upkeep::factors_after_own_wood(
+                nominal.len(),
+                &original,
+                &needs,
+                &allocated,
+            )?;
+            for (index, record) in projected.level_records.iter().enumerate() {
+                let method = definition
+                    .methods
+                    .get(record.method as usize)
+                    .ok_or_else(|| missing_data("business.upkeep".into(), "unknown method"))?;
+                let gross = crate::switching::normal_forecast_value(
+                    rules,
+                    definition,
+                    prices,
+                    method,
+                    record.ground.as_deref(),
+                    month,
+                    context.quality,
+                    context.waters,
+                )?;
+                let own = if own_wood[index] > zero() {
+                    let good = rules
+                        .goods
+                        .iter()
+                        .position(|good| good.id == "hardwood")
+                        .ok_or_else(|| {
+                            missing_data("business.upkeep".into(), "missing hardwood")
+                        })?;
+                    &own_wood[index] * BigInt::from(prices[good])
+                } else {
+                    zero()
+                };
+                upkeep_adjustment -=
+                    &own + (gross - &own) * (BigRational::from_integer(1.into()) - &factors[index]);
+            }
+            for allocation in &allocated {
+                for (&count, &price) in allocation.opened.iter().zip(prices) {
+                    upkeep_adjustment -= BigInt::from(count) * BigInt::from(price);
+                }
+            }
+            for (id, milli) in crate::upkeep::reduce_outputs(&nominal, &factors)? {
+                credit_output(rules, &mut projected, &mut output, &id, milli)?;
+            }
+        }
         for (index, made) in output.into_iter().enumerate() {
             value += BigInt::from(made) * BigInt::from(prices[index]);
             value -= BigInt::from(opened[index]) * BigInt::from(prices[index]);
@@ -1400,7 +1644,7 @@ fn yearly_recipe_projection(
             month += 1;
         }
     }
-    let mut result = BigRational::from_integer(value);
+    let mut result = BigRational::from_integer(value) + upkeep_adjustment;
     for (index, good) in rules.goods.iter().enumerate() {
         let carry = projected
             .recipe_state
@@ -1733,7 +1977,7 @@ pub(crate) fn settle_milk_exact(
     Ok(())
 }
 
-fn credit_output(
+pub(crate) fn credit_output(
     rules: &Rules,
     building: &mut BuildingState,
     output: &mut [u64],
@@ -1974,8 +2218,11 @@ pub(crate) fn settle_goods_exact(
                         .methods
                         .get(record.method as usize)
                         .is_some_and(|method| {
-                            method.recipes.iter()
-                .any(|item| matches!(&item.input, RecipeInput::Good(good) if good == *id))
+                            rules
+                                .goods
+                                .iter()
+                                .find(|good| &good.id == *id)
+                                .is_some_and(|good| method_uses_input(method, good))
                         })
                 })
         })
@@ -2120,6 +2367,61 @@ pub(crate) struct ForecastTrace {
     last_fresh: Vec<Option<usize>>,
 }
 
+struct OutputAttribution {
+    remaining: Vec<Vec<(usize, BigRational)>>,
+    outputs: Vec<BTreeMap<String, BigRational>>,
+}
+
+impl OutputAttribution {
+    fn new(methods: usize, levels: usize) -> Self {
+        Self {
+            remaining: vec![Vec::new(); methods],
+            outputs: vec![BTreeMap::new(); levels],
+        }
+    }
+
+    fn assign(
+        &mut self,
+        method: usize,
+        work: &BigRational,
+        before: &BTreeMap<String, BigRational>,
+        after: &BTreeMap<String, BigRational>,
+    ) -> Result<(), DataError> {
+        if work <= &zero() {
+            return Ok(());
+        }
+        let mut left = work.clone();
+        for (level, available) in &mut self.remaining[method] {
+            let part = left.clone().min(available.clone());
+            if part <= zero() {
+                continue;
+            }
+            let share = &part / work;
+            for (id, amount) in after {
+                let prior = before.get(id).cloned().unwrap_or_else(zero);
+                let delta = amount - prior;
+                if delta < zero() {
+                    return Err(missing_data("recipe.output".into(), "output decreased"));
+                }
+                *self.outputs[*level].entry(id.clone()).or_insert_with(zero) +=
+                    delta * &share / BigInt::from(1000);
+            }
+            *available -= &part;
+            left -= part;
+            if left == zero() {
+                break;
+            }
+        }
+        if left > zero() {
+            return Err(missing_data(
+                "recipe.output".into(),
+                "work exceeds level capacity",
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl ForecastTrace {
     fn new(
         rules: &Rules,
@@ -2216,7 +2518,150 @@ impl ForecastTrace {
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "A pooled recipe settles work, stocks, output and forecast accounting together."
+)]
+fn settle_batch_method(
+    rules: &Rules,
+    method: &crate::Method,
+    method_index: usize,
+    building: &mut BuildingState,
+    month: u8,
+    prices: &[u64],
+    capacity: &mut BigRational,
+    made: &mut BTreeMap<String, BigRational>,
+    opened: &mut [u64],
+    mut trace: Option<&mut ForecastTrace>,
+    mut output_attribution: Option<&mut OutputAttribution>,
+) -> Result<(), DataError> {
+    let mut order = method
+        .recipes
+        .iter()
+        .map(|item| Ok((item, priced_outputs(rules, prices, &item.outputs_milli)?)))
+        .collect::<Result<Vec<_>, DataError>>()?;
+    order.sort_by(|(a, av), (b, bv)| {
+        (bv * BigInt::from(a.work_milli)).cmp(&(av * BigInt::from(b.work_milli)))
+    });
+    for (item, _) in order {
+        if *capacity <= zero() {
+            break;
+        }
+        if item.season.as_ref().is_some_and(|season| {
+            rules
+                .seasons
+                .get(season)
+                .and_then(|shares| shares.get(usize::from(month - 1)))
+                .copied()
+                .unwrap_or(0)
+                == 0
+        }) {
+            continue;
+        }
+        let mut available = Vec::with_capacity(rules.goods.len());
+        for (index, good) in rules.goods.iter().enumerate() {
+            let pantry = building
+                .recipe_state
+                .pantry_milli
+                .get(&good.id)
+                .copied()
+                .unwrap_or(0);
+            let units = building.stock[index]
+                .checked_mul(1000)
+                .and_then(|value| value.checked_add(pantry))
+                .ok_or_else(|| missing_data("recipe.batch".into(), "available input overflow"))?;
+            available.push(units);
+        }
+        let plan =
+            crate::recipe_batch::plan_recipe(rules, prices, method, item, &available, capacity)?;
+        if plan.inputs.batches == zero() {
+            continue;
+        }
+        let mut debit_value = zero();
+        let mut fresh_goods = Vec::new();
+        for (index, &debit) in plan
+            .inputs
+            .debit_milli
+            .iter()
+            .enumerate()
+            .filter(|(_, debit)| **debit > 0)
+        {
+            let id = &rules.goods[index].id;
+            let old = BigRational::from_integer(
+                building
+                    .recipe_state
+                    .pantry_milli
+                    .get(id)
+                    .copied()
+                    .unwrap_or(0)
+                    .into(),
+            ) + fraction_value(building.recipe_state.pantry_fractions.get(id))?;
+            let debit = BigRational::from_integer(debit.into());
+            let from_pantry = old.clone().min(debit.clone());
+            let from_stock = &debit - &from_pantry;
+            let units = u64::try_from((&from_stock / BigInt::from(1000)).ceil().to_integer())
+                .map_err(|_| missing_data("recipe.batch".into(), "opening overflow"))?;
+            building.stock[index] = building.stock[index]
+                .checked_sub(units)
+                .ok_or_else(|| missing_data("recipe.batch".into(), "stock underflow"))?;
+            opened[index] = opened[index]
+                .checked_add(units)
+                .ok_or_else(|| missing_data("recipe.batch".into(), "opening overflow"))?;
+            if let Some(trace) = trace.as_deref_mut() {
+                let previous = trace.old_pantry[index].clone().min(from_pantry.clone());
+                trace.old_pantry[index] -= &previous;
+                let newly_used = &from_pantry - previous + &from_stock;
+                trace.fresh_pantry[index] += BigInt::from(units) * 1000;
+                trace.fresh_pantry[index] -= &newly_used;
+                if trace.fresh_pantry[index] < zero() {
+                    return Err(missing_data("recipe.forecast".into(), "pantry underflow"));
+                }
+                debit_value += &newly_used * BigInt::from(prices[index]) / BigInt::from(1000);
+                if newly_used > zero() || units > 0 {
+                    fresh_goods.push(index);
+                }
+            }
+            let remaining = old + BigInt::from(units) * 1000 - debit;
+            let (whole, fraction) = split_fraction(&remaining)?;
+            building.recipe_state.pantry_milli.insert(id.clone(), whole);
+            if let Some(fraction) = fraction {
+                building
+                    .recipe_state
+                    .pantry_fractions
+                    .insert(id.clone(), fraction);
+            } else {
+                building.recipe_state.pantry_fractions.remove(id);
+            }
+        }
+        let work = &plan.inputs.batches * BigRational::new(item.work_milli.into(), 1000.into());
+        let prior = output_attribution.as_ref().map(|_| made.clone());
+        let mut output_value = zero();
+        for (id, amount) in &plan.outputs {
+            let good = rules
+                .goods
+                .iter()
+                .position(|good| &good.id == id)
+                .ok_or_else(|| missing_data("recipe.batch".into(), "unknown output"))?;
+            output_value += amount * BigInt::from(prices[good]);
+            *made.entry(id.clone()).or_insert_with(zero) += amount * BigInt::from(1000);
+        }
+        if let (Some(attribution), Some(prior)) = (output_attribution.as_deref_mut(), prior) {
+            attribution.assign(method_index, &work, &prior, made)?;
+        }
+        if let Some(trace) = trace.as_deref_mut() {
+            let last = trace.consume(method_index, &work, &output_value, &debit_value)?;
+            for good in fresh_goods {
+                trace.last_fresh[good] = last;
+            }
+        }
+        *capacity -= work;
+    }
+    Ok(())
+}
+
 /// Settle each method's recipes against one work budget and shared input ledgers.
+#[cfg(test)]
 #[expect(
     clippy::too_many_arguments,
     reason = "Mixed recipes must rank and consume their inputs against one shared method budget."
@@ -2241,7 +2686,7 @@ pub(crate) fn settle_all_exact(
     business_surplus: Option<&mut [u64]>,
     milk_made: Option<&mut [BigRational]>,
 ) -> Result<(), DataError> {
-    settle_all_exact_with_locks(
+    settle_all_exact_with_nominal(
         rules,
         definition,
         building,
@@ -2266,10 +2711,109 @@ pub(crate) fn settle_all_exact(
 
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "Mixed recipes rank and consume their inputs against one shared method budget and estate locks."
+    reason = "Forecasts share the same recipe settlement inputs."
+)]
+pub(crate) fn settle_all_exact_with_nominal(
+    rules: &Rules,
+    definition: &BuildingType,
+    building: &mut BuildingState,
+    pools: &[JobPool],
+    staffed: &[BigRational],
+    day_scale: u64,
+    month_days: u64,
+    manager_pm: u64,
+    month: u8,
+    prices: &[u64],
+    output: &mut [u64],
+    opened: &mut [u64],
+    slaughter: &mut [u64],
+    head_months: &mut [BigRational],
+    soft_limits: &[Option<u64>],
+    trace: Option<&mut ForecastTrace>,
+    business_surplus: Option<&mut [u64]>,
+    milk_made: Option<&mut [BigRational]>,
+    nominal: Option<&mut [BTreeMap<String, BigRational>]>,
+) -> Result<(), DataError> {
+    settle_all_exact_combined(
+        rules,
+        definition,
+        building,
+        pools,
+        staffed,
+        day_scale,
+        month_days,
+        manager_pm,
+        month,
+        prices,
+        output,
+        opened,
+        slaughter,
+        head_months,
+        soft_limits,
+        trace,
+        business_surplus,
+        milk_made,
+        nominal,
+        None,
+    )
+}
+
+#[cfg(test)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The estate witness uses the production recipe inputs."
 )]
 pub(crate) fn settle_all_exact_with_locks(
+    rules: &Rules,
+    definition: &BuildingType,
+    building: &mut BuildingState,
+    pools: &[JobPool],
+    staffed: &[BigRational],
+    day_scale: u64,
+    month_days: u64,
+    manager_pm: u64,
+    month: u8,
+    prices: &[u64],
+    output: &mut [u64],
+    opened: &mut [u64],
+    slaughter: &mut [u64],
+    head_months: &mut [BigRational],
+    soft_limits: &[Option<u64>],
+    trace: Option<&mut ForecastTrace>,
+    business_surplus: Option<&mut [u64]>,
+    milk_made: Option<&mut [BigRational]>,
+    estate: Option<(&crate::contracts::PlaceEstateLocks, usize)>,
+) -> Result<(), DataError> {
+    settle_all_exact_combined(
+        rules,
+        definition,
+        building,
+        pools,
+        staffed,
+        day_scale,
+        month_days,
+        manager_pm,
+        month,
+        prices,
+        output,
+        opened,
+        slaughter,
+        head_months,
+        soft_limits,
+        trace,
+        business_surplus,
+        milk_made,
+        None,
+        estate,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "Mixed recipes share a single ordered allocation."
+)]
+pub(crate) fn settle_all_exact_combined(
     rules: &Rules,
     definition: &BuildingType,
     building: &mut BuildingState,
@@ -2288,6 +2832,7 @@ pub(crate) fn settle_all_exact_with_locks(
     mut trace: Option<&mut ForecastTrace>,
     mut business_surplus: Option<&mut [u64]>,
     mut milk_made: Option<&mut [BigRational]>,
+    mut nominal: Option<&mut [BTreeMap<String, BigRational>]>,
     estate: Option<(&crate::contracts::PlaceEstateLocks, usize)>,
 ) -> Result<(), DataError> {
     if day_scale == 0
@@ -2307,9 +2852,13 @@ pub(crate) fn settle_all_exact_with_locks(
     {
         return Err(missing_data("recipe.mixed".into(), "invalid dimensions"));
     }
-    let mut made = BTreeMap::new();
+    let mut made_by_method = vec![BTreeMap::new(); definition.methods.len()];
+    let mut output_attribution = nominal
+        .as_ref()
+        .map(|_| OutputAttribution::new(definition.methods.len(), building.level_records.len()));
     let mut attribution = BTreeMap::new();
     for (method_index, method) in definition.methods.iter().enumerate() {
+        let made = &mut made_by_method[method_index];
         if method.recipes.is_empty() {
             continue;
         }
@@ -2354,6 +2903,32 @@ pub(crate) fn settle_all_exact_with_locks(
                 definition, building, pools, staffed, producer,
             )?);
         }
+        if let Some(output_attribution) = output_attribution.as_mut() {
+            output_attribution.remaining[method_index] = building
+                .level_records
+                .iter()
+                .enumerate()
+                .zip(&attribution[producer])
+                .filter(|((_, record), _)| !record.paused && record.method as usize == method_index)
+                .map(|((index, _), days)| {
+                    (
+                        index,
+                        days * BigRational::new(
+                            BigInt::from(month_days) * BigInt::from(manager_pm),
+                            BigInt::from(day_scale) * 1000,
+                        ),
+                    )
+                })
+                .collect();
+            if let Some(trace) = trace.as_ref() {
+                output_attribution.remaining[method_index].sort_by_key(|(index, _)| {
+                    trace.remaining[method_index]
+                        .iter()
+                        .position(|(record, _)| record == index)
+                        .unwrap_or(usize::MAX)
+                });
+            }
+        }
         let mut capacity = building
             .level_records
             .iter()
@@ -2364,6 +2939,50 @@ pub(crate) fn settle_all_exact_with_locks(
                 BigInt::from(month_days) * BigInt::from(manager_pm),
                 BigInt::from(day_scale) * 1000,
             );
+        if method.recipes.iter().any(|item| {
+            matches!(item.input, RecipeInput::Class(_))
+                || item.input_denominator != 1
+                || !item.extra_inputs.is_empty()
+                || !item.physical_byproducts.is_empty()
+        }) {
+            let mut reserved = Vec::with_capacity(building.stock.len());
+            for (good, stock) in building.stock.iter_mut().enumerate() {
+                let free = if let Some((locks, index)) = estate {
+                    locks
+                        .building_available(
+                            index,
+                            crate::contracts::Resource::Good(u32::try_from(good).map_err(
+                                |_| missing_data("recipe.estate".into(), "good index overflow"),
+                            )?),
+                            *stock,
+                        )
+                        .ok_or_else(|| missing_data("recipe.estate".into(), "invalid stock lock"))?
+                } else {
+                    *stock
+                };
+                reserved.push(*stock - free);
+                *stock = free;
+            }
+            settle_batch_method(
+                rules,
+                method,
+                method_index,
+                building,
+                month,
+                prices,
+                &mut capacity,
+                made,
+                opened,
+                trace.as_deref_mut(),
+                output_attribution.as_mut(),
+            )?;
+            for (stock, held) in building.stock.iter_mut().zip(reserved) {
+                *stock = stock
+                    .checked_add(held)
+                    .ok_or_else(|| missing_data("recipe.estate".into(), "stock overflow"))?;
+            }
+            continue;
+        }
         if let Some(mut work) = building.recipe_state.work_in_hand.remove(&method.id) {
             let total_work = exact_carcass_work(&work)? / BigInt::from(1000);
             let total_value = if trace.is_some() {
@@ -2386,7 +3005,11 @@ pub(crate) fn settle_all_exact_with_locks(
             } else {
                 zero()
             };
-            let spent = spend_carcass_exact(&mut work, &mut capacity, &mut made)?;
+            let prior = output_attribution.as_ref().map(|_| made.clone());
+            let spent = spend_carcass_exact(&mut work, &mut capacity, made)?;
+            if let (Some(attribution), Some(prior)) = (output_attribution.as_mut(), prior) {
+                attribution.assign(method_index, &spent, &prior, made)?;
+            }
             if let Some(trace) = trace.as_deref_mut()
                 && spent > zero()
             {
@@ -2416,6 +3039,12 @@ pub(crate) fn settle_all_exact_with_locks(
             let mut species_index = None;
             match &recipe.input {
                 RecipeInput::Good(_) => {}
+                RecipeInput::Class(_) => {
+                    return Err(missing_data(
+                        "recipe.mixed".into(),
+                        "class input needs batch allocation",
+                    ));
+                }
                 RecipeInput::Milk(species)
                 | RecipeInput::Butcher(species)
                 | RecipeInput::Shear(species) => {
@@ -2623,8 +3252,15 @@ pub(crate) fn settle_all_exact_with_locks(
                             building.recipe_state.pantry_fractions.remove(id);
                         }
                         let amount = milli / BigInt::from(1000);
-                        credit_recipe_amount(&mut made, recipe, &amount, 1000);
-                        capacity -= amount * work;
+                        let prior = output_attribution.as_ref().map(|_| made.clone());
+                        credit_recipe_amount(made, recipe, &amount, 1000);
+                        let spent = &amount * work;
+                        if let (Some(attribution), Some(prior)) =
+                            (output_attribution.as_mut(), prior)
+                        {
+                            attribution.assign(method_index, &spent, &prior, made)?;
+                        }
+                        capacity -= spent;
                     }
                     RecipeInput::Milk(_) if !pantry_only => {
                         let index = species.expect("milk species was resolved");
@@ -2653,7 +3289,13 @@ pub(crate) fn settle_all_exact_with_locks(
                                 &zero(),
                             )?;
                         }
-                        credit_recipe_amount(&mut made, recipe, &amount, *share);
+                        let prior = output_attribution.as_ref().map(|_| made.clone());
+                        credit_recipe_amount(made, recipe, &amount, *share);
+                        if let (Some(attribution), Some(prior)) =
+                            (output_attribution.as_mut(), prior)
+                        {
+                            attribution.assign(method_index, &(&amount * work), &prior, made)?;
+                        }
                         head_months[index] -= &amount;
                         capacity -= amount * work;
                     }
@@ -2719,8 +3361,13 @@ pub(crate) fn settle_all_exact_with_locks(
                                 outputs_milli: recipe.outputs_milli.clone(),
                                 ..WorkInHand::default()
                             };
-                            let spent =
-                                spend_carcass_exact(&mut in_hand, &mut capacity, &mut made)?;
+                            let prior = output_attribution.as_ref().map(|_| made.clone());
+                            let spent = spend_carcass_exact(&mut in_hand, &mut capacity, made)?;
+                            if let (Some(attribution), Some(prior)) =
+                                (output_attribution.as_mut(), prior)
+                            {
+                                attribution.assign(method_index, &spent, &prior, made)?;
+                            }
                             if let Some(trace) = trace.as_deref_mut() {
                                 let animal = rules
                                     .goods
@@ -2771,8 +3418,14 @@ pub(crate) fn settle_all_exact_with_locks(
                             .fleece
                             .insert(name.clone(), fleece - drained);
                         let amount = BigRational::new(drained.into(), 12_000.into());
-                        credit_recipe_amount(&mut made, recipe, &amount, 1000);
+                        let prior = output_attribution.as_ref().map(|_| made.clone());
+                        credit_recipe_amount(made, recipe, &amount, 1000);
                         let spent = BigRational::new(drained.into(), fleece.into()) * full_work;
+                        if let (Some(attribution), Some(prior)) =
+                            (output_attribution.as_mut(), prior)
+                        {
+                            attribution.assign(method_index, &spent, &prior, made)?;
+                        }
                         if let Some(trace) = trace.as_deref_mut() {
                             let value =
                                 priced_outputs(rules, prices, &recipe.outputs_milli)? * &amount;
@@ -2785,7 +3438,27 @@ pub(crate) fn settle_all_exact_with_locks(
             }
         }
     }
-    for (id, milli) in made {
+    if let (Some(nominal), Some(output_attribution)) = (nominal.as_deref_mut(), output_attribution)
+    {
+        if nominal.len() != output_attribution.outputs.len() {
+            return Err(missing_data(
+                "recipe.output".into(),
+                "level dimensions differ",
+            ));
+        }
+        for (target, outputs) in nominal.iter_mut().zip(output_attribution.outputs) {
+            for (id, amount) in outputs {
+                *target.entry(id).or_insert_with(zero) += amount;
+            }
+        }
+    }
+    let mut made = BTreeMap::new();
+    for outputs in made_by_method {
+        for (id, amount) in outputs {
+            *made.entry(id).or_insert_with(zero) += amount;
+        }
+    }
+    for (id, milli) in made.into_iter().filter(|_| nominal.is_none()) {
         let total = milli + fraction_value(building.recipe_state.output_fractions.get(&id))?;
         let (whole, fraction) = split_fraction(&total)?;
         if let Some(fraction) = fraction {
@@ -2813,8 +3486,11 @@ pub(crate) fn settle_all_exact_with_locks(
                         .methods
                         .get(record.method as usize)
                         .is_some_and(|method| {
-                            method.recipes.iter()
-                .any(|recipe| matches!(&recipe.input, RecipeInput::Good(good) if good == *id))
+                            rules
+                                .goods
+                                .iter()
+                                .find(|good| &good.id == *id)
+                                .is_some_and(|good| method_uses_input(method, good))
                         })
                 })
         })
@@ -3224,6 +3900,250 @@ mod tests {
 
     fn q(n: i64, d: i64) -> BigRational {
         BigRational::new(n.into(), d.into())
+    }
+
+    #[test]
+    fn different_pooled_recipes_fill_the_first_level_before_the_second() {
+        let mut allocation = OutputAttribution::new(1, 2);
+        allocation.remaining[0] = vec![(0, q(1, 1)), (1, q(1, 1))];
+        let empty = BTreeMap::new();
+        let first = BTreeMap::from([("cow_cheese".into(), q(1000, 1))]);
+        allocation.assign(0, &q(1, 2), &empty, &first).unwrap();
+        let both = BTreeMap::from([
+            ("cow_cheese".into(), q(1000, 1)),
+            ("sheep_cheese".into(), q(3000, 1)),
+        ]);
+        allocation.assign(0, &q(3, 2), &first, &both).unwrap();
+        assert_eq!(allocation.outputs[0]["cow_cheese"], q(1, 1));
+        assert_eq!(allocation.outputs[0]["sheep_cheese"], q(1, 1));
+        assert_eq!(allocation.outputs[1]["sheep_cheese"], q(2, 1));
+    }
+
+    #[test]
+    fn class_draw_uses_quality_and_then_the_next_member() {
+        let rules = Rules::load(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/economy.toml"),
+        )
+        .unwrap();
+        let index = |id: &str| rules.goods.iter().position(|good| good.id == id).unwrap();
+        let cow = index("cow_milk");
+        let sheep = index("sheep_milk");
+        let prices: Vec<_> = rules.goods.iter().map(|good| good.base_price).collect();
+        let mut stock = vec![q(0, 1); rules.goods.len()];
+        stock[cow] = q(2, 1);
+        stock[sheep] = q(1, 1);
+        let quality = BTreeMap::from([("sheep_milk".to_owned(), 1700)]);
+        let drawn = draw_class(&rules, &prices, &mut stock, "milk", &quality, &q(5, 2)).unwrap();
+        assert_eq!(drawn[sheep], q(1, 1));
+        assert_eq!(drawn[cow], q(4, 5));
+        assert_eq!(stock[cow], q(6, 5));
+        assert_eq!(stock[sheep], q(0, 1));
+    }
+
+    #[test]
+    fn pooled_butter_settlement_opens_salt_once_and_keeps_the_remainder() {
+        let mut rules = crate::fixtures::shipped();
+        crate::tests::flatten_pasture(&mut rules);
+        let mut state = crate::tests::shipped_production_fixture(&rules);
+        let method = rules
+            .buildings
+            .iter()
+            .find(|building| building.id == "farm")
+            .unwrap()
+            .methods
+            .iter()
+            .find(|method| method.id == "butter_making")
+            .unwrap()
+            .clone();
+        let building = &mut state.places[0].buildings[0];
+        let cow = rules
+            .goods
+            .iter()
+            .position(|good| good.id == "cow_milk")
+            .unwrap();
+        let salt = rules
+            .goods
+            .iter()
+            .position(|good| good.id == "sea_salt")
+            .unwrap();
+        building.stock[cow] = 300;
+        building.stock[salt] = 8;
+        let prices: Vec<_> = rules.goods.iter().map(|good| good.base_price).collect();
+        let mut made = BTreeMap::new();
+        let mut opened = vec![0; rules.goods.len()];
+        let mut capacity = q(30, 1);
+        settle_batch_method(
+            &rules,
+            &method,
+            0,
+            building,
+            6,
+            &prices,
+            &mut capacity,
+            &mut made,
+            &mut opened,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!((opened[cow], opened[salt]), (300, 8));
+        assert_eq!(building.recipe_state.pantry_milli["sea_salt"], 500);
+        assert_eq!(made["butter"], q(120_000, 1));
+        assert_eq!(made["buttermilk"], q(240_000, 1));
+        assert_eq!(capacity, q(102, 5));
+    }
+
+    #[test]
+    fn a_butter_level_can_store_its_year_of_salt_and_draw_it_in_winter() {
+        let mut rules = crate::fixtures::shipped();
+        crate::tests::flatten_pasture(&mut rules);
+        let mut state = crate::tests::shipped_production_fixture(&rules);
+        let definition = rules
+            .buildings
+            .iter()
+            .find(|building| building.id == "farm")
+            .unwrap();
+        let method_index = definition
+            .methods
+            .iter()
+            .position(|method| method.id == "butter_making")
+            .unwrap();
+        let method = &definition.methods[method_index];
+        let cow = rules
+            .goods
+            .iter()
+            .position(|good| good.id == "cow_milk")
+            .unwrap();
+        let salt = rules
+            .goods
+            .iter()
+            .position(|good| good.id == "sea_salt")
+            .unwrap();
+        let prices: Vec<_> = rules.goods.iter().map(|good| good.base_price).collect();
+        let building = &mut state.places[0].buildings[0];
+        building.level_records[0].method = u32::try_from(method_index).unwrap();
+        let targets =
+            crate::supply::annual_targets(&rules, definition, building, 769, &prices).unwrap();
+        let target = targets.iter().find(|purpose| matches!(&purpose.input, crate::supply::Input::Class { id, .. } if id == "salt")).unwrap();
+        assert_eq!(target.target, q(365, 1) * q(25, 32));
+        let year_stock = u64::try_from(target.target.ceil().to_integer()).unwrap();
+        assert_eq!(year_stock, 286);
+        let cap = crate::building_good_cap(&rules, building, salt).unwrap();
+        assert!(cap >= year_stock);
+        building.stock.fill(0);
+        assert_eq!(
+            crate::room_by_cap_and_volume(
+                &rules,
+                &building.stock,
+                salt,
+                cap,
+                crate::store_capacity_ml(&rules, building).unwrap(),
+                None,
+                60
+            )
+            .unwrap(),
+            60
+        );
+        building.stock[salt] = 60;
+        for month in [11, 12] {
+            building.stock[cow] = 300;
+            let mut made = BTreeMap::new();
+            let mut opened = vec![0; rules.goods.len()];
+            let mut capacity = q(30, 1);
+            settle_batch_method(
+                &rules,
+                method,
+                0,
+                building,
+                month,
+                &prices,
+                &mut capacity,
+                &mut made,
+                &mut opened,
+                None,
+                None,
+            )
+            .unwrap();
+            assert_eq!(made["butter"], q(120_000, 1));
+        }
+        assert_eq!(
+            building.stock[salt] * 1000
+                + building
+                    .recipe_state
+                    .pantry_milli
+                    .get("sea_salt")
+                    .copied()
+                    .unwrap_or(0),
+            45_000
+        );
+    }
+
+    #[test]
+    fn salt_boiling_runs_only_during_the_authored_season() {
+        let mut rules = Rules::load(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/economy.toml"),
+        )
+        .unwrap();
+        crate::tests::flatten_pasture(&mut rules);
+        let mut state = crate::tests::shipped_production_fixture(&rules);
+        let method = rules
+            .buildings
+            .iter()
+            .find(|building| building.id == "farm")
+            .unwrap()
+            .methods
+            .iter()
+            .find(|method| method.id == "salt_boiling")
+            .unwrap()
+            .clone();
+        let wood = rules
+            .goods
+            .iter()
+            .position(|good| good.id == "hardwood")
+            .unwrap();
+        let prices = rules
+            .goods
+            .iter()
+            .map(|good| good.base_price)
+            .collect::<Vec<_>>();
+        let building = &mut state.places[0].buildings[0];
+        building.stock.fill(0);
+        building.stock[wood] = 1;
+        let mut made = BTreeMap::new();
+        let mut opened = vec![0; rules.goods.len()];
+        let mut capacity = q(100, 1);
+        settle_batch_method(
+            &rules,
+            &method,
+            0,
+            building,
+            1,
+            &prices,
+            &mut capacity,
+            &mut made,
+            &mut opened,
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(made.is_empty());
+        assert_eq!(opened[wood], 0);
+        settle_batch_method(
+            &rules,
+            &method,
+            0,
+            building,
+            6,
+            &prices,
+            &mut capacity,
+            &mut made,
+            &mut opened,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(made["sea_salt"], q(2_000_000, 127));
+        assert_eq!(opened[wood], 1);
     }
 
     #[test]

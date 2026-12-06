@@ -1745,6 +1745,17 @@ fn the_safety_net_report_reconciles_each_pop_with_its_head_moves_and_the_rest_of
             .unwrap();
     ck_economy::initialize_cold_coverage(&rules, &mut economy, &degree_hours).unwrap();
     ck_economy::place_hour::opening(&rules, &mut economy, start.date().unwrap().hour).unwrap();
+    let land = super::super::economy::land_counts(&scenario, &rules.terrain_order).unwrap();
+    let land_by_place: std::collections::BTreeMap<_, _> = scenario
+        .locations
+        .iter()
+        .zip(land)
+        .map(|(location, land)| (location.id.as_str(), land))
+        .collect();
+    for place in &mut economy.places {
+        ck_economy::seed_opening_pop_fuel(&rules, place, &land_by_place[place.id.as_str()])
+            .unwrap();
+    }
     economy.waters.seed = 7;
     assert_eq!(
         prepared.simulation.state().economy,
@@ -2887,7 +2898,7 @@ fn ck467_accepted_seed_768_reference() {
                 0x096b_6778_eea1_3be3,
                 2_109_934,
                 0x0545_8b69_31e6_73b1,
-                0x9c1b_faa9_19bb_3bb5,
+                0xc2e0_db71_fc93_b2cf,
             )
         } else {
             (
@@ -2895,7 +2906,7 @@ fn ck467_accepted_seed_768_reference() {
                 0x096b_6778_eea1_3be3,
                 2_110_198,
                 0xf4e6_df8b_30c0_abfa,
-                0xe3f6_d63e_fcae_44bb,
+                0x2cc5_7f04_4024_a0e3,
             )
         };
         actuals.push((

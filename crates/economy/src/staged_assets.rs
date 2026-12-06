@@ -181,6 +181,25 @@ pub fn transfer(
             .pantry_kcal[good];
         *destination_pantry = destination_pantry.checked_add(moved).ok_or_else(fail)?;
     }
+    let salt = share(
+        snapshot.pop.consumption.salt_pantry_milli,
+        snapshot.remaining.consumption.salt_pantry_milli,
+        people,
+        snapshot.size,
+        next.places[source.0].pops[source.1]
+            .consumption
+            .salt_pantry_milli,
+        last,
+    )
+    .ok_or_else(fail)?;
+    next.places[source.0].pops[source.1]
+        .consumption
+        .salt_pantry_milli -= salt;
+    next_snapshot.remaining.consumption.salt_pantry_milli -= salt;
+    let destination_salt = &mut next.places[destination.0].pops[destination.1]
+        .consumption
+        .salt_pantry_milli;
+    *destination_salt = destination_salt.checked_add(salt).ok_or_else(fail)?;
     for field in 0..5 {
         let snap = &snapshot.pop;
         let live = &next.places[source.0].pops[source.1];

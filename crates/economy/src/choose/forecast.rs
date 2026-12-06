@@ -79,6 +79,7 @@ pub(super) fn allocate_with_clothing(
                     let matching = match pop[index].destination {
                         Destination::Household(g)
                         | Destination::Herd { good: g, .. }
+                        | Destination::BuildingInput { good: g, .. }
                         | Destination::Job { good: g, .. } => g == good,
                         Destination::Fuel | Destination::ComfortFuel | Destination::Clothing => {
                             false

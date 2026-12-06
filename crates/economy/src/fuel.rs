@@ -1,37 +1,64 @@
 //! Fuel accounting and ordering for the daily economy.
 use super::{
-    BuildingState, DailyConsumptionLedger, DataError, PlaceState, PopState, Rules,
-    debit_storehouse, missing_data, receive_pop,
+    DailyConsumptionLedger, DataError, PlaceState, PopState, Rules, debit_storehouse, missing_data,
+    receive_pop,
 };
-pub(super) fn fuel_ranking(
+use std::collections::BTreeMap;
+
+use num_bigint::BigUint;
+
+/// Rank class members by price per effective class unit, preserving good order on ties.
+pub(super) fn class_ranking(
     rules: &Rules,
     prices: &[u64],
+    class: &str,
+    quality: &BTreeMap<String, u64>,
     dearest_first: bool,
 ) -> Result<Vec<usize>, DataError> {
     if prices.len() != rules.goods.len() {
         return Err(missing_data(
-            "fuel.prices".to_owned(),
+            "class.prices".to_owned(),
             "price dimensions do not match goods",
         ));
     }
-    let mut indices: Vec<usize> = rules
-        .goods
-        .iter()
-        .enumerate()
-        .filter(|(_, good)| good.category_supplied("fuel", 1) > 0)
-        .map(|(index, _)| index)
-        .collect();
-    indices.sort_by(|&a, &b| {
-        let sa = rules.goods[a].category_supplied("fuel", 1);
-        let sb = rules.goods[b].category_supplied("fuel", 1);
-        let order = (u128::from(prices[a]) * sb).cmp(&(u128::from(prices[b]) * sa));
+    let mut members = Vec::new();
+    for (index, good) in rules.goods.iter().enumerate() {
+        let supplied = good.category_supplied(class, 1);
+        if supplied == 0 {
+            continue;
+        }
+        let quality_pm = quality.get(&good.id).copied().unwrap_or(1000);
+        if quality_pm == 0 {
+            return Err(missing_data(
+                "class.quality".to_owned(),
+                "quality must be positive",
+            ));
+        }
+        members.push((index, supplied * u128::from(quality_pm)));
+    }
+    members.sort_by(|(a, sa), (b, sb)| {
+        let left = u128::from(prices[*a]).checked_mul(*sb);
+        let right = u128::from(prices[*b]).checked_mul(*sa);
+        let order = match (left, right) {
+            (Some(left), Some(right)) => left.cmp(&right),
+            _ => (BigUint::from(prices[*a]) * BigUint::from(*sb))
+                .cmp(&(BigUint::from(prices[*b]) * BigUint::from(*sa))),
+        };
         if dearest_first {
             order.reverse()
         } else {
             order
         }
     });
-    Ok(indices)
+    Ok(members.into_iter().map(|(index, _)| index).collect())
+}
+
+pub(super) fn fuel_ranking(
+    rules: &Rules,
+    prices: &[u64],
+    dearest_first: bool,
+) -> Result<Vec<usize>, DataError> {
+    class_ranking(rules, prices, "fuel", &BTreeMap::new(), dearest_first)
 }
 
 pub(super) fn fuel_holding(rules: &Rules, stock: &[u64], hearth: u64) -> Result<u128, DataError> {
@@ -370,7 +397,8 @@ pub(super) fn draw_and_burn_with_locks(
     locks: &crate::contracts::PlaceEstateLocks,
 ) -> Result<(), DataError> {
     let need = fuel_daily_need_at(rules, &place.pops[pop_index], degree_hours)?;
-    let target = fuel_year_target(rules, place, &place.pops[pop_index])?
+    let survival_target = fuel_year_target(rules, place, &place.pops[pop_index])?;
+    let target = survival_target
         .checked_add(comfort_target(rules, place, &place.pops[pop_index])?)
         .ok_or_else(|| missing_data("fuel.draw".to_owned(), "target overflow"))?;
     let ranking = fuel_ranking(rules, prices, false)?;
@@ -395,57 +423,108 @@ pub(super) fn draw_and_burn_with_locks(
         available.as_deref().unwrap_or(stock),
         place.pops[pop_index].consumption.hearth_milli,
     )?;
-    for (building_index, owner_shares) in owners.iter().enumerate().take(place.buildings.len()) {
-        if holding >= target {
-            break;
-        }
-        if owner_shares[pop_index] == 0 {
-            continue;
-        }
-        for &index in &ranking {
-            if holding >= target {
-                break;
+    let (_, mut protected) = if holding < target
+        || holding.saturating_sub(u128::from(place.pops[pop_index].consumption.comfort_milli))
+            < survival_target
+    {
+        let view = if locks.is_empty() {
+            None
+        } else {
+            Some(
+                locks
+                    .supply_view(place)
+                    .ok_or_else(|| missing_data("fuel.estate".into(), "invalid supply view"))?,
+            )
+        };
+        super::building_supply_protection(rules, view.as_ref().unwrap_or(place), prices)?
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    // Survival draws exhaust unassigned stock before assigned stock; comfort uses only unassigned stock.
+    for pass in 0..3 {
+        let mut assigned_drawn = false;
+        for (building_index, owner_shares) in owners.iter().enumerate().take(place.buildings.len())
+        {
+            if owner_shares[pop_index] == 0 {
+                continue;
             }
-            let supply = rules.goods[index].category_supplied("fuel", 1);
-            let is_storehouse = place.buildings[building_index]
-                .storehouse_accounts
-                .is_some();
-            let physical = if is_storehouse {
-                place.buildings[building_index]
+            for &index in &ranking {
+                let survival_holding = holding
+                    .saturating_sub(u128::from(place.pops[pop_index].consumption.comfort_milli));
+                let shortfall = if pass < 2 {
+                    survival_target.saturating_sub(survival_holding)
+                } else {
+                    target.saturating_sub(holding)
+                };
+                if shortfall == 0 {
+                    break;
+                }
+                let supply = rules.goods[index].category_supplied("fuel", 1);
+                let is_storehouse = place.buildings[building_index]
                     .storehouse_accounts
-                    .as_ref()
-                    .expect("storehouse")
-                    .communal[index]
+                    .is_some();
+                let held = if is_storehouse {
+                    place.buildings[building_index]
+                        .storehouse_accounts
+                        .as_ref()
+                        .expect("storehouse")
+                        .communal[index]
+                } else {
+                    place.buildings[building_index].stock[index]
+                };
+                let unlocked = locks
+                    .building_available(
+                        building_index,
+                        crate::contracts::Resource::Good(
+                            u32::try_from(index)
+                                .map_err(|_| missing_data("fuel.estate".into(), "good overflow"))?,
+                        ),
+                        held,
+                    )
+                    .ok_or_else(|| missing_data("fuel.estate".into(), "invalid building lock"))?;
+                let eligible = if is_storehouse {
+                    unlocked.min(allowances[pop_index][index])
+                } else {
+                    unlocked
+                };
+                let free = unlocked
+                    .saturating_sub(protected[building_index][index])
+                    .min(eligible);
+                let available = if pass == 1 {
+                    eligible.saturating_sub(free)
+                } else {
+                    free
+                };
+                let wanted = shortfall.div_ceil(supply).min(u128::from(available));
+                let offered = u64::try_from(wanted)
+                    .map_err(|_| missing_data("fuel.draw".to_owned(), "draw exceeds u64"))?;
+                let rejected = receive_pop(rules, &mut place.pops[pop_index], index, offered)?;
+                let moved = offered - rejected;
+                if is_storehouse {
+                    debit_storehouse(&mut place.buildings[building_index], None, index, moved)?;
+                    allowances[pop_index][index] -= moved;
+                } else {
+                    place.buildings[building_index].stock[index] -= moved;
+                }
+                if pass == 1 {
+                    protected[building_index][index] -= moved;
+                    assigned_drawn |= moved > 0;
+                }
+                holding += u128::from(moved) * supply;
+            }
+        }
+        if pass == 1 && assigned_drawn {
+            let view = if locks.is_empty() {
+                None
             } else {
-                place.buildings[building_index].stock[index]
-            };
-            let mut available = locks
-                .building_available(
-                    building_index,
-                    crate::contracts::Resource::Good(
-                        u32::try_from(index)
-                            .map_err(|_| missing_data("fuel.estate".into(), "good overflow"))?,
-                    ),
-                    physical,
+                Some(
+                    locks
+                        .supply_view(place)
+                        .ok_or_else(|| missing_data("fuel.estate".into(), "invalid supply view"))?,
                 )
-                .ok_or_else(|| missing_data("fuel.estate".into(), "invalid building lock"))?;
-            if is_storehouse {
-                available = available.min(allowances[pop_index][index]);
-            }
-            let wanted = (target - holding)
-                .div_ceil(supply)
-                .min(u128::from(available));
-            let offered = u64::try_from(wanted)
-                .map_err(|_| missing_data("fuel.draw".to_owned(), "draw exceeds u64"))?;
-            let rejected = receive_pop(rules, &mut place.pops[pop_index], index, offered)?;
-            let moved = offered - rejected;
-            if is_storehouse {
-                debit_storehouse(&mut place.buildings[building_index], None, index, moved)?;
-                allowances[pop_index][index] -= moved;
-            } else {
-                place.buildings[building_index].stock[index] -= moved;
-            }
-            holding += u128::from(moved) * supply;
+            };
+            (_, protected) =
+                super::building_supply_protection(rules, view.as_ref().unwrap_or(place), prices)?;
         }
     }
     assign_comfort_with_locks(rules, place, locks)?;
@@ -561,61 +640,66 @@ fn burn_comfort(
     Ok(())
 }
 
-#[cfg(test)]
 pub(super) fn seed_starting_fuel(
     rules: &Rules,
-    pops: &mut [PopState],
-    buildings: &[BuildingState],
+    place: &mut PlaceState,
+    land: &super::LandCounts,
 ) -> Result<(), DataError> {
-    seed_starting_fuel_for_year(rules, pops, buildings, 365, 0)
-}
-
-pub(super) fn seed_starting_fuel_for_year(
-    rules: &Rules,
-    pops: &mut [PopState],
-    buildings: &[BuildingState],
-    days: u64,
-    degree_hours: u64,
-) -> Result<(), DataError> {
-    if let Some(farm) = buildings.iter().find(|building| building.kind == "farm") {
-        let definition = rules
-            .buildings
+    let forest = land.land_cells.get("forest").copied().unwrap_or(0) > 0;
+    let bog = land.land_cells.get("bog").copied().unwrap_or(0) > 0;
+    let index = |id: &str| {
+        rules
+            .goods
             .iter()
-            .find(|building| building.id == "farm")
-            .expect("farm exists");
-        let count = |id: &str| {
-            definition
-                .methods
-                .iter()
-                .position(|method| method.id == id)
-                .and_then(|index| farm.method_levels.get(index))
-                .copied()
-                .unwrap_or(0)
-        };
-        let (wood, turf) = (count("wood_focus"), count("turf_cutting"));
-        if wood > 0 || turf > 0 {
-            let id = if wood >= turf { "hardwood" } else { "peat" };
-            let index = rules
-                .goods
-                .iter()
-                .position(|good| good.id == id)
-                .ok_or_else(|| missing_data(format!("goods.{id}"), "starting fuel missing"))?;
-            let supply = rules.goods[index].category_supplied("fuel", 1);
-            if supply == 0 {
+            .position(|good| good.id == id)
+            .ok_or_else(|| missing_data(format!("goods.{id}"), "starting fuel missing"))
+    };
+    let selected = match (forest, bog) {
+        (false, false) => None,
+        (true, false) => Some(index("hardwood")?),
+        (false, true) => Some(index("peat")?),
+        (true, true) => {
+            let wood = index("hardwood")?;
+            let peat = index("peat")?;
+            let wood_heat = rules.goods[wood].category_supplied("fuel", 1);
+            let peat_heat = rules.goods[peat].category_supplied("fuel", 1);
+            if wood_heat == 0 || peat_heat == 0 {
                 return Err(missing_data(
-                    format!("goods.{id}"),
+                    "fuel.start".to_owned(),
                     "starting fuel has no fuel supply",
                 ));
             }
-            for pop in pops {
-                let target = fuel_year_need(rules, pop, days, degree_hours)?;
-                let units = u64::try_from(target.div_ceil(supply))
-                    .map_err(|_| missing_data("fuel.start".to_owned(), "stock exceeds u64"))?;
-                receive_pop(rules, pop, index, units)?;
-            }
+            Some(
+                if u128::from(place.prices_milli[wood]) * peat_heat
+                    <= u128::from(place.prices_milli[peat]) * wood_heat
+                {
+                    wood
+                } else {
+                    peat
+                },
+            )
+        }
+    };
+    if let Some(index) = selected {
+        let supply = rules.goods[index].category_supplied("fuel", 1);
+        if supply == 0 {
+            return Err(missing_data(
+                "fuel.start".to_owned(),
+                "starting fuel has no fuel supply",
+            ));
+        }
+        for i in 0..place.pops.len() {
+            let pop = &place.pops[i];
+            let target = fuel_year_target(rules, place, pop)?
+                .checked_add(comfort_target(rules, place, pop)?)
+                .ok_or_else(|| missing_data("fuel.start".to_owned(), "target overflow"))?;
+            let holding = fuel_holding(rules, &pop.stock, pop.consumption.hearth_milli)?;
+            let units = u64::try_from(target.saturating_sub(holding).div_ceil(supply))
+                .map_err(|_| missing_data("fuel.start".to_owned(), "stock exceeds u64"))?;
+            receive_pop(rules, &mut place.pops[i], index, units)?;
         }
     }
-    Ok(())
+    assign_comfort_with_locks(rules, place, &crate::contracts::PlaceEstateLocks::default())
 }
 
 #[cfg(test)]
@@ -629,6 +713,28 @@ mod fuel_tests {
         assert_eq!(seasonal_need(3, 20, 9_400, 240).unwrap(), 88);
         assert_eq!(seasonal_need(0, 20, 9_400, 240).unwrap(), 0);
         assert!(seasonal_need(u128::MAX, 20, 9_400, 240).is_err());
+    }
+
+    #[test]
+    fn class_ranking_uses_effective_supply_and_method_quality() {
+        let rules = Rules::load(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/economy.toml"),
+        )
+        .unwrap();
+        let index = |id: &str| rules.goods.iter().position(|good| good.id == id).unwrap();
+        let cow = index("cow_milk");
+        let sheep = index("sheep_milk");
+        let prices: Vec<_> = rules.goods.iter().map(|good| good.base_price).collect();
+        assert_eq!(
+            class_ranking(&rules, &prices, "milk", &BTreeMap::new(), false).unwrap(),
+            [cow, sheep]
+        );
+        let quality = BTreeMap::from([("sheep_milk".to_owned(), 1700)]);
+        assert_eq!(
+            class_ranking(&rules, &prices, "milk", &quality, false).unwrap(),
+            [sheep, cow]
+        );
+        assert!(class_ranking(&rules, &prices[..1], "milk", &quality, false).is_err());
     }
 
     #[test]

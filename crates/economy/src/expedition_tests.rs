@@ -768,6 +768,7 @@ fn returning_expedition_offers_a_flagged_worker_a_place() {
             ground: None,
             paydays: 0,
             unpaid_work: BTreeMap::new(),
+            upkeep_year: BTreeMap::new(),
             last_switch: None,
             paydays_at_pause: None,
             paused_month: None,

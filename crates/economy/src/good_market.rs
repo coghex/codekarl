@@ -173,10 +173,25 @@ pub fn taste_signals(
         }
         let diet = rules.diet_profiles.get(&pop.kind)?;
         let tiers = rules.comfort_profiles.get(&pop.kind)?;
-        for id in diet
-            .keys()
-            .chain(tiers.values().flat_map(|tier| tier.keys()))
-        {
+        let knowledge = culture
+            .iter()
+            .zip(present)
+            .map(|(good, &present)| crate::diet_classes::Knowledge {
+                known: good.known,
+                present,
+                factor_pm: good.factor_pm,
+            })
+            .collect::<Vec<_>>();
+        let weights = crate::diet_classes::profile_weights(rules, diet)?;
+        let food = crate::diet_classes::wanted_members(
+            &weights,
+            &knowledge,
+            rules.goods_foundation.trial_pm,
+        )?;
+        for (slot, wanted) in added.iter_mut().zip(food) {
+            *slot |= wanted;
+        }
+        for id in tiers.values().flat_map(|tier| tier.keys()) {
             let index = rules.goods.iter().position(|good| good.id == *id)?;
             added[index] |=
                 culture[index].known || (rules.goods_foundation.trial_pm > 0 && present[index]);
@@ -531,6 +546,36 @@ mod tests {
         present[oats] = true;
         taste_signals(&rules, &place, &cultures, &present, &mut wanted).unwrap();
         assert!(wanted[oats]);
+    }
+    #[test]
+    fn diet_class_wants_known_members_and_present_unknown_trials() {
+        let mut rules = crate::fixtures::rules();
+        let place = crate::fixtures::place(&rules, 1);
+        rules.diet_profiles.insert(
+            place.pops[0].kind.clone(),
+            BTreeMap::from([("dairy".into(), 1000)]),
+        );
+        let cow = crate::fixtures::good(&rules, "cow_milk");
+        let butter = crate::fixtures::good(&rules, "butter");
+        let mut values = vec![
+            crate::culture_goods::CultureGood {
+                known: false,
+                factor_pm: 1000,
+                used_year: 0,
+                wanted_year: 0
+            };
+            rules.goods.len()
+        ];
+        values[cow].known = true;
+        let cultures = BTreeMap::from([(place.pops[0].culture.clone(), values)]);
+        let mut present = vec![false; rules.goods.len()];
+        let mut wanted = vec![false; rules.goods.len()];
+        taste_signals(&rules, &place, &cultures, &present, &mut wanted).unwrap();
+        assert!(wanted[cow]);
+        assert!(!wanted[butter]);
+        present[butter] = true;
+        taste_signals(&rules, &place, &cultures, &present, &mut wanted).unwrap();
+        assert!(wanted[butter]);
     }
     #[test]
     fn visitor_cargo_and_wishes_follow_noon_exchange_eligibility() {

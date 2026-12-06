@@ -16,6 +16,10 @@ pub(super) enum Destination {
         species: usize,
         good: usize,
     },
+    BuildingInput {
+        building: usize,
+        good: usize,
+    },
     Job {
         job: usize,
         good: usize,
@@ -220,9 +224,9 @@ where
             }
             let matching = match destination {
                 Destination::Household(g) => g == good,
-                Destination::Herd { good: g, .. } | Destination::Job { good: g, .. } => {
-                    g == good && !building_payment
-                }
+                Destination::Herd { good: g, .. }
+                | Destination::BuildingInput { good: g, .. }
+                | Destination::Job { good: g, .. } => g == good && !building_payment,
                 Destination::Fuel | Destination::ComfortFuel | Destination::Clothing => false,
             };
             if !matching {
@@ -360,6 +364,78 @@ fn surplus_value(
 type FoodTargets = Vec<Vec<u128>>;
 type FundedOrders = Vec<Vec<Want>>;
 
+fn add_building_inputs(
+    rules: &Rules,
+    place: &PlaceState,
+    prices: &[u64],
+    budgets: &[u128],
+    rows: &mut [Vec<Want>],
+) -> Result<(), DataError> {
+    if budgets.len() != place.pops.len() || rows.len() != place.pops.len() {
+        return Err(overflow());
+    }
+    let tier_three = rows
+        .iter()
+        .zip(budgets)
+        .map(|(items, &budget)| {
+            let earlier = items
+                .iter()
+                .filter(|row| row.tier < 2)
+                .try_fold(0_u128, |sum, row| sum.checked_add(row.value))
+                .ok_or_else(overflow)?;
+            Ok(budget.saturating_sub(earlier))
+        })
+        .collect::<Result<Vec<_>, DataError>>()?;
+    let mut resolved = place.clone();
+    for (index, building) in place.buildings.iter().enumerate() {
+        if building.storehouse_accounts.is_some() || building.level_records.is_empty() {
+            continue;
+        }
+        let definition = rules
+            .buildings
+            .iter()
+            .find(|item| item.id == building.kind)
+            .ok_or_else(|| missing_data("supply.orders".into(), "unknown building"))?;
+        let targets =
+            crate::supply::annual_targets(rules, definition, building, place.supply_year, prices)?;
+        let plan = crate::supply::plan_stock(rules, building, prices, &targets)?;
+        let owners = crate::resolve_owner_shares(&mut resolved, index)?;
+        let Some(payer) = crate::supply::choose_payer(&owners, &tier_three)? else {
+            continue;
+        };
+        let capacity = crate::store_capacity_ml(rules, building)?;
+        for (good, units) in plan
+            .wants
+            .into_iter()
+            .enumerate()
+            .filter(|(_, units)| *units > 0)
+        {
+            let cap = crate::building_good_cap(rules, building, good)?;
+            let room = crate::room_by_cap_and_volume(
+                rules,
+                &building.stock,
+                good,
+                cap,
+                capacity,
+                None,
+                units,
+            )?;
+            push_good(
+                &mut rows[payer],
+                2,
+                u128::from(room),
+                good,
+                Destination::BuildingInput {
+                    building: index,
+                    good,
+                },
+                rules,
+            )?;
+        }
+    }
+    Ok(())
+}
+
 /// Fixed funded rows at either the opening price snapshot or the start of exchange.
 #[cfg(test)]
 pub(super) fn orders_with_food(
@@ -427,6 +503,7 @@ pub(super) fn orders_with_views(
         });
     let mut result = Vec::with_capacity(place.pops.len());
     let mut food_by_pop = Vec::with_capacity(place.pops.len());
+    let mut budgets = Vec::with_capacity(place.pops.len());
     for (pop_index, pop) in place.pops.iter().enumerate() {
         let supply_pop = supply.pops.get(pop_index).ok_or_else(overflow)?;
         let (food_targets, comfort_targets) = if let Some(snapshot) = taste {
@@ -616,9 +693,13 @@ pub(super) fn orders_with_views(
                 )?;
             }
         }
-        fund(&mut rows, budget)?;
         result.push(rows);
+        budgets.push(budget);
         food_by_pop.push(food_targets);
+    }
+    add_building_inputs(rules, place, prices, &budgets, &mut result)?;
+    for (rows, budget) in result.iter_mut().zip(budgets) {
+        fund(rows, budget)?;
     }
     Ok((result, food_by_pop))
 }
@@ -636,6 +717,145 @@ pub(super) fn orders(
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn a_partly_funded_building_input_row_routes_only_the_funded_units() {
+        let destination = Destination::BuildingInput {
+            building: 0,
+            good: 0,
+        };
+        let mut rows = [Want {
+            tier: 2,
+            units: 2,
+            value: 30_000,
+            funded: 0,
+            funded_value: 0,
+            destination,
+        }];
+        fund(&mut rows, 15_000).unwrap();
+        assert_eq!(rows[0].funded, 1);
+        let plan = route(&rows, 0, (0, 0), 15, 2, 0, false, 0, |_| 2).unwrap();
+        assert_eq!(plan.deliveries, [(destination, 1)]);
+        assert_eq!(
+            route(&rows, 0, (0, 0), 15, 2, 0, false, 0, |_| 0)
+                .unwrap()
+                .units,
+            0
+        );
+    }
+
+    #[test]
+    fn building_salt_shortfall_funds_one_of_two_units() {
+        use crate::swap_tests::{add_building, good, herd_rules, own, place};
+        let mut rules = herd_rules();
+        let farm = rules
+            .buildings
+            .iter_mut()
+            .find(|building| building.id == "farm")
+            .unwrap();
+        let method = farm
+            .methods
+            .iter()
+            .position(|method| method.id == "butter_making")
+            .unwrap();
+        farm.methods[method].recipes[0].work_milli = 366_000;
+        farm.methods[method].recipes[0].extra_inputs[0]
+            .quantity
+            .numerator = 2000;
+        farm.methods[method].recipes[0].extra_inputs[0]
+            .quantity
+            .denominator = 1;
+        let mut place = place(&rules, 1);
+        let index = add_building(&rules, &mut place, "farm", 1);
+        own(&mut place, index, 0, 1);
+        place.pops[0].workers = 1;
+        place.pops[0].dependents = 0;
+        place.buildings[index].units = 100;
+        place.buildings[index].method_levels[method] = 1;
+        place.buildings[index]
+            .level_records
+            .push(crate::tests::level(
+                0,
+                u32::try_from(method).unwrap(),
+                None,
+                13,
+            ));
+        place.buildings[index]
+            .recipe_state
+            .pantry_milli
+            .insert("cow_milk".into(), 2500);
+        place.buildings[index]
+            .recipe_state
+            .pantry_milli
+            .insert("hardwood".into(), 1000);
+        place.buildings[index].stock[good(&rules, "hardwood")] = 5;
+        let salt = good(&rules, "sea_salt");
+        let mut rows = vec![Vec::new()];
+        add_building_inputs(&rules, &place, &place.prices_milli, &[15_000], &mut rows).unwrap();
+        fund(&mut rows[0], 15_000).unwrap();
+        let row = rows[0]
+            .iter()
+            .find(|row| {
+                row.destination
+                    == (Destination::BuildingInput {
+                        building: index,
+                        good: salt,
+                    })
+            })
+            .unwrap();
+        assert_eq!(
+            (row.units, row.funded),
+            (2, 1),
+            "all funded rows: {:?}",
+            rows[0]
+        );
+    }
+
+    #[test]
+    fn building_inputs_use_one_owners_tier_three_budget_without_pooling() {
+        let input = Destination::BuildingInput {
+            building: 0,
+            good: 0,
+        };
+        let row = Want {
+            tier: 2,
+            units: 1,
+            value: 10_000,
+            funded: 0,
+            funded_value: 0,
+            destination: input,
+        };
+        let owners = [500, 500];
+        let budgets = [5_000, 5_000];
+        let payer = crate::supply::choose_payer(&owners, &budgets)
+            .unwrap()
+            .unwrap();
+        let mut rows = [row];
+        fund(&mut rows, budgets[payer]).unwrap();
+        assert_eq!(payer, 0);
+        assert_eq!(rows[0].funded, 0);
+        let budgets = [5_000, 12_000];
+        let payer = crate::supply::choose_payer(&owners, &budgets)
+            .unwrap()
+            .unwrap();
+        let mut rows = [row];
+        fund(&mut rows, budgets[payer]).unwrap();
+        assert_eq!((payer, rows[0].funded), (1, 1));
+        let herd = Want {
+            destination: Destination::Herd {
+                building: 0,
+                species: 0,
+                good: 1,
+            },
+            ..row
+        };
+        let mut rows = [row, herd];
+        fund(&mut rows, 10_000).unwrap();
+        assert_eq!((rows[0].funded, rows[1].funded), (0, 0));
+        let mut rows = [row, herd];
+        fund(&mut rows, 20_000).unwrap();
+        assert_eq!((rows[0].funded, rows[1].funded), (1, 1));
+    }
 
     #[test]
     fn route_skips_a_full_household_and_uses_only_a_funded_job() {

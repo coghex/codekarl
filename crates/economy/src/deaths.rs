@@ -992,6 +992,82 @@ mod tests {
     }
 
     #[test]
+    fn dairy_and_salt_jobs_use_the_authored_risks_in_pools() {
+        use crate::population::Sex;
+        let q = |numerator: i64, denominator: i64| {
+            BigRational::new(numerator.into(), denominator.into())
+        };
+        let rules = crate::Rules::load(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/economy.toml"),
+        )
+        .unwrap();
+        let mut farm = rules
+            .buildings
+            .iter()
+            .find(|building| building.id == "farm")
+            .unwrap()
+            .clone();
+        let original = farm
+            .methods
+            .iter()
+            .position(|method| method.id == "mixed_farming")
+            .unwrap();
+        let mut dairy = farm.methods[original].clone();
+        dairy.id = "butter_making".into();
+        dairy.jobs[0].places = 1;
+        farm.methods.push(dairy.clone());
+        let mut cheese = dairy.clone();
+        cheese.id = "cheese_making".into();
+        farm.methods.push(cheese);
+        dairy.jobs[0].id = "dairy_maid".into();
+        dairy.id = "butter_making".into();
+        farm.methods.push(dairy);
+        let mut salt = farm.methods[original].clone();
+        salt.id = "salt_boiling".into();
+        salt.jobs[0].id = "salt_boilers".into();
+        salt.jobs[0].places = 2;
+        farm.methods.push(salt);
+        let mut levels = vec![0; farm.methods.len()];
+        levels[original] = 1;
+        levels[farm.methods.len() - 4] = 1;
+        assert_eq!(
+            rules
+                .causes
+                .work_rate(&farm, &levels, "peasant_labour", Sex::Man)
+                .unwrap()
+                .0,
+            q(10_300, 11)
+        );
+        levels.fill(0);
+        levels[farm.methods.len() - 3] = 1;
+        assert_eq!(
+            rules
+                .causes
+                .work_rate(&farm, &levels, "peasant_labour", Sex::Man)
+                .unwrap(),
+            (q(300, 1), q(600, 1))
+        );
+        levels.fill(0);
+        levels[farm.methods.len() - 2] = 1;
+        assert_eq!(
+            rules
+                .causes
+                .work_rate(&farm, &levels, "dairy_maid", Sex::Woman)
+                .unwrap(),
+            (q(300, 1), q(600, 1))
+        );
+        levels.fill(0);
+        levels[farm.methods.len() - 1] = 1;
+        assert_eq!(
+            rules
+                .causes
+                .work_rate(&farm, &levels, "salt_boilers", Sex::Woman)
+                .unwrap(),
+            (q(500, 1), q(1000, 1))
+        );
+    }
+
+    #[test]
     fn farm_animal_method_risks_pool_by_their_job_places() {
         use crate::population::Sex;
         let rules = crate::Rules::load(
