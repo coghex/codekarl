@@ -631,6 +631,9 @@ impl Default for HerdOpening {
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Rules {
+    /// Identity of this immutable rules instance for derived supply plans.
+    #[serde(skip)]
+    pub supply_rules_identity: supply::RulesIdentity,
     /// Data-defined contracts between pops.
     #[serde(default)]
     pub contract_kinds: Vec<contracts::ContractKind>,
@@ -3634,6 +3637,7 @@ fn starting_state_with_payday(
             month_food_reference: contracts::month_food_reference(rules, &prices_milli),
             market: good_market::Market::default(),
             month_opening_prices_milli: prices_milli.clone(),
+            supply_cache: supply::Cache::default(),
             supply_year: start_year,
             id: location.id.clone(),
             pops,
@@ -7169,14 +7173,8 @@ fn building_supply_protection(
             protected.push(survival[index].clone());
             continue;
         }
-        let definition = rules
-            .buildings
-            .iter()
-            .find(|item| item.id == building.kind)
-            .ok_or_else(|| missing_data("supply.protection".into(), "unknown building"))?;
-        let targets =
-            supply::annual_targets(rules, definition, building, place.supply_year, prices)?;
-        protected.push(supply::plan_stock(rules, building, prices, &targets)?.protected);
+        protected
+            .push(supply::cached_plan(rules, place, index, prices, "supply.protection")?.protected);
     }
     Ok((survival, protected))
 }
@@ -7271,19 +7269,13 @@ fn building_market_sells(
                 }
             })
             .collect();
-        let protected =
-            if building.storehouse_accounts.is_none() && !building.level_records.is_empty() {
-                let definition = rules
-                    .buildings
-                    .iter()
-                    .find(|item| item.id == building.kind)
-                    .ok_or_else(|| missing_data("supply.offers".into(), "unknown building"))?;
-                let targets =
-                    supply::annual_targets(rules, definition, building, place.supply_year, prices)?;
-                supply::plan_stock(rules, building, prices, &targets)?.protected
-            } else {
-                survival
-            };
+        let protected = if building.storehouse_accounts.is_none()
+            && !building.level_records.is_empty()
+        {
+            supply::cached_plan(rules, place, building_index, prices, "supply.offers")?.protected
+        } else {
+            survival
+        };
         for (index, units) in spare.into_iter().enumerate() {
             sells[building_index][index] = sells[building_index][index]
                 .checked_add(u128::from(
@@ -10256,7 +10248,7 @@ fn settle_overflow_tracked(
 }
 
 /// A location's economy state and saved local prices.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PlaceState {
     /// Saved cheapest food reference from this month's opening price step.
     pub month_food_reference: Option<contracts::FoodReference>,
@@ -10264,6 +10256,8 @@ pub struct PlaceState {
     pub market: good_market::Market,
     /// Derived current-month opening prices in good order, rebuilt from the market and rules.
     pub month_opening_prices_milli: Vec<u64>,
+    /// Derived supply plans, excluded from saves and state equality.
+    pub supply_cache: supply::Cache,
     /// Calendar year used by annual building supply targets.
     pub supply_year: u16,
     /// Scenario-local location key.
@@ -10296,6 +10290,40 @@ pub struct PlaceState {
     pub counters: CounterBuckets,
     /// The place's vehicles and jobs, and the days its buildings' workers were away on them (CK-431). Saved.
     pub trade: PlaceTrade,
+}
+
+// The trace digest uses this stable representation; derived memoization is not state.
+#[expect(
+    clippy::missing_fields_in_debug,
+    reason = "The derived cache is excluded to preserve the state trace digest."
+)]
+impl fmt::Debug for PlaceState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PlaceState")
+            .field("month_food_reference", &self.month_food_reference)
+            .field("market", &self.market)
+            .field(
+                "month_opening_prices_milli",
+                &self.month_opening_prices_milli,
+            )
+            .field("supply_year", &self.supply_year)
+            .field("id", &self.id)
+            .field("pops", &self.pops)
+            .field("buildings", &self.buildings)
+            .field("prices_milli", &self.prices_milli)
+            .field("prepared_m2", &self.prepared_m2)
+            .field("development_pm", &self.development_pm)
+            .field("price_drift_carries", &self.price_drift_carries)
+            .field("dh_months", &self.dh_months)
+            .field("dh_month_days", &self.dh_month_days)
+            .field("dh_month_now", &self.dh_month_now)
+            .field("dh_days_now", &self.dh_days_now)
+            .field("last_market_orders", &self.last_market_orders)
+            .field("waters", &self.waters)
+            .field("counters", &self.counters)
+            .field("trade", &self.trade)
+            .finish()
+    }
 }
 
 /// Rebuild dense price caches after decoding sparse markets, using rules for absent goods.
@@ -18910,6 +18938,7 @@ impl Canonical for EconomyState {
                 month_food_reference,
                 market: good_market::Market::decode(input)?,
                 month_opening_prices_milli: Vec::new(),
+                supply_cache: supply::Cache::default(),
                 supply_year: u16::decode(input)?,
                 id,
                 pops,
@@ -20201,6 +20230,7 @@ pub(crate) mod tests {
     )]
     pub(crate) fn tiny_rules() -> Rules {
         Rules {
+            supply_rules_identity: supply::RulesIdentity::default(),
             contract_kinds: Vec::new(),
             tide: None,
             goods_foundation: culture_goods::Parameters::default(),
@@ -21021,6 +21051,7 @@ pub(crate) mod tests {
                 month_food_reference: None,
                 market: good_market::Market::default(),
                 month_opening_prices_milli: Vec::new(),
+                supply_cache: supply::Cache::default(),
                 supply_year: 768,
                 id: "daily_fixture".to_owned(),
                 pops: vec![drawer, starver],
@@ -21350,6 +21381,7 @@ pub(crate) mod tests {
                 month_food_reference: None,
                 market: good_market::Market::default(),
                 month_opening_prices_milli: Vec::new(),
+                supply_cache: supply::Cache::default(),
                 supply_year: 768,
                 id: "fixture".to_owned(),
                 pops: vec![
@@ -22549,6 +22581,7 @@ pub(crate) mod tests {
             month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
+            supply_cache: supply::Cache::default(),
             supply_year: 768,
             id: "luxury_market".to_owned(),
             pops: vec![pop],
@@ -22610,6 +22643,7 @@ pub(crate) mod tests {
                 month_food_reference: None,
                 market: good_market::Market::default(),
                 month_opening_prices_milli: Vec::new(),
+                supply_cache: supply::Cache::default(),
                 supply_year: 768,
                 id: "comfort_order".to_owned(),
                 pops: vec![PopState {
@@ -22759,6 +22793,7 @@ pub(crate) mod tests {
             month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
+            supply_cache: supply::Cache::default(),
             supply_year: 768,
             id: "owner_reserve".to_owned(),
             pops: vec![pop],
@@ -23017,6 +23052,7 @@ pub(crate) mod tests {
             month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
+            supply_cache: supply::Cache::default(),
             supply_year: 768,
             id: "market_fixture".to_owned(),
             pops: vec![pop],
@@ -23050,6 +23086,7 @@ pub(crate) mod tests {
             month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
+            supply_cache: supply::Cache::default(),
             supply_year: 768,
             id: "balanced".to_owned(),
             pops: vec![PopState {
@@ -25167,6 +25204,7 @@ pub(crate) mod tests {
                     }
                 )])),
                 month_opening_prices_milli: vec![100_000],
+                supply_cache: supply::Cache::default(),
                 supply_year: 1,
                 id: "fort".to_owned(),
                 price_drift_carries: vec![0],
@@ -26788,6 +26826,7 @@ pub(crate) mod tests {
             month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
+            supply_cache: supply::Cache::default(),
             supply_year: 768,
             id: "fixture".to_owned(),
             pops: vec![PopState {
@@ -36685,6 +36724,7 @@ method = "raised_timber"
             month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
+            supply_cache: supply::Cache::default(),
             supply_year: 768,
             id: "inland".to_owned(),
             pops,
@@ -37279,6 +37319,7 @@ method = "raised_timber"
                     },
                 )])),
                 month_opening_prices_milli: vec![120_000],
+                supply_cache: supply::Cache::default(),
                 supply_year: 768,
                 id: "a".to_owned(),
                 price_drift_carries: vec![-321],
@@ -38579,6 +38620,7 @@ method = "raised_timber"
                 month_food_reference: None,
                 market: good_market::Market::default(),
                 month_opening_prices_milli: Vec::new(),
+                supply_cache: supply::Cache::default(),
                 supply_year: 768,
                 id: "empty".to_owned(),
                 pops: vec![pop],
@@ -38722,6 +38764,7 @@ method = "raised_timber"
                 month_food_reference: None,
                 market: good_market::Market::default(),
                 month_opening_prices_milli: Vec::new(),
+                supply_cache: supply::Cache::default(),
                 supply_year: 768,
                 id: "test".to_owned(),
                 pops: vec![PopState {
@@ -38865,6 +38908,7 @@ method = "raised_timber"
                 month_food_reference: None,
                 market: good_market::Market::default(),
                 month_opening_prices_milli: Vec::new(),
+                supply_cache: supply::Cache::default(),
                 supply_year: 768,
                 id: "test".to_owned(),
                 pops: vec![PopState {
@@ -39013,6 +39057,7 @@ method = "raised_timber"
                 month_food_reference: None,
                 market: good_market::Market::default(),
                 month_opening_prices_milli: Vec::new(),
+                supply_cache: supply::Cache::default(),
                 supply_year: 768,
                 id: "test".to_owned(),
                 pops: vec![pop.clone()],
@@ -39189,6 +39234,7 @@ method = "raised_timber"
             month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
+            supply_cache: supply::Cache::default(),
             supply_year: 768,
             id: "test".to_owned(),
             pops: vec![pop],
@@ -39314,6 +39360,7 @@ method = "raised_timber"
                 month_food_reference: None,
                 market: good_market::Market::default(),
                 month_opening_prices_milli: Vec::new(),
+                supply_cache: supply::Cache::default(),
                 supply_year: 768,
                 id: "test".to_owned(),
                 pops: vec![PopState {
@@ -39460,6 +39507,7 @@ method = "raised_timber"
                 month_food_reference: None,
                 market: good_market::Market::default(),
                 month_opening_prices_milli: Vec::new(),
+                supply_cache: supply::Cache::default(),
                 supply_year: 768,
                 id: "test".to_owned(),
                 pops: vec![PopState {
@@ -39677,6 +39725,7 @@ method = "raised_timber"
                 month_food_reference: None,
                 market: good_market::Market::default(),
                 month_opening_prices_milli: Vec::new(),
+                supply_cache: supply::Cache::default(),
                 supply_year: 768,
                 id: "test".to_owned(),
                 pops: vec![pop],
@@ -40002,6 +40051,7 @@ method = "raised_timber"
             month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
+            supply_cache: supply::Cache::default(),
             supply_year: 768,
             id: "test".to_owned(),
             pops: vec![pop],
@@ -40119,6 +40169,7 @@ method = "raised_timber"
             month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
+            supply_cache: supply::Cache::default(),
             supply_year: 768,
             id: "fort".to_owned(),
             pops: vec![pop],
@@ -40237,6 +40288,7 @@ method = "raised_timber"
             month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
+            supply_cache: supply::Cache::default(),
             supply_year: 768,
             id: "housing-fixture".to_owned(),
             pops,
@@ -42444,6 +42496,7 @@ method = "raised_timber"
             month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
+            supply_cache: supply::Cache::default(),
             supply_year: 768,
             id: "monastery-fixture".to_owned(),
             pops: vec![
@@ -42731,6 +42784,7 @@ method = "raised_timber"
             month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
+            supply_cache: supply::Cache::default(),
             supply_year: 768,
             id: "source".to_owned(),
             pops: vec![PopState {
@@ -42990,6 +43044,7 @@ method = "raised_timber"
             month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
+            supply_cache: supply::Cache::default(),
             supply_year: 768,
             id: "wage-fixture".to_owned(),
             pops: vec![

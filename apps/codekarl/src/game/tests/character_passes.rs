@@ -90,6 +90,7 @@ fn economy(broken: bool) -> EconomyState {
                     },
                 )])),
                 month_opening_prices_milli: Vec::new(),
+                supply_cache: ck_economy::supply::Cache::default(),
                 supply_year: 768,
                 id: "fixture".to_owned(),
                 pops: Vec::new(),

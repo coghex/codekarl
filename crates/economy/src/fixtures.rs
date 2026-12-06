@@ -273,6 +273,7 @@ pub fn place(rules: &Rules, pops: usize) -> PlaceState {
         ),
         market: crate::good_market::Market::default(),
         month_opening_prices_milli: Vec::new(),
+        supply_cache: crate::supply::Cache::default(),
         supply_year: 768,
         id: "fixture".to_owned(),
         pops: (0..pops)

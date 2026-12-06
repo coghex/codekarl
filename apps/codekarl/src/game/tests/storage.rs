@@ -538,6 +538,7 @@ fn same_build_saves_and_digests_ignore_derived_daily_market_orders() {
             month_food_reference: None,
             market: ck_economy::good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
+            supply_cache: ck_economy::supply::Cache::default(),
             supply_year: 768,
             id: "fixture".to_owned(),
             pops: Vec::new(),
@@ -1263,6 +1264,7 @@ fn character_archive_logs_and_live_state_survive_streamed_save() {
         month_food_reference: None,
         market: ck_economy::good_market::Market::default(),
         month_opening_prices_milli: Vec::new(),
+        supply_cache: ck_economy::supply::Cache::default(),
         supply_year: 768,
         id: "p".into(),
         pops: vec![ck_economy::PopState {

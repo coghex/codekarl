@@ -1308,6 +1308,7 @@ mod tests {
             month_food_reference: None,
             market,
             month_opening_prices_milli: Vec::new(),
+            supply_cache: ck_economy::supply::Cache::default(),
             supply_year: 768,
             id: "fixture".to_owned(),
             counters: CounterBuckets::default(),
