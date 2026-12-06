@@ -949,6 +949,7 @@ fn noon_contract_payment_precedes_waiting_build_wages() {
             schedule: contracts::Schedule::new(at(1, 12), contracts::Period::Days(1), Some(2))
                 .unwrap(),
             directions: vec![contracts::Direction {
+                given_value: 0,
                 payer: 0,
                 initial: contracts::OrderedBundle::default(),
                 final_payment: contracts::OrderedBundle::default(),

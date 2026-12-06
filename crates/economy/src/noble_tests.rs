@@ -1201,6 +1201,7 @@ fn place_of(
 ) -> PlaceState {
     let goods = rules.goods.len();
     let mut place = PlaceState {
+        month_food_reference: None,
         market: good_market::Market::default(),
         month_opening_prices_milli: Vec::new(),
         id: "fixture".to_owned(),

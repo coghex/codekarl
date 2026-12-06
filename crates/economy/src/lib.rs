@@ -945,6 +945,12 @@ impl Rules {
             entry,
             problem,
         };
+        if !self.goods.iter().any(|good| good.kcal > 0) {
+            return Err(refuse(
+                "goods.food_reference".into(),
+                "at least one kcal-positive good is required for the month food reference".into(),
+            ));
+        }
         unique_ids(
             file,
             "contract_kinds",
@@ -3424,6 +3430,7 @@ fn starting_state_with_payday(
             state.contracts.credit.insert(pop.id, credit);
         }
         state.places.push(PlaceState {
+            month_food_reference: contracts::month_food_reference(rules, &prices_milli),
             market: good_market::Market::default(),
             month_opening_prices_milli: prices_milli.clone(),
             id: location.id.clone(),
@@ -9468,6 +9475,8 @@ fn settle_overflow_tracked(
 /// A location's economy state and saved local prices.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlaceState {
+    /// Saved cheapest food reference from this month's opening price step.
+    pub month_food_reference: Option<contracts::FoodReference>,
     /// Saved members of this place's sparse goods market.
     pub market: good_market::Market,
     /// Derived current-month opening prices in good order, rebuilt from the market and rules.
@@ -13681,6 +13690,7 @@ fn run_daily_economy_impl(
         .collect();
     place_hour::prepare_counters(&mut next, date);
     for place in &mut next.places {
+        let refresh_food = date.day == 1 || place.month_food_reference.is_none();
         if date.day == 1 || place.month_opening_prices_milli.is_empty() {
             place
                 .month_opening_prices_milli
@@ -13688,6 +13698,10 @@ fn run_daily_economy_impl(
             for entry in place.market.0.values_mut() {
                 entry.month_opening_milli = entry.price_milli;
             }
+        }
+        if refresh_food {
+            place.month_food_reference =
+                contracts::month_food_reference(rules, &place.month_opening_prices_milli);
         }
         record_degree_hours(
             place,
@@ -17355,6 +17369,7 @@ impl Canonical for EconomyState {
         encode_length(self.places.len(), out)?;
         for place in &self.places {
             place.id.encode(out)?;
+            place.month_food_reference.encode(out)?;
             encode_length(place.pops.len(), out)?;
             for pop in &place.pops {
                 pop.leave_carry.encode(out)?;
@@ -17462,6 +17477,7 @@ impl Canonical for EconomyState {
         let mut places = Vec::with_capacity(place_count);
         for _ in 0..place_count {
             let id = String::decode(input)?;
+            let month_food_reference = Option::<contracts::FoodReference>::decode(input)?;
             let count = input.length()?;
             let mut pops = Vec::with_capacity(count);
             for _ in 0..count {
@@ -17577,6 +17593,7 @@ impl Canonical for EconomyState {
                 buildings.push(building);
             }
             places.push(PlaceState {
+                month_food_reference,
                 market: good_market::Market::decode(input)?,
                 month_opening_prices_milli: Vec::new(),
                 id,
@@ -17963,6 +17980,64 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert!(state.culture_goods[&culture][oats].known);
+    }
+
+    #[test]
+    fn ck520_food_reference_stays_frozen_after_expiry_and_reload_until_next_first() {
+        let mut rules = fixtures::rules();
+        let oats = fixtures::good(&rules, "wine");
+        for (index, good) in rules.goods.iter_mut().enumerate() {
+            if index != oats && good.kcal > 0 {
+                good.base_price = 1_000_000;
+            }
+        }
+        rules.goods[oats].kcal = 72_000;
+        rules.goods[oats].base_price = 12;
+        let mut place = fixtures::place(&rules, 1);
+        place.buildings.clear();
+        place.pops[0].employment.clear();
+        place.pops[0].stock.fill(0);
+        let key = u32::try_from(oats).unwrap();
+        place.market.enter(key, 6_000);
+        place.market.0.get_mut(&key).unwrap().absent_days = 364;
+        place.month_food_reference = Some(contracts::FoodReference {
+            price_milli: 6_000,
+            kcal: 72_000,
+        });
+        let culture = place.pops[0].culture.clone();
+        let ids: Vec<String> = rules.goods.iter().map(|good| good.id.clone()).collect();
+        let entries = culture_goods::opening(
+            &ids,
+            &rules.culture_goods["isles"],
+            &culture_goods::Defaults::default(),
+        );
+        let mut state = fixtures::world(vec![place]);
+        state.culture_goods.insert(culture, entries);
+        let date = |month, day| Date {
+            year: 768,
+            month,
+            day,
+            hour: 12,
+        };
+        run_daily_economy(&rules, &mut state, date(2, 2)).unwrap();
+        assert!(state.places[0].market.price(key).is_none());
+        assert_eq!(
+            state.places[0].month_food_reference.unwrap().price_milli,
+            6_000
+        );
+        let mut state = EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
+        rehydrate_market_prices(&rules, &mut state).unwrap();
+        state.places[0].market.enter(key, 12_000);
+        run_daily_economy(&rules, &mut state, date(2, 15)).unwrap();
+        assert_eq!(
+            state.places[0].month_food_reference.unwrap().price_milli,
+            6_000
+        );
+        run_daily_economy(&rules, &mut state, date(3, 1)).unwrap();
+        assert_eq!(
+            state.places[0].month_food_reference.unwrap().price_milli,
+            12_000
+        );
     }
 
     #[test]
@@ -19523,6 +19598,7 @@ pub(crate) mod tests {
             next_pop_serial: 1,
             provisional_opening: false,
             places: vec![PlaceState {
+                month_food_reference: None,
                 market: good_market::Market::default(),
                 month_opening_prices_milli: Vec::new(),
                 id: "daily_fixture".to_owned(),
@@ -19553,7 +19629,7 @@ pub(crate) mod tests {
             good.kcal = 0;
         }
         let error = rules.validate("fixture").unwrap_err();
-        assert_eq!(error.entry, "goods");
+        assert_eq!(error.entry, "goods.food_reference");
     }
 
     #[test]
@@ -19849,6 +19925,7 @@ pub(crate) mod tests {
             next_pop_serial: 1,
             provisional_opening: false,
             places: vec![PlaceState {
+                month_food_reference: None,
                 market: good_market::Market::default(),
                 month_opening_prices_milli: Vec::new(),
                 id: "fixture".to_owned(),
@@ -21023,6 +21100,7 @@ pub(crate) mod tests {
         };
         pop.stock[good_at(&rules, "wool")] = 1_000_000;
         let place = PlaceState {
+            month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
             id: "luxury_market".to_owned(),
@@ -21083,6 +21161,7 @@ pub(crate) mod tests {
             stock[ale] = ale_holding;
             stock[good_at(&rules, "wool")] = 1_000_000;
             let mut place = PlaceState {
+                month_food_reference: None,
                 market: good_market::Market::default(),
                 month_opening_prices_milli: Vec::new(),
                 id: "comfort_order".to_owned(),
@@ -21229,6 +21308,7 @@ pub(crate) mod tests {
 
     fn reserve_test_place(pop: PopState, buildings: Vec<BuildingState>) -> PlaceState {
         PlaceState {
+            month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
             id: "owner_reserve".to_owned(),
@@ -21483,6 +21563,7 @@ pub(crate) mod tests {
         pop.stock[index("wool")] = 1_000_000;
         pop.employment[1] = farm.employment[0].clone();
         let place = PlaceState {
+            month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
             id: "market_fixture".to_owned(),
@@ -21514,6 +21595,7 @@ pub(crate) mod tests {
         let target = food_target_units(&rules, "peasant", 1, 0, 240).unwrap();
         assert_eq!(target, 240);
         let place = PlaceState {
+            month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
             id: "balanced".to_owned(),
@@ -23486,6 +23568,10 @@ pub(crate) mod tests {
         assert_eq!(
             state.places,
             vec![PlaceState {
+                month_food_reference: Some(contracts::FoodReference {
+                    price_milli: 100_000,
+                    kcal: 2_400,
+                }),
                 market: good_market::Market(BTreeMap::from([(
                     0,
                     good_market::Entry {
@@ -25021,6 +25107,7 @@ pub(crate) mod tests {
     fn first_of_month_rollover_uses_the_price_updated_by_that_days_market() {
         let rules = tiny_rules();
         let mut place = PlaceState {
+            month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
             id: "fixture".to_owned(),
@@ -33343,6 +33430,7 @@ pub(crate) mod tests {
             }
         }
         PlaceState {
+            month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
             id: "inland".to_owned(),
@@ -33922,6 +34010,7 @@ pub(crate) mod tests {
             next_pop_serial: 1,
             provisional_opening: false,
             places: vec![PlaceState {
+                month_food_reference: None,
                 market: good_market::Market(BTreeMap::from([(
                     0,
                     good_market::Entry {
@@ -35166,6 +35255,10 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The monthly drift fixture exercises both sides of the date boundary."
+    )]
     fn monthly_satisfaction_drift_runs_on_day_one_only() {
         let rules = tiny_rules();
         let pop = PopState {
@@ -35209,6 +35302,7 @@ pub(crate) mod tests {
             next_pop_serial: 1,
             provisional_opening: false,
             places: vec![PlaceState {
+                month_food_reference: None,
                 market: good_market::Market::default(),
                 month_opening_prices_milli: Vec::new(),
                 id: "empty".to_owned(),
@@ -35350,6 +35444,7 @@ pub(crate) mod tests {
             next_pop_serial: 1,
             provisional_opening: false,
             places: vec![PlaceState {
+                month_food_reference: None,
                 market: good_market::Market::default(),
                 month_opening_prices_milli: Vec::new(),
                 id: "test".to_owned(),
@@ -35491,6 +35586,7 @@ pub(crate) mod tests {
             next_pop_serial: 1,
             provisional_opening: false,
             places: vec![PlaceState {
+                month_food_reference: None,
                 market: good_market::Market::default(),
                 month_opening_prices_milli: Vec::new(),
                 id: "test".to_owned(),
@@ -35563,6 +35659,10 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The ticking-rate fixture checks the named error through the full path."
+    )]
     fn missing_ticking_rate_is_refused_by_good_name() {
         let mut rules = tiny_rules();
         rules.goods.push(Good {
@@ -35633,6 +35733,7 @@ pub(crate) mod tests {
             next_pop_serial: 1,
             provisional_opening: false,
             places: vec![PlaceState {
+                month_food_reference: None,
                 market: good_market::Market::default(),
                 month_opening_prices_milli: Vec::new(),
                 id: "test".to_owned(),
@@ -35804,6 +35905,7 @@ pub(crate) mod tests {
             paid_years: vec![0; WAGE_HISTORY_MONTHS],
         };
         let mut place = PlaceState {
+            month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
             id: "test".to_owned(),
@@ -35927,6 +36029,7 @@ pub(crate) mod tests {
             next_pop_serial: 1,
             provisional_opening: false,
             places: vec![PlaceState {
+                month_food_reference: None,
                 market: good_market::Market::default(),
                 month_opening_prices_milli: Vec::new(),
                 id: "test".to_owned(),
@@ -36071,6 +36174,7 @@ pub(crate) mod tests {
             next_pop_serial: 1,
             provisional_opening: false,
             places: vec![PlaceState {
+                month_food_reference: None,
                 market: good_market::Market::default(),
                 month_opening_prices_milli: Vec::new(),
                 id: "test".to_owned(),
@@ -36284,6 +36388,7 @@ pub(crate) mod tests {
                 paid_years: vec![0; WAGE_HISTORY_MONTHS],
             };
             PlaceState {
+                month_food_reference: None,
                 market: good_market::Market::default(),
                 month_opening_prices_milli: Vec::new(),
                 id: "test".to_owned(),
@@ -36605,6 +36710,7 @@ pub(crate) mod tests {
             paid_years: vec![0; WAGE_HISTORY_MONTHS],
         };
         let mut place = PlaceState {
+            month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
             id: "test".to_owned(),
@@ -36718,6 +36824,7 @@ pub(crate) mod tests {
             paid_years: vec![0; WAGE_HISTORY_MONTHS],
         };
         let place = PlaceState {
+            month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
             id: "fort".to_owned(),
@@ -36833,6 +36940,7 @@ pub(crate) mod tests {
             })
             .collect();
         PlaceState {
+            month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
             id: "housing-fixture".to_owned(),
@@ -39018,6 +39126,7 @@ pub(crate) mod tests {
             paid_years: vec![0; WAGE_HISTORY_MONTHS],
         };
         let place = PlaceState {
+            month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
             id: "monastery-fixture".to_owned(),
@@ -39303,6 +39412,7 @@ pub(crate) mod tests {
             place
         };
         let source = PlaceState {
+            month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
             id: "source".to_owned(),
@@ -39558,6 +39668,7 @@ pub(crate) mod tests {
             paid_years: vec![0; WAGE_HISTORY_MONTHS],
         };
         let place = PlaceState {
+            month_food_reference: None,
             market: good_market::Market::default(),
             month_opening_prices_milli: Vec::new(),
             id: "wage-fixture".to_owned(),
