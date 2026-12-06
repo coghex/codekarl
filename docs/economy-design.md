@@ -1991,7 +1991,7 @@ fodder), so they are made, stored to their room and the rest overflows by the ex
   holds at least four forest cells, of two levels at a settlement of size 3 or more or a size-4 monastery and of one elsewhere (69 places,
   four of them of two levels).
 - **Decisions and staffing:** the look, the wage offers, the pause and the estate value all value a method's by-products with its output (brushwood at the method's own
-  staffing and season, straw from the grain's value), at each reader's own horizon, staffing and price snapshot; they count only what the place
+  staffing and season, straw from the grain's value), at each reader's own horizon, staffing and price snapshot (the look's upkeep loss takes the shortage factor from the faggots and the straw as from the grain: a tool-short winter shore level is valued below its nominal 17.5 faggots a month); they count only what the place
   wants, as any good. A method that names who makes its goods (`made_by`) names who makes its brushwood too, so a fishery nobody works makes
   none while a farming level beside it does.
 - **What moved:** the opening digests, the recorded daily traces of the levels witness (every digest of 731 lines: each level record gains its carries) and of the herd pause witness (609 of 731 lines
