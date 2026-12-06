@@ -1466,6 +1466,7 @@ fn place(id: &str, pop: PopState) -> PlaceState {
         month_food_reference: None,
         market: ck_economy::good_market::Market::default(),
         month_opening_prices_milli: Vec::new(),
+        supply_cache: ck_economy::supply::Cache::default(),
         supply_year: 768,
         id: id.to_owned(),
         pops: vec![pop],

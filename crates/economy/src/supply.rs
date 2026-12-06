@@ -7,6 +7,155 @@ use num_rational::BigRational;
 
 use crate::{DataError, Rules, fuel, missing_data, recipe};
 
+/// Runtime identity for one immutable set of rules; never serialized.
+#[derive(Debug, Default)]
+pub struct RulesIdentity(std::sync::Arc<()>);
+
+impl Clone for RulesIdentity {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+impl PartialEq for RulesIdentity {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+impl Eq for RulesIdentity {}
+
+/// Derived per-place memoization shared by the place's temporary stock views.
+/// It is not encoded in saves, and does not participate in state equality.
+#[derive(Clone, Debug, Default)]
+pub struct Cache(std::sync::Arc<std::sync::Mutex<CacheState>>);
+
+impl PartialEq for Cache {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+impl Eq for Cache {}
+
+#[derive(Debug, Default)]
+struct CacheState {
+    rules: Option<std::sync::Arc<()>>,
+    buildings: Vec<Option<CachedBuilding>>,
+    #[cfg(test)]
+    disabled: bool,
+    #[cfg(test)]
+    target_computations: usize,
+    #[cfg(test)]
+    plan_computations: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TargetsKey {
+    kind: String,
+    levels: Vec<u32>,
+    year: u16,
+    prices: Vec<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PlanKey {
+    stock: Vec<u64>,
+    pantry: BTreeMap<String, u64>,
+    fractions: BTreeMap<String, crate::RecipeFraction>,
+}
+
+#[derive(Debug)]
+struct CachedBuilding {
+    key: TargetsKey,
+    targets: Vec<Purpose>,
+    plan: Option<(PlanKey, StockPlan)>,
+}
+
+/// Look up the same planner result for the exact building view at this read.
+pub(crate) fn cached_plan(
+    rules: &Rules,
+    place: &crate::PlaceState,
+    index: usize,
+    prices: &[u64],
+    missing_entry: &str,
+) -> Result<StockPlan, DataError> {
+    let building = &place.buildings[index];
+    let key = TargetsKey {
+        kind: building.kind.clone(),
+        levels: building
+            .level_records
+            .iter()
+            .map(|level| level.method)
+            .collect(),
+        year: place.supply_year,
+        prices: prices.to_vec(),
+    };
+    let view = PlanKey {
+        stock: building.stock.clone(),
+        pantry: building.recipe_state.pantry_milli.clone(),
+        fractions: building.recipe_state.pantry_fractions.clone(),
+    };
+    let mut cache = place
+        .supply_cache
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    #[cfg(test)]
+    if cache.disabled {
+        let definition = rules
+            .buildings
+            .iter()
+            .find(|item| item.id == building.kind)
+            .ok_or_else(|| missing_data(missing_entry.into(), "unknown building"))?;
+        let targets = annual_targets(rules, definition, building, place.supply_year, prices)?;
+        return plan_stock(rules, building, prices, &targets);
+    }
+    if cache
+        .rules
+        .as_ref()
+        .is_none_or(|previous| !std::sync::Arc::ptr_eq(previous, &rules.supply_rules_identity.0))
+    {
+        cache.buildings.clear();
+        cache.rules = Some(std::sync::Arc::clone(&rules.supply_rules_identity.0));
+    }
+    if cache.buildings.len() <= index {
+        cache.buildings.resize_with(index + 1, || None);
+    }
+    if cache.buildings[index]
+        .as_ref()
+        .is_none_or(|entry| entry.key != key)
+    {
+        let definition = rules
+            .buildings
+            .iter()
+            .find(|item| item.id == building.kind)
+            .ok_or_else(|| missing_data(missing_entry.into(), "unknown building"))?;
+        let targets = annual_targets(rules, definition, building, place.supply_year, prices)?;
+        cache.buildings[index] = Some(CachedBuilding {
+            key,
+            targets,
+            plan: None,
+        });
+        #[cfg(test)]
+        {
+            cache.target_computations += 1;
+        }
+    }
+    let entry = cache.buildings[index]
+        .as_mut()
+        .expect("entry installed above");
+    if let Some((cached_view, plan)) = &entry.plan
+        && *cached_view == view
+    {
+        return Ok(plan.clone());
+    }
+    let plan = plan_stock(rules, building, prices, &entry.targets)?;
+    entry.plan = Some((view, plan.clone()));
+    #[cfg(test)]
+    {
+        cache.plan_computations += 1;
+    }
+    Ok(plan)
+}
+
 /// A purpose targets a direct good or an input class.
 #[derive(Clone, Debug)]
 pub enum Input {
@@ -664,6 +813,7 @@ pub fn assign(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ck_sim::Canonical;
     use std::path::Path;
 
     fn q(n: i64, d: i64) -> BigRational {
@@ -681,6 +831,249 @@ mod tests {
     fn rules() -> Rules {
         Rules::load(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/economy.toml"))
             .unwrap()
+    }
+
+    fn cold_plan(
+        rules: &Rules,
+        place: &crate::PlaceState,
+        index: usize,
+        prices: &[u64],
+    ) -> StockPlan {
+        let building = &place.buildings[index];
+        let definition = rules
+            .buildings
+            .iter()
+            .find(|item| item.id == building.kind)
+            .unwrap();
+        let targets =
+            annual_targets(rules, definition, building, place.supply_year, prices).unwrap();
+        plan_stock(rules, building, prices, &targets).unwrap()
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The witness follows the same five buildings through every cache invalidation boundary."
+    )]
+    fn cached_plans_match_cold_plans_and_only_recompute_changed_buildings() {
+        use crate::swap_tests::{add_building, good};
+        let rules = rules();
+        let mut place = crate::swap_tests::place(&rules, 3);
+        for kind in ["farm", "farm", "farm", "monastery", "demesne"] {
+            let index = add_building(&rules, &mut place, kind, 1);
+            place.buildings[index]
+                .level_records
+                .push(crate::tests::level(0, 0, None, 13));
+            place.buildings[index].method_levels[0] = 1;
+        }
+        let butter = rules
+            .buildings
+            .iter()
+            .find(|item| item.id == "farm")
+            .unwrap()
+            .methods
+            .iter()
+            .position(|method| method.id == "butter_making")
+            .unwrap();
+        place.buildings[2].level_records[0].method = u32::try_from(butter).unwrap();
+        place.buildings[2].method_levels[0] = 0;
+        place.buildings[2].method_levels[butter] = 1;
+        let wood = good(&rules, "hardwood");
+        let mut prices = place.prices_milli.clone();
+        let compare = |place: &crate::PlaceState, prices: &[u64]| {
+            for index in 0..5 {
+                assert_eq!(
+                    cached_plan(&rules, place, index, prices, "supply.protection").unwrap(),
+                    cold_plan(&rules, place, index, prices)
+                );
+            }
+        };
+        for _ in 0..3 {
+            compare(&place, &prices);
+        }
+        {
+            let cache = place.supply_cache.0.lock().unwrap();
+            assert_eq!((cache.target_computations, cache.plan_computations), (5, 5));
+        }
+        place.buildings[1].stock[wood] += 1;
+        compare(&place, &prices);
+        {
+            let cache = place.supply_cache.0.lock().unwrap();
+            assert_eq!((cache.target_computations, cache.plan_computations), (5, 6));
+        }
+        // An estate hold changes the planner view without moving physical stock.
+        let mut book = crate::contracts::ContractBook::default();
+        let mut hold = crate::contracts::EstateHold {
+            pop: place.pops[0].id,
+            place: place.id.clone(),
+            ..Default::default()
+        };
+        hold.buildings.insert(
+            1,
+            BTreeMap::from([(
+                crate::contracts::Resource::Good(u32::try_from(wood).unwrap()),
+                1,
+            )]),
+        );
+        book.estates.insert(42, hold);
+        let locks = crate::contracts::PlaceEstateLocks::snapshot(&place, &book).unwrap();
+        let masked = locks.supply_view(&place).unwrap();
+        compare(&masked, &prices);
+        compare(&masked, &prices);
+        {
+            let cache = place.supply_cache.0.lock().unwrap();
+            assert_eq!((cache.target_computations, cache.plan_computations), (5, 7));
+        }
+        compare(&place, &prices); // release the hold, then deliver to another building
+        place.buildings[2].stock[wood] += 1;
+        compare(&place, &prices);
+        place.buildings[3]
+            .recipe_state
+            .pantry_milli
+            .insert("hardwood".into(), 500);
+        compare(&place, &prices);
+        place.buildings[3].recipe_state.pantry_fractions.insert(
+            "hardwood".into(),
+            crate::RecipeFraction {
+                numerator: vec![1],
+                denominator: vec![2],
+            },
+        );
+        compare(&place, &prices);
+        prices[wood] += 1;
+        compare(&place, &prices);
+        place.buildings[4]
+            .level_records
+            .push(crate::tests::level(1, 0, None, 13));
+        compare(&place, &prices);
+        place.supply_year += 1;
+        compare(&place, &prices);
+        // Saving and loading drops the derived cache while preserving the planner view.
+        let state = crate::EconomyState {
+            places: vec![place.clone()],
+            ..Default::default()
+        };
+        let mut bytes = Vec::new();
+        state.encode(&mut bytes).unwrap();
+        let loaded = crate::EconomyState::decode(&mut ck_sim::Reader::new(&bytes)).unwrap();
+        let reloaded = &loaded.places[0];
+        assert_eq!(reloaded.supply_cache.0.lock().unwrap().plan_computations, 0);
+        compare(reloaded, &prices);
+        assert_eq!(reloaded.supply_cache.0.lock().unwrap().plan_computations, 5);
+    }
+
+    #[test]
+    fn changing_rules_instances_discards_cached_targets_and_plans() {
+        use crate::swap_tests::add_building;
+        let first = rules();
+        let mut place = crate::swap_tests::place(&first, 1);
+        let farm = add_building(&first, &mut place, "farm", 1);
+        place.buildings[farm]
+            .level_records
+            .push(crate::tests::level(0, 0, None, 13));
+        place.buildings[farm].method_levels[0] = 1;
+        let prices = place.prices_milli.clone();
+        let plan = cached_plan(&first, &place, farm, &prices, "supply.protection").unwrap();
+        assert_eq!(plan, cold_plan(&first, &place, farm, &prices));
+        let second = first.clone();
+        assert!(!std::sync::Arc::ptr_eq(
+            &first.supply_rules_identity.0,
+            &second.supply_rules_identity.0
+        ));
+        let plan = cached_plan(&second, &place, farm, &prices, "supply.protection").unwrap();
+        assert_eq!(plan, cold_plan(&second, &place, farm, &prices));
+        let stats = place.supply_cache.0.lock().unwrap();
+        assert_eq!((stats.target_computations, stats.plan_computations), (2, 2));
+    }
+
+    #[test]
+    fn changed_class_prices_choose_a_different_member_in_cached_wants() {
+        use crate::swap_tests::{add_building, good};
+        let mut rules = rules();
+        let wood = good(&rules, "hardwood");
+        let hemp = good(&rules, "hemp");
+        rules.goods[hemp].supplies.insert("tools".into(), 1000);
+        rules.goods[hemp].tags.push("tools".into());
+        let mut place = crate::swap_tests::place(&rules, 1);
+        let farm = add_building(&rules, &mut place, "farm", 1);
+        place.buildings[farm]
+            .level_records
+            .push(crate::tests::level(0, 0, None, 13));
+        place.buildings[farm].method_levels[0] = 1;
+        let mut prices = place.prices_milli.clone();
+        prices[wood] = 1;
+        prices[hemp] = 10_000;
+        let first = cached_plan(&rules, &place, farm, &prices, "supply.protection").unwrap();
+        assert_eq!(first, cold_plan(&rules, &place, farm, &prices));
+        assert!(first.wants[wood] > 0);
+        prices[wood] = 10_000;
+        prices[hemp] = 1;
+        let second = cached_plan(&rules, &place, farm, &prices, "supply.protection").unwrap();
+        assert_eq!(second, cold_plan(&rules, &place, farm, &prices));
+        assert!(second.wants[hemp] > 0);
+        assert_ne!(first.wants, second.wants);
+    }
+
+    #[test]
+    fn cached_owner_draws_match_cold_draws_at_each_existing_refresh() {
+        let (rules, mut cached, farm, wood) = survival_draw_fixture();
+        cached.buildings[farm].stock[wood] = 2;
+        for id in 1..3 {
+            let mut pop = cached.pops[0].clone();
+            pop.id += id;
+            cached.pops.push(pop);
+            let employment = cached.buildings[farm].employment[0].clone();
+            cached.buildings[farm].employment.push(employment);
+        }
+        let mut cold = cached.clone();
+        cold.supply_cache = Cache::default();
+        cold.supply_cache.0.lock().unwrap().disabled = true;
+        let prices = cached.prices_milli.clone();
+        let mut cached_ledger = crate::DailyConsumptionLedger {
+            opened: vec![0; rules.goods.len()],
+            ..Default::default()
+        };
+        let mut cold_ledger = cached_ledger.clone();
+        for pop in 0..3 {
+            fuel::draw_and_burn(&rules, &mut cached, pop, &prices, &mut cached_ledger).unwrap();
+            fuel::draw_and_burn(&rules, &mut cold, pop, &prices, &mut cold_ledger).unwrap();
+            assert_eq!(cached, cold);
+            assert_eq!(cached_ledger, cold_ledger);
+            assert_eq!(
+                cached_plan(&rules, &cached, farm, &prices, "supply.protection").unwrap(),
+                cold_plan(&rules, &cold, farm, &prices)
+            );
+        }
+        let stats = cached.supply_cache.0.lock().unwrap();
+        assert_eq!(stats.target_computations, 1);
+        assert_eq!(
+            stats.plan_computations, 3,
+            "two assigned draws each refresh the changed building"
+        );
+    }
+
+    #[test]
+    fn daily_price_and_owner_draw_paths_match_with_cache_disabled() {
+        let (rules, place, _, _) = survival_draw_fixture();
+        let mut cached = crate::EconomyState {
+            places: vec![place],
+            ..Default::default()
+        };
+        let mut cold = cached.clone();
+        cold.places[0].supply_cache = Cache::default();
+        cold.places[0].supply_cache.0.lock().unwrap().disabled = true;
+        for day in [2, 3] {
+            let date = ck_sim::Date {
+                year: 768,
+                month: 1,
+                day,
+                hour: 12,
+            };
+            let actual = crate::run_daily_economy(&rules, &mut cached, date).unwrap();
+            let expected = crate::run_daily_economy(&rules, &mut cold, date).unwrap();
+            assert_eq!(actual, expected);
+            assert_eq!(cached, cold);
+        }
     }
 
     #[test]

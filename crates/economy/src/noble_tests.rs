@@ -1205,6 +1205,7 @@ fn place_of(
         month_food_reference: None,
         market: good_market::Market::default(),
         month_opening_prices_milli: Vec::new(),
+        supply_cache: supply::Cache::default(),
         supply_year: 768,
         id: "fixture".to_owned(),
         pops: Vec::new(),

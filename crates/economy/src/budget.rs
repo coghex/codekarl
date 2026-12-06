@@ -391,14 +391,7 @@ fn add_building_inputs(
         if building.storehouse_accounts.is_some() || building.level_records.is_empty() {
             continue;
         }
-        let definition = rules
-            .buildings
-            .iter()
-            .find(|item| item.id == building.kind)
-            .ok_or_else(|| missing_data("supply.orders".into(), "unknown building"))?;
-        let targets =
-            crate::supply::annual_targets(rules, definition, building, place.supply_year, prices)?;
-        let plan = crate::supply::plan_stock(rules, building, prices, &targets)?;
+        let plan = crate::supply::cached_plan(rules, place, index, prices, "supply.orders")?;
         let owners = crate::resolve_owner_shares(&mut resolved, index)?;
         let Some(payer) = crate::supply::choose_payer(&owners, &tier_three)? else {
             continue;
