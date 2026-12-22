@@ -49,7 +49,6 @@ fn options(dir: &Dir, scenario: PathBuf, days: u64, threads: usize) -> Options {
         seed: 42,
         days,
         threads,
-        copies: None,
         out: dir.0.join("result.json"),
     }
 }
@@ -505,7 +504,7 @@ fn a_run_that_cannot_be_measured_is_refused_with_its_reason_and_no_result() {
     assert!(network.contains("no travel network"), "{network}");
     // The command's own preparation, on a thread that has not asked for looks.
     let looks = refused(&one, Readings::default(), |hours, scratch, phases| {
-        Game::prepare(&one.scenario, one.seed, None, hours, scratch, phases)
+        Game::prepare(&one.scenario, one.seed, hours, scratch, phases)
     });
     assert!(looks.contains("trader looks off"), "{looks}");
 
@@ -517,7 +516,7 @@ fn a_run_that_cannot_be_measured_is_refused_with_its_reason_and_no_result() {
     let late = refused(&one, Readings::default(), plain);
     assert!(late.contains("starts at 06:00"), "{late}");
 
-    for option in ["--days", "--threads", "--copies"] {
+    for option in ["--days", "--threads"] {
         let (scenario, out) = (one.scenario.to_str().unwrap(), one.out.to_str().unwrap());
         let arguments = ["--scenario", scenario, "--out", out, option, "0"];
         let number = sim_bench::command(arguments.map(str::to_owned)).unwrap_err();

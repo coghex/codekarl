@@ -733,14 +733,14 @@ run(function()
   assert(one.window.title == 'peasant at Armagh · people', one.window.title)
   graph.refresh{history_revision = 6, world = 0}
   assert(one.pick.kind == 'place' and one.pick.id == 'armagh', 'the picker follows the pop to the place of its own record')
-  -- Another save is loaded: its history has no record of that id. The new revision answers `no records yet` with no pop.
+  -- Another save is loaded: its history has no record of that id. The new revision answers with a message and no pop.
   graph.refresh{history_revision = 1, world = 1}
   assert(one.known_pop == nil, 'the old world pop is not kept')
   assert(one.window.title == 'pop · people', 'nothing of the old world in the title: ' .. one.window.title)
   assert(one.pick.kind == 'global' and one.pick.id == 'global', 'the picker is no longer at the old world place')
   local empty = answer(requests[#requests], 1, one:budget())
   empty.columns = {}
-  empty.message = 'no records yet'
+  empty.message = 'no records until the first month ends'
   assert(one:receive(empty))
   assert(one.window.title == 'pop · people', one.window.title)
   -- A new world that does record the pop names it from its own record.
@@ -749,6 +749,104 @@ run(function()
   named.pop = {kind = 'clergy', culture = 'irish', religion = 'christian', place = 'cong', adds = 'none', ordinal = 0}
   assert(one:receive(named))
   assert(one.window.title == 'clergy at Cong · people', one.window.title)
+end)
+");
+}
+
+/// CK-651: what the time bar's graph button opens for a selected place.
+#[test]
+fn a_place_opened_with_the_columns_marks_it_and_its_people_and_asks_once() {
+    ok(r"
+run(function()
+  graph.refresh{history_revision = 5, world = 0}
+  local spec = {columns = true, subject = {kind = 'place', id = 'cong'}, graph = 'people'}
+  local one = graph.open(spec)
+  assert(one.window.title == 'Cong · people', one.window.title)
+  assert(#requests == 1 and requests[1].graph == 'people' and requests[1].subject.id == 'cong', 'requests: ' .. #requests)
+  assert(#one.lists == 3, 'three columns')
+  -- Armagh sorts before Cong, under `global`.
+  assert(one.lists[1].selected_row == 1 and one.lists[2].selected_row == 3 and one.lists[3].selected_row == 1, 'the place and people are marked')
+end)
+");
+}
+
+/// CK-651: each click opens the same graph again, in front and where no graph window is. With the columns the window nearly fills this view's
+/// width, so the steps to the right stop at the edge after one while those down go on to the bottom.
+#[test]
+fn the_same_place_opened_again_and_again_never_covers_an_open_window_exactly_while_a_place_is_free()
+{
+    ok(r"
+run(function()
+  graph.refresh{history_revision = 5, world = 0}
+  local places, taken
+  local function open_many(count)
+    graph.close_all()
+    places, taken = {}, 0
+    local seen = {}
+    for index = 1, count do
+      local one = graph.open{columns = true, subject = {kind = 'place', id = 'cong'}, graph = 'people'}
+      local x, y = one.window:position()
+      local w, h = one.window:size()
+      assert(#graph.windows() == index and windows.top() == one.window, 'a new window in front')
+      assert(x >= 0 and y >= 0 and x + w <= view.width and y + h <= view.height, 'inside the view')
+      places[index] = string.format('%g,%g', x, y)
+      if seen[places[index]] then taken = taken + 1 end
+      seen[places[index]] = true
+    end
+  end
+  open_many(40)
+  assert(table.concat(places, ' ', 1, 3) == '12,200 22,232 22,264', 'each a step down: ' .. table.concat(places, ' '))
+  -- The eighth is in the corner; the next goes beside the first.
+  assert(places[8] == '22,400' and places[9] == '0,200' and places[10] == '0,232', table.concat(places, ' '))
+  assert(taken == 0, 'every window has a place of its own: ' .. table.concat(places, ' '))
+  -- A view as low as the least window has the twelve places from 0 to 22 across, and the next window can only cover one.
+  view.height = 120 * P
+  open_many(12)
+  assert(taken == 0, table.concat(places, ' '))
+  open_many(13)
+  assert(taken == 1 and places[13] == '22,0', table.concat(places, ' '))
+end)
+");
+}
+
+/// CK-651: before the first month both windows say why they are empty, and both follow when it arrives.
+#[test]
+fn before_the_first_month_a_place_and_the_picker_say_so_and_fill_in_when_it_is_recorded() {
+    ok(r"
+run(function()
+  local sentence = 'no records until the first month ends'
+  local draw = require('lib.draw')
+  local real_text, drawn = draw.text, {}
+  draw.text = function(view, group, x, y, content, ...)
+    drawn[#drawn + 1] = content
+    return real_text(view, group, x, y, content, ...)
+  end
+  local function says(one, content)
+    drawn = {}
+    one:build()
+    for _, line in ipairs(drawn) do if line == content then return true end end
+    return false
+  end
+  local recorded = game.history_subjects
+  game.history_subjects = function()
+    return {revision = 5, tags = {'global'}, places = {global = {}}, goods = {}, pops = {}, message = sentence}
+  end
+  graph.refresh{history_revision = 5, world = 0}
+  local place = graph.open{columns = true, subject = {kind = 'place', id = 'cong'}, graph = 'people'}
+  local picker = graph.open{columns = true}
+  local empty = answer(requests[1], 5, place:budget())
+  empty.step, empty.columns, empty.message = nil, nil, sentence
+  assert(place:receive(empty))
+  assert(place.window.title == 'Cong · people' and says(place, sentence), 'the place says why it is empty')
+  assert(place.lists[2].selected_row == nil and place.lists[3].selected_row == 1, 'only global is listed')
+  assert(says(picker, sentence) and not says(picker, 'choose a place and a graph'), 'so does the picker')
+  -- The first month is recorded.
+  game.history_subjects = recorded
+  graph.refresh{history_revision = 6, world = 0}
+  assert(place:receive(answer(requests[#requests], 6, place:budget())))
+  assert(not says(place, sentence) and #place.layout.rects > 0, 'the graph is drawn')
+  assert(place.lists[2].selected_row == 3 and place.lists[3].selected_row == 1, 'its place is marked')
+  assert(says(picker, 'choose a place and a graph') and not says(picker, sentence), 'the picker asks for a choice')
 end)
 ");
 }

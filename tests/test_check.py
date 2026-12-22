@@ -727,13 +727,7 @@ class Levels(CheckFixture):
                 [
                     [
                         check.hub_tool("python")
-                        if module
-                        in {
-                            "test_map_weather",
-                            "test_map_backdrop",
-                            "test_map_materials",
-                            "test_scenario_copies",
-                        }
+                        if module in {"test_map_weather", "test_map_backdrop", "test_map_materials"}
                         else sys.executable,
                         "-m",
                         "unittest",

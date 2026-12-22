@@ -98,6 +98,19 @@ if game ~= nil then
   local graph_windows = require("lib.graph_window")
   graph_windows.init{view = view}
   require("lib.location").set_graph_handler(function(subject, graph_key) graph_windows.open{subject = subject, graph = graph_key} end)
+  -- The location panel, made below the time bar; the bar's graph button reads the place it shows.
+  local location_panel
+  -- The time bar's graph button (CK-651): the people of the place the location panel shows, or the picker when there is none or it is an
+  -- abandoned site, which has no economy. Each click opens a window of its own.
+  local function open_graphs()
+    local id = location_panel:shown_place()
+    local place = id ~= nil and require("lib.place_names").place(id) or nil
+    if place ~= nil and place.state ~= "abandoned" then
+      graph_windows.open{columns = true, subject = {kind = "place", id = id}, graph = "people"}
+    else
+      graph_windows.open{columns = true}
+    end
+  end
   -- The culture windows (CK-463): opened from a culture's name on a pop card, a pop's row or detail, or the ledger.
   local culture_window = require("lib.culture_window")
   culture_window.init{view = view}
@@ -453,7 +466,7 @@ if game ~= nil then
     event_button = button.new{x = slot_x + (slot_width + 3) * P, y = row_y, icons = {"event_log"}, icon = "event_log",
       tooltip = "event log", kind = "time_bar", group = time_group, on_click = function() if event_log:is_open() then event_log:close() else event_log:open() end end}
     graph_button = button.new{x = slot_x + (slot_width + 19) * P, y = row_y, icons = {"graph"}, icon = "graph",
-      tooltip = "graphs", kind = "time_bar", group = time_group, on_click = function() graph_windows.open{columns = true} end}
+      tooltip = "graphs", kind = "time_bar", group = time_group, on_click = open_graphs}
   end
 
   -- The location panel: the left third of the screen below the time bar, filled from the economy view of the revision `game_time`
@@ -461,7 +474,6 @@ if game ~= nil then
   local detail_panel
   local pop_vehicle
   local last_events_revision = 0
-  local location_panel
   location_panel = location.new{
     on_detail = function(kind, id, index, world)
       if world ~= current_world then return end

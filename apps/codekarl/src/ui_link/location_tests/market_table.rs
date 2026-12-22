@@ -1,3 +1,4 @@
+use super::characters::CHARACTERS;
 use super::*;
 
 #[test]
@@ -1275,13 +1276,57 @@ loc.set_graph_handler(nil)
 /// The icon after a Location-tab figure, whose row's full-width region once covered it (CK-639).
 #[test]
 fn a_real_press_on_a_location_graph_icon_opens_its_graph() {
-    assert_graph_shortcut_opens("icon", "rowan:people");
+    let mut rig = graph_shortcut_rig(&[
+        r"
+time(1, 1); select_place('rowan', 'Rowan')
+for index, item in ipairs(list_object.items) do
+  if type(item) == 'table' and item.hotspots ~= nil then
+    note_shortcut('icon', list_object.lines[index].hot[1].key)
+    break
+  end
+end
+",
+        "note_graphs('graphs')",
+    ]);
+    rig.opened();
+    assert_graph_shortcut_opens(&mut rig, "icon", "rowan:people");
 }
 
-/// The time bar's graph button (CK-639).
+/// The time bar's graph button (CK-639) opens the place the location panel shows, or the picker when there is none to draw (CK-651).
 #[test]
-fn a_real_press_on_the_time_bar_graph_button_opens_the_graph_picker() {
-    assert_graph_shortcut_opens("bar", "picker");
+fn a_real_press_on_the_time_bar_graph_button_opens_the_selected_place_or_the_picker() {
+    let mut rig = graph_shortcut_rig(&[
+        r"
+place_data[#place_data + 1] = {id = 'ruin', name = 'Ruin', kind = 'fort', size = 1, state = 'abandoned'}
+VIEWS[1].ruin = setmetatable({state = 'abandoned', kind = 'fort'}, {__index = VIEWS[1].nobody})
+time(1, 1)
+note_shortcut('bar', time_bar_graph_button.key)
+",
+        "note_graphs('graphs'); clear_graphs(); select_place('rowan', 'Rowan')",
+        "note_graphs('graphs')",
+        // The open windows keep their place when another is selected, on whichever tab the panel is.
+        "note_graphs('graphs'); select_place('fada', 'Cluain'); tabs_object:select('buildings')",
+        // The character screen covers the panel, which still shows its place.
+        r"
+note_graphs('graphs'); clear_graphs(); require('lib.go_to').to('character', 1, 1)
+expect_that(screen_object:is_open() and not window_objects['Rowan'].closed, 'the screen is over the open panel')
+",
+        "note_graphs('graphs'); clear_graphs(); window_objects['Rowan']:close()",
+        "note_graphs('graphs'); clear_graphs(); select_place('ruin', 'Ruin')",
+        "note_graphs('graphs')",
+    ]);
+    rig.opened();
+    for expected in [
+        "picker",
+        "rowan:people",
+        "rowan:people,rowan:people",
+        "rowan:people,rowan:people,fada:people",
+        "fada:people",
+        "picker",
+        "picker",
+    ] {
+        assert_graph_shortcut_opens(&mut rig, "bar", expected);
+    }
 }
 
 /// A press on a time-bar button just before the date's width changes, released just after with the mouse still, is a click (CK-650).
@@ -1365,10 +1410,10 @@ note(string.format('bar_pt %g %g', hit_centre(bar_buttons[SHORTCUT].key)))
     );
 }
 
-/// Presses a shipped graph shortcut through the published hit regions, as a mouse does, and checks the graph windows then open.
-fn assert_graph_shortcut_opens(name: &str, expected: &str) {
+/// A rig whose graph windows open without a history. `note_shortcut` tells a step's shortcut, `note_graphs` the windows open.
+fn graph_shortcut_rig(steps: &[&str]) -> Rig {
     let prelude = format!(
-        "{PANEL_BARS}{}",
+        "{CHARACTERS}\n{PANEL_BARS}{}",
         r"
 game.history_subjects = function() return {revision = 1, tags = {'global'}, places = {global = {}}, goods = {}, pops = {}} end
 game.history_graph = function() end
@@ -1389,39 +1434,26 @@ function note_graphs(name)
   end
   note(name .. ' ' .. table.concat(shown, ','))
 end
+function clear_graphs() require('lib.graph_window').close_all() end
+function note_shortcut(name, key)
+  note(name .. '_key ' .. key)
+  note(string.format('%s_pt %g %g', name, hit_centre(key)))
+end
 "
     );
-    let mut rig = rig_with_prelude_at(
-        &prelude,
-        &[
-            r"
-time(1, 1); select_place('rowan', 'Rowan')
-for index, item in ipairs(list_object.items) do
-  if type(item) == 'table' and item.hotspots ~= nil then
-    local spot = list_object.lines[index].hot[1]
-    note('icon_key ' .. spot.key)
-    note(string.format('icon_pt %g %g', hit_centre(spot.key)))
-    break
-  end
-end
-note('bar_key ' .. time_bar_graph_button.key)
-note(string.format('bar_pt %g %g', hit_centre(time_bar_graph_button.key)))
-",
-            "note_graphs('graphs')",
-        ],
-        1800,
-        900,
-        2,
-    );
-    rig.opened();
-    let at = ppoint(&rig, &format!("{name}_pt"));
-    let key = pnote(&rig, &format!("{name}_key "));
+    rig_with_prelude_at(&prelude, steps, 1800, 900, 2)
+}
+
+/// Presses the shortcut `name` through the published hit regions, as a mouse does, runs the next step and checks the graph windows it noted.
+fn assert_graph_shortcut_opens(rig: &mut Rig, name: &str, expected: &str) {
+    let at = ppoint(rig, &format!("{name}_pt"));
+    let key = pnote(rig, &format!("{name}_key "));
     assert_eq!(
         rig.key_at(at.0, at.1).as_deref(),
         key.strip_prefix(&format!("{name}_key ")),
         "the {name} graph shortcut is on top where it is drawn"
     );
-    pclick_at(&mut rig, at);
+    pclick_at(rig, at);
     rig.opened();
-    assert_eq!(pnote(&rig, "graphs "), format!("graphs {expected}"));
+    assert_eq!(pnote(rig, "graphs "), format!("graphs {expected}"));
 }
