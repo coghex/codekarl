@@ -11,6 +11,7 @@ completed, dated records. Executable guidance (`AGENTS.md`, `skills/`) is outsid
 | [agent-workflow.md](agent-workflow.md) | Roles, model classes, sessions and the current project state |
 | [chat-workflow.md](chat-workflow.md) | The chat contract (`ck-chat`, delivery, identities); its dated rollout sections are historical |
 | [review-gate-plan.md](review-gate-plan.md) | The specification of the installed review gate. Despite the "v5" title, it is the operative contract, amended in place (for example by CK-38) |
+| [performance-baselines.md](performance-baselines.md) | How much work 30 days of Ireland take, phase by phase, and how to measure again |
 | [vision.md](vision.md) | **Provisional:** the game vision as the owner interview proceeds. It separates firm direction, examples and open decisions; it is not design-ready |
 | [game/](game/) | The vision's detailed game design, one document per system (economy, crown/military/church, diplomacy, research, maritime), indexed from vision.md |
 

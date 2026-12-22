@@ -1,0 +1,156 @@
+# Performance baselines
+
+How much work the game does to run Ireland, for one version of the game. Later speedups are compared with
+numbers like these. This page has no conclusions and proposes no speedups.
+
+## The short version
+
+One new game of Ireland (123 active places), 30 days from 9 October 768, one thread:
+
+- **Work:** 937.93 billion processor instructions.
+- **Time:** about 63 seconds, or 2.1 seconds a game day.
+- **Per place per day:** 254 million instructions, about 17 milliseconds.
+- **Repeatability:** five runs agree within 0.04%.
+
+**For a bigger map, multiply roughly:** the number of active places divided by 123, times these figures. This is an
+estimate only. It assumes that every place costs the same, however large the map is.
+
+## What was run
+
+- **Version:** accepted batch 1797932820678581000. The results call it `0.1.0+9169b7e5b4a724f3`.
+- **Computer:** Apple M3 Max, 16 cores, 64 GB, macOS 26.7.1. Release build.
+- **When:** 22 December 2026, 02:22 to 02:37, one run at a time, with a load average of about 6 to 9.
+- **Same in every run:** a new game, seed 42, one thread.
+
+**How to read it.** The measure is *instructions*: how many steps the processor carried out. It hardly changes when
+the computer is busy, while time does. *Cycles* also include waiting for memory. *Per place per day* divides by active
+places and by days.
+
+## 30 days, five times
+
+| Run | Instructions (billions) | Cycles (billions) | Processor time (s) | Clock time (s) | Load before, after |
+|---|---|---|---|---|---|
+| 1 | 938.07 | 229.28 | 63.0 | 63.0 | 8.74, 7.30 |
+| 2 | 938.07 | 229.40 | 63.1 | 63.1 | 7.30, 6.82 |
+| 3 | 937.93 | 233.84 | 64.6 | 64.6 | 6.82, 7.11 |
+| 4 | 937.71 | 229.75 | 63.1 | 63.2 | 7.11, 8.01 |
+| 5 | 937.75 | 228.90 | 62.8 | 62.8 | 8.01, 8.81 |
+
+- **Middle value (median): 937.93 billion instructions,** which is run 3. The range is 937.71 to 938.07 billion.
+- The highest is 0.04% above the lowest. The limit was 1%.
+- All five ended with exactly the same population, goods, animals, trips and prices.
+
+### Where the work goes (run 3)
+
+| Phase | Times run | Instructions (billions) | Share | Cycles (billions) | Instructions per place per day |
+|---|---|---|---|---|---|
+| `weather` | 1,440 | 5.79 | 0.62% | 0.98 | 1,569,983 |
+| `midnight_ageing` | 30 | 0.07 | 0.01% | 0.04 | 20,025 |
+| `named_hour` | 720 | 72.75 | 7.76% | 17.64 | 19,714,415 |
+| `census` | 1,470 | 6.45 | 0.69% | 2.48 | 1,747,769 |
+| `place_hour` | 720 | 55.36 | 5.90% | 16.15 | 15,001,398 |
+| `noon_economy` | 30 | 368.69 | 39.31% | 84.81 | 99,914,936 |
+| `noon_characters` | 30 | 3.23 | 0.34% | 0.97 | 875,361 |
+| `supper_economy` | 30 | 65.16 | 6.95% | 16.63 | 17,658,165 |
+| `supper_characters` | 30 | 0.14 | 0.02% | 0.08 | 38,747 |
+| `trade_hour` | 720 | 71.15 | 7.59% | 28.95 | 19,282,012 |
+| `trader_looks` | 720 | 210.26 | 22.42% | 45.19 | 56,980,351 |
+| `noon_view` | 30 | 32.72 | 3.49% | 8.27 | 8,868,478 |
+| `supper_view` | 30 | 29.33 | 3.13% | 7.41 | 7,947,199 |
+| `month_view` | 1 | 0.98 | 0.10% | 0.25 | 265,905 |
+| `hourly_snapshot` | 720 | 15.75 | 1.68% | 3.93 | 4,269,388 |
+| `other` | 720 | 0.10 | 0.01% | 0.06 | 27,924 |
+| **Total** | | 937.93 | 100% | 233.84 | 254,182,056 |
+
+What the names mean:
+
+- `weather`: the weather, and each hour's temperatures.
+- `midnight_ageing`: birthdays that change what people can do, at midnight.
+- `named_hour`: each hour's births and deaths among named characters.
+- `census`: counting the named characters for the other parts.
+- `place_hour`: each hour's births, deaths and illness among everyone else.
+- `noon_economy`, `noon_characters`: the economy's day at noon, and the characters' part after it.
+- `supper_economy`, `supper_characters`: supper, and the characters' part after it.
+- `trade_hour`: each hour's vehicles, jobs and expeditions, without the next line.
+- `trader_looks`: traders looking for a trip worth making.
+- `noon_view`, `supper_view`: preparing what the screen shows, after noon and after supper.
+- `month_view`: preparing the screen's figures once more, at 23:00 on the first of each month.
+- `hourly_snapshot`: each hour's copy of the state for the screen.
+- `other`: whatever is left of each hour.
+
+Work inside another part is counted once, in the inner part only.
+
+### Single days (run 3)
+
+| Day | Date | Instructions (billions) | Cycles (billions) | Processor time (s) |
+|---|---|---|---|---|
+| Ordinary (the middle one of 29) | 0768-11-02 | 27.62 | 6.96 | 1.91 |
+| First of the month | 0768-11-01 | 45.02 | 11.13 | 3.04 |
+| Most expensive | 0768-11-07 | 58.37 | 13.62 | 3.79 |
+
+The ordinary days range from 22.03 to 58.37 billion instructions. The most expensive day is itself an ordinary one, not a first of the month.
+
+Where 1 November's work goes:
+
+| Phase | Instructions (billions) |
+|---|---|
+| `weather` | 0.19 |
+| `midnight_ageing` | 0.00 |
+| `named_hour` | 2.90 |
+| `census` | 0.22 |
+| `place_hour` | 1.84 |
+| `noon_economy` | 24.48 |
+| `noon_characters` | 1.07 |
+| `supper_economy` | 2.15 |
+| `supper_characters` | 0.00 |
+| `trade_hour` | 2.51 |
+| `trader_looks` | 6.09 |
+| `noon_view` | 1.07 |
+| `supper_view` | 0.98 |
+| `month_view` | 0.98 |
+| `hourly_snapshot` | 0.51 |
+| `other` | 0.00 |
+
+## The state after 70 days
+
+For checking later that a faster version still gives sane results. One run, 9 October to 17 December 768, with no errors.
+
+| Figure | Value |
+|---|---|
+| Population | 45,917: 28,663 workers and 17,254 dependents |
+| By kind | clergy 4,332, labourer 4,492, noble 1,359, peasant 35,734 |
+| Births and deaths in November | 82 births, 14 deaths |
+| Food for the year, averaged over people: stores and expected food against the coming year's needs, where 1 is just enough | 1.116 |
+| Living animals | cattle 5,772, horses 320, pigs 16,634, sheep 12,440 |
+| Trips begun | 323 |
+
+The ten goods used most in November, whose prices a later version is judged by. The price is the average of the places' prices.
+
+| Good | Used in November | Average price |
+|---|---|---|
+| eels | 67,705 | 20.77 |
+| oats | 64,565 | 62.25 |
+| peat | 57,949 | 8.11 |
+| brushwood | 52,997 | 2.65 |
+| pork | 47,654 | 10.15 |
+| hardwood | 45,160 | 10.86 |
+| white_fish | 33,936 | 9.06 |
+| shellfish | 31,635 | 9.83 |
+| freshwater_fish | 30,528 | 10.97 |
+| seaweed | 15,180 | 4.43 |
+
+No good has an average price of zero.
+
+## Measuring again
+
+Build a release copy, then run:
+
+```
+sim-bench --scenario assets/scenarios/ireland-768 --out FILE
+sim-bench --scenario assets/scenarios/ireland-768 --days 70 --out FILE
+```
+
+Compare a speedup with a fresh run of the version it was built on, not with this page, because the game keeps changing.
+
+The raw results are on the owner's Mac, in `.pipeline/coordination/runtime-m55/ck649-baselines/`: `default-1.json` to
+`default-5.json` and `days-70.json`. The last one also lists the goods that are not shown here.
