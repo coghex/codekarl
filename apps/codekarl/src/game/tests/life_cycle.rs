@@ -226,6 +226,7 @@ impl Game {
             &temperatures,
             &names,
             Some(&self.handle),
+            &None,
         )
         .unwrap();
         let now = self.simulation.time();

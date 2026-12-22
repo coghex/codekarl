@@ -21,6 +21,7 @@ use super::{
     gameplay::{self, Gameplay, GameplayWiring},
     hashes,
     owner::{SimOwner, channel},
+    phases::{Looks, Phase, Phases, within},
     saves::{Identity, build_id},
     slot::SimSlot,
     view,
@@ -244,7 +245,7 @@ pub(crate) fn prepare(
     entropy: impl FnOnce() -> Result<u64, String>,
     log: &mut dyn FnMut(Level, String),
 ) -> Result<Prepared, String> {
-    prepare_inner(request, entropy, log, false)
+    prepare_inner(request, entropy, log, false, &None)
 }
 
 /// Validate and load the same game without creating a history lock or storage in the saves tree.
@@ -253,7 +254,7 @@ pub(crate) fn prepare_readonly(
     entropy: impl FnOnce() -> Result<u64, String>,
     log: &mut dyn FnMut(Level, String),
 ) -> Result<Prepared, String> {
-    prepare_inner(request, entropy, log, true)
+    prepare_inner(request, entropy, log, true, &None)
 }
 
 #[expect(
@@ -265,6 +266,7 @@ fn prepare_inner(
     entropy: impl FnOnce() -> Result<u64, String>,
     log: &mut dyn FnMut(Level, String),
     readonly: bool,
+    phases: &Phases,
 ) -> Result<Prepared, String> {
     let original_directory = request.game.scenario.as_path();
     let original_root = original_directory
@@ -397,6 +399,7 @@ fn prepare_inner(
             Some(Arc::clone(&characters_io)),
             trade_routes.clone(),
             Some(Arc::clone(&joint_maps)),
+            phases,
         )
     };
     let temp_parent = std::env::temp_dir();
@@ -1481,6 +1484,155 @@ pub(super) fn test_core_running(
     })
 }
 
+/// What a core is built from, taken from a prepared game: the running game, the tests of a load and the benchmark (CK-647) build theirs
+/// from the same parts, so they run and show the same game.
+struct CoreParts {
+    wiring: ViewWiring,
+    rules: Option<Arc<Rules>>,
+    routes: Option<Arc<super::trade_ways::TradeRoutes>>,
+    stretch_ids: std::collections::BTreeSet<u64>,
+    simulation: Simulation<GameState, GameCommand>,
+    identity: Identity,
+    saves: PathBuf,
+    initial: (
+        ck_sim::MapLayers,
+        super::events::Fixture,
+        ck_sim::LogChoices,
+    ),
+    storage: super::character_storage::Storage,
+}
+
+impl CoreParts {
+    /// The parts, and beside them the history and the gameplay VM's wiring, which not every core has.
+    fn split(prepared: Prepared) -> (Self, super::history::Recorder, Option<GameplayWiring>) {
+        let wiring = prepared.view_wiring();
+        let stretch_ids = prepared
+            .simulation
+            .state()
+            .stretches
+            .keys()
+            .copied()
+            .collect();
+        let Prepared {
+            identity,
+            simulation,
+            layers,
+            log_choices,
+            gameplay,
+            economy_rules,
+            events,
+            saves,
+            storage,
+            history,
+            trade_routes,
+            ..
+        } = prepared;
+        let parts = Self {
+            wiring,
+            rules: economy_rules,
+            routes: trade_routes,
+            stretch_ids,
+            simulation,
+            identity,
+            saves,
+            initial: (layers, events, log_choices),
+            storage,
+        };
+        (parts, history, gameplay)
+    }
+
+    /// The core, with everything a snapshot shows but the history. `runtime` is told the seed of each game that is loaded.
+    fn core(
+        self,
+        scheduler: impl Fn() -> Scheduler<GameState> + Send + 'static,
+        runtime: Option<Arc<Gameplay>>,
+        outputs: Outputs,
+    ) -> Core<GameState, GameCommand> {
+        let Self {
+            wiring,
+            rules,
+            routes,
+            stretch_ids,
+            simulation,
+            identity,
+            saves,
+            initial,
+            storage,
+        } = self;
+        let level_validation = wiring.level_validation();
+        let hourly_weather = wiring.weather.clone();
+        let expedition_rules = rules.clone();
+        let trade_panel_rules = rules.clone();
+        let commit_routes = routes.clone();
+        Core::new_with_events(
+            simulation,
+            identity,
+            saves,
+            Rebuild {
+                scheduler: Box::new(scheduler),
+                reset: Box::new(move |seed| {
+                    if let Some(runtime) = &runtime {
+                        runtime.set_seed(seed);
+                    }
+                    // The load commits: its routes take the place of the running game's (CK-478 rule 6).
+                    if let Some(routes) = &commit_routes {
+                        routes.install_staged();
+                    }
+                }),
+                apply,
+            },
+            outputs,
+            Some(view_builder(wiring)),
+            Some(Box::new(move |state: &GameState, date| {
+                hourly_weather
+                    .as_ref()
+                    .map(|weather| weather.hourly(&state.lows, date))
+                    .unwrap_or_default()
+            })),
+            initial,
+        )
+        .with_expeditions(move |state: &GameState| {
+            expedition_rules.as_deref().map_or_else(Vec::new, |rules| {
+                super::expedition_map::build(&state.economy, rules)
+            })
+        })
+        .with_pop_trade(move |state: &GameState| {
+            trade_panel_rules.as_deref().map_or_else(Vec::new, |rules| {
+                super::trade_panel::build(&state.economy, rules)
+            })
+        })
+        .with_state_validation(move |state: &mut GameState, date| {
+            super::stretch::validate(&state.stretches, &stretch_ids)?;
+            level_validation(state, date)?;
+            // A load's routes are worked from the stretches it holds, beside the running game's, and put in place when the load commits
+            // (CK-478 rule 6).
+            if let Some(routes) = &routes {
+                routes.stage(super::travel::current_way_states(&state.stretches))?;
+            }
+            if let Some(rules) = rules.as_deref() {
+                ck_economy::rehydrate_market_prices(rules, &mut state.economy)
+                    .map_err(|e| e.to_string())?;
+                ck_economy::validate_culture_goods(rules, &state.economy)
+                    .map_err(|e| e.to_string())?;
+                ck_economy::validate_death_plans(rules, &state.economy)
+                    .map_err(|e| e.to_string())?;
+                ck_economy::validate_fuel_state(rules, &state.economy)
+                    .map_err(|e| e.to_string())?;
+                ck_economy::validate_food_state(rules, &state.economy)
+                    .map_err(|e| e.to_string())?;
+                ck_economy::validate_supper_state_at(rules, &state.economy, hours_of(date)?)
+                    .map_err(|e| e.to_string())?;
+                ck_economy::validate_wage_state(rules, &state.economy)
+                    .map_err(|e| e.to_string())?;
+                ck_economy::validate_trade_state_at(rules, &state.economy, hours_of(date)?)
+                    .map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        })
+        .with_character_storage(storage, super::character_storage::Storage::validate)
+    }
+}
+
 #[cfg(test)]
 fn core_over(
     prepared: Prepared,
@@ -1488,89 +1640,12 @@ fn core_over(
     outputs: Outputs,
     scheduler: impl Fn() -> Scheduler<GameState> + Send + 'static,
 ) -> Core<GameState, GameCommand> {
-    let wiring = prepared.view_wiring();
-    let level_validation = wiring.level_validation();
-    let hourly_weather = wiring.weather.clone();
-    let fuel_rules = prepared.economy_rules.clone();
-    let expedition_rules = prepared.economy_rules.clone();
-    let trade_panel_rules = prepared.economy_rules.clone();
     let history_rules = prepared.economy_rules.clone();
-    let load_routes = prepared.trade_routes.clone();
-    let commit_routes = prepared.trade_routes.clone();
-    let stretch_ids = prepared
-        .simulation
-        .state()
-        .stretches
-        .keys()
-        .copied()
-        .collect();
-    let Prepared {
-        identity,
-        simulation,
-        storage,
-        layers,
-        events,
-        log_choices,
-        history,
-        ..
-    } = prepared;
-    Core::new_with_events(
-        simulation,
-        identity,
-        identity_saves,
-        Rebuild {
-            scheduler: Box::new(scheduler),
-            reset: Box::new(move |_| {
-                if let Some(routes) = &commit_routes {
-                    routes.install_staged();
-                }
-            }),
-            apply,
-        },
-        outputs,
-        Some(view_builder(wiring)),
-        Some(Box::new(move |state: &GameState, date| {
-            hourly_weather
-                .as_ref()
-                .map(|weather| weather.hourly(&state.lows, date))
-                .unwrap_or_default()
-        })),
-        (layers, events, log_choices),
-    )
-    .with_history(history, history_builder(history_rules))
-    .with_expeditions(move |state: &GameState| {
-        expedition_rules.as_deref().map_or_else(Vec::new, |rules| {
-            super::expedition_map::build(&state.economy, rules)
-        })
-    })
-    .with_pop_trade(move |state: &GameState| {
-        trade_panel_rules.as_deref().map_or_else(Vec::new, |rules| {
-            super::trade_panel::build(&state.economy, rules)
-        })
-    })
-    .with_state_validation(move |state: &mut GameState, date| {
-        super::stretch::validate(&state.stretches, &stretch_ids)?;
-        level_validation(state, date)?;
-        // A load's routes are worked from the stretches it holds, beside the running game's, and put in place when the load commits
-        // (CK-478 rule 6).
-        if let Some(routes) = &load_routes {
-            routes.stage(super::travel::current_way_states(&state.stretches))?;
-        }
-        if let Some(rules) = fuel_rules.as_deref() {
-            ck_economy::rehydrate_market_prices(rules, &mut state.economy)
-                .map_err(|e| e.to_string())?;
-            ck_economy::validate_culture_goods(rules, &state.economy).map_err(|e| e.to_string())?;
-            ck_economy::validate_death_plans(rules, &state.economy).map_err(|e| e.to_string())?;
-            ck_economy::validate_fuel_state(rules, &state.economy).map_err(|e| e.to_string())?;
-            ck_economy::validate_food_state(rules, &state.economy).map_err(|e| e.to_string())?;
-            ck_economy::validate_supper_state_at(rules, &state.economy, hours_of(date)?)
-                .map_err(|e| e.to_string())?;
-            ck_economy::validate_trade_state_at(rules, &state.economy, hours_of(date)?)
-                .map_err(|e| e.to_string())?;
-        }
-        Ok(())
-    })
-    .with_character_storage(storage, super::character_storage::Storage::validate)
+    let (mut parts, history, _) = CoreParts::split(prepared);
+    parts.saves = identity_saves;
+    parts
+        .core(scheduler, None, outputs)
+        .with_history(history, history_builder(history_rules))
 }
 
 fn history_builder(rules: Option<Arc<Rules>>) -> super::core::HistoryBuilder<GameState> {
@@ -1672,6 +1747,7 @@ impl SchedulerInputs {
             Some(Arc::clone(&self.characters_io)),
             self.trade_routes.clone(),
             Some(Arc::clone(&self.joint_maps)),
+            &None,
         )
     }
 }
@@ -1682,42 +1758,11 @@ pub(crate) fn scheduler_for_demography_test(prepared: &Prepared) -> Scheduler<Ga
 }
 
 /// Wires `prepared` to the run: `wake` wakes the main thread whenever the owner publishes.
-#[expect(
-    clippy::too_many_lines,
-    reason = "The connected simulation wires its hourly readbacks and lifecycle together."
-)]
 pub(crate) fn connect(prepared: Prepared, wake: Arc<dyn Fn() + Send + Sync>) -> Connected {
-    let wiring = prepared.view_wiring();
-    let level_validation = wiring.level_validation();
-    let hourly_weather = wiring.weather.clone();
     let scheduler_inputs = SchedulerInputs::new(&prepared);
-    let load_routes = prepared.trade_routes.clone();
-    let commit_routes = prepared.trade_routes.clone();
-    let stretch_ids = prepared
-        .simulation
-        .state()
-        .stretches
-        .keys()
-        .copied()
-        .collect();
-    let Prepared {
-        identity,
-        simulation,
-        layers,
-        log_choices,
-        gameplay,
-        economy_rules,
-        events,
-        saves,
-        storage,
-        history,
-        ..
-    } = prepared;
+    let history_rules = prepared.economy_rules.clone();
+    let (parts, history, gameplay) = CoreParts::split(prepared);
     let wiring_gameplay = gameplay.clone();
-    let fuel_rules = economy_rules.clone();
-    let expedition_rules = economy_rules.clone();
-    let trade_panel_rules = economy_rules.clone();
-    let history_rules = economy_rules.clone();
     let (sender, receiver) = channel();
     let controls = SimControls::with_wake(sender.clone(), Arc::clone(&wake));
     let history_host = controls.history().clone();
@@ -1730,83 +1775,20 @@ pub(crate) fn connect(prepared: Prepared, wake: Arc<dyn Fn() + Send + Sync>) -> 
         let terminal_runtime = runtime.clone();
         let reset_runtime = runtime.clone();
         let build = move || {
-            Core::new_with_events(
-                simulation,
-                identity,
-                saves,
-                Rebuild {
-                    scheduler: Box::new(move || scheduler_inputs.scheduler()),
-                    reset: Box::new(move |seed| {
-                        if let Some(runtime) = &reset_runtime {
-                            runtime.set_seed(seed);
-                        }
-                        // The load commits: its routes take the place of the running game's (CK-478 rule 6).
-                        if let Some(routes) = &commit_routes {
-                            routes.install_staged();
-                        }
-                    }),
-                    apply,
-                },
-                Outputs {
-                    log: Box::new(|level, message| emit(level, "sim", format_args!("{message}"))),
-                    publish: Box::new(move |snapshot| publishing.publish(snapshot)),
-                    fail: Box::new(move |message| failing.fail(message)),
-                },
-                Some(view_builder(wiring)),
-                Some(Box::new(move |state: &GameState, date| {
-                    hourly_weather
+            let outputs = Outputs {
+                log: Box::new(|level, message| emit(level, "sim", format_args!("{message}"))),
+                publish: Box::new(move |snapshot| publishing.publish(snapshot)),
+                fail: Box::new(move |message| failing.fail(message)),
+            };
+            parts
+                .core(move || scheduler_inputs.scheduler(), reset_runtime, outputs)
+                .with_history(history, history_builder(history_rules))
+                .with_history_host(history_host)
+                .with_terminal_probe(move || {
+                    terminal_runtime
                         .as_ref()
-                        .map(|weather| weather.hourly(&state.lows, date))
-                        .unwrap_or_default()
-                })),
-                (layers, events, log_choices),
-            )
-            .with_history(history, history_builder(history_rules))
-            .with_history_host(history_host)
-            .with_expeditions(move |state: &GameState| {
-                expedition_rules.as_deref().map_or_else(Vec::new, |rules| {
-                    super::expedition_map::build(&state.economy, rules)
+                        .and_then(|runtime| runtime.take_terminal_failure())
                 })
-            })
-            .with_pop_trade(move |state: &GameState| {
-                trade_panel_rules.as_deref().map_or_else(Vec::new, |rules| {
-                    super::trade_panel::build(&state.economy, rules)
-                })
-            })
-            .with_state_validation(move |state: &mut GameState, date| {
-                super::stretch::validate(&state.stretches, &stretch_ids)?;
-                level_validation(state, date)?;
-                // A load's routes are worked from the stretches it holds, beside the running game's, and put in place when the load commits
-                // (CK-478 rule 6).
-                if let Some(routes) = &load_routes {
-                    routes.stage(super::travel::current_way_states(&state.stretches))?;
-                }
-                if let Some(rules) = fuel_rules.as_deref() {
-                    ck_economy::rehydrate_market_prices(rules, &mut state.economy)
-                        .map_err(|e| e.to_string())?;
-                    ck_economy::validate_culture_goods(rules, &state.economy)
-                        .map_err(|e| e.to_string())?;
-                    ck_economy::validate_death_plans(rules, &state.economy)
-                        .map_err(|e| e.to_string())?;
-                    ck_economy::validate_fuel_state(rules, &state.economy)
-                        .map_err(|e| e.to_string())?;
-                    ck_economy::validate_food_state(rules, &state.economy)
-                        .map_err(|e| e.to_string())?;
-                    ck_economy::validate_supper_state_at(rules, &state.economy, hours_of(date)?)
-                        .map_err(|e| e.to_string())?;
-                    ck_economy::validate_wage_state(rules, &state.economy)
-                        .map_err(|e| e.to_string())?;
-                    ck_economy::validate_trade_state_at(rules, &state.economy, hours_of(date)?)
-                        .map_err(|e| e.to_string())?;
-                }
-                Ok(())
-            })
-            .with_character_storage(storage, super::character_storage::Storage::validate)
-            .with_terminal_probe(move || {
-                terminal_runtime
-                    .as_ref()
-                    .and_then(|runtime| runtime.take_terminal_failure())
-            })
         };
         SimOwner::spawn_with_gameplay(sender, receiver, owned_slot, build, runtime)
             .map(|owner| Box::new(owner) as Box<dyn ck_runtime::Owner>)
@@ -1875,6 +1857,7 @@ fn register_joint_demography(
     weather: Option<Arc<WeatherData>>,
     storage: Option<super::character_storage::Handle>,
     maps: Arc<JointMaps>,
+    phases: &Phases,
 ) {
     register_supper(
         scheduler,
@@ -1882,14 +1865,18 @@ fn register_joint_demography(
         weather
             .as_deref()
             .map_or_else(BTreeMap::new, WeatherData::latitudes),
+        phases,
     );
     let mut archive_cache = ArchiveCache::default();
     let hour_rules = Arc::clone(&rules);
     let hour_weather = weather.clone();
     let hour_storage = storage.clone();
     let hour_names = names.clone();
+    let hour_phases = phases.clone();
+    let phases = phases.clone();
     scheduler
         .register("demography.hour", Cadence::Hourly, move |state, tick| {
+            let weather_phase = within(&hour_phases, Phase::Weather);
             let temperature = match &hour_weather {
                 Some(weather) => weather
                     .hourly(&state.lows, tick.date())
@@ -1903,6 +1890,7 @@ fn register_joint_demography(
                     .map(|place| (place.id.clone(), 140))
                     .collect(),
             };
+            drop(weather_phase);
             run_named_hour(
                 &hour_rules,
                 state,
@@ -1911,8 +1899,10 @@ fn register_joint_demography(
                 &temperature,
                 &hour_names,
                 hour_storage.as_ref(),
+                &hour_phases,
             )?;
-            let census = named_census_rows(state, tick.time())?;
+            let census = watched_census_rows(state, tick.time(), &hour_phases)?;
+            let _phase = within(&hour_phases, Phase::PlaceHour);
             ck_economy::place_hour::apply(
                 &hour_rules,
                 &mut state.economy,
@@ -1933,6 +1923,7 @@ fn register_joint_demography(
             Cadence::Daily { hour: ECONOMY_HOUR },
             &[CHARACTER_STREAM],
             move |state, tick| {
+                let _phase = within(&phases, Phase::NoonEconomy);
                 if state.economy.supper != ck_economy::SupperState::default() {
                     ck_economy::validate_supper_state_at(
                         &rules,
@@ -1943,7 +1934,7 @@ fn register_joint_demography(
                 }
                 let degree_hours = degree_hours_for(weather.as_deref(), &rules, tick.date())
                     .map_err(io::Error::other)?;
-                let census = named_census_rows(state, tick.time())?;
+                let census = watched_census_rows(state, tick.time(), &phases)?;
                 let _food_ledger = ck_economy::run_joint_daily_economy(
                     &rules,
                     &mut state.economy,
@@ -1966,6 +1957,7 @@ fn register_joint_demography(
                     },
                 )
                 .map_err(io::Error::other)?;
+                let _characters = within(&phases, Phase::NoonCharacters);
                 state
                     .characters
                     .run_noon_strength(&rules.genetics, &rules.body, &state.economy)
@@ -2008,11 +2000,14 @@ fn gameplay_scheduler_with_rules(
     characters_io: Option<super::character_storage::Handle>,
     trade_routes: Option<Arc<super::trade_ways::TradeRoutes>>,
     joint_maps: Option<Arc<JointMaps>>,
+    phases: &Phases,
 ) -> Scheduler<GameState> {
     let mut scheduler = Scheduler::<GameState>::new();
     if let Some(weather) = weather.clone() {
+        let phases = phases.clone();
         scheduler
             .register("weather.hourly", Cadence::Hourly, move |state, tick| {
+                let _phase = within(&phases, Phase::Weather);
                 weather.step_lows(&mut state.lows, tick.date());
                 Ok(())
             })
@@ -2020,11 +2015,13 @@ fn gameplay_scheduler_with_rules(
     }
     if let Some(rules) = rules {
         let trade_quality = quality_by_place.clone();
+        let ageing_phases = phases.clone();
         scheduler
             .register(
                 "characters.population_ageing",
                 Cadence::Daily { hour: 0 },
-                |state, tick| {
+                move |state, tick| {
+                    let _phase = within(&ageing_phases, Phase::MidnightAgeing);
                     let populations = ck_characters::Ledger::new(&mut state.economy);
                     state
                         .characters
@@ -2049,6 +2046,7 @@ fn gameplay_scheduler_with_rules(
                 weather,
                 characters_io,
                 maps,
+                phases,
             );
         } else {
             register_economy_callback_with_context(
@@ -2070,6 +2068,7 @@ fn gameplay_scheduler_with_rules(
             Arc::clone(&rules),
             trade_routes,
             trade_quality,
+            phases,
         );
     } else {
         scheduler
@@ -2279,12 +2278,15 @@ pub(crate) fn register_trade_hourly(
     rules: Arc<Rules>,
     routes: Option<Arc<super::trade_ways::TradeRoutes>>,
     quality: BTreeMap<String, u16>,
+    phases: &Phases,
 ) {
     // The traders' looks (CK-433, part D) run after the hour's jobs when the rules have them on and the game has a network to look at;
     // the routes they read are the game's own (the opening worked them) and are kept while no stretch's state changes.
     let routes = routes.filter(|_| rules.expedition.looks);
+    let phases = phases.clone();
     scheduler
         .register("economy.trade", Cadence::Hourly, move |state, tick| {
+            let _phase = within(&phases, Phase::TradeHour);
             let result = match routes.as_ref() {
                 Some(routes) => {
                     let mut ways = routes.lock();
@@ -2300,7 +2302,7 @@ pub(crate) fn register_trade_hourly(
                                 &mut state.economy,
                                 tick.date(),
                                 &mut *ways,
-                                &mut (),
+                                &mut Looks(&phases),
                                 Some(&quality),
                             )
                         })
@@ -2485,6 +2487,7 @@ fn register_economy_callback_with_context(
         weather
             .as_deref()
             .map_or_else(BTreeMap::new, WeatherData::latitudes),
+        &None,
     );
     let mut archive_cache = ArchiveCache::default();
     scheduler
@@ -2579,12 +2582,15 @@ fn register_supper(
     scheduler: &mut Scheduler<GameState>,
     rules: Arc<Rules>,
     latitudes: BTreeMap<String, i32>,
+    phases: &Phases,
 ) {
+    let phases = phases.clone();
     scheduler
         .register(
             "economy.supper",
             Cadence::Daily { hour: 18 },
             move |state, tick| {
+                let _phase = within(&phases, Phase::SupperEconomy);
                 // Household, pack and named effects are one transaction.
                 let mut economy = state.economy.clone();
                 let mut characters = state.characters.clone();
@@ -2593,6 +2599,7 @@ fn register_supper(
                 let (ledger, _) =
                     ck_economy::run_supper(&rules, &mut economy, tick.date(), &latitudes)
                         .map_err(io::Error::other)?;
+                let weights = within(&phases, Phase::SupperCharacters);
                 characters
                     .run_supper_weights(
                         tick.time(),
@@ -2604,6 +2611,7 @@ fn register_supper(
                         &economy,
                     )
                     .map_err(io::Error::other)?;
+                drop(weights);
                 state.economy = economy;
                 state.characters = characters;
                 Ok(())
@@ -2715,6 +2723,19 @@ fn named_census_rows(
         .collect()
 }
 
+/// The census the hour's systems read, as a phase of its own (CK-647).
+fn watched_census_rows(
+    state: &GameState,
+    when: GameTime,
+    phases: &Phases,
+) -> Result<
+    BTreeMap<String, Vec<ck_economy::population::Population>>,
+    Box<dyn std::error::Error + Send + Sync>,
+> {
+    let _phase = within(phases, Phase::Census);
+    named_census_rows(state, when)
+}
+
 // Preserve the first match used by the old linear lookup, even for duplicate IDs.
 fn first_places_by_id(
     places: &[ck_economy::PlaceState],
@@ -2726,9 +2747,14 @@ fn first_places_by_id(
     result
 }
 
+pub(crate) mod bench;
 mod named_odds;
 
 /// Named deaths and deliveries, first in the hour's demographic order.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the hour needs its rules, state, time, seed, place data, storage and observer"
+)]
 pub(crate) fn run_named_hour(
     rules: &Rules,
     state: &mut GameState,
@@ -2737,7 +2763,9 @@ pub(crate) fn run_named_hour(
     temperatures: &BTreeMap<String, i64>,
     names: &BTreeMap<String, String>,
     storage: Option<&super::character_storage::Handle>,
+    phases: &Phases,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let _phase = within(phases, Phase::NamedHour);
     let Some(path) = storage.and_then(|cell| cell.lock().ok()?.clone()) else {
         return Ok(());
     };
@@ -2746,7 +2774,7 @@ pub(crate) fn run_named_hour(
     }
     let date = when.date()?;
     ck_economy::place_hour::prepare_counters(&mut state.economy, date);
-    let census = named_census_rows(state, when)?;
+    let census = watched_census_rows(state, when, phases)?;
     let odds = named_odds::prepare(
         rules,
         &state.characters,
@@ -6338,6 +6366,7 @@ pub(super) mod stretch_save_tests {
                 None,
                 None,
                 None,
+                &None,
             )
         };
         let mut baseline = Simulation::<GameState, GameCommand>::new(
@@ -6388,6 +6417,7 @@ pub(super) mod stretch_save_tests {
             prepared.storage.handle.clone(),
             None,
             None,
+            &None,
         );
         let mut game = Simulation::<GameState, GameCommand>::new(
             prepared.simulation.time(),
@@ -6712,6 +6742,7 @@ pub(super) mod stretch_save_tests {
             Some(Arc::clone(&prepared.characters_io)),
             None,
             Some(Arc::new(maps)),
+            &None,
         );
         let mut simulation = Simulation::new(
             prepared.simulation.time(),
@@ -6878,6 +6909,7 @@ pub(super) mod stretch_save_tests {
             &temperature,
             &names,
             Some(&handle),
+            &None,
         )
         .unwrap();
         assert!(
@@ -7843,6 +7875,7 @@ pub(super) mod stretch_save_tests {
                     &temperature,
                     &inputs.place_names,
                     Some(&inputs.characters_io),
+                    &None,
                 )
                 .unwrap_or_else(|error| panic!("named hour {date:?}: {error}"));
                 let named = named_census_rows(state, hour).unwrap();
@@ -9183,6 +9216,7 @@ mod switch_replay_tests {
                 None,
                 None,
                 None,
+                &None,
             )
         })
     }

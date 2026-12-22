@@ -2762,6 +2762,12 @@ GUARDS: tuple[Guard, ...] = (
             "crates/map/tests/network/",
         ),
     ),
+    # CK-647: the benchmark's 30-day comparison with the ordinary game runs the shipped Ireland scenario.
+    Guard(
+        "apps/codekarl/src/game/setup/bench/tests.rs",
+        "rust.app",
+        ("assets/scenarios/ireland-768/",),
+    ),
     Guard("apps/codekarl/src/game/stretch.rs", "rust.app", ("crates/map/tests/network/",)),
     # CK-409: the ten-year run and the card test load the shipped rules and Ireland 768's start.
     Guard(

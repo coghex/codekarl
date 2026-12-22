@@ -59,6 +59,12 @@ pub trait LookObserver {
 
     /// One line of the look trace, a canonical text with no timings or search counters in it.
     fn trace(&mut self, _line: &str) {}
+
+    /// The hour's looks begin, whether or not a trader is due (CK-647).
+    fn looks_begin(&mut self) {}
+
+    /// The hour's looks have ended, as they should or with an error.
+    fn looks_end(&mut self) {}
 }
 
 impl LookObserver for () {
