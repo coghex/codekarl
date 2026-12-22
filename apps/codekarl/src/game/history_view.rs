@@ -47,6 +47,18 @@ pub(super) struct View {
     pub(super) horizon: Option<(u16, u8)>,
 }
 
+/// What a graph window says until the history's first month is recorded (CK-651).
+const NO_MONTH_YET: &str = "no records until the first month ends";
+
+impl View {
+    /// The index of the last month the history should hold, or `None` before its first month is recorded.
+    fn last_month(&self) -> Option<i64> {
+        let (year, month) = self.horizon?;
+        let last = index_of(year, month);
+        (last >= index_of(self.origin.0, self.origin.1)).then_some(last)
+    }
+}
+
 /// The last month the running history should hold when the clock stands at `date` (the hour that runs next): the month before the
 /// current one once its 1st has been recorded, otherwise the one before that.
 pub(crate) fn horizon_at(date: ck_sim::Date) -> Option<(u16, u8)> {
@@ -492,14 +504,10 @@ pub(super) fn graph(view: &View, cache: &Mutex<Cache>, request: &Request) -> Ans
         outcome,
         pop: None,
     };
-    let Some(horizon) = view.horizon else {
+    let Some(last) = view.last_month() else {
         return answer(Outcome::NoRecords);
     };
     let origin = index_of(view.origin.0, view.origin.1);
-    let last = index_of(horizon.0, horizon.1);
-    if last < origin {
-        return answer(Outcome::NoRecords);
-    }
     let first = match request.range {
         Range::Year => last - 11,
         Range::Years3 => last - 35,
@@ -662,7 +670,7 @@ pub(super) fn graph(view: &View, cache: &Mutex<Cache>, request: &Request) -> Ans
         .collect();
     let mut result = answer(Outcome::Chart(Chart {
         step,
-        horizon,
+        horizon: of_index(last),
         stacked: graph.stacked(),
         rate: graph.rate(),
         series: std::mem::take(&mut keys),
@@ -759,7 +767,7 @@ impl Answer {
             );
         }
         match &self.outcome {
-            Outcome::NoRecords => add("message", text("no records yet")),
+            Outcome::NoRecords => add("message", text(NO_MONTH_YET)),
             Outcome::TooNarrow => add("message", text("too narrow")),
             Outcome::Chart(chart) => {
                 add("step", text(chart.step.key()));
@@ -822,25 +830,31 @@ impl Column {
 pub(super) fn subjects(view: &View, cache: &Mutex<Cache>) -> ConfigValue {
     let mut months = Months::new(view, cache);
     let origin = index_of(view.origin.0, view.origin.1);
-    let latest = view
-        .horizon
-        .map(|(year, month)| index_of(year, month))
-        .and_then(|last| {
-            (origin..=last)
-                .rev()
-                .find(|index| months.get(*index).is_some())
-        });
+    let last = view.last_month();
+    let latest = last.and_then(|last| {
+        (origin..=last)
+            .rev()
+            .find(|index| months.get(*index).is_some())
+    });
     let Some(latest) = latest else {
-        return table([
+        let mut fields = BTreeMap::from([
             (
-                "revision",
+                "revision".to_owned(),
                 int(i64::try_from(view.revision).unwrap_or(i64::MAX)),
             ),
-            ("tags", ConfigValue::Array(vec![text(GLOBAL)])),
-            ("places", table([(GLOBAL, ConfigValue::Array(Vec::new()))])),
-            ("goods", ConfigValue::Array(Vec::new())),
-            ("pops", ConfigValue::Table(BTreeMap::new())),
+            ("tags".to_owned(), ConfigValue::Array(vec![text(GLOBAL)])),
+            (
+                "places".to_owned(),
+                table([(GLOBAL, ConfigValue::Array(Vec::new()))]),
+            ),
+            ("goods".to_owned(), ConfigValue::Array(Vec::new())),
+            ("pops".to_owned(), ConfigValue::Table(BTreeMap::new())),
         ]);
+        // Months that are due but cannot be read are not a history that has yet to begin.
+        if last.is_none() {
+            fields.insert("message".to_owned(), text(NO_MONTH_YET));
+        }
+        return ConfigValue::Table(fields);
     };
     let record = months.get(latest).cloned().expect("the month was found");
     let mut tags: BTreeSet<&str> = BTreeSet::new();
@@ -2033,6 +2047,39 @@ mod tests {
             panic!("a table");
         };
         assert_eq!(empty["tags"], ConfigValue::Array(vec![text("global")]));
+    }
+
+    /// CK-651: a graph and the picker say the same until the first month is recorded. Months that are due but cannot be read are another case.
+    #[test]
+    fn a_graph_and_the_picker_say_there_are_no_records_until_the_first_month_ends() {
+        let picker = |view: &View| {
+            let ConfigValue::Table(fields) = subjects(view, &Mutex::new(Cache::default())) else {
+                panic!("a table");
+            };
+            fields.get("message").cloned()
+        };
+        let sentence = text("no records until the first month ends");
+        let request = Request {
+            subject: Subject::Place("cong".into()),
+            graph: Graph::People,
+            range: Range::Years3,
+            budget: 250,
+            serial: 1,
+        };
+        for horizon in [None, Some((768, 9))] {
+            let game = view((768, 10), horizon, Vec::new());
+            let ConfigValue::Table(fields) =
+                graph(&game, &Mutex::new(Cache::default()), &request).to_value()
+            else {
+                panic!("an answer is a table");
+            };
+            assert_eq!(fields.get("message"), Some(&sentence), "{horizon:?}");
+            assert_eq!(picker(&game), Some(sentence.clone()), "{horizon:?}");
+        }
+        let recorded = vec![month(768, 10, vec![place("cong", 2, 0, 0, 0)])];
+        assert_eq!(picker(&view((768, 10), Some((768, 10)), recorded)), None);
+        let unreadable = view((768, 10), Some((768, 10)), Vec::new());
+        assert_eq!(picker(&unreadable), None);
     }
 
     #[test]

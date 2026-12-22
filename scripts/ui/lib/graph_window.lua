@@ -245,7 +245,9 @@ function Instance:draw()
   self.layout = layout
   local dim = theme.colour("dim")
   if self.subject == nil or self.graph == nil then
-    draw.text(view, group, cx + layout.plot.x + 4, cy + layout.plot.y + 4, "choose a place and a graph", dim, "small")
+    -- Before the first month is recorded the subjects carry the sentence that says so, as an answer does.
+    local message = env.subjects ~= nil and env.subjects.message or "choose a place and a graph"
+    draw.text(view, group, cx + layout.plot.x + 4, cy + layout.plot.y + 4, message, dim, "small")
     return
   end
   if answer ~= nil and answer.step ~= nil then
@@ -516,22 +518,56 @@ function Instance:set_range(key)
   self:build()
 end
 
--- Keeps the window within its least size and the view, and lays it out again.
-function Instance:fit()
-  if self.window == nil or self.window.closed then return end
+-- The size and position a window asked for at `w`, `h`, `x`, `y` takes: within its least size and the view, on the UI-pixel grid.
+function Instance:placed(w, h, x, y)
   local view = env.view
   local min_width = 300 * P + extra_width(self)
-  local w, h = self.window:size()
   w = math.max(min_width, math.min(w, view.width))
   h = math.max(120 * P, math.min(h, view.height))
-  self.window:set_outer_size(w, h)
-  local x, y = self.window:position()
   if view.width < min_width or view.height < 120 * P then
     x, y = view.margin or 8, view.margin or 8
   else
     x = math.max(0, math.min(x, view.width - w))
     y = math.max(0, math.min(y, view.height - h))
   end
+  return w, h, ui.snap(x), ui.snap(y)
+end
+
+-- The size and position a new window opens at: the middle of the view, or a step right and down from there for each window in the way. A step is
+-- taken from where a window really is, so at the view's right edge the steps go on downwards. When they end in the view's corner, any other
+-- place no window is at: first from the middle's height down, in ever smaller steps, then in the whole view. The corner if there is none.
+function Instance:free_place(w, h)
+  local view = env.view
+  local x, y
+  w, h, x, y = self:placed(w, h, (view.width - w) / 2, (view.height - h) / 2)
+  local top = y
+  local _, _, right, bottom = self:placed(w, h, view.width, view.height)
+  while window_at(x, y) and (x < right or y < bottom) do
+    _, _, x, y = self:placed(w, h, x + STAGGER * P, y + STAGGER * P)
+  end
+  if not window_at(x, y) then return w, h, x, y end
+  for _, from in ipairs({top, 0}) do
+    local step = STAGGER * P
+    while step >= P do
+      for try_y = from, bottom, step do
+        for try_x = 0, right, step do
+          local _, _, free_x, free_y = self:placed(w, h, try_x, try_y)
+          if not window_at(free_x, free_y) then return w, h, free_x, free_y end
+        end
+      end
+      step = step / 2
+    end
+  end
+  return w, h, x, y
+end
+
+-- Keeps the window within its least size and the view, and lays it out again.
+function Instance:fit()
+  if self.window == nil or self.window.closed then return end
+  local w, h = self.window:size()
+  local x, y = self.window:position()
+  w, h, x, y = self:placed(w, h, x, y)
+  self.window:set_outer_size(w, h)
   self.window:move_to(x, y)
   self:build()
 end
@@ -579,9 +615,8 @@ function graph.open(spec)
   end
   local w, h = base_size()
   w = w + extra_width(self)
-  local x = ui.snap((env.view.width - w) / 2)
-  local y = ui.snap((env.view.height - h) / 2)
-  while window_at(x, y) do x, y = x + STAGGER * P, y + STAGGER * P end
+  local x, y
+  w, h, x, y = self:free_place(w, h)
   local created
   created = windows.new{title = self:title(), kind = "window", outer_width = w, outer_height = h, x = x, y = y, on_close = function()
     -- The window's groups, hits and pointer widgets went with it; the tooltip keeps its own table of sources, so the plot's goes here, and the

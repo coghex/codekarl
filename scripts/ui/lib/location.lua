@@ -2208,6 +2208,11 @@ function location:tab()
   return self.key
 end
 
+-- The id of the place the panel shows, or nil while the panel is closed.
+function location:shown_place()
+  return open(self) and self.id or nil
+end
+
 -- The immutable economy revision the panel reads, shared with callers that render other views of the same places.
 function location:current_revision()
   return self.revision

@@ -248,11 +248,6 @@ impl TradeRoutes {
         })
     }
 
-    /// How far a trader looks for a destination.
-    pub(crate) fn reach(&self) -> Reach {
-        self.network.reach
-    }
-
     /// Works the routes of a loaded game from the stretches its save holds, beside the running game's, which stay as they are. Another
     /// staging replaces this one.
     ///
