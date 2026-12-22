@@ -127,8 +127,19 @@ local function normalize_line(line, title)
       if value.colour ~= nil and (type(value.colour) ~= "string" or links > 0) then
         fail("span colour must be a string and only for a span that links nothing", 3)
       end
+      local fixed_width = value.width
+      if fixed_width ~= nil then
+        if type(fixed_width) ~= "number" or fixed_width < 0 or fixed_width ~= math.floor(fixed_width) or links > 0 then
+          fail("span width must be a whole non-negative integer and only for a span that links nothing", 3)
+        end
+      end
+      local align = value.align
+      if align ~= nil and align ~= "left" and align ~= "center" and align ~= "right" then
+        fail("span align must be left, center or right", 3)
+      end
       spans[#spans + 1] = {text = value.text, font = font_name, term = term, class = class,
-        args = value.args, tooltip = fn, linked = links > 0, over_limit = over_limit == true, colour = value.colour}
+        args = value.args, tooltip = fn, linked = links > 0, over_limit = over_limit == true, colour = value.colour,
+        fixed_width = fixed_width, align = align}
     else
       fail("span must be a string or a table with string text", 3)
     end
@@ -159,7 +170,8 @@ local function line_measure(line)
       if line.title then span.colour = theme.kind("tooltip").title_text
       elseif span.term ~= nil then span.colour = theme.colour("term")
       else span.runs = text.number_runs(span.text) end
-      width = width + laid.width
+      local span_w = span.fixed_width and math.max(laid.width, span.fixed_width) or laid.width
+      width = width + span_w
       height = math.max(height, laid.height)
     end
   end
@@ -355,6 +367,13 @@ local function draw_span(record, span, x, y, title)
   -- A label, a title and a term are drawn whole, in one colour: only a lockable tooltip marks numbers.
   local whole = title or span.term ~= nil or record.kind == "label"
   local pieces = whole and {{text = span.text, number = false}} or (span.runs or {})
+  local drawn_w = span.layout and span.layout.width or 0
+  local box_w = span.fixed_width and math.max(drawn_w, span.fixed_width) or drawn_w
+  local pad = 0
+  if span.fixed_width and box_w > drawn_w then
+    if span.align == "center" then pad = (box_w - drawn_w) // 2
+    elseif span.align == "right" then pad = box_w - drawn_w end
+  end
   local width = 0
   for _, piece in ipairs(pieces) do
     local ink = color or (piece.number and (span.over_limit and theme.colour("over_limit") or theme.colour("number"))
@@ -363,16 +382,16 @@ local function draw_span(record, span, x, y, title)
     local line = record.rendered[record.render_cursor]
     if line == nil or line.font_name ~= span.font then
       if line ~= nil then text.destroy(line) end
-      line = text.line(x + width * P, y, overlay, ink, span.font)
+      line = text.line(x + (pad + width) * P, y, overlay, ink, span.font)
       record.rendered[record.render_cursor] = line
     else
-      text.move(line, x + width * P, y)
+      text.move(line, x + (pad + width) * P, y)
       text.set_colour(line, ink)
     end
     text.set(line, piece.text)
     width = width + line.width
   end
-  return width
+  return span.fixed_width and math.max(width, span.fixed_width) or width
 end
 
 local function update_lock_bar(record)

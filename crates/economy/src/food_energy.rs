@@ -33,6 +33,7 @@ pub use burn_and_staffing::pooled_activity;
 pub use burn_and_staffing::requested_intake;
 pub use burn_and_staffing::sustainability;
 
+pub use draws_intake_and_targets::PlaceFoodContext;
 pub use draws_intake_and_targets::draw_kcal;
 pub(crate) use draws_intake_and_targets::draw_kcal_in_place;
 pub use draws_intake_and_targets::drawable_kcal;

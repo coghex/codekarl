@@ -13,6 +13,7 @@ fn assert_serial_places(core: &Core<GameState, GameCommand>, wiring: &ViewWiring
         snapshot.date,
         Some(&census),
     );
+    expected.mark_seeded_opening_month((wiring.start_year, wiring.start_month));
     if let Some(weather) = &wiring.weather {
         weather.add_to_view(&mut expected, snapshot.date);
     }

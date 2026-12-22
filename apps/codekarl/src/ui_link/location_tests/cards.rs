@@ -492,9 +492,9 @@ fn pop_cards_render_mockup_text_positions_and_mood() {
         (34, 28, "ulaid · christianity"),
         (10, 66, "needs"),
         (10, 88, "job"),
-        (146, 88, "mood"),
-        (202, 88, "+12"),
-        (202, 216, "-3"),
+        (110, 88, "mood"),
+        (164, 88, "+12"),
+        (164, 216, "-3"),
     ] {
         assert!(card_text_at(&recorded, x, y, value), "{value} at ({x},{y})");
     }
@@ -517,7 +517,7 @@ fn pop_cards_render_mockup_text_positions_and_mood() {
 #[test]
 fn pop_card_bars_cover_ratios_clamps_and_empty_jobs() {
     let recorded = notes(&cards_rendered_fixture());
-    for (x, y, width) in [(70, 76, 162), (236, 76, 100), (402, 76, 12), (50, 98, 70)] {
+    for (x, y, width) in [(70, 76, 162), (236, 76, 100), (402, 76, 12), (46, 98, 46)] {
         assert!(
             card_quad_at(&recorded, x, y, width, "#ece3cb"),
             "fill at ({x},{y}) width {width}"
@@ -528,10 +528,10 @@ fn pop_card_bars_cover_ratios_clamps_and_empty_jobs() {
         "necessities clamp to the track"
     );
     assert!(
-        card_quad_at(&recorded, 50, 226, 80, "#3a3326"),
+        card_quad_at(&recorded, 46, 226, 52, "#3a3326"),
         "zero workers leave the job track empty"
     );
-    assert!(!card_quad_at(&recorded, 50, 226, 0, "#ece3cb"));
+    assert!(!card_quad_at(&recorded, 46, 226, 0, "#ece3cb"));
 }
 
 #[test]

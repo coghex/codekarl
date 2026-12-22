@@ -8,9 +8,9 @@
 //! Everything here is simulation-side code: it lives in `game/` so that the build id covers it (a change to the display rules
 //! is a change to what a save means to the UI, and the numbers it derives are checked by tests).
 
-#[cfg(test)]
-use ck_economy::PopConsumption;
-use ck_economy::{BuildingState, EconomyState, LandCounts, PlaceState, PopState, Rules};
+use ck_economy::{
+    BuildingState, EconomyState, LandCounts, PlaceState, PopConsumption, PopState, Rules,
+};
 use ck_sim::Date;
 use rayon::prelude::*;
 use std::collections::BTreeMap;
@@ -264,11 +264,35 @@ pub(crate) struct PopContractView {
     pub(crate) directions: Vec<ContractDirectionView>,
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Each flag says whether one kind of figure exists or which month it covers."
+)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FoodEnergyView {
-    pub(crate) sustainability_pm: Option<u64>,
+    /// The headline: the last supper's score, or without one the live estimate.
+    pub(crate) sustainability_pm: Option<u128>,
+    /// The last supper's figures exist. It can turn false again: it does not say the household has ever eaten.
+    pub(crate) meal_recorded: bool,
+    pub(crate) no_meal_reason: Option<&'static str>,
+    /// Some part of the needs below is above zero: a noon has measured this household at home.
+    pub(crate) needs_recorded: bool,
+    pub(crate) no_needs_reason: Option<&'static str>,
     pub(crate) eaten_kcal: u64,
+    /// The last supper's burn, or without one what the household needs today.
     pub(crate) burn_kcal: u64,
+    pub(crate) meal_burn_kcal: u64,
+    pub(crate) live: LiveFoodView,
+    pub(crate) supper_at: Option<Date>,
+    pub(crate) counted_at: Option<Date>,
+    pub(crate) forecast_days: u16,
+    pub(crate) last_month_in_kcal: u64,
+    pub(crate) last_month_out_kcal: u64,
+    pub(crate) month_closed: bool,
+    pub(crate) month_includes_seed: bool,
+    pub(crate) month_date: Option<(u16, u8)>,
+    pub(crate) previous_sustainability_pm: Option<u64>,
+    pub(crate) previous_month: Option<(u16, u8)>,
     pub(crate) protein_pm: u16,
     pub(crate) nutrients_pm: [u16; 5],
     pub(crate) necessity_parts_pm: [u16; 4],
@@ -285,8 +309,24 @@ impl Default for FoodEnergyView {
     fn default() -> Self {
         Self {
             sustainability_pm: None,
+            meal_recorded: false,
+            no_meal_reason: None,
+            needs_recorded: false,
+            no_needs_reason: None,
             eaten_kcal: 0,
             burn_kcal: 0,
+            meal_burn_kcal: 0,
+            live: LiveFoodView::default(),
+            supper_at: None,
+            counted_at: None,
+            forecast_days: 365,
+            last_month_in_kcal: 0,
+            last_month_out_kcal: 0,
+            month_closed: false,
+            month_includes_seed: false,
+            month_date: None,
+            previous_sustainability_pm: None,
+            previous_month: None,
             protein_pm: 0,
             nutrients_pm: [1000; 5],
             necessity_parts_pm: [0; 4],
@@ -299,6 +339,157 @@ impl Default for FoodEnergyView {
             year: Vec::new(),
         }
     }
+}
+
+/// Food counted now, apart from what the last supper scored (CK-641). The amounts are `None` when `failed`. They stay as wide as
+/// they were added, so that what is shown always accounts for the coverage beside it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct LiveFoodView {
+    /// A household's stores, cargo or need could not be looked up, so there is no live figure.
+    pub(crate) failed: bool,
+    pub(crate) coverage_now_pm: Option<u128>,
+    pub(crate) held_kcal: Option<u128>,
+    pub(crate) inbound_kcal: Option<u128>,
+    pub(crate) expected_in_kcal: Option<u128>,
+    pub(crate) expected_out_kcal: Option<u128>,
+    pub(crate) net_expected_kcal: Option<i128>,
+    /// The part of a negative total that is counted as zero, household by household.
+    pub(crate) shortfall_kcal: Option<u128>,
+}
+
+impl LiveFoodView {
+    const FAILED: Self = Self {
+        failed: true,
+        coverage_now_pm: None,
+        held_kcal: None,
+        inbound_kcal: None,
+        expected_in_kcal: None,
+        expected_out_kcal: None,
+        net_expected_kcal: None,
+        shortfall_kcal: None,
+    };
+}
+
+/// The same amounts as they are added up: `held + net + inbound + shortfall = available`, always.
+#[derive(Clone, Copy, Default)]
+struct LiveFood {
+    burn: u128,
+    held: u128,
+    inbound: u128,
+    expected_in: u128,
+    expected_out: u128,
+    net: i128,
+    shortfall: u128,
+    /// Never below zero.
+    available: u128,
+}
+
+impl LiveFood {
+    /// One household's amounts, or `None` when a lookup fails.
+    fn of_household(burn: u128, held: u128, inbound: u128, c: &PopConsumption) -> Option<Self> {
+        let net = c.food_history.net_expected_kcal(&c.food_out_history);
+        let total = i128::try_from(held)
+            .ok()?
+            .checked_add(net)?
+            .checked_add(i128::try_from(inbound).ok()?)?;
+        Some(Self {
+            burn,
+            held,
+            inbound,
+            expected_in: c.food_history.expected_kcal(),
+            expected_out: c.food_out_history.expected_kcal(),
+            net,
+            shortfall: total.min(0).unsigned_abs(),
+            available: total.max(0).unsigned_abs(),
+        })
+    }
+
+    /// Adds a household to a place. Each household's `available` is already at least zero, so one's shortfall is never paid
+    /// from another's store.
+    fn checked_add(self, other: &Self) -> Option<Self> {
+        Some(Self {
+            burn: self.burn.checked_add(other.burn)?,
+            held: self.held.checked_add(other.held)?,
+            inbound: self.inbound.checked_add(other.inbound)?,
+            expected_in: self.expected_in.checked_add(other.expected_in)?,
+            expected_out: self.expected_out.checked_add(other.expected_out)?,
+            net: self.net.checked_add(other.net)?,
+            shortfall: self.shortfall.checked_add(other.shortfall)?,
+            available: self.available.checked_add(other.available)?,
+        })
+    }
+
+    /// The display form. A coverage that cannot be worked out is a failed lookup.
+    fn view(&self, rules: &Rules) -> LiveFoodView {
+        let coverage = if self.burn == 0 {
+            None
+        } else {
+            let Some(score) = ck_economy::food_energy::sustainability(
+                &rules.food_energy,
+                self.burn,
+                self.available,
+            ) else {
+                return LiveFoodView::FAILED;
+            };
+            Some(score / 1000)
+        };
+        LiveFoodView {
+            failed: false,
+            coverage_now_pm: coverage,
+            held_kcal: Some(self.held),
+            inbound_kcal: Some(self.inbound),
+            expected_in_kcal: Some(self.expected_in),
+            expected_out_kcal: Some(self.expected_out),
+            net_expected_kcal: Some(self.net),
+            shortfall_kcal: Some(self.shortfall),
+        }
+    }
+}
+
+/// The hour a view is of, and what the state has saved of the campaign's noons and suppers.
+#[derive(Clone, Copy)]
+struct Moment {
+    date: Date,
+    last_supper: Option<u64>,
+    first_noon_done: bool,
+}
+
+impl Moment {
+    fn of(state: &EconomyState, date: Date) -> Self {
+        Self {
+            date,
+            last_supper: state.last_supper(),
+            first_noon_done: state.first_noon_done(),
+        }
+    }
+
+    fn supper_at(self) -> Option<Date> {
+        ck_sim::GameTime::from_hours(self.last_supper?).date().ok()
+    }
+}
+
+/// Place-level food-for-the-year coverage breakdown and recent monthly balance for the tooltip.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PlaceFoodSummaryView {
+    /// Any household's last supper was recorded.
+    pub(crate) meal_recorded: bool,
+    pub(crate) no_meal_reason: Option<&'static str>,
+    /// Over every household that burns anything, as the live amounts are; 0 when they could not be counted.
+    pub(crate) burn_kcal: u128,
+    /// Over the households with a recorded supper, as `eaten_kcal` is.
+    pub(crate) meal_burn_kcal: u128,
+    pub(crate) eaten_kcal: u128,
+    pub(crate) live: LiveFoodView,
+    pub(crate) supper_at: Option<Date>,
+    pub(crate) counted_at: Option<Date>,
+    pub(crate) forecast_days: u16,
+    pub(crate) produced_kcal: u64,
+    pub(crate) used_kcal: u64,
+    pub(crate) lost_kcal: u64,
+    pub(crate) month_closed: bool,
+    pub(crate) month_date: Option<(u16, u8)>,
+    pub(crate) previous_sustainability_pm: Option<u64>,
+    pub(crate) previous_month: Option<(u16, u8)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -388,9 +579,10 @@ pub(crate) struct PlaceView {
     pub(crate) workers: u64,
     pub(crate) dependents: u64,
     /// Food for the year across household burns, in per-mille.
-    pub(crate) sustainability_pm: Option<u64>,
+    pub(crate) sustainability_pm: Option<u128>,
     pub(crate) food_year: Vec<(u16, u8, u64)>,
     pub(crate) food_status_thresholds_pm: [u16; 9],
+    pub(crate) food_summary: PlaceFoodSummaryView,
     pub(crate) storage_used_ml: u64,
     pub(crate) storage_capacity_ml: u64,
     pub(crate) prices: Vec<PriceView>,
@@ -545,6 +737,41 @@ impl EconomyView {
             .collect();
         ck_map::yield_values(&yields)
     }
+
+    /// Anchors unclosed opening-month buckets to the scenario's opening month (including on
+    /// Day 1 pre-noon reloads before the first rollover) and marks pop monthly food buckets
+    /// that still include the campaign's opening seeded slice.
+    pub(crate) fn mark_seeded_opening_month(&mut self, origin: (u16, u8)) {
+        for place in &mut self.places {
+            if !place.food_summary.month_closed {
+                place.food_summary.month_date = Some(origin);
+            }
+            for pop in &mut place.pops {
+                if !pop.food_energy.month_closed {
+                    pop.food_energy.month_date = Some(origin);
+                    pop.food_energy.month_includes_seed = true;
+                } else if pop.food_energy.month_date == Some(origin) {
+                    pop.food_energy.month_includes_seed = true;
+                }
+            }
+        }
+    }
+
+    /// Attaches the previous closed month's food-for-the-year per-mille values for month-over-month bar deltas.
+    pub(crate) fn apply_previous_food_year(&mut self, prev: &super::history::FoodYearSnapshot) {
+        for place in &mut self.places {
+            if let Some(&pm) = prev.places.get(&place.id) {
+                place.food_summary.previous_sustainability_pm = Some(pm);
+                place.food_summary.previous_month = Some((prev.year, prev.month));
+            }
+            for pop in &mut place.pops {
+                if let Some(&pm) = prev.pops.get(&pop.id) {
+                    pop.food_energy.previous_sustainability_pm = Some(pm);
+                    pop.food_energy.previous_month = Some((prev.year, prev.month));
+                }
+            }
+        }
+    }
 }
 
 /// The view of `state` for the scenario's `place_ids`, in that order. A place the state has no row for (a scenario with no
@@ -580,6 +807,7 @@ pub(crate) fn build_with_census(
     census: Option<&BTreeMap<String, Vec<ck_economy::population::Population>>>,
 ) -> EconomyView {
     let context = ContractContext::new(state);
+    let moment = Moment::of(state, date);
     let places = {
         // Keep the first state row for a duplicate ID, just as the old search did.
         let mut by_id = BTreeMap::new();
@@ -601,7 +829,7 @@ pub(crate) fn build_with_census(
                             .unwrap_or(row),
                         &context,
                         land_by_place.get(id),
-                        date,
+                        moment,
                         census.and_then(|all| all.get(id)).map(Vec::as_slice),
                     ),
                     _ => PlaceView {
@@ -1252,13 +1480,17 @@ fn pop_status_view(
 fn pop_view(
     rules: &Rules,
     place: &PlaceState,
-    food_supply: &PlaceState,
+    food: (
+        &PlaceState,
+        Option<&ck_economy::food_energy::PlaceFoodContext>,
+    ),
     index: usize,
-    snapshot: (&ContractContext<'_>, Date),
+    snapshot: (&ContractContext<'_>, Moment),
     housing: Option<&ck_economy::PopHousing>,
     named: Option<&ck_economy::population::Population>,
-) -> PopView {
-    let (context, date) = snapshot;
+) -> (PopView, Option<LiveFood>) {
+    let (food_supply, food_ctx) = food;
+    let (context, moment) = snapshot;
     let pop = &place.pops[index];
     let employed = place
         .buildings
@@ -1303,95 +1535,331 @@ fn pop_view(
     } else {
         (employed, pop.workers.saturating_sub(employed))
     };
-    PopView {
-        id: pop.id,
-        status: pop_status_view(rules, place, index, pop),
-        security: security_view(pop, context),
-        credit: credit_view(rules, pop, context),
-        contracts: pop_contracts_view(rules, pop, context, date),
-        demography,
-        stock: stock_view(rules, &pop.stock),
-        room_ml: size_of(pop).saturating_mul(POP_STORE_ML_PER_PERSON),
-        kind: pop.kind.clone(),
-        culture: pop.culture.clone(),
-        religion: pop.religion.clone(),
-        workers: pop.workers,
-        dependents: pop.dependents,
-        employed,
-        jobs,
-        unemployed,
-        food_energy: food_energy_view(rules, food_supply, index, date),
-        food: food_view(rules, pop),
-        necessities: u64::from(pop.consumption.necessities_pm),
-        niceties: u64::from(pop.consumption.niceties_pm),
-        luxuries: u64::from(pop.consumption.luxuries_pm),
-        satisfaction: i64::from(pop.consumption.satisfaction),
-        equilibrium: ck_economy::satisfaction_equilibrium(rules, pop)
-            .unwrap_or_else(|| i64::from(pop.consumption.satisfaction)),
-        births: pop.counters.last.births,
-        deaths: pop.counters.last.deaths,
-        basic_housing: housing.map_or(0, |housing| housing.basic),
-        makeshift_housing: housing.map_or(0, |housing| housing.makeshift),
-        crowding_pm: housing.and_then(|housing| housing.crowding_pm),
+    let (food_energy, live_food) = food_energy_view(
+        rules,
+        food_supply,
+        food_ctx,
+        index,
+        moment,
+        place.counters.closed,
+    );
+    (
+        PopView {
+            id: pop.id,
+            status: pop_status_view(rules, place, index, pop),
+            security: security_view(pop, context),
+            credit: credit_view(rules, pop, context),
+            contracts: pop_contracts_view(rules, pop, context, moment.date),
+            demography,
+            stock: stock_view(rules, &pop.stock),
+            room_ml: size_of(pop).saturating_mul(POP_STORE_ML_PER_PERSON),
+            kind: pop.kind.clone(),
+            culture: pop.culture.clone(),
+            religion: pop.religion.clone(),
+            workers: pop.workers,
+            dependents: pop.dependents,
+            employed,
+            jobs,
+            unemployed,
+            food_energy,
+            food: food_view(rules, pop),
+            necessities: u64::from(pop.consumption.necessities_pm),
+            niceties: u64::from(pop.consumption.niceties_pm),
+            luxuries: u64::from(pop.consumption.luxuries_pm),
+            satisfaction: i64::from(pop.consumption.satisfaction),
+            equilibrium: ck_economy::satisfaction_equilibrium(rules, pop)
+                .unwrap_or_else(|| i64::from(pop.consumption.satisfaction)),
+            births: pop.counters.last.births,
+            deaths: pop.counters.last.deaths,
+            basic_housing: housing.map_or(0, |housing| housing.basic),
+            makeshift_housing: housing.map_or(0, |housing| housing.makeshift),
+            crowding_pm: housing.and_then(|housing| housing.crowding_pm),
+        },
+        live_food,
+    )
+}
+
+fn month_date_for(closed: bool, date: Date) -> Option<(u16, u8)> {
+    if closed {
+        super::history_view::horizon_at(date)
+    } else {
+        Some((date.year, date.month))
     }
 }
 
-fn food_energy_view(rules: &Rules, place: &PlaceState, index: usize, date: Date) -> FoodEnergyView {
+fn kcal_sum(rules: &Rules, units: &[u64]) -> u64 {
+    let total = rules
+        .goods
+        .iter()
+        .enumerate()
+        .fold(0_u128, |sum, (index, good)| {
+            let count = units.get(index).copied().unwrap_or_default();
+            sum.saturating_add(u128::from(count).saturating_mul(u128::from(good.kcal)))
+        });
+    u64::try_from(total).unwrap_or(u64::MAX)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "A household's food view is one snapshot: the last supper, the food counted now and the month's flow."
+)]
+fn food_energy_view(
+    rules: &Rules,
+    place: &PlaceState,
+    food_ctx: Option<&ck_economy::food_energy::PlaceFoodContext>,
+    index: usize,
+    moment: Moment,
+    month_closed: bool,
+) -> (FoodEnergyView, Option<LiveFood>) {
+    use ck_economy::MealRecord;
     use ck_economy::population::{Sex, Stage};
     use num_bigint::BigInt;
     let pop = &place.pops[index];
     let c = &pop.consumption;
+    let date = moment.date;
     let whole = |value: &ck_sim::exact_ratio::ExactRatio| {
         u64::try_from(value.to_integer()).unwrap_or(u64::MAX)
     };
-    // Per-mille, rounded down, from whole millionths.
-    let per_mille = |millionths: i64| u64::try_from(millionths / 1000).unwrap_or(0);
-    let sustainability_pm = c
-        .sustainability
-        .map(|value| u64::try_from(value / 1000).unwrap_or(u64::MAX));
-    // The pop's one set of stores, once (CK-538 rule 23).
-    let nutrients_pm: [u16; 5] =
-        std::array::from_fn(|i| u16::try_from(c.nutrients.millionths(i) / 1000).unwrap_or(1000));
+    // What the household needs: the last supper's burn, or without one today's, which can fail to be worked out.
+    let need = if c.last_food_burn > 0 {
+        Some(c.last_food_burn)
+    } else {
+        ck_economy::food_energy::household_burn(rules, place, index).map(|burn| burn.total)
+    };
+    let record = MealRecord::classify(moment.last_supper, c.last_food_burn, || need);
+    let meal_recorded = record == MealRecord::Recorded;
+    let burn_kcal = need.unwrap_or(0);
+    // A meal is no evidence of a noon: a pop formed after noon eats before any noon has measured its needs (CK-642).
+    let needs_recorded = c
+        .necessity_parts_pm
+        .iter()
+        .chain(&c.nicety_parts_pm)
+        .any(|part| *part > 0);
+    let live_food = need.and_then(|burn| {
+        LiveFood::of_household(
+            u128::from(burn),
+            food_ctx?.held_kcal(rules, place, index)?,
+            ck_economy::food_energy::inbound_kcal(rules, place, index)?,
+            c,
+        )
+    });
+    let live = live_food.map_or(LiveFoodView::FAILED, |food| food.view(rules));
+    let live_food = live_food.filter(|_| !live.failed);
+    let daily_eaten = if meal_recorded {
+        c.last_food_eaten
+    } else {
+        burn_kcal
+    };
+    let year = live_food
+        .and_then(|food| {
+            food_ctx?.year_projection_from(
+                rules,
+                place,
+                index,
+                date,
+                (burn_kcal, daily_eaten),
+                food.held,
+            )
+        })
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(year, month, score)| (year, month, u64::try_from(score / 1000).unwrap_or(0)))
+        .collect();
+    let (last_month_in_kcal, last_month_out_kcal) = if month_closed {
+        (
+            c.food_history.last_completed_month_kcal(),
+            c.food_out_history.last_completed_month_kcal(),
+        )
+    } else {
+        (
+            c.food_history.current_month_kcal(),
+            c.food_out_history.current_month_kcal(),
+        )
+    };
     let cold_pm = pop.cold_state.icon_completed.as_ref().and_then(|pair| {
-        if pair[1] == ck_sim::exact_ratio::ExactRatio::ZERO {
-            None
-        } else {
-            Some(whole(&(&pair[0] * BigInt::from(1000) / &pair[1])))
-        }
+        (pair[1] != ck_sim::exact_ratio::ExactRatio::ZERO)
+            .then(|| whole(&(&pair[0] * BigInt::from(1000) / &pair[1])))
     });
     let adult_weight_pm = [Stage::Adult, Stage::Disabled]
         .into_iter()
-        .any(|stage| {
+        .any(|s| {
             [Sex::Man, Sex::Woman]
                 .into_iter()
-                .any(|sex| pop.cells.cell_count(sex, stage) > 0)
+                .any(|x| pop.cells.cell_count(x, s) > 0)
         })
         .then(|| u64::try_from(cell_weight_millionths(rules, pop) / 1000).unwrap_or(0));
-    FoodEnergyView {
-        sustainability_pm,
-        eaten_kcal: c.last_food_eaten,
-        burn_kcal: c.last_food_burn,
-        protein_pm: c.protein_pm,
-        nutrients_pm,
-        necessity_parts_pm: c.necessity_parts_pm,
-        necessity_weights_pm: rules.food_energy.necessities_weights_pm,
-        nicety_parts_pm: c.nicety_parts_pm,
-        status_thresholds_pm: rules.food_energy.status_thresholds_pm,
-        nutrient_thresholds_pm: [
-            rules.food_energy.scurvy_status_pm[2],
-            rules.food_energy.vulnerability_threshold_pm[0],
-            rules.food_energy.anaemia_threshold_pm,
-            rules.food_energy.iodine_threshold_pm,
-            rules.food_energy.rickets_threshold_pm,
-        ],
-        cold_pm,
-        adult_weight_pm,
-        year: ck_economy::food_energy::year_projection(rules, place, index, date)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(year, month, score)| (year, month, per_mille(score)))
-            .collect(),
+    (
+        FoodEnergyView {
+            sustainability_pm: if meal_recorded {
+                c.sustainability.map(|value| value / 1000)
+            } else {
+                live.coverage_now_pm
+            },
+            meal_recorded,
+            no_meal_reason: match record {
+                MealRecord::Recorded => None,
+                MealRecord::Opening => Some("opening"),
+                MealRecord::NobodyHome => Some("nobody_home"),
+                MealRecord::NotRecorded => Some("not_recorded"),
+            },
+            needs_recorded,
+            no_needs_reason: if needs_recorded {
+                None
+            } else if moment.first_noon_done {
+                Some("not_recorded")
+            } else {
+                Some("opening")
+            },
+            eaten_kcal: c.last_food_eaten,
+            burn_kcal,
+            meal_burn_kcal: c.last_food_burn,
+            live,
+            supper_at: if meal_recorded {
+                moment.supper_at()
+            } else {
+                None
+            },
+            counted_at: Some(date),
+            forecast_days: rules.food_energy.forecast_days,
+            last_month_in_kcal,
+            last_month_out_kcal,
+            month_closed,
+            month_includes_seed: !month_closed,
+            month_date: month_date_for(month_closed, date),
+            previous_sustainability_pm: None,
+            previous_month: None,
+            protein_pm: c.protein_pm,
+            nutrients_pm: std::array::from_fn(|i| {
+                u16::try_from(c.nutrients.millionths(i) / 1000).unwrap_or(1000)
+            }),
+            necessity_parts_pm: c.necessity_parts_pm,
+            necessity_weights_pm: rules.food_energy.necessities_weights_pm,
+            nicety_parts_pm: c.nicety_parts_pm,
+            status_thresholds_pm: rules.food_energy.status_thresholds_pm,
+            nutrient_thresholds_pm: [
+                rules.food_energy.scurvy_status_pm[2],
+                rules.food_energy.vulnerability_threshold_pm[0],
+                rules.food_energy.anaemia_threshold_pm,
+                rules.food_energy.iodine_threshold_pm,
+                rules.food_energy.rickets_threshold_pm,
+            ],
+            cold_pm,
+            adult_weight_pm,
+            year,
+        },
+        live_food,
+    )
+}
+
+/// The households' twelve-month projections, weighted by what each burns.
+fn place_food_year(pops: &[PopView]) -> Vec<(u16, u8, u64)> {
+    let mut food_year = Vec::new();
+    for index in 0..12 {
+        let mut weighted = 0_u128;
+        let mut total = 0_u128;
+        let mut date = None;
+        for pop in pops {
+            if let Some(&(year, month, score)) = pop.food_energy.year.get(index) {
+                let weight = u128::from(pop.food_energy.burn_kcal);
+                weighted = weighted.saturating_add(u128::from(score).saturating_mul(weight));
+                total = total.saturating_add(weight);
+                date = Some((year, month));
+            }
+        }
+        if let (Some((year, month)), true) = (date, total > 0) {
+            food_year.push((
+                year,
+                month,
+                u64::try_from(weighted / total).unwrap_or(u64::MAX),
+            ));
+        }
     }
+    food_year
+}
+
+/// A place's food figures (CK-641): the headline as the month record scores it, over the households with a recorded supper, and
+/// the live amounts, each household's own and never below zero, added up.
+fn place_food(
+    rules: &Rules,
+    place: &PlaceState,
+    pops: &[PopView],
+    live_foods: &[Option<LiveFood>],
+    moment: Moment,
+) -> (Option<u128>, Vec<(u16, u8, u64)>, PlaceFoodSummaryView) {
+    let live_food = live_foods
+        .iter()
+        .try_fold(LiveFood::default(), |sum, food| match food {
+            Some(food) if food.burn == 0 => Some(sum),
+            food => sum.checked_add(food.as_ref()?),
+        });
+    let live = live_food.map_or(LiveFoodView::FAILED, |food| food.view(rules));
+    let recorded = || pops.iter().filter(|pop| pop.food_energy.meal_recorded);
+    let meal_recorded = recorded().next().is_some();
+    let sustainability_pm = if meal_recorded {
+        // Per-mille of the burn-weighted sustainability, rounded down, from millionths.
+        let (available, burn) = place
+            .pops
+            .iter()
+            .filter_map(|pop| {
+                let burn = u128::from(pop.consumption.last_food_burn);
+                Some((pop.consumption.sustainability?.saturating_mul(burn), burn))
+            })
+            .fold((0_u128, 0_u128), |(a, b), (x, y)| {
+                (a.saturating_add(x), b + y)
+            });
+        (burn > 0).then(|| available / (burn * 1000))
+    } else {
+        live.coverage_now_pm
+    };
+    let has_reason = |reason| {
+        pops.iter()
+            .any(|pop| pop.food_energy.no_meal_reason == Some(reason))
+    };
+    let people = pops.iter().any(|pop| pop.workers > 0 || pop.dependents > 0);
+    let no_meal_reason = if meal_recorded || !people {
+        None
+    } else {
+        ["opening", "not_recorded", "nobody_home"]
+            .into_iter()
+            .find(|reason| has_reason(*reason))
+    };
+    let month = if place.counters.closed {
+        &place.counters.last
+    } else {
+        &place.counters.current
+    };
+    let summary = PlaceFoodSummaryView {
+        meal_recorded,
+        no_meal_reason,
+        burn_kcal: live_food.map_or(0, |food| if live.failed { 0 } else { food.burn }),
+        meal_burn_kcal: recorded()
+            .map(|pop| u128::from(pop.food_energy.meal_burn_kcal))
+            .sum(),
+        eaten_kcal: recorded()
+            .map(|pop| u128::from(pop.food_energy.eaten_kcal))
+            .sum(),
+        live,
+        supper_at: if meal_recorded {
+            moment.supper_at()
+        } else {
+            None
+        },
+        counted_at: Some(moment.date),
+        forecast_days: rules.food_energy.forecast_days,
+        produced_kcal: kcal_sum(rules, &month.produced),
+        used_kcal: kcal_sum(rules, &month.used_by_pops),
+        lost_kcal: kcal_sum(rules, &month.lost),
+        month_closed: place.counters.closed,
+        month_date: month_date_for(place.counters.closed, moment.date),
+        previous_sustainability_pm: None,
+        previous_month: None,
+    };
+    let food_year = if live.failed {
+        Vec::new()
+    } else {
+        place_food_year(pops)
+    };
+    (sustainability_pm, food_year, summary)
 }
 
 /// The body figures of a pop for its health tab: means per cell, baselines by sex, and the display flags.
@@ -1949,9 +2417,10 @@ fn place_view(
     food_supply: &PlaceState,
     context: &ContractContext<'_>,
     land: Option<&LandCounts>,
-    date: Date,
+    moment: Moment,
     named: Option<&[ck_economy::population::Population]>,
 ) -> PlaceView {
+    let date = moment.date;
     let mean_fertility_pm = land
         .and_then(|land| ck_economy::mean_fertility(land).ok())
         .unwrap_or(rules.fertility_reference_pm);
@@ -1959,19 +2428,22 @@ fn place_view(
         .and_then(|land| ck_economy::natural_shelter(rules, land).ok())
         .unwrap_or_default();
     let housing = ck_economy::housing_fill(rules, place, shelter).ok();
-    let pops: Vec<PopView> = (0..place.pops.len())
+    let food_ctx = (!food_supply.pops.is_empty())
+        .then(|| ck_economy::food_energy::PlaceFoodContext::new(rules, food_supply))
+        .flatten();
+    let (pops, live_foods): (Vec<PopView>, Vec<Option<LiveFood>>) = (0..place.pops.len())
         .map(|index| {
             pop_view(
                 rules,
                 place,
-                food_supply,
+                (food_supply, food_ctx.as_ref()),
                 index,
-                (context, date),
+                (context, moment),
                 housing.as_ref().and_then(|fill| fill.pops.get(index)),
                 named.and_then(|rows| rows.get(index)),
             )
         })
-        .collect();
+        .unzip();
     let mut buildings: Vec<BuildingView> = place
         .buildings
         .iter()
@@ -2104,47 +2576,8 @@ fn place_view(
     } else {
         LastMonthView::default()
     };
-    let (available, burn) = place
-        .pops
-        .iter()
-        .filter_map(|pop| {
-            pop.consumption.sustainability.map(|s| {
-                (
-                    s.saturating_mul(u128::from(pop.consumption.last_food_burn)),
-                    u128::from(pop.consumption.last_food_burn),
-                )
-            })
-        })
-        .fold((0_u128, 0_u128), |(a, b), (x, y)| {
-            (a.saturating_add(x), b + y)
-        });
-    // Per-mille of the burn-weighted sustainability, rounded down, from millionths.
-    let sustainability_pm = if burn == 0 {
-        None
-    } else {
-        Some(u64::try_from(available / (burn * 1000)).unwrap_or(u64::MAX))
-    };
-    let mut food_year = Vec::new();
-    for index in 0..12 {
-        let mut weighted = 0_u128;
-        let mut total = 0_u128;
-        let mut date = None;
-        for pop in &pops {
-            if let Some(&(year, month, score)) = pop.food_energy.year.get(index) {
-                let weight = u128::from(pop.food_energy.burn_kcal);
-                weighted = weighted.saturating_add(u128::from(score).saturating_mul(weight));
-                total = total.saturating_add(weight);
-                date = Some((year, month));
-            }
-        }
-        if let (Some((year, month)), true) = (date, total > 0) {
-            food_year.push((
-                year,
-                month,
-                u64::try_from(weighted / total).unwrap_or(u64::MAX),
-            ));
-        }
-    }
+    let (sustainability_pm, food_year, food_summary) =
+        place_food(rules, place, &pops, &live_foods, moment);
     PlaceView {
         id: place.id.clone(),
         temperature: None,
@@ -2154,6 +2587,7 @@ fn place_view(
         sustainability_pm,
         food_year,
         food_status_thresholds_pm: rules.food_energy.status_thresholds_pm,
+        food_summary,
         storage_used_ml: pops_used.saturating_add(buildings_used),
         storage_capacity_ml: capacity,
         prices,
@@ -2219,7 +2653,7 @@ fn place_view(
 pub(super) mod parallel_tests;
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use ck_economy::{
         CounterBuckets, Employment, NearbyPlace, PlaceTrade, StorehouseAccounts, TradeCounters,
@@ -4313,6 +4747,363 @@ mod tests {
         );
         assert!(ulaid.goods.iter().all(|good| good.comparison.is_none()));
         assert_eq!((ulaid.floor_pm, ulaid.ceiling_pm), (250, 2000));
+
+        let start = Date {
+            year: scenario.start.year,
+            month: scenario.start.month,
+            day: scenario.start.day,
+            hour: scenario.start.hour,
+        };
+        assert_opening_food_and_estate_lock(&rules, &state, &ids, start);
+    }
+
+    fn assert_opening_food_and_estate_lock(
+        rules: &Rules,
+        state: &EconomyState,
+        ids: &[String],
+        start: Date,
+    ) {
+        // Scenario opening view computes live food-for-the-year coverage from household_burn and
+        // held stocks before the first noon meal, and attaches previous-month anchors cleanly.
+        let mut view = build(Some(rules), state, ids, start);
+        view.mark_seeded_opening_month((start.year, start.month));
+        let populated = view
+            .places
+            .iter()
+            .find(|place| !place.pops.is_empty())
+            .expect("shipped start has populated places");
+        let place_id = populated.id.clone();
+        let pop_id = populated.pops[0].id;
+        assert!(populated.sustainability_pm.is_some());
+        assert_eq!(
+            populated.sustainability_pm,
+            populated.food_summary.live.coverage_now_pm
+        );
+        assert!(!populated.food_summary.meal_recorded);
+        assert_eq!(populated.food_summary.no_meal_reason, Some("opening"));
+        assert!(populated.food_summary.burn_kcal > 0);
+        assert_eq!(populated.food_year.len(), 12);
+        assert!(populated.pops[0].food_energy.sustainability_pm.is_some());
+        assert!(!populated.pops[0].food_energy.meal_recorded);
+        assert_eq!(populated.pops[0].food_energy.year.len(), 12);
+
+        let snapshot = super::super::history::FoodYearSnapshot {
+            year: 768,
+            month: 10,
+            places: std::collections::HashMap::from([(place_id.clone(), 910)]),
+            pops: std::collections::HashMap::from([(pop_id, 845)]),
+        };
+        view.apply_previous_food_year(&snapshot);
+        let updated = view.place(&place_id).unwrap();
+        assert_eq!(updated.food_summary.previous_sustainability_pm, Some(910));
+        assert_eq!(updated.food_summary.previous_month, Some((768, 10)));
+        assert_eq!(
+            updated.pops[0].food_energy.previous_sustainability_pm,
+            Some(845)
+        );
+        assert_eq!(updated.pops[0].food_energy.previous_month, Some((768, 10)));
+
+        // Month-label close boundary: on Jan 1 before noon, closed counters belong to Nov 768; after noon, Dec 768.
+        let jan1_pre = Date {
+            year: 769,
+            month: 1,
+            day: 1,
+            hour: 6,
+        };
+        let jan1_post = Date {
+            year: 769,
+            month: 1,
+            day: 1,
+            hour: 13,
+        };
+        assert_eq!(month_date_for(true, jan1_pre), Some((768, 11)));
+        assert_eq!(month_date_for(true, jan1_post), Some((768, 12)));
+        // Before the first noon rollover (Nov 1 06:00), unclosed opening buckets belong to the
+        // scenario opening month (Oct 768), not the new calendar month (Nov 768).
+        let nov1_pre = Date {
+            year: 768,
+            month: 11,
+            day: 1,
+            hour: 6,
+        };
+        let mut pre_rollover = build(
+            Some(rules),
+            state,
+            std::slice::from_ref(&place_id),
+            nov1_pre,
+        );
+        pre_rollover.mark_seeded_opening_month((768, 10));
+        let pre_place = pre_rollover.place(&place_id).unwrap();
+        assert!(!pre_place.food_summary.month_closed);
+        assert_eq!(pre_place.food_summary.month_date, Some((768, 10)));
+        assert!(!pre_place.pops[0].food_energy.month_closed);
+        assert_eq!(pre_place.pops[0].food_energy.month_date, Some((768, 10)));
+        assert!(pre_place.pops[0].food_energy.month_includes_seed);
+
+        // Estate-locked opening supply: food_energy_view reads `food_supply` (with estate locks applied), not raw `place`.
+        let locked_place = state.places.iter().find(|p| p.id == place_id).unwrap();
+        let raw_held = updated.pops[0].food_energy.live.held_kcal;
+        let mut reduced_supply = locked_place.clone();
+        reduced_supply.pops[0].stock.fill(0);
+        reduced_supply.pops[0].consumption.pantry_kcal.fill(0);
+        for building in &mut reduced_supply.buildings {
+            building.stock.fill(0);
+            if let Some(accounts) = &mut building.storehouse_accounts {
+                accounts.communal.fill(0);
+                for pop_account in &mut accounts.pops {
+                    pop_account.fill(0);
+                }
+            }
+        }
+        let ctx = ContractContext::new(state);
+        let locked_view = place_view(
+            rules,
+            locked_place,
+            &reduced_supply,
+            &ctx,
+            None,
+            Moment::of(state, start),
+            None,
+        );
+        assert!(raw_held > Some(0), "shipped opening pop holds food");
+        assert_eq!(
+            locked_view.pops[0].food_energy.live.held_kcal,
+            Some(0),
+            "opening holdings read estate-adjusted food_supply"
+        );
+    }
+
+    #[test]
+    fn food_figures_follow_a_household_through_its_life_and_a_save() {
+        let (rules, moments) = ck_economy::fixtures::household_meal_life();
+        // Why there is no supper, then why there are no needs, for the household and the newcomer; `None` is recorded.
+        let absent = Some("not_recorded");
+        let expected = [
+            ("opening", Some("opening"), Some("opening"), None),
+            ("first noon", Some("opening"), None, None),
+            ("first supper", None, None, None),
+            ("formed", None, None, Some((absent, absent))),
+            ("away", Some("nobody_home"), None, Some((None, absent))),
+            ("back", absent, None, Some((None, absent))),
+            ("fed again", None, None, Some((None, None))),
+        ];
+        let mut parts = None;
+        assert_eq!(moments.len(), expected.len());
+        for (moment, (name, reason, no_needs, newcomer)) in moments.iter().zip(expected) {
+            assert_eq!(moment.name, name);
+            let of = |state: &EconomyState| {
+                build(Some(&rules), state, &["home".to_owned()], moment.date)
+                    .places
+                    .remove(0)
+            };
+            let place = of(&moment.state);
+            let food = &place.pops[0].food_energy;
+            assert_eq!(food.no_meal_reason, reason, "{name}");
+            assert_eq!(food.meal_recorded, reason.is_none(), "{name}");
+            assert_eq!(food.counted_at, Some(moment.date));
+            assert_eq!(food.supper_at.is_some(), food.meal_recorded, "{name}");
+            assert!(
+                food.supper_at
+                    .is_none_or(|at| at.hour == 18 && at < moment.date)
+            );
+            assert!(
+                !food.live.failed && !place.food_summary.live.failed,
+                "{name}"
+            );
+            let home = reason != Some("nobody_home");
+            assert_eq!(food.burn_kcal > 0, home, "{name}");
+            assert_eq!(food.sustainability_pm.is_some(), home, "{name}");
+            assert_eq!(food.live.coverage_now_pm.is_some(), home, "{name}");
+            assert_eq!(food.year.len(), if home { 12 } else { 0 }, "{name}");
+            if !food.meal_recorded {
+                assert_eq!(food.sustainability_pm, food.live.coverage_now_pm, "{name}");
+            }
+            assert_eq!(
+                place.pops.get(3).map(|pop| {
+                    let food = &pop.food_energy;
+                    assert_eq!(food.needs_recorded, food.no_needs_reason.is_none());
+                    (food.no_meal_reason, food.no_needs_reason)
+                }),
+                newcomer,
+                "{name}: the newcomer"
+            );
+            assert_eq!(food.no_needs_reason, no_needs, "{name}");
+            assert_eq!(food.needs_recorded, no_needs.is_none(), "{name}");
+            // The first noon was the last one the household was at home for, so its parts stay through the trip.
+            let now = (food.necessity_parts_pm, food.nicety_parts_pm);
+            if name == "first noon" {
+                parts = Some(now);
+            } else if ["formed", "away", "back"].contains(&name) {
+                assert_eq!(parts, Some(now), "{name}");
+            }
+            // Two other households are always at home, so the place is recorded from the first supper on.
+            let opening = reason == Some("opening");
+            assert_eq!(place.food_summary.meal_recorded, !opening, "{name}");
+            assert_eq!(
+                place.food_summary.no_meal_reason,
+                opening.then_some("opening"),
+                "{name}"
+            );
+            if opening {
+                assert_eq!(
+                    place.sustainability_pm,
+                    place.food_summary.live.coverage_now_pm
+                );
+            }
+
+            let mut loaded = EconomyState::from_bytes(&moment.state.to_bytes().unwrap()).unwrap();
+            ck_economy::rehydrate_market_prices(&rules, &mut loaded).unwrap();
+            let loaded = of(&loaded);
+            assert_eq!(loaded.sustainability_pm, place.sustainability_pm, "{name}");
+            assert_eq!(loaded.food_summary, place.food_summary, "{name}");
+            assert_eq!(loaded.food_year, place.food_year, "{name}");
+            for (after, before) in loaded.pops.iter().zip(&place.pops) {
+                assert_eq!(after.food_energy, before.food_energy, "{name}");
+            }
+        }
+    }
+
+    /// Households of one man who burns exactly 1,000 kcal a day, each with a pantry and the year it expects in and out.
+    fn men_of_a_thousand_kcal(households: &[(u64, u64, u64)]) -> (Rules, PlaceState) {
+        let mut rules = ck_economy::fixtures::rules();
+        rules.food_energy.basal_pm = 1000;
+        rules.food_energy.basal[1][0] = [0, 1000];
+        rules.food_energy.nonjob_activity_half_met[1] = 2;
+        let oats = index_of(&rules, "oats");
+        let mut place = ck_economy::fixtures::place(&rules, households.len());
+        for (pop, &(held, received, paid)) in place.pops.iter_mut().zip(households) {
+            pop.cells = ck_economy::population::Population::default();
+            pop.cells.men.adults = 1;
+            (pop.workers, pop.dependents) = (1, 0);
+            pop.consumption.pantry_kcal[oats] = held;
+            pop.consumption.food_history = ck_economy::food_energy::FoodHistory::seeded(received);
+            pop.consumption.food_out_history = ck_economy::food_energy::FoodHistory::seeded(paid);
+        }
+        for index in 0..households.len() {
+            assert_eq!(
+                ck_economy::food_energy::household_burn(&rules, &place, index).map(|b| b.total),
+                Some(1000)
+            );
+        }
+        (rules, place)
+    }
+
+    fn ate(pop: &mut PopState, score_millionths: u128) {
+        pop.consumption.last_food_burn = 1000;
+        pop.consumption.last_food_eaten = 1000;
+        pop.consumption.sustainability = Some(score_millionths);
+    }
+
+    #[test]
+    fn place_food_adds_up_each_household_and_keeps_the_last_supper_apart() {
+        // The last supper's headline and the food counted now are two figures.
+        let (rules, mut place) = men_of_a_thousand_kcal(&[(100_000, 200_000, 0)]);
+        ate(&mut place.pops[0], 1_140_000);
+        let before = view_for_place(&rules, place.clone());
+        assert_eq!(before.sustainability_pm, Some(1140));
+        assert_eq!(before.pops[0].food_energy.sustainability_pm, Some(1140));
+        assert_eq!(
+            before.pops[0].food_energy.live.coverage_now_pm,
+            Some(821),
+            "300,000 of 365,000"
+        );
+        assert_eq!(before.food_summary.live, before.pops[0].food_energy.live);
+        place.pops[0].consumption.food_history.advance_month();
+        let after = view_for_place(&rules, place);
+        assert_eq!(after.pops[0].food_energy.sustainability_pm, Some(1140));
+        assert!(after.pops[0].food_energy.live.coverage_now_pm < Some(821));
+
+        // One household with a recorded supper and one without: the headline is the first's alone, the live amounts both's.
+        let (rules, mut place) = men_of_a_thousand_kcal(&[(365_000, 0, 0), (73_000, 0, 0)]);
+        ate(&mut place.pops[0], 1_000_000);
+        let mixed = view_for_place(&rules, place);
+        assert_eq!(mixed.sustainability_pm, Some(1000));
+        assert_eq!(mixed.food_summary.meal_burn_kcal, 1000);
+        assert_eq!(mixed.food_summary.eaten_kcal, 1000);
+        assert_eq!(mixed.food_summary.burn_kcal, 2000);
+        assert_eq!(mixed.food_summary.live.held_kcal, Some(438_000));
+        assert_eq!(mixed.food_summary.live.coverage_now_pm, Some(600));
+        assert_eq!(mixed.pops[1].food_energy.sustainability_pm, Some(200));
+
+        // One household's shortfall is never paid from the other's store.
+        let (rules, place) = men_of_a_thousand_kcal(&[(0, 0, 365_000), (365_000, 0, 0)]);
+        let of = |score: Option<u128>, break_pantry: bool| {
+            let mut place = place.clone();
+            for pop in &mut place.pops {
+                if let Some(score) = score {
+                    ate(pop, score);
+                }
+            }
+            if break_pantry {
+                place.pops[0].consumption.pantry_kcal.truncate(3);
+            }
+            view_for_place(&rules, place)
+        };
+        let estimate = of(None, false);
+        let alone = |index: usize| estimate.pops[index].food_energy.live;
+        assert_eq!(
+            (alone(0).coverage_now_pm, alone(0).shortfall_kcal),
+            (Some(0), Some(365_000))
+        );
+        assert_eq!(
+            (alone(1).coverage_now_pm, alone(1).shortfall_kcal),
+            (Some(1000), Some(0))
+        );
+        let recorded = of(Some(700_000), false);
+        for (view, headline) in [(&estimate, 500), (&recorded, 700)] {
+            let live = view.food_summary.live;
+            assert_eq!(view.sustainability_pm, Some(headline));
+            assert_eq!(live.coverage_now_pm, Some(500));
+            assert_eq!(live.held_kcal, Some(365_000));
+            assert_eq!(live.net_expected_kcal, Some(-365_000));
+            assert_eq!(live.expected_out_kcal, Some(365_000));
+            assert_eq!(live.shortfall_kcal, Some(365_000));
+        }
+
+        // A lookup that fails leaves the place without a live figure, never with one that left a household out.
+        for (score, headline) in [(None, None), (Some(700_000), Some(700))] {
+            let failed = of(score, true);
+            assert_eq!(failed.sustainability_pm, headline);
+            assert_eq!(failed.food_summary.live, LiveFoodView::FAILED);
+            assert_eq!(failed.food_summary.burn_kcal, 0);
+            assert!(failed.food_year.is_empty());
+            let (broken, whole) = (&failed.pops[0].food_energy, &failed.pops[1].food_energy);
+            assert_eq!(broken.live, LiveFoodView::FAILED);
+            assert!(broken.year.is_empty());
+            assert_eq!(broken.sustainability_pm, headline);
+            assert_eq!(whole.live.coverage_now_pm, Some(1000));
+            assert_eq!(whole.year.len(), 12);
+        }
+
+        // Past 64 bits together, for stores and for burns, nothing is clipped and nothing fails.
+        let [stores, burns] = places_past_64_bits();
+        let live = stores.food_summary.live;
+        let held = u128::from(u64::MAX) * 2;
+        assert_eq!(live.held_kcal, Some(held));
+        assert_eq!(
+            live.coverage_now_pm,
+            Some((held * 1_000_000 + 365_000) / 730_000 / 1000)
+        );
+        assert_eq!(stores.sustainability_pm, live.coverage_now_pm);
+        let food = &burns.food_summary;
+        assert_eq!(food.burn_kcal, 20_000_000_000_000_000_000);
+        assert_eq!(food.meal_burn_kcal, food.burn_kcal);
+        assert!(!food.live.failed);
+        assert_eq!(food.live.held_kcal, Some(0));
+        assert_eq!(food.live.coverage_now_pm, Some(0));
+        assert_eq!(burns.sustainability_pm, Some(700), "the saved headline");
+    }
+
+    /// Two estimated households whose stores, and two recorded ones whose burns, are more together than 64 bits hold.
+    pub(crate) fn places_past_64_bits() -> [PlaceView; 2] {
+        let (rules, stores) = men_of_a_thousand_kcal(&[(u64::MAX, 0, 0), (u64::MAX, 0, 0)]);
+        let (_, mut burns) = men_of_a_thousand_kcal(&[(0, 0, 0), (0, 0, 0)]);
+        for pop in &mut burns.pops {
+            ate(pop, 700_000);
+            pop.consumption.last_food_burn = 10_000_000_000_000_000_000;
+            pop.consumption.last_food_eaten = 10_000_000_000_000_000_000;
+        }
+        [stores, burns].map(|place| view_for_place(&rules, place))
     }
 
     #[test]

@@ -378,7 +378,13 @@ where
         if let Some(views) = &self.views {
             self.revision += 1;
             let date = self.simulation.date().unwrap_or(LAST_DATE);
-            self.view = Some(Arc::new(views(self.simulation.state(), date)));
+            let mut view = views(self.simulation.state(), date);
+            if let Some((history, _)) = &self.history
+                && let Some(prev) = history.previous_food_year(date)
+            {
+                view.apply_previous_food_year(prev);
+            }
+            self.view = Some(Arc::new(view));
         }
     }
 
@@ -417,8 +423,14 @@ where
         builder: HistoryBuilder<S>,
     ) -> Self {
         history.collect_async();
+        let date = self.simulation.date().unwrap_or(LAST_DATE);
+        let has_anchor = history.previous_food_year(date).is_some();
         self.history = Some((history, builder));
         self.publish_history(true);
+        if has_anchor {
+            self.refresh_view();
+            self.publish_if_changed();
+        }
         self
     }
 
@@ -726,6 +738,14 @@ where
                             self.publish_history(false);
                         }
                     }
+                    self.refresh_view();
+                }
+                // From day 2 on, the month-over-month food change is measured from the month just closed (CK-641).
+                if let Ok(date) = began
+                    && date.day == 1
+                    && date.hour == 23
+                    && self.history.is_some()
+                {
                     self.refresh_view();
                 }
                 if let Ok(date) = began

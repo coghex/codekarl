@@ -32,6 +32,58 @@ pub(crate) struct SupperPlace {
     pub(crate) left: BTreeMap<String, Vec<u64>>,
 }
 
+/// What the last completed supper recorded for one household, worked out from saved state alone (CK-641).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MealRecord {
+    /// The last completed supper fed this household at home, so its figures exist.
+    Recorded,
+    /// No supper has happened in the campaign yet.
+    Opening,
+    /// The last supper recorded nothing, and nobody is at home to feed now.
+    NobodyHome,
+    /// The last supper recorded nothing, and people are at home now: they came back, or the household was formed
+    /// since. The save does not tell these two apart.
+    NotRecorded,
+}
+
+impl MealRecord {
+    /// Classifies a household from the hour of the last completed supper, the burn that supper recorded for it, and what
+    /// it burns at home now (`None` when that cannot be worked out).
+    ///
+    /// Every supper rewrites or clears the recorded burn of every household, so a burn above zero is always the last
+    /// supper's.
+    #[must_use]
+    pub fn classify(
+        last_supper: Option<u64>,
+        last_food_burn: u64,
+        home_burn: impl FnOnce() -> Option<u64>,
+    ) -> Self {
+        if last_food_burn > 0 {
+            Self::Recorded
+        } else if last_supper.is_none() {
+            Self::Opening
+        } else if home_burn() == Some(0) {
+            Self::NobodyHome
+        } else {
+            Self::NotRecorded
+        }
+    }
+}
+
+impl EconomyState {
+    /// The hour of the last completed supper, or `None` before the campaign's first.
+    #[must_use]
+    pub fn last_supper(&self) -> Option<u64> {
+        self.supper.last_completed
+    }
+
+    /// Whether the campaign's first noon has run. The opening hour is set when the campaign opens, so it is not evidence.
+    #[must_use]
+    pub fn first_noon_done(&self) -> bool {
+        self.supper.last_completed.is_some() || self.supper.pending.is_some()
+    }
+}
+
 impl Canonical for SupperState {
     fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
         self.opened_at.encode(out)?;

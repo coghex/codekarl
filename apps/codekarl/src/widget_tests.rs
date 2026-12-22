@@ -2835,8 +2835,11 @@ end
 expect("pop_size", joined("pop_size", {place = "breakdown", pop = 2}), "workers 60\ndependents 40\nbirths 3, deaths 1")
 assert(tooltip.content("pop_size", {place = "breakdown", pop = 9}) == nil, "invalid pop index")
 assert(tooltip.content("pop_size", {place = "not_in_view", pop = 1}) == nil, "missing place")
-expect("pop_food", joined("pop_food", {place = "breakdown", pop = 1}),
-  "Food balance is not available yet.\noats 300 bushels, 65% of meals\nbarley 100 bushels, 34% of meals\nwhite_fish 2 pound dried, 0% of meals")
+local pop_food_tip = joined("pop_food", {place = "breakdown", pop = 1})
+assert(pop_food_tip:find("^No food coverage recorded yet%.\n2%.0 |")
+  and pop_food_tip:find("1.0 |", 1, true)
+  and pop_food_tip:find("\noats 300 bushels, 65%% of meals\nbarley 100 bushels, 34%% of meals\nwhite_fish 2 pound dried, 0%% of meals$"),
+  "pop_food: [" .. pop_food_tip .. "]")
 expect("jobs", joined("jobs", {place = "breakdown", pop = 1}), "employed 60\nunemployed 0\nsubsistence farm peasant labour 60")
 expect("pop_housing", joined("pop_housing", {place = "breakdown", pop = 1}), "basic 80\nmakeshift 20")
 expect("pop_crowding", joined("pop_crowding", {place = "breakdown", pop = 1}), "crowding 75%\nhousing 100")
@@ -2844,7 +2847,11 @@ assert(tooltip.content("pop_food", {place = "breakdown", pop = 9}) == nil, "miss
 assert(tooltip.content("jobs", {place = "not_in_view", pop = 1}) == nil, "missing pop jobs target")
 assert(tooltip.content("pop_housing", {place = "breakdown", pop = 9}) == nil, "missing pop housing target")
 assert(tooltip.content("pop_crowding", {place = "breakdown", pop = 9}) == nil, "missing pop crowding target")
-expect("place_food", joined("place_food", {place = "breakdown"}), "Food balance is not available yet.")
+local place_food_tip = joined("place_food", {place = "breakdown"})
+assert(place_food_tip:find("^No food coverage recorded yet%.\n2%.0 |")
+  and place_food_tip:find("1.0 |", 1, true)
+  and place_food_tip:find("Each column is the start of the coming month; %- marks one year%.$"),
+  "place_food: [" .. place_food_tip .. "]")
 expect("housing", joined("housing", {place = "breakdown"}), "basic 260 of 300\nmakeshift 40 of 60")
 expect("crowding", joined("crowding", {place = "breakdown"}), "people 200\nroom 360\ncrowding 75%")
 expect("building_land", joined("building_land", {place = "breakdown"}), "in use 100 m²\nprepared 400 m²\nbuildable 300 m²")

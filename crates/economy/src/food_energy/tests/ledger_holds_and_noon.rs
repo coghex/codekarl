@@ -290,8 +290,131 @@ fn in_and_out_histories_roll_and_restore_together() {
     let loaded = crate::EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
     let c = &loaded.places[0].pops[0].consumption;
     assert_eq!(c.food_history.net_expected_kcal(&c.food_out_history), -130);
+    assert_eq!(c.food_history.current_month_kcal(), 30);
+    assert_eq!(c.food_history.last_completed_month_kcal(), 100);
+    assert_eq!(c.food_out_history.current_month_kcal(), 10);
+    assert_eq!(c.food_out_history.last_completed_month_kcal(), 250);
     assert_eq!(c.food_history.forecast_months(), expected_in);
     assert_eq!(c.food_out_history.forecast_months(), expected_out);
+
+    // Before the first noon meal (`last_food_burn == 0`), year_projection falls back to live
+    // household_burn and projects drawn-down opening stocks.
+    let mut opening = crate::fixtures::place(&rules, 1);
+    let oats = crate::fixtures::good(&rules, "oats");
+    opening.pops[0].cells = crate::population::Population::default();
+    opening.pops[0].cells.men.adults = 1;
+    opening.pops[0].workers = 1;
+    opening.pops[0].dependents = 0;
+    let live_burn = household_burn(&rules, &opening, 0).unwrap().total;
+    assert_eq!(opening.pops[0].consumption.last_food_burn, 0);
+    let per_unit = rules.goods[oats].kcal.max(1);
+    opening.pops[0].stock[oats] = (live_burn * 180).div_ceil(per_unit);
+    let opening_proj = year_projection(
+        &rules,
+        &opening,
+        0,
+        ck_sim::Date {
+            year: 768,
+            month: 10,
+            day: 1,
+            hour: 0,
+        },
+    )
+    .expect("opening day-1 projection uses live household burn");
+    assert_eq!(opening_proj.len(), 12);
+    assert_eq!((opening_proj[0].0, opening_proj[0].1), (768, 11));
+    assert!(opening_proj[0].2 > 0 && opening_proj[0].2 < 500_000);
+    assert!(opening_proj[0].2 > opening_proj[1].2);
+    assert_eq!(opening_proj[11].2, 0);
+    place_food_context_matches_standalone_with_coowners_and_protection(&rules, oats);
+}
+
+fn place_food_context_matches_standalone_with_coowners_and_protection(
+    rules: &crate::Rules,
+    oats: usize,
+) {
+    // PlaceFoodContext equivalence against standalone held_kcal and year_projection with genuine
+    // co-ownership across multiple pops and nonzero protected recipe inputs.
+    let milk = crate::fixtures::good(rules, "cow_milk");
+    let mut multi = crate::fixtures::place(rules, 2);
+    for (idx, adults) in [(0_usize, 2_u64), (1_usize, 3_u64)] {
+        multi.pops[idx].kind = "peasant".into();
+        multi.pops[idx].cells = crate::population::Population::default();
+        multi.pops[idx].cells.men.adults = adults;
+        multi.pops[idx].workers = adults;
+        multi.pops[idx].dependents = 0;
+        multi.pops[idx].stock[oats] = if idx == 0 { 150 } else { 80 };
+    }
+    let house = crate::swap_tests::add_building(rules, &mut multi, "storehouse", 2);
+    let mut accounts = crate::empty_storehouse_accounts(rules, 2);
+    accounts.communal[oats] = 200;
+    accounts.pops[0][oats] = 50;
+    multi.buildings[house].stock[oats] = 250;
+    multi.buildings[house].storehouse_accounts = Some(accounts);
+    multi.buildings[house].storage = Some(crate::StorageIdentity {
+        owner_type: "peasant".into(),
+    });
+    let farm = crate::swap_tests::add_building(rules, &mut multi, "farm", 1);
+    let cheese = rules
+        .buildings
+        .iter()
+        .find(|building| building.id == "farm")
+        .unwrap()
+        .methods
+        .iter()
+        .position(|method| method.id == "cheese_making")
+        .unwrap();
+    multi.buildings[farm].method_levels[cheese] = 1;
+    multi.buildings[farm]
+        .level_records
+        .push(crate::tests::level(
+            0,
+            u32::try_from(cheese).unwrap(),
+            None,
+            13,
+        ));
+    crate::swap_tests::own(&mut multi, farm, 0, 2);
+    crate::swap_tests::own(&mut multi, farm, 1, 1);
+    multi.buildings[farm].stock[milk] = 12;
+    multi.buildings[farm].stock[oats] = 300;
+    let date = ck_sim::Date {
+        year: 768,
+        month: 10,
+        day: 1,
+        hour: 0,
+    };
+    let ctx = PlaceFoodContext::new(rules, &multi).expect("context builds");
+    let mut resolved_buildings = multi.buildings.clone();
+    let owners: Vec<Vec<u64>> = (0..resolved_buildings.len())
+        .map(|i| crate::resolve_owner_shares_for(&multi.pops, &mut resolved_buildings, i).unwrap())
+        .collect();
+    let (_, protected) =
+        crate::building_supply_protection(rules, &multi, &multi.prices_milli).unwrap();
+    assert!(
+        owners[farm][0] > 0 && owners[farm][1] > 0,
+        "farm must have genuine co-ownership: {:?}",
+        owners[farm]
+    );
+    assert!(
+        owners[house][0] > 0 && owners[house][1] > 0,
+        "storehouse must have genuine co-ownership: {:?}",
+        owners[house]
+    );
+    assert!(
+        protected[farm][milk] > 0,
+        "cheese_making farm must have nonzero protected food inputs"
+    );
+    for pop_idx in 0..multi.pops.len() {
+        let standalone_held = held_kcal(rules, &multi, pop_idx, &owners).unwrap();
+        let ctx_held = ctx.held_kcal(rules, &multi, pop_idx).unwrap();
+        assert_eq!(ctx_held, standalone_held);
+        let burn = household_burn(rules, &multi, pop_idx).unwrap().total;
+        let standalone_proj = year_projection(rules, &multi, pop_idx, date).unwrap();
+        let ctx_proj = ctx
+            .year_projection_from(rules, &multi, pop_idx, date, (burn, burn), ctx_held)
+            .unwrap();
+        assert_eq!(ctx_proj, standalone_proj);
+    }
 }
 
 fn noon_never_eats_forecast_food() {
@@ -642,6 +765,52 @@ fn feeding_two_people_or_a_build_only_cohort_preserves_balance() {
     assert_eq!(pop.cell_weights, before);
 }
 
+fn meal_records_follow_one_household_through_its_life_and_a_save() {
+    use crate::MealRecord::{self, NobodyHome, NotRecorded, Opening, Recorded};
+    let (rules, moments) = crate::fixtures::household_meal_life();
+    let record = |state: &crate::EconomyState, pop: usize| {
+        let place = &state.places[0];
+        MealRecord::classify(
+            state.last_supper(),
+            place.pops[pop].consumption.last_food_burn,
+            || household_burn(&rules, place, pop).map(|burn| burn.total),
+        )
+    };
+    let expected = [
+        ("opening", false, Opening, None),
+        ("first noon", true, Opening, None),
+        ("first supper", true, Recorded, None),
+        ("formed", true, Recorded, Some(NotRecorded)),
+        ("away", true, NobodyHome, Some(Recorded)),
+        ("back", true, NotRecorded, Some(Recorded)),
+        ("fed again", true, Recorded, Some(Recorded)),
+    ];
+    assert_eq!(moments.len(), expected.len());
+    for (moment, (name, noon, household, newcomer)) in moments.iter().zip(expected) {
+        assert_eq!(moment.name, name);
+        let mut loaded =
+            crate::EconomyState::from_bytes(&moment.state.to_bytes().unwrap()).unwrap();
+        crate::rehydrate_market_prices(&rules, &mut loaded).unwrap();
+        for state in [&moment.state, &loaded] {
+            assert_eq!(state.first_noon_done(), noon, "{name}");
+            assert_eq!(record(state, crate::fixtures::PEASANT), household, "{name}");
+            assert_eq!(
+                (state.places[0].pops.len() == 4).then(|| record(state, 3)),
+                newcomer,
+                "{name}: the newcomer"
+            );
+            // The projection needs somebody at home, not a recorded supper.
+            assert_eq!(
+                year_projection(&rules, &state.places[0], 0, moment.date).is_some(),
+                household != NobodyHome,
+                "{name}"
+            );
+        }
+    }
+    // A burn that cannot be worked out is not proof that nobody is home.
+    assert_eq!(MealRecord::classify(Some(18), 0, || None), NotRecorded);
+}
+
 /// The food ledger (draw, eat, held, history, noon) on whole kcal, kept in one test to stay under the harness table cap.
 #[test]
 fn the_food_ledger_holds_in_whole_kcal() {
@@ -660,6 +829,7 @@ fn the_food_ledger_holds_in_whole_kcal() {
     estate_locks_precede_recipe_protection_in_food_held();
     negative_net_food_is_clamped_and_paid_months_change_the_projection();
     in_and_out_histories_roll_and_restore_together();
+    meal_records_follow_one_household_through_its_life_and_a_save();
     noon_never_eats_forecast_food();
     noon_eats_only_unreserved_personal_food();
     ck459_the_childhood_record_moves_only_on_a_day_the_pop_feeds_children();

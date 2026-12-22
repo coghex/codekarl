@@ -317,6 +317,88 @@ pub(super) struct MonthRecord {
     pub places: Vec<PlaceRecord>,
 }
 
+/// Cached food-for-the-year per-mille values from one closed history month, for month-over-month bar deltas.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FoodYearSnapshot {
+    pub(crate) year: u16,
+    pub(crate) month: u8,
+    pub(crate) places: std::collections::HashMap<String, u64>,
+    pub(crate) pops: std::collections::HashMap<u64, u64>,
+}
+
+impl FoodYearSnapshot {
+    pub(super) fn from_month(record: &MonthRecord) -> Self {
+        let mut places = std::collections::HashMap::with_capacity(record.places.len());
+        let mut pops = std::collections::HashMap::new();
+        for place in &record.places {
+            if let Some(pm) = place.food_year_pm {
+                places.insert(place.id.clone(), pm);
+            }
+            for pop in &place.pops {
+                if let Some(pm) = pop.food_year_pm {
+                    pops.insert(pop.id, pm);
+                }
+            }
+        }
+        Self {
+            year: record.year,
+            month: record.month,
+            places,
+            pops,
+        }
+    }
+}
+
+fn expected_previous_food_year(date: ck_sim::Date) -> Option<(u16, u8)> {
+    let back = if date.day == 1 { 2 } else { 1 };
+    let index = i64::from(date.year) * 12 + i64::from(date.month) - 1 - back;
+    (index >= 12).then(|| {
+        (
+            u16::try_from(index.div_euclid(12)).unwrap_or(0),
+            u8::try_from(index.rem_euclid(12) + 1).unwrap_or(1),
+        )
+    })
+}
+
+fn valid_month_sequence(months: &[MonthRecord]) -> bool {
+    months
+        .iter()
+        .all(|m| (1..=9999).contains(&m.year) && (1..=12).contains(&m.month))
+        && months
+            .windows(2)
+            .all(|pair| (pair[0].year, pair[0].month) < (pair[1].year, pair[1].month))
+}
+
+fn load_recent_food_years(
+    saves: &std::path::Path,
+    index: &Index,
+    months: &[MonthRecord],
+) -> Vec<FoodYearSnapshot> {
+    let mut out = Vec::with_capacity(2);
+    let valid_unfinished = valid_month_sequence(months);
+    let unfinished_slice = if valid_unfinished { months } else { &[] };
+    if unfinished_slice.len() < 2
+        && let Some(&(year, expected_hash)) = index.years.last()
+        && let Some(archived) = read_year(saves, index.campaign, year, &expected_hash)
+        && valid_month_sequence(&archived)
+    {
+        let need = 2 - unfinished_slice.len();
+        let start = archived.len().saturating_sub(need);
+        for month in &archived[start..] {
+            out.push(FoodYearSnapshot::from_month(month));
+        }
+    }
+    let start = unfinished_slice.len().saturating_sub(2);
+    for month in &unfinished_slice[start..] {
+        out.push(FoodYearSnapshot::from_month(month));
+    }
+    if out.len() > 2 {
+        let drop = out.len() - 2;
+        out.drain(..drop);
+    }
+    out
+}
+
 impl MonthRecord {
     pub(super) fn sample(
         rules: &ck_economy::Rules,
@@ -575,6 +657,7 @@ impl PendingYear {
 pub(super) struct Recorder {
     index: Index,
     months: Vec<MonthRecord>,
+    recent_food_years: Vec<FoodYearSnapshot>,
     lock: Option<CampaignLock>,
     saves: std::path::PathBuf,
     pending: Vec<PendingYear>,
@@ -586,6 +669,19 @@ impl Recorder {
     pub(super) fn months(&self) -> &[MonthRecord] {
         &self.months
     }
+
+    /// The closed-month food-for-the-year anchor to compare today's bar against.
+    /// Validates the exact expected calendar month (`back = 2` on day 1 so pausing on the 1st shows
+    /// the completed month's change instead of 0.00; `back = 1` on day 2+), returning `None` across
+    /// missing or discontinuous history.
+    pub(super) fn previous_food_year(&self, date: ck_sim::Date) -> Option<&FoodYearSnapshot> {
+        let wanted = expected_previous_food_year(date)?;
+        self.recent_food_years
+            .iter()
+            .rev()
+            .find(|snap| (snap.year, snap.month) == wanted)
+    }
+
     pub(super) fn new(saves: &std::path::Path, campaign: u64, origin: (u16, u8)) -> Self {
         let lock = CampaignLock::shared(saves, campaign).ok();
         Self {
@@ -596,6 +692,7 @@ impl Recorder {
                 unfinished: Vec::new(),
             },
             months: Vec::new(),
+            recent_food_years: Vec::new(),
             lock,
             saves: saves.to_owned(),
             pending: Vec::new(),
@@ -604,6 +701,12 @@ impl Recorder {
     }
 
     pub(super) fn record(&mut self, month: MonthRecord) {
+        self.recent_food_years
+            .push(FoodYearSnapshot::from_month(&month));
+        if self.recent_food_years.len() > 2 {
+            let drop = self.recent_food_years.len() - 2;
+            self.recent_food_years.drain(..drop);
+        }
         let year = month.year;
         let december = month.month == 12;
         self.months.push(month);
@@ -714,6 +817,141 @@ impl Drop for Recorder {
 #[cfg(test)]
 mod recorder_tests {
     use super::*;
+
+    #[test]
+    fn previous_food_year_tracks_month_close_year_rollover_and_reload() {
+        use std::io::{Seek, SeekFrom};
+        let _quiet = crate::boundary::supervisor::spawn_guard();
+        let dir = crate::testing::Dir::new();
+        let saves = dir.0.join("saves");
+        std::fs::create_dir_all(&saves).unwrap();
+        let sample = |year: u16, month: u8, place_pm: u64, pop_pm: u64| MonthRecord {
+            year,
+            month,
+            places: vec![PlaceRecord {
+                id: "inishmurray".to_owned(),
+                tag: None,
+                people: 10,
+                workers: 6,
+                dependents: 4,
+                food_year_pm: Some(place_pm),
+                births: 0,
+                deaths: 0,
+                goods: Vec::new(),
+                pops: vec![PopRecord {
+                    id: 7,
+                    place: "inishmurray".to_owned(),
+                    kind: "peasant".to_owned(),
+                    culture: "ulaid".to_owned(),
+                    religion: "christianity".to_owned(),
+                    people: 10,
+                    workers: 6,
+                    dependents: 4,
+                    food_year_pm: Some(pop_pm),
+                    births: 0,
+                    deaths: 0,
+                }],
+            }],
+        };
+        let d = |year, month, day, hour| ck_sim::Date {
+            year,
+            month,
+            day,
+            hour,
+        };
+        let mut rec = Recorder::new(&saves, 99, (768, 10));
+        assert_eq!(rec.previous_food_year(d(768, 10, 15, 12)), None);
+
+        // Nov 1 at 12:00 closes Oct 768 (first recorded month): Day 1 13:00 has no earlier close.
+        rec.record(sample(768, 10, 1020, 980));
+        assert_eq!(rec.previous_food_year(d(768, 11, 1, 13)), None);
+        let mid_nov = rec.previous_food_year(d(768, 11, 15, 13)).unwrap();
+        assert_eq!((mid_nov.year, mid_nov.month), (768, 10));
+        assert_eq!(mid_nov.places.get("inishmurray"), Some(&1020));
+        assert_eq!(mid_nov.pops.get(&7), Some(&980));
+
+        // Dec 1 at 12:00 closes Nov 768: Day 1 13:00 compares against Oct 768; Dec 2 compares against Nov 768.
+        rec.record(sample(768, 11, 1140, 1060));
+        let dec1_after = rec.previous_food_year(d(768, 12, 1, 13)).unwrap();
+        assert_eq!((dec1_after.year, dec1_after.month), (768, 10));
+        assert_eq!(dec1_after.places.get("inishmurray"), Some(&1020));
+        let dec2 = rec.previous_food_year(d(768, 12, 2, 13)).unwrap();
+        assert_eq!((dec2.year, dec2.month), (768, 11));
+        assert_eq!(dec2.places.get("inishmurray"), Some(&1140));
+
+        // Jan 1 at 12:00 closes Dec 768 and flushes year 768 to disk (clearing `months`).
+        rec.record(sample(768, 12, 880, 810));
+        assert!(rec.months().is_empty());
+        let jan1_after = rec.previous_food_year(d(769, 1, 1, 13)).unwrap();
+        assert_eq!((jan1_after.year, jan1_after.month), (768, 11));
+        assert_eq!(jan1_after.places.get("inishmurray"), Some(&1140));
+        let jan2 = rec.previous_food_year(d(769, 1, 2, 13)).unwrap();
+        assert_eq!((jan2.year, jan2.month), (768, 12));
+        assert_eq!(jan2.places.get("inishmurray"), Some(&880));
+
+        // Save trailer & reload in January when `unfinished` is empty: restores Dec & Nov from 0768-*.ckhist.
+        let trailer = rec.trailer().expect("trailer encodes");
+        let save_path = saves.join("jan-reload.cksave");
+        std::fs::write(&save_path, &trailer).unwrap();
+        drop(rec);
+        let mut file = std::fs::File::open(&save_path).unwrap();
+        let handoff = Handoff::begin(&mut file, &saves);
+        file.seek(SeekFrom::Start(0)).unwrap();
+        let reloaded = handoff.finish(&mut file, &saves, d(769, 1, 2, 13)).unwrap();
+        let jan1_reloaded = reloaded.previous_food_year(d(769, 1, 1, 13)).unwrap();
+        assert_eq!((jan1_reloaded.year, jan1_reloaded.month), (768, 11));
+        assert_eq!(jan1_reloaded.places.get("inishmurray"), Some(&1140));
+        let jan2_reloaded = reloaded.previous_food_year(d(769, 1, 2, 13)).unwrap();
+        assert_eq!((jan2_reloaded.year, jan2_reloaded.month), (768, 12));
+        assert_eq!(jan2_reloaded.places.get("inishmurray"), Some(&880));
+        assert_eq!(jan2_reloaded.pops.get(&7), Some(&810));
+        drop(reloaded);
+        assert_gapped_and_damaged_food_year(&saves, &save_path, sample);
+    }
+
+    fn assert_gapped_and_damaged_food_year(
+        saves: &std::path::Path,
+        save_path: &std::path::Path,
+        sample: impl Fn(u16, u8, u64, u64) -> MonthRecord,
+    ) {
+        use std::io::{Seek, SeekFrom};
+        let d = |year, month, day, hour| ck_sim::Date {
+            year,
+            month,
+            day,
+            hour,
+        };
+        // History gap (Oct + Dec, missing Nov): Jan 1 expects Nov -> None (never compares against Oct!).
+        let mut gapped = Recorder::new(saves, 100, (768, 10));
+        gapped.record(sample(768, 10, 1000, 900));
+        gapped.record(sample(768, 12, 850, 800));
+        assert_eq!(
+            gapped.previous_food_year(d(769, 1, 1, 13)),
+            None,
+            "missing November must not fall back to October"
+        );
+        assert_eq!(
+            gapped
+                .previous_food_year(d(769, 1, 2, 13))
+                .map(|snap| (snap.year, snap.month)),
+            Some((768, 12))
+        );
+        // Damaged archive on disk: reloading refuses corrupted .ckhist without panicking or using bogus data.
+        let hist_dir = saves.join("history").join(format!("{:016x}", 99_u64));
+        for entry in std::fs::read_dir(&hist_dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension() == Some(std::ffi::OsStr::new("ckhist")) {
+                std::fs::write(&path, b"corrupted").unwrap();
+            }
+        }
+        let mut damaged_file = std::fs::File::open(save_path).unwrap();
+        let damaged_handoff = Handoff::begin(&mut damaged_file, saves);
+        damaged_file.seek(SeekFrom::Start(0)).unwrap();
+        let damaged_reloaded = damaged_handoff
+            .finish(&mut damaged_file, saves, d(769, 1, 2, 13))
+            .unwrap();
+        assert_eq!(damaged_reloaded.previous_food_year(d(769, 1, 2, 13)), None);
+    }
 
     #[test]
     fn changed_trailer_after_prefix_is_a_gap() {
@@ -980,13 +1218,6 @@ mod recorder_tests {
 }
 
 /// Read a listed immutable year only if its bytes match its recorded hash.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "The viewer in the next history slice consumes stored years."
-    )
-)]
 pub(super) fn read_year(
     saves: &std::path::Path,
     campaign: u64,
@@ -1060,9 +1291,11 @@ impl Handoff {
                 && index.campaign == campaign
                 && let Some(months) = decode_year(&index.unfinished)
             {
+                let recent_food_years = load_recent_food_years(saves, &index, &months);
                 return Ok(Recorder {
                     index,
                     months,
+                    recent_food_years,
                     lock: Some(lock),
                     saves: saves.to_owned(),
                     pending: Vec::new(),
@@ -1082,6 +1315,7 @@ impl Handoff {
                     unfinished: Vec::new(),
                 },
                 months: Vec::new(),
+                recent_food_years: Vec::new(),
                 lock: None,
                 saves: saves.to_owned(),
                 pending: Vec::new(),

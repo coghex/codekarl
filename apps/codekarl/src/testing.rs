@@ -4,7 +4,8 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -35,19 +36,32 @@ pub(crate) fn assert_step_succeeds(
     );
 }
 
-/// A scratch directory for scripts, removed on drop.
+/// A scratch directory for scripts: a new, empty folder this process created, removed on drop.
 pub(crate) struct Dir(pub(crate) PathBuf);
 
 impl Dir {
     pub(crate) fn new() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "codekarl-windowed-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::SeqCst)
-        ));
-        fs::create_dir_all(&path).expect("a scratch directory");
-        Self(path)
+        Self::fresh(&std::env::temp_dir(), &NEXT)
+    }
+
+    /// Creates the first folder of this process's names in `parent` that nothing holds yet. A process id comes round again, and an
+    /// earlier process, or a child it lent a folder to, may still own the folder of a name: a taken name is left alone and skipped.
+    fn fresh(parent: &Path, next: &AtomicUsize) -> Self {
+        fs::create_dir_all(parent)
+            .unwrap_or_else(|error| panic!("scratch parent {}: {error}", parent.display()));
+        loop {
+            let path = parent.join(format!(
+                "codekarl-windowed-{}-{}",
+                std::process::id(),
+                next.fetch_add(1, Ordering::SeqCst)
+            ));
+            match fs::create_dir(&path) {
+                Ok(()) => return Self(path),
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                Err(error) => panic!("scratch directory {}: {error}", path.display()),
+            }
+        }
     }
 }
 
@@ -759,5 +773,35 @@ impl HeadlessDriver {
             service,
             readings,
         }
+    }
+}
+
+mod tests {
+    use super::*;
+
+    /// CK-643: a folder an earlier process left under this process's id kept its settings, and a test started from them.
+    #[test]
+    fn a_new_scratch_folder_skips_a_name_that_is_taken_and_leaves_what_is_there() {
+        let parent = Dir::new();
+        let planted = parent
+            .0
+            .join(format!("codekarl-windowed-{}-0", std::process::id()));
+        let settings = planted.join("settings.toml");
+        let bytes = b"[ui]\nplace_names = \"local\"\n";
+        fs::create_dir(&planted).expect("plant the folder");
+        fs::write(&settings, bytes).expect("plant the settings");
+
+        let fresh = Dir::fresh(&parent.0, &AtomicUsize::new(0));
+        let path = fresh.0.clone();
+        assert_ne!(path, planted, "a taken name is not used");
+        assert_eq!(
+            fs::read_dir(&path).expect("the new folder exists").count(),
+            0,
+            "the new folder is empty"
+        );
+        assert_eq!(fs::read(&settings).expect("the planted file"), bytes);
+        drop(fresh);
+        assert!(!path.exists(), "the new folder is removed on drop");
+        assert_eq!(fs::read(&settings).expect("the planted file"), bytes);
     }
 }

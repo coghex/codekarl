@@ -296,3 +296,81 @@ fn a_quickload_then_a_resume_before_the_ui_reads_still_shows_the_risen_world_num
         before
     }));
 }
+
+fn food_month_sample(year: u16, month: u8, pm: u64) -> crate::game::history::MonthRecord {
+    crate::game::history::MonthRecord {
+        year,
+        month,
+        places: vec![crate::game::history::PlaceRecord {
+            id: "fixture".to_owned(),
+            tag: None,
+            people: 10,
+            workers: 6,
+            dependents: 4,
+            food_year_pm: Some(pm),
+            births: 0,
+            deaths: 0,
+            goods: Vec::new(),
+            pops: Vec::new(),
+        }],
+    }
+}
+
+fn food_summary_of(
+    snapshot: &crate::game::slot::SimSnapshot,
+) -> &crate::game::view::PlaceFoodSummaryView {
+    &snapshot
+        .economy
+        .as_ref()
+        .unwrap()
+        .place("fixture")
+        .unwrap()
+        .food_summary
+}
+
+#[test]
+fn history_attachment_advances_revision_and_day_two_midnight_transitions_anchor() {
+    use crate::game::history::Recorder;
+    let _quiet = crate::boundary::supervisor::spawn_guard();
+    let start = Date {
+        year: 768,
+        month: 12,
+        day: 1,
+        hour: 23,
+    };
+    let (views, _) = recording_views();
+    let mut harness =
+        Harness::with_views_starting_at(42, GameTime::from_date(start).unwrap(), views);
+    let mut rec = Recorder::new(&harness.saves, 55, (768, 10));
+    rec.record(food_month_sample(768, 10, 910));
+    rec.record(food_month_sample(768, 11, 1080));
+
+    // Start at Dec 1 23:00 (after Nov 768 closed): attaching history must advance economy_revision
+    // and publish the Oct 768 (back=2) anchor under the new revision rather than mutating rev 1.
+    let rev_before = harness.core.snapshot().economy_revision;
+    harness.core = harness
+        .core
+        .with_history(rec, Box::new(|_, y, m| food_month_sample(y, m, 1150)));
+    let after_attach = harness.core.snapshot();
+    assert_eq!(after_attach.economy_revision, rev_before + 1);
+    let day1 = food_summary_of(&after_attach);
+    assert_eq!(day1.previous_sustainability_pm, Some(910));
+    assert_eq!(day1.previous_month, Some((768, 10)));
+
+    // Stepping 23:00 -> Dec 2 00:00 refreshes economy_revision and switches anchor to Nov 768.
+    harness.core.step_for_tests();
+    let at_day2 = harness.core.snapshot();
+    assert_eq!(
+        at_day2.date,
+        Date {
+            year: 768,
+            month: 12,
+            day: 2,
+            hour: 0
+        }
+    );
+    assert_eq!(at_day2.economy_revision, after_attach.economy_revision + 1);
+    let day2 = food_summary_of(&at_day2);
+    assert_eq!(day2.previous_sustainability_pm, Some(1080));
+    assert_eq!(day2.previous_month, Some((768, 11)));
+}

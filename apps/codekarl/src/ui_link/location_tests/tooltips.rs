@@ -254,11 +254,18 @@ note("card_pigs_source title=" .. content.title .. " part=" .. tostring(part))"#
 #[test]
 fn pop_card_tooltip_dispatch_opens_its_necessities_breakdown() {
     let mut rig = rig(&[
-        r#"time(1, 1); select_place("cards", "Cards"); tabs_by_title.Cards:select("pops", true)
-local text = require("lib.text"); local real_set = text.set
-text.set = function(line, value) real_set(line, value); if capture_tooltips then note("tooltip_text " .. value) end end
+        r#"VIEWS[1].cards.pops[1].food_energy = {needs_recorded = true, meal_recorded = true,
+  necessity_parts_pm = {900, 1000, 700, 1000}, necessity_weights_pm = {500, 100, 150, 250}}
+time(1, 1); select_place("cards", "Cards"); tabs_by_title.Cards:select("pops", true)
+local text = require("lib.text"); local real_set = text.set; local P = require("lib.ui").P
+text.set = function(line, value)
+  real_set(line, value)
+  if capture_tooltips then
+    note("tooltip_text " .. value)
+    note(string.format("tooltip_right %s=%g", value, line.x + line.width * P))
+  end
+end
 capture_tooltips = true
-local P = require("lib.ui").P
 local left, top = card_object.origin_x + card_object.x, card_object.origin_y + card_object.y + card_object.tops[1]
 note(string.format("pop_food_point %g %g", left + 40 * P, top + 36 * P))"#,
     ]);
@@ -272,13 +279,27 @@ note(string.format("pop_food_point %g %g", left + 40 * P, top + 36 * P))"#,
     for _ in 0..22 {
         rig.deliver_fixture_frame_at(1800, 900, 2);
     }
+    let captured = notes(&rig);
     assert!(
-        notes(&rig)
+        captured
             .iter()
             .any(|line| line.starts_with("tooltip_text food")),
-        "the pop card's necessities bar opens its food breakdown: {:?}",
-        notes(&rig)
+        "the pop card's necessities bar opens its food breakdown: {captured:?}"
     );
+    let right_of = |label: &str| {
+        let prefix = format!("tooltip_right {label}=");
+        captured
+            .iter()
+            .rev()
+            .find_map(|line| line.strip_prefix(&prefix))
+            .map(str::to_owned)
+    };
+    let r90 = right_of("90%").expect("90% rendered in met column");
+    let r100 = right_of("100%").expect("100% rendered in met column");
+    assert_eq!(r90, r100, "T2 met column right-aligns 90% and 100%");
+    let r50 = right_of("50%").expect("50% rendered in weight column");
+    let r10 = right_of("10%").expect("10% rendered in weight column");
+    assert_eq!(r50, r10, "T2 weight column right-aligns 50% and 10%");
 }
 
 #[test]
@@ -321,6 +342,7 @@ tip("pop_niceties", pop, 36 + third, 38)
 tip("pop_luxuries", pop, 36 + 2 * third, 38)
 tip("pop_jobs", pop, 30, 49)
 tip("pop_mood", pop, 80, 49)
+tip("pop_food", pop, width - 10, 49)
 
 "#,
     ]);
@@ -335,9 +357,10 @@ tip("pop_mood", pop, 80, 49)
         "pop_needs_word title=needs part=needs",
         "pop_necessities title=necessities part=necessities",
         "pop_niceties title=niceties part=niceties",
-        "pop_luxuries title=needs part=luxuries",
+        "pop_luxuries title=luxuries part=luxuries",
         "pop_jobs employed 96|unemployed 12 part=jobs",
         "pop_mood title=satisfaction part=mood",
+        "pop_food title=food for the year part=food_for_year",
     ] {
         assert!(
             captured.iter().any(|line| line == expected),

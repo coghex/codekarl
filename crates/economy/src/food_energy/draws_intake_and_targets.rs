@@ -510,6 +510,58 @@ pub fn inbound_kcal(rules: &crate::Rules, place: &crate::PlaceState, pop: usize)
     Some(total)
 }
 
+/// Per-place precomputed ownership shares and supply protection, reused across all pops in a place
+/// to avoid redundant O(pops * buildings) recomputation when building read-only food views.
+#[derive(Clone, Debug)]
+pub struct PlaceFoodContext {
+    owners: Vec<Vec<u64>>,
+    protected: Vec<Vec<u64>>,
+}
+
+impl PlaceFoodContext {
+    /// Precomputes building owner shares and protected supplies once for `place`.
+    #[must_use]
+    pub fn new(rules: &crate::Rules, place: &crate::PlaceState) -> Option<Self> {
+        let mut buildings = place.buildings.clone();
+        let mut owners = Vec::with_capacity(buildings.len());
+        for index in 0..buildings.len() {
+            owners.push(crate::resolve_owner_shares_for(&place.pops, &mut buildings, index).ok()?);
+        }
+        let (_, protected) =
+            crate::building_supply_protection(rules, place, &place.prices_milli).ok()?;
+        Some(Self { owners, protected })
+    }
+
+    /// Food held by `pop` using the precomputed ownership shares and supply protection.
+    #[must_use]
+    pub fn held_kcal(
+        &self,
+        rules: &crate::Rules,
+        place: &crate::PlaceState,
+        pop: usize,
+    ) -> Option<u128> {
+        held_kcal_with_protected(rules, place, pop, &self.owners, &self.protected)
+    }
+
+    /// Twelve-month food-for-the-year projection reusing precomputed `(burn, daily_eaten)` and `held`.
+    #[must_use]
+    pub fn year_projection_from(
+        &self,
+        rules: &crate::Rules,
+        place: &crate::PlaceState,
+        pop_index: usize,
+        today: ck_sim::Date,
+        daily_flow: (u64, u64),
+        held: u128,
+    ) -> Option<Vec<(u16, u8, i64)>> {
+        let (burn, daily_eaten) = daily_flow;
+        if burn == 0 {
+            return None;
+        }
+        year_projection_inner(rules, place, pop_index, today, burn, daily_eaten, held)
+    }
+}
+
 /// Project food-for-the-year at the start of each coming month, as the sustainability score in whole millionths.
 /// Uses the previous year's monthly receipts, today's intake and known cargo arrivals.
 #[must_use]
@@ -520,16 +572,32 @@ pub fn year_projection(
     today: ck_sim::Date,
 ) -> Option<Vec<(u16, u8, i64)>> {
     let pop = place.pops.get(pop_index)?;
-    let burn = pop.consumption.last_food_burn;
-    if burn == 0 {
-        return None;
-    }
-    let mut buildings = place.buildings.clone();
-    let mut owners = Vec::with_capacity(buildings.len());
-    for index in 0..buildings.len() {
-        owners.push(crate::resolve_owner_shares_for(&place.pops, &mut buildings, index).ok()?);
-    }
-    let mut held = i128::try_from(held_kcal(rules, place, pop_index, &owners)?).ok()?;
+    let recorded_burn = pop.consumption.last_food_burn;
+    let (burn, daily_eaten) = if recorded_burn > 0 {
+        (recorded_burn, pop.consumption.last_food_eaten)
+    } else {
+        let live_burn = super::household_burn(rules, place, pop_index)?.total;
+        if live_burn == 0 {
+            return None;
+        }
+        (live_burn, live_burn)
+    };
+    let context = PlaceFoodContext::new(rules, place)?;
+    let held = context.held_kcal(rules, place, pop_index)?;
+    year_projection_inner(rules, place, pop_index, today, burn, daily_eaten, held)
+}
+
+fn year_projection_inner(
+    rules: &crate::Rules,
+    place: &crate::PlaceState,
+    pop_index: usize,
+    today: ck_sim::Date,
+    burn: u64,
+    daily_eaten: u64,
+    held_u128: u128,
+) -> Option<Vec<(u16, u8, i64)>> {
+    let pop = place.pops.get(pop_index)?;
+    let mut held = i128::try_from(held_u128).ok()?;
     let mut cargo = [0_i128; 12];
     let now = ck_sim::GameTime::from_date(today).ok()?.hours();
     for trip in &place.trade.expeditions {
@@ -589,9 +657,7 @@ pub fn year_projection(
         held = held
             .checked_add(receipt)?
             .checked_add(cargo[offset])?
-            .checked_sub(
-                i128::from(pop.consumption.last_food_eaten).checked_mul(i128::from(days))?,
-            )?
+            .checked_sub(i128::from(daily_eaten).checked_mul(i128::from(days))?)?
             .max(0);
         cargo_remaining = (cargo_remaining - cargo[offset]).max(0);
         if month == 12 {
@@ -634,6 +700,17 @@ pub(crate) fn held_kcal_at_prices(
     owners: &[Vec<u64>],
     prices: &[u64],
 ) -> Option<u128> {
+    let (_, protected) = crate::building_supply_protection(rules, place, prices).ok()?;
+    held_kcal_with_protected(rules, place, pop, owners, &protected)
+}
+
+fn held_kcal_with_protected(
+    rules: &crate::Rules,
+    place: &crate::PlaceState,
+    pop: usize,
+    owners: &[Vec<u64>],
+    protected: &[Vec<u64>],
+) -> Option<u128> {
     let person = place.pops.get(pop)?;
     if person.stock.len() != rules.goods.len()
         || (!person.consumption.pantry_kcal.is_empty()
@@ -657,7 +734,6 @@ pub(crate) fn held_kcal_at_prices(
                 .unwrap_or(0),
         ))?;
     }
-    let (_, protected) = crate::building_supply_protection(rules, place, prices).ok()?;
     for (building_index, (building, shares)) in place.buildings.iter().zip(owners).enumerate() {
         if shares.len() != place.pops.len() || building.stock.len() != rules.goods.len() {
             return None;

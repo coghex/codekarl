@@ -611,19 +611,29 @@ fn every_number_has_the_location_panels_tooltip_for_the_exact_slot_and_the_revis
         .map(|tip| (tip.0.as_str(), tip.4.as_str()))
         .collect();
     // The second pop of Ailech at revision 1: workers 12, dependents 20, births 2 and deaths 3; its food from the oats it holds.
+    assert_eq!(words.len(), 3);
     assert_eq!(
-        words,
-        [
-            ("workers", "workers 12 / dependents 20 / births 2, deaths 3"),
-            (
-                "dependents",
-                "workers 12 / dependents 20 / births 2, deaths 3"
-            ),
-            (
-                "food_for_year",
-                "food for the year / Food balance is not available yet."
-            ),
-        ]
+        words[0],
+        ("workers", "workers 12 / dependents 20 / births 2, deaths 3")
+    );
+    assert_eq!(
+        words[1],
+        (
+            "dependents",
+            "workers 12 / dependents 20 / births 2, deaths 3"
+        )
+    );
+    assert_eq!(words[2].0, "food_for_year");
+    assert!(
+        words[2]
+            .1
+            .starts_with("food for the year / No food coverage recorded yet. / 2.0 |")
+            && words[2].1.contains("1.0 |")
+            && words[2]
+                .1
+                .ends_with("Each column is the start of the coming month; - marks one year."),
+        "unexpected food_for_year tooltip: {}",
+        words[2].1
     );
     let identity = tips(&rig, 1);
     let parts: Vec<&str> = identity.iter().map(|tip| tip.0.as_str()).collect();
@@ -642,13 +652,11 @@ fn every_number_has_the_location_panels_tooltip_for_the_exact_slot_and_the_revis
         .skip(3)
         .map(|tip| tip.4.clone())
         .collect();
+    assert_eq!(again.len(), 3, "the tab's revision, not the pinned 99");
+    assert_eq!(again[0], "workers 12 / dependents 20 / births 2, deaths 3");
+    assert_eq!(again[1], "workers 12 / dependents 20 / births 2, deaths 3");
     assert_eq!(
-        again,
-        [
-            "workers 12 / dependents 20 / births 2, deaths 3",
-            "workers 12 / dependents 20 / births 2, deaths 3",
-            "food for the year / Food balance is not available yet."
-        ],
+        again[2], words[2].1,
         "the tab's revision, not the pinned 99"
     );
 }

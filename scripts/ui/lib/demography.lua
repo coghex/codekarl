@@ -2,6 +2,7 @@
 local draw = require('lib.draw')
 local theme = require('lib.theme')
 local relations = require('lib.character_relations')
+local food_display = require('lib.food')
 local ui = {}
 
 local function sum(month)
@@ -108,13 +109,70 @@ function ui.health(pop, width, kit)
     local f = pop.food_energy or {}
     local eaten, burn = f.eaten_kcal or 0, f.burn_kcal or 0
     draw.text(result, group, 0, y + 13, 'eating', theme.colour('term'), 'small')
-    bar(result, group, 65, y + 17, width - 65, eaten, math.max(1, 2 * burn))
-    draw.rect(result, group, 65 + (width - 65) // 2, y + 15, 1, 7, theme.colour('text'))
-    local food_tip = {'eaten ' .. eaten .. ' kcal; burned ' .. burn .. ' kcal', 'protein ' .. ((f.protein_pm or 0) // 10) .. '% of energy'}
-    local names = {'vitamin C', 'vitamin A', 'iron', 'iodine', 'vitamin D and calcium'}
-    for index, value in ipairs(f.nutrients_pm or {}) do food_tip[#food_tip + 1] = names[index] .. ': ' .. (value // 10) .. '%' end
-    for _, good in ipairs(pop.food or {}) do food_tip[#food_tip + 1] = good.good:gsub('_', ' ') .. ': ' .. good.units .. ' ' .. good.unit end
-    food_tip[#food_tip + 1] = 'Shortages can increase illness, work and childbirth risks.'
+    local eating_w = width - 65
+    draw.rect(result, group, 65, y + 17, eating_w, 3, theme.colour('track'))
+    draw.rect(result, group, 65, y + 17, food_display.eating_bar_fill(eaten, burn, eating_w, f.meal_recorded), 3, theme.colour('number'))
+    draw.rect(result, group, 65 + eating_w // 2, y + 15, 1, 7, theme.colour('text'))
+    local food_tip = {}
+    if f.meal_recorded == false then
+      local reason = f.no_meal_reason or 'opening'
+      local detail = reason == 'nobody_home' and 'nobody at home to feed'
+        or (reason == 'not_recorded' and 'none recorded at the last supper' or 'no meal yet')
+      if reason ~= 'nobody_home' and burn > 0 then detail = detail .. '; daily need ' .. food_display.format_int(burn) .. ' kcal' end
+      food_tip[#food_tip + 1] = {'Last meal: ', {text = detail, colour = theme.colour('dim')}}
+      -- The saved protein share is an earlier meal's.
+      food_tip[#food_tip + 1] = {
+        {text = 'protein: ', colour = theme.colour('term')},
+        {text = reason == 'opening' and '— (no meal yet)' or '—', colour = theme.colour('dim')},
+      }
+    else
+      if burn > 0 then
+        local pct, pcol = food_display.meal_readout(eaten, burn)
+        food_tip[#food_tip + 1] = {
+          'Last meal: ',
+          {text = food_display.format_int(eaten) .. ' / ' .. food_display.format_int(burn) .. ' kcal (' .. pct .. ')', colour = theme.colour(pcol)},
+        }
+      else
+        food_tip[#food_tip + 1] = {
+          'Last meal: ',
+          {text = food_display.format_int(eaten) .. ' / 0 kcal', colour = theme.colour('dim')},
+        }
+      end
+      food_tip[#food_tip + 1] = {
+        {text = 'protein: ', colour = theme.colour('term')},
+        {text = ((f.protein_pm or 0) // 10) .. '%', colour = theme.colour('number')},
+        {text = ' of energy', colour = theme.colour('dim')},
+      }
+    end
+    local names = {'vitamin C', 'vitamin A', 'iron', 'iodine', 'vitamin D & calcium'}
+    local effects = {
+      'scurvy & infection deaths',
+      'death from infection',
+      'anaemia (work & birth)',
+      'stillbirth & disability',
+      'rickets & infection deaths',
+    }
+    local limits = f.nutrient_thresholds_pm or {300, 400, 500, 500, 400}
+    for index, value in ipairs(f.nutrients_pm or {}) do
+      if names[index] ~= nil then
+        local limit = limits[index] or 400
+        local pct_s = (value // 10) .. '%'
+        if value < limit then
+          food_tip[#food_tip + 1] = {
+            {text = names[index] .. ': ', colour = theme.colour('term')},
+            {text = pct_s .. ' — ' .. effects[index], colour = theme.colour('over_limit')},
+          }
+        else
+          food_tip[#food_tip + 1] = {
+            {text = names[index] .. ': ', colour = theme.colour('term')},
+            {text = pct_s, colour = theme.colour('number')},
+          }
+        end
+      end
+    end
+    for _, good in ipairs(pop.food or {}) do
+      food_tip[#food_tip + 1] = {{text = good.good:gsub('_', ' ') .. ': ' .. good.units .. ' ' .. good.unit, colour = theme.colour('dim')}}
+    end
     hits[#hits + 1] = {x = 0, y = 13, width = width, height = 11, content = food_tip}
     local weighted, people, tip = 0, 0, {}
     for _, stage in ipairs(stages) do
@@ -197,8 +255,9 @@ function ui.health(pop, width, kit)
   for index, value in ipairs(f.nutrients_pm or {}) do
     if value < thresholds[index] then condition(nutrient_names[index] .. ' shortage: ' .. (value // 10) .. '%', 'over_limit') end
   end
-  if type(f.sustainability_pm) == 'number' and f.sustainability_pm < t[1] then condition('rationing', f.sustainability_pm < t[2] and 'over_limit' or 'lock') end
-  if (f.burn_kcal or 0) > 0 and (f.eaten_kcal or 0) * 1000 > f.burn_kcal * t[3] then condition('gorging', 'number') end
+  -- Rationing is what a supper did. An estimate made before one is not evidence of it (CK-641).
+  if f.meal_recorded ~= false and type(f.sustainability_pm) == 'number' and f.sustainability_pm < t[1] then condition('rationing', f.sustainability_pm < t[2] and 'over_limit' or 'lock') end
+  if food_display.is_gorging(f) then condition('gorging', 'number') end
   if type(f.cold_pm) == 'number' and f.cold_pm > t[5] then condition('cold exposure', f.cold_pm > t[6] and 'over_limit' or 'lock') end
   if type(f.adult_weight_pm) == 'number' and f.adult_weight_pm < t[7] then condition('thin', 'over_limit') end
   local body = d.body or {}
@@ -217,7 +276,6 @@ function ui.health(pop, width, kit)
   end)
   return items
 end
-local food_display = require("lib.food")
 
 function ui.goods(pop, width, kit)
   local d, food = pop.demography or {}, pop.food_energy or {}
@@ -225,13 +283,34 @@ function ui.goods(pop, width, kit)
   return relations.item_of(kit, 68, function(result, group, y, _, hits)
     kit.heading(result, group, 0, y, width, 'food and stores')
     draw.text(result, group, 0, y + 12, 'food for the year', theme.colour('term'), 'small')
-    local score = food.sustainability_pm
-    if type(score) == 'number' then
-      local t = food.status_thresholds_pm or {900, 600}
-      local colour = score < t[2] and 'over_limit' or (score < t[1] and 'lock' or 'number')
-      local start = math.min(width - 1, 100)
-      bar(result, group, start, y + 16, width - start, score, 2000, colour)
-      draw.rect(result, group, start + (width - start) // 2, y + 14, 1, 7, theme.colour('text'))
+    local score = type(food.sustainability_pm) == 'number' and food.sustainability_pm or nil
+    local prev = type(food.previous_sustainability_pm) == 'number' and food.previous_sustainability_pm or nil
+    local main_text, delta_text, delta_text_colour = food_display.readout(score, prev)
+    local label_end = draw.width('food for the year', 'small')
+    local main_w = draw.width(main_text, 'small')
+    local delta_w_text = delta_text and draw.width(delta_text, 'small') or 0
+    local start = label_end + 4
+    local show_delta = delta_text ~= nil and (width - start - main_w - 3 - delta_w_text - 4) >= 16
+    local readout_w = show_delta and (main_w + 3 + delta_w_text) or main_w
+    local bar_w = width - start - readout_w - 4
+    local fill_colour = food_display.status_colour(score, food.status_thresholds_pm)
+    if bar_w >= 3 then
+      local base_w, delta_x, delta_w, delta_bar_colour = food_display.delta_segments(score, prev, bar_w)
+      draw.rect(result, group, start, y + 16, bar_w, 3, theme.colour('track'))
+      if base_w > 0 then draw.rect(result, group, start, y + 16, base_w, 3, theme.colour(fill_colour)) end
+      if delta_w > 0 and delta_bar_colour ~= nil then
+        draw.rect(result, group, start + delta_x, y + 16, delta_w, 3, theme.colour(delta_bar_colour))
+      end
+      draw.rect(result, group, start + bar_w // 2, y + 14, 1, 7, theme.colour('text'))
+    end
+    if show_delta then
+      draw.text(result, group, width - delta_w_text - 3 - main_w, y + 12,
+        {{text = main_text, colour = theme.colour('text')}}, theme.colour('text'), 'small')
+      draw.text(result, group, width - delta_w_text, y + 12,
+        {{text = delta_text, colour = theme.colour(delta_text_colour)}}, theme.colour(delta_text_colour), 'small')
+    else
+      local main_col = theme.colour(score and 'text' or 'dim')
+      draw.text(result, group, width - main_w, y + 12, {{text = main_text, colour = main_col}}, main_col, 'small')
     end
     hits[#hits + 1] = {x = 0, y = 12, width = width, height = 11, content = food_display.year_tooltip(food)}
     for index, row in ipairs(rows) do

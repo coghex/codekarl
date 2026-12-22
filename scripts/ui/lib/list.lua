@@ -107,7 +107,22 @@ local function checked_items(who, items)
         if bar.mode == "progress" and (bar.value == nil or bar.value < 0) then
           error(who .. ": item " .. index .. " progress bar needs a value from 0 to 1", 3)
         end
-        checked.bar = {x = bar.x, width = bar.width, value = bar.value, mode = bar.mode, colour = bar.colour, tick = bar.tick}
+        if bar.mode == "year" then
+          if bar.base_width ~= nil and (not finite(bar.base_width) or bar.base_width < 0
+            or bar.base_width > bar.width or bar.base_width ~= math.floor(bar.base_width)) then
+            error(who .. ": item " .. index .. " year bar base_width must be a whole integer in 0..width", 3)
+          end
+          if bar.delta_width ~= nil then
+            if not finite(bar.delta_width) or bar.delta_width < 0 or bar.delta_width ~= math.floor(bar.delta_width)
+              or not finite(bar.delta_x) or bar.delta_x < 0 or bar.delta_x > bar.width or bar.delta_x ~= math.floor(bar.delta_x)
+              or bar.delta_width > bar.width - bar.delta_x
+              or (bar.delta_width > 0 and type(bar.delta_colour) ~= "string") then
+              error(who .. ": item " .. index .. " year bar delta must fit inside 0..width with a colour", 3)
+            end
+          end
+        end
+        checked.bar = {x = bar.x, width = bar.width, value = bar.value, mode = bar.mode, colour = bar.colour, tick = bar.tick,
+          base_width = bar.base_width, delta_x = bar.delta_x, delta_width = bar.delta_width, delta_colour = bar.delta_colour}
       end
       if item.stripe ~= nil and type(item.stripe) ~= "string" then
         error(who .. ": item " .. index .. " stripe must be a colour string", 3)
@@ -167,11 +182,12 @@ local function checked_items(who, items)
           or (cell.align ~= "left" and cell.align ~= "right")
           or (cell.colour ~= nil and type(cell.colour) ~= "string")
           or (cell.over_limit ~= nil and type(cell.over_limit) ~= "boolean")
-          or (cell.identity ~= nil and type(cell.identity) ~= "boolean") then
+          or (cell.identity ~= nil and type(cell.identity) ~= "boolean")
+          or (cell.plain ~= nil and type(cell.plain) ~= "boolean") then
           error(who .. ": item " .. index .. " cell " .. cell_index .. " needs text, finite x, left/right align, and optional colour", 3)
         end
         checked.cells[cell_index] = {text = cell.text, x = cell.x, align = cell.align,
-          colour = cell.colour, over_limit = cell.over_limit, font = cell.font, identity = cell.identity}
+          colour = cell.colour, over_limit = cell.over_limit, font = cell.font, identity = cell.identity, plain = cell.plain}
       end
       copy[index] = checked
     else
@@ -344,6 +360,7 @@ local function destroy_bar(row_view)
   render.destroy_quad(bar.track)
   if bar.tick ~= nil then render.destroy_quad(bar.tick) end
   if bar.fill ~= nil then render.destroy_quad(bar.fill) end
+  if bar.delta ~= nil then render.destroy_quad(bar.delta) end
   row_view.bar = nil
 end
 
@@ -408,6 +425,54 @@ local function set_bar(self, row_view, row_index, spec)
     end
     return
   end
+  if spec.mode == "year" then
+    local base_w = spec.base_width
+    if base_w == nil then
+      base_w = (spec.value ~= nil and spec.value ~= 0)
+        and math.min(spec.width, math.floor(math.abs(spec.value) * spec.width + 0.5)) or 0
+    end
+    local delta_w = spec.delta_width or 0
+    local delta_x = spec.delta_x or 0
+    local created = false
+    if base_w == 0 then
+      if bar.fill ~= nil then render.destroy_quad(bar.fill); bar.fill = nil end
+    else
+      local colour = spec.colour or theme.colour("text")
+      if bar.fill == nil then
+        bar.fill = render.create_quad{texture = ui.texture("ui/theme/white.png"), x = left, y = top + 5 * P,
+          width = base_w * P, height = 3 * P, group = self.rows_group, tint = colour}
+        created = true
+      else
+        render.set_rect(bar.fill, left, top + 5 * P, base_w * P, 3 * P)
+        render.set_tint(bar.fill, colour)
+      end
+    end
+    if delta_w == 0 then
+      if bar.delta ~= nil then render.destroy_quad(bar.delta); bar.delta = nil end
+    else
+      local dx = left + delta_x * P
+      if bar.delta == nil then
+        bar.delta = render.create_quad{texture = ui.texture("ui/theme/white.png"), x = dx, y = top + 5 * P,
+          width = delta_w * P, height = 3 * P, group = self.rows_group, tint = spec.delta_colour}
+        created = true
+      else
+        render.set_rect(bar.delta, dx, top + 5 * P, delta_w * P, 3 * P)
+        render.set_tint(bar.delta, spec.delta_colour)
+      end
+    end
+    if bar.tick ~= nil then
+      if created then
+        render.destroy_quad(bar.tick)
+        bar.tick = render.create_quad{texture = ui.texture("ui/theme/white.png"), x = center, y = top + 4 * P,
+          width = P, height = 5 * P, group = self.rows_group, tint = theme.colour("text")}
+      else
+        render.set_rect(bar.tick, center, top + 4 * P, P, 5 * P)
+        render.set_tint(bar.tick, theme.colour("text"))
+      end
+    end
+    return
+  end
+  if bar.delta ~= nil then render.destroy_quad(bar.delta); bar.delta = nil end
   if bar.tick ~= nil then render.set_rect(bar.tick, center, top + 4 * P, P, 5 * P) end
 
   local n = 0
@@ -651,7 +716,7 @@ local function set_cell(self, row_view, row_index, index, cell)
     if cell.identity and cell.colour ~= nil then colour = theme.row_ink(cell.colour, fill, ink)
     else colour = ink end
   end
-  if self.numbers or cell.over_limit then
+  if not cell.plain and (self.numbers or cell.over_limit) then
     local number_colour = cell.over_limit and (highlighted and self.colours.highlight_over_limit or theme.colour("over_limit"))
       or highlighted and self.colours.highlight_number or theme.colour("number")
     text.set_segments(line, text.colour_numbers(cell.text, colour, number_colour))

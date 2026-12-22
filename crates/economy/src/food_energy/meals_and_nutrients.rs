@@ -250,7 +250,7 @@ fn feed_at_prices(
         .checked_add(i128::try_from(inbound).ok()?)?;
     let available =
         u128::try_from(i128::try_from(held).ok()?.checked_add(expected)?.max(0)).ok()?;
-    let sustained = sustainability(&rules.food_energy, burn, available)?;
+    let sustained = sustainability(&rules.food_energy, u128::from(burn), available)?;
     let requested = requested_intake(&rules.food_energy, burn, available)?;
     let target = u128::from(burn).checked_mul(u128::from(rules.food_energy.target_min_days))?;
     draw_kcal_in_place(

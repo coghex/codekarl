@@ -1489,3 +1489,7 @@ B … U+2026 advance=6 top=6
   #.#.#
 C … U+2026 advance=6 top=5
   #.#.#
+B — U+2014 advance=5 top=4
+  ####
+C — U+2014 advance=4 top=3
+  ###

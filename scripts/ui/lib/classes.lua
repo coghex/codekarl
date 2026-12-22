@@ -365,7 +365,8 @@ end)
 tooltip.define("place_food", function(args)
   local place = place_view(args.place)
   if place == nil then return nil end
-  return require("lib.food").year_tooltip({sustainability_pm = place.sustainability_pm, year = place.food_year, status_thresholds_pm = place.food_status_thresholds_pm})
+  local food = require("lib.food")
+  return food.year_tooltip(food.place_data(place))
 end)
 
 tooltip.define("housing", function(args)

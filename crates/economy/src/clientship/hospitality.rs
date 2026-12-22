@@ -309,7 +309,8 @@ pub(crate) fn feed_hospitality_lord(
         .checked_add(i128::try_from(inbound).ok()?)?;
     let available =
         u128::try_from(i128::try_from(held).ok()?.checked_add(expected)?.max(0)).ok()?;
-    let sustainability = food_energy::sustainability(&rules.food_energy, burn, available)?;
+    let sustainability =
+        food_energy::sustainability(&rules.food_energy, u128::from(burn), available)?;
     let requested = food_energy::requested_intake(&rules.food_energy, burn, available)?;
     let total_whole = u128::from(requested);
 
