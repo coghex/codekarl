@@ -1,6 +1,8 @@
 //! The game the simulation benchmark runs (CK-647): the ordinary core over a new game, ticked by the hour with no clock, window,
 //! gameplay script or history recorder. What it costs is the caller's to measure; nothing here reads a counter.
 
+mod copies;
+
 use std::{
     collections::BTreeMap,
     path::Path,
@@ -70,18 +72,25 @@ fn refusal(start: Date, hours: u64, places: usize, looks: bool, network: bool) -
 }
 
 impl Game {
-    /// A new game of `scenario`, whose files all lie under `scratch`, for a run of `hours`.
+    /// A new game of `scenario`, whose files all lie under `scratch`, for a run of `hours`. With `copies`, the game is first checked to be
+    /// that many separate copies of Ireland.
     ///
     /// # Errors
     /// Whatever stops an ordinary new game, or the reason this one is not measured.
     pub(crate) fn prepare(
         scenario: &Path,
         seed: u64,
+        copies: Option<u32>,
         hours: u64,
         scratch: &Path,
         phases: Phases,
     ) -> Result<Self, String> {
-        Self::over(new_game(scenario, seed, scratch, &phases)?, hours, phases)
+        let prepared = new_game(scenario, seed, scratch, &phases)?;
+        if let Some(copies) = copies {
+            let inputs = SchedulerInputs::new(&prepared);
+            copies::check(&prepared, &inputs, copies, copies::IRELAND_PLACES)?;
+        }
+        Self::over(prepared, hours, phases)
     }
 
     /// The game over `prepared`, with the expedition layer shown.
