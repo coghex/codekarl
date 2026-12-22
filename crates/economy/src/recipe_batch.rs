@@ -1,7 +1,7 @@
 //! Exact pooled batch limits and rounded input commitments.
 
+use ck_sim::exact_ratio::ExactRatio;
 use num_bigint::BigInt;
-use num_rational::BigRational;
 
 use crate::{DataError, Rules, fuel, missing_data, recipe, supply};
 
@@ -11,16 +11,16 @@ pub struct Requirement {
     /// Good or class and its method-specific qualities.
     pub input: supply::Input,
     /// Quantity of this input per batch.
-    pub per_batch: BigRational,
+    pub per_batch: ExactRatio,
 }
 
 /// A pooled batch decision, before output attribution to level records.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
     /// Exact number of batches made.
-    pub batches: BigRational,
+    pub batches: ExactRatio,
     /// Exact physical quantity from each good, by input and good.
-    pub physical: Vec<Vec<BigRational>>,
+    pub physical: Vec<Vec<ExactRatio>>,
     /// Pooled physical debit rounded up once per good, in milli-units.
     pub debit_milli: Vec<u64>,
 }
@@ -31,7 +31,7 @@ pub struct RecipePlan {
     /// Batch and input commitments.
     pub inputs: Plan,
     /// Exact output amounts in physical good units.
-    pub outputs: std::collections::BTreeMap<String, BigRational>,
+    pub outputs: std::collections::BTreeMap<String, ExactRatio>,
 }
 
 /// Convert authored stock inputs to exact normalized requirements.
@@ -50,7 +50,7 @@ pub fn requirements(
         if numerator == 0 || denominator == 0 {
             return Err(missing_data("recipe.batch".into(), "invalid coefficient"));
         }
-        let quantity = BigRational::new(numerator.into(), denominator.into());
+        let quantity = ExactRatio::from_signed(i128::from(numerator), i128::from(denominator));
         match input {
             crate::RecipeInput::Good(id) => {
                 let good = rules
@@ -98,7 +98,7 @@ pub fn plan_recipe(
     method: &crate::Method,
     recipe: &crate::Recipe,
     available_milli: &[u64],
-    work_days: &BigRational,
+    work_days: &ExactRatio,
 ) -> Result<RecipePlan, DataError> {
     use std::collections::BTreeMap;
     let requirements = requirements(rules, method, recipe)?;
@@ -107,11 +107,11 @@ pub fn plan_recipe(
     }
     let max_batches = work_days * BigInt::from(1000) / BigInt::from(recipe.work_milli);
     let inputs = plan(rules, prices, available_milli, &requirements, &max_batches)?;
-    let mut outputs = BTreeMap::<String, BigRational>::new();
+    let mut outputs = BTreeMap::<String, ExactRatio>::new();
     for (id, amount) in &recipe.outputs_milli {
         outputs.insert(
             id.clone(),
-            &inputs.batches * BigRational::new((*amount).into(), 1000.into()),
+            &inputs.batches * ExactRatio::from_signed(i128::from(*amount), 1000),
         );
     }
     for product in &recipe.physical_byproducts {
@@ -124,11 +124,11 @@ pub fn plan_recipe(
         let physical = requirements.iter().zip(&inputs.physical)
             .filter(|(requirement, _)| matches!(&requirement.input, supply::Input::Class { id, .. } if id == &product.input_class))
             .flat_map(|(_, amounts)| amounts.iter())
-            .fold(BigRational::from_integer(0.into()), |sum, amount| sum + amount);
+            .fold(ExactRatio::ZERO, |sum, amount| sum + amount);
         let made = physical
-            * BigRational::new(
-                product.quantity.numerator.into(),
-                product.quantity.denominator.into(),
+            * ExactRatio::from_signed(
+                i128::from(product.quantity.numerator),
+                i128::from(product.quantity.denominator),
             );
         *outputs.entry(product.output_good.clone()).or_default() += made;
     }
@@ -139,19 +139,23 @@ fn members(
     rules: &Rules,
     prices: &[u64],
     input: &supply::Input,
-) -> Result<Vec<(usize, BigRational)>, DataError> {
+) -> Result<Vec<(usize, ExactRatio)>, DataError> {
     match input {
         supply::Input::Good(index) if *index < rules.goods.len() => {
-            Ok(vec![(*index, BigRational::from_integer(1.into()))])
+            Ok(vec![(*index, ExactRatio::ONE)])
         }
         supply::Input::Good(_) => Err(missing_data("recipe.batch".into(), "unknown good")),
+        supply::Input::BuildingClass(_) => Err(missing_data(
+            "recipe.batch".into(),
+            "building class is not a recipe input",
+        )),
         supply::Input::Class { id, quality } => {
             let order = fuel::class_ranking(rules, prices, id, quality, false)?;
             Ok(order
                 .into_iter()
                 .map(|index| {
                     let good = &rules.goods[index];
-                    let effective = BigRational::new(
+                    let effective = ExactRatio::new(
                         BigInt::from(good.category_supplied(id, 1))
                             * BigInt::from(quality.get(&good.id).copied().unwrap_or(1000)),
                         1_000_000.into(),
@@ -163,8 +167,9 @@ fn members(
     }
 }
 
-/// Limit batches by work and up to two input requirements, then commit each
-/// good's pooled debit once, rounded up to a milli-unit.
+/// Limit batches by work and input requirements, then commit each good's pooled
+/// debit once, rounded up to a milli-unit. Two inputs may overlap; larger sets
+/// must have disjoint goods.
 ///
 /// `available_milli` includes the input pantry and whole goods available for
 /// opening. Class members draw by effective price.
@@ -182,13 +187,12 @@ pub fn plan(
     prices: &[u64],
     available_milli: &[u64],
     inputs: &[Requirement],
-    work_limit: &BigRational,
+    work_limit: &ExactRatio,
 ) -> Result<Plan, DataError> {
-    let zero = BigRational::from_integer(0.into());
+    let zero = ExactRatio::ZERO;
     if prices.len() != rules.goods.len()
         || available_milli.len() != rules.goods.len()
         || inputs.is_empty()
-        || inputs.len() > 2
         || work_limit < &zero
         || inputs.iter().any(|item| item.per_batch <= zero)
     {
@@ -199,12 +203,26 @@ pub fn plan(
     }
     let stock: Vec<_> = available_milli
         .iter()
-        .map(|&milli| BigRational::new(milli.into(), 1000.into()))
+        .map(|&milli| ExactRatio::from_signed(i128::from(milli), 1000))
         .collect();
     let sources = inputs
         .iter()
         .map(|input| members(rules, prices, &input.input))
         .collect::<Result<Vec<_>, _>>()?;
+    if sources.len() > 2
+        && sources.iter().enumerate().any(|(index, source)| {
+            sources[index + 1..].iter().any(|other| {
+                source
+                    .iter()
+                    .any(|(good, _)| other.iter().any(|(candidate, _)| good == candidate))
+            })
+        })
+    {
+        return Err(missing_data(
+            "recipe.batch".into(),
+            "three or more inputs share a good",
+        ));
+    }
     let capacities: Vec<_> = sources
         .iter()
         .map(|source| {
@@ -255,6 +273,12 @@ pub fn plan(
     for (input, source) in inputs.iter().zip(&sources) {
         let need = &limit * &input.per_batch;
         let drawn = match &input.input {
+            supply::Input::BuildingClass(_) => {
+                return Err(missing_data(
+                    "recipe.batch".into(),
+                    "building class is not a recipe input",
+                ));
+            }
             supply::Input::Class { id, quality } => {
                 recipe::draw_class(rules, prices, &mut remaining, id, quality, &need)?
             }
@@ -304,10 +328,10 @@ mod tests {
     use std::collections::BTreeMap;
     use std::path::Path;
 
-    fn q(n: i64, d: i64) -> BigRational {
-        BigRational::new(n.into(), d.into())
+    fn q(n: i64, d: i64) -> ExactRatio {
+        ExactRatio::from_signed(i128::from(n), i128::from(d))
     }
-    fn class(id: &str, amount: BigRational, quality: BTreeMap<String, u64>) -> Requirement {
+    fn class(id: &str, amount: ExactRatio, quality: BTreeMap<String, u64>) -> Requirement {
         Requirement {
             input: supply::Input::Class {
                 id: id.into(),
@@ -323,6 +347,61 @@ mod tests {
         .unwrap();
         let prices = rules.goods.iter().map(|good| good.base_price).collect();
         (rules, prices)
+    }
+
+    #[test]
+    fn ck518_monthly_curer_prices_three_disjoint_inputs() {
+        let (rules, prices) = fixture();
+        let method = rules
+            .buildings
+            .iter()
+            .find(|b| b.id == "farm")
+            .unwrap()
+            .methods
+            .iter()
+            .find(|m| m.id == "fish_curing")
+            .unwrap();
+        let fish = crate::fixtures::good(&rules, "white_fish");
+        let salt = crate::fixtures::good(&rules, "sea_salt");
+        let wood = crate::fixtures::good(&rules, "hardwood");
+        let mut stock = vec![0; rules.goods.len()];
+        stock[fish] = 3000;
+        stock[salt] = 250;
+        stock[wood] = 100_000;
+        let whole = plan_recipe(
+            &rules,
+            &prices,
+            method,
+            &method.recipes[0],
+            &stock,
+            &q(30, 1000),
+        )
+        .unwrap();
+        assert_eq!(whole.outputs["cured_fish"], q(1, 1));
+        assert_eq!(whole.inputs.physical[0][fish], q(100, 37));
+        assert_eq!(
+            (
+                whole.inputs.debit_milli[fish],
+                whole.inputs.debit_milli[salt]
+            ),
+            (2703, 250)
+        );
+        stock[salt] = 125;
+        let half = plan_recipe(
+            &rules,
+            &prices,
+            method,
+            &method.recipes[0],
+            &stock,
+            &q(30, 1000),
+        )
+        .unwrap();
+        assert_eq!(half.outputs["cured_fish"], q(1, 2));
+        assert_eq!(half.inputs.physical[0][fish], q(50, 37));
+        assert_eq!(
+            (half.inputs.debit_milli[fish], half.inputs.debit_milli[salt]),
+            (1352, 125)
+        );
     }
 
     #[test]
@@ -538,12 +617,15 @@ mod tests {
 
     #[test]
     fn overlapping_classes_share_the_same_physical_stock() {
-        let (rules, prices) = fixture();
+        let (mut rules, prices) = fixture();
         let wood = rules
             .goods
             .iter()
             .position(|good| good.id == "hardwood")
             .unwrap();
+        // This generic overlap fixture deliberately supplies both classes.
+        rules.goods[wood].tags.push("tools".into());
+        rules.goods[wood].supplies.insert("tools".into(), 1000);
         let mut stock = vec![0; rules.goods.len()];
         stock[wood] = 1000;
         let inputs = [

@@ -123,9 +123,24 @@ function ui.health(pop, width, kit)
       tip[#tip + 1] = stage.stage .. ' men ' .. (stage.men_weight // 10000) .. '%, women ' .. (stage.women_weight // 10000) .. '%'
     end
     tip[#tip + 1] = 'Nutrition and unmet necessities change weight over time.'
+    -- The body of the adults (CK-459 §5): kilograms and height by sex, and strength against its baseline with why it moved.
+    local body = d.body
+    if body and body.mass_g then
+      local function kg(cell) return string.format('%.1f', (body.mass_g[cell] or 0) / 1000) end
+      local function cm(cell) return string.format('%.1f', (body.height_mm[cell] or 0) / 10) end
+      local function points(value) return string.format('%.2f', (value or 0) / 1000) end
+      tip[#tip + 1] = 'adults ' .. kg(5) .. ' kg men, ' .. kg(6) .. ' kg women; height ' .. cm(5) .. ' cm men, ' .. cm(6) .. ' cm women'
+      for cell, name in ipairs({'men', 'women'}) do
+        local now, base = body.strength_milli[4 + cell] or 0, body.strength_base_milli[cell] or 0
+        local why = now > base and 'raised by heavy work and a well fed table' or (now < base and 'lowered by idleness or thin weight' or 'at its baseline')
+        tip[#tip + 1] = 'strength ' .. name .. ' ' .. points(now) .. ' against ' .. points(base) .. ': ' .. why
+      end
+      if body.obese then tip[#tip + 1] = 'Obesity at ' .. ((body.obese_pm or 0) // 10) .. '%: childbirth deaths x1.3, heavy work output -10%, more heart disease and gout.' end
+    end
     local weight = people == 0 and 0 or math.floor(weighted / people / 1000)
     draw.text(result, group, 0, y + 30, 'weight', theme.colour('term'), 'small')
-    bar(result, group, 65, y + 34, width - 65, weight, 1500)
+    bar(result, group, 65, y + 34, width - 65, weight, 1500, weight > 1250 and 'lock' or nil)
+    draw.rect(result, group, 65 + (width - 65) * 2 // 3, y + 32, 1, 7, theme.colour('text'))
     hits[#hits + 1] = {x = 0, y = 30, width = width, height = 11, content = tip}
     draw.text(result, group, 0, y + 47, 'clothing', theme.colour('term'), 'small')
     bar(result, group, 65, y + 51, width - 65, d.clothing_pm or 0, 1000)
@@ -186,6 +201,11 @@ function ui.health(pop, width, kit)
   if (f.burn_kcal or 0) > 0 and (f.eaten_kcal or 0) * 1000 > f.burn_kcal * t[3] then condition('gorging', 'number') end
   if type(f.cold_pm) == 'number' and f.cold_pm > t[5] then condition('cold exposure', f.cold_pm > t[6] and 'over_limit' or 'lock') end
   if type(f.adult_weight_pm) == 'number' and f.adult_weight_pm < t[7] then condition('thin', 'over_limit') end
+  local body = d.body or {}
+  if body.obese then condition('obese', 'lock') end
+  if body.gout_men then condition('gout among the men', 'over_limit') end
+  if body.tall_and_strong then condition('tall and strong', 'number') end
+  if body.stunted then condition('stunted', 'lock') end
   if (d.clothing_pm or 1000) < t[8] then condition('ragged clothing', 'lock') end
   local people = pop.workers + pop.dependents
   if people > 0 and math.max(0, people - (pop.basic_housing or 0)) * 1000 > people * t[9] then condition('makeshift shelter or none', 'lock') end

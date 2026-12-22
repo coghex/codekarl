@@ -1,0 +1,200 @@
+//! Animals exchanged, returned, sold, or slaughtered for jobs.
+
+use super::*;
+
+#[test]
+fn a_funded_herd_receives_cattle_before_the_older_job() {
+    let rules = herd_rules();
+    let mut rules = rules;
+    let mut place = place(&rules, 3);
+    set_price(&rules, &mut place, "cattle", 24);
+    set_price(&rules, &mut place, "oats", 1);
+    settle_the_rest(&rules, &mut place, &["oats"]);
+    spare(&rules, &mut place, THIRD, "oats", 1000);
+    want(&rules, &mut place, CLERGY, "oats", 100);
+    // Herd animals do not fund orders: the seller needs other surplus to fund its payment want.
+    spare(&rules, &mut place, CLERGY, "honey", 1000);
+    capacity(&mut rules, &mut place, THIRD, 100_000_000);
+    let seller = cattle_farm(&rules, &mut place, 8, &[(CLERGY, 1)]);
+    // The buyer's two herds are below standard: shortfalls 3 and 2.
+    let first = cattle_farm(&rules, &mut place, 4, &[(THIRD, 1)]);
+    let second = cattle_farm(&rules, &mut place, 5, &[(THIRD, 1)]);
+    place.pops[THIRD].stock[wood(&rules)] = 4;
+    let mut state = state_of(place);
+    state.order_build(&rules, 0, THIRD, "ox_cart", 0).unwrap();
+    let cattle = good(&rules, "cattle");
+    let job = &state.places[0].trade.jobs[0];
+    assert_eq!(job.stock[wood(&rules)], 4, "the wood was set aside at once");
+    assert_eq!(job.animal_lack(0), 1);
+    // Its lack and the herds' shortfalls are separate wants of the trader's: 1 + 3 + 2, all in the place's buy orders.
+    let orders = daily_market_orders(&rules, &state.places[0]).unwrap();
+    assert_eq!(
+        (orders.buy_units[cattle], orders.sell_units[cattle]),
+        (6, 1)
+    );
+    swap::run_daily_swaps(&rules, &mut state).unwrap();
+    let place = &state.places[0];
+    assert_eq!(head(place, seller), 7, "one head left the seller's offer");
+    assert_eq!(
+        place.trade.jobs[0].animals[0], 0,
+        "the job remains unfed until the herds' tier"
+    );
+    assert_eq!(
+        (head(place, first), head(place, second)),
+        (5, 5),
+        "the first funded herd received the head"
+    );
+    assert!(!place.trade.jobs[0].ready());
+    assert_eq!(place.pops[THIRD].stock[cattle], 0, "never in a store");
+}
+
+#[test]
+fn job_combines_fleece_from_distinct_arrivals_through_save() {
+    let rules = herd_rules();
+    let mut place = place(&rules, 3);
+    let mut need = vec![0; rules.herd_species.len()];
+    need[0] = 10;
+    place.trade.jobs.push(Job {
+        number: 1,
+        pop: u32::try_from(THIRD).unwrap(),
+        kind: JobKind::Build {
+            vehicle: 0,
+            trip: None,
+        },
+        made: 0,
+        need_goods: vec![0; rules.goods.len()],
+        need_animals: need,
+        stock: vec![0; rules.goods.len()],
+        animals: vec![0; rules.herd_species.len()],
+        fleece: BTreeMap::default(),
+        hands: None,
+        given_up: None,
+    });
+    assert_eq!(
+        trade::place_head(&rules, &mut place, THIRD, 0, 5, 60_000).unwrap(),
+        (0, 0)
+    );
+    assert_eq!(
+        trade::place_head(&rules, &mut place, THIRD, 0, 5, 0).unwrap(),
+        (0, 0)
+    );
+    let state = state_of(place);
+    let loaded = EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
+    assert_eq!(loaded.places[0].trade.jobs[0].animals[0], 10);
+    assert_eq!(loaded.places[0].trade.jobs[0].fleece["cattle"], 60_000);
+}
+
+#[test]
+fn a_given_up_jobs_animal_goes_back_to_a_herd_below_its_standard_and_its_goods_to_its_trader() {
+    let rules = herd_rules();
+    let mut place = place(&rules, 3);
+    let farm = cattle_farm(&rules, &mut place, 4, &[(THIRD, 1)]);
+    place.pops[THIRD].stock[wood(&rules)] = 3;
+    let mut state = state_of(place);
+    let made = hours(at(2, 0));
+    state
+        .order_build(&rules, 0, THIRD, "ox_cart", made)
+        .unwrap();
+    // The job holds three of its four wood and, as if by a swap, one head.
+    state.places[0].trade.jobs[0].animals[0] = 1;
+    assert_eq!(state.places[0].pops[THIRD].stock[wood(&rules)], 0);
+    let total_wood = |state: &EconomyState| {
+        state.places[0].pops[THIRD].stock[wood(&rules)]
+            + state.places[0]
+                .trade
+                .jobs
+                .iter()
+                .map(|j| j.stock[wood(&rules)])
+                .sum::<u64>()
+    };
+    // Just short of the set time nothing is given up; at it the job is.
+    let giveup = made + rules.job_giveup_hours;
+    let date = |hour: u64| GameTime::from_hours(hour).date().unwrap();
+    run_trade_hour(&rules, &mut state, date(giveup - 1)).unwrap();
+    assert!(state.places[0].trade.jobs[0].given_up.is_none());
+    run_trade_hour(&rules, &mut state, date(giveup)).unwrap();
+    let place = &state.places[0];
+    assert_eq!(
+        head(place, farm),
+        5,
+        "the head went back to the herd below its standard"
+    );
+    assert!(
+        place.trade.jobs.is_empty(),
+        "and with its goods returned the job ended"
+    );
+    assert_eq!(
+        place.pops[THIRD].stock[wood(&rules)],
+        3,
+        "the wood went back, none destroyed"
+    );
+    assert_eq!(total_wood(&state), 3);
+}
+
+#[test]
+fn a_given_up_jobs_animal_with_no_herd_to_take_it_is_offered_and_then_slaughtered_to_its_trader() {
+    let rules = herd_rules();
+    let place = place(&rules, 3);
+    // The trader owns no herd for the head to go back to.
+    let mut state = state_of(place);
+    let made = hours(at(2, 0));
+    state
+        .order_build(&rules, 0, THIRD, "ox_cart", made)
+        .unwrap();
+    state.places[0].trade.jobs[0].animals[0] = 1;
+    let date = |hour: u64| GameTime::from_hours(hour).date().unwrap();
+    let given_up = made + rules.job_giveup_hours;
+    run_trade_hour(&rules, &mut state, date(given_up)).unwrap();
+    let place = &state.places[0];
+    assert_eq!(place.trade.jobs.len(), 1, "the animal stays with the job");
+    assert_eq!(place.trade.offered(THIRD, 0), 1, "on offer at the place");
+    let cattle = good(&rules, "cattle");
+    let orders = daily_market_orders(&rules, place).unwrap();
+    assert_eq!(orders.sell_units[cattle], 1);
+    // Nobody takes it: just short of the set time it is still there; at it, it is slaughtered, its meat and hide to the trader.
+    let slaughter = given_up + rules.held_animal_hours;
+    run_trade_hour(&rules, &mut state, date(slaughter - 1)).unwrap();
+    assert_eq!(state.places[0].trade.offered(THIRD, 0), 1);
+    run_trade_hour(&rules, &mut state, date(slaughter)).unwrap();
+    let place = &state.places[0];
+    assert!(place.trade.jobs.is_empty());
+    assert_eq!(place.trade.offered(THIRD, 0), 0);
+    assert_eq!(place.pops[THIRD].stock[good(&rules, "beef")], 220);
+    assert_eq!(place.pops[THIRD].stock[good(&rules, "hides")], 1);
+}
+
+#[test]
+fn an_animal_on_offer_is_sold_in_the_exchange_like_a_herds() {
+    let mut rules = herd_rules();
+    let mut place = place(&rules, 3);
+    set_price(&rules, &mut place, "cattle", 24);
+    set_price(&rules, &mut place, "oats", 1);
+    settle_the_rest(&rules, &mut place, &["oats"]);
+    spare(&rules, &mut place, PEASANT, "oats", 1000);
+    capacity(&mut rules, &mut place, PEASANT, 100_000_000);
+    // THIRD's job was given up holding a head the trader owns no herd for; CLERGY wants a head for its herd and has oats to spare.
+    let buyer = cattle_farm(&rules, &mut place, 4, &[(PEASANT, 1)]);
+    place.pops[THIRD].stock[good(&rules, "oats")] = 0;
+    want(&rules, &mut place, THIRD, "oats", 100);
+    // The held animal is an offer, not a source of budget for its seller.
+    spare(&rules, &mut place, THIRD, "wool", 1000);
+    let mut state = state_of(place);
+    state.order_build(&rules, 0, THIRD, "ox_cart", 0).unwrap();
+    state.places[0].trade.jobs[0].animals[0] = 1;
+    let jobs = &mut state.places[0].trade.jobs;
+    jobs[0].given_up = Some(0);
+    jobs[0].need_goods.fill(0);
+    jobs[0].need_animals.fill(0);
+    swap::run_daily_swaps(&rules, &mut state).unwrap();
+    let place = &state.places[0];
+    assert_eq!(
+        head(place, buyer),
+        5,
+        "the offered head joined the buyer's herd"
+    );
+    assert_eq!(place.trade.offered(THIRD, 0), 0, "and left the job");
+    assert!(
+        stock(&rules, place, THIRD, "oats") > 0,
+        "paid for into the seller's store"
+    );
+}

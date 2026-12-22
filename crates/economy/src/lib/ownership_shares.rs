@@ -1,0 +1,580 @@
+//! Ownership shares.
+
+use super::{
+    BuildingState, DataError, PlaceState, PopState, StorageIdentity, largest_remainder,
+    missing_data,
+};
+
+pub(super) fn opening_recipe_culture(pops: &[PopState], kind: &str) -> Option<String> {
+    let owner_kind = match kind {
+        kind if is_farm_like(kind) => "peasant",
+        "monastery" | "nunnery" => "clergy",
+        "demesne" => "noble",
+        _ => "",
+    };
+    let largest = |owner_only: bool| {
+        pops.iter()
+            .enumerate()
+            .filter(|(_, pop)| !owner_only || pop.kind == owner_kind)
+            .filter(|(_, pop)| pop.workers > 0 || pop.dependents > 0)
+            .max_by(|(a, left), (b, right)| {
+                (u128::from(left.workers) + u128::from(left.dependents))
+                    .cmp(&(u128::from(right.workers) + u128::from(right.dependents)))
+                    .then_with(|| b.cmp(a))
+            })
+            .map(|(_, pop)| pop.culture.clone())
+    };
+    largest(true).or_else(|| largest(false))
+}
+
+pub(super) fn update_recipe_culture(
+    pops: &[PopState],
+    building: &mut BuildingState,
+    shares: &[u64],
+) {
+    if !building.employment.iter().any(|entry| entry.workers > 0)
+        && building.paused_owners.is_empty()
+    {
+        return;
+    }
+    if let Some((index, _)) = shares
+        .iter()
+        .enumerate()
+        .filter(|(_, share)| **share > 0)
+        .max_by(|(a, left), (b, right)| left.cmp(right).then_with(|| b.cmp(a)))
+        && let Some(pop) = pops.get(index)
+    {
+        building.recipe_state.culture = Some(pop.culture.clone());
+    }
+}
+
+pub(super) fn is_craft_workshop(kind: &str) -> bool {
+    matches!(
+        kind,
+        "wright" | "masons_yard" | "lime_kiln" | "charcoal_pile" | "bloomery" | "smithy"
+    )
+}
+
+/// Whether a building's owners are the pops that work it, as a farm's are (the wright's workshop is one: CK-495).
+#[must_use]
+pub fn is_farm_like(kind: &str) -> bool {
+    kind == "farm" || is_craft_workshop(kind)
+}
+
+/// Resolve ownership in pop order, persisting inheritance and abandonment.
+/// Returned shares add to 1000 unless the building is abandoned.
+///
+/// # Errors
+/// Returns an error for malformed dimensions or arithmetic overflow.
+pub fn resolve_owner_shares(
+    place: &mut PlaceState,
+    building_index: usize,
+) -> Result<Vec<u64>, DataError> {
+    let shares = resolve_owner_shares_for(&place.pops, &mut place.buildings, building_index)?;
+    for (index, _) in shares.iter().enumerate().filter(|(_, share)| **share > 0) {
+        let slot = u32::try_from(index)
+            .map_err(|_| missing_data("ownership".into(), "pop index overflow"))?;
+        place.buildings[building_index].wage_arrears.remove(&slot);
+        place.buildings[building_index].wage_current.remove(&slot);
+    }
+    Ok(shares)
+}
+
+fn retained_paused_owners(
+    building: &mut BuildingState,
+    people: &[u64],
+) -> Result<Option<Vec<u64>>, DataError> {
+    if building.employment.iter().any(|entry| entry.workers > 0) {
+        building.paused_owners.clear();
+    } else if !building.paused_owners.is_empty() {
+        let weights = (0..people.len())
+            .map(|index| {
+                if people[index] == 0 {
+                    0
+                } else {
+                    u32::try_from(index)
+                        .ok()
+                        .and_then(|slot| building.paused_owners.get(&slot).copied())
+                        .unwrap_or(0)
+                }
+            })
+            .collect::<Vec<_>>();
+        if weights.iter().any(|weight| *weight > 0) {
+            let retained = largest_remainder(1000, &weights)
+                .map_err(|problem| missing_data("ownership".to_owned(), problem))?;
+            building.paused_owners = retained
+                .iter()
+                .enumerate()
+                .filter(|(_, share)| **share > 0)
+                .map(|(index, share)| (u32::try_from(index).expect("saved pop slot fits"), *share))
+                .collect();
+            return Ok(Some(retained));
+        }
+        building.paused_owners.clear();
+    }
+    Ok(None)
+}
+
+fn storage_owner_weights(
+    storage: &StorageIdentity,
+    pops: &[PopState],
+    people: &[u64],
+) -> Result<Vec<u64>, DataError> {
+    owner_type_weights(&storage.owner_type, pops, people)
+}
+
+/// The people of the pops of an owner type: `religious` is the clergy, `noble` the nobles and `peasant` the peasants.
+fn owner_type_weights(
+    owner_type: &str,
+    pops: &[PopState],
+    people: &[u64],
+) -> Result<Vec<u64>, DataError> {
+    let owner = match owner_type {
+        "religious" => "clergy",
+        "noble" => "noble",
+        "peasant" => "peasant",
+        _ => {
+            return Err(missing_data(
+                "ownership.storage".into(),
+                "unknown storage owner type",
+            ));
+        }
+    };
+    Ok(pops
+        .iter()
+        .zip(people)
+        .map(|(pop, count)| if pop.kind == owner { *count } else { 0 })
+        .collect())
+}
+
+pub(super) fn storage_keeper_pool(
+    place: &mut PlaceState,
+    building: usize,
+) -> Result<Vec<bool>, DataError> {
+    if !place.buildings[building].abandoned {
+        return Ok(resolve_owner_shares(place, building)?
+            .into_iter()
+            .map(|share| share > 0)
+            .collect());
+    }
+    let people = place
+        .pops
+        .iter()
+        .map(|pop| {
+            pop.workers
+                .checked_add(pop.dependents)
+                .ok_or_else(|| missing_data("ownership".into(), "population overflow"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let storage = place.buildings[building]
+        .storage
+        .as_ref()
+        .ok_or_else(|| missing_data("ownership.storage".into(), "missing storage identity"))?;
+    let original = storage_owner_weights(storage, &place.pops, &people)?;
+    let has_original = original.iter().any(|&count| count > 0);
+    Ok(original
+        .iter()
+        .zip(people)
+        .map(|(original, people)| {
+            if has_original {
+                *original > 0
+            } else {
+                people > 0
+            }
+        })
+        .collect())
+}
+
+/// The shares of the opening owner of an unstaffed workshop, its sole owner until the first hire, which clears it for good, or the day
+/// its pop has no people, which clears it as it clears an heir (the workshop is then resolved like any building with nobody employed).
+/// `None` when there is no opening owner left.
+fn opening_owner_shares(
+    pops: &[PopState],
+    building: &mut BuildingState,
+    people: &[u64],
+) -> Option<Vec<u64>> {
+    let slot = usize::try_from(building.opening_owner?).ok();
+    let staffed = building.employment.iter().any(|entry| entry.workers > 0);
+    let alive = slot
+        .and_then(|index| people.get(index))
+        .is_some_and(|count| *count > 0);
+    if staffed || !alive {
+        building.opening_owner = None;
+        return None;
+    }
+    let mut shares = vec![0; people.len()];
+    *shares.get_mut(slot?)? = 1000;
+    update_recipe_culture(pops, building, &shares);
+    Some(shares)
+}
+
+/// The weights of a storehouse's owners: the pops that own any building before it.
+fn storehouse_owner_weights(
+    pops: &[PopState],
+    buildings: &mut [BuildingState],
+    building_index: usize,
+    people: &[u64],
+) -> Result<Vec<u64>, DataError> {
+    let mut served = vec![false; people.len()];
+    for prior in 0..building_index {
+        let prior_shares = resolve_owner_shares_for(pops, buildings, prior)?;
+        for (owned, share) in served.iter_mut().zip(prior_shares) {
+            *owned |= share > 0;
+        }
+    }
+    Ok(people
+        .iter()
+        .zip(served)
+        .map(|(count, owns)| if owns { *count } else { 0 })
+        .collect())
+}
+
+fn release_departed_maintenance_owners(building: &mut BuildingState) {
+    if building.abandoned {
+        building.condition.repair_intent = None;
+        building.condition.repair_reserve.clear();
+    }
+}
+
+fn normalized_ruin_owners(
+    building: &BuildingState,
+    people: &[u64],
+) -> Result<Option<Vec<u64>>, DataError> {
+    let weights = people
+        .iter()
+        .enumerate()
+        .map(|(index, count)| {
+            if *count == 0 {
+                0
+            } else {
+                u32::try_from(index)
+                    .ok()
+                    .and_then(|slot| building.condition.ruin_owners.get(&slot).copied())
+                    .unwrap_or(0)
+            }
+        })
+        .collect::<Vec<_>>();
+    if weights.iter().any(|weight| *weight != 0) {
+        let shares = largest_remainder(1000, &weights)
+            .map_err(|problem| missing_data("ownership".to_owned(), problem))?;
+        for (slot, _) in shares.iter().enumerate().filter(|(_, share)| **share > 0) {
+            let _ = u32::try_from(slot)
+                .map_err(|_| missing_data("ownership".into(), "ruin owner slot overflow"))?;
+        }
+        Ok(Some(shares))
+    } else {
+        Ok(None)
+    }
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "Ownership resolution retains and releases every saved ownership form."
+)]
+pub(super) fn resolve_owner_shares_for(
+    pops: &[PopState],
+    buildings: &mut [BuildingState],
+    building_index: usize,
+) -> Result<Vec<u64>, DataError> {
+    if building_index >= buildings.len() {
+        return Err(missing_data(
+            "ownership".to_owned(),
+            "building index out of range",
+        ));
+    }
+    let people = pops
+        .iter()
+        .map(|pop| {
+            pop.workers
+                .checked_add(pop.dependents)
+                .ok_or_else(|| missing_data("ownership".to_owned(), "population overflow"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let heir = buildings[building_index]
+        .heir
+        .and_then(|slot| usize::try_from(slot).ok())
+        .filter(|slot| people.get(*slot).copied().unwrap_or(0) > 0);
+    if heir.is_none() {
+        buildings[building_index].heir = None;
+    }
+    let mut shares = vec![0; people.len()];
+    if buildings[building_index].abandoned {
+        buildings[building_index].paused_owners.clear();
+        buildings[building_index].opening_owner = None;
+        release_departed_maintenance_owners(&mut buildings[building_index]);
+        return Ok(shares);
+    }
+    if buildings[building_index].condition.ruins_only {
+        if let Some(retained) = normalized_ruin_owners(&buildings[building_index], &people)? {
+            shares = retained;
+            buildings[building_index].condition.ruin_owners = shares
+                .iter()
+                .enumerate()
+                .filter(|(_, share)| **share != 0)
+                .map(|(slot, &share)| u32::try_from(slot).map(|slot| (slot, share)))
+                .collect::<Result<_, _>>()
+                .map_err(|_| missing_data("ownership".into(), "ruin owner slot overflow"))?;
+        }
+        update_recipe_culture(pops, &mut buildings[building_index], &shares);
+        release_departed_maintenance_owners(&mut buildings[building_index]);
+        return Ok(shares);
+    }
+    if let Some(owner) = opening_owner_shares(pops, &mut buildings[building_index], &people) {
+        release_departed_maintenance_owners(&mut buildings[building_index]);
+        return Ok(owner);
+    }
+    if let Some(retained) = retained_paused_owners(&mut buildings[building_index], &people)? {
+        update_recipe_culture(pops, &mut buildings[building_index], &retained);
+        release_departed_maintenance_owners(&mut buildings[building_index]);
+        return Ok(retained);
+    }
+    if let Some(slot) = heir {
+        shares[slot] = 1000;
+        update_recipe_culture(pops, &mut buildings[building_index], &shares);
+        release_departed_maintenance_owners(&mut buildings[building_index]);
+        return Ok(shares);
+    }
+    let kind = buildings[building_index].kind.clone();
+    let weights = if let Some(storage) = &buildings[building_index].storage {
+        storage_owner_weights(storage, pops, &people)?
+    } else if let Some(owner_type) = &buildings[building_index].owner_type {
+        owner_type_weights(owner_type, pops, &people)?
+    } else if kind == "storehouse" {
+        storehouse_owner_weights(pops, buildings, building_index, &people)?
+    } else {
+        let employment = &buildings[building_index].employment;
+        if employment.len() != people.len() {
+            return Err(missing_data(
+                "ownership".to_owned(),
+                "employment dimensions do not match",
+            ));
+        }
+        people
+            .iter()
+            .enumerate()
+            .map(|(index, count)| match kind.as_str() {
+                "demesne" if pops[index].kind == "noble" => *count,
+                "monastery" | "nunnery" if pops[index].kind == "clergy" => *count,
+                kind if is_farm_like(kind) && *count > 0 => employment[index].workers,
+                _ => 0,
+            })
+            .collect()
+    };
+    if weights.iter().any(|weight| *weight > 0) {
+        let result = largest_remainder(1000, &weights)
+            .map_err(|problem| missing_data("ownership".to_owned(), problem))?;
+        update_recipe_culture(pops, &mut buildings[building_index], &result);
+        release_departed_maintenance_owners(&mut buildings[building_index]);
+        return Ok(result);
+    }
+    let employment = &buildings[building_index].employment;
+    if employment.len() != people.len() {
+        return Err(missing_data(
+            "ownership".to_owned(),
+            "employment dimensions do not match",
+        ));
+    }
+    let heir = employment
+        .iter()
+        .enumerate()
+        .filter(|(index, entry)| people[*index] > 0 && entry.workers > 0)
+        .max_by(|(a, left), (b, right)| left.workers.cmp(&right.workers).then_with(|| b.cmp(a)))
+        .map(|(index, _)| index);
+    if let Some(index) = heir {
+        buildings[building_index].heir = Some(
+            u32::try_from(index)
+                .map_err(|_| missing_data("ownership".to_owned(), "pop index overflow"))?,
+        );
+        shares[index] = 1000;
+    } else {
+        buildings[building_index].abandoned = true;
+    }
+    update_recipe_culture(pops, &mut buildings[building_index], &shares);
+    release_departed_maintenance_owners(&mut buildings[building_index]);
+    Ok(shares)
+}
+
+/// Read-only equivalent of `resolve_owner_shares`: returns `(shares, abandoned)`
+/// without cloning or mutating `PlaceState` or `BuildingState` (CK-532).
+pub(crate) fn owner_shares_readonly(
+    place: &PlaceState,
+    building_index: usize,
+) -> Result<(Vec<u64>, bool), DataError> {
+    checked_readonly_shares(place, building_index, OwnershipRead::Existing)
+}
+
+/// Raw opening shares for a contract asset snapshot. Includes the saved ruin
+/// owners and never feeds estate-adjusted weights into later storehouse reads.
+pub(crate) fn contract_owner_shares(
+    place: &PlaceState,
+    building_index: usize,
+) -> Result<Vec<u64>, DataError> {
+    checked_readonly_shares(place, building_index, OwnershipRead::Contract)
+        .map(|(shares, _)| shares)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OwnershipRead {
+    Existing,
+    Contract,
+}
+
+fn checked_readonly_shares(
+    place: &PlaceState,
+    building_index: usize,
+    mode: OwnershipRead,
+) -> Result<(Vec<u64>, bool), DataError> {
+    let (shares, abandoned) =
+        owner_shares_readonly_for(&place.pops, &place.buildings, building_index, mode)?;
+    for (index, _) in shares.iter().enumerate().filter(|(_, share)| **share > 0) {
+        let _ = u32::try_from(index)
+            .map_err(|_| missing_data("ownership".into(), "pop index overflow"))?;
+    }
+    Ok((shares, abandoned))
+}
+
+fn retained_paused_owners_readonly(
+    building: &BuildingState,
+    people: &[u64],
+    staffed: bool,
+) -> Result<Option<Vec<u64>>, DataError> {
+    if staffed || building.paused_owners.is_empty() {
+        return Ok(None);
+    }
+    let weights = (0..people.len())
+        .map(|index| {
+            if people[index] == 0 {
+                0
+            } else {
+                u32::try_from(index)
+                    .ok()
+                    .and_then(|slot| building.paused_owners.get(&slot).copied())
+                    .unwrap_or(0)
+            }
+        })
+        .collect::<Vec<_>>();
+    if weights.iter().any(|weight| *weight > 0) {
+        let retained = largest_remainder(1000, &weights)
+            .map_err(|problem| missing_data("ownership".to_owned(), problem))?;
+        return Ok(Some(retained));
+    }
+    Ok(None)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "Keep every ownership form in its ordered resolution precedence."
+)]
+fn owner_shares_readonly_for(
+    pops: &[PopState],
+    buildings: &[BuildingState],
+    building_index: usize,
+    mode: OwnershipRead,
+) -> Result<(Vec<u64>, bool), DataError> {
+    let Some(building) = buildings.get(building_index) else {
+        return Err(missing_data(
+            "ownership".to_owned(),
+            "building index out of range",
+        ));
+    };
+    let people = pops
+        .iter()
+        .map(|pop| {
+            pop.workers
+                .checked_add(pop.dependents)
+                .ok_or_else(|| missing_data("ownership".to_owned(), "population overflow"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let heir = building
+        .heir
+        .and_then(|slot| usize::try_from(slot).ok())
+        .filter(|slot| people.get(*slot).copied().unwrap_or(0) > 0);
+    let mut shares = vec![0; people.len()];
+    if building.abandoned {
+        return Ok((shares, true));
+    }
+    if mode == OwnershipRead::Contract && building.condition.ruins_only {
+        return Ok((
+            normalized_ruin_owners(building, &people)?.unwrap_or(shares),
+            false,
+        ));
+    }
+    let staffed = building.employment.iter().any(|entry| entry.workers > 0);
+    if let Some(raw_slot) = building.opening_owner
+        && let Ok(slot) = usize::try_from(raw_slot)
+        && !staffed
+        && people.get(slot).copied().unwrap_or(0) > 0
+    {
+        shares[slot] = 1000;
+        return Ok((shares, false));
+    }
+    if let Some(retained) = retained_paused_owners_readonly(building, &people, staffed)? {
+        return Ok((retained, false));
+    }
+    if let Some(slot) = heir {
+        shares[slot] = 1000;
+        return Ok((shares, false));
+    }
+    let weights = if let Some(storage) = &building.storage {
+        storage_owner_weights(storage, pops, &people)?
+    } else if let Some(owner_type) = &building.owner_type {
+        owner_type_weights(owner_type, pops, &people)?
+    } else if building.kind == "storehouse" {
+        let mut served = vec![false; people.len()];
+        for prior in 0..building_index {
+            let (prior_shares, _) = owner_shares_readonly_for(pops, buildings, prior, mode)?;
+            for (owned, share) in served.iter_mut().zip(prior_shares) {
+                *owned |= share > 0;
+            }
+        }
+        people
+            .iter()
+            .zip(served)
+            .map(|(count, owns)| if owns { *count } else { 0 })
+            .collect()
+    } else {
+        let employment = &building.employment;
+        if employment.len() != people.len() {
+            return Err(missing_data(
+                "ownership".to_owned(),
+                "employment dimensions do not match",
+            ));
+        }
+        people
+            .iter()
+            .enumerate()
+            .map(|(index, count)| match building.kind.as_str() {
+                "demesne" if pops[index].kind == "noble" => *count,
+                "monastery" | "nunnery" if pops[index].kind == "clergy" => *count,
+                kind if is_farm_like(kind) && *count > 0 => employment[index].workers,
+                _ => 0,
+            })
+            .collect()
+    };
+    if weights.iter().any(|weight| *weight > 0) {
+        let result = largest_remainder(1000, &weights)
+            .map_err(|problem| missing_data("ownership".to_owned(), problem))?;
+        return Ok((result, false));
+    }
+    let employment = &building.employment;
+    if employment.len() != people.len() {
+        return Err(missing_data(
+            "ownership".to_owned(),
+            "employment dimensions do not match",
+        ));
+    }
+    let fallback_heir = employment
+        .iter()
+        .enumerate()
+        .filter(|(index, entry)| people[*index] > 0 && entry.workers > 0)
+        .max_by(|(a, left), (b, right)| left.workers.cmp(&right.workers).then_with(|| b.cmp(a)))
+        .map(|(index, _)| index);
+    if let Some(index) = fallback_heir {
+        let _ = u32::try_from(index)
+            .map_err(|_| missing_data("ownership".to_owned(), "pop index overflow"))?;
+        shares[index] = 1000;
+        Ok((shares, false))
+    } else {
+        Ok((shares, true))
+    }
+}

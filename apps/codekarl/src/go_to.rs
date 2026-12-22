@@ -195,6 +195,11 @@ mod tests {
 
     fn pop() -> PopView {
         PopView {
+            id: 0,
+            status: None,
+            security: None,
+            credit: crate::game::view::CreditView::default(),
+            contracts: Vec::new(),
             demography: crate::game::view::DemographyView::default(),
             jobs: Vec::new(),
             stock: Vec::new(),
@@ -242,6 +247,7 @@ mod tests {
                     ..PlaceView::default()
                 })
                 .collect(),
+            cultures: Vec::new(),
             characters: view,
         })
     }

@@ -17,9 +17,9 @@
 use std::collections::BTreeMap;
 
 use ck_economy::{Delays, Leg, Mode, Speed, Term};
+use ck_sim::exact_ratio::ExactRatio;
 use ck_sim::travel::{LandWay, TravelProfile, TravelRules, WayState};
 use num_bigint::BigInt;
-use num_rational::BigRational;
 
 use super::stretch_tables::{self, StretchTables, WaterTable};
 use super::travel::{Routes, TravelPlanner, TripKind, TripLeg, WaterStep};
@@ -29,16 +29,16 @@ mod whole_clip;
 /// The fixed-point units in a cell side (the drawing positions of CK-402).
 const CELL_UNITS: i64 = 32768;
 
-fn whole(value: i64) -> BigRational {
-    BigRational::from_integer(BigInt::from(value))
+fn whole(value: i64) -> ExactRatio {
+    ExactRatio::from(value)
 }
 
-fn ratio(numer: i64, denom: i64) -> BigRational {
-    BigRational::new(BigInt::from(numer), BigInt::from(denom))
+fn ratio(numer: i64, denom: i64) -> ExactRatio {
+    ExactRatio::from_signed(i128::from(numer), i128::from(denom))
 }
 
 /// A point of the map in fixed-point cell units.
-type Point = (BigRational, BigRational);
+type Point = (ExactRatio, ExactRatio);
 
 fn centre(scenario: &ck_map::Scenario, cell: [i32; 2]) -> Point {
     let origin = scenario.map.data.crop.origin;
@@ -48,14 +48,14 @@ fn centre(scenario: &ck_map::Scenario, cell: [i32; 2]) -> Point {
     )
 }
 
-fn distance_squared(a: &Point, b: &Point) -> BigRational {
+fn distance_squared(a: &Point, b: &Point) -> ExactRatio {
     let dx = &a.0 - &b.0;
     let dy = &a.1 - &b.1;
     &dx * &dx + &dy * &dy
 }
 
 /// The part of `[a0, a1]` that lies in `[b0, b1]`, as a length.
-fn overlap(a0: &BigRational, a1: &BigRational, b0: &BigRational, b1: &BigRational) -> BigRational {
+fn overlap(a0: &ExactRatio, a1: &ExactRatio, b0: &ExactRatio, b1: &ExactRatio) -> ExactRatio {
     let low = a0.max(b0);
     let high = a1.min(b1);
     if high > low { high - low } else { whole(0) }
@@ -65,8 +65,8 @@ fn overlap(a0: &BigRational, a1: &BigRational, b0: &BigRational, b1: &BigRationa
 pub(crate) struct Circles {
     pub(crate) home: Point,
     pub(crate) away: Point,
-    pub(crate) leave: BigRational,
-    pub(crate) arrive: BigRational,
+    pub(crate) leave: ExactRatio,
+    pub(crate) arrive: ExactRatio,
 }
 
 /// One way of a journey: its legs for the economy.
@@ -87,7 +87,7 @@ impl Journey {
     /// (32,768 to a cell side), read from the leg's frozen path by its movement, or `None` for a leg that does not exist or has no
     /// path. It does not depend on the pace.
     #[must_use]
-    pub(crate) fn position(&self, index: usize, done: &BigRational) -> Option<Point> {
+    pub(crate) fn position(&self, index: usize, done: &ExactRatio) -> Option<Point> {
         self.legs.get(index)?.position(done)
     }
 }
@@ -339,7 +339,7 @@ impl<'a> JourneyBuilder<'a> {
         };
         let (home, home_cell) = node_point(from)?;
         let (away, away_cell) = node_point(to)?;
-        let radius = |cell: [i32; 2]| -> Result<BigRational, String> {
+        let radius = |cell: [i32; 2]| -> Result<ExactRatio, String> {
             let side = n
                 .cell_side_mm
                 .get(usize::try_from(cell[1]).map_err(|_| "negative row")?)
@@ -431,7 +431,7 @@ impl<'a> JourneyBuilder<'a> {
         }
         adopt_neighbouring_modes(&mut legs);
         let (x, y) = clipper.point(&end)?;
-        let round = |value: &BigRational| -> Result<i64, String> {
+        let round = |value: &ExactRatio| -> Result<i64, String> {
             i64::try_from((value + ratio(1, 2)).floor().to_integer())
                 .map_err(|_| "a point is outside the map".to_owned())
         };
@@ -445,7 +445,7 @@ impl<'a> JourneyBuilder<'a> {
     }
 
     /// Fixed-point units in a millimetre of ground, at the smallest cell side (so a leg's length in units is never understated).
-    fn units_per_mm(&self) -> Result<BigRational, String> {
+    fn units_per_mm(&self) -> Result<ExactRatio, String> {
         let n = self
             .scenario
             .network
@@ -473,8 +473,8 @@ impl<'a> JourneyBuilder<'a> {
         &self,
         leg: &TripLeg,
         routes: &Routes,
-        from: &BigRational,
-        to: &BigRational,
+        from: &ExactRatio,
+        to: &ExactRatio,
     ) -> Result<Leg, String> {
         let n = self
             .scenario
@@ -548,7 +548,7 @@ impl<'a> JourneyBuilder<'a> {
                         delay(self.rules.wade_thousandths * u64::try_from(way.wades).unwrap_or(0));
                     for width in &way.fords {
                         delays += delay(self.rules.ford_thousandths);
-                        delays += BigRational::new(
+                        delays += ExactRatio::new(
                             BigInt::from(*width) * self.rules.ford_per_metre_thousandths,
                             BigInt::from(10_000),
                         );
@@ -651,7 +651,7 @@ impl<'a> JourneyBuilder<'a> {
 
     /// The pieces of a water step with the profile speed each is travelled at (a step between a lough cell and a sea cell spends
     /// half its length at each speed, as CK-402 times it), in the order they are travelled.
-    fn step_speeds(&self, step: &WaterStep) -> Result<Vec<(BigRational, u64)>, String> {
+    fn step_speeds(&self, step: &WaterStep) -> Result<Vec<(ExactRatio, u64)>, String> {
         let n = self
             .scenario
             .network
@@ -714,7 +714,7 @@ fn adopt_neighbouring_modes(legs: &mut [Leg]) {
 #[derive(Clone, Debug, PartialEq)]
 struct Along {
     leg: usize,
-    along: BigRational,
+    along: ExactRatio,
 }
 
 impl Along {
@@ -733,7 +733,7 @@ impl Along {
 /// all of a water way, a strait or a tidal stretch; the delay of a transfer, which lies at the shore end of a boarding and at the start of
 /// a landing, or is all of a delay alone. `None` for a land stretch, whose fords and wades are land, and for the walked approach of a
 /// transfer, which is land.
-fn crossing_span(leg: &TripLeg) -> Option<(BigRational, BigRational)> {
+fn crossing_span(leg: &TripLeg) -> Option<(ExactRatio, ExactRatio)> {
     match &leg.kind {
         TripKind::Land { .. } => None,
         TripKind::Tidal { .. } | TripKind::Water { .. } | TripKind::Strait { .. } => {
@@ -781,7 +781,7 @@ pub(crate) struct Cut {
 /// The distances along a leg where its path bends, as the exact rationals or as whole micrometres (the same distances, kept as
 /// integers where the leg's tables have them, so that reading them costs no rational arithmetic).
 enum Bends {
-    Exact(Vec<BigRational>),
+    Exact(Vec<ExactRatio>),
     /// In order.
     Micro(std::sync::Arc<[i128]>),
 }
@@ -794,7 +794,7 @@ impl Bends {
         }
     }
 
-    fn get(&self, index: usize) -> BigRational {
+    fn get(&self, index: usize) -> ExactRatio {
         match self {
             Self::Exact(bends) => bends[index].clone(),
             Self::Micro(bends) => stretch_tables::from_um(bends[index]),
@@ -802,7 +802,7 @@ impl Bends {
     }
 
     /// How many bends are at or before `at`.
-    fn up_to(&self, at: &BigRational) -> usize {
+    fn up_to(&self, at: &ExactRatio) -> usize {
         match self {
             Self::Exact(bends) => bends.partition_point(|bend| bend <= at),
             // A bend is a whole number of micrometres, so it is at or before `at` exactly when it is at or before the micrometre
@@ -815,7 +815,7 @@ impl Bends {
         }
     }
 
-    fn into_exact(self) -> Vec<BigRational> {
+    fn into_exact(self) -> Vec<ExactRatio> {
         match self {
             Self::Exact(bends) => bends,
             Self::Micro(bends) => bends
@@ -830,14 +830,14 @@ impl Bends {
 /// between the start and the end, and the end, in order and with no point twice. The scan can ask for the sample after a distance, and
 /// for the last one at or before it, without making the ones between.
 struct Samples {
-    from: BigRational,
-    length: BigRational,
+    from: ExactRatio,
+    length: ExactRatio,
     /// The bends of the leg, in order.
     bends: Bends,
 }
 
 impl Samples {
-    fn new(bends: Bends, from: BigRational, length: BigRational) -> Self {
+    fn new(bends: Bends, from: ExactRatio, length: ExactRatio) -> Self {
         let bends = match bends {
             Bends::Exact(mut bends) => {
                 bends.sort();
@@ -854,7 +854,7 @@ impl Samples {
     }
 
     /// The least sample after `at`, if there is one (`at` is at or after the start).
-    fn after(&self, at: &BigRational) -> Option<BigRational> {
+    fn after(&self, at: &ExactRatio) -> Option<ExactRatio> {
         let step = whole(SAMPLE_MM);
         // The first point of the grid after `at`, if it is before the end of the leg.
         let count = ((at - &self.from) / &step).floor() + whole(1);
@@ -881,7 +881,7 @@ impl Samples {
     }
 
     /// The greatest sample at or before `at` (which is at or after the start).
-    fn at_or_before(&self, at: &BigRational) -> BigRational {
+    fn at_or_before(&self, at: &ExactRatio) -> ExactRatio {
         // The end is the last sample of a leg that has one.
         if self.length > self.from && self.length <= *at {
             return self.length.clone();
@@ -916,7 +916,7 @@ struct Clipper<'a> {
     ways: &'a [LandWay],
     routes: &'a Routes,
     trip: &'a [TripLeg],
-    units_per_mm: BigRational,
+    units_per_mm: ExactRatio,
     /// The exact tables of the land stretches (CK-455): the point at a distance along a land leg is then found from them and not by
     /// the walk of `Routes::position`, which gives the same point.
     tables: Option<&'a StretchTables>,
@@ -932,11 +932,11 @@ const SAMPLE_MM: i64 = 100_000;
 /// that dips into the disc and out again between two samples is found by this, not by looking at the samples. `None` when the nearest
 /// point is no closer than the radius or the points coincide.
 fn chord_entry(
-    from: &(BigRational, Point),
-    to: &(BigRational, Point),
+    from: &(ExactRatio, Point),
+    to: &(ExactRatio, Point),
     centre: &Point,
-    limit: &BigRational,
-) -> Option<BigRational> {
+    limit: &ExactRatio,
+) -> Option<ExactRatio> {
     let (dx, dy) = (&to.1.0 - &from.1.0, &to.1.1 - &from.1.1);
     let length_squared = &dx * &dx + &dy * &dy;
     if length_squared == whole(0) {
@@ -1012,14 +1012,14 @@ impl Clipper<'_> {
     fn path(
         &self,
         leg: usize,
-        from_mm: &BigRational,
-        to_mm: &BigRational,
+        from_mm: &ExactRatio,
+        to_mm: &ExactRatio,
     ) -> Result<(Vec<[i64; 2]>, Vec<u64>), String> {
-        let round = |value: &BigRational| -> Result<i64, String> {
+        let round = |value: &ExactRatio| -> Result<i64, String> {
             i64::try_from((value + ratio(1, 2)).floor().to_integer())
                 .map_err(|_| "a point is outside the map".to_owned())
         };
-        let mut stops: Vec<BigRational> = self
+        let mut stops: Vec<ExactRatio> = self
             .breakpoints(leg)
             .into_exact()
             .into_iter()
@@ -1063,10 +1063,10 @@ impl Clipper<'_> {
     fn bisect(
         &self,
         leg: usize,
-        mut low: BigRational,
-        mut high: BigRational,
+        mut low: ExactRatio,
+        mut high: ExactRatio,
         test: &dyn Fn(&Point) -> bool,
-    ) -> Result<BigRational, String> {
+    ) -> Result<ExactRatio, String> {
         while &high - &low > whole(1) {
             let mut middle = ((&low + &high) / BigInt::from(2)).floor();
             if middle <= low {
@@ -1087,7 +1087,7 @@ impl Clipper<'_> {
     }
 
     /// The first point of the route 2 km (not under) from `centre` in a straight line (rule 10: where the way leaves home).
-    fn first_outside(&self, centre: &Point, radius: &BigRational) -> Result<Along, String> {
+    fn first_outside(&self, centre: &Point, radius: &ExactRatio) -> Result<Along, String> {
         let limit = radius * radius;
         let outside = |point: &Point| distance_squared(point, centre) >= limit;
         self.first(
@@ -1105,7 +1105,7 @@ impl Clipper<'_> {
     fn first_inside(
         &self,
         centre: &Point,
-        radius: &BigRational,
+        radius: &ExactRatio,
         start: &Along,
     ) -> Result<Along, String> {
         let limit = radius * radius;
@@ -1136,9 +1136,9 @@ impl Clipper<'_> {
     /// farther from `centre` than `radius`, or `None` when that is not a distance worth skipping. The distance from `here` to the centre
     /// is bounded below by the integer square root of the floor of its square, the radius is rounded up with a unit's margin, and the
     /// path moves at most 1.01 times [`Self::units_per_mm`] map units in a millimetre: all of it exact, none of it rounded the other way.
-    fn safe_arc(&self, here: &Point, centre: &Point, radius: &BigRational) -> Option<BigRational> {
+    fn safe_arc(&self, here: &Point, centre: &Point, radius: &ExactRatio) -> Option<ExactRatio> {
         let squared = distance_squared(here, centre).floor().to_integer();
-        let far = BigRational::from_integer(squared.sqrt());
+        let far = ExactRatio::from_integer(squared.sqrt());
         let margin = radius.ceil() + whole(1);
         if far <= margin {
             return None;
@@ -1156,10 +1156,10 @@ impl Clipper<'_> {
     fn water_reach(
         &self,
         leg: usize,
-        along: &BigRational,
+        along: &ExactRatio,
         centre: &Point,
-        radius: &BigRational,
-    ) -> Option<BigRational> {
+        radius: &ExactRatio,
+    ) -> Option<ExactRatio> {
         let tables = self.tables?;
         let trip_leg = &self.trip[leg];
         let table = self.water_table(leg)?;
@@ -1217,9 +1217,9 @@ impl Clipper<'_> {
         &self,
         begin: &Along,
         test: &dyn Fn(&Point) -> bool,
-        near: Option<(&Point, &BigRational)>,
+        near: Option<(&Point, &ExactRatio)>,
     ) -> Result<Option<Along>, String> {
-        let mut previous: Option<(usize, BigRational, Point)> = None;
+        let mut previous: Option<(usize, ExactRatio, Point)> = None;
         for leg in begin.leg..self.trip.len() {
             let from = if leg == begin.leg {
                 begin.along.clone()
@@ -1373,7 +1373,7 @@ pub(crate) fn report(
             .and_then(|node| node.place.clone())
             .unwrap_or_else(|| id.to_string())
     };
-    let cells = BigRational::from_integer(CELL_UNITS.into());
+    let cells = ExactRatio::from(CELL_UNITS);
     let mut output = String::new();
     for (label, (from, to)) in ["out", "back"].into_iter().zip(ways) {
         let journey = builder.way(from, to)?;
@@ -1464,7 +1464,7 @@ mod tests {
             .id
     }
 
-    fn hours_of(journey: &Journey, pace: u32) -> BigRational {
+    fn hours_of(journey: &Journey, pace: u32) -> ExactRatio {
         journey
             .legs
             .iter()
@@ -1537,7 +1537,7 @@ mod tests {
                 if leg.terms.len() >= 2 && leg.delays == Delays::Along && last > 0 {
                     // The first stretch is done when its own hours are: the leg's position is then its share of the work.
                     let first = &leg.terms[0];
-                    let work: BigRational = leg
+                    let work: ExactRatio = leg
                         .terms
                         .iter()
                         .fold(whole(0), |sum, term| sum + &term.work);
@@ -2105,7 +2105,7 @@ mod tests {
     /// after any distance and the last one at or before it are the ones the list holds there.
     #[test]
     fn the_lazy_samples_are_the_whole_list_of_samples() {
-        let whole_list = |from: &BigRational, length: &BigRational, bends: &[BigRational]| {
+        let whole_list = |from: &ExactRatio, length: &ExactRatio, bends: &[ExactRatio]| {
             let mut out = vec![from.clone()];
             let mut at = from + whole(SAMPLE_MM);
             while at < *length {
@@ -2121,7 +2121,7 @@ mod tests {
             out
         };
         let thousandths = |value: i64| ratio(value, 1000);
-        let cases: Vec<(BigRational, BigRational, Vec<BigRational>)> = vec![
+        let cases: Vec<(ExactRatio, ExactRatio, Vec<ExactRatio>)> = vec![
             (whole(0), whole(0), vec![]),
             (whole(0), whole(50_000), vec![]),
             (whole(0), whole(100_000), vec![whole(100_000)]),
@@ -2174,7 +2174,7 @@ mod tests {
                 }
                 assert_eq!(walked, list, "from {from} to {length}");
                 // And a distance between the samples (or on one, or beyond the end) finds the list's neighbours.
-                let mut probes: Vec<BigRational> = list.clone();
+                let mut probes: Vec<ExactRatio> = list.clone();
                 probes.extend(list.windows(2).map(|pair| (&pair[0] + &pair[1]) / whole(2)));
                 probes.push(&length + whole(7));
                 for at in probes.into_iter().filter(|at| *at >= from) {

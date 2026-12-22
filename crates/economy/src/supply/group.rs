@@ -1,6 +1,6 @@
 //! Stock-independent groups of alternative recipes sharing one method's work.
+use ck_sim::exact_ratio::ExactRatio;
 use num_bigint::BigInt;
-use num_rational::BigRational;
 
 use super::Input;
 use crate::{DataError, Rules, fuel, missing_data, recipe_batch};
@@ -8,8 +8,8 @@ use crate::{DataError, Rules, fuel, missing_data, recipe_batch};
 #[derive(Clone, Debug)]
 pub(super) struct Alternative {
     pub requirements: Vec<recipe_batch::Requirement>,
-    pub batches: BigRational,
-    pub container_per_batch: BigRational,
+    pub batches: ExactRatio,
+    pub container_per_batch: ExactRatio,
 }
 
 #[derive(Clone, Debug)]
@@ -18,29 +18,33 @@ pub(super) struct Group {
     pub end: usize,
     pub recipes: Vec<Alternative>,
     pub preferred: usize,
-    pub full_containers: BigRational,
+    pub full_containers: ExactRatio,
 }
 
-fn price(rules: &Rules, prices: &[u64], input: &Input) -> Result<BigRational, DataError> {
+fn price(rules: &Rules, prices: &[u64], input: &Input) -> Result<ExactRatio, DataError> {
     let (index, contribution) = match input {
-        Input::Good(index) => (*index, BigRational::from_integer(1.into())),
+        Input::Good(index) => (*index, ExactRatio::ONE),
         Input::Class { id, quality } => {
             let index = *fuel::class_ranking(rules, prices, id, quality, false)?
                 .first()
                 .ok_or_else(|| missing_data("supply.group".into(), "class has no member"))?;
             let good = &rules.goods[index];
-            let contribution = BigRational::new(
+            let contribution = ExactRatio::new(
                 BigInt::from(good.category_supplied(id, 1))
                     * BigInt::from(quality.get(&good.id).copied().unwrap_or(1000)),
                 1_000_000.into(),
             );
             (index, contribution)
         }
+        Input::BuildingClass(id) => super::building_members(rules, prices, id)?
+            .into_iter()
+            .next()
+            .ok_or_else(|| missing_data("supply.group".into(), "class has no member"))?,
     };
     let cost = prices
         .get(index)
         .ok_or_else(|| missing_data("supply.group".into(), "price missing"))?;
-    Ok(BigRational::from_integer((*cost).into()) / contribution)
+    Ok(ExactRatio::from(*cost) / contribution)
 }
 
 /// Locate groups in the unchanged full-year purposes used for holding caps.
@@ -116,7 +120,7 @@ pub(super) fn groups(
             if recipe.work_milli == 0 {
                 return Err(missing_data("supply.group".into(), "zero work"));
             }
-            let batches = BigRational::new(
+            let batches = ExactRatio::new(
                 BigInt::from(count)
                     * BigInt::from(places)
                     * BigInt::from(days)
@@ -125,10 +129,10 @@ pub(super) fn groups(
             );
             let requirements = recipe_batch::requirements(rules, method, recipe)?;
             offset += requirements.len();
-            let mut containers = BigRational::from_integer(0.into());
+            let mut containers = ExactRatio::ZERO;
             for (good, output) in &recipe.outputs_milli {
                 if let Some(ratio) = method.containers_per_output.get(good) {
-                    containers += BigRational::new(
+                    containers += ExactRatio::new(
                         BigInt::from(*output) * BigInt::from(ratio.numerator),
                         BigInt::from(1000) * BigInt::from(ratio.denominator),
                     );
@@ -157,10 +161,10 @@ fn make_group(
 ) -> Result<Group, DataError> {
     let mut preferred = 0;
     let mut best = None;
-    let mut full_containers = BigRational::from_integer(0.into());
+    let mut full_containers = ExactRatio::ZERO;
     for (index, alternative) in recipes.iter().enumerate() {
         full_containers += &alternative.container_per_batch * &alternative.batches;
-        let mut cost = BigRational::from_integer(0.into());
+        let mut cost = ExactRatio::ZERO;
         for requirement in &alternative.requirements {
             cost += price(rules, prices, &requirement.input)?
                 * &requirement.per_batch
@@ -180,21 +184,19 @@ fn make_group(
     })
 }
 
-fn members(
+pub(super) fn members(
     rules: &Rules,
     prices: &[u64],
     input: &Input,
-) -> Result<Vec<(usize, BigRational)>, DataError> {
+) -> Result<Vec<(usize, ExactRatio)>, DataError> {
     match input {
-        Input::Good(index) if *index < rules.goods.len() => {
-            Ok(vec![(*index, BigRational::from_integer(1.into()))])
-        }
+        Input::Good(index) if *index < rules.goods.len() => Ok(vec![(*index, ExactRatio::ONE)]),
         Input::Good(_) => Err(missing_data("supply.group".into(), "unknown good")),
         Input::Class { id, quality } => Ok(fuel::class_ranking(rules, prices, id, quality, false)?
             .into_iter()
             .map(|index| {
                 let good = &rules.goods[index];
-                let effective = BigRational::new(
+                let effective = ExactRatio::new(
                     BigInt::from(good.category_supplied(id, 1))
                         * BigInt::from(quality.get(&good.id).copied().unwrap_or(1000)),
                     1_000_000.into(),
@@ -202,19 +204,25 @@ fn members(
                 (index, effective)
             })
             .collect()),
+        Input::BuildingClass(id) => super::building_members(rules, prices, id),
     }
 }
 
 /// Exact batch limit with shared goods; the second requirement sees the first's draw.
+///
+/// Three or more requirements are exact only when no good can serve two of them: then no
+/// requirement's draw changes what another can draw, and each requirement's own limit stands.
+/// Validated rules guarantee this (`three or more recipe inputs share good`), but the planner
+/// refuses a violation instead of relying on it.
 fn complete_batches(
     rules: &Rules,
     prices: &[u64],
-    balance: &[BigRational],
+    balance: &[ExactRatio],
     requirements: &[recipe_batch::Requirement],
-    maximum: &BigRational,
-) -> Result<BigRational, DataError> {
-    let zero = BigRational::from_integer(0.into());
-    if requirements.is_empty() || requirements.len() > 2 {
+    maximum: &ExactRatio,
+) -> Result<ExactRatio, DataError> {
+    let zero = ExactRatio::ZERO;
+    if requirements.is_empty() {
         return Err(missing_data(
             "supply.group".into(),
             "unsupported requirements",
@@ -224,6 +232,19 @@ fn complete_batches(
         .iter()
         .map(|item| members(rules, prices, &item.input))
         .collect::<Result<Vec<_>, _>>()?;
+    if requirements.len() > 2 {
+        let mut served = std::collections::BTreeSet::new();
+        for source in &sources {
+            let own: std::collections::BTreeSet<_> =
+                source.iter().map(|(index, _)| *index).collect();
+            if own.iter().any(|index| !served.insert(*index)) {
+                return Err(missing_data(
+                    "supply.group".into(),
+                    "three or more requirements share a good",
+                ));
+            }
+        }
+    }
     let capacities: Vec<_> = sources
         .iter()
         .map(|source| {
@@ -271,10 +292,10 @@ fn complete_batches(
 fn draw(
     rules: &Rules,
     prices: &[u64],
-    balance: &mut [BigRational],
+    balance: &mut [ExactRatio],
     input: &Input,
-    need: &BigRational,
-) -> Result<BigRational, DataError> {
+    need: &ExactRatio,
+) -> Result<ExactRatio, DataError> {
     let mut left = need.clone();
     for (index, effective) in members(rules, prices, input)? {
         let take = balance[index].clone().min(&left / &effective);
@@ -286,25 +307,27 @@ fn draw(
 
 pub(super) struct GroupPlan {
     pub wants: Vec<u64>,
-    pub container_delta: BigRational,
-    pub shortfalls: Vec<(Input, BigRational)>,
+    pub container_delta: ExactRatio,
+    /// The preferred recipe's purposes, one for each requirement, with what was assigned to each.
+    pub purposes: Vec<(super::Purpose, super::Assignment)>,
 }
 
 pub(super) fn plan(
     rules: &Rules,
+    building: &crate::BuildingState,
     prices: &[u64],
     stock: &mut [u64],
-    pantry: &mut [BigRational],
+    pantry: &mut [ExactRatio],
     group: &Group,
 ) -> Result<GroupPlan, DataError> {
-    let zero = BigRational::from_integer(0.into());
+    let zero = ExactRatio::ZERO;
     let mut balance: Vec<_> = stock
         .iter()
         .zip(pantry.iter())
         .map(|(&whole, opened)| opened + BigInt::from(whole))
         .collect();
     let initial = balance.clone();
-    let mut remaining = BigRational::from_integer(1.into());
+    let mut remaining = ExactRatio::ONE;
     let mut containers = zero.clone();
     for (index, item) in group.recipes.iter().enumerate() {
         if index == group.preferred || remaining == zero {
@@ -339,23 +362,29 @@ pub(super) fn plan(
     let batches = &preferred.batches * &remaining;
     containers += &batches * &preferred.container_per_batch;
     let mut wants = vec![0_u64; stock.len()];
-    let mut shortfalls = Vec::new();
+    let mut purposes = Vec::new();
     for requirement in &preferred.requirements {
-        let shortfall = draw(
-            rules,
-            prices,
-            &mut balance,
-            &requirement.input,
-            &(&requirement.per_batch * &batches),
-        )?;
-        if shortfall > zero {
-            shortfalls.push((requirement.input.clone(), shortfall.clone()));
-        }
-        if let Some((index, units)) = super::order(rules, prices, &requirement.input, &shortfall)? {
+        let before = balance.clone();
+        let residual = &requirement.per_batch * &batches;
+        let shortfall = draw(rules, prices, &mut balance, &requirement.input, &residual)?;
+        let assigned = before.iter().zip(&balance).map(|(a, b)| a - b).collect();
+        let purpose = super::Purpose {
+            input: requirement.input.clone(),
+            target: residual,
+            daily_use: Some(&requirement.per_batch * &preferred.batches / BigInt::from(365)),
+            backed: std::collections::BTreeMap::new(),
+        };
+        let assignment = super::Assignment {
+            stock: vec![0; stock.len()],
+            pantry: assigned,
+            shortfall,
+        };
+        for (index, units) in super::order_lots(rules, building, prices, &purpose, &assignment)? {
             wants[index] = wants[index]
                 .checked_add(units)
                 .ok_or_else(|| missing_data("supply.group".into(), "want overflow"))?;
         }
+        purposes.push((purpose, assignment));
     }
     for index in 0..stock.len() {
         let used = &initial[index] - &balance[index];
@@ -370,73 +399,8 @@ pub(super) fn plan(
     Ok(GroupPlan {
         wants,
         container_delta: containers - &group.full_containers,
-        shortfalls,
+        purposes,
     })
 }
-/// Missing non-main requirements that would make an already-held alternative usable.
-pub(super) fn opening_shortfalls(
-    rules: &Rules,
-    prices: &[u64],
-    stock: &[u64],
-    pantry: &[BigRational],
-    group: &Group,
-) -> Result<Vec<(Input, BigRational)>, DataError> {
-    let zero = BigRational::from_integer(0.into());
-    let mut balance: Vec<_> = stock
-        .iter()
-        .zip(pantry)
-        .map(|(&whole, opened)| opened + BigInt::from(whole))
-        .collect();
-    let mut remaining = BigRational::from_integer(1.into());
-    for (index, item) in group.recipes.iter().enumerate() {
-        if index == group.preferred || remaining == zero {
-            continue;
-        }
-        let maximum = &item.batches * &remaining;
-        let held = complete_batches(rules, prices, &balance, &item.requirements[..1], &maximum)?;
-        if held == zero {
-            continue;
-        }
-        let complete = complete_batches(rules, prices, &balance, &item.requirements, &held)?;
-        if complete < held {
-            let mut trial = balance.clone();
-            let main = &item.requirements[0];
-            let _ = draw(
-                rules,
-                prices,
-                &mut trial,
-                &main.input,
-                &(&main.per_batch * &held),
-            )?;
-            let mut missing = Vec::new();
-            for requirement in &item.requirements[1..] {
-                let short = draw(
-                    rules,
-                    prices,
-                    &mut trial,
-                    &requirement.input,
-                    &(&requirement.per_batch * &held),
-                )?;
-                if short > zero {
-                    missing.push((requirement.input.clone(), short));
-                }
-            }
-            if !missing.is_empty() {
-                return Ok(missing);
-            }
-        }
-        if complete > zero {
-            for requirement in &item.requirements {
-                let _ = draw(
-                    rules,
-                    prices,
-                    &mut balance,
-                    &requirement.input,
-                    &(&requirement.per_batch * &complete),
-                )?;
-            }
-            remaining -= &complete / &item.batches;
-        }
-    }
-    Ok(Vec::new())
-}
+#[cfg(test)]
+mod tests;

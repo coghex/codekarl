@@ -116,42 +116,22 @@ pub(super) fn spread(method: &str) -> Option<u16> {
     }
 }
 
-#[cfg(test)]
-thread_local! {
-    static ZERO_SPREADS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
 /// The level spread and the per-good spread of a water method's draw, or `None` for ordinary production.
 pub(super) fn spreads(method: &str) -> Option<(u16, u16)> {
     let sigma = spread(method)?;
-    #[cfg(test)]
-    if ZERO_SPREADS.with(std::cell::Cell::get) {
-        return Some((0, 0));
-    }
     Some((sigma, 200))
-}
-
-/// Run `run` with every water draw's spreads at zero, so that a water method makes exactly its mean (a test witness of CK-495).
-#[cfg(test)]
-pub(super) fn with_zero_spreads<T>(run: impl FnOnce() -> T) -> T {
-    ZERO_SPREADS.with(|flag| flag.set(true));
-    let result = run();
-    ZERO_SPREADS.with(|flag| flag.set(false));
-    result
 }
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "The draw key includes the level and calendar date"
+    reason = "The draw uses its complete place, level and date key."
 )]
-pub(super) fn day_factors(
+pub(super) fn day_factor(
     seed: u64,
     place: &str,
     building: usize,
     level: u32,
-    year: u16,
-    month: u8,
-    days: u64,
+    date: ck_sim::Date,
     good: &str,
     sigma: u16,
     good_sigma: u16,
@@ -159,27 +139,24 @@ pub(super) fn day_factors(
 ) -> u128 {
     let building = building.to_string();
     let level = level.to_string();
-    let year = year.to_string();
-    let month = month.to_string();
-    let mut sum = 0_u128;
-    for day in 1..=days {
-        let day = day.to_string();
-        let keys = ["water", place, &building, &level, &year, &month, &day];
-        let mut closure = keys.to_vec();
-        closure.push("rough");
-        if super::herd_draw(seed, &closure) % 1000 < u64::from(rough) {
-            continue;
-        }
-        let mut shared = keys.to_vec();
-        shared.push("level");
-        let mut individual = keys.to_vec();
-        individual.push("good");
-        individual.push(good);
-        sum += u128::from(factor(seed, &shared, sigma))
-            * u128::from(factor(seed, &individual, good_sigma))
-            / Q as u128;
+    let year = date.year.to_string();
+    let month = date.month.to_string();
+    let day = date.day.to_string();
+    let closure = [
+        "water", place, &building, &level, &year, &month, &day, "rough",
+    ];
+    if super::herd_draw(seed, &closure) % 1000 < u64::from(rough) {
+        return 0;
     }
-    sum
+    let shared = [
+        "water", place, &building, &level, &year, &month, &day, "level",
+    ];
+    let draw_good = if good == "shells" { "shellfish" } else { good };
+    let individual = [
+        "water", place, &building, &level, &year, &month, &day, "good", draw_good,
+    ];
+    u128::from(factor(seed, &shared, sigma)) * u128::from(factor(seed, &individual, good_sigma))
+        / Q as u128
 }
 
 /// Exact annual mean, including the local oily share and abundance.
@@ -193,10 +170,13 @@ pub(super) fn annual_mean(
         return (u128::from(annual), 1);
     }
     match good {
-        "white_fish" => (5000 * u128::from(1000 - waters.oily_share_pm), 1000),
+        "white_fish" => (
+            u128::from(annual) * u128::from(1000 - waters.oily_share_pm),
+            700,
+        ),
         "oily_fish" => (
-            5000 * u128::from(waters.oily_share_pm) * u128::from(waters.abundance_pm),
-            1_000_000,
+            u128::from(annual) * u128::from(waters.oily_share_pm) * u128::from(waters.abundance_pm),
+            300_000,
         ),
         _ => (u128::from(annual), 1),
     }
@@ -205,6 +185,112 @@ pub(super) fn annual_mean(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sea_catch_uses_converted_table_and_local_waters() {
+        use ck_sim::exact_ratio::ExactRatio;
+
+        fn means(waters: &crate::PlaceWaters) -> [ExactRatio; 3] {
+            [
+                ("sea_fishing", "white_fish", 37_458),
+                ("sea_fishing", "oily_fish", 6_189),
+                ("river_fishing", "salmon", 1_152),
+            ]
+            .map(|(method, good, annual)| {
+                let (numerator, denominator) = annual_mean(method, good, annual, waters);
+                ExactRatio::from_unsigned(numerator, denominator)
+            })
+        }
+
+        let mut waters = crate::PlaceWaters::default();
+        assert_eq!(
+            means(&waters),
+            [
+                ExactRatio::from(37_458_u64),
+                ExactRatio::from(6_189_u64),
+                ExactRatio::from(1_152_u64)
+            ]
+        );
+        waters.oily_share_pm = 200;
+        assert_eq!(
+            means(&waters),
+            [
+                ExactRatio::from_unsigned(299_664, 7),
+                ExactRatio::from(4_126_u64),
+                ExactRatio::from(1_152_u64)
+            ]
+        );
+        waters.oily_share_pm = 300;
+        waters.abundance_pm = 1500;
+        assert_eq!(
+            means(&waters),
+            [
+                ExactRatio::from(37_458_u64),
+                ExactRatio::from_unsigned(18_567, 2),
+                ExactRatio::from(1_152_u64)
+            ]
+        );
+    }
+
+    #[test]
+    fn ck525_daily_shells_share_the_shellfish_draw() {
+        for day in 1..=31 {
+            let date = ck_sim::Date {
+                year: 768,
+                month: 12,
+                day,
+                hour: 12,
+            };
+            assert_eq!(
+                day_factor(1, "test", 0, 0, date, "shells", 300, 200, 0),
+                day_factor(1, "test", 0, 0, date, "shellfish", 300, 200, 0),
+                "day {day}",
+            );
+        }
+        let date = ck_sim::Date {
+            year: 768,
+            month: 12,
+            day: 1,
+            hour: 12,
+        };
+        for (good, expected) in [
+            ("shellfish", 954_258_154),
+            ("seaweed", 673_983_286),
+            ("brushwood", 800_975_231),
+            ("white_fish", 851_228_091),
+        ] {
+            assert_eq!(
+                day_factor(1, "test", 0, 0, date, good, 300, 200, 0),
+                expected,
+                "unchanged draw for {good}",
+            );
+        }
+    }
+
+    #[test]
+    fn shells_share_shellfish_day_factors() {
+        for month in 1..=12 {
+            for level in 0..3 {
+                let shellfish = crate::fixtures::daily_water_factor_sum(
+                    42,
+                    "shore",
+                    2,
+                    level,
+                    768,
+                    month,
+                    30,
+                    "shellfish",
+                    300,
+                    200,
+                    0,
+                );
+                let shells = crate::fixtures::daily_water_factor_sum(
+                    42, "shore", 2, level, 768, month, 30, "shells", 300, 200, 0,
+                );
+                assert_eq!(shells, shellfish);
+            }
+        }
+    }
 
     #[test]
     fn fixed_point_math_and_draws_are_stable() {
@@ -230,12 +316,36 @@ mod tests {
     #[test]
     fn closures_preserve_the_daily_mean_and_zero_spread_is_exact() {
         assert_eq!(
-            day_factors(1, "shore", 0, 0, 768, 7, 31, "shellfish", 0, 0, 0),
+            crate::fixtures::daily_water_factor_sum(
+                1,
+                "shore",
+                0,
+                0,
+                768,
+                7,
+                31,
+                "shellfish",
+                0,
+                0,
+                0
+            ),
             31 * Q as u128
         );
         let mut total = 0_u128;
         for seed in 0..10_000 {
-            total += day_factors(seed, "sea", 0, 0, 768, 7, 31, "white_fish", 0, 0, 100);
+            total += crate::fixtures::daily_water_factor_sum(
+                seed,
+                "sea",
+                0,
+                0,
+                768,
+                7,
+                31,
+                "white_fish",
+                0,
+                0,
+                100,
+            );
         }
         // The fishing-day factor is divided by 0.9 by the caller.
         let mean = total / 10_000;
@@ -251,8 +361,32 @@ mod tests {
         let mut oily = 0_u128;
         let seeds = 8_000_u128;
         for seed in 0..u64::try_from(seeds).unwrap() {
-            white += day_factors(seed, "place", 0, 0, 768, 7, 31, "white_fish", 800, 200, 100);
-            oily += day_factors(seed, "place", 0, 0, 768, 7, 31, "oily_fish", 800, 200, 100);
+            white += crate::fixtures::daily_water_factor_sum(
+                seed,
+                "place",
+                0,
+                0,
+                768,
+                7,
+                31,
+                "white_fish",
+                800,
+                200,
+                100,
+            );
+            oily += crate::fixtures::daily_water_factor_sum(
+                seed,
+                "place",
+                0,
+                0,
+                768,
+                7,
+                31,
+                "oily_fish",
+                800,
+                200,
+                100,
+            );
         }
         // Per-day factors are multiplied by the 560 and 300 monthly expectations,
         // and the conditional mean divides by the 0.9 open-day probability.

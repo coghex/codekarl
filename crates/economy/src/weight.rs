@@ -1,7 +1,7 @@
 //! Saved population weight and starvation pressure.
 
+use ck_sim::exact_ratio::ExactRatio;
 use ck_sim::{Canonical, CanonicalError, Reader};
-use num_rational::BigRational;
 use serde::Deserialize;
 
 use crate::population::{Sex, Stage};
@@ -109,266 +109,125 @@ pub fn minimum_grams(minimum_bmi: u16, height_milli_cm: i64) -> Option<i64> {
     i64::try_from(numerator.checked_add(9_999_999)? / 10_000_000).ok()
 }
 
-/// Minimum weight as whole billionths of baseline, rounded upward.
+/// Minimum body weight in whole grams: the authored minimum body mass index at a height in millimetres, rounded up
+/// (CK-538 rule 6).
 #[must_use]
-pub fn minimum_ratio(
-    minimum_bmi: u16,
-    height_milli_cm: i64,
-    baseline_kg_milli: i64,
-) -> Option<i64> {
-    if minimum_bmi == 0 || height_milli_cm <= 0 || baseline_kg_milli <= 0 {
+pub fn minimum_g(minimum_bmi: u16, height_mm: i64) -> Option<i64> {
+    if minimum_bmi == 0 || height_mm <= 0 {
         return None;
     }
-    let height = i128::from(height_milli_cm);
     let numerator = i128::from(minimum_bmi)
-        .checked_mul(height)?
-        .checked_mul(height)?
-        .checked_mul(100)?;
-    let denominator = i128::from(baseline_kg_milli);
-    i64::try_from(numerator.checked_add(denominator - 1)? / denominator).ok()
+        .checked_mul(i128::from(height_mm))?
+        .checked_mul(i128::from(height_mm))?;
+    i64::try_from(numerator.checked_add(999)? / 1000).ok()
 }
 
-/// Weight in whole billionths of the genetic baseline.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Weight(i64);
-
-impl Default for Weight {
-    fn default() -> Self {
-        Self(1_000_000_000)
+/// Annual starvation rate in per-mille, with stage and sex multipliers, from a weight in whole millionths of the
+/// baseline (a pop's share of its normal weight, CK-538 rule 5).
+#[must_use]
+pub fn starvation_pm(
+    rules: &WeightRules,
+    sex: Sex,
+    stage: Stage,
+    share_millionths: i64,
+) -> Option<ExactRatio> {
+    if !rules.valid() {
+        return None;
     }
+    // The curve is in per-mille of baseline: millionths against points x 1,000.
+    let (numerator, denominator) = curve(&rules.starvation, i128::from(share_millionths), 1000)?;
+    let base = ExactRatio::from_signed(numerator, denominator);
+    let index = match stage {
+        Stage::Infant => 0,
+        Stage::Child => 1,
+        Stage::Adult => 2,
+        Stage::Disabled => 3,
+        Stage::Elder => 4,
+    };
+    let age = ExactRatio::from_signed(i128::from(rules.starvation_stage_pm[index]), 1000);
+    let sex_factor = if sex == Sex::Man {
+        ExactRatio::from_signed(i128::from(rules.starvation_men_pm), 1000)
+    } else {
+        ExactRatio::ONE
+    };
+    Some(base * age * sex_factor)
 }
 
-impl Weight {
-    /// Construct from millionths of baseline; no floor is imposed.
-    #[must_use]
-    pub fn new(value: i64) -> Self {
-        Self(value.saturating_mul(1000))
-    }
+/// Units of a stored strength in one thousandth of a strength point: a point a year is then exactly 1,000 units a day.
+pub const STRENGTH_UNITS: i64 = 365;
 
-    /// Construct from baseline-relative millionths, rounded to the nearest billionth.
-    #[must_use]
-    pub fn from_exact(value: BigRational) -> Option<Self> {
-        let units = (value * BigRational::from_integer(1000.into()))
-            .round()
-            .to_integer();
-        Some(Self(i64::try_from(units).ok()?))
-    }
-
-    /// Baseline-relative millionths, rounded down for legacy readers.
-    #[must_use]
-    pub const fn value(&self) -> i64 {
-        self.0.div_euclid(1000)
-    }
-
-    /// Baseline-relative millionths with the saved billionth precision.
-    #[must_use]
-    pub fn exact_value(&self) -> BigRational {
-        BigRational::new(self.0.into(), 1000.into())
-    }
-
-    /// Stored billionths of the baseline.
-    #[must_use]
-    pub const fn billionths(&self) -> i64 {
-        self.0
-    }
-
-    /// Apply one day's nutrition. Returns false without change for invalid inputs or overflow.
-    pub fn day(&mut self, rules: &WeightRules, necessities_pm: u16, luxuries_pm: u16) -> bool {
-        if necessities_pm > 1000 || luxuries_pm > 1000 || !rules.valid() {
-            return false;
-        }
-        let short = i128::from(1000 - necessities_pm);
-        let target = 1_000_000_i128 + i128::from(luxuries_pm) * i128::from(rules.luxury_target_pm);
-        let weight = i128::from(self.value());
-        let next = if short > 0 {
-            let Some((loss_numerator, loss_denominator)) = curve(&rules.loss, short, 1) else {
-                return false;
-            };
-            let Some(loss) = rounded(loss_numerator * 1000, loss_denominator * 30) else {
-                return false;
-            };
-            weight - loss
-        } else if weight < 1_000_000 {
-            let Some(gain) = rounded(i128::from(rules.recovery_pm_month) * 1000, 30) else {
-                return false;
-            };
-            (weight + gain).min(target)
-        } else {
-            let Some(change) = rounded(target - weight, i128::from(rules.relaxation_days)) else {
-                return false;
-            };
-            weight + change
-        };
-        let Ok(next) = i64::try_from(next) else {
-            return false;
-        };
-        self.0 = match next.checked_mul(1000) {
-            Some(value) => value,
-            None => return false,
-        };
-        true
-    }
-
-    /// Apply an exact energy balance to this person's baseline-relative weight.
-    /// The saved fractional carry makes repeated small changes independent of rounding.
-    pub fn energy_day(
-        &mut self,
-        rules: &crate::food_energy::FoodEnergyRules,
-        intake: &BigRational,
-        burn: &BigRational,
-        baseline_kg: &BigRational,
-    ) -> bool {
-        self.energy_day_with_floor(rules, intake, burn, baseline_kg, i64::MIN)
-    }
-
-    /// Apply a balance while a floor stops losses without raising a lighter weight.
-    pub fn energy_day_with_floor(
-        &mut self,
-        rules: &crate::food_energy::FoodEnergyRules,
-        intake: &BigRational,
-        burn: &BigRational,
-        baseline_kg: &BigRational,
-        floor: i64,
-    ) -> bool {
-        if baseline_kg <= &BigRational::from_integer(0.into())
-            || intake < &BigRational::from_integer(0.into())
-            || burn < &BigRational::from_integer(0.into())
-        {
-            return false;
-        }
-        let Some(change) = crate::food_energy::weight_change(rules, intake, burn) else {
-            return false;
-        };
-        let delta = (change * BigRational::from_integer(1_000_000_000.into()) / baseline_kg)
-            .round()
-            .to_integer();
-        let Ok(delta) = i64::try_from(delta) else {
-            return false;
-        };
-        let Some(next) = self.0.checked_add(delta) else {
-            return false;
-        };
-        self.0 = if delta < 0 {
-            next.max(floor.min(self.0))
-        } else {
-            next
-        };
-        true
-    }
-
-    /// Annual starvation rate in per-mille, with stage and sex multipliers.
-    #[must_use]
-    pub fn starvation_pm(
-        &self,
-        rules: &WeightRules,
-        sex: Sex,
-        stage: Stage,
-    ) -> Option<BigRational> {
-        if !rules.valid() {
-            return None;
-        }
-        let (numerator, denominator) = curve(&rules.starvation, i128::from(self.0), 1_000_000)?;
-        let base = BigRational::new(numerator.into(), denominator.into());
-        let index = match stage {
-            Stage::Infant => 0,
-            Stage::Child => 1,
-            Stage::Adult => 2,
-            Stage::Disabled => 3,
-            Stage::Elder => 4,
-        };
-        let age = BigRational::new(rules.starvation_stage_pm[index].into(), 1000.into());
-        let sex_factor = if sex == Sex::Man {
-            BigRational::new(rules.starvation_men_pm.into(), 1000.into())
-        } else {
-            BigRational::from_integer(1.into())
-        };
-        Some(base * age * sex_factor)
-    }
-
-    /// Blend one person's weight into this cell with halves away from zero.
-    pub fn add_person(&mut self, existing: u64, person: &Self) -> bool {
-        self.mix(existing, person, 1)
-    }
-
-    /// Blend a moving group into this cell with a people-weighted mean.
-    pub fn mix(&mut self, existing: u64, incoming: &Self, count: u64) -> bool {
-        let Some(total) = existing.checked_add(count).filter(|&total| total > 0) else {
-            return false;
-        };
-        let Some(numerator) = i128::from(self.0)
-            .checked_mul(i128::from(existing))
-            .and_then(|a| {
-                i128::from(incoming.0)
-                    .checked_mul(i128::from(count))
-                    .and_then(|b| a.checked_add(b))
-            })
-        else {
-            return false;
-        };
-        let Some(mean) = rounded(numerator, i128::from(total)) else {
-            return false;
-        };
-        let Ok(mean) = i64::try_from(mean) else {
-            return false;
-        };
-        self.0 = mean;
-        true
-    }
+/// `numerator / denominator` to the nearest whole number, halves away from zero. The denominator is positive.
+#[must_use]
+pub fn round_div(numerator: i128, denominator: i128) -> Option<i128> {
+    rounded(numerator, denominator)
 }
 
-impl Canonical for Weight {
-    fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
-        self.0.encode(out)
-    }
-    fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
-        Ok(Self(i64::decode(input)?))
-    }
-}
-
-/// Saved weight for all ten life-stage and sex cells.
+/// A pop's one body (CK-538 rule 4): an adult man's weight in whole grams and his strength (held in 365ths of a
+/// thousandth of a point, so a drift of a point a year is whole units), the kcal carried that were too few to move a
+/// gram (rule 15, which may be below nothing), and the childhood record (CK-459 section 1.1). The women's and every
+/// other group's weight, and every height, are worked from these by the authored offsets.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CellWeights {
-    /// In stage order, men before women.
-    pub cells: [Weight; 10],
+    /// The man's weight in grams.
+    pub grams: i64,
+    /// The man's strength in 365ths of a thousandth of a point.
+    pub strength_units: i64,
+    /// The kcal carried, whole, and below nothing after a shortfall.
+    pub carry_kcal: i64,
+    /// What the pop's children have eaten, which sets the height of the whole pop.
+    pub childhood: crate::body::ChildhoodRecord,
 }
 
 impl Default for CellWeights {
+    /// The man at his normal weight under default genetics (the 30 kg and 100 cm floors) and the default record, whose
+    /// offset of +2 cm makes him 1,020 mm and his normal weight 31,212 g; at the floor strength of 1, with nothing carried.
     fn default() -> Self {
         Self {
-            cells: std::array::from_fn(|_| Weight::default()),
+            grams: 31_212,
+            strength_units: 1000 * STRENGTH_UNITS,
+            carry_kcal: 0,
+            childhood: crate::body::ChildhoodRecord::default(),
         }
     }
 }
 
 impl CellWeights {
-    /// Apply the day's pop-wide nutrition to every cell atomically.
-    pub fn day(&mut self, rules: &WeightRules, necessities_pm: u16, luxuries_pm: u16) -> bool {
-        let mut next = self.clone();
-        if next
-            .cells
-            .iter_mut()
-            .any(|cell| !cell.day(rules, necessities_pm, luxuries_pm))
-        {
-            return false;
-        }
-        *self = next;
-        true
+    /// A pop's body at the start: the man at his normal weight and his inherited strength, nothing carried
+    /// (rule 22).
+    #[must_use]
+    pub fn at_genetics(rules: &crate::Rules, genetics: &crate::PopGenetics) -> Option<Self> {
+        let mut body = Self {
+            grams: 0,
+            strength_units: crate::body::genetic_strength_milli(rules, genetics, false)
+                .checked_mul(STRENGTH_UNITS)?,
+            carry_kcal: 0,
+            childhood: crate::body::ChildhoodRecord::default(),
+        };
+        body.grams = crate::body::normal_g(rules, genetics, &body, 4)?;
+        Some(body)
+    }
+
+    /// The man's strength in whole thousandths of a point, rounded down.
+    #[must_use]
+    pub const fn strength_milli(&self) -> i64 {
+        self.strength_units.div_euclid(STRENGTH_UNITS)
     }
 }
 
 impl Canonical for CellWeights {
     fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
-        for cell in &self.cells {
-            cell.encode(out)?;
-        }
-        Ok(())
+        self.grams.encode(out)?;
+        self.strength_units.encode(out)?;
+        self.carry_kcal.encode(out)?;
+        self.childhood.encode(out)
     }
     fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
-        let mut cells = std::array::from_fn(|_| Weight::default());
-        for cell in &mut cells {
-            *cell = Weight::decode(input)?;
-        }
-        Ok(Self { cells })
+        Ok(Self {
+            grams: i64::decode(input)?,
+            strength_units: i64::decode(input)?,
+            carry_kcal: i64::decode(input)?,
+            childhood: crate::body::ChildhoodRecord::decode(input)?,
+        })
     }
 }
 
@@ -376,159 +235,61 @@ impl Canonical for CellWeights {
 mod tests {
     use super::*;
 
+    /// The pop's body, its floor and its starvation curve, kept in one test to stay under the harness table cap.
     #[test]
-    fn r8_quarter_kcal_changes_each_day_and_roundtrips() {
-        use ck_sim::Canonical;
-        let rules = crate::food_energy::FoodEnergyRules::default();
-        let burn = BigRational::from_integer(2000.into());
-        let surplus = BigRational::new(8001.into(), 4.into());
-        let deficit = BigRational::new(7999.into(), 4.into());
-        let kg = BigRational::from_integer(68.into());
-        let mut gain = Weight::default();
-        let mut loss = Weight::default();
-        for day in 0..10 {
-            let before = gain.billionths();
-            assert!(gain.energy_day(&rules, &surplus, &burn, &kg));
-            assert_eq!(gain.billionths() - before, 354);
-            let before = loss.billionths();
-            assert!(loss.energy_day(&rules, &deficit, &burn, &kg));
-            assert_eq!(loss.billionths() - before, -477);
-            if day == 4 {
-                let mut bytes = Vec::new();
-                gain.encode(&mut bytes).unwrap();
-                gain = Weight::decode(&mut Reader::new(&bytes)).unwrap();
-            }
-        }
-        assert_eq!(gain.billionths(), 1_000_003_540);
-    }
-
-    #[test]
-    fn daily_weight_follows_piecewise_shortfall_and_recovery() {
-        let mut value = Weight::default();
-        for _ in 0..30 {
-            assert!(value.day(&WeightRules::default(), 500, 0));
-        }
-        assert_eq!(value.value(), 960_010);
-        for _ in 0..30 {
-            assert!(value.day(&WeightRules::default(), 1000, 0));
-        }
-        assert_eq!(value.value(), 1_000_000);
-        assert!(value.day(&WeightRules::default(), 1000, 1000));
-        assert_eq!(value.value(), 1_000_274);
-        let before = value.clone();
-        assert!(!value.day(&WeightRules::default(), 1001, 0));
-        assert_eq!(value, before);
-        let mut authored = WeightRules::default();
-        authored.loss[1][1] = 80;
-        let mut other = Weight::default();
-        assert!(other.day(&authored, 500, 0));
-        assert_eq!(other.value(), 997_333);
-        authored.relaxation_days = 0;
-        let before = other.clone();
-        assert!(!other.day(&authored, 1000, 0));
-        assert_eq!(other, before);
-    }
-
-    #[test]
-    fn starvation_interpolates_and_applies_sex_and_stage() {
-        let value = Weight::new(725_000);
+    fn the_pops_body_and_floor_hold() {
+        let q = |n: i64| ExactRatio::from(n);
+        // The least weight at index 12: 34.68 kg at 170 cm and 35.5008 kg at 172 cm, rounded up, in grams.
+        assert_eq!(minimum_g(12, 1700), Some(34_680));
+        assert_eq!(minimum_g(12, 1720), Some(35_501));
+        assert_eq!(minimum_g(0, 1700), None);
+        assert_eq!(minimum_g(12, 0), None);
+        assert_eq!(minimum_grams(12, 170_000), Some(34_680));
+        // Starvation is read from the pop's share of its normal weight, in millionths.
+        let rules = WeightRules::default();
         assert_eq!(
-            value
-                .starvation_pm(&WeightRules::default(), Sex::Woman, Stage::Adult)
-                .unwrap(),
-            BigRational::from_integer(260.into())
+            starvation_pm(&rules, Sex::Woman, Stage::Adult, 725_000),
+            Some(q(260))
         );
         assert_eq!(
-            value
-                .starvation_pm(&WeightRules::default(), Sex::Man, Stage::Infant)
-                .unwrap(),
-            BigRational::from_integer(624.into())
+            starvation_pm(&rules, Sex::Man, Stage::Infant, 725_000),
+            Some(q(624))
         );
-        let very_low = Weight::new(-1);
         assert_eq!(
-            very_low
-                .starvation_pm(&WeightRules::default(), Sex::Woman, Stage::Elder)
-                .unwrap(),
-            BigRational::from_integer(12_000.into())
+            starvation_pm(&rules, Sex::Woman, Stage::Elder, -1),
+            Some(q(12_000))
         );
-    }
-
-    #[test]
-    fn r11_floor_stops_losses_without_lifting_and_survives_reload() {
-        let rules = crate::food_energy::FoodEnergyRules::default();
-        let q = |n: i64| BigRational::from_integer(n.into());
-        let floor = minimum_ratio(rules.minimum_bmi, 170_000, 68_000).unwrap();
-        assert_eq!(floor, 510_000_000);
-        assert_eq!(minimum_grams(rules.minimum_bmi, 170_000), Some(34_680));
-        let mut weight = Weight::default();
-        for day in 0..150 {
-            assert!(weight.energy_day_with_floor(&rules, &q(0), &q(4000), &q(68), floor));
-            if day == 100 {
-                let mut bytes = Vec::new();
-                weight.encode(&mut bytes).unwrap();
-                weight = Weight::decode(&mut Reader::new(&bytes)).unwrap();
-            }
-        }
-        assert_eq!(weight.billionths(), floor);
         assert_eq!(
-            weight.starvation_pm(&WeightRules::default(), Sex::Woman, Stage::Adult),
-            Some(q(6000))
+            starvation_pm(&rules, Sex::Man, Stage::Adult, 1_000_000),
+            Some(q(0))
         );
-        let raised_floor = minimum_ratio(rules.minimum_bmi, 180_000, 68_000).unwrap();
-        assert!(weight.energy_day_with_floor(&rules, &q(0), &q(4000), &q(68), raised_floor));
-        assert_eq!(weight.billionths(), floor);
-        assert!(weight.energy_day_with_floor(&rules, &q(4001), &q(4000), &q(68), raised_floor));
-        assert!(weight.billionths() > floor);
-        assert_eq!(minimum_ratio(12, 158_000, 68_000), Some(440_541_177));
-        assert_eq!(minimum_grams(12, 175_000), Some(36_750));
-    }
-
-    #[test]
-    fn energy_balance_carries_exactly_through_save_and_mixing() {
-        let rules = crate::food_energy::FoodEnergyRules::default();
-        let number = |n: i64| BigRational::from_integer(n.into());
-        let mut uninterrupted = Weight::default();
-        let mut reloaded = Weight::default();
-        for day in 0..84 {
-            assert!(uninterrupted.energy_day(&rules, &number(3440), &number(2400), &number(70)));
-            assert!(reloaded.energy_day(&rules, &number(3440), &number(2400), &number(70)));
-            if day == 41 {
-                let mut bytes = Vec::new();
-                reloaded.encode(&mut bytes).unwrap();
-                reloaded = Weight::decode(&mut Reader::new(&bytes)).unwrap();
-            }
-        }
-        assert_eq!(uninterrupted, reloaded);
-        assert_eq!(uninterrupted.billionths(), 1_119_999_964);
-        let mut empty = Weight::default();
-        assert!(empty.mix(0, &uninterrupted, 10));
-        assert_eq!(empty, uninterrupted);
-    }
-
-    #[test]
-    fn shipped_economy_authors_the_weight_rules() {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/economy.toml");
-        let rules = crate::Rules::load(path).unwrap();
-        assert_eq!(rules.weight, WeightRules::default());
-    }
-
-    #[test]
-    fn newborn_weight_is_a_people_weighted_average_and_roundtrips() {
-        let mut cell = Weight::new(800_000);
-        assert!(cell.add_person(3, &Weight::new(1_000_000)));
-        assert_eq!(cell.value(), 850_000);
+        // The body saves four whole numbers and a record, and loads as saved.
+        let mut body = CellWeights::default();
+        assert_eq!((body.grams, body.carry_kcal), (31_212, 0));
+        body.grams = 61_234;
+        body.carry_kcal = -317;
+        body.strength_units = 12_345 * STRENGTH_UNITS + 7;
         let mut bytes = Vec::new();
-        cell.encode(&mut bytes).unwrap();
-        assert_eq!(Weight::decode(&mut Reader::new(&bytes)).unwrap(), cell);
-        let before = cell.clone();
-        assert!(!cell.add_person(u64::MAX, &Weight::default()));
-        assert_eq!(cell, before);
-        assert!(cell.mix(0, &Weight::new(765_432), 8));
-        assert_eq!(cell.value(), 765_432);
-        assert!(cell.mix(2, &Weight::new(900_000), 1));
-        assert_eq!(cell.value(), 810_288);
-        assert_eq!(rounded(-3, 2), Some(-2));
-        assert_eq!(rounded(3, 2), Some(2));
+        body.encode(&mut bytes).unwrap();
+        assert_eq!(CellWeights::decode(&mut Reader::new(&bytes)).unwrap(), body);
+        assert_eq!(body.strength_milli(), 12_345);
+        // A new game opens the man at his normal weight and his inherited strength, with nothing carried.
+        let rules = crate::fixtures::shipped();
+        let mut place = crate::fixtures::place(&rules, 1);
+        let genetics = &mut place.pops[0].genetics;
+        genetics.mean[0] = 170_000;
+        genetics.mean[1] = 68_000;
+        genetics.mean[2] = 10_000;
+        assert_eq!(rules.weight, WeightRules::default());
+        let opened = CellWeights::at_genetics(&rules, &place.pops[0].genetics).unwrap();
+        assert_eq!(opened.carry_kcal, 0);
+        assert_eq!(opened.strength_milli(), 10_000);
+        assert_eq!(
+            Some(opened.grams),
+            crate::body::normal_g(&rules, &place.pops[0].genetics, &opened, 4)
+        );
+        // Whole numbers round halves away from zero, and refuse a denominator that is not positive.
+        assert_eq!((round_div(3, 2), round_div(-3, 2)), (Some(2), Some(-2)));
+        assert_eq!(round_div(1, 0), None);
     }
 }

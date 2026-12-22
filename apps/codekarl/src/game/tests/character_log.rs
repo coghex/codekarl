@@ -631,7 +631,7 @@ fn the_shipped_start_shows_niall_frossachs_noble_pop_at_ailech_and_his_stored_li
     assert_eq!(shown.len(), members.len(), "{pop_line}");
     assert!(shown.contains(&niall.id.to_string().as_str()), "{pop_line}");
     assert!(
-        notes.iter().any(|line| line.starts_with("pop_items 4 ")),
+        notes.iter().any(|line| line.starts_with("pop_items 6 ")),
         "{notes:?}"
     );
     // The life log opens with his stored lines.

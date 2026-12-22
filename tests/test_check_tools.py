@@ -519,6 +519,29 @@ class Discovery(unittest.TestCase):
         step = next(step for step in check.STEPS if step.name == "shellcheck")
         self.assertEqual(step.levels, ("quick", "fast", "full"))
 
+    def sizes(self, tracked: list[str]) -> None:
+        with (
+            mock.patch.object(check, "_state", mock.Mock(root=self.root)),
+            mock.patch.object(check, "capture", return_value="\n".join(tracked)),
+        ):
+            check.check_file_sizes()
+
+    def sparse(self, name: str, size: int) -> None:
+        with (self.root / name).open("wb") as file:
+            file.truncate(size)
+
+    def test_07_a_tracked_file_over_the_size_limit_is_refused_by_name(self) -> None:
+        self.sparse("limit.bin", check.FILE_SIZE_LIMIT)
+        self.sparse("over.bin", check.FILE_SIZE_LIMIT + 1)
+        (self.root / "folder").mkdir()
+        # The limit itself, a directory and a removed file pass, and so does the untracked over.bin.
+        self.sizes(["limit.bin", "folder", "removed.bin"])
+        with self.assertRaises(RuntimeError) as caught:
+            self.sizes(["limit.bin", "over.bin"])
+        self.assertIn("over.bin (95,000,001 bytes)", str(caught.exception))
+        self.assertNotIn("limit.bin", str(caught.exception))
+        self.assertIn("file-sizes", check.select("quick"))
+
 
 class EnvShebang(unittest.TestCase):
     """`#!/usr/bin/env ...` lines as macOS env reads them (the kernel splits the line at spaces)."""

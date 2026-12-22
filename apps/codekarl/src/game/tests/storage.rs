@@ -529,8 +529,10 @@ fn quicksave_then_quickload_continues_to_the_uninterrupted_digest() {
 #[test]
 fn same_build_saves_and_digests_ignore_derived_daily_market_orders() {
     let economy = ck_economy::EconomyState {
+        supper: ck_economy::SupperState::default(),
         contracts: ck_economy::contracts::ContractBook::default(),
         culture_goods: std::collections::BTreeMap::new(),
+        culture_samples: std::collections::BTreeMap::new(),
         waters: ck_economy::Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
@@ -555,9 +557,13 @@ fn same_build_saves_and_digests_ignore_derived_daily_market_orders() {
             last_market_orders: Some(ck_economy::DailyMarketOrders {
                 buy_units: vec![1240],
                 sell_units: vec![1410],
+                status_rows: Vec::new(),
+                status_room: Vec::new(),
+                status_unmet: Vec::new(),
             }),
             counters: ck_economy::CounterBuckets::default(),
             trade: ck_economy::PlaceTrade::default(),
+            security: ck_economy::security::PlaceRecord::default(),
         }],
         trade: ck_economy::TradeCounters::default(),
     };
@@ -1310,6 +1316,7 @@ fn character_archive_logs_and_live_state_survive_streamed_save() {
         last_market_orders: None,
         counters: ck_economy::CounterBuckets::default(),
         trade: ck_economy::PlaceTrade::default(),
+        security: ck_economy::security::PlaceRecord::default(),
     });
     let pop = PopLocator {
         place: "p".into(),

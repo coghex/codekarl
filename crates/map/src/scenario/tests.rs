@@ -807,6 +807,7 @@ fn map_data(origin: Cell, width: u32, height: u32) -> MapData {
         ],
         elevations: vec![11_000; count],
         fertility: vec![500; count],
+        materials: std::collections::BTreeMap::new(),
         climate_temperature_tenths: vec![100; count],
         climate_half_range: vec![40; count],
         climate_sea_nearness: vec![500; count],

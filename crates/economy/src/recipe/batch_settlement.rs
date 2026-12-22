@@ -1,0 +1,677 @@
+//! Batch recipe settlement, output attribution, and forecast tracing.
+
+use super::{
+    BTreeMap, BigInt, BuildingState, BuildingType, DataError, ExactRatio, RecipeInput, Rules,
+    WorkInHand, fraction_value, herd_standard_level, missing_data, spend_carcass_exact,
+    split_fraction, zero,
+};
+
+pub(super) fn credit_recipe_amount(
+    made: &mut BTreeMap<String, ExactRatio>,
+    recipe: &crate::Recipe,
+    amount: &ExactRatio,
+    share: u64,
+) {
+    for (id, quantity) in &recipe.outputs_milli {
+        *made.entry(id.clone()).or_insert_with(zero) += amount
+            * ExactRatio::new(
+                BigInt::from(*quantity) * BigInt::from(share),
+                BigInt::from(1000) * BigInt::from(recipe.input_units),
+            );
+    }
+}
+
+pub(super) fn priced_outputs(
+    rules: &Rules,
+    prices: &[u64],
+    outputs: &BTreeMap<String, u64>,
+) -> Result<ExactRatio, DataError> {
+    let mut value = BigInt::from(0);
+    for (id, amount) in outputs {
+        let index = rules
+            .goods
+            .iter()
+            .position(|good| good.id == *id)
+            .ok_or_else(|| missing_data("recipe.forecast".into(), "unknown output"))?;
+        value += BigInt::from(*amount) * BigInt::from(prices[index]);
+    }
+    Ok(ExactRatio::new(value, 1000.into()))
+}
+
+pub(crate) struct ForecastTrace {
+    pub(super) remaining: Vec<Vec<(usize, ExactRatio)>>,
+    pub(super) values: Vec<ExactRatio>,
+    pub(super) old_pantry: Vec<ExactRatio>,
+    pub(super) fresh_pantry: Vec<ExactRatio>,
+    pub(super) last_fresh: Vec<Option<usize>>,
+}
+
+pub(super) struct OutputAttribution {
+    pub(super) remaining: Vec<Vec<(usize, ExactRatio)>>,
+    pub(super) outputs: Vec<BTreeMap<String, ExactRatio>>,
+}
+
+impl OutputAttribution {
+    pub(super) fn new(methods: usize, levels: usize) -> Self {
+        Self {
+            remaining: vec![Vec::new(); methods],
+            outputs: vec![BTreeMap::new(); levels],
+        }
+    }
+
+    pub(super) fn assign(
+        &mut self,
+        method: usize,
+        work: &ExactRatio,
+        before: &BTreeMap<String, ExactRatio>,
+        after: &BTreeMap<String, ExactRatio>,
+    ) -> Result<(), DataError> {
+        if work <= &zero() {
+            return Ok(());
+        }
+        let mut left = work.clone();
+        for (level, available) in &mut self.remaining[method] {
+            let part = left.clone().min(available.clone());
+            if part <= zero() {
+                continue;
+            }
+            let share = &part / work;
+            for (id, amount) in after {
+                let prior = before.get(id).cloned().unwrap_or_else(zero);
+                let delta = amount - prior;
+                if delta < zero() {
+                    return Err(missing_data("recipe.output".into(), "output decreased"));
+                }
+                *self.outputs[*level].entry(id.clone()).or_insert_with(zero) +=
+                    delta * &share / BigInt::from(1000);
+            }
+            *available -= &part;
+            left -= part;
+            if left == zero() {
+                break;
+            }
+        }
+        if left > zero() {
+            return Err(missing_data(
+                "recipe.output".into(),
+                "work exceeds level capacity",
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl ForecastTrace {
+    pub(super) fn new(
+        rules: &Rules,
+        definition: &BuildingType,
+        building: &BuildingState,
+        month_days: u64,
+        factors: &BTreeMap<String, ExactRatio>,
+    ) -> Result<Self, DataError> {
+        let mut remaining = vec![Vec::new(); definition.methods.len()];
+        for (method_index, method) in definition.methods.iter().enumerate() {
+            let Some(producer) = method.producer.as_deref() else {
+                continue;
+            };
+            let Some(job) = method.jobs.iter().find(|job| job.id == producer) else {
+                continue;
+            };
+            // A strength-scaled crew's production days run above the nominal ones by its pool's factor (CK-459 §2.4).
+            let capacity =
+                ExactRatio::from_integer(BigInt::from(job.places) * BigInt::from(month_days))
+                    * factors.get(producer).cloned().unwrap_or(ExactRatio::ONE);
+            let mut records = building
+                .level_records
+                .iter()
+                .enumerate()
+                .filter(|(_, record)| record.method as usize == method_index)
+                .collect::<Vec<_>>();
+            records.sort_by_key(|(index, record)| (record.paused, *index));
+            remaining[method_index] = records
+                .into_iter()
+                .map(|(index, _)| (index, capacity.clone()))
+                .collect();
+        }
+        Ok(Self {
+            remaining,
+            values: vec![zero(); building.level_records.len()],
+            old_pantry: rules
+                .goods
+                .iter()
+                .map(|good| {
+                    let whole = building
+                        .recipe_state
+                        .pantry_milli
+                        .get(&good.id)
+                        .copied()
+                        .unwrap_or(0);
+                    Ok(ExactRatio::from(whole)
+                        + fraction_value(building.recipe_state.pantry_fractions.get(&good.id))?)
+                })
+                .collect::<Result<Vec<_>, DataError>>()?,
+            fresh_pantry: vec![zero(); rules.goods.len()],
+            last_fresh: vec![None; rules.goods.len()],
+        })
+    }
+
+    pub(super) fn consume(
+        &mut self,
+        method: usize,
+        work: &ExactRatio,
+        output: &ExactRatio,
+        debit: &ExactRatio,
+    ) -> Result<Option<usize>, DataError> {
+        if work <= &zero() {
+            return Ok(None);
+        }
+        let mut left = work.clone();
+        let mut last = None;
+        for (index, remaining) in &mut self.remaining[method] {
+            if left <= zero() {
+                break;
+            }
+            let part = left.clone().min(remaining.clone());
+            if part <= zero() {
+                continue;
+            }
+            let share = &part / work;
+            self.values[*index] += (output - debit) * share;
+            *remaining -= &part;
+            left -= part;
+            last = Some(*index);
+        }
+        if left > zero() {
+            return Err(missing_data(
+                "recipe.forecast".into(),
+                "work exceeds standing capacity",
+            ));
+        }
+        Ok(last)
+    }
+
+    pub(super) fn finish(mut self, prices: &[u64]) -> Vec<ExactRatio> {
+        for (good, remainder) in self.fresh_pantry.into_iter().enumerate() {
+            if let Some(index) = self.last_fresh[good] {
+                self.values[index] -= remainder * BigInt::from(prices[good]) / BigInt::from(1000);
+            }
+        }
+        self.values
+    }
+}
+
+// Make an earlier herd lot available to later ranked stock recipes in the forecast.
+fn stage_forecast_lot(
+    rules: &Rules,
+    building: &mut BuildingState,
+    before: &BTreeMap<String, ExactRatio>,
+    after: &BTreeMap<String, ExactRatio>,
+    internal_stock: &mut [ExactRatio],
+    mut trace: Option<&mut ForecastTrace>,
+) -> Result<(), DataError> {
+    for (id, amount) in after {
+        let delta = amount - before.get(id).cloned().unwrap_or_else(zero);
+        if delta <= zero() {
+            continue;
+        }
+        let good = rules
+            .goods
+            .iter()
+            .position(|good| &good.id == id)
+            .ok_or_else(|| missing_data("recipe.forecast".into(), "unknown herd output"))?;
+        let stored = ExactRatio::from_integer(
+            building
+                .recipe_state
+                .pantry_milli
+                .get(id)
+                .copied()
+                .unwrap_or(0)
+                .into(),
+        ) + fraction_value(building.recipe_state.pantry_fractions.get(id))?
+            + &delta;
+        let (whole, fraction) = split_fraction(&stored)?;
+        building.recipe_state.pantry_milli.insert(id.clone(), whole);
+        if let Some(fraction) = fraction {
+            building
+                .recipe_state
+                .pantry_fractions
+                .insert(id.clone(), fraction);
+        } else {
+            building.recipe_state.pantry_fractions.remove(id);
+        }
+        internal_stock[good] += &delta;
+        if let Some(trace) = trace.as_deref_mut() {
+            trace.fresh_pantry[good] += delta;
+        }
+    }
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "A pooled recipe settles work, stocks, output and forecast accounting together."
+)]
+pub(super) fn settle_batch_method(
+    rules: &Rules,
+    method: &crate::Method,
+    method_index: usize,
+    building: &mut BuildingState,
+    month: u8,
+    prices: &[u64],
+    capacity: &mut ExactRatio,
+    made: &mut BTreeMap<String, ExactRatio>,
+    opened: &mut [u64],
+    mut trace: Option<&mut ForecastTrace>,
+    mut output_attribution: Option<&mut OutputAttribution>,
+    head_months: &mut [ExactRatio],
+    mut milk_made: Option<&mut [ExactRatio]>,
+    slaughter: &mut [u64],
+    soft_limits: &[Option<u64>],
+    mut business_surplus: Option<&mut [u64]>,
+    mut internal_consumed: Option<&mut [ExactRatio]>,
+) -> Result<(), DataError> {
+    let mut order = method
+        .recipes
+        .iter()
+        .map(|item| {
+            let mut value = priced_outputs(rules, prices, &item.outputs_milli)?;
+            if matches!(item.input, RecipeInput::Milk(_)) {
+                let share = item
+                    .season
+                    .as_ref()
+                    .map_or(Some(1000_u64), |season| {
+                        rules
+                            .seasons
+                            .get(season)
+                            .and_then(|shares| shares.get(usize::from(month - 1)))
+                            .copied()
+                            .map(u64::from)
+                    })
+                    .ok_or_else(|| missing_data("recipe.forecast".into(), "unknown milk season"))?;
+                value *= ExactRatio::from_signed(i128::from(share), 1000);
+            }
+            Ok((item, value))
+        })
+        .collect::<Result<Vec<_>, DataError>>()?;
+    order.sort_by(|(a, av), (b, bv)| {
+        (bv * BigInt::from(a.work_milli)).cmp(&(av * BigInt::from(b.work_milli)))
+    });
+    let mut internal_stock = vec![zero(); rules.goods.len()];
+    if !made.is_empty() {
+        stage_forecast_lot(
+            rules,
+            building,
+            &BTreeMap::new(),
+            made,
+            &mut internal_stock,
+            trace.as_deref_mut(),
+        )?;
+    }
+    let mixed_milk = method
+        .recipes
+        .iter()
+        .any(|item| matches!(item.input, RecipeInput::Milk(_)));
+    let mixed_herd = method
+        .recipes
+        .iter()
+        .any(|item| matches!(item.input, RecipeInput::Milk(_) | RecipeInput::Butcher(_)));
+    for pass in 0..if mixed_herd { 2 } else { 1 } {
+        for (item, _) in &order {
+            if *capacity <= zero() {
+                break;
+            }
+            if item.season.as_ref().is_some_and(|season| {
+                rules
+                    .seasons
+                    .get(season)
+                    .and_then(|shares| shares.get(usize::from(month - 1)))
+                    .copied()
+                    .unwrap_or(0)
+                    == 0
+            }) {
+                continue;
+            }
+            if let RecipeInput::Milk(animal) = &item.input {
+                if !mixed_milk
+                    || pass != 0
+                    || !building
+                        .recipe_state
+                        .culture
+                        .as_deref()
+                        .is_some_and(|culture| rules.peoples.milks(culture, animal))
+                {
+                    continue;
+                }
+                let index = rules
+                    .herd_species
+                    .iter()
+                    .position(|species| species.animal == *animal)
+                    .ok_or_else(|| {
+                        missing_data("recipe.forecast".into(), "unknown milk species")
+                    })?;
+                let work_per_head = ExactRatio::new(
+                    item.work_milli.into(),
+                    BigInt::from(1000) * BigInt::from(item.input_units),
+                );
+                let amount = (&*capacity / &work_per_head).min(head_months[index].clone());
+                if amount <= zero() {
+                    continue;
+                }
+                let share = item
+                    .season
+                    .as_ref()
+                    .map_or(Some(1000_u64), |season| {
+                        rules
+                            .seasons
+                            .get(season)
+                            .and_then(|shares| shares.get(usize::from(month - 1)))
+                            .copied()
+                            .map(u64::from)
+                    })
+                    .ok_or_else(|| missing_data("recipe.forecast".into(), "unknown milk season"))?;
+                let before = made.clone();
+                credit_recipe_amount(made, item, &amount, share);
+                let work = &amount * &work_per_head;
+                if let Some(attribution) = output_attribution.as_deref_mut() {
+                    attribution.assign(method_index, &work, &before, made)?;
+                }
+                let mut value = zero();
+                for (id, after) in made.iter() {
+                    let delta = after - before.get(id).cloned().unwrap_or_else(zero);
+                    if delta <= zero() {
+                        continue;
+                    }
+                    let good = rules
+                        .goods
+                        .iter()
+                        .position(|good| &good.id == id)
+                        .ok_or_else(|| {
+                            missing_data("recipe.forecast".into(), "unknown milk output")
+                        })?;
+                    value += &delta * BigInt::from(prices[good]) / BigInt::from(1000);
+                    let stored = ExactRatio::from_integer(
+                        building
+                            .recipe_state
+                            .pantry_milli
+                            .get(id)
+                            .copied()
+                            .unwrap_or(0)
+                            .into(),
+                    ) + fraction_value(
+                        building.recipe_state.pantry_fractions.get(id),
+                    )? + &delta;
+                    let (whole, fraction) = split_fraction(&stored)?;
+                    building.recipe_state.pantry_milli.insert(id.clone(), whole);
+                    if let Some(fraction) = fraction {
+                        building
+                            .recipe_state
+                            .pantry_fractions
+                            .insert(id.clone(), fraction);
+                    } else {
+                        building.recipe_state.pantry_fractions.remove(id);
+                    }
+                    internal_stock[good] += &delta;
+                    if let Some(trace) = trace.as_deref_mut() {
+                        trace.fresh_pantry[good] += &delta;
+                    }
+                    if let Some(milk) = milk_made.as_deref_mut() {
+                        milk[good] += &delta / BigInt::from(1000);
+                    }
+                }
+                if let Some(trace) = trace.as_deref_mut() {
+                    trace.consume(method_index, &work, &value, &zero())?;
+                }
+                head_months[index] -= &amount;
+                *capacity -= work;
+                continue;
+            }
+            if let RecipeInput::Butcher(animal) = &item.input {
+                if pass != 0
+                    || !building
+                        .recipe_state
+                        .culture
+                        .as_deref()
+                        .is_some_and(|culture| rules.peoples.eats(culture, animal))
+                {
+                    continue;
+                }
+                let species = rules
+                    .herd_species
+                    .iter()
+                    .position(|species| species.animal == *animal)
+                    .ok_or_else(|| {
+                        missing_data("recipe.forecast".into(), "unknown butcher species")
+                    })?;
+                let animal_good = rules
+                    .goods
+                    .iter()
+                    .position(|good| good.id == *animal)
+                    .ok_or_else(|| missing_data("recipe.forecast".into(), "unknown animal good"))?;
+                let output_value = priced_outputs(rules, prices, &item.outputs_milli)?;
+                if output_value <= ExactRatio::from(prices[animal_good]) {
+                    continue;
+                }
+                let work_per_head = ExactRatio::new(
+                    item.work_milli.into(),
+                    BigInt::from(1000) * BigInt::from(item.input_units),
+                );
+                let line = herd_standard_level(rules, soft_limits[species].unwrap_or(0));
+                while *capacity > zero()
+                    && building.herds[species] > 0
+                    && business_surplus.as_ref().map_or_else(
+                        || building.herds[species] > line,
+                        |surplus| surplus[species] > 0,
+                    )
+                {
+                    if let Some(surplus) = business_surplus.as_deref_mut() {
+                        surplus[species] -= 1;
+                    } else {
+                        let heads = building.herds[species];
+                        if let Some(total) = building.recipe_state.fleece.get_mut(animal) {
+                            *total -= crate::herd::fleece_share(*total, heads, 1)?;
+                        }
+                        building.herds[species] -= 1;
+                        head_months[species] = head_months[species]
+                            .clone()
+                            .min(ExactRatio::from(building.herds[species]));
+                    }
+                    slaughter[species] = slaughter[species].checked_add(1).ok_or_else(|| {
+                        missing_data("recipe.forecast".into(), "slaughter overflow")
+                    })?;
+                    let mut carcass = WorkInHand {
+                        species: animal.clone(),
+                        work_milli: item.work_milli,
+                        outputs_milli: item.outputs_milli.clone(),
+                        ..WorkInHand::default()
+                    };
+                    let before = made.clone();
+                    let spent = spend_carcass_exact(&mut carcass, capacity, made)?;
+                    stage_forecast_lot(
+                        rules,
+                        building,
+                        &before,
+                        made,
+                        &mut internal_stock,
+                        trace.as_deref_mut(),
+                    )?;
+                    if let Some(attribution) = output_attribution.as_deref_mut() {
+                        attribution.assign(method_index, &spent, &before, made)?;
+                    }
+                    if let Some(trace) = trace.as_deref_mut() {
+                        let fraction = &spent / &work_per_head;
+                        let price = ExactRatio::from(prices[animal_good]);
+                        let last = trace.consume(
+                            method_index,
+                            &spent,
+                            &(&output_value * &fraction),
+                            &(&price * &fraction),
+                        )?;
+                        if (carcass.work_milli > 0 || carcass.work_fraction.is_some())
+                            && let Some(last) = last
+                        {
+                            trace.values[last] -= price * (ExactRatio::ONE - fraction);
+                        }
+                    }
+                    if carcass.work_milli > 0 || carcass.work_fraction.is_some() {
+                        building
+                            .recipe_state
+                            .work_in_hand
+                            .insert(method.id.clone(), carcass);
+                        break;
+                    }
+                }
+                continue;
+            }
+            if matches!(item.input, RecipeInput::Shear(_)) {
+                return Err(missing_data(
+                    "recipe.forecast".into(),
+                    "shearing cannot share a method",
+                ));
+            }
+            let mut available = Vec::with_capacity(rules.goods.len());
+            for (index, good) in rules.goods.iter().enumerate() {
+                let pantry = building
+                    .recipe_state
+                    .pantry_milli
+                    .get(&good.id)
+                    .copied()
+                    .unwrap_or(0);
+                let units = building.stock[index]
+                    .checked_mul(1000)
+                    .and_then(|value| value.checked_add(pantry))
+                    .ok_or_else(|| {
+                        missing_data("recipe.batch".into(), "available input overflow")
+                    })?;
+                available.push(units);
+            }
+            let plan = crate::recipe_batch::plan_recipe(
+                rules, prices, method, item, &available, capacity,
+            )?;
+            if plan.inputs.batches == zero() {
+                continue;
+            }
+            let mut debit_value = zero();
+            let mut fresh_goods = Vec::new();
+            for (index, &debit) in plan
+                .inputs
+                .debit_milli
+                .iter()
+                .enumerate()
+                .filter(|(_, debit)| **debit > 0)
+            {
+                let id = &rules.goods[index].id;
+                let old = ExactRatio::from_integer(
+                    building
+                        .recipe_state
+                        .pantry_milli
+                        .get(id)
+                        .copied()
+                        .unwrap_or(0)
+                        .into(),
+                ) + fraction_value(building.recipe_state.pantry_fractions.get(id))?;
+                let debit = ExactRatio::from(debit);
+                let from_pantry = old.clone().min(debit.clone());
+                let from_stock = &debit - &from_pantry;
+                let old_noninternal = &old - &internal_stock[index];
+                let internal_used = (&from_pantry - old_noninternal).max(zero());
+                internal_stock[index] -= &internal_used;
+                if let Some(consumed) = internal_consumed.as_deref_mut() {
+                    consumed[index] += &internal_used;
+                }
+                let units = u64::try_from((&from_stock / BigInt::from(1000)).ceil().to_integer())
+                    .map_err(|_| missing_data("recipe.batch".into(), "opening overflow"))?;
+                building.stock[index] = building.stock[index]
+                    .checked_sub(units)
+                    .ok_or_else(|| missing_data("recipe.batch".into(), "stock underflow"))?;
+                opened[index] = opened[index]
+                    .checked_add(units)
+                    .ok_or_else(|| missing_data("recipe.batch".into(), "opening overflow"))?;
+                if let Some(trace) = trace.as_deref_mut() {
+                    let previous = trace.old_pantry[index].clone().min(from_pantry.clone());
+                    trace.old_pantry[index] -= &previous;
+                    let newly_used = &from_pantry - previous + &from_stock;
+                    trace.fresh_pantry[index] += BigInt::from(units) * 1000;
+                    trace.fresh_pantry[index] -= &newly_used;
+                    if trace.fresh_pantry[index] < zero() {
+                        return Err(missing_data("recipe.forecast".into(), "pantry underflow"));
+                    }
+                    debit_value += &newly_used * BigInt::from(prices[index]) / BigInt::from(1000);
+                    if newly_used > zero() || units > 0 {
+                        fresh_goods.push(index);
+                    }
+                }
+                let remaining = old + BigInt::from(units) * 1000 - debit;
+                let (whole, fraction) = split_fraction(&remaining)?;
+                building.recipe_state.pantry_milli.insert(id.clone(), whole);
+                if let Some(fraction) = fraction {
+                    building
+                        .recipe_state
+                        .pantry_fractions
+                        .insert(id.clone(), fraction);
+                } else {
+                    building.recipe_state.pantry_fractions.remove(id);
+                }
+            }
+            let work =
+                &plan.inputs.batches * ExactRatio::from_signed(i128::from(item.work_milli), 1000);
+            let prior = output_attribution.as_ref().map(|_| made.clone());
+            let mut output_value = zero();
+            for (id, amount) in &plan.outputs {
+                let good = rules
+                    .goods
+                    .iter()
+                    .position(|good| &good.id == id)
+                    .ok_or_else(|| missing_data("recipe.batch".into(), "unknown output"))?;
+                output_value += amount * BigInt::from(prices[good]);
+                *made.entry(id.clone()).or_insert_with(zero) += amount * BigInt::from(1000);
+            }
+            if let (Some(attribution), Some(prior)) = (output_attribution.as_deref_mut(), prior) {
+                attribution.assign(method_index, &work, &prior, made)?;
+            }
+            if let Some(trace) = trace.as_deref_mut() {
+                let last = trace.consume(method_index, &work, &output_value, &debit_value)?;
+                for good in fresh_goods {
+                    trace.last_fresh[good] = last;
+                }
+            }
+            *capacity -= work;
+        }
+    }
+    // Output that processing did not consume is routed once by the caller,
+    // so remove the temporary copy from the projected pantry.
+    for (good, amount) in internal_stock.into_iter().enumerate() {
+        if amount == zero() {
+            continue;
+        }
+        let id = &rules.goods[good].id;
+        let stored = ExactRatio::from_integer(
+            building
+                .recipe_state
+                .pantry_milli
+                .get(id)
+                .copied()
+                .unwrap_or(0)
+                .into(),
+        ) + fraction_value(building.recipe_state.pantry_fractions.get(id))?
+            - &amount;
+        let (whole, fraction) = split_fraction(&stored)?;
+        if whole == 0 {
+            building.recipe_state.pantry_milli.remove(id);
+        } else {
+            building.recipe_state.pantry_milli.insert(id.clone(), whole);
+        }
+        if let Some(fraction) = fraction {
+            building
+                .recipe_state
+                .pantry_fractions
+                .insert(id.clone(), fraction);
+        } else {
+            building.recipe_state.pantry_fractions.remove(id);
+        }
+        if let Some(trace) = trace.as_deref_mut() {
+            trace.fresh_pantry[good] -= amount;
+        }
+    }
+    Ok(())
+}

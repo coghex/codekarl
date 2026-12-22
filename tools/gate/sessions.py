@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
+import errno
 import fcntl
 import hashlib
 import json
 import os
 import re
+import stat
 from collections.abc import Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple, NoReturn, cast
 
-from . import lease
+from . import classes, lease
 from .records import (
     AgentSession,
+    ModelClasses,
     ModelRun,
     ModelUse,
     RecordError,
@@ -49,6 +53,11 @@ def _registry() -> list[RegistryRow]:
     if override:
         value = json.loads(Path(override).read_bytes())
         return _rows(value if isinstance(value, list) else value.get("agents", []))
+    return _pchat_registry()
+
+
+def _pchat_registry() -> list[RegistryRow]:
+    """The rows of the actual pchat registry, never the `CK_CHAT_REGISTRY` test override."""
     result = lease.run(
         ["pchat", "agent", "list", "--project", "codekarl", "--all", "--json"],
         capture_output=True,
@@ -85,7 +94,7 @@ def _executable(pid: int) -> str:
     return Path(process.stdout.strip()).name
 
 
-AGENT_CLIENTS = ("claude", "codex", "copilot")
+AGENT_CLIENTS = ("claude", "codex", "copilot", "agy")
 
 
 def agent_ancestor() -> str | None:
@@ -191,33 +200,416 @@ def _copilot_evidence(chain: list[int]) -> Direct:  # noqa: PLR0912,PLR0915  # l
     return Direct(row, log, parse(log, "copilot"))
 
 
-def _bound() -> tuple[RegistryRow | None, Path | None, Parsed | None]:
-    """Return the bound row and, for direct Copilot evidence, its validated log and history."""
-    if os.environ.get("CK_SESSION_EVIDENCE"):
-        evidence = Path(os.environ["CK_SESSION_EVIDENCE"])
-        row = registry_row(json.loads(evidence.read_bytes()))
-        if row is None:
-            raise RuntimeError(f"{evidence}: not a bound session registry entry")
-        return row, None, None
+def _agy_pids(chain: list[int]) -> list[int]:
+    """The Antigravity (`agy`) processes among a process and its ancestors."""
+    return [pid for pid in chain if _executable(pid) == "agy"]
+
+
+def _started(pid: int) -> str:
+    """When the live process `pid` started, as `ps` writes it: the identity a registry row's `pid_start` must match."""
+    process = lease.run(
+        ["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, check=False
+    )
+    return " ".join(process.stdout.split())
+
+
+_PS_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+_PS_START = re.compile(
+    r"\S+\s+([a-zA-Z]{3})\s+([0-9]{1,2})\s+([0-9]{2}):([0-9]{2}):([0-9]{2})\s+([0-9]{4})"
+)
+
+
+def _parse_lstart(value: object) -> datetime | None:
+    """Read the C-locale ps start time without using the invocation's locale."""
+    if not isinstance(value, str) or not (match := _PS_START.fullmatch(value.strip())):
+        return None
+    month, day, hour, minute, second, year = match.groups()
+    try:
+        return datetime(
+            int(year), _PS_MONTHS.index(month) + 1, int(day), int(hour), int(minute), int(second)
+        )
+    except ValueError:
+        return None
+
+
+def _started_in_c_locale(pid: int) -> str:
+    process = lease.run(
+        ["ps", "-o", "lstart=", "-p", str(pid)],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, "LC_ALL": "C"},
+    )
+    return " ".join(process.stdout.split()) if process.returncode == 0 else ""
+
+
+def _registry_start(row: RegistryRow) -> datetime | None:
+    text = row.get("pid_start")
+    start = _parse_lstart(text)
+    if start is not None or not text:
+        return start
+    pid = row["pid"]
+    try:
+        before = _started_in_c_locale(pid)
+        local = _started(pid)
+        after = _started_in_c_locale(pid)
+    except (OSError, UnicodeError):
+        return None
+    # The C reads must agree to tie the localized read to a single process instance.
+    if local and before == after and " ".join(text.split()) == local:
+        return _parse_lstart(before)
+    return None
+
+
+def _require_live_binding(
+    row: RegistryRow | None,
+    brand: str,
+    pids: Sequence[int],
+    rows: Sequence[RegistryRow],
+    label: str,
+) -> RegistryRow:
+    """Require an active live `pchat` registry row for `(brand, pids)` with verified start time and UUID."""
+    live = [
+        item
+        for item in rows
+        if item.get("brand") == brand
+        and item.get("status") == "active"
+        and item.get("pid") in pids
+        and item.get("pid_start")
+        and " ".join(str(item["pid_start"]).split()) == _started(item["pid"])
+    ]
+    if len(live) > 1:
+        raise RuntimeError(f"{label} ancestor bound by more than one registry row")
+    if not live or row is None:
+        raise RuntimeError(f"{label} ancestor without a bound session")
+    bound = live[0]
+    if any(row.get(key) != bound.get(key) for key in ("name", "brand", "session_id")):
+        raise RuntimeError(f"{label} ancestor without a bound session")
+    session = bound.get("session_id")
+    if not isinstance(session, str) or not UUID.fullmatch(session):
+        raise RuntimeError(f"{label} session is not bound to a canonical lowercase UUID")
+    role = bound.get("role")
+    if not isinstance(role, str) or not role.strip():
+        raise RuntimeError(f"{label} registry row is missing a role")
+    return bound
+
+
+def _require_agy_binding(
+    row: RegistryRow | None, agy: list[int], rows: Sequence[RegistryRow]
+) -> RegistryRow:
+    """The session of the `agy` processes `agy` (detected once, by the caller, before any lookup) must be bound by an active registry row of that very process instance."""
+    return _require_live_binding(row, "gemini", agy, rows, "Antigravity")
+
+
+def _open_paths(pid: int) -> list[str]:
+    """Paths held open by live process `pid` via `lsof` (kernel-verified live-process link)."""
+    process = lease.run(
+        ["lsof", "-a", "-p", str(pid), "-Fn"], capture_output=True, text=True, check=False
+    )
+    if process.returncode != 0:
+        return []
+    return [line[1:] for line in process.stdout.splitlines() if line.startswith("n")]
+
+
+def _nearest_agent(chain: list[int]) -> tuple[str, int] | None:
+    """Nearest ancestor process that is an agent client: `(executable_name, pid)`."""
+    for pid in chain:
+        name = _executable(pid)
+        if name in AGENT_CLIENTS or name.startswith("codex-"):
+            return name, pid
+    return None
+
+
+CODEX_ROLLOUT = re.compile(r"rollout-.*-(" + UUID.pattern + r")\.jsonl$")
+
+
+def _root_variants(root: Path) -> tuple[Path, ...]:
+    """Both `root` and its resolved path (macOS `/var` vs `/private/var`), deduplicated."""
+    resolved = root.resolve()
+    return (root,) if resolved == root else (root, resolved)
+
+
+def _under_root(path: Path, roots: Sequence[Path]) -> Path | None:
+    """Return `path` relative to the first matching root in `roots`, or None."""
+    for root in roots:
+        try:
+            return path.relative_to(root)
+        except ValueError:
+            continue
+    return None
+
+
+def _agy_open_uuids(paths: Sequence[str], agy_home: Path | None = None) -> set[str]:
+    """Canonical lowercase UUIDs held open under native `~/.gemini/antigravity-cli/`."""
+    home = (Path.home() / ".gemini/antigravity-cli") if agy_home is None else agy_home
+    variants = _root_variants(home)
+    found: set[str] = set()
+    for raw in paths:
+        rel = _under_root(Path(raw), variants)
+        if rel is None or not rel.parts[1:]:
+            continue
+        first, second, *rest = rel.parts
+        if first == "brain" and UUID.fullmatch(second):
+            found.add(second)
+        elif (
+            not rest
+            and first == "presence"
+            and second.endswith(".lock")
+            and UUID.fullmatch(second[:-5])
+        ):
+            found.add(second[:-5])
+        elif (
+            not rest
+            and first == "conversations"
+            and second.endswith(".db")
+            and UUID.fullmatch(second[:-3])
+        ):
+            found.add(second[:-3])
+    return found
+
+
+def _session_bound_in_registry(
+    brand: str, session: str, rows: Sequence[RegistryRow]
+) -> RegistryRow | None:
+    """Return any current or historical registry row that owns `(brand, session)`."""
+    prefixes = ("gemini", "agy") if brand in ("gemini", "agy") else (brand,)
+    wanted_keys = {f"{prefix}:{session}" for prefix in prefixes}
+    for row in rows:
+        if row.get("brand") == brand and row.get("session_id") == session:
+            return row
+        keys = row.get("keys")
+        if keys and any(key in wanted_keys for key in keys):
+            return row
+    return None
+
+
+def _agy_direct_evidence(pid: int, registry: Sequence[RegistryRow]) -> Direct:
+    """Resolve an unbound Antigravity (`agy`) session verified against native live descriptors."""
+    session = os.environ.get("ANTIGRAVITY_CONVERSATION_ID", "")
+    if not UUID.fullmatch(session):
+        raise RuntimeError("Antigravity session is not bound to a canonical lowercase UUID")
+    open_ids = _agy_open_uuids(_open_paths(pid))
+    if open_ids != {session}:
+        raise RuntimeError(
+            f"Antigravity live process (pid {pid}) does not unambiguously hold session {session}"
+        )
+    owner = _session_bound_in_registry("gemini", session, registry)
+    if owner is not None:
+        raise RuntimeError(
+            f"Antigravity session {session} is already registered to {owner.get('name', 'pchat')}; "
+            "reconcile its binding (`pchat agent sync`) instead of running unbound"
+        )
+    # Live standalone resolution always reads the native brain transcript, never `CK_SESSION_ROOTS`.
+    path, raw = _gemini_read("agy", session, {})
+    row: RegistryRow = {
+        "name": f"agy:{session}",
+        "brand": "gemini",
+        "session_id": session,
+        "role": None,
+        "pid": pid,
+    }
+    return Direct(row, path, parse(path, "agy", raw))
+
+
+def _codex_open_evidence(
+    paths: Sequence[str], codex_home: Path | None = None
+) -> tuple[set[str], dict[str, set[Path]]]:
+    """Canonical thread UUIDs and open rollout paths under native `~/.codex/`."""
+    home = (Path.home() / ".codex") if codex_home is None else codex_home
+    variants = _root_variants(home)
+    ids: set[str] = set()
+    rollouts: dict[str, set[Path]] = {}
+    for raw in paths:
+        path = Path(raw)
+        rel = _under_root(path, variants)
+        if rel is None or not rel.parts[1:]:
+            continue
+        first, second, *rest = rel.parts
+        if not rest and first == "thread-writer-locks" and second.endswith(".lock"):
+            stem = second[:-5]
+            if UUID.fullmatch(stem):
+                ids.add(stem)
+        elif first == "sessions":
+            match = CODEX_ROLLOUT.fullmatch(rel.parts[-1])
+            if match:
+                uid = match.group(1)
+                ids.add(uid)
+                rollouts.setdefault(uid, set()).add(path)
+    return ids, rollouts
+
+
+def _native_client_log(client: str, session: str) -> Path:
+    """Locate a native Codex or Claude session log strictly under its home root, ignoring `CK_SESSION_ROOTS`."""
+    if client == "codex":
+        root = Path.home() / ".codex/sessions"
+    elif client == "claude":
+        root = Path.home() / ".claude/projects"
+    else:
+        raise RuntimeError(f"Unsupported native session client {client!r}")
+    matches = list(root.rglob(f"*{session}*.jsonl")) if root.is_dir() else []
+    if len(matches) != 1:
+        raise RuntimeError(f"Session log is missing or ambiguous for {session}")
+    path = matches[0]
+    if path.is_symlink() or not path.is_file():
+        raise RuntimeError(f"{client} session log {path} is not a regular file")
+    return path
+
+
+def _codex_meta_matches(raw: bytes, session: str) -> bool:
+    """Verify the first JSONL line is `session_meta` naming `session`."""
+    first = raw.splitlines()[0] if raw else b""
+    try:
+        event = json.loads(first)
+    except (ValueError, TypeError):
+        return False
+    if not isinstance(event, dict) or event.get("type") != "session_meta":
+        return False
+    payload = event.get("payload")
+    if not isinstance(payload, dict):
+        return False
+    return payload.get("id") == session or payload.get("session_id") == session
+
+
+def _codex_direct_evidence(pid: int, registry: Sequence[RegistryRow]) -> Direct:
+    """Resolve an unbound Codex session verified against unambiguous native lock/rollout and `session_meta`."""
+    session = os.environ.get("CODEX_THREAD_ID", "")
+    if not UUID.fullmatch(session):
+        raise RuntimeError("Codex session is not bound to a canonical lowercase UUID")
+    open_ids, open_rollouts = _codex_open_evidence(_open_paths(pid))
+    if open_ids != {session}:
+        raise RuntimeError(
+            f"Codex live process (pid {pid}) does not unambiguously hold session {session}"
+        )
+    owner = _session_bound_in_registry("codex", session, registry)
+    if owner is not None:
+        raise RuntimeError(
+            f"Codex session {session} is already registered to {owner.get('name', 'pchat')}; "
+            "reconcile its binding (`pchat agent sync`) instead of running unbound"
+        )
+    # Live standalone resolution always reads the native Codex rollout, never `CK_SESSION_ROOTS`.
+    path = _native_client_log("codex", session)
+    if session in open_rollouts and {item.resolve() for item in open_rollouts[session]} != {
+        path.resolve()
+    }:
+        raise RuntimeError(
+            f"Codex live process (pid {pid}) open rollout disagrees with native transcript {path}"
+        )
+    raw = path.read_bytes()
+    if not _codex_meta_matches(raw, session):
+        raise RuntimeError(f"Codex transcript {path} does not identify session {session}")
+    row: RegistryRow = {
+        "name": f"codex:{session}",
+        "brand": "codex",
+        "session_id": session,
+        "role": None,
+        "pid": pid,
+    }
+    return Direct(row, path, parse(path, "codex", raw))
+
+
+def _bound_from_evidence(
+    evidence: Path, chain: list[int], nearest: tuple[str, int] | None, agy: list[int]
+) -> tuple[RegistryRow, bool]:
+    """Validate `CK_SESSION_EVIDENCE`, refusing to let fixture evidence bypass a live native client."""
+    row = registry_row(json.loads(evidence.read_bytes()))
+    if row is None:
+        raise RuntimeError(f"{evidence}: not a bound session registry entry")
+    if agy:
+        return _require_agy_binding(row, agy, _pchat_registry()), True
+    if nearest is not None and (nearest[0] == "codex" or nearest[0].startswith("codex-")):
+        return _require_live_binding(row, "codex", [nearest[1]], _pchat_registry(), "Codex"), True
+    if nearest is not None and nearest[0] == "claude":
+        return _require_live_binding(row, "claude", [nearest[1]], _pchat_registry(), "Claude"), True
+    return row, False
+
+
+def _bound_with_mode() -> tuple[RegistryRow | None, Path | None, Parsed | None, bool]:  # noqa: PLR0912  # linear precedence kept whole so failure ordering stays visible
+    """Return `(row, log, loaded, live_native)` where `live_native` requires native transcript roots."""
     chain = _ancestors()
-    direct = _copilot_evidence(chain) if "COPILOT_AGENT_SESSION_ID" in os.environ else None
-    if direct is None and any(_executable(pid) == "copilot" for pid in chain):
+    nearest = _nearest_agent(chain)
+    agy = _agy_pids(chain) if nearest and nearest[0] == "agy" else []
+    is_codex = bool(nearest and (nearest[0] == "codex" or nearest[0].startswith("codex-")))
+    is_claude = bool(nearest and nearest[0] == "claude")
+    if os.environ.get("CK_SESSION_EVIDENCE"):
+        evidence_row, live_native = _bound_from_evidence(
+            Path(os.environ["CK_SESSION_EVIDENCE"]), chain, nearest, agy
+        )
+        return evidence_row, None, None, live_native
+    # Inherited outer Copilot env vars must never stand in for a nested non-Copilot agent client.
+    direct = (
+        _copilot_evidence(chain)
+        if (
+            "COPILOT_AGENT_SESSION_ID" in os.environ
+            and (nearest is None or nearest[0] == "copilot")
+        )
+        else None
+    )
+    if direct is None and nearest and nearest[0] == "copilot":
         raise RuntimeError("Copilot ancestor without COPILOT_AGENT_SESSION_ID")
-    matches = [row for row in _registry() if row.get("pid") in chain]
+    live_native = bool(agy or is_codex or is_claude)
+    # Live `agy`, `codex`, and `claude` resolution always consults the real pchat registry, never `CK_CHAT_REGISTRY`.
+    registry = _pchat_registry() if live_native else _registry()
+    allowed_pids = chain
+    if nearest is not None and not agy:
+        # Outer agent rows strictly outside the nearest agent never hijack a nested agent.
+        allowed_pids = chain[: chain.index(nearest[1]) + 1]
+    # Keep retired rows in the registry so their PID or session can still block standalone fallback.
+    matches = [
+        row for row in registry if row.get("status") == "active" and row.get("pid") in allowed_pids
+    ]
     if len(matches) > 1:
-        matches.sort(key=lambda row: row.get("pid_start", ""), reverse=True)
+
+        def order(row: RegistryRow) -> tuple[bool, datetime, int]:
+            start = _registry_start(row)
+            return start is not None, start or datetime.min, -allowed_pids.index(row["pid"])
+
+        matches.sort(key=order, reverse=True)
         matches = matches[:1]
     row = matches[0] if matches else None
+    if agy:
+        agy_has_row = any(item.get("pid") in agy for item in registry)
+        try:
+            row = _require_agy_binding(row, agy, registry)
+        except RuntimeError:
+            if row is None and not agy_has_row and os.environ.get("ANTIGRAVITY_CONVERSATION_ID"):
+                agy_direct = _agy_direct_evidence(agy[0], registry)
+                return agy_direct.row, agy_direct.log, agy_direct.history, True
+            raise
+    if is_codex and nearest is not None:
+        codex_pid = nearest[1]
+        codex_has_row = any(item.get("pid") == codex_pid for item in registry)
+        if codex_has_row or row is not None:
+            row = _require_live_binding(row, "codex", [codex_pid], registry, "Codex")
+        elif os.environ.get("CODEX_THREAD_ID"):
+            codex_direct = _codex_direct_evidence(codex_pid, registry)
+            return codex_direct.row, codex_direct.log, codex_direct.history, True
+    if is_claude and nearest is not None:
+        claude_pid = nearest[1]
+        claude_has_row = any(item.get("pid") == claude_pid for item in registry)
+        if claude_has_row or row is not None:
+            row = _require_live_binding(row, "claude", [claude_pid], registry, "Claude")
     if direct and (row is None or chain.index(direct.row["pid"]) < chain.index(row["pid"])):
-        return direct.row, direct.log, direct.history
-    return row, None, None
+        return direct.row, direct.log, direct.history, False
+    if row is None and nearest is not None:
+        raise RuntimeError(
+            f"Unverified agent session: an agent client is an ancestor: {nearest[0]} (pid {nearest[1]})"
+        )
+    return row, None, None, live_native
+
+
+def _bound() -> tuple[RegistryRow | None, Path | None, Parsed | None]:
+    """Return the bound row and, for direct client evidence, its validated log and history."""
+    row, log, loaded, _ = _bound_with_mode()
+    return row, log, loaded
 
 
 def bound_session() -> RegistryRow | None:
     return _bound()[0]
 
 
-def effective_role(session: Session, declared: str | None) -> str | None:
+def effective_role(
+    session: Session, declared: str | None, default: str | None = None
+) -> str | None:
     """Return the role an agent acts in (None for the owner), refusing unverifiable claims."""
     if session.get("human"):
         if declared:
@@ -228,15 +620,19 @@ def effective_role(session: Session, declared: str | None) -> str | None:
         if declared and declared != bound:
             raise RuntimeError("Declared role contradicts the bound chat identity")
         return str(bound)
-    if not declared:
-        raise RuntimeError("unbound agent session must declare --role")
-    return declared
+    if declared:
+        return declared
+    if default:
+        return default
+    raise RuntimeError("unbound agent session must declare --role")
 
 
 def _session_log(client: str, session: str) -> Path:
     roots = load_session_roots(
         json.loads(os.environ.get("CK_SESSION_ROOTS", "{}")), "CK_SESSION_ROOTS"
     )
+    if client in ("gemini", "agy"):  # an exact path, never a search
+        return _gemini_log(client, session, roots)
     if client in roots:
         root = Path(roots[client]).expanduser()
     elif client == "codex":
@@ -251,6 +647,91 @@ def _session_log(client: str, session: str) -> Path:
     if len(matches) != 1:
         raise RuntimeError(f"Session log is missing or ambiguous for {session}")
     return matches[0]
+
+
+GEMINI_BRAIN = ".gemini/antigravity-cli/brain"
+GEMINI_EFFORT = re.compile(r"(?P<model>.+)-(?P<effort>low|medium|high|xhigh|max)")
+
+
+def _gemini_log(client: str, session: str, roots: dict[str, str]) -> Path:
+    """The path of a Gemini session's one transcript (see `_gemini_read`), validated and not kept open."""
+    return _gemini_read(client, session, roots)[0]
+
+
+def _gemini_read(client: str, session: str, roots: dict[str, str]) -> tuple[Path, bytes]:
+    """The one transcript of a Gemini (Antigravity) session and its bytes: the exact path, never a search.
+
+    The session is the brain directory's canonical lowercase UUID. A root named in
+    `CK_SESSION_ROOTS` (under `client`, `gemini` or `agy`) holds `<session>.jsonl`; the default
+    root is the Antigravity brain, whose own directory holds `.system_generated/logs/transcript.jsonl`
+    (it keeps every planner response past a checkpoint; `transcript_full.jsonl` is not read)."""
+    if not UUID.fullmatch(session):
+        raise RuntimeError(f"Gemini session {session!r} is not a canonical lowercase UUID")
+    named = next((roots[name] for name in (client, "gemini", "agy") if name in roots), None)
+    root = Path.home() / GEMINI_BRAIN if named is None else Path(named).expanduser()
+    parts = (
+        (session, ".system_generated", "logs", "transcript.jsonl")
+        if named is None
+        else (f"{session}.jsonl",)
+    )
+    path = root.joinpath(*parts)
+    # Each component is opened relative to the one before it, without following links, so the file
+    # that passes the checks is the very file whose bytes are read: nothing is looked up twice.
+    directory = -1
+    descriptor = -1
+    try:
+        directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+        for part in parts[:-1]:
+            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
+            os.close(directory)
+            directory = child
+        # Non-blocking, so a named pipe or device in the transcript's place is refused by the
+        # check below instead of waiting for a writer.
+        descriptor = os.open(
+            parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory
+        )
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise RuntimeError(f"Gemini session transcript is not a regular file: {path}")
+        with os.fdopen(descriptor, "rb") as handle:
+            descriptor = -1
+            return path, handle.read()
+    except OSError as error:
+        if error.errno in (errno.ELOOP, errno.ENOTDIR):
+            raise RuntimeError(f"Gemini session path {path} contains a symbolic link") from error
+        raise RuntimeError(f"Gemini session transcript is missing for {session}: {path}") from error
+    finally:
+        for fd in (descriptor, directory):
+            if fd >= 0:
+                os.close(fd)
+
+
+def _read_session(client: str, session: str, *, native: bool = False) -> tuple[Path, Parsed]:
+    """A session's log path and its parsed history.
+
+    When `native` is True (any live registered or standalone agent session), fixture overrides in
+    `CK_SESSION_ROOTS` are ignored so model history comes exclusively from the native client root.
+    A Gemini transcript is opened, checked and read through one handle."""
+    if client in ("gemini", "agy"):
+        roots = (
+            {}
+            if native
+            else load_session_roots(
+                json.loads(os.environ.get("CK_SESSION_ROOTS", "{}")), "CK_SESSION_ROOTS"
+            )
+        )
+        path, content = _gemini_read(client, session, roots)
+        return path, parse(path, client, content)
+    if native and client in ("codex", "claude"):
+        path = _native_client_log(client, session)
+        return path, parse(path, client)
+    path = _session_log(client, session)
+    return path, parse(path, client)
+
+
+def session_history(client: str, session: str) -> tuple[list[ModelUse], int, str]:
+    """The contribution list, prefix length and sha256 of a named session (see `_read_session`)."""
+    _, (models, length, digest, _) = _read_session(client, session)
+    return models, length, digest
 
 
 def history(path: Path, client: str) -> tuple[list[ModelUse], int, str]:
@@ -296,17 +777,43 @@ def _name(value: object, what: str, client: str, number: int) -> str | None:
     return value
 
 
-def parse(path: Path, client: str) -> Parsed:  # noqa: PLR0912,PLR0915  # linear workflow kept whole so failure ordering stays visible
+def _gemini_use(data: ModelClasses, model: str, effort: str | None, number: int) -> ModelUse:
+    """One Gemini `PLANNER_RESPONSE` as a contribution.
+
+    An explicit effort stands. Otherwise a trailing `-low|medium|high|xhigh|max` is split from the
+    model only when what is left resolves through the class master. A model that does not resolve,
+    suffixed or not, is a valid event of an unknown model: it is recorded as unknown (its full name,
+    never its base name as a recognised model), and the current-selection rules decide. Only a model
+    that resolves but names no effort is a malformed event."""
+
+    def resolves(name: str) -> bool:
+        return classes.family_for_model(data, "gemini", name) != "unknown"
+
+    if effort:
+        return {"model": model, "effort": effort}
+    suffixed = GEMINI_EFFORT.fullmatch(model)
+    if suffixed and resolves(suffixed["model"]):
+        return {"model": suffixed["model"], "effort": suffixed["effort"]}
+    if resolves(model):
+        raise RuntimeError(f"Unresolvable Gemini effort at event {number}")
+    return {"model": model, "effort": suffixed["effort"] if suffixed else "unknown"}
+
+
+def parse(  # noqa: PLR0912,PLR0915  # linear workflow kept whole so failure ordering stays visible
+    path: Path, client: str, raw: bytes | None = None
+) -> Parsed:
     """Read the contribution list and the current model selection in one pass.
 
     The current pair is None when the log does not establish it: a Codex context that lacks a
     model or effort, or a Copilot selection change that no later contribution confirms.
     """
-    raw = path.read_bytes()
+    if raw is None:
+        raw = path.read_bytes()
     models: list[ModelUse] = []
     current_model: str | None = None
     current_effort: str | None = None
     codex_current: ModelUse | None = None
+    gemini_data: ModelClasses | None = None
     unconfirmed = False
     for number, line in enumerate(raw.splitlines(keepends=True), 1):
         try:
@@ -382,6 +889,16 @@ def parse(path: Path, client: str) -> Parsed:  # noqa: PLR0912,PLR0915  # linear
                 if not model or not effort:
                     raise RuntimeError(f"Unresolvable Claude effort at event {number}")
                 models.append({"model": model, "effort": effort})
+            elif client in ("gemini", "agy") and kind == "PLANNER_RESPONSE":
+                model = _name(event.get("model"), "model", client, number)
+                effort = _name(event.get("effort"), "effort", client, number) or _name(
+                    event.get("reasoning_effort"), "reasoning_effort", client, number
+                )
+                if not model:
+                    raise RuntimeError(f"Unresolvable Gemini effort at event {number}")
+                if gemini_data is None:
+                    gemini_data = classes.master()[0]
+                models.append(_gemini_use(gemini_data, model, effort, number))
         except (json.JSONDecodeError, TypeError, AttributeError) as error:
             raise RuntimeError(f"Unparseable {client} session event at line {number}") from error
     if not models:
@@ -396,7 +913,7 @@ def parse(path: Path, client: str) -> Parsed:  # noqa: PLR0912,PLR0915  # linear
 
 
 def resolve() -> Session:
-    row, log, loaded = _bound()
+    row, log, loaded, live_native = _bound_with_mode()
     if row is None:
         return {"human": True, "identity": "human", "family": "human", "role": "owner"}
     identity = row.get("name")
@@ -404,8 +921,11 @@ def resolve() -> Session:
     session = row.get("session_id")
     if not identity or not client or not session:
         raise RuntimeError("Bound session registry entry is incomplete")
-    path = log or _session_log(client, session)
-    models, offset, digest, current = loaded or parse(path, client)
+    if log:
+        path = log
+        models, offset, digest, current = loaded or parse(path, client)
+    else:
+        path, (models, offset, digest, current) = _read_session(client, session, native=live_native)
     result: AgentSession = {
         "identity": identity,
         "client": client,

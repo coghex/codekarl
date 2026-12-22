@@ -12,6 +12,11 @@ warmest_month_phase_hundredths = 650
 [layers]
 terrain = "terrain.png"
 fertility = "fertility.png"
+material_clay = "material_clay.png"
+material_fieldstone = "material_fieldstone.png"
+material_quality_stone = "material_quality_stone.png"
+material_limestone = "material_limestone.png"
+material_iron_ore = "material_iron_ore.png"
 climate_temperature = "climate_temperature.png"
 climate_half_range = "climate_half_range.png"
 climate_sea_nearness = "climate_sea_nearness.png"

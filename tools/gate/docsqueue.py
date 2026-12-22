@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import secrets
 import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
-from . import lease, locks, pipeline_api, pointer
+from . import docs_orphans, lease, locks, pipeline_api, pointer
 from .pointer import atomic_bytes, canonical, file_digest
 from .records import (
     AcceptedPointer,
@@ -371,8 +372,16 @@ class Queue:
                 entry["state"] = "pending"
             current = pointer.read_pointer(self.hub)
             base = Path(current["repo"])
-            candidate = self.hub / ".pipeline/checkpoints" / f"docs-{entry['id']}"
-            pipeline.clone(base, candidate, self.hub)
+            checkpoints = self.hub / ".pipeline/checkpoints"
+            docs_orphans.recover(self.hub, entry["id"])
+            candidate = checkpoints / f".partial-docs-{entry['id']}-{secrets.token_hex(16)}"
+            candidate.mkdir()
+            checkout = candidate / "checkout"
+            self._point("before_clone", entry=entry, staging=candidate)
+            pipeline.clone(base, checkout, self.hub)
+            for child in checkout.iterdir():
+                child.rename(candidate / child.name)
+            checkout.rmdir()
             pipeline.clean(Path(entry["repo"]))
             if replayed:
                 source = Path(entry["repo"])
@@ -400,20 +409,28 @@ class Queue:
                 publish_hashes = entry["hashes"]
                 conflicts = pipeline.pull(candidate, Path(entry["repo"]), publish_hashes)
             if conflicts:
+                # Retire staging before marking the entry ineligible for orphan recovery.
+                docs_orphans.recover(self.hub, entry["id"])
                 entry["state"] = "conflict"
                 entry["conflicts"] = conflicts
                 atomic_bytes(self.directory / f"{entry['id']}.json", canonical(entry))
                 continue
+            pipeline.clean(candidate)
+            candidate_fingerprint = pipeline.fingerprint(candidate)
             for name, digest in current["fingerprint"]["files"].items():
                 if (
                     not pipeline.doc_path(name)
-                    and pipeline.fingerprint(candidate)["files"].get(name) != digest
+                    and candidate_fingerprint["files"].get(name) != digest
                 ):
                     raise RuntimeError("Docs candidate changed a non-documentation path")
+            final_candidate = checkpoints / f"docs-{entry['id']}"
+            lease.rename_exclusive(candidate, final_candidate)
+            candidate = final_candidate
+            self._point("after_candidate_rename", entry=entry, candidate=candidate)
             next_state = current.copy()
             next_state.pop("_pointer_path", None)
             next_state["repo"] = str(candidate)
-            next_state["fingerprint"] = pipeline.fingerprint(candidate)
+            next_state["fingerprint"] = candidate_fingerprint
             next_state["previous"] = current.get("receipt")
             receipt_path = self.hub / ".pipeline/docs" / "receipts" / f"{entry['id']}.json"
             next_state["receipt"] = str(receipt_path)
@@ -425,6 +442,7 @@ class Queue:
                 "previous": current.get("receipt"),
             }
             atomic_bytes(receipt_path, canonical(receipt))
+            self._point("after_receipt", entry=entry, candidate=candidate)
             journal_dir = self.directory / "journal"
             journal_dir.mkdir(parents=True, exist_ok=True)
             seq = len(list(journal_dir.glob("*.json"))) + 1
@@ -485,7 +503,7 @@ class Queue:
                 if not entry_path.exists():
                     raise RuntimeError(f"Docs journal entry is missing: {identifier}")
                 entry = load_docs_entry(read_json(entry_path), str(entry_path))
-                if entry.get("state") == "pending":
+                if entry.get("state") in ("pending", "blocked"):
                     entry["state"] = "published"
                     atomic_bytes(entry_path, canonical(entry))
                     count += 1

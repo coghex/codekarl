@@ -729,6 +729,11 @@ where
                     self.refresh_view();
                 }
                 if let Ok(date) = began
+                    && date.hour == 18
+                {
+                    self.refresh_view();
+                }
+                if let Ok(date) = began
                     && date.hour == 0
                 {
                     self.log(

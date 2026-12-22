@@ -196,8 +196,7 @@ pub(super) fn shipped_place_fixture() -> (HostFunction, String) {
     let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
     let scenario_dir = assets.join("scenarios/ireland-768");
     let scenario = ck_map::load_scenario(&scenario_dir).expect("the shipped Ireland scenario");
-    let (state, _) = crate::game::economy::starting_economy(&assets, &scenario_dir, &scenario)
-        .expect("the shipped starting economy");
+    let (state, _) = crate::testing::shared_shipped_economy(0);
     let rules = crate::game::economy::load_rules(&assets)
         .expect("the economy rules load")
         .expect("the shipped economy rules exist");

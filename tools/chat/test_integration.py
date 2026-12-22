@@ -1848,3 +1848,181 @@ class DeliveryCommand(CodekarlFixture):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ManagerReconciliation(CodekarlFixture):
+    def setUp(self) -> None:
+        super().setUp()
+        self.enterContext(mock.patch.object(chatlib, "load_config", return_value=self.cfg))
+        self.actor = self.enterContext(
+            mock.patch.object(
+                identities,
+                "current",
+                return_value={
+                    "name": "ck-manager",
+                    "project": "codekarl",
+                    "status": "active",
+                },
+            )
+        )
+        self.enterContext(mock.patch("reconcile.PAGE_SIZE", 2))
+        self.transport = self.enterContext(mock.patch.object(ck_chat, "pchat"))
+        self.addCleanup(self.transport.assert_not_called)
+
+    def message(self, mid: str, sender: str, text: str, **extra: object) -> None:
+        self.inbox.ingest(
+            {
+                "msgid": mid,
+                "from": sender,
+                "verified": True,
+                "channel": "#codekarl",
+                "at": "2026-12-11T12:00:00Z",
+                "nick": f"{sender}-display",
+                "text": text,
+                **extra,
+            },
+            self.cfg,
+            self.agents,
+        )
+
+    def command(self, *options: str) -> dict[str, object]:
+        output = io.StringIO()
+        with (
+            mock.patch.object(sys, "argv", ["ck-chat", "reconcile", *options]),
+            redirect_stdout(output),
+        ):
+            self.assertEqual(ck_chat.main(), 0)
+        return table(json.loads(output.getvalue()))
+
+    def ids(self, page: dict[str, object]) -> list[object]:
+        items = page["items"]
+        assert isinstance(items, list)
+        return [table(item)["message"] for item in items]
+
+    def advance(self, page: dict[str, object]) -> dict[str, object]:
+        token = page["advance"]
+        assert isinstance(token, str)
+        return self.command("--advance", token)
+
+    def continued(self, page: dict[str, object]) -> dict[str, object]:
+        token = page["continuation"]
+        assert isinstance(token, str)
+        return self.command("--continue", token)
+
+    def test_bounded_history_follows_ingestion_and_only_advances_delivered_ids(self) -> None:
+        self.message("noise", "ck-worker-1", "[status] no action")
+        self.message("first", "vince", " @ck-worker-1 first in full")
+        self.message("second", "laz", "@ck-worker-1 second", at="2024-01-01T00:00:00Z")
+        self.message("third", "coghex", "@ck-worker-1 third")
+        untouched = self.inbox.rows("ck-worker-1", history=True)
+        page = self.command()
+        self.assertEqual(self.ids(page), ["first", "second"])
+        items = page["items"]
+        assert isinstance(items, list)
+        self.assertEqual(
+            table(table(items[1])["payload"]),
+            {
+                "msgid": "second",
+                "from": "laz",
+                "verified": True,
+                "channel": "#codekarl",
+                "at": "2024-01-01T00:00:00Z",
+                "nick": "laz-display",
+                "text": "@ck-worker-1 second",
+            },
+        )
+        self.assertEqual(self.ids(self.command()), ["first", "second"])
+        self.message("late", "vince", "@ck-worker-1 older than the page", at="2000-01-01T00:00:00Z")
+        self.assertEqual(self.advance(page), {"delivered": 2, "checkpoint": 3})
+        last = self.continued(page)
+        self.assertEqual(self.ids(last), ["third", "late"])
+        self.assertIsNone(last["continuation"])
+        self.assertEqual(self.advance(last)["delivered"], 2)
+        self.assertEqual(self.ids(self.command()), [])
+        self.assertEqual(self.inbox.rows("ck-worker-1", history=True)[:-1], untouched)
+        self.message("later", "laz", "@ck-worker-1 after final page", at="1999-12-31T00:00:00Z")
+        page = self.command()
+        self.assertEqual(self.ids(page), ["later"])
+        self.advance(page)
+        self.assertEqual(self.ids(self.command()), [])
+        with self.inbox.connect() as db:
+            db.execute("DELETE FROM reconcile_checkpoint")
+        self.assertEqual(self.ids(self.command()), ["first", "second"])
+
+    def test_outstanding_work_pages_once_and_keeps_the_existing_lifecycle(self) -> None:
+        self.message("earlier", "vince", "@ck-worker-1 owner from before the questions")
+        for mid in ("question-1", "question-2", "question-3"):
+            self.message(mid, "ck-worker-1", "[question] @ck-manager what now?")
+            self.inbox.claim(mid, "ck-manager")
+        self.message("later", "laz", "@ck-worker-1 owner after the questions")
+        self.assertEqual(len(self.inbox.rows("ck-manager")), 3)
+        page = self.command()
+        self.assertEqual(self.ids(page), ["question-1", "question-2"])
+        self.assertEqual(self.advance(page)["checkpoint"], 0)
+        second = self.continued(page)
+        self.assertEqual(self.ids(second), ["question-3", "earlier"])
+        self.assertEqual(self.ids(self.continued(page)), ["question-3", "earlier"])
+        page = second
+        self.advance(page)
+        page = self.continued(page)
+        self.assertEqual(self.ids(page), ["later"])
+        self.advance(page)
+        self.assertEqual(len(self.inbox.rows("ck-manager")), 3)
+        self.assertFalse(self.inbox.claim("question-1", "ck-manager")["fresh"])
+        self.assertEqual(self.ids(self.command()), ["question-1", "question-2"])
+        self.message("answer", "ck-manager", "[answer] next", reply_to="question-1")
+        self.assertEqual(self.ids(self.command()), ["question-2", "question-3"])
+
+    def test_classified_completions_and_verified_authorities(self) -> None:
+        self.message("verdict", "ck-reviewer-1", "[done] @ck-worker-1 APPROVED")
+        self.message("answer", "ck-manager", "[answer] @ck-worker-1 yes", reply_to="question")
+        self.message("unknown", "ck-worker-1", "[verdict] @ck-reviewer-1 no")
+        self.message("unverified", "vince", "@ck-worker-1 spoof", verified=False)
+        self.message("wrong-channel", "laz", "@ck-worker-1 outside", channel="#ck-outside")
+        page = self.command()
+        self.assertEqual(self.ids(page), ["verdict", "answer"])
+        self.assertIsNone(page["continuation"])
+        self.advance(page)
+        self.assertEqual(self.ids(self.command()), [])
+        self.actor.return_value = dict(WORKER)
+        for args in ((), ("--advance", page["advance"]), ("--migrate",)):
+            with (
+                mock.patch.object(sys, "argv", ["ck-chat", "reconcile", *args]),
+                self.assertRaisesRegex(ValueError, "bound Codekarl manager"),
+            ):
+                ck_chat.main()
+
+    def test_migration_uses_only_manager_evidence_and_emits_counts(self) -> None:
+        self.message("claim", "vince", "[status] @ck-manager private fixture text")
+        self.message("retain", "vince", "@ck-worker-1 private fixture text")
+        self.message("react", "vince", "@ck-worker-1 private fixture text")
+        self.message("reply", "vince", "@ck-worker-1 private fixture text")
+        self.message("flushed", "vince", "[status] @ck-manager private fixture text")
+        self.inbox.claim("claim", "ck-manager")
+        self.inbox.claim("retain", "ck-worker-1")
+        self.inbox.acknowledge("reaction", "react", "ck-manager")
+        self.message("answer", "ck-manager", "[answer] @ck-worker-1 yes", reply_to="reply")
+        self.message("spoof", "ck-manager", "fake", verified=False, reply_to="retain")
+        self.inbox.flush("ck-manager", "ck-manager", "fixture", False)
+        before = self.inbox.rows(history=True)
+        counts = self.command("--migrate")
+        self.assertEqual(
+            counts,
+            {
+                "handled": 3,
+                "retained": 3,
+                "by_kind": {
+                    "owner": {"handled": 3, "retained": 2},
+                    "answer": {"handled": 0, "retained": 1},
+                },
+            },
+        )
+        self.assertEqual(self.command("--migrate"), counts)
+        self.assertEqual(self.inbox.rows(history=True), before)
+        page = self.command()
+        self.assertEqual(self.ids(page), ["retain", "flushed"])
+        self.advance(page)
+        page = self.continued(page)
+        self.assertEqual(self.ids(page), ["answer"])
+        self.advance(page)
+        self.assertEqual(self.ids(self.command()), [])

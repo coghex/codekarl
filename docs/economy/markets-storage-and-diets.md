@@ -1,0 +1,197 @@
+# Economy subsystems: storage, local market, diet profiles and storehouses
+
+Extracted verbatim from [docs/economy-design.md](../economy-design.md) (§3.15–§3.18) to keep the economy design index compact.
+
+### 3.15 Storage in real units (Firm: real units, weight and cargo size; Proposal: capacities by volume)
+
+- **Every good has a unit, a weight and a cargo volume** (§3.12), stored as integers in grams and millilitres. Stores count units.
+  Hunger and tier values are the food value of one unit; they are not the unit of storage.
+- **Fuel stacks outside:** hardwood and peat use no indoor pop or building store volume, but their per-person limits (30 and 40 loads) still apply. Their cargo volumes remain 100 and 150 L for transport. Hardwood supplies wood and fuel; peat supplies 0.7 fuel per load.
+- **Capacities are volumes:**
+  - a pop's store, 720 L per person;
+  - a farm's store, 100 L per employee;
+  - the monastery's store, 1,170 L per employee.
+
+  These are r7's 450, 60 and 730 days of a normal diet, at about 1.6 L per person-day, mostly oats.
+
+  **An employee here is a worker,** not an owner (owner, 2026-11-10, `owner-direction-ck227-notes-r1.md`): a building's volume and its
+  per-good limits count the workers it employs now, without the farm's owners or the monastery's priests.
+- **Per-good limits (Firm, r15):** on top of the volume, each good has a storage limit **per person** for a pop, in its unit (data).
+  - **Starting values:**
+    - grain: oats 20 bu, barley 8 bu;
+    - peas and beans 3 bu, vegetables 4 bu (r17: root crops kept in clamps; C5), apples 0.5 bu;
+    - dairy 40 lb, and each meat 30 lb;
+    - fish 30 lb, and seabirds 5;
+    - ale 5 gal, mead and wine 2 gal each;
+    - honey 5 lb, herbs 1 lb, wool 5 lb, beeswax 2 lb and hides 1.
+  - **Representation (R15-F3):** each limit is a `u64` in **thousandths of a unit per person** (apples 500, oats 20,000).
+  - **The caps:**
+    - **a pop:** `cap_g = ⌊limit_m × size / 1000⌋` whole units;
+    - **a building:** `cap_g = ⌊limit_m × employees × days_b / (450 × 1000)⌋`, with the **exact** ratio `days_b / 450`: 60 for a farm
+      and 730 for the monastery. r15's 0.15 and 1.6 were rounded wrongly;
+    - computed in `u128` and checked, with limits at most 10⁹ milli-units.
+  - **Every receipt checks both the good's cap and the store's volume.** That covers wages, overhead, payday overflow, alms, the
+    storehouse, drawing, movement, and butchering.
+  - **What a refusal does:**
+    - **drawing and movement** only shrink to what fits, or are skipped. They never destroy goods: what cannot be received stays where
+      it was;
+    - **pop surplus** from wages, butchering, fees or the daily look passes through §3.6 and only the remainder is lost. A swap is
+      sized to what the receiving store can hold and passes nothing on.
+- **Weight** has no use in M9. It is there for carts, merchants and ships later.
+
+### 3.16 The local market (Firm direction, owner 2026-11-08; Proposal mechanism)
+
+**Each place is its own market** in M9. No goods move between places until merchants exist.
+
+**Fuel orders (CK-398):** a pop targets 240 days of fuel, counting its hearth and all fuel loads. Its shortfall is ordered in the
+cheapest fuel per unit at the day's opening prices, rounded up to whole loads. Spare whole loads are offered dearest per fuel unit
+first only when their removal leaves the target covered. A building retains 60 days for its owner people using the same spare rule.
+**Fuel in the noon market (CK-411, CK-473):** a pop's fuel shortfall and surplus are counted against its funded fuel orders (CK-445) in whole loads, with each load's heat and value spent in tier order so alternative fuels share one heat order and a payment basket counts only loads the seller's remaining orders can take. A hungry pop (under 60 days of food) bids only on food. Fuel stacked outside still counts its volume and weight against the seller's place's market pool. The ordinary price orders above remain unchanged.
+
+**Every day at noon, as steps 1 and 2 of the economy's daily system (§3.9),** before any output is registered:
+1. **orders** are computed, and **prices** move.
+
+**Orders (derived each day, never saved):**
+- **Buy orders, per pop** (Firm r14: from diet profiles):
+  - **food (E6: one basis, the 240-day target):** `buy_g = max(0, ⌈share_g × need × 240 / (1000 × hunger_g)⌉ − holding_g)` units, where
+    `holding_g` counts the store and the pop's account. `share_g` is the pop type's profile (§3.17), and `need`
+    and `hunger_g` are in hundredths. r14's 30-day rule is removed;
+  - **niceties and luxuries** (Firm, owner 2026-11-09, `owner-direction-tier-orders-r1.md`): the tier profile's goods, up to the
+    type's expectation over the same 240 days, minus holdings. Exactly, for each tier `T` and each good `g` in the type's tier profile:
+    - `G_T = ⌊exp_T × need × 240 / 1000⌋`, with `exp_T` the expectation in ‰ (§3.12);
+    - `u_T,g = ⌈s_T,g × G_T / (1000 × v_T,g)⌉` units, with `s_T,g` the good's tier share in ‰ (§3.17) and `v_T,g` its tier value
+      (×100); 0 when any factor is 0;
+    - **a unit gives both tiers, so the target is the larger want:** `t_g = max(u_niceties,g, u_luxuries,g)`, and
+      `buy_g = max(0, t_g − holding_g)`. A good also in the diet buys up to the larger of its food target and `t_g`;
+    - sell orders are unchanged.
+- **Sell orders (r17, C6: one basis with buying):**
+  - **a pop (Firm, owner 2026-11-09, `owner-direction-market-notes-r1.md`):** **per good (CK-391; before it, per food only)**, its holding above that good's target
+    `T_g = max(food target, comfort target)`, the same target its buy order uses. So a pop never buys and sells one good on the same day,
+    and a pop short of food overall still offers a food it holds more of than its diet wants. **CK-391:** a pop's holding above its target is offered for every good, with a hunger value or without (wool, hides, herbs and
+    beeswax included), because the exchange below swaps the same spare. (r17's "above a 240-day total, in proportion" is replaced.);
+  - **a building:** its stockpile plus its communal account, above its owner pops' 60-day draw. **The draw covers each owner pop's whole
+    size** (Firm, owner 2026-11-09), apportioned by largest remainder across the buildings where it holds owner positions, by those
+    positions.
+- **Each good is counted once (r19):**
+  - the participants are **pops**, counting their store plus their own account, and **buildings**, counting their stockpile plus
+    their communal account;
+  - **the storehouse's physical stock is not a participant**: it is exactly the sum of the accounts, which are already counted by
+    their owners.
+- **One basis (r17):** buy orders are the shortfall below the same 240-day target, by diet profile. A place in balance sits near base,
+  and the seasonal swing is real but bounded.
+- **`k` starts at 500‰** (data, C5), so a fully one-sided market moves the target to 50% or 150% of base, well inside the clamps.
+- **The day's orders are saved per pop for display** (CK-272, CK-473; owner r202, design §4.4):
+  - after each daily price step, every pop keeps its saved buy and sell orders by good (`PopConsumption.market_orders`: funded buy units and sell units, counting owned buildings' orders by owner part as the market counts them);
+  - the location panel's market view (`bought`, `offered`) sums the place's pops' saved `market_orders`, so a loaded game shows the same orders without waiting for the next noon step;
+  - the simulation never reads `market_orders` back: the noon market works its own orders afresh from live state when it begins (CK-445 §1.2), so a save/load continues identically to an unbroken run. Own prices, sales, and bids are never saved;
+  - like any simulation/rules change, CK-473 advances the build id and rules hash so saves from earlier builds are refused.
+
+**The noon market (CK-473, Market M1; `design-market-r5.md`).** Once a day at noon, replacing the pairwise local swap (CK-391/CK-394), places linked by direct trade-neighbour edges (`visit_radius_m`) form connected trading groups that run in parallel across cores with deterministic 3-phase staging, group execution, and home-list reinsertion (rolling back the entire state on error, earliest group first).
+- **Shared place pool (Rule 3).** Each place's noon market pool is the sum over its buildings of `units × market_capacity_ml_per_unit` (volume) and `units × market_capacity_g_per_unit` (weight): farms 60 L / 60 kg per unit; monasteries, nunneries, and demesnes 120 L / 120 kg per unit. Every trade debits the volume and weight of both the sold load and the payment basket from the **seller's** place's pool. Sales whose place pool can no longer fit one sold unit together with one unit of any single good the seller wants are not posted and are closed immediately after a pool debit; pops of a full place may still bid on live sales in neighbouring places.
+- **Participants and own prices (Rules 6–9).** Every resident pop and every caravan waiting at its destination participates. Against the day price `D` (milli-units): a seller with surplus `S` and target `T` asks `D × (1000 − 500 × min(1, S/T)) / 1000` (50% of `D` when `T = 0`, at least 1); a buyer with want `W` and target `T` is willing to pay `D × (1000 + 500 × min(1, W/T)) / 1000` (150% of `D` when `T = 0`). A caravan sells only its outbound cargo (never supplies or goods already received that day) and wants only its plan's wanted goods.
+- **Rounds and turns (Rules 11–15b).** Participants take turns in **lowest status first** order (ties: places in economy order, pops in place order, caravans in arrival/expedition-number order). Each turn posts at most one unposted surplus good (largest surplus valued at `D`, fixed at its initial ask) and places at most one bid on an open sale in the same place or a direct neighbour (caravans: destination only; never one's own sale). Hungry pops (<60 days of food) bid only for food; non-hungry pops rank wanted goods by lowest funded CK-445 tier then biggest gap valued at `D`, holding comfort bids (tiers 4–5) until Round 2+ while any tier 0–3 want is unmet so higher-status sellers can post Round-1 necessities first, and skipping unavailable goods across tiers on Round 2+ (owner Option A). A bid's quote is `min(willing_price, seller_valuation_of_buyer_basket)` and requires a positive feasible quantity at the ask (ignoring the pool at bid time); among qualifying open sales of that good, the buyer picks the lowest ask, then earliest posted.
+- **Second-price settlement and Rule 18 quantity scan (Rules 16–20).** Sales settle in posting order, one winner at a time. Before each winner, remaining bids are re-quoted (never rising above their original quote) and dropped if below the ask or infeasible ignoring the pool; live bids rank highest re-quote first, ties to higher status then turn order. Each winner pays the next live re-quote below its own (or the ask if alone), taking the greatest whole quantity `q` passing all arithmetic checks (payment basket in buyer's biggest-`D`-surplus order valued at seller's willing prices rounded up, buyer and seller funded receipt routes in CK-445 §5.1 tier order including CK-430 herd-building communal stock, and seller's place pool) and caravan home-packing checks (`assigns_home`). A buyer may pay from goods of its own open sale, shrinking whichever settles later.
+- **End of noon (Rules 21–23).** Rounds continue until a full round posts no new sale and makes no trade (`sales_posted == 0 && trades == 0`, matching owner r189/r191). Unsold goods return to their sellers; caravans give away surplus food that does not fit home (`give_unsold`), record losses, mark traded, and depart homeward the same noon.
+
+**Prices (saved, per place and good; r14 representation):**
+- **Representation:** a price is a `u64` in **thousandths of a value unit** (`price_m`), always at least 1.
+  - Values are `units × price_m`, in `u128`.
+  - Quantities stay in units, and values stay in milli-units. They are never mixed.
+- **Bounds:** base price 1 to 10⁶ units; `k` 0 to 10,000‰. Every intermediate is checked in `i128` or `u128`, and an overflow is a named
+  refusal.
+- **The target, in a frozen order:**
+  1. `B` and `S` are the buy and sell values at the current price. If both are 0, the target is the current price.
+  2. `r = ⌊(B − S) × 10⁶ / (B + S)⌋`, in `i128`, rounding towards negative infinity, so `|r| ≤ 10⁶`.
+  3. `target = ⌊base_m × (10⁹ + k × r) / 10⁹⌋`, with `base_m = 1000 × base`.
+  4. Clamp to `[max(1, ⌊base_m × 200 / 1000⌋), ⌊base_m × 5000 / 1000⌋]`.
+
+  Example: base 120 with buy:sell 8:7 gives `r = 66,666` and a target of 127,999.
+- **Smoothing:** the price moves towards its target by signed drift (§6.1), 100‰ of the gap a day, with a saved carry.
+- **The start:** every price starts at base. `target_price` is the slice-2 primitive (§3.4), reused here.
+
+**Barter is deferred to the merchants milestone (Firm, r17, C6).**
+- r13–r16's barter rules are withdrawn, and so are the building buy orders that served barter.
+- Alms and storehouses do the local work barter was meant to do.
+- **Prices are still computed and shown** (§3.11, §3.22).
+
+**What prices drive in M9:** method choice (§3.4), wage valuation and the posted wage (§3.6), and recruitment's comparison (§3.5).
+Eating no longer uses prices (r14).
+
+### 3.17 Diet profiles (Firm, owner 2026-11-08; Proposal shares)
+
+**Each pop type has a diet profile** (data, in `economy.toml`): its share of food demand by good, in ‰ summing to 1000, and a tier
+profile of the goods it wants for niceties and luxuries.
+
+| Good | Peasant | Labourer | Clergy |
+|---|---|---|---|
+| oats | 400 | 350 | 350 |
+| barley | 150 | 150 | 150 |
+| dairy | 200 | 200 | 200 |
+| meat (beef, pork, mutton, equally) | 100 | 150 | 50 |
+| peas and beans | 70 | 70 | 70 |
+| vegetables | 50 | 50 | 80 |
+| fish | 30 | 30 | 100 |
+
+**Tier profiles:** labourers ale and honey; clergy ale, mead, apples, and herbs; peasants none. Each tier's goods have **fixed shares**
+in ‰ (Firm, owner 2026-11-09; data, tunable), started at a monastery level's yearly output × the tier value, so a balanced place sits
+near base. Equal shares were rejected: labourers would want about 18 lb of honey per 240 days against about 3 lb made a head a year.
+
+| Type | Niceties | Luxuries |
+|---|---|---|
+| labourer | ale 952, honey 48 | honey 1000 (expectation 0, so no orders) |
+| clergy | ale 708, mead 71, apples 133, herbs 88 | mead 286, apples 536, herbs 178 |
+
+The shares are from the research (cereals the bulk, oats before barley, dairy large, then meat). Monks eat more fish (fast days) and
+labourers more meat.
+
+**The profiles drive three things (Firm):**
+1. **What the subsistence farm grows.**
+   - Its mixed-farming method's annual crop food is a total in person-days per level, scaled by suitability.
+   - That total is split among the crops it can grow (oats, barley, peas and beans, vegetables), by its worker pops' profiles
+     renormalised over those crops, weighted by workers. The result is `cshare_g` in ‰, summing to 1000 by largest remainder in table
+     order.
+   - **Units (R14-F3; r17 by season):** each month,
+     `units_g = portion(F × staffed × levels_m × cshare_g × season_pm_g[month], suitability_g × cov, levels × workers_per_level × 10⁹ × 1000 × hunger_g, carry_g)`,
+     where `F` is the annual crop food per level in hundredths of a person-day.
+     - Because a good's season shares sum to 1000 over the year, a full year at full staffing, suitability 1000 and full coverage gives
+       `F × cshare_g / (1000 × hunger_g)` units: the whole crop, paid in its months.
+     - The denominator is fixed per building and good.
+   - The split is recomputed at each harvest from the pops then employed.
+   - Herd products follow the herd (§3.14), not the profile.
+2. **Demand:** the buy orders of §3.16.
+3. **The start-up projection** of §3.4.
+
+**Normalisation (R14-F3):**
+- **Meat:** the profile's meat share is split equally between beef, pork and mutton, `⌊share / 3⌋` each, with the remainder to beef.
+
+### 3.18 Storehouses (Firm, r17)
+
+- **A simple local building at farms and monasteries,** owned by the pops of the building it serves.
+  - It is the kiln and souterrain or barn of §2: worker-owned, like the subsistence farm.
+  - Every farm and monastery has one at the start, with levels guessed like other buildings.
+- **Levels and methods.** Each level is one kind of storage. Storage has no output, so §3.4's value score does not apply (r19):
+  - **grain:** oats, barley, peas and beans;
+  - **cellar:** dairy, salted meat, dried fish, apples, vegetables;
+  - **drink:** ale, mead, wine.
+
+  - **The choice (r19):**
+    - storehouse levels are assigned at the start, **after** every producing building at the place has its methods, so there is no
+      cycle;
+    - each level, one at a time, goes to the kind with the largest remaining **projected annual volume**: the served buildings'
+      projected output of that kind's goods, in litres, minus the capacity already assigned to that kind;
+    - ties go grain, then cellar, then drink.
+
+  A level adds storage capacity for its kind (volume, and the per-good limits of §3.15), proposed as 50 people's worth of a pop
+  store.
+- **Staff:** 2 workers per level from its owner pops. They are paid a small share of what is stored, 10‰ a month (data), in those
+  goods. They are filled only from its owner pops, so a storehouse is never a movement destination (§3.5). **Its posted wage** (§3.6)
+  records that fee as the month's pay per worker, and starts at 0, since its stock belongs to its depositors (CK-242).
+- **The fee, one ledger (E2):** on the 1st, for each good and each account, `fee = portion(account_g, 10, 1000, fcarry)`. It is
+  debited from both the account and the physical stock, then credited once to the storehouse workers. For each good in order, their
+  stores are filled before that good's surplus follows §3.6; only then is the next good paid. Physical stock always equals the sum of
+  the accounts.
+- **Accounts:** owner pops, the building's communal account, and **labourer pops** (Firm, r18) each have an account per good. Excess is
+  credited to the pop whose excess it was, before passing on what does not fit (§3.6). A pop draws its own
+  goods back when its food falls below 60 days, and its account counts towards its days of food (§3.7).
+- **Public granaries,** owned by labourers and taking deposits from anyone, come later (owner).
+

@@ -4579,6 +4579,7 @@ mod tests {
                 Arc::new(|| {}),
                 crate::game::controls::SimControls::new(std::sync::mpsc::channel().0),
             )
+            .function("culture", game_api::culture_function(Arc::clone(&views)))
             .function(
                 "place",
                 game_api::place_function(
@@ -4919,8 +4920,7 @@ mod tests {
         let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
         let directory = assets.join("scenarios/ireland-768");
         let scenario = ck_map::load_scenario(&directory).expect("the scenario loads");
-        let (state, _) = crate::game::economy::starting_economy(&assets, &directory, &scenario)
-            .expect("the start builds");
+        let (state, _) = crate::testing::shared_shipped_economy(0);
         let rules = crate::game::economy::load_rules(&assets)
             .expect("the rules load")
             .expect("the shipped rules exist");

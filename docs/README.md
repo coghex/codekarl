@@ -27,8 +27,8 @@ far it was delivered. Where an issue spec or a later document refines a design, 
 | [scene-design.md](scene-design.md) | 5, 5.5 | Live resources, the ordered scene of quads, input bindings, frame pacing and bindless drawing |
 | [map-design.md](map-design.md) | 6, 9 | The map: Ireland, the look, the map data, the GPU-written map and the preview tool; §12 adds the land, climate, look and elevation mode of milestone 9 |
 | [places-time-design.md](places-time-design.md) | 7 | Places, catchments, the game clock, reproducible saves, mouse pan and zoom, the readout and hover names |
-| [ui-design.md](ui-design.md) | 8 | UI windows and panels: routing between the map and the UI, the widget library, scene groups, windows, lists and the theme |
-| [economy-design.md](economy-design.md) | 9 | The first economy slice: pops, buildings, production, eating, demography, prices, land and map modes |
+| [ui-design.md](ui-design.md) | 8 | UI windows and panels: routing between the map and the UI, the widget library, scene groups, windows, lists and the theme (post-M8 subsystems in [ui/](ui/)) |
+| [economy-design.md](economy-design.md) | 9 | The first economy slice: pops, buildings, production, eating, demography, prices, land and map modes (subsystems and starting tables in [economy/](economy/)) |
 
 ## Records
 

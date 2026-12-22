@@ -19,8 +19,8 @@ REPO = Path(__file__).resolve().parents[1]
 
 # The rules, exactly (comment lines aside).
 RULES = ["/docs/archive/", "/docs/guide/*", "!/docs/guide/CURSOR.md"]
-# AGENTS.md's rule, as one paragraph (the file wraps it; whitespace is compared normalised).
-AGENTS_RULE = (
+# The working-copy reference wraps the rule; compare normalized whitespace.
+ARCHIVE_RULE = (
     "`docs/archive/` is history: closed records, finished plans and review verdicts. Read it only when "
     "asked or when tracing why something was decided, and never treat it as current behavior. "
     "`.rgignore` hides it and the guide's reports from search (`rg --no-ignore` reaches them). Move a "
@@ -57,9 +57,9 @@ class Rules(unittest.TestCase):
         self.assertGreater(len(every), 10)
         self.assertEqual(Search.files("--no-ignore", "--ignore-file", ".ignore", "docs"), every)
 
-    def test_03_agents_md_carries_the_rule_beside_the_documentation_paragraph(self) -> None:
-        text = " ".join((REPO / "AGENTS.md").read_text().split())
-        self.assertIn(AGENTS_RULE, text)
+    def test_03_working_copy_reference_keeps_archive_and_documentation_rules_together(self) -> None:
+        text = " ".join((REPO / "skills/references/working-copies.md").read_text().split())
+        self.assertIn(ARCHIVE_RULE, text)
         docs = text.index("Ordinary documentation is ungated.")
         rule = text.index("`docs/archive/` is history")
         self.assertGreater(rule, docs)

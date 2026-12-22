@@ -190,6 +190,50 @@ expect(foot, 'on foot card')
 }
 
 #[test]
+fn expedition_sender_hover_shows_only_the_home_location_tooltip() {
+    let mut rig = rig(
+        r"
+local Panel = require('lib.expedition_panel')
+local classes = require('lib.classes')
+game = {
+  places = function() return {{id='home', name='Rowan'}, {id='away', name='Ash'}} end,
+  place = function(id)
+    if id == 'home' then return {pops={}, land={usable={}}, last_month={closed=false}} end
+  end,
+}
+classes.set_revision(1)
+panel = Panel.new{view={width=800,height=600},top=function() return 0 end,on_close=function() end,
+  on_go=function() end,on_follow=function() end}
+panel:open('1','1',{home='home', destination='away', trader='river_trader', phase='outbound',
+  pace_pm=1000, limiter='walkers', people={}, drovers=0, vehicles={}, cargo={}, supplies={}, wanted={},
+  load_g=0, load_ml=0, capacity_g=0, capacity_ml=0, travelled=0, total=0, arrives_text='—', trades_text='—'})
+",
+        &[r"
+local stack = panel.stack
+local sender = stack.base .. '_item_' .. stack.generation .. '_1'
+local x, y, width, height = hit_rect(sender)
+local delay = settings.tooltips().delay
+local function hover_sender(at)
+  expect(at < width, 'hover point is inside the sender row')
+  tooltip.update{width=800, height=600, dt=delay, pointer={over=sender, x=x+at, y=y+height/2}}
+end
+local trader_width = font.layout('river trader').width
+hover_sender(trader_width * P / 2)
+eq(tooltip.close_top(), false, 'the trader name has no tooltip')
+
+local home_left = trader_width + font.layout(' of ').width
+hover_sender((home_left + font.layout('Rowan').width / 2) * P)
+local found = false
+for _, line in ipairs(lines) do
+  if not line.test_dead and line_text(line) == 'Rowan' then found = true end
+end
+expect(found, 'the tooltip names the home place')
+"],
+    );
+    rig.opened();
+}
+
+#[test]
 fn vehicle_detail_returns_to_trip_and_stays_if_trip_ends() {
     let mut rig = rig(
         r"

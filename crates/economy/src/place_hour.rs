@@ -1,6 +1,7 @@
 //! Anonymous hourly work, delivery, cold and death phases.
 
 use crate::{DataError, EconomyState, Rules, missing_data, population::Population};
+use rayon::prelude::{IntoParallelRefIterator, ParallelIterator};
 use std::collections::BTreeMap;
 fn fail() -> DataError {
     missing_data(
@@ -10,6 +11,7 @@ fn fail() -> DataError {
 }
 
 fn prepare_place_counters(place: &mut crate::PlaceState, date: ck_sim::Date) {
+    place.security.violence.prepare_month(date.year, date.month);
     let month = u64::from(date.year) * 12 + u64::from(date.month);
     let must_roll = |open: Option<u64>| open.is_some_and(|old| old != month);
     // Pop slots persist, so the first slot's saved month also marks the place's
@@ -81,40 +83,45 @@ pub fn apply(
         Quiet(Vec<QuietPop>),
     }
     let date = inputs.when.date().map_err(|_| fail())?;
+    // Keep one result per original position, including preparation errors.
+    // Event processing may fail before a later preparation error is reached.
+    let prepare = |place: &crate::PlaceState| prepare_hour(rules, place, inputs);
+    let prepared: Vec<_> = if economy.places.len() <= 1 {
+        economy.places.iter().map(prepare).collect()
+    } else {
+        economy.places.par_iter().map(prepare).collect()
+    };
     let mut staged = Vec::with_capacity(economy.places.len());
     let mut contracts = economy.contracts.clone();
-    for place in &economy.places {
-        let named = inputs.named.get(&place.id).ok_or_else(fail)?;
-        let temperature = *inputs.temperature.get(&place.id).ok_or_else(fail)?;
-        let quiet_work =
-            crate::place_accidents::quiet(rules, place, named, inputs.seed, inputs.when)?;
-        let quiet = if quiet_work {
-            quiet_populations(rules, place, named, temperature)?
-        } else {
-            None
-        };
-        if let Some(pops) = quiet {
-            staged.push(Staged::Quiet(pops));
-        } else {
-            let mut next = place.clone();
-            prepare_place_counters(&mut next, date);
-            crate::place_accidents::hour_in_place(
-                rules,
-                &mut next,
-                named,
-                inputs.seed,
-                inputs.when,
-                Some(&mut contracts),
-            )?;
-            crate::place_deliveries::hour_in_place(rules, &mut next, named, Some(&mut contracts))?;
-            crate::place_death_plan::hour_at_temperature_in_place(
-                rules,
-                &mut next,
-                named,
-                temperature,
-                Some(&mut contracts),
-            )?;
-            staged.push(Staged::Events(Box::new(next)));
+    for (place, preparation) in economy.places.iter().zip(prepared) {
+        match preparation? {
+            Prepared::Quiet(pops) => staged.push(Staged::Quiet(pops)),
+            Prepared::Events { named, temperature } => {
+                let mut next = place.clone();
+                prepare_place_counters(&mut next, date);
+                crate::place_accidents::hour_in_place(
+                    rules,
+                    &mut next,
+                    named,
+                    inputs.seed,
+                    inputs.when,
+                    Some(&mut contracts),
+                )?;
+                crate::place_deliveries::hour_in_place(
+                    rules,
+                    &mut next,
+                    named,
+                    Some(&mut contracts),
+                )?;
+                crate::place_death_plan::hour_at_temperature_in_place(
+                    rules,
+                    &mut next,
+                    named,
+                    temperature,
+                    Some(&mut contracts),
+                )?;
+                staged.push(Staged::Events(Box::new(next)));
+            }
         }
     }
     for (place, changes) in economy.places.iter_mut().zip(staged) {
@@ -132,6 +139,29 @@ pub fn apply(
     }
     economy.contracts = contracts;
     Ok(())
+}
+
+enum Prepared<'a> {
+    Quiet(Vec<QuietPop>),
+    Events {
+        named: &'a [Population],
+        temperature: i64,
+    },
+}
+
+fn prepare_hour<'a>(
+    rules: &Rules,
+    place: &crate::PlaceState,
+    inputs: &Inputs<'a>,
+) -> Result<Prepared<'a>, DataError> {
+    let named = inputs.named.get(&place.id).ok_or_else(fail)?.as_slice();
+    let temperature = *inputs.temperature.get(&place.id).ok_or_else(fail)?;
+    if crate::place_accidents::quiet(rules, place, named, inputs.seed, inputs.when)?
+        && let Some(pops) = quiet_populations(rules, place, named, temperature)?
+    {
+        return Ok(Prepared::Quiet(pops));
+    }
+    Ok(Prepared::Events { named, temperature })
 }
 
 struct QuietPop {
@@ -199,8 +229,8 @@ fn quiet_populations(
                 pop.clothing_state.condition_pm,
             )
             .ok_or_else(crate::place_death_plan::fail)?;
-        let mut values: [num_rational::BigRational; 10] =
-            std::array::from_fn(|_| num_rational::BigRational::from_integer(0.into()));
+        let mut values: [ck_sim::exact_ratio::ExactRatio; 10] =
+            std::array::from_fn(|_| ck_sim::exact_ratio::ExactRatio::ZERO);
         for stage in STAGES {
             for sex in [Sex::Man, Sex::Woman] {
                 let cell = crate::deaths::DeathPlans::index(sex, stage);
@@ -248,3 +278,7 @@ fn quiet_populations(
     }
     Ok(Some(changes))
 }
+
+#[cfg(test)]
+#[path = "place_hour/parallel_tests.rs"]
+mod parallel_tests;

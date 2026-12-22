@@ -1,0 +1,320 @@
+# CK-496 source snapshots. Downloaded 2026-12-06; extracts were reprojected to
+# EPSG:3857 and clipped to map.toml's exact crop by prepare_sources.py.
+# GSNI resources require a generic browser User-Agent; pin the stable resource
+# links below rather than the temporary signed download redirect.
+
+[[source]]
+id = "quaternary"
+title = "Quaternary Sediments 1:50,000 Ireland (ROI) ITM"
+publisher = "Geological Survey Ireland"
+record = "https://data.gov.ie/dataset/quaternary-sediments-150000-ireland-roi-itm"
+url = "https://gsi.geodata.gov.ie/downloads/Quaternary/Data/IE_GSI_Quaternary_Sediments_50K_IE26_ITM.zip"
+release = "2024-06-05"
+download_date = "2026-12-06"
+licence = "CC BY 4.0"
+attribution = "Contains Irish Public Sector Data (Geological Survey Ireland) licensed under a Creative Commons Attribution 4.0 International (CC BY 4.0) licence"
+original_sha256 = "9134cfe2054bd6f39b90085cbb4e5a83e92452c97b593fccccab673a473ad677"
+# Stored in pieces, each with a run of fid values, because GitHub refuses a file over 100 MB. Made by
+# split_extract.py from the whole extract, whose hash is whole_sha256. rows_sha256 is over the rows in fid order.
+rows = 206335
+rows_sha256 = "8ed67df48183c734120f1517175c9f1b2bdd5ad4026c013ae4ad13d1acfbb6ec"
+whole_sha256 = "a749ff578be8b3a797f8b702892a29a90eb26520e623aea708857bc90c7a81e2"
+transform = "EPSG:2157 to EPSG:3857; crop; QSED_CODE, QSED_TYPE, LEGENDDESC"
+
+[[source.piece]]
+extract = "src/quaternary-1.gpkg"
+sha256 = "8613f06c4b9baaa88d781a2f94b41aa8cbe05dcbe4c51b8e4e8e4abc581c8f88"
+first_fid = 1
+last_fid = 97292
+
+[[source.piece]]
+extract = "src/quaternary-2.gpkg"
+sha256 = "06a3d3838b86f867d0434b250996ba9bec4f3899eb7a68b641567ce404541e1a"
+first_fid = 97293
+last_fid = 149374
+
+[[source.piece]]
+extract = "src/quaternary-3.gpkg"
+sha256 = "54c09e29ee825a6cf9109c25e0f8960adcf34e1635b231638c3e24028c8933b0"
+first_fid = 149375
+last_fid = 183014
+
+[[source.piece]]
+extract = "src/quaternary-4.gpkg"
+sha256 = "5c13372132f8aae0482d521be09a37eaba71dfc444b659b72c2ba744c04bfc8a"
+first_fid = 183015
+last_fid = 206335
+
+[[source]]
+id = "bedrock"
+title = "Bedrock Geology 1:100,000 Ireland (ROI) ITM"
+publisher = "Geological Survey Ireland"
+record = "https://data.gov.ie/en_GB/dataset/bedrock-geology-1100000-ireland-roi-itm"
+url = "https://gsi.geodata.gov.ie/downloads/Bedrock/Data/IE_GSI_Bedrock_Geology_Datasets_100K_IE26_ITM.zip"
+release = "2024-05-22"
+download_date = "2026-12-06"
+licence = "CC BY 4.0"
+attribution = "Contains Irish Public Sector Data (Geological Survey Ireland) licensed under a Creative Commons Attribution 4.0 International (CC BY 4.0) licence"
+original_sha256 = "d5bc44224c5d57ddc712c2e04f14683ee214179322913d88162ec0f048933629"
+extract = "src/bedrock.gpkg"
+sha256 = "2bc9d547527fbeb7c8a76ce2dd6381d4de9e7a5f655e1b1d0dc0c3f1b46c18d7"
+transform = "EPSG:2157 to EPSG:3857; crop; NEWCODE, LITHCODE, DESCRIPT"
+
+[[source]]
+id = "bedrock_lexicon"
+title = "Bedrock Geology 1:100,000 Ireland (ROI) ITM: bedrock lexicon"
+publisher = "Geological Survey Ireland"
+record = "https://data.gov.ie/en_GB/dataset/bedrock-geology-1100000-ireland-roi-itm"
+url = "https://gsi.geodata.gov.ie/downloads/Bedrock/Data/IE_GSI_Bedrock_Geology_Datasets_100K_IE26_ITM.zip"
+release = "2024-05-22"
+download_date = "2026-12-06"
+licence = "CC BY 4.0"
+attribution = "Contains Irish Public Sector Data (Geological Survey Ireland) licensed under a Creative Commons Attribution 4.0 International (CC BY 4.0) licence"
+original_sha256 = "d5bc44224c5d57ddc712c2e04f14683ee214179322913d88162ec0f048933629"
+extract = "src/bedrock_lexicon.gpkg"
+sha256 = "8d113b53cc21be70e0dfa16dbfa087faca3648bd886a8630012eeb13511f9088"
+transform = "Tabular extract for mapped NEWCODE values; NEW_CODE, ROCKTYPE, LITHLEGEND"
+
+[[source]]
+id = "mineral"
+title = "Mineral Localities Ireland (ROI) ITM"
+publisher = "Geological Survey Ireland"
+record = "https://data.gov.ie/en_GB/dataset/mineral-localities-ireland-roi-itm"
+url = "https://gsi.geodata.gov.ie/downloads/Minerals/Data/IE_GSI_Mineral_Locations_IE26_ITM.zip"
+release = "2024-05-23"
+download_date = "2026-12-06"
+licence = "CC BY 4.0"
+attribution = "Contains Irish Public Sector Data (Geological Survey Ireland) licensed under a Creative Commons Attribution 4.0 International (CC BY 4.0) licence"
+original_sha256 = "d9bed3a338d4fd2b9f8a2f9f6e22b46d634628fd34b30835592b99a508d176c5"
+extract = "src/mineral.gpkg"
+sha256 = "b3a3a25df86aa72938c88a928fd4fd149e2f42f14b22eb5401d11bc0114d2cd6"
+transform = "EPSG:2157 to EPSG:3857; crop; MINLOCNO, MINERAL, TOWNLAND, COUNTY_NAM, NOTES1–NOTES4"
+
+[[source]]
+id = "peat"
+title = "Irish Peat Soils Map, IPSM MC28"
+publisher = "Gilet, Morley, Flynn and Connolly"
+record = "https://data.gov.ie/dataset/irish-peat-soil-map"
+url = "https://osf.io/download/jwg6f/"
+release = "IPSM_shared_june24"
+download_date = "2026-12-06"
+licence = "CC BY 4.0"
+attribution = "Gilet, L., Morley, T. R., Flynn, R. and Connolly, J. (2024), An adaptive mapping framework for the management of peat soils: A new Irish peat soils map, Geoderma 447, 116933, https://doi.org/10.1016/j.geoderma.2024.116933"
+original_sha256 = "052207e4aaa165b58f24ba36a45da414a211074cd94575f5a5744c92eca7076a"
+extract = "src/peat.gpkg"
+sha256 = "9b614380b6aad1d95ad88a290afd5ffaee14e42decfa73eac6bc9369164d31c1"
+transform = "EPSG:29902 to EPSG:3857; crop; gridcode"
+
+[[source]]
+id = "ni_bedrock"
+title = "NI 250k BEDROCK Geology Polygons"
+publisher = "Geological Survey of Northern Ireland / OpenDataNI"
+record = "https://ckan.publishing.service.gov.uk/dataset/gsni-250k-geology"
+url = "https://admin.opendatani.gov.uk/dataset/7c00c1f5-6cd3-405d-b79e-61c19c4990b9/resource/07b32481-a218-4591-b245-bea5543a060f/download/ni_250k_bedrock_geology_polygons.gpkg"
+release = "2022-11-09"
+download_date = "2026-12-06"
+licence = "UK Open Government Licence"
+attribution = "Contains public sector information licensed under the Open Government Licence v3.0; Geological Survey of Northern Ireland."
+original_sha256 = "16aa6315c4e59773b82783f72bbff020214a6fdb23186b7b2ca168e04d5ac3cc"
+extract = "src/ni_bedrock.gpkg"
+sha256 = "bef42eaf6e92b96683a75c43b27df8c1400dfe73cefa210fc2de88d64c505dba"
+transform = "EPSG:29902 to EPSG:3857; crop; LEX_RCS, RCS_D"
+
+[[source]]
+id = "ni_superficial"
+title = "NI 250k SUPERFICIAL Geology Polygons"
+publisher = "Geological Survey of Northern Ireland / OpenDataNI"
+record = "https://ckan.publishing.service.gov.uk/dataset/gsni-250k-geology"
+url = "https://admin.opendatani.gov.uk/dataset/7c00c1f5-6cd3-405d-b79e-61c19c4990b9/resource/e490914d-9e13-4cc9-915b-3cac75643a95/download/ni_250k_superficial_geology_polygons.gpkg"
+release = "2022-11-09"
+download_date = "2026-12-06"
+licence = "UK Open Government Licence"
+attribution = "Contains public sector information licensed under the Open Government Licence v3.0; Geological Survey of Northern Ireland."
+original_sha256 = "d1970d75d0504c2b8e85e7fa9632aeab1c295eb52d1095ec4a054e9fd131b4e2"
+extract = "src/ni_superficial.gpkg"
+sha256 = "237f7f14c18fdbbebba133cc610ef3fb59582b6a4e7d67c66eb403ed20bf1063"
+transform = "EPSG:29902 to EPSG:3857; crop; LEX_RCS, RCS_D"
+
+# Coordinates from the cited excavation reports / monuments records. Historic
+# Irish National Grid references were converted from EPSG:29902 to WGS84.
+[[iron_site]]
+name = "Cush"
+latitude = 52.382288
+longitude = -8.444236
+source = "Dolan (2012), The Social and Technological Context of Iron Production, volume 2, site IID 73; https://www.academia.edu/31637045/The_Social_and_Technological_Context_of_Iron_Production_in_Iron_Age_and_Early_Medieval_Ireland_c_600_BC_AD_900_Volume_2_"
+grid = "Irish Grid 169800 125680; LI048-034"
+
+[[iron_site]]
+name = "Mullaghbane"
+latitude = 54.542058
+longitude = -7.405594
+source = "Harper, A.E.T. (1972), The excavation of a rath in Mullaghbane townland, Co. Tyrone, Ulster Journal of Archaeology 35; NISMR TYR042:004"
+grid = "Irish Grid 238520 366130"
+
+[[iron_site]]
+name = "Ballyvourney"
+latitude = 51.938145
+longitude = -9.168175
+source = "O'Kelly (1952), Gobnet's House, Ballyvourney, Co. Cork; https://dokumen.pub/native-evidence-of-non-ferrous-metalworking-in-early-historic-ireland-9781841713809-9781407327198.html"
+grid = "Irish Grid 119710 76810"
+
+[[iron_site]]
+name = "Lough Faughan"
+latitude = 54.298571
+longitude = -5.779027
+source = "Collins (1955), Excavations in Lough Faughan crannog, Co. Down, 1951-52, Ulster Journal of Archaeology 18, 45–82; NISMR DOW037:050"
+grid = "Irish Grid 344640 341140"
+
+[[iron_site]]
+name = "Clonfad"
+latitude = 53.414114
+longitude = -7.390181
+source = "https://excavations.ie/report/2005/Westmeath/0014552/"
+grid = "ITM 640541 740616; WM032-089, Clonfad 3"
+
+[drainage]
+title = "National Soils Hydrology Map: SOILS_WETDRY"
+publisher = "EPA / Teagasc"
+record = "https://data.gov.ie/dataset/national-soils-hydrology-map"
+licence = "CC BY 4.0"
+attribution = "EPA / Teagasc National Soils Hydrology Map, CC BY 4.0"
+download_date = "2026-12-06"
+legend = "src/epa_wetdry/key.png"
+legend_sha256 = "c01710ec0837ed877941d9cddc6c2491f5df9dd336d53a37b2247362de1a523a"
+legend_url = "https://gis.epa.ie/geoserver/wms?service=WMS&request=GetLegendGraphic&format=image/png&layer=EPA:SOILS_WETDRY"
+
+[drainage.palette]
+white = [255, 255, 255]
+well = [137, 205, 102]
+imperfect = [191, 208, 217]
+poor = [128, 162, 179]
+very_poor = [32, 91, 121]
+peat = [168, 112, 0]
+alluvium = [255, 211, 127]
+made = [0, 255, 255]
+water_1 = [255, 84, 216]
+water_2 = [226, 37, 132]
+water_3 = [255, 28, 203]
+water_4 = [216, 68, 166]
+water_5 = [213, 53, 191]
+water_6 = [255, 70, 174]
+water_7 = [182, 30, 172]
+water_8 = [171, 84, 216]
+water_9 = [255, 9, 199]
+water_10 = [234, 69, 203]
+water_11 = [255, 23, 189]
+water_12 = [245, 12, 175]
+water_13 = [231, 10, 189]
+water_14 = [255, 3, 198]
+water_15 = [242, 22, 187]
+water_16 = [227, 28, 203]
+water_17 = [241, 17, 195]
+water_18 = [252, 4, 190]
+water_19 = [248, 23, 199]
+
+[[drainage.tiles]]
+extract = "src/epa_wetdry/EPA-SOILS_WETDRY_1.png"
+sha256 = "8073df1f5a37f19b7f006c8730bcac565d75dc124c951051637431c4ee44831a"
+cell_range = [0, 0, 248, 248]
+bbox = [-1213704.343,7262055.343,-1005632.343,7470127.343]
+size = [1984, 1984]
+url = "https://gis.epa.ie/geoserver/wms?service=WMS&version=1.1.1&request=GetMap&layers=EPA:SOILS_WETDRY&styles=&srs=EPSG:3857&bbox=-1213704.343,7262055.343,-1005632.343,7470127.343&width=1984&height=1984&format=image/png&transparent=false&format_options=antialias:none"
+
+[[drainage.tiles]]
+extract = "src/epa_wetdry/EPA-SOILS_WETDRY_2.png"
+sha256 = "10221e29941ea2e9b50f65fc6332cb2bb60f6f1dad917b5b3596d4d780d4842d"
+cell_range = [248, 0, 496, 248]
+bbox = [-1005632.343,7262055.343,-797560.343,7470127.343]
+size = [1984, 1984]
+url = "https://gis.epa.ie/geoserver/wms?service=WMS&version=1.1.1&request=GetMap&layers=EPA:SOILS_WETDRY&styles=&srs=EPSG:3857&bbox=-1005632.343,7262055.343,-797560.343,7470127.343&width=1984&height=1984&format=image/png&transparent=false&format_options=antialias:none"
+
+[[drainage.tiles]]
+extract = "src/epa_wetdry/EPA-SOILS_WETDRY_3.png"
+sha256 = "ea0fa562f44c7dc80f2f9bdbae0be7869cc1d4db78a6a8823a5f590252365158"
+cell_range = [496, 0, 744, 248]
+bbox = [-797560.343,7262055.343,-589488.343,7470127.343]
+size = [1984, 1984]
+url = "https://gis.epa.ie/geoserver/wms?service=WMS&version=1.1.1&request=GetMap&layers=EPA:SOILS_WETDRY&styles=&srs=EPSG:3857&bbox=-797560.343,7262055.343,-589488.343,7470127.343&width=1984&height=1984&format=image/png&transparent=false&format_options=antialias:none"
+
+[[drainage.tiles]]
+extract = "src/epa_wetdry/EPA-SOILS_WETDRY_4.png"
+sha256 = "2995a66442cce8bbef33dc51872839fced4e91b6c7da44c12ed4bc085ee75a0d"
+cell_range = [0, 248, 248, 496]
+bbox = [-1213704.343,7053983.343,-1005632.343,7262055.343]
+size = [1984, 1984]
+url = "https://gis.epa.ie/geoserver/wms?service=WMS&version=1.1.1&request=GetMap&layers=EPA:SOILS_WETDRY&styles=&srs=EPSG:3857&bbox=-1213704.343,7053983.343,-1005632.343,7262055.343&width=1984&height=1984&format=image/png&transparent=false&format_options=antialias:none"
+
+[[drainage.tiles]]
+extract = "src/epa_wetdry/EPA-SOILS_WETDRY_5.png"
+sha256 = "fb389b4e7c7e1ebd28749d96d469501f4b7893c9dfed0ff4527bdf031c6176ae"
+cell_range = [248, 248, 496, 496]
+bbox = [-1005632.343,7053983.343,-797560.343,7262055.343]
+size = [1984, 1984]
+url = "https://gis.epa.ie/geoserver/wms?service=WMS&version=1.1.1&request=GetMap&layers=EPA:SOILS_WETDRY&styles=&srs=EPSG:3857&bbox=-1005632.343,7053983.343,-797560.343,7262055.343&width=1984&height=1984&format=image/png&transparent=false&format_options=antialias:none"
+
+[[drainage.tiles]]
+extract = "src/epa_wetdry/EPA-SOILS_WETDRY_6.png"
+sha256 = "70eeaa93bae443f90adf6ec219e050e526773a16b862d8b40f9c60c424cd82b4"
+cell_range = [496, 248, 744, 496]
+bbox = [-797560.343,7053983.343,-589488.343,7262055.343]
+size = [1984, 1984]
+url = "https://gis.epa.ie/geoserver/wms?service=WMS&version=1.1.1&request=GetMap&layers=EPA:SOILS_WETDRY&styles=&srs=EPSG:3857&bbox=-797560.343,7053983.343,-589488.343,7262055.343&width=1984&height=1984&format=image/png&transparent=false&format_options=antialias:none"
+
+[[drainage.tiles]]
+extract = "src/epa_wetdry/EPA-SOILS_WETDRY_7.png"
+sha256 = "e70ee34cdd54d6d349e645908fd9925519812dbf4ed4fb12f68e6f779af3f9b3"
+cell_range = [0, 496, 248, 744]
+bbox = [-1213704.343,6845911.343,-1005632.343,7053983.343]
+size = [1984, 1984]
+url = "https://gis.epa.ie/geoserver/wms?service=WMS&version=1.1.1&request=GetMap&layers=EPA:SOILS_WETDRY&styles=&srs=EPSG:3857&bbox=-1213704.343,6845911.343,-1005632.343,7053983.343&width=1984&height=1984&format=image/png&transparent=false&format_options=antialias:none"
+
+[[drainage.tiles]]
+extract = "src/epa_wetdry/EPA-SOILS_WETDRY_8.png"
+sha256 = "d0c065ee74a2e7b1b9b6a94d755da04ad77ee9b40be0e21793b404412a6f6440"
+cell_range = [248, 496, 496, 744]
+bbox = [-1005632.343,6845911.343,-797560.343,7053983.343]
+size = [1984, 1984]
+url = "https://gis.epa.ie/geoserver/wms?service=WMS&version=1.1.1&request=GetMap&layers=EPA:SOILS_WETDRY&styles=&srs=EPSG:3857&bbox=-1005632.343,6845911.343,-797560.343,7053983.343&width=1984&height=1984&format=image/png&transparent=false&format_options=antialias:none"
+
+[[drainage.tiles]]
+extract = "src/epa_wetdry/EPA-SOILS_WETDRY_9.png"
+sha256 = "3527004c38fb4b8ceefb34f7079001b186754a803519cbede7e31f5eb2f728c1"
+cell_range = [496, 496, 744, 744]
+bbox = [-797560.343,6845911.343,-589488.343,7053983.343]
+size = [1984, 1984]
+url = "https://gis.epa.ie/geoserver/wms?service=WMS&version=1.1.1&request=GetMap&layers=EPA:SOILS_WETDRY&styles=&srs=EPSG:3857&bbox=-797560.343,6845911.343,-589488.343,7053983.343&width=1984&height=1984&format=image/png&transparent=false&format_options=antialias:none"
+
+[[drainage.tiles]]
+extract = "src/epa_wetdry/EPA-SOILS_WETDRY_10.png"
+sha256 = "4da496b05acdd1414facccded68dc8f127a496f9f6ca59d19a37a933a1280f60"
+cell_range = [0, 744, 248, 959]
+bbox = [-1213704.343,6665526.343,-1005632.343,6845911.343]
+size = [1984, 1720]
+url = "https://gis.epa.ie/geoserver/wms?service=WMS&version=1.1.1&request=GetMap&layers=EPA:SOILS_WETDRY&styles=&srs=EPSG:3857&bbox=-1213704.343,6665526.343,-1005632.343,6845911.343&width=1984&height=1720&format=image/png&transparent=false&format_options=antialias:none"
+
+[[drainage.tiles]]
+extract = "src/epa_wetdry/EPA-SOILS_WETDRY_11.png"
+sha256 = "8b7b18e564c15fcb2a65d1f9e50e76bcfeff15019d7cce89847ab9cf6ecab6ae"
+cell_range = [248, 744, 496, 959]
+bbox = [-1005632.343,6665526.343,-797560.343,6845911.343]
+size = [1984, 1720]
+url = "https://gis.epa.ie/geoserver/wms?service=WMS&version=1.1.1&request=GetMap&layers=EPA:SOILS_WETDRY&styles=&srs=EPSG:3857&bbox=-1005632.343,6665526.343,-797560.343,6845911.343&width=1984&height=1720&format=image/png&transparent=false&format_options=antialias:none"
+
+[[drainage.tiles]]
+extract = "src/epa_wetdry/EPA-SOILS_WETDRY_12.png"
+sha256 = "6985a6b1b0f1cd4800b63003cfe49f2d6a5ebb75d91b9170842650041738c907"
+cell_range = [496, 744, 744, 959]
+bbox = [-797560.343,6665526.343,-589488.343,6845911.343]
+size = [1984, 1720]
+url = "https://gis.epa.ie/geoserver/wms?service=WMS&version=1.1.1&request=GetMap&layers=EPA:SOILS_WETDRY&styles=&srs=EPSG:3857&bbox=-797560.343,6665526.343,-589488.343,6845911.343&width=1984&height=1720&format=image/png&transparent=false&format_options=antialias:none"
+
+[iron_site_extract]
+extract = "iron_sites.toml"
+sha256 = "9982600af27c1ae9484b00d39c28c7fb653d02c5cf2cfdde21565f19230f4bae"
+item = "7d9d44f8-f0fb-449c-92c6-88116ce35719"
+bitstream = "99ce62de-c85e-41cd-96aa-48a58682f262"
+date_read = "2026-12-06"
+
+[bog_ore_verdicts]
+extract = "bog_ore_records.toml"
+sha256 = "de6126e4f5b1cf81ad6d4e8be06a5e3adccb60748f8153924181a4408e98cee5"

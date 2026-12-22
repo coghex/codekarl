@@ -1,0 +1,59 @@
+//! Market M1: the noon market core for every participant (CK-473).
+//!
+//! Each noon, places connected through direct `< 4000` m neighbours form an independent market
+//! group. Staging takes arriving caravans from their home places; each group runs its rounds side
+//! by side with Rayon; hand-off loads unsold cargo, gives away what does not fit, starts caravans
+//! home, and reinserts each once into its home list.
+
+use std::collections::{BTreeMap, VecDeque};
+
+use rayon::prelude::*;
+
+use crate::budget::{Destination, Route, Want};
+use crate::contracts::PlaceEstateLocks;
+use crate::swap::{
+    BuildingParts, Exchange, HerdWants, MarketStockFlow, RoutedReceipt, Visit, capacity_bound,
+    max_fitting,
+};
+use crate::{
+    DataError, EconomyState, NearbyPlace, PlaceState, Rules, TasteSnapshot, building_good_cap,
+    fuel, largest_remainder, live_species, missing_data, mul_div_floor, pop_store_limits,
+    receipt_capacity_ml, volume_used,
+};
+
+#[cfg(test)]
+mod tests;
+
+mod group_dispatch_and_finishing;
+mod group_market;
+mod opening_and_dispatch;
+mod prices_and_days;
+
+use group_dispatch_and_finishing::GroupInput;
+use group_dispatch_and_finishing::GroupOutcome;
+#[cfg(test)]
+pub(crate) use group_dispatch_and_finishing::can_stay;
+#[cfg(test)]
+pub(crate) use group_dispatch_and_finishing::finish_place_visitors;
+use group_dispatch_and_finishing::finish_place_visitors_with_mode;
+#[cfg(test)]
+pub(crate) use group_dispatch_and_finishing::give_unsold;
+use group_dispatch_and_finishing::run_group_market;
+
+use group_market::GroupMarket;
+pub(crate) use group_market::pop_fuel_target_heat;
+
+pub(crate) use opening_and_dispatch::run_noon_market_traced;
+pub(crate) use opening_and_dispatch::run_opening_market;
+#[cfg(test)]
+pub(crate) use opening_and_dispatch::stage_visits;
+
+use prices_and_days::Bid;
+pub(crate) use prices_and_days::MarketFill;
+use prices_and_days::Participant;
+pub(crate) use prices_and_days::ParticipantKind;
+pub(crate) use prices_and_days::PlaceDay;
+pub(crate) use prices_and_days::PlacePool;
+use prices_and_days::Sale;
+pub(crate) use prices_and_days::asking_price;
+pub(crate) use prices_and_days::willing_price;

@@ -23,6 +23,47 @@ pub const PEASANT: usize = 0;
 pub const CLERGY: usize = 1;
 pub const THIRD: usize = 2;
 
+/// Sum the live date-keyed daily water draws for a short fixture interval.
+#[cfg(test)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The fixture keeps the live draw's complete key."
+)]
+pub fn daily_water_factor_sum(
+    seed: u64,
+    place: &str,
+    building: usize,
+    level: u32,
+    year: u16,
+    month: u8,
+    days: u64,
+    good: &str,
+    sigma: u16,
+    good_sigma: u16,
+    rough: u16,
+) -> u128 {
+    (1..=days)
+        .map(|day| {
+            crate::daily_production::catch_factor(
+                seed,
+                place,
+                building,
+                level,
+                ck_sim::Date {
+                    year,
+                    month,
+                    day: u8::try_from(day).unwrap(),
+                    hour: 0,
+                },
+                good,
+                sigma,
+                good_sigma,
+                rough,
+            )
+        })
+        .sum()
+}
+
 /// Survival holding and target at the live fuel draw.
 pub fn survival_fuel_at_noon(rules: &Rules, place: &PlaceState, pop: &PopState) -> (u128, u128) {
     let holding = fuel::fuel_holding(rules, &pop.stock, pop.consumption.hearth_milli).unwrap();
@@ -349,6 +390,7 @@ pub fn place(rules: &Rules, pops: usize) -> PlaceState {
         last_market_orders: None,
         counters: CounterBuckets::for_place(goods),
         trade: PlaceTrade::default(),
+        security: crate::security::PlaceRecord::default(),
     }
 }
 
@@ -472,6 +514,17 @@ pub fn rules_with(vehicles: &[&str]) -> Rules {
 
 /// A home place whose peasant wants `fish` fish and holds `barley` barley spare, nothing else lacking. Its prices are one.
 pub fn home_place(rules: &Rules, id: &str, fish: u64, barley: u64) -> PlaceState {
+    home_place_for_good(rules, id, "white_fish", fish, barley)
+}
+
+/// A trade home using a specified wanted good, with barley to offer.
+pub fn home_place_for_good(
+    rules: &Rules,
+    id: &str,
+    good_id: &str,
+    wanted: u64,
+    barley: u64,
+) -> PlaceState {
     let mut home = place(rules, 3);
     // The peasant has a free vehicle of the first kind the case's rules hold (the ox-cart in the common rules).
     if !rules.vehicles.is_empty() {
@@ -488,22 +541,33 @@ pub fn home_place(rules: &Rules, id: &str, fish: u64, barley: u64) -> PlaceState
         set_price(rules, &mut home, item, 1);
     }
     // Home is short of fish and dearer for it than the destination, so a trip that brings fish for barley gains.
-    set_price(rules, &mut home, "white_fish", 4);
+    set_price(rules, &mut home, good_id, 4);
     settle_the_rest(rules, &mut home, &[]);
-    want(rules, &mut home, PEASANT, "white_fish", fish);
+    want(rules, &mut home, PEASANT, good_id, wanted);
     spare(rules, &mut home, PEASANT, "barley", barley);
     home
 }
 
 /// A destination whose monks have `fish` fish to spare and want `barley` barley.
 pub fn dest_place(rules: &Rules, id: &str, fish: u64, barley: u64) -> PlaceState {
+    dest_place_for_good(rules, id, "white_fish", fish, barley)
+}
+
+/// A trade destination offering a specified good and wanting barley.
+pub fn dest_place_for_good(
+    rules: &Rules,
+    id: &str,
+    good_id: &str,
+    offered: u64,
+    barley: u64,
+) -> PlaceState {
     let mut dest = place(rules, 3);
     id.clone_into(&mut dest.id);
-    for item in ["oats", "barley", "white_fish"] {
+    for item in ["oats", "barley", good_id] {
         set_price(rules, &mut dest, item, 1);
     }
     settle_the_rest(rules, &mut dest, &[]);
-    spare(rules, &mut dest, CLERGY, "white_fish", fish);
+    spare(rules, &mut dest, CLERGY, good_id, offered);
     want(rules, &mut dest, CLERGY, "barley", barley);
     dest
 }
@@ -514,8 +578,10 @@ pub fn world(places: Vec<PlaceState>) -> EconomyState {
         .map(|place| place.trade.vehicles.len() as u64)
         .sum();
     let mut state = EconomyState {
+        supper: crate::SupperState::default(),
         contracts: crate::contracts::ContractBook::default(),
         culture_goods: BTreeMap::new(),
+        culture_samples: BTreeMap::new(),
         places,
         trade: TradeCounters {
             vehicles,
@@ -544,10 +610,14 @@ pub fn fishery(rules: &Rules, place: &mut PlaceState) {
         }
     }
     place.buildings.push(BuildingState {
+        form: crate::BuildingForm::WattleClay,
+        condition: crate::building_condition::StructuralCondition::default(),
+        monthly_make: BTreeMap::new(),
         storage: None,
         paused_owners: BTreeMap::new(),
         heir: None,
         opening_owner: None,
+        owner_type: None,
         abandoned: false,
         kind: "farm".to_owned(),
         levels: 1,
@@ -571,12 +641,14 @@ pub fn fishery(rules: &Rules, place: &mut PlaceState) {
         hire_carries: BTreeMap::new(),
         fee_pending: vec![0; goods],
         last_made: Vec::new(),
+        current_made: Vec::new(),
         fee_carries: Vec::new(),
         wage_history: vec![0; 12],
         paid_history: vec![0; WAGE_HISTORY_MONTHS],
         paid_years: vec![0; WAGE_HISTORY_MONTHS],
         records_version: 0,
         planned_move: None,
+        labour_days: BTreeMap::new(),
     });
     for pop in &mut place.pops {
         pop.employment.push(Employment::default());
@@ -639,48 +711,6 @@ pub(crate) fn save_fixture_prices(state: &mut EconomyState) {
     }
 }
 
-#[cfg(any(test, feature = "test-fixtures"))]
-type UpkeepWitness = Vec<(String, String, u32, bool)>;
-
-#[cfg(any(test, feature = "test-fixtures"))]
-thread_local! {
-    static UPKEEP_WITNESS: std::cell::RefCell<Option<UpkeepWitness>> = const { std::cell::RefCell::new(None) };
-}
-
-/// Begin collecting the actual payday factors on the calling test thread.
-#[cfg(any(test, feature = "test-fixtures"))]
-pub fn begin_upkeep_witness() {
-    UPKEEP_WITNESS.with(|slot| *slot.borrow_mut() = Some(Vec::new()));
-}
-
-/// Finish collecting the place, building, level and whether its factor was full.
-#[cfg(any(test, feature = "test-fixtures"))]
-pub fn finish_upkeep_witness() -> Vec<(String, String, u32, bool)> {
-    UPKEEP_WITNESS.with(|slot| slot.borrow_mut().take().unwrap_or_default())
-}
-
-#[cfg(any(test, feature = "test-fixtures"))]
-pub(crate) fn record_upkeep_witness(
-    place: &str,
-    building: &BuildingState,
-    factors: &[num_rational::BigRational],
-) {
-    UPKEEP_WITNESS.with(|slot| {
-        if let Some(observations) = slot.borrow_mut().as_mut() {
-            for (record, factor) in building.level_records.iter().zip(factors) {
-                if !record.paused {
-                    observations.push((
-                        place.to_owned(),
-                        building.kind.clone(),
-                        record.number,
-                        *factor == num_rational::BigRational::from_integer(1.into()),
-                    ));
-                }
-            }
-        }
-    });
-}
-
 /// Rules whose methods make their annual output alone: no fixed by-product (CK-495: brushwood) and no good made of the weight of a
 /// grain (straw), for the cases that weigh the primary output of a method without them.
 #[cfg(test)]
@@ -696,4 +726,136 @@ pub(crate) fn without_byproducts(rules: &mut Rules) {
         method.byproducts.clear();
         method.weight_byproducts.clear();
     }
+}
+
+/// A place's annual estimate, in thousandths of a load, of the tools-class good its forestry levels make, at the staffing the place
+/// stands with and fully ramped: the twelve months' nominal forestry output added (CK-498). It reads the state only, so the opening's
+/// hiring is the staffing; the two trees compared give the same estimate for the same levels and staffing.
+///
+/// # Errors
+/// Returns an error when a building's staffing or levels are inconsistent.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn opening_forestry_estimate_milli(
+    rules: &Rules,
+    place: &PlaceState,
+) -> Result<u128, crate::DataError> {
+    use ck_sim::exact_ratio::ExactRatio;
+    use num_bigint::BigInt;
+    let mut total = ExactRatio::ZERO;
+    for building in &place.buildings {
+        let Some(definition) = rules.buildings.iter().find(|item| item.id == building.kind) else {
+            continue;
+        };
+        if definition.methods.is_empty() {
+            continue;
+        }
+        let away = vec![0_u64; building.employment.len()];
+        let manager = crate::manager_factor(definition, building, &away, 1)?;
+        let working = crate::working_method_levels(building)?;
+        let pools = crate::building_job_pools(definition, &working)?;
+        let staffed = crate::pool_staffing(&pools, &building.employment, &away, 1)?;
+        let exact = staffed
+            .iter()
+            .map(|amount| ExactRatio::from(*amount))
+            .collect::<Vec<_>>();
+        let mut annual_only = definition.clone();
+        for method in &mut annual_only.methods {
+            method.byproducts.clear();
+            method.weight_byproducts.clear();
+        }
+        for month in 1..=12_u8 {
+            for record in &building.level_records {
+                let method = annual_only
+                    .methods
+                    .get(record.method as usize)
+                    .ok_or_else(|| {
+                        crate::missing_data("fixture.forestry".into(), "unknown method")
+                    })?;
+                let output = crate::switching::look_month_output(
+                    rules,
+                    place,
+                    &annual_only,
+                    record,
+                    &pools,
+                    &exact,
+                    manager,
+                    month,
+                    rules.fertility_reference_pm,
+                    13,
+                )?;
+                for good in crate::tools_goods(rules, method) {
+                    total += crate::switching::as_rational(&output[good]);
+                }
+            }
+        }
+    }
+    Ok(u128::try_from((total * BigInt::from(1000)).to_integer()).unwrap_or(0))
+}
+
+/// Historical handoff for a hand-built test state with no opening imports.
+#[must_use]
+pub fn no_imports(rules: &Rules, state: &mut EconomyState) -> crate::opening_replay::StageAHandoff {
+    // Hand-built trading fixtures provide current prices, but formerly did
+    // not need a month-opening vector until settling prices. Imports need
+    // all three derived vectors before that step, as a Stage A result has.
+    for place in &mut state.places {
+        if place.month_opening_prices_milli.is_empty() {
+            place
+                .month_opening_prices_milli
+                .clone_from(&place.prices_milli);
+        }
+    }
+    crate::opening_replay::StageAHandoff {
+        rule_version: crate::opening_replay::OPENING_STOCKS_RULE_VERSION,
+        places: state
+            .places
+            .iter()
+            .map(|place| crate::opening_replay::StageAPlace {
+                place_id: place.id.clone(),
+                gross_produced: vec![0; rules.goods.len()],
+                export_surplus: vec![0; rules.goods.len()],
+            })
+            .collect(),
+    }
+}
+
+/// Clear one physical good from a test place, preserving unrelated goods and
+/// keeping the matching private spoilage ledgers and storehouse accounts consistent.
+pub fn clear_fixture_good(place: &mut PlaceState, good: usize) {
+    let key = u32::try_from(good).expect("fixture good index");
+    for pop in &mut place.pops {
+        clear_fixture_pop_good(pop, good);
+    }
+    for building in &mut place.buildings {
+        building.stock[good] = 0;
+        building.recipe_state.stock_spoilage.set(key, 0);
+        if let Some(accounts) = &mut building.storehouse_accounts {
+            accounts.communal[good] = 0;
+            for stock in &mut accounts.pops {
+                stock[good] = 0;
+            }
+            building.recipe_state.communal_spoilage.set(key, 0);
+            for ages in building.recipe_state.account_spoilage.values_mut() {
+                ages.set(key, 0);
+            }
+            building
+                .recipe_state
+                .account_spoilage
+                .retain(|_, ages| !ages.is_empty());
+        }
+    }
+}
+
+/// Clear one good and its matching age from a test pop.
+pub fn clear_fixture_pop_good(pop: &mut PopState, good: usize) {
+    pop.stock[good] = 0;
+    pop.consumption
+        .stock_spoilage
+        .set(u32::try_from(good).expect("fixture good index"), 0);
+}
+
+/// Clear the stock and its matching spoilage ages in a test pop.
+pub fn clear_fixture_pop_stock(pop: &mut PopState) {
+    pop.stock.fill(0);
+    pop.consumption.stock_spoilage = crate::spoilage::Ages::default();
 }

@@ -11,6 +11,7 @@ from pathlib import Path
 from . import classes, lease, pipeline_api, sessions
 from .pointer import canonical
 from .records import (
+    FAMILIES,
     Author,
     ProvenancePayload,
     RecordError,
@@ -36,10 +37,23 @@ def issue_ids(value: str) -> list[str]:
 
 def make_payload(issues: list[str], role: str | None = None) -> ProvenancePayload:
     session = sessions.resolve()
-    if not is_agent(session) and not role:
-        raise RuntimeError("ck record requires verifiable agent session evidence")
-    declared = sessions.effective_role(session, role)
-    if declared is None or not is_agent(session):
+    if not is_agent(session):
+        sessions.effective_role(session, role)
+        if sessions.agent_ancestor() is not None:
+            raise RuntimeError("ck record requires verifiable agent session evidence")
+        return {
+            "schema": "ck-provenance/1",
+            "issues": issues,
+            "identity": "human",
+            "client": "human",
+            "session": "human",
+            "role": "owner",
+            "families": ["human"],
+            "mapping": {"class": "human", "family": "human"},
+            "recorded": datetime.now(UTC).isoformat(),
+        }
+    declared = sessions.effective_role(session, role, default="worker")
+    if declared is None:
         raise RuntimeError("ck record requires verifiable agent session evidence")
     mapping = classes.readiness(
         declared, session["client"], session["models"], session.get("current")
@@ -105,7 +119,34 @@ def parse_description(description: str) -> dict[str, object] | UnknownProvenance
     return payload
 
 
-FAMILIES = ("claude", "codex")
+def _is_human_marked(valid: ProvenancePayload) -> bool:
+    """True when a payload carries any reserved human or owner attribution marker."""
+    mapping = valid.get("mapping")
+    return (
+        valid["identity"] == "human"
+        or valid["client"] == "human"
+        or valid["session"] == "human"
+        or valid.get("role") == "owner"
+        or "human" in valid["families"]
+        or (
+            isinstance(mapping, dict)
+            and (mapping.get("family") == "human" or mapping.get("class") == "human")
+        )
+    )
+
+
+def _is_canonical_human_payload(valid: ProvenancePayload) -> bool:
+    """Exact owner-recorded payload shape; malformed human variants fail closed to unknown."""
+    return (
+        valid["identity"] == "human"
+        and valid["client"] == "human"
+        and valid["session"] == "human"
+        and valid.get("role") == "owner"
+        and valid["families"] == ["human"]
+        and valid.get("mapping") == {"class": "human", "family": "human"}
+        and "models" not in valid
+        and "evidence" not in valid
+    )
 
 
 def load_provenance_or_unknown(
@@ -118,7 +159,14 @@ def load_provenance_or_unknown(
         valid = load_provenance(payload, "patch provenance")
     except RecordError:
         return {"schema": "unknown", "digest": digest}
-    if not all(item in FAMILIES for item in valid["families"]):
+    if _is_human_marked(valid):
+        return (
+            valid if _is_canonical_human_payload(valid) else {"schema": "unknown", "digest": digest}
+        )
+    # `unknown` is the explicit marker of an earlier contribution no class resolves (the history keeps
+    # it, so coverage is never narrowed): the known author and session stay attached to the patch.
+    # An unrecognised family string (including a malformed human variant) is still a malformed payload.
+    if not all(item in FAMILIES or item == "unknown" for item in valid["families"]):
         return {"schema": "unknown", "digest": digest}
     return valid
 

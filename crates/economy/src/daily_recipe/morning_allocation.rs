@@ -1,0 +1,460 @@
+//! Morning plan structures, shared nominal merging, and opening morning allocation.
+
+use super::{
+    DataError, Fraction, Plan, Requirement, Rules, attribute_outputs, commit_carcass, missing_data,
+    plan_recipe_prepaid, recipe_order, spend_in_hand, spoil_in_hand,
+};
+
+/// A morning stock-backed recipe decision, before upkeep and noon.
+#[derive(Clone, Debug)]
+pub struct MorningRecipe {
+    /// Method and recipe indices in the building definition.
+    pub method: usize,
+    /// Recipe index in that method.
+    pub recipe: usize,
+    /// Physical inputs selected at the morning snapshot.
+    pub plan: Plan,
+    /// Authored pooled requirements in matching input order.
+    pub inputs: Vec<Requirement>,
+}
+
+/// Morning recipe commitments and the work still available after them.
+pub struct MorningPlan {
+    /// Physical pantry and whole-stock commitments across all methods.
+    pub reservation: crate::daily_stage::InputReservation,
+    /// Ordered recipes that consumed work at the morning snapshot.
+    pub recipes: Vec<MorningRecipe>,
+    /// Exact uncommitted work by method for possible noon arrivals.
+    pub remaining_work: Vec<Fraction>,
+}
+
+/// One opening allocation, before upkeep factors are known.
+pub(crate) struct SharedMorning {
+    pub stock: MorningPlan,
+    pub stock_nominal:
+        std::collections::BTreeMap<u32, std::collections::BTreeMap<String, Fraction>>,
+    pub herd_nominal: std::collections::BTreeMap<u32, std::collections::BTreeMap<String, Fraction>>,
+    pub milk_nominal:
+        Vec<std::collections::BTreeMap<u32, std::collections::BTreeMap<String, Fraction>>>,
+    pub remaining: Vec<Vec<(u32, Fraction)>>,
+    pub preview: Option<crate::BuildingState>,
+    pub slaughtered: Vec<u64>,
+}
+
+fn merge_nominal(
+    destination: &mut std::collections::BTreeMap<u32, std::collections::BTreeMap<String, Fraction>>,
+    source: std::collections::BTreeMap<u32, std::collections::BTreeMap<String, Fraction>>,
+) {
+    for (level, goods) in source {
+        let target = destination.entry(level).or_default();
+        for (id, amount) in goods {
+            let prior = target.remove(&id).unwrap_or_else(|| Fraction::integer(0));
+            target.insert(id, prior.add(&amount));
+        }
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The opening allocation reads one building's frozen work, herd, prices and holds."
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Stock, milk and slaughter compete in one value-ranked work allocation."
+)]
+pub(crate) fn allocate_shared_morning(
+    rules: &Rules,
+    definition: &crate::BuildingType,
+    building: &crate::BuildingState,
+    building_index: usize,
+    prices: &[u64],
+    date: ck_sim::Date,
+    estate: &[crate::daily_production::HoldSplit],
+    herd_locks: &crate::contracts::PlaceEstateLocks,
+    limits: &[Option<u64>],
+    level_work: &[Vec<(u32, Fraction)>],
+    mut status_place: Option<&mut crate::PlaceState>,
+) -> Result<SharedMorning, DataError> {
+    let fail = || {
+        missing_data(
+            "production.allocation".into(),
+            "invalid shared morning allocation",
+        )
+    };
+    let days = ck_sim::days_in_month(date.year, date.month).map_err(|_| fail())?;
+    if prices.len() != rules.goods.len()
+        || estate.len() != rules.goods.len()
+        || level_work.len() != definition.methods.len()
+        || limits.len() != rules.herd_species.len()
+    {
+        return Err(fail());
+    }
+    let physical = building
+        .storehouse_accounts
+        .as_ref()
+        .map_or(&building.stock, |accounts| &accounts.communal);
+    if physical.len() != rules.goods.len() {
+        return Err(fail());
+    }
+    let mut available = Vec::with_capacity(physical.len());
+    for (good, item) in rules.goods.iter().enumerate() {
+        let locked = estate[good]
+            .old
+            .checked_add(estate[good].made)
+            .ok_or_else(fail)?;
+        let free = physical[good].checked_sub(locked).ok_or_else(fail)?;
+        let pantry = building
+            .recipe_state
+            .pantry_milli
+            .get(&item.id)
+            .copied()
+            .unwrap_or(0)
+            .checked_sub(
+                crate::building_condition::reserved_building_pantry(building, good)
+                    .ok_or_else(fail)?,
+            )
+            .ok_or_else(fail)?;
+        available.push(
+            free.checked_mul(1000)
+                .and_then(|value| value.checked_add(pantry))
+                .ok_or_else(fail)?,
+        );
+    }
+    let mut rounding = crate::RecipeState::default();
+    rounding
+        .monthly_inputs
+        .clone_from(&building.recipe_state.monthly_inputs);
+    let mut totals = vec![0_u64; rules.goods.len()];
+    let mut recipes = Vec::new();
+    let mut work = level_work.to_vec();
+    let mut preview = building.clone();
+    let mut stock_nominal = std::collections::BTreeMap::new();
+    let mut herd_nominal = std::collections::BTreeMap::new();
+    let mut milk_nominal = vec![std::collections::BTreeMap::new(); definition.methods.len()];
+    let mut milk_heads = (0..rules.herd_species.len())
+        .map(|index| Fraction::integer(u128::from(building.herds.get(index).copied().unwrap_or(0))))
+        .collect::<Vec<_>>();
+    let mut slaughtered = vec![0_u64; rules.herd_species.len()];
+    let zero = Fraction::integer(0);
+    for (method_index, method) in definition.methods.iter().enumerate() {
+        let active = building
+            .level_records
+            .iter()
+            .any(|record| !record.paused && record.method as usize == method_index);
+        if !active {
+            spoil_in_hand(&mut preview.recipe_state, &method.id).ok_or_else(fail)?;
+            continue;
+        }
+        if let Some(mut carcass) = preview.recipe_state.work_in_hand.remove(&method.id) {
+            let capacity = work[method_index]
+                .iter()
+                .fold(zero.clone(), |sum, (_, amount)| sum.add(amount));
+            let (spent, made) = spend_in_hand(&mut carcass, &capacity).ok_or_else(fail)?;
+            merge_nominal(
+                &mut herd_nominal,
+                attribute_outputs(&mut work[method_index], &spent, &made).ok_or_else(fail)?,
+            );
+            if carcass.work_milli != 0 || carcass.work_fraction.is_some() {
+                preview
+                    .recipe_state
+                    .work_in_hand
+                    .insert(method.id.clone(), carcass);
+                continue;
+            }
+        }
+        for recipe_index in recipe_order(rules, prices, method)? {
+            let item = &method.recipes[recipe_index];
+            let capacity = work[method_index]
+                .iter()
+                .fold(zero.clone(), |sum, (_, amount)| sum.add(amount));
+            if capacity == zero {
+                break;
+            }
+            let season = if let Some(key) = &item.season {
+                *rules
+                    .seasons
+                    .get(key)
+                    .and_then(|shares| shares.get(usize::from(date.month - 1)))
+                    .ok_or_else(fail)?
+            } else {
+                1000
+            };
+            if season == 0 {
+                continue;
+            }
+            match &item.input {
+                crate::RecipeInput::Good(_) | crate::RecipeInput::Class(_) => {
+                    let (inputs, selected) = plan_recipe_prepaid(
+                        rules,
+                        prices,
+                        method,
+                        item,
+                        &available,
+                        &capacity,
+                        &rounding,
+                        u32::try_from(method_index).map_err(|_| fail())?,
+                    )?;
+                    if selected.batches == zero {
+                        continue;
+                    }
+                    let debits = selected
+                        .post_debits(
+                            &mut rounding,
+                            u32::try_from(method_index).map_err(|_| fail())?,
+                        )
+                        .ok_or_else(fail)?;
+                    for good in 0..available.len() {
+                        available[good] =
+                            available[good].checked_sub(debits[good]).ok_or_else(fail)?;
+                        totals[good] = totals[good].checked_add(debits[good]).ok_or_else(fail)?;
+                    }
+                    let spent = selected
+                        .batches
+                        .mul(&Fraction::ratio(u128::from(item.work_milli), 1000));
+                    let made = selected.output_milli(&inputs, item).ok_or_else(fail)?;
+                    merge_nominal(
+                        &mut stock_nominal,
+                        attribute_outputs(&mut work[method_index], &spent, &made)
+                            .ok_or_else(fail)?,
+                    );
+                    recipes.push(MorningRecipe {
+                        method: method_index,
+                        recipe: recipe_index,
+                        plan: selected,
+                        inputs,
+                    });
+                }
+                crate::RecipeInput::Butcher(_) => loop {
+                    let capacity = work[method_index]
+                        .iter()
+                        .fold(zero.clone(), |sum, (_, amount)| sum.add(amount));
+                    if capacity == zero {
+                        break;
+                    }
+                    let status_allows = if let Some(place) = status_place.as_deref_mut() {
+                        place.buildings[building_index]
+                            .herds
+                            .clone_from(&preview.herds);
+                        let crate::RecipeInput::Butcher(animal) = &item.input else {
+                            return Err(fail());
+                        };
+                        let species = rules
+                            .herd_species
+                            .iter()
+                            .position(|entry| &entry.animal == animal)
+                            .ok_or_else(fail)?;
+                        let plan =
+                            crate::status::herd_plan_with_locks(rules, place, herd_locks, false)
+                                .ok_or_else(fail)?;
+                        preview.herds.get(species).copied().unwrap_or(0)
+                            > plan.reserve[building_index][species]
+                    } else {
+                        true
+                    };
+                    if !status_allows
+                        || !commit_carcass(
+                            rules,
+                            definition,
+                            &mut preview,
+                            building_index,
+                            method_index,
+                            recipe_index,
+                            limits,
+                            herd_locks,
+                            prices,
+                            date.month,
+                        )?
+                    {
+                        break;
+                    }
+                    let mut carcass = preview
+                        .recipe_state
+                        .work_in_hand
+                        .remove(&method.id)
+                        .ok_or_else(fail)?;
+                    let species = rules
+                        .herd_species
+                        .iter()
+                        .position(|species| species.animal == carcass.species)
+                        .ok_or_else(fail)?;
+                    slaughtered[species] = slaughtered[species].checked_add(1).ok_or_else(fail)?;
+                    let (spent, made) = spend_in_hand(&mut carcass, &capacity).ok_or_else(fail)?;
+                    merge_nominal(
+                        &mut herd_nominal,
+                        attribute_outputs(&mut work[method_index], &spent, &made)
+                            .ok_or_else(fail)?,
+                    );
+                    if carcass.work_milli != 0 || carcass.work_fraction.is_some() {
+                        preview
+                            .recipe_state
+                            .work_in_hand
+                            .insert(method.id.clone(), carcass);
+                        break;
+                    }
+                },
+                crate::RecipeInput::Milk(animal) => {
+                    if !preview
+                        .recipe_state
+                        .culture
+                        .as_deref()
+                        .is_some_and(|culture| rules.peoples.milks(culture, animal))
+                    {
+                        continue;
+                    }
+                    if item.work_milli == 0
+                        || item.input_units == 0
+                        || item.input_denominator == 0
+                        || !item.extra_inputs.is_empty()
+                        || !item.physical_byproducts.is_empty()
+                    {
+                        return Err(fail());
+                    }
+                    let species = rules
+                        .herd_species
+                        .iter()
+                        .position(|species| &species.animal == animal)
+                        .ok_or_else(fail)?;
+                    if milk_heads[species] == zero {
+                        continue;
+                    }
+                    let batch_heads = Fraction::ratio(
+                        u128::from(item.input_units),
+                        u128::from(item.input_denominator),
+                    );
+                    let per_head =
+                        Fraction::ratio(u128::from(item.work_milli), 1000 * u128::from(days))
+                            .div(&batch_heads);
+                    let milked = milk_heads[species].min(&capacity.div(&per_head));
+                    let spent = milked.mul(&per_head);
+                    milk_heads[species] = milk_heads[species].sub(&milked).ok_or_else(fail)?;
+                    let batches = milked
+                        .div(&batch_heads)
+                        .div(&Fraction::integer(u128::from(days)));
+                    let made = item
+                        .outputs_milli
+                        .iter()
+                        .map(|(id, &amount)| {
+                            (
+                                id.clone(),
+                                batches
+                                    .mul(&Fraction::integer(u128::from(amount)))
+                                    .mul(&Fraction::ratio(u128::from(season), 1000)),
+                            )
+                        })
+                        .collect();
+                    merge_nominal(
+                        &mut milk_nominal[method_index],
+                        attribute_outputs(&mut work[method_index], &spent, &made)
+                            .ok_or_else(fail)?,
+                    );
+                }
+                crate::RecipeInput::Shear(_) => {}
+            }
+        }
+    }
+    let reservation = crate::daily_stage::reserve_inputs(rules, building, estate, &totals)?;
+    let remaining_work = work
+        .iter()
+        .map(|levels| {
+            levels
+                .iter()
+                .fold(zero.clone(), |sum, (_, value)| sum.add(value))
+        })
+        .collect();
+    Ok(SharedMorning {
+        stock: MorningPlan {
+            reservation,
+            recipes,
+            remaining_work,
+        },
+        stock_nominal,
+        herd_nominal,
+        milk_nominal,
+        remaining: work,
+        preview: Some(preview),
+        slaughtered,
+    })
+}
+
+impl MorningPlan {
+    /// Attribute all selected recipes' nominal output to their contributing
+    /// levels, in work order, without partial changes on invalid capacities.
+    #[must_use]
+    pub fn attribute(
+        &self,
+        definition: &crate::BuildingType,
+        level_work: &mut [Vec<(u32, Fraction)>],
+    ) -> Option<std::collections::BTreeMap<u32, std::collections::BTreeMap<String, Fraction>>> {
+        if level_work.len() != definition.methods.len() {
+            return None;
+        }
+        let mut next = level_work.to_vec();
+        let mut output =
+            std::collections::BTreeMap::<u32, std::collections::BTreeMap<String, Fraction>>::new();
+        for chosen in &self.recipes {
+            let recipe = definition
+                .methods
+                .get(chosen.method)?
+                .recipes
+                .get(chosen.recipe)?;
+            let work = chosen
+                .plan
+                .batches
+                .mul(&Fraction::ratio(u128::from(recipe.work_milli), 1000));
+            let made = chosen.plan.output_milli(&chosen.inputs, recipe)?;
+            let assigned = attribute_outputs(next.get_mut(chosen.method)?, &work, &made)?;
+            for (level, goods) in assigned {
+                let totals = output.entry(level).or_default();
+                for (id, amount) in goods {
+                    let prior = totals.remove(&id).unwrap_or_else(|| Fraction::integer(0));
+                    totals.insert(id, prior.add(&amount));
+                }
+            }
+        }
+        level_work.clone_from_slice(&next);
+        Some(output)
+    }
+
+    /// Commit the morning plans' pooled debits and open their bound stock.
+    /// Rounding bases and inventory change together only when all debits fit.
+    ///
+    /// # Errors
+    /// Returns an error if a reservation no longer matches the saved inventory.
+    pub fn consume(
+        &self,
+        rules: &Rules,
+        building: &mut crate::BuildingState,
+        splits: &[crate::daily_production::HoldSplit],
+        estate: &[crate::daily_production::HoldSplit],
+    ) -> Result<Vec<u64>, DataError> {
+        let fail = || missing_data("production.recipe".into(), "invalid committed recipe debit");
+        let mut rounding = crate::RecipeState::default();
+        rounding
+            .monthly_inputs
+            .clone_from(&building.recipe_state.monthly_inputs);
+        let mut total = vec![0_u64; rules.goods.len()];
+        for item in &self.recipes {
+            let method = u32::try_from(item.method).map_err(|_| fail())?;
+            let debits = item
+                .plan
+                .post_debits(&mut rounding, method)
+                .ok_or_else(fail)?;
+            if debits.len() != total.len() {
+                return Err(fail());
+            }
+            for (sum, debit) in total.iter_mut().zip(debits) {
+                *sum = sum.checked_add(debit).ok_or_else(fail)?;
+            }
+        }
+        let opened = crate::daily_stage::consume_reserved_inputs(
+            rules,
+            building,
+            &self.reservation,
+            splits,
+            estate,
+            &total,
+        )?;
+        building.recipe_state.monthly_inputs = rounding.monthly_inputs;
+        Ok(opened)
+    }
+}

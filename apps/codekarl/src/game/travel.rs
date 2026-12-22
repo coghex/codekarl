@@ -1,8 +1,8 @@
 //! Building travel measurements from the loaded map and network.
 
+use ck_sim::exact_ratio::ExactRatio;
 use ck_sim::travel::{Edge, TravelProfile, cell_step_mm, half_cell_mm, water_travel_hours};
 use ck_sim::travel::{LandCell, LandMeasure, LandWay, TravelRules, measure_course};
-use num_rational::BigRational;
 use std::{collections::BTreeMap, sync::Arc};
 
 /// Results of one exact, single-source travel search.
@@ -11,13 +11,13 @@ pub struct Routes {
     /// The transitions the search ran over, shared by every search of the profile and states (CK-460).
     graph: Arc<TransitionGraph>,
     /// The terminal landings this search added after the graph's transitions (its transition ids go on from the graph's).
-    extra: Vec<(Transition, BigRational)>,
+    extra: Vec<(Transition, ExactRatio)>,
     /// The quickest time to (or, for a reverse search, from) each graph node the caller asked to watch, for the nodes the search settled.
-    watched: BTreeMap<u64, BigRational>,
+    watched: BTreeMap<u64, ExactRatio>,
     /// The frontier the search stopped at, in hours (CK-460), or `None` for a complete search: every place with a quickest time at or
     /// under it is answered with exactly the itinerary a complete search gives it, and a place with no answer takes longer than it (or
     /// is not reached at all).
-    frontier: Option<BigRational>,
+    frontier: Option<ExactRatio>,
     /// The states the search settled (a search of whole seconds stops when its goals are final and settles no more than that needs).
     settled: usize,
 }
@@ -104,7 +104,7 @@ impl TravelPlanner {
         scenario: &ck_map::Scenario,
         states: &BTreeMap<u64, ck_sim::travel::WayState>,
         start: u64,
-        frontier: Option<&BigRational>,
+        frontier: Option<&ExactRatio>,
     ) -> Result<Routes, String> {
         TransitionGraph::forward(&self.graph(scenario, states)?, start, frontier, &[])
     }
@@ -154,7 +154,7 @@ impl TravelPlanner {
         scenario: &ck_map::Scenario,
         states: &BTreeMap<u64, ck_sim::travel::WayState>,
         target: u64,
-        frontier: Option<&BigRational>,
+        frontier: Option<&ExactRatio>,
     ) -> Result<Routes, String> {
         TransitionGraph::reverse(&self.graph(scenario, states)?, target, frontier, &[])
     }
@@ -179,8 +179,8 @@ impl Routes {
         &self,
         scenario: &ck_map::Scenario,
         hours: u64,
-    ) -> Vec<(String, BigRational)> {
-        let limit = BigRational::from_integer(hours.into());
+    ) -> Vec<(String, ExactRatio)> {
+        let limit = ExactRatio::from(hours);
         let Some(n) = &scenario.network else {
             return Vec::new();
         };
@@ -223,7 +223,7 @@ impl Routes {
 
     /// The exact hours of a transition a search added to the graph's own (the terminal landing of a boat alone), by its id.
     #[cfg(test)]
-    pub(super) fn extra_hours(&self, id: u64) -> Option<BigRational> {
+    pub(super) fn extra_hours(&self, id: u64) -> Option<ExactRatio> {
         let shared = u64::try_from(self.graph.transitions.len()).ok()?;
         let at = usize::try_from(id.checked_sub(shared)?).ok()?;
         self.extra.get(at).map(|(_, hours)| hours.clone())
@@ -232,13 +232,13 @@ impl Routes {
     /// The frontier of the search in hours, or `None` when the search is complete (CK-460): a node with no [`Self::to`] answer is then
     /// not reachable, and otherwise it is not reachable or takes longer than the frontier.
     #[must_use]
-    pub fn frontier(&self) -> Option<&BigRational> {
+    pub fn frontier(&self) -> Option<&ExactRatio> {
         self.frontier.as_ref()
     }
 
     /// The quickest time to (a reverse search: from) a graph node the search was asked to watch, when it settled it.
     #[must_use]
-    pub fn watched(&self, node: u64) -> Option<&BigRational> {
+    pub fn watched(&self, node: u64) -> Option<&ExactRatio> {
         self.watched.get(&node)
     }
 
@@ -267,7 +267,7 @@ impl Routes {
     }
 
     /// A transition by its id and the hours it takes: the graph's, or a terminal landing this search added after them.
-    fn transition(&self, index: usize) -> Option<(&Transition, BigRational)> {
+    fn transition(&self, index: usize) -> Option<(&Transition, ExactRatio)> {
         let shared = self.graph.transitions.len();
         if index < shared {
             Some((
@@ -295,7 +295,7 @@ impl Routes {
     ) -> Option<Vec<TripLeg>> {
         let n = scenario.network.as_ref()?;
         let mut result = Vec::new();
-        let mut water: Option<(usize, Vec<usize>, BigRational, BigRational)> = None;
+        let mut water: Option<(usize, Vec<usize>, ExactRatio, ExactRatio)> = None;
         for &id in &self.to(node)?.edges {
             let index = usize::try_from(id).ok()?;
             let (transition, hours) = self.transition(index)?;
@@ -318,14 +318,14 @@ impl Routes {
                         }
                     };
                     let length_mm = if stretch.tidal {
-                        BigRational::from_integer(num_bigint::BigInt::from(stretch.length_m) * 1000)
+                        ExactRatio::from_integer(num_bigint::BigInt::from(stretch.length_m) * 1000)
                     } else {
-                        stretch.cells.windows(2).try_fold(
-                            BigRational::from_integer(0.into()),
-                            |total, pair| {
+                        stretch
+                            .cells
+                            .windows(2)
+                            .try_fold(ExactRatio::ZERO, |total, pair| {
                                 Some(total + land_step_length(scenario, pair[0], pair[1])?)
-                            },
-                        )?
+                            })?
                     };
                     result.push(TripLeg {
                         kind,
@@ -341,17 +341,12 @@ impl Routes {
                             node: entry.node,
                             boarding: true,
                         },
-                        length_mm: BigRational::from_integer(
+                        length_mm: ExactRatio::from_integer(
                             num_bigint::BigInt::from(entry.approach_m) * 1000,
                         ),
                         hours,
                     });
-                    water = Some((
-                        *landing,
-                        Vec::new(),
-                        BigRational::from_integer(0.into()),
-                        BigRational::from_integer(0.into()),
-                    ));
+                    water = Some((*landing, Vec::new(), ExactRatio::ZERO, ExactRatio::ZERO));
                 }
                 Transition::Water { step } => {
                     let (_, pieces, length, time) = water.as_mut()?;
@@ -377,7 +372,7 @@ impl Routes {
                             node: entry.node,
                             boarding: false,
                         },
-                        length_mm: BigRational::from_integer(
+                        length_mm: ExactRatio::from_integer(
                             num_bigint::BigInt::from(entry.approach_m) * 1000,
                         ),
                         hours,
@@ -385,7 +380,8 @@ impl Routes {
                 }
                 Transition::Strait { index, backward } => {
                     let strait = n.straits.get(*index)?;
-                    let transfer = BigRational::new(rules.transfer_thousandths.into(), 1000.into());
+                    let transfer =
+                        ExactRatio::from_signed(i128::from(rules.transfer_thousandths), 1000);
                     for boarding in [true, false] {
                         if !boarding {
                             result.push(TripLeg {
@@ -393,7 +389,7 @@ impl Routes {
                                     index: *index,
                                     backward: *backward,
                                 },
-                                length_mm: BigRational::from_integer(
+                                length_mm: ExactRatio::from_integer(
                                     num_bigint::BigInt::from(strait.length_m) * 1000,
                                 ),
                                 hours: &hours - &transfer * num_bigint::BigInt::from(2),
@@ -407,7 +403,7 @@ impl Routes {
                                 node: if boarding { from } else { to },
                                 boarding,
                             },
-                            length_mm: BigRational::from_integer(0.into()),
+                            length_mm: ExactRatio::ZERO,
                             hours: transfer.clone(),
                         });
                     }
@@ -431,10 +427,10 @@ impl Routes {
         scenario: &ck_map::Scenario,
         ways: &[LandWay],
         leg: &TripLeg,
-        distance_mm: &BigRational,
-    ) -> Option<(BigRational, BigRational)> {
+        distance_mm: &ExactRatio,
+    ) -> Option<(ExactRatio, ExactRatio)> {
         let n = scenario.network.as_ref()?;
-        if *distance_mm < BigRational::from_integer(0.into()) {
+        if *distance_mm < ExactRatio::ZERO {
             return None;
         }
         let distance = distance_mm.min(&leg.length_mm).clone();
@@ -444,9 +440,9 @@ impl Routes {
                 .find(|node| node.id == id)
                 .map(|node| centre(scenario, node.cell))
         };
-        let ratio = |length: &BigRational, along: &BigRational| {
-            if *length == BigRational::from_integer(0.into()) {
-                BigRational::from_integer(0.into())
+        let ratio = |length: &ExactRatio, along: &ExactRatio| {
+            if *length == ExactRatio::ZERO {
+                ExactRatio::ZERO
             } else {
                 along / length
             }
@@ -486,7 +482,7 @@ impl Routes {
                 boarding,
             } => {
                 let from = node_point(*node)?;
-                if leg.length_mm == BigRational::from_integer(0.into()) {
+                if leg.length_mm == ExactRatio::ZERO {
                     return Some(from);
                 }
                 let shore = landing
@@ -548,9 +544,9 @@ impl Routes {
         scenario: &ck_map::Scenario,
         ways: &[LandWay],
         leg: &TripLeg,
-    ) -> Vec<BigRational> {
+    ) -> Vec<ExactRatio> {
         let mut at = Vec::new();
-        let zero = BigRational::from_integer(0.into());
+        let zero = ExactRatio::ZERO;
         let Some(n) = scenario.network.as_ref() else {
             return at;
         };
@@ -588,11 +584,11 @@ impl Routes {
                     if let WaterStep::Reach { reach, downstream } = step
                         && let Some(entry) = n.reaches.get(*reach)
                     {
-                        let mut inside: Vec<BigRational> = n
+                        let mut inside: Vec<ExactRatio> = n
                             .water()
                             .bends_along(entry)
                             .into_iter()
-                            .map(|bend| BigRational::from_integer(bend.into()))
+                            .map(ExactRatio::from)
                             .collect();
                         if !*downstream {
                             inside = inside.into_iter().map(|bend| &length - bend).collect();
@@ -616,27 +612,23 @@ pub struct TripLeg {
     /// The route and direction of this leg.
     pub kind: TripKind,
     /// Ground length in millimetres.
-    pub length_mm: BigRational,
+    pub length_mm: ExactRatio,
     /// Exact time in hours.
-    pub hours: BigRational,
+    pub hours: ExactRatio,
 }
 
-pub(super) fn centre(scenario: &ck_map::Scenario, cell: [i32; 2]) -> (BigRational, BigRational) {
+pub(super) fn centre(scenario: &ck_map::Scenario, cell: [i32; 2]) -> (ExactRatio, ExactRatio) {
     let origin = scenario.map.data.crop.origin;
     (
-        BigRational::from_integer(
-            ((i64::from(origin.x) + i64::from(cell[0])) * 32768 + 16384).into(),
-        ),
-        BigRational::from_integer(
-            ((i64::from(origin.y) + i64::from(cell[1])) * 32768 + 16384).into(),
-        ),
+        ExactRatio::from((i64::from(origin.x) + i64::from(cell[0])) * 32768 + 16384),
+        ExactRatio::from((i64::from(origin.y) + i64::from(cell[1])) * 32768 + 16384),
     )
 }
 
 pub(super) fn joint_position(
     scenario: &ck_map::Scenario,
     joint: usize,
-) -> Option<(BigRational, BigRational)> {
+) -> Option<(ExactRatio, ExactRatio)> {
     let n = scenario.network.as_ref()?;
     let reach = n
         .reaches
@@ -650,17 +642,14 @@ pub(super) fn joint_position(
             reach.length_mm
         },
     )?;
-    Some((
-        BigRational::from_integer(point.x.into()),
-        BigRational::from_integer(point.y.into()),
-    ))
+    Some((ExactRatio::from(point.x), ExactRatio::from(point.y)))
 }
 
 pub(super) fn land_step_length(
     scenario: &ck_map::Scenario,
     from: [i32; 2],
     to: [i32; 2],
-) -> Option<BigRational> {
+) -> Option<ExactRatio> {
     let n = scenario.network.as_ref()?;
     let a = *n.cell_side_mm.get(usize::try_from(from[1]).ok()?)?;
     let b = *n.cell_side_mm.get(usize::try_from(to[1]).ok()?)?;
@@ -716,7 +705,7 @@ pub enum TripKind {
     },
 }
 
-pub(super) fn thousandths(value: &BigRational) -> String {
+pub(super) fn thousandths(value: &ExactRatio) -> String {
     let scaled = (value.numer() * 2000 + value.denom()) / (value.denom() * 2);
     let whole = &scaled / 1000;
     let part = &scaled % 1000;
@@ -748,21 +737,17 @@ fn format_itinerary(
                 } else {
                     "land"
                 };
-                let wade_delay = BigRational::new(
+                let wade_delay = ExactRatio::new(
                     num_bigint::BigInt::from(way.wades) * rules.wade_thousandths,
                     1000.into(),
                 );
-                let ford_delay =
-                    way.fords
-                        .iter()
-                        .fold(BigRational::from_integer(0.into()), |sum, width| {
-                            sum + BigRational::new(rules.ford_thousandths.into(), 1000.into())
-                                + BigRational::new(
-                                    num_bigint::BigInt::from(*width)
-                                        * rules.ford_per_metre_thousandths,
-                                    10_000.into(),
-                                )
-                        });
+                let ford_delay = way.fords.iter().fold(ExactRatio::ZERO, |sum, width| {
+                    sum + ExactRatio::from_signed(i128::from(rules.ford_thousandths), 1000)
+                        + ExactRatio::new(
+                            num_bigint::BigInt::from(*width) * rules.ford_per_metre_thousandths,
+                            10_000.into(),
+                        )
+                });
                 format!(
                     "{kind} stretch {} {} (wades {}: {} h, fords {}: {} h)",
                     way.id,
@@ -948,10 +933,10 @@ pub struct TransitionGraph {
     /// the searches then run on these, with the same rounded edge weights and the same tie order (review 5).
     wide: Option<ck_sim::route_search::SecondsGraph<num_bigint::BigInt>>,
     transitions: Vec<Transition>,
-    transition_hours: Vec<BigRational>,
+    transition_hours: Vec<ExactRatio>,
     water_steps: Arc<Vec<WaterStep>>,
     /// The terminal landings of a boat alone: node, water contact, landing and transfer hours.
-    endings: Vec<(u64, u64, usize, BigRational)>,
+    endings: Vec<(u64, u64, usize, ExactRatio)>,
     next_leg: u64,
     /// The index of each network node, by its id.
     node_ids: BTreeMap<u64, u64>,
@@ -966,7 +951,7 @@ type SecondsGraphs = (
 
 fn seconds_graphs(
     edges: &[ck_sim::travel::ItineraryEdge],
-    endings: &[(u64, u64, usize, BigRational)],
+    endings: &[(u64, u64, usize, ExactRatio)],
 ) -> SecondsGraphs {
     let mut dense = ck_sim::route_search::SecondsGraph::new(edges);
     dense.reserve(endings.iter().map(|ending| &ending.3));
@@ -1008,11 +993,11 @@ fn build_graph(
     }
     let mut edges = Vec::<ck_sim::travel::ItineraryEdge>::new();
     let mut transitions = Vec::<Transition>::new();
-    let mut transition_hours = Vec::<BigRational>::new();
+    let mut transition_hours = Vec::<ExactRatio>::new();
     let mut next_leg = 0_u64;
     let mut push = |from: u64,
                     to: u64,
-                    hours: BigRational,
+                    hours: ExactRatio,
                     kind: Transition,
                     leg_count: u8,
                     water_step: bool|
@@ -1050,7 +1035,7 @@ fn build_graph(
         )?;
     }
     let mut water_steps = Arc::new(Vec::new());
-    let mut endings = Vec::<(u64, u64, usize, BigRational)>::new();
+    let mut endings = Vec::<(u64, u64, usize, ExactRatio)>::new();
     if let Some(class_name) = &profile.water_class {
         let class = n
             .classes
@@ -1368,7 +1353,7 @@ impl TransitionGraph {
     pub(super) fn forward(
         this: &Arc<Self>,
         start: u64,
-        frontier: Option<&BigRational>,
+        frontier: Option<&ExactRatio>,
         watch: &[u64],
     ) -> Result<Routes, String> {
         let source = *this.node_ids.get(&start).ok_or("unknown starting node")?;
@@ -1428,7 +1413,7 @@ impl TransitionGraph {
     pub(super) fn reverse(
         this: &Arc<Self>,
         target: u64,
-        frontier: Option<&BigRational>,
+        frontier: Option<&ExactRatio>,
         watch: &[u64],
     ) -> Result<Routes, String> {
         let source = *this.node_ids.get(&target).ok_or("unknown starting node")?;
@@ -1538,7 +1523,7 @@ impl TransitionGraph {
             let id = u64::try_from(this.transitions.len() + extra.len())
                 .map_err(|_| "too many transitions")?;
             candidate.hours +=
-                BigRational::new(ck_sim::route_search::exact_seconds(transfer), 3600.into());
+                ExactRatio::new(ck_sim::route_search::exact_seconds(transfer), 3600.into());
             candidate.legs.push(next_leg);
             next_leg = next_leg.checked_add(1).ok_or("too many legs")?;
             candidate.edges.push(id);
@@ -1677,13 +1662,13 @@ struct WaterGraph {
 }
 
 impl WaterStep {
-    pub(super) fn length(&self, scenario: &ck_map::Scenario) -> Option<BigRational> {
+    pub(super) fn length(&self, scenario: &ck_map::Scenario) -> Option<ExactRatio> {
         let n = scenario.network.as_ref()?;
         match self {
-            Self::Reach { reach, .. } => Some(BigRational::from_integer(
+            Self::Reach { reach, .. } => Some(ExactRatio::from_integer(
                 n.reaches.get(*reach)?.length_mm.into(),
             )),
-            Self::ReachJoin { .. } => Some(BigRational::from_integer(0.into())),
+            Self::ReachJoin { .. } => Some(ExactRatio::ZERO),
             Self::CellJoin { cell, .. } => Some(half_cell_mm(
                 *n.cell_side_mm.get(usize::try_from(cell[1]).ok()?)?,
             )),
@@ -1698,18 +1683,14 @@ impl WaterStep {
     pub(super) fn position(
         &self,
         scenario: &ck_map::Scenario,
-        proportion: &BigRational,
-    ) -> Option<(BigRational, BigRational)> {
+        proportion: &ExactRatio,
+    ) -> Option<(ExactRatio, ExactRatio)> {
         let n = scenario.network.as_ref()?;
         let centre = |cell: [i32; 2]| {
             let origin = scenario.map.data.crop.origin;
             (
-                BigRational::from_integer(
-                    ((i64::from(origin.x) + i64::from(cell[0])) * 32768 + 16384).into(),
-                ),
-                BigRational::from_integer(
-                    ((i64::from(origin.y) + i64::from(cell[1])) * 32768 + 16384).into(),
-                ),
+                ExactRatio::from((i64::from(origin.x) + i64::from(cell[0])) * 32768 + 16384),
+                ExactRatio::from((i64::from(origin.y) + i64::from(cell[1])) * 32768 + 16384),
             )
         };
         let joint_point = |joint: usize| {
@@ -1723,10 +1704,7 @@ impl WaterStep {
                 reach.length_mm
             };
             let point = n.water().position_along(reach, distance)?;
-            Some((
-                BigRational::from_integer(point.x.into()),
-                BigRational::from_integer(point.y.into()),
-            ))
+            Some((ExactRatio::from(point.x), ExactRatio::from(point.y)))
         };
         match self {
             Self::Reach { reach, downstream } => {
@@ -1734,17 +1712,12 @@ impl WaterStep {
                 let p = if *downstream {
                     proportion.clone()
                 } else {
-                    BigRational::from_integer(1.into()) - proportion
+                    ExactRatio::ONE - proportion
                 };
-                let distance = u64::try_from(
-                    (p * BigRational::from_integer(reach.length_mm.into())).to_integer(),
-                )
-                .ok()?;
+                let distance =
+                    u64::try_from((p * ExactRatio::from(reach.length_mm)).to_integer()).ok()?;
                 let point = n.water().position_along(reach, distance)?;
-                Some((
-                    BigRational::from_integer(point.x.into()),
-                    BigRational::from_integer(point.y.into()),
-                ))
+                Some((ExactRatio::from(point.x), ExactRatio::from(point.y)))
             }
             Self::ReachJoin { from, to } => {
                 let _ = joint_point(*to)?;
@@ -1816,31 +1789,26 @@ fn water_graph(scenario: &ck_map::Scenario, profile: &TravelProfile) -> Result<W
         edges: Vec::new(),
         steps: Arc::new(Vec::new()),
     };
-    let mut push =
-        |from: u64, to: u64, hours: BigRational, step: WaterStep| -> Result<(), String> {
-            let id = u64::try_from(graph.steps.len()).map_err(|_| "too many water steps")?;
-            graph.edges.push(Edge {
-                from,
-                to,
-                id,
-                hours,
-            });
-            Arc::get_mut(&mut graph.steps)
-                .expect("water graph is not shared while building")
-                .push(step);
-            Ok(())
-        };
+    let mut push = |from: u64, to: u64, hours: ExactRatio, step: WaterStep| -> Result<(), String> {
+        let id = u64::try_from(graph.steps.len()).map_err(|_| "too many water steps")?;
+        graph.edges.push(Edge {
+            from,
+            to,
+            id,
+            hours,
+        });
+        Arc::get_mut(&mut graph.steps)
+            .expect("water graph is not shared while building")
+            .push(step);
+        Ok(())
+    };
     for reach in n.reaches.iter().filter(|reach| reach.usable) {
         let speed = match reach.kind {
             ck_map::ReachKind::River => river,
             ck_map::ReachKind::Lough => lake,
             ck_map::ReachKind::Tidal => sea,
         };
-        let hours = water_travel_hours(
-            &BigRational::from_integer(reach.length_mm.into()),
-            speed,
-            profile.slowing,
-        );
+        let hours = water_travel_hours(&ExactRatio::from(reach.length_mm), speed, profile.slowing);
         let a = u64::try_from(reach.from).map_err(|_| "joint ID too large")?;
         let b = u64::try_from(reach.to).map_err(|_| "joint ID too large")?;
         push(
@@ -1870,7 +1838,7 @@ fn water_graph(scenario: &ck_map::Scenario, profile: &TravelProfile) -> Result<W
         if let Some(other) = join.to_reach {
             let from = first.to;
             let to = n.reaches[other].from;
-            let zero = BigRational::from_integer(0.into());
+            let zero = ExactRatio::ZERO;
             push(
                 u64::try_from(from).map_err(|_| "joint too large")?,
                 u64::try_from(to).map_err(|_| "joint too large")?,
@@ -1912,7 +1880,7 @@ fn water_graph(scenario: &ck_map::Scenario, profile: &TravelProfile) -> Result<W
             )?;
         }
     }
-    let mut open_hours: std::collections::HashMap<(u64, u64, bool, u64, u64), BigRational> =
+    let mut open_hours: std::collections::HashMap<(u64, u64, bool, u64, u64), ExactRatio> =
         std::collections::HashMap::new();
     for y in 0..height {
         for x in 0..width {
@@ -2141,10 +2109,7 @@ mod tests {
             first,
         )
         .unwrap();
-        assert_eq!(
-            answer.to(first).unwrap().hours,
-            BigRational::from_integer(0.into())
-        );
+        assert_eq!(answer.to(first).unwrap().hours, ExactRatio::ZERO);
         let mut planner = TravelPlanner::new(&scenario, &rules.profiles["cart"], &rules).unwrap();
         let one = planner
             .ways
@@ -2180,7 +2145,7 @@ mod tests {
             .unwrap()
             .hours
             .clone();
-        assert!(good > BigRational::from_integer(0.into()));
+        assert!(good > ExactRatio::ZERO);
         assert_eq!(ruined, path);
         current.get_mut(&one.id).unwrap().road = true;
         current.get_mut(&one.id).unwrap().condition = 1000;
@@ -2244,8 +2209,8 @@ mod tests {
             .iter()
             .find(|leg| matches!(leg.kind, TripKind::Land { way, .. } if ways[way].id == 5))
             .unwrap();
-        let zero = BigRational::from_integer(0.into());
-        let half = BigRational::new(1.into(), 2.into());
+        let zero = ExactRatio::ZERO;
+        let half = ExactRatio::from_signed(1, 2);
         let start = cart.position(&scenario, &ways, leg, &zero).unwrap();
         let end = cart
             .position(&scenario, &ways, leg, &leg.length_mm)
@@ -2338,9 +2303,9 @@ mod tests {
             edge.hours,
             ck_sim::travel::mixed_water_hours(&length, 1700, 2000, 1000)
         );
-        let zero = BigRational::from_integer(0.into());
-        let one = BigRational::from_integer(1.into());
-        let half = BigRational::new(1.into(), 2.into());
+        let zero = ExactRatio::ZERO;
+        let one = ExactRatio::ONE;
+        let half = ExactRatio::from_signed(1, 2);
         let start = step.position(&scenario, &zero).unwrap();
         let end = step.position(&scenario, &one).unwrap();
         assert_eq!(
@@ -2486,9 +2451,9 @@ mod tests {
             cell,
             to_cell: false,
         };
-        let zero = BigRational::from_integer(0.into());
-        let one = BigRational::from_integer(1.into());
-        let half = BigRational::new(1.into(), 2.into());
+        let zero = ExactRatio::ZERO;
+        let one = ExactRatio::ONE;
+        let half = ExactRatio::from_signed(1, 2);
         let joint_point = joint_position(&scenario, joint).unwrap();
         let cell_point = centre(&scenario, cell);
         assert_eq!(forward.position(&scenario, &zero).unwrap(), joint_point);
@@ -2537,10 +2502,10 @@ mod tests {
                 .count()
                 >= 2
         );
-        let sum: BigRational = trip.iter().map(|leg| &leg.hours).sum();
+        let sum: ExactRatio = trip.iter().map(|leg| &leg.hours).sum();
         assert_eq!(sum, routes.to(87).unwrap().hours);
         for leg in &trip {
-            let zero = BigRational::from_integer(0.into());
+            let zero = ExactRatio::ZERO;
             let half = &leg.length_mm / num_bigint::BigInt::from(2);
             assert!(routes.position(&scenario, &ways, leg, &zero).is_some());
             assert!(routes.position(&scenario, &ways, leg, &half).is_some());
@@ -2664,14 +2629,11 @@ mod tests {
                 .count(),
             2
         );
-        assert_eq!(
-            boat.to(crossing.2).unwrap().hours,
-            BigRational::from_integer(4.into())
-        );
+        assert_eq!(boat.to(crossing.2).unwrap().hours, ExactRatio::from(4));
         assert!(
             trip.iter()
                 .filter(|leg| matches!(leg.kind, TripKind::Water { .. }))
-                .all(|leg| leg.length_mm == BigRational::from_integer(0.into()))
+                .all(|leg| leg.length_mm == ExactRatio::ZERO)
         );
         scenario
             .network
@@ -2834,10 +2796,7 @@ mod tests {
                     |leg| matches!(leg.kind, TripKind::Land { way, .. } if ways[way].id == 260)
                 ));
             } else {
-                assert_eq!(
-                    routes.to(269).unwrap().hours,
-                    BigRational::from_integer(4.into())
-                );
+                assert_eq!(routes.to(269).unwrap().hours, ExactRatio::from(4));
                 assert_eq!(
                     trip.iter()
                         .filter(|leg| matches!(leg.kind, TripKind::Transfer { .. }))
@@ -2849,7 +2808,7 @@ mod tests {
                     .filter(|leg| matches!(leg.kind, TripKind::Water { .. }))
                     .collect();
                 assert_eq!(water.len(), 1);
-                assert_eq!(water[0].length_mm, BigRational::from_integer(0.into()));
+                assert_eq!(water[0].length_mm, ExactRatio::ZERO);
             }
         }
     }
@@ -2882,7 +2841,7 @@ mod tests {
         assert!(trip.iter().any(
             |leg| matches!(leg.kind, TripKind::Land { way, .. } if !ways[way].fords.is_empty())
         ));
-        let distance: BigRational = trip.iter().map(|leg| &leg.length_mm).sum();
+        let distance: ExactRatio = trip.iter().map(|leg| &leg.length_mm).sum();
         let unrestricted: Vec<Edge> = n
             .stretches
             .iter()
@@ -2893,7 +2852,7 @@ mod tests {
                         from: way.from,
                         to: way.to,
                         id: way.id * 2,
-                        hours: BigRational::from_integer(
+                        hours: ExactRatio::from_integer(
                             num_bigint::BigInt::from(way.length_m) * 1000,
                         ),
                     },
@@ -2901,7 +2860,7 @@ mod tests {
                         from: way.to,
                         to: way.from,
                         id: way.id * 2 + 1,
-                        hours: BigRational::from_integer(
+                        hours: ExactRatio::from_integer(
                             num_bigint::BigInt::from(way.length_m) * 1000,
                         ),
                     },
@@ -3005,7 +2964,7 @@ mod tests {
                     landing: Some(_),
                     ..
                 }
-            ) && leg.length_mm > BigRational::from_integer(0.into())),
+            ) && leg.length_mm > ExactRatio::ZERO),
             "the party with land speed pays the landing approach"
         );
 
@@ -3027,7 +2986,7 @@ mod tests {
         assert_eq!(itinerary.len(), 3);
         assert!(matches!(itinerary[1].kind, TripKind::Strait { .. }));
         assert_eq!(
-            itinerary.iter().map(|leg| &leg.hours).sum::<BigRational>(),
+            itinerary.iter().map(|leg| &leg.hours).sum::<ExactRatio>(),
             strait.to(7).unwrap().hours
         );
         assert_eq!(
@@ -3035,12 +2994,12 @@ mod tests {
             "total: 5 h\nstrait transfer: 0.000 m, 2.000 h\nstrait isle forward: 500.000 m, 0.250 h\nstrait transfer: 0.000 m, 2.000 h\n"
         );
         let leg = &itinerary[1];
-        let zero = BigRational::from_integer(0.into());
+        let zero = ExactRatio::ZERO;
         let start = strait.position(&scenario, &ways, leg, &zero).unwrap();
         let end = strait
             .position(&scenario, &ways, leg, &leg.length_mm)
             .unwrap();
-        let half = BigRational::new(1.into(), 2.into());
+        let half = ExactRatio::from_signed(1, 2);
         assert_eq!(
             strait
                 .position(&scenario, &ways, leg, &(&leg.length_mm * &half))
@@ -3054,7 +3013,7 @@ mod tests {
             .enumerate()
             .find(|(_, landing)| landing.approach_m > 0)
             .unwrap();
-        let length = BigRational::from_integer(num_bigint::BigInt::from(landing.approach_m) * 1000);
+        let length = ExactRatio::from_integer(num_bigint::BigInt::from(landing.approach_m) * 1000);
         let mut approach = TripLeg {
             kind: TripKind::Transfer {
                 landing: Some(index),
@@ -3127,7 +3086,7 @@ mod tests {
         use num_bigint::BigInt;
         let widest = BigInt::from(i64::MAX);
         let fords = |count: i64| {
-            BigRational::new(
+            ExactRatio::new(
                 BigInt::from(count) * (&widest * &widest / BigInt::from(10)),
                 BigInt::from(1000),
             )
@@ -3159,7 +3118,7 @@ mod tests {
             wide,
             edges: edges.to_vec(),
             transitions,
-            transition_hours: vec![BigRational::from_integer(1.into()); 2],
+            transition_hours: vec![ExactRatio::ONE; 2],
             water_steps: Arc::new(Vec::new()),
             endings: Vec::new(),
             next_leg: 50,
@@ -3190,7 +3149,7 @@ mod tests {
     #[test]
     fn an_ordinary_route_in_a_graph_with_wide_ford_times_keeps_its_rounded_route_and_screen() {
         use num_bigint::BigInt;
-        let edge = |from, to, id, hours: BigRational, leg| ck_sim::travel::ItineraryEdge {
+        let edge = |from, to, id, hours: ExactRatio, leg| ck_sim::travel::ItineraryEdge {
             from,
             to,
             id,
@@ -3198,9 +3157,9 @@ mod tests {
             leg_ids: vec![leg],
             water_step: false,
         };
-        let seconds = |hundredths: i64| BigRational::new(hundredths.into(), 360_000.into());
+        let seconds = |hundredths: i64| ExactRatio::from_signed(i128::from(hundredths), 360_000);
         let widest = BigInt::from(i64::MAX);
-        let oversized = BigRational::new(
+        let oversized = ExactRatio::new(
             BigInt::from(13) * (&widest * &widest / BigInt::from(10)),
             BigInt::from(1000),
         );
@@ -3226,7 +3185,7 @@ mod tests {
             wide,
             edges: edges.to_vec(),
             transitions,
-            transition_hours: vec![BigRational::from_integer(1.into()); 5],
+            transition_hours: vec![ExactRatio::ONE; 5],
             water_steps: Arc::new(Vec::new()),
             endings: Vec::new(),
             next_leg: 50,
@@ -3265,7 +3224,7 @@ mod tests {
             from,
             to,
             id,
-            hours: BigRational::from_integer(1.into()),
+            hours: ExactRatio::ONE,
             leg_ids: vec![leg],
             water_step: false,
         };
@@ -3288,7 +3247,7 @@ mod tests {
             wide: None,
             edges: edges.to_vec(),
             transitions,
-            transition_hours: vec![BigRational::from_integer(1.into()); 4],
+            transition_hours: vec![ExactRatio::ONE; 4],
             water_steps: Arc::new(Vec::new()),
             endings: Vec::new(),
             next_leg: 50,

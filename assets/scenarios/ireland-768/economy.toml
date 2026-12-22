@@ -1,4 +1,21 @@
+stone_built = ["illaunloughan", "skellig_michael"]
 horses_always = ["ailech", "uisneach", "cashel", "rathcroghan", "lyons_hill", "downpatrick"]
+
+[building_forms]
+farm = { default="wattle_clay", stone_built="drystone" }
+demesne = { default="wattle_clay", stone_built="drystone" }
+monastery = { default="wattle_clay", stone_built="drystone" }
+nunnery = { default="wattle_clay", stone_built="drystone" }
+storehouse = { default="wattle_clay", stone_built="drystone" }
+barn = { default="wattle_clay", stone_built="wattle_clay" }
+granary = { default="timber", stone_built="timber" }
+wright = { default="timber", stone_built="timber" }
+charcoal_pile = { default="timber", stone_built="timber" }
+lumber_camp = { default="timber", stone_built="timber" }
+smithy = { default="timber", stone_built="timber" }
+bloomery = { default="timber", stone_built="timber" }
+masons_yard = { default="timber", stone_built="timber" }
+lime_kiln = { default="timber", stone_built="timber" }
 
 # Deterministic opening estimate. Counts are people; level guesses are authored
 # independently of population and are cut to each location's derived resources.
@@ -10,8 +27,6 @@ labourers=20
 farm_levels=8
 monastery_levels=2
 storehouse_levels=1
-pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, white_fish=0 }
-building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 [defaults.monastery."2"]
 peasants=300
 clergy=50
@@ -19,8 +34,6 @@ labourers=40
 farm_levels=15
 monastery_levels=5
 storehouse_levels=2
-pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, white_fish=0 }
-building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 [defaults.monastery."3"]
 peasants=600
 clergy=100
@@ -28,8 +41,6 @@ labourers=80
 farm_levels=30
 monastery_levels=10
 storehouse_levels=4
-pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, white_fish=0 }
-building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 [defaults.monastery."4"]
 peasants=1000
 clergy=200
@@ -37,8 +48,6 @@ labourers=150
 farm_levels=50
 monastery_levels=20
 storehouse_levels=8
-pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, white_fish=0 }
-building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 
 [defaults.cashel."1"]
 peasants=300
@@ -47,8 +56,6 @@ labourers=0
 farm_levels=15
 monastery_levels=0
 storehouse_levels=1
-pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, white_fish=0 }
-building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 [defaults.cashel."2"]
 peasants=600
 clergy=0
@@ -56,8 +63,6 @@ labourers=0
 farm_levels=30
 monastery_levels=0
 storehouse_levels=2
-pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, white_fish=0 }
-building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 [defaults.cashel."3"]
 peasants=1000
 clergy=0
@@ -65,8 +70,6 @@ labourers=0
 farm_levels=50
 monastery_levels=0
 storehouse_levels=4
-pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, white_fish=0 }
-building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 
 [defaults.hillfort."1"]
 peasants=300
@@ -75,8 +78,6 @@ labourers=0
 farm_levels=15
 monastery_levels=0
 storehouse_levels=1
-pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, white_fish=0 }
-building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 [defaults.hillfort."2"]
 peasants=600
 clergy=0
@@ -84,8 +85,6 @@ labourers=0
 farm_levels=30
 monastery_levels=0
 storehouse_levels=2
-pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, white_fish=0 }
-building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 [defaults.hillfort."3"]
 peasants=1000
 clergy=0
@@ -93,8 +92,6 @@ labourers=0
 farm_levels=50
 monastery_levels=0
 storehouse_levels=4
-pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, white_fish=0 }
-building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 
 [defaults.ceremonial_ground."1"]
 peasants=300
@@ -103,8 +100,6 @@ labourers=0
 farm_levels=15
 monastery_levels=0
 storehouse_levels=1
-pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, white_fish=0 }
-building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 [defaults.ceremonial_ground."2"]
 peasants=600
 clergy=0
@@ -112,8 +107,6 @@ labourers=0
 farm_levels=30
 monastery_levels=0
 storehouse_levels=2
-pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, white_fish=0 }
-building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 [defaults.ceremonial_ground."3"]
 peasants=1000
 clergy=0
@@ -121,8 +114,6 @@ labourers=0
 farm_levels=50
 monastery_levels=0
 storehouse_levels=4
-pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, white_fish=0 }
-building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 
 [defaults.ringfort."1"]
 peasants=80
@@ -131,8 +122,6 @@ labourers=0
 farm_levels=4
 monastery_levels=0
 storehouse_levels=1
-pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, white_fish=0 }
-building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 [defaults.ringfort."2"]
 peasants=150
 clergy=0
@@ -140,8 +129,6 @@ labourers=0
 farm_levels=8
 monastery_levels=0
 storehouse_levels=1
-pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, white_fish=0 }
-building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 
 [defaults.promontory_fort."1"]
 peasants=80
@@ -150,8 +137,6 @@ labourers=0
 farm_levels=4
 monastery_levels=0
 storehouse_levels=1
-pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, white_fish=0 }
-building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 [defaults.promontory_fort."2"]
 peasants=150
 clergy=0
@@ -159,8 +144,6 @@ labourers=0
 farm_levels=8
 monastery_levels=0
 storehouse_levels=1
-pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, white_fish=0 }
-building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 
 [defaults.crannog."1"]
 peasants=60
@@ -169,8 +152,6 @@ labourers=0
 farm_levels=3
 monastery_levels=0
 storehouse_levels=1
-pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, white_fish=0 }
-building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 [defaults.crannog."2"]
 peasants=120
 clergy=0
@@ -178,10 +159,11 @@ labourers=0
 farm_levels=6
 monastery_levels=0
 storehouse_levels=1
-pop_stock={ oats=12, barley=4, cow_milk=2, beef=1, pork=1, mutton=1, peas_beans=1, vegetables=2, white_fish=0 }
-building_stock={ oats=40, barley=12, cow_milk=8, beef=4, pork=4, mutton=4 }
 
 [places.armagh]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=245
 storage = [{kind="barn", levels=2, owner_type="noble", method="timber_wattle"}, {kind="barn", levels=4, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=5, owner_type="peasant", method="timber_wattle"}, {kind="granary", levels=1, owner_type="religious", method="raised_timber"}]
 wright_levels=2
 culture="airgialla"
@@ -189,6 +171,7 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.clonmacnoise]
+craft_workshops={ smithy=1 }
 storage = [{kind="barn", levels=4, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=5, owner_type="peasant", method="timber_wattle"}]
 culture="mide_brega"
 religion="christianity"
@@ -197,6 +180,9 @@ clergy_religion="christianity"
 peasant_cultures_pm={ connachta=500, mide_brega=500 }
 
 [places.kildare]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=245
 storage = [{kind="barn", levels=4, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=5, owner_type="peasant", method="timber_wattle"}, {kind="granary", levels=1, owner_type="religious", method="raised_timber"}]
 wright_levels=2
 culture="laigin"
@@ -204,6 +190,9 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.glendalough]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=145
 storage = [{kind="barn", levels=2, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=3, owner_type="peasant", method="timber_wattle"}]
 wright_levels=1
 culture="laigin"
@@ -211,6 +200,9 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.bangor]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=4, owner_type="peasant"}]
+farm_units=130
 storage = [{kind="barn", levels=2, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=3, owner_type="peasant", method="timber_wattle"}]
 wright_levels=1
 culture="ulaid"
@@ -218,18 +210,23 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.durrow]
+craft_workshops={ smithy=1 }
 storage = [{kind="barn", levels=2, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=3, owner_type="peasant", method="timber_wattle"}]
 culture="mide_brega"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.clonard]
+craft_workshops={ smithy=1 }
 storage = [{kind="barn", levels=2, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=3, owner_type="peasant", method="timber_wattle"}]
 culture="mide_brega"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.lismore]
+craft_workshops={ smithy=1, charcoal_pile=1 }
+lumber_camps = [{levels=2, owner_type="peasant"}]
+farm_units=140
 storage = [{kind="barn", levels=2, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=3, owner_type="peasant", method="timber_wattle"}]
 wright_levels=1
 culture="mumu"
@@ -237,12 +234,16 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.clonfert]
+craft_workshops={ smithy=1 }
 storage = [{kind="barn", levels=2, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=3, owner_type="peasant", method="timber_wattle"}]
 culture="connachta"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.iniscealtra]
+craft_workshops={ bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=70
 storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 wright_levels=1
 culture="mumu"
@@ -250,6 +251,7 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.emly]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
 storage = [{kind="barn", levels=2, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=3, owner_type="peasant", method="timber_wattle"}]
 wright_levels=1
 culture="mumu"
@@ -257,6 +259,9 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.cork]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=3, owner_type="peasant"}]
+farm_units=135
 storage = [{kind="barn", levels=2, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=3, owner_type="peasant", method="timber_wattle"}]
 wright_levels=1
 culture="mumu"
@@ -264,6 +269,9 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.movilla]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=2, owner_type="peasant"}]
+farm_units=65
 storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 wright_levels=1
 culture="ulaid"
@@ -271,6 +279,9 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.derry]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=70
 storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 wright_levels=1
 culture="northern_ui_neill"
@@ -296,6 +307,9 @@ labourers=10
 levels=[0, 2, 1]
 
 [places.monasterboice]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=70
 storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 wright_levels=1
 culture="mide_brega"
@@ -303,12 +317,16 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.finglas]
+craft_workshops={ smithy=1 }
 storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="mide_brega"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.lusk]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=3, owner_type="peasant"}]
+farm_units=135
 storage = [{kind="barn", levels=2, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=3, owner_type="peasant", method="timber_wattle"}]
 wright_levels=1
 culture="mide_brega"
@@ -316,18 +334,21 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.swords]
+craft_workshops={ smithy=1 }
 storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="mide_brega"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.terryglass]
+craft_workshops={ smithy=1 }
 storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="mumu"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.birr]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
 storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 wright_levels=1
 culture="mumu"
@@ -335,6 +356,9 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.seirkieran]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=70
 storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 wright_levels=1
 culture="mumu"
@@ -342,6 +366,9 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.roscrea]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=70
 storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 wright_levels=1
 culture="mumu"
@@ -349,24 +376,28 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.lorrha]
+craft_workshops={ smithy=1 }
 storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="mumu"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.mungret]
+craft_workshops={ smithy=1 }
 storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="mumu"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.ardfert]
+craft_workshops={ smithy=1 }
 storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="mumu"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.inisfallen]
+craft_workshops={ bloomery=1, charcoal_pile=1 }
 wright_levels=1
 culture="mumu"
 religion="christianity"
@@ -375,6 +406,9 @@ peasants=0
 levels=[0, 2, 1]
 
 [places.cloyne]
+craft_workshops={ smithy=1, charcoal_pile=1 }
+lumber_camps = [{levels=2, owner_type="peasant"}]
+farm_units=65
 storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 wright_levels=1
 culture="mumu"
@@ -382,6 +416,9 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.ardmore]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=70
 storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 wright_levels=1
 culture="mumu"
@@ -389,6 +426,9 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.ferns]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=4, owner_type="peasant"}]
+farm_units=130
 storage = [{kind="barn", levels=4, owner_type="noble", method="timber_wattle"}, {kind="barn", levels=2, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=3, owner_type="peasant", method="timber_wattle"}]
 wright_levels=1
 culture="laigin"
@@ -396,12 +436,18 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.taghmon]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=35
 wright_levels=1
 culture="laigin"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.aghaboe]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=2, owner_type="peasant"}]
+farm_units=65
 storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 wright_levels=1
 culture="mumu"
@@ -409,6 +455,9 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.old_leighlin]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=70
 storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 wright_levels=1
 culture="laigin"
@@ -416,6 +465,9 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.clonenagh]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=2, owner_type="peasant"}]
+farm_units=65
 storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 wright_levels=1
 culture="laigin"
@@ -423,6 +475,9 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.slane]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=70
 storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 wright_levels=1
 culture="mide_brega"
@@ -430,6 +485,9 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.duleek]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=2, owner_type="peasant"}]
+farm_units=65
 storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 wright_levels=1
 culture="mide_brega"
@@ -437,23 +495,29 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.trim]
+craft_workshops={ smithy=1 }
 storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="mide_brega"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.louth]
+craft_workshops={ smithy=1 }
 storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="airgialla"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.dromiskin]
+craft_workshops={ smithy=1 }
 culture="cruthin"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.dunleer]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=70
 storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 wright_levels=1
 culture="mide_brega"
@@ -461,6 +525,9 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.fore]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=2, owner_type="peasant"}]
+farm_units=65
 storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 wright_levels=1
 culture="mide_brega"
@@ -468,6 +535,9 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.clones]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=2, owner_type="peasant"}]
+farm_units=65
 storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 wright_levels=1
 culture="airgialla"
@@ -475,6 +545,9 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.devenish]
+craft_workshops={ bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=2, owner_type="peasant"}]
+farm_units=65
 storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 wright_levels=1
 culture="airgialla"
@@ -482,12 +555,18 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.ardstraw]
+craft_workshops={ smithy=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=35
 wright_levels=1
 culture="airgialla"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.raphoe]
+craft_workshops={ smithy=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=35
 storage = [{kind="barn", levels=2, owner_type="noble", method="timber_wattle"}]
 wright_levels=1
 culture="northern_ui_neill"
@@ -495,6 +574,9 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.fahan]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=70
 storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 wright_levels=1
 culture="northern_ui_neill"
@@ -502,12 +584,18 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.carndonagh]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=35
 wright_levels=1
 culture="northern_ui_neill"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.drumcliff]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=2, owner_type="peasant"}]
+farm_units=65
 storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 wright_levels=1
 culture="northern_ui_neill"
@@ -515,12 +603,16 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.cong]
+craft_workshops={ smithy=1 }
 culture="connachta"
 religion="christianity"
 clergy_religion="christianity"
 pagan_share_pm=150
 
 [places.mayo]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=70
 storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 wright_levels=1
 culture="connachta"
@@ -529,21 +621,27 @@ clergy_culture="northumbrian"
 clergy_religion="christianity"
 
 [places.tuam]
+craft_workshops={ smithy=1 }
 culture="connachta"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.annaghdown]
+craft_workshops={ smithy=1 }
 culture="connachta"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.kilmacduagh]
+craft_workshops={ smithy=1 }
 culture="connachta"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.killeany]
+craft_workshops={ bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=70
 storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 wright_levels=1
 culture="connachta"
@@ -562,6 +660,7 @@ clergy_religion="christianity"
 pagan_share_pm=100
 
 [places.roscommon]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
 storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 wright_levels=1
 culture="connachta"
@@ -569,11 +668,15 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.elphin]
+craft_workshops={ smithy=1 }
 culture="connachta"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.ardagh]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=70
 storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 wright_levels=1
 culture="mide_brega"
@@ -593,6 +696,7 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.connor]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
 storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 wright_levels=1
 culture="cruthin"
@@ -600,108 +704,142 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.antrim]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=35
 wright_levels=1
 culture="cruthin"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.saul]
+craft_workshops={ smithy=1 }
 culture="ulaid"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.dromore]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=35
 wright_levels=1
 culture="cruthin"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.clondalkin]
+craft_workshops={ smithy=1 }
 storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="laigin"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.rahan]
+craft_workshops={ smithy=1 }
 storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="mide_brega"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.killeigh]
+craft_workshops={ smithy=1 }
 storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 culture="laigin"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.lemanaghan]
+craft_workshops={ smithy=1 }
 culture="mide_brega"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.killala]
+craft_workshops={ smithy=1 }
 culture="connachta"
 religion="christianity"
 clergy_religion="christianity"
 pagan_share_pm=150
 
 [places.ross_carbery]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=35
 wright_levels=1
 culture="mumu"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.ahenny]
+craft_workshops={ smithy=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=35
 wright_levels=1
 culture="mumu"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.st_mullins]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=35
 wright_levels=1
 culture="laigin"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.tara]
+craft_workshops={ smithy=1 }
 storage = [{kind="barn", levels=5, owner_type="peasant", method="timber_wattle"}]
 culture="mide_brega"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.cashel]
-storage = [{kind="barn", levels=8, owner_type="noble", method="drystone"}, {kind="barn", levels=5, owner_type="peasant", method="drystone"}, {kind="granary", levels=1, owner_type="noble", method="raised_timber"}]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=245
+storage = [{kind="barn", levels=8, owner_type="noble", method="wattle_clay"}, {kind="barn", levels=5, owner_type="peasant", method="wattle_clay"}, {kind="granary", levels=1, owner_type="noble", method="raised_timber"}]
 wright_levels=2
 culture="mumu"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.rathcroghan]
+craft_workshops={ smithy=1 }
 storage = [{kind="barn", levels=8, owner_type="noble", method="timber_wattle"}, {kind="barn", levels=5, owner_type="peasant", method="timber_wattle"}, {kind="granary", levels=1, owner_type="noble", method="raised_timber"}]
 culture="connachta"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.ailech]
-storage = [{kind="barn", levels=8, owner_type="noble", method="drystone"}, {kind="barn", levels=5, owner_type="peasant", method="drystone"}, {kind="granary", levels=2, owner_type="noble", method="raised_timber"}]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=3, owner_type="peasant"}]
+farm_units=235
+storage = [{kind="barn", levels=8, owner_type="noble", method="wattle_clay"}, {kind="barn", levels=5, owner_type="peasant", method="wattle_clay"}, {kind="granary", levels=2, owner_type="noble", method="raised_timber"}]
 wright_levels=2
 culture="northern_ui_neill"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.naas]
+craft_workshops={ smithy=1 }
 storage = [{kind="barn", levels=4, owner_type="noble", method="timber_wattle"}]
 culture="laigin"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.downpatrick]
+craft_workshops={ smithy=1 }
 storage = [{kind="barn", levels=4, owner_type="noble", method="timber_wattle"}, {kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}, {kind="granary", levels=1, owner_type="noble", method="raised_timber"}]
 culture="ulaid"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.clogher]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=2, owner_type="peasant"}]
+farm_units=140
 storage = [{kind="barn", levels=4, owner_type="noble", method="timber_wattle"}, {kind="barn", levels=3, owner_type="peasant", method="timber_wattle"}]
 wright_levels=1
 culture="airgialla"
@@ -712,6 +850,7 @@ labourers=10
 levels=[30, 1, 2]
 
 [places.uisneach]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
 storage = [{kind="barn", levels=4, owner_type="noble", method="timber_wattle"}, {kind="barn", levels=3, owner_type="peasant", method="timber_wattle"}]
 wright_levels=1
 culture="mide_brega"
@@ -719,6 +858,9 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.knowth]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=35
 storage = [{kind="barn", levels=4, owner_type="noble", method="timber_wattle"}]
 wright_levels=1
 culture="mide_brega"
@@ -726,6 +868,9 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.lyons_hill]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=145
 storage = [{kind="barn", levels=4, owner_type="noble", method="timber_wattle"}, {kind="barn", levels=3, owner_type="peasant", method="timber_wattle"}, {kind="granary", levels=1, owner_type="noble", method="raised_timber"}]
 wright_levels=1
 culture="laigin"
@@ -733,6 +878,9 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.rathangan]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=35
 storage = [{kind="barn", levels=4, owner_type="noble", method="timber_wattle"}]
 wright_levels=1
 culture="laigin"
@@ -741,18 +889,23 @@ clergy_religion="christianity"
 
 
 [places.knockainey]
+craft_workshops={ smithy=1 }
 storage = [{kind="barn", levels=4, owner_type="noble", method="timber_wattle"}, {kind="barn", levels=3, owner_type="peasant", method="timber_wattle"}]
 culture="mumu"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.bruree]
+craft_workshops={ smithy=1 }
 storage = [{kind="barn", levels=4, owner_type="noble", method="timber_wattle"}]
 culture="mumu"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.rathmore]
+craft_workshops={ smithy=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=35
 storage = [{kind="barn", levels=4, owner_type="noble", method="timber_wattle"}]
 wright_levels=1
 culture="cruthin"
@@ -760,7 +913,10 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.dunseverick]
-storage = [{kind="barn", levels=2, owner_type="noble", method="drystone"}]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=15
+storage = [{kind="barn", levels=2, owner_type="noble", method="wattle_clay"}]
 wright_levels=1
 culture="ulaid"
 religion="christianity"
@@ -768,19 +924,26 @@ clergy_religion="christianity"
 
 
 [places.carraig_aille]
-storage = [{kind="barn", levels=2, owner_type="noble", method="drystone"}, {kind="barn", levels=3, owner_type="peasant", method="drystone"}]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=145
+storage = [{kind="barn", levels=2, owner_type="noble", method="wattle_clay"}, {kind="barn", levels=3, owner_type="peasant", method="wattle_clay"}]
 wright_levels=1
 culture="mumu"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.lagore]
+craft_workshops={ smithy=1 }
 storage = [{kind="barn", levels=4, owner_type="noble", method="timber_wattle"}]
 culture="mide_brega"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.moynagh]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=10
 storage = [{kind="barn", levels=2, owner_type="noble", method="timber_wattle"}]
 wright_levels=1
 culture="mide_brega"
@@ -788,6 +951,9 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.croaghan_hill]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=70
 storage = [{kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 wright_levels=1
 culture="northern_ui_neill"
@@ -795,6 +961,9 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.gowran]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=35
 storage = [{kind="barn", levels=4, owner_type="noble", method="timber_wattle"}]
 wright_levels=1
 culture="mumu"
@@ -802,6 +971,9 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.mullaghmast]
+craft_workshops={ smithy=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=35
 storage = [{kind="barn", levels=4, owner_type="noble", method="timber_wattle"}]
 wright_levels=1
 culture="laigin"
@@ -809,6 +981,9 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.locha_lein]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=35
 storage = [{kind="barn", levels=4, owner_type="noble", method="timber_wattle"}]
 wright_levels=1
 culture="mumu"
@@ -816,24 +991,30 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.ui_maine_seat]
+craft_workshops={ smithy=1 }
 storage = [{kind="barn", levels=4, owner_type="noble", method="timber_wattle"}]
 culture="connachta"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.tailtiu]
+craft_workshops={ smithy=1 }
 storage = [{kind="barn", levels=3, owner_type="peasant", method="timber_wattle"}]
 culture="mide_brega"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.tir_amalgaid]
+craft_workshops={ smithy=1 }
 storage = [{kind="barn", levels=4, owner_type="noble", method="timber_wattle"}]
 culture="connachta"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.corco_modruad]
+craft_workshops={ smithy=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=15
 storage = [{kind="barn", levels=2, owner_type="noble", method="timber_wattle"}]
 wright_levels=1
 culture="connachta"
@@ -841,6 +1022,9 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.ui_echach_seat]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=15
 storage = [{kind="barn", levels=2, owner_type="noble", method="timber_wattle"}]
 wright_levels=1
 culture="cruthin"
@@ -848,6 +1032,7 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.aidne_seat]
+craft_workshops={ smithy=1 }
 storage = [{kind="barn", levels=2, owner_type="noble", method="timber_wattle"}]
 culture="connachta"
 religion="christianity"
@@ -876,12 +1061,17 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.inishmacsaint]
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=35
 wright_levels=1
 culture="airgialla"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.inishkeel]
+craft_workshops={ bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=35
 wright_levels=1
 culture="northern_ui_neill"
 religion="christianity"
@@ -898,12 +1088,14 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.tethbae_seat]
+craft_workshops={ smithy=1 }
 storage = [{kind="barn", levels=2, owner_type="noble", method="timber_wattle"}]
 culture="mide_brega"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.church_island_valentia]
+craft_workshops={ bloomery=1, charcoal_pile=1 }
 wright_levels=1
 culture="mumu"
 religion="christianity"
@@ -914,6 +1106,7 @@ labourers=5
 levels=[0, 1, 1]
 
 [places.illaunloughan]
+craft_workshops={ bloomery=1, charcoal_pile=1 }
 wright_levels=1
 culture="mumu"
 religion="christianity"
@@ -938,6 +1131,7 @@ labourers=5
 levels=[0, 1, 1]
 
 [places.church_island_currane]
+craft_workshops={ bloomery=1, charcoal_pile=1 }
 wright_levels=1
 culture="mumu"
 religion="christianity"
@@ -953,6 +1147,9 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.cairpre_seat]
+craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=15
 storage = [{kind="barn", levels=2, owner_type="noble", method="timber_wattle"}]
 wright_levels=1
 culture="northern_ui_neill"
@@ -960,18 +1157,23 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.granard]
+craft_workshops={ smithy=1 }
 storage = [{kind="barn", levels=2, owner_type="noble", method="timber_wattle"}]
 culture="mide_brega"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.loegaire_seat]
+craft_workshops={ smithy=1 }
 storage = [{kind="barn", levels=2, owner_type="noble", method="timber_wattle"}]
 culture="mide_brega"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.uliathain_seat]
+craft_workshops={ smithy=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
+farm_units=15
 storage = [{kind="barn", levels=2, owner_type="noble", method="timber_wattle"}]
 wright_levels=1
 culture="mumu"
@@ -979,12 +1181,14 @@ religion="christianity"
 clergy_religion="christianity"
 
 [places.ciarraige_seat]
+craft_workshops={ smithy=1 }
 storage = [{kind="barn", levels=2, owner_type="noble", method="timber_wattle"}]
 culture="mumu"
 religion="christianity"
 clergy_religion="christianity"
 
 [places.monaincha]
+craft_workshops={ bloomery=1, charcoal_pile=1 }
 wright_levels=1
 culture="mumu"
 religion="christianity"
@@ -1241,3 +1445,34 @@ culture="mumu"
 religion="christianity"
 people=20
 demesne_levels=1
+
+# Opening contracts already in force on 9 October 768 (CK-475 §5).
+[[opening_contracts]]
+place = "cashel"
+kind = "base_clientship"
+lord = "noble"
+client = "peasant"
+made = "765-03-01"
+
+[[opening_contracts]]
+place = "ailech"
+kind = "free_clientship"
+lord = "noble"
+client = "peasant"
+made = "766-03-01"
+
+[[opening_contracts]]
+place = "clonmacnoise"
+kind = "base_clientship"
+lord = "clergy"
+client = "peasant"
+made = "764-03-01"
+
+[[opening_contracts]]
+place = "armagh"
+kind = "loan"
+lord = "clergy"
+client = "peasant"
+made = "768-04-01"
+good = "oats"
+amount = 40

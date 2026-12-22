@@ -2,35 +2,41 @@
 
 The master role policy is [skills/AGENT-POLICY.md](../skills/AGENT-POLICY.md).
 It is executable workflow guidance and travels through the code/review lane.
-Every ck skill reads it. Current model IDs live only in
+Every ck skill reads it. The table includes the role changes in CK-542.
+Current model IDs live only in
 `~/.config/model-classes.toml`; inspect them with `modelclass list`.
 
 | Job | Class | Default model family | Effort |
 | --- | --- | --- | --- |
 | Management | A | Claude | high |
 | Design | S | Claude | high |
-| Implementation | B | Claude | high |
-| Review | A | Opposite the implementation family; normally Codex | high |
+| Implementation | A | Claude | high |
+| Issue spec review | A | Different from the spec author's family, normally Codex for a Claude spec | high |
+| Submission and integration review | B | Different from the implementation family (`claude`, `codex`, or `gemini`) | high |
 
 Management was Class S, with design, until CK-319 (2026-11-14): the owner made the manager Class A and kept the designers
 on Class S. The gate checks a manager session against Class A (review gate plan §2.1).
 
-The model family determines review independence, not the application or billing
-provider. Opus/Sonnet through Copilot counts as Claude. An OpenAI model through
-Copilot counts as Codex. A session is canonical when its actual selected model
+The owner set the review rows on 2026-12-12 (CK-550, CK-553): spec reviews are Class A and code and
+integration reviews Class B, dispatched by the manager to reviewer sessions in existing tabs. The gate's nominal
+classes are unchanged, so these reviews carry `off_class` audit metadata (`skills/AGENT-POLICY.md`).
+
+The model family (`claude`, `codex`, or `gemini`) determines review independence, not the application or billing
+provider. Opus/Sonnet through Copilot or Antigravity counts as Claude; an OpenAI model through
+Copilot counts as Codex; a Gemini model through Antigravity (`agy`) counts as Gemini. A session is canonical when its actual selected model
 and effort match the requested class. Preserve owner overrides and histories;
-record model changes in task evidence. Unknown or mixed implementation provenance
-requires both independent review families.
+record model changes in task evidence. Single-family implementation needs one review from a different family;
+unknown or mixed implementation provenance requires two distinct independent review families.
 
-After an owner switches a live manager or worker session to its class's model,
-the gate accepts it again: its current model and effort must match the class.
-`tools/ck session --role ROLE` shows the current pair, and lists earlier
-off-class turns as `off_class`. Those turns stay in the session's recorded
-history. A reviewer with any off-class turn still needs a fresh session.
-See review gate plan §2.4.
+`tools/ck session --role ROLE` shows the current model and effort and lists
+turns outside the expected class and effort as `off_class`. With CK-542,
+review receipts compare the history against the class for the kind of review.
+The active gate uses the resolved model family and review independence for
+eligibility. The pre-activation bootstrap retains its strict Class A/high
+reviewer requirement.
 
-`modelclass run` resolves the native Claude Code and Codex clients. Copilot is
-currently selected separately against that same master. Its model spelling can
+`modelclass run` resolves the native `claude`, `codex`, and `gemini` (`agy`) clients. Copilot is
+selected separately against that same master when present. Its model spelling can
 differ; the master's `clients.copilot.model_aliases` table records verified
 aliases. An alias is not permission to substitute a model. No plugin is used.
 

@@ -1,7 +1,12 @@
 //! The 768 start (CK-370): a new game of the shipped scenario holds its real figures, their families and the people of its slots; it is
 //! deterministic, and its state saves and loads with its archive.
 
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    io::Seek,
+    path::PathBuf,
+    sync::{LazyLock, Mutex},
+};
 
 use ck_characters::{Archive, Character, Departure, Office, PopLocator, Populations};
 use ck_economy::EconomyState;
@@ -25,12 +30,23 @@ fn assets() -> PathBuf {
 
 /// A new game of the shipped 768 scenario on `seed`: the scratch directory (the game's storage lives in it), the game and the log.
 pub(super) fn shipped(seed: u64) -> (Dir, Prepared, Vec<(Level, String)>) {
+    shipped_with_parts(seed, true)
+}
+
+fn shipped_fresh(seed: u64) -> (Dir, Prepared, Vec<(Level, String)>) {
+    shipped_with_parts(seed, false)
+}
+
+fn shipped_with_parts(seed: u64, shared: bool) -> (Dir, Prepared, Vec<(Level, String)>) {
     let dir = Dir::new();
     let game = GameConfig {
         scenario: assets().join("scenarios/ireland-768"),
         saves: dir.0.join("saves"),
         events_fixture: None,
     };
+    if shared {
+        crate::testing::seed_shared_prepared(&game, (768, 10, 9, 0), seed);
+    }
     let mut records = Vec::new();
     let prepared = prepare(
         &Request {
@@ -44,6 +60,234 @@ pub(super) fn shipped(seed: u64) -> (Dir, Prepared, Vec<(Level, String)>) {
     )
     .expect("a new game of the 768 scenario");
     (dir, prepared, records)
+}
+
+/// Compare the prepared record, framed state and trailer, ignoring only the save's wall-clock
+/// timestamp and the end checksum that covers it. The ordinary preparation path verifies the files.
+fn comparable_prepared_bytes(path: &std::path::Path) -> Vec<u8> {
+    let (_, mut file) = super::super::prepared::open(path).unwrap();
+    let save = usize::try_from(file.stream_position().unwrap()).unwrap();
+    let mut bytes = fs::read(path).unwrap();
+    assert_eq!(&bytes[save..save + 8], b"CKSAVE\0\x01");
+    let header_len = u32::from_le_bytes(bytes[save + 8..save + 12].try_into().unwrap()) as usize;
+    let header_start = save + 12;
+    let header_end = header_start + header_len;
+    let header = std::str::from_utf8(&bytes[header_start..header_end]).unwrap();
+    let written = header
+        .lines()
+        .find(|line| line.starts_with("written = "))
+        .unwrap();
+    let value = written
+        .strip_prefix("written = \"")
+        .unwrap()
+        .strip_suffix('"')
+        .unwrap();
+    let value_start = header_start + header.find(written).unwrap() + "written = \"".len();
+    let value_len = value.len();
+    assert_eq!(value_len, "2000-01-01T00:00:00Z".len());
+    let mut end = header_end;
+    while &bytes[end..end + 4] != b"END\0" {
+        let length = u64::from_le_bytes(bytes[end + 4..end + 12].try_into().unwrap());
+        end += 12 + usize::try_from(length).unwrap() + 8;
+    }
+    let checksum = u64::from_le_bytes(bytes[end + 4..end + 12].try_into().unwrap());
+    assert_eq!(checksum, ck_sim::fnv1a(&bytes[save..end]));
+    bytes[value_start..value_start + value_len].fill(b'0');
+    bytes[end + 4..end + 12].fill(0);
+    bytes
+}
+
+fn reload_prepared(config: &GameConfig) -> Prepared {
+    let mut log = Vec::new();
+    let prepared = prepare(
+        &Request {
+            game: config,
+            vms: &[],
+            load: None,
+            seed: Some(42),
+        },
+        || Ok(42),
+        &mut |_, line| log.push(line),
+    )
+    .unwrap();
+    assert!(log.iter().any(|line| line == "prepared people: used"));
+    assert!(log.iter().any(|line| line == "prepared opening: used"));
+    prepared
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Both looks settings compare fresh, loaded and rebuilt files in one witness."
+)]
+fn shared_prepared_parts_are_private_and_equal_to_fresh_starts() {
+    struct RestoreLooks(bool);
+    impl Drop for RestoreLooks {
+        fn drop(&mut self) {
+            crate::game::economy::TRADE_LOOKS.with(|flag| flag.set(self.0));
+        }
+    }
+    let previous = crate::game::economy::TRADE_LOOKS.with(std::cell::Cell::get);
+    let _restore = RestoreLooks(previous);
+    let mut previous_parts = None;
+    for looks in [false, true] {
+        crate::game::economy::TRADE_LOOKS.with(|flag| flag.set(looks));
+        let (fresh_dir, fresh, fresh_log) = shipped_fresh(42);
+        let (copy_dir, copied, copy_log) = shipped(42);
+        let config = GameConfig {
+            scenario: assets().join("scenarios/ireland-768"),
+            saves: copy_dir.0.join("saves"),
+            events_fixture: None,
+        };
+        let shared = crate::testing::shared_prepared_parts(&config, (768, 10, 9, 0), 42);
+        let kept = shared.get().unwrap();
+        let fresh_config = GameConfig {
+            scenario: config.scenario.clone(),
+            saves: fresh_dir.0.join("saves"),
+            events_fixture: None,
+        };
+        let fresh_loaded = reload_prepared(&fresh_config);
+        let shared_before = kept.files().map(<[u8]>::to_vec);
+        for (name, bytes) in ["people", "opening"].into_iter().zip(kept.files()) {
+            let fresh_part = fresh_dir.0.join("prepared/ireland_768").join(name);
+            let copied_part = copy_dir.0.join("prepared/ireland_768").join(name);
+            assert!(
+                fs::read(&copied_part).unwrap() == bytes,
+                "copied {name} bytes differ"
+            );
+            assert!(
+                comparable_prepared_bytes(&fresh_part) == comparable_prepared_bytes(&copied_part),
+                "fresh {name} differs beyond written time and end checksum"
+            );
+        }
+        assert!(
+            fresh_loaded.simulation.state().to_bytes().unwrap()
+                == fresh.simulation.state().to_bytes().unwrap()
+        );
+        assert_eq!(fresh_loaded.opening_handoff, fresh.opening_handoff);
+        for name in ["ARCH", "LOGS"] {
+            assert!(
+                fs::read(fresh_loaded.storage.path.join(name)).unwrap()
+                    == fs::read(copied.storage.path.join(name)).unwrap(),
+                "fresh loaded {name} differs"
+            );
+        }
+        assert!(
+            copy_log
+                .iter()
+                .any(|(_, line)| line == "prepared people: used")
+        );
+        assert!(
+            copy_log
+                .iter()
+                .any(|(_, line)| line == "prepared opening: used")
+        );
+        assert_eq!(
+            fresh.simulation.state().to_bytes().unwrap(),
+            copied.simulation.state().to_bytes().unwrap()
+        );
+        assert_eq!(fresh.opening_handoff, copied.opening_handoff);
+        for (a, b) in fresh
+            .simulation
+            .state()
+            .economy
+            .places
+            .iter()
+            .zip(&copied.simulation.state().economy.places)
+        {
+            assert_eq!(a.prices_milli, b.prices_milli);
+            assert_eq!(a.month_opening_prices_milli, b.month_opening_prices_milli);
+            assert_eq!(a.price_drift_carries, b.price_drift_carries);
+        }
+        let opening = copy_dir.0.join("prepared/ireland_768/opening");
+        fs::remove_file(&opening).unwrap();
+        crate::testing::seed_shared_prepared(&config, (768, 10, 9, 0), 42);
+        assert!(!opening.exists());
+        let mut log = Vec::new();
+        let rebuilt = prepare(
+            &Request {
+                game: &config,
+                vms: &[],
+                load: None,
+                seed: Some(42),
+            },
+            || Ok(42),
+            &mut |_, line| log.push(line),
+        )
+        .unwrap();
+        assert!(
+            log.iter()
+                .any(|line| line.starts_with("prepared opening: built again"))
+        );
+        assert_eq!(
+            rebuilt.simulation.state().to_bytes().unwrap(),
+            fresh.simulation.state().to_bytes().unwrap()
+        );
+        let _reloaded = reload_prepared(&config);
+        assert!(
+            comparable_prepared_bytes(&opening)
+                == comparable_prepared_bytes(&fresh_dir.0.join("prepared/ireland_768/opening")),
+            "rebuilt opening differs beyond the written time and end checksum"
+        );
+        assert!(
+            shared_before
+                .iter()
+                .zip(kept.files())
+                .all(|(before, after)| before == after),
+            "shared bytes changed"
+        );
+        let current = comparable_prepared_bytes(&opening);
+        if let Some(previous) = previous_parts {
+            assert!(
+                previous != current,
+                "the kept parts for the two looks settings have identical contents"
+            );
+        }
+        previous_parts = Some(current);
+        if looks && let Ok(path) = std::env::var("CK588_OPENING_LOG") {
+            let lines = fresh_log
+                .into_iter()
+                .filter(|(level, line)| {
+                    *level == Level::Info
+                        && (line.starts_with("opening readiness")
+                            || line.starts_with("prepared people:")
+                            || line.starts_with("prepared opening:"))
+                })
+                .map(|(_, line)| line)
+                .collect::<Vec<_>>();
+            fs::write(path, lines.join("\n")).unwrap();
+        }
+    }
+}
+
+#[test]
+fn shared_economy_clone_has_the_same_canonical_state_prices_and_report() {
+    let directory = assets().join("scenarios/ireland-768");
+    let scenario = ck_map::load_scenario(&directory).unwrap();
+    let (fresh, expected_report) = starting_economy(&assets(), &directory, &scenario).unwrap();
+    let (copy, report) = crate::testing::shared_shipped_economy(0);
+    assert_eq!(copy.to_bytes().unwrap(), fresh.to_bytes().unwrap());
+    assert_eq!(report, expected_report);
+    for (a, b) in copy.places.iter().zip(&fresh.places) {
+        assert_eq!(a.prices_milli, b.prices_milli);
+        assert_eq!(a.month_opening_prices_milli, b.month_opening_prices_milli);
+        assert_eq!(a.price_drift_carries, b.price_drift_carries);
+    }
+}
+
+/// These tests use the same authored opening as input to separate operations. Clone the
+/// live state so each case starts with the same derived character indexes and private economy.
+fn opening_for_population_tests() -> (GameState, ck_sim::GameTime) {
+    static OPENING: LazyLock<Mutex<(GameState, ck_sim::GameTime)>> = LazyLock::new(|| {
+        let (_dir, prepared, _) = shipped(42);
+        Mutex::new((
+            prepared.simulation.state().clone(),
+            prepared.simulation.time(),
+        ))
+    });
+    let (mut state, time) = OPENING.lock().unwrap().clone();
+    state.economy = crate::testing::private_economy_clone(&state.economy);
+    (state, time)
 }
 
 #[test]
@@ -63,6 +307,14 @@ fn ck462_shipped_first_day_orders_and_prices_match_the_baseline_at_every_place()
 
 #[test]
 fn prepared_people_and_opening_preserve_initialized_demography() {
+    struct TradeLooks;
+    impl Drop for TradeLooks {
+        fn drop(&mut self) {
+            crate::game::economy::TRADE_LOOKS.with(|flag| flag.set(false));
+        }
+    }
+    crate::game::economy::TRADE_LOOKS.with(|flag| flag.set(true));
+    let _trade_looks = TradeLooks;
     let dir = Dir::new();
     let config = GameConfig {
         scenario: assets().join("scenarios/ireland-768"),
@@ -111,19 +363,221 @@ fn prepared_people_and_opening_preserve_initialized_demography() {
         pops.iter()
             .all(|pop| !pop.disease_state.diseases.is_empty() && pop.condition_states.is_some())
     );
-    assert_eq!(built.simulation.state(), loaded.simulation.state());
+    assert!(
+        built.simulation.state() == loaded.simulation.state(),
+        "a generated opening and a loaded prepared opening have identical state"
+    );
+    assert!(
+        built.simulation.state().to_bytes().unwrap()
+            == loaded.simulation.state().to_bytes().unwrap(),
+        "a generated opening and a loaded prepared opening have identical bytes"
+    );
+    report_ck477_opening_stages(&built);
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "One private shipped scenario witnesses prepared parts and their invalidation together."
-)]
-fn shipped_prepared_parts_match_generated_fallback_and_rebuild_changed_inputs() {
+fn ck477_tick_zero_prepared_opening_matches_fresh_and_first_two_hours() {
+    struct TradeLooks;
+    impl Drop for TradeLooks {
+        fn drop(&mut self) {
+            crate::game::economy::TRADE_LOOKS.with(|flag| flag.set(false));
+        }
+    }
+    crate::game::economy::TRADE_LOOKS.with(|flag| flag.set(true));
+    let _trade_looks = TradeLooks;
     let dir = Dir::new();
     let source = crate::game::prepared::Snapshot::new(&assets(), &dir.0).unwrap();
+    let scenario = source.root().join("scenarios/ireland-768");
+    let file = scenario.join("scenario.toml");
+    let text = fs::read_to_string(&file).unwrap();
+    let text = text
+        .replace("id = \"ireland_768\"", "id = \"tick_zero_fixture\"")
+        .replace(
+            "year = 768, month = 10, day = 9, hour = 0",
+            "year = 1, month = 1, day = 1, hour = 0",
+        );
+    fs::write(file, text).unwrap();
+    // These historical contracts are made centuries after the synthetic tick-zero start.
+    let economy_file = scenario.join("economy.toml");
+    let economy = fs::read_to_string(&economy_file).unwrap();
+    let (before_contracts, _) = economy.split_once("[[opening_contracts]]").unwrap();
+    fs::write(economy_file, before_contracts).unwrap();
     let config = GameConfig {
-        scenario: source.root().join("scenarios/ireland-768"),
+        scenario,
+        saves: dir.0.join("saves"),
+        events_fixture: None,
+    };
+    let start = || {
+        let mut log = Vec::new();
+        let game = prepare(
+            &Request {
+                game: &config,
+                vms: &[],
+                load: None,
+                seed: Some(42),
+            },
+            || Ok(42),
+            &mut |_, line| log.push(line),
+        )
+        .unwrap();
+        (game, log)
+    };
+    let (mut built, first) = start();
+    let (mut loaded, second) = start();
+    assert!(
+        first
+            .iter()
+            .any(|line| line.starts_with("prepared opening: built again"))
+    );
+    assert!(second.iter().any(|line| line == "prepared opening: used"));
+    assert_eq!(built.simulation.time().hours(), 0);
+    assert!(
+        built
+            .simulation
+            .state()
+            .economy
+            .places
+            .iter()
+            .flat_map(|p| &p.trade.expeditions)
+            .any(|trip| trip.left == 0 && trip.phase == ck_economy::Phase::Outbound)
+    );
+    let rules = ck_economy::Rules::load(source.root().join("game/economy.toml")).unwrap();
+    let honey = rules
+        .goods
+        .iter()
+        .position(|good| good.id == "honey")
+        .unwrap();
+    assert_eq!(rules.goods[honey].spoil_ppm, 0);
+    assert!(
+        built
+            .simulation
+            .state()
+            .economy
+            .places
+            .iter()
+            .flat_map(|p| &p.trade.expeditions)
+            .any(|trip| trip.left == 0
+                && trip.phase == ck_economy::Phase::Outbound
+                && (trip.plan.cargo[honey] > 0 || trip.plan.wanted[honey] > 0)),
+        "the fixture's tick-zero trip trades keeping honey"
+    );
+    for clock in 0..=2 {
+        assert_eq!(built.simulation.time().hours(), clock);
+        assert!(
+            built.simulation.state().to_bytes().unwrap()
+                == loaded.simulation.state().to_bytes().unwrap()
+        );
+        if clock < 2 {
+            assert!(built.simulation.step().unwrap().is_empty());
+            assert!(loaded.simulation.step().unwrap().is_empty());
+        }
+    }
+}
+
+// CK-518 r28 suspends the shipped-opening stage-count gate pending keeping-goods calibration.
+fn report_ck477_opening_stages(prepared: &Prepared) {
+    let places = &prepared.simulation.state().economy.places;
+    let gathering = places
+        .iter()
+        .flat_map(|p| &p.trade.jobs)
+        .filter(|job| {
+            matches!(job.kind, ck_economy::JobKind::Trade { .. }) && job.given_up.is_none()
+        })
+        .count();
+    let mut stages = [0_usize; 3];
+    let mut returned = 0;
+    for place in places {
+        for trip in &place.trade.expeditions {
+            let index = match trip.phase {
+                ck_economy::Phase::Outbound => 0,
+                ck_economy::Phase::Waiting => 1,
+                ck_economy::Phase::Homeward => 2,
+            };
+            stages[index] += 1;
+        }
+        returned += place
+            .trade
+            .looks
+            .values()
+            .filter(|look| look.rest.is_some())
+            .count();
+    }
+    eprintln!(
+        "CK477_OPENING gathering={gathering} outbound={} market={} homeward={} returned={returned}",
+        stages[0], stages[1], stages[2]
+    );
+}
+
+/// Show the input key under test is the only changed field in the real prepared record.
+fn assert_only_record_field_changes(
+    before: &super::super::prepared::Record,
+    after: &super::super::prepared::Record,
+    field: &str,
+) {
+    let before = String::from_utf8(before.bytes()).unwrap();
+    let after = String::from_utf8(after.bytes()).unwrap();
+    assert_eq!(before.lines().count(), after.lines().count());
+    let changed = before
+        .lines()
+        .zip(after.lines())
+        .filter(|(a, b)| a != b)
+        .collect::<Vec<_>>();
+    assert_eq!(changed.len(), 1);
+    assert!(changed[0].0.starts_with(field) && changed[0].1.starts_with(field));
+}
+
+/// Save the actual tick-zero economy and character sections, then enter the ordinary load path.
+fn reload_opening_save(config: &GameConfig, game: &Prepared) -> Prepared {
+    let path = config.saves.join("opening-witness.cksave");
+    fs::create_dir_all(&config.saves).unwrap();
+    let mut output = fs::File::create(&path).unwrap();
+    let mut archive = fs::File::open(game.storage.path.join("ARCH")).unwrap();
+    let mut logs = fs::File::open(game.storage.path.join("LOGS")).unwrap();
+    let archive_len = archive.metadata().unwrap().len();
+    let logs_len = logs.metadata().unwrap().len();
+    game.simulation
+        .save(game.identity.meta(42))
+        .write_with_sections(
+            &mut output,
+            &mut [
+                (*b"ARCH", archive_len, &mut archive),
+                (*b"LOGS", logs_len, &mut logs),
+            ],
+        )
+        .unwrap();
+    drop(output);
+    prepare(
+        &Request {
+            game: config,
+            vms: &[],
+            load: Some(&path),
+            seed: None,
+        },
+        || Ok(42),
+        &mut |_, _| {},
+    )
+    .unwrap()
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "One private genuine smaller scenario witnesses prepared parts and their invalidation together."
+)]
+pub(in crate::game) fn shipped_prepared_parts_match_generated_fallback_and_rebuild_changed_inputs()
+{
+    struct TradeLooks;
+    impl Drop for TradeLooks {
+        fn drop(&mut self) {
+            crate::game::economy::TRADE_LOOKS.with(|flag| flag.set(false));
+        }
+    }
+    crate::game::economy::TRADE_LOOKS.with(|flag| flag.set(true));
+    let _trade_looks = TradeLooks;
+    let dir = Dir::new();
+    let scenario = small_opening_scenario(&dir);
+    let root = scenario.parent().unwrap().parent().unwrap();
+    let config = GameConfig {
+        scenario: scenario.clone(),
         saves: dir.0.join("saves"),
         events_fixture: None,
     };
@@ -164,6 +618,35 @@ fn shipped_prepared_parts_match_generated_fallback_and_rebuild_changed_inputs() 
             .iter()
             .any(|(_, line)| line == "prepared opening: used")
     );
+    let people = dir.0.join("prepared/opening_stocks_small/people");
+    let opening = dir.0.join("prepared/opening_stocks_small/opening");
+    fs::remove_file(&opening).unwrap();
+    let (mut opening_miss, opening_miss_log) = start(&config);
+    assert!(
+        opening_miss_log
+            .iter()
+            .any(|(_, line)| line == "prepared people: used")
+    );
+    assert!(
+        opening_miss_log
+            .iter()
+            .any(|(_, line)| line.starts_with("prepared opening: built again"))
+    );
+    fs::remove_file(&people).unwrap();
+    let (mut people_miss, people_miss_log) = start(&config);
+    assert!(
+        people_miss_log
+            .iter()
+            .any(|(_, line)| line.starts_with("prepared people: built again"))
+    );
+    assert!(
+        people_miss_log
+            .iter()
+            .any(|(_, line)| line == "prepared opening: used")
+    );
+    for log in [&people_miss_log, &loaded_log] {
+        assert!(!log.iter().any(|(_, line)| line.starts_with("opening: ")));
+    }
     let fallback_parent = dir.0.join("fallback");
     fs::create_dir_all(&fallback_parent).unwrap();
     fs::write(fallback_parent.join("prepared"), b"not a directory").unwrap();
@@ -202,6 +685,149 @@ fn shipped_prepared_parts_match_generated_fallback_and_rebuild_changed_inputs() 
     );
     assert_eq!(built.simulation.state(), loaded.simulation.state());
     assert_eq!(built.simulation.state(), fallback.simulation.state());
+    let handoff = built
+        .opening_handoff
+        .as_ref()
+        .expect("built opening handoff");
+    assert!(!handoff.places.is_empty());
+    assert!(
+        handoff
+            .places
+            .iter()
+            .any(|place| place.gross_produced.iter().any(|n| *n > 0))
+    );
+    assert!(
+        pops.iter()
+            .any(|pop| pop.cold_state.cover_pm != 0 || pop.consumption.comfort_milli != 0)
+    );
+    assert_eq!(built.scenario.locations.len(), 4);
+    assert_eq!(built.simulation.state().economy.places.len(), 4);
+    assert!(built.scenario.network.as_ref().unwrap().stretches.len() >= 6);
+    assert!(
+        handoff
+            .places
+            .iter()
+            .any(|place| place.export_surplus.iter().any(|n| *n > 0))
+    );
+    assert!(built.simulation.state().economy.places.iter().any(|place| {
+        place
+            .buildings
+            .iter()
+            .any(|building| building.kind == "monastery")
+    }));
+    assert!(built.simulation.state().economy.places.iter().any(|place| {
+        place
+            .buildings
+            .iter()
+            .any(|building| building.kind == "demesne")
+    }));
+    let rules = ck_economy::Rules::load(root.join("game/economy.toml")).unwrap();
+    assert!(!rules.goods.is_empty());
+    for other in [&loaded, &opening_miss, &people_miss, &fallback] {
+        assert_eq!(other.opening_handoff.as_ref(), Some(handoff));
+        assert_eq!(
+            built.simulation.state().to_bytes().unwrap(),
+            other.simulation.state().to_bytes().unwrap()
+        );
+        for (left, right) in built
+            .simulation
+            .state()
+            .economy
+            .places
+            .iter()
+            .zip(&other.simulation.state().economy.places)
+        {
+            assert_eq!(left.prices_milli, right.prices_milli);
+            assert_eq!(
+                left.month_opening_prices_milli,
+                right.month_opening_prices_milli
+            );
+            assert_eq!(left.price_drift_carries, right.price_drift_carries);
+        }
+    }
+    let mut saved = reload_opening_save(&config, &built);
+    assert!(
+        saved.simulation.state().to_bytes().unwrap()
+            == built.simulation.state().to_bytes().unwrap()
+    );
+    for (left, right) in built
+        .simulation
+        .state()
+        .economy
+        .places
+        .iter()
+        .zip(&saved.simulation.state().economy.places)
+    {
+        assert_eq!(left.prices_milli, right.prices_milli);
+        assert_eq!(
+            left.month_opening_prices_milli,
+            right.month_opening_prices_milli
+        );
+        assert_eq!(left.price_drift_carries, right.price_drift_carries);
+    }
+    let (_, _, starts) =
+        crate::game::economy::starting_economy_inputs(root, &config.scenario, &built.scenario)
+            .unwrap()
+            .unwrap();
+    let people_record = |starts: &[ck_economy::StartLocation]| {
+        crate::game::prepared::people_record(
+            &built.identity,
+            root,
+            built.scenario.start_seed,
+            built.simulation.date().unwrap(),
+            &built.simulation.state().economy,
+            Some(starts),
+        )
+        .unwrap()
+    };
+    let mut other_land = starts.clone();
+    let fertility = other_land[0].land.fertility_pm.values_mut().next().unwrap();
+    *fertility += 1;
+    assert_eq!(people_record(&starts), people_record(&starts.clone()));
+    assert_only_record_field_changes(
+        &people_record(&starts),
+        &people_record(&other_land),
+        "land=",
+    );
+    let hours = std::collections::BTreeMap::from([(starts[0].id.clone(), 100)]);
+    let record = |hours: &std::collections::BTreeMap<String, u64>| {
+        crate::game::prepared::opening_record(
+            &built.identity,
+            built.scenario.start_seed,
+            Some(&rules),
+            built.simulation.state(),
+            &built.storage.path,
+            Some(handoff),
+            hours,
+        )
+        .unwrap()
+    };
+    assert_eq!(record(&hours), record(&hours.clone()));
+    let mut other_hours = hours.clone();
+    *other_hours.values_mut().next().unwrap() += 1;
+    assert_only_record_field_changes(
+        &record(&hours),
+        &record(&other_hours),
+        "first day degree hours=",
+    );
+    // The handoff occupies the digest and canonical bytes at the end of the people part.
+    let bytes = fs::read(&people).unwrap();
+    let handoff_bytes = handoff.to_bytes().unwrap();
+    let mut corrupt = bytes.clone();
+    *corrupt.last_mut().unwrap() ^= 1;
+    for broken in [
+        corrupt,
+        bytes[..bytes.len() - handoff_bytes.len() - 32].to_vec(),
+    ] {
+        fs::write(&people, broken).unwrap();
+        let (recovered, log) = start(&config);
+        assert!(
+            log.iter()
+                .any(|(_, line)| line.starts_with("prepared people: built again"))
+        );
+        assert_eq!(recovered.opening_handoff.as_ref(), Some(handoff));
+        assert_eq!(recovered.simulation.state(), built.simulation.state());
+    }
     for name in ["ARCH", "LOGS"] {
         let expected = fs::read(built.storage.path.join(name)).unwrap();
         assert_eq!(expected, fs::read(loaded.storage.path.join(name)).unwrap());
@@ -214,6 +840,14 @@ fn shipped_prepared_parts_match_generated_fallback_and_rebuild_changed_inputs() 
         assert!(built.simulation.step().unwrap().is_empty());
         assert!(loaded.simulation.step().unwrap().is_empty());
         assert!(fallback.simulation.step().unwrap().is_empty());
+        assert!(opening_miss.simulation.step().unwrap().is_empty());
+        assert!(people_miss.simulation.step().unwrap().is_empty());
+        assert!(saved.simulation.step().unwrap().is_empty());
+        assert_eq!(built.simulation.state(), saved.simulation.state());
+        assert_eq!(built.simulation.state(), loaded.simulation.state());
+        assert_eq!(built.simulation.state(), fallback.simulation.state());
+        assert_eq!(built.simulation.state(), opening_miss.simulation.state());
+        assert_eq!(built.simulation.state(), people_miss.simulation.state());
     }
     assert_eq!(
         built.simulation.digest().unwrap(),
@@ -223,23 +857,94 @@ fn shipped_prepared_parts_match_generated_fallback_and_rebuild_changed_inputs() 
         built.simulation.digest().unwrap(),
         fallback.simulation.digest().unwrap()
     );
-    let rules = source.root().join("game/economy.toml");
-    let text = fs::read_to_string(&rules).unwrap();
+    let rules_path = root.join("game/economy.toml");
+    let text = fs::read_to_string(&rules_path).unwrap();
     let changed = text.replacen(
         "limit_hours = { peasant = 48,",
         "limit_hours = { peasant = 49,",
         1,
     );
     assert_ne!(text, changed);
-    fs::write(rules, changed).unwrap();
+    fs::write(rules_path, changed).unwrap();
     let (trade_game, log) = start(&config);
-    assert!(log.iter().any(|(_, line)| line == "prepared people: used"));
+    assert!(
+        log.iter()
+            .any(|(_, line)| line
+                .starts_with("prepared people: built again (opening rules changed)"))
+    );
     assert!(
         log.iter()
             .any(|(_, line)| line.starts_with("prepared opening: built again (rules changed)"))
     );
+    let text = fs::read_to_string(root.join("game/economy.toml")).unwrap();
+    let changed = text.replacen("linen=30, hemp=30", "linen=30, hemp=60", 1);
+    assert_ne!(text, changed);
+    fs::write(root.join("game/economy.toml"), changed).unwrap();
+    let (hemp_game, hemp_log) = start(&config);
+    assert!(
+        hemp_log
+            .iter()
+            .any(|(_, line)| line.starts_with("prepared people: built again"))
+    );
+    let (fresh_hemp, _) = start(&fallback_config);
+    assert_eq!(hemp_game.opening_handoff, fresh_hemp.opening_handoff);
+    let hemp = rules
+        .goods
+        .iter()
+        .position(|good| good.id == "hemp")
+        .unwrap();
+    let old = trade_game.opening_handoff.as_ref().unwrap();
+    let new = hemp_game.opening_handoff.as_ref().unwrap();
+    let mut matched = false;
+    for ((old_place, new_place), (old_state, new_state)) in old.places.iter().zip(&new.places).zip(
+        trade_game
+            .simulation
+            .state()
+            .economy
+            .places
+            .iter()
+            .zip(&hemp_game.simulation.state().economy.places),
+    ) {
+        let before = old_place.gross_produced[hemp];
+        let after = new_place.gross_produced[hemp];
+        let shape = |place: &ck_economy::PlaceState| {
+            place
+                .buildings
+                .iter()
+                .map(|building| (building.kind.clone(), building.method_levels.clone()))
+                .collect::<Vec<_>>()
+        };
+        if before > 0 && shape(old_state) == shape(new_state) {
+            let k = old_state
+                .buildings
+                .iter()
+                .map(|building| {
+                    rules
+                        .buildings
+                        .iter()
+                        .find(|def| def.id == building.kind)
+                        .unwrap()
+                        .methods
+                        .iter()
+                        .zip(&building.method_levels)
+                        .filter(|(method, levels)| {
+                            **levels > 0 && method.annual_output.contains_key("hemp")
+                        })
+                        .count() as u64
+                })
+                .sum::<u64>();
+            assert!(
+                after >= 2 * before && after <= 2 * before + k,
+                "{}: {before} -> {after}",
+                old_place.place_id
+            );
+            matched = true;
+            break;
+        }
+    }
+    assert!(matched);
     // This changes the generated economy without changing either character registry or the scenario.
-    let economy_rules = source.root().join("game/economy.toml");
+    let economy_rules = root.join("game/economy.toml");
     let text = fs::read_to_string(&economy_rules).unwrap();
     let changed = text.replacen(
         "herds={ cattle={maximum=25},",
@@ -260,7 +965,7 @@ fn shipped_prepared_parts_match_generated_fallback_and_rebuild_changed_inputs() 
         log.iter()
             .any(|(_, line)| line.starts_with("prepared opening: built again"))
     );
-    let lifecycle = source.root().join("game/lifecycle/life-cycle.toml");
+    let lifecycle = root.join("game/lifecycle/life-cycle.toml");
     let text = fs::read_to_string(&lifecycle).unwrap();
     let changed = text.replacen("certain_at = 105", "certain_at = 104", 1);
     assert_ne!(text, changed);
@@ -273,7 +978,7 @@ fn shipped_prepared_parts_match_generated_fallback_and_rebuild_changed_inputs() 
         log.iter()
             .any(|(_, line)| line.starts_with("prepared opening: built again"))
     );
-    let economy_rules = source.root().join("game/economy.toml");
+    let economy_rules = root.join("game/economy.toml");
     let text = fs::read_to_string(&economy_rules).unwrap();
     let changed = text.replacen(
         "religions = [\"christianity\", \"irish_paganism\"",
@@ -317,9 +1022,10 @@ fn opening_built_from_snapshot_is_not_reused_after_a_trade_rule_edit() {
     let source = crate::game::prepared::Snapshot::new(&assets(), &dir.0).unwrap();
     let rules = source.root().join("game/economy.toml");
     let text = fs::read_to_string(&rules).unwrap();
-    let enabled = text.replacen("looks = false", "looks = true", 1);
-    assert_ne!(enabled, text);
-    fs::write(&rules, enabled).unwrap();
+    assert!(
+        text.contains("looks = true"),
+        "shipped trade looks are enabled"
+    );
     let before_edit = crate::game::prepared::Snapshot::new(source.root(), &dir.0).unwrap();
     let text = fs::read_to_string(&rules).unwrap();
     let edited = text.replacen(
@@ -361,7 +1067,8 @@ fn opening_built_from_snapshot_is_not_reused_after_a_trade_rule_edit() {
     assert!(
         new_log
             .iter()
-            .any(|(_, line)| line == "prepared people: used")
+            .any(|(_, line)| line
+                .starts_with("prepared people: built again (opening rules changed)"))
     );
     assert!(
         new_log
@@ -460,7 +1167,7 @@ fn the_year_witness_day_gives_the_economy_the_games_day_gives() {
     let tables = DayTables::build(&scenario, Some(&rules)).unwrap();
     let weather = WeatherData::load(&assets, &scenario).unwrap();
     while prepared.simulation.date().unwrap().hour != 12 {
-        prepared.simulation.step().unwrap();
+        crate::testing::assert_step_succeeds(&mut prepared.simulation);
     }
     let date = prepared.simulation.date().unwrap();
     let mut witness = prepared.simulation.state().economy.clone();
@@ -695,10 +1402,49 @@ fn app_long_a_year_of_the_shipped_game_with_seeded_herds_and_levels_that_switch(
 }
 
 #[test]
+fn shipped_opening_places_no_material_extraction_levels() {
+    let (_, economy, _) = super::shipped_structural_fixture();
+    let rules = ck_economy::Rules::load(assets().join("game/economy.toml")).unwrap();
+    let methods = [
+        "clay_digging",
+        "stone_gathering",
+        "quarrying",
+        "limestone_quarrying",
+        "bog_ore_digging",
+    ];
+    for id in methods {
+        assert!(
+            rules
+                .buildings
+                .iter()
+                .flat_map(|building| &building.methods)
+                .any(|method| method.id == id)
+        );
+    }
+    for place in &economy.places {
+        for building in &place.buildings {
+            let definition = rules
+                .buildings
+                .iter()
+                .find(|item| item.id == building.kind)
+                .unwrap();
+            for record in &building.level_records {
+                let method = &definition.methods[record.method as usize];
+                assert!(
+                    !methods.contains(&method.id.as_str()),
+                    "{} {} placed {}",
+                    place.id,
+                    building.kind,
+                    method.id
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn shipped_sheep_buildings_place_shearers_or_report_the_shortfall() {
-    let directory = assets().join("scenarios/ireland-768");
-    let scenario = ck_map::load_scenario(&directory).unwrap();
-    let (economy, report) = starting_economy(&assets(), &directory, &scenario).unwrap();
+    let (_, economy, report) = super::shipped_structural_fixture();
     let rules = ck_economy::Rules::load(assets().join("game/economy.toml")).unwrap();
     let sheep = rules
         .herd_species
@@ -771,11 +1517,10 @@ fn shipped_sheep_buildings_place_shearers_or_report_the_shortfall() {
 }
 
 #[test]
-fn shipped_opening_places_authored_storage_with_empty_stock_and_keepers() {
+fn shipped_opening_places_authored_storage_with_keepers() {
     let directory = assets().join("scenarios/ireland-768");
-    let scenario = ck_map::load_scenario(&directory).unwrap();
     let starts = ck_economy::ScenarioEconomy::load(directory.join("economy.toml")).unwrap();
-    let (economy, _) = starting_economy(&assets(), &directory, &scenario).unwrap();
+    let (_, economy, _) = super::shipped_structural_fixture();
     let mut rows = 0;
     let mut staffed = 0;
     for place in &economy.places {
@@ -791,19 +1536,25 @@ fn shipped_opening_places_authored_storage_with_empty_stock_and_keepers() {
         assert_eq!(placed.len(), authored.len(), "{}", place.id);
         for (building, row) in placed.iter().zip(authored) {
             let identity = building.storage.as_ref().unwrap();
+            let expected_form = if row.kind == "barn" {
+                ck_economy::BuildingForm::WattleClay
+            } else {
+                ck_economy::BuildingForm::Timber
+            };
+            assert_eq!(building.form, expected_form, "{}", place.id);
             assert_eq!(
                 (
                     &building.kind,
                     building.levels,
                     &identity.owner_type,
-                    &identity.method
+                    building.form
                 ),
-                (&row.kind, row.levels, &row.owner_type, &row.method),
-                "{}",
-                place.id
-            );
-            assert!(
-                building.stock.iter().all(|amount| *amount == 0),
+                (
+                    &row.kind,
+                    row.levels,
+                    &row.owner_type,
+                    ck_economy::BuildingForm::from_storage_method(&row.method).unwrap()
+                ),
                 "{}",
                 place.id
             );
@@ -821,9 +1572,7 @@ fn shipped_opening_places_authored_storage_with_empty_stock_and_keepers() {
 
 #[test]
 fn shipped_start_keeps_a_mature_record_for_every_level_and_they_add_up() {
-    let directory = assets().join("scenarios/ireland-768");
-    let scenario = ck_map::load_scenario(&directory).unwrap();
-    let (economy, _) = starting_economy(&assets(), &directory, &scenario).unwrap();
+    let (_, economy, _) = super::shipped_structural_fixture();
     let rules = ck_economy::Rules::load(assets().join("game/economy.toml")).unwrap();
     let mut records = 0;
     for building in economy.places.iter().flat_map(|place| &place.buildings) {
@@ -859,9 +1608,7 @@ fn shipped_start_keeps_a_mature_record_for_every_level_and_they_add_up() {
 
 #[test]
 fn shipped_start_assigns_fuel_methods_and_all_farm_levels() {
-    let directory = assets().join("scenarios/ireland-768");
-    let scenario = ck_map::load_scenario(&directory).unwrap();
-    let (economy, _) = starting_economy(&assets(), &directory, &scenario).unwrap();
+    let (_, economy, _) = super::shipped_structural_fixture();
     let mut fuel_levels = 0;
     for place in &economy.places {
         for building in &place.buildings {
@@ -877,8 +1624,7 @@ fn shipped_start_assigns_fuel_methods_and_all_farm_levels() {
 #[test]
 fn the_shipped_figures_join_the_scenarios_places_and_pops_before_any_generation() {
     let directory = assets().join("scenarios/ireland-768");
-    let scenario = ck_map::load_scenario(&directory).unwrap();
-    let (economy, _) = starting_economy(&assets(), &directory, &scenario).unwrap();
+    let (_, economy, _) = super::shipped_structural_fixture();
     let data = ck_characters::figures::FigureData::parse(
         &fs::read_to_string(directory.join("ireland-768.toml")).unwrap(),
         &fs::read_to_string(directory.join("ireland-768-load.toml")).unwrap(),
@@ -947,7 +1693,7 @@ fn a_new_game_of_the_768_scenario_starts_with_its_real_figures_and_families() {
         scenario.start_seed,
     )
     .unwrap();
-    let (_dir, prepared, log) = shipped(7);
+    let (_dir, prepared, log) = shipped_fresh(7);
     let state = prepared.simulation.state();
     let storage = prepared.storage.path.clone();
     let archive = Archive::open(storage.join("ARCH")).unwrap();
@@ -1455,9 +2201,9 @@ fn two_new_games_on_one_seed_are_the_same_and_another_seed_differs_and_the_start
         bytes.extend(fs::read(prepared.storage.path.join("LOGS")).unwrap());
         ck_sim::fnv1a(&bytes)
     };
-    let (_a_dir, a, a_log) = shipped(21);
-    let (_b_dir, b, b_log) = shipped(21);
-    let (_c_dir, c, _) = shipped(22);
+    let (_a_dir, a, a_log) = shipped_fresh(21);
+    let (_b_dir, b, b_log) = shipped_fresh(21);
+    let (_c_dir, c, _) = shipped_fresh(22);
     assert_opening_conditions(&a);
     assert_eq!(
         digest(&a),
@@ -1579,6 +2325,110 @@ fn assets_with_scenario(dir: &Dir, name: &str) -> PathBuf {
     root.join("scenarios").join(name)
 }
 
+/// Keep entire source TOML tables, including their authored values. The shipped files put
+/// every table on its own line and the table headers never occur inside multiline strings.
+fn source_tables(source: &str) -> Vec<&str> {
+    let mut starts = vec![0];
+    starts.extend(source.match_indices("\n[").map(|(index, _)| index + 1));
+    starts.push(source.len());
+    starts
+        .windows(2)
+        .map(|pair| &source[pair[0]..pair[1]])
+        .collect()
+}
+
+/// CK-588 B/C: a private four-place excerpt of the shipped scenario, retaining the actual
+/// map, authored production, the Knowth noble house, monasteries and six connected road stretches.
+/// The surveyed water data remains on the same map; only landings on the retained nodes are used.
+pub(crate) fn small_opening_scenario(dir: &Dir) -> PathBuf {
+    const PLACES: [&str; 4] = ["dunleer", "knowth", "monasterboice", "slane"];
+    const NODES: [u64; 7] = [46, 92, 104, 129, 215, 218, 222];
+    const STRETCHES: [u64; 6] = [54, 55, 56, 133, 166, 176];
+    let scenario = assets_with_scenario(dir, "opening-stocks-small");
+    let path = scenario.join("scenario.toml");
+    let text = fs::read_to_string(&path).unwrap();
+    fs::write(path, text.replace("ireland_768", "opening_stocks_small")).unwrap();
+    let path = scenario.join("locations.toml");
+    let source = fs::read_to_string(&path).unwrap();
+    let locations: String = source_tables(&source)
+        .into_iter()
+        .filter(|table| {
+            !table.starts_with("[[location]]")
+                || PLACES
+                    .iter()
+                    .any(|id| table.lines().any(|line| line == format!("id = \"{id}\"")))
+        })
+        .collect();
+    fs::write(path, locations).unwrap();
+    let path = scenario.join("economy.toml");
+    let source = fs::read_to_string(&path).unwrap();
+    let economy: String = source_tables(&source)
+        .into_iter()
+        .filter(|table| {
+            let heading = table.lines().next().unwrap_or_default();
+            if heading.starts_with("[places.") || heading.starts_with("[nobles.") {
+                PLACES.iter().any(|id| {
+                    heading == format!("[places.{id}]") || heading == format!("[nobles.{id}]")
+                })
+            } else if heading == "[[opening_contracts]]" {
+                PLACES.iter().any(|id| {
+                    table
+                        .lines()
+                        .any(|line| line == format!("place = \"{id}\""))
+                })
+            } else {
+                true
+            }
+        })
+        .collect();
+    // All the original special stone/horse seats lie outside the excerpt.
+    let economy = economy
+        .lines()
+        .map(|line| {
+            if line.starts_with("stone_built =") {
+                "stone_built = []"
+            } else if line.starts_with("horses_always =") {
+                "horses_always = []"
+            } else {
+                line
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(path, economy).unwrap();
+    let path = scenario.join("roads.toml");
+    let source = fs::read_to_string(&path).unwrap();
+    let member = |table: &str, field: &str, ids: &[u64]| {
+        let value = table
+            .lines()
+            .find_map(|line| line.strip_prefix(field))
+            .unwrap();
+        ids.contains(&value.parse::<u64>().unwrap())
+    };
+    let roads: String = source_tables(&source)
+        .into_iter()
+        .filter(|table| match table.lines().next().unwrap_or_default() {
+            "[[node]]" => member(table, "id = ", &NODES),
+            "[[stretch]]" => member(table, "id = ", &STRETCHES),
+            "[[landing]]" => {
+                member(table, "node = ", &NODES)
+                    && (!table.lines().any(|line| line.starts_with("crossing = "))
+                        || member(table, "crossing = ", &STRETCHES))
+            }
+            "[[link]]" => ["path-dunleer", "path-knowth", "path-monasterboice"]
+                .iter()
+                .any(|id| table.lines().any(|line| line == format!("id = \"{id}\""))),
+            "[[join]]" | "[[road]]" | "[[access]]" | "[[mark]]" | "[[strait]]" => false,
+            _ => true,
+        })
+        .collect();
+    fs::write(path, roads).unwrap();
+    for name in ["ireland-768.toml", "ireland-768-load.toml", "houses.toml"] {
+        fs::remove_file(scenario.join(name)).unwrap();
+    }
+    scenario
+}
+
 /// The shipped scenario copied under `dir` with its start moved to `day` of October 768, midnight (CK-514: a test that needs a later day of
 /// the start steps hours from there, not from the 9th).
 fn scenario_starting_on(dir: &Dir, day: u8) -> PathBuf {
@@ -1690,14 +2540,10 @@ fn the_safety_net_report_reconciles_each_pop_with_its_head_moves_and_the_rest_of
  {
     let directory = assets().join("scenarios/ireland-768");
     let scenario = ck_map::load_scenario(&directory).unwrap();
-    let (before, _) = super::super::economy::starting_economy_seeded(
-        &assets(),
-        &directory,
-        &scenario,
-        scenario.start_seed,
-    )
-    .unwrap();
-    let rules = ck_economy::Rules::load(assets().join("game/economy.toml")).unwrap();
+    let (rules, scenario_data, starts) =
+        super::super::economy::starting_economy_inputs(&assets(), &directory, &scenario)
+            .unwrap()
+            .unwrap();
     let data = ck_characters::figures::FigureData::parse(
         &fs::read_to_string(directory.join("ireland-768.toml")).unwrap(),
         &fs::read_to_string(directory.join("ireland-768-load.toml")).unwrap(),
@@ -1709,6 +2555,19 @@ fn the_safety_net_report_reconciles_each_pop_with_its_head_moves_and_the_rest_of
         day: 9,
         hour: 0,
     })
+    .unwrap();
+    let weather = crate::game::setup::WeatherData::load(&assets(), &scenario).unwrap();
+    let climate = weather
+        .normal_fuel_climate(start.date().unwrap(), rules.fuel_heat_base_tenths)
+        .unwrap();
+    let (before, _) = ck_economy::build_structural_state(
+        &rules,
+        &scenario_data,
+        &starts,
+        start.date().unwrap(),
+        scenario.start_seed,
+        &climate,
+    )
     .unwrap();
     // The start run by hand, so that the ledger that makes the head moves can be asked what it did.
     let scratch = Dir::new();
@@ -1744,7 +2603,7 @@ fn the_safety_net_report_reconciles_each_pop_with_its_head_moves_and_the_rest_of
     );
     assert!(!raised.is_empty() && !moved.is_empty());
     // The log of a new game using the scenario start seed names exactly these pops with exactly these increments.
-    let (_dir, prepared, log) = shipped(7);
+    let (_dir, prepared, log) = shipped_fresh(7);
     let mut logged = std::collections::BTreeMap::new();
     for (_, line) in &log {
         if let Some(rest) = line.strip_prefix("characters start: pop ") {
@@ -1779,6 +2638,27 @@ fn the_safety_net_report_reconciles_each_pop_with_its_head_moves_and_the_rest_of
         },
     )
     .unwrap();
+    let after_character_reconciliation = economy.clone();
+    // The safety net comparison precedes the replay. Sample the structural reference at
+    // the same boundary using the reconciled head counts, which are checked independently below.
+    let mut sampled_before = before.clone();
+    for (old_place, reconciled_place) in sampled_before
+        .places
+        .iter_mut()
+        .zip(&after_character_reconciliation.places)
+    {
+        for (old, reconciled) in old_place.pops.iter_mut().zip(&reconciled_place.pops) {
+            old.workers = reconciled.workers;
+            old.dependents = reconciled.dependents;
+        }
+    }
+    ck_economy::security::sample_world(
+        &rules,
+        &mut sampled_before,
+        (768, 10),
+        &std::collections::BTreeMap::new(),
+    )
+    .unwrap();
     crate::game::setup::seed_disease_opening(
         &rules,
         &scenario,
@@ -1788,23 +2668,21 @@ fn the_safety_net_report_reconciles_each_pop_with_its_head_moves_and_the_rest_of
         start,
     )
     .unwrap();
+    ck_economy::complete_stage_a(
+        &rules,
+        &scenario_data,
+        &starts,
+        start.date().unwrap(),
+        &mut economy,
+    )
+    .unwrap();
     let weather = crate::game::setup::WeatherData::load(&assets(), &scenario).unwrap();
     let degree_hours =
         crate::game::setup::degree_hours_for(Some(&weather), &rules, start.date().unwrap())
             .unwrap();
-    ck_economy::initialize_cold_coverage(&rules, &mut economy, &degree_hours).unwrap();
+    ck_economy::finalize_opening_cold(&rules, &mut economy, Some(&degree_hours)).unwrap();
     ck_economy::place_hour::opening(&rules, &mut economy, start.date().unwrap().hour).unwrap();
-    let land = super::super::economy::land_counts(&scenario, &rules.terrain_order).unwrap();
-    let land_by_place: std::collections::BTreeMap<_, _> = scenario
-        .locations
-        .iter()
-        .zip(land)
-        .map(|(location, land)| (location.id.as_str(), land))
-        .collect();
-    for place in &mut economy.places {
-        ck_economy::seed_opening_pop_fuel(&rules, place, &land_by_place[place.id.as_str()])
-            .unwrap();
-    }
+    ck_economy::initialize_supper(&rules, &mut economy, start.hours()).unwrap();
     economy.waters.seed = 7;
     assert_eq!(
         prepared.simulation.state().economy,
@@ -1812,8 +2690,17 @@ fn the_safety_net_report_reconciles_each_pop_with_its_head_moves_and_the_rest_of
         "the game's start is the one run by hand"
     );
     // Reconcile every pop: heads at the end are the heads at the start, plus what the net added, plus the heads that moved in, less those out.
-    for (place_after, place_before) in economy.places.iter().zip(&before.places) {
+    for (place_after, place_before) in after_character_reconciliation
+        .places
+        .iter()
+        .zip(&before.places)
+    {
         assert_eq!(place_after.id, place_before.id);
+        let sampled = sampled_before
+            .places
+            .iter()
+            .find(|place| place.id == place_before.id)
+            .unwrap();
         for (slot, (after, was)) in place_after.pops.iter().zip(&place_before.pops).enumerate() {
             let prior = &before_stage_reconciliation
                 .places
@@ -1860,23 +2747,16 @@ fn the_safety_net_report_reconciles_each_pop_with_its_head_moves_and_the_rest_of
             );
             // A pop nothing touched is exactly as it opened.
             if added == 0 && stage_added == 0 && moved_in == 0 && moved_out == 0 {
-                let mut expected = was.clone();
+                let mut expected = sampled.pops[slot].clone();
+                expected.workers = was.workers;
+                expected.dependents = was.dependents;
                 expected.cells = after.cells.clone();
-                expected.disease_state = after.disease_state.clone();
-                expected.condition_states = after.condition_states.clone();
-                expected.cold_state = after.cold_state.clone();
-                ck_economy::place_death_plan::opening_pop(
-                    &rules,
-                    &mut expected,
-                    start.date().unwrap().hour,
-                )
-                .unwrap();
                 if stage_staff_changed {
                     expected.employment = after.employment.clone();
                 }
                 assert_eq!(
                     after, &expected,
-                    "{}/{} was not touched apart from its cell split and disease seeding",
+                    "{}/{} was not touched by character reconciliation apart from its cell split",
                     pop.place, pop.slot
                 );
             }
@@ -1898,7 +2778,24 @@ fn the_safety_net_report_reconciles_each_pop_with_its_head_moves_and_the_rest_of
                         .buildings,
                 )
                 .any(|(after, before)| after.employment != before.employment);
-        let (mut after, mut was) = (place_after.clone(), place_before.clone());
+        let final_people: u64 = place_after
+            .pops
+            .iter()
+            .map(|pop| pop.workers + pop.dependents)
+            .sum();
+        assert_eq!(
+            economy
+                .places
+                .iter()
+                .find(|place| place.id == place_after.id)
+                .unwrap()
+                .security
+                .snapshot_people,
+            Some(final_people),
+            "{} opening security snapshot must match finalized headcount",
+            place_after.id
+        );
+        let (mut after, mut was) = (place_after.clone(), sampled.clone());
         (after.pops, was.pops) = (Vec::new(), Vec::new());
         if touched {
             for building in after.buildings.iter_mut().chain(was.buildings.iter_mut()) {
@@ -2261,15 +3158,10 @@ fn a_save_made_with_a_fixture_loads_without_it_and_restores_log_choices() {
 }
 #[test]
 fn opening_population_can_advance_anonymous_ageing_without_moving_named_people() {
-    let (_dir, prepared, _) = shipped(42);
-    let state = prepared.simulation.state();
-    let census = state
-        .characters
-        .population_census(prepared.simulation.time())
-        .unwrap();
+    let (state, when) = opening_for_population_tests();
+    let census = state.characters.population_census(when).unwrap();
     let rules = ck_economy::Rules::load(assets().join("game/economy.toml")).unwrap();
-    for original in &state.economy.places {
-        let mut place = original.clone();
+    for mut place in state.economy.places {
         let named = (0..place.pops.len())
             .map(|slot| {
                 let key = PopLocator {
@@ -2290,15 +3182,10 @@ fn opening_population_can_advance_anonymous_ageing_without_moving_named_people()
 }
 #[test]
 fn opening_population_can_plan_deliveries_from_named_and_anonymous_census() {
-    let (_dir, prepared, _) = shipped(42);
-    let state = prepared.simulation.state();
-    let census = state
-        .characters
-        .population_census(prepared.simulation.time())
-        .unwrap();
+    let (state, when) = opening_for_population_tests();
+    let census = state.characters.population_census(when).unwrap();
     let rules = ck_economy::Rules::load(assets().join("game/economy.toml")).unwrap();
-    for original in &state.economy.places {
-        let mut place = original.clone();
+    for mut place in state.economy.places {
         let named = (0..place.pops.len())
             .map(|slot| {
                 let key = PopLocator {
@@ -2314,12 +3201,10 @@ fn opening_population_can_plan_deliveries_from_named_and_anonymous_census() {
 }
 #[test]
 fn opening_population_runs_joint_noon_demography() {
-    let (_dir, prepared, _) = shipped(42);
-    let state = prepared.simulation.state();
-    let when = prepared.simulation.time();
+    let (state, when) = opening_for_population_tests();
     let census = state.characters.population_census(when).unwrap();
     let rules = ck_economy::Rules::load(assets().join("game/economy.toml")).unwrap();
-    let mut economy = state.economy.clone();
+    let mut economy = state.economy;
     clear_opening_death_plans(&mut economy);
     let named: std::collections::BTreeMap<_, _> = economy
         .places
@@ -2383,12 +3268,11 @@ fn opening_population_runs_joint_noon_demography() {
 
 #[test]
 fn opening_population_runs_anonymous_hour_in_work_delivery_cold_order() {
-    let (_dir, prepared, _) = shipped(42);
-    let state = prepared.simulation.state();
-    let when = ck_sim::GameTime::from_hours(prepared.simulation.time().hours() + 6);
+    let (state, start) = opening_for_population_tests();
+    let when = ck_sim::GameTime::from_hours(start.hours() + 6);
     let census = state.characters.population_census(when).unwrap();
     let rules = ck_economy::Rules::load(assets().join("game/economy.toml")).unwrap();
-    let mut economy = state.economy.clone();
+    let mut economy = state.economy;
     let named: std::collections::BTreeMap<_, _> = economy
         .places
         .iter()
@@ -2433,7 +3317,7 @@ fn opening_population_runs_anonymous_hour_in_work_delivery_cold_order() {
             .places
             .iter()
             .flat_map(|p| &p.pops)
-            .any(|p| p.cold_state.cold_day > num_rational::BigRational::from_integer(0.into()))
+            .any(|p| p.cold_state.cold_day > ck_sim::exact_ratio::ExactRatio::ZERO)
     );
     for place in &economy.places {
         for (pop, census) in place.pops.iter().zip(&named[&place.id]) {
@@ -2444,12 +3328,10 @@ fn opening_population_runs_anonymous_hour_in_work_delivery_cold_order() {
 
 #[test]
 fn opening_place_runs_monthly_sex_aware_hiring_without_losing_people() {
-    let (_dir, prepared, _) = shipped(42);
-    let state = prepared.simulation.state();
-    let when = prepared.simulation.time();
+    let (state, when) = opening_for_population_tests();
     let census = state.characters.population_census(when).unwrap();
     let rules = ck_economy::Rules::load(assets().join("game/economy.toml")).unwrap();
-    let mut economy = state.economy.clone();
+    let mut economy = state.economy;
     let index = economy
         .places
         .iter()
@@ -2501,14 +3383,10 @@ fn opening_place_runs_monthly_sex_aware_hiring_without_losing_people() {
 
 #[test]
 fn opening_world_runs_monthly_sex_aware_hiring_without_losing_people() {
-    let (_dir, prepared, _) = shipped(42);
-    let state = prepared.simulation.state();
-    let census = state
-        .characters
-        .population_census(prepared.simulation.time())
-        .unwrap();
+    let (state, when) = opening_for_population_tests();
+    let census = state.characters.population_census(when).unwrap();
     let rules = ck_economy::Rules::load(assets().join("game/economy.toml")).unwrap();
-    let mut economy = state.economy.clone();
+    let mut economy = state.economy;
     let named = economy
         .places
         .iter()
@@ -2560,9 +3438,7 @@ fn opening_world_runs_monthly_sex_aware_hiring_without_losing_people() {
     reason = "Exercise exact and bounded odds against the same shipped snapshot."
 )]
 fn named_hourly_odds_use_exact_age_and_the_characters_genetic_condition() {
-    let (_dir, prepared, _) = shipped(42);
-    let state = prepared.simulation.state();
-    let when = prepared.simulation.time();
+    let (state, when) = opening_for_population_tests();
     let rules = ck_economy::Rules::load(assets().join("game/economy.toml")).unwrap();
     let census = state.characters.population_census(when).unwrap();
     let economy = &state.economy;
@@ -2666,9 +3542,9 @@ fn named_hourly_odds_use_exact_age_and_the_characters_genetic_condition() {
                     &mut fast_cache,
                 ) {
                     fast_rejections += 1;
-                    let total: num_rational::BigRational =
+                    let total: ck_sim::exact_ratio::ExactRatio =
                         odds(&sample).into_iter().map(|(_, chance)| chance).sum();
-                    assert!(total < num_rational::BigRational::new(1.into(), 8.into()));
+                    assert!(total < ck_sim::exact_ratio::ExactRatio::from_signed(1, 8));
                     let hit =
                         ck_characters::character_stream(seed, sample.id, "hourly.death", when)
                             .draw();
@@ -2779,6 +3655,11 @@ fn shipped_first_of_month_runs_live_hiring_before_noon_plans() {
         hour: 0,
     })
     .unwrap();
+    // Only the named age crossings have been replayed, so this is a synthetic
+    // opening at the payday clock rather than a save after 23 real suppers.
+    state.economy.supper = ck_economy::SupperState::default();
+    let rules = ck_economy::Rules::load(assets().join("game/economy.toml")).unwrap();
+    ck_economy::initialize_supper(&rules, &mut state.economy, start.hours()).unwrap();
     let scheduler = super::super::setup::scheduler_for_demography_test(&prepared);
     let mut game =
         ck_sim::Simulation::<GameState, GameCommand>::new(start, 42, state, scheduler, apply);
@@ -2801,9 +3682,7 @@ fn shipped_first_of_month_runs_live_hiring_before_noon_plans() {
     reason = "The shipped fixture checks ordinary noon, month start, rollback and hour 12."
 )]
 fn opening_world_runs_joint_noon_after_consumption() {
-    let (_dir, prepared, _) = shipped(42);
-    let state = prepared.simulation.state();
-    let start = prepared.simulation.time();
+    let (state, start) = opening_for_population_tests();
     let census = state.characters.population_census(start).unwrap();
     let rules = ck_economy::Rules::load(assets().join("game/economy.toml")).unwrap();
     let mut economy = state.economy.clone();
@@ -2876,7 +3755,7 @@ fn opening_world_runs_joint_noon_after_consumption() {
             );
         }
     }
-    let mut first_of_month = state.economy.clone();
+    let mut first_of_month = state.economy;
     clear_opening_death_plans(&mut first_of_month);
     let before = first_of_month
         .places
@@ -2929,8 +3808,11 @@ fn opening_world_runs_joint_noon_after_consumption() {
 #[test]
 fn ck467_accepted_seed_768_reference() {
     // CK-514: the opening's reference (day 0) and the reference one simulated day on (24 steps), the archive and the logs as the game writes
-    // them and the economy's digest. CK-495 adds goods and the wright's workshop; CK-517 adds saved food-outflow history.
-    let (_dir, mut game, _) = shipped(768);
+    // them and the economy's digest. CK-495 adds goods and the wright's workshop; CK-517 adds saved food-outflow history; CK-496 adds material goods and methods. CK-524 adds ore claim and carrying-factor fields to level-record debug output. CK-519 saves daily production and rounding state, and produces on the first day. CK-528 changes the daily shell production carry by using the shellfish draw.
+    // CK-499 adds saved structural condition and maintenance to each building.
+    // CK-518 changes opening food targets and saved spoilage ages; day one also applies spoilage.
+    // CK-588 opens with historically replayed stocks and cold coverage; the first day carries those holdings forward.
+    let (_dir, mut game, _) = shipped_fresh(768);
     let mut actuals = Vec::new();
     let mut references = Vec::new();
     for day in [0, 1] {
@@ -2941,21 +3823,25 @@ fn ck467_accepted_seed_768_reference() {
         }
         let archive = fs::read(game.storage.path.join("ARCH")).unwrap();
         let logs = fs::read(game.storage.path.join("LOGS")).unwrap();
+        // CK-459: ARCH is the characters' archive; each archived character's Life now saves its shown strength (`strength_units`,
+        // an i64, spec r11 §2.5), 8 bytes a record: 3,663,795 -> 3,681,331 is +17,536 = 2,192 records x 8. The logs are unchanged;
+        // the economy digest moves with the body state (weights, strength, diet rows) and the standing forecasts.
+        // CK-536 changes opening building forms and their seeded upkeep; the first day carries that economy forward.
         let expected = if day == 0 {
             (
-                3_663_795,
-                0x096b_6778_eea1_3be3,
+                3_681_331,
+                0xc7ba_fc9b_5cf2_da1d,
                 2_109_934,
                 0x0545_8b69_31e6_73b1,
-                0x4075_bcba_8e3a_424d,
+                0x347d_8924_94d4_38ce,
             )
         } else {
             (
-                3_663_795,
-                0x096b_6778_eea1_3be3,
+                3_681_331,
+                0xc7ba_fc9b_5cf2_da1d,
                 2_110_198,
                 0xf4e6_df8b_30c0_abfa,
-                0x9ba7_e0c8_8250_f2be,
+                0x29d0_acd4_52d9_5e70,
             )
         };
         actuals.push((
@@ -2967,7 +3853,226 @@ fn ck467_accepted_seed_768_reference() {
         ));
         references.push(expected);
     }
+    if let Ok(path) = std::env::var("CK588_CK467_REFERENCE") {
+        fs::write(path, format!("{actuals:#x?}")).unwrap();
+    }
     assert_eq!(actuals, references);
+}
+
+fn ck536_building_counts(
+    place: &ck_economy::PlaceState,
+) -> std::collections::BTreeMap<String, (u32, u32, u32)> {
+    let mut counts = std::collections::BTreeMap::new();
+    for building in &place.buildings {
+        let entry = counts
+            .entry(building.kind.clone())
+            .or_insert((0_u32, 0_u32, 0_u32));
+        entry.0 += 1;
+        entry.1 += building.units;
+        entry.2 += building.levels;
+    }
+    counts
+}
+
+fn ck536_report_island(place: &ck_economy::PlaceState, rules: &ck_economy::Rules) -> String {
+    use ck_sim::exact_ratio::ExactRatio;
+    let mut straw = ExactRatio::ZERO;
+    let mut wood = ExactRatio::ZERO;
+    let wood_goods = &rules.building_class_values["wood"];
+    let mut held = std::collections::BTreeMap::new();
+    let mut made = std::collections::BTreeSet::new();
+    for (index, good) in rules.goods.iter().enumerate() {
+        if good.id != "straw" && !wood_goods.contains_key(&good.id) {
+            continue;
+        }
+        let total: u64 = place.pops.iter().map(|pop| pop.stock[index]).sum::<u64>()
+            + place
+                .buildings
+                .iter()
+                .map(|building| building.stock[index])
+                .sum::<u64>();
+        if total > 0 {
+            held.insert(good.id.clone(), total);
+        }
+    }
+    for building in &place.buildings {
+        let cost = rules.building_cost(&building.kind, building.form).unwrap();
+        let due = cost
+            .monthly_upkeep(building.form.key(), building.units)
+            .unwrap();
+        if let Some(value) = due.get("straw") {
+            straw += value;
+        }
+        if let Some(value) = due.get("wood") {
+            wood += value;
+        }
+        let definition = rules
+            .buildings
+            .iter()
+            .find(|item| item.id == building.kind)
+            .unwrap();
+        for record in &building.level_records {
+            if record.paused {
+                continue;
+            }
+            let method = &definition.methods[record.method as usize];
+            for id in method
+                .annual_output
+                .keys()
+                .chain(method.byproducts.keys())
+                .chain(method.weight_byproducts.iter().map(|item| &item.good))
+                .chain(
+                    method
+                        .recipes
+                        .iter()
+                        .flat_map(|recipe| recipe.outputs_milli.keys()),
+                )
+            {
+                if id == "straw" || wood_goods.contains_key(id) {
+                    made.insert(id.clone());
+                }
+            }
+        }
+    }
+    format!(
+        "{}: straw={straw} wood={wood} class-units/month; held={held:?}; standing methods make={made:?}",
+        place.id
+    )
+}
+
+fn ck536_report_opening(
+    scenario: &ck_map::Scenario,
+    state: &EconomyState,
+    rules: &ck_economy::Rules,
+    output: &std::ffi::OsStr,
+) {
+    let land = crate::game::economy::land_counts(scenario, &rules.terrain_order).unwrap();
+    let old_ids: Vec<_> = scenario
+        .locations
+        .iter()
+        .zip(&land)
+        .filter(|(location, counts)| {
+            !location.abandoned
+                && (counts.marine_island
+                    || matches!(
+                        scenario.location_kinds.kinds[location.kind_index]
+                            .id
+                            .as_str(),
+                        "cashel" | "promontory_fort"
+                    ))
+        })
+        .map(|(location, _)| format!("\"{}\"", location.id))
+        .collect();
+    let temp = Dir::new();
+    let original = fs::read_to_string(assets().join("scenarios/ireland-768/economy.toml")).unwrap();
+    let old = original.replace(
+        "stone_built = [\"illaunloughan\", \"skellig_michael\"]",
+        &format!("stone_built = [{}]", old_ids.join(", ")),
+    );
+    fs::write(temp.0.join("economy.toml"), old).unwrap();
+    let (before, _) = starting_economy(&assets(), &temp.0, scenario).unwrap();
+    let mut lines = vec!["CK-536 opening comparison: baseline reproduces CK-499's sea-island/cashel/promontory form selection.".to_owned()];
+    let mut changes = 0;
+    for place in &state.places {
+        let previous = before
+            .places
+            .iter()
+            .find(|item| item.id == place.id)
+            .unwrap();
+        let (old_counts, new_counts) = (
+            ck536_building_counts(previous),
+            ck536_building_counts(place),
+        );
+        if old_counts != new_counts {
+            changes += 1;
+            lines.push(format!(
+                "{} counts: {old_counts:?} -> {new_counts:?}",
+                place.id
+            ));
+        }
+    }
+    if changes == 0 {
+        lines.push("Building counts, capacity units and levels: unchanged at every place.".into());
+    }
+    lines.push("Sea islands opening wattle-clay: first-month exact structural needs, opening whole stock and goods made by standing methods:".into());
+    for (location, counts) in scenario.locations.iter().zip(&land) {
+        if location.abandoned
+            || !counts.marine_island
+            || ["illaunloughan", "skellig_michael"].contains(&location.id.as_str())
+        {
+            continue;
+        }
+        let place = state
+            .places
+            .iter()
+            .find(|place| place.id == location.id)
+            .unwrap();
+        lines.push(ck536_report_island(place, rules));
+    }
+    fs::write(std::path::Path::new(output), lines.join("\n") + "\n").unwrap();
+}
+
+#[test]
+fn ck536_shipped_opening_uses_researched_stone_places() {
+    use ck_economy::BuildingForm::{Drystone, Timber, WattleClay};
+    let directory = assets().join("scenarios/ireland-768");
+    let scenario = ck_map::load_scenario(&directory).unwrap();
+    let (state, _) = if let Some(output) = std::env::var_os("CK536_REPORT") {
+        let (state, report) = starting_economy(&assets(), &directory, &scenario).unwrap();
+        let rules = ck_economy::Rules::load(assets().join("game/economy.toml")).unwrap();
+        ck536_report_opening(&scenario, &state, &rules, &output);
+        (state, report)
+    } else {
+        super::super::economy::starting_structural_economy(&assets(), &directory, &scenario, 0)
+            .unwrap()
+    };
+    for (id, expected) in [
+        ("illaunloughan", Drystone),
+        ("skellig_michael", Drystone),
+        ("inishmurray", WattleClay),
+        ("ailech", WattleClay),
+        ("dunseverick", WattleClay),
+    ] {
+        let place = state.places.iter().find(|place| place.id == id).unwrap();
+        let buildings: Vec<_> = place
+            .buildings
+            .iter()
+            .filter(|building| {
+                matches!(
+                    building.kind.as_str(),
+                    "farm" | "demesne" | "monastery" | "nunnery" | "storehouse"
+                )
+            })
+            .collect();
+        assert!(!buildings.is_empty(), "{id} has a building to check");
+        for building in buildings {
+            assert_eq!(building.form, expected, "{id}: {}", building.kind);
+        }
+        for building in place
+            .buildings
+            .iter()
+            .filter(|building| building.kind == "barn")
+        {
+            assert_eq!(building.form, WattleClay, "{id}: barn");
+        }
+    }
+    for place in &state.places {
+        for building in &place.buildings {
+            if matches!(
+                building.kind.as_str(),
+                "granary"
+                    | "wright"
+                    | "charcoal_pile"
+                    | "lumber_camp"
+                    | "smithy"
+                    | "bloomery"
+                    | "masons_yard"
+                    | "lime_kiln"
+            ) {
+                assert_eq!(building.form, Timber, "{}: {}", place.id, building.kind);
+            }
+        }
+    }
 }
 
 /// CK-495 section 5: the 768 start places a wright's workshop where the rule says and nowhere else. A place whose radius holds at least
@@ -2975,12 +4080,15 @@ fn ck467_accepted_seed_768_reference() {
 /// monastery of size 4) and of one level elsewhere; a place with fewer has none. The placement is ordinary scenario data, so a scenario
 /// with a workshop added or taken away loads without complaint.
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Keep the shipped placement and the independently edited placement assertions together."
+)]
 fn the_768_start_places_a_wrights_workshop_exactly_where_the_rule_says() {
     use crate::game::economy::land_counts;
     let directory = assets().join("scenarios/ireland-768");
-    let scenario = ck_map::load_scenario(&directory).unwrap();
     let rules = ck_economy::Rules::load(assets().join("game/economy.toml")).unwrap();
-    let (economy, _) = starting_economy(&assets(), &directory, &scenario).unwrap();
+    let (scenario, economy, _) = super::shipped_structural_fixture();
     let land = land_counts(&scenario, &rules.terrain_order).unwrap();
     let (mut with, mut two) = (0, 0);
     for (location, land) in scenario
@@ -3061,8 +4169,13 @@ fn the_768_start_places_a_wrights_workshop_exactly_where_the_rule_says() {
         edited_text.join("\n"),
     )
     .unwrap();
-    let (edited, _) = starting_economy(&assets(), &edited_directory.0, &scenario)
-        .unwrap_or_else(|error| panic!("the edited scenario loads: {error}"));
+    let (edited, _) = super::super::economy::starting_structural_economy(
+        &assets(),
+        &edited_directory.0,
+        &scenario,
+        0,
+    )
+    .unwrap_or_else(|error| panic!("the edited scenario loads: {error}"));
     let wrights = |state: &EconomyState, id: &str| -> u32 {
         state
             .places
@@ -3077,4 +4190,259 @@ fn the_768_start_places_a_wrights_workshop_exactly_where_the_rule_says() {
     };
     assert_eq!(wrights(&edited, &has), 0);
     assert_eq!(wrights(&edited, &has_not), 1);
+}
+
+/// The fuel picture of the 768 start before CK-498, as the accepted opening placed it (the accepted state this issue builds on, the
+/// shipped map, 9 October 768, seed 768, no day stepped). Per place a `place` line: its woodcutting levels (`wood`), the units its farm
+/// occupied, its turf levels, its fuel capacity at full staffing and the opening prices of hardwood and peat; then what the starting fuel
+/// seeder read and chose there: the place's land (`land`: forest and bog), the prices it chose by (`seedprices`), the good it chose
+/// (`seeded`); and `estimate_milli`, the annual hardwood the place's woodcutting levels make at the staffing the opening hired, in
+/// thousandths of a load. A `pop` line for each of its pops: type, culture, religion, people, the fuel the opening left it with, and the
+/// seeder's own inputs and grant: the target it aimed at, the fuel it held before seeding and the loads it was given.
+const RECORDED: &str = include_str!("ck498_recorded_fuel_picture.txt");
+
+/// One recorded place.
+struct RecordedPlace {
+    place: String,
+    wood: u32,
+    farm_units: u32,
+    turf: u32,
+    capacity: u128,
+    estimate_milli: u128,
+}
+
+fn field(words: &[&str], prefix: &str) -> String {
+    words
+        .iter()
+        .find_map(|word| word.strip_prefix(prefix))
+        .unwrap_or_else(|| panic!("the field {prefix} is missing from {words:?}"))
+        .to_owned()
+}
+
+fn recorded() -> Vec<RecordedPlace> {
+    let mut places = Vec::new();
+    for line in RECORDED.lines() {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        match words[0] {
+            "place" => places.push(RecordedPlace {
+                place: words[1].to_owned(),
+                wood: field(&words, "wood=").parse().unwrap(),
+                farm_units: field(&words, "farm_units=").parse().unwrap(),
+                turf: field(&words, "turf=").parse().unwrap(),
+                capacity: field(&words, "capacity=").parse().unwrap(),
+                estimate_milli: field(&words, "estimate_milli=").parse().unwrap(),
+            }),
+            "pop" => {}
+            other => panic!("unknown recorded line {other}"),
+        }
+    }
+    places
+}
+
+/// CK-498 section 4, the placement: for every 768 place with `L` of the recorded woodcutting levels at least 1, a peasant lumber camp of
+/// `L` levels, and the farm written in units as the baseline farm's occupied units less `5L` (`farm_units`): the opening's farm occupies
+/// at most that many, so the moved units are never refilled with food. Every shipped camp fits (the opening placed it and the data load).
+#[test]
+fn the_768_start_moves_the_recorded_woodcutting_into_peasant_camps() {
+    let directory = assets().join("scenarios/ireland-768");
+    let (_, economy, _) = super::shipped_structural_fixture();
+    let data: ck_economy::ScenarioEconomy =
+        toml::from_str(&fs::read_to_string(directory.join("economy.toml")).unwrap()).unwrap();
+    let mut moved = 0;
+    for recorded in recorded() {
+        let state = economy
+            .places
+            .iter()
+            .find(|item| item.id == recorded.place)
+            .unwrap();
+        let camps: Vec<_> = state
+            .buildings
+            .iter()
+            .filter(|building| building.kind == "lumber_camp")
+            .collect();
+        let place = &recorded.place;
+        assert_eq!(
+            camps.iter().map(|camp| camp.levels).sum::<u32>(),
+            recorded.wood,
+            "{place}: camp levels"
+        );
+        assert!(
+            camps
+                .iter()
+                .all(|camp| camp.owner_type.as_deref() == Some("peasant")),
+            "{place}: owner type"
+        );
+        if recorded.wood == 0 {
+            assert!(data.places[place].lumber_camps.is_empty(), "{place}");
+            assert_eq!(data.places[place].farm_units, None, "{place}");
+            continue;
+        }
+        moved += recorded.wood;
+        let authored = data.places[place].farm_units.expect("farm_units written");
+        assert_eq!(authored + 5 * recorded.wood, recorded.farm_units, "{place}");
+        let occupied: u32 = state
+            .buildings
+            .iter()
+            .filter(|building| building.kind == "farm")
+            .map(|building| building.units)
+            .sum();
+        assert!(
+            occupied <= authored,
+            "{place}: the farm occupies {occupied} of {authored} units"
+        );
+    }
+    assert!(
+        moved > 0,
+        "the shipped start has woodcutting to move: {moved} levels"
+    );
+}
+
+/// CK-518: every place keeps at least 95% of its recorded full-staffing fuel
+/// capacity. Turf level movement is reported alongside the historical values.
+#[test]
+fn the_768_start_keeps_its_recorded_fuel_capacity() {
+    let rules = ck_economy::Rules::load(assets().join("game/economy.toml")).unwrap();
+    let (_, economy, _) = super::shipped_structural_fixture();
+    let old_places = recorded();
+    let mut report = Vec::new();
+    let mut failures = Vec::new();
+    // Capacity and turf, place by place.
+    for old in &old_places {
+        let place = economy
+            .places
+            .iter()
+            .find(|item| item.id == old.place)
+            .unwrap();
+        let capacity = ck_economy::fuel::fuel_capacity(&rules, place);
+        let turf: u32 = place
+            .buildings
+            .iter()
+            .flat_map(|building| {
+                let definition = rules.buildings.iter().find(|item| item.id == building.kind);
+                building.level_records.iter().filter_map(move |record| {
+                    definition
+                        .and_then(|definition| definition.methods.get(record.method as usize))
+                        .filter(|method| method.id == "turf_cutting")
+                })
+            })
+            .count()
+            .try_into()
+            .unwrap();
+        if turf != old.turf {
+            report.push(format!("{}: turf levels {} -> {turf}", old.place, old.turf));
+        }
+        report.push(format!(
+            "{}: capacity {} -> {capacity} ({}%)",
+            old.place,
+            old.capacity,
+            capacity * 100 / old.capacity.max(1)
+        ));
+        if capacity * 100 < old.capacity * 95 {
+            failures.push(format!(
+                "{}: fuel capacity {capacity} is under 95% of the recorded {}",
+                old.place, old.capacity
+            ));
+        }
+    }
+    if let Ok(path) = std::env::var("CK498_FUEL_REPORT") {
+        fs::write(path, report.join("\n") + "\n").unwrap();
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The annual hardwood the 768 start's forestry levels make at the staffing its opening hired, fully ramped, in thousandths of a load,
+/// from the same estimate the baseline was recorded with (`opening_forestry_estimate_milli`), and today's full-staffing
+/// ceiling in the same units using the camp's standing woodcutting levels and authored annual rate.
+fn opening_hardwood_estimate_milli(
+    root: &std::path::Path,
+    directory: &std::path::Path,
+) -> (u128, u128) {
+    let scenario = ck_map::load_scenario(directory).unwrap();
+    let rules = ck_economy::Rules::load(root.join("game/economy.toml")).unwrap();
+    let (economy, _) =
+        super::super::economy::starting_structural_economy(root, directory, &scenario, 0).unwrap();
+    let estimate = economy
+        .places
+        .iter()
+        .map(|place| ck_economy::fixtures::opening_forestry_estimate_milli(&rules, place).unwrap())
+        .sum();
+    let camp = rules
+        .buildings
+        .iter()
+        .find(|building| building.id == "lumber_camp")
+        .unwrap();
+    let wood = camp
+        .methods
+        .iter()
+        .position(|method| method.id == "woodcutting")
+        .unwrap();
+    let standing: u128 = economy
+        .places
+        .iter()
+        .flat_map(|place| &place.buildings)
+        .filter(|building| building.kind == "lumber_camp")
+        .map(|building| u128::from(building.method_levels[wood]))
+        .sum();
+    (
+        estimate,
+        standing * u128::from(camp.methods[wood].annual_output["hardwood"]) * 1000,
+    )
+}
+
+/// CK-498 section 4, the first year: Ireland's annual hardwood forecast at the staffing the opening hires, in the same terms on both
+/// sides: the baseline's woodcutting levels at the staffing the accepted opening hired (recorded), and the new start's camps at its own,
+/// with the fellers' women cap (CK-456's wood row: men 1000, women at most 10%) and without it, under the same conditions so the cap's
+/// effect is isolated from the rest of the move; and the old levels at full staffing for reference. Reported to the file named by
+/// `CK498_FIRST_YEAR`. (A 365-day run of the shipped scenario is owner-only: this reads the opening's hiring, not a year.)
+#[test]
+fn the_first_year_hardwood_of_the_768_camps_is_reported_with_and_without_the_womens_cap() {
+    let directory = Dir::new();
+    let scenario = assets_with_scenario(&directory, "ireland-768");
+    let root = directory.0.join("assets");
+    let economy_file = scenario.join("economy.toml");
+    let source = fs::read_to_string(&economy_file).unwrap();
+    let without_crafts = source
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("craft_workshops="))
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    assert_ne!(
+        source, without_crafts,
+        "the fixture removes CK-497's workshops"
+    );
+    fs::write(economy_file, without_crafts).unwrap();
+    let (with_cap, _) = opening_hardwood_estimate_milli(&root, &scenario);
+    // The same start with the fellers' sex fields taken off the job.
+    let file = root.join("game/economy.toml");
+    let text = fs::read_to_string(&file).unwrap();
+    let marker = "jobs=[{ id=\"fellers\", activity=4, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, ";
+    let edited = text.replacen(marker, "jobs=[{ id=\"fellers\", activity=4, ", 1);
+    assert_ne!(edited, text, "the camp's fellers carry the CK-456 wood row");
+    fs::write(&file, edited).unwrap();
+    let (without_cap, current_full) = opening_hardwood_estimate_milli(&root, &scenario);
+    let old_places = recorded();
+    let old_staffed: u128 = old_places.iter().map(|old| old.estimate_milli).sum();
+    let full: u128 = old_places
+        .iter()
+        .map(|old| u128::from(old.wood) * 3_000_000)
+        .sum();
+    assert!(with_cap <= without_cap, "{with_cap} {without_cap}");
+    assert!(without_cap <= current_full, "{without_cap} {current_full}");
+    assert!(old_staffed <= full, "{old_staffed} {full}");
+    if let Ok(path) = std::env::var("CK498_FIRST_YEAR") {
+        let loads = |milli: u128| format!("{} loads ({milli} thousandths)", milli / 1000);
+        fs::write(
+            path,
+            format!(
+                "annual hardwood forecast of the 768 start at the staffing its opening hires (no day stepped)\nthe accepted opening's woodcutting levels, at its own staffing: {}\nthe camps with the fellers' women cap: {}\nthe camps without the women cap: {}\nthe old levels at full staffing (recorded woodcutting levels x 3,000 loads): {}\nthe current camps at full staffing (standing woodcutting levels x current annual output): {}\n",
+                loads(old_staffed),
+                loads(with_cap),
+                loads(without_cap),
+                loads(full),
+                loads(current_full)
+            ),
+        )
+        .unwrap();
+    }
 }

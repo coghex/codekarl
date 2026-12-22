@@ -771,6 +771,36 @@ fn rig(steps: &[&str]) -> Rig {
     rig
 }
 
+/// The building lines of a place as the production bridge delivers them to the production Lua (CK-541 §5): the world view is posted
+/// to the game's view cache, `game.place` serves it through the production `place_function` and serialization, and the Lua builds
+/// the text from the table it gets. Nothing is copied into a fixture table.
+pub(crate) fn bridge_building_lines(
+    world: std::sync::Arc<crate::game::view::EconomyView>,
+    scenario: &ck_map::Scenario,
+    place_id: &str,
+) -> Vec<String> {
+    let cache = std::sync::Arc::new(crate::game_api::ViewCache::default());
+    cache.post(1, world);
+    let actual_place = crate::game_api::place_function(
+        cache,
+        crate::game_api::places_of(scenario),
+        crate::place_names::PlaceNameSetting::default(),
+    );
+    let step = format!(
+        "local place = game.place('{place_id}', 1)\nfor _, line in ipairs(require('lib.location').lines('buildings', place)) do note('line ' .. line) end"
+    );
+    let mut rig = Rig::new_fixture_body_with_functions(
+        &script(&[&step]),
+        vec![("actual_place", actual_place)],
+    );
+    rig.deliver_fixture_frame_at(1800, 900, 2);
+    rig.opened();
+    notes(&rig)
+        .into_iter()
+        .filter_map(|line| line.strip_prefix("line ").map(str::to_owned))
+        .collect()
+}
+
 fn rig_with_settings(steps: &[&str], settings: ck_lua::Extension) -> Rig {
     let mut rig = Rig::new_fixture_body_with_settings(&script(steps), settings);
     rig.deliver_fixture_frame_at(1800, 900, 2);
@@ -1184,10 +1214,25 @@ fn click_ledger_row(rig: &mut Rig, row: usize, width: u32, height: u32) {
     rig.deliver_fixture_frame_at(width, height, 2);
 }
 
+/// As `click_ledger_row`, at `offset` points from the ledger's left edge.
+fn click_ledger_row_at(rig: &mut Rig, row: usize, offset: f64, width: u32, height: u32) {
+    const P: f64 = 2.0;
+    let (x, y) = ledger_origin(rig);
+    let row = f64::from(u32::try_from(row).expect("fixture rows fit in u32"));
+    let point = (x + offset, y + (row - 0.5) * 13.0 * P);
+    rig.feed(&[
+        PointerEvent::Down(points(point.0, point.1)),
+        PointerEvent::Up(points(point.0, point.1)),
+    ]);
+    rig.deliver_fixture_frame_at(width, height, 2);
+}
+
 mod cards;
 pub(crate) mod character_pop;
 pub(crate) mod character_relations;
 pub(crate) mod characters;
+mod contracts;
+mod culture_window;
 mod go_to;
 mod ledger;
 mod market_table;

@@ -2,13 +2,13 @@
 
 use std::collections::BTreeMap;
 
+use ck_sim::exact_ratio::ExactRatio;
 use num_bigint::BigInt;
-use num_rational::BigRational;
 
 use crate::{DataError, Method, Recipe, RecipeInput, Rules, missing_data};
 
-fn zero() -> BigRational {
-    BigRational::from_integer(0.into())
+fn zero() -> ExactRatio {
+    ExactRatio::ZERO
 }
 
 /// The minimum food gain of one nominal batch over its eligible class members.
@@ -20,9 +20,9 @@ pub(crate) fn recipe_gain(
     rules: &Rules,
     method: &Method,
     recipe: &Recipe,
-) -> Result<BigRational, DataError> {
+) -> Result<ExactRatio, DataError> {
     // Each candidate is its input kcal and the physical amount of each class consumed.
-    let mut candidates = vec![(zero(), BTreeMap::<String, BigRational>::new())];
+    let mut candidates = vec![(zero(), BTreeMap::<String, ExactRatio>::new())];
     let ingredients =
         std::iter::once((&recipe.input, recipe.input_units, recipe.input_denominator)).chain(
             recipe.extra_inputs.iter().map(|item| {
@@ -37,7 +37,7 @@ pub(crate) fn recipe_gain(
         if denominator == 0 {
             return Err(missing_data("food.credit".into(), "zero input denominator"));
         }
-        let amount = BigRational::new(numerator.into(), denominator.into());
+        let amount = ExactRatio::from_signed(i128::from(numerator), i128::from(denominator));
         let mut options = Vec::new();
         match input {
             RecipeInput::Good(id) => {
@@ -70,7 +70,7 @@ pub(crate) fn recipe_gain(
                     if contribution == 0 || quality == 0 {
                         continue;
                     }
-                    let effective = BigRational::new(
+                    let effective = ExactRatio::new(
                         BigInt::from(contribution) * BigInt::from(quality),
                         1_000_000.into(),
                     );
@@ -116,7 +116,7 @@ pub(crate) fn recipe_gain(
             .iter()
             .find(|good| &good.id == id)
             .ok_or_else(|| missing_data("food.credit".into(), "unknown output good"))?;
-        main += BigRational::new(BigInt::from(*milli) * BigInt::from(good.kcal), 1000.into());
+        main += ExactRatio::new(BigInt::from(*milli) * BigInt::from(good.kcal), 1000.into());
     }
     let mut best = None;
     for (input, classes) in candidates {
@@ -138,13 +138,13 @@ pub(crate) fn recipe_gain(
                 .cloned()
                 .unwrap_or_else(zero);
             output += amount
-                * BigRational::new(
+                * ExactRatio::new(
                     BigInt::from(byproduct.quantity.numerator) * BigInt::from(good.kcal),
                     byproduct.quantity.denominator.into(),
                 );
         }
         let gain = (output - input).max(zero());
-        best = Some(best.map_or(gain.clone(), |old: BigRational| old.min(gain)));
+        best = Some(best.map_or(gain.clone(), |old: ExactRatio| old.min(gain)));
     }
     Ok(best.unwrap_or_else(zero))
 }
@@ -153,8 +153,8 @@ pub(crate) fn recipe_gain(
 pub(crate) fn building_recipe_rates(
     rules: &Rules,
     definition: &crate::BuildingType,
-) -> Result<Vec<Option<BigRational>>, DataError> {
-    let mut rates: Vec<Option<BigRational>> = vec![None; rules.goods.len()];
+) -> Result<Vec<Option<ExactRatio>>, DataError> {
+    let mut rates: Vec<Option<ExactRatio>> = vec![None; rules.goods.len()];
     for method in &definition.methods {
         for recipe in &method.recipes {
             let mut main = zero();
@@ -165,7 +165,7 @@ pub(crate) fn building_recipe_rates(
                     .find(|good| &good.id == id)
                     .ok_or_else(|| missing_data("food.credit".into(), "unknown output good"))?;
                 main +=
-                    BigRational::new(BigInt::from(*milli) * BigInt::from(good.kcal), 1000.into());
+                    ExactRatio::new(BigInt::from(*milli) * BigInt::from(good.kcal), 1000.into());
             }
             let gain = if main == zero() {
                 zero()
@@ -208,6 +208,12 @@ pub(crate) struct CreditLot {
     pub(crate) units: u64,
     pub(crate) per_unit: u64,
     pub(crate) extra: u64,
+    /// Spoilage remainder carried by this lot, in millionths of a whole unit.
+    pub(crate) spoilage_age: u128,
+    /// An owner's wage from its building's saved make, still being routed.
+    pub(crate) owner_move: bool,
+    /// A daily output lot becomes make only if its source building retains it.
+    pub(crate) own_make: bool,
 }
 
 impl CreditLot {
@@ -217,12 +223,18 @@ impl CreditLot {
                 units: 0,
                 per_unit: 0,
                 extra: 0,
+                spoilage_age: 0,
+                owner_move: false,
+                own_make: false,
             });
         }
         Some(Self {
             units,
             per_unit: kcal / units,
             extra: kcal % units,
+            spoilage_age: 0,
+            owner_move: false,
+            own_make: false,
         })
     }
 
@@ -231,12 +243,17 @@ impl CreditLot {
             return None;
         }
         let extra = units.min(self.extra);
+        let age = crate::spoilage::moved_remainder(self.units, self.spoilage_age, units)?;
+        self.spoilage_age = self.spoilage_age.checked_sub(age)?;
         self.units -= units;
         self.extra -= extra;
         Some(Self {
             units,
             per_unit: self.per_unit,
             extra,
+            spoilage_age: age,
+            owner_move: self.owner_move,
+            own_make: self.own_make,
         })
     }
 
@@ -250,7 +267,7 @@ impl CreditLot {
 /// Build per-good credit lots for the whole emitted recipe and raw units.
 pub(crate) fn output_lots(
     rules: &Rules,
-    rates: Option<&[Option<BigRational>]>,
+    rates: Option<&[Option<ExactRatio>]>,
     output: &[u64],
     recipe_output: Option<&[u64]>,
 ) -> Result<Vec<std::collections::VecDeque<CreditLot>>, DataError> {
@@ -291,6 +308,9 @@ pub(crate) fn output_lots(
                 units: raw,
                 per_unit: rules.goods[good].kcal,
                 extra: 0,
+                spoilage_age: 0,
+                owner_move: false,
+                own_make: false,
             });
         }
         result.push(lots);
@@ -346,7 +366,7 @@ mod tests {
         method.recipes[0].input_units = 3000;
         assert_eq!(
             recipe_gain(&rules, &method, &method.recipes[0]).unwrap(),
-            BigRational::from_integer(1360.into())
+            ExactRatio::from(1360)
         );
         rules.goods[apples]
             .tags
@@ -380,7 +400,7 @@ mod tests {
         let mead = crate::fixtures::good(&rules, "mead");
         assert_eq!(
             building_recipe_rates(&rules, &definition).unwrap()[mead],
-            Some(BigRational::from_integer(1360.into()))
+            Some(ExactRatio::from(1360))
         );
         definition.methods.push(grain_method);
         assert_eq!(
@@ -428,7 +448,7 @@ mod tests {
         }];
         assert_eq!(
             recipe_gain(&rules, &method, &method.recipes[0]).unwrap(),
-            BigRational::from_integer(3000.into())
+            ExactRatio::from(3000)
         );
     }
 
@@ -469,11 +489,11 @@ mod tests {
         }];
         assert_eq!(
             recipe_gain(&rules, &method, &method.recipes[0]).unwrap(),
-            BigRational::from_integer(2000.into())
+            ExactRatio::from(2000)
         );
         definition.methods = vec![method];
         let rates = building_recipe_rates(&rules, &definition).unwrap();
-        assert_eq!(rates[mead], Some(BigRational::from_integer(1000.into())));
+        assert_eq!(rates[mead], Some(ExactRatio::from(1000)));
         assert_eq!(rates[apples], Some(zero()));
     }
 
@@ -498,7 +518,7 @@ mod tests {
         let mead = method("mead_making");
         assert_eq!(
             recipe_gain(&rules, mead, &mead.recipes[0]).unwrap(),
-            BigRational::from_integer(1360.into())
+            ExactRatio::from(1360)
         );
         let cheese = method("cheese_making");
         for recipe in &cheese.recipes {

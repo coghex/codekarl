@@ -18,6 +18,7 @@ local viewport = {width = 800, height = 600}
 local counter = 0
 local modal_backdrop
 local modal_overlays = {}
+local overlay_groups_fn = nil
 
 local window = {}
 local Window = {}
@@ -57,6 +58,9 @@ local function restack()
     if not candidate.modal then
       for _, group in ipairs(stack(candidate)) do groups[#groups + 1] = group end
     end
+  end
+  if overlay_groups_fn ~= nil then
+    for _, group in ipairs(overlay_groups_fn()) do groups[#groups + 1] = group end
   end
   if modal_backdrop ~= nil then groups[#groups + 1] = modal_backdrop end
   for _, candidate in ipairs(windows) do
@@ -606,6 +610,15 @@ function window.close_request(source)
     return false
   end
   return true
+end
+
+function window.set_overlay_groups(fn)
+  overlay_groups_fn = fn
+  restack()
+end
+
+function window.restack()
+  restack()
 end
 
 function window.update_viewport(width, height)

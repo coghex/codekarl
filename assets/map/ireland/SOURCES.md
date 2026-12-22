@@ -1016,3 +1016,31 @@ The `island-inishmurray` edit paints the island's five existing marsh cells as p
 | `fertility.png` | `4ee3308175e2e638fd240f41a98615e1ffe2797ce7a89a22f799b42cd0f435f4` |
 | `edits.toml` | `9ac4af3a16074dfc49520d4c6434a9e46eb3b77fa7cfebb8707a6561d95e6b43` |
 | `edits.applied` | `de443fce9c9e30e43b0e27982660586cc67c499d349d9b7243f4262e4ea94af2` |
+
+## CK-496 material layers
+
+The material layers use the source extracts, their exact releases, checksums and
+transformations listed in [`materials/sources.toml`](materials/sources.toml). The GSI
+Quaternary Sediments, Bedrock Geology and Mineral Localities extracts contain Irish Public
+Sector Data (Geological Survey Ireland) licensed under a Creative Commons Attribution 4.0
+International (CC BY 4.0) licence. The GSNI 250K bedrock and superficial geology contain
+public sector information licensed under the Open Government Licence v3.0; Geological
+Survey of Northern Ireland. The Irish Peat Soils Map is by Gilet, L., Morley, T. R., Flynn,
+R. and Connolly, J. (2024), “An adaptive mapping framework for the management of peat soils:
+A new Irish peat soils map”, *Geoderma* 447, 116933,
+[doi:10.1016/j.geoderma.2024.116933](https://doi.org/10.1016/j.geoderma.2024.116933),
+under CC BY 4.0. The source files and class mapping are reproduced by
+`materials/prepare_sources.py` and `derive_materials.py`; the latter needs only the
+committed extracts and does not access the network. The Quaternary extract is stored in pieces,
+`materials/src/quaternary-1.gpkg` and so on, because GitHub refuses a file over 100 MB. Each piece
+is a whole GeoPackage with a run of consecutive `fid` values, and the derivation joins them in
+that order. `prepare_sources.py` makes them through `materials/split_extract.py`; to make them
+again from one whole extract, run `split_extract.py WHOLE.gpkg materials/src`. Both print the
+entries to copy into `materials/sources.toml`. Create a separate virtual environment
+with `materials/requirements.txt`, then run `derive_materials.py --check` from any directory
+to compare a fresh derivation with the committed images and report. The map-only dependencies
+do not change the shared project tool environment.
+
+The EPA/Teagasc National Soils Hydrology Map, `EPA:SOILS_WETDRY`, supplies the Republic's
+drainage classes and is licensed under CC BY 4.0. Its owner-rendered WMS tiles and exact
+attribution are recorded in the material source manifest.

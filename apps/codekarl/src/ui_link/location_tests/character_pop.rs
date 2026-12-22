@@ -234,6 +234,189 @@ fn pop_rig(steps: &[&str]) -> Rig {
     rig_with_prelude_at(&prelude, steps, 1800, 900, 2)
 }
 
+#[test]
+fn status_section_shows_sample_and_distinguishes_an_unread_market() {
+    let prelude = format!(
+        r##"{CHARACTERS}{RELATIONS}{POP}
+VIEWS[1].ailech.pops[2].status = {{value_pm=310, wanted_pm=900, cost=17, culture="ulaid", orders=false,
+  components={{{{kind="cattle",share_pm=400,held="40",full="160",per_person="8",fill_pm=250,targeted=true}},
+    {{kind="horses",share_pm=300,held="0",full="20",per_person="1",fill_pm=0,targeted=true}},
+    {{kind="land",share_pm=200,held="2",full="5/2",per_person="1/8",fill_pm=800}},
+    {{kind="luxuries",share_pm=100,held="1/2",full="1",fill_pm=500}}}}}}
+function check_status_bar()
+  local tick, track
+  for _, r in ipairs(drawn_rects) do if r.colour == "#e0b84f" and r.height == 7 then tick = r end end
+  assert(tick, "wanted status tick")
+  for _, r in ipairs(drawn_rects) do
+    if r.colour == require("lib.theme").colour("track") and r.height == 3 and r.y == tick.y + 2 then track = r end
+  end
+  assert(track and tick.x - track.x == math.min(track.width - 1, (track.width * 1800 + 1000) // 2000), "90% tick")
+  local parts = {{}}
+  for _, r in ipairs(drawn_rects) do if r.y == track.y and r.height == 3 then parts[r.colour] = r end end
+  local function scaled(n, width) return (width * n * 2 + 1000) // 2000 end
+  local cattle, land, luxuries = parts["#bb8b54"], parts["#80ad70"], parts["#bd85b9"]
+  local filled = scaled(310, track.width)
+  assert(cattle.x == track.x and cattle.width == (filled * 100 + 155) // 310, "cattle starts the stack")
+  assert(land.x == cattle.x + cattle.width and land.width == (filled * 260 + 155) // 310 - cattle.width, "land follows cattle")
+  assert(luxuries.x == land.x + land.width and luxuries.x + luxuries.width == track.x + filled, "luxuries finish the stack")
+  assert(luxuries.x + luxuries.width < tick.x, "31% is below the wanted tick")
+end
+"##
+    );
+    let mut rig = rig_with_prelude_at(
+        &prelude,
+        &steps_after_open(&[
+            "announce_pop_items() announce_pop_tips(4) check_status_bar()",
+            "local s=VIEWS[1].ailech.pops[2].status; s.orders={}; s.room={cattle=false,horses=false}; screen_object:refresh(1, 0); announce_pop_tips(4)",
+            "local s=VIEWS[1].ailech.pops[2].status; s.room.horses=true; s.orders={{species='horses',building='demesne',heads=2}}; screen_object:refresh(1, 0); announce_pop_tips(4)",
+            "local s=VIEWS[1].ailech.pops[2].status; s.orders={}; s.unmet={cattle=false,horses=true}; s.room={cattle=false,horses=true}; screen_object:refresh(1, 0); announce_pop_tips(4)",
+        ]),
+        1800,
+        900,
+        2,
+    );
+    open_pop(&mut rig, 1);
+    assert!(note_line(&rig, "pop_items ").starts_with("pop_items 5 "));
+    let text = notes_with(&rig, "pop_tip 4 ").join(" ");
+    assert!(text.contains("satisfaction cost 17"), "{text}");
+    assert!(text.contains("cattle: 40 of 160"), "{text}");
+    assert!(
+        text.contains("8 a person") && text.contains("share 40"),
+        "{text}"
+    );
+    assert!(
+        text.contains("horses: 0 of 20") && text.contains("land: 2 of 5/2"),
+        "{text}"
+    );
+    assert!(text.contains("luxuries: 1/2 of 1"), "{text}");
+    assert!(text.contains("not yet read today"), "{text}");
+    rig.opened();
+    rig.opened();
+    rig.opened();
+    let text = notes_with(&rig, "pop_tip 4 ").join(" ");
+    assert!(text.contains("no building has room"), "{text}");
+    assert!(text.contains("ordering 2 at the demesne"), "{text}");
+    assert!(text.contains("status target already met"), "{text}");
+    assert!(
+        text.contains("no status heads funded at the latest market read"),
+        "{text}"
+    );
+    assert!(text.matches("cattle: 40 of 160").count() >= 3, "{text}");
+}
+
+#[test]
+fn live_pop_panel_keeps_the_monthly_sample_after_a_herd_receipt_and_reload() {
+    use ck_sim::Canonical;
+    use std::sync::Arc;
+    let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let (mut state, _) = crate::testing::shared_shipped_economy(0);
+    let rules = crate::game::economy::load_rules(&assets).unwrap().unwrap();
+    let horses = rules
+        .herd_species
+        .iter()
+        .position(|s| s.animal == "horses")
+        .unwrap();
+    let (place_index, pop_index, building_index) = state
+        .places
+        .iter()
+        .enumerate()
+        .find_map(|(pi, place)| {
+            place.pops.iter().enumerate().find_map(|(pop, member)| {
+                if member.kind != "noble" || member.consumption.status.is_none() {
+                    return None;
+                }
+                place
+                    .buildings
+                    .iter()
+                    .position(|b| {
+                        b.kind == "demesne" && b.herds.get(horses).copied().unwrap_or(0) > 0
+                    })
+                    .map(|building| (pi, pop, building))
+            })
+        })
+        .expect("a court with a horse herd and an opening status sample");
+    let id = state.places[place_index].id.clone();
+    let saved = state.places[place_index].pops[pop_index]
+        .consumption
+        .status
+        .clone();
+    let date = ck_sim::Date {
+        year: 768,
+        month: 10,
+        day: 10,
+        hour: 12,
+    };
+    let cache = Arc::new(crate::game_api::ViewCache::default());
+    let view = |state: &ck_economy::EconomyState| {
+        Arc::new(crate::game::view::build(
+            Some(&rules),
+            state,
+            std::slice::from_ref(&id),
+            date,
+        ))
+    };
+    cache.post(1, view(&state));
+    // This is the post-receipt state of the market purchase exercised by the economy exchange witness.
+    state.places[place_index].buildings[building_index].herds[horses] += 1;
+    cache.post(2, view(&state));
+    let restored = ck_economy::EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
+    assert_eq!(
+        restored.places[place_index].pops[pop_index]
+            .consumption
+            .status,
+        saved
+    );
+    cache.post(3, view(&restored));
+    let actual_place = crate::game_api::place_function(
+        cache,
+        Vec::new(),
+        crate::place_names::PlaceNameSetting::default(),
+    );
+    let prelude = format!(
+        r#"{CHARACTERS}{RELATIONS}{POP}
+game.character_pop = function() return {{place = "{id}", slot = {pop_index}, characters = CH[1]}} end
+"#
+    );
+    let check = r#"
+local function sample()
+  local status = screen_object.pop_data.pop.status
+  return status.value_pm .. "/" .. status.wanted_pm .. "/" .. status.cost .. "/" ..
+    status.components[1].held .. "/" .. status.components[2].held .. "/" .. status.components[3].held
+end
+local before = sample()
+screen_object:refresh(2, 0)
+assert(sample() == before, "the receipt did not change the panel sample")
+screen_object:refresh(3, 0)
+assert(sample() == before, "reloading did not change the panel sample")
+note("real status reload")
+"#;
+    let script = script_with_prelude(&prelude, &steps_after_open(&[check]));
+    let mut rig =
+        Rig::new_fixture_body_with_functions(&script, vec![("actual_place", actual_place)]);
+    rig.deliver_fixture_frame_at(1800, 900, 2);
+    open_pop(&mut rig, 1);
+    assert!(notes(&rig).iter().any(|line| line == "real status reload"));
+}
+
+#[test]
+fn labourer_has_no_status_section() {
+    let prelude = format!(
+        r#"{CHARACTERS}{RELATIONS}{POP}
+VIEWS[1].ailech.pops[2].kind = "labourer"
+VIEWS[1].ailech.pops[2].status = false
+"#
+    );
+    let mut rig = rig_with_prelude_at(
+        &prelude,
+        &steps_after_open(&["announce_pop_items()"]),
+        1800,
+        900,
+        2,
+    );
+    open_pop(&mut rig, 1);
+    assert!(note_line(&rig, "pop_items ").starts_with("pop_items 4 "));
+}
+
 const OPEN: [&str; 3] = [
     "ctime(1, 1, 0) announce_bars()",
     "announce_cards() announce_ledger_origin()",

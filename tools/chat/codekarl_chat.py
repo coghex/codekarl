@@ -390,6 +390,15 @@ def message_kind(text: str) -> str:
     return kind if kind in KNOWN_INFORMATIONAL | KNOWN_ACTIONABLE else "request"
 
 
+def is_outstanding(state: str, payload: Entry, routing: Routing) -> bool:
+    return state not in TERMINAL and (
+        state != "acknowledged"
+        or routing["actionable"]
+        # Rows stored before unknown kinds became requests carry a stale flag.
+        or message_kind(payload["text"]) in KNOWN_ACTIONABLE
+    )
+
+
 def observation_kind(ok: bool | None, detail: object) -> str:
     """Classify one bridge delivery report. Acceptance is not delivery evidence."""
     text = str(detail)
@@ -980,13 +989,7 @@ class Inbox:
             label = f"message {record['message']}"
             payload = load_entry(_stored(payload_text, f"{label} payload"), f"{label} payload")
             routing = load_routing(_stored(routing_text, f"{label} routing"), f"{label} routing")
-            outstanding = record["state"] not in TERMINAL and (
-                record["state"] != "acknowledged"
-                or routing["actionable"]
-                # Rows stored before unknown kinds became requests carry a stale flag.
-                or message_kind(payload["text"]) in KNOWN_ACTIONABLE
-            )
-            if history or outstanding:
+            if history or is_outstanding(cast(str, record["state"]), payload, routing):
                 record["payload"] = payload
                 record["routing"] = routing
                 item = cast(InboxItem, record)  # declared columns checked; payload, routing parsed

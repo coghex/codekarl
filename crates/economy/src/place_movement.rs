@@ -102,9 +102,13 @@ pub struct StagedLedger {
     sources: BTreeMap<(usize, usize), StagedSource>,
     pairs: BTreeMap<(usize, usize, usize, usize), StagedPair>,
     incoming_jobs: BTreeMap<(usize, usize, u32, String, u8), u64>,
+    stock_flows: Vec<(Vec<u64>, Vec<u64>)>,
 }
 
 impl StagedLedger {
+    pub(crate) fn stock_flows(&self) -> &[(Vec<u64>, Vec<u64>)] {
+        &self.stock_flows
+    }
     /// Mark a newly created destination for cold-cover initialization after all arrivals.
     ///
     /// # Errors
@@ -151,7 +155,14 @@ impl StagedLedger {
             let live = rosters[usize::from(sex)]
                 .iter()
                 .find(|row| row.building == *building && row.job == *job)
-                .map_or(0, |row| row.count);
+                .map_or(0, |row| row.count)
+                .saturating_sub(
+                    place
+                        .buildings
+                        .get(*building as usize)
+                        .and_then(|b| b.employment.get(pop))
+                        .map_or(0, |entry| entry.labour_count(job, primary.sex)),
+                );
             if *count > live.checked_sub(held).ok_or_else(fail)? {
                 return Err(fail());
             }
@@ -385,23 +396,23 @@ impl StagedLedger {
         if source == destination {
             return Err(fail());
         }
-        let mut next = self.clone();
-        next.sources.get(&source).ok_or_else(fail)?;
-        let pair = next
-            .pairs
-            .entry((destination.0, destination.1, source.0, source.1))
-            .or_default();
+        self.sources.get(&source).ok_or_else(fail)?;
+        let key = (destination.0, destination.1, source.0, source.1);
         let cell = crate::deaths::DeathPlans::index(sex, Stage::Adult);
-        pair.primaries[cell] = pair.primaries[cell].checked_add(1).ok_or_else(fail)?;
-        pair.household_primaries = pair
-            .household_primaries
+        let (primaries, household_primaries) = self.pairs.get(&key).map_or((0, 0), |pair| {
+            (pair.primaries[cell], pair.household_primaries)
+        });
+        let primaries = primaries.checked_add(1).ok_or_else(fail)?;
+        let household_primaries = household_primaries
             .checked_add(u64::from(!alone))
             .ok_or_else(fail)?;
+        let pair = self.pairs.entry(key).or_default();
+        pair.primaries[cell] = primaries;
+        pair.household_primaries = household_primaries;
         if created {
             pair.created = true;
             pair.degree_hours = degree_hours;
         }
-        *self = next;
         Ok(())
     }
 
@@ -450,6 +461,13 @@ impl StagedLedger {
             .map(|place| vec![0_u64; place.pops.len()])
             .collect::<Vec<_>>();
         let mut sources = self.sources.clone();
+        let mut stock_flows = vec![
+            (
+                vec![0_u64; rules.goods.len()],
+                vec![0_u64; rules.goods.len()]
+            );
+            next.places.len()
+        ];
         let mut pending = BTreeMap::<(usize, usize), [u64; 10]>::new();
         let mut new_destinations = BTreeMap::<(usize, usize), u64>::new();
         // Keep the individual source-to-destination totals: an extinct source's
@@ -570,6 +588,8 @@ impl StagedLedger {
                 }
             }
             let mut memberships = pair.memberships.clone().ok_or_else(fail)?;
+            let away =
+                crate::population_transfer::away_counts(&next.places[dp], di).ok_or_else(fail)?;
             let (from, to) = pop_pair_mut(&mut next.places, (sp, si), (dp, di))?;
             for stage in [
                 Stage::Infant,
@@ -588,10 +608,12 @@ impl StagedLedger {
                 }
             }
             if !crate::population_transfer::blend_pair(
+                rules,
                 &source_state.snapshot.pop,
                 to,
                 residents,
                 arrivals,
+                away,
             ) {
                 return Err(fail());
             }
@@ -609,7 +631,7 @@ impl StagedLedger {
                 .entry((sp, si))
                 .or_default()
                 .push(((dp, di), people));
-            crate::staged_assets::transfer(
+            let goods = crate::staged_assets::transfer_in_transaction(
                 rules,
                 &mut next,
                 (sp, si),
@@ -617,6 +639,16 @@ impl StagedLedger {
                 &mut source_state.snapshot,
                 people,
             )?;
+            if sp != dp {
+                for (good, amount) in goods.into_iter().enumerate() {
+                    stock_flows[sp].1[good] = stock_flows[sp].1[good]
+                        .checked_add(amount)
+                        .ok_or_else(fail)?;
+                    stock_flows[dp].0[good] = stock_flows[dp].0[good]
+                        .checked_add(amount)
+                        .ok_or_else(fail)?;
+                }
+            }
             let source_place = &mut next.places[sp];
             if source_place.pops[si].workers == 0 && source_place.pops[si].dependents == 0 {
                 for building in &mut source_place.buildings {
@@ -654,6 +686,7 @@ impl StagedLedger {
                 .ok_or_else(fail)?;
             destination.cold_state.cover_pm =
                 crate::fuel::initial_cold_coverage(rules, destination, degree_hours)?;
+            crate::security::sample_new_pop(rules, &mut next.places[place], pop)?;
         }
         if !next.contracts.credit.is_empty() {
             let locations: BTreeMap<_, _> = next
@@ -708,6 +741,7 @@ impl StagedLedger {
         self.sources.clear();
         self.pairs.clear();
         self.incoming_jobs.clear();
+        self.stock_flows = stock_flows;
         Ok((total_household, movement))
     }
 }
@@ -820,6 +854,14 @@ pub fn move_household(
         .checked_add(source.dependents)
         .ok_or_else(fail)?;
     let mut next = economy.clone();
+    let refilled = next.places[request.destination_place].pops[request.destination_pop].workers
+        == 0
+        && next.places[request.destination_place].pops[request.destination_pop].dependents == 0;
+    let away = crate::population_transfer::away_counts(
+        &next.places[request.destination_place],
+        request.destination_pop,
+    )
+    .ok_or_else(fail)?;
     let (from, to) = match request.source_place.cmp(&request.destination_place) {
         std::cmp::Ordering::Equal => {
             let pops = &mut next.places[request.source_place].pops;
@@ -846,7 +888,7 @@ pub fn move_household(
             )
         }
     };
-    if !crate::population_transfer::move_group(from, to, counts) {
+    if !crate::population_transfer::move_group(rules, from, to, counts, away) {
         return Err(fail());
     }
     let source = &mut next.places[request.source_place];
@@ -879,834 +921,26 @@ pub fn move_household(
         moved,
         source_size,
     )?;
-    *economy = next;
-    Ok(moved)
-}
-
-/// Select an anonymous at-home adult of the called sex for movement.
-/// Unemployed people go first; otherwise ordinary workers leave the largest
-/// employing building first, with the lowest offer within that building.
-/// Managers are available only after ordinary workers of both sexes are gone.
-///
-/// # Errors
-/// Rejects a census or employment roster that cannot describe the home pool.
-pub fn select_primary(
-    rules: &Rules,
-    place: &PlaceState,
-    pop: usize,
-    named: &Population,
-    sex: Sex,
-) -> Result<Option<EmploymentChoice>, DataError> {
-    select_primary_impl(rules, place, pop, named, sex, None)
-}
-
-/// Select a primary while excluding people who arrived during this month.
-///
-/// # Errors
-/// Rejects an inconsistent home or employment roster.
-pub fn select_primary_for_month(
-    rules: &Rules,
-    place: &PlaceState,
-    place_index: usize,
-    pop: usize,
-    named: &Population,
-    sex: Sex,
-    ledger: &StagedLedger,
-) -> Result<Option<EmploymentChoice>, DataError> {
-    select_primary_impl(rules, place, pop, named, sex, Some((place_index, ledger)))
-}
-
-/// Count original anonymous adults who can be selected for the next movement hire.
-/// All eligible workers count while a shared leave slot remains; the caller applies
-/// leave, range, offer and destination sex-capacity eligibility.
-///
-/// # Errors
-/// Rejects an inconsistent home or employment roster.
-pub fn movement_pool(
-    rules: &Rules,
-    place: &PlaceState,
-    place_index: usize,
-    pop: usize,
-    named: &Population,
-    ledger: &StagedLedger,
-) -> Result<SexCounts, DataError> {
-    let population = place.pops.get(pop).ok_or_else(fail)?;
-    let home = place
-        .trade
-        .anonymous_at_home(pop, &population.cells, named)
-        .ok_or_else(fail)?;
-    let rosters = crate::place_ageing::rosters(rules, place, pop).ok_or_else(fail)?;
-    let mut unemployed = [0_u64; 2];
-    for (index, sex) in [Sex::Man, Sex::Woman].into_iter().enumerate() {
-        let employed = rosters[index]
-            .iter()
-            .try_fold(0_u64, |n, job| n.checked_add(job.count))
-            .ok_or_else(fail)?;
-        unemployed[index] = home
-            .cell_count(sex, Stage::Adult)
-            .checked_sub(employed)
-            .ok_or_else(fail)?;
-    }
-    let mut original_ordinary = [0_u64; 2];
-    let mut original_managers = [0_u64; 2];
-    let mut all_ordinary = 0_u64;
-    for (index, building) in place.buildings.iter().enumerate() {
-        let definition = rules
-            .buildings
-            .iter()
-            .find(|item| item.id == building.kind)
-            .ok_or_else(fail)?;
-        let levels = if definition.methods.is_empty() {
-            vec![building.levels]
-        } else {
-            crate::working_method_levels(building)?
-        };
-        let id = u32::try_from(index).map_err(|_| fail())?;
-        for pool in crate::building_job_pools(definition, &levels)? {
-            for sex_index in 0..2 {
-                let live = rosters[sex_index]
-                    .iter()
-                    .find(|row| row.building == id && row.job == pool.job.id)
-                    .map_or(0, |row| row.count);
-                if !pool.job.manager {
-                    all_ordinary = all_ordinary.checked_add(live).ok_or_else(fail)?;
-                }
-                let staged = ledger
-                    .incoming_jobs
-                    .get(&(
-                        place_index,
-                        pop,
-                        id,
-                        pool.job.id.clone(),
-                        u8::try_from(sex_index).map_err(|_| fail())?,
-                    ))
-                    .copied()
-                    .unwrap_or(0);
-                let available = live.checked_sub(staged).ok_or_else(fail)?;
-                let total = if pool.job.manager {
-                    &mut original_managers[sex_index]
-                } else {
-                    &mut original_ordinary[sex_index]
-                };
-                *total = total.checked_add(available).ok_or_else(fail)?;
-            }
-        }
-    }
-    let mut total = [0_u64; 2];
-    for index in 0..2 {
-        total[index] = unemployed[index]
-            .checked_add(original_ordinary[index])
-            .and_then(|n| {
-                n.checked_add(if all_ordinary == 0 {
-                    original_managers[index]
-                } else {
-                    0
-                })
-            })
-            .ok_or_else(fail)?;
-    }
-    Ok(SexCounts {
-        men: total[0],
-        women: total[1],
-    })
-}
-
-fn select_primary_impl(
-    rules: &Rules,
-    place: &PlaceState,
-    pop: usize,
-    named: &Population,
-    sex: Sex,
-    month: Option<(usize, &StagedLedger)>,
-) -> Result<Option<EmploymentChoice>, DataError> {
-    let population = place.pops.get(pop).ok_or_else(fail)?;
-    let home = place
-        .trade
-        .anonymous_at_home(pop, &population.cells, named)
-        .ok_or_else(fail)?;
-    let rosters = crate::place_ageing::rosters(rules, place, pop).ok_or_else(fail)?;
-    let sex_index = usize::from(sex == Sex::Woman);
-    let employed = rosters[sex_index]
-        .iter()
-        .try_fold(0_u64, |n, row| n.checked_add(row.count))
-        .ok_or_else(fail)?;
-    let free = home
-        .cell_count(sex, Stage::Adult)
-        .checked_sub(employed)
-        .ok_or_else(fail)?;
-    if free > 0 {
-        return Ok(Some(EmploymentChoice::Unemployed));
-    }
-    let mut candidates = Vec::new();
-    let mut ordinary_total = 0_u64;
-    for (index, building) in place.buildings.iter().enumerate() {
-        let definition = rules
-            .buildings
-            .iter()
-            .find(|item| item.id == building.kind)
-            .ok_or_else(fail)?;
-        let levels = if definition.methods.is_empty() {
-            vec![building.levels]
-        } else {
-            crate::working_method_levels(building)?
-        };
-        let pools = crate::building_job_pools(definition, &levels)?;
-        let id = u32::try_from(index).map_err(|_| fail())?;
-        let count = |s: usize, job: &str| {
-            rosters[s]
-                .iter()
-                .find(|row| row.building == id && row.job == job)
-                .map_or(0, |row| row.count)
-        };
-        let mut building_ordinary = 0_u64;
-        for pool in pools.iter().filter(|p| !p.job.manager) {
-            building_ordinary = building_ordinary
-                .checked_add(count(0, &pool.job.id))
-                .and_then(|n| n.checked_add(count(1, &pool.job.id)))
-                .ok_or_else(fail)?;
-        }
-        ordinary_total = ordinary_total
-            .checked_add(building_ordinary)
-            .ok_or_else(fail)?;
-        for (order, pool) in pools.iter().enumerate() {
-            let incoming = month
-                .and_then(|(place, ledger)| {
-                    ledger
-                        .incoming_jobs
-                        .get(&(
-                            place,
-                            pop,
-                            id,
-                            pool.job.id.clone(),
-                            u8::from(sex == Sex::Woman),
-                        ))
-                        .copied()
-                })
-                .unwrap_or(0);
-            if count(sex_index, &pool.job.id)
-                .checked_sub(incoming)
-                .ok_or_else(fail)?
-                > 0
-            {
-                candidates.push((
-                    pool.job.manager,
-                    std::cmp::Reverse(building_ordinary),
-                    index,
-                    building.wage_offers.get(&pool.job.id).copied().unwrap_or(0),
-                    order,
-                    pool.job.id.clone(),
-                ));
-            }
-        }
-    }
-    candidates.retain(|candidate| !candidate.0 || ordinary_total == 0);
-    candidates.sort();
-    candidates
-        .into_iter()
-        .next()
-        .map(|(_, _, building, _, _, job)| {
-            Ok(EmploymentChoice::Job {
-                building: u32::try_from(building).map_err(|_| fail())?,
-                job,
-            })
-        })
-        .transpose()
-}
-
-/// One local class-change movement and the job receiving its primaries.
-pub struct LocalMove<'a> {
-    /// Source population slot.
-    pub source_pop: usize,
-    /// Existing destination population slot.
-    pub destination_pop: usize,
-    /// Destination building.
-    pub destination_building: usize,
-    /// Destination job identifier.
-    pub destination_job: &'a str,
-    /// Named-character census in the source pop.
-    pub named: &'a Population,
-    /// Primaries, each with fixed employment membership.
-    pub primaries: &'a [Primary],
-    /// Religious primary movers go alone.
-    pub alone: bool,
-}
-
-/// Move local primaries and their memberships now, deferring their assets and averages.
-/// The ledger records the group and settles it after monthly hiring.
-///
-/// # Errors
-/// Rejects invalid selected states or job capacity without mutation.
-pub fn move_local_primary_deferred(
-    rules: &Rules,
-    place: &mut PlaceState,
-    place_index: usize,
-    request: &LocalMove<'_>,
-    ledger: &mut StagedLedger,
-) -> Result<u64, DataError> {
-    if request.source_pop == request.destination_pop
-        || request.source_pop >= place.pops.len()
-        || request.destination_pop >= place.pops.len()
-        || request.destination_building >= place.buildings.len()
-        || request.primaries.is_empty()
-    {
-        return Err(fail());
-    }
-    let mut next = place.clone();
-    let mut next_ledger = ledger.clone();
-    next_ledger.check_original_primaries(
-        rules,
-        &next,
-        place_index,
-        request.source_pop,
-        request.primaries,
-    )?;
-    let primary_request = LocalMove {
-        alone: true,
-        ..*request
-    };
-    let Prepared {
-        counts,
-        selected,
-        moved,
-        ..
-    } = prepare_source(rules, &mut next, &primary_request)?;
-    let template = next.pops[request.destination_pop].clone();
-    let staged = next_ledger.stage_for(
-        (place_index, request.source_pop),
-        (place_index, request.destination_pop),
-        &template,
-    )?;
-    let (source, destination) = if request.source_pop < request.destination_pop {
-        let (left, right) = next.pops.split_at_mut(request.destination_pop);
-        (&mut left[request.source_pop], &mut right[0])
-    } else {
-        let (left, right) = next.pops.split_at_mut(request.source_pop);
-        (&mut right[0], &mut left[request.destination_pop])
-    };
-    for sex in [Sex::Man, Sex::Woman] {
-        let count = counts[crate::deaths::DeathPlans::index(sex, Stage::Adult)];
-        for _ in 0..count {
-            if !staged.move_person(source, destination, sex, Stage::Adult) {
-                return Err(fail());
-            }
-        }
-    }
-    assign_destination(rules, &mut next, request, &selected)?;
-    for primary in request.primaries {
-        next_ledger.note(
-            (place_index, request.source_pop),
-            (place_index, request.destination_pop),
-            primary.sex,
-            primary.employment == EmploymentChoice::Unemployed,
-            request.alone,
-            false,
-            0,
-        )?;
-        next_ledger.record_incoming_job(
-            place_index,
+    if refilled {
+        crate::security::sample_new_pop(
+            rules,
+            &mut next.places[request.destination_place],
             request.destination_pop,
-            request.destination_building,
-            request.destination_job,
-            primary.sex,
-        )?;
-    }
-    *place = next;
-    *ledger = next_ledger;
-    Ok(moved)
-}
-
-/// Move selected people and assign the primary workers atomically.
-/// Goods, balances and claims move with the group. The caller consumes hiring and leave budgets.
-///
-/// # Errors
-/// Rejects invalid selected states, condition memberships or job capacity without mutation.
-pub fn move_local(
-    rules: &Rules,
-    place: &mut PlaceState,
-    request: &LocalMove<'_>,
-) -> Result<u64, DataError> {
-    if request.source_pop == request.destination_pop
-        || request.source_pop >= place.pops.len()
-        || request.destination_pop >= place.pops.len()
-        || request.destination_building >= place.buildings.len()
-        || request.primaries.is_empty()
-    {
-        return Err(fail());
-    }
-    let mut next = place.clone();
-    let Prepared {
-        source_snapshot,
-        source_size,
-        counts,
-        selected,
-        moved,
-    } = prepare_source(rules, &mut next, request)?;
-    let (source, destination) = if request.source_pop < request.destination_pop {
-        let (left, right) = next.pops.split_at_mut(request.destination_pop);
-        (&mut left[request.source_pop], &mut right[0])
-    } else {
-        let (left, right) = next.pops.split_at_mut(request.source_pop);
-        (&mut right[0], &mut left[request.destination_pop])
-    };
-    if !crate::population_transfer::move_group(source, destination, counts) {
-        return Err(fail());
-    }
-    assign_destination(rules, &mut next, request, &selected)?;
-    if next.pops[request.source_pop].workers == 0 && next.pops[request.source_pop].dependents == 0 {
-        for building in &mut next.buildings {
-            if building.heir.and_then(|slot| usize::try_from(slot).ok()) == Some(request.source_pop)
-            {
-                building.heir = None;
-            }
-            if building
-                .opening_owner
-                .and_then(|slot| usize::try_from(slot).ok())
-                == Some(request.source_pop)
-            {
-                building.opening_owner = None;
-            }
-        }
-    }
-    crate::transfer_movement_assets(
-        rules,
-        std::slice::from_mut(&mut next),
-        0,
-        request.source_pop,
-        0,
-        request.destination_pop,
-        &source_snapshot,
-        moved,
-        moved,
-        source_size,
-    )?;
-    *place = next;
-    Ok(moved)
-}
-
-struct Prepared {
-    source_snapshot: crate::PopState,
-    source_size: u64,
-    counts: [u64; 10],
-    selected: SexCounts,
-    moved: u64,
-}
-
-fn prepare_source(
-    rules: &Rules,
-    next: &mut PlaceState,
-    request: &LocalMove<'_>,
-) -> Result<Prepared, DataError> {
-    let source_snapshot = next.pops[request.source_pop].clone();
-    let source_size = source_snapshot
-        .workers
-        .checked_add(source_snapshot.dependents)
-        .ok_or_else(fail)?;
-    let home = next
-        .trade
-        .anonymous_at_home(
-            request.source_pop,
-            &next.pops[request.source_pop].cells,
-            request.named,
-        )
-        .ok_or_else(fail)?;
-    let original_rosters =
-        crate::place_ageing::rosters(rules, next, request.source_pop).ok_or_else(fail)?;
-    let total = |sex: usize| {
-        original_rosters[sex]
-            .iter()
-            .try_fold(0_u64, |sum, row| sum.checked_add(row.count))
-    };
-    let employed = SexCounts {
-        men: total(0).ok_or_else(fail)?,
-        women: total(1).ok_or_else(fail)?,
-    };
-    let mut selected = SexCounts::default();
-    let mut selected_unemployed = SexCounts::default();
-    for primary in request.primaries {
-        let sex_index = usize::from(primary.sex == Sex::Woman);
-        let rosters =
-            crate::place_ageing::rosters(rules, next, request.source_pop).ok_or_else(fail)?;
-        let employed_now = rosters[sex_index]
-            .iter()
-            .try_fold(0_u64, |sum, row| sum.checked_add(row.count))
-            .ok_or_else(fail)?;
-        let reserved = if primary.sex == Sex::Man {
-            selected.men
-        } else {
-            selected.women
-        };
-        let unemployed = home
-            .cell_count(primary.sex, Stage::Adult)
-            .checked_sub(employed_now)
-            .and_then(|n| n.checked_sub(reserved))
-            .ok_or_else(fail)?;
-        if !next.pops[request.source_pop].employment_allocations[sex_index].take_fixed(
-            unemployed,
-            &rosters[sex_index],
-            &primary.employment,
-        ) {
-            return Err(fail());
-        }
-        let n = if primary.sex == Sex::Man {
-            &mut selected.men
-        } else {
-            &mut selected.women
-        };
-        *n = n.checked_add(1).ok_or_else(fail)?;
-        if let EmploymentChoice::Job { building, job } = &primary.employment {
-            let index = usize::try_from(*building).map_err(|_| fail())?;
-            let entry = next
-                .buildings
-                .get_mut(index)
-                .and_then(|b| b.employment.get_mut(request.source_pop))
-                .ok_or_else(fail)?;
-            if !entry.remove_sex_job(job, primary.sex, 1) {
-                return Err(fail());
-            }
-            next.pops[request.source_pop].employment[index] = entry.clone();
-        } else {
-            let n = if primary.sex == Sex::Man {
-                &mut selected_unemployed.men
-            } else {
-                &mut selected_unemployed.women
-            };
-            *n = n.checked_add(1).ok_or_else(fail)?;
-        }
-    }
-    let mut counts = if request.alone {
-        [0; 10]
-    } else {
-        crate::population_transfer::plan_group(&home, &employed, &selected, &selected_unemployed)
-            .ok_or_else(fail)?
-    };
-    if request.alone {
-        counts[crate::deaths::DeathPlans::index(Sex::Man, Stage::Adult)] = selected.men;
-        counts[crate::deaths::DeathPlans::index(Sex::Woman, Stage::Adult)] = selected.women;
-    }
-    let moved = counts
-        .into_iter()
-        .try_fold(0_u64, u64::checked_add)
-        .ok_or_else(fail)?;
-    Ok(Prepared {
-        source_snapshot,
-        source_size,
-        counts,
-        selected,
-        moved,
-    })
-}
-
-fn assign_destination(
-    rules: &Rules,
-    next: &mut PlaceState,
-    request: &LocalMove<'_>,
-    selected: &SexCounts,
-) -> Result<(), DataError> {
-    let building = &next.buildings[request.destination_building];
-    let definition = rules
-        .buildings
-        .iter()
-        .find(|item| item.id == building.kind)
-        .ok_or_else(fail)?;
-    let levels = if definition.methods.is_empty() {
-        vec![building.levels]
-    } else {
-        crate::working_method_levels(building)?
-    };
-    let pool = crate::building_job_pools(definition, &levels)?
-        .into_iter()
-        .find(|pool| pool.job.id == request.destination_job)
-        .ok_or_else(fail)?;
-    let mut occupied = SexCounts::default();
-    for entry in &building.employment {
-        let counts = entry
-            .sex_jobs
-            .get(request.destination_job)
-            .cloned()
-            .unwrap_or_default();
-        occupied.men = occupied.men.checked_add(counts.men).ok_or_else(fail)?;
-        occupied.women = occupied.women.checked_add(counts.women).ok_or_else(fail)?;
-    }
-    let after_men = occupied.men.checked_add(selected.men).ok_or_else(fail)?;
-    let after_women = occupied
-        .women
-        .checked_add(selected.women)
-        .ok_or_else(fail)?;
-    let max = pool.job.sex_max.as_ref();
-    if after_men.checked_add(after_women).ok_or_else(fail)? > pool.places
-        || after_men
-            > crate::population::sex_capacity(pool.places, max.map_or(1000, |v| v.men))
-                .ok_or_else(fail)?
-        || after_women
-            > crate::population::sex_capacity(pool.places, max.map_or(1000, |v| v.women))
-                .ok_or_else(fail)?
-    {
-        return Err(fail());
-    }
-    let entry =
-        &mut next.buildings[request.destination_building].employment[request.destination_pop];
-    if (selected.men > 0 && !entry.add_sex_job(request.destination_job, Sex::Man, selected.men))
-        || (selected.women > 0
-            && !entry.add_sex_job(request.destination_job, Sex::Woman, selected.women))
-    {
-        return Err(fail());
-    }
-    next.pops[request.destination_pop].employment[request.destination_building] = entry.clone();
-    next.buildings[request.destination_building].abandoned = false;
-    crate::resolve_owner_shares(next, request.destination_building)?;
-    Ok(())
-}
-
-/// One cross-place movement, creating a destination pop when none matches.
-pub struct RemoteMove<'a> {
-    /// Source place index.
-    pub source_place: usize,
-    /// Source pop slot.
-    pub source_pop: usize,
-    /// Destination place index.
-    pub destination_place: usize,
-    /// Destination pop kind.
-    pub destination_kind: &'a str,
-    /// Destination building index.
-    pub destination_building: usize,
-    /// Destination job identifier.
-    pub destination_job: &'a str,
-    /// Named census in the source pop.
-    pub named: &'a Population,
-    /// Primaries with fixed source employment.
-    pub primaries: &'a [Primary],
-    /// Religious primary movers go alone.
-    pub alone: bool,
-    /// Destination's full-day heating degree-hours.
-    pub degree_hours: u64,
-}
-
-/// Move cross-place primaries and memberships, deferring assets, averages and new-pop cold cover.
-/// Returns the number of primaries, destination pop slot, and whether that pop was created.
-///
-/// # Errors
-/// Rejects invalid selected states, destination capacity, or arithmetic without mutation.
-#[expect(
-    clippy::too_many_lines,
-    reason = "The deferred move validates and stages both sides together."
-)]
-pub fn move_remote_primary_deferred(
-    rules: &Rules,
-    economy: &mut crate::EconomyState,
-    request: &RemoteMove<'_>,
-    ledger: &mut StagedLedger,
-) -> Result<(u64, usize, bool), DataError> {
-    if request.source_place == request.destination_place
-        || request.source_place >= economy.places.len()
-        || request.destination_place >= economy.places.len()
-        || request.source_pop >= economy.places[request.source_place].pops.len()
-        || request.destination_building >= economy.places[request.destination_place].buildings.len()
-        || request.primaries.is_empty()
-    {
-        return Err(fail());
-    }
-    let mut next = economy.clone();
-    let mut next_ledger = ledger.clone();
-    next_ledger.check_original_primaries(
-        rules,
-        &next.places[request.source_place],
-        request.source_place,
-        request.source_pop,
-        request.primaries,
-    )?;
-    let source = &next.places[request.source_place].pops[request.source_pop];
-    let culture = source.culture.clone();
-    let religion = source.religion.clone();
-    let previous_len = next.places[request.destination_place].pops.len();
-    let destination_pop = crate::ensure_pop_with_estates(
-        &mut next.places[request.destination_place],
-        request.destination_kind,
-        &culture,
-        &religion,
-        &mut next.next_pop_serial,
-        &next.contracts,
-    )?;
-    let formed = destination_pop == previous_len
-        || (next.places[request.destination_place].pops[destination_pop].workers == 0
-            && next.places[request.destination_place].pops[destination_pop].dependents == 0);
-    let local = LocalMove {
-        source_pop: request.source_pop,
-        destination_pop,
-        destination_building: request.destination_building,
-        destination_job: request.destination_job,
-        named: request.named,
-        primaries: request.primaries,
-        alone: true,
-    };
-    let Prepared {
-        counts,
-        selected,
-        moved,
-        ..
-    } = prepare_source(rules, &mut next.places[request.source_place], &local)?;
-    let template = next.places[request.destination_place].pops[destination_pop].clone();
-    let staged = next_ledger.stage_for(
-        (request.source_place, request.source_pop),
-        (request.destination_place, destination_pop),
-        &template,
-    )?;
-    let (source, destination) = if request.source_place < request.destination_place {
-        let (left, right) = next.places.split_at_mut(request.destination_place);
-        (
-            &mut left[request.source_place].pops[request.source_pop],
-            &mut right[0].pops[destination_pop],
-        )
-    } else {
-        let (left, right) = next.places.split_at_mut(request.source_place);
-        (
-            &mut right[0].pops[request.source_pop],
-            &mut left[request.destination_place].pops[destination_pop],
-        )
-    };
-    for sex in [Sex::Man, Sex::Woman] {
-        let count = counts[crate::deaths::DeathPlans::index(sex, Stage::Adult)];
-        for _ in 0..count {
-            if !staged.move_person(source, destination, sex, Stage::Adult) {
-                return Err(fail());
-            }
-        }
-    }
-    assign_destination(
-        rules,
-        &mut next.places[request.destination_place],
-        &local,
-        &selected,
-    )?;
-    for (index, primary) in request.primaries.iter().enumerate() {
-        next_ledger.note(
-            (request.source_place, request.source_pop),
-            (request.destination_place, destination_pop),
-            primary.sex,
-            primary.employment == EmploymentChoice::Unemployed,
-            request.alone,
-            formed && index == 0,
-            request.degree_hours,
-        )?;
-        next_ledger.record_incoming_job(
-            request.destination_place,
-            destination_pop,
-            request.destination_building,
-            request.destination_job,
-            primary.sex,
         )?;
     }
     *economy = next;
-    *ledger = next_ledger;
-    Ok((moved, destination_pop, destination_pop == previous_len))
+    Ok(moved)
 }
 
-/// Move a selected group across places and return people moved and destination slot.
-/// A new pop starts with empty carries and cold cover based on its transferred fuel.
-/// The noon planner then creates its death and delivery plans along with the other pops.
-///
-/// # Errors
-/// Rejects invalid inputs, selected states, job capacity, or arithmetic without mutation.
-pub fn move_remote(
-    rules: &Rules,
-    economy: &mut crate::EconomyState,
-    request: &RemoteMove<'_>,
-) -> Result<(u64, usize), DataError> {
-    if request.source_place == request.destination_place
-        || request.source_place >= economy.places.len()
-        || request.destination_place >= economy.places.len()
-        || request.source_pop >= economy.places[request.source_place].pops.len()
-        || request.destination_building >= economy.places[request.destination_place].buildings.len()
-        || request.primaries.is_empty()
-    {
-        return Err(fail());
-    }
-    let mut next = economy.clone();
-    let source = &next.places[request.source_place].pops[request.source_pop];
-    let culture = source.culture.clone();
-    let religion = source.religion.clone();
-    let previous_len = next.places[request.destination_place].pops.len();
-    let destination_pop = crate::ensure_pop_with_estates(
-        &mut next.places[request.destination_place],
-        request.destination_kind,
-        &culture,
-        &religion,
-        &mut next.next_pop_serial,
-        &next.contracts,
-    )?;
-    let created = destination_pop == previous_len;
-    let local = LocalMove {
-        source_pop: request.source_pop,
-        destination_pop,
-        destination_building: request.destination_building,
-        destination_job: request.destination_job,
-        named: request.named,
-        primaries: request.primaries,
-        alone: request.alone,
-    };
-    let Prepared {
-        source_snapshot,
-        source_size,
-        counts,
-        selected,
-        moved,
-    } = prepare_source(rules, &mut next.places[request.source_place], &local)?;
-    let (source, destination) = if request.source_place < request.destination_place {
-        let (left, right) = next.places.split_at_mut(request.destination_place);
-        (
-            &mut left[request.source_place].pops[request.source_pop],
-            &mut right[0].pops[destination_pop],
-        )
-    } else {
-        let (left, right) = next.places.split_at_mut(request.source_place);
-        (
-            &mut right[0].pops[request.source_pop],
-            &mut left[request.destination_place].pops[destination_pop],
-        )
-    };
-    if !crate::population_transfer::move_group(source, destination, counts) {
-        return Err(fail());
-    }
-    assign_destination(
-        rules,
-        &mut next.places[request.destination_place],
-        &local,
-        &selected,
-    )?;
-    let source = &mut next.places[request.source_place];
-    if source.pops[request.source_pop].workers == 0
-        && source.pops[request.source_pop].dependents == 0
-    {
-        for building in &mut source.buildings {
-            if building.heir.and_then(|slot| usize::try_from(slot).ok()) == Some(request.source_pop)
-            {
-                building.heir = None;
-            }
-            if building
-                .opening_owner
-                .and_then(|slot| usize::try_from(slot).ok())
-                == Some(request.source_pop)
-            {
-                building.opening_owner = None;
-            }
-        }
-    }
-    crate::transfer_movement_assets(
-        rules,
-        &mut next.places,
-        request.source_place,
-        request.source_pop,
-        request.destination_place,
-        destination_pop,
-        &source_snapshot,
-        moved,
-        moved,
-        source_size,
-    )?;
-    if created {
-        let pop = &mut next.places[request.destination_place].pops[destination_pop];
-        pop.cold_state.cover_pm =
-            crate::fuel::initial_cold_coverage(rules, pop, request.degree_hours)?;
-    }
-    *economy = next;
-    Ok((moved, destination_pop))
-}
+mod selection;
+mod transfer;
+pub use selection::{movement_pool, select_primary, select_primary_for_month};
+pub use transfer::{
+    LocalMove, RemoteMove, move_local, move_local_primary_deferred, move_remote,
+    move_remote_primary_deferred,
+};
+
+#[cfg(test)]
+mod pair_tests;
+
+pub(crate) use transfer::{move_local_primary_in_transaction, move_remote_primary_in_transaction};

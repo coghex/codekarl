@@ -1212,6 +1212,7 @@ mod tests {
         let config = root.0.join("config.toml");
         fs::write(&config, "[game]\nscenario = \"assets/scenarios/fixture\"\n").unwrap();
         let options = crate::cli::RunOptions {
+            export_ore_claims: None,
             config: Some(config),
             headless: true,
             backend: None,
@@ -1251,6 +1252,7 @@ mod tests {
         // The assets directory does not exist and nothing minds.
         fs::write(&config, "[render]\nassets = \"nowhere\"\n").unwrap();
         let options = crate::cli::RunOptions {
+            export_ore_claims: None,
             config: Some(config),
             headless: true,
             backend: None,

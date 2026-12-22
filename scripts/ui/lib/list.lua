@@ -21,10 +21,11 @@
 -- dispatched (`pointer.observe_tagged` hands it to its observers). The list reads no tag back and keeps no history; the keys and regions
 -- of its rows are the same with or without tags.
 --
--- **Hotspots** (CK-441). An item may carry `hotspots = {{x, icon, on_click, tooltip}, ...}`: a small icon (`ui/theme/icon_<icon>.png`, 9 by 11) drawn
+-- **Hotspots** (CK-441). An item may carry `hotspots = {{x, icon, on_click, tooltip, id}, ...}`: a small icon (`ui/theme/icon_<icon>.png`, 9 by 11) drawn
 -- at `x` (UI pixels) in the row, with a hit region of its own above the row's (13 UI pixels wide, the row high) and the tooltip `tooltip`
 -- (default `graph`). Hovered or pressed, it sits on a square of the kind's `hot` and is drawn in `title_text`. A click calls `on_click()`
--- and selects nothing. Hotspots are made and destroyed with their row.
+-- and selects nothing. Optional string `id` identifies the logical target so live `set_items` refreshes cancel an in-progress press when a
+-- slot's target changes. Hotspots are made and destroyed with their row.
 --
 -- A cell with an identity colour (a term or pop type) sets `identity = true`; on a highlighted fill it keeps that colour only
 -- when opaque and at least 3:1 against the fill. Other cell text uses the highlighted row's ink.
@@ -98,8 +99,15 @@ local function checked_items(who, items)
           or (bar.value ~= nil and (not finite(bar.value) or bar.value < -1 or bar.value > 1)) then
           error(who .. ": item " .. index .. " bar needs whole x >= 0, whole width >= 3 and a value from -1 to 1 or nil", 3)
         end
-        if bar.mode ~= nil and bar.mode ~= "capacity" and bar.mode ~= "year" and bar.mode ~= "rule" then error(who .. ": invalid bar mode", 3) end
-        checked.bar = {x = bar.x, width = bar.width, value = bar.value, mode = bar.mode, colour = bar.colour}
+        if bar.mode ~= nil and bar.mode ~= "capacity" and bar.mode ~= "year" and bar.mode ~= "rule" and bar.mode ~= "taste"
+          and bar.mode ~= "progress" then error(who .. ": invalid bar mode", 3) end
+        if bar.mode == "taste" and (not finite(bar.tick) or bar.tick < 0 or bar.tick > 1 or bar.value == nil or bar.value < 0) then
+          error(who .. ": item " .. index .. " taste bar needs a tick from 0 to 1 and a value from 0 to 1", 3)
+        end
+        if bar.mode == "progress" and (bar.value == nil or bar.value < 0) then
+          error(who .. ": item " .. index .. " progress bar needs a value from 0 to 1", 3)
+        end
+        checked.bar = {x = bar.x, width = bar.width, value = bar.value, mode = bar.mode, colour = bar.colour, tick = bar.tick}
       end
       if item.stripe ~= nil and type(item.stripe) ~= "string" then
         error(who .. ": item " .. index .. " stripe must be a colour string", 3)
@@ -146,10 +154,11 @@ local function checked_items(who, items)
         checked.hotspots = {}
         for hot_index, spot in ipairs(item.hotspots) do
           if type(spot) ~= "table" or not finite(spot.x) or type(spot.icon) ~= "string" or type(spot.on_click) ~= "function"
-            or (spot.tooltip ~= nil and type(spot.tooltip) ~= "string") then
+            or (spot.tooltip ~= nil and type(spot.tooltip) ~= "string")
+            or (spot.id ~= nil and type(spot.id) ~= "string") then
             error(who .. ": item " .. index .. " hotspot " .. hot_index .. " needs x, icon and on_click", 3)
           end
-          checked.hotspots[hot_index] = {x = spot.x, icon = spot.icon, on_click = spot.on_click, tooltip = spot.tooltip}
+          checked.hotspots[hot_index] = {x = spot.x, icon = spot.icon, on_click = spot.on_click, tooltip = spot.tooltip, id = spot.id}
         end
       end
       for cell_index = 1, cell_count do
@@ -290,7 +299,14 @@ local function row_widget(self, index, key)
       if self.pressed_row == index then
         release(self, index, key)
         if eligible ~= false and event.inside == true and self.on_select ~= nil and can_select() then
-          self.on_select(index)
+          -- The release's place in the row, in UI pixels from its top-left, for a row with several places to press (CK-463); most
+          -- callers ignore it. None when the event carried no place.
+          local at_x, at_y = nil, nil
+          if type(event.x) == "number" and type(event.y) == "number" and self.origin_x ~= nil and self.origin_y ~= nil then
+            at_x = (event.x - (self.origin_x + self.x)) / P
+            at_y = (event.y - (self.origin_y + self.y - self.s + row_top(index))) / P
+          end
+          self.on_select(index, at_x, at_y)
         end
       end
     elseif kind == "cancel" then
@@ -346,7 +362,7 @@ local function set_bar(self, row_view, row_index, spec)
     bar.track = render.create_quad{texture = ui.texture("ui/theme/white.png"), x = left, y = top + 5 * P,
       width = spec.width * P, height = (spec.mode == "rule" and 1 or 3) * P, group = self.rows_group,
       tint = spec.mode == "rule" and spec.colour or theme.colour("track")}
-    if spec.mode == nil or spec.mode == "year" then
+    if spec.mode == nil or spec.mode == "year" or spec.mode == "taste" then
       bar.tick = render.create_quad{texture = ui.texture("ui/theme/white.png"), x = center, y = top + 4 * P,
         width = P, height = 5 * P, group = self.rows_group, tint = theme.colour("dim")}
     end
@@ -355,6 +371,43 @@ local function set_bar(self, row_view, row_index, spec)
 
   render.set_rect(bar.track, left, top + 5 * P, spec.width * P, (spec.mode == "rule" and 1 or 3) * P)
   if spec.mode == "rule" then render.set_tint(bar.track, spec.colour); return end
+  if spec.mode == "taste" or spec.mode == "progress" then
+    -- CK-463. A taste bar runs the whole track with its tick at `tick` (a fraction of the width: where a factor of 1.0 falls between the
+    -- floor and the ceiling) and fills from the tick to `value` (the factor's fraction of the same span), over the tick's side by its
+    -- sign: `colour` is the fill's colour. A progress bar fills from the left to `value`, at least one pixel once it is above 0.
+    local x, n
+    if spec.mode == "taste" then
+      -- The tick stands on one of the track's pixels (a tick at the end of the range is the last one).
+      -- Rounded as the value is, so a value equal to the tick is the tick's own pixel and fills nothing.
+      local at = math.min(spec.width - 1, math.floor(spec.width * spec.tick + 0.5))
+      local tick_x = left + at * P
+      render.set_rect(bar.tick, tick_x, top + 4 * P, P, 5 * P)
+      local position = math.floor(spec.width * math.min(spec.value, 1) + 0.5)
+      if position >= at then
+        n = math.min(position, spec.width - 1) - at
+        x = tick_x + P
+      else
+        n = at - position
+        x = left + position * P
+      end
+    else
+      n = spec.value > 0 and math.max(1, math.min(spec.width, math.floor(spec.width * spec.value + 0.5))) or 0
+      x = left
+    end
+    if n == 0 then
+      if bar.fill ~= nil then render.destroy_quad(bar.fill); bar.fill = nil end
+      return
+    end
+    local colour = spec.colour or theme.colour("text")
+    if bar.fill == nil then
+      bar.fill = render.create_quad{texture = ui.texture("ui/theme/white.png"), x = x, y = top + 5 * P,
+        width = n * P, height = 3 * P, group = self.rows_group, tint = colour}
+    else
+      render.set_rect(bar.fill, x, top + 5 * P, n * P, 3 * P)
+      render.set_tint(bar.fill, colour)
+    end
+    return
+  end
   if bar.tick ~= nil then render.set_rect(bar.tick, center, top + 4 * P, P, 5 * P) end
 
   local n = 0
@@ -389,13 +442,20 @@ local function show_hotspot(self, spot)
   end
 end
 
+local function publish_hotspot_tag(spot)
+  if render.set_hit_tag ~= nil then
+    pcall(render.set_hit_tag, spot.key, spot.tag)
+  end
+end
+
 local function hotspot_widget(self, spot)
   local widget = {}
   function widget.on_event(_, event, eligible)
-    if self.closed then return end
+    if self.closed or spot.destroyed then return end
     if event.kind == "scroll" then
       self:scroll(event)
     elseif event.kind == "down" then
+      if event.tag ~= nil and event.tag ~= spot.tag then return end
       spot.pressed = true
       pointer.pressed(spot.key, true)
       show_hotspot(self, spot)
@@ -413,56 +473,123 @@ local function hotspot_widget(self, spot)
     end
   end
   function widget.on_hover(_, hovered)
-    if self.closed then return end
+    if self.closed or spot.destroyed then return end
     spot.hovered = hovered
     show_hotspot(self, spot)
   end
-  function widget.functional() return true end
+  function widget.functional(_, _, event)
+    if self.closed or spot.destroyed then return false end
+    if event ~= nil and event.tag ~= nil and event.tag ~= spot.tag then return false end
+    return true
+  end
   function widget.on_overflow()
     if spot.pressed then
       spot.pressed = false
       pointer.pressed(spot.key, false)
-      if not self.closed then show_hotspot(self, spot) end
+      if not self.closed and not spot.destroyed then show_hotspot(self, spot) end
     end
   end
   return widget
 end
 
-local function destroy_hotspots(self, row_view)
-  for _, spot in ipairs(row_view.hot or {}) do
-    render.destroy_quad(spot.square)
-    render.destroy_quad(spot.icon)
-    render.set_hit(spot.key, nil, self.rows_group)
-    tooltip.detach(spot.key)
-    local retired = pointer.widget(spot.key)
-    self.retired[spot.key] = true
-    pointer.defer(function()
-      self.retired[spot.key] = nil
-      if pointer.widget(spot.key) == retired then pointer.unregister(spot.key) end
-    end)
+local function destroy_hotspot(self, spot)
+  spot.destroyed = true
+  if spot.pressed then
+    spot.pressed = false
+    pointer.pressed(spot.key, false)
   end
-  row_view.hot, row_view.hot_source = nil, nil
+  render.destroy_quad(spot.square)
+  render.destroy_quad(spot.icon)
+  render.set_hit(spot.key, nil, self.rows_group)
+  tooltip.detach(spot.key)
+  local retired = pointer.widget(spot.key)
+  self.retired[spot.key] = true
+  pointer.defer(function()
+    self.retired[spot.key] = nil
+    if pointer.widget(spot.key) == retired then pointer.unregister(spot.key) end
+  end)
+end
+
+local function destroy_hotspots(self, row_view)
+  for _, spot in ipairs(row_view.hot or {}) do destroy_hotspot(self, spot) end
+  row_view.hot = nil
 end
 
 local function sync_hotspots(self, index, item, row_view)
-  if row_view.hot_source == item.hotspots then return end
-  destroy_hotspots(self, row_view)
-  if item.hotspots == nil then return end
-  row_view.hot, row_view.hot_source = {}, item.hotspots
-  for number, spec in ipairs(item.hotspots) do
-    local left, top = (spec.x - 2) * P, row_top(index)
-    local spot = {key = self.base .. "_hot_" .. index .. "_" .. number .. "_" .. (self.hot_serial or 0), on_click = spec.on_click,
-      left = left, top = top}
-    self.hot_serial = (self.hot_serial or 0) + 1
-    spot.square = render.create_quad{texture = ui.texture("ui/theme/white.png"), x = ui.HIDDEN, y = ui.HIDDEN, width = 13 * P, height = ROW,
-      group = self.rows_group, tint = self.colours.hot}
-    spot.icon = render.create_quad{texture = ui.texture("ui/theme/icon_" .. spec.icon .. ".png"), x = spec.x * P, y = top + P,
-      width = 9 * P, height = 11 * P, group = self.rows_group, tint = theme.colour("text")}
-    spot.tint = theme.colour("text")
-    render.set_hit(spot.key, {{x = left, y = top, width = 13 * P, height = ROW}}, self.rows_group)
-    pointer.register(spot.key, hotspot_widget(self, spot), self.window)
-    tooltip.label(spot.key, spec.tooltip or "graph")
-    row_view.hot[number] = spot
+  local specs = item.hotspots
+  if specs == nil or #specs == 0 then
+    destroy_hotspots(self, row_view)
+    return
+  end
+  local existing = row_view.hot
+  if existing == nil then
+    existing = {}
+    row_view.hot = existing
+  end
+  -- Drop only excess slots so active keys, hover and in-progress clicks survive live `set_items` refreshes.
+  for number = #existing, #specs + 1, -1 do
+    destroy_hotspot(self, existing[number])
+    existing[number] = nil
+  end
+  local top = row_top(index)
+  for number, spec in ipairs(specs) do
+    local left, tip = (spec.x - 2) * P, spec.tooltip or "graph"
+    local spot = existing[number]
+    if spot == nil then
+      self.hot_tag_serial = (self.hot_tag_serial or 0) + 1
+      spot = {
+        key = self.base .. "_hot_" .. index .. "_" .. number .. "_" .. (self.hot_serial or 0),
+        id = spec.id,
+        tag = "hot:" .. self.hot_tag_serial,
+        on_click = spec.on_click,
+        left = left,
+        top = top,
+        icon_name = spec.icon,
+        tooltip_text = tip,
+        tint = theme.colour("text"),
+      }
+      self.hot_serial = (self.hot_serial or 0) + 1
+      spot.square = render.create_quad{texture = ui.texture("ui/theme/white.png"), x = ui.HIDDEN, y = ui.HIDDEN, width = 13 * P, height = ROW,
+        group = self.rows_group, tint = self.colours.hot}
+      spot.icon = render.create_quad{texture = ui.texture("ui/theme/icon_" .. spec.icon .. ".png"), x = spec.x * P, y = top + P,
+        width = 9 * P, height = 11 * P, group = self.rows_group, tint = spot.tint}
+      render.set_hit(spot.key, {{x = left, y = top, width = 13 * P, height = ROW}}, self.rows_group)
+      publish_hotspot_tag(spot)
+      pointer.register(spot.key, hotspot_widget(self, spot), self.window)
+      tooltip.label(spot.key, tip)
+      existing[number] = spot
+    else
+      if spot.id ~= spec.id then
+        if spot.pressed then
+          spot.pressed = false
+          pointer.pressed(spot.key, false)
+        end
+        spot.id = spec.id
+        self.hot_tag_serial = (self.hot_tag_serial or 0) + 1
+        spot.tag = "hot:" .. self.hot_tag_serial
+        publish_hotspot_tag(spot)
+      end
+      spot.on_click = spec.on_click
+      render.set_tint(spot.square, self.colours.hot)
+      local moved = spot.left ~= left or spot.top ~= top
+      if moved then
+        spot.left, spot.top = left, top
+        render.set_hit(spot.key, {{x = left, y = top, width = 13 * P, height = ROW}}, self.rows_group)
+      end
+      if spot.icon_name ~= spec.icon then
+        render.destroy_quad(spot.icon)
+        spot.icon = render.create_quad{texture = ui.texture("ui/theme/icon_" .. spec.icon .. ".png"), x = spec.x * P, y = top + P,
+          width = 9 * P, height = 11 * P, group = self.rows_group, tint = spot.tint}
+        spot.icon_name = spec.icon
+      elseif moved then
+        render.set_position(spot.icon, spec.x * P, top + P)
+      end
+      if spot.tooltip_text ~= tip then
+        tooltip.label(spot.key, tip)
+        spot.tooltip_text = tip
+      end
+      show_hotspot(self, spot)
+    end
   end
 end
 
@@ -628,7 +755,7 @@ end
 
 local function add_row(self, index)
   self.lines[index] = {lines = {}, group = self.rows_group, y = row_top(index)}
-  update_visual(self, index)
+  -- Register the full-width row hit region before `update_visual` creates hotspots, because GroupHits places later-set keys on top.
   if self.on_select ~= nil or self.tooltips then
     local key = self.base .. "_row_" .. index
     self.row_keys[index] = key
@@ -676,6 +803,7 @@ local function add_row(self, index)
       end)
     end
   end
+  update_visual(self, index)
 end
 
 -- Makes the rows that exist the rows that intersect the visible rectangle, and their text the items'.

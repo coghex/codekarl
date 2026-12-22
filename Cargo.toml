@@ -50,3 +50,8 @@ opt-level = 3
 
 [profile.dev.package.codekarl]
 opt-level = 3
+
+# Keep line backtraces and use basic optimization for the application's test targets.
+[profile.test.package.codekarl]
+opt-level = 1
+debug = "line-tables-only"

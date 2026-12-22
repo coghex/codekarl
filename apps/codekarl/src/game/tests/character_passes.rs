@@ -71,8 +71,10 @@ fn store_of(characters: Vec<Character>) -> CharacterStore {
 /// every daily step: the injected fault.
 fn economy(broken: bool) -> EconomyState {
     EconomyState {
+        supper: ck_economy::SupperState::default(),
         contracts: ck_economy::contracts::ContractBook::default(),
         culture_goods: BTreeMap::new(),
+        culture_samples: BTreeMap::new(),
         waters: ck_economy::Waters::default(),
         next_pop_serial: 1,
         provisional_opening: false,
@@ -107,6 +109,7 @@ fn economy(broken: bool) -> EconomyState {
                 last_market_orders: None,
                 counters: CounterBuckets::default(),
                 trade: PlaceTrade::default(),
+                security: ck_economy::security::PlaceRecord::default(),
             }]
         } else {
             Vec::new()
@@ -166,7 +169,10 @@ fn run(
     while simulation.date().unwrap() < date_of(until) {
         let tick = simulation.date().unwrap();
         for error in simulation.step().unwrap() {
-            assert_eq!(error.system, "economy.daily");
+            assert!(matches!(
+                error.system.as_str(),
+                "economy.daily" | "economy.supper"
+            ));
             failures.push((error.date, error.error.to_string()));
         }
         let after = snapshot(&simulation);
@@ -274,10 +280,18 @@ fn neither_pass_runs_on_a_day_the_economy_step_fails() {
         "no pass ran: {:?}",
         result.changes
     );
-    let untouched = store_of(worlds());
+    // The two earlier evenings have real physical meals. Compare to the same
+    // broken world just before the rejected first-of-month noon.
+    let before_failure = run(
+        shipped_rules(),
+        true,
+        worlds(),
+        at(768, 1, 30, 0),
+        at(768, 2, 1, 12),
+    );
     assert_eq!(
         result.final_state.characters.to_bytes().unwrap(),
-        untouched.to_bytes().unwrap()
+        before_failure.final_state.characters.to_bytes().unwrap()
     );
 }
 

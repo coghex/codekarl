@@ -5,7 +5,9 @@
 --   local bar = listbar.new{
 --     window = window,                                                     -- an open window; its kind gives the colours
 --     sorts = {{key = "name", label = "name", first = "ascending"}, ...},  -- "ascending" or "descending"
---     groups = {{key = "kind", label = "kind"}, ...},                      -- the filter's groups, in order
+--     groups = {{key = "kind", label = "kind", fixed = {"a", "b"}}, ...},  -- the filter's groups, in order; `fixed` (optional) lists values
+--                                                                          -- the picker always shows, first and in this order, whether or
+--                                                                          -- not any row has them (CK-463)
 --     on_change = function() end,                                          -- after a tick, "all" or a sort choice changed the choices
 --     ticked = {{group = "kind", value = "town"}, ...},                    -- optional: the boxes ticked when the bar is made (CK-304)
 --   }
@@ -560,6 +562,12 @@ function listbar.new(spec)
     if type(group.key) ~= "string" or type(group.label) ~= "string" then
       error("listbar.new: group " .. index .. " needs a key and a label", 2)
     end
+    if group.fixed ~= nil then
+      if type(group.fixed) ~= "table" then error("listbar.new: group " .. index .. " fixed must be a list of values", 2) end
+      for _, value in ipairs(group.fixed) do
+        if type(value) ~= "string" then error("listbar.new: group " .. index .. " fixed must be a list of values", 2) end
+      end
+    end
   end
   if spec.on_change ~= nil and type(spec.on_change) ~= "function" then
     error("listbar.new: on_change must be nil or a function", 2)
@@ -655,13 +663,24 @@ function Bar:view(rows)
       for _, value in ipairs(values_of(row, group.key)) do values[value] = true end
     end
     for value in pairs(self.ticked[group.key]) do values[value] = true end
-    local list = {}
-    for value in pairs(values) do list[#list + 1] = {value = value, label = label_of(value)} end
-    table.sort(list, function(a, b)
+    -- The group's fixed values come first, in their own order; the values the rows add follow in label order (CK-463).
+    local list, fixed = {}, {}
+    for _, value in ipairs(group.fixed or {}) do
+      if not fixed[value] then
+        fixed[value] = true
+        list[#list + 1] = {value = value, label = label_of(value)}
+      end
+    end
+    local added = {}
+    for value in pairs(values) do
+      if not fixed[value] then added[#added + 1] = {value = value, label = label_of(value)} end
+    end
+    table.sort(added, function(a, b)
       local c = compare(a.label, b.label)
       if c ~= 0 then return c < 0 end
       return a.value < b.value
     end)
+    for _, box in ipairs(added) do list[#list + 1] = box end
     seen[index] = list
   end
   self.boxes = seen

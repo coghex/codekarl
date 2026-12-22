@@ -878,9 +878,8 @@ class Bootstrap:
                 ):
                     raise RuntimeError(f"{kind} reviewer does not match Class A/high")
                 if verify_sessions:
-                    session_path = sessions._session_log(reviewer["client"], reviewer["session"])
-                    models, _, _ = sessions.history(session_path, reviewer["client"])
-                    mapping = classes.verify("reviewer", reviewer["client"], models)
+                    models, _, _ = sessions.session_history(reviewer["client"], reviewer["session"])
+                    mapping = classes.verify("reviewer", reviewer["client"], models, strict=True)
                     master, _ = classes.master()
                     receipt_model = classes.normalize_model(
                         master, reviewer["client"], reviewer["model"]

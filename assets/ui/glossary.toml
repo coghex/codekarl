@@ -513,6 +513,14 @@ text = "The meat of {pigs}."
 title = "mutton"
 text = "The meat of {sheep}."
 
+[term.salted_meat]
+title = "salted meat"
+text = "Meat preserved with {sea_salt|salt} by {meat_salting|salting}. About three percent spoils each month in ordinary storage."
+
+[term.cured_fish]
+title = "cured fish"
+text = "{fish|Fish} preserved with salt and smoke by {fish_curing|curing}. About three percent spoils each month in ordinary storage."
+
 [term.fish]
 title = "fish"
 text = "A {food} caught at sea and kept dried or salted."
@@ -663,10 +671,19 @@ title = "mixed farming"
 tooltip_only = true
 text = "{peasant|Peasants} grow food and fibre crops together on one {level} of a {farm|subsistence farm}."
 
-[term.wood_focus]
-title = "wood focus"
+[term.woodcutting]
+title = "woodcutting"
 tooltip_only = true
-text = "{peasant|Peasants} on a {farm|subsistence farm} fell trees in nearby forests for fuel. The {hardwood|hardwood} comes in from November through February."
+text = "{fellers|Fellers} at a {lumber_camp} cut trees in nearby forests for fuel and tools. The {hardwood|hardwood} comes in from November through February, and the lops and scrub come out as {brushwood}."
+
+[term.lumber_camp]
+title = "lumber camp"
+text = "A {building} where fellers cut {hardwood} in the forests of a {location}. A camp belongs to the {peasant|peasants}, the lords or the church of its place, whoever it was founded for."
+
+[term.fellers]
+title = "fellers"
+tooltip_only = true
+text = "{worker|Workers} who cut trees at a {lumber_camp}: {peasant|peasants} and {labourer|labourers}, mostly men."
 
 [term.hewing]
 title = "hewing"
@@ -922,6 +939,10 @@ text = "A {labourer} hired to tend a {herd}."
 title = "butcher"
 text = "A worker who slaughters {cattle}, {pigs} and {sheep} for meat. Cattle also yield {hides}."
 
+[term.curers]
+title = "curers"
+text = "{labourer|Labourers} who preserve fish with salt and smoke."
+
 [term.beekeeper]
 title = "beekeeper"
 text = "A worker who tends beehives and gathers {honey}."
@@ -977,6 +998,16 @@ text = "A {method|production method} on a {demesne} that gives {horses} room to 
 title = "butchering"
 tooltip_only = true
 text = "A {method} of slaughtering surplus animals from a {herd} for meat. {cattle|Cattle} also yield {hides}. An animal is slaughtered only if the owner's {culture} eats it and its products are worth more than the live animal."
+
+[term.fish_curing]
+title = "fish curing"
+tooltip_only = true
+text = "A {method} that uses salt and fuel to preserve fresh fish as {cured_fish|cured fish}, which keeps longer."
+
+[term.meat_salting]
+title = "meat salting"
+tooltip_only = true
+text = "A {method} that preserves fresh meat with salt as {salted_meat|salted meat}, which keeps longer."
 
 [term.milking]
 title = "milking"
@@ -1050,3 +1081,164 @@ text = "Clothing condition below 50%. It provides less protection from cold."
 [term.nutrient_shortage]
 title = "nutrient shortage"
 text = "A nutrient store has fallen below a threshold where it affects health or work."
+
+[term.clay]
+title = "clay"
+text = "Earth dug for making vessels and building materials."
+
+[term.stone]
+title = "fieldstone"
+text = "Stone gathered from the ground for building."
+
+[term.quarry_stone]
+title = "quarried stone"
+text = "Stone cut from exposed rock for building."
+
+[term.limestone]
+title = "limestone"
+text = "A stone quarried for building and for making lime."
+
+[term.bog_ore]
+title = "bog ore"
+text = "Iron-bearing earth dug from bogs and wetlands."
+
+[term.shells]
+title = "shells"
+text = "Shells left from gathered shellfish, a source of lime."
+
+[term.clay_digging]
+title = "clay digging"
+tooltip_only = true
+text = "A {method} digging {clay}."
+
+[term.stone_gathering]
+title = "stone gathering"
+tooltip_only = true
+text = "A {method} gathering {stone|fieldstone}."
+
+[term.quarrying]
+title = "quarrying"
+tooltip_only = true
+text = "A {method} cutting {quarry_stone|stone} from exposed rock."
+
+[term.limestone_quarrying]
+title = "limestone quarrying"
+tooltip_only = true
+text = "A {method} quarrying {limestone}."
+
+[term.bog_ore_digging]
+title = "bog ore digging"
+tooltip_only = true
+text = "A {method} digging {bog_ore|bog ore}."
+
+[term.cut_stone]
+title = "cut stone"
+text = "Quarried stone dressed for building."
+
+[term.lime]
+title = "lime"
+text = "Limestone or shells burned for building."
+
+[term.charcoal]
+title = "charcoal"
+text = "Wood burned slowly for use in ironworking."
+
+[term.wrought_iron]
+title = "wrought iron"
+text = "Iron smelted from bog ore and worked into bars."
+
+[term.iron_tools]
+title = "iron tools"
+text = "Tools forged from wrought iron and used for upkeep."
+
+[term.masons_yard]
+title = "mason's yard"
+text = "A building where masons dress quarried stone."
+
+[term.lime_kiln]
+title = "lime kiln"
+text = "A building where workers burn limestone or shells to make lime."
+
+[term.charcoal_pile]
+title = "charcoal pile"
+text = "A covered pile where colliers turn roundwood into charcoal."
+
+[term.bloomery]
+title = "bloomery"
+text = "A building where smelters use charcoal to make wrought iron from bog ore."
+
+[term.smithy]
+title = "smithy"
+text = "A building where smiths use charcoal and wrought iron to make tools."
+
+[term.dressing]
+title = "stone dressing"
+tooltip_only = true
+text = "A {method} dressing quarried stone."
+
+[term.lime_burning]
+title = "lime burning"
+tooltip_only = true
+text = "A {method} burning limestone or shells to make lime."
+
+[term.charcoal_burning]
+title = "charcoal burning"
+tooltip_only = true
+text = "A {method} turning roundwood into charcoal."
+
+[term.smelting]
+title = "smelting"
+tooltip_only = true
+text = "A {method} making wrought iron from bog ore and charcoal."
+
+[term.smithing]
+title = "smithing"
+tooltip_only = true
+text = "A {method} making iron tools from wrought iron and charcoal."
+
+# --- the culture window (CK-463)
+[term.taste]
+title = "taste"
+text = "How much a {culture} favours a {good}. A taste of 1.00 is neither for nor against it. Each 1 January it drifts towards what the culture used of the good against what it wanted, between a floor and a ceiling."
+
+[term.new]
+title = "new"
+text = "A {good} a {culture} has met but not yet adopted. It is {adoption|adopted} when its progress bar fills."
+
+[term.arrival]
+title = "arrival"
+text = "The date a {good} reached a {culture}: >0 BC for a good known from before the calendar starts, otherwise a year AD. It is first the year of {introduction}, and the year of {adoption} replaces it."
+
+[term.adoption]
+title = "adoption"
+text = "A {culture} adopts a {good} when a year's use of it reaches a share of its people, checked on the 1st of each month. A good adopted is never forgotten, and it shapes the culture's {taste}."
+
+[term.introduction]
+title = "introduction"
+text = "A {culture} is introduced to a {good} the first time it meets it: a {pop} trying it, any use of it, or an event bringing it."
+
+# --- the culture window's header terms (CK-463): the superculture and the languages of the shipped cultures
+[term.isles]
+tooltip_only = true
+title = "isles"
+text = "The superculture of the {culture|cultures} of Britain and Ireland: what they know of {good|goods} at the start is shared by all of them."
+
+[term.old_irish]
+tooltip_only = true
+title = "Old Irish"
+text = "The Gaelic language of the Irish {culture|cultures} and of Dál Riata."
+
+[term.old_welsh]
+tooltip_only = true
+title = "Old Welsh"
+text = "The Brittonic language of the Welsh {culture|cultures}."
+
+[term.old_cornish]
+tooltip_only = true
+title = "Old Cornish"
+text = "The Brittonic language of the Cornish {culture}."
+
+[term.old_english]
+tooltip_only = true
+title = "Old English"
+text = "The language of the English {culture|cultures}, Angles and Saxons."

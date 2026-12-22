@@ -1,8 +1,8 @@
 //! Population counts by sex and life stage.
 
+use ck_sim::exact_ratio::ExactRatio;
 use ck_sim::{Canonical, CanonicalError, Reader, encode_length};
 use num_bigint::BigInt;
-use num_rational::BigRational;
 
 /// The sex of a population cell or employment place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,8 +117,8 @@ impl Canonical for HireCarry {
     }
 }
 
-pub(crate) fn encode_signed(value: &BigRational, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
-    let negative = value < &BigRational::from_integer(0.into());
+pub(crate) fn encode_signed(value: &ExactRatio, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
+    let negative = value < &ExactRatio::ZERO;
     negative.encode(out)?;
     let magnitude = if negative {
         -value.clone()
@@ -128,295 +128,16 @@ pub(crate) fn encode_signed(value: &BigRational, out: &mut Vec<u8>) -> Result<()
     crate::expedition::encode_ratio(&magnitude, out)
 }
 
-pub(crate) fn decode_signed(input: &mut Reader<'_>) -> Result<BigRational, CanonicalError> {
+pub(crate) fn decode_signed(input: &mut Reader<'_>) -> Result<ExactRatio, CanonicalError> {
     let negative = bool::decode(input)?;
     let magnitude = crate::expedition::decode_ratio(input)?;
-    if negative && magnitude == BigRational::from_integer(0.into()) {
+    if negative && magnitude == ExactRatio::ZERO {
         return Err(CanonicalError::BadTag {
             ty: "negative zero",
             tag: 0,
         });
     }
     Ok(if negative { -magnitude } else { magnitude })
-}
-
-/// Exact people owed by one anonymous daily ageing flow.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AgeFlow {
-    carry: BigRational,
-}
-
-/// Fractional background disability from unmarked childhood exits, in millionths.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ChildDisability {
-    fraction: u32,
-}
-
-impl ChildDisability {
-    /// Count the unmarked exits who become disabled, retaining only the fraction.
-    ///
-    /// # Panics
-    /// Panics if a remainder below one million cannot fit in `u32`.
-    pub fn take(&mut self, unmarked: u64) -> u64 {
-        let total = u128::from(self.fraction) + u128::from(unmarked) * 30_000;
-        self.fraction = u32::try_from(total % 1_000_000).expect("fraction is below one million");
-        u64::try_from(total / 1_000_000)
-            .unwrap_or(u64::MAX)
-            .min(unmarked)
-    }
-}
-
-impl Canonical for ChildDisability {
-    fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
-        self.fraction.encode(out)
-    }
-    fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
-        let fraction = u32::decode(input)?;
-        if fraction >= 1_000_000 {
-            return Err(CanonicalError::BadTag {
-                ty: "disability carry",
-                tag: 0,
-            });
-        }
-        Ok(Self { fraction })
-    }
-}
-
-impl Default for AgeFlow {
-    fn default() -> Self {
-        Self {
-            carry: BigRational::from_integer(0.into()),
-        }
-    }
-}
-
-impl Canonical for AgeFlow {
-    fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
-        encode_signed(&self.carry, out)
-    }
-    fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
-        Ok(Self {
-            carry: decode_signed(input)?,
-        })
-    }
-}
-
-impl AgeFlow {
-    /// Accrue one day and return the number who can leave the free pool.
-    /// Returns `None` for a zero-length stage.
-    pub fn tick(&mut self, available: u64, years: u32) -> Option<u64> {
-        if years == 0 {
-            return None;
-        }
-        self.carry += BigRational::new(BigInt::from(available), BigInt::from(years) * 365);
-        if self.carry <= BigRational::from_integer(0.into()) {
-            return Some(0);
-        }
-        let whole = self.carry.to_integer();
-        let taken = u64::try_from(whole).unwrap_or(u64::MAX).min(available);
-        self.carry -= BigInt::from(taken);
-        Some(taken)
-    }
-}
-
-/// Saved daily anonymous ageing carries, independently for each sex and flow.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Ageing {
-    flows: [[AgeFlow; 4]; 2],
-    marks: [[Allocation; 2]; 2],
-    disability: [ChildDisability; 2],
-}
-
-impl Default for Ageing {
-    fn default() -> Self {
-        Self {
-            flows: std::array::from_fn(|_| std::array::from_fn(|_| AgeFlow::default())),
-            marks: std::array::from_fn(|_| std::array::from_fn(|_| Allocation::new(2))),
-            disability: std::array::from_fn(|_| ChildDisability::default()),
-        }
-    }
-}
-
-impl Canonical for Ageing {
-    fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
-        for sex in 0..2 {
-            for flow in &self.flows[sex] {
-                flow.encode(out)?;
-            }
-            for mark in &self.marks[sex] {
-                mark.encode(out)?;
-            }
-            self.disability[sex].encode(out)?;
-        }
-        Ok(())
-    }
-    fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
-        let mut result = Self::default();
-        for sex in 0..2 {
-            for flow in &mut result.flows[sex] {
-                *flow = AgeFlow::decode(input)?;
-            }
-            for mark in &mut result.marks[sex] {
-                *mark = Allocation::decode(input)?;
-                if mark.carries.len() != 2 {
-                    return Err(CanonicalError::BadTag {
-                        ty: "ageing marks",
-                        tag: 0,
-                    });
-                }
-            }
-            result.disability[sex] = ChildDisability::decode(input)?;
-        }
-        Ok(result)
-    }
-}
-
-/// One anonymous person who crossed a life-stage boundary.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AgeingMove {
-    /// Their former cell and childhood mark.
-    pub from: PersonCell,
-    /// Their new cell and childhood mark.
-    pub to: PersonCell,
-}
-
-impl Ageing {
-    /// Age the supplied at-home anonymous population by one day. The caller
-    /// settles employment for returned adult exits. All inputs commit together.
-    /// Returns none if the census or a disease membership is inconsistent.
-    pub fn advance(
-        &mut self,
-        population: &mut Population,
-        free: &mut Population,
-        disease: &mut crate::disease::DiseaseStates,
-        memberships: &mut Option<crate::conditions::ConditionStates>,
-        weights: &mut crate::weight::CellWeights,
-        nutrients: &mut [crate::food_energy::NutrientStatus; 10],
-    ) -> Option<Vec<AgeingMove>> {
-        population.without(free)?;
-        let mut next = self.clone();
-        let mut people = population.clone();
-        let mut home = free.clone();
-        let mut conditions = disease.clone();
-        let mut next_memberships = memberships.clone();
-        let mut next_weights = weights.clone();
-        let mut next_nutrients = nutrients.clone();
-        let mut moves = Vec::new();
-        for (sex_index, sex) in [Sex::Man, Sex::Woman].into_iter().enumerate() {
-            let stages = [Stage::Infant, Stage::Child, Stage::Adult, Stage::Disabled];
-            let years = [6, 9, 45, 45];
-            let amounts = std::array::from_fn::<_, 4, _>(|i| {
-                next.flows[sex_index][i].tick(home.cell_count(sex, stages[i]), years[i])
-            });
-            for (i, stage) in stages.into_iter().enumerate() {
-                for _ in 0..amounts[i]? {
-                    let s = match sex {
-                        Sex::Man => &home.men,
-                        Sex::Woman => &home.women,
-                    };
-                    let marked = match stage {
-                        Stage::Infant => s.marked_infants,
-                        Stage::Child => s.marked_children,
-                        _ => 0,
-                    };
-                    let count = home.cell_count(sex, stage);
-                    let has_mark = if i < 2 {
-                        let mut counts = [count.checked_sub(marked)?, marked];
-                        next.marks[sex_index][i].take(&mut counts)? == 1
-                    } else {
-                        false
-                    };
-                    let destination = match stage {
-                        Stage::Infant => Stage::Child,
-                        Stage::Child if has_mark => Stage::Disabled,
-                        Stage::Child if next.disability[sex_index].take(1) == 1 => Stage::Disabled,
-                        Stage::Child => Stage::Adult,
-                        Stage::Adult | Stage::Disabled => Stage::Elder,
-                        Stage::Elder => return None,
-                    };
-                    let from = PersonCell {
-                        sex,
-                        stage,
-                        childhood_mark: has_mark,
-                    };
-                    let to = PersonCell {
-                        sex,
-                        stage: destination,
-                        childhood_mark: has_mark && stage == Stage::Infant,
-                    };
-                    let source = crate::deaths::DeathPlans::index(sex, stage);
-                    let target = crate::deaths::DeathPlans::index(sex, destination);
-                    let moved_weight = next_weights.cells[source].clone();
-                    if !next_weights.cells[target].mix(
-                        people.cell_count(sex, destination),
-                        &moved_weight,
-                        1,
-                    ) {
-                        return None;
-                    }
-                    let moved_nutrients = next_nutrients[source].clone();
-                    if !next_nutrients[target].mix(
-                        people.cell_count(sex, destination),
-                        &moved_nutrients,
-                        1,
-                    ) {
-                        return None;
-                    }
-                    if let Some(memberships) = &mut next_memberships {
-                        move_ageing_memberships(memberships, from, to)?;
-                    }
-                    if !people.move_person(from, to)
-                        || !home.move_person(from, to)
-                        || !conditions.move_person(
-                            crate::deaths::DeathPlans::index(sex, stage),
-                            crate::deaths::DeathPlans::index(sex, destination),
-                        )
-                    {
-                        return None;
-                    }
-                    moves.push(AgeingMove { from, to });
-                }
-            }
-        }
-        *self = next;
-        *population = people;
-        *free = home;
-        *disease = conditions;
-        *memberships = next_memberships;
-        *weights = next_weights;
-        *nutrients = next_nutrients;
-        Some(moves)
-    }
-}
-
-fn move_ageing_memberships(
-    memberships: &mut crate::conditions::ConditionStates,
-    from: PersonCell,
-    to: PersonCell,
-) -> Option<()> {
-    let source = crate::deaths::DeathPlans::index(from.sex, from.stage);
-    let target = crate::deaths::DeathPlans::index(to.sex, to.stage);
-    let pku = memberships
-        .ids()
-        .binary_search_by(|id| id.as_str().cmp("pku_mark"))
-        .ok()?;
-    let mut selected = if matches!(from.stage, Stage::Infant | Stage::Child) {
-        memberships.take_restricted(
-            source,
-            "pku_mark",
-            if from.childhood_mark { &[1, 2] } else { &[0] },
-        )?
-    } else {
-        memberships.take(source, &vec![None; memberships.ids().len()])?
-    };
-    if from.stage == Stage::Child && from.childhood_mark {
-        selected[pku] = match selected[pku] {
-            1 => 0,
-            2 => 3,
-            _ => return None,
-        };
-    }
-    memberships.put(target, &selected).then_some(())
 }
 
 /// One existing job's anonymous at-home occupants, in building and job order.
@@ -447,20 +168,34 @@ pub enum EmploymentChoice {
 /// Saved signed allocation carries for unemployment and every existing job of one sex.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EmploymentAllocation {
-    unemployed: BigRational,
-    jobs: Vec<(u32, String, BigRational)>,
+    unemployed: ExactRatio,
+    jobs: Vec<(u32, String, ExactRatio)>,
 }
 
 impl Default for EmploymentAllocation {
     fn default() -> Self {
         Self {
-            unemployed: BigRational::from_integer(0.into()),
+            unemployed: ExactRatio::ZERO,
             jobs: Vec::new(),
         }
     }
 }
 
 impl EmploymentAllocation {
+    /// Remove a building slot, returning its saved job carries to unemployment
+    /// and preserving the carries of every later building under its new slot.
+    pub fn remove_building_slot(&mut self, removed: u32) {
+        let mut retained = Vec::with_capacity(self.jobs.len());
+        for (building, job, carry) in std::mem::take(&mut self.jobs) {
+            if building == removed {
+                self.unemployed += carry;
+            } else {
+                retained.push((building - u32::from(building > removed), job, carry));
+            }
+        }
+        self.jobs = retained;
+    }
+
     /// Retain carries for existing jobs, returning removed job carries to unemployment.
     /// Rejects duplicate or empty job identifiers without changing the allocation.
     pub fn reconcile(&mut self, jobs: &[EmploymentJob]) -> bool {
@@ -480,7 +215,7 @@ impl EmploymentAllocation {
         for job in jobs {
             let carry = old
                 .remove(&(job.building, job.job.clone()))
-                .unwrap_or_else(|| BigRational::from_integer(0.into()));
+                .unwrap_or(ExactRatio::ZERO);
             next.push((job.building, job.job.clone(), carry));
         }
         for carry in old.into_values() {
@@ -520,9 +255,9 @@ impl EmploymentAllocation {
         if total == 0 {
             return None;
         }
-        next.unemployed += BigRational::new(unemployed.into(), total.into());
+        next.unemployed += ExactRatio::from_signed(i128::from(unemployed), i128::from(total));
         for (credit, job) in next.jobs.iter_mut().zip(jobs) {
-            credit.2 += BigRational::new(job.count.into(), total.into());
+            credit.2 += ExactRatio::from_signed(i128::from(job.count), i128::from(total));
         }
         let mut selected: Option<Option<usize>> = (unemployed > 0).then_some(None);
         for (index, job) in jobs.iter().enumerate() {
@@ -586,7 +321,7 @@ impl Canonical for EmploymentAllocation {
             sum += &carry;
             jobs.push((building, job, carry));
         }
-        if sum != BigRational::from_integer(0.into()) {
+        if sum != ExactRatio::ZERO {
             return Err(CanonicalError::BadTag {
                 ty: "employment allocation total",
                 tag: 0,
@@ -599,7 +334,7 @@ impl Canonical for EmploymentAllocation {
 /// Saved exact allocation carries for exclusive states of one condition.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Allocation {
-    carries: Vec<BigRational>,
+    carries: Vec<ExactRatio>,
 }
 
 /// One condition's exclusive states for the people in a cell.
@@ -861,7 +596,7 @@ impl Allocation {
     #[must_use]
     pub fn new(states: usize) -> Self {
         Self {
-            carries: vec![BigRational::from_integer(0.into()); states],
+            carries: vec![ExactRatio::ZERO; states],
         }
     }
 
@@ -875,7 +610,7 @@ impl Allocation {
             return None;
         }
         for (carry, &count) in self.carries.iter_mut().zip(counts.iter()) {
-            *carry += BigRational::new(count.into(), total.clone());
+            *carry += ExactRatio::new(count.into(), total.clone());
         }
         let chosen = counts
             .iter()
@@ -1194,614 +929,8 @@ impl Population {
     }
 }
 
+mod ageing;
+pub use ageing::{AgeFlow, Ageing, AgeingMove, ChildDisability};
+
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn employment_carries_freeze_empty_jobs_and_transfer_removed_jobs_to_unemployment() {
-        let job = |building, name: &str, count| EmploymentJob {
-            building,
-            job: name.into(),
-            count,
-        };
-        let mut fixed = EmploymentAllocation::default();
-        let chosen = EmploymentChoice::Job {
-            building: 0,
-            job: "field".into(),
-        };
-        assert!(fixed.take_fixed(1, &[job(0, "field", 1)], &chosen));
-        assert_eq!(
-            fixed.take(1, &[job(0, "field", 1)]),
-            Some(EmploymentChoice::Unemployed)
-        );
-        let mut tie = EmploymentAllocation::default();
-        assert_eq!(
-            tie.take(0, &[job(0, "field", 1), job(1, "brew", 1)]),
-            Some(EmploymentChoice::Job {
-                building: 0,
-                job: "field".into()
-            })
-        );
-        let mut allocation = EmploymentAllocation::default();
-        let both = [job(0, "field", 1), job(1, "brew", 0)];
-        assert_eq!(
-            allocation.take(1, &both),
-            Some(EmploymentChoice::Unemployed)
-        );
-        let field = [job(0, "field", 1), job(1, "brew", 0)];
-        assert_eq!(
-            allocation.take(0, &field),
-            Some(EmploymentChoice::Job {
-                building: 0,
-                job: "field".into()
-            })
-        );
-        let brew = [job(0, "field", 0), job(1, "brew", 1)];
-        assert_eq!(
-            allocation.take(0, &brew),
-            Some(EmploymentChoice::Job {
-                building: 1,
-                job: "brew".into()
-            })
-        );
-        let mut bytes = Vec::new();
-        allocation.encode(&mut bytes).unwrap();
-        let mut loaded = EmploymentAllocation::decode(&mut Reader::new(&bytes)).unwrap();
-        let removed = [job(1, "brew", 1)];
-        assert_eq!(loaded.take(1, &removed), Some(EmploymentChoice::Unemployed));
-        let before = loaded.clone();
-        assert_eq!(
-            loaded.take(1, &[job(1, "brew", 1), job(1, "brew", 0)]),
-            None
-        );
-        assert_eq!(loaded, before);
-    }
-
-    #[test]
-    fn anonymous_ageing_carries_marks_and_disease_without_moving_named_people() {
-        use crate::disease::{DiseaseCell, DiseaseStates, DiseaseTrack, PlagueCell};
-        let mut free = Population {
-            men: Stages {
-                infants: 2190,
-                marked_infants: 2190,
-                children: 3285,
-                marked_children: 3285,
-                ..Stages::default()
-            },
-            ..Population::default()
-        };
-        let mut people = free.clone();
-        people.men.infants += 1; // A named, unmarked infant is outside the flow.
-        let mut disease = DiseaseStates::default();
-        let infant = crate::deaths::DeathPlans::index(Sex::Man, Stage::Infant);
-        let child = crate::deaths::DeathPlans::index(Sex::Man, Stage::Child);
-        let disabled = crate::deaths::DeathPlans::index(Sex::Man, Stage::Disabled);
-        let mut cells = std::array::from_fn(|_| DiseaseCell::default());
-        cells[infant] = DiseaseCell::new(0, 2190, 0);
-        cells[child] = DiseaseCell::new(0, 0, 3285);
-        disease.diseases.insert(
-            "smallpox".into(),
-            DiseaseTrack {
-                introduction_ppm: 0,
-                cells,
-            },
-        );
-        disease.plague[infant] = PlagueCell::new(2190, 0, 0, 0);
-        disease.plague[child] = PlagueCell::new(3285, 0, 0, 0);
-        let mut member_cells =
-            std::array::from_fn(|_| Memberships::new(0, vec![vec![0; 4]]).unwrap());
-        member_cells[infant] = Memberships::new(2190, vec![vec![0, 0, 2190, 0]]).unwrap();
-        member_cells[child] = Memberships::new(3285, vec![vec![0, 0, 3285, 0]]).unwrap();
-        let mut memberships = Some(
-            crate::conditions::ConditionStates::new(vec!["pku_mark".into()], member_cells).unwrap(),
-        );
-        let mut weights = crate::weight::CellWeights::default();
-        weights.cells[infant] = crate::weight::Weight::new(800_000);
-        let mut nutrients = std::array::from_fn(|_| crate::food_energy::NutrientStatus::default());
-        nutrients[infant].values[0] = BigRational::from_integer(300.into());
-        let mut ageing = Ageing::default();
-        let moved = ageing
-            .advance(
-                &mut people,
-                &mut free,
-                &mut disease,
-                &mut memberships,
-                &mut weights,
-                &mut nutrients,
-            )
-            .unwrap();
-        assert_eq!(moved.len(), 2);
-        assert_eq!((people.men.infants, free.men.infants), (2190, 2189));
-        assert_eq!((people.men.marked_children, people.men.disabled), (3285, 1));
-        assert_eq!(disease.diseases["smallpox"].cells[child].infected, 1);
-        assert_eq!(disease.diseases["smallpox"].cells[disabled].immune, 1);
-        assert!(nutrients[child].values[0] < BigRational::from_integer(1000.into()));
-        assert_eq!(weights.cells[child].value(), 999_939);
-        assert_eq!(weights.cells[disabled].value(), 999_939);
-        assert_eq!(
-            memberships
-                .as_ref()
-                .unwrap()
-                .cell(child)
-                .unwrap()
-                .states()
-                .next()
-                .unwrap(),
-            [0, 0, 3285, 0]
-        );
-        assert_eq!(
-            memberships
-                .as_ref()
-                .unwrap()
-                .cell(disabled)
-                .unwrap()
-                .states()
-                .next()
-                .unwrap(),
-            [0, 0, 0, 1]
-        );
-        let mut bytes = Vec::new();
-        ageing.encode(&mut bytes).unwrap();
-        assert_eq!(Ageing::decode(&mut Reader::new(&bytes)).unwrap(), ageing);
-    }
-
-    #[test]
-    fn ck456_adult_and_disabled_ageing_each_accumulate_one_forty_fifth_per_year() {
-        let mut free = Population {
-            men: Stages {
-                adults: 16_425,
-                disabled: 16_425,
-                ..Stages::default()
-            },
-            ..Population::default()
-        };
-        let mut people = free.clone();
-        let mut ageing = Ageing::default();
-        let mut disease = crate::disease::DiseaseStates::default();
-        let adult = crate::deaths::DeathPlans::index(Sex::Man, Stage::Adult);
-        let disabled = crate::deaths::DeathPlans::index(Sex::Man, Stage::Disabled);
-        let elder = crate::deaths::DeathPlans::index(Sex::Man, Stage::Elder);
-        disease.plague[adult] = crate::disease::PlagueCell::new(16_425, 0, 0, 0);
-        disease.plague[disabled] = crate::disease::PlagueCell::new(16_425, 0, 0, 0);
-        let mut cells = std::array::from_fn(|_| crate::disease::DiseaseCell::default());
-        cells[adult] = crate::disease::DiseaseCell::new(16_425, 0, 0);
-        cells[disabled] = crate::disease::DiseaseCell::new(16_425, 0, 0);
-        disease.diseases.insert(
-            "fixture".into(),
-            crate::disease::DiseaseTrack {
-                introduction_ppm: 0,
-                cells,
-            },
-        );
-        let mut memberships = None;
-        let mut weights = crate::weight::CellWeights::default();
-        let mut totals = [0_u64; 2];
-        for _ in 0..365 {
-            let moves = ageing
-                .advance(
-                    &mut people,
-                    &mut free,
-                    &mut disease,
-                    &mut memberships,
-                    &mut weights,
-                    &mut std::array::from_fn(|_| crate::food_energy::NutrientStatus::default()),
-                )
-                .unwrap();
-            for item in moves {
-                let index = match item.from.stage {
-                    Stage::Adult => 0,
-                    Stage::Disabled => 1,
-                    _ => panic!("unexpected stage"),
-                };
-                totals[index] += 1;
-                disease.diseases.get_mut("fixture").unwrap().cells[elder].susceptible -= 1;
-                disease.diseases.get_mut("fixture").unwrap().cells
-                    [if index == 0 { adult } else { disabled }]
-                .susceptible += 1;
-                disease.plague[elder].susceptible -= 1;
-                disease.plague[if index == 0 { adult } else { disabled }].susceptible += 1;
-                // Replenish the fixed at-home pools, so the exact yearly rate has a fixed denominator.
-                for population in [&mut people, &mut free] {
-                    population.men.elders -= 1;
-                    if index == 0 {
-                        population.men.adults += 1;
-                    } else {
-                        population.men.disabled += 1;
-                    }
-                }
-            }
-        }
-        assert_eq!(totals, [365, 365]);
-    }
-
-    #[test]
-    fn background_disability_is_in_addition_to_marked_childhood_exits() {
-        use crate::disease::{DiseaseCell, DiseaseStates, DiseaseTrack, PlagueCell};
-        let mut free = Population {
-            men: Stages {
-                children: 328_500,
-                marked_children: 32_850,
-                ..Stages::default()
-            },
-            ..Population::default()
-        };
-        let mut people = free.clone();
-        let child = crate::deaths::DeathPlans::index(Sex::Man, Stage::Child);
-        let mut disease = DiseaseStates::default();
-        let mut cells = std::array::from_fn(|_| DiseaseCell::default());
-        cells[child] = DiseaseCell::new(328_500, 0, 0);
-        disease.diseases.insert(
-            "smallpox".into(),
-            DiseaseTrack {
-                introduction_ppm: 0,
-                cells,
-            },
-        );
-        disease.plague[child] = PlagueCell::new(328_500, 0, 0, 0);
-        let moved = Ageing::default()
-            .advance(
-                &mut people,
-                &mut free,
-                &mut disease,
-                &mut None,
-                &mut crate::weight::CellWeights::default(),
-                &mut std::array::from_fn(|_| crate::food_energy::NutrientStatus::default()),
-            )
-            .unwrap();
-        let marked = moved.iter().filter(|item| item.from.childhood_mark).count();
-        let disabled = moved
-            .iter()
-            .filter(|item| item.to.stage == Stage::Disabled)
-            .count();
-        assert_eq!(moved.len(), 100);
-        assert_eq!(marked, 10);
-        assert_eq!(disabled, 12); // 10 marked, plus floor(90 × 30‰).
-        assert_eq!(people.men.disabled, 12);
-    }
-
-    use super::*;
-
-    #[test]
-    fn named_and_away_subtraction_preserves_mark_subsets() {
-        let total = Population {
-            women: Stages {
-                children: 3,
-                marked_children: 2,
-                adults: 4,
-                ..Stages::default()
-            },
-            ..Population::default()
-        };
-        let named = Population {
-            women: Stages {
-                children: 1,
-                marked_children: 1,
-                adults: 1,
-                ..Stages::default()
-            },
-            ..Population::default()
-        };
-        let free = total.without(&named).unwrap();
-        assert_eq!(
-            (
-                free.women.children,
-                free.women.marked_children,
-                free.women.adults
-            ),
-            (2, 1, 3)
-        );
-        let impossible = Population {
-            women: Stages {
-                children: 2,
-                adults: 5,
-                ..Stages::default()
-            },
-            ..Population::default()
-        };
-        assert!(total.without(&impossible).is_none());
-        let inconsistent = Population {
-            women: Stages {
-                children: 2,
-                ..Stages::default()
-            },
-            ..Population::default()
-        };
-        assert!(total.without(&inconsistent).is_none());
-    }
-
-    #[test]
-    fn age_flow_keeps_fraction_between_days() {
-        let mut flow = AgeFlow::default();
-        assert_eq!(flow.tick(1095, 6), Some(0));
-        assert_eq!(flow.tick(1095, 6), Some(1));
-    }
-
-    #[test]
-    fn age_flow_keeps_a_due_person_when_none_is_available() {
-        let mut flow = AgeFlow {
-            carry: BigRational::from_integer(2.into()),
-        };
-        assert_eq!(flow.tick(0, 6), Some(0));
-        assert_eq!(flow.tick(1, 6), Some(1));
-        assert!(flow.carry >= BigRational::from_integer(1.into()));
-    }
-
-    #[test]
-    fn age_flow_fraction_survives_save() {
-        let mut flow = AgeFlow::default();
-        assert_eq!(flow.tick(1095, 6), Some(0));
-        let mut bytes = Vec::new();
-        flow.encode(&mut bytes).unwrap();
-        let mut input = Reader::new(&bytes);
-        let mut loaded = AgeFlow::decode(&mut input).unwrap();
-        assert_eq!(loaded.tick(1095, 6), Some(1));
-    }
-
-    #[test]
-    fn background_disability_carries_only_unmarked_exits() {
-        let mut flow = ChildDisability::default();
-        assert_eq!(flow.take(33), 0);
-        assert_eq!(flow.take(1), 1);
-        assert_eq!(flow.fraction, 20_000);
-    }
-
-    #[test]
-    fn allocation_takes_one_exclusive_state_and_never_an_empty_state() {
-        let mut carries = Allocation::new(3);
-        let mut counts = [1, 1, 0];
-        let first = carries.take(&mut counts).unwrap();
-        assert_eq!(first, 0);
-        let second = carries.take(&mut counts).unwrap();
-        assert_eq!(second, 1);
-        assert_eq!(counts, [0, 0, 0]);
-        assert_eq!(carries.take(&mut counts), None);
-    }
-
-    #[test]
-    fn fixed_membership_does_not_change_the_allocation_carries() {
-        let mut condition = Condition::new(vec![1, 1]);
-        let before = condition.allocation.clone();
-        assert_eq!(condition.take(Some(1)), Some(1));
-        assert_eq!(condition.allocation, before);
-        assert_eq!(condition.counts, [1, 0]);
-        assert_eq!(condition.take(Some(1)), None);
-        assert_eq!(condition.take(None), Some(0));
-    }
-
-    #[test]
-    fn removal_keeps_one_state_per_condition_and_rejects_impossible_fixed_state_atomically() {
-        let mut members = Memberships::new(2, vec![vec![1, 1], vec![1, 1]]).unwrap();
-        let before = members.clone();
-        assert_eq!(members.remove(&[Some(0), Some(2)]), None);
-        assert_eq!(members, before);
-        let selected = members.remove(&[Some(0), None]).unwrap();
-        assert_eq!(selected, [0, 0]);
-        assert_eq!(members.people, 1);
-        assert_eq!(members.conditions[0].counts, [0, 1]);
-        assert_eq!(members.conditions[1].counts, [0, 1]);
-        assert!(members.add(&selected));
-        assert_eq!(members.people, 2);
-        assert_eq!(members.conditions[0].counts, [1, 1]);
-        assert_eq!(members.conditions[1].counts, [1, 1]);
-    }
-
-    #[test]
-    fn memberships_resume_allocation_after_save() {
-        let mut original = Memberships::new(3, vec![vec![2, 1], vec![1, 2]]).unwrap();
-        original.remove(&[None, None]).unwrap();
-        let mut bytes = Vec::new();
-        original.encode(&mut bytes).unwrap();
-        let mut input = Reader::new(&bytes);
-        let mut restored = Memberships::decode(&mut input).unwrap();
-        assert_eq!(
-            restored.remove(&[None, None]),
-            original.remove(&[None, None])
-        );
-        assert_eq!(restored, original);
-    }
-
-    #[test]
-    fn condition_transition_cannot_create_or_repeat_a_person() {
-        let mut condition = Condition::new(vec![0, 1, 0]);
-        assert!(condition.transition(1, 2, 1));
-        assert!(!condition.transition(1, 2, 1));
-        assert_eq!(condition.counts, [0, 0, 1]);
-    }
-
-    #[test]
-    fn target_hiring_only_advances_on_the_called_sex() {
-        let mut carry = HireCarry::default();
-        assert_eq!(carry.called(500), Some(Sex::Man));
-        assert!(!carry.hired(500, Sex::Woman));
-        assert_eq!(carry.called(500), Some(Sex::Man));
-        assert!(carry.hired(500, Sex::Man));
-        assert_eq!(carry.called(500), Some(Sex::Woman));
-        assert!(!carry.hired(500, Sex::Man));
-        assert_eq!(carry.called(500), Some(Sex::Woman));
-        assert!(carry.hired(500, Sex::Woman));
-        assert_eq!(carry.called(500), Some(Sex::Man));
-    }
-
-    #[test]
-    fn proportional_carry_calls_three_women_in_five_at_six_hundred() {
-        let mut carry = HireCarry::default();
-        let mut result = Vec::new();
-        for _ in 0..5 {
-            let called = carry.called(600).unwrap();
-            result.push(called);
-            assert!(carry.hired(600, called));
-        }
-        assert_eq!(
-            result,
-            [Sex::Man, Sex::Woman, Sex::Man, Sex::Woman, Sex::Woman]
-        );
-    }
-
-    #[test]
-    fn named_age_boundaries_use_disabled_only_for_working_age() {
-        assert_eq!(stage_for_age(5, false), Stage::Infant);
-        assert_eq!(stage_for_age(6, false), Stage::Child);
-        assert_eq!(stage_for_age(15, true), Stage::Disabled);
-        assert_eq!(stage_for_age(59, false), Stage::Adult);
-        assert_eq!(stage_for_age(60, true), Stage::Elder);
-    }
-
-    #[test]
-    fn named_mark_follows_child_cell_and_is_not_a_second_person() {
-        let mut p = Population::default();
-        let person = PersonCell {
-            sex: Sex::Woman,
-            stage: Stage::Child,
-            childhood_mark: true,
-        };
-        assert!(p.add_person(person));
-        assert_eq!(p.women.children, 1);
-        assert_eq!(p.women.marked_children, 1);
-        assert_eq!(p.dependents(), 1);
-        assert!(p.remove_person(person));
-        assert_eq!(p, Population::default());
-        assert!(!p.remove_person(person));
-    }
-
-    #[test]
-    fn named_crossing_moves_mark_to_disabled_and_is_atomic() {
-        let mut p = Population::default();
-        let child = PersonCell {
-            sex: Sex::Woman,
-            stage: Stage::Child,
-            childhood_mark: true,
-        };
-        let adult = PersonCell {
-            sex: Sex::Woman,
-            stage: Stage::Disabled,
-            childhood_mark: false,
-        };
-        assert!(!p.move_person(child, adult));
-        assert_eq!(p, Population::default());
-        assert!(p.add_person(child));
-        assert!(p.move_person(child, adult));
-        assert_eq!(p.women.children, 0);
-        assert_eq!(p.women.marked_children, 0);
-        assert_eq!(p.women.disabled, 1);
-    }
-
-    #[test]
-    fn sex_cap_rounds_down_whole_people() {
-        assert_eq!(sex_capacity(9, 100), Some(0));
-        assert_eq!(sex_capacity(10, 100), Some(1));
-        assert_eq!(sex_capacity(10, 1001), None);
-    }
-
-    #[test]
-    fn allocation_carries_survive_a_round_trip() {
-        use ck_sim::{Canonical, Reader};
-        let mut original = Allocation::new(2);
-        let mut counts = [2, 1];
-        assert_eq!(original.take(&mut counts), Some(0));
-        let mut bytes = Vec::new();
-        original.encode(&mut bytes).unwrap();
-        let mut reader = Reader::new(&bytes);
-        let mut restored = Allocation::decode(&mut reader).unwrap();
-        assert_eq!(restored, original);
-        let mut restored_counts = counts;
-        assert_eq!(
-            restored.take(&mut restored_counts),
-            original.take(&mut counts)
-        );
-        assert_eq!(restored_counts, counts);
-    }
-
-    #[test]
-    fn population_cells_round_trip() {
-        let value = Population::opening(60, 40, false);
-        let mut bytes = Vec::new();
-        value.encode(&mut bytes).unwrap();
-        let mut input = Reader::new(&bytes);
-        assert_eq!(Population::decode(&mut input).unwrap(), value);
-    }
-
-    #[test]
-    fn opening_preserves_authored_totals_and_uses_largest_remainders() {
-        let p = Population::opening(60, 40, false);
-        assert_eq!(p.workers(), 60);
-        assert_eq!(p.dependents(), 40);
-        assert_eq!(p.women.infants + p.men.infants, 14);
-        assert_eq!(p.women.children + p.men.children, 18);
-        assert_eq!(p.women.elders + p.men.elders, 6);
-        assert_eq!(p.women.disabled + p.men.disabled, 2);
-    }
-
-    #[test]
-    fn opening_splits_only_the_anonymous_remainder() {
-        let named = Population {
-            women: Stages {
-                adults: 1,
-                ..Stages::default()
-            },
-            men: Stages {
-                elders: 1,
-                ..Stages::default()
-            },
-        };
-        let p = Population::opening_with_named(1, 1, false, &named).unwrap();
-        assert_eq!(p, named);
-        let raised = Population::opening_with_named(0, 0, false, &named).unwrap();
-        assert_eq!(raised, named);
-        let all_named = Population {
-            women: Stages {
-                adults: 60,
-                ..Stages::default()
-            },
-            ..Population::default()
-        };
-        let split = Population::opening_with_named(60, 0, false, &all_named).unwrap();
-        assert_eq!(split, all_named);
-    }
-
-    #[test]
-    fn religious_opening_has_only_men_and_no_children() {
-        let p = Population::opening(5, 3, true);
-        assert_eq!(p.women, Stages::default());
-        assert_eq!(p.men.adults, 5);
-        assert_eq!(p.men.disabled, 1);
-        assert_eq!(p.men.elders, 2);
-    }
-
-    #[test]
-    fn totals_include_disability_marks_only_once() {
-        let women = Stages {
-            infants: 3,
-            children: 5,
-            adults: 7,
-            disabled: 2,
-            elders: 4,
-            marked_infants: 1,
-            marked_children: 2,
-        };
-        let men = Stages {
-            infants: 2,
-            children: 4,
-            adults: 6,
-            disabled: 1,
-            elders: 3,
-            marked_infants: 2,
-            marked_children: 4,
-        };
-        let cells = Population { women, men };
-        assert!(cells.valid());
-        assert_eq!(cells.workers(), 13);
-        assert_eq!(cells.dependents(), 24);
-    }
-
-    #[test]
-    fn marks_must_fit_their_own_cell() {
-        let cells = Population {
-            women: Stages {
-                infants: 1,
-                marked_infants: 2,
-                ..Stages::default()
-            },
-            ..Population::default()
-        };
-        assert!(!cells.valid());
-    }
-}
+mod tests;

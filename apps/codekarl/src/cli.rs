@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use crate::mode::Backend;
 
 /// The usage line printed by `--help`.
-pub(crate) const USAGE: &str = "Usage: codekarl [--config PATH] [--headless | --backend NAME] [--load PATH | --seed N] [--save PATH] | --help | --version | --metal-smoke";
+pub(crate) const USAGE: &str = "Usage: codekarl [--config PATH] [--headless | --backend NAME] [--load PATH | --seed N] [--save PATH] [--export-ore-claims OUT.png] | --help | --version | --metal-smoke";
 
 /// What the runtime command asks for.
 #[derive(Debug, PartialEq, Eq)]
@@ -23,6 +23,8 @@ pub(crate) struct RunOptions {
     pub(crate) seed: Option<u64>,
     /// `--save PATH`: write the game to a new file once start-up is complete, and exit (a headless run with a game only).
     pub(crate) save: Option<PathBuf>,
+    /// Export the loaded save's ore claims without advancing the game.
+    pub(crate) export_ore_claims: Option<PathBuf>,
 }
 
 /// What the arguments ask for.
@@ -52,6 +54,7 @@ fn is_option_word(argument: &OsStr) -> bool {
         "--load",
         "--seed",
         "--save",
+        "--export-ore-claims",
         "--help",
         "--version",
         "--metal-smoke",
@@ -72,12 +75,14 @@ pub(crate) fn parse(args: &[OsString]) -> Result<Command, String> {
         "--load",
         "--seed",
         "--save",
+        "--export-ore-claims",
     ] {
         if args.iter().filter(|argument| is(argument, option)).count() > 1 {
             return Err(format!("{option} given more than once; use --help"));
         }
     }
     let mut options = RunOptions {
+        export_ore_claims: None,
         config: None,
         headless: false,
         backend: None,
@@ -123,6 +128,12 @@ pub(crate) fn parse(args: &[OsString]) -> Result<Command, String> {
                 Some(path) if is_option_word(path) => return Err(UNKNOWN.into()),
                 Some(path) => options.save = Some(PathBuf::from(path)),
             }
+        } else if is(argument, "--export-ore-claims") {
+            match arguments.next() {
+                None => return Err("--export-ore-claims needs a path; use --help".into()),
+                Some(path) if is_option_word(path) => return Err(UNKNOWN.into()),
+                Some(path) => options.export_ore_claims = Some(PathBuf::from(path)),
+            }
         } else if is(argument, "--seed") {
             let Some(number) = arguments.next().filter(|number| !is_option_word(number)) else {
                 return Err("--seed needs a number; use --help".into());
@@ -151,6 +162,19 @@ pub(crate) fn parse(args: &[OsString]) -> Result<Command, String> {
 
 /// The refusals of options that do not go together or need what is not given.
 fn check(options: &RunOptions) -> Result<(), String> {
+    if let Some(path) = &options.export_ore_claims {
+        if options.config.is_none()
+            || !options.headless
+            || options.load.is_none()
+            || options.seed.is_some()
+            || options.save.is_some()
+        {
+            return Err("--export-ore-claims needs --config, --headless and --load, without --seed or --save; use --help".into());
+        }
+        if path.symlink_metadata().is_ok() {
+            return Err("--export-ore-claims output already exists; use --help".into());
+        }
+    }
     if options.headless && options.backend.is_some() {
         return Err("--headless and --backend cannot be combined; use --help".into());
     }
@@ -211,6 +235,7 @@ mod tests {
         backend: Option<Backend>,
     ) -> Result<Command, String> {
         Ok(Command::Run(RunOptions {
+            export_ore_claims: None,
             config: config.map(PathBuf::from),
             headless,
             backend,
@@ -218,6 +243,92 @@ mod tests {
             seed: None,
             save: None,
         }))
+    }
+
+    #[test]
+    fn ore_export_requires_a_loaded_headless_game_and_new_output() {
+        let dir = crate::testing::Dir::new();
+        let output = dir.0.join("claims.png");
+        let output = output.to_str().unwrap();
+        let expected = RunOptions {
+            config: Some(PathBuf::from("game.toml")),
+            headless: true,
+            backend: None,
+            load: Some(PathBuf::from("save.cksave")),
+            seed: None,
+            save: None,
+            export_ore_claims: Some(PathBuf::from(output)),
+        };
+        assert_eq!(
+            parse_strs(&[
+                "--config",
+                "game.toml",
+                "--headless",
+                "--load",
+                "save.cksave",
+                "--export-ore-claims",
+                output
+            ]),
+            Ok(Command::Run(expected))
+        );
+        for args in [
+            vec![
+                "--config",
+                "game.toml",
+                "--headless",
+                "--export-ore-claims",
+                output,
+            ],
+            vec![
+                "--config",
+                "game.toml",
+                "--load",
+                "save.cksave",
+                "--export-ore-claims",
+                output,
+            ],
+            vec![
+                "--config",
+                "game.toml",
+                "--headless",
+                "--load",
+                "save.cksave",
+                "--save",
+                "other",
+                "--export-ore-claims",
+                output,
+            ],
+        ] {
+            assert!(parse_strs(&args).is_err());
+        }
+        std::fs::write(output, b"do not overwrite").unwrap();
+        assert!(
+            parse_strs(&[
+                "--config",
+                "game.toml",
+                "--headless",
+                "--load",
+                "save.cksave",
+                "--export-ore-claims",
+                output
+            ])
+            .is_err()
+        );
+        assert_eq!(std::fs::read(output).unwrap(), b"do not overwrite");
+        std::fs::remove_file(output).unwrap();
+        std::os::unix::fs::symlink(dir.0.join("missing-target"), output).unwrap();
+        assert!(
+            parse_strs(&[
+                "--config",
+                "game.toml",
+                "--headless",
+                "--load",
+                "save.cksave",
+                "--export-ore-claims",
+                output
+            ])
+            .is_err()
+        );
     }
 
     fn unknown() -> Result<Command, String> {
@@ -244,7 +355,7 @@ mod tests {
     fn the_usage_line_is_the_one_the_specification_expects() {
         assert_eq!(
             USAGE,
-            "Usage: codekarl [--config PATH] [--headless | --backend NAME] [--load PATH | --seed N] [--save PATH] | --help | --version | --metal-smoke"
+            "Usage: codekarl [--config PATH] [--headless | --backend NAME] [--load PATH | --seed N] [--save PATH] [--export-ore-claims OUT.png] | --help | --version | --metal-smoke"
         );
     }
 
@@ -425,6 +536,7 @@ mod tests {
         assert_eq!(
             parse(&args),
             Ok(Command::Run(RunOptions {
+                export_ore_claims: None,
                 config: Some(PathBuf::from(path)),
                 headless: false,
                 backend: None,
@@ -452,6 +564,7 @@ mod tests {
     fn load_and_seed_are_accepted_with_a_configuration_in_any_order() {
         let with = |load: Option<&str>, seed: Option<u64>| {
             Ok(Command::Run(RunOptions {
+                export_ore_claims: None,
                 config: Some(PathBuf::from("c.toml")),
                 headless: false,
                 backend: None,
@@ -569,6 +682,7 @@ mod tests {
     fn save_is_accepted_only_with_headless_and_a_configuration_and_names_a_path() {
         let save = |load: Option<&str>, seed: Option<u64>| {
             Ok(Command::Run(RunOptions {
+                export_ore_claims: None,
                 config: Some(PathBuf::from("c.toml")),
                 headless: true,
                 backend: None,

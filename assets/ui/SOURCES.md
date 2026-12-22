@@ -29,3 +29,7 @@ The history graph form icons `theme/icon_graph_f1.png`, `icon_graph_f2.png`, `ic
 pixel drawings from plain shapes by ck-designer-8, defined in `theme/make_theme.py` from the history viewer r3 and r7 mock-ups. They are
 not traced or adapted from other art; their provenance is recorded in `viewer-provenance-r3.md` and `viewer-provenance-r7.md` in the history
 mock-ups.
+
+## Goods and production method icons (2026-12-21)
+
+`goods/make_goods.py` writes all 53 9 × 9 colour goods icons (plus `goods/fallback/unknown.png`), including the 22 owner-approved fish, coastal/water, and mineral/craft icons added on 2026-12-21. `location/make_location.py` writes all 42 9 × 11 icons in `location/` (`icon_demesne.png` and 41 `icon_method_*.png`), preserving the 10 earlier approved icons pixel-for-pixel and adding the 32 owner-approved method icons. Every new drawing is composed from plain shapes with no external art copied or traced; see `docs/ui-art-provenance.md`. Both scripts enforce exact parity via `--check`.

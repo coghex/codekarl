@@ -1,7 +1,7 @@
 //! The economy view (milestone 9, slice 3; design §6): an immutable, plain-data picture of every place's economy that the
 //! simulation builds and the UI reads. The UI never reads the live state.
 //!
-//! A view is built from the state at three moments: at the start, after a load, and after each day's systems (the noon tick).
+//! A view is built from the state at the start, after a load, and after the daily noon and supper ticks.
 //! Each carries a revision that rises with every new view, including a load. Monthly births, deaths and overflow losses come
 //! from the saved `last` counter buckets; the view does not advance the economy.
 //!
@@ -12,6 +12,7 @@
 use ck_economy::PopConsumption;
 use ck_economy::{BuildingState, EconomyState, LandCounts, PlaceState, PopState, Rules};
 use ck_sim::Date;
+use rayon::prelude::*;
 use std::collections::BTreeMap;
 
 /// A pop's store, in millilitres per person (design §3.15: 720 L).
@@ -45,11 +46,44 @@ pub(crate) struct StockView {
     pub(crate) outside: bool,
 }
 
+/// The body of a pop as the health tab shows it (CK-459 §5).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "One flag per condition the health tab lists"
+)]
+pub(crate) struct BodyView {
+    /// Mean mass per cell in grams.
+    pub(crate) mass_g: [i64; 10],
+    /// Mean height per cell in millimetres (0 for cells that keep none).
+    pub(crate) height_mm: [i64; 10],
+    /// Mean strength per cell in thousandths of a point (0 for cells that keep none).
+    pub(crate) strength_milli: [i64; 10],
+    /// The effective baseline strength, men then women, in thousandths of a point.
+    pub(crate) strength_base_milli: [i64; 2],
+    /// The genetic height, men then women, in millimetres.
+    pub(crate) height_base_mm: [i64; 2],
+    /// Any adult cell is obese (the heavy figure).
+    pub(crate) obese: bool,
+    /// The heaviest obese adult cell's weight in per-mille of its baseline, or 0 when none is obese (§5.1: the icon says why).
+    pub(crate) obese_pm: i64,
+    /// An adult cell is tall and strong.
+    pub(crate) tall_and_strong: bool,
+    /// Gout among the men reaches the display share.
+    pub(crate) gout_men: bool,
+    /// The childhood record's height offset is stunted.
+    pub(crate) stunted: bool,
+    /// The childhood record's height offset in thousandths of a centimetre.
+    pub(crate) height_offset_milli_cm: i64,
+}
+
 /// Demographic state captured at the same revision as the rest of a pop view.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct DemographyView {
     pub(crate) cells: ck_economy::population::Population,
     pub(crate) weights: [i64; 10],
+    /// Each cell's mean body (CK-459 §5): mass in grams, height in millimetres, strength in thousandths of a point.
+    pub(crate) body: BodyView,
     pub(crate) employed: ck_economy::SexCounts,
     pub(crate) free: ck_economy::SexCounts,
     pub(crate) clothing_pm: u16,
@@ -74,6 +108,16 @@ pub(crate) struct DiseaseView {
 /// One pop, as the Pops tab shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PopView {
+    /// Stable economy pop identifier (0 only in synthetic view fixtures).
+    pub(crate) id: u64,
+    /// Monthly status snapshot and its latest live funded herd rows.
+    pub(crate) status: Option<StatusView>,
+    /// Monthly/opening security snapshot and resolved modifier breakdown (CK-476).
+    pub(crate) security: Option<SecurityView>,
+    /// Pop credit score and structurally seekable contract minimums (CK-476).
+    pub(crate) credit: CreditView,
+    /// Active contracts involving this pop, in creation order (CK-476).
+    pub(crate) contracts: Vec<PopContractView>,
     pub(crate) demography: DemographyView,
     pub(crate) stock: Vec<StockView>,
     pub(crate) room_ml: u64,
@@ -108,6 +152,116 @@ pub(crate) struct PopView {
     pub(crate) makeshift_housing: u64,
     /// Crowding in per-mille, absent for an empty pop.
     pub(crate) crowding_pm: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct StatusView {
+    pub(crate) sample: ck_economy::status::Snapshot,
+    pub(crate) cost: u64,
+    /// None until the first market read after opening or loading.
+    pub(crate) orders: Option<Vec<(String, String, u64)>>,
+    pub(crate) room: Option<[bool; 2]>,
+    pub(crate) unmet: Option<[bool; 2]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SecurityModifierView {
+    pub(crate) source: &'static str,
+    pub(crate) amount_pm: i32,
+    pub(crate) contract_number: Option<u64>,
+    pub(crate) contract_kind: Option<String>,
+    pub(crate) protector_kind: Option<String>,
+    pub(crate) protector_place: Option<String>,
+    pub(crate) protector_status_pm: Option<u16>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SecurityView {
+    pub(crate) value_pm: u16,
+    pub(crate) wanted_pm: u16,
+    pub(crate) base_pm: u16,
+    pub(crate) modifiers: Vec<SecurityModifierView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CreditMinimumView {
+    pub(crate) kind: String,
+    pub(crate) minimum_pm: u16,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CreditView {
+    pub(crate) value_pm: u16,
+    pub(crate) minimums: Vec<CreditMinimumView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ContractConsequenceView {
+    pub(crate) kind: &'static str,
+    pub(crate) triggers: Vec<&'static str>,
+    pub(crate) active_limit_group: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ContractPartyView {
+    pub(crate) pop_id: u64,
+    pub(crate) side: String,
+    pub(crate) pop_kind: String,
+    pub(crate) place: String,
+    pub(crate) credit_pm: u16,
+    pub(crate) protection_pm: Option<u16>,
+    pub(crate) forced_end: Option<ContractConsequenceView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ContractResourceAmountView {
+    pub(crate) resource_kind: &'static str,
+    pub(crate) id: String,
+    pub(crate) unit: String,
+    pub(crate) millionths: u128,
+    pub(crate) rounded: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ContractDirectionView {
+    pub(crate) payer: u8,
+    pub(crate) given_value_billionths: u128,
+    pub(crate) initial: Vec<ContractResourceAmountView>,
+    pub(crate) final_payment: Vec<ContractResourceAmountView>,
+    pub(crate) term: Vec<ContractResourceAmountView>,
+    pub(crate) arrears: Vec<ContractResourceAmountView>,
+    pub(crate) principal: Vec<ContractResourceAmountView>,
+    pub(crate) rate_pm: u16,
+    pub(crate) term_due_once: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct KeeperDebtView {
+    pub(crate) principal_milli: u128,
+    pub(crate) given_value_billionths: u128,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PopContractView {
+    pub(crate) number: u64,
+    pub(crate) kind: String,
+    pub(crate) icon: String,
+    pub(crate) culture: Option<String>,
+    pub(crate) pop_side: u8,
+    pub(crate) parties: [ContractPartyView; 2],
+    pub(crate) made: Date,
+    pub(crate) end: Option<Date>,
+    pub(crate) period_kind: &'static str,
+    pub(crate) period_days: Option<u16>,
+    pub(crate) duration_periods: Option<u32>,
+    pub(crate) elapsed_periods: u32,
+    pub(crate) periods_paid: u32,
+    pub(crate) open_ended: bool,
+    pub(crate) in_arrears: bool,
+    pub(crate) winter_hospitality_days: Option<u64>,
+    pub(crate) harvest_labour_days: Option<u64>,
+    pub(crate) debt: Option<KeeperDebtView>,
+    pub(crate) directions: Vec<ContractDirectionView>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -171,9 +325,28 @@ pub(crate) struct HerdView {
     pub(crate) maximum: u64,
 }
 
+/// One collapsed part and its restoration information.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RuinView {
+    pub(crate) form: String,
+    pub(crate) units: u8,
+    pub(crate) year: u16,
+    pub(crate) month: u8,
+    pub(crate) months_left: Option<u32>,
+    pub(crate) salvage: Vec<(String, String)>,
+}
+
 /// One building, as the Buildings tab shows it.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Independent building snapshot flags describe the UI state."
+)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct BuildingView {
+    pub(crate) form: String,
+    pub(crate) condition: u32,
+    pub(crate) ruins_only: bool,
+    pub(crate) ruins: Vec<RuinView>,
     pub(crate) stock: Vec<StockView>,
     pub(crate) made: Vec<(String, u64)>,
     pub(crate) kind: String,
@@ -270,10 +443,79 @@ pub(crate) struct LastMonthView {
     pub(crate) lost: Vec<GoodCounterView>,
 }
 
+/// When a good reached a culture, and what set the date (CK-463). `year` is `None` for the prehistoric mark.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ArrivalView {
+    pub(crate) year: Option<u16>,
+    /// `start`, `start_by_data`, `introduced`, `adopted_by_use` or `adopted_by_event`.
+    pub(crate) source: &'static str,
+}
+
+/// The last January comparison of a culture's use and want of one good (CK-463).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ComparisonView {
+    pub(crate) use_ppm: u32,
+    pub(crate) want_ppm: u32,
+    pub(crate) year: u16,
+    /// `rose`, `fell` or `unchanged`.
+    pub(crate) outcome: &'static str,
+}
+
+/// One good of a culture's window (CK-463): its taste, its learning and its arrival.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CultureGoodView {
+    pub(crate) good: String,
+    /// Display categories from root to the good's category.
+    pub(crate) category_path: Vec<String>,
+    /// Each category of the path's place in the rules' category order, so the window keeps the tree's order.
+    pub(crate) path_ranks: Vec<u32>,
+    pub(crate) tags: Vec<String>,
+    pub(crate) base: u64,
+    /// Adopted: the culture knows the good.
+    pub(crate) known: bool,
+    pub(crate) factor_pm: u16,
+    pub(crate) arrival: Option<ArrivalView>,
+    /// This year's use, in thousandths of a unit.
+    pub(crate) used_milli: u128,
+    /// The target in units from the saved sample (the last checked target): `ceil(sample people * learn_pm / 1000)`.
+    pub(crate) target_units: u64,
+    pub(crate) comparison: Option<ComparisonView>,
+    pub(crate) skipped_year: Option<u16>,
+    /// The places where a pop of the culture currently has a trial target for the good.
+    pub(crate) trial_places: Vec<String>,
+}
+
+/// One culture's window data (CK-463).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CultureView {
+    pub(crate) id: String,
+    pub(crate) superculture: String,
+    pub(crate) language: String,
+    /// People of the culture over every place.
+    pub(crate) people: u64,
+    /// Places with any pop of the culture.
+    pub(crate) places: u64,
+    /// The saved learning sample: its people, year and month (month 0 is the opening's).
+    pub(crate) sample: (u64, u16, u8),
+    pub(crate) floor_pm: u16,
+    pub(crate) ceiling_pm: u16,
+    pub(crate) goods: Vec<CultureGoodView>,
+    pub(crate) status: Option<CultureStatusView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CultureStatusView {
+    pub(crate) source: String,
+    pub(crate) profile: ck_economy::status::Profile,
+    pub(crate) wanted: Vec<(String, u16)>,
+}
+
 /// Every place's view, in scenario-file order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct EconomyView {
     pub(crate) places: Vec<PlaceView>,
+    /// Every culture's window data, in the registry's order (CK-463).
+    pub(crate) cultures: Vec<CultureView>,
     /// The live characters at this revision (CK-375): they are built with the places, so they share its revision.
     pub(crate) characters: super::character_view::CharacterView,
 }
@@ -337,34 +579,193 @@ pub(crate) fn build_with_census(
     date: Date,
     census: Option<&BTreeMap<String, Vec<ck_economy::population::Population>>>,
 ) -> EconomyView {
-    let places = place_ids
-        .iter()
-        .map(|id| {
-            let row = state.places.iter().find(|place| &place.id == id);
-            match (rules, row) {
-                (Some(rules), Some(row)) => place_view(
-                    rules,
-                    row,
-                    ck_economy::contracts::PlaceEstateLocks::snapshot(row, &state.contracts)
-                        .filter(|locks| !locks.is_empty())
-                        .and_then(|locks| locks.supply_view(row))
-                        .as_ref()
-                        .unwrap_or(row),
-                    land_by_place.get(id),
-                    date,
-                    census.and_then(|all| all.get(id)).map(Vec::as_slice),
-                ),
-                _ => PlaceView {
-                    id: id.clone(),
-                    ..PlaceView::default()
-                },
-            }
-        })
-        .collect();
+    let context = ContractContext::new(state);
+    let places = {
+        // Keep the first state row for a duplicate ID, just as the old search did.
+        let mut by_id = BTreeMap::new();
+        for row in &state.places {
+            by_id.entry(row.id.as_str()).or_insert(row);
+        }
+        place_ids
+            .par_iter()
+            .map(|id| {
+                let row = by_id.get(id.as_str()).copied();
+                match (rules, row) {
+                    (Some(rules), Some(row)) => place_view(
+                        rules,
+                        row,
+                        ck_economy::contracts::PlaceEstateLocks::snapshot(row, &state.contracts)
+                            .filter(|locks| !locks.is_empty())
+                            .and_then(|locks| locks.supply_view(row, rules))
+                            .as_ref()
+                            .unwrap_or(row),
+                        &context,
+                        land_by_place.get(id),
+                        date,
+                        census.and_then(|all| all.get(id)).map(Vec::as_slice),
+                    ),
+                    _ => PlaceView {
+                        id: id.clone(),
+                        ..PlaceView::default()
+                    },
+                }
+            })
+            .collect()
+    };
     EconomyView {
         places,
+        cultures: rules.map_or_else(Vec::new, |rules| culture_views(rules, state)),
         characters: super::character_view::CharacterView::default(),
     }
+}
+
+/// The display categories of `good` from the root to its own category.
+fn category_path(rules: &Rules, good: &ck_economy::Good) -> Vec<String> {
+    let mut path = Vec::new();
+    let mut next = Some(good.category.as_str());
+    while let Some(id) = next {
+        path.push(id.to_owned());
+        next = rules
+            .categories
+            .iter()
+            .find(|category| category.id == id)
+            .and_then(|category| category.parent.as_deref());
+    }
+    path.reverse();
+    path
+}
+
+/// Every culture's window data (CK-463): from the saved goods table, the saved sample and the day's trial targets.
+#[expect(
+    clippy::too_many_lines,
+    reason = "Each culture's goods and inherited status are assembled in one view."
+)]
+fn culture_views(rules: &Rules, state: &EconomyState) -> Vec<CultureView> {
+    use ck_economy::culture_goods::{ArrivalSource, ArrivalTime, Outcome};
+    if state.culture_goods.is_empty() {
+        return Vec::new();
+    }
+    let trials = ck_economy::culture_trial_places(rules, state).unwrap_or_default();
+    let mut people = BTreeMap::<&str, u64>::new();
+    let mut places = BTreeMap::<&str, u64>::new();
+    for place in &state.places {
+        let mut here = std::collections::BTreeSet::new();
+        for pop in &place.pops {
+            *people.entry(pop.culture.as_str()).or_default() += size_of(pop);
+            here.insert(pop.culture.as_str());
+        }
+        for culture in here {
+            *places.entry(culture).or_default() += 1;
+        }
+    }
+    rules
+        .peoples
+        .cultures
+        .iter()
+        .filter_map(|culture| {
+            let entries = state.culture_goods.get(&culture.id)?;
+            let sample = state
+                .culture_samples
+                .get(&culture.id)
+                .copied()
+                .unwrap_or_default();
+            let goods = rules
+                .goods
+                .iter()
+                .zip(entries)
+                .enumerate()
+                .map(|(index, (good, entry))| CultureGoodView {
+                    good: good.id.clone(),
+                    category_path: category_path(rules, good),
+                    path_ranks: category_path(rules, good)
+                        .iter()
+                        .map(|id| {
+                            rules
+                                .categories
+                                .iter()
+                                .position(|category| category.id == *id)
+                                .and_then(|rank| u32::try_from(rank).ok())
+                                .unwrap_or(u32::MAX)
+                        })
+                        .collect(),
+                    tags: good.tags.clone(),
+                    base: good.base_price,
+                    known: entry.known,
+                    factor_pm: entry.factor_pm,
+                    arrival: entry.arrival.map(|arrival| ArrivalView {
+                        year: match arrival.time {
+                            ArrivalTime::Prehistoric => None,
+                            ArrivalTime::Year(year) => Some(year),
+                        },
+                        source: match arrival.source {
+                            ArrivalSource::Start => "start",
+                            ArrivalSource::StartByData => "start_by_data",
+                            ArrivalSource::Introduced => "introduced",
+                            ArrivalSource::AdoptedByUse => "adopted_by_use",
+                            ArrivalSource::AdoptedByEvent => "adopted_by_event",
+                        },
+                    }),
+                    used_milli: entry.used_year,
+                    target_units: u64::try_from(
+                        (u128::from(sample.people) * u128::from(good.learn_pm)).div_ceil(1000),
+                    )
+                    .unwrap_or(u64::MAX),
+                    comparison: entry.comparison.map(|comparison| ComparisonView {
+                        use_ppm: comparison.use_ppm,
+                        want_ppm: comparison.want_ppm,
+                        year: comparison.year,
+                        outcome: match comparison.outcome {
+                            Outcome::Rose => "rose",
+                            Outcome::Fell => "fell",
+                            Outcome::Unchanged => "unchanged",
+                        },
+                    }),
+                    skipped_year: entry.skipped_year,
+                    trial_places: trials
+                        .get(&(culture.id.clone(), index))
+                        .cloned()
+                        .unwrap_or_default(),
+                })
+                .collect();
+            Some(CultureView {
+                id: culture.id.clone(),
+                superculture: culture.superculture.clone(),
+                language: culture.language.clone(),
+                people: people.get(culture.id.as_str()).copied().unwrap_or(0),
+                places: places.get(culture.id.as_str()).copied().unwrap_or(0),
+                sample: (sample.people, sample.year, sample.month),
+                floor_pm: rules.goods_foundation.floor_pm,
+                ceiling_pm: rules.goods_foundation.ceiling_pm,
+                goods,
+                status: [&culture.id, &culture.subgroup, &culture.superculture]
+                    .into_iter()
+                    .find_map(|source| {
+                        rules
+                            .status_profile
+                            .get(source)
+                            .map(|profile| CultureStatusView {
+                                source: source.clone(),
+                                profile: profile.clone(),
+                                wanted: rules
+                                    .pop_types
+                                    .iter()
+                                    .filter_map(|kind| {
+                                        ck_economy::status::resolve(
+                                            &rules.status_profile,
+                                            &rules.status_wanted,
+                                            &culture.superculture,
+                                            &culture.subgroup,
+                                            &culture.id,
+                                            &kind.id,
+                                        )
+                                        .map(|(_, wanted)| (kind.id.clone(), wanted))
+                                    })
+                                    .collect(),
+                            })
+                    }),
+            })
+        })
+        .collect()
 }
 
 fn size_of(pop: &PopState) -> u64 {
@@ -404,15 +805,460 @@ fn stock_view(rules: &Rules, stock: &[u64]) -> Vec<StockView> {
         .collect()
 }
 
+struct ContractContext<'a> {
+    pop_places: BTreeMap<u64, (&'a str, &'a str)>,
+    estates: BTreeMap<u64, &'a str>,
+    pop_people: BTreeMap<u64, u64>,
+    by_party: BTreeMap<u64, Vec<&'a ck_economy::contracts::Contract>>,
+    contracts: &'a ck_economy::contracts::ContractBook,
+}
+
+impl<'a> ContractContext<'a> {
+    fn new(state: &'a EconomyState) -> Self {
+        let mut pop_places = BTreeMap::new();
+        let mut pop_people = BTreeMap::new();
+        for place in &state.places {
+            for pop in &place.pops {
+                pop_places.insert(pop.id, (pop.kind.as_str(), place.id.as_str()));
+                pop_people.insert(pop.id, pop.workers.saturating_add(pop.dependents));
+            }
+        }
+        let estates = state
+            .contracts
+            .estates
+            .iter()
+            .map(|(&id, hold)| (id, hold.place.as_str()))
+            .collect();
+        let mut by_party: BTreeMap<u64, Vec<&'a ck_economy::contracts::Contract>> = BTreeMap::new();
+        for contract in state.contracts.records.values() {
+            by_party
+                .entry(contract.parties[0])
+                .or_default()
+                .push(contract);
+            if contract.parties[1] != contract.parties[0] {
+                by_party
+                    .entry(contract.parties[1])
+                    .or_default()
+                    .push(contract);
+            }
+        }
+        Self {
+            pop_places,
+            estates,
+            pop_people,
+            by_party,
+            contracts: &state.contracts,
+        }
+    }
+
+    fn party_location(&self, pop_id: u64) -> (&'a str, &'a str) {
+        self.pop_places.get(&pop_id).copied().unwrap_or_else(|| {
+            self.estates
+                .get(&pop_id)
+                .map_or(("", ""), |&place| ("estate", place))
+        })
+    }
+}
+
+fn security_view(pop: &PopState, context: &ContractContext<'_>) -> Option<SecurityView> {
+    use ck_economy::security::{DEFAULT_PM, ModifierSource};
+    let sample = pop.consumption.security.as_ref()?;
+    let modifiers = sample
+        .modifiers
+        .iter()
+        .map(|entry| match &entry.source {
+            ModifierSource::Protection {
+                contract,
+                kind,
+                protector,
+            } => {
+                let (protector_kind, protector_place) = context.party_location(*protector);
+                SecurityModifierView {
+                    source: "protection",
+                    amount_pm: entry.amount_pm,
+                    contract_number: Some(*contract),
+                    contract_kind: Some(kind.clone()),
+                    protector_kind: (!protector_kind.is_empty()).then(|| protector_kind.to_owned()),
+                    protector_place: (!protector_place.is_empty())
+                        .then(|| protector_place.to_owned()),
+                    protector_status_pm: None,
+                }
+            }
+            ModifierSource::ProtectorStrength {
+                contract,
+                protector,
+                status_pm,
+            } => {
+                let (protector_kind, protector_place) = context.party_location(*protector);
+                SecurityModifierView {
+                    source: "protector_strength",
+                    amount_pm: entry.amount_pm,
+                    contract_number: Some(*contract),
+                    contract_kind: None,
+                    protector_kind: (!protector_kind.is_empty()).then(|| protector_kind.to_owned()),
+                    protector_place: (!protector_place.is_empty())
+                        .then(|| protector_place.to_owned()),
+                    protector_status_pm: Some(*status_pm),
+                }
+            }
+            ModifierSource::HomeStrength => SecurityModifierView {
+                source: "home_strength",
+                amount_pm: entry.amount_pm,
+                contract_number: None,
+                contract_kind: None,
+                protector_kind: None,
+                protector_place: None,
+                protector_status_pm: None,
+            },
+            ModifierSource::Retinue => SecurityModifierView {
+                source: "retinue",
+                amount_pm: entry.amount_pm,
+                contract_number: None,
+                contract_kind: None,
+                protector_kind: None,
+                protector_place: None,
+                protector_status_pm: None,
+            },
+            ModifierSource::Violence => SecurityModifierView {
+                source: "violence",
+                amount_pm: entry.amount_pm,
+                contract_number: None,
+                contract_kind: None,
+                protector_kind: None,
+                protector_place: None,
+                protector_status_pm: None,
+            },
+        })
+        .collect();
+    Some(SecurityView {
+        value_pm: sample.security_pm,
+        wanted_pm: sample.wanted_pm,
+        base_pm: DEFAULT_PM,
+        modifiers,
+    })
+}
+
+fn credit_view(rules: &Rules, pop: &PopState, context: &ContractContext<'_>) -> CreditView {
+    let value_pm = context
+        .contracts
+        .credit
+        .get(&pop.id)
+        .map_or(0, |credit| credit.value());
+    let minimums = ck_economy::clientship::seekable_credit_kinds(rules, &pop.kind, &pop.culture)
+        .into_iter()
+        .map(|kind| CreditMinimumView {
+            kind: kind.id.clone(),
+            minimum_pm: u16::try_from(kind.minimum_credit_pm).unwrap_or(u16::MAX),
+        })
+        .collect();
+    CreditView { value_pm, minimums }
+}
+
+fn resource_amount_view(
+    rules: &Rules,
+    resource: ck_economy::contracts::Resource,
+    millionths: u128,
+    rounded: bool,
+) -> Option<ContractResourceAmountView> {
+    use ck_economy::contracts::Resource;
+    match resource {
+        Resource::Good(index) => {
+            let good = rules.goods.get(usize::try_from(index).ok()?)?;
+            Some(ContractResourceAmountView {
+                resource_kind: "good",
+                id: good.id.clone(),
+                unit: good.unit.clone(),
+                millionths,
+                rounded,
+            })
+        }
+        Resource::Herd(index) => {
+            let species = rules.herd_species.get(usize::try_from(index).ok()?)?;
+            Some(ContractResourceAmountView {
+                resource_kind: "herd",
+                id: species.animal.clone(),
+                unit: species.animal.clone(),
+                millionths,
+                rounded,
+            })
+        }
+    }
+}
+
+fn party_view(
+    kind_def: &ck_economy::contracts::ContractKind,
+    contract: &ck_economy::contracts::Contract,
+    side_idx: usize,
+    is_debt: bool,
+    context: &ContractContext<'_>,
+) -> ContractPartyView {
+    use ck_economy::contracts::ForcedEnd;
+    let pop_id = contract.parties[side_idx];
+    let (pop_kind, place) = context.party_location(pop_id);
+    let credit_pm = context
+        .contracts
+        .credit
+        .get(&pop_id)
+        .map_or(0, |credit| credit.value());
+    let protection_pm = kind_def
+        .protected_side_index()
+        .and_then(|(protected_idx, amount)| (protected_idx == side_idx).then_some(amount));
+    let forced_end = if is_debt {
+        None
+    } else {
+        let mut triggers = Vec::new();
+        if kind_def.range_m.is_some() {
+            triggers.push("range");
+        }
+        if kind_def
+            .active_limits
+            .contains_key(&kind_def.sides[side_idx])
+        {
+            triggers.push("active_limit");
+        }
+        if kind_def.breakable_sides[side_idx] {
+            triggers.push("breakable");
+        }
+        (!triggers.is_empty()).then(|| ContractConsequenceView {
+            kind: match kind_def.forced_end[side_idx] {
+                ForcedEnd::Forfeit => "forfeit",
+                ForcedEnd::CloseOut => "close_out",
+            },
+            triggers,
+            active_limit_group: kind_def
+                .active_limits
+                .contains_key(&kind_def.sides[side_idx])
+                .then(|| {
+                    kind_def
+                        .active_limit_group(&kind_def.sides[side_idx])
+                        .to_owned()
+                }),
+        })
+    };
+    ContractPartyView {
+        pop_id,
+        side: kind_def.sides[side_idx].clone(),
+        pop_kind: pop_kind.to_owned(),
+        place: place.to_owned(),
+        credit_pm,
+        protection_pm,
+        forced_end,
+    }
+}
+
+fn direction_amounts(
+    rules: &Rules,
+    items: &ck_economy::contracts::OrderedBundle<u64>,
+) -> Vec<ContractResourceAmountView> {
+    items
+        .iter()
+        .filter_map(|item| {
+            resource_amount_view(
+                rules,
+                item.resource,
+                u128::from(item.value) * 1_000_000,
+                false,
+            )
+        })
+        .collect()
+}
+
+fn direction_view(
+    rules: &Rules,
+    direction: &ck_economy::contracts::Direction,
+) -> ContractDirectionView {
+    let term = direction
+        .term
+        .iter()
+        .filter_map(|item| {
+            resource_amount_view(rules, item.resource, item.value.base_millionths, false)
+        })
+        .collect();
+    let arrears = direction
+        .term
+        .iter()
+        .filter(|item| item.value.arrears > 0)
+        .filter_map(|item| {
+            resource_amount_view(
+                rules,
+                item.resource,
+                u128::from(item.value.arrears) * 1_000_000,
+                false,
+            )
+        })
+        .collect();
+    let principal = direction
+        .principal
+        .iter()
+        .filter_map(|item| {
+            resource_amount_view(
+                rules,
+                item.resource,
+                item.value.millionths,
+                item.value.rounded,
+            )
+        })
+        .collect();
+    ContractDirectionView {
+        payer: direction.payer,
+        given_value_billionths: direction.given_value,
+        initial: direction_amounts(rules, &direction.initial),
+        final_payment: direction_amounts(rules, &direction.final_payment),
+        term,
+        arrears,
+        principal,
+        rate_pm: direction.rate_pm,
+        term_due_once: direction.term_due_once,
+    }
+}
+
+fn one_pop_contract_view(
+    rules: &Rules,
+    pop: &PopState,
+    contract: &ck_economy::contracts::Contract,
+    context: &ContractContext<'_>,
+    date: Date,
+) -> Option<PopContractView> {
+    use ck_economy::contracts::Period;
+    let pop_side = contract.parties.iter().position(|&id| id == pop.id)?;
+    let kind_def = rules
+        .contract_kinds
+        .iter()
+        .find(|entry| entry.id == contract.kind)?;
+    let debt = context
+        .contracts
+        .keeper_debts
+        .get(&contract.number)
+        .map(|entry| KeeperDebtView {
+            principal_milli: entry.principal_milli,
+            given_value_billionths: entry.given_value,
+        });
+    let is_debt = debt.is_some();
+    let made = ck_sim::GameTime::from_hours(contract.start)
+        .date()
+        .unwrap_or(date);
+    let duration_periods = if is_debt {
+        None
+    } else {
+        contract.schedule.duration()
+    };
+    let end = if is_debt {
+        None
+    } else {
+        contract.schedule.end_date(made)
+    };
+    let open_ended = is_debt || duration_periods.is_none();
+    let elapsed_periods = if is_debt {
+        0
+    } else {
+        contract.schedule.elapsed_periods(made, date)
+    };
+    let (period_kind, period_days) = match contract.schedule.period() {
+        Period::Monthly => ("monthly", None),
+        Period::Days(days) => ("days", Some(days)),
+    };
+    let directions: Vec<ContractDirectionView> = contract
+        .directions
+        .iter()
+        .map(|direction| direction_view(rules, direction))
+        .collect();
+    let in_arrears = directions
+        .iter()
+        .any(|direction| !direction.arrears.is_empty());
+    let winter_hospitality = kind_def.has_effect("winter_hospitality");
+    let harvest_labour = kind_def.has_effect("harvest_labour");
+    let seeking_idx = 1 - usize::from(kind_def.offering_side).min(1);
+    let client_people = context
+        .pop_people
+        .get(&contract.parties[seeking_idx])
+        .copied()
+        .unwrap_or(0);
+    Some(PopContractView {
+        number: contract.number,
+        kind: contract.kind.clone(),
+        icon: kind_def.icon_name().to_owned(),
+        culture: kind_def.culture.clone(),
+        pop_side: u8::try_from(pop_side).ok()?,
+        parties: [
+            party_view(kind_def, contract, 0, is_debt, context),
+            party_view(kind_def, contract, 1, is_debt, context),
+        ],
+        made,
+        end,
+        period_kind,
+        period_days,
+        duration_periods,
+        elapsed_periods,
+        periods_paid: contract.schedule.periods_paid(),
+        open_ended,
+        in_arrears,
+        winter_hospitality_days: winter_hospitality.then_some(10),
+        harvest_labour_days: harvest_labour.then(|| client_people.div_ceil(10)),
+        debt,
+        directions,
+    })
+}
+
+fn pop_contracts_view(
+    rules: &Rules,
+    pop: &PopState,
+    context: &ContractContext<'_>,
+    date: Date,
+) -> Vec<PopContractView> {
+    context
+        .by_party
+        .get(&pop.id)
+        .into_iter()
+        .flatten()
+        .filter_map(|&contract| one_pop_contract_view(rules, pop, contract, context, date))
+        .collect()
+}
+
+fn pop_status_view(
+    rules: &Rules,
+    place: &PlaceState,
+    index: usize,
+    pop: &PopState,
+) -> Option<StatusView> {
+    pop.consumption.status.as_ref().map(|sample| StatusView {
+        sample: sample.clone(),
+        cost: u64::from(rules.status_pts)
+            * u64::from(sample.wanted_pm.saturating_sub(sample.status_pm))
+            / 1000,
+        room: place
+            .last_market_orders
+            .as_ref()
+            .and_then(|read| read.status_room.get(index).copied()),
+        unmet: place
+            .last_market_orders
+            .as_ref()
+            .and_then(|read| read.status_unmet.get(index).copied()),
+        orders: place.last_market_orders.as_ref().map(|read| {
+            read.status_rows
+                .iter()
+                .filter(|row| row.pop == index)
+                .filter_map(|row| {
+                    Some((
+                        rules.herd_species.get(row.species)?.animal.clone(),
+                        place.buildings.get(row.building)?.kind.clone(),
+                        row.heads,
+                    ))
+                })
+                .collect()
+        }),
+    })
+}
+
 fn pop_view(
     rules: &Rules,
     place: &PlaceState,
     food_supply: &PlaceState,
     index: usize,
+    snapshot: (&ContractContext<'_>, Date),
     housing: Option<&ck_economy::PopHousing>,
     named: Option<&ck_economy::population::Population>,
-    date: Date,
 ) -> PopView {
+    let (context, date) = snapshot;
     let pop = &place.pops[index];
     let employed = place
         .buildings
@@ -458,6 +1304,11 @@ fn pop_view(
         (employed, pop.workers.saturating_sub(employed))
     };
     PopView {
+        id: pop.id,
+        status: pop_status_view(rules, place, index, pop),
+        security: security_view(pop, context),
+        credit: credit_view(rules, pop, context),
+        contracts: pop_contracts_view(rules, pop, context, date),
         demography,
         stock: stock_view(rules, &pop.stock),
         room_ml: size_of(pop).saturating_mul(POP_STORE_ML_PER_PERSON),
@@ -490,32 +1341,19 @@ fn food_energy_view(rules: &Rules, place: &PlaceState, index: usize, date: Date)
     use num_bigint::BigInt;
     let pop = &place.pops[index];
     let c = &pop.consumption;
-    let whole =
-        |value: &num_rational::BigRational| u64::try_from(value.to_integer()).unwrap_or(u64::MAX);
+    let whole = |value: &ck_sim::exact_ratio::ExactRatio| {
+        u64::try_from(value.to_integer()).unwrap_or(u64::MAX)
+    };
+    // Per-mille, rounded down, from whole millionths.
+    let per_mille = |millionths: i64| u64::try_from(millionths / 1000).unwrap_or(0);
     let sustainability_pm = c
         .sustainability
-        .as_ref()
-        .map(|value| whole(&(value * BigInt::from(1000))));
-    let mut nutrients_pm = [1000_u16; 5];
-    for stage in [
-        Stage::Infant,
-        Stage::Child,
-        Stage::Adult,
-        Stage::Disabled,
-        Stage::Elder,
-    ] {
-        for sex in [Sex::Man, Sex::Woman] {
-            if pop.cells.cell_count(sex, stage) == 0 {
-                continue;
-            }
-            let index = ck_economy::deaths::DeathPlans::index(sex, stage);
-            for (result, value) in nutrients_pm.iter_mut().zip(&c.nutrients[index].values) {
-                *result = (*result).min(u16::try_from(value.to_integer()).unwrap_or(1000));
-            }
-        }
-    }
+        .map(|value| u64::try_from(value / 1000).unwrap_or(u64::MAX));
+    // The pop's one set of stores, once (CK-538 rule 23).
+    let nutrients_pm: [u16; 5] =
+        std::array::from_fn(|i| u16::try_from(c.nutrients.millionths(i) / 1000).unwrap_or(1000));
     let cold_pm = pop.cold_state.icon_completed.as_ref().and_then(|pair| {
-        if pair[1] == num_rational::BigRational::from_integer(0.into()) {
+        if pair[1] == ck_sim::exact_ratio::ExactRatio::ZERO {
             None
         } else {
             Some(whole(&(&pair[0] * BigInt::from(1000) / &pair[1])))
@@ -523,24 +1361,16 @@ fn food_energy_view(rules: &Rules, place: &PlaceState, index: usize, date: Date)
     });
     let adult_weight_pm = [Stage::Adult, Stage::Disabled]
         .into_iter()
-        .flat_map(|stage| {
+        .any(|stage| {
             [Sex::Man, Sex::Woman]
                 .into_iter()
-                .map(move |sex| (stage, sex))
+                .any(|sex| pop.cells.cell_count(sex, stage) > 0)
         })
-        .filter(|&(stage, sex)| pop.cells.cell_count(sex, stage) > 0)
-        .map(|(stage, sex)| {
-            u64::try_from(
-                pop.cell_weights.cells[ck_economy::deaths::DeathPlans::index(sex, stage)].value()
-                    / 1000,
-            )
-            .unwrap_or(0)
-        })
-        .min();
+        .then(|| u64::try_from(cell_weight_millionths(rules, pop) / 1000).unwrap_or(0));
     FoodEnergyView {
         sustainability_pm,
-        eaten_kcal: whole(&c.last_food_eaten),
-        burn_kcal: whole(&c.last_food_burn),
+        eaten_kcal: c.last_food_eaten,
+        burn_kcal: c.last_food_burn,
         protein_pm: c.protein_pm,
         nutrients_pm,
         necessity_parts_pm: c.necessity_parts_pm,
@@ -559,9 +1389,84 @@ fn food_energy_view(rules: &Rules, place: &PlaceState, index: usize, date: Date)
         year: ck_economy::food_energy::year_projection(rules, place, index, date)
             .unwrap_or_default()
             .into_iter()
-            .map(|(year, month, score)| (year, month, whole(&(score * BigInt::from(1000)))))
+            .map(|(year, month, score)| (year, month, per_mille(score)))
             .collect(),
     }
+}
+
+/// The body figures of a pop for its health tab: means per cell, baselines by sex, and the display flags.
+fn body_view(rules: &Rules, pop: &PopState) -> BodyView {
+    use ck_economy::population::{Sex, Stage};
+    let body = &pop.cell_weights;
+    // Everyone's weight, height and strength are worked from the one body and the offsets (CK-538 rule 23).
+    let g = |i: usize| ck_economy::body::group_grams(rules, &pop.genetics, body, i).unwrap_or(0);
+    let height = |i: usize| {
+        if i / 2 < 2 {
+            0
+        } else {
+            ck_economy::body::height_mm(rules, &pop.genetics, &body.childhood, i % 2 == 1)
+                .unwrap_or(0)
+        }
+    };
+    let strength = |i: usize| if i / 2 < 2 { 0 } else { body.strength_milli() };
+    let strength_base_milli = [false, true]
+        .map(|woman| ck_economy::body::genetic_strength_milli(rules, &pop.genetics, woman));
+    let height_base_mm =
+        [false, true].map(|woman| ck_economy::body::genetic_height_mm(rules, &pop.genetics, woman));
+    let obese_pm = [Sex::Man, Sex::Woman]
+        .into_iter()
+        .filter_map(|who| {
+            let weight = cell_weight_millionths(rules, pop);
+            (pop.cells.cell_count(who, Stage::Adult) > 0
+                && ck_economy::body::is_obese(&rules.body, weight))
+            .then_some(weight / 1000)
+        })
+        .max()
+        .unwrap_or(0);
+    let obese = obese_pm > 0;
+    let tall_and_strong = [0, 1].into_iter().any(|sex| {
+        let cell = 4 + sex;
+        height(cell) >= height_base_mm[sex] + rules.body.tall_milli_cm / 10
+            && strength(cell) >= strength_base_milli[sex] + rules.body.strong_milli
+    });
+    let offset = pop
+        .cell_weights
+        .childhood
+        .height_offset_milli_cm(&rules.body)
+        .unwrap_or(0);
+    let men = pop.cells.cell_count(Sex::Man, Stage::Adult);
+    let gout_men = rules
+        .diseases
+        .environmental
+        .iter()
+        .position(|row| row.exposure == "gout")
+        .zip(pop.condition_states.as_ref())
+        .and_then(|(_, conditions)| {
+            let index = conditions
+                .ids()
+                .binary_search_by(|id| id.as_str().cmp("gout"))
+                .ok()?;
+            conditions.cell(4)?.states().nth(index)?.get(1).copied()
+        })
+        .is_some_and(|sick| men > 0 && sick * 1000 >= men * u64::from(rules.body.gout_men_pm));
+    BodyView {
+        mass_g: std::array::from_fn(g),
+        height_mm: std::array::from_fn(height),
+        strength_milli: std::array::from_fn(strength),
+        strength_base_milli,
+        height_base_mm,
+        obese,
+        obese_pm,
+        tall_and_strong,
+        gout_men,
+        stunted: offset <= rules.body.stunted_milli_cm,
+        height_offset_milli_cm: offset,
+    }
+}
+
+/// The pop's weight as whole millionths of its normal weight: its share (CK-538 rule 5).
+fn cell_weight_millionths(rules: &Rules, pop: &PopState) -> i64 {
+    ck_economy::body::share_millionths(rules, &pop.genetics, &pop.cell_weights).unwrap_or(0)
 }
 
 fn demographic_view(
@@ -585,7 +1490,8 @@ fn demographic_view(
         });
     DemographyView {
         cells: pop.cells.clone(),
-        weights: std::array::from_fn(|i| pop.cell_weights.cells[i].value()),
+        weights: [cell_weight_millionths(rules, pop); 10],
+        body: body_view(rules, pop),
         employed,
         free,
         clothing_pm: pop.clothing_state.condition_pm,
@@ -599,6 +1505,10 @@ fn demographic_view(
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "Sick lists and the diet rows are built in one pass"
+)]
 fn disease_views(rules: &Rules, place: &PlaceState, index: usize) -> Vec<DiseaseView> {
     let pop = &place.pops[index];
     let rows = place
@@ -679,6 +1589,34 @@ fn disease_views(rules: &Rules, place: &PlaceState, index: usize) -> Vec<Disease
                 work_penalty_pm: rule.work_penalty_pm,
             }
         })
+        .chain(rules.diseases.environmental.iter().filter_map(|row| {
+            // The diet diseases (CK-459 §4) join the sick list: the people sick with each, in every cell.
+            if !ck_economy::diet_rows::is_diet_exposure(&row.exposure) {
+                return None;
+            }
+            let conditions = pop.condition_states.as_ref()?;
+            let position = conditions
+                .ids()
+                .binary_search_by(|id| id.as_str().cmp(&row.id))
+                .ok()?;
+            let sick = (0..10)
+                .filter_map(|cell| {
+                    conditions
+                        .cell(cell)?
+                        .states()
+                        .nth(position)?
+                        .get(1)
+                        .copied()
+                })
+                .sum::<u64>();
+            Some(DiseaseView {
+                id: row.id.clone(),
+                sick,
+                immune: 0,
+                introduction_ppm: 0,
+                work_penalty_pm: row.work_penalty_pm,
+            })
+        }))
         .collect()
 }
 
@@ -867,6 +1805,41 @@ fn building_view(
         })
         .collect();
     BuildingView {
+        form: building.form.key().to_owned(),
+        condition: building.condition.value,
+        ruins_only: building.condition.ruins_only,
+        ruins: building
+            .condition
+            .ruins
+            .iter()
+            .map(|ruin| {
+                let age = (u32::from(date.year) * 12 + u32::from(date.month.saturating_sub(1)))
+                    .saturating_sub(
+                        u32::from(ruin.year) * 12 + u32::from(ruin.month.saturating_sub(1)),
+                    );
+                let months_left = matches!(
+                    ruin.form,
+                    ck_economy::BuildingForm::WattleClay | ck_economy::BuildingForm::Timber
+                )
+                .then_some(60_u32.saturating_sub(age));
+                let salvage = rules
+                    .building_cost(&building.kind, ruin.form)
+                    .ok()
+                    .and_then(|cost| cost.ruin_salvage(ruin.form, u32::from(ruin.units)).ok())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(class, value)| (class.to_owned(), value.to_string()))
+                    .collect();
+                RuinView {
+                    form: ruin.form.key().to_owned(),
+                    units: ruin.units,
+                    year: ruin.year,
+                    month: ruin.month,
+                    months_left,
+                    salvage,
+                }
+            })
+            .collect(),
         stock: stock_view(rules, &building.stock),
         made: rules
             .goods
@@ -901,7 +1874,7 @@ fn building_view(
         storage_method: building
             .storage
             .as_ref()
-            .map(|storage| storage.method.clone()),
+            .map(|_| building.form.key().to_owned()),
         storage_owner_type: building
             .storage
             .as_ref()
@@ -974,6 +1947,7 @@ fn place_view(
     rules: &Rules,
     place: &PlaceState,
     food_supply: &PlaceState,
+    context: &ContractContext<'_>,
     land: Option<&LandCounts>,
     date: Date,
     named: Option<&[ck_economy::population::Population]>,
@@ -992,9 +1966,9 @@ fn place_view(
                 place,
                 food_supply,
                 index,
+                (context, date),
                 housing.as_ref().and_then(|fill| fill.pops.get(index)),
                 named.and_then(|rows| rows.get(index)),
-                date,
             )
         })
         .collect();
@@ -1058,39 +2032,39 @@ fn place_view(
             .saturating_mul(POP_STORE_ML_PER_PERSON),
         |sum, building| sum.saturating_add(building.store_capacity_ml),
     );
+    let has_pop_orders = place
+        .pops
+        .iter()
+        .any(|pop| pop.consumption.market_orders.is_some());
     let prices = rules
         .goods
         .iter()
         .enumerate()
         .filter_map(|(index, good)| {
             let entry = place.market.0.get(&u32::try_from(index).ok()?)?;
+            let (bought, offered) = if has_pop_orders {
+                let mut bought = 0_u128;
+                let mut offered = 0_u128;
+                for pop in &place.pops {
+                    if let Some(orders) = &pop.consumption.market_orders {
+                        bought = bought
+                            .saturating_add(orders.buy_orders.get(index).copied().unwrap_or(0));
+                        offered = offered
+                            .saturating_add(orders.sell_orders.get(index).copied().unwrap_or(0));
+                    }
+                }
+                (Some(bought), Some(offered))
+            } else {
+                (None, None)
+            };
             Some(PriceView {
                 good: good.id.clone(),
-                category_path: {
-                    let mut path = Vec::new();
-                    let mut next = Some(good.category.as_str());
-                    while let Some(id) = next {
-                        path.push(id.to_owned());
-                        next = rules
-                            .categories
-                            .iter()
-                            .find(|category| category.id == id)
-                            .and_then(|category| category.parent.as_deref());
-                    }
-                    path.reverse();
-                    path
-                },
+                category_path: category_path(rules, good),
                 tags: good.tags.clone(),
                 price_milli: entry.price_milli,
                 base: good.base_price,
-                bought: place
-                    .last_market_orders
-                    .as_ref()
-                    .and_then(|orders| orders.buy_units.get(index).copied()),
-                offered: place
-                    .last_market_orders
-                    .as_ref()
-                    .and_then(|orders| orders.sell_units.get(index).copied()),
+                bought,
+                offered,
             })
         })
         .collect();
@@ -1134,27 +2108,21 @@ fn place_view(
         .pops
         .iter()
         .filter_map(|pop| {
-            pop.consumption.sustainability.as_ref().map(|s| {
+            pop.consumption.sustainability.map(|s| {
                 (
-                    s * &pop.consumption.last_food_burn,
-                    pop.consumption.last_food_burn.clone(),
+                    s.saturating_mul(u128::from(pop.consumption.last_food_burn)),
+                    u128::from(pop.consumption.last_food_burn),
                 )
             })
         })
-        .fold(
-            (
-                num_rational::BigRational::from_integer(0.into()),
-                num_rational::BigRational::from_integer(0.into()),
-            ),
-            |(a, b), (x, y)| (a + x, b + y),
-        );
-    let sustainability_pm = if burn == num_rational::BigRational::from_integer(0.into()) {
+        .fold((0_u128, 0_u128), |(a, b), (x, y)| {
+            (a.saturating_add(x), b + y)
+        });
+    // Per-mille of the burn-weighted sustainability, rounded down, from millionths.
+    let sustainability_pm = if burn == 0 {
         None
     } else {
-        Some(
-            u64::try_from((available * num_bigint::BigInt::from(1000) / burn).to_integer())
-                .unwrap_or(u64::MAX),
-        )
+        Some(u64::try_from(available / (burn * 1000)).unwrap_or(u64::MAX))
     };
     let mut food_year = Vec::new();
     for index in 0..12 {
@@ -1247,6 +2215,10 @@ fn place_view(
 }
 
 #[cfg(test)]
+#[path = "view/parallel_tests.rs"]
+pub(super) mod parallel_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use ck_economy::{
@@ -1258,7 +2230,7 @@ mod tests {
     use std::collections::BTreeMap;
     use std::path::Path;
 
-    const fn test_date() -> Date {
+    pub(super) const fn test_date() -> Date {
         Date {
             year: 768,
             month: 5,
@@ -1267,12 +2239,12 @@ mod tests {
         }
     }
 
-    fn shipped_rules() -> Rules {
+    pub(super) fn shipped_rules() -> Rules {
         Rules::load(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/economy.toml"))
             .expect("the shipped rules load")
     }
 
-    fn index_of(rules: &Rules, good: &str) -> usize {
+    pub(super) fn index_of(rules: &Rules, good: &str) -> usize {
         rules
             .goods
             .iter()
@@ -1286,7 +2258,7 @@ mod tests {
         clippy::too_many_lines,
         reason = "the fixture keeps its full state together"
     )]
-    fn fixture(rules: &Rules) -> PlaceState {
+    pub(super) fn fixture(rules: &Rules) -> PlaceState {
         let goods = rules.goods.len();
         let methods = rules
             .buildings
@@ -1345,6 +2317,7 @@ mod tests {
                         sex_jobs: BTreeMap::new(),
                         jobs: std::collections::BTreeMap::from([("peasant_labour".into(), 25)]),
                         workers: 25,
+                        labour: BTreeMap::new(),
                     },
                     Employment::default(),
                 ],
@@ -1367,6 +2340,9 @@ mod tests {
             }],
             buildings: vec![
                 BuildingState {
+                    form: ck_economy::BuildingForm::WattleClay,
+                    condition: ck_economy::building_condition::StructuralCondition::default(),
+                    monthly_make: BTreeMap::new(),
                     storage: None,
                     hire_carries: BTreeMap::new(),
                     records_version: 0,
@@ -1374,6 +2350,7 @@ mod tests {
                     paused_owners: std::collections::BTreeMap::new(),
                     heir: None,
                     opening_owner: None,
+                    owner_type: None,
                     abandoned: false,
                     kind: "farm".to_owned(),
                     levels: 3,
@@ -1385,6 +2362,7 @@ mod tests {
                         sex_jobs: BTreeMap::new(),
                         jobs: std::collections::BTreeMap::from([("peasant_labour".into(), 25)]),
                         workers: 25,
+                        labour: BTreeMap::new(),
                     }],
                     stock: farm_stock,
                     storehouse_accounts: None,
@@ -1404,12 +2382,17 @@ mod tests {
 
                     fee_pending: vec![0; goods],
                     last_made: Vec::new(),
+                    current_made: Vec::new(),
                     fee_carries: Vec::new(),
                     wage_history: vec![1_234; 12],
                     paid_history: vec![0; 12],
                     paid_years: vec![0; 12],
+                    labour_days: BTreeMap::new(),
                 },
                 BuildingState {
+                    form: ck_economy::BuildingForm::WattleClay,
+                    condition: ck_economy::building_condition::StructuralCondition::default(),
+                    monthly_make: BTreeMap::new(),
                     storage: None,
                     hire_carries: BTreeMap::new(),
                     records_version: 0,
@@ -1417,6 +2400,7 @@ mod tests {
                     paused_owners: std::collections::BTreeMap::new(),
                     heir: None,
                     opening_owner: None,
+                    owner_type: None,
                     abandoned: false,
                     kind: "storehouse".to_owned(),
                     levels: 1,
@@ -1440,10 +2424,12 @@ mod tests {
 
                     fee_pending: vec![0; goods],
                     last_made: Vec::new(),
+                    current_made: Vec::new(),
                     fee_carries: vec![vec![0; goods]; 2],
                     wage_history: vec![0; 12],
                     paid_history: vec![0; 12],
                     paid_years: vec![0; 12],
+                    labour_days: BTreeMap::new(),
                 },
             ],
             prices_milli: rules
@@ -1461,14 +2447,17 @@ mod tests {
             waters: ck_economy::PlaceWaters::default(),
             last_market_orders: None,
             trade: PlaceTrade::default(),
+            security: ck_economy::security::PlaceRecord::default(),
         }
     }
 
     fn field_room_for(rules: &Rules, mut place: PlaceState) -> u64 {
         place.id = "fixture".to_owned();
         let state = EconomyState {
+            supper: ck_economy::SupperState::default(),
             contracts: ck_economy::contracts::ContractBook::default(),
             culture_goods: BTreeMap::new(),
+            culture_samples: BTreeMap::new(),
             waters: ck_economy::Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
@@ -1503,8 +2492,10 @@ mod tests {
         let view = build(
             Some(rules),
             &EconomyState {
+                supper: ck_economy::SupperState::default(),
                 contracts: ck_economy::contracts::ContractBook::default(),
                 culture_goods: BTreeMap::new(),
+                culture_samples: BTreeMap::new(),
                 waters: ck_economy::Waters::default(),
                 next_pop_serial: 1,
                 provisional_opening: false,
@@ -1517,6 +2508,34 @@ mod tests {
         view.place("fixture")
             .expect("the fixture is in the view")
             .clone()
+    }
+
+    #[test]
+    fn ck499_building_view_reports_condition_ruin_age_and_exact_salvage() {
+        let rules = shipped_rules();
+        let mut place = fixture(&rules);
+        let farm = &mut place.buildings[0];
+        farm.form = ck_economy::BuildingForm::Timber;
+        farm.condition.value = 30_000;
+        farm.condition
+            .ruins
+            .push(ck_economy::building_condition::Ruin {
+                form: ck_economy::BuildingForm::Timber,
+                units: 3,
+                year: 768,
+                month: 3,
+            });
+        let date = Date {
+            year: 773,
+            month: 2,
+            day: 1,
+            hour: 0,
+        };
+        let view = building_view(&rules, farm, 0, date);
+        assert_eq!(view.form, "timber");
+        assert_eq!(view.condition, 30_000);
+        assert_eq!(view.ruins[0].months_left, Some(1));
+        assert_eq!(view.ruins[0].salvage, [("timber".into(), "93/5".into())]);
     }
 
     #[test]
@@ -1552,12 +2571,16 @@ mod tests {
         let farm = &mut place.buildings[0];
         farm.level_records = (0..3)
             .map(|number| ck_economy::LevelRecord {
+                ore_claim: None,
+                ore_factor_pm: 1000,
                 number,
                 method: 0,
                 ground: Some("pasture".into()),
                 paydays: 13,
                 unpaid_work: std::collections::BTreeMap::new(),
                 upkeep_year: BTreeMap::new(),
+                unpaid_month: BTreeMap::new(),
+                shear_month: ck_economy::upkeep::ShearMonth::default(),
                 last_switch: None,
                 byproduct_carries: BTreeMap::new(),
                 paydays_at_pause: None,
@@ -1624,12 +2647,12 @@ mod tests {
         granary.levels = 5;
         granary.storage = Some(ck_economy::StorageIdentity {
             owner_type: "noble".into(),
-            method: "raised_timber".into(),
         });
+        granary.form = ck_economy::BuildingForm::Timber;
         granary.employment.fill(Employment::default());
         assert!(granary.employment[0].add_sex_job("keepers", ck_economy::population::Sex::Man, 1));
         let view = building_view(&rules, granary, 0, test_date());
-        assert_eq!(view.storage_method.as_deref(), Some("raised_timber"));
+        assert_eq!(view.storage_method.as_deref(), Some("timber"));
         assert_eq!(view.storage_owner_type.as_deref(), Some("noble"));
         assert_eq!(view.store_capacity_ml, 250_000_000);
         assert_eq!(view.storage_receipt_limit_ml, Some(125_000_000));
@@ -1652,6 +2675,33 @@ mod tests {
         assert!(empty.has_methods);
         assert_eq!((empty.units, empty.free_units), (17, 17));
         assert!(!building_view(&rules, &place.buildings[1], 0, test_date()).has_methods);
+    }
+
+    #[test]
+    fn building_view_reports_three_unused_units_after_fewer_levels() {
+        // CK-541 §5: seven units, two herding levels and two milking levels of one unit each use four: the view's free units, which
+        // the building line reads as `unused: 3`.
+        let rules = shipped_rules();
+        let mut place = fixture(&rules);
+        let farm = &mut place.buildings[0];
+        let definition = rules
+            .buildings
+            .iter()
+            .find(|item| item.id == "farm")
+            .unwrap();
+        let at = |id: &str| {
+            definition
+                .methods
+                .iter()
+                .position(|method| method.id == id)
+                .unwrap()
+        };
+        farm.units = 7;
+        farm.method_levels.fill(0);
+        farm.method_levels[at("cattle_herding")] = 2;
+        farm.method_levels[at("milking")] = 2;
+        let view = building_view(&rules, farm, 0, test_date());
+        assert_eq!((view.units, view.free_units), (7, 3));
     }
 
     #[test]
@@ -1745,8 +2795,10 @@ mod tests {
         farm.paid_years[1] = 769;
         let make = |date| {
             let state = EconomyState {
+                supper: ck_economy::SupperState::default(),
                 contracts: ck_economy::contracts::ContractBook::default(),
                 culture_goods: BTreeMap::new(),
+                culture_samples: BTreeMap::new(),
                 waters: ck_economy::Waters::default(),
                 next_pop_serial: 1,
                 provisional_opening: false,
@@ -1887,6 +2939,8 @@ mod tests {
         ];
         monastery.method_levels[0] = 1;
         monastery.level_records = vec![ck_economy::LevelRecord {
+            ore_claim: None,
+            ore_factor_pm: 1000,
             paused: false,
             number: 0,
             method: 0,
@@ -1894,6 +2948,8 @@ mod tests {
             paydays: ck_economy::MATURE_PAYDAYS,
             unpaid_work: std::collections::BTreeMap::new(),
             upkeep_year: BTreeMap::new(),
+            unpaid_month: BTreeMap::new(),
+            shear_month: ck_economy::upkeep::ShearMonth::default(),
             last_switch: None,
             byproduct_carries: BTreeMap::new(),
             paydays_at_pause: None,
@@ -1925,8 +2981,10 @@ mod tests {
         monastery.wage_history = vec![100; 12];
 
         let mut state = EconomyState {
+            supper: ck_economy::SupperState::default(),
             contracts: ck_economy::contracts::ContractBook::default(),
             culture_goods: BTreeMap::new(),
+            culture_samples: BTreeMap::new(),
             waters: ck_economy::Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
@@ -2149,10 +3207,7 @@ mod tests {
             .expect("quickload rebuilds and publishes the app view");
         let mut expected_view = (*view_before_save).clone();
         for place in &mut expected_view.places {
-            for price in &mut place.prices {
-                price.bought = None;
-                price.offered = None;
-            }
+            clear_status_market_read(place);
         }
         assert_eq!(
             expected_view, *view_after_load,
@@ -2177,6 +3232,16 @@ mod tests {
         );
     }
 
+    fn clear_status_market_read(place: &mut PlaceView) {
+        for pop in &mut place.pops {
+            if let Some(status) = &mut pop.status {
+                status.orders = None;
+                status.room = None;
+                status.unmet = None;
+            }
+        }
+    }
+
     #[test]
     fn a_view_reads_last_month_counters_and_not_current_events() {
         let rules = shipped_rules();
@@ -2190,8 +3255,10 @@ mod tests {
         let view = build(
             Some(&rules),
             &EconomyState {
+                supper: ck_economy::SupperState::default(),
                 contracts: ck_economy::contracts::ContractBook::default(),
                 culture_goods: BTreeMap::new(),
+                culture_samples: BTreeMap::new(),
                 waters: ck_economy::Waters::default(),
                 next_pop_serial: 1,
                 provisional_opening: false,
@@ -2273,8 +3340,10 @@ mod tests {
             build(
                 Some(&rules),
                 &EconomyState {
+                    supper: ck_economy::SupperState::default(),
                     contracts: ck_economy::contracts::ContractBook::default(),
                     culture_goods: BTreeMap::new(),
+                    culture_samples: BTreeMap::new(),
                     waters: ck_economy::Waters::default(),
                     next_pop_serial: 1,
                     provisional_opening: false,
@@ -2365,13 +3434,13 @@ mod tests {
         );
 
         let oats = index_of(&rules, "oats");
-        let mut buy_units = vec![0; rules.goods.len()];
-        let mut sell_units = vec![0; rules.goods.len()];
-        buy_units[oats] = u128::from(u64::MAX) + 5;
-        sell_units[oats] = 1240;
-        place.last_market_orders = Some(ck_economy::DailyMarketOrders {
-            buy_units,
-            sell_units,
+        let mut buy_orders = vec![0; rules.goods.len()];
+        let mut sell_orders = vec![0; rules.goods.len()];
+        buy_orders[oats] = u128::from(u64::MAX) + 5;
+        sell_orders[oats] = 1240;
+        place.pops[0].consumption.market_orders = Some(ck_economy::PopMarketOrders {
+            buy_orders,
+            sell_orders,
         });
         let view = view_for_place(&rules, place);
         let oats = view
@@ -2391,8 +3460,10 @@ mod tests {
     fn a_fixture_place_derives_every_number_the_panel_shows() {
         let rules = shipped_rules();
         let state = EconomyState {
+            supper: ck_economy::SupperState::default(),
             contracts: ck_economy::contracts::ContractBook::default(),
             culture_goods: BTreeMap::new(),
+            culture_samples: BTreeMap::new(),
             waters: ck_economy::Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
@@ -2523,6 +3594,7 @@ mod tests {
             jobs: std::collections::BTreeMap::new(),
 
             workers: 10,
+            labour: BTreeMap::new(),
         }];
         farm.buildings[0].stock.fill(0);
         farm.buildings[0].stock[index_of(&rules, "oats")] = 10;
@@ -2555,6 +3627,7 @@ mod tests {
             jobs: std::collections::BTreeMap::new(),
 
             workers: 10,
+            labour: BTreeMap::new(),
         }];
         monastery.buildings[0].stock.fill(0);
         let view = view_for_place(&rules, monastery);
@@ -2569,6 +3642,7 @@ mod tests {
             jobs: std::collections::BTreeMap::new(),
 
             workers: 0,
+            labour: BTreeMap::new(),
         }];
         assert_eq!(
             view_for_place(&rules, owners_only).buildings[0].store_capacity_ml,
@@ -2592,6 +3666,7 @@ mod tests {
             jobs: std::collections::BTreeMap::new(),
 
             workers: u64::MAX,
+            labour: BTreeMap::new(),
         }];
         assert_eq!(
             view_for_place(&rules, saturating).buildings[0].store_capacity_ml,
@@ -2607,12 +3682,14 @@ mod tests {
                 jobs: std::collections::BTreeMap::new(),
 
                 workers: u64::MAX,
+                labour: BTreeMap::new(),
             },
             Employment {
                 sex_jobs: BTreeMap::new(),
                 jobs: std::collections::BTreeMap::new(),
 
                 workers: 1,
+                labour: BTreeMap::new(),
             },
         ];
         assert_eq!(
@@ -2644,7 +3721,8 @@ mod tests {
         let mut field_only = plain.clone();
         field_only.buildings[0].method_levels = vec![1, 0, 0, 0];
         let mut with_fuel_levels = field_only.clone();
-        with_fuel_levels.buildings[0].method_levels = vec![1, 0, 1, 1];
+        // The farm's fuel method is the turf cutting, its third (CK-498 moved the woodcutting to the lumber camp).
+        with_fuel_levels.buildings[0].method_levels = vec![1, 0, 1, 0];
         assert_eq!(
             field_room_for(&rules, field_only),
             field_room_for(&rules, with_fuel_levels)
@@ -2701,8 +3779,10 @@ mod tests {
         empty.pops.clear();
         empty.buildings.clear();
         let state = EconomyState {
+            supper: ck_economy::SupperState::default(),
             contracts: ck_economy::contracts::ContractBook::default(),
             culture_goods: BTreeMap::new(),
+            culture_samples: BTreeMap::new(),
             waters: ck_economy::Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
@@ -2810,8 +3890,10 @@ mod tests {
         let mut place = fixture(rules);
         change(&mut place.buildings[0]);
         let state = EconomyState {
+            supper: ck_economy::SupperState::default(),
             contracts: ck_economy::contracts::ContractBook::default(),
             culture_goods: BTreeMap::new(),
+            culture_samples: BTreeMap::new(),
             waters: ck_economy::Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
@@ -2823,8 +3905,10 @@ mod tests {
 
     fn yield_with_fertility(rules: &Rules, place: PlaceState, fertility_pm: Option<u16>) -> u64 {
         let state = EconomyState {
+            supper: ck_economy::SupperState::default(),
             contracts: ck_economy::contracts::ContractBook::default(),
             culture_goods: BTreeMap::new(),
+            culture_samples: BTreeMap::new(),
             waters: ck_economy::Waters::default(),
             next_pop_serial: 1,
             provisional_opening: false,
@@ -2901,12 +3985,16 @@ mod tests {
         farm.method_levels.fill(0);
         farm.method_levels[method] = 1;
         farm.level_records = vec![ck_economy::LevelRecord {
+            ore_claim: None,
+            ore_factor_pm: 1000,
             number: 0,
             method: u32::try_from(method).unwrap(),
             ground: Some("pasture".into()),
             paydays: 13,
             unpaid_work: BTreeMap::new(),
             upkeep_year: BTreeMap::new(),
+            unpaid_month: BTreeMap::new(),
+            shear_month: ck_economy::upkeep::ShearMonth::default(),
             last_switch: None,
             byproduct_carries: BTreeMap::new(),
             paydays_at_pause: None,
@@ -2933,7 +4021,7 @@ mod tests {
             farm.method_suitability[0][index_of(&rules, "oats")] = 2_000;
             farm.method_suitability[0][index_of(&rules, "barley")] = 500;
         };
-        let expected = 300 * 2_000 / 1_000 * hunger("oats") + 50 * 500 / 1_000 * hunger("barley");
+        let expected = 900 * 2_000 / 1_000 * hunger("oats") + 150 * 500 / 1_000 * hunger("barley");
         assert!(expected > 0);
         assert_eq!(yield_with(&rules, crops), dairy_only + expected);
         // A method with no levels adds nothing, whatever its suitability.
@@ -3070,8 +4158,10 @@ mod tests {
         let view = build_with_land(
             Some(&rules),
             &EconomyState {
+                supper: ck_economy::SupperState::default(),
                 contracts: ck_economy::contracts::ContractBook::default(),
                 culture_goods: BTreeMap::new(),
+                culture_samples: BTreeMap::new(),
                 waters: ck_economy::Waters::default(),
                 next_pop_serial: 1,
                 provisional_opening: false,
@@ -3123,8 +4213,7 @@ mod tests {
         let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
         let directory = assets.join("scenarios/ireland-768");
         let scenario = ck_map::load_scenario(&directory).expect("the scenario loads");
-        let (state, _) = super::super::economy::starting_economy(&assets, &directory, &scenario)
-            .expect("the start builds");
+        let (state, _) = crate::testing::shared_shipped_economy(0);
         let rules = shipped_rules();
         let ids: Vec<String> = scenario
             .locations
@@ -3170,13 +4259,68 @@ mod tests {
         }
     }
 
+    /// The culture windows' data (CK-463) from the shipped start: every culture of the registry, its people and places, the opening's
+    /// sample, the goods dated at the opening (prehistoric, or the isles' wine at 450 from the data), and the target from the sample.
+    #[test]
+    fn the_shipped_start_gives_each_culture_its_goods_dates_and_sample() {
+        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+        let directory = assets.join("scenarios/ireland-768");
+        let scenario = ck_map::load_scenario(&directory).expect("the scenario loads");
+        let (state, _) = crate::testing::shared_shipped_economy(0);
+        let rules = shipped_rules();
+        let ids: Vec<String> = scenario
+            .locations
+            .iter()
+            .map(|location| location.id.clone())
+            .collect();
+        let view = build(Some(&rules), &state, &ids, test_date());
+        assert_eq!(view.cultures.len(), rules.peoples.cultures.len());
+        let ulaid = view
+            .cultures
+            .iter()
+            .find(|culture| culture.id == "ulaid")
+            .expect("the Ulaid have a window");
+        assert_eq!(ulaid.superculture, "isles");
+        assert!(ulaid.people > 0 && ulaid.places > 0);
+        assert_eq!(
+            ulaid.sample.0, ulaid.people,
+            "the opening's sample is the people at the start"
+        );
+        assert_eq!(ulaid.goods.len(), rules.goods.len());
+        let good = |id: &str| ulaid.goods.iter().find(|good| good.good == id).unwrap();
+        assert!(good("oats").known);
+        let oats = good("oats")
+            .arrival
+            .as_ref()
+            .expect("a known good has an arrival");
+        assert_eq!((oats.year, oats.source), (None, "start"));
+        let wine = good("wine").arrival.as_ref().expect("wine is dated");
+        assert_eq!((wine.year, wine.source), (Some(450), "start_by_data"));
+        assert!(!good("oats").category_path.is_empty());
+        assert_eq!(
+            good("oats").category_path.len(),
+            good("oats").path_ranks.len()
+        );
+        let learn = rules
+            .goods
+            .iter()
+            .find(|good| good.id == "oats")
+            .unwrap()
+            .learn_pm;
+        assert_eq!(
+            u128::from(good("oats").target_units),
+            (u128::from(ulaid.sample.0) * u128::from(learn)).div_ceil(1000)
+        );
+        assert!(ulaid.goods.iter().all(|good| good.comparison.is_none()));
+        assert_eq!((ulaid.floor_pm, ulaid.ceiling_pm), (250, 2000));
+    }
+
     #[test]
     fn serialized_economy_rebuilds_the_same_field_for_field_housing_view() {
         let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
         let directory = assets.join("scenarios/ireland-768");
         let scenario = ck_map::load_scenario(&directory).expect("the scenario loads");
-        let (state, _) = super::super::economy::starting_economy(&assets, &directory, &scenario)
-            .expect("the start builds");
+        let (state, _) = crate::testing::shared_shipped_economy(0);
         let rules = shipped_rules();
         let ids: Vec<String> = scenario
             .locations
@@ -3195,6 +4339,33 @@ mod tests {
             "a loaded state's derived housing fields match the view at the save boundary"
         );
     }
+    /// CK-459 review 1 (P2): the heavy figure names the weight of the heaviest obese adult cell, and is inclusive at 125%.
+    #[test]
+    fn the_obese_figure_names_the_cell_weight_and_holds_at_exactly_125_per_cent() {
+        let rules = shipped_rules();
+        let mut place = fixture(&rules);
+        place.pops[0].cells.men.adults = 1;
+        let pop = &mut place.pops[0];
+        let baseline =
+            ck_economy::body::normal_g(&rules, &pop.genetics, &pop.cell_weights, 4).unwrap();
+        pop.cell_weights.grams = (baseline * 5 + 3) / 4;
+        let at = body_view(&rules, &place.pops[0]);
+        assert!(
+            at.obese && at.obese_pm == 1250,
+            "obese at exactly 125%: {at:?}"
+        );
+        let pop = &mut place.pops[0];
+        pop.cell_weights.grams = (baseline * 5) / 4 - 1;
+        let below = body_view(&rules, &place.pops[0]);
+        assert!(
+            !below.obese && below.obese_pm == 0,
+            "not obese just below: {below:?}"
+        );
+        let pop = &mut place.pops[0];
+        pop.cell_weights.grams = (baseline * 137 + 99) / 100;
+        assert_eq!(body_view(&rules, &place.pops[0]).obese_pm, 1370);
+    }
+
     #[test]
     fn demographic_view_includes_away_disease_members_and_months() {
         use ck_economy::{

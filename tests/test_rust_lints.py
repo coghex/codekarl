@@ -4,11 +4,19 @@ The behaviour of each rule is proved by controlled violations (recorded with the
 tests pin the configuration so a rule cannot be dropped, weakened or silently suppressed.
 """
 
+import contextlib
+import io
 import re
+import subprocess
+import sys
+import tempfile
 import tomllib
 import unittest
 from collections.abc import Callable
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import check
 
 REPO = Path(__file__).resolve().parents[1]
 RUST_SOURCES = sorted(
@@ -74,6 +82,82 @@ class WorkspaceLints(unittest.TestCase):
         self.assertTrue(members)
         for member in members:
             self.assertEqual(manifest(f"{member}/Cargo.toml")["lints"], {"workspace": True}, member)
+
+
+class EconomyTestTable(unittest.TestCase):
+    def test_only_the_generated_economy_library_test_table_is_exempt(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="ck-clippy-test-table-") as directory:
+            root = Path(directory)
+            (root / "Cargo.toml").write_text(
+                '[workspace]\nmembers = ["crates/economy", "crates/other"]\nresolver = "3"\n'
+                '\n[workspace.lints.clippy]\npedantic = { level = "warn", priority = -1 }\n'
+                'allow_attributes = "deny"\n'
+            )
+            for config in ("clippy.toml", "rust-toolchain.toml"):
+                (root / config).write_bytes((REPO / config).read_bytes())
+            for member in ("economy", "other"):
+                crate = root / "crates" / member
+                (crate / "src").mkdir(parents=True)
+                (crate / "Cargo.toml").write_text(
+                    f'[package]\nname = "ck-{member}"\nversion = "0.0.0"\nedition = "2024"\n'
+                    "\n[lints]\nworkspace = true\n"
+                )
+                (crate / "src/lib.rs").touch()
+            subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=root, check=True)
+
+            economy = root / "crates/economy/src/lib.rs"
+            other = root / "crates/other/src/lib.rs"
+            for count, generated in ((2048, False), (4096, True)):
+                with self.subTest(count=count), contextlib.redirect_stdout(io.StringIO()) as output:
+                    economy.write_text(
+                        "".join(f"#[test] fn case_{n}() {{}}\n" for n in range(count))
+                    )
+                    check.check_clippy(root)
+                    self.assertEqual(
+                        "compiler-generated ck-economy libtest table" in output.getvalue(),
+                        generated,
+                    )
+
+            ordinary = "pub fn ordinary() { std::hint::black_box([0u8; 16_385]); }\n"
+            expected = (
+                '#[expect(clippy::large_stack_arrays, reason = "probe ordinary suppression")]\n'
+            )
+            for crate in (economy, other):
+                with (
+                    self.subTest(source=crate),
+                    contextlib.redirect_stdout(io.StringIO()) as output,
+                    contextlib.redirect_stderr(io.StringIO()),
+                ):
+                    original = crate.read_text()
+                    crate.write_text(original + ordinary)
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        check.check_clippy(root)
+                    self.assertIn(str(crate.relative_to(root)), output.getvalue())
+                    self.assertIn(
+                        "allocating a local array larger than 16384 bytes", output.getvalue()
+                    )
+                    crate.write_text(original + expected + ordinary)
+                    check.check_clippy(root)
+                    crate.write_text(original)
+
+            other.write_text(economy.read_text())
+            with (
+                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stderr(io.StringIO()),
+                self.assertRaises(subprocess.CalledProcessError),
+            ):
+                check.check_clippy(root)
+
+            other.write_text("")
+            (root / "crates/other/build.rs").write_text("fn main() { std::process::exit(12); }\n")
+            with (
+                contextlib.redirect_stdout(io.StringIO()) as output,
+                contextlib.redirect_stderr(io.StringIO()) as errors,
+                self.assertRaises(subprocess.CalledProcessError),
+            ):
+                check.check_clippy(root)
+            self.assertIn("allocating a local array larger than 16384 bytes", output.getvalue())
+            self.assertIn("failed to run custom build command for `ck-other", errors.getvalue())
 
 
 # CK-105: the resource component's boundary (docs/scene-design.md §3), read from the members' manifests.

@@ -2217,30 +2217,34 @@ assert(place.title_items[1].items[1].labels[1] == 'A Much Longer Place', 'the fi
 assert(created_lists == 1, 'the update refreshes the one panel list and opens no other')
 local x, y = place:position()
 assert(x == 200 and y == 200, 'place update preserves its top-left')
+-- After each click is dispatched: the first opens Help, the second raises it. (The rig's own update callback replaces any set here.)
 local stage = 1
 local help
-frame.on_update(function()
+local dispatch = pointer.dispatch
+pointer.dispatch = function(events)
+  dispatch(events)
   if stage == 1 then
-    place:raise()
-  elseif stage == 2 then
     help = windows.top()
+    assert(help ~= place and help.title == 'Help', 'the first Help click opens the Help window')
     place:raise()
-  elseif stage == 3 then
+    assert(windows.top() == place, 'the place window covers Help')
+  elseif stage == 2 then
     assert(windows.top() == help, 'a second Help click raises the existing Help window')
     help:close()
     assert(windows.top() == place, 'closing Help reveals the one updated place window')
     place:close()
     assert(windows.top() == nil, 'there is no duplicate place window')
+    window.record('stages done')
   end
   stage = stage + 1
-end)
+end
 ",
         include_str!("../../../../scripts/ui/main.lua")
     );
     let mut rig = Rig::new(&script);
     rig.opened();
     let regions = rig.harness.bridge.hit_regions().expect("published hits");
-    // The buttons in creation order: the three transports, Help (`?`), the three ledger tabs, and the four map modes'.
+    // The time bar's buttons come first, in creation order: the three transports, Help (`?`), the event log and the graphs.
     let buttons: Vec<String> = regions
         .regions()
         .iter()
@@ -2249,9 +2253,7 @@ end)
         .map(|region| region.key().to_owned())
         .collect();
     let help_key = buttons
-        .iter()
-        .rev()
-        .nth(9)
+        .get(3)
         .cloned()
         .expect("the production time bar has a Help button");
     let point = (0..400)
@@ -2271,7 +2273,11 @@ end)
     let _ = rig.deliver();
     rig.feed(&[down(point.0, point.1), up(point.0, point.1)]);
     let _ = rig.deliver();
-    let _ = rig.deliver();
+    let recorded = rig.tables.lock().unwrap_or_else(PoisonError::into_inner);
+    assert!(
+        recorded.contains(&ConfigValue::String("stages done".to_owned())),
+        "both clicks were checked: {recorded:?}"
+    );
 }
 
 #[test]

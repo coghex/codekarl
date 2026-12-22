@@ -2,9 +2,9 @@
 -- `game.character_pop(id, revision)` (its exact place and slot, and its live characters) and that slot of that revision's economy view
 -- (`game.place(place, revision).pops[slot + 1]`), never another pop of the same kind and never a newer revision.
 --
--- Four sections: the identity ("<kind> at <place>" with the culture and religion terms, and the open-location button at the right), the people
+-- The sections show identity ("<kind> at <place>" with the culture and religion terms, and the open-location button at the right), the people
 -- (workers, dependents and food for the year), the satisfaction (a bar on the game's -100..+100 scale with a tick at the pop's equilibrium and
--- "value/equilibrium", then the three needs met as the location panel's pops tab shows them) and the characters of the pop as portraits. Politics
+-- "value/equilibrium", then the three needs met as the location panel's pops tab shows them), status where tracked, and characters as portraits. Politics
 -- is left out until the desired-laws model exists, and so is wealth: pops hold none yet.
 --
 -- The screen owns the window and the card stack; it gives this module the `kit` of its helpers and calls `sections(record, inner, kit)`. Every number
@@ -13,7 +13,10 @@ local ui = require("lib.ui")
 local theme = require("lib.theme")
 local tooltip = require("lib.tooltip")
 local draw = require("lib.draw")
+local pointer = require("lib.pointer")
 local relations = require("lib.character_relations")
+local docs = require("lib.contract_document")
+local contracts_window = require("lib.contracts_window")
 
 local pop_tab = {}
 
@@ -75,7 +78,9 @@ local function identity_section(data, inner, kit)
     local dot = draw.width(" · ", "small")
     draw.text(result, group, culture_used, y + 13, " · ", theme.colour("dim"), "small")
     draw.text(result, group, culture_used + dot, y + 13, title_of(pop.religion), theme.colour("term"), "small")
-    hits[#hits + 1] = {part = "culture", x = 0, y = 12, width = culture_used, height = 11, content = tooltip.explanation(pop.culture)}
+    -- A click on the culture's name opens that culture's window (CK-463 section 2.1).
+    hits[#hits + 1] = {part = "culture", x = 0, y = 12, width = culture_used, height = 11, content = tooltip.explanation(pop.culture),
+      open = function() require("lib.location").open_culture(pop.culture) end}
     hits[#hits + 1] = {
       part = "religion", x = culture_used + dot, y = 12, width = draw.width(title_of(pop.religion), "small"), height = 11,
       content = tooltip.explanation(pop.religion),
@@ -165,6 +170,226 @@ local function satisfaction_section(data, inner, kit)
   end)
 end
 
+local STATUS_COLOURS = {cattle = "#bb8b54", horses = "#819dd0", land = "#80ad70", luxuries = "#bd85b9"}
+
+local function points_text(pm)
+  if pm % 10 == 0 then return tostring(pm // 10) end
+  return string.format("%.1f", pm / 10)
+end
+
+local function signed_points(pm)
+  if pm > 0 then return "+" .. points_text(pm) end
+  if pm < 0 then return "-" .. points_text(-pm) end
+  return "0"
+end
+
+local function security_tooltip(sec)
+  local lines = {
+    "security " .. points_text(sec.value_pm) .. "/100; wanted " .. points_text(sec.wanted_pm),
+    "base " .. points_text(sec.base_pm),
+  }
+  for _, entry in ipairs(sec.modifiers or {}) do
+    local delta = signed_points(entry.amount_pm)
+    if entry.source == "protection" then
+      local kind_name = entry.contract_kind and docs.kind_label(entry.contract_kind) or "contract"
+      local protector = (entry.protector_kind and entry.protector_kind ~= false and entry.protector_kind ~= "") and entry.protector_kind or "protector"
+      local place_name = (entry.protector_place and entry.protector_place ~= false and entry.protector_place ~= "")
+        and docs.place_label(entry.protector_place) or "unknown"
+      lines[#lines + 1] = delta .. " protection (" .. kind_name .. " from " .. protector .. " at " .. place_name .. ")"
+    elseif entry.source == "protector_strength" then
+      local status_str = entry.protector_status_pm and points_text(entry.protector_status_pm) or "0"
+      local place_name = (entry.protector_place and entry.protector_place ~= false and entry.protector_place ~= "")
+        and docs.place_label(entry.protector_place) or "unknown"
+      lines[#lines + 1] = delta .. " protector strength (status " .. status_str .. " at " .. place_name .. ")"
+    elseif entry.source == "home_strength" then
+      lines[#lines + 1] = delta .. " strength at home (>1,000 people)"
+    elseif entry.source == "retinue" then
+      lines[#lines + 1] = delta .. " retinue"
+    elseif entry.source == "violence" then
+      lines[#lines + 1] = delta .. " local violence"
+    end
+  end
+  return lines
+end
+
+local function credit_tooltip(credit)
+  local lines = {
+    "credit " .. points_text(credit.value_pm) .. "/100",
+    "trustworthiness for keeping terms on time",
+  }
+  local mins = {}
+  for _, entry in ipairs(credit.minimums or {}) do
+    mins[#mins + 1] = docs.kind_label(entry.kind) .. " " .. points_text(entry.minimum_pm)
+  end
+  if #mins > 0 then
+    lines[#lines + 1] = "minimum to seek: " .. table.concat(mins, ", ")
+  end
+  return lines
+end
+
+-- The monthly sample remains fixed even when herds change later in the month.
+-- Security and credit follow status components; pops with no status profile still show status heading with security and credit.
+local function status_section(data, inner, kit)
+  local status = type(data.pop.status) == "table" and data.pop.status or nil
+  local sec = type(data.pop.security) == "table" and data.pop.security or nil
+  local credit = type(data.pop.credit) == "table" and data.pop.credit or nil
+  local comp_count = status ~= nil and #status.components or 0
+  local extra_rows = (sec ~= nil and 1 or 0) + (credit ~= nil and 1 or 0)
+  local status_h = status ~= nil and (10 + comp_count * ROW) or 0
+  return relations.item_of(kit, 12 + status_h + extra_rows * ROW, function(result, group, y, _, hits)
+    kit.heading(result, group, 0, y, inner, "status")
+    local top, width = y + 11, inner - 2
+    if status ~= nil then
+      draw.rect(result, group, 0, top + 2, width, 3, theme.colour("track"))
+      local total, used, largest = 0, 0, 1
+      for _, part in ipairs(status.components) do total = total + part.share_pm * part.fill_pm end
+      local filled_width = fill_of(status.value_pm, 1000, width)
+      for _, part in ipairs(status.components) do
+        local offset = total > 0 and fill_of(used, total, filled_width) or 0
+        used = used + part.share_pm * part.fill_pm
+        local last = total > 0 and fill_of(used, total, filled_width) or 0
+        draw.rect(result, group, offset, top + 2, last - offset, 3, STATUS_COLOURS[part.kind] or theme.colour("text"))
+        largest = math.max(largest, part.share_pm)
+      end
+      draw.rect(result, group, math.min(width - 1, fill_of(status.wanted_pm, 1000, width)), top, 1, 7, "#e0b84f")
+      hits[#hits + 1] = {part = "status", x = 0, y = 10, width = inner, height = 10,
+        content = {"status " .. (status.value_pm / 10) .. "/100; wanted " .. (status.wanted_pm / 10),
+          "gap " .. (math.max(0, status.wanted_pm - status.value_pm) / 10) .. "; satisfaction cost " .. status.cost,
+          "no bonus above the wanted level", "profile: " .. status.culture}}
+      for index, part in ipairs(status.components) do
+        local row = top + 10 + (index - 1) * ROW
+        local bar_x, bar_width = 55, math.max(1, inner - 56)
+        local length = fill_of(part.share_pm, largest, bar_width)
+        draw.text(result, group, 0, row, part.kind, theme.colour("dim"), "small")
+        draw.rect(result, group, bar_x, row + 2, length, 3, theme.colour("track"))
+        draw.rect(result, group, bar_x, row + 2, fill_of(part.fill_pm, 1000, length), 3, STATUS_COLOURS[part.kind] or theme.colour("text"))
+        local tip = {part.kind .. ": " .. part.held .. " of " .. part.full,
+          "share " .. (part.share_pm / 10) .. "% of status"}
+        if part.per_person then tip[#tip + 1] = part.per_person .. " a person" end
+        if part.kind == "cattle" or part.kind == "horses" then
+          if not status.orders then
+            tip[#tip + 1] = "not yet read today"
+          else
+            local found = false
+            for _, order in ipairs(status.orders) do
+              if order.species == part.kind then
+                found = true
+                tip[#tip + 1] = "ordering " .. order.heads .. " at the " .. order.building .. ", as of today's market"
+              end
+            end
+            if not found and not part.targeted then
+              tip[#tip + 1] = "no status target this month"
+            elseif not found and status.unmet and not status.unmet[part.kind] then
+              tip[#tip + 1] = "status target already met"
+            elseif not found and status.room and not status.room[part.kind] then
+              tip[#tip + 1] = "no building has room"
+            elseif not found then
+              tip[#tip + 1] = "no status heads funded at the latest market read"
+            end
+          end
+        end
+        hits[#hits + 1] = {part = "status_" .. part.kind, x = 0, y = 21 + (index - 1) * ROW, width = inner, height = ROW, content = tip}
+      end
+    end
+    local row_y = top + status_h
+    local bar_x, bar_width = 55, math.max(1, inner - 56)
+    if sec ~= nil then
+      draw.text(result, group, 0, row_y, "security", theme.colour("dim"), "small")
+      draw.rect(result, group, bar_x, row_y + 2, bar_width, 3, theme.colour("track"))
+      draw.rect(result, group, bar_x, row_y + 2, fill_of(sec.value_pm, 1000, bar_width), 3, theme.colour("security"))
+      draw.rect(result, group, bar_x + math.min(bar_width - 1, fill_of(sec.wanted_pm, 1000, bar_width)), row_y, 1, 7, "#e0b84f")
+      hits[#hits + 1] = {part = "security", x = 0, y = row_y - y, width = inner, height = ROW, content = security_tooltip(sec)}
+      row_y = row_y + ROW
+    end
+    if credit ~= nil then
+      draw.text(result, group, 0, row_y, "credit", theme.colour("dim"), "small")
+      draw.rect(result, group, bar_x, row_y + 2, bar_width, 3, theme.colour("track"))
+      draw.rect(result, group, bar_x, row_y + 2, fill_of(credit.value_pm, 1000, bar_width), 3, theme.colour("credit"))
+      hits[#hits + 1] = {part = "credit", x = 0, y = row_y - y, width = inner, height = ROW, content = credit_tooltip(credit)}
+    end
+  end)
+end
+
+-- Active contracts icon row in creation order, filling the width up to the arrow button before showing "…" (CK-476 §1.2).
+local function contracts_section(data, inner, kit)
+  local contracts = data.pop.contracts
+  local SQUARE, STEP, ARROW_W = 13, 15, 13
+  return relations.item_of(kit, 10 + 15, function(result, group, y, _, hits)
+    kit.heading(result, group, 0, y, inner, "contracts")
+    local row_y = y + 11
+    local bx = math.max(0, inner - ARROW_W)
+    local avail = math.max(0, bx - 3)
+    local max_without_dots = (avail + 2) // STEP
+    local overflow = #contracts > max_without_dots
+    local dots_w = overflow and (draw.width("…", "small") + 2) or 0
+    local shown_count = overflow and math.max(0, (avail - dots_w + 2) // STEP) or #contracts
+    local ix = 0
+    for idx = 1, shown_count do
+      local c = contracts[idx]
+      draw.frame(result, group, ix, row_y, SQUARE, SQUARE, theme.colour("parchment"), theme.colour("parchment_edge"))
+      local quad = render.create_quad{
+        texture = ui.texture(docs.icon_texture(c.icon)),
+        x = (ix + 2) * P,
+        y = (row_y + 1) * P,
+        width = 9 * P,
+        height = 11 * P,
+        group = group,
+        tint = theme.colour("ink"),
+      }
+      result:add({destroy = function() render.destroy_quad(quad) end})
+      if c.in_arrears then
+        draw.rect(result, group, ix + SQUARE - 4, row_y + 2, 2, 2, theme.colour("ink_red"))
+      end
+      hits[#hits + 1] = {
+        part = "contract_" .. c.number,
+        x = ix,
+        y = row_y - y,
+        width = SQUARE,
+        height = SQUARE,
+        tip = function() return docs.tooltip(c) end,
+        open = function()
+          pointer.defer(function()
+            docs.open{
+              contract = c,
+              revision = data.revision,
+              world = kit.world,
+              place = data.place,
+              pop_id = data.pop.id,
+              avoid_right = kit.panel_right,
+            }
+          end)
+        end,
+      }
+      ix = ix + STEP
+    end
+    if overflow then
+      draw.text(result, group, ix, row_y + 3, "…", theme.colour("dim"), "small")
+    end
+    draw.frame(result, group, bx, row_y, ARROW_W, SQUARE, theme.colour("tile"), theme.kind("social").outline)
+    local gw = draw.width(">", "small")
+    draw.text(result, group, bx + (ARROW_W - gw) // 2, row_y + 3, ">", theme.colour("text"), "small")
+    hits[#hits + 1] = {
+      part = "contracts_arrow",
+      x = bx,
+      y = row_y - y,
+      width = ARROW_W,
+      height = SQUARE,
+      content = {"open all contracts (" .. #contracts .. ")"},
+      open = function()
+        pointer.defer(function()
+          contracts_window.open{
+            pop = data.pop,
+            place = data.place,
+            slot = data.slot,
+            revision = data.revision,
+            world = kit.world,
+          }
+        end)
+      end,
+    }
+  end)
+end
+
 -- The characters of the pop: portraits seven to a row and two rows, then a "+N" chip listing the rest. The viewed character is framed.
 local function characters_section(data, inner, kit)
   local people = data.characters
@@ -223,12 +448,19 @@ end
 -- The sections of the pop tab. `data` = `{pop, place, place_name, slot, revision, characters}` where `pop` is the economy view's pop of that
 -- revision and slot; `kit` = `{section, heading, open, open_place, subject}`.
 function pop_tab.sections(data, inner, kit)
-  return {
+  local sections = {
     identity_section(data, inner, kit),
     people_section(data, inner, kit),
     satisfaction_section(data, inner, kit),
-    characters_section(data, inner, kit),
   }
+  if type(data.pop.status) == "table" or type(data.pop.security) == "table" or type(data.pop.credit) == "table" then
+    sections[#sections + 1] = status_section(data, inner, kit)
+  end
+  if type(data.pop.contracts) == "table" and #data.pop.contracts > 0 then
+    sections[#sections + 1] = contracts_section(data, inner, kit)
+  end
+  sections[#sections + 1] = characters_section(data, inner, kit)
+  return sections
 end
 
 return pop_tab

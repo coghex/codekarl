@@ -202,6 +202,22 @@ pub fn load_map(directory: impl AsRef<Path>) -> Result<LoadedMap, LoadError> {
         crop.width,
         crop.height,
     )?;
+    let mut materials = BTreeMap::new();
+    for (name, path) in [
+        ("clay", &map_file.layers.material_clay),
+        ("fieldstone", &map_file.layers.material_fieldstone),
+        ("quality_stone", &map_file.layers.material_quality_stone),
+        ("limestone", &map_file.layers.material_limestone),
+        ("iron_ore", &map_file.layers.material_iron_ore),
+    ] {
+        if let Some(path) = path {
+            let bytes = decode_gray8_image(directory, path, crop.width, crop.height)?;
+            materials.insert(
+                name.to_owned(),
+                bytes.into_iter().map(material_value).collect(),
+            );
+        }
+    }
     let elevation_image = decode_elevation_image(
         directory,
         &map_file.layers.elevation,
@@ -490,6 +506,7 @@ pub fn load_map(directory: impl AsRef<Path>) -> Result<LoadedMap, LoadError> {
         cells,
         elevations: elevation_image,
         fertility,
+        materials,
         climate_temperature_tenths,
         climate_half_range: half_range_image,
         climate_sea_nearness: nearness_image,
@@ -528,6 +545,16 @@ pub fn load_map(directory: impl AsRef<Path>) -> Result<LoadedMap, LoadError> {
         rivers,
         river_network,
     })
+}
+
+fn material_value(byte: u8) -> u16 {
+    u16::try_from(u32::from(byte) * 1000 / 255).expect("decoded material fits u16")
+}
+
+#[cfg(test)]
+#[test]
+fn material_bytes_decode_to_thousandths() {
+    assert_eq!([255, 128, 127].map(material_value), [1000, 501, 498]);
 }
 
 fn validate_crop(crop: Crop) -> Result<usize, LoadError> {
@@ -1451,6 +1478,11 @@ struct ClimateFile {
 struct LayersFile {
     terrain: String,
     fertility: String,
+    material_clay: Option<String>,
+    material_fieldstone: Option<String>,
+    material_quality_stone: Option<String>,
+    material_limestone: Option<String>,
+    material_iron_ore: Option<String>,
     elevation: String,
     climate_temperature: String,
     climate_half_range: String,

@@ -6,8 +6,7 @@ use crate::{
     missing_data,
     population::{Population, Sex},
 };
-use num_bigint::BigInt;
-use num_rational::BigRational;
+use ck_sim::exact_ratio::ExactRatio;
 use std::collections::BTreeSet;
 
 pub(crate) fn fail() -> DataError {
@@ -90,18 +89,30 @@ pub(crate) fn hour_in_place(
                 false
             };
             let babies = plan.multiplicity();
-            let weight = pop.cell_weights.cells[DeathPlans::index(Sex::Woman, stage)]
-                .exact_value()
-                .max(BigRational::from_integer(0.into()));
+            // The mother weighs what the pop's share says (CK-538 rule 20).
+            let share = crate::body::share_millionths(rules, &pop.genetics, &pop.cell_weights)
+                .ok_or_else(fail)?
+                .max(0);
             let hunger =
-                births::stillbirth_hunger(&(weight / BigInt::from(1000))).ok_or_else(fail)?;
-            let (maternal_factor, stillbirth_factor, iodine_chance) =
-                crate::food_energy::delivery_effects(
-                    &rules.food_energy,
-                    &pop.consumption.nutrients[cell],
-                    marked,
-                )
-                .ok_or_else(fail)?;
+                births::stillbirth_hunger(&ExactRatio::from_signed(i128::from(share), 1000))
+                    .ok_or_else(fail)?;
+            let (maternal, stillbirth, iodine) = crate::food_energy::delivery_effects(
+                &rules.food_energy,
+                &pop.consumption.nutrients,
+                marked,
+                if crate::body::is_obese(&rules.body, share) {
+                    rules.body.obese_delivery_pm
+                } else {
+                    1000
+                },
+            )
+            .ok_or_else(fail)?;
+            let as_fraction = |value: i64| ExactRatio::from_signed(i128::from(value), 1_000_000);
+            let (maternal_factor, stillbirth_factor, iodine_chance) = (
+                as_fraction(maternal),
+                as_fraction(stillbirth),
+                as_fraction(iodine),
+            );
             for _ in 0..babies {
                 let sex = plan.baby_sex();
                 let mut affected = BTreeSet::new();

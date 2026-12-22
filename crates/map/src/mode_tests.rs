@@ -23,6 +23,7 @@ fn all_land(width: u32, height: u32) -> MapData {
         ],
         elevations: vec![11_004; count],
         fertility: vec![1000; count],
+        materials: BTreeMap::new(),
         climate_temperature_tenths: vec![100; count],
         climate_half_range: vec![40; count],
         climate_sea_nearness: vec![500; count],

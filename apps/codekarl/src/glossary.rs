@@ -401,14 +401,32 @@ mod tests {
     }
 
     #[test]
-    fn shipped_glossary_has_306_sorted_entries() {
+    fn shipped_glossary_has_349_sorted_entries() {
         let fonts = fonts();
         let shipped = load(&assets(), &fonts).expect("the shipped glossary");
         let keys = shipped.keys().collect::<Vec<_>>();
-        // The game's 228 terms and the 78 of the character glossary (CK-375).
-        assert_eq!(keys.len(), 228 + 78);
+        // The game's 271 terms and the 78 of the character glossary (CK-375).
+        assert_eq!(keys.len(), 271 + 78);
         assert!(keys.windows(2).all(|pair| pair[0] < pair[1]));
         assert!(!assets().join("ui/glossary-r1.toml").exists());
+    }
+
+    /// The culture window's header (CK-463 section 2.3) gives every term an explanation: each shipped culture, its superculture and its
+    /// language has a glossary entry (a hover over one with none shows nothing).
+    #[test]
+    fn every_shipped_culture_superculture_and_language_has_a_glossary_entry() {
+        let fonts = fonts();
+        let shipped = load(&assets(), &fonts).expect("the shipped glossary");
+        let rules = ck_economy::Rules::load(assets().join("game/economy.toml")).expect("the rules");
+        assert!(rules.peoples.cultures.len() > 1);
+        for culture in &rules.peoples.cultures {
+            for key in [&culture.id, &culture.superculture, &culture.language] {
+                assert!(
+                    shipped.entry(key).is_some(),
+                    "no glossary entry for `{key}`"
+                );
+            }
+        }
     }
 
     /// The building card and list show the glossary's title for a building's kind and its raw ID without one (review 1 of CK-495: the

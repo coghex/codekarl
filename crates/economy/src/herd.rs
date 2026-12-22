@@ -1,7 +1,7 @@
 //! The monthly natural herd step, shared by payday and projections.
 
+use ck_sim::exact_ratio::ExactRatio;
 use num_bigint::BigInt;
-use num_rational::BigRational;
 
 use crate::{DataError, missing_data};
 
@@ -13,7 +13,7 @@ pub(crate) struct Step<'a> {
     pub deaths_pm_year: u64,
     pub grazing_pm: u64,
     pub birth_season_pm: u64,
-    pub care: &'a BigRational,
+    pub care: &'a ExactRatio,
     pub birth_carry: u64,
     pub death_carry: u64,
 }
@@ -30,7 +30,7 @@ pub(crate) struct ResultStep {
 }
 
 pub(crate) fn step(input: &Step<'_>) -> Result<ResultStep, DataError> {
-    let zero = BigRational::from_integer(0.into());
+    let zero = ExactRatio::ZERO;
     if input.birth_carry >= 1_000_000_000_000 || input.death_carry >= 12_000 || input.care < &zero {
         return Err(missing_data("herds.step".into(), "invalid carry or care"));
     }
@@ -44,7 +44,7 @@ pub(crate) fn step(input: &Step<'_>) -> Result<ResultStep, DataError> {
         * BigInt::from(input.grazing_pm)
         * BigInt::from(input.birth_season_pm)
         * 1000;
-    let birth_num = (BigRational::from_integer(birth_base) * input.care).to_integer()
+    let birth_num = (ExactRatio::from_integer(birth_base) * input.care).to_integer()
         + BigInt::from(input.birth_carry);
     let birth_num = u128::try_from(birth_num)
         .map_err(|_| missing_data("herds.births".into(), "birth numerator overflow"))?;
@@ -128,7 +128,7 @@ pub(crate) fn grow_fleece(
     result: &ResultStep,
     room: u64,
     grazing_pm: u64,
-    care: &BigRational,
+    care: &ExactRatio,
 ) -> Result<u64, DataError> {
     let before_deaths = old_heads
         .checked_add(result.births)
@@ -137,11 +137,9 @@ pub(crate) fn grow_fleece(
     if result.heads == 0 {
         return Ok(0);
     }
-    let overstock = BigRational::new(
-        BigInt::from(room.min(result.heads)),
-        BigInt::from(result.heads),
-    );
-    let growth = (BigRational::from_integer(BigInt::from(result.heads) * BigInt::from(grazing_pm))
+    let overstock =
+        ExactRatio::from_signed(i128::from(room.min(result.heads)), i128::from(result.heads));
+    let growth = (ExactRatio::from_integer(BigInt::from(result.heads) * BigInt::from(grazing_pm))
         * care
         * overstock)
         .to_integer();
@@ -158,7 +156,7 @@ mod tests {
 
     #[test]
     fn limit_breeds_but_no_room_keeps_survivors_and_adds_die_off() {
-        let care = BigRational::from_integer(1.into());
+        let care = ExactRatio::ONE;
         let input = Step {
             heads: 25,
             room: 25,
@@ -186,7 +184,7 @@ mod tests {
 
     #[test]
     fn fleece_grows_to_a_full_clip_and_leaving_heads_take_their_share() {
-        let care = BigRational::from_integer(1.into());
+        let care = ExactRatio::ONE;
         let flock = ResultStep {
             heads: 100,
             births: 0,

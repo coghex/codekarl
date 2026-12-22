@@ -1,0 +1,135 @@
+//! Survival/comfort heat and clothing possession and wear.
+use super::{
+    PopHistory,
+    draw::{DayDraw, Order},
+    error,
+};
+use crate::{DataError, Rules, clothing, fuel};
+use ck_sim::exact_ratio::ExactRatio as Q;
+
+fn price_per(rules: &Rules, g: usize, supply: u128) -> Q {
+    Q::from_unsigned(u128::from(rules.goods[g].base_price), supply)
+}
+
+pub(in crate::opening_replay) fn fuel_ranking(rules: &Rules) -> Vec<(usize, u128)> {
+    let mut ranking = rules
+        .goods
+        .iter()
+        .enumerate()
+        .filter_map(|(g, good)| {
+            let supply = good.category_supplied("fuel", 1);
+            (supply > 0).then_some((g, supply))
+        })
+        .collect::<Vec<_>>();
+    ranking.sort_by(|&(a, sa), &(b, sb)| {
+        rules.goods[b]
+            .spoil_ppm
+            .cmp(&rules.goods[a].spoil_ppm)
+            .then_with(|| price_per(rules, a, sa).cmp(&price_per(rules, b, sb)))
+            .then_with(|| a.cmp(&b))
+    });
+    ranking
+}
+
+pub(in crate::opening_replay) fn clothing_ranking(rules: &Rules) -> Vec<(usize, u128)> {
+    let mut ranking = rules
+        .goods
+        .iter()
+        .enumerate()
+        .filter_map(|(g, good)| {
+            (good.clothing_person_days > 0)
+                .then_some((g, u128::from(good.clothing_person_days) * 10))
+        })
+        .collect::<Vec<_>>();
+    ranking.sort_by(|&(a, sa), &(b, sb)| {
+        price_per(rules, a, sa)
+            .cmp(&price_per(rules, b, sb))
+            .then_with(|| a.cmp(&b))
+    });
+    ranking
+}
+
+pub(in crate::opening_replay) fn burn(
+    draw: &mut DayDraw<'_>,
+    pop: usize,
+    history: &mut PopHistory,
+    degree_hours: u64,
+    year_days: u64,
+    ranking: &[(usize, u128)],
+) -> Result<(), DataError> {
+    let survival = fuel::fuel_daily_need_at(draw.rules, &draw.place.pops[pop], degree_hours)?;
+    let comfort = fuel::comfort_target(draw.rules, draw.place, &draw.place.pops[pop])?
+        / u128::from(year_days);
+    draw.open_into(pop, Order::Fuel, ranking, &mut history.hearth, survival)?;
+    let used = history.hearth.min(survival);
+    history.hearth -= used;
+    if used == survival {
+        draw.open_into(pop, Order::Fuel, ranking, &mut history.hearth, comfort)?;
+        history.hearth = history.hearth.saturating_sub(comfort);
+    }
+    Ok(())
+}
+
+pub(in crate::opening_replay) fn wear(
+    draw: &mut DayDraw<'_>,
+    pop: usize,
+    history: &mut PopHistory,
+    ranking: &[(usize, u128)],
+) -> Result<(), DataError> {
+    let need = u128::from(
+        clothing::daily_need(&draw.place.pops[pop].cells)
+            .ok_or_else(|| error("invalid historical clothing need"))?,
+    );
+    if need == 0 {
+        return Ok(());
+    }
+    let mut held = clothing::holding(draw.rules, &draw.place.pops[pop].stock, 0)?
+        .checked_add(history.clothing)
+        .ok_or_else(|| error("historical clothing holding overflow"))?;
+    for accounts in draw
+        .place
+        .buildings
+        .iter()
+        .filter_map(|building| building.storehouse_accounts.as_ref())
+    {
+        held = held
+            .checked_add(clothing::holding(draw.rules, &accounts.pops[pop], 0)?)
+            .ok_or_else(|| error("historical clothing holdings overflow"))?;
+    }
+    if held < need * 60 {
+        redraw(draw, pop, ranking, held, need * 365)?;
+    }
+    draw.open_into(pop, Order::Personal, ranking, &mut history.clothing, need)?;
+    history.clothing = history.clothing.saturating_sub(need);
+    Ok(())
+}
+
+fn redraw(
+    draw: &mut DayDraw<'_>,
+    pop: usize,
+    ranking: &[(usize, u128)],
+    mut held: u128,
+    target: u128,
+) -> Result<(), DataError> {
+    for source in draw.sources(pop, Order::Owned)? {
+        for &(g, supply) in ranking {
+            let wanted = (target - held)
+                .div_ceil(supply)
+                .min(u128::from(draw.available(pop, source, g)));
+            let units =
+                u64::try_from(wanted).map_err(|_| error("historical clothing redraw overflow"))?;
+            let moved = draw.redraw(pop, source, g, units)?;
+            held = held
+                .checked_add(
+                    u128::from(moved)
+                        .checked_mul(supply)
+                        .ok_or_else(|| error("historical clothing redraw overflow"))?,
+                )
+                .ok_or_else(|| error("historical clothing redraw overflow"))?;
+            if held >= target {
+                return Ok(());
+            }
+        }
+    }
+    Ok(())
+}

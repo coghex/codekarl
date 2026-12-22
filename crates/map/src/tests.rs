@@ -10,6 +10,7 @@ fn fixture(cells: Vec<Surface>) -> MapData {
         cells,
         elevations: vec![11_004; 9],
         fertility: vec![500; 9],
+        materials: BTreeMap::new(),
         climate_temperature_tenths: vec![100; 9],
         climate_half_range: vec![40; 9],
         climate_sea_nearness: vec![500; 9],

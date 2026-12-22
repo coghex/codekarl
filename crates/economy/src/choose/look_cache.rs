@@ -1,0 +1,223 @@
+//! Local market snapshots, cached forecasts, and expected trading days.
+
+use super::{
+    BTreeMap, DataError, EconomyState, LookTaste, Phase, Rules, look_taste, missing_data, swap,
+    trade,
+};
+
+/// What the markets and the pop look like at the look, and what the trips under way have spoken for.
+pub(super) struct Forecasts {
+    /// Goods the plans under way are to take from each place, `[place][good]`.
+    pub(super) spoken: Vec<Vec<u64>>,
+    /// Goods the plans under way are to bring to each pop, by `(place, pop)`.
+    pub(super) expected: BTreeMap<(usize, u32), Vec<u64>>,
+}
+
+impl Forecasts {
+    /// A plan gives way to what happened (r5 3.5 item 9): a trip that has traded counts what it has aboard as what home is to expect and
+    /// takes nothing more from the place; a given-up job counts for nothing.
+    fn new(rules: &Rules, state: &EconomyState) -> Self {
+        let goods = rules.goods.len();
+        let mut spoken = vec![vec![0_u64; goods]; state.places.len()];
+        let mut expected: BTreeMap<(usize, u32), Vec<u64>> = BTreeMap::new();
+        let mut add = |home: usize,
+                       pop: u32,
+                       destination: Option<usize>,
+                       wanted: &[u64],
+                       received: &[u64]| {
+            let row = expected
+                .entry((home, pop))
+                .or_insert_with(|| vec![0; goods]);
+            for (slot, units) in row.iter_mut().zip(wanted) {
+                *slot = slot.saturating_add(*units);
+            }
+            if let Some(destination) = destination {
+                for (index, (slot, units)) in spoken[destination].iter_mut().zip(wanted).enumerate()
+                {
+                    *slot = slot.saturating_add(
+                        units.saturating_sub(received.get(index).copied().unwrap_or(0)),
+                    );
+                }
+            }
+        };
+        for (home, place) in state.places.iter().enumerate() {
+            for job in &place.trade.jobs {
+                if job.given_up.is_some() {
+                    continue;
+                }
+                match &job.kind {
+                    trade::JobKind::Trade { plan } => {
+                        add(
+                            home,
+                            job.pop,
+                            Some(plan.destination as usize),
+                            &plan.wanted,
+                            &[],
+                        );
+                    }
+                    trade::JobKind::Build {
+                        trip: Some(trip), ..
+                    } => add(
+                        home,
+                        job.pop,
+                        Some(trip.destination as usize),
+                        &trip.wanted,
+                        &[],
+                    ),
+                    _ => {}
+                }
+            }
+            for expedition in &place.trade.expeditions {
+                if expedition.traded || expedition.phase == Phase::Homeward {
+                    // Home is to expect what is aboard, less its supplies.
+                    let aboard: Vec<u64> = expedition.cargo.clone();
+                    add(home, expedition.trader, None, &aboard, &[]);
+                } else {
+                    add(
+                        home,
+                        expedition.trader,
+                        Some(expedition.plan.destination as usize),
+                        &expedition.plan.wanted,
+                        &expedition.received,
+                    );
+                }
+            }
+        }
+        Self { spoken, expected }
+    }
+}
+
+pub(super) struct CachedPlace {
+    pub(super) locks: crate::contracts::PlaceEstateLocks,
+    pub(super) snapshot: swap::PlaceMarketSnapshot,
+}
+
+impl CachedPlace {
+    pub(super) fn build(
+        rules: &Rules,
+        state: &EconomyState,
+        place_index: usize,
+    ) -> Result<Self, DataError> {
+        let place = &state.places[place_index];
+        // Exact validation precedence: look_taste (`market.presence`) ->
+        // PlaceEstateLocks::snapshot (`trade.look`) -> PlaceMarketSnapshot::new (`swap.estate`).
+        let day = look_taste(rules, state, place)?;
+        let taste = day.as_ref().map(LookTaste::snapshot);
+        let locks = crate::contracts::PlaceEstateLocks::snapshot(place, &state.contracts)
+            .ok_or_else(|| missing_data("trade.look".into(), "invalid estate locks"))?;
+        let snapshot = swap::PlaceMarketSnapshot::new(rules, place, taste.as_ref(), &locks)?;
+        Ok(Self { locks, snapshot })
+    }
+}
+
+/// Per-hour look cache across `run_looks` and `run_first_looks` (CK-532).
+/// Invalidated for `place` (and `forecasts`) whenever a look commits a decision.
+pub(super) struct LookCache {
+    pub(super) enabled: bool,
+    pub(super) places: Vec<Option<CachedPlace>>,
+    pub(super) forecasts: Option<Forecasts>,
+    #[cfg(test)]
+    pub(super) place_builds: usize,
+    #[cfg(test)]
+    pub(super) forecast_builds: usize,
+}
+
+impl LookCache {
+    pub(super) fn new(place_count: usize) -> Self {
+        Self {
+            enabled: true,
+            places: (0..place_count).map(|_| None).collect(),
+            forecasts: None,
+            #[cfg(test)]
+            place_builds: 0,
+            #[cfg(test)]
+            forecast_builds: 0,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn disabled(place_count: usize) -> Self {
+        Self {
+            enabled: false,
+            places: (0..place_count).map(|_| None).collect(),
+            forecasts: None,
+            place_builds: 0,
+            forecast_builds: 0,
+        }
+    }
+
+    pub(super) fn invalidate_place(&mut self, place: usize) {
+        if let Some(slot) = self.places.get_mut(place) {
+            *slot = None;
+        }
+        self.forecasts = None;
+    }
+
+    pub(super) fn place_entry(
+        &mut self,
+        rules: &Rules,
+        state: &EconomyState,
+        place_index: usize,
+    ) -> Result<&CachedPlace, DataError> {
+        if !self.enabled || self.places[place_index].is_none() {
+            let entry = CachedPlace::build(rules, state, place_index)?;
+            self.insert(place_index, entry);
+        }
+        Ok(self.places[place_index]
+            .as_ref()
+            .expect("place cache entry populated above"))
+    }
+
+    pub(super) fn insert(&mut self, place_index: usize, entry: CachedPlace) {
+        #[cfg(test)]
+        {
+            self.place_builds += 1;
+        }
+        self.places[place_index] = Some(entry);
+    }
+
+    pub(super) fn forecasts(&mut self, rules: &Rules, state: &EconomyState) -> &Forecasts {
+        if !self.enabled || self.forecasts.is_none() {
+            #[cfg(test)]
+            {
+                self.forecast_builds += 1;
+            }
+            self.forecasts = Some(Forecasts::new(rules, state));
+        }
+        self.forecasts
+            .as_ref()
+            .expect("forecasts cache populated above")
+    }
+}
+
+/// Count the expected trading days from the goods that actually change hands.
+pub(super) fn expected_market_days(
+    rules: &Rules,
+    pool: crate::market::PlacePool,
+    given: &[u64],
+    received: &[u64],
+) -> Option<u64> {
+    if given.len() != rules.goods.len() || received.len() != rules.goods.len() {
+        return None;
+    }
+    let (mut volume, mut weight) = (0_u128, 0_u128);
+    for ((good, &out), &incoming) in rules.goods.iter().zip(given).zip(received) {
+        let units = u128::from(out).checked_add(u128::from(incoming))?;
+        volume = volume.checked_add(units.checked_mul(u128::from(good.volume_ml))?)?;
+        weight = weight.checked_add(units.checked_mul(u128::from(good.weight_g))?)?;
+    }
+    let axis = |amount: u128, capacity: u128| {
+        if capacity == 0 {
+            0
+        } else {
+            amount.div_ceil(capacity)
+        }
+    };
+    let days = 1_u128
+        .max(axis(volume, pool.volume_ml))
+        .max(axis(weight, pool.weight_g));
+    if days > u128::from(rules.expedition.most_market_days) {
+        return None;
+    }
+    u64::try_from(days).ok()
+}

@@ -1,0 +1,371 @@
+//! Private historical herd quantities and exact recipe work.
+use super::{calendar, error};
+use crate::{
+    BuildingState, BuildingType, DataError, Date, JobPool, Method, Recipe, RecipeInput, Rules,
+};
+use ck_sim::exact_ratio::ExactRatio;
+
+pub(super) fn work_budgets(
+    def: &BuildingType,
+    building: &BuildingState,
+    pools: &[JobPool],
+    staffed: &[u64],
+    manager_pm: u64,
+) -> Result<Vec<ExactRatio>, DataError> {
+    let manager = ExactRatio::from_unsigned(manager_pm.into(), 1000);
+    let mut work = vec![ExactRatio::ZERO; def.methods.len()];
+    for pool in pools {
+        if !def
+            .methods
+            .iter()
+            .any(|method| method.producer.as_ref() == Some(&pool.job.id))
+        {
+            continue;
+        }
+        let days = crate::attributed_job_days(def, building, pools, staffed, &pool.job.id)?;
+        for (record, days) in building.level_records.iter().zip(days) {
+            let mi = record.method as usize;
+            if def.methods[mi].producer.as_ref() == Some(&pool.job.id) {
+                work[mi] += days * &manager;
+            }
+        }
+    }
+    Ok(work)
+}
+
+pub(super) struct HerdState {
+    heads: Vec<u64>,
+    pub(super) fleece: Vec<u64>,
+    pub(super) offtake: Vec<ExactRatio>,
+    milk_heads: Vec<ExactRatio>,
+    pub(super) carcasses: Vec<Option<Carcass>>,
+}
+
+impl HerdState {
+    pub(super) fn new(
+        rules: &Rules,
+        building: &BuildingState,
+        first_day: Date,
+    ) -> Result<Self, DataError> {
+        let heads = (0..rules.herd_species.len())
+            .map(|s| building.herds.get(s).copied().unwrap_or(0))
+            .collect::<Vec<_>>();
+        let fleece = heads
+            .iter()
+            .zip(&rules.herd_species)
+            .map(|(&heads, species)| {
+                crate::herd::opening_fleece(heads, first_day.month, &species.shearing_months)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self {
+            fleece,
+            offtake: vec![ExactRatio::ZERO; heads.len()],
+            milk_heads: vec![ExactRatio::ZERO; heads.len()],
+            heads,
+            carcasses: (0..building.method_levels.len()).map(|_| None).collect(),
+        })
+    }
+
+    pub(super) fn close_month(&mut self, rules: &Rules, month: u8) -> Result<(), DataError> {
+        for (s, species) in rules.herd_species.iter().enumerate() {
+            let months = &species.shearing_months;
+            if months.is_empty() {
+                continue;
+            }
+            if months.last() == Some(&month) {
+                self.fleece[s] = 0;
+            } else if !months.contains(&month) {
+                let heads = u128::from(self.heads[s]);
+                let grown = u128::from(self.fleece[s]) + heads * 1000;
+                self.fleece[s] = u64::try_from(grown.min(heads * 12_000))
+                    .map_err(|_| error("historical fleece exceeds u64"))?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn begin_day(&mut self, rules: &Rules, date: Date) {
+        for (s, species) in rules.herd_species.iter().enumerate() {
+            self.milk_heads[s] = ExactRatio::from(self.heads[s]);
+            let net = species
+                .births_pm_year
+                .saturating_sub(species.deaths_pm_year);
+            let annual =
+                ExactRatio::from_unsigned(u128::from(net) * u128::from(self.heads[s]), 1000);
+            self.offtake[s] = (&self.offtake[s]
+                + &annual / ExactRatio::from(calendar::year_days(date.year)))
+            .min(annual);
+        }
+    }
+
+    pub(super) fn run(
+        &mut self,
+        context: &HerdMethod<'_>,
+        mi: usize,
+        work: &mut ExactRatio,
+        output: &mut [ExactRatio],
+    ) -> Result<(), DataError> {
+        if work.is_zero() {
+            return Ok(());
+        }
+        let candidates = context.candidates(self)?;
+        let month_days = u64::from(calendar::month_days(context.date.year, context.date.month));
+        for candidate in &candidates.milk {
+            self.milk(candidate, month_days, work, output);
+        }
+        for candidate in &candidates.shear {
+            self.shear(candidate, work, output)?;
+        }
+        self.slaughter(mi, &candidates.butcher, work, output);
+        Ok(())
+    }
+
+    fn milk(
+        &mut self,
+        candidate: &Candidate<'_>,
+        month_days: u64,
+        work: &mut ExactRatio,
+        output: &mut [ExactRatio],
+    ) {
+        let recipe = candidate.recipe;
+        let h =
+            ExactRatio::from_unsigned(recipe.input_units.into(), recipe.input_denominator.into());
+        let w_head =
+            ExactRatio::from_unsigned(recipe.work_milli.into(), (1000 * month_days).into()) / &h;
+        let head_budget = &mut self.milk_heads[candidate.species];
+        let worked = (&*work / &w_head).min(head_budget.clone());
+        *head_budget -= &worked;
+        *work -= &worked * w_head;
+        let scale = worked
+            * ExactRatio::from_unsigned(
+                candidate.season_pm.into(),
+                (1_000_000 * month_days).into(),
+            )
+            / h;
+        for &(g, amount) in &candidate.outputs {
+            output[g] += &scale * ExactRatio::from(amount);
+        }
+    }
+
+    fn shear(
+        &mut self,
+        candidate: &Candidate<'_>,
+        work: &mut ExactRatio,
+        output: &mut [ExactRatio],
+    ) -> Result<(), DataError> {
+        let present = &mut self.fleece[candidate.species];
+        if *present == 0 {
+            return Ok(());
+        }
+        let full_work = ExactRatio::from_unsigned(
+            u128::from(self.heads[candidate.species]) * u128::from(candidate.recipe.work_milli),
+            1000,
+        );
+        let drain = (&*work * ExactRatio::from(*present) / &full_work)
+            .floor()
+            .min(ExactRatio::from(*present));
+        let drained = u64::try_from(drain.to_integer())
+            .map_err(|_| error("invalid historical fleece drain"))?;
+        *work -= full_work * ExactRatio::from_unsigned(drained.into(), (*present).into());
+        *present -= drained;
+        for &(g, amount) in &candidate.outputs {
+            output[g] +=
+                ExactRatio::from_unsigned(u128::from(amount) * u128::from(drained), 12_000_000);
+        }
+        Ok(())
+    }
+
+    fn slaughter(
+        &mut self,
+        mi: usize,
+        candidates: &[Candidate<'_>],
+        work: &mut ExactRatio,
+        output: &mut [ExactRatio],
+    ) {
+        let carcass = &mut self.carcasses[mi];
+        while !work.is_zero() {
+            if carcass.is_none() {
+                let Some(candidate) = candidates
+                    .iter()
+                    .find(|c| self.offtake[c.species] >= ExactRatio::from(1_u64))
+                else {
+                    break;
+                };
+                self.offtake[candidate.species] -= ExactRatio::from(1_u64);
+                *carcass = Some(Carcass::new(candidate));
+            }
+            let active = carcass.as_mut().expect("active carcass");
+            active.spend(work, output);
+            if active.remaining_work_milli.is_zero() {
+                *carcass = None;
+            }
+        }
+    }
+}
+
+pub(super) struct HerdMethod<'a> {
+    pub(super) rules: &'a Rules,
+    pub(super) method: &'a Method,
+    pub(super) culture: Option<&'a str>,
+    pub(super) date: Date,
+}
+
+struct Candidate<'a> {
+    recipe: &'a Recipe,
+    species: usize,
+    outputs: Vec<(usize, u64)>,
+    season_pm: u16,
+    priority: ExactRatio,
+}
+
+#[derive(Default)]
+struct Candidates<'a> {
+    milk: Vec<Candidate<'a>>,
+    shear: Vec<Candidate<'a>>,
+    butcher: Vec<Candidate<'a>>,
+}
+
+impl HerdMethod<'_> {
+    fn candidates(&self, herd: &HerdState) -> Result<Candidates<'_>, DataError> {
+        let mut result = Candidates::default();
+        for recipe in &self.method.recipes {
+            let animal = match &recipe.input {
+                RecipeInput::Milk(animal)
+                | RecipeInput::Shear(animal)
+                | RecipeInput::Butcher(animal) => animal,
+                RecipeInput::Good(_) | RecipeInput::Class(_) => continue,
+            };
+            let season_pm = self.season(recipe)?;
+            if season_pm == 0 {
+                continue;
+            }
+            let species = self
+                .rules
+                .herd_species
+                .iter()
+                .position(|s| &s.animal == animal)
+                .ok_or_else(|| error("unknown historical herd species"))?;
+            let heads = herd.heads[species];
+            if heads == 0 {
+                continue;
+            }
+            let (outputs, value) = self.valued_outputs(recipe)?;
+            let per_work = value.clone() / ExactRatio::from(recipe.work_milli);
+            let (list, priority) = match &recipe.input {
+                RecipeInput::Milk(_)
+                    if self
+                        .culture
+                        .is_some_and(|culture| self.rules.peoples.milks(culture, animal)) =>
+                {
+                    (&mut result.milk, per_work * ExactRatio::from(season_pm))
+                }
+                RecipeInput::Shear(_)
+                    if self.rules.herd_species[species]
+                        .shearing_months
+                        .contains(&self.date.month)
+                        && herd.fleece[species] > 0 =>
+                {
+                    (
+                        &mut result.shear,
+                        per_work
+                            * ExactRatio::from_unsigned(herd.fleece[species].into(), heads.into()),
+                    )
+                }
+                RecipeInput::Butcher(_)
+                    if self
+                        .culture
+                        .is_some_and(|culture| self.rules.peoples.eats(culture, animal)) =>
+                {
+                    let price = self
+                        .rules
+                        .goods
+                        .iter()
+                        .find(|g| &g.id == animal)
+                        .ok_or_else(|| error("unknown historical animal good"))?
+                        .base_price;
+                    if value <= ExactRatio::from(u128::from(price) * 1000) {
+                        continue;
+                    }
+                    (&mut result.butcher, per_work)
+                }
+                _ => continue,
+            };
+            list.push(Candidate {
+                recipe,
+                species,
+                outputs,
+                season_pm,
+                priority,
+            });
+        }
+        for list in [&mut result.milk, &mut result.shear, &mut result.butcher] {
+            // Stable sorting preserves recipe declaration order on exact ties.
+            list.sort_by(|a, b| b.priority.cmp(&a.priority));
+        }
+        Ok(result)
+    }
+
+    fn season(&self, recipe: &Recipe) -> Result<u16, DataError> {
+        recipe.season.as_ref().map_or(Ok(1000), |key| {
+            self.rules
+                .seasons
+                .get(key)
+                .and_then(|months| months.get(usize::from(self.date.month - 1)))
+                .copied()
+                .ok_or_else(|| error("unknown historical recipe season"))
+        })
+    }
+
+    fn valued_outputs(
+        &self,
+        recipe: &Recipe,
+    ) -> Result<(Vec<(usize, u64)>, ExactRatio), DataError> {
+        let mut outputs = Vec::new();
+        let mut value = ExactRatio::ZERO;
+        for (id, &amount) in &recipe.outputs_milli {
+            let g = self
+                .rules
+                .goods
+                .iter()
+                .position(|g| &g.id == id)
+                .ok_or_else(|| error("unknown historical recipe good"))?;
+            value +=
+                ExactRatio::from(u128::from(amount) * u128::from(self.rules.goods[g].base_price));
+            if crate::expedition::species_of(self.rules, g).is_none() {
+                outputs.push((g, amount));
+            }
+        }
+        Ok((outputs, value))
+    }
+}
+
+pub(super) struct Carcass {
+    remaining_work_milli: ExactRatio,
+    remaining_outputs_milli: Vec<(usize, ExactRatio)>,
+}
+
+impl Carcass {
+    fn new(candidate: &Candidate<'_>) -> Self {
+        Self {
+            remaining_work_milli: ExactRatio::from(candidate.recipe.work_milli),
+            remaining_outputs_milli: candidate
+                .outputs
+                .iter()
+                .map(|&(g, amount)| (g, ExactRatio::from(amount)))
+                .collect(),
+        }
+    }
+
+    fn spend(&mut self, work: &mut ExactRatio, output: &mut [ExactRatio]) {
+        let thousand = ExactRatio::from(1000_u64);
+        let spent = (&*work * &thousand).min(self.remaining_work_milli.clone());
+        let fraction = &spent / &self.remaining_work_milli;
+        for (g, remaining) in &mut self.remaining_outputs_milli {
+            let produced = &*remaining * &fraction;
+            *remaining -= &produced;
+            output[*g] += produced / &thousand;
+        }
+        self.remaining_work_milli -= &spent;
+        *work -= spent / thousand;
+    }
+}

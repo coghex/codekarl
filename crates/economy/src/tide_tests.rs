@@ -238,6 +238,8 @@ fn shut_noon(tide: &Tide) -> u64 {
 /// A trip to the destination, 7 hours before `noon`, that waits there for the noon's exchange and starts back over the strand.
 fn homeward_over_the_strand(rules: &Rules, noon: u64) -> Plan {
     let mut plan = the_plan(rules, 1, 5);
+    // Four fish complete the first market exchange, so the return starts at this noon.
+    plan.wanted[fixtures::good(rules, "white_fish")] = 4;
     plan.out = vec![walk(2)];
     plan.back = vec![strand(5), walk(3)];
     assert_eq!(noon % 24, 12);

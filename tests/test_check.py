@@ -21,7 +21,7 @@ import tomllib
 import unittest
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import NoReturn
+from typing import IO, ClassVar, NoReturn
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
@@ -331,13 +331,14 @@ class CheckFixture(unittest.TestCase):
 
 class Levels(CheckFixture):
     def test_01_levels_select_the_exact_steps_in_order(self) -> None:
-        self.assertEqual(check.select("quick"), ["fmt", "ruff", "shellcheck"])
+        self.assertEqual(check.select("quick"), ["fmt", "ruff", "shellcheck", "file-sizes"])
         self.assertEqual(
             check.select("fast"),
             [
                 "fmt",
                 "ruff",
                 "shellcheck",
+                "file-sizes",
                 "doctor",
                 "doctor.graphics",
                 "clippy",
@@ -358,6 +359,7 @@ class Levels(CheckFixture):
                 "fmt",
                 "ruff",
                 "shellcheck",
+                "file-sizes",
                 "doctor",
                 "doctor.graphics",
                 "clippy",
@@ -378,21 +380,25 @@ class Levels(CheckFixture):
         for name in (*VULKAN_OPTIONAL_STEPS, *OWNER_ONLY_STEPS):
             self.assertEqual((by_name[name].category, by_name[name].levels), ("optional", ()), name)
         self.assertEqual(by_name["fmt"].commands(), [["cargo", "fmt", "--all", "--", "--check"]])
+        self.assertIs(by_name["clippy"].action, check.check_clippy)
         self.assertEqual(
-            by_name["clippy"].commands(),
-            [
-                [
-                    "cargo",
-                    "clippy",
-                    "--workspace",
-                    "--all-targets",
-                    "--all-features",
-                    "--locked",
-                    "--",
-                    "-D",
-                    "warnings",
-                ]
-            ],
+            check.CLIPPY_COMMAND,
+            (
+                "cargo",
+                "clippy",
+                "--workspace",
+                "--all-targets",
+                "--all-features",
+                "--locked",
+                "--keep-going",
+                "--quiet",
+                "--color",
+                "never",
+                "--message-format=json",
+                "--",
+                "-D",
+                "warnings",
+            ),
         )
         self.assertEqual(
             by_name["doc"].commands(),
@@ -469,6 +475,8 @@ class Levels(CheckFixture):
                     "lua_vms",
                     "--test",
                     "modes",
+                    "--test",
+                    "ore_export",
                     "--test",
                     "render",
                     "--test",
@@ -717,7 +725,7 @@ class Levels(CheckFixture):
                 [
                     [
                         check.hub_tool("python")
-                        if module in {"test_map_weather", "test_map_backdrop"}
+                        if module in {"test_map_weather", "test_map_backdrop", "test_map_materials"}
                         else sys.executable,
                         "-m",
                         "unittest",
@@ -750,9 +758,14 @@ class Levels(CheckFixture):
                     check.checks(self.hub, level)
                 self.assertEqual(doctor.call_count, 0 if level == "quick" else 1)
                 self.assertEqual(graphics.call_count, 0 if level == "quick" else 1)
-                names = [call.kwargs["step"].name for call in run.call_args_list]
+                names = [
+                    "clippy" if call.args[0] == check.CLIPPY_COMMAND else call.kwargs["step"].name
+                    for call in run.call_args_list
+                ]
                 expected = [
-                    n for n in check.select(level) if n not in {"doctor", "doctor.graphics", "ruff"}
+                    n
+                    for n in check.select(level)
+                    if n not in {"file-sizes", "doctor", "doctor.graphics", "ruff"}
                 ]
                 # a step with several commands (a unittest group) runs them one after another
                 steps = [name for name, _calls in itertools.groupby(names) if name != "ruff"]
@@ -776,6 +789,29 @@ class Levels(CheckFixture):
         with mock.patch.object(check, "checks"), contextlib.redirect_stdout(io.StringIO()) as out:
             check.execute(self.copy, self.hub, "full")
         self.assertEqual(out.getvalue().splitlines()[0], header)
+
+    def test_clippy_preserves_partial_output_on_timeout(self) -> None:
+        incomplete = '{"reason":"compiler-message"'
+        progress = "cargo output before timeout\n"
+
+        def time_out(
+            command: Sequence[str], *, cwd: Path, stdout: IO[str], stderr: IO[str]
+        ) -> None:
+            self.assertEqual(command, check.CLIPPY_COMMAND)
+            self.assertEqual(cwd, self.copy.resolve())
+            stdout.write(incomplete)
+            stderr.write(progress)
+            raise check.StepTimeout("clippy", 10.0, 10.0)
+
+        with (
+            mock.patch.object(check, "run", side_effect=time_out),
+            contextlib.redirect_stdout(io.StringIO()) as output,
+            contextlib.redirect_stderr(io.StringIO()) as errors,
+            self.assertRaises(check.StepTimeout),
+        ):
+            check.check_clippy(self.copy)
+        self.assertEqual(output.getvalue(), incomplete)
+        self.assertEqual(errors.getvalue(), progress)
 
     def test_02_output_is_quiet_when_passing_and_full_when_failing(self) -> None:
         tests = self.copy / "tests"
@@ -878,6 +914,188 @@ class Levels(CheckFixture):
         result = self.driver(steps, "full", env=clean_environment())
         self.assertEqual(result.returncode, 1)
         self.assertIn("check full: one ok, two FAILED, three not run => FAIL", result.stdout)
+
+
+class ClippyTestTables(unittest.TestCase):
+    ECONOMY = "crates/economy/Cargo.toml"
+    APP = "apps/codekarl/Cargo.toml"
+    ECONOMY_FAILURE = "error: could not compile `ck-economy` (lib test) due to 1 previous error\n"
+    APP_FAILURE = "error: could not compile `codekarl` (lib test) due to 1 previous error\n"
+    FAILED: ClassVar[dict[str, object]] = {"reason": "build-finished", "success": False}
+
+    def table(
+        self,
+        manifest: str,
+        *,
+        kind: str = "lib",
+        span_overrides: dict[str, object] | None = None,
+        lint: str = "clippy::large_stack_arrays",
+    ) -> dict[str, object]:
+        span: dict[str, object] = {
+            "file_name": str(REPO / "clippy.toml"),
+            "byte_start": 0,
+            "byte_end": 0,
+            "is_primary": True,
+            "text": [],
+            "expansion": None,
+        }
+        span.update(span_overrides or {})
+        return {
+            "reason": "compiler-message",
+            "manifest_path": str(REPO / manifest),
+            "target": {"kind": [kind]},
+            "message": {
+                "level": "error",
+                "code": {"code": lint},
+                "spans": [span],
+                "rendered": f"error from {manifest}\n",
+            },
+        }
+
+    def report(
+        self,
+        events: Sequence[dict[str, object] | str],
+        stderr: str,
+        returncode: int | None = 101,
+    ) -> tuple[bool, str, str]:
+        stream = io.StringIO(
+            "".join(
+                event if isinstance(event, str) else json.dumps(event) + "\n" for event in events
+            )
+        )
+        with (
+            contextlib.redirect_stdout(io.StringIO()) as out,
+            contextlib.redirect_stderr(io.StringIO()) as err,
+        ):
+            waived = check._report_clippy(stream, stderr, REPO, returncode)
+        return waived, out.getvalue(), err.getvalue()
+
+    def assert_refused(
+        self,
+        events: Sequence[dict[str, object] | str],
+        stderr: str,
+        returncode: int | None = 101,
+    ) -> None:
+        waived, output, errors = self.report(events, stderr, returncode)
+        self.assertFalse(waived)
+        self.assertNotIn("check: exempted", output)
+        self.assertEqual(errors, stderr)
+
+    def test_each_library_test_table_is_waived(self) -> None:
+        for manifest, crate, stderr in (
+            (self.ECONOMY, "ck-economy", self.ECONOMY_FAILURE),
+            (self.APP, "codekarl", self.APP_FAILURE),
+        ):
+            with self.subTest(crate):
+                self.assertEqual(
+                    self.report([self.table(manifest), self.FAILED], stderr),
+                    (
+                        True,
+                        f"check: exempted Clippy's compiler-generated {crate} libtest table\n",
+                        "",
+                    ),
+                )
+
+    def test_two_distinct_tables_match_both_cargo_summary_orders(self) -> None:
+        warning: dict[str, object] = {
+            "reason": "compiler-message",
+            "message": {"level": "warning", "rendered": "ordinary warning\n"},
+        }
+        events = [self.table(self.APP), warning, self.table(self.ECONOMY), self.FAILED]
+        for stderr in (
+            self.APP_FAILURE + self.ECONOMY_FAILURE,
+            self.ECONOMY_FAILURE + self.APP_FAILURE,
+        ):
+            with self.subTest(stderr):
+                self.assertEqual(
+                    self.report(events, stderr),
+                    (
+                        True,
+                        "check: exempted Clippy's compiler-generated codekarl libtest table\n"
+                        "ordinary warning\n"
+                        "check: exempted Clippy's compiler-generated ck-economy libtest table\n",
+                        "",
+                    ),
+                )
+
+    def test_nonmatching_manifest_target_and_lint_are_refused(self) -> None:
+        for event in (
+            self.table("crates/other/Cargo.toml"),
+            self.table("other/apps/codekarl/Cargo.toml"),
+            self.table(self.APP, kind="bin"),
+            self.table(self.APP, kind="test"),
+            self.table(self.APP, lint="clippy::other_error"),
+        ):
+            with self.subTest(event):
+                self.assert_refused([event, self.FAILED], self.APP_FAILURE)
+
+    def test_app_diagnostic_must_have_the_exact_dummy_span(self) -> None:
+        # The app source path is a synthetic diagnostic location.
+        span_cases: tuple[dict[str, object], ...] = (
+            {"file_name": str((REPO / self.APP).parent / "src/fixture.rs")},
+            {"byte_start": 1},
+            {"byte_end": 1},
+            {"is_primary": False},
+            {"text": [{"text": "[0; 4096]"}]},
+            {"expansion": {}},
+        )
+        for overrides in span_cases:
+            with self.subTest(overrides):
+                event = self.table(self.APP, span_overrides=overrides)
+                self.assert_refused([event, self.FAILED], self.APP_FAILURE)
+        event = self.table(self.APP)
+        diagnostic = event["message"]
+        assert isinstance(diagnostic, dict)
+        span = diagnostic["spans"][0]
+        for spans in ([], [span, span]):
+            with self.subTest(spans=spans):
+                diagnostic["spans"] = spans
+                self.assert_refused([event, self.FAILED], self.APP_FAILURE)
+
+    def test_each_table_must_appear_once_without_unexpected_errors(self) -> None:
+        app, economy = self.table(self.APP), self.table(self.ECONOMY)
+        for extra in (app, self.table(self.APP, lint="clippy::other_error"), "unknown output\n"):
+            with self.subTest(extra):
+                self.assert_refused([app, extra, self.FAILED], self.APP_FAILURE)
+        self.assert_refused(
+            [app, economy, economy, self.FAILED], self.APP_FAILURE + self.ECONOMY_FAILURE
+        )
+
+    def test_cargo_summaries_must_match_exactly_the_distinct_diagnostics(self) -> None:
+        both = [self.table(self.APP), self.table(self.ECONOMY), self.FAILED]
+        for stderr in (
+            self.APP_FAILURE,
+            self.ECONOMY_FAILURE,
+            self.APP_FAILURE * 2,
+            self.ECONOMY_FAILURE * 2,
+            self.APP_FAILURE + self.ECONOMY_FAILURE + self.APP_FAILURE,
+            self.APP_FAILURE + self.ECONOMY_FAILURE + "other output\n",
+            self.APP_FAILURE + self.ECONOMY_FAILURE.replace("`ck-economy`", "`other`"),
+        ):
+            with self.subTest(stderr):
+                self.assert_refused(both, stderr)
+        app = [self.table(self.APP), self.FAILED]
+        for stderr in (
+            self.ECONOMY_FAILURE,
+            self.APP_FAILURE.replace("(lib test)", "(lib)"),
+            self.APP_FAILURE.replace("1 previous error", "2 previous errors"),
+            self.APP_FAILURE.removesuffix("\n"),
+        ):
+            with self.subTest(stderr):
+                self.assert_refused(app, stderr)
+
+    def test_cargo_must_finish_unsuccessfully_once_with_exit_101(self) -> None:
+        app = self.table(self.APP)
+        for finish in (
+            [],
+            [self.FAILED, self.FAILED],
+            [{"reason": "build-finished", "success": True}],
+        ):
+            with self.subTest(finish):
+                self.assert_refused([app, *finish], self.APP_FAILURE)
+        for returncode in (None, 0, 1):
+            with self.subTest(returncode):
+                self.assert_refused([app, self.FAILED], self.APP_FAILURE, returncode)
 
 
 class UnittestGroups(CheckFixture):

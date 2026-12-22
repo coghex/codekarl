@@ -489,18 +489,19 @@ the completed records.
 The `ck-workflow-ready` setup goal is complete (2026-10-17). The owner's deliberate deferrals are listed in the hardening
 record's §14; they are known limitations, not open work.
 
-Ordinary docs bypass CI and review:
+Publish ordinary docs from the copy containing your edits. Use `--from .` when
+running the command in that copy, or pass its path as `--from COPY`. Ordinary
+docs bypass CI and review.
 
 ```sh
-tools/ck docs -m "Explain the new behavior" README.md docs/tooling.md
+tools/ck docs --from . -m "Explain the new behavior" README.md docs/tooling.md
 ```
 
 Pass only files you edited. Leave new docs untracked; this command records them.
-It publishes only README.md and ordinary Markdown under docs/, verifies that
-code is unchanged, then updates those files in the working copy while preserving
-unfinished code edits. Sync before editing docs if the copy is behind accepted
-history. Executable Markdown, agent instructions, and documents consumed by tests
-belong outside docs/ and go through the code gate.
+It publishes only README.md and ordinary Markdown under docs/ and verifies
+that code is unchanged. Sync a clean copy before editing docs against a newer
+accepted state. Executable Markdown, agent instructions, and documents consumed by
+tests belong outside docs/ and go through the code gate.
 
 This is the local Pijul counterpart to the owner's Git `docs-push` policy.
 

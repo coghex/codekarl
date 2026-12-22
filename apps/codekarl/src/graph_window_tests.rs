@@ -295,6 +295,18 @@ run(function()
   assert(#calls == 1 and calls[1].name == 'Cong-people-0770-01-to-0770-01', calls[1].name)
   assert(calls[1].csv:find('4.0,2.0', 1, true), calls[1].csv)
   assert(one.export_status == 'written: written.csv')
+  game.history_export = function(name, csv)
+    calls[#calls + 1] = {name = name, csv = csv}
+    return {ok = true, filename = 'written.csv', unchanged = true}
+  end
+  one:export()
+  assert(one.export_status == 'already exported: written.csv', one.export_status)
+  game.history_export = function(name, csv)
+    calls[#calls + 1] = {name = name, csv = csv}
+    return {ok = true, filename = 'written-2.csv', unchanged = false}
+  end
+  one:export()
+  assert(one.export_status == 'written: written-2.csv', one.export_status)
   game.history_export = function() return {ok = false, reason = 'disk full'} end
   one:export()
   assert(one.export_status == 'could not write: disk full')
@@ -427,6 +439,72 @@ run(function()
   -- Replacing the items makes the icons again for the new rows, and none for a row without.
   one:set_items({'plain', {cells = {{text = 'x', x = 1, align = 'left'}}, hotspots = {{x = 20, icon = 'graph', on_click = function() end}}}})
   assert(one.lines[1].hot == nil and one.lines[2].hot ~= nil and #one.lines[2].hot == 1)
+  one:destroy()
+end)
+");
+    assert_hotspot_in_place_refresh_and_retirement();
+}
+
+fn assert_hotspot_in_place_refresh_and_retirement() {
+    ok(r"
+run(function()
+  local list = require('lib.list')
+  local pointer = require('lib.pointer')
+  local panel = windows.new{title = 'rows', kind = 'place', outer_width = 400, outer_height = 200}
+  local old_clicks, new_clicks, other_clicks, selected, overflows = 0, 0, 0, 0, 0
+  local one = list.new{window = panel, x = 0, y = 0, width = 300, rows = 4, selectable = true, tooltips = true,
+    on_select = function() selected = selected + 1 end,
+    items = {{cells = {{text = '412 people', x = 1, align = 'left'}},
+      hotspots = {{x = 80, icon = 'graph', id = 'place:oats', tooltip = 'old tip', on_click = function() old_clicks = old_clicks + 1 end}}}}}
+  local spot = one.lines[1].hot[1]
+  local original_key = spot.key
+  local widget = pointer.widget(original_key)
+  local real_overflow = widget.on_overflow
+  widget.on_overflow = function(...)
+    overflows = overflows + 1
+    return real_overflow(...)
+  end
+  widget:on_hover(true)
+  widget:on_event({kind = 'down'}, true)
+  assert(spot.hovered and spot.pressed, 'hover and press start before refresh')
+  -- Refresh with a brand-new hotspots table carrying the same logical id, shifted position, updated tooltip and new callback.
+  one:set_items({{cells = {{text = '413 people', x = 1, align = 'left'}},
+    hotspots = {{x = 70, icon = 'graph', id = 'place:oats', tooltip = 'new tip', on_click = function() new_clicks = new_clicks + 1 end}}}})
+  assert(one.lines[1].hot[1] == spot and one.lines[1].hot[1].key == original_key, 'slot updated in place')
+  assert(spot.hovered and spot.pressed, 'hover and press survive set_items for same target')
+  assert(spot.left == 68 * P and spot.tooltip_text == 'new tip', 'geometry and tooltip updated in place')
+  pointer.widget(original_key):on_event({kind = 'up', inside = true}, true)
+  assert(old_clicks == 0 and new_clicks == 1 and selected == 0, 'release runs refreshed on_click without selecting row')
+  -- Press again, then change the slot's logical target id: press is cancelled, hit tag advances, and pointer's pressed registry is cleared.
+  local old_tag = spot.tag
+  pointer.widget(original_key):on_event({kind = 'down', tag = old_tag}, true)
+  assert(spot.pressed)
+  one:set_items({{cells = {{text = 'barley', x = 1, align = 'left'}},
+    hotspots = {{x = 70, icon = 'graph', id = 'place:barley', tooltip = 'barley tip', on_click = function() other_clicks = other_clicks + 1 end}}}})
+  assert(one.lines[1].hot[1] == spot and one.lines[1].hot[1].key == original_key, 'slot stays in place on target change')
+  assert(not spot.pressed and spot.id == 'place:barley' and spot.tag ~= old_tag, 'changing logical target cancels held press and advances tag')
+  pointer.dispatch({x = 0, y = 0, held = false, over = false, overflow = true, events = {}})
+  assert(overflows == 0, 'pointer pressed registry cleared on target change')
+  pointer.widget(original_key):on_event({kind = 'up', inside = true}, true)
+  assert(other_clicks == 0, 'releasing cancelled press does not open replacement target')
+  -- A buffered down carrying the pre-change tag is rejected as stale.
+  local stale_down = {kind = 'down', tag = old_tag}
+  assert(not widget:functional(original_key, stale_down), 'stale tag is non-functional')
+  widget:on_event(stale_down, true)
+  assert(not spot.pressed, 'stale down does not start a press')
+  widget:on_event({kind = 'up', inside = true}, true)
+  assert(other_clicks == 0, 'stale down/up opens nothing')
+  -- Press on the new target, then remove the hotspot while pressed: retirement clears press and pointer's pressed registry.
+  pointer.widget(original_key):on_event({kind = 'down'}, true)
+  assert(spot.pressed)
+  one:set_items({'plain'})
+  assert(one.lines[1].hot == nil and spot.destroyed and not spot.pressed, 'removed hotspot clears pressed state')
+  pointer.dispatch({x = 0, y = 0, held = false, over = false, overflow = true, events = {}})
+  assert(overflows == 0, 'pointer pressed registry cleared before deferred unregister')
+  widget:on_event({kind = 'up', inside = true}, true)
+  widget:on_hover(false)
+  assert(new_clicks == 1 and other_clicks == 0, 'retired hotspot ignores stale events')
+  assert(pointer.widget(original_key) == nil, 'deferred cleanup unregisters retired hotspot')
   one:destroy()
 end)
 ");

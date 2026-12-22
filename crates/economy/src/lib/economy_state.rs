@@ -1,0 +1,210 @@
+//! Economy state.
+
+use super::{
+    BTreeMap, BuildingState, Canonical, CanonicalError, CounterBuckets, DailyMarketOrders,
+    DataError, PlaceTrade, PopState, Reader, TradeCounters, contracts, culture_goods, fmt,
+    good_market, missing_data, security, supply,
+};
+
+/// A location's economy state and saved local prices.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PlaceState {
+    /// Saved cheapest food reference from this month's opening price step.
+    pub month_food_reference: Option<contracts::FoodReference>,
+    /// Saved members of this place's sparse goods market.
+    pub market: good_market::Market,
+    /// Derived current-month opening prices in good order, rebuilt from the market and rules.
+    pub month_opening_prices_milli: Vec<u64>,
+    /// Derived supply plans, excluded from saves and state equality.
+    pub supply_cache: supply::Cache,
+    /// Calendar year used by annual building supply targets.
+    pub supply_year: u16,
+    /// Scenario-local location key.
+    pub id: String,
+    /// Pop slots are append-only: existing indices never move or disappear.
+    pub pops: Vec<PopState>,
+    /// Buildings in authored order.
+    pub buildings: Vec<BuildingState>,
+    /// Derived local prices in good order, represented in thousandths.
+    pub prices_milli: Vec<u64>,
+    /// Saved area prepared for construction, in square metres.
+    pub prepared_m2: u64,
+    /// Saved development in thousandths.
+    pub development_pm: u32,
+    /// Derived daily price-drift carries in good order, with denominator 1000.
+    pub price_drift_carries: Vec<i64>,
+    /// Degree-hours for the twelve completed months, oldest first.
+    pub dh_months: Vec<u64>,
+    /// Number of days represented by each completed month.
+    pub dh_month_days: Vec<u8>,
+    /// Degree-hours accumulated in the current calendar month.
+    pub dh_month_now: u64,
+    /// Counted days in the current month.
+    pub dh_days_now: u8,
+    /// Orders from the latest daily price step; derived for display and excluded from saved state.
+    pub last_market_orders: Option<DailyMarketOrders>,
+    /// Saved place-specific water conditions.
+    pub waters: PlaceWaters,
+    /// Display-only monthly event counters.
+    pub counters: CounterBuckets,
+    /// The place's vehicles and jobs, and the days its buildings' workers were away on them (CK-431). Saved.
+    pub trade: PlaceTrade,
+    /// Saved per-place homicide record and latest security snapshot headcount (CK-471).
+    pub security: security::PlaceRecord,
+}
+
+// The trace digest uses this stable representation; derived memoization is not state.
+#[expect(
+    clippy::missing_fields_in_debug,
+    reason = "The derived cache is excluded to preserve the state trace digest."
+)]
+impl fmt::Debug for PlaceState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PlaceState")
+            .field("month_food_reference", &self.month_food_reference)
+            .field("market", &self.market)
+            .field(
+                "month_opening_prices_milli",
+                &self.month_opening_prices_milli,
+            )
+            .field("supply_year", &self.supply_year)
+            .field("id", &self.id)
+            .field("pops", &self.pops)
+            .field("buildings", &self.buildings)
+            .field("prices_milli", &self.prices_milli)
+            .field("prepared_m2", &self.prepared_m2)
+            .field("development_pm", &self.development_pm)
+            .field("price_drift_carries", &self.price_drift_carries)
+            .field("dh_months", &self.dh_months)
+            .field("dh_month_days", &self.dh_month_days)
+            .field("dh_month_now", &self.dh_month_now)
+            .field("dh_days_now", &self.dh_days_now)
+            .field("last_market_orders", &self.last_market_orders)
+            .field("waters", &self.waters)
+            .field("counters", &self.counters)
+            .field("trade", &self.trade)
+            .field("security", &self.security)
+            .finish()
+    }
+}
+
+/// Saved water conditions for one place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlaceWaters {
+    /// Mean oily-fish share, per thousand.
+    pub oily_share_pm: u16,
+    /// Monthly rough-water chances, per thousand.
+    pub rough_pm: Vec<u16>,
+    /// Saved oily-fish abundance, per thousand.
+    pub abundance_pm: u16,
+}
+
+impl Default for PlaceWaters {
+    fn default() -> Self {
+        Self {
+            oily_share_pm: 300,
+            rough_pm: vec![300, 300, 200, 200, 100, 100, 100, 100, 100, 200, 300, 300],
+            abundance_pm: 1000,
+        }
+    }
+}
+
+impl Canonical for PlaceWaters {
+    fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
+        self.oily_share_pm.encode(out)?;
+        self.rough_pm.encode(out)?;
+        self.abundance_pm.encode(out)
+    }
+    fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
+        Ok(Self {
+            oily_share_pm: u16::decode(input)?,
+            rough_pm: Vec::<u16>::decode(input)?,
+            abundance_pm: u16::decode(input)?,
+        })
+    }
+}
+
+/// Saved game seed for water draws.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Waters {
+    /// Seed for reproducible play draws.
+    pub seed: u64,
+}
+
+impl Canonical for Waters {
+    fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
+        self.seed.encode(out)
+    }
+    fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
+        Ok(Self {
+            seed: u64::decode(input)?,
+        })
+    }
+}
+
+/// Canonical saved economy state; all lookup maps are represented in stable vectors.
+#[derive(Clone, PartialEq, Eq)]
+pub struct EconomyState {
+    /// Saved meal boundary and noon allowances awaiting supper.
+    pub supper: crate::SupperState,
+    /// Shared contract records, credit and unsettled estate holds.
+    pub contracts: contracts::ContractBook,
+    /// Saved knowledge, taste and annual counters by culture and good order.
+    pub culture_goods: BTreeMap<String, Vec<culture_goods::CultureGood>>,
+    /// The population each culture's learning checks count, saved on each 1st of a month (CK-463).
+    pub culture_samples: BTreeMap<String, culture_goods::CultureSample>,
+    /// Places in scenario-file order.
+    pub places: Vec<PlaceState>,
+    /// How many vehicles and jobs have been numbered (CK-431). Saved.
+    pub trade: TradeCounters,
+    /// Saved seed for water draws.
+    pub waters: Waters,
+    /// Serial to assign to the next committed population.
+    pub next_pop_serial: u64,
+    /// True only while the opening builder is working with unsplit totals; never saved.
+    #[doc(hidden)]
+    pub provisional_opening: bool,
+}
+
+// Keep the transient builder flag out of the canonical-state diagnostic form.
+#[expect(
+    clippy::missing_fields_in_debug,
+    reason = "The unsaved builder flag is not canonical state."
+)]
+impl fmt::Debug for EconomyState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EconomyState")
+            .field("supper", &self.supper)
+            .field("contracts", &self.contracts)
+            .field("culture_goods", &self.culture_goods)
+            .field("culture_samples", &self.culture_samples)
+            .field("places", &self.places)
+            .field("trade", &self.trade)
+            .field("next_pop_serial", &self.next_pop_serial)
+            .finish()
+    }
+}
+
+impl Default for EconomyState {
+    fn default() -> Self {
+        Self {
+            supper: crate::SupperState::default(),
+            contracts: contracts::ContractBook::default(),
+            culture_goods: BTreeMap::new(),
+            culture_samples: BTreeMap::new(),
+            places: Vec::new(),
+            trade: TradeCounters::default(),
+            waters: Waters::default(),
+            next_pop_serial: 1,
+            provisional_opening: false,
+        }
+    }
+}
+
+pub(super) fn allocate_pop_id(next: &mut u64) -> Result<u64, DataError> {
+    let serial = *next;
+    *next = serial
+        .checked_add(1)
+        .ok_or_else(|| missing_data("pop.id".to_owned(), "population serial exhausted"))?;
+    Ok(ck_sim::pop_id(serial))
+}

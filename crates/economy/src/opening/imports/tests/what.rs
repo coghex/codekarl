@@ -1,0 +1,593 @@
+//! B. What is asked for.
+
+use std::collections::BTreeMap;
+
+use super::common::{Table, add_workshop, good, handoff, ok, place, recipe_of, rules, state};
+use crate::{RecipeInput, Rules};
+
+/// The shipped brushwood supplies fuel, as the rules of the game say; the fixtures turn it off.
+fn with_brushwood_fuel(rules: &mut Rules) {
+    rules
+        .goods
+        .iter_mut()
+        .find(|item| item.id == "brushwood")
+        .unwrap()
+        .supplies
+        .insert("fuel".to_owned(), 250);
+}
+
+fn tools_only(rules: &mut Rules, input: RecipeInput, batches: u64) {
+    recipe_of(rules, input, 1000, 1, batches);
+}
+
+/// A pop of 10 people holding 55 of its 60 sea salt, and a maker `hours` away that may send plenty: what the pop holds after, and the
+/// report.
+fn salt_run(hours: u64) -> (u64, crate::opening::imports::ImportReport) {
+    let rules = rules();
+    let salt = good(&rules, "sea_salt");
+    let mut home = place(&rules, "home", 6, 4);
+    home.pops[0].stock[salt] = 55;
+    let maker = place(&rules, "maker", 6, 4);
+    let mut world = state(vec![home, maker]);
+    let made = handoff(&rules, &world, &[("maker", "sea_salt", 9, 1000)]);
+    let report = ok(
+        &rules,
+        &mut world,
+        &made,
+        &mut Table::new(&[("home", "maker", hours)]),
+    );
+    (world.places[0].pops[0].stock[salt], report)
+}
+
+#[test]
+fn salt_asks_for_the_five_a_pop_lacks_against_a_target_of_sixty() {
+    let (held, report) = salt_run(0);
+    assert_eq!(held, 60);
+    assert_eq!(report.goods[good(&rules(), "sea_salt")], (5, 1));
+    // At 23 hours the nearness is 42 per-mille, so the 60 of the target give 2 and not the 5 that lack.
+    assert_eq!(salt_run(23).0, 57);
+}
+
+#[test]
+fn a_building_is_asked_for_one_member_at_a_time_and_the_ones_it_cannot_get_are_passed_over() {
+    for (fuel, expected) in [("hardwood", 10), ("peat", 15), ("brushwood", 40)] {
+        let mut rules = rules();
+        with_brushwood_fuel(&mut rules);
+        tools_only(&mut rules, RecipeInput::Class("fuel".to_owned()), 100);
+        let mut home = place(&rules, "home", 6, 4);
+        let works = add_workshop(&rules, &mut home);
+        home.buildings[works].stock[good(&rules, "hardwood")] = 90;
+        let maker = place(&rules, "maker", 6, 4);
+        let mut state = state(vec![home, maker]);
+        let handoff = handoff(&rules, &state, &[("maker", fuel, 1_000_000, 1_000_000)]);
+        ok(
+            &rules,
+            &mut state,
+            &handoff,
+            &mut Table::new(&[("home", "maker", 0)]),
+        );
+        let held = state.places[0].buildings[works].stock[good(&rules, fuel)];
+        let before = if fuel == "hardwood" { 90 } else { 0 };
+        assert_eq!(held - before, expected, "{fuel}");
+    }
+}
+
+#[test]
+fn pooled_fuel_partly_met_asks_for_the_next_fuel_for_what_is_left() {
+    let mut rules = rules();
+    let hardwood = good(&rules, "hardwood");
+    let peat = good(&rules, "peat");
+    // Hardwood is the cheaper heat per unit supplied, peat the next.
+    rules.goods[hardwood].base_price = 5;
+    let mut home = place(&rules, "home", 6, 4);
+    let target = {
+        let pop = &home.pops[0];
+        crate::fuel::fuel_year_target(&rules, &home, pop).unwrap()
+            + crate::fuel::comfort_target(&rules, &home, pop).unwrap()
+    };
+    assert!(target > 10_000);
+    home.pops[0].consumption.hearth_milli = u64::try_from(target - 10_000).unwrap();
+    let wood = place(&rules, "wood", 6, 4);
+    let bog = place(&rules, "bog", 6, 4);
+    let mut state = state(vec![home, wood, bog]);
+    let handoff = handoff(
+        &rules,
+        &state,
+        &[("wood", "hardwood", 10, 6), ("bog", "peat", 10, 1_000_000)],
+    );
+    let table = &mut Table::new(&[("home", "wood", 0), ("home", "bog", 0)]);
+    let report = ok(&rules, &mut state, &handoff, table);
+    // 6 hardwood is 6,000 milliheat; the 4,000 left are 6 peat at 700 a unit.
+    assert_eq!(state.places[0].pops[0].stock[hardwood], 6);
+    assert_eq!(state.places[0].pops[0].stock[peat], 6);
+    assert_eq!(report.goods[hardwood], (6, 1));
+}
+
+/// A wright whose costs are all zero but wood, and the walk of its purposes: `(class, target)`.
+fn structural(cost: &crate::BuildingCost) -> (Rules, crate::PlaceState, usize) {
+    let mut rules = rules();
+    tools_only(&mut rules, RecipeInput::Good("oats".to_owned()), 1);
+    for costs in rules.building_costs.values_mut() {
+        for item in costs.values_mut() {
+            *item = cost.clone();
+        }
+    }
+    let mut home = place(&rules, "home", 6, 4);
+    let works = add_workshop(&rules, &mut home);
+    (rules, home, works)
+}
+
+fn walked_target(
+    rules: &Rules,
+    home: &crate::PlaceState,
+    works: usize,
+    class: &str,
+) -> (ck_sim::exact_ratio::ExactRatio, Vec<String>) {
+    let prices: Vec<u64> = rules
+        .goods
+        .iter()
+        .map(|item| item.base_price * 1000)
+        .collect();
+    let walked = crate::supply::walk_purposes(
+        rules,
+        &home.buildings[works],
+        home.supply_year,
+        &prices,
+        &home.buildings[works].stock,
+    )
+    .unwrap();
+    let found = walked
+        .iter()
+        .find(|item| matches!(&item.purpose.input, crate::supply::Input::BuildingClass(id) if id == class))
+        .unwrap_or_else(|| panic!("no {class} purpose"));
+    (
+        found.purpose.target.clone(),
+        found
+            .members
+            .iter()
+            .map(|(member, _)| rules.goods[*member].id.clone())
+            .collect(),
+    )
+}
+
+#[test]
+fn a_structural_wood_purpose_short_ten_effective_units_receives_ten_brushwood() {
+    let cost = crate::BuildingCost {
+        wood: 10_000,
+        work_days: 1,
+        ..crate::BuildingCost::default()
+    };
+    let (rules, mut home, works) = structural(&cost);
+    let (target, members) = walked_target(&rules, &home, works, "wood");
+    assert!(members.contains(&"brushwood".to_owned()));
+    let whole = u64::try_from(target.ceil().to_integer()).unwrap();
+    assert!(whole >= 10);
+    home.buildings[works].stock[good(&rules, "hardwood")] = whole - 10;
+    let maker = place(&rules, "maker", 6, 4);
+    let mut state = state(vec![home, maker]);
+    let handoff = handoff(&rules, &state, &[("maker", "brushwood", 1000, 1000)]);
+    ok(
+        &rules,
+        &mut state,
+        &handoff,
+        &mut Table::new(&[("home", "maker", 0)]),
+    );
+    assert_eq!(
+        state.places[0].buildings[works].stock[good(&rules, "brushwood")],
+        10
+    );
+}
+
+#[test]
+fn the_members_of_cut_stone_and_lime_purposes_include_those_goods() {
+    let cost = crate::BuildingCost {
+        cut_stone: 5,
+        lime: 5,
+        work_days: 1,
+        ..crate::BuildingCost::default()
+    };
+    let (rules, home, works) = structural(&cost);
+    for class in ["cut_stone", "lime"] {
+        let (target, members) = walked_target(&rules, &home, works, class);
+        assert!(target > ck_sim::exact_ratio::ExactRatio::ZERO, "{class}");
+        assert!(members.contains(&class.to_owned()), "{class}: {members:?}");
+    }
+}
+
+#[test]
+fn a_purpose_that_hemp_or_linen_can_serve_takes_the_cheaper_first_and_the_other_for_the_rest() {
+    // (hemp offered at most, linen offered at most) -> (hemp received, linen received)
+    for (hemp, linen, expected) in [(100, 0, (10, 0)), (0, 100, (0, 10)), (4, 100, (4, 6))] {
+        let mut rules = rules();
+        tools_only(&mut rules, RecipeInput::Class("cordage".to_owned()), 20);
+        let mut home = place(&rules, "home", 6, 4);
+        let works = add_workshop(&rules, &mut home);
+        // The workshop holds 10 of the 20 the year wants.
+        home.buildings[works].stock[good(&rules, "hemp")] = 10;
+        let mut state = state(vec![
+            home,
+            place(&rules, "hempen", 6, 4),
+            place(&rules, "flaxen", 6, 4),
+        ]);
+        let mut makers = Vec::new();
+        if hemp > 0 {
+            makers.push(("hempen", "hemp", 1000, hemp));
+        }
+        if linen > 0 {
+            makers.push(("flaxen", "linen", 1000, linen));
+        }
+        let handoff = handoff(&rules, &state, &makers);
+        let table = &mut Table::new(&[("home", "hempen", 0), ("home", "flaxen", 0)]);
+        ok(&rules, &mut state, &handoff, table);
+        let stock = &state.places[0].buildings[works].stock;
+        let got = (
+            stock[good(&rules, "hemp")] - 10,
+            stock[good(&rules, "linen")],
+        );
+        assert_eq!(got, expected, "hemp {hemp} linen {linen}");
+    }
+}
+
+/// A workshop of one recipe that asks for the fish class twice, so that two purposes share the stock of one perishable good.
+fn two_fish_purposes() -> (Rules, crate::PlaceState, usize) {
+    let mut rules = rules();
+    recipe_of(
+        &mut rules,
+        RecipeInput::Class("fish".to_owned()),
+        1000,
+        1,
+        365,
+    );
+    let recipe = &mut rules
+        .buildings
+        .iter_mut()
+        .find(|building| building.id == "wright")
+        .unwrap()
+        .methods[0]
+        .recipes[0];
+    recipe.extra_inputs.push(crate::RecipeIngredient {
+        input: RecipeInput::Class("fish".to_owned()),
+        quantity: crate::ProductionRatio {
+            numerator: 1000,
+            denominator: 1,
+        },
+    });
+    let mut home = place(&rules, "home", 6, 4);
+    // The pop has all the fish it wants, so that it asks for none.
+    crate::fixtures::spare(&rules, &mut home, 0, "white_fish", 0);
+    let works = add_workshop(&rules, &mut home);
+    (rules, home, works)
+}
+
+#[test]
+fn a_second_purpose_with_nothing_assigned_is_allowed_by_its_own_holdings_and_not_the_stock() {
+    let (rules, mut home, works) = two_fish_purposes();
+    let fish = good(&rules, "white_fish");
+    // The first purpose claims these two units. Fish keep two days, a day's use is one: the first is allowed none more and the second,
+    // which holds none of its own, two.
+    home.buildings[works].stock[fish] = 2;
+    let maker = place(&rules, "maker", 6, 4);
+    let mut state = state(vec![home, maker]);
+    let handoff = handoff(&rules, &state, &[("maker", "white_fish", 1000, 1000)]);
+    ok(
+        &rules,
+        &mut state,
+        &handoff,
+        &mut Table::new(&[("home", "maker", 0)]),
+    );
+    assert_eq!(state.places[0].buildings[works].stock[fish], 4);
+}
+
+#[test]
+fn perishable_members_share_the_days_a_purpose_may_hold_and_slow_ones_are_not_capped() {
+    for brushwood_ppm in [0, 141] {
+        let mut rules = rules();
+        with_brushwood_fuel(&mut rules);
+        tools_only(&mut rules, RecipeInput::Class("fuel".to_owned()), 365);
+        // Three fuels ranked hardwood, peat, brushwood; the first two keep two days, the last a year or more.
+        let prices = BTreeMap::from([("hardwood", 1), ("peat", 100), ("brushwood", 50)]);
+        for item in &mut rules.goods {
+            if let Some(price) = prices.get(item.id.as_str()) {
+                item.base_price = *price;
+            }
+            if item.id == "hardwood" || item.id == "peat" {
+                item.spoil_ppm = 300_000;
+            }
+            if item.id == "brushwood" {
+                item.spoil_ppm = brushwood_ppm;
+            }
+        }
+        let mut home = place(&rules, "home", 6, 4);
+        let works = add_workshop(&rules, &mut home);
+        let mut state = state(vec![home, place(&rules, "maker", 6, 4)]);
+        let all = [
+            ("maker", "hardwood", 1, 1_000_000),
+            ("maker", "peat", 1, 1_000_000),
+            ("maker", "brushwood", 1, 1_000_000),
+        ];
+        let mut handoff = handoff(&rules, &state, &all[..1]);
+        for (_, id, gross, surplus) in &all {
+            handoff.places[1].gross_produced[good(&rules, id)] = *gross;
+            handoff.places[1].export_surplus[good(&rules, id)] = *surplus;
+        }
+        ok(
+            &rules,
+            &mut state,
+            &handoff,
+            &mut Table::new(&[("home", "maker", 0)]),
+        );
+        let stock = &state.places[0].buildings[works].stock;
+        // A day's use is one effective unit and two days keep: two hardwood are all the purpose may hold of what spoils, so no peat,
+        // and the rest comes as brushwood.
+        assert_eq!(stock[good(&rules, "hardwood")], 2, "{brushwood_ppm}");
+        assert_eq!(stock[good(&rules, "peat")], 0, "{brushwood_ppm}");
+        assert!(stock[good(&rules, "brushwood")] > 100, "{brushwood_ppm}");
+    }
+}
+
+#[test]
+fn a_member_that_delivers_part_of_a_shared_allowance_leaves_the_rest_to_the_next() {
+    let mut rules = rules();
+    tools_only(&mut rules, RecipeInput::Class("cordage".to_owned()), 365);
+    // Hemp and linen each supply one effective unit and keep two days; a day's use is one unit, so the purpose may hold two.
+    for item in &mut rules.goods {
+        if item.id == "hemp" || item.id == "linen" {
+            item.spoil_ppm = 300_000;
+        }
+    }
+    let mut home = place(&rules, "home", 6, 4);
+    let works = add_workshop(&rules, &mut home);
+    let mut state = state(vec![
+        home,
+        place(&rules, "hempen", 6, 4),
+        place(&rules, "flaxen", 6, 4),
+    ]);
+    // The first maker, hemp, can send only one unit: the first member delivers one effective unit, and the second is allowed one more.
+    let handoff = handoff(
+        &rules,
+        &state,
+        &[
+            ("hempen", "hemp", 1000, 1),
+            ("flaxen", "linen", 1000, 1_000_000),
+        ],
+    );
+    let table = &mut Table::new(&[("home", "hempen", 0), ("home", "flaxen", 0)]);
+    ok(&rules, &mut state, &handoff, table);
+    let stock = &state.places[0].buildings[works].stock;
+    assert_eq!(stock[good(&rules, "hemp")], 1);
+    assert_eq!(stock[good(&rules, "linen")], 1);
+}
+
+/// The shipped farm with a curing alternative: the fish are cured with salt and wood, or the hole is dug with clay (CK-576).
+fn curing_group() -> (Rules, crate::PlaceState, usize) {
+    let mut rules = rules();
+    let farm = rules
+        .buildings
+        .iter_mut()
+        .find(|building| building.id == "farm")
+        .unwrap();
+    let curing = farm
+        .methods
+        .iter_mut()
+        .find(|method| method.id == "fish_curing")
+        .unwrap();
+    let mut alternative = curing.recipes[0].clone();
+    alternative.input = RecipeInput::Good("clay".into());
+    alternative.input_units = 1;
+    alternative.input_denominator = 1000;
+    alternative.extra_inputs.clear();
+    curing.recipes.push(alternative);
+    let method = farm
+        .methods
+        .iter()
+        .position(|method| method.id == "fish_curing")
+        .unwrap();
+    let mut home = place(&rules, "home", 6, 4);
+    home.supply_year = 769;
+    let index = crate::swap_tests::add_building(&rules, &mut home, "farm", 1);
+    home.buildings[index].method_levels[method] = 1;
+    crate::tests::sync_levels(&rules, &mut home.buildings[index]);
+    (rules, home, index)
+}
+
+#[test]
+fn the_grouped_planner_assigns_a_building_whose_method_has_alternatives() {
+    let (rules, mut home, farm) = curing_group();
+    // The farm holds a whole batch of the salting alternative, which the walk completes before the preferred one (clay) is asked for.
+    for (id, held) in [("white_fish", 3), ("sea_salt", 1), ("hardwood", 5)] {
+        home.buildings[farm].stock[good(&rules, id)] = held;
+    }
+    let maker = place(&rules, "maker", 6, 4);
+    let mut state = state(vec![home, maker]);
+    let handoff = handoff(&rules, &state, &[("maker", "clay", 1000, 1000)]);
+    let report = ok(
+        &rules,
+        &mut state,
+        &handoff,
+        &mut Table::new(&[("home", "maker", 0)]),
+    );
+    assert!(report.building_goods[good(&rules, "clay")].0 > 0);
+}
+
+#[test]
+fn a_ticking_good_is_asked_for_against_the_larger_target() {
+    let mut rules = rules();
+    let herbs = good(&rules, "herbs");
+    rules.goods[herbs].pop_limit_milli = 1_000_000_000;
+    // No pop here wants herbs for comfort, so the trader's view has no target for them.
+    for profile in rules.comfort_profiles.values_mut() {
+        for goods in profile.values_mut() {
+            goods.clear();
+        }
+    }
+    // 2,083 people of a type that ticks a thousandth of a unit a day want 500 over 240 days.
+    let mut home = place(&rules, "home", 1250, 833);
+    let view = crate::swap::trader_view_with_taste(&rules, &home, 0, None).unwrap();
+    assert!(view.target[herbs] < 500, "the view's own target is smaller");
+    home.pops[0].stock[herbs] = u64::try_from(view.target[herbs]).unwrap();
+    assert_eq!(
+        crate::swap::trader_view_with_taste(&rules, &home, 0, None)
+            .unwrap()
+            .deficit[herbs],
+        0
+    );
+    let maker = place(&rules, "maker", 6, 4);
+    let mut state = state(vec![home, maker]);
+    let handoff = handoff(&rules, &state, &[("maker", "herbs", 1000, 1000)]);
+    ok(
+        &rules,
+        &mut state,
+        &handoff,
+        &mut Table::new(&[("home", "maker", 0)]),
+    );
+    assert_eq!(state.places[0].pops[0].stock[herbs], 500);
+}
+
+#[test]
+fn pooled_clothing_asks_the_dearest_per_person_day_first_and_stops_when_the_year_is_covered() {
+    let mut rules = rules();
+    rules.expedition.opening.target_days = 365;
+    rules.expedition.opening.goods_days = 365;
+    // Three adults wear 30 tenths a day: 10,950 a year. They hold 950 and one linen of 1,200: 8,800 short.
+    let mut home = place(&rules, "home", 3, 0);
+    home.pops[0].clothing_state.balance_tenths = 950;
+    home.pops[0].stock[good(&rules, "linen")] = 1;
+    let mut state = state(vec![
+        home,
+        place(&rules, "tanner", 6, 4),
+        place(&rules, "weaver", 6, 4),
+        place(&rules, "flaxen", 6, 4),
+    ]);
+    let handoff = handoff(
+        &rules,
+        &state,
+        &[
+            ("tanner", "hides", 1, 1),
+            ("weaver", "wool", 1000, 1000),
+            ("flaxen", "linen", 1000, 1000),
+        ],
+    );
+    let table = &mut Table::new(&[
+        ("home", "tanner", 0),
+        ("home", "weaver", 0),
+        ("home", "flaxen", 0),
+    ]);
+    ok(&rules, &mut state, &handoff, table);
+    // Hides (8,000 a unit at price 200) rank before wool (1,500 at 40) before linen (1,200 at 120): the one hide leaves 800, one wool
+    // covers it, and no more linen is asked for.
+    let stock = &state.places[0].pops[0].stock;
+    assert_eq!(stock[good(&rules, "hides")], 1);
+    assert_eq!(stock[good(&rules, "wool")], 1);
+    assert_eq!(stock[good(&rules, "linen")], 1);
+}
+
+/// Rules with the shipped class diet and sheep's milk the cheapest food: then the pop's buttermilk and cow's cheese, both of the
+/// dairy class, draw on one another's holdings (found by a search over every food made cheapest, in this data; the shipped prices give
+/// no pair in which a food asked for earlier changes the deficit of a later one).
+fn class_diet() -> Rules {
+    let mut rules = rules();
+    let shipped = crate::fixtures::shipped();
+    rules.diet_profiles = shipped.diet_profiles;
+    rules.comfort_profiles = shipped.comfort_profiles;
+    let milk = good(&rules, "sheep_milk");
+    rules.goods[milk].base_price = 1;
+    rules
+}
+
+#[test]
+fn after_a_receipt_the_next_food_asks_against_the_new_holdings_and_not_the_starting_ones() {
+    let rules = class_diet();
+    let first = good(&rules, "buttermilk");
+    let second = good(&rules, "cow_cheese");
+    assert!(
+        first < second,
+        "the first food is asked for before the second"
+    );
+    let home = place(&rules, "home", 600, 400);
+    let start = crate::swap::trader_view_with_taste(&rules, &home, 0, None).unwrap();
+    // The first food is given whole: the pop's deficit of it.
+    let given = u64::try_from(start.deficit[first]).unwrap();
+    assert!(given > 0);
+    let mut received = home.clone();
+    received.pops[0].stock[first] = given;
+    let changed = crate::swap::trader_view_with_taste(&rules, &received, 0, None).unwrap();
+    assert_ne!(start.deficit[second], changed.deficit[second]);
+    assert_ne!(start.target[second], changed.target[second]);
+    // The first maker has just that many buttermilk to send; the second plenty of cow's cheese.
+    let mut state = state(vec![home, place(&rules, "maker", 6, 4)]);
+    let handoff = handoff(
+        &rules,
+        &state,
+        &[
+            ("maker", "buttermilk", 1000, given),
+            ("maker", "cow_cheese", 1000, 1_000_000),
+        ],
+    );
+    ok(
+        &rules,
+        &mut state,
+        &handoff,
+        &mut Table::new(&[("home", "maker", 0)]),
+    );
+    let pop = &state.places[0].pops[0];
+    assert_eq!(pop.stock[first], given);
+    // A stale view would have asked for the starting deficit, and been given it.
+    assert_eq!(u128::from(pop.stock[second]), changed.deficit[second]);
+    assert_ne!(u128::from(pop.stock[second]), start.deficit[second]);
+}
+
+#[test]
+fn trade_finalizes_cold_after_imports_and_looks_off_finalizes_without_imports() {
+    let mut rules = rules();
+    let peat = good(&rules, "peat");
+    rules.vehicles.clear();
+    let home = place(&rules, "home", 6, 4);
+    let bog = place(&rules, "bog", 6, 4);
+    let base = state(vec![home, bog]);
+    let handoff = handoff(&rules, &base, &[("bog", "peat", 100, 100)]);
+    let hours = BTreeMap::from([("home".into(), 100)]);
+    let mut net = Table::new(&[("home", "bog", 0)]);
+    let mut trade = base.clone();
+    let report = crate::run_opening(
+        &rules,
+        &mut trade,
+        &handoff,
+        Some(&hours),
+        1,
+        42,
+        &mut net,
+        &mut (),
+    )
+    .unwrap();
+    assert!(report.goods[peat].0 > 0);
+    let pop = &trade.places[0].pops[0];
+    let coverage = crate::fuel::initial_cold_coverage(&rules, pop, 100).unwrap();
+    assert_eq!(pop.cold_state.cover_pm, coverage);
+    assert_ne!(coverage, base.places[0].pops[0].cold_state.cover_pm);
+    rules.expedition.looks = false;
+    let mut alone = base.clone();
+    let mut expected = base;
+    expected.places[0].pops[0].stock[peat] = 3;
+    alone.places[0].pops[0].stock[peat] = 3;
+    let before = alone.clone();
+    crate::finalize_opening_cold(&rules, &mut expected, Some(&hours)).unwrap();
+    assert_eq!(
+        crate::run_opening(
+            &rules,
+            &mut alone,
+            &handoff,
+            Some(&hours),
+            1,
+            42,
+            &mut net,
+            &mut ()
+        )
+        .unwrap(),
+        crate::OpeningReport::default()
+    );
+    assert_eq!(alone, expected);
+    assert_ne!(
+        alone.places[0].pops[0].cold_state.cover_pm,
+        before.places[0].pops[0].cold_state.cover_pm
+    );
+}

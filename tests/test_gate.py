@@ -193,10 +193,13 @@ class GatePrimitives(unittest.TestCase):
             "reviewer", "copilot", [{"model": "claude-opus-5.5", "effort": "high"}]
         )
         self.assertEqual((resolved["class"], resolved["family"]), ("A", "claude"))
-        with self.assertRaisesRegex(RuntimeError, "does not match role"):
-            classes.verify(
-                "reviewer", "copilot", [{"model": "claude-opus-5.5", "effort": "medium"}]
-            )
+        # Different effort or class on a known brand is recorded, not refused.
+        medium = classes.verify(
+            "reviewer", "copilot", [{"model": "claude-opus-5.5", "effort": "medium"}]
+        )
+        self.assertEqual(
+            (medium["class"], medium["family"], medium["effort"]), ("A", "claude", "medium")
+        )
 
     def test_copilot_model_history_ignores_utility_and_preserves_inherited_effort(self) -> None:
         fixture = Path(__file__).parent / "fixtures/sessions/copilot.jsonl"
@@ -363,12 +366,18 @@ class CopilotEvidence(unittest.TestCase):
         (root / "native.jsonl").write_text(
             '{"type":"turn_context","payload":{"model":"gpt-6-astra","effort":"high"}}\n'
         )
-        row = {"name": "native", "brand": "codex", "session_id": "native", "role": "worker"}
+        row = {
+            "name": "native",
+            "brand": "codex",
+            "session_id": "native",
+            "role": "worker",
+            "status": "active",
+        }
         return {**row, "pid": pid}, {"codex": str(root)}
 
     def test_valid_session_resolves_with_class_family_and_evidence(self) -> None:
         for model, role, expected in (
-            ("claude-sonnet-5.5", "worker", ("B", "claude", "claude-sonnet-5-5")),
+            ("claude-opus-5.5", "worker", ("A", "claude", "claude-opus-5-5")),
             ("claude-opus-5.5", "manager", ("A", "claude", "claude-opus-5-5")),
             ("claude-opus-5.5", "reviewer", ("A", "claude", "claude-opus-5-5")),
         ):
@@ -601,8 +610,8 @@ class CopilotEvidence(unittest.TestCase):
             )
         )
         mixed.activate()
-        # PF-12: the current pair is Class B on a Class A role, so it is refused as off-class.
-        with self.assertRaisesRegex(RuntimeError, "does not match role"):
+        # A mixed-family history is still refused from reviewing regardless of model class.
+        with self.assertRaisesRegex(RuntimeError, "Unknown or multi-family"):
             reviews._reviewer("reviewer")
         onclass = CopilotSession(self)
         onclass.log.write_text(

@@ -1,0 +1,13 @@
+//! Upkeep scheduling, allocation, and forecast tests.
+
+use super::*;
+use std::path::Path;
+
+mod daily_schedule_and_shearing;
+mod daily_tool_draws;
+mod forecast_transaction;
+mod level_schedule_and_allocation;
+mod oracle_parity;
+mod support;
+
+use support::{generic_test_wood_tool, q};

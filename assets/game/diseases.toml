@@ -247,3 +247,29 @@ death_pm_year = 0
 disability_pm_year = 20
 work_penalty_pm = 300
 exposure = "heavy_work"
+
+# The diet diseases (CK-459 §4): onset per million people a year from the row, then factors from weight, meal, work, salt and
+# calcium; deaths and disability per thousand sick people a year.
+[[environmental]]
+id = "heart_disease"
+onset_ppm_year = [0, 0, 500, 4000]
+death_pm_year = 200
+disability_pm_year = 100
+work_penalty_pm = 300
+exposure = "heart_disease"
+
+[[environmental]]
+id = "gout"
+onset_ppm_year = [0, 0, 500, 2000]
+death_pm_year = 0
+disability_pm_year = 0
+work_penalty_pm = 300
+exposure = "gout"
+
+[[environmental]]
+id = "bladder_stones"
+onset_ppm_year = [1000, 1000, 0, 0]
+death_pm_year = 50
+disability_pm_year = 50
+work_penalty_pm = 0
+exposure = "bladder_stones"

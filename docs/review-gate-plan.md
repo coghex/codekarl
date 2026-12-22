@@ -82,7 +82,7 @@ canonical JSON, and **`file_digest(p)`** is the SHA-256 of `p`'s bytes.
 | D1 | Local, on-demand Pijul only. No Git or GitHub, services, daemons, new plugins, external hosting or hidden agents. Work happens in visible ck-* sessions. Classes are S (manager/design), B (implementation) and A (review), all at high effort. | all |
 | D2 | Review crosses model families. A reviewer is an independent session that authored none of the reviewed work. Copilot qualifies when its actual model and effort match. Native Claude and Codex sessions are authorized for Codekarl roles (the earlier no-native-Claude restriction expired on the owner's instruction, 2026-10-15). There is no cross-project wake-up. | §2, §6 |
 | D3 | A sibling Pijul metadata repository holds issues, versioned specs and review receipts, through `ck issue` and `ck review`. IRC is discussion, not the approval database. | §4 |
-| D4 | A spec needs approval before its issue is ready. Spec approval is an independent Class A/high review by the family opposite the spec's authors. There is no separate owner-signoff step. | §4.3 |
+| D4 | A spec needs approval before its issue is ready. Spec approval is an independent Class S/high review by a family other than the spec's authors' (§2.1). There is no separate owner-signoff step. | §4.3 |
 | D5 | Status is derived from immutable receipts plus explicit supersession, withdrawal and revocation events. There are no editable approval flags. | §4.4, §6 |
 | D6 | Contract and acceptance-criteria edits create a new spec revision and invalidate approvals bound to the old one. Comments, priority, title, type and assignment edits do not. | §4.2 |
 | D7 | `ck record` writes versioned, hashed provenance from verified session evidence. Neither the class nor the shared signing key is identity. Model switches are preserved. | §3 |
@@ -109,12 +109,23 @@ was written, so a model alone cannot identify a class.
 | Role | Class | Effort |
 | --- | --- | --- |
 | `manager` | A | high |
-| `worker` | B | high |
+| `worker` | A | high |
 | `reviewer` | A | high |
 | `owner` | none (human) | n/a |
 
 The table is a constant in the gate code (`tools/gate/classes.py`,
-`ROLE_CLASS`). Changing it is a code change.
+`ROLE_CLASS`). Changing it is a code change. A spec review's nominal class is S
+(`tools/gate/reviews.py`); a code or integration review's is A. These are nominal: after
+activation the gate records a session's actual class and effort and marks off-class work as
+audit metadata (`off_class`) instead of refusing it (`classes.readiness`; the Eligibility
+section of `skills/references/review-gate.md`). Only pre-activation bootstrap verification
+enforces the table strictly.
+
+The owner assigns work by class differently (2026-12-12; CK-550 and CK-553): Class S designs
+and writes specs, Class A implements and reviews specs, and Class B reviews code and
+integration, each review from an independent brand. The gate table above is unchanged, so a
+Class A spec review and a Class B code or integration review carry `off_class` metadata, as
+expected. `skills/AGENT-POLICY.md` is the authority for assignment.
 
 **The manager's class was S until CK-319** (2026-11-14). The owner: "the
 designers can stay class S, but now the managers should be class A"
@@ -628,8 +639,7 @@ check through the docs flush. Every one of these must hold:
   capture fingerprint equals the validated candidate fingerprint; the member's base and patches equal the batch base and the
   candidate's added patches; fresh AI submission coverage (an owner submission receipt alone does not qualify); no `rejected`,
   `cancelled` or `failed` record and no non-approving batch receipt; and the CI log, whose digest `ci_log_sha256` was bound at
-  prepare, has exactly one full-level recipe header, one finite timing per listed step and a final full PASS, with the slowest step
-  at most 270 s (CK-516; a tenth of the header's watchdog before it). These are evaluated here, under the locks;
+  prepare, has exactly one full-level recipe header, one finite timing per listed step and a final full PASS (no step-duration bound since CK-537). These are evaluated here, under the locks;
 - the current pointer's digest equals the batch base digest;
 - the candidate is clean and its fingerprint digest is unchanged;
 - the CI receipt digest is unchanged and the receipt passed;
@@ -643,7 +653,7 @@ The steps are:
 2. Atomically replace `accepted-v2.json`. The new pointer records the CI
    receipt and an `integration` field naming the approving receipts. On the single-submission basis it records
    `basis: single-submission`, the submission ID, the submission receipts, an empty batch-receipt list and the timing evidence
-   (log digest, slowest step and the 270 s bound; records before CK-516 carry the margin ratio instead, and both forms are read); no batch receipt is invented. `published.json` records the same basis.
+   (log digest and slowest step; no bound since CK-537, while records before it carry `bound` or `margin`, and all three forms are read); no batch receipt is invented. `published.json` records the same basis.
 3. Write `published.json`.
 4. Flush docs (§8.3).
 5. Release the locks.

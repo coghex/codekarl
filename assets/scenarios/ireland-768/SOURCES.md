@@ -421,3 +421,6 @@ of `terrain.png`, `rivers.toml` and the layer, and `network-report.md` lists it.
 builds it again from the inputs and compares, the layer byte for byte. The owner's decisions are r107 (a place on the coast may take
 any shore), r125 (an island's mainland landing works whatever its shore) and r126 (a traveller embarks only at a place, a road
 junction, the end of a crossing or an island's mainland landing). The scenario's content hash covers the layer.
+
+The map's material layers and their geological source attributions are described in
+[`assets/map/ireland/SOURCES.md`](../../map/ireland/SOURCES.md#ck-496-material-layers).

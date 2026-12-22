@@ -1,0 +1,732 @@
+//! Assets held in estates and reconciliation of estate locks.
+
+use super::{Canonical, CanonicalError, ContractBook, HerdTransfer, Reader, Resource};
+
+/// A dead pop's locked assets, kept at their original locations until settlement.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EstateHold {
+    /// Dead pop's stable identity.
+    pub pop: u64,
+    /// Place at which the assets remain locked.
+    pub place: String,
+    /// The dead owner's last shares, retained for later deaths before this estate settles.
+    pub owner_shares: std::collections::BTreeMap<u32, u16>,
+    /// Personal stores by good index.
+    pub personal: std::collections::BTreeMap<u32, u64>,
+    /// Owned-building locks by building and resource, including live herds.
+    pub buildings: std::collections::BTreeMap<u32, std::collections::BTreeMap<Resource, u64>>,
+    /// The month-make part of each locked building good; the rest of its lock is old stock.
+    pub building_made: std::collections::BTreeMap<u32, std::collections::BTreeMap<u32, u64>>,
+    /// Locked private storehouse account balances by building and good.
+    pub accounts: std::collections::BTreeMap<u32, std::collections::BTreeMap<u32, u64>>,
+}
+
+/// Estate reservations at one place, used to exclude held assets without freeing their storage room.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PlaceEstateLocks {
+    personal: std::collections::BTreeMap<(usize, usize), u64>,
+    accounts: std::collections::BTreeMap<(usize, usize, usize), u64>,
+    pub(super) buildings: std::collections::BTreeMap<(usize, Resource), u64>,
+    pub(super) building_made: std::collections::BTreeMap<(usize, u32), u64>,
+    repair_whole: std::collections::BTreeMap<(usize, u32), crate::daily_production::HoldSplit>,
+    building_pantry: std::collections::BTreeMap<(usize, u32), u64>,
+    /// Estate ownership shares remain distinct even when the estate holds no stock.
+    status_estates: std::collections::BTreeMap<u64, EstateHold>,
+}
+
+impl PlaceEstateLocks {
+    pub(crate) fn status_estates(&self) -> &std::collections::BTreeMap<u64, EstateHold> {
+        &self.status_estates
+    }
+    pub(crate) fn set_herd_total(&mut self, building: usize, species: u32, held: u64) {
+        let key = (building, Resource::Herd(species));
+        if held == 0 {
+            self.buildings.remove(&key);
+        } else {
+            self.buildings.insert(key, held);
+        }
+    }
+
+    /// Whether no assets are reserved at this place.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.personal.is_empty()
+            && self.accounts.is_empty()
+            && self.buildings.is_empty()
+            && self.building_pantry.is_empty()
+    }
+
+    /// Collect saved holds for this place. Returns `None` on invalid identities or overflowing totals.
+    #[must_use]
+    pub fn snapshot(place: &crate::PlaceState, book: &ContractBook) -> Option<Self> {
+        let mut locks = Self::default();
+        for hold in book.estates.values().filter(|hold| hold.place == place.id) {
+            locks.status_estates.insert(hold.pop, hold.clone());
+            let pop = place.pops.iter().position(|pop| pop.id == hold.pop)?;
+            for (&good, &units) in &hold.personal {
+                let key = (pop, usize::try_from(good).ok()?);
+                let total = locks.personal.entry(key).or_insert(0_u64);
+                *total = total.checked_add(units)?;
+            }
+            for (&building, goods) in &hold.accounts {
+                for (&good, &units) in goods {
+                    let key = (
+                        usize::try_from(building).ok()?,
+                        pop,
+                        usize::try_from(good).ok()?,
+                    );
+                    let total = locks.accounts.entry(key).or_insert(0_u64);
+                    *total = total.checked_add(units)?;
+                }
+            }
+            for (&building, resources) in &hold.buildings {
+                for (&resource, &units) in resources {
+                    let key = (usize::try_from(building).ok()?, resource);
+                    let total = locks.buildings.entry(key).or_insert(0_u64);
+                    *total = total.checked_add(units)?;
+                }
+            }
+            for (&building, goods) in &hold.building_made {
+                for (&good, &amount) in goods {
+                    let key = (usize::try_from(building).ok()?, good);
+                    let total = locks.building_made.entry(key).or_insert(0_u64);
+                    *total = total.checked_add(amount)?;
+                }
+            }
+        }
+        // Repair earmarks remain physical stock and room, but are unavailable
+        // to every ordinary draw. Estate capture itself still sees whole stock.
+        for (building_index, building) in place.buildings.iter().enumerate() {
+            for (source, goods) in &building.condition.repair_reserve {
+                for (&good, lot) in goods {
+                    if matches!(source, crate::building_condition::RepairSource::Building)
+                        && lot.pantry_milli > 0
+                    {
+                        locks
+                            .building_pantry
+                            .insert((building_index, good), lot.pantry_milli);
+                    }
+                    if lot.earmarked_units == 0 {
+                        continue;
+                    }
+                    match source {
+                        crate::building_condition::RepairSource::Building => {
+                            let physical = building
+                                .storehouse_accounts
+                                .as_ref()
+                                .map_or(&building.stock, |accounts| &accounts.communal);
+                            let units = *physical.get(usize::try_from(good).ok()?)?;
+                            let made = building.monthly_make.get(&good).copied().unwrap_or(0);
+                            let before = locks.building_good_split(building_index, good)?;
+                            locks.reserve_building_good(
+                                building_index,
+                                good,
+                                units,
+                                made,
+                                lot.earmarked_units,
+                            )?;
+                            let after = locks.building_good_split(building_index, good)?;
+                            locks.repair_whole.insert(
+                                (building_index, good),
+                                crate::daily_production::HoldSplit {
+                                    old: after.old.checked_sub(before.old)?,
+                                    made: after.made.checked_sub(before.made)?,
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        Some(locks)
+    }
+
+    /// Release repair earmarks, never estate holds, for an owner's survival fuel.
+    pub(crate) fn displace_repair_fuel(
+        &mut self,
+        building: &mut crate::BuildingState,
+        index: usize,
+        good: u32,
+        units: u64,
+    ) -> Option<()> {
+        let split = self.repair_whole.get_mut(&(index, good))?;
+        let old = units.min(split.old);
+        let made = units.checked_sub(old)?;
+        split.old -= old;
+        split.made = split.made.checked_sub(made)?;
+        let lot = building
+            .condition
+            .repair_reserve
+            .get_mut(&crate::building_condition::RepairSource::Building)?
+            .get_mut(&good)?;
+        lot.lock(lot.earmarked_units, units).ok()?;
+        let held = self.buildings.get_mut(&(index, Resource::Good(good)))?;
+        *held = held.checked_sub(units)?;
+        if *held == 0 {
+            self.buildings.remove(&(index, Resource::Good(good)));
+        }
+        if made > 0 {
+            let held_make = self.building_made.get_mut(&(index, good))?;
+            *held_make = held_make.checked_sub(made)?;
+            if *held_make == 0 {
+                self.building_made.remove(&(index, good));
+            }
+        }
+        Some(())
+    }
+
+    pub(crate) fn repair_good_split(
+        &self,
+        building: usize,
+        good: u32,
+    ) -> crate::daily_production::HoldSplit {
+        self.repair_whole
+            .get(&(building, good))
+            .copied()
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn repair_fuel_units(&self, building: usize, good: u32) -> Option<u64> {
+        let Some(split) = self.repair_whole.get(&(building, good)) else {
+            return Some(0);
+        };
+        split.old.checked_add(split.made)
+    }
+
+    /// Add a temporary recipe reservation to a day's inventory view. The reservation
+    /// binds old units first and is discarded with this view after processing.
+    pub(crate) fn reserve_building_good(
+        &mut self,
+        building: usize,
+        good: u32,
+        physical: u64,
+        make: u64,
+        units: u64,
+    ) -> Option<()> {
+        let held = self.building_good_split(building, good)?;
+        let reservation =
+            crate::daily_production::split_hold(physical, make, held.old, held.made, units)?;
+        let total = held.old.checked_add(held.made)?.checked_add(units)?;
+        let reserved_made = held.made.checked_add(reservation.made)?;
+        if total != 0 {
+            self.buildings
+                .insert((building, Resource::Good(good)), total);
+        }
+        if reserved_made != 0 {
+            self.building_made.insert((building, good), reserved_made);
+        }
+        Some(())
+    }
+
+    /// The spendable portion of a personal stock; returns `None` if the hold exceeds stock.
+    #[must_use]
+    pub fn personal_available(&self, pop: usize, good: usize, physical: u64) -> Option<u64> {
+        physical.checked_sub(*self.personal.get(&(pop, good)).unwrap_or(&0))
+    }
+
+    /// The spendable portion of one private account; it does not include communal locks.
+    #[must_use]
+    pub fn account_available(
+        &self,
+        building: usize,
+        pop: usize,
+        good: usize,
+        physical: u64,
+    ) -> Option<u64> {
+        physical.checked_sub(*self.accounts.get(&(building, pop, good)).unwrap_or(&0))
+    }
+
+    /// The spendable portion of a building good or herd; for a storehouse pass the communal balance.
+    #[must_use]
+    pub fn building_available(
+        &self,
+        building: usize,
+        resource: Resource,
+        physical: u64,
+    ) -> Option<u64> {
+        physical.checked_sub(*self.buildings.get(&(building, resource)).unwrap_or(&0))
+    }
+
+    /// The aggregate old-stock and make portions of this good's building holds.
+    #[must_use]
+    pub fn building_good_split(
+        &self,
+        building: usize,
+        good: u32,
+    ) -> Option<crate::daily_production::HoldSplit> {
+        let total = self
+            .buildings
+            .get(&(building, Resource::Good(good)))
+            .copied()
+            .unwrap_or(0);
+        let made = self
+            .building_made
+            .get(&(building, good))
+            .copied()
+            .unwrap_or(0);
+        Some(crate::daily_production::HoldSplit {
+            old: total.checked_sub(made)?,
+            made,
+        })
+    }
+
+    /// Make a supply view with repair pantry balances excluded as well as whole holds.
+    #[must_use]
+    pub fn supply_view(
+        &self,
+        place: &crate::PlaceState,
+        rules: &crate::Rules,
+    ) -> Option<crate::PlaceState> {
+        let mut view = self.supply_view_whole(place)?;
+        for (&(building, good), &held) in &self.building_pantry {
+            let id = &rules.goods.get(usize::try_from(good).ok()?)?.id;
+            let pantry = &mut view.buildings.get_mut(building)?.recipe_state.pantry_milli;
+            let balance = pantry.get_mut(id)?;
+            *balance = balance.checked_sub(held)?;
+            if *balance == 0 {
+                pantry.remove(id);
+            }
+        }
+        // The view already excludes these holds; clearing their metadata avoids
+        // applying the same reservation a second time in forecast planners.
+        for building in &mut view.buildings {
+            building.condition.repair_reserve.clear();
+        }
+        Some(view)
+    }
+
+    /// Make a read-only inventory view for supply calculations. Do not use it to calculate storage room or commit it as a place.
+    /// Returns `None` if a saved hold exceeds its physical source.
+    #[must_use]
+    fn supply_view_whole(&self, place: &crate::PlaceState) -> Option<crate::PlaceState> {
+        let mut view = place.clone();
+        for (&(pop, good), &units) in &self.personal {
+            let stock = view.pops.get_mut(pop)?.stock.get_mut(good)?;
+            *stock = stock.checked_sub(units)?;
+        }
+        for (&(building, pop, good), &units) in &self.accounts {
+            crate::debit_storehouse(view.buildings.get_mut(building)?, Some(pop), good, units)
+                .ok()?;
+        }
+        for (&(building_index, resource), &units) in &self.buildings {
+            let building = view.buildings.get_mut(building_index)?;
+            match resource {
+                Resource::Good(good) => {
+                    let locked_make = self
+                        .building_made
+                        .get(&(building_index, good))
+                        .copied()
+                        .unwrap_or(0);
+                    if locked_make > 0 {
+                        let make = building.monthly_make.get_mut(&good)?;
+                        *make = make.checked_sub(locked_make)?;
+                        if *make == 0 {
+                            building.monthly_make.remove(&good);
+                        }
+                    }
+                    let good = usize::try_from(good).ok()?;
+                    if building.storehouse_accounts.is_some() {
+                        crate::debit_storehouse(building, None, good, units).ok()?;
+                    } else {
+                        let stock = building.stock.get_mut(good)?;
+                        *stock = stock.checked_sub(units)?;
+                    }
+                }
+                Resource::Herd(species) => {
+                    let herd = building.herds.get_mut(usize::try_from(species).ok()?)?;
+                    *herd = herd.checked_sub(units)?;
+                }
+            }
+        }
+        Some(view)
+    }
+}
+
+impl EstateHold {
+    /// Preserve earlier estates' saved shares while scaling living owners into the remaining share.
+    /// Living weights are in pop order; an empty living vector leaves the remaining share unowned.
+    #[must_use]
+    pub fn living_shares(living: &[u64], held_shares: &[u16]) -> Option<Vec<u64>> {
+        let held = held_shares
+            .iter()
+            .try_fold(0_u64, |sum, &share| sum.checked_add(u64::from(share)))?;
+        let available = 1000_u64.checked_sub(held)?;
+        if living.iter().all(|&weight| weight == 0) {
+            return Some(vec![0; living.len()]);
+        }
+        crate::largest_remainder(available, living).ok()
+    }
+
+    /// Draw locked goods directly in estate order: personal stores, building locks, then private accounts.
+    /// Storehouse ownership locks debit the communal account, never another pop's private account.
+    /// The hold and place are unchanged on invalid dimensions, missing assets or arithmetic failure.
+    pub fn draw_good(
+        &mut self,
+        place: &mut crate::PlaceState,
+        good: u32,
+        requested: u64,
+    ) -> Option<u64> {
+        self.draw_good_with_age(place, good, requested)
+            .map(|(units, _)| units)
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Each stock source and its age move atomically. "
+    )]
+    pub(super) fn draw_good_with_age(
+        &mut self,
+        place: &mut crate::PlaceState,
+        good: u32,
+        requested: u64,
+    ) -> Option<(u64, crate::spoilage::Ages)> {
+        if place.id != self.place {
+            return None;
+        }
+        let mut hold = self.clone();
+        let mut next = place.clone();
+        let pop = next.pops.iter().position(|pop| pop.id == hold.pop)?;
+        let index = usize::try_from(good).ok()?;
+        let mut remaining = requested;
+        let mut age = crate::spoilage::Ages::default();
+        if let Some(locked) = hold.personal.get_mut(&good) {
+            let amount = remaining.min(*locked);
+            let payer = next.pops.get_mut(pop)?;
+            let stock = *payer.stock.get(index)?;
+            payer.consumption.stock_spoilage.transfer(
+                &mut age,
+                good,
+                stock,
+                amount,
+                requested - remaining,
+                1,
+            )?;
+            payer.stock[index] = stock.checked_sub(amount)?;
+            *locked -= amount;
+            remaining -= amount;
+        }
+        for (&slot, resources) in &mut hold.buildings {
+            if remaining == 0 {
+                break;
+            }
+            let Some(locked) = resources.get_mut(&Resource::Good(good)) else {
+                continue;
+            };
+            let amount = remaining.min(*locked);
+            let locked_make = hold
+                .building_made
+                .get(&slot)
+                .and_then(|goods| goods.get(&good))
+                .copied()
+                .unwrap_or(0);
+            let split = crate::daily_production::HoldSplit {
+                old: locked.checked_sub(locked_make)?,
+                made: locked_make,
+            };
+            let (left, made_taken) = crate::daily_production::debit_hold(split, amount)?;
+            let building = next.buildings.get_mut(usize::try_from(slot).ok()?)?;
+            let source_stock = building
+                .storehouse_accounts
+                .as_ref()
+                .map_or(building.stock[index], |accounts| accounts.communal[index]);
+            let ages = if building.storehouse_accounts.is_some() {
+                &mut building.recipe_state.communal_spoilage
+            } else {
+                &mut building.recipe_state.stock_spoilage
+            };
+            ages.transfer(
+                &mut age,
+                good,
+                source_stock,
+                amount,
+                requested - remaining,
+                1,
+            )?;
+            if building.storehouse_accounts.is_some() {
+                crate::debit_storehouse(building, None, index, amount).ok()?;
+            } else {
+                let stock = building.stock.get_mut(index)?;
+                *stock = stock.checked_sub(amount)?;
+            }
+            *locked -= amount;
+            if let Some(goods) = hold.building_made.get_mut(&slot) {
+                if left.made == 0 {
+                    goods.remove(&good);
+                } else {
+                    goods.insert(good, left.made);
+                }
+                if goods.is_empty() {
+                    hold.building_made.remove(&slot);
+                }
+            }
+            if made_taken > 0 {
+                let make = building.monthly_make.get_mut(&good)?;
+                *make = make.checked_sub(made_taken)?;
+                if *make == 0 {
+                    building.monthly_make.remove(&good);
+                }
+            }
+            remaining -= amount;
+        }
+        for (&slot, goods) in &mut hold.accounts {
+            if remaining == 0 {
+                break;
+            }
+            let Some(locked) = goods.get_mut(&good) else {
+                continue;
+            };
+            let amount = remaining.min(*locked);
+            let building = next.buildings.get_mut(usize::try_from(slot).ok()?)?;
+            let source_stock = *building
+                .storehouse_accounts
+                .as_ref()?
+                .pops
+                .get(pop)?
+                .get(index)?;
+            let owner = u32::try_from(pop).ok()?;
+            let ages = building
+                .recipe_state
+                .account_spoilage
+                .entry(owner)
+                .or_default();
+            ages.transfer(
+                &mut age,
+                good,
+                source_stock,
+                amount,
+                requested - remaining,
+                1,
+            )?;
+            if ages.is_empty() {
+                building.recipe_state.account_spoilage.remove(&owner);
+            }
+            crate::debit_storehouse(building, Some(pop), index, amount).ok()?;
+            *locked -= amount;
+            remaining -= amount;
+        }
+        *self = hold;
+        *place = next;
+        Some((requested - remaining, age))
+    }
+
+    /// Draw locked live heads directly, carrying their proportional fleece with them.
+    /// The hold and place are unchanged on missing assets or arithmetic failure.
+    pub fn draw_herd(
+        &mut self,
+        rules: &crate::Rules,
+        place: &mut crate::PlaceState,
+        species: u32,
+        requested: u64,
+    ) -> Option<HerdTransfer> {
+        if place.id != self.place {
+            return None;
+        }
+        let mut hold = self.clone();
+        let mut next = place.clone();
+        let index = usize::try_from(species).ok()?;
+        let name = &rules.herd_species.get(index)?.animal;
+        let mut remaining = requested;
+        let mut fleece = 0_u64;
+        for (&slot, resources) in &mut hold.buildings {
+            if remaining == 0 {
+                break;
+            }
+            let Some(locked) = resources.get_mut(&Resource::Herd(species)) else {
+                continue;
+            };
+            let amount = remaining.min(*locked);
+            let building = next.buildings.get_mut(usize::try_from(slot).ok()?)?;
+            let heads = building.herds.get_mut(index)?;
+            if amount > *heads {
+                return None;
+            }
+            if let Some(stored) = building.recipe_state.fleece.get_mut(name) {
+                let carried = crate::herd::fleece_share(*stored, *heads, amount).ok()?;
+                *stored -= carried;
+                fleece = fleece.checked_add(carried)?;
+            }
+            *heads -= amount;
+            *locked -= amount;
+            remaining -= amount;
+        }
+        *self = hold;
+        *place = next;
+        Some(HerdTransfer {
+            heads: requested - remaining,
+            fleece,
+        })
+    }
+
+    /// Lock a dying pop's assets using its last living ownership shares in whole per-mille.
+    /// `already_locked` combines earlier estate building locks; each new lock is capped by the physical remainder.
+    /// Returns `None` for invalid dimensions, shares, existing locks, or arithmetic.
+    #[must_use]
+    pub fn capture(
+        place: &crate::PlaceState,
+        pop: usize,
+        shares: &[u64],
+        already_locked: &std::collections::BTreeMap<(u32, Resource), u64>,
+    ) -> Option<Self> {
+        use std::collections::BTreeMap;
+        if shares.len() != place.buildings.len() || shares.iter().any(|&share| share > 1000) {
+            return None;
+        }
+        let owner = place.pops.get(pop)?;
+        let mut hold = Self {
+            pop: owner.id,
+            place: place.id.clone(),
+            owner_shares: BTreeMap::new(),
+            personal: BTreeMap::new(),
+            buildings: BTreeMap::new(),
+            building_made: BTreeMap::new(),
+            accounts: BTreeMap::new(),
+        };
+        for (good, &units) in owner
+            .stock
+            .iter()
+            .enumerate()
+            .filter(|(_, units)| **units > 0)
+        {
+            hold.personal.insert(u32::try_from(good).ok()?, units);
+        }
+        for (index, building) in place.buildings.iter().enumerate() {
+            let slot = u32::try_from(index).ok()?;
+            if shares[index] > 0 {
+                hold.owner_shares
+                    .insert(slot, u16::try_from(shares[index]).ok()?);
+            }
+            if let Some(accounts) = &building.storehouse_accounts {
+                let mut saved = BTreeMap::new();
+                for (good, &units) in accounts
+                    .pops
+                    .get(pop)?
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, units)| **units > 0)
+                {
+                    saved.insert(u32::try_from(good).ok()?, units);
+                }
+                if !saved.is_empty() {
+                    hold.accounts.insert(slot, saved);
+                }
+                // A storehouse's physical stock also contains other pops' private accounts.
+                // Ownership locks apply only to the communal account, separately from this pop's private account.
+                let mut communal_locks = BTreeMap::new();
+                for (good, &units) in accounts.communal.iter().enumerate() {
+                    let resource = Resource::Good(u32::try_from(good).ok()?);
+                    let unlocked =
+                        units.checked_sub(*already_locked.get(&(slot, resource)).unwrap_or(&0))?;
+                    let share =
+                        u64::try_from(u128::from(units) * u128::from(shares[index]) / 1000).ok()?;
+                    if share.min(unlocked) > 0 {
+                        communal_locks.insert(resource, share.min(unlocked));
+                    }
+                }
+                for (species, &units) in building.herds.iter().enumerate() {
+                    let resource = Resource::Herd(u32::try_from(species).ok()?);
+                    let unlocked =
+                        units.checked_sub(*already_locked.get(&(slot, resource)).unwrap_or(&0))?;
+                    let share =
+                        u64::try_from(u128::from(units) * u128::from(shares[index]) / 1000).ok()?;
+                    if share.min(unlocked) > 0 {
+                        communal_locks.insert(resource, share.min(unlocked));
+                    }
+                }
+                if !communal_locks.is_empty() {
+                    hold.buildings.insert(slot, communal_locks);
+                }
+                continue;
+            }
+            let mut saved = BTreeMap::new();
+            for (index, &units) in building.stock.iter().enumerate() {
+                let resource = Resource::Good(u32::try_from(index).ok()?);
+                let unlocked =
+                    units.checked_sub(*already_locked.get(&(slot, resource)).unwrap_or(&0))?;
+                let share = u64::try_from(
+                    u128::from(units) * u128::from(shares[usize::try_from(slot).ok()?]) / 1000,
+                )
+                .ok()?;
+                if share.min(unlocked) > 0 {
+                    saved.insert(resource, share.min(unlocked));
+                }
+            }
+            for (index, &units) in building.herds.iter().enumerate() {
+                let resource = Resource::Herd(u32::try_from(index).ok()?);
+                let unlocked =
+                    units.checked_sub(*already_locked.get(&(slot, resource)).unwrap_or(&0))?;
+                let share = u64::try_from(
+                    u128::from(units) * u128::from(shares[usize::try_from(slot).ok()?]) / 1000,
+                )
+                .ok()?;
+                if share.min(unlocked) > 0 {
+                    saved.insert(resource, share.min(unlocked));
+                }
+            }
+            if !saved.is_empty() {
+                hold.buildings.insert(slot, saved);
+            }
+        }
+        Some(hold)
+    }
+}
+
+impl Canonical for EstateHold {
+    fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
+        self.pop.encode(out)?;
+        self.place.encode(out)?;
+        self.owner_shares.encode(out)?;
+        self.personal.encode(out)?;
+        self.buildings.encode(out)?;
+        self.building_made.encode(out)?;
+        self.accounts.encode(out)
+    }
+
+    fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
+        let pop = u64::decode(input)?;
+        let place = String::decode(input)?;
+        if place.is_empty() {
+            return Err(CanonicalError::BadTag {
+                ty: "estate place",
+                tag: 0,
+            });
+        }
+        let owner_shares = std::collections::BTreeMap::<u32, u16>::decode(input)?;
+        if owner_shares
+            .values()
+            .any(|share| *share == 0 || *share > 1000)
+        {
+            return Err(CanonicalError::BadTag {
+                ty: "estate owner share",
+                tag: 0,
+            });
+        }
+        let personal = std::collections::BTreeMap::decode(input)?;
+        let buildings: std::collections::BTreeMap<u32, std::collections::BTreeMap<Resource, u64>> =
+            std::collections::BTreeMap::decode(input)?;
+        let building_made: std::collections::BTreeMap<u32, std::collections::BTreeMap<u32, u64>> =
+            std::collections::BTreeMap::decode(input)?;
+        if building_made.iter().any(|(building, goods)| {
+            goods.iter().any(|(good, made)| {
+                *made == 0
+                    || buildings
+                        .get(building)
+                        .and_then(|values| values.get(&Resource::Good(*good)))
+                        .is_none_or(|total| made > total)
+            })
+        }) {
+            return Err(CanonicalError::BadTag {
+                ty: "estate made lock",
+                tag: 0,
+            });
+        }
+        Ok(Self {
+            pop,
+            place,
+            owner_shares,
+            personal,
+            buildings,
+            building_made,
+            accounts: std::collections::BTreeMap::decode(input)?,
+        })
+    }
+}

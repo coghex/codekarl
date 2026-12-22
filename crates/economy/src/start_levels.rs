@@ -127,6 +127,15 @@ impl StartDemand {
         }
     }
 
+    /// As `fixture`, with an order of `order` for the year for every good: a food candidate always has an empty order to fill.
+    #[cfg(test)]
+    pub(super) fn fixture_ordering(rules: &Rules, food: u128, fuel: u128, order: u128) -> Self {
+        let mut demand = Self::fixture(rules, food, fuel);
+        demand.order = vec![order; rules.goods.len()];
+        demand.target_order = demand.order.clone();
+        demand
+    }
+
     /// One year's food need, in kcal.
     #[cfg(test)]
     pub(super) fn food_need(&self) -> u128 {

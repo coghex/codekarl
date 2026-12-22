@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -628,6 +629,36 @@ fn unsupported_river_format_names_the_format_key() {
     let fixture = Fixture::copy();
     fs::write(fixture.0.join("rivers.toml"), "format = 3\n").expect("write unsupported river file");
     assert_error(&fixture, "rivers.toml format", "unsupported version 3");
+}
+
+#[test]
+fn material_layers_decode_the_full_byte_range() {
+    let fixture = Fixture::copy();
+    let mut data = vec![0; 16];
+    data[6..9].copy_from_slice(&[255, 128, 127]);
+    let names = [
+        "clay",
+        "fieldstone",
+        "quality_stone",
+        "limestone",
+        "iron_ore",
+    ];
+    let mut layers = String::from("[layers]\n");
+    for name in names {
+        write_png(
+            &fixture.0.join(format!("{name}.png")),
+            ColorType::Grayscale,
+            BitDepth::Eight,
+            &data,
+            None,
+        );
+        writeln!(layers, "material_{name} = \"{name}.png\"").unwrap();
+    }
+    fixture.replace("map.toml", "[layers]", &layers);
+    let map = load_map(&fixture.0).expect("material layer loads");
+    for name in names {
+        assert_eq!(&map.data.materials[name][6..9], &[1000, 501, 498]);
+    }
 }
 
 #[test]

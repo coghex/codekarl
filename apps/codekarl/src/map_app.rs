@@ -1125,6 +1125,7 @@ pub(crate) mod tests {
                 cells: vec![ck_map::Surface::Sea { depth: 0 }; 4],
                 elevations: vec![11_000; 4],
                 fertility: vec![0; 4],
+                materials: std::collections::BTreeMap::new(),
                 climate_temperature_tenths: vec![100; 4],
                 climate_half_range: vec![40; 4],
                 climate_sea_nearness: vec![500; 4],

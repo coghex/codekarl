@@ -23,6 +23,7 @@ pub(super) fn run(arguments: impl IntoIterator<Item = String>) -> Result<String,
     let mut years = 1_u16;
     let mut seed = 1_u64;
     let mut looks = false;
+    let mut compare = false;
     let mut hours_limit: Option<u64> = None;
     let mut trace: Option<PathBuf> = None;
     let mut limits: BTreeMap<String, u64> = BTreeMap::new();
@@ -45,6 +46,7 @@ pub(super) fn run(arguments: impl IntoIterator<Item = String>) -> Result<String,
                     .map_err(|_| "--seed must be an unsigned integer")?;
             }
             "--looks" => looks = true,
+            "--compare" => compare = true,
             "--hours" => {
                 hours_limit = Some(
                     args.next()
@@ -66,8 +68,8 @@ pub(super) fn run(arguments: impl IntoIterator<Item = String>) -> Result<String,
             }
             "--help" => {
                 return Ok(
-                    "Usage: economy-soak [--scenario DIR] [--years N] [--seed N] [--looks [--hours N] [--trace FILE] [--limit KIND=HOURS]...]\n\
-                     --looks opens the game with trade under way (CK-434), runs the traders' looks hour by hour (CK-433) and prints what the\n                     opening and looking cost instead of the CSV. --trace writes the canonical look trace (CK-455: each look's hour, trader\n                     and outcome, what it made, and a digest of the economy after each day) to FILE; building it is not timed work.\n"
+                    "Usage: economy-soak [--scenario DIR] [--years N] [--seed N] [--looks [--hours N] [--compare] [--trace FILE] [--limit KIND=HOURS]...]\n\
+                     --looks opens the game with trade under way (CK-434), runs the traders' looks hour by hour (CK-433) and prints what the\n                     opening and looking cost instead of the CSV. --trace writes the canonical look trace (CK-455: each look's hour, trader\n                     and outcome, what it made, and a digest of the economy after each day) to FILE; building it is not timed work.\n                     --compare also runs the same hours without trade for a matched food and deaths comparison.\n"
                         .to_owned(),
                 );
             }
@@ -79,6 +81,9 @@ pub(super) fn run(arguments: impl IntoIterator<Item = String>) -> Result<String,
     }
     if trace.is_some() && !looks {
         return Err("--trace needs --looks".to_owned());
+    }
+    if compare && !looks {
+        return Err("--compare needs --looks".to_owned());
     }
     if !limits.is_empty() && !looks {
         return Err("--limit needs --looks".to_owned());
@@ -99,8 +104,6 @@ pub(super) fn run(arguments: impl IntoIterator<Item = String>) -> Result<String,
         }
         rules.expedition.limit_hours.insert(kind.clone(), *hours);
     }
-    let (state, _) =
-        crate::game::economy::starting_economy_seeded(assets, &scenario, &map, map.start_seed)?;
     let quality_by_place = crate::game::economy::land_counts(&map, &rules.terrain_order)?
         .into_iter()
         .enumerate()
@@ -135,10 +138,11 @@ pub(super) fn run(arguments: impl IntoIterator<Item = String>) -> Result<String,
             assets,
             &map,
             rules,
-            state,
+            &scenario,
             seed,
             years,
             hours_limit,
+            compare,
             // The tables and the climate the game's day reads, built by the game's own code (CK-434 review 6).
             &tables,
             weather.as_ref(),
@@ -163,6 +167,16 @@ pub(super) fn run(arguments: impl IntoIterator<Item = String>) -> Result<String,
     if map.start.day > 1 {
         advance_month(&mut date)?;
     }
+    let (mut state, _) = scenario_stage_a(
+        assets,
+        &scenario,
+        &rules,
+        &map,
+        date,
+        seed,
+        weather.as_ref(),
+    )?;
+    finalize_soak_date(&rules, &mut state, date, weather.as_ref())?;
     let csv = simulate(
         &rules,
         state,
@@ -216,6 +230,7 @@ fn simulate(
         scenario,
         weather,
         None,
+        true,
         |_, _| {},
     )
 }
@@ -241,9 +256,12 @@ fn simulate_with_supply(
     scenario: Option<&ck_map::Scenario>,
     weather: Option<&crate::game::setup::WeatherData>,
     fixture_land: Option<&BTreeMap<String, ck_economy::LandCounts>>,
+    initialized: bool,
     mut supply: impl FnMut(&Rules, &mut EconomyState),
 ) -> Result<String, String> {
-    initialize_soak(rules, &mut state, date, seed, scenario, weather)?;
+    if !initialized {
+        initialize_soak(rules, &mut state, date, seed, scenario, weather)?;
+    }
     let land: BTreeMap<_, _> = match scenario {
         Some(scenario) => crate::game::economy::land_counts(scenario, &rules.terrain_order)?
             .into_iter()
@@ -325,6 +343,16 @@ fn simulate_with_supply(
                     .collect();
                 let when = ck_sim::GameTime::from_hours(noon.hours() + hour);
                 let hour_date = when.date().map_err(|error| error.to_string())?;
+                if hour_date.hour == 18 {
+                    ck_economy::run_supper(
+                        rules,
+                        &mut state,
+                        hour_date,
+                        &weather
+                            .map_or_else(BTreeMap::new, crate::game::setup::WeatherData::latitudes),
+                    )
+                    .map_err(|error| error.to_string())?;
+                }
                 let temperature = match weather {
                     Some(weather) => weather.soak_temperatures(hour_date, &active_places)?,
                     None => state
@@ -333,6 +361,13 @@ fn simulate_with_supply(
                         .map(|place| (place.id.clone(), 140))
                         .collect(),
                 };
+                ck_economy::run_trade_hour_with_quality(
+                    rules,
+                    &mut state,
+                    hour_date,
+                    quality_by_place,
+                )
+                .map_err(|error| error.to_string())?;
                 ck_economy::place_hour::apply(
                     rules,
                     &mut state,
@@ -383,6 +418,18 @@ fn initialize_soak(
     scenario: Option<&ck_map::Scenario>,
     weather: Option<&crate::game::setup::WeatherData>,
 ) -> Result<(), String> {
+    initialize_people(rules, state, date, seed, scenario)?;
+    let degree_hours = crate::game::setup::degree_hours_for(weather, rules, date)?;
+    finish_no_trade(rules, state, &degree_hours)
+}
+
+fn initialize_people(
+    rules: &Rules,
+    state: &mut EconomyState,
+    date: Date,
+    seed: u64,
+    scenario: Option<&ck_map::Scenario>,
+) -> Result<(), String> {
     let opening = ck_sim::GameTime::from_date(date).map_err(|error| error.to_string())?;
     let characters = ck_characters::CharacterStore::default();
     crate::game::setup::initialize_character_cells(
@@ -411,9 +458,56 @@ fn initialize_soak(
             opening,
         )?;
     }
+    Ok(())
+}
+
+fn finalize_soak_date(
+    rules: &Rules,
+    state: &mut EconomyState,
+    date: Date,
+    weather: Option<&crate::game::setup::WeatherData>,
+) -> Result<(), String> {
     let degree_hours = crate::game::setup::degree_hours_for(weather, rules, date)?;
-    ck_economy::initialize_cold_coverage(rules, state, &degree_hours)
+    finish_no_trade(rules, state, &degree_hours)
+}
+
+fn finish_no_trade(
+    rules: &Rules,
+    state: &mut EconomyState,
+    degree_hours: &BTreeMap<String, u64>,
+) -> Result<(), String> {
+    ck_economy::finalize_opening_cold(rules, state, Some(degree_hours))
         .map_err(|error| error.to_string())
+}
+
+fn scenario_stage_a(
+    assets: &Path,
+    directory: &Path,
+    rules: &Rules,
+    map: &ck_map::Scenario,
+    first_date: Date,
+    seed: u64,
+    weather: Option<&crate::game::setup::WeatherData>,
+) -> Result<(EconomyState, ck_economy::opening_replay::StageAHandoff), String> {
+    let (_, data, starts) = crate::game::economy::starting_economy_inputs(assets, directory, map)?
+        .ok_or("soak has no economy")?;
+    let start = Date {
+        year: map.start.year,
+        month: map.start.month,
+        day: map.start.day,
+        hour: map.start.hour,
+    };
+    let climate = weather
+        .map(|weather| weather.normal_fuel_climate(start, rules.fuel_heat_base_tenths))
+        .transpose()?
+        .unwrap_or_default();
+    let (mut state, _) =
+        ck_economy::build_structural_state(rules, &data, &starts, start, map.start_seed, &climate)
+            .map_err(|error| error.to_string())?;
+    initialize_people(rules, &mut state, first_date, seed, Some(map))?;
+    let (handoff, _) = ck_economy::complete_stage_a(rules, &data, &starts, start, &mut state)
+        .map_err(|error| error.to_string())?;
+    Ok((state, handoff))
 }
 
 fn looks_day(
@@ -457,6 +551,15 @@ fn looks_hour(
     seed: u64,
     weather: Option<&crate::game::setup::WeatherData>,
 ) -> Result<(), String> {
+    if date.hour == 18 {
+        ck_economy::run_supper(
+            rules,
+            state,
+            date,
+            &weather.map_or_else(BTreeMap::new, crate::game::setup::WeatherData::latitudes),
+        )
+        .map_err(|error| error.to_string())?;
+    }
     let named = empty_census(state);
     let temperature = weather.map_or_else(
         || {
@@ -546,41 +649,92 @@ impl ck_economy::LookObserver for Watcher {
 }
 
 /// The opening's vehicles by kind and owner type, and its expeditions by what moves them (section 13 evidence), one line each.
-fn opening_tally(rules: &Rules, state: &EconomyState) -> Result<String, String> {
+fn opening_tally(
+    rules: &Rules,
+    state: &EconomyState,
+    iterations: &[u16],
+) -> Result<String, String> {
     let mut vehicles: BTreeMap<(String, String), u64> = BTreeMap::new();
-    let mut moving: BTreeMap<String, u64> = BTreeMap::new();
+    let mut moving: BTreeMap<(String, String), u64> = BTreeMap::new();
     let mut gathering = 0_u64;
-    for place in &state.places {
+    let mut returned = 0_usize;
+    let mut price_lines = String::new();
+    for (index, place) in state.places.iter().enumerate() {
         for vehicle in &place.trade.vehicles {
             let owner = place.pops[vehicle.pop as usize].kind.clone();
             let kind = rules.vehicles[vehicle.kind as usize].id.clone();
             *vehicles.entry((kind, owner)).or_insert(0) += 1;
         }
         for expedition in &place.trade.expeditions {
-            let by = expedition.vehicles.first().map_or_else(
-                || "on foot".to_owned(),
-                |vehicle| rules.vehicles[vehicle.kind as usize].id.clone(),
-            );
-            *moving.entry(by).or_insert(0) += 1;
+            let kinds: BTreeSet<_> = expedition
+                .vehicles
+                .iter()
+                .map(|vehicle| rules.vehicles[vehicle.kind as usize].id.as_str())
+                .collect();
+            let by = if kinds.is_empty() {
+                "on foot".to_owned()
+            } else {
+                kinds.into_iter().collect::<Vec<_>>().join("+")
+            };
+            let phase_name = match expedition.phase {
+                ck_economy::Phase::Outbound => "outbound",
+                ck_economy::Phase::Waiting => "market",
+                ck_economy::Phase::Homeward => "homeward",
+            };
+            *moving.entry((phase_name.to_owned(), by)).or_insert(0) += 1;
         }
+        returned += place
+            .trade
+            .looks
+            .values()
+            .filter(|look| look.rest.is_some())
+            .count();
         gathering += place
             .trade
             .jobs
             .iter()
             .filter(|job| matches!(job.kind, ck_economy::JobKind::Trade { .. }))
             .count() as u64;
+        let mut prices = Vec::new();
+        for id in ["oats", "barley", "white_fish", "peat", "hardwood"] {
+            if let Some((good, item)) = rules
+                .goods
+                .iter()
+                .enumerate()
+                .find(|(_, item)| item.id == id)
+            {
+                prices.push(format!(
+                    "{id}={}/{}",
+                    place.prices_milli[good],
+                    item.base_price * 1000
+                ));
+            }
+        }
+        let steps = iterations
+            .get(index)
+            .ok_or("missing opening price iteration count")?;
+        writeln!(
+            price_lines,
+            "opening prices: {} iterations={steps} {}",
+            place.id,
+            prices.join(" ")
+        )
+        .map_err(|error| error.to_string())?;
     }
     let mut out = String::new();
     for ((kind, owner), count) in &vehicles {
         writeln!(out, "opening vehicles: {kind} of {owner} pops: {count}")
             .map_err(|error| error.to_string())?;
     }
-    for (by, count) in &moving {
-        writeln!(out, "opening expeditions part way out: {by}: {count}")
+    for ((phase_name, by), count) in &moving {
+        writeln!(out, "opening expeditions {phase_name}: {by}: {count}")
             .map_err(|error| error.to_string())?;
     }
     writeln!(out, "opening trade jobs gathering: {gathering}")
         .map_err(|error| error.to_string())?;
+    writeln!(out, "opening trips home with rest pending: {returned}")
+        .map_err(|error| error.to_string())?;
+    out.push_str(&price_lines);
     Ok(out)
 }
 
@@ -596,10 +750,11 @@ fn looks_report(
     assets: &Path,
     map: &ck_map::Scenario,
     mut rules: Rules,
-    mut state: EconomyState,
+    directory: &Path,
     seed: u64,
     years: u16,
     hours_limit: Option<u64>,
+    compare: bool,
     tables: &crate::game::setup::DayTables,
     weather: Option<&crate::game::setup::WeatherData>,
     trace: Option<&Path>,
@@ -628,19 +783,28 @@ fn looks_report(
     let start = ck_sim::GameTime::from_date(date)
         .map_err(|error| error.to_string())?
         .hours();
-    initialize_soak(&rules, &mut state, date, seed, Some(map), weather)?;
+    let first_date = date;
+    let (mut state, handoff) =
+        scenario_stage_a(assets, directory, &rules, map, date, seed, weather)?;
+    let degree_hours = crate::game::setup::degree_hours_for(weather, &rules, date)?;
     ck_economy::place_hour::opening(&rules, &mut state, date.hour)
         .map_err(|error| error.to_string())?;
     let maps = crate::game::setup::JointMaps::new(map);
     // The same game without trade, for the hunger and deaths to be read against (section 13), when a whole year is run.
-    let baseline = if hours_limit.is_none() {
+    let baseline = if hours_limit.is_none() || compare {
         // The same hours from the same first hour, the daily economy alone: the same calendar and reporting boundaries as the run with trade.
         let (mut alone, mut at, mut csv) = (state.clone(), date, String::new());
+        finish_no_trade(&rules, &mut alone, &degree_hours)?;
+        ck_economy::initialize_supper(&rules, &mut alone, start)
+            .map_err(|error| error.to_string())?;
+        let opening = shortage_report(&rules, &alone, "without trade at the start")?;
+        let mut hunger = Hunger::default();
+        let started = Instant::now();
         for _ in 0..hours {
             if at.hour == 12 {
                 let ledger = looks_day(&rules, &mut alone, at, seed, tables, &maps, weather)?;
                 if at.day == 1 {
-                    append_month_rows(
+                    hunger.add(append_month_rows(
                         &mut csv,
                         seed,
                         at,
@@ -648,13 +812,19 @@ fn looks_report(
                         &alone,
                         &ledger,
                         &tables.shelter_by_place,
-                    )?;
+                    )?);
                 }
             }
             looks_hour(&rules, &mut alone, at, seed, weather)?;
             step_date(&mut at)?;
         }
-        Some(summarize_months(&csv))
+        Some((
+            opening,
+            hunger,
+            started.elapsed(),
+            state_deaths(&rules, &alone, first_date),
+            shortage_report(&rules, &alone, "without trade at the end")?,
+        ))
     } else {
         None
     };
@@ -671,12 +841,15 @@ fn looks_report(
     let opened_with = ck_economy::run_opening(
         &rules,
         &mut state,
+        &handoff,
+        Some(&degree_hours),
         start,
         map.start_seed,
         &mut ways,
         &mut opening,
     )
     .map_err(|error| error.to_string())?;
+    ck_economy::initialize_supper(&rules, &mut state, start).map_err(|error| error.to_string())?;
     let opening_time = opened.elapsed();
     let mut trace_text = std::mem::take(&mut opening.text);
     if keep {
@@ -685,7 +858,8 @@ fn looks_report(
     }
     let opening = opening.report;
     let opening_searches = watch.lock().ok().map(|counts| counts.clone());
-    let opening_vehicles = opening_tally(&rules, &state)?;
+    let opening_vehicles = opening_tally(&rules, &state, &opened_with.price_iterations)?;
+    let opening_shortages = shortage_report(&rules, &state, "with trade at the start")?;
     let mut year = ck_economy::LookReport::default();
     let (mut day_time, mut day_max) = (Duration::ZERO, Duration::ZERO);
     let (mut looking_days, mut daily_total) = (0_u64, Duration::ZERO);
@@ -693,11 +867,13 @@ fn looks_report(
     // back, and (with the daily economy's monthly rows) the hunger and deaths against the same year without trade.
     let mut moved = Movement::new(rules_goods(&rules), state.trade.expeditions);
     let mut monthly = String::new();
+    let mut hunger = Hunger::default();
+    let trade_started = Instant::now();
     for _ in 0..hours {
         if date.hour == 12 {
             let ledger = looks_day(&rules, &mut state, date, seed, tables, &maps, weather)?;
             if date.day == 1 {
-                append_month_rows(
+                hunger.add(append_month_rows(
                     &mut monthly,
                     seed,
                     date,
@@ -705,7 +881,7 @@ fn looks_report(
                     &state,
                     &ledger,
                     &tables.shelter_by_place,
-                )?;
+                )?);
             }
             // After the noon exchange and before the hour's travel: the load an expedition that has just traded starts home with.
             moved.see(&rules, &state);
@@ -786,7 +962,7 @@ fn looks_report(
         .map_err(|error| error.to_string())?;
     writeln!(
         out,
-        "opening gave: {} vehicles as fleets and {} with a chosen plan, {} trips chosen of which {} started part way out ({} hours travelled in all), {} traders with no job given a last look",
+        "opening gave: {} vehicles as fleets and {} with a chosen plan, {} trips chosen of which {} started ({} historical hours in all), {} traders with no job given a last look",
         opened_with.fleets.len(),
         opened_with.looks.given,
         opened_with.looks.jobs,
@@ -801,6 +977,16 @@ fn looks_report(
             writeln!(
                 out,
                 "opening goods: {} {units} units to {pops} pops",
+                rules.goods[index].id
+            )
+            .map_err(|error| error.to_string())?;
+        }
+    }
+    for (index, (units, buildings)) in opened_with.building_goods.iter().enumerate() {
+        if *units > 0 {
+            writeln!(
+                out,
+                "opening building goods: {} {units} units to {buildings} buildings",
                 rules.goods[index].id
             )
             .map_err(|error| error.to_string())?;
@@ -885,20 +1071,243 @@ fn looks_report(
     writeln!(out, "at the end: {away} expeditions away, {jobs} jobs")
         .map_err(|error| error.to_string())?;
     moved.write(&mut out)?;
-    let (deaths, hungry, rows) = summarize_months(&monthly);
-    writeln!(
-        out,
-        "with trade: {deaths} deaths and {hungry} of {rows} pop-months holding under 60 days of food, over the {hours} hours run"
-    )
-    .map_err(|error| error.to_string())?;
-    if let Some((deaths, hungry, rows)) = baseline {
+    out.push_str(&opening_shortages);
+    let deaths = state_deaths(&rules, &state, first_date);
+    writeln!(out, "with trade: {}", deaths.headline(&hunger)).map_err(|error| error.to_string())?;
+    writeln!(out, "with trade: {}", deaths.cause_line()).map_err(|error| error.to_string())?;
+    out.push_str(&shortage_report(&rules, &state, "with trade at the end")?);
+    if let Some((opening, hunger, elapsed, deaths, endpoint)) = baseline {
+        out.push_str(&opening);
         writeln!(
             out,
-            "without trade (the accepted base, the daily economy alone): {deaths} deaths and {hungry} of {rows} pop-months holding under 60 days of food"
+            "without trade (the accepted base, the daily economy alone): {}; {:.3} s",
+            deaths.headline(&hunger),
+            elapsed.as_secs_f64()
         )
         .map_err(|error| error.to_string())?;
+        writeln!(out, "without trade: {}", deaths.cause_line())
+            .map_err(|error| error.to_string())?;
+        out.push_str(&endpoint);
     }
+    writeln!(
+        out,
+        "with trade elapsed: {:.3} s",
+        trade_started.elapsed().as_secs_f64()
+    )
+    .map_err(|error| error.to_string())?;
     Ok(out)
+}
+
+fn month_key(date: Date) -> u64 {
+    u64::from(date.year) * 12 + u64::from(date.month)
+}
+
+fn show_month(key: u64) -> String {
+    format!("{}-{:02}", (key - 1) / 12, (key - 1) % 12 + 1)
+}
+
+struct DeathReport {
+    period: String,
+    totals: BTreeMap<String, u128>,
+}
+
+impl DeathReport {
+    fn headline(&self, hunger: &Hunger) -> String {
+        let deaths = self.totals.values().sum::<u128>();
+        format!(
+            "{deaths} deaths {}; {} of {} pop-months holding under 60 days of food, {} pop-months with nothing to measure (no recorded burn), across all monthly rows of the run",
+            self.period, hunger.hungry, hunger.measured, hunger.unmeasured
+        )
+    }
+
+    fn cause_line(&self) -> String {
+        format!("deaths by cause {}: {:?}", self.period, self.totals)
+    }
+}
+
+fn deaths_by_cause<'a>(
+    counters: impl Iterator<Item = &'a ck_economy::deaths::DemographyCounters>,
+    causes: impl Iterator<Item = &'a str>,
+    start: u64,
+) -> DeathReport {
+    let mut totals: BTreeMap<String, u128> = causes.map(|id| (id.to_owned(), 0)).collect();
+    let mut last = start;
+    let counters = counters.collect::<Vec<_>>();
+    for counter in &counters {
+        if let Some(open) = counter.open_month {
+            last = last.max(open);
+        }
+    }
+    let first = start.max(last.saturating_sub(12));
+    // Cohorts created within the retained interval contribute only their recorded months.
+    let period = if first == start {
+        format!(
+            "over the run ({} through {})",
+            show_month(first),
+            show_month(last)
+        )
+    } else {
+        format!(
+            "from {} through {}; earlier months are not kept",
+            show_month(first),
+            show_month(last)
+        )
+    };
+    for counter in counters {
+        if let Some(open) = counter.open_month {
+            for (offset, month) in std::iter::once(&counter.current)
+                .chain(&counter.months)
+                .enumerate()
+            {
+                if open.saturating_sub(offset as u64) >= first {
+                    for (cause, count) in &month.deaths {
+                        *totals.entry(cause.clone()).or_default() +=
+                            u128::from(count.women) + u128::from(count.men);
+                    }
+                }
+            }
+        }
+    }
+    DeathReport { period, totals }
+}
+
+fn state_deaths(rules: &Rules, state: &EconomyState, start: Date) -> DeathReport {
+    let pops = state.places.iter().flat_map(|place| &place.pops);
+    deaths_by_cause(
+        pops.map(|pop| &pop.demography),
+        rules.causes.cause.iter().map(|cause| cause.id.as_str()),
+        month_key(start),
+    )
+}
+
+fn snapshot_owners(place: &ck_economy::PlaceState) -> Result<Vec<Vec<u64>>, String> {
+    let mut ownership = place.clone();
+    (0..place.buildings.len())
+        .map(|b| ck_economy::resolve_owner_shares(&mut ownership, b))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())
+}
+
+#[derive(Clone, Copy, Default)]
+struct Cohorts {
+    cohorts: u64,
+    people: u64,
+}
+
+impl Cohorts {
+    fn add(&mut self, people: u64) {
+        self.cohorts += 1;
+        self.people += people;
+    }
+}
+
+impl std::fmt::Display for Cohorts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} cohorts, {} people", self.cohorts, self.people)
+    }
+}
+
+#[derive(Default)]
+struct Shortage<'a> {
+    total: Cohorts,
+    empty: u64,
+    kinds: BTreeMap<&'a str, Cohorts>,
+    places: BTreeMap<&'a str, Cohorts>,
+}
+
+impl<'a> Shortage<'a> {
+    fn add(&mut self, kind: &'a str, place: &'a str, people: u64) {
+        self.total.add(people);
+        if people == 0 {
+            self.empty += 1;
+        } else {
+            self.kinds.entry(kind).or_default().add(people);
+            self.places.entry(place).or_default().add(people);
+        }
+    }
+
+    fn write(
+        &self,
+        out: &mut String,
+        rules: &Rules,
+        label: &str,
+        home_burn: Option<(Cohorts, Cohorts)>,
+    ) -> std::fmt::Result {
+        writeln!(out, "  {label}:")?;
+        for kind in &rules.pop_types {
+            let count = self
+                .kinds
+                .get(kind.id.as_str())
+                .copied()
+                .unwrap_or_default();
+            writeln!(out, "    {}: {count}", kind.id)?;
+        }
+        if let Some((home, away)) = home_burn {
+            writeln!(out, "    at home without food: {home}")?;
+            writeln!(out, "    all people away: {away}")?;
+        }
+        let mut worst: Vec<_> = self.places.iter().collect();
+        worst.sort_by_key(|(id, count)| (std::cmp::Reverse(count.people), **id));
+        writeln!(out, "    places with most people short (up to ten):")?;
+        for (id, count) in worst.into_iter().take(10) {
+            writeln!(out, "      {id}: {count}")?;
+        }
+        Ok(())
+    }
+}
+
+fn shortage_report(rules: &Rules, state: &EconomyState, label: &str) -> Result<String, String> {
+    let mut zero_food = Shortage::default();
+    let mut zero_cold = Shortage::default();
+    let mut partial_cold = Shortage::default();
+    let mut home = Cohorts::default();
+    let mut away = Cohorts::default();
+    for place in &state.places {
+        let owners = snapshot_owners(place)?;
+        for (slot, pop) in place.pops.iter().enumerate() {
+            let people = pop.workers + pop.dependents;
+            if ck_economy::food_energy::held_kcal(rules, place, slot, &owners)
+                .ok_or("invalid food holding")?
+                == 0
+            {
+                zero_food.add(&pop.kind, &place.id, people);
+                if people > 0 {
+                    let burn = ck_economy::food_energy::household_burn(rules, place, slot)
+                        .ok_or("invalid household burn")?;
+                    if burn.total > 0 {
+                        home.add(people);
+                    } else {
+                        away.add(people);
+                    }
+                }
+            }
+            if pop.cold_state.cover_pm == 0 {
+                zero_cold.add(&pop.kind, &place.id, people);
+            }
+            if pop.cold_state.cover_pm < 1000 {
+                partial_cold.add(&pop.kind, &place.id, people);
+            }
+        }
+    }
+    let mut report = format!(
+        "{label}: no reachable food: {} ({} empty slots); zero cold cover: {} ({} empty slots); below full cold cover: {} ({} empty slots)\n",
+        zero_food.total,
+        zero_food.empty,
+        zero_cold.total,
+        zero_cold.empty,
+        partial_cold.total,
+        partial_cold.empty
+    );
+    zero_food
+        .write(&mut report, rules, "no reachable food", Some((home, away)))
+        .map_err(|error| error.to_string())?;
+    zero_cold
+        .write(&mut report, rules, "zero cold cover", None)
+        .map_err(|error| error.to_string())?;
+    partial_cold
+        .write(&mut report, rules, "below full cold cover", None)
+        .map_err(|error| error.to_string())?;
+    Ok(report)
 }
 
 /// `total` over `count` (at least 1), for a report.
@@ -999,22 +1408,32 @@ impl Movement {
     }
 }
 
-/// The deaths, the pop-months under 60 days of food and the pop-months of a monthly CSV (the soak's own columns).
-fn summarize_months(csv: &str) -> (u64, u64, u64) {
-    let (mut deaths, mut hungry, mut rows) = (0_u64, 0_u64, 0_u64);
-    for line in csv.lines().filter(|line| !line.starts_with("seed,")) {
-        let fields: Vec<&str> = line.split(',').collect();
-        let (Some(food), Some(dead)) = (fields.get(11), fields.get(13)) else {
-            continue;
-        };
-        let (Ok(food), Ok(dead)) = (food.parse::<u64>(), dead.parse::<u64>()) else {
-            continue;
-        };
-        rows += 1;
-        deaths += dead;
-        hungry += u64::from(food < 60_000);
+/// Hunger sampled at the monthly rows, using the noon's recorded burn.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+struct Hunger {
+    hungry: u64,
+    measured: u64,
+    unmeasured: u64,
+}
+
+impl Hunger {
+    fn observe(&mut self, people: u64, held: u128, burn: u64) {
+        if people == 0 {
+            return;
+        }
+        if burn == 0 {
+            self.unmeasured += 1;
+        } else {
+            self.measured += 1;
+            self.hungry += u64::from(held < 60 * u128::from(burn));
+        }
     }
-    (deaths, hungry, rows)
+
+    fn add(&mut self, month: Self) {
+        self.hungry += month.hungry;
+        self.measured += month.measured;
+        self.unmeasured += month.unmeasured;
+    }
 }
 
 /// The next hour.
@@ -1058,7 +1477,8 @@ fn append_month_rows(
     state: &EconomyState,
     ledger: &ck_economy::ProductionLedger,
     shelter_by_place: &BTreeMap<String, u64>,
-) -> Result<(), String> {
+) -> Result<Hunger, String> {
+    let mut hunger = Hunger::default();
     let goods = rules
         .goods
         .iter()
@@ -1131,11 +1551,15 @@ fn append_month_rows(
             }
         }
         let stores = stores.join("|");
+        let owners = snapshot_owners(place)?;
         for (pop_index, pop) in place.pops.iter().enumerate() {
             let size = pop
                 .workers
                 .checked_add(pop.dependents)
                 .ok_or("population size overflow")?;
+            let held = ck_economy::food_energy::held_kcal(rules, place, pop_index, &owners)
+                .ok_or("invalid food holding")?;
+            hunger.observe(size, held, pop.consumption.last_food_burn);
             let _type_rules = rules
                 .pop_types
                 .iter()
@@ -1147,15 +1571,10 @@ fn append_month_rows(
                 pop.consumption.niceties_pm,
                 pop.consumption.luxuries_pm
             );
-            let food_year_pm =
-                pop.consumption
-                    .sustainability
-                    .as_ref()
-                    .map_or_else(String::new, |value| {
-                        (value * num_bigint::BigInt::from(1000))
-                            .to_integer()
-                            .to_string()
-                    });
+            let food_year_pm = pop
+                .consumption
+                .sustainability
+                .map_or_else(String::new, |value| (value / 1000).to_string());
             let employed_workers = pop.employment.iter().try_fold(0_u64, |sum, employment| {
                 sum.checked_add(employment.workers)
                     .ok_or("employment total overflow")
@@ -1187,11 +1606,11 @@ fn append_month_rows(
                 .ok_or("daily intake ledger dimensions do not match places and pops")?;
             writeln!(csv, "{seed},{},{},{place_field},{pop_field},{},{},{},{},{},{},{food_year_pm},{},{},{employed_workers},{moved_people},{crowding_pm},{prices_field},{production_field},{stores_field},{herds_field},{posted_wages_field},{losses_field}",
                 date.year, date.month, pop.kind, size, pop.workers, pop.dependents, needs, intake_pm,
-                pop.counters.current.births, pop.counters.current.deaths)
+                pop.counters.last.births, pop.counters.last.deaths)
                 .expect("writing to a String is infallible");
         }
     }
-    Ok(())
+    Ok(hunger)
 }
 
 fn quantities(goods: &[&str], amounts: &[u64]) -> String {
@@ -1216,6 +1635,402 @@ fn csv_field(value: &str) -> String {
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The same deferred fixture and its two weather maps witness both soak entries."
+    )]
+    fn both_soak_paths_finalize_against_their_own_first_date() {
+        let dir = crate::testing::Dir::new();
+        let directory = crate::game::tests::small_opening_scenario(&dir);
+        let assets = directory.parent().and_then(Path::parent).unwrap();
+        let map = ck_map::load_scenario(&directory).unwrap();
+        let rules = Rules::load(assets.join("game/economy.toml")).unwrap();
+        let weather = crate::game::setup::WeatherData::load(assets, &map).unwrap();
+        let start = Date {
+            year: map.start.year,
+            month: map.start.month,
+            day: map.start.day,
+            hour: map.start.hour,
+        };
+        let mut next = Date {
+            day: 1,
+            hour: 12,
+            ..start
+        };
+        if start.day > 1 {
+            advance_month(&mut next).unwrap();
+        }
+        let hours_start =
+            crate::game::setup::degree_hours_for(Some(&weather), &rules, start).unwrap();
+        let hours_next =
+            crate::game::setup::degree_hours_for(Some(&weather), &rules, next).unwrap();
+        let (id, early) = hours_start
+            .iter()
+            .max_by_key(|(id, hours)| hours.abs_diff(hours_next[*id]))
+            .unwrap();
+        let late = hours_next[id];
+        assert_ne!(*early, late);
+        let (_, data, starts) =
+            crate::game::economy::starting_economy_inputs(assets, &directory, &map)
+                .unwrap()
+                .unwrap();
+        let climate = weather
+            .normal_fuel_climate(start, rules.fuel_heat_base_tenths)
+            .unwrap();
+        let (mut base, _, _) = ck_economy::starting_state_for_opening(
+            &rules,
+            &data,
+            &starts,
+            start,
+            map.start_seed,
+            &climate,
+        )
+        .unwrap();
+        // Keep the genuine deferred start and arrange a partial fuel holding on one of its pops.
+        // Both dates must give different nonzero coverage on that same holding.
+        let place_index = base
+            .places
+            .iter()
+            .position(|place| &place.id == id)
+            .unwrap();
+        let place = &mut base.places[place_index];
+        let pop_index = place
+            .pops
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, pop)| pop.workers + pop.dependents)
+            .unwrap()
+            .0;
+        let pop = &mut place.pops[pop_index];
+        let kind = rules
+            .pop_types
+            .iter()
+            .find(|kind| kind.id == pop.kind)
+            .unwrap();
+        let people = u128::from(pop.workers + pop.dependents);
+        let need = people * u128::from(kind.fuel_need_milli_day)
+            + people
+                * u128::from(kind.fuel_heat_micro_per_degree_day)
+                * u128::from((*early).min(late))
+                / 240_000;
+        for (good, definition) in rules.goods.iter().enumerate() {
+            if definition.category_supplied("fuel", 1) > 0 {
+                ck_economy::fixtures::clear_fixture_pop_good(pop, good);
+            }
+        }
+        pop.consumption.hearth_milli = 0;
+        let peat = ck_economy::fixtures::good(&rules, "peat");
+        let heat = rules.goods[peat].category_supplied("fuel", 1);
+        pop.stock[peat] = u64::try_from(need / (2 * heat)).unwrap();
+        assert!(pop.stock[peat] > 0);
+        let mut expected = base.clone();
+        let mut actual = base.clone();
+        ck_economy::finalize_opening_cold(&rules, &mut expected, Some(&hours_start)).unwrap();
+        finish_no_trade(&rules, &mut actual, &hours_start).unwrap();
+        assert_eq!(actual, expected);
+        assert_ne!(
+            actual.places[place_index].pops[pop_index]
+                .cold_state
+                .cover_pm,
+            base.places[place_index].pops[pop_index].cold_state.cover_pm
+        );
+        let mut next_expected = base.clone();
+        let mut next_actual = base;
+        ck_economy::finalize_opening_cold(&rules, &mut next_expected, Some(&hours_next)).unwrap();
+        assert_ne!(
+            next_expected.places[place_index].pops[pop_index]
+                .cold_state
+                .cover_pm,
+            expected.places[place_index].pops[pop_index]
+                .cold_state
+                .cover_pm
+        );
+        finalize_soak_date(&rules, &mut next_actual, next, Some(&weather)).unwrap();
+        assert_eq!(next_actual, next_expected);
+    }
+
+    fn fixture_month_rows(rules: &Rules, place: ck_economy::PlaceState) -> (String, Hunger) {
+        let ledger = ck_economy::ProductionLedger {
+            intake_pm: vec![vec![1000; place.pops.len()]],
+            places: vec![ck_economy::PlaceProductionLedger {
+                place_id: place.id.clone(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let state = EconomyState {
+            places: vec![place],
+            ..Default::default()
+        };
+        let date = Date {
+            year: 768,
+            month: 12,
+            day: 1,
+            hour: 12,
+        };
+        let mut csv = String::new();
+        let hunger =
+            append_month_rows(&mut csv, 42, date, rules, &state, &ledger, &BTreeMap::new())
+                .unwrap();
+        (csv, hunger)
+    }
+
+    #[test]
+    fn cause_totals_name_the_retained_months() {
+        use ck_economy::deaths::{DemographyCounters, DemographyMonth};
+        let month = |count| DemographyMonth {
+            deaths: BTreeMap::from([(
+                "cold".into(),
+                ck_economy::SexCounts {
+                    women: count,
+                    men: 0,
+                },
+            )]),
+            ..DemographyMonth::default()
+        };
+        let mut counters = DemographyCounters {
+            current: month(3),
+            months: vec![month(2), month(1)],
+            open_month: Some(768 * 12 + 12),
+        };
+        let start = 768 * 12 + 10;
+        let hunger = Hunger::default();
+        let report = deaths_by_cause(
+            std::iter::once(&counters),
+            ["cold", "hunger"].into_iter(),
+            start,
+        );
+        let period = "over the run (768-10 through 768-12)";
+        assert!(
+            report
+                .headline(&hunger)
+                .starts_with(&format!("6 deaths {period};"))
+        );
+        let line = report.cause_line();
+        assert!(line.starts_with(&format!("deaths by cause {period}:")));
+        assert!(line.contains("\"cold\": 6") && line.contains("\"hunger\": 0"));
+
+        let rules = ck_economy::fixtures::rules();
+        let mut place = ck_economy::fixtures::place(&rules, 1);
+        let pop = &mut place.pops[0];
+        pop.counters.last.births = 7;
+        pop.counters.last.deaths = 2;
+        pop.counters.current.births = 1;
+        pop.counters.current.deaths = 3;
+        let (csv, _) = fixture_month_rows(&rules, place);
+        let fields: Vec<_> = csv.trim_end().split(',').collect();
+        assert_eq!(&fields[12..14], ["7", "2"]);
+
+        counters.months = vec![month(1); 12];
+        let report = deaths_by_cause(
+            std::iter::once(&counters),
+            ["cold", "hunger"].into_iter(),
+            start - 12,
+        );
+        let period = "from 767-12 through 768-12; earlier months are not kept";
+        assert!(
+            report
+                .headline(&hunger)
+                .starts_with(&format!("15 deaths {period};"))
+        );
+        let line = report.cause_line();
+        assert!(line.starts_with(&format!("deaths by cause {period}:")));
+        assert!(!line.contains("over the run"));
+        assert!(line.contains("\"cold\": 15"));
+    }
+
+    #[test]
+    fn monthly_hunger_uses_held_food_and_the_recorded_noon_burn() {
+        let rules = ck_economy::fixtures::rules();
+        let mut place = ck_economy::fixtures::place(&rules, 3);
+        let oats = ck_economy::fixtures::good(&rules, "oats");
+        place.pops[0].consumption.last_food_burn = 10;
+        place.pops[0].consumption.pantry_kcal[oats] = 590;
+        place.pops[0].consumption.sustainability = Some(100_000_000);
+        place.pops[1].consumption.last_food_burn = 10;
+        place.pops[1].consumption.pantry_kcal[oats] = 600;
+        let mut empty = place.pops[2].clone();
+        empty.workers = 0;
+        empty.dependents = 0;
+        empty.cells = ck_economy::population::Population::default();
+        place.pops.push(empty);
+        let (csv, hunger) = fixture_month_rows(&rules, place);
+        assert_eq!(
+            hunger,
+            Hunger {
+                hungry: 1,
+                measured: 2,
+                unmeasured: 1
+            }
+        );
+        assert_eq!(csv.lines().count(), 4);
+        assert_eq!(
+            csv.lines().next().unwrap().split(',').nth(11),
+            Some("100000")
+        );
+        let deaths = DeathReport {
+            period: "over the run".into(),
+            totals: BTreeMap::new(),
+        };
+        assert!(deaths.headline(&hunger).contains(
+            "1 of 2 pop-months holding under 60 days of food, 1 pop-months with nothing to measure"
+        ));
+    }
+
+    #[test]
+    fn shortages_count_empty_slots_but_identify_only_people() {
+        use ck_economy::population::{Population, Sex, Stages};
+        let rules = ck_economy::fixtures::rules();
+        let home_pop = |pop: &mut ck_economy::PopState, people: u64| {
+            pop.workers = people;
+            pop.dependents = 0;
+            pop.cells = Population {
+                men: Stages {
+                    adults: people,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            pop.cold_state.cover_pm = 0;
+        };
+        let mut zeta = ck_economy::fixtures::place(&rules, 2);
+        zeta.id = "zeta".into();
+        home_pop(&mut zeta.pops[0], 7);
+        home_pop(&mut zeta.pops[1], 0);
+        let mut alpha = ck_economy::fixtures::place(&rules, 1);
+        alpha.id = "alpha".into();
+        alpha.pops[0].kind = "clergy".into();
+        home_pop(&mut alpha.pops[0], 7);
+        alpha.pops[0].cold_state.cover_pm = 500;
+        let mut trip = traded(1, rules.goods.len(), vec![0; rules.goods.len()]);
+        trip.groups = vec![ck_economy::Group {
+            pop: 0,
+            count: 7,
+            by_building: Vec::new(),
+            rows: vec![ck_economy::away::AwayRow {
+                building: None,
+                job: None,
+                sex: Sex::Man,
+                count: 7,
+                flagged: 0,
+                disease: BTreeMap::new(),
+                conditions: BTreeMap::new(),
+                plague: [0; 4],
+            }],
+            paid: Vec::new(),
+        }];
+        alpha.trade.expeditions.push(trip.clone());
+        let mut middle = ck_economy::fixtures::place(&rules, 1);
+        middle.id = "middle".into();
+        home_pop(&mut middle.pops[0], 10);
+        // The previous noon had nobody at home; the party has since come home.
+        trip.groups[0].count = 10;
+        trip.groups[0].rows[0].count = 10;
+        middle.trade.expeditions.push(trip);
+        assert_eq!(
+            ck_economy::food_energy::household_burn(&rules, &middle, 0)
+                .unwrap()
+                .total,
+            0
+        );
+        middle.trade.expeditions.clear();
+        assert_eq!(middle.pops[0].consumption.last_food_burn, 0);
+        let state = EconomyState {
+            places: vec![zeta, alpha, middle],
+            ..Default::default()
+        };
+        let report = shortage_report(&rules, &state, "with trade at the start").unwrap();
+        let (aggregate, details) = report.split_once('\n').unwrap();
+        assert_eq!(
+            aggregate,
+            "with trade at the start: no reachable food: 4 cohorts, 24 people (1 empty slots); zero cold cover: 3 cohorts, 17 people (1 empty slots); below full cold cover: 4 cohorts, 24 people (1 empty slots)"
+        );
+        let (food, cold) = details.split_once("  zero cold cover:").unwrap();
+        assert!(food.starts_with("  no reachable food:"));
+        assert!(food.contains("peasant: 2 cohorts, 17 people"));
+        assert!(food.contains("clergy: 1 cohorts, 7 people"));
+        assert!(food.contains("at home without food: 2 cohorts, 17 people"));
+        assert!(food.contains("all people away: 1 cohorts, 7 people"));
+        assert!(food.ends_with("      middle: 1 cohorts, 10 people\n      alpha: 1 cohorts, 7 people\n      zeta: 1 cohorts, 7 people\n"));
+        let (zero, partial) = cold.split_once("  below full cold cover:").unwrap();
+        assert!(zero.contains("peasant: 2 cohorts, 17 people"));
+        assert!(zero.contains("clergy: 0 cohorts, 0 people"));
+        assert!(
+            zero.ends_with("      middle: 1 cohorts, 10 people\n      zeta: 1 cohorts, 7 people\n")
+        );
+        assert!(partial.contains("peasant: 2 cohorts, 17 people"));
+        assert!(partial.contains("clergy: 1 cohorts, 7 people"));
+        assert!(partial.ends_with("      middle: 1 cohorts, 10 people\n      alpha: 1 cohorts, 7 people\n      zeta: 1 cohorts, 7 people\n"));
+    }
+
+    // Forty noons of the joint economy without opening imports or trade, with a digest at each noon.
+    fn ck480_forty_day_reference() -> String {
+        let scenario = PathBuf::from(DEFAULT_SCENARIO).canonicalize().unwrap();
+        let assets = scenario.parent().and_then(Path::parent).unwrap();
+        let map = ck_map::load_scenario(&scenario).unwrap();
+        let rules = Rules::load(assets.join("game/economy.toml")).unwrap();
+        let weather = crate::game::setup::WeatherData::load(assets, &map).unwrap();
+        let tables = crate::game::setup::DayTables::build(&map, Some(&rules)).unwrap();
+        let maps = crate::game::setup::JointMaps::new(&map);
+        let mut date = Date {
+            year: map.start.year,
+            month: map.start.month,
+            day: map.start.day,
+            hour: map.start.hour,
+        };
+        let (mut state, _) =
+            scenario_stage_a(assets, &scenario, &rules, &map, date, 42, Some(&weather)).unwrap();
+        ck_economy::place_hour::opening(&rules, &mut state, date.hour).unwrap();
+        let degree_hours =
+            crate::game::setup::degree_hours_for(Some(&weather), &rules, date).unwrap();
+        finish_no_trade(&rules, &mut state, &degree_hours).unwrap();
+        let mut text = String::new();
+        let mut days = 0;
+        while days < 40 {
+            if date.hour == 12 {
+                let started = Instant::now();
+                let ledger =
+                    looks_day(&rules, &mut state, date, 42, &tables, &maps, Some(&weather))
+                        .unwrap();
+                if (date.month, date.day) == (10, 10) || (date.month, date.day) == (11, 1) {
+                    eprintln!(
+                        "CK480_DAY {}-{:02}-{:02} {:.6}s",
+                        date.year,
+                        date.month,
+                        date.day,
+                        started.elapsed().as_secs_f64()
+                    );
+                }
+                let mut ledger_digest = Digest::new();
+                write!(ledger_digest, "{ledger:?}").unwrap();
+                writeln!(
+                    text,
+                    "{}-{:02}-{:02} {:016x} {:016x}",
+                    date.year,
+                    date.month,
+                    date.day,
+                    full_digest(&state),
+                    ledger_digest.0
+                )
+                .unwrap();
+                days += 1;
+            }
+            looks_hour(&rules, &mut state, date, 42, Some(&weather)).unwrap();
+            step_date(&mut date).unwrap();
+        }
+        text
+    }
+
+    #[test]
+    #[ignore = "40-day comparison is one-off evidence, outside routine checks"]
+    fn ck480_forty_days_match_accepted_state_and_ledger() {
+        assert_eq!(
+            ck480_forty_day_reference(),
+            include_str!("ck480_forty_day_reference.txt")
+        );
+    }
 
     #[test]
     fn soak_joint_steps_use_scenario_winter_weather_and_preserve_population_cells() {
@@ -1293,8 +2108,10 @@ mod tests {
             number,
             trader: 0,
             plan: ck_economy::Plan {
+                market_days: 1,
+                back_load: None,
                 planning_food: ck_economy::food_expedition::FoodRoster::default(),
-                planned_food_kcal: num_rational::BigRational::default(),
+                planned_food_kcal: 0,
                 destination: 1,
                 out: Vec::new(),
                 back: Vec::new(),
@@ -1314,11 +2131,24 @@ mod tests {
             fed: None,
             phase: ck_economy::Phase::Homeward,
             traded: true,
+            received: vec![0; goods],
+            received_live: vec![0; goods],
+            received_spoilage: ck_economy::spoilage::Ages::default(),
+            sold: vec![0; goods],
+            homeward_load: vec![0; goods],
+            market_packed_cargo: vec![0; goods],
+            market_packed_supplies: vec![0; goods],
+            market_appended: vec![0; goods],
+            market_departure_bought: vec![0; goods],
+            market_departure_supplies: vec![0; goods],
+            received_fleece: BTreeMap::new(),
+            cargo_spoilage: ck_economy::spoilage::Ages::default(),
             leg: 0,
             done: ck_economy::Hours::from_integer(0.into()),
             pace_pm: 1000,
             limiter: ck_economy::Limiter::Nothing,
             reckoned: vec![0; goods],
+            reckoned_cargo: vec![0; goods],
             reckoned_mode: ck_economy::Mode::Land,
             left: 0,
             arrived: Some(0),
@@ -1464,6 +2294,7 @@ mod tests {
             Some(&map),
             Some(&weather),
             None,
+            false,
             |_, state| {
                 writeln!(lines, "{day} {:016x}", state_digest(state)).unwrap();
                 day += 1;
@@ -1605,6 +2436,7 @@ mod tests {
             ck_economy::ScenarioEconomy::load(assets.join("scenarios/ireland-768/economy.toml"))
                 .unwrap();
         scenario_data.horses_always.clear();
+        scenario_data.stone_built.clear(); // This fixture supplies its herd location alone.
         scenario_data.places.insert(
             "herd_fixture".to_owned(),
             ck_economy::StartOverride {
@@ -1671,6 +2503,7 @@ mod tests {
             None,
             None,
             Some(&fixture_land),
+            false,
             |_, _| {},
         )
         .expect("the 10-year fixture soak runs");
@@ -1702,7 +2535,7 @@ fn inishmurray_loaded_opening_places_a_land_method() {
     let map = ck_map::load_scenario(&directory).unwrap();
     let rules = Rules::load(assets.join("game/economy.toml")).unwrap();
     let (state, _) =
-        crate::game::economy::starting_economy_seeded(assets, &directory, &map, 768).unwrap();
+        crate::game::economy::starting_structural_economy(assets, &directory, &map, 768).unwrap();
     let place = state.places.iter().find(|p| p.id == "inishmurray").unwrap();
     let mut has_land_level = false;
     for building in &place.buildings {

@@ -21,7 +21,7 @@ local function item(height, paint, click)
     return view
   end, on_click = click}
 end
-local function name(id) return (id or ''):gsub('_', ' ') end
+local function name(id) return ((id or ''):gsub('_', ' ')) end
 local function place(id) return place_names.name_of(id) or name(id) end
 local function pop_colour(kind)
   local ok, colour = pcall(theme.colour, 'pop_' .. tostring(kind))
@@ -60,14 +60,9 @@ local function vehicle_icon(view, group, kind, x, y)
     width = 13 * P, height = 11 * P, group = group, tint = theme.kind('expedition').title_text}
   view:add({destroy = function() render.destroy_quad(quad) end})
 end
-local goods_art = {}
-for _, id in ipairs({'oats','barley','peas_beans','vegetables','apples','cow_milk','sheep_milk','beef','pork','mutton','fish','seabirds',
-  'ale','mead','wine','honey','herbs','wool','beeswax','hides','linen','hemp','hardwood','peat','cattle','pigs','sheep','horses'}) do goods_art[id] = true end
-local GOOD_ART_ALIAS = {white_fish = "fish", oily_fish = "fish", salmon = "fish", eels = "fish", freshwater_fish = "fish", bird_game = "seabirds"}
+local goods_art = require("lib.goods_art")
 local function good_icon(view, group, id, x, y)
-  id = GOOD_ART_ALIAS[id] or id
-  local path = goods_art[id] and id or 'fallback/unknown'
-  local quad = render.create_quad{texture = ui.texture('ui/goods/' .. path .. '.png'), x = x * P, y = y * P,
+  local quad = render.create_quad{texture = ui.texture('ui/' .. goods_art.good_icon(id) .. '.png'), x = x * P, y = y * P,
     width = 9 * P, height = 9 * P, group = group}
   view:add({destroy = function() render.destroy_quad(quad) end})
 end

@@ -168,11 +168,8 @@ pub fn move_one(source: &mut PopState, destination: &mut PopState, sex: Sex, sta
         childhood_mark: marked,
     };
     let count = to.cells.cell_count(sex, stage);
-    if !to.cell_weights.cells[cell].add_person(count, &from.cell_weights.cells[cell])
-        || !to.consumption.nutrients[cell].mix(count, &from.consumption.nutrients[cell], 1)
-        || !from.cells.remove_person(person)
-        || !to.cells.add_person(person)
-    {
+    let _ = count;
+    if !from.cells.remove_person(person) || !to.cells.add_person(person) {
         return false;
     }
     from.workers = from.cells.workers();
@@ -184,38 +181,65 @@ pub fn move_one(source: &mut PopState, destination: &mut PopState, sex: Sex, sta
     true
 }
 
-/// Move one person's cells and memberships now while deferring the cell-weight blend.
-/// The monthly movement settlement blends the complete source-to-destination pair once.
+/// Move one person's cells and memberships now, leaving the pop's body and stores for the movement settlement to blend
+/// once for the complete source-to-destination pair (CK-538 rule 11).
 pub fn move_one_unblended(
     source: &mut PopState,
     destination: &mut PopState,
     sex: Sex,
     stage: Stage,
 ) -> bool {
-    let cell = DeathPlans::index(sex, stage);
-    let weight = destination.cell_weights.cells[cell].clone();
-    let nutrients = destination.consumption.nutrients[cell].clone();
-    if !move_one(source, destination, sex, stage) {
-        return false;
+    move_one(source, destination, sex, stage)
+}
+
+/// The adults of a pop away with a party, by cell: their people are counted when the party returns, not at a move
+/// (CK-538 rule 11).
+#[must_use]
+pub fn away_counts(place: &crate::PlaceState, pop_index: usize) -> Option<[u64; 10]> {
+    let mut away = [0_u64; 10];
+    for group in place
+        .trade
+        .expeditions
+        .iter()
+        .flat_map(|trip| &trip.groups)
+        .filter(|group| group.pop as usize == pop_index)
+    {
+        for row in &group.rows {
+            let cell = DeathPlans::index(row.sex, Stage::Adult);
+            away[cell] = away[cell].checked_add(row.count)?;
+        }
     }
-    destination.cell_weights.cells[cell] = weight;
-    destination.consumption.nutrients[cell] = nutrients;
-    true
+    Some(away)
+}
+
+/// The people of the receiving pop at home and the people arriving, by cell (CK-538 rule 11): the pop's side of every
+/// average of its body and stores counts the people at home only, for people away with a party are counted when the
+/// party returns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Join {
+    /// The receiving pop's people at home.
+    pub home: [u64; 10],
+    /// The people arriving.
+    pub arrivals: [u64; 10],
 }
 
 /// Blend a fully staged movement pair once, excluding other unsettled arrivals from residents.
 /// `residents` and `arrivals` are in death-plan cell order and include only this pair's
-/// people. All people and condition memberships have already been moved.
+/// people; `away` is the receiving pop's adults away with a party, by cell. All people and condition memberships
+/// have already been moved.
 /// Returns false without mutation if a count, disease schema or average is invalid.
 pub fn blend_pair(
+    rules: &crate::Rules,
     source: &PopState,
     destination: &mut PopState,
     residents: [u64; 10],
     arrivals: [u64; 10],
+    away: [u64; 10],
 ) -> bool {
     let mut next = destination.clone();
     let mut residents_total = 0_u64;
     let mut arrivals_total = 0_u64;
+    let mut home = [0_u64; 10];
     for stage in [
         Stage::Infant,
         Stage::Child,
@@ -239,22 +263,18 @@ pub fn blend_pair(
             };
             residents_total = r;
             arrivals_total = a;
-            if arrivals[cell] > 0
-                && (!next.cell_weights.cells[cell].mix(
-                    residents[cell],
-                    &source.cell_weights.cells[cell],
-                    arrivals[cell],
-                ) || !next.consumption.nutrients[cell].mix(
-                    residents[cell],
-                    &source.consumption.nutrients[cell],
-                    arrivals[cell],
-                ))
-            {
-                return false;
-            }
+            home[cell] = residents[cell].saturating_sub(away[cell]);
         }
     }
-    if !blend_arrival(source, &mut next, residents_total, arrivals_total) {
+    let join = Join { home, arrivals };
+    if !blend_arrival(
+        rules,
+        source,
+        &mut next,
+        residents_total,
+        arrivals_total,
+        &join,
+    ) {
         return false;
     }
     *destination = next;
@@ -264,11 +284,17 @@ pub fn blend_pair(
 /// Blend pop-wide properties once for an arriving group, leaving the source and its carries unchanged.
 /// The destination's existing cold cover remains in force for the arrivals.
 /// Returns false without mutation if population sizes or disease schemas are invalid.
+#[expect(
+    clippy::too_many_lines,
+    reason = "One blend averages every pop-wide property of the arrivals once."
+)]
 pub fn blend_arrival(
+    rules: &crate::Rules,
     source: &PopState,
     destination: &mut PopState,
     residents: u64,
     moved: u64,
+    join: &Join,
 ) -> bool {
     if moved == 0 {
         return true;
@@ -285,6 +311,23 @@ pub fn blend_arrival(
         return false;
     }
     let mut next = destination.clone();
+    let Some(old_normal) = crate::body::normal_g(rules, &next.genetics, &next.cell_weights, 4)
+    else {
+        return false;
+    };
+    let old_strength_baseline = crate::body::genetic_strength_milli(rules, &next.genetics, false);
+    if source.consumption.sick_share_millionths > 1_000_000
+        || next.consumption.sick_share_millionths > 1_000_000
+    {
+        return false;
+    }
+    let sick_share = (u128::from(next.consumption.sick_share_millionths) * u128::from(residents)
+        + u128::from(source.consumption.sick_share_millionths) * u128::from(moved))
+        / u128::from(total);
+    let Ok(sick_share) = u32::try_from(sick_share) else {
+        return false;
+    };
+    next.consumption.sick_share_millionths = sick_share;
     if next
         .genetics
         .blend(residents, &source.genetics, moved)
@@ -353,14 +396,197 @@ pub fn blend_arrival(
         };
         next.disease_state.plague_introduction_ppm[index] = blended;
     }
+    if !join_body(
+        rules,
+        source,
+        &mut next,
+        join,
+        old_normal,
+        old_strength_baseline,
+    ) {
+        return false;
+    }
     *destination = next;
     true
+}
+
+/// Average the body, the stores and the childhood record of arrivals into the pop's people at home by head count, each
+/// value rounded (CK-538 rule 11). The weight is averaged as a share and set on the receiving pop's normal weight, and
+/// the strength as a gap from the pop's own baseline and set on the receiving pop's baseline, so that a move between
+/// pops of different inheritance makes nobody thin, weak or strong. A pop with nobody at home takes the arrivals'.
+/// The pop's genetics have already been blended; `old_normal` and `old_strength_baseline` are the pop's before.
+fn join_body(
+    rules: &crate::Rules,
+    source: &PopState,
+    destination: &mut PopState,
+    join: &Join,
+    old_normal: i64,
+    old_strength_baseline: i64,
+) -> bool {
+    let Some(home) = join
+        .home
+        .iter()
+        .try_fold(0_u64, |sum, &n| sum.checked_add(n))
+    else {
+        return false;
+    };
+    let Some(arriving) = join
+        .arrivals
+        .iter()
+        .try_fold(0_u64, |sum, &n| sum.checked_add(n))
+    else {
+        return false;
+    };
+    if arriving == 0 {
+        return true;
+    }
+    let adults = |counts: &[u64; 10]| counts[4..].iter().sum::<u64>();
+    let (home_adults, arriving_adults) = (adults(&join.home), adults(&join.arrivals));
+    let Some(source_normal) =
+        crate::body::normal_g(rules, &source.genetics, &source.cell_weights, 4)
+    else {
+        return false;
+    };
+    if old_normal <= 0 || source_normal <= 0 {
+        return false;
+    }
+    let source_strength_baseline =
+        crate::body::genetic_strength_milli(rules, &source.genetics, false);
+    let own_gap = i128::from(destination.cell_weights.strength_units)
+        - i128::from(old_strength_baseline) * i128::from(crate::weight::STRENGTH_UNITS);
+    let incoming_gap = i128::from(source.cell_weights.strength_units)
+        - i128::from(source_strength_baseline) * i128::from(crate::weight::STRENGTH_UNITS);
+    // The stores and the record.
+    if !destination
+        .consumption
+        .nutrients
+        .mix(home, &source.consumption.nutrients, arriving)
+    {
+        return false;
+    }
+    let Some(record) =
+        destination
+            .cell_weights
+            .childhood
+            .blend(home, &source.cell_weights.childhood, arriving)
+    else {
+        return false;
+    };
+    destination.cell_weights.childhood = record;
+    // The weight: the mean of the two shares, set on the receiving pop's normal weight of the day.
+    let Some(new_normal) =
+        crate::body::normal_g(rules, &destination.genetics, &destination.cell_weights, 4)
+    else {
+        return false;
+    };
+    let Some(grams) = crate::body::joined_grams(
+        new_normal,
+        (home, destination.cell_weights.grams, old_normal),
+        (arriving, source.cell_weights.grams, source_normal),
+    ) else {
+        return false;
+    };
+    destination.cell_weights.grams = grams;
+    // The strength: the mean of the two gaps over the adults, disabled and elders, set on the pop's baseline.
+    if arriving_adults > 0 {
+        let people = i128::from(home_adults) + i128::from(arriving_adults);
+        let Some(gap) = crate::food_energy::nearest(
+            own_gap * i128::from(home_adults) + incoming_gap * i128::from(arriving_adults),
+            people,
+        ) else {
+            return false;
+        };
+        let baseline = crate::body::genetic_strength_milli(rules, &destination.genetics, false);
+        let Some(strength) = i128::from(baseline)
+            .checked_mul(i128::from(crate::weight::STRENGTH_UNITS))
+            .and_then(|units| units.checked_add(gap))
+            .and_then(|units| i64::try_from(units).ok())
+        else {
+            return false;
+        };
+        destination.cell_weights.strength_units = strength;
+    } else {
+        // Nobody joins the strength's pool: it keeps its own gap on its own, possibly moved, baseline.
+        let baseline = crate::body::genetic_strength_milli(rules, &destination.genetics, false);
+        destination.cell_weights.strength_units =
+            (i128::from(baseline) * i128::from(crate::weight::STRENGTH_UNITS) + own_gap)
+                .try_into()
+                .unwrap_or(destination.cell_weights.strength_units);
+    }
+    true
+}
+
+/// Settle the body and stores of a pop that one head joins from another pop, with the pop's genetics already blended
+/// (CK-538 rule 11): the head is averaged in by head count among the people at home (`away` are the adults away with a
+/// party, who are not counted), exactly as a group arriving is. Returns the destination's body and stores after the
+/// move, changing nothing, or none if a blend does not fit. `aggregate` counts the people at home by the pop's workers
+/// and dependents, for a pop whose cells are not yet built.
+#[must_use]
+pub(crate) fn settle_head(
+    rules: &crate::Rules,
+    source: &PopState,
+    destination: &PopState,
+    genetics: &crate::PopGenetics,
+    away: [u64; 10],
+    arrival_cell: usize,
+    aggregate: bool,
+) -> Option<(
+    crate::weight::CellWeights,
+    crate::food_energy::NutrientStatus,
+)> {
+    let old_normal =
+        crate::body::normal_g(rules, &destination.genetics, &destination.cell_weights, 4)?;
+    let old_strength_baseline =
+        crate::body::genetic_strength_milli(rules, &destination.genetics, false);
+    let mut next = destination.clone();
+    next.genetics = genetics.clone();
+    let mut home = [0_u64; 10];
+    for stage in [
+        Stage::Infant,
+        Stage::Child,
+        Stage::Adult,
+        Stage::Disabled,
+        Stage::Elder,
+    ] {
+        for sex in [Sex::Man, Sex::Woman] {
+            let cell = DeathPlans::index(sex, stage);
+            home[cell] = destination
+                .cells
+                .cell_count(sex, stage)
+                .saturating_sub(away[cell]);
+        }
+    }
+    if aggregate {
+        // Before the opening's cells are built the aggregate counts are the people at home: workers are adults and
+        // dependents children.
+        home = [0; 10];
+        home[4] = destination.workers;
+        home[2] = destination.dependents;
+    }
+    let mut arrivals = [0_u64; 10];
+    *arrivals.get_mut(arrival_cell)? = 1;
+    let join = Join { home, arrivals };
+    join_body(
+        rules,
+        source,
+        &mut next,
+        &join,
+        old_normal,
+        old_strength_baseline,
+    )
+    .then_some((next.cell_weights, next.consumption.nutrients))
 }
 
 /// Transfer a selected group by cell, then blend pop-wide properties once.
 /// Employment, goods and account transfers are fixed by the calling movement turn.
 /// Returns false without changing either pop if any selected person is unavailable.
-pub fn move_group(source: &mut PopState, destination: &mut PopState, counts: [u64; 10]) -> bool {
+pub fn move_group(
+    rules: &crate::Rules,
+    source: &mut PopState,
+    destination: &mut PopState,
+    counts: [u64; 10],
+    away: [u64; 10],
+) -> bool {
     let Some(moved) = counts.into_iter().try_fold(0_u64, u64::checked_add) else {
         return false;
     };
@@ -393,6 +619,8 @@ pub fn move_group(source: &mut PopState, destination: &mut PopState, counts: [u6
             }
         }
     }
+    // The destination's people at home, before the move.
+    let mut home = [0_u64; 10];
     for stage in [
         Stage::Infant,
         Stage::Child,
@@ -402,30 +630,17 @@ pub fn move_group(source: &mut PopState, destination: &mut PopState, counts: [u6
     ] {
         for sex in [Sex::Man, Sex::Woman] {
             let cell = DeathPlans::index(sex, stage);
-            if counts[cell] == 0 {
-                continue;
-            }
-            let mut weight = destination.cell_weights.cells[cell].clone();
-            if !weight.mix(
-                destination.cells.cell_count(sex, stage),
-                &origin.cell_weights.cells[cell],
-                counts[cell],
-            ) {
-                return false;
-            }
-            to.cell_weights.cells[cell] = weight;
-            let mut nutrients = destination.consumption.nutrients[cell].clone();
-            if !nutrients.mix(
-                destination.cells.cell_count(sex, stage),
-                &origin.consumption.nutrients[cell],
-                counts[cell],
-            ) {
-                return false;
-            }
-            to.consumption.nutrients[cell] = nutrients;
+            home[cell] = destination
+                .cells
+                .cell_count(sex, stage)
+                .saturating_sub(away[cell]);
         }
     }
-    if !blend_arrival(&origin, &mut to, residents, moved) {
+    let join = Join {
+        home,
+        arrivals: counts,
+    };
+    if !blend_arrival(rules, &origin, &mut to, residents, moved, &join) {
         return false;
     }
     *source = from;

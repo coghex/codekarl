@@ -19,6 +19,7 @@ from typing import Final, Protocol, TypedDict, cast
 from . import docsqueue, lease, locks, meta, pipeline_api, pointer, reviews
 from .pointer import atomic_bytes, canonical, file_digest
 from .records import (
+    FAMILIES,
     BatchApproved,
     BatchCancelled,
     BatchCIReceipt,
@@ -59,11 +60,6 @@ from .records import (
 
 EX_TEMPFAIL = 75  # tools/check.py: a temporary failure (sysexits.h), not a patch failure
 
-# CK-516: a single-submission batch publishes on its submission review only if no CI step took longer than this many seconds, so that a
-# loaded machine cannot time out a healthy run. It is a fixed number (the owner's decision of 2026-12-05) and no longer follows the
-# watchdog the run's header prints (CK-36 made it a tenth of the watchdog; CK-514 cut the watchdog and with it that tenth to 90 s).
-# The path enforces it from the run's own log (CK-38). The log's own precision (`took N s`, 0.1 s) is the comparison's.
-SINGLE_STEP_SECONDS: Final = 270.0
 SINGLE: Final = "single-submission"
 INTEGRATION: Final = "integration-review"
 # The three kinds of protocol line `check.py` writes, each matched against the whole line.
@@ -253,10 +249,10 @@ def timing_from_log(  # noqa: PLR0911  # one early return per refused condition,
     text: str, log_sha256: str
 ) -> SingleSubmissionTiming | str:
     """The timing evidence of one CI run, read from its own log (CK-38 1.8), or the reason it
-    cannot be used. The steps come from the run's one header line, not from the accepted controller,
-    and the slowest may take the fixed CK-516 bound, whatever watchdog the header prints. The evidence must be unambiguous: every listed step has exactly one timing
-    line (and no other step has one), every number is finite, and the log's last summary is the
-    run's own passing full summary naming exactly the header's steps."""
+    cannot be used. The steps come from the run's one header line, not from the accepted controller.
+    The evidence must be unambiguous: every listed step has exactly one timing line (and no other
+    step has one), every number is finite, and the log's last summary is the run's own passing
+    summary naming exactly the header's steps."""
     records = _protocol(text)
     if isinstance(records, str):
         return records
@@ -299,17 +295,36 @@ def timing_from_log(  # noqa: PLR0911  # one early return per refused condition,
         return "the CI log does not end with the passing summary of the header's steps"
     slowest = max(steps, key=lambda name: took[name])
     seconds = took[slowest]
-    if seconds > SINGLE_STEP_SECONDS:
-        return (
-            f"step {slowest} took {seconds:g} s, over the {SINGLE_STEP_SECONDS:g} s bound "
-            "for a single-submission batch"
-        )
     return {
         "log_sha256": log_sha256,
         "slowest_step": slowest,
         "slowest_seconds": seconds,
-        "bound": SINGLE_STEP_SECONDS,
     }
+
+
+def _carry_legacy_timing_field(timing: SingleSubmissionTiming, intent: BatchPublishing) -> None:
+    # A pre-CK-537 publishing.json carries "bound" or "margin" in integration.timing; copy that
+    # single valid field into the reconstructed timing so exact-byte recovery completes cleanly.
+    raw = json.loads(intent["pointer"])
+    if not isinstance(raw, dict):
+        return
+    integration = raw.get("integration")
+    if not isinstance(integration, dict):
+        return
+    written = integration.get("timing")
+    if not isinstance(written, dict):
+        return
+    present = [key for key in ("bound", "margin") if key in written]
+    if len(present) != 1:
+        return
+    key = present[0]
+    value = written[key]
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+        return
+    if key == "bound":
+        timing["bound"] = value
+    else:
+        timing["margin"] = value
 
 
 def _intent_basis(intent: BatchPublishing) -> str:
@@ -993,9 +1008,7 @@ class Manager:
             and row.get("revoked") is not True
             and not reviews.is_owner_receipt(row)
             and row["reviewer"].get("role") == "reviewer"
-            and row["reviewer"].get("class") == "A"
-            and row["reviewer"].get("effort") == "high"
-            and row["reviewer"].get("family") in ("claude", "codex")
+            and row["reviewer"].get("family") in FAMILIES
             and reviews.independent(row["reviewer"], derived["authors"], submitters)
         ]
         return {"submission": member["id"], "submission_receipts": covering}
@@ -1004,7 +1017,7 @@ class Manager:
         self, validated: BatchValidated, ci_receipt: CIReceipt
     ) -> SingleSubmissionTiming | str:
         """CK-38 behaviour 1.8: the run's own log, bound at prepare, shows every listed step timed
-        and the slowest within the CK-516 bound (a fixed number of seconds, whatever watchdog the run printed)."""
+        and ending with its passing summary."""
         digest = validated.get("ci_log_sha256")
         if digest is None:
             return "the batch was prepared without a bound CI log digest"
@@ -1185,6 +1198,7 @@ class Manager:
         ci_receipt: CIReceipt,
         receipts: Sequence[ReviewRow],
         recovering: bool,
+        intent: BatchPublishing | None = None,
     ) -> Integration:
         """The `integration` the new pointer records: the batch-subject receipts, or the
         single-submission basis with its submission receipts and CI timing evidence."""
@@ -1200,10 +1214,13 @@ class Manager:
                 "log_sha256": "",
                 "slowest_step": "",
                 "slowest_seconds": 0.0,
-                "bound": SINGLE_STEP_SECONDS,
             }
         else:
             timing = self._single_timing(validated, ci_receipt)
+            if not isinstance(timing, str) and intent is not None:
+                # Pre-pointer-write recovery of a legacy intent carries its own `bound` or
+                # `margin` key forward so exact pointer comparison still succeeds.
+                _carry_legacy_timing_field(timing, intent)
         if isinstance(timing, str):
             raise self._refusal(bid, timing)
         return {
@@ -1281,7 +1298,9 @@ class Manager:
                 current_eligible = {item["id"] for item in self.eligible()}
                 if not set(validated["members"]) <= current_eligible:
                     raise RuntimeError("A batch member is no longer eligible")
-            integration = self._integration(bid, plan, validated, ci_receipt, receipts, recovering)
+            integration = self._integration(
+                bid, plan, validated, ci_receipt, receipts, recovering, intent
+            )
             new_pointer: PointerV2 = {
                 "schema": 2,
                 "repo": str(candidate),

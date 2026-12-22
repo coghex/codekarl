@@ -500,7 +500,12 @@ function Instance:export()
   local name = export.name(answer, answer.export_subject, answer.export_graph)
   local csv = export.table(answer, answer.export_key, function(key) return series_name(self, key) end)
   local result = game.history_export(name, csv)
-  self.export_status = result.ok and ("written: " .. result.filename) or ("could not write: " .. result.reason)
+  if result.ok then
+    local verb = result.unchanged and "already exported: " or "written: "
+    self.export_status = verb .. result.filename
+  else
+    self.export_status = "could not write: " .. result.reason
+  end
   self:build()
 end
 

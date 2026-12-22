@@ -1,0 +1,111 @@
+CK-496 material layer report; values are decoded thousandths.
+Source archives fetched 2026-12-06; GSNI used a generic browser User-Agent.
+Original and extract SHA-256 values are pinned in sources.toml; extract hashes were verified.
+clay island_total_pm=122340710
+fieldstone island_total_pm=135912004
+quality_stone island_total_pm=26078322
+limestone island_total_pm=6373094
+iron_ore island_total_pm=79387327
+unclassified_bedrock codes=7 land_cells=74.079 projected_km2=52.146
+fieldstone cashel_mean=649.333 land_mean=397.206 ratio=1.635
+limestone midland_mean=12.052 wicklow_mean=0.000 ratio=inf
+edit iron_ore (464,234) derived=0 edited=450 evidence=Harper, A.E.T. (1972), The excavation of a rath in Mullaghbane townland, Co. Tyrone, Ulster Journal of Archaeology 35; NISMR TYR042:004.
+edit iron_ore (679,289) derived=0 edited=450 evidence=Collins (1955), Excavations in Lough Faughan crannog, Co. Down, 1951–52, Ulster Journal of Archaeology 18, 45–82; NISMR DOW037:050.
+iron lift=1.73 land_cells=278140 land_hit=92279 deposits=40 deposits_hit=23
+deposit 31 DERRYCOFFEY verdict=deposit cell=(476,499) land=True rules=600 reason=notes place bog ore in the ground at the point
+deposit 63 RUSHIN verdict=deposit cell=(454,576) land=True rules=0 reason=notes place bog ore in the ground at the point
+deposit 344 KNOCKADAV verdict=deposit cell=(178,485) land=True rules=600 reason=notes place bog ore in the ground at the point
+deposit 389 LETTERCAMOS verdict=deposit cell=(142,564) land=False rules=None reason=notes place bog ore in the ground at the point
+deposit 1251 TAWNAGHMORE verdict=deposit cell=(170,326) land=True rules=600 reason=notes place bog ore in the ground at the point
+deposit 1259 AGHAGLASHEEN verdict=deposit cell=(127,301) land=True rules=900 reason=notes place bog ore in the ground at the point
+deposit 1260 TOORGLASS verdict=deposit cell=(127,313) land=True rules=900 reason=notes place bog ore in the ground at the point
+deposit 1266 ATTICLOGHY verdict=deposit cell=(209,304) land=True rules=900 reason=notes place bog ore in the ground at the point
+deposit 1279 MULLENMORE NORTH verdict=excluded cell=(211,337) land=True rules=900 reason=ore heap at old furnaces; 'no staining here'
+deposit 1280 GORTNAHURRA L. verdict=deposit cell=(197,322) land=True rules=600 reason=notes place bog ore in the ground at the point
+deposit 1456 BEALKELLY verdict=excluded cell=(317,605) land=True rules=0 reason=rock-ore working: haematite in iron-mine spoil, mixed with bog ore brought for smelting
+deposit 1458 KILDAVIN verdict=deposit cell=(303,593) land=True rules=0 reason=notes place bog ore in the ground at the point
+deposit 1470 CORRACLOONBEG verdict=deposit cell=(302,593) land=True rules=0 reason=notes place bog ore in the ground at the point
+deposit 1584 GLENO/GLENO KNO' verdict=deposit cell=(341,650) land=True rules=900 reason=notes place bog ore in the ground at the point
+deposit 1704 DERRYGREENAGH verdict=deposit cell=(481,494) land=True rules=600 reason=notes place bog ore in the ground at the point
+deposit 1970 INCHADRINAGH verdict=deposit cell=(332,624) land=True rules=450 reason=notes place bog ore in the ground at the point
+deposit 1973 DRUM verdict=deposit cell=(384,664) land=True rules=0 reason=notes place bog ore in the ground at the point
+deposit 2037 CARRICKASLANE verdict=deposit cell=(549,321) land=True rules=0 reason=notes place bog ore in the ground at the point
+deposit 2041 TULLYCAGHNY verdict=deposit cell=(558,320) land=True rules=0 reason=notes place bog ore in the ground at the point
+deposit 2051 CORDUFF verdict=deposit cell=(541,353) land=True rules=0 reason=notes place bog ore in the ground at the point
+deposit 2056 DRUMHAWAN verdict=deposit cell=(539,335) land=True rules=0 reason=notes place bog ore in the ground at the point
+deposit 2193 ANNAGHVAAN verdict=deposit cell=(168,509) land=True rules=900 reason=notes place bog ore in the ground at the point
+deposit 2239 CORNARONA verdict=deposit cell=(193,526) land=True rules=900 reason=notes place bog ore in the ground at the point
+deposit 2439 BELLAGELLY STH verdict=deposit cell=(157,302) land=True rules=600 reason=notes place bog ore in the ground at the point
+deposit 2511 DERRYBRIENEAST verdict=deposit cell=(306,567) land=True rules=450 reason=notes place bog ore in the ground at the point
+deposit 2545 KILKREEVANTY verdict=deposit cell=(263,452) land=True rules=0 reason=notes place bog ore in the ground at the point
+deposit 2572 INISHNEE verdict=deposit cell=(133,492) land=True rules=900 reason=notes place bog ore in the ground at the point
+deposit 2581 CARRICKLEITRIM verdict=deposit cell=(360,289) land=True rules=900 reason=notes place bog ore in the ground at the point
+deposit 2599 CORCHUILL LOWER verdict=deposit cell=(368,316) land=True rules=450 reason=notes place bog ore in the ground at the point
+deposit 2600 KILNAGARNS LOWER verdict=deposit cell=(371,316) land=True rules=450 reason=notes place bog ore in the ground at the point
+deposit 2623 CARROWNALECK verdict=deposit cell=(283,327) land=True rules=600 reason=notes place bog ore in the ground at the point
+deposit 2624 CARROWNACREEVY verdict=deposit cell=(287,325) land=True rules=900 reason=notes place bog ore in the ground at the point
+deposit 2772 CURRAGH GLEBE verdict=deposit cell=(501,390) land=True rules=0 reason=notes place bog ore in the ground at the point
+deposit 3472 AGHOWLE UPPER verdict=deposit cell=(570,633) land=True rules=900 reason=notes place bog ore in the ground at the point
+deposit 3499 ROLLAHONEY verdict=deposit cell=(623,623) land=True rules=0 reason=notes place bog ore in the ground at the point
+deposit 3545 DRUMSLIG verdict=deposit cell=(424,791) land=True rules=0 reason=notes place bog ore in the ground at the point
+deposit 3705 KILMALLOCK verdict=deposit cell=(585,705) land=True rules=0 reason=notes place bog ore in the ground at the point
+deposit 3936 KNOCKTAGGART verdict=deposit cell=(498,366) land=True rules=0 reason=notes place bog ore in the ground at the point
+deposit 3954 FURNACELAND verdict=excluded cell=(423,314) land=True rules=0 reason=furnace fed with ore from elsewhere (Cuilcagh Mountains); bog ore only 'possibly'
+deposit 4134 AGHACUNNA verdict=deposit cell=(238,825) land=True rules=0 reason=notes place bog ore in the ground at the point
+deposit 4582 CORRATANTY verdict=deposit cell=(551,324) land=True rules=0 reason=notes place bog ore in the ground at the point
+deposit 4587 TULLYCARRAGH verdict=deposit cell=(544,332) land=True rules=0 reason=notes place bog ore in the ground at the point
+deposit 5291 DERRYREEL verdict=deposit cell=(382,96) land=True rules=900 reason=notes place bog ore in the ground at the point
+deposit 5481 GLENOSHEEN verdict=deposit cell=(316,730) land=True rules=900 reason=notes place bog ore in the ground at the point
+iron site=Adamstown 1 cell=(488,747) reach_2500=False reach_3500=False reach_5000=False mean_2500=0.000
+iron site=Ballycasey More (Part 1) cell=(271,642) reach_2500=True reach_3500=True reach_5000=True mean_2500=416.464
+iron site=Ballydavis 2 cell=(485,569) reach_2500=True reach_3500=True reach_5000=True mean_2500=39.043
+iron site=Ballydavis 3 cell=(485,569) reach_2500=True reach_3500=True reach_5000=True mean_2500=39.043
+iron site=Ballyhenry cell=(655,198) reach_2500=True reach_3500=True reach_5000=True mean_2500=10.090
+iron site=Ballykilmore 6 cell=(468,495) reach_2500=True reach_3500=True reach_5000=True mean_2500=275.464
+iron site=Caherweelder 7 cell=(275,537) reach_2500=False reach_3500=True reach_5000=True mean_2500=0.000
+iron site=Carrickmines Great cell=(628,525) reach_2500=True reach_3500=True reach_5000=True mean_2500=108.493
+iron site=Carrigoran cell=(265,634) reach_2500=True reach_3500=True reach_5000=True mean_2500=338.319
+iron site=Cherryville Site 12 cell=(522,546) reach_2500=True reach_3500=True reach_5000=True mean_2500=184.362
+iron site=Cloncollog 2 cell=(456,523) reach_2500=True reach_3500=True reach_5000=True mean_2500=203.913
+iron site=Clonmacnoise Water Treatment cell=(387,508) reach_2500=True reach_3500=True reach_5000=True mean_2500=590.145
+iron site=Coonagh West cell=(293,654) reach_2500=True reach_3500=True reach_5000=True mean_2500=735.290
+iron site=Cuffsborough 4 cell=(452,603) reach_2500=True reach_3500=True reach_5000=True mean_2500=39.043
+iron site=Derrinsallagh 4 cell=(434,597) reach_2500=True reach_3500=True reach_5000=True mean_2500=52.058
+iron site=Derrinsallagh 5 cell=(435,597) reach_2500=True reach_3500=True reach_5000=True mean_2500=26.029
+iron site=Dollas Lower cell=(284,689) reach_2500=False reach_3500=False reach_5000=True mean_2500=0.000
+iron site=Dun Emer cell=(626,464) reach_2500=True reach_3500=True reach_5000=True mean_2500=155.210
+iron site=Garryduff 1 cell=(370,792) reach_2500=False reach_3500=False reach_5000=False mean_2500=0.000
+iron site=Grange 2 cell=(546,430) reach_2500=False reach_3500=True reach_5000=True mean_2500=0.000
+iron site=Hardwood 3 cell=(506,481) reach_2500=True reach_3500=True reach_5000=True mean_2500=347.407
+iron site=Johnstown 3 cell=(539,490) reach_2500=True reach_3500=True reach_5000=True mean_2500=6.478
+iron site=Kilrussane cell=(336,803) reach_2500=False reach_3500=False reach_5000=False mean_2500=0.000
+iron site=Knockbrack cell=(205,725) reach_2500=True reach_3500=True reach_5000=True mean_2500=239.696
+iron site=Knockcommane cell=(361,734) reach_2500=False reach_3500=False reach_5000=True mean_2500=0.000
+iron site=Leap 1 cell=(452,604) reach_2500=True reach_3500=True reach_5000=True mean_2500=39.043
+iron site=Lislackagh cell=(255,374) reach_2500=True reach_3500=True reach_5000=True mean_2500=44.346
+iron site=Mackney cell=(352,510) reach_2500=True reach_3500=True reach_5000=True mean_2500=169.188
+iron site=Monganstown cell=(500,481) reach_2500=True reach_3500=True reach_5000=True mean_2500=391.802
+iron site=Moyally 2 cell=(426,494) reach_2500=True reach_3500=True reach_5000=True mean_2500=143.159
+iron site=Newrath cell=(500,738) reach_2500=False reach_3500=False reach_5000=True mean_2500=0.000
+iron site=Newtown 1 cell=(475,468) reach_2500=True reach_3500=True reach_5000=True mean_2500=121.951
+iron site=Oldcourt cell=(210,899) reach_2500=True reach_3500=True reach_5000=True mean_2500=143.159
+iron site=Rossan 6 cell=(505,481) reach_2500=True reach_3500=True reach_5000=True mean_2500=391.753
+iron site=Tonybaun cell=(232,345) reach_2500=True reach_3500=True reach_5000=True mean_2500=332.691
+iron site=Trantstown cell=(336,802) reach_2500=False reach_3500=False reach_5000=False mean_2500=0.000
+iron site=Tullyallen 6 cell=(596,419) reach_2500=True reach_3500=True reach_5000=True mean_2500=33.111
+iron site=Waterunder cell=(598,418) reach_2500=True reach_3500=True reach_5000=True mean_2500=38.630
+iron site=Cush cell=(326,715) reach_2500=False reach_3500=True reach_5000=True mean_2500=0.000
+iron named=Cush before=0 byte=0 after=0 byte=0
+iron site=Mullaghbane cell=(464,234) reach_2500=False reach_3500=True reach_5000=True mean_2500=0.000
+iron named=Mullaghbane before=0 byte=0 after=447 byte=114
+iron site=Ballyvourney cell=(230,811) reach_2500=False reach_3500=True reach_5000=True mean_2500=0.000
+iron named=Ballyvourney before=0 byte=0 after=0 byte=0
+iron site=Lough Faughan cell=(679,289) reach_2500=True reach_3500=True reach_5000=True mean_2500=30.270
+iron named=Lough Faughan before=898 byte=229 after=898 byte=229
+iron site=Clonfad cell=(466,488) reach_2500=True reach_3500=True reach_5000=True mean_2500=247.275
+iron named=Clonfad before=898 byte=229 after=898 byte=229
+iron reach_2500 republic_sites=28/37 republic_land=220437/278140
+iron reach_3500 republic_sites=30/37 republic_land=239498/278140
+iron reach_5000 republic_sites=33/37 republic_land=255716/278140
+iron mean_2500 sites=152.575 republic_land=236.926
+checks cashel=PASS limestone=PASS iron=PASS

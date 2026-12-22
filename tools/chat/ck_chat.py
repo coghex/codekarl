@@ -22,7 +22,12 @@ sys.path.append(str(Path.home() / ".codex/skills/chat/scripts"))
 import chatlib  # noqa: E402  # sys.path is set up above
 import codekarl_chat  # noqa: E402  # sys.path is set up above
 import identities  # noqa: E402  # sys.path is set up above
-from codekarl_chat import EffectRow, Inbox  # noqa: E402  # sys.path is set up above
+from codekarl_chat import (  # noqa: E402  # sys.path is set up above
+    EffectRow,
+    Inbox,
+    ProjectSettings,
+)
+from reconcile import Reconciliation  # noqa: E402  # sys.path is set up above
 
 Agent = dict[str, object]  # a registry record (identities.read_registry()["agents"][name])
 
@@ -468,6 +473,23 @@ def pchat(arguments: Sequence[str]) -> int:
     return code
 
 
+def reconciliation_command(
+    state: Inbox, policy: ProjectSettings, name: str, args: argparse.Namespace
+) -> int:
+    if name != policy["manager"]:
+        raise ValueError("Only the bound Codekarl manager may reconcile the manager inbox")
+    view = Reconciliation(state, policy)
+    result: object
+    if args.advance is not None:
+        result = view.advance(args.advance)
+    elif args.migrate:
+        result = view.migrate()
+    else:
+        result = view.page(args.continue_from)
+    print(json.dumps(result))
+    return 0
+
+
 def run() -> int:  # noqa: PLR0911,PLR0912,PLR0915  # PLR0911: one exit code per command outcome; PLR0912: linear workflow kept whole so failure ordering stays visible; PLR0915: linear workflow kept whole so failure ordering stays visible
     parser = argparse.ArgumentParser(prog="ck-chat", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -475,6 +497,11 @@ def run() -> int:  # noqa: PLR0911,PLR0912,PLR0915  # PLR0911: one exit code per
     inbox.add_argument("--all", action="store_true", help="show every Codekarl recipient")
     inbox.add_argument("--history", action="store_true")
     sub.add_parser("status")
+    reconcile = sub.add_parser("reconcile", help="page through the manager's pending work")
+    operation = reconcile.add_mutually_exclusive_group()
+    operation.add_argument("--continue", dest="continue_from", metavar="TOKEN")
+    operation.add_argument("--advance", metavar="TOKEN")
+    operation.add_argument("--migrate", action="store_true")
     claim = sub.add_parser("claim")
     claim.add_argument("message")
     effects = sub.add_parser(
@@ -507,7 +534,8 @@ def run() -> int:  # noqa: PLR0911,PLR0912,PLR0915  # PLR0911: one exit code per
         else parser.parse_args()
     )
     cfg = chatlib.load_config()
-    if not codekarl_chat.settings(cfg):
+    policy = codekarl_chat.settings_of(cfg)
+    if policy is None:
         raise ValueError("Codekarl chat is not configured; run the accepted chat installer")
     if args.command == "delivery":
         if args.action == "status":
@@ -562,6 +590,8 @@ def run() -> int:  # noqa: PLR0911,PLR0912,PLR0915  # PLR0911: one exit code per
     if args.command == "inbox":
         print(json.dumps(state.rows(name, args.history), indent=2))
         return 0
+    if args.command == "reconcile":
+        return reconciliation_command(state, policy, name, args)
     if args.command == "effects":
         return effects_command(state, name, args.message, args.retry)
     if args.command == "claim":

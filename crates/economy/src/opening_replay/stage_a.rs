@@ -1,0 +1,250 @@
+//! The whole-world Stage A transaction and its checkpoint.
+
+use std::collections::BTreeSet;
+
+use rayon::prelude::*;
+
+use super::{
+    DataError, Date, LandCounts, OPENING_STOCKS_RULE_VERSION, PlaceLedger, PlaceState, Rules,
+    StageAHandoff, StageAPlace, add, compute_protection, error, recipes, replay_place_inner,
+    stock_rows,
+};
+use crate::{EconomyState, expedition::species_of, spoilage::Ages};
+
+/// One place's structural replay inputs, in scenario place order.
+#[derive(Clone, Debug)]
+pub struct StageAInput<'a> {
+    /// The place these inputs belong to.
+    pub place_id: &'a str,
+    /// Land used by the place's historical production.
+    pub land: &'a LandCounts,
+}
+
+/// Replay the preceding year for all places and commit Stage A only when all
+/// places and their final ledgers have passed validation. The inputs must name
+/// exactly the places in the state's order. Uses the current Rayon pool.
+///
+/// # Errors
+/// Rejects dirty structural holdings, mismatched inputs,
+/// replay or checkpoint validation failures, or an unbalanced ledger.
+pub fn replay_world(
+    rules: &Rules,
+    state: &mut EconomyState,
+    start: Date,
+    inputs: &[StageAInput<'_>],
+) -> Result<(StageAHandoff, Vec<PlaceLedger>), DataError> {
+    if inputs.len() != state.places.len() {
+        return Err(error("Stage A inputs do not match the places"));
+    }
+    let mut ids = BTreeSet::new();
+    for (place, input) in state.places.iter().zip(inputs) {
+        if input.place_id != place.id || !ids.insert(input.place_id) {
+            return Err(error("Stage A inputs do not match place order"));
+        }
+        validate_structural_place(rules, place)?;
+    }
+    crate::validate_food_state(rules, state)?;
+    crate::validate_fuel_state(rules, state)?;
+    let mut next = state.clone();
+    // Collect even the errors in indexed order so the same place reports first
+    // regardless of completion order. No worker owns a piece of the live state.
+    let results: Vec<_> = next
+        .places
+        .par_iter_mut()
+        .zip(inputs.par_iter())
+        .map(|(place, input)| finish_place(rules, place, input, start))
+        .collect();
+    let (places, ledgers) = results
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .unzip();
+    crate::validate_food_state(rules, &next)?;
+    crate::validate_fuel_state(rules, &next)?;
+    state.places = next.places;
+    Ok((
+        StageAHandoff {
+            rule_version: OPENING_STOCKS_RULE_VERSION,
+            places,
+        },
+        ledgers,
+    ))
+}
+
+fn clean_stock(rules: &Rules, stock: &[u64], ages: &Ages) -> bool {
+    stock.len() == rules.goods.len()
+        && ages.valid_for(stock)
+        && stock
+            .iter()
+            .enumerate()
+            .all(|(g, &units)| species_of(rules, g).is_some() || units == 0)
+}
+
+fn validate_structural_place(rules: &Rules, place: &PlaceState) -> Result<(), DataError> {
+    validate_holdings(rules, place)?;
+    let zero_counters = crate::MonthlyCounters::for_goods(rules.goods.len());
+    let clean_counters = |current: &crate::MonthlyCounters| {
+        *current == crate::MonthlyCounters::default() || *current == zero_counters
+    };
+    if !clean_counters(&place.counters.current) {
+        return Err(error("Stage A needs clean place counters"));
+    }
+    for pop in &place.pops {
+        if !clean_stock(rules, &pop.stock, &pop.consumption.stock_spoilage)
+            || pop.consumption.hearth_milli != 0
+            || pop.clothing_state.balance_tenths != 0
+            || !clean_counters(&pop.counters.current)
+            || pop
+                .consumption
+                .ticking_carries
+                .iter()
+                .any(|&carry| carry != 0)
+            || pop.consumption.food_out_history != crate::food_energy::FoodHistory::default()
+        {
+            return Err(error("Stage A needs clean structural pop holdings"));
+        }
+    }
+    for building in &place.buildings {
+        let recipe = &building.recipe_state;
+        if !clean_stock(rules, &building.stock, &recipe.stock_spoilage)
+            || !building.monthly_make.is_empty()
+            || building.last_made.iter().any(|&units| units != 0)
+            || building.current_made.iter().any(|&units| units != 0)
+            || !building.wage_arrears.is_empty()
+            || !building.wage_current.is_empty()
+        {
+            return Err(error("Stage A needs clean structural building holdings"));
+        }
+        if let Some(accounts) = &building.storehouse_accounts {
+            if !clean_stock(rules, &accounts.communal, &recipe.communal_spoilage) {
+                return Err(error("Stage A needs a clean communal account"));
+            }
+            for (index, stock) in accounts.pops.iter().enumerate() {
+                let key = u32::try_from(index).map_err(|_| error("pop index exceeds u32"))?;
+                let empty = Ages::default();
+                let ages = recipe.account_spoilage.get(&key).unwrap_or(&empty);
+                if !clean_stock(rules, stock, ages) {
+                    return Err(error("Stage A needs clean personal accounts"));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn validate_holdings(rules: &Rules, place: &PlaceState) -> Result<(), DataError> {
+    for pop in &place.pops {
+        if pop.stock.len() != rules.goods.len()
+            || !pop.consumption.stock_spoilage.valid_for(&pop.stock)
+            || pop.consumption.pantry_kcal.iter().any(|&kcal| kcal != 0)
+            || !pop.consumption.pantry_spoilage.is_empty()
+            || pop.clothing_state.condition_pm > 1000
+        {
+            return Err(error("Stage A: invalid saved pop holding"));
+        }
+    }
+    for building in &place.buildings {
+        let definition = rules
+            .buildings
+            .iter()
+            .find(|def| def.id == building.kind)
+            .ok_or_else(|| error("Stage A: unknown building"))?;
+        let recipe = &building.recipe_state;
+        if building.stock.len() != rules.goods.len()
+            || !recipe.pantry_milli.is_empty()
+            || !recipe.pantry_fractions.is_empty()
+            || !recipe.pantry_spoilage.is_empty()
+        {
+            return Err(error("Stage A: invalid saved building holding"));
+        }
+        if let Some(accounts) = &building.storehouse_accounts
+            && (accounts.pops.len() != place.pops.len()
+                || crate::storehouse_physical_stock_checked(rules, accounts)? != building.stock)
+        {
+            return Err(error("Stage A: storehouse stock disagrees with accounts"));
+        }
+        crate::check_recipe_state(rules, definition, building, &place.id)
+            .map_err(|problem| error(&problem))?;
+    }
+    Ok(())
+}
+
+fn finish_place(
+    rules: &Rules,
+    place: &mut PlaceState,
+    input: &StageAInput<'_>,
+    start: Date,
+) -> Result<(StageAPlace, PlaceLedger), DataError> {
+    let end = replay_place_inner(rules, place, input.land, start)?;
+    let mut ledger = end.ledger;
+    persist_balances(rules, place, &end.households)?;
+    validate_holdings(rules, place)?;
+    ledger.finish_checkpoint(rules, place)?;
+    let household = recipes::household_need(rules, place, end.degree_hours, |index| {
+        let pop = &place.pops[index];
+        (
+            u128::from(pop.consumption.hearth_milli),
+            u128::from(pop.clothing_state.balance_tenths),
+        )
+    })?;
+    let export_surplus = export_surplus(rules, place, &ledger, end.date, &household)?;
+    Ok((
+        StageAPlace {
+            place_id: place.id.clone(),
+            gross_produced: ledger.gross_produced.clone(),
+            export_surplus,
+        },
+        ledger,
+    ))
+}
+
+pub(super) fn persist_balances(
+    rules: &Rules,
+    place: &mut PlaceState,
+    history: &super::Households,
+) -> Result<(), DataError> {
+    let max_heat = rules
+        .goods
+        .iter()
+        .map(|good| good.category_supplied("fuel", 1))
+        .max()
+        .unwrap_or(0);
+    let max_wear = rules
+        .goods
+        .iter()
+        .map(|good| u128::from(good.clothing_person_days) * 10)
+        .max()
+        .unwrap_or(0);
+    for (pop, history) in place.pops.iter_mut().zip(&history.pops) {
+        if (history.hearth != 0 && history.hearth >= max_heat)
+            || (history.clothing != 0 && history.clothing >= max_wear)
+        {
+            return Err(error("Stage A residual exceeds one opened unit"));
+        }
+        pop.consumption.hearth_milli =
+            u64::try_from(history.hearth).map_err(|_| error("hearth overflow"))?;
+        pop.clothing_state.balance_tenths =
+            u64::try_from(history.clothing).map_err(|_| error("clothing overflow"))?;
+    }
+    Ok(())
+}
+
+pub(super) fn export_surplus(
+    rules: &Rules,
+    place: &PlaceState,
+    ledger: &PlaceLedger,
+    date: Date,
+    household: &super::Household,
+) -> Result<Vec<u64>, DataError> {
+    let stock = stock_rows(place)?;
+    let protection = compute_protection(rules, place, &stock, date.year, Some(household))?;
+    let mut surplus = vec![0; rules.goods.len()];
+    for row in protection.free.values() {
+        for (g, &units) in row.iter().enumerate() {
+            if ledger.gross_produced[g] > 0 {
+                add(&mut surplus[g], units)?;
+            }
+        }
+    }
+    Ok(surplus)
+}

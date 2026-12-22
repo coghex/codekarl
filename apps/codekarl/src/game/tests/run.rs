@@ -23,6 +23,7 @@ fn shared() -> Shared {
 
 fn options(config: &Path, headless: bool, load: Option<&Path>, seed: Option<u64>) -> RunOptions {
     RunOptions {
+        export_ore_claims: None,
         config: Some(config.to_path_buf()),
         headless,
         backend: None,
@@ -227,6 +228,60 @@ fn a_new_game_saved_from_the_command_line_loads_headless_as_the_game_it_was() {
         no_window,
     );
     assert_eq!(status.code, 0);
+}
+
+#[test]
+fn ore_export_loads_without_advancing_or_overwriting_the_save() {
+    fn files(dir: &Path, exclude: &Path, result: &mut Vec<(std::path::PathBuf, Vec<u8>)>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                files(&path, exclude, result);
+            } else if path != exclude {
+                result.push((path.clone(), fs::read(path).unwrap()));
+            }
+        }
+    }
+    let (dir, game) = fixture();
+    let map = dir.0.join("assets/map/fixture");
+    fs::copy(map.join("fertility.png"), map.join("ore.png")).unwrap();
+    let manifest = map.join("map.toml");
+    let mut contents = fs::read_to_string(&manifest).unwrap();
+    contents.push_str("material_iron_ore = \"ore.png\"\n");
+    fs::write(manifest, contents).unwrap();
+    let (save, _) = write_save(&game, 24, 7);
+    let before = fs::read(&save).unwrap();
+    let config = configuration(&dir, false);
+    let out = dir.0.join("ore.png");
+    let mut before_files = Vec::new();
+    files(&dir.0, &out, &mut before_files);
+    before_files.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut run = options(&config, true, Some(&save), None);
+    run.export_ore_claims = Some(out.clone());
+    let status = execute_with(&run, shared(), &[], no_window);
+    assert_eq!(status.code, 0);
+    assert_eq!(fs::read(&save).unwrap(), before);
+    let mut after_files = Vec::new();
+    files(&dir.0, &out, &mut after_files);
+    after_files.sort_by(|a, b| a.0.cmp(&b.0));
+    let changed: Vec<_> = after_files
+        .iter()
+        .filter(|entry| !before_files.contains(entry))
+        .map(|entry| entry.0.clone())
+        .collect();
+    let removed: Vec<_> = before_files
+        .iter()
+        .filter(|entry| !after_files.contains(entry))
+        .map(|entry| entry.0.clone())
+        .collect();
+    assert!(
+        changed.is_empty() && removed.is_empty(),
+        "export changed {changed:?}; removed {removed:?}"
+    );
+    let reader = png::Decoder::new(std::io::BufReader::new(fs::File::open(out).unwrap()))
+        .read_info()
+        .unwrap();
+    assert_eq!((reader.info().width, reader.info().height), (4, 4));
 }
 
 #[test]

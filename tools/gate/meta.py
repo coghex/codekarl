@@ -247,9 +247,9 @@ def _issue_id(value: str) -> str:
     return value
 
 
-def _authors(declared: str | None = None) -> list[Author]:
+def _authors(declared: str | None = None, default_role: str = "manager") -> list[Author]:
     session = sessions.resolve()
-    role = sessions.effective_role(session, declared)
+    role = sessions.effective_role(session, declared, default=default_role)
     if not is_agent(session):
         return [{"identity": "human", "family": "human", "role": "owner"}]
     if role is None:

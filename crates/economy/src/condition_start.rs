@@ -108,7 +108,7 @@ pub fn heavy_work_at_home(
         for (job, counts) in &employment.sex_jobs {
             for sex in [Sex::Man, Sex::Woman] {
                 let (rate, _) = rules.causes.work_rate(definition, &levels, job, sex)?;
-                if rate < num_rational::BigRational::from_integer(1000.into()) {
+                if rate < ck_sim::exact_ratio::ExactRatio::from(1000) {
                     continue;
                 }
                 let people = if sex == Sex::Man {
@@ -146,8 +146,8 @@ pub fn apply_genetic_onsets(
     place: &mut crate::PlaceState,
 ) -> Result<(), crate::DataError> {
     use crate::population::{Sex, Stage};
+    use ck_sim::exact_ratio::ExactRatio;
     use num_bigint::BigInt;
-    use num_rational::BigRational;
     let fail = || {
         crate::missing_data(
             "genetic.onset".into(),
@@ -179,7 +179,7 @@ pub fn apply_genetic_onsets(
                 let rate =
                     rules.diseases.haemochromatosis_onset_ppm_year[usize::from(sex == Sex::Woman)];
                 let expected =
-                    BigRational::new(BigInt::from(copies) * rate, BigInt::from(365_000_000_u64));
+                    ExactRatio::new(BigInt::from(copies) * rate, BigInt::from(365_000_000_u64));
                 next.onset(cell, "haemochromatosis", 1, 2, &expected)
                     .ok_or_else(fail)?;
             }
@@ -243,6 +243,10 @@ pub fn apply_environmental_onsets(
                     heavy.women
                 };
                 for row in &rules.diseases.environmental {
+                    // The diet diseases (CK-459 §4) have their own daily step at noon.
+                    if crate::diet_rows::is_diet_exposure(&row.exposure) {
+                        continue;
+                    }
                     let Ok(index) = original
                         .ids()
                         .binary_search_by(|id| id.as_str().cmp(&row.id))
@@ -280,8 +284,8 @@ pub fn apply_food_onsets(
     rules: &crate::Rules,
     place: &mut crate::PlaceState,
 ) -> Result<(), crate::DataError> {
+    use ck_sim::exact_ratio::ExactRatio;
     use num_bigint::BigInt;
-    use num_rational::BigRational;
     let fail = || {
         crate::missing_data(
             "scurvy.onset".into(),
@@ -310,7 +314,7 @@ pub fn apply_food_onsets(
             if row.len() != 2 {
                 return Err(fail());
             }
-            let status = &pop.consumption.nutrients[cell].values[0];
+            let status = pop.consumption.nutrients.millionths(0);
             let rate =
                 crate::food_energy::scurvy_onset(&rules.food_energy, status).ok_or_else(fail)?;
             let onset = crate::food_energy::saved_millionths(
@@ -318,10 +322,8 @@ pub fn apply_food_onsets(
             )
             .ok_or_else(fail)?;
             next.onset(cell, "scurvy", 0, 1, &onset).ok_or_else(fail)?;
-            if status
-                > &BigRational::from_integer(rules.food_energy.scurvy_recovery_threshold_pm.into())
-            {
-                let recover = BigRational::new(
+            if status > i64::from(rules.food_energy.scurvy_recovery_threshold_pm) * 1000 {
+                let recover = ExactRatio::new(
                     (u128::from(row[1]) * u128::from(rules.food_energy.scurvy_recovery_pm_month))
                         .into(),
                     30_000.into(),
@@ -335,10 +337,8 @@ pub fn apply_food_onsets(
             .binary_search_by(|id| id.as_str().cmp("rickets"))
         {
             for cell in 0..4 {
-                let status = &pop.consumption.nutrients[cell].values[4];
-                if status
-                    >= &BigRational::from_integer(rules.food_energy.rickets_threshold_pm.into())
-                {
+                let status = pop.consumption.nutrients.millionths(4);
+                if status >= i64::from(rules.food_energy.rickets_threshold_pm) * 1000 {
                     continue;
                 }
                 let row = original
@@ -348,7 +348,7 @@ pub fn apply_food_onsets(
                 if row.len() != 2 {
                     return Err(fail());
                 }
-                let expected = BigRational::new(
+                let expected = ExactRatio::new(
                     (u128::from(row[0]) * u128::from(rules.food_energy.rickets_onset_pm_month))
                         .into(),
                     30_000.into(),
@@ -383,17 +383,17 @@ pub fn environmental_onset(
     open_hearth: bool,
     heavy_workers: u64,
     home_adults: u64,
-) -> Option<num_rational::BigRational> {
+) -> Option<ck_sim::exact_ratio::ExactRatio> {
     use crate::population::{Sex, Stage};
+    use ck_sim::exact_ratio::ExactRatio;
     use num_bigint::BigInt;
-    use num_rational::BigRational;
     let stage_index = match stage {
         Stage::Infant => 0,
         Stage::Child => 1,
         Stage::Adult | Stage::Disabled => 2,
         Stage::Elder => 3,
     };
-    let mut amount = BigRational::new(
+    let mut amount = ExactRatio::new(
         BigInt::from(healthy) * row.onset_ppm_year[stage_index],
         BigInt::from(365_000_000_u64),
     );
@@ -401,15 +401,15 @@ pub fn environmental_onset(
     match row.exposure.as_str() {
         "hearth_cancer" => {
             if !open_hearth {
-                return Some(BigRational::from_integer(0.into()));
+                return Some(ExactRatio::ZERO);
             }
             if indoor {
-                amount *= BigRational::new(6.into(), 5.into());
+                amount *= ExactRatio::from_signed(6, 5);
             }
         }
         "hearth_smoke" => {
             if !open_hearth {
-                return Some(BigRational::from_integer(0.into()));
+                return Some(ExactRatio::ZERO);
             }
             if indoor {
                 amount *= BigInt::from(2);
@@ -421,14 +421,14 @@ pub fn environmental_onset(
                     return None;
                 }
                 if home_adults > 0 {
-                    amount *= BigRational::new(
+                    amount *= ExactRatio::new(
                         BigInt::from(home_adults) + heavy_workers,
                         home_adults.into(),
                     );
                 }
             }
             if stage == Stage::Elder && sex == Sex::Woman {
-                amount *= BigRational::new(3.into(), 2.into());
+                amount *= ExactRatio::from_signed(3, 2);
             }
         }
         _ => return None,
@@ -455,8 +455,7 @@ mod tests {
             )
             .unwrap(),
         );
-        place.pops[0].consumption.nutrients[1].values[4] =
-            num_rational::BigRational::from_integer(399.into());
+        place.pops[0].consumption.nutrients.units[4] = 399_000;
         apply_food_onsets(&rules, &mut place).unwrap();
         let rows = place.pops[0]
             .condition_states
@@ -481,8 +480,7 @@ mod tests {
         cells[0] = crate::population::Memberships::new(30, vec![vec![30, 0]]).unwrap();
         place.pops[0].condition_states =
             Some(crate::conditions::ConditionStates::new(vec!["scurvy".into()], cells).unwrap());
-        place.pops[0].consumption.nutrients[0].values[0] =
-            num_rational::BigRational::from_integer(0.into());
+        place.pops[0].consumption.nutrients.units[0] = 0;
         apply_food_onsets(&rules, &mut place).unwrap();
         assert_eq!(
             place.pops[0]
@@ -506,8 +504,7 @@ mod tests {
         place.pops[0].condition_states = Some(
             crate::conditions::ConditionStates::decode(&mut ck_sim::Reader::new(&bytes)).unwrap(),
         );
-        place.pops[0].consumption.nutrients[0].values[0] =
-            num_rational::BigRational::from_integer(1000.into());
+        place.pops[0].consumption.nutrients.units[0] = 1_000_000;
         for _ in 0..120 {
             apply_food_onsets(&rules, &mut place).unwrap();
         }
@@ -537,8 +534,7 @@ mod tests {
             place.pops[0].condition_states = Some(
                 crate::conditions::ConditionStates::new(vec!["scurvy".into()], cells).unwrap(),
             );
-            place.pops[0].consumption.nutrients[0].values[0] =
-                num_rational::BigRational::new(status.into(), 1000.into());
+            place.pops[0].consumption.nutrients.units[0] = u32::try_from(status).unwrap();
             apply_food_onsets(&rules, &mut place).unwrap();
             assert_eq!(
                 place.pops[0]
@@ -558,13 +554,13 @@ mod tests {
     #[test]
     fn environmental_onset_uses_exact_sex_age_hearth_and_work_factors() {
         use crate::population::{Sex, Stage};
-        use num_rational::BigRational;
+        use ck_sim::exact_ratio::ExactRatio;
         let data = crate::disease_data::Diseases::parse(include_str!(
             "../../../assets/game/diseases.toml"
         ))
         .unwrap();
         let row = |id| data.environmental.iter().find(|row| row.id == id).unwrap();
-        let q = |n: i64, d: i64| BigRational::new(n.into(), d.into());
+        let q = |n: i64, d: i64| ExactRatio::from_signed(i128::from(n), i128::from(d));
         assert_eq!(
             environmental_onset(row("cancer"), Stage::Child, Sex::Man, 365_000, true, 0, 0),
             Some(q(9, 50))

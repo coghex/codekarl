@@ -21,9 +21,9 @@
 use std::sync::Arc;
 
 use ck_economy::{Delays, Leg, Mode, Speed, Term};
+use ck_sim::exact_ratio::ExactRatio;
 use ck_sim::travel::{LandWay, TravelProfile, TravelRules, WayState};
 use num_bigint::BigInt;
-use num_rational::BigRational;
 
 use super::{Along, CELL_UNITS, Cut, Journey, WITHIN_RADIUS, adopt_neighbouring_modes, whole};
 use crate::game::stretch_tables::{Fp, LandTable, StretchTables, WaterTable, to_um};
@@ -105,20 +105,16 @@ fn compare_radius(p: &Fp, c: (i128, i128), radius: Radius) -> std::cmp::Ordering
     };
     fast().unwrap_or_else(|| {
         // The one comparison that does not fit: the exact calculation.
-        compare_limit(
-            p,
-            c,
-            &BigRational::new(BigInt::from(radius.n), BigInt::from(radius.d)),
-        )
+        compare_limit(p, c, &ExactRatio::from_signed(radius.n, radius.d))
     })
 }
 
 /// How the squared distance of `p` from the whole-unit point `c` compares with the square of `limit`, in fractions of any size.
-fn compare_limit(p: &Fp, c: (i128, i128), limit: &BigRational) -> std::cmp::Ordering {
-    let point = |value: i128, d: i128| BigRational::new(BigInt::from(value), BigInt::from(d));
+fn compare_limit(p: &Fp, c: (i128, i128), limit: &ExactRatio) -> std::cmp::Ordering {
+    let point = |value: i128, d: i128| ExactRatio::from_signed(value, d);
     let (dx, dy) = (
-        point(p.x, p.d) - BigRational::from_integer(BigInt::from(c.0)),
-        point(p.y, p.d) - BigRational::from_integer(BigInt::from(c.1)),
+        point(p.x, p.d) - ExactRatio::from(c.0),
+        point(p.y, p.d) - ExactRatio::from(c.1),
     );
     let distance = &dx * &dx + &dy * &dy;
     distance.cmp(&(limit * limit))
@@ -432,15 +428,12 @@ impl WholeTrimmer<'_> {
     fn chord_exact(from: &Fp, to: &Fp, centre: (i128, i128), radius: Radius) -> bool {
         let point = |p: &Fp| {
             (
-                BigRational::new(BigInt::from(p.x), BigInt::from(p.d)),
-                BigRational::new(BigInt::from(p.y), BigInt::from(p.d)),
+                ExactRatio::from_signed(p.x, p.d),
+                ExactRatio::from_signed(p.y, p.d),
             )
         };
         let (p, q) = (point(from), point(to));
-        let c = (
-            BigRational::from_integer(BigInt::from(centre.0)),
-            BigRational::from_integer(BigInt::from(centre.1)),
-        );
+        let c = (ExactRatio::from(centre.0), ExactRatio::from(centre.1));
         let (dx, dy) = (&q.0 - &p.0, &q.1 - &p.1);
         let length_squared = &dx * &dx + &dy * &dy;
         if length_squared == whole(0) {
@@ -450,7 +443,7 @@ impl WholeTrimmer<'_> {
         let t = (dot / &length_squared).max(whole(0)).min(whole(1));
         let nearest = (&p.0 + &dx * &t, &p.1 + &dy * &t);
         let (gx, gy) = (&nearest.0 - &c.0, &nearest.1 - &c.1);
-        let limit = BigRational::new(BigInt::from(radius.n), BigInt::from(radius.d));
+        let limit = ExactRatio::from_signed(radius.n, radius.d);
         &gx * &gx + &gy * &gy <= &limit * &limit
     }
 
@@ -620,11 +613,11 @@ impl WholeTrimmer<'_> {
     ) -> bool {
         Self::bounded_too_far(start, centre, radius, rest_um, min_side_mm).unwrap_or_else(|| {
             let cell = BigInt::from(CELL_UNITS);
-            let span = BigRational::new(
+            let span = ExactRatio::new(
                 BigInt::from(rest_um) * cell,
                 BigInt::from(min_side_mm) * BigInt::from(UM),
             );
-            let reach = span + BigRational::new(BigInt::from(radius.n), BigInt::from(radius.d));
+            let reach = span + ExactRatio::from_signed(radius.n, radius.d);
             compare_limit(start, centre, &reach).is_gt()
         })
     }
@@ -743,10 +736,10 @@ impl WholeTrimmer<'_> {
                     .filter(|_| point.1.is_integer())?,
             ))
         };
-        let radius_of = |radius: &BigRational| -> Option<Radius> {
+        let radius_of = |radius: &ExactRatio| -> Option<Radius> {
             Some(Radius {
-                n: i128::try_from(radius.numer().clone()).ok()?,
-                d: i128::try_from(radius.denom().clone()).ok()?,
+                n: i128::try_from(radius.numer()).ok()?,
+                d: i128::try_from(radius.denom()).ok()?,
             })
         };
         let (Some(home), Some(away), Some(leave), Some(arrive)) = (
@@ -945,7 +938,7 @@ fn water_terms(
             // `inside` half micrometres is `inside / 2,000,000` metres, times the slowing's thousandths over 1,000, in millionths.
             let work = proportion(weight, 1, 2000).ok_or(NUMERIC)?;
             Ok(Term {
-                work: BigRational::new(BigInt::from(work), BigInt::from(MILLIONTHS)),
+                work: ExactRatio::from_signed(work, MILLIONTHS),
                 speed: Speed::Plain(speed),
             })
         })
@@ -1044,8 +1037,7 @@ impl WholeTrimmer<'_> {
                 .ok_or_else(fits)
             }
         };
-        let millionths =
-            |value: i128| BigRational::new(BigInt::from(value), BigInt::from(MILLIONTHS));
+        let millionths = |value: i128| ExactRatio::from_signed(value, MILLIONTHS);
         let mut terms: Vec<Term> = Vec::new();
         let mut fixed = 0_i128;
         // The delays of a ford or a wade are spread along their stretch; a landing's or a boarding's lie at the shore, and so does a
@@ -1261,8 +1253,7 @@ mod tests {
     fn the_halves_of_an_odd_lake_to_sea_step_are_exact_and_each_work_is_rounded_once() {
         let length = 1_414_000_707_i128;
         let terms = water_terms(&[(length, 1700), (length, 2000)], 0, 2 * length, 1250).unwrap();
-        let expected =
-            |millionths: i128| BigRational::new(BigInt::from(millionths), BigInt::from(MILLIONTHS));
+        let expected = |millionths: i128| ExactRatio::from_signed(millionths, MILLIONTHS);
         assert_eq!(terms.len(), 2);
         assert_eq!(terms[0].work, expected(883_750_442));
         assert_eq!(terms[1].work, expected(883_750_442));
@@ -1319,11 +1310,11 @@ mod tests {
         ));
         // One micrometre less to go puts the reach under the gap: the leg is skipped.
         let exact_too_far = |rest: i128| {
-            let reach = BigRational::new(
+            let reach = ExactRatio::new(
                 BigInt::from(rest) * BigInt::from(CELL_UNITS),
                 BigInt::from(side) * BigInt::from(UM),
-            ) + BigRational::new(BigInt::from(radius.n), BigInt::from(radius.d));
-            BigRational::from_integer(BigInt::from(CELL_UNITS)) > reach
+            ) + ExactRatio::from_signed(radius.n, radius.d);
+            ExactRatio::from(CELL_UNITS) > reach
         };
         for rest in [rest_um - 1_000_000_000, rest_um - 1, rest_um, rest_um + 1] {
             assert_eq!(

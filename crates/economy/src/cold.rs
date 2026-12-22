@@ -1,8 +1,8 @@
 //! Hourly cold exposure and the saved noon-to-noon disease pressure.
 
+use ck_sim::exact_ratio::ExactRatio;
 use ck_sim::{Canonical, CanonicalError, Reader};
 use num_bigint::BigInt;
-use num_rational::BigRational;
 use serde::Deserialize;
 
 use crate::population::Stage;
@@ -54,12 +54,12 @@ impl ColdRules {
 
     /// Exact exposure as a multiplier, extending the coldest segment below its endpoint.
     #[must_use]
-    pub fn exposure_at(&self, temperature_tenths: i64) -> Option<BigRational> {
+    pub fn exposure_at(&self, temperature_tenths: i64) -> Option<ExactRatio> {
         if !self.valid() {
             return None;
         }
         if temperature_tenths >= self.exposure.last()?[0] {
-            return Some(BigRational::from_integer(0.into()));
+            return Some(ExactRatio::ZERO);
         }
         let pair = self
             .exposure
@@ -74,12 +74,12 @@ impl ColdRules {
         let change = BigInt::from(pair[1][1]) - BigInt::from(pair[0][1]);
         let numerator =
             BigInt::from(pair[0][1]) * &width + (BigInt::from(temperature_tenths) - low_x) * change;
-        Some(BigRational::new(numerator, width * 1000))
+        Some(ExactRatio::new(numerator, width * 1000))
     }
 }
 
 // Interpolation is exact in native integers when its products fit; otherwise use BigInt.
-fn small_exposure(low: [i64; 2], high: [i64; 2], temperature: i64) -> Option<BigRational> {
+fn small_exposure(low: [i64; 2], high: [i64; 2], temperature: i64) -> Option<ExactRatio> {
     let width = i128::from(high[0]) - i128::from(low[0]);
     let change = i128::from(high[1]) - i128::from(low[1]);
     let numerator = i128::from(low[1])
@@ -90,25 +90,15 @@ fn small_exposure(low: [i64; 2], high: [i64; 2], temperature: i64) -> Option<Big
     let denominator = u128::try_from(denominator)
         .ok()
         .filter(|&value| value != 0)?;
-    let (mut left, mut right) = (numerator, denominator);
-    while right != 0 {
-        (left, right) = (right, left % right);
-    }
-    Some(BigRational::new_raw(
-        (numerator / left).into(),
-        (denominator / left).into(),
-    ))
+    Some(ExactRatio::from_unsigned(numerator, denominator))
 }
 
-fn protected_pressure(exposure: &BigRational, cover_pm: u16) -> Option<BigRational> {
+fn protected_pressure(exposure: &ExactRatio, cover_pm: u16) -> Option<ExactRatio> {
     if cover_pm > 1000 {
         return None;
     }
     let protected = 1_000_000_u64 - 980 * u64::from(cover_pm);
-    Some(BigRational::new(
-        exposure.numer() * protected,
-        exposure.denom() * BigInt::from(1_000_000_u64),
-    ))
+    Some(exposure * ExactRatio::from_unsigned(u128::from(protected), 1_000_000))
 }
 
 /// Calculate noon's protected share, in per-mille, from survival heat and capacity.
@@ -137,11 +127,11 @@ pub struct ColdState {
     /// Noon coverage in per-mille, fixed until the next noon.
     pub cover_pm: u16,
     /// The sum of hourly protected exposures divided by 24.
-    pub cold_day: BigRational,
+    pub cold_day: ExactRatio,
     /// Running clothing-adjusted and unheated exposure sums.
-    pub icon_running: [BigRational; 2],
+    pub icon_running: [ExactRatio; 2],
     /// Last complete noon-to-noon pair, absent until a full day completes.
-    pub icon_completed: Option<[BigRational; 2]>,
+    pub icon_completed: Option<[ExactRatio; 2]>,
     /// Hours accumulated in the current noon-to-noon window.
     pub icon_hours: u8,
 }
@@ -150,8 +140,8 @@ impl Default for ColdState {
     fn default() -> Self {
         Self {
             cover_pm: 0,
-            cold_day: BigRational::from_integer(0.into()),
-            icon_running: std::array::from_fn(|_| BigRational::from_integer(0.into())),
+            cold_day: ExactRatio::ZERO,
+            icon_running: std::array::from_fn(|_| ExactRatio::ZERO),
             icon_completed: None,
             icon_hours: 0,
         }
@@ -165,7 +155,7 @@ impl ColdState {
         rules: &ColdRules,
         temperature_tenths: i64,
         clothing_pm: u16,
-    ) -> Option<BigRational> {
+    ) -> Option<ExactRatio> {
         if self.cover_pm > 1000 || clothing_pm > 1000 {
             return None;
         }
@@ -175,7 +165,7 @@ impl ColdState {
 
     /// Calculate the hour's protected pressure without changing the stored daily accumulator.
     #[must_use]
-    pub fn pressure(&self, rules: &ColdRules, temperature_tenths: i64) -> Option<BigRational> {
+    pub fn pressure(&self, rules: &ColdRules, temperature_tenths: i64) -> Option<ExactRatio> {
         if self.cover_pm > 1000 {
             return None;
         }
@@ -185,38 +175,33 @@ impl ColdState {
     // A place has one temperature per hour, so its already-validated exposure can be reused.
     pub(crate) fn hour_with_exposure(
         &mut self,
-        exposure: &BigRational,
+        exposure: &ExactRatio,
         clothing_pm: u16,
-    ) -> Option<BigRational> {
+    ) -> Option<ExactRatio> {
         if clothing_pm > 1000 {
             return None;
         }
         let pressure = protected_pressure(exposure, self.cover_pm)?;
-        let clothing = BigRational::new(
-            (1000 + 2 * u64::from(1000 - clothing_pm)).into(),
-            1000.into(),
-        );
+        let clothing =
+            ExactRatio::from_signed(i128::from(1000 + 2 * u64::from(1000 - clothing_pm)), 1000);
         self.icon_running[0] =
             crate::food_energy::saved_millionths(&(&self.icon_running[0] + &pressure * clothing))?;
         self.icon_running[1] =
             crate::food_energy::saved_millionths(&(&self.icon_running[1] + exposure))?;
         self.icon_hours = self.icon_hours.saturating_add(1).min(24);
-        if pressure.numer() == &BigInt::from(0)
-            && self.cold_day.numer() == &BigInt::from(0)
-            && self.cold_day.denom() == &BigInt::from(1)
-        {
+        if pressure.is_zero() && self.cold_day.is_zero() {
             return Some(pressure);
         }
-        self.cold_day += &pressure / BigInt::from(24);
+        self.cold_day += &pressure / ExactRatio::from(24);
         Some(pressure)
     }
 
     /// Read and reset the accumulated disease pressure at the daily step.
-    pub fn take_day(&mut self) -> BigRational {
+    pub fn take_day(&mut self) -> ExactRatio {
         self.icon_completed = (self.icon_hours == 24).then(|| self.icon_running.clone());
-        self.icon_running = std::array::from_fn(|_| BigRational::from_integer(0.into()));
+        self.icon_running = std::array::from_fn(|_| ExactRatio::ZERO);
         self.icon_hours = 0;
-        std::mem::replace(&mut self.cold_day, BigRational::from_integer(0.into()))
+        std::mem::replace(&mut self.cold_day, ExactRatio::ZERO)
     }
 }
 
@@ -226,9 +211,9 @@ pub fn expected_deaths(
     rules: &ColdRules,
     people: u64,
     stage: Stage,
-    pressure: &BigRational,
+    pressure: &ExactRatio,
     clothing_pm: u16,
-) -> Option<BigRational> {
+) -> Option<ExactRatio> {
     expected_deaths_scaled(rules, people, stage, pressure, clothing_pm, 1)
 }
 
@@ -237,9 +222,9 @@ pub(crate) fn expected_deaths_millionths(
     rules: &ColdRules,
     people: u64,
     stage: Stage,
-    pressure: &BigRational,
+    pressure: &ExactRatio,
     clothing_pm: u16,
-) -> Option<BigRational> {
+) -> Option<ExactRatio> {
     expected_deaths_scaled(rules, people, stage, pressure, clothing_pm, 1_000_000)
 }
 
@@ -247,11 +232,11 @@ fn expected_deaths_scaled(
     rules: &ColdRules,
     people: u64,
     stage: Stage,
-    pressure: &BigRational,
+    pressure: &ExactRatio,
     clothing_pm: u16,
     scale: u64,
-) -> Option<BigRational> {
-    if clothing_pm > 1000 || pressure < &BigRational::from_integer(0.into()) || !rules.valid() {
+) -> Option<ExactRatio> {
+    if clothing_pm > 1000 || pressure < &ExactRatio::ZERO || !rules.valid() {
         return None;
     }
     let index = match stage {
@@ -261,8 +246,8 @@ fn expected_deaths_scaled(
         Stage::Disabled => 3,
         Stage::Elder => 4,
     };
-    if people == 0 || rules.rate_pm_year[index] == 0 || pressure.numer() == &BigInt::from(0) {
-        return Some(BigRational::from_integer(0.into()));
+    if people == 0 || rules.rate_pm_year[index] == 0 || pressure.is_zero() {
+        return Some(ExactRatio::ZERO);
     }
     let clothing = 1000 + 2 * u64::from(1000 - clothing_pm);
     if let Some(value) =
@@ -276,7 +261,7 @@ fn expected_deaths_scaled(
     if scale != 1 {
         numerator *= scale;
     }
-    Some(BigRational::new(
+    Some(ExactRatio::new(
         numerator,
         pressure.denom() * BigInt::from(1000_u64 * 8760 * 1000),
     ))
@@ -284,32 +269,20 @@ fn expected_deaths_scaled(
 
 // The common case fits native integers; checked multiplication falls back to BigInt otherwise.
 fn small_expected_deaths(
-    pressure: &BigRational,
+    pressure: &ExactRatio,
     people: u64,
     rate: u32,
     clothing: u64,
     scale: u64,
-) -> Option<BigRational> {
-    let numerator = u128::try_from(pressure.numer())
-        .ok()?
+) -> Option<ExactRatio> {
+    let (n, d) = pressure.unsigned_parts()?;
+    let numerator = n
         .checked_mul(u128::from(people))?
         .checked_mul(u128::from(rate))?
         .checked_mul(u128::from(clothing))?
         .checked_mul(u128::from(scale))?;
-    let denominator = u128::try_from(pressure.denom())
-        .ok()?
-        .checked_mul(1000_u128 * 8760 * 1000)?;
-    if denominator == 0 {
-        return None;
-    }
-    let (mut left, mut right) = (numerator, denominator);
-    while right != 0 {
-        (left, right) = (right, left % right);
-    }
-    Some(BigRational::new_raw(
-        (numerator / left).into(),
-        (denominator / left).into(),
-    ))
+    let denominator = d.checked_mul(1000_u128 * 8760 * 1000)?;
+    Some(ExactRatio::from_unsigned(numerator, denominator))
 }
 
 impl Canonical for ColdState {
@@ -367,10 +340,10 @@ mod tests {
         rules: &ColdRules,
         people: u64,
         stage: Stage,
-        pressure: &BigRational,
+        pressure: &ExactRatio,
         clothing_pm: u16,
-    ) -> Option<BigRational> {
-        if clothing_pm > 1000 || pressure < &BigRational::from_integer(0.into()) || !rules.valid() {
+    ) -> Option<ExactRatio> {
+        if clothing_pm > 1000 || pressure < &ExactRatio::ZERO || !rules.valid() {
             return None;
         }
         let index = match stage {
@@ -380,13 +353,11 @@ mod tests {
             Stage::Disabled => 3,
             Stage::Elder => 4,
         };
-        let clothing = BigRational::new(
-            (1000 + 2 * u64::from(1000 - clothing_pm)).into(),
-            1000.into(),
-        );
+        let clothing =
+            ExactRatio::from_signed(i128::from(1000 + 2 * u64::from(1000 - clothing_pm)), 1000);
         Some(
             pressure
-                * BigRational::new(
+                * ExactRatio::new(
                     BigInt::from(people) * rules.rate_pm_year[index],
                     (1000 * 8760).into(),
                 )
@@ -394,12 +365,12 @@ mod tests {
         )
     }
 
-    fn reference_exposure(rules: &ColdRules, temperature: i64) -> Option<BigRational> {
+    fn reference_exposure(rules: &ColdRules, temperature: i64) -> Option<ExactRatio> {
         if !rules.valid() {
             return None;
         }
         if temperature >= rules.exposure.last()?[0] {
-            return Some(BigRational::from_integer(0.into()));
+            return Some(ExactRatio::ZERO);
         }
         let pair = rules
             .exposure
@@ -411,10 +382,10 @@ mod tests {
         let change = BigInt::from(pair[1][1]) - BigInt::from(pair[0][1]);
         let numerator =
             BigInt::from(pair[0][1]) * &width + (BigInt::from(temperature) - low_x) * change;
-        Some(BigRational::new(numerator, width * 1000))
+        Some(ExactRatio::new(numerator, width * 1000))
     }
 
-    fn assert_canonical_ratio_eq(actual: Option<BigRational>, reference: Option<BigRational>) {
+    fn assert_canonical_ratio_eq(actual: Option<ExactRatio>, reference: Option<ExactRatio>) {
         assert_eq!(actual, reference);
         if let (Some(actual), Some(reference)) = (actual, reference) {
             assert_eq!(
@@ -465,14 +436,14 @@ mod tests {
             Stage::Elder,
         ];
         let pressures = [
-            BigRational::from_integer(0.into()),
+            ExactRatio::ZERO,
             rules.exposure_at(140).unwrap(),
             rules.exposure_at(-1000).unwrap(),
             rules.exposure_at(-1001).unwrap(),
-            BigRational::new(17.into(), 31.into()),
-            BigRational::new_raw(2.into(), 4.into()),
-            BigRational::new_raw(0.into(), 7.into()),
-            BigRational::from_integer((-1).into()),
+            ExactRatio::from_signed(17, 31),
+            ExactRatio::from_signed(2, 4),
+            ExactRatio::from_signed(0, 7),
+            ExactRatio::from(-1),
         ];
         for people in [0, 1, 50, 1000, u64::MAX] {
             for stage in stages {
@@ -491,10 +462,10 @@ mod tests {
     #[test]
     fn cold_death_native_path_falls_back_on_arbitrary_precision_inputs() {
         let rules = ColdRules::default();
-        let ordinary = BigRational::new(17.into(), 31.into());
+        let ordinary = ExactRatio::from_signed(17, 31);
         assert!(small_expected_deaths(&ordinary, 50, 20, 2000, 1_000_000).is_some());
-        let huge = BigRational::new(BigInt::from(1_u8) << 200, 3.into());
-        let tiny = BigRational::new(1.into(), BigInt::from(1_u8) << 200);
+        let huge = ExactRatio::new(BigInt::from(1_u8) << 200, 3.into());
+        let tiny = ExactRatio::new(1.into(), BigInt::from(1_u8) << 200);
         for pressure in [huge, tiny] {
             assert!(
                 small_expected_deaths(&pressure, u64::MAX, u32::MAX, 3000, 1_000_000).is_none()
@@ -522,9 +493,9 @@ mod tests {
                 Stage::Elder,
             ] {
                 for pressure in [
-                    BigRational::from_integer(0.into()),
+                    ExactRatio::ZERO,
                     rules.exposure_at(-1000).unwrap(),
-                    BigRational::new(17.into(), 31.into()),
+                    ExactRatio::from_signed(17, 31),
                 ] {
                     for clothing in [0, 500, 1000, 1001] {
                         let reference =
@@ -542,7 +513,7 @@ mod tests {
 
     #[test]
     fn expected_deaths_keeps_extreme_rates_and_invalid_rules() {
-        let pressure = BigRational::new_raw(2.into(), 4.into());
+        let pressure = ExactRatio::from_signed(2, 4);
         for rate in [0, 1, u32::MAX] {
             let rules = ColdRules {
                 rate_pm_year: [rate; 5],
@@ -569,14 +540,14 @@ mod tests {
         state: &mut ColdState,
         rules: &ColdRules,
         temperature: i64,
-    ) -> Option<BigRational> {
+    ) -> Option<ExactRatio> {
         if state.cover_pm > 1000 {
             return None;
         }
         let exposure = rules.exposure_at(temperature)?;
-        let protected = BigRational::new(
-            (1_000_000_u64 - 980 * u64::from(state.cover_pm)).into(),
-            1_000_000.into(),
+        let protected = ExactRatio::from_signed(
+            i128::from(1_000_000_u64 - 980 * u64::from(state.cover_pm)),
+            1_000_000,
         );
         let pressure = exposure * protected;
         state.cold_day += &pressure / BigInt::from(24);
@@ -589,7 +560,7 @@ mod tests {
         for cover in [0, 1, 500, 999, 1000, 1001] {
             let mut actual = ColdState {
                 cover_pm: cover,
-                cold_day: BigRational::new(7.into(), 13.into()),
+                cold_day: ExactRatio::from_signed(7, 13),
                 ..ColdState::default()
             };
             let mut reference = actual.clone();
@@ -615,7 +586,7 @@ mod tests {
                 for temperature in [-1001, -1000, -100, 0, 139, 140, 141] {
                     let state = ColdState {
                         cover_pm,
-                        cold_day: BigRational::new_raw(2.into(), 4.into()),
+                        cold_day: ExactRatio::from_signed(2, 4),
                         ..ColdState::default()
                     };
                     let mut reference = state.clone();
@@ -635,13 +606,13 @@ mod tests {
     fn zero_shortcuts_preserve_validation_and_existing_state() {
         let mut invalid = ColdRules::default();
         invalid.exposure.clear();
-        let zero = BigRational::from_integer(0.into());
+        let zero = ExactRatio::ZERO;
         assert_eq!(expected_deaths(&invalid, 0, Stage::Adult, &zero, 0), None);
         let rules = ColdRules::default();
         for cold_day in [
-            BigRational::new_raw(2.into(), 4.into()),
-            BigRational::new_raw(0.into(), 7.into()),
-            BigRational::from_integer(0.into()),
+            ExactRatio::from_signed(2, 4),
+            ExactRatio::from_signed(0, 7),
+            ExactRatio::ZERO,
         ] {
             let mut actual = ColdState {
                 cover_pm: 0,
@@ -712,7 +683,7 @@ mod tests {
         }
         cold.take_day();
         let pair = cold.icon_completed.as_ref().unwrap();
-        assert_eq!(&pair[0] / &pair[1], BigRational::new(13.into(), 25.into()));
+        assert_eq!(&pair[0] / &pair[1], ExactRatio::from_signed(13, 25));
         let mut bytes = Vec::new();
         cold.encode(&mut bytes).unwrap();
         assert_eq!(ColdState::decode(&mut Reader::new(&bytes)).unwrap(), cold);
@@ -729,15 +700,15 @@ mod tests {
         let pressure = cold.hour(&rules, 50, 1000).unwrap();
         assert_eq!(
             expected_deaths(&rules, 1000, Stage::Adult, &pressure, 1000),
-            Some(BigRational::new(1.into(), 21_900.into()))
+            Some(ExactRatio::from_signed(1, 21_900))
         );
-        assert_eq!(cold.cold_day, BigRational::new(1.into(), 1200.into()));
+        assert_eq!(cold.cold_day, ExactRatio::from_signed(1, 1200));
         let mut bytes = Vec::new();
         cold.encode(&mut bytes).unwrap();
         let mut restored = ColdState::decode(&mut Reader::new(&bytes)).unwrap();
         assert_eq!(restored, cold);
-        assert_eq!(restored.take_day(), BigRational::new(1.into(), 1200.into()));
-        assert_eq!(restored.cold_day, BigRational::from_integer(0.into()));
+        assert_eq!(restored.take_day(), ExactRatio::from_signed(1, 1200));
+        assert_eq!(restored.cold_day, ExactRatio::ZERO);
         let before = cold.clone();
         assert!(expected_deaths(&rules, 1, Stage::Adult, &pressure, 1001).is_none());
         assert_eq!(cold, before);
@@ -746,7 +717,7 @@ mod tests {
     #[test]
     fn ck457_clothing_shortfall_multiplies_cold_deaths() {
         let rules = ColdRules::default();
-        let pressure = BigRational::from_integer(1.into());
+        let pressure = ExactRatio::ONE;
         let covered = expected_deaths(&rules, 1000, Stage::Adult, &pressure, 1000).unwrap();
         let half = expected_deaths(&rules, 1000, Stage::Adult, &pressure, 500).unwrap();
         let none = expected_deaths(&rules, 1000, Stage::Adult, &pressure, 0).unwrap();
@@ -757,22 +728,10 @@ mod tests {
     #[test]
     fn curve_interpolates_and_extends_below_minus_one_hundred() {
         let rules = ColdRules::default();
-        assert_eq!(
-            rules.exposure_at(140),
-            Some(BigRational::from_integer(0.into()))
-        );
-        assert_eq!(
-            rules.exposure_at(50),
-            Some(BigRational::from_integer(1.into()))
-        );
-        assert_eq!(
-            rules.exposure_at(-1000),
-            Some(BigRational::from_integer(3000.into()))
-        );
-        assert_eq!(
-            rules.exposure_at(-1400),
-            Some(BigRational::from_integer(5700.into()))
-        );
+        assert_eq!(rules.exposure_at(140), Some(ExactRatio::ZERO));
+        assert_eq!(rules.exposure_at(50), Some(ExactRatio::ONE));
+        assert_eq!(rules.exposure_at(-1000), Some(ExactRatio::from(3000)));
+        assert_eq!(rules.exposure_at(-1400), Some(ExactRatio::from(5700)));
     }
 
     #[test]

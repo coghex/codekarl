@@ -104,10 +104,10 @@ pub(crate) fn build(state: &EconomyState, rules: &Rules) -> Vec<ExpeditionMap> {
 mod tests {
     use super::*;
     use ck_economy::{Delays, ExpeditionVehicle, Group, Limiter, Mode, Plan, Speed, Term};
-    use num_rational::BigRational;
+    use ck_sim::exact_ratio::ExactRatio;
 
     fn ratio(n: i64, d: i64) -> Hours {
-        BigRational::new(n.into(), d.into())
+        ExactRatio::from_signed(i128::from(n), i128::from(d))
     }
 
     #[test]
@@ -134,8 +134,10 @@ mod tests {
             number: 2,
             trader: 0,
             plan: Plan {
+                market_days: 1,
+                back_load: None,
                 planning_food: ck_economy::food_expedition::FoodRoster::default(),
-                planned_food_kcal: BigRational::default(),
+                planned_food_kcal: 0,
                 destination: 1,
                 out: vec![leg.clone()],
                 back: vec![],
@@ -161,11 +163,24 @@ mod tests {
             fed: None,
             phase: Phase::Outbound,
             traded: false,
+            received: vec![0; n],
+            received_live: vec![0; n],
+            received_spoilage: ck_economy::spoilage::Ages::default(),
+            sold: vec![0; n],
+            homeward_load: vec![0; n],
+            market_packed_cargo: vec![0; n],
+            market_packed_supplies: vec![0; n],
+            market_appended: vec![0; n],
+            market_departure_bought: vec![0; n],
+            market_departure_supplies: vec![0; n],
+            received_fleece: std::collections::BTreeMap::new(),
+            cargo_spoilage: ck_economy::spoilage::Ages::default(),
             leg: 0,
             done: ratio(1, 2),
             pace_pm: 1000,
             limiter: Limiter::Walkers,
             reckoned: vec![0; n],
+            reckoned_cargo: vec![0; n],
             reckoned_mode: Mode::Land,
             left: 0,
             arrived: None,
