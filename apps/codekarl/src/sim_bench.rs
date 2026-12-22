@@ -30,9 +30,13 @@ use crate::game::{
 };
 
 const USAGE: &str = "sim-bench --scenario DIRECTORY --out FILE [--seed N] [--days N] [--threads N]
+          [--copies N]
 
 Measures the running days of a new game and writes one JSON file. The defaults are seed 42, 30 days and 1 thread. Build it with
---release. The file must not exist yet.";
+--release. The file must not exist yet.
+
+--copies says that the scenario is N separate copies of Ireland, as tools/scenario_copies.py writes them. The run then starts
+only if every copy has the same 123 active places, and nothing joins two of them: no trade, recruitment, marriage, disease or way.";
 
 const HOURS_PER_DAY: u64 = 24;
 
@@ -43,6 +47,8 @@ pub(crate) struct Options {
     pub(crate) seed: u64,
     pub(crate) days: u64,
     pub(crate) threads: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) copies: Option<u32>,
     #[serde(skip)]
     pub(crate) out: PathBuf,
 }
@@ -50,7 +56,7 @@ pub(crate) struct Options {
 impl Options {
     fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Self, String> {
         let (mut scenario, mut out) = (None, None);
-        let (mut seed, mut days, mut threads) = (42, 30, 1);
+        let (mut seed, mut days, mut threads, mut copies) = (42, 30, 1, None);
         let mut arguments = arguments.into_iter();
         while let Some(option) = arguments.next() {
             let mut value = || {
@@ -71,6 +77,12 @@ impl Options {
                     threads = usize::try_from(at_least_one("--threads", &value()?)?)
                         .map_err(|error| format!("--threads: {error}"))?;
                 }
+                "--copies" => {
+                    copies = Some(
+                        u32::try_from(at_least_one("--copies", &value()?)?)
+                            .map_err(|error| format!("--copies: {error}"))?,
+                    );
+                }
                 _ => return Err(format!("unknown option {option}\n\n{USAGE}")),
             }
         }
@@ -79,6 +91,7 @@ impl Options {
             seed,
             days,
             threads,
+            copies,
             out: out.ok_or_else(|| format!("--out is missing\n\n{USAGE}"))?,
         })
     }
@@ -106,7 +119,14 @@ pub(crate) fn command(arguments: impl IntoIterator<Item = String>) -> Result<Str
     }
     let options = Options::parse(arguments)?;
     run(&options, process_counter()?, |hours, scratch, phases| {
-        Game::prepare(&options.scenario, options.seed, hours, scratch, phases)
+        Game::prepare(
+            &options.scenario,
+            options.seed,
+            options.copies,
+            hours,
+            scratch,
+            phases,
+        )
     })
 }
 

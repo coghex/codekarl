@@ -2646,6 +2646,12 @@ GUARDS: tuple[Guard, ...] = (
     ),
     # CK-358: the location-kind and catchment unit tests load the shipped scenario.
     Guard("crates/map/src/scenario/tests.rs", "map.core", ("assets/scenarios/ireland-768/",)),
+    # CK-648: the generator of several copies of a country is tested on the shipped one.
+    Guard(
+        "tests/test_scenario_copies.py",
+        "unittest-network",
+        ("assets/scenarios/ireland-768/", "assets/map/ireland/", "tools/scenario_copies.py"),
+    ),
     # CK-389: the land-network unit test walks the shipped Ireland graph.
     Guard("crates/map/src/network.rs", "map.core", ("assets/scenarios/ireland-768/",)),
     # CK-348: the water import tool's tests load `import_waters.py` from the map directory by its path: plain Python, no other tool.

@@ -956,7 +956,7 @@ UNITTEST_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     # CK-348: the Ireland water import tooling (`assets/map/ireland/import_waters.py`) in plain Python, selected by the map
     # data and scripts it reads and by its own test module (UNITTEST_PATHS).
     ("waters", ("test_map_waters",)),
-    ("network", ("test_map_network",)),
+    ("network", ("test_map_network", "test_scenario_copies")),
     (
         "bootstrap",
         (
@@ -985,6 +985,12 @@ UNITTEST_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 
 
+# The modules that need the pinned Python's image and array libraries from their first line.
+PINNED_PYTHON_TESTS = frozenset(
+    {"test_map_weather", "test_map_backdrop", "test_map_materials", "test_scenario_copies"}
+)
+
+
 def unittest_step(group: str, modules: Sequence[str]) -> Step:
     """The step `unittest-<group>`: one `discover` per module, in the group's order."""
     return Step(
@@ -992,9 +998,7 @@ def unittest_step(group: str, modules: Sequence[str]) -> Step:
         FAST,
         lambda: [
             [
-                hub_tool("python")
-                if module in {"test_map_weather", "test_map_backdrop", "test_map_materials"}
-                else sys.executable,
+                hub_tool("python") if module in PINNED_PYTHON_TESTS else sys.executable,
                 "-m",
                 "unittest",
                 "discover",
@@ -1021,7 +1025,7 @@ UNITTEST_DESCRIPTIONS = {
     "check": "Python tests of the check runner, its lint policy, the docs isolation and the process scan.",
     "lints": "The workspace lint configuration and the Rust suppression policy.",
     "waters": "Python tests of the Ireland water import tooling: the list, the network, the widths, the cells and the mask.",
-    "network": "Python tests of the travel network tool and Ireland network data.",
+    "network": "Python tests of the travel network tool, Ireland network data and the scenarios of several copies of Ireland.",
     "bootstrap": "Python tests of the bootstrap, the pipeline, the owner sign-off, the chat and the tools.",
     "lease": "Python tests of the checkout lease, gc, the records, the pipeline API, roll-outs and the guide.",
 }
@@ -1090,6 +1094,9 @@ UNITTEST_PATHS = {
         "assets/scenarios/ireland-768/",
         "crates/map/tests/network/",
         "tests/test_map_network.py",
+        # CK-648: the generator of several copies of Ireland, which writes with the network tool.
+        "tools/scenario_copies.py",
+        "tests/test_scenario_copies.py",
     ),
 }
 
