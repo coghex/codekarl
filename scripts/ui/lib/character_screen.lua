@@ -454,7 +454,8 @@ end
 -- character's screen. The click is acted on once the press that made it has been dispatched, because opening replaces the very stack it came from.
 local function relations_kit(self)
   return {
-    section = section, heading = heading, subject = self.record,
+    section = section, heading = heading, subject = self.record, world = self.world,
+    panel_right = self.window ~= nil and (self.window.x + self.window.outer_width) or nil,
     open = function(id)
       pointer.defer(function()
         if self:is_open() then self:open(id, self.revision, self.world) end

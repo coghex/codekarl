@@ -224,6 +224,36 @@ pub(crate) fn character_rules_hash(asset_root: &Path) -> Result<String, String> 
     Ok(content_hash(files))
 }
 
+/// Full rules bytes, including Stage A's inputs that do not change the character rules.
+pub(super) fn opening_rules_hash(asset_root: &Path) -> Result<String, String> {
+    read(asset_root, "game/economy.toml").map(|(_, bytes)| super::prepared::digest(&bytes))
+}
+
+/// Ordered digest of every location's complete land inputs. Shared ore maps
+/// are hashed once per allocation, while the digest itself depends on content.
+pub(super) fn opening_land_hash(starts: &[ck_economy::StartLocation]) -> String {
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+    let mut grids = BTreeMap::new();
+    let mut bytes = Vec::new();
+    for start in starts {
+        let mut land = start.land.clone();
+        let ore = land.ore_reach.take();
+        frame(&mut bytes, &start.id, format!("{land:?}").as_bytes());
+        if let Some(ore) = ore {
+            let grid = grids
+                .entry(Arc::as_ptr(&ore.grid))
+                .or_insert_with(|| super::prepared::digest(format!("{:?}", ore.grid).as_bytes()));
+            frame(
+                &mut bytes,
+                "ore",
+                format!("{grid} {:?} {} {:?}", ore.site, ore.place, ore.holders).as_bytes(),
+            );
+        }
+    }
+    super::prepared::digest(&bytes)
+}
+
 fn scenario_keys(scenario: &[u8]) -> Result<ScenarioKeys, String> {
     let text = std::str::from_utf8(scenario).map_err(|error| format!("scenario.toml: {error}"))?;
     toml::from_str(text).map_err(|error| format!("scenario.toml: {}", error.message()))

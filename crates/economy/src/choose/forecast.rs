@@ -169,6 +169,47 @@ pub(super) fn pack(
     given: &[u64],
     prices: &[u64],
     bulk: &[u64],
+    bound: impl Fn(usize, &[u64]) -> u64,
+    fits: impl Fn(&[u64]) -> bool,
+) -> Vec<u64> {
+    let mut loaded = received.to_vec();
+    let mut goods: Vec<_> = (0..cargo.len()).collect();
+    goods.sort_by(|a, b| {
+        (u128::from(prices[*b]) * u128::from(bulk[*a].max(1)))
+            .cmp(&(u128::from(prices[*a]) * u128::from(bulk[*b].max(1))))
+            .then(a.cmp(b))
+    });
+    for good in goods {
+        let unsold = cargo[good].saturating_sub(given[good]);
+        if unsold == 0 {
+            continue;
+        }
+        let max = unsold
+            .min(crate::expedition::MOST_UNITS.saturating_sub(loaded[good]))
+            .min(bound(good, &loaded));
+        if max == 0 {
+            continue;
+        }
+        let held = loaded[good];
+        for take in (1..=max).rev() {
+            loaded[good] = held + take;
+            if fits(&loaded) {
+                break;
+            }
+            loaded[good] = held;
+        }
+    }
+    loaded
+}
+
+#[cfg(test)]
+/// Purchases are aboard first; unsold cargo fills the rest by destination value per bulk.
+pub(super) fn pack_reference(
+    received: &[u64],
+    cargo: &[u64],
+    given: &[u64],
+    prices: &[u64],
+    bulk: &[u64],
     bounds: &[u64],
     fits: impl Fn(&[u64]) -> bool,
 ) -> Vec<u64> {
@@ -263,7 +304,7 @@ mod tests {
             &given,
             &prices,
             &[1, 1],
-            &[10, 10],
+            |good, load| [10_u64, 10][good].saturating_sub(load[good]),
             |load| load.iter().sum::<u64>() <= 10,
         );
         assert_eq!(loaded, [2, 8]);
@@ -450,7 +491,7 @@ mod tests {
                 &given,
                 &prices,
                 &[1, 1],
-                &[10, 10],
+                |good, load| [10_u64, 10][good].saturating_sub(load[good]),
                 |_| true
             ),
             cargo

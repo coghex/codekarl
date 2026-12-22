@@ -254,10 +254,11 @@ fn a_row_of_a_replaced_world_does_nothing_and_a_refresh_draws_rows_for_the_new_r
         &[
             "ctime(1, 1, 0) announce_bars()",
             "announce_ledger()",
-            // A load: the same revision, but world 1. The rows were drawn in world 0 and are not redrawn for it.
+            // A load: world 1 closes the open ledger, so a right-click where its row was does nothing.
             "ctime(2, 1, 1)",
-            "announce_go()",
+            "announce_go() announce_bars()",
             "ctime(3, 2, 1)",
+            "announce_ledger()",
             "announce_go()",
         ],
         1800,
@@ -272,9 +273,10 @@ fn a_row_of_a_replaced_world_does_nothing_and_a_refresh_draws_rows_for_the_new_r
     right_click(&mut rig, point);
     rig.opened();
     assert_eq!(go_calls(&rig), "", "a row of a replaced world does nothing");
-    // A new revision draws the rows again, in the world and the revision the list now holds.
+    // Opened again in the loaded world, the ledger draws rows for that world and its revision.
     rig.opened();
-    rig.deliver_fixture_frame_at(1800, 900, 2);
+    press_bar(&mut rig, "location");
+    rig.opened();
     let row = row_number(&rig, "Rowan@1:left");
     let point = ledger_row_point(&rig, row);
     right_click(&mut rig, point);

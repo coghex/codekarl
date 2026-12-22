@@ -1024,6 +1024,13 @@ fn first_seen(months: &mut Months<'_>, origin: i64, latest: i64, ids: &[u64]) ->
     found
 }
 
+/// Outcome of writing a chart CSV via [`Host::export`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ExportOutcome {
+    pub(crate) filename: String,
+    pub(crate) unchanged: bool,
+}
+
 /// What the owner publishes and the UI reads. Cheap to clone.
 #[derive(Clone)]
 pub(crate) struct Host {
@@ -1104,8 +1111,9 @@ impl Host {
         });
     }
 
-    /// Writes a chart table beside the saves, creating a distinct file on each click.
-    pub(crate) fn export(&self, name: &str, bytes: &str) -> Result<String, String> {
+    /// Writes a chart table beside the saves, reusing an existing file when its bytes match and
+    /// creating a new numbered file when the contents differ.
+    pub(crate) fn export(&self, name: &str, bytes: &str) -> Result<ExportOutcome, String> {
         use std::io::Write;
         let view = self.view().ok_or("history unavailable")?;
         let directory = view.saves.join("exports");
@@ -1126,20 +1134,31 @@ impl Host {
             } else {
                 format!("{slug}-{number}.csv")
             };
+            let path = directory.join(&filename);
             match std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
-                .open(directory.join(&filename))
+                .open(&path)
             {
                 Ok(mut file) => {
                     if let Err(error) = file.write_all(bytes.as_bytes()) {
                         drop(file);
-                        let _ = std::fs::remove_file(directory.join(&filename));
+                        let _ = std::fs::remove_file(&path);
                         return Err(error.to_string());
                     }
-                    return Ok(filename);
+                    return Ok(ExportOutcome {
+                        filename,
+                        unchanged: false,
+                    });
                 }
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    if holds_exactly(&path, bytes.as_bytes()) {
+                        return Ok(ExportOutcome {
+                            filename,
+                            unchanged: true,
+                        });
+                    }
+                }
                 Err(error) => return Err(error.to_string()),
             }
         }
@@ -1164,6 +1183,28 @@ impl Host {
             .unwrap_or_else(PoisonError::into_inner)
             .len()
     }
+}
+
+/// Whether `path` is a regular file holding exactly `bytes`.
+///
+/// Everything is asked of the one opened file, so a name that is replaced meanwhile is never followed or waited on, and a file that grows
+/// is read no further than one byte past what is compared. Anything that cannot be opened or read is simply not a match.
+fn holds_exactly(path: &std::path::Path, bytes: &[u8]) -> bool {
+    use std::io::Read;
+    let Ok(file) = super::saves::open_regular(path) else {
+        return false;
+    };
+    let Ok(length) = u64::try_from(bytes.len()) else {
+        return false;
+    };
+    if !file.metadata().is_ok_and(|meta| meta.len() == length) {
+        return false;
+    }
+    let mut held = Vec::with_capacity(bytes.len().saturating_add(1));
+    file.take(length.saturating_add(1))
+        .read_to_end(&mut held)
+        .is_ok()
+        && held == bytes
 }
 
 #[cfg(test)]
@@ -1207,7 +1248,20 @@ mod tests {
         }
     }
 
+    /// A named pipe at `path`, which nobody writes to.
+    fn make_pipe(path: &std::path::Path) {
+        use crate::boundary::supervisor::{spawn_guard, spawn_locked};
+        let mut command = std::process::Command::new("/usr/bin/mkfifo");
+        command.arg(path);
+        let mut child = spawn_locked(&spawn_guard(), &mut command).unwrap();
+        assert!(child.wait().unwrap().success());
+    }
+
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "One folder gathers every kind of collision the next export must pass."
+    )]
     fn export_names_are_safe_and_collisions_preserve_existing_files() {
         let directory = std::env::temp_dir().join(format!(
             "ck-export-{}-{}",
@@ -1219,16 +1273,105 @@ mod tests {
         let host = Host::new(Arc::new(|| {}));
         host.publish(fixture, true);
         let first = host.export("Cong/People 0770-01", "first\n").unwrap();
-        let second = host.export("Cong/People 0770-01", "second\n").unwrap();
-        assert_eq!(first, "cong-people-0770-01.csv");
-        assert_eq!(second, "cong-people-0770-01-2.csv");
         assert_eq!(
-            std::fs::read_to_string(directory.join("exports").join(first)).unwrap(),
+            first,
+            ExportOutcome {
+                filename: "cong-people-0770-01.csv".into(),
+                unchanged: false,
+            }
+        );
+        let repeat_first = host.export("Cong/People 0770-01", "first\n").unwrap();
+        assert_eq!(
+            repeat_first,
+            ExportOutcome {
+                filename: "cong-people-0770-01.csv".into(),
+                unchanged: true,
+            }
+        );
+        assert!(
+            !directory
+                .join("exports")
+                .join("cong-people-0770-01-2.csv")
+                .exists(),
+            "repeating unchanged data must not create a numbered duplicate"
+        );
+        let same_len_diff = host.export("Cong/People 0770-01", "other\n").unwrap();
+        assert_eq!(
+            same_len_diff,
+            ExportOutcome {
+                filename: "cong-people-0770-01-2.csv".into(),
+                unchanged: false,
+            }
+        );
+        let second = host.export("Cong/People 0770-01", "second\n").unwrap();
+        assert_eq!(
+            second,
+            ExportOutcome {
+                filename: "cong-people-0770-01-3.csv".into(),
+                unchanged: false,
+            }
+        );
+        let repeat_second = host.export("Cong/People 0770-01", "second\n").unwrap();
+        assert_eq!(
+            repeat_second,
+            ExportOutcome {
+                filename: "cong-people-0770-01-3.csv".into(),
+                unchanged: true,
+            }
+        );
+        assert!(
+            !directory
+                .join("exports")
+                .join("cong-people-0770-01-4.csv")
+                .exists(),
+            "repeating unchanged data must match the later numbered file too"
+        );
+        // A non-file collision (e.g. a directory at the candidate name) is skipped safely.
+        std::fs::create_dir(directory.join("exports").join("cong-people-0770-01-4.csv")).unwrap();
+        let third = host.export("Cong/People 0770-01", "third\n").unwrap();
+        assert_eq!(
+            third,
+            ExportOutcome {
+                filename: "cong-people-0770-01-5.csv".into(),
+                unchanged: false,
+            }
+        );
+        // Neither is a link followed, though what it leads to holds these very bytes, nor a pipe waited on.
+        let exports = directory.join("exports");
+        let target = directory.join("elsewhere.csv");
+        std::fs::write(&target, "fourth\n").unwrap();
+        std::os::unix::fs::symlink(&target, exports.join("cong-people-0770-01-6.csv")).unwrap();
+        make_pipe(&exports.join("cong-people-0770-01-7.csv"));
+        let fourth = host.export("Cong/People 0770-01", "fourth\n").unwrap();
+        assert_eq!(
+            fourth,
+            ExportOutcome {
+                filename: "cong-people-0770-01-8.csv".into(),
+                unchanged: false,
+            }
+        );
+        assert!(
+            std::fs::symlink_metadata(exports.join("cong-people-0770-01-6.csv"))
+                .unwrap()
+                .is_symlink()
+        );
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "fourth\n");
+        assert_eq!(
+            std::fs::read_to_string(directory.join("exports").join(&first.filename)).unwrap(),
             "first\n"
         );
         assert_eq!(
-            std::fs::read_to_string(directory.join("exports").join(second)).unwrap(),
+            std::fs::read_to_string(directory.join("exports").join(&same_len_diff.filename))
+                .unwrap(),
+            "other\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(directory.join("exports").join(&second.filename)).unwrap(),
             "second\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(directory.join("exports").join(&third.filename)).unwrap(),
+            "third\n"
         );
         std::fs::remove_dir_all(directory).unwrap();
     }

@@ -17,7 +17,7 @@ use ck_sim::{Canonical, Date, GameTime, Scheduler, Simulation};
 
 use super::date;
 use crate::game::{
-    GameCommand, GameState, apply, character_storage::Handle, economy,
+    GameCommand, GameState, apply, character_storage::Handle,
     setup::register_economy_callback_with_storage,
 };
 
@@ -33,10 +33,8 @@ fn assets() -> PathBuf {
 fn start() -> &'static (Rules, EconomyState) {
     static START: OnceLock<(Rules, EconomyState)> = OnceLock::new();
     START.get_or_init(|| {
-        let directory = assets().join("scenarios/ireland-768");
-        let scenario = ck_map::load_scenario(&directory).unwrap();
         let rules = Rules::load(assets().join("game/economy.toml")).unwrap();
-        let (state, _) = economy::starting_economy(&assets(), &directory, &scenario).unwrap();
+        let (state, _) = crate::testing::shared_shipped_economy(0);
         (rules, state)
     })
 }
@@ -59,7 +57,7 @@ fn the_pop(state: &EconomyState) -> PopLocator {
 /// The start's economy cut to the place of one pop (CK-514): a test of a month's bookkeeping of that pop's deaths and births needs the pop's
 /// place and its daily system, not the other places' three weeks of the shipped economy.
 fn one_place(state: &EconomyState, pop: &PopLocator) -> EconomyState {
-    let mut cut = state.clone();
+    let mut cut = crate::testing::private_economy_clone(state);
     cut.places.retain(|place| place.id == pop.place);
     assert_eq!(cut.places.len(), 1);
     cut
@@ -170,6 +168,9 @@ impl Game {
         )
         .unwrap();
         ck_economy::place_hour::opening(&rules, &mut economy, from.date().unwrap().hour).unwrap();
+        // These fixtures start at their requested clock, including an afternoon opening.
+        economy.supper = ck_economy::SupperState::default();
+        ck_economy::initialize_supper(&rules, &mut economy, from.hours()).unwrap();
         let state = GameState {
             economy,
             characters,
@@ -236,7 +237,10 @@ impl Game {
         let mut failures = Vec::new();
         while self.simulation.date().unwrap() <= day {
             for error in self.simulation.step().unwrap() {
-                assert_eq!(error.system, "economy.daily");
+                assert!(matches!(
+                    error.system.as_str(),
+                    "economy.daily" | "economy.supper"
+                ));
                 failures.push(error.error.to_string());
             }
         }
@@ -268,7 +272,7 @@ impl Drop for Game {
 )]
 fn fuel_levels_and_stacks_survive_saves_before_and_after_noon() {
     let (rules, initial) = start();
-    let mut economy = initial.clone();
+    let mut economy = crate::testing::private_economy_clone(initial);
     let hardwood = rules.goods.iter().position(|g| g.id == "hardwood").unwrap();
     let peat = rules.goods.iter().position(|g| g.id == "peat").unwrap();
     let place = economy
@@ -291,6 +295,7 @@ fn fuel_levels_and_stacks_survive_saves_before_and_after_noon() {
     farm.method_levels[0] = farm.levels - 2;
     farm.method_levels[2] = 1;
     farm.method_levels[3] = 1;
+    let definition = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
     // Methods 0, 2 and 3 are the field, wood and turf: the levels stand on pasture, forest and bog.
     farm.level_records = farm
         .method_levels
@@ -303,20 +308,32 @@ fn fuel_levels_and_stacks_survive_saves_before_and_after_noon() {
         })
         .enumerate()
         .map(|(number, (method, ground))| ck_economy::LevelRecord {
+            ore_claim: None,
+            ore_factor_pm: 1000,
             paused: false,
             number: u32::try_from(number).unwrap(),
             method: u32::try_from(method).unwrap(),
             ground: Some(ground.to_owned()),
             paydays: ck_economy::MATURE_PAYDAYS,
-            unpaid_work: BTreeMap::new(),
+            unpaid_work: if definition.methods[method].grows {
+                definition.methods[method]
+                    .annual_output
+                    .keys()
+                    .filter(|good| !ck_economy::herd_supplies(rules, definition, good))
+                    .map(|good| (good.clone(), ck_economy::bigint::Big::default()))
+                    .collect()
+            } else {
+                BTreeMap::new()
+            },
             upkeep_year: BTreeMap::new(),
+            unpaid_month: BTreeMap::new(),
+            shear_month: ck_economy::upkeep::ShearMonth::default(),
             last_switch: None,
             byproduct_carries: BTreeMap::new(),
             paydays_at_pause: None,
             paused_month: None,
         })
         .collect();
-    let definition = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
     (farm.method_suitability, farm.herd_grazing_sums) =
         ck_economy::derive_level_sums(rules, definition, &farm.level_records).unwrap();
     farm.stock[hardwood] = 1;
@@ -366,8 +383,10 @@ fn fuel_levels_and_stacks_survive_saves_before_and_after_noon() {
         let mut resumed =
             Simulation::<GameState, GameCommand>::from_save(loaded, scheduler, apply).unwrap();
         for _ in 0..24 {
-            assert!(game.simulation.step().unwrap().is_empty());
-            assert!(resumed.step().unwrap().is_empty());
+            let errors = game.simulation.step().unwrap();
+            assert!(errors.is_empty(), "unbroken: {errors:?}");
+            let errors = resumed.step().unwrap();
+            assert!(errors.is_empty(), "resumed: {errors:?}");
         }
         assert_eq!(resumed.digest().unwrap(), game.simulation.digest().unwrap());
     }
@@ -381,9 +400,12 @@ fn noon(year: u16, month: u8, day: u8) -> Date {
 fn surplus_after_death_survives_saves_on_both_sides_of_noon() {
     let (base_rules, initial) = start();
     let mut rules = base_rules.clone();
-    let mut economy = initial.clone();
+    let mut economy = crate::testing::private_economy_clone(initial);
     economy.places.truncate(1);
     let place = &mut economy.places[0];
+    for good in 0..rules.goods.len() {
+        ck_economy::fixtures::clear_fixture_good(place, good);
+    }
     place.pops.truncate(1);
     let hemp = rules.goods.iter().position(|g| g.id == "hemp").unwrap();
     rules.goods[hemp].pop_limit_milli = 1_000;
@@ -470,7 +492,7 @@ fn surplus_after_death_survives_saves_on_both_sides_of_noon() {
 #[test]
 fn herds_and_fleece_survive_saves_on_both_sides_of_noon() {
     let rules = start().0.clone();
-    let mut economy = start().1.clone();
+    let mut economy = crate::testing::private_economy_clone(&start().1);
     economy.places.retain(|place| {
         place
             .buildings
@@ -535,7 +557,7 @@ fn herds_and_fleece_survive_saves_on_both_sides_of_noon() {
 )]
 fn level_records_and_production_carries_survive_saves_on_both_sides_of_noon_at_the_new_year() {
     let rules = start().0.clone();
-    let mut economy = start().1.clone();
+    let mut economy = crate::testing::private_economy_clone(&start().1);
     economy.places.retain(|place| {
         place
             .buildings
@@ -731,7 +753,7 @@ fn the_shipped_scenario_runs_a_year_from_its_seeded_opening() {
 fn ck457_named_death_at_three_am_stays_in_the_new_month_across_save_and_noon() {
     let (rules, source) = start();
     let pop = the_pop(source);
-    let mut economy = source.clone();
+    let mut economy = crate::testing::private_economy_clone(source);
     for person in economy.places.iter_mut().flat_map(|place| &mut place.pops) {
         person.demography.prepare_month(768, 2);
     }
@@ -914,7 +936,7 @@ fn a_delivery_before_the_step_counts_the_newborn_immediately() {
     };
     // The step fails: the delivery and its immediate birth counter still stand.
     let mut broken = rules.clone();
-    broken.weight.relaxation_days = 0;
+    broken.food_energy.target_min_days = 0;
     let mut failing = Game::new(
         rules.clone(),
         pregnant(),
@@ -922,6 +944,9 @@ fn a_delivery_before_the_step_counts_the_newborn_immediately() {
         "birth-failing",
     );
     assert!(failing.through(noon(768, 1, 31)).is_empty());
+    while failing.simulation.time() < at(768, 2, 1, 12) {
+        assert!(failing.simulation.step().unwrap().is_empty());
+    }
     failing.swap_rules(broken);
     assert_eq!(failing.through(noon(768, 2, 1)).len(), 1);
     let state = failing.state();
@@ -964,7 +989,7 @@ fn a_newborns_birth_sample_is_the_pops_food_after_the_days_step_and_the_creation
     let (rules, economy) = start();
     let pop = the_pop(economy);
     // Begin with a prior food reading distinct from what the shipped economy will produce on the birth day.
-    let mut hungry = economy.clone();
+    let mut hungry = crate::testing::private_economy_clone(economy);
     {
         let place = hungry
             .places
@@ -975,7 +1000,7 @@ fn a_newborns_birth_sample_is_the_pops_food_after_the_days_step_and_the_creation
         state.consumption.necessities_pm = 800;
         state.consumption.necessities_centi = 0;
         state.consumption.food_part_pm = 800;
-        state.consumption.sustainability = Some(num_rational::BigRational::default());
+        state.consumption.sustainability = Some(0);
     }
     let food_part = |game: &Game| pop_of(&game.state().economy, &pop).consumption.food_part_pm;
     let pregnant = || {
@@ -1137,7 +1162,7 @@ fn a_named_death_survives_a_failed_step_without_a_debit() {
     let (rules, economy) = start();
     let pop = the_pop(economy);
     let mut broken = rules.clone();
-    broken.weight.relaxation_days = 0;
+    broken.food_energy.target_min_days = 0;
     let old = character(1, at(663, 2, 1, 0), &pop, Sex::Male);
     let mut game = Game::with_economy(
         rules.clone(),
@@ -1151,12 +1176,23 @@ fn a_named_death_survives_a_failed_step_without_a_debit() {
         assert!(game.simulation.step().unwrap().is_empty());
     }
     game.named_hour(rules, at(768, 2, 1, 0));
+    while game.simulation.time() < at(768, 2, 1, 12) {
+        assert!(game.simulation.step().unwrap().is_empty());
+    }
+    let before_failed_noon = game.state().clone();
     game.swap_rules(broken);
     assert_eq!(game.through(noon(768, 2, 1)).len(), 1);
     let february = pop_of(&game.state().economy, &pop);
     assert_eq!(february.pending_deaths, 0);
     assert_eq!(february.demography.current.deaths["age"].men, 1);
-    game.swap_rules(rules.clone());
+    // Replay the repaired noon from its valid pre-noon state, including the already
+    // committed named death. Continuing after a missed noon and supper is invalid.
+    game.simulation = Game::simulate(
+        rules.clone(),
+        &game.handle,
+        before_failed_noon,
+        at(768, 2, 1, 12),
+    );
     assert!(game.through(noon(768, 3, 1)).is_empty());
     let march = pop_of(&game.state().economy, &pop);
     assert_eq!(march.demography.months[0].deaths["age"].men, 1);

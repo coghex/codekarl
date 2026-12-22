@@ -23,6 +23,7 @@ use ck_economy::{
     genetics::{ATTRIBUTES, HUMOURS},
 };
 use ck_sim::Date;
+use rayon::prelude::{IntoParallelIterator, ParallelIterator};
 
 use super::character_relations::{Relations, RelationsFacts};
 
@@ -199,7 +200,7 @@ pub(crate) fn build(
     date: Date,
 ) -> CharacterView {
     let mut cards = Vec::new();
-    let mut tabs = BTreeMap::new();
+    let mut tab_characters = Vec::new();
     let mut bands: Vec<(u8, ck_sim::GameTime, u64)> = Vec::new();
     for c in store.iter() {
         let age = c.birth.date().map_or(0, |birth| age_on(birth, date));
@@ -222,9 +223,24 @@ pub(crate) fn build(
             importance: 0,
         };
         bands.push((band(store, c), c.birth, c.id));
-        tabs.insert(c.id, first_tab(c, inputs.rules));
+        tab_characters.push(c);
         cards.push(card);
     }
+    // The store stays on the caller. Only the immutable records and rules
+    // enter the pool, and collecting the indexed results joins all tab work.
+    let rules = inputs.rules;
+    let tab_rows: Vec<_> = if tab_characters.len() <= 1 {
+        tab_characters
+            .into_iter()
+            .map(|c| (c.id, first_tab(c, rules)))
+            .collect()
+    } else {
+        tab_characters
+            .into_par_iter()
+            .map(|c| (c.id, first_tab(c, rules)))
+            .collect()
+    };
+    let tabs = tab_rows.into_iter().collect();
     // Importance (§2): the bands in their order; within a band, older first, then id.
     bands.sort_unstable();
     for (rank, (_, _, id)) in bands.iter().enumerate() {
@@ -458,3 +474,7 @@ fn first_tab(c: &Character, rules: &Rules) -> FirstTab {
         traits,
     }
 }
+
+#[cfg(test)]
+#[path = "character_view/parallel_tests.rs"]
+mod parallel_tests;

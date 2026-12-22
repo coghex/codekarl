@@ -1,0 +1,455 @@
+//! Movement assets.
+
+use super::{
+    Canonical, CanonicalError, DataError, PlaceState, PopState, Reader, Rules, fuel, missing_data,
+    ore_claims, receive_pop, resolve_owner_shares_for, scaled_share,
+};
+
+/// A source record as identified when the building decided to move.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlannedSource {
+    /// Stable record number at the decision.
+    pub number: u32,
+    /// Source method index at the decision.
+    pub method: u32,
+    /// Source ground at the decision.
+    pub ground: Option<String>,
+}
+
+/// A move saved between its decision day and the next first of the month.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlannedMove {
+    /// Ore claims planned for each destination, empty for other methods.
+    pub ore_claims: Vec<ore_claims::SavedOreClaim>,
+    /// The building's record version at the decision.
+    pub records_version: u64,
+    /// The source records selected for replacement.
+    pub sources: Vec<PlannedSource>,
+    /// The destination method index.
+    pub target: u32,
+    /// Destination ground for each new level.
+    pub grounds: Vec<Option<String>>,
+    /// A downsize instead of a move (CK-541 §3.5): the record numbers it removes, in the order the look saved. The unused
+    /// units go first and are not listed. A downsize has no sources, target or grounds.
+    pub downsize: Option<Vec<u32>>,
+}
+
+impl Canonical for PlannedSource {
+    fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
+        self.number.encode(out)?;
+        self.method.encode(out)?;
+        self.ground.encode(out)
+    }
+
+    fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
+        Ok(Self {
+            number: u32::decode(input)?,
+            method: u32::decode(input)?,
+            ground: Option::<String>::decode(input)?,
+        })
+    }
+}
+
+impl Canonical for PlannedMove {
+    fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
+        self.records_version.encode(out)?;
+        self.sources.encode(out)?;
+        self.target.encode(out)?;
+        self.grounds.encode(out)?;
+        self.ore_claims.encode(out)?;
+        self.downsize.encode(out)
+    }
+
+    fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
+        Ok(Self {
+            records_version: u64::decode(input)?,
+            sources: Vec::<PlannedSource>::decode(input)?,
+            target: u32::decode(input)?,
+            grounds: Vec::<Option<String>>::decode(input)?,
+            ore_claims: Vec::decode(input)?,
+            downsize: Option::<Vec<u32>>::decode(input)?,
+        })
+    }
+}
+
+/// Move the goods, balances and claims associated with a selected moving group.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "The original and destination accounts move together for one selected group."
+)]
+pub(crate) fn transfer_movement_assets(
+    rules: &Rules,
+    places: &mut [PlaceState],
+    source_place_index: usize,
+    source_pop_index: usize,
+    destination_place_index: usize,
+    destination_pop_index: usize,
+    source_snapshot: &PopState,
+    moved_people: u64,
+    source_heads_removed: u64,
+    source_size: u64,
+) -> Result<(), DataError> {
+    transfer_wage_claims(
+        &mut places[source_place_index],
+        source_pop_index,
+        (source_place_index == destination_place_index).then_some(destination_pop_index),
+        source_heads_removed,
+        source_size,
+    )?;
+
+    let fuel_before = fuel::fuel_holding(
+        rules,
+        &source_snapshot.stock,
+        source_snapshot.consumption.hearth_milli,
+    )?;
+    let mut fuel_moved = 0_u128;
+    for good_index in 0..rules.goods.len() {
+        let offered = scaled_share(source_snapshot.stock[good_index], moved_people, source_size)?;
+        let unaccepted = receive_pop(
+            rules,
+            &mut places[destination_place_index].pops[destination_pop_index],
+            good_index,
+            offered,
+        )?;
+        let accepted = offered - unaccepted;
+        let key = u32::try_from(good_index)
+            .map_err(|_| missing_data("movement.spoilage".into(), "good index overflow"))?;
+        let source = &places[source_place_index].pops[source_pop_index];
+        let destination = &places[destination_place_index].pops[destination_pop_index];
+        let mut source_age = source.consumption.stock_spoilage.clone();
+        let mut destination_age = destination.consumption.stock_spoilage.clone();
+        let destination_before = destination.stock[good_index]
+            .checked_sub(accepted)
+            .ok_or_else(|| missing_data("movement.spoilage".into(), "invalid receipt"))?;
+        source_age
+            .transfer(
+                &mut destination_age,
+                key,
+                source.stock[good_index],
+                accepted,
+                destination_before,
+                1,
+            )
+            .ok_or_else(|| missing_data("movement.spoilage".into(), "invalid stock age"))?;
+        places[source_place_index].pops[source_pop_index]
+            .consumption
+            .stock_spoilage = source_age;
+        places[destination_place_index].pops[destination_pop_index]
+            .consumption
+            .stock_spoilage = destination_age;
+        fuel_moved = fuel_moved
+            .checked_add(rules.goods[good_index].category_supplied("fuel", u128::from(accepted)))
+            .ok_or_else(|| missing_data("movement.fuel".to_owned(), "fuel moved overflow"))?;
+        places[source_place_index].pops[source_pop_index].stock[good_index] -= accepted;
+    }
+    // Open food remains edible during a move and follows the moving people.
+    if !source_snapshot.consumption.pantry_kcal.is_empty() {
+        if source_snapshot.consumption.pantry_kcal.len() != rules.goods.len() {
+            return Err(missing_data(
+                "movement.food".into(),
+                "pantry dimensions do not match goods",
+            ));
+        }
+        let destination = &mut places[destination_place_index].pops[destination_pop_index]
+            .consumption
+            .pantry_kcal;
+        if destination.is_empty() {
+            *destination = vec![0; rules.goods.len()];
+        }
+        if destination.len() != rules.goods.len() {
+            return Err(missing_data(
+                "movement.food".into(),
+                "destination pantry dimensions do not match goods",
+            ));
+        }
+        let mut shares = Vec::with_capacity(rules.goods.len());
+        for (good, &amount) in source_snapshot.consumption.pantry_kcal.iter().enumerate() {
+            let share = scaled_share(amount, moved_people, source_size)?;
+            destination[good] = destination[good]
+                .checked_add(share)
+                .ok_or_else(|| missing_data("movement.food".into(), "pantry overflow"))?;
+            shares.push(share);
+        }
+        let source = &mut places[source_place_index].pops[source_pop_index]
+            .consumption
+            .pantry_kcal;
+        for (amount, share) in source.iter_mut().zip(shares) {
+            *amount -= share;
+        }
+        for (good, &before) in source_snapshot.consumption.pantry_kcal.iter().enumerate() {
+            let share = scaled_share(before, moved_people, source_size)?;
+            let key = u32::try_from(good)
+                .map_err(|_| missing_data("movement.spoilage".into(), "good index overflow"))?;
+            let source = &places[source_place_index].pops[source_pop_index];
+            let destination = &places[destination_place_index].pops[destination_pop_index];
+            let mut source_age = source.consumption.pantry_spoilage.clone();
+            let mut destination_age = destination.consumption.pantry_spoilage.clone();
+            let destination_before = destination.consumption.pantry_kcal[good]
+                .checked_sub(share)
+                .ok_or_else(|| {
+                    missing_data("movement.spoilage".into(), "invalid pantry receipt")
+                })?;
+            source_age
+                .transfer(
+                    &mut destination_age,
+                    key,
+                    before,
+                    share,
+                    destination_before,
+                    1,
+                )
+                .ok_or_else(|| missing_data("movement.spoilage".into(), "invalid pantry age"))?;
+            places[source_place_index].pops[source_pop_index]
+                .consumption
+                .pantry_spoilage = source_age;
+            places[destination_place_index].pops[destination_pop_index]
+                .consumption
+                .pantry_spoilage = destination_age;
+        }
+    }
+    let salt_share = scaled_share(
+        source_snapshot.consumption.salt_pantry_milli,
+        moved_people,
+        source_size,
+    )?;
+    places[source_place_index].pops[source_pop_index]
+        .consumption
+        .salt_pantry_milli -= salt_share;
+    let destination_salt = &mut places[destination_place_index].pops[destination_pop_index]
+        .consumption
+        .salt_pantry_milli;
+    *destination_salt = destination_salt
+        .checked_add(salt_share)
+        .ok_or_else(|| missing_data("movement.salt".into(), "pantry overflow"))?;
+    if fuel_before > 0 && fuel_moved > 0 {
+        let share = u128::from(source_snapshot.consumption.comfort_milli)
+            .checked_mul(fuel_moved)
+            .ok_or_else(|| missing_data("movement.fuel".to_owned(), "set-aside share overflow"))?
+            / fuel_before;
+        let share = u64::try_from(share)
+            .map_err(|_| missing_data("movement.fuel".to_owned(), "set-aside share exceeds u64"))?;
+        places[source_place_index].pops[source_pop_index]
+            .consumption
+            .comfort_milli -= share;
+        let destination = &mut places[destination_place_index].pops[destination_pop_index];
+        destination.consumption.comfort_milli = destination
+            .consumption
+            .comfort_milli
+            .checked_add(share)
+            .ok_or_else(|| missing_data("movement.fuel".to_owned(), "set-aside overflow"))?;
+        let destination_holding = fuel::fuel_holding(
+            rules,
+            &destination.stock,
+            destination.consumption.hearth_milli,
+        )?;
+        destination.consumption.comfort_milli = u64::try_from(
+            u128::from(destination.consumption.comfort_milli).min(destination_holding),
+        )
+        .expect("bounded by u64");
+        let source = &mut places[source_place_index].pops[source_pop_index];
+        let source_holding =
+            fuel::fuel_holding(rules, &source.stock, source.consumption.hearth_milli)?;
+        source.consumption.comfort_milli =
+            u64::try_from(u128::from(source.consumption.comfort_milli).min(source_holding))
+                .expect("bounded by u64");
+    }
+    let food_niceties = scaled_share(
+        source_snapshot.consumption.food_niceties_centi,
+        moved_people,
+        source_size,
+    )?;
+    places[source_place_index].pops[source_pop_index]
+        .consumption
+        .food_niceties_centi -= food_niceties;
+    let destination_food_niceties = &mut places[destination_place_index].pops
+        [destination_pop_index]
+        .consumption
+        .food_niceties_centi;
+    *destination_food_niceties = destination_food_niceties
+        .checked_add(food_niceties)
+        .ok_or_else(|| missing_data("movement.balance".to_owned(), "food niceties overflow"))?;
+    for (source_balance, destination_balance) in [
+        (source_snapshot.consumption.necessities_centi, 0_u8),
+        (source_snapshot.consumption.niceties_centi, 1),
+        (source_snapshot.consumption.luxuries_centi, 2),
+    ] {
+        let share = scaled_share(source_balance, moved_people, source_size)?;
+        match destination_balance {
+            0 => {
+                let balance = &mut places[destination_place_index].pops[destination_pop_index]
+                    .consumption
+                    .necessities_centi;
+                *balance = balance
+                    .checked_add(share)
+                    .ok_or_else(|| missing_data("movement.balance".to_owned(), "needs overflow"))?;
+                places[source_place_index].pops[source_pop_index]
+                    .consumption
+                    .necessities_centi -= share;
+            }
+            1 => {
+                let balance = &mut places[destination_place_index].pops[destination_pop_index]
+                    .consumption
+                    .niceties_centi;
+                *balance = balance.checked_add(share).ok_or_else(|| {
+                    missing_data("movement.balance".to_owned(), "niceties overflow")
+                })?;
+                places[source_place_index].pops[source_pop_index]
+                    .consumption
+                    .niceties_centi -= share;
+            }
+            _ => {
+                let balance = &mut places[destination_place_index].pops[destination_pop_index]
+                    .consumption
+                    .luxuries_centi;
+                *balance = balance.checked_add(share).ok_or_else(|| {
+                    missing_data("movement.balance".to_owned(), "luxuries overflow")
+                })?;
+                places[source_place_index].pops[source_pop_index]
+                    .consumption
+                    .luxuries_centi -= share;
+            }
+        }
+    }
+    for building_index in 0..places[source_place_index].buildings.len() {
+        let Some(snapshot) = places[source_place_index].buildings[building_index]
+            .storehouse_accounts
+            .as_ref()
+            .and_then(|accounts| accounts.pops.get(source_pop_index))
+            .cloned()
+        else {
+            continue;
+        };
+        for (good_index, amount) in snapshot.into_iter().enumerate() {
+            let offered = scaled_share(amount, moved_people, source_size)?;
+            let unaccepted = receive_pop(
+                rules,
+                &mut places[destination_place_index].pops[destination_pop_index],
+                good_index,
+                offered,
+            )?;
+            let accepted = offered - unaccepted;
+            let good = u32::try_from(good_index)
+                .map_err(|_| missing_data("movement.spoilage".into(), "good index overflow"))?;
+            let owner = u32::try_from(source_pop_index)
+                .map_err(|_| missing_data("movement.spoilage".into(), "pop index overflow"))?;
+            let mut source_age = places[source_place_index].buildings[building_index]
+                .recipe_state
+                .account_spoilage
+                .get(&owner)
+                .cloned()
+                .unwrap_or_default();
+            let mut destination_age = places[destination_place_index].pops[destination_pop_index]
+                .consumption
+                .stock_spoilage
+                .clone();
+            let before = places[destination_place_index].pops[destination_pop_index].stock
+                [good_index]
+                .checked_sub(accepted)
+                .ok_or_else(|| {
+                    missing_data("movement.spoilage".into(), "invalid account receipt")
+                })?;
+            source_age
+                .transfer(&mut destination_age, good, amount, accepted, before, 1)
+                .ok_or_else(|| missing_data("movement.spoilage".into(), "invalid account age"))?;
+            let building = &mut places[source_place_index].buildings[building_index];
+            if source_age.is_empty() {
+                building.recipe_state.account_spoilage.remove(&owner);
+            } else {
+                building
+                    .recipe_state
+                    .account_spoilage
+                    .insert(owner, source_age);
+            }
+            let account = building
+                .storehouse_accounts
+                .as_mut()
+                .and_then(|accounts| accounts.pops.get_mut(source_pop_index))
+                .ok_or_else(|| missing_data("movement.account".into(), "source account missing"))?;
+            account[good_index] -= accepted;
+            building.stock[good_index] = building.stock[good_index]
+                .checked_sub(accepted)
+                .ok_or_else(|| {
+                    missing_data(
+                        "movement.account".to_owned(),
+                        "physical storehouse stock underflow",
+                    )
+                })?;
+            places[destination_place_index].pops[destination_pop_index]
+                .consumption
+                .stock_spoilage = destination_age;
+        }
+    }
+
+    let clothing = scaled_share(
+        source_snapshot.clothing_state.balance_tenths,
+        moved_people,
+        source_size,
+    )?;
+    places[source_place_index].pops[source_pop_index]
+        .clothing_state
+        .balance_tenths = places[source_place_index].pops[source_pop_index]
+        .clothing_state
+        .balance_tenths
+        .checked_sub(clothing)
+        .ok_or_else(|| missing_data("movement.clothing".into(), "source balance underflow"))?;
+    let target = &mut places[destination_place_index].pops[destination_pop_index]
+        .clothing_state
+        .balance_tenths;
+    *target = target
+        .checked_add(clothing)
+        .ok_or_else(|| missing_data("movement.clothing".into(), "destination balance overflow"))?;
+    Ok(())
+}
+
+pub(super) fn transfer_wage_claims(
+    place: &mut PlaceState,
+    source: usize,
+    destination: Option<usize>,
+    moved: u64,
+    size: u64,
+) -> Result<(), DataError> {
+    let source_slot = u32::try_from(source)
+        .map_err(|_| missing_data("movement.claim".into(), "source slot exceeds u32"))?;
+    let destination_slot = destination
+        .map(u32::try_from)
+        .transpose()
+        .map_err(|_| missing_data("movement.claim".into(), "destination slot exceeds u32"))?;
+    let mut ownership = place.buildings.clone();
+    for index in 0..place.buildings.len() {
+        let building = &place.buildings[index];
+        if !building.wage_arrears.contains_key(&source_slot)
+            && !building.wage_current.contains_key(&source_slot)
+        {
+            continue;
+        }
+        let destination_owns = if let Some(pop) = destination {
+            resolve_owner_shares_for(&place.pops, &mut ownership, index)?
+                .get(pop)
+                .copied()
+                .unwrap_or(0)
+                > 0
+        } else {
+            false
+        };
+        let building = &mut place.buildings[index];
+        for claims in [&mut building.wage_arrears, &mut building.wage_current] {
+            let Some(amount) = claims.get(&source_slot).copied() else {
+                continue;
+            };
+            let share = scaled_share(amount, moved, size)?;
+            if share == amount {
+                claims.remove(&source_slot);
+            } else {
+                claims.insert(source_slot, amount - share);
+            }
+            if let Some(slot) = destination_slot.filter(|_| !destination_owns && share > 0) {
+                let entry = claims.entry(slot).or_default();
+                *entry = entry.checked_add(share).ok_or_else(|| {
+                    missing_data("movement.claim".into(), "destination claim overflow")
+                })?;
+            }
+        }
+    }
+    Ok(())
+}

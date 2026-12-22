@@ -31,13 +31,10 @@ local function heading(result, group, x, y, width, word)
   draw.rect(result, group, x + used + 3, y + 4, math.max(1, width - used - 3), 1, theme.kind("place").outline)
 end
 
-local GOODS = {}
-for _, name in ipairs({"oats", "barley", "peas_beans", "vegetables", "apples", "cow_milk", "sheep_milk", "beef", "pork", "mutton", "fish", "seabirds",
-  "ale", "mead", "wine", "honey", "herbs", "wool", "beeswax", "hides", "linen", "hemp", "hardwood", "peat", "cattle", "pigs", "sheep", "horses"}) do GOODS[name] = true end
-local GOOD_ART_ALIAS = {white_fish = "fish", oily_fish = "fish", salmon = "fish", eels = "fish", freshwater_fish = "fish", bird_game = "seabirds"}
+local goods_art = require("lib.goods_art")
+
 local function icon(result, group, folder, name, x, y)
-  if folder == "goods" then name = GOOD_ART_ALIAS[name] or name end
-  if folder == "goods" and not GOODS[name] then name = "fallback/unknown" end
+  if folder == "goods" then name = goods_art.good_path(name) end
   local quad = render.create_quad{texture = ui.texture("ui/" .. folder .. "/" .. name .. ".png"), x = x * P, y = y * P,
     width = 9 * P, height = (folder == "location" and 11 or 9) * P, group = group}
   result:add({destroy = function() render.destroy_quad(quad) end})
@@ -187,7 +184,7 @@ local function building_items(self, building, width)
     heading(result, group, 0, y, width, "methods")
     for _, entry in ipairs(method_rows) do
       local top = y + entry.y
-      icon(result, group, "location", "icon_method_" .. entry.method.id, 0, top)
+      icon(result, group, "location", goods_art.method_icon_name(entry.method.id), 0, top)
       local room = width - 11 - (entry.split and 0 or draw.width(entry.level) + 4)
       local name = entry.name
       if draw.width(name) > room then
@@ -246,7 +243,8 @@ function detail:refresh(revision, events_revision, world)
   else
     local got_members, members = pcall(game.pop_members, self.place, self.index - 1, revision)
     if not got_members then return end
-    local kit = {section = section, heading = heading, subject = {}, standalone = true,
+    local kit = {section = section, heading = heading, subject = {}, standalone = true, world = self.world,
+      panel_right = self.window ~= nil and (self.window.x + self.window.outer_width) or nil,
       open = function(id) pointer.defer(function() if self:is_open() then self.open_character(id, self.world) end end) end}
     local selected, modern = self.tabs.selected, item.demography ~= nil
     if selected == 'people' then

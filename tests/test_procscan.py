@@ -100,6 +100,21 @@ class ProcessScanSpecification(unittest.TestCase):
         rows = procfix.REAL_PROCESSES()
         self.assertIn(os.getpid(), {row["pid"] for row in rows})
 
+    def test_ck527_excludes_only_the_recovery_descriptor(self) -> None:
+        raw = "p12\0\nfcwd\0n/elsewhere\0\nf3\0n/fixture/orphan\0\nf4\0n/fixture/orphan/data\0\np13\0\nfcwd\0n/fixture/orphan\0\n"
+        completed = subprocess.CompletedProcess(["lsof"], 0, stdout=raw, stderr="")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "orphan"
+            root.mkdir()
+            raw = raw.replace("/fixture/orphan", str(root))
+            completed.stdout = raw
+            with mock.patch.object(procscan, "_lsof", return_value=completed):
+                self.assertEqual(
+                    procscan.users_of_except_fds(root, {(12, 3)}), [(12, root / "data"), (13, root)]
+                )
+                with self.assertRaisesRegex(RuntimeError, "omitted a recovery descriptor"):
+                    procscan.users_of_except_fds(root, {(12, 99)})
+
     def test_05_open_paths_reads_cwd_and_open_file_records(self) -> None:
         raw = (
             "p12\0\nfcwd\0n/fixture/worker\0\nf3\0n/fixture/worker/target/a\0"

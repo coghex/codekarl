@@ -67,7 +67,10 @@ if game ~= nil then
   local time_group = ui.create_group()
   local readout = text.line(0, 0, time_group, time_colours.text)
   local time_panel = nil
-  local readout_x = nil
+  -- The date's slot: its left edge, its width in UI pixels, and the number of digits of the year it was measured for.
+  local slot_x = nil
+  local slot_width = nil
+  local slot_digits = nil
   local readout_key = "date_readout"
   tooltip.attach(readout_key, function() return tooltip.explanation("date") end)
   pointer.register(readout_key, {
@@ -94,6 +97,16 @@ if game ~= nil then
   local graph_windows = require("lib.graph_window")
   graph_windows.init{view = view}
   require("lib.location").set_graph_handler(function(subject, graph_key) graph_windows.open{subject = subject, graph = graph_key} end)
+  -- The culture windows (CK-463): opened from a culture's name on a pop card, a pop's row or detail, or the ledger.
+  local culture_window = require("lib.culture_window")
+  culture_window.init{view = view}
+  require("lib.location").set_culture_handler(function(id) culture_window.open(id) end)
+  -- The contracts window and document stack (CK-476).
+  local contracts_window = require("lib.contracts_window")
+  contracts_window.init{view = view}
+  local contract_document = require("lib.contract_document")
+  contract_document.init{view = view}
+  windows.set_overlay_groups(contract_document.groups)
   local shown_speed = nil
   local shown_paused = nil
   local fill_ledger
@@ -102,17 +115,31 @@ if game ~= nil then
   local current_world = 0
   local character_panel = nil -- the character screen, made with the ledger below
 
-  -- The panel follows only the date width. The control positions and readout origin stay fixed.
+  local function year_digits(year)
+    return #string.format("%d", year)
+  end
+
+  local function measure_slot(year)
+    slot_digits = year_digits(year)
+    slot_width = date_text.widest(year)
+  end
+
+  -- The date ends at its slot's right edge, so only its day and month move when its width changes.
+  local function place_date()
+    text.move(readout, slot_x + (slot_width - readout.width) * P, time_panel.y + 4 * P)
+  end
+
+  -- The panel follows the date's slot, not the date: it changes only with the window's size and the year's number of digits.
   local function fit_bar()
-    local width = readout_x - time_panel.x + readout.width * P + 36 * P
+    local width = slot_x - time_panel.x + (slot_width + 36) * P
     local height = 19 * P
     local x, y = ui.anchor("top_left", width, height, MARGIN, MARGIN, view.width, view.height)
     time_panel:set_rect(x, y, width, height)
     render.set_hit("time_bar", {{x = time_panel.x, y = time_panel.y, width = time_panel.width, height = time_panel.height}}, time_group)
-    text.move(readout, readout_x, y + 4 * P)
-    if event_button then event_button:move(readout_x + readout.width * P + 3 * P, y + 2 * P) end
-    if graph_button then graph_button:move(readout_x + readout.width * P + 19 * P, y + 2 * P) end
-    render.set_hit(readout_key, {{x = readout_x, y = y + 4 * P, width = readout.width * P, height = readout.height * P}}, time_group)
+    place_date()
+    event_button:move(slot_x + (slot_width + 3) * P, y + 2 * P)
+    graph_button:move(slot_x + (slot_width + 19) * P, y + 2 * P)
+    render.set_hit(readout_key, {{x = slot_x, y = y + 4 * P, width = slot_width * P, height = readout.height * P}}, time_group)
   end
 
   -- Defined below, with the Places window.
@@ -372,7 +399,8 @@ if game ~= nil then
   local function create_bar(time, content)
     local help_width = select(1, button.measure("?"))
     local date_left = 90 + help_width / P + 4
-    local width = (date_left + font.layout(content).width + 20) * P
+    measure_slot(time.year)
+    local width = (date_left + slot_width + 36) * P
     local height = 19 * P
     local x, y = ui.anchor("top_left", width, height, MARGIN, MARGIN, view.width, view.height)
     -- The panel and broad capture region precede all button regions.
@@ -415,15 +443,15 @@ if game ~= nil then
     shown_paused = not not time.paused
 
     help_button(x + 90 * P, row_y)
-    readout_x = x + date_left * P
+    slot_x = x + date_left * P
     text.set_segments(readout, text.colour_numbers(content, theme.colour("text"), theme.colour("number")))
-    text.move(readout, readout_x, y + 4 * P)
-    render.set_hit(readout_key, {{x = readout_x, y = y + 4 * P, width = readout.width * P, height = readout.height * P}}, time_group)
+    place_date()
+    render.set_hit(readout_key, {{x = slot_x, y = y + 4 * P, width = slot_width * P, height = readout.height * P}}, time_group)
     create_places_bar()
     create_modes_bar()
-    event_button = button.new{x = readout_x + readout.width * P + 3 * P, y = row_y, icons = {"event_log"}, icon = "event_log",
+    event_button = button.new{x = slot_x + (slot_width + 3) * P, y = row_y, icons = {"event_log"}, icon = "event_log",
       tooltip = "event log", kind = "time_bar", group = time_group, on_click = function() if event_log:is_open() then event_log:close() else event_log:open() end end}
-    graph_button = button.new{x = readout_x + readout.width * P + 19 * P, y = row_y, icons = {"graph"}, icon = "graph",
+    graph_button = button.new{x = slot_x + (slot_width + 19) * P, y = row_y, icons = {"graph"}, icon = "graph",
       tooltip = "graphs", kind = "time_bar", group = time_group, on_click = function() graph_windows.open{columns = true} end}
   end
 
@@ -536,15 +564,38 @@ if game ~= nil then
     relayouts[#relayouts + 1] = function() expedition_panel:relayout() end
   end
 
+  -- A load replaces the world: every window, popup and tooltip over the old one closes, and only the bars stay. It runs before the
+  -- panels follow the new snapshot, so none is drawn again on its way out. The menu closes its settings, glossary and save windows.
+  local function close_for_load()
+    tooltip.close_all()
+    listbar.close_open()
+    menu.close()
+    find_popup.close()
+    if detail_panel ~= nil then detail_panel:close() end
+    if character_panel ~= nil then character_panel:close() end
+    if expedition_panel ~= nil and expedition_panel:is_open() then expedition_panel:discard(); pop_vehicle = nil end
+    if location_panel.window ~= nil and not location_panel.window.closed then location_panel.window:close() end
+    if places_window ~= nil and not places_window.closed then places_window:close() end
+    if help_window ~= nil then help_window:close() end
+    event_log:close()
+    graph_windows.close_all()
+    culture_window.close_all()
+    contracts_window.close_all()
+    contract_document.close_all()
+  end
+
   game.on_time(function(time)
+    local world = time.world or 0
+    if world ~= current_world then close_for_load() end
+    current_world = world
     event_log:refresh(time)
     graph_windows.refresh(time)
+    culture_window.refresh(time)
+    contracts_window.refresh(time)
+    contract_document.refresh(time.economy_revision, current_world)
     layers.rivers, layers.roads, layers.expeditions = not not time.rivers, not not time.roads, not not time.expeditions
     if layers_picker ~= nil then layers_picker:refresh() end
     require("lib.save_screen").set_time(time)
-    -- A load replaces the world (and with it every character and what a tooltip over one says): no tooltip outlives it.
-    if (time.world or 0) ~= current_world then tooltip.close_all() end
-    current_world = time.world or 0
     last_events_revision = time.events_revision
     find_popup.set_revision(time.economy_revision, current_world)
     location_panel:set_revision(time.economy_revision, time.weather, time.year, time.month, time.day, time.hour, current_world)
@@ -561,10 +612,12 @@ if game ~= nil then
       create_bar(time, content)
       return
     end
-    local before = readout.width
     text.set_segments(readout, text.colour_numbers(content, theme.colour("text"), theme.colour("number")))
-    if readout.width ~= before then
+    if year_digits(time.year) ~= slot_digits then
+      measure_slot(time.year)
       fit_bar()
+    else
+      place_date()
     end
     if time.speed ~= shown_speed then update_speed(time) end
     local paused = not not time.paused
@@ -584,6 +637,9 @@ if game ~= nil then
   end
   relayouts[#relayouts + 1] = function() event_log:fit() end
   relayouts[#relayouts + 1] = function() graph_windows.fit() end
+  relayouts[#relayouts + 1] = function() culture_window.fit() end
+  relayouts[#relayouts + 1] = function() contracts_window.fit() end
+  relayouts[#relayouts + 1] = function() contract_document.fit() end
   relayouts[#relayouts + 1] = fit_places_bar
   relayouts[#relayouts + 1] = fit_modes_bar
 
@@ -608,6 +664,7 @@ if game ~= nil then
   local ledger_bar = nil
   local ledger_tabs = nil
   local ledger_selections = {}
+  local ledger_culture_zones = {}
   local ledger_key = "locations"
   local LEDGER_TABS = {
     {key = "locations", icon = "location", tooltip = "places"},
@@ -813,14 +870,23 @@ if game ~= nil then
               tag = go_to.tag("pop", go_to.pop_id(place.id, pop_index - 1), revision, current_world),
             }
             row.lay = function(width)
+              -- Where the culture's name lies in the first cell, for a click on it (CK-463): the clipped text may end before it does.
+              local shown = clip_column(kind_culture, width - 120)
+              local culture_left = 16 + font.layout(kind .. " ").width
+              row.culture_zone = {id = pop.culture, left = culture_left, right = 16 + font.layout(shown).width}
               row.cells = {
-                {text = clip_column(kind_culture, width - 120), x = 16, align = "left", colour = pop_colour(pop.kind), identity = true},
+                {text = shown, x = 16, align = "left", colour = pop_colour(pop.kind), identity = true},
                 {text = tostring(pop.workers + pop.dependents), x = width - 70, align = "right"},
                 {text = clip_column(place.name, 63), x = width - 66, align = "left"},
               }
             end
             local place_id, selected_pop_index = place.id, pop_index
-            row.tooltip = function(_, _, cell)
+            row.tooltip = function(lx, _, cell)
+              -- Over the culture's name (CK-463) the culture's own explanation; over the rest of the cell the pop kind's.
+              local zone = row.culture_zone
+              if cell == 1 and zone ~= nil and type(lx) == "number" and lx >= zone.left * P and lx < zone.right * P then
+                return tooltip.explanation(pop.culture), "culture"
+              end
               if cell == "icon" or cell == 1 then
                 return tooltip.explanation(kind), tostring(cell)
               elseif cell == 2 then
@@ -895,14 +961,17 @@ if game ~= nil then
     if ledger_key == "characters" then return fill_characters(reset_scroll) end
     ensure_ledger_bar()
     local header, data, revision = ledger_items(ledger_key)
-    local rows, selections = {}, {}
+    local rows, selections, culture_zones = {}, {}, {}
     if header ~= nil then rows[1] = header end
     for _, row in ipairs(ledger_bar:view(data)) do
       rows[#rows + 1] = row
       -- Keep the click mapping in lockstep with the rows across refreshes.
       selections[#rows] = row.place
+      -- The row itself: its zone is set when the rows are laid out, after this loop (and again on a resize).
+      culture_zones[#rows] = row
     end
     ledger_selections = selections
+    ledger_culture_zones = culture_zones
     -- The rows that show are settled: the list says how wide a row is for that many, and the cells are laid out against it.
     local has_list = ledger_list ~= nil and not ledger_list.closed
     local visible_rows = has_list and ledger_list.rows
@@ -923,8 +992,15 @@ if game ~= nil then
         tooltips = true,
         numbers = true,
         tags = true,
-        on_select = function(index)
+        on_select = function(index, at_x, at_y)
           local selection = ledger_selections[index]
+          -- A click on the culture's name in a pop's row opens that culture's window instead of the place (CK-463 section 2.1).
+          local laid = ledger_culture_zones[index]
+          local zone = laid ~= nil and laid.culture_zone or nil
+          if zone ~= nil and at_x ~= nil and at_y ~= nil and at_y >= 1 and at_y < 12 and at_x >= zone.left and at_x < zone.right then
+            culture_window.open(zone.id)
+            return
+          end
           if selection ~= nil then
             location_panel:show(selection, ledger_key == "pops" and "pops" or nil)
             if character_panel ~= nil then character_panel:raise() end
@@ -1031,6 +1107,9 @@ if game ~= nil then
     character_panel:relabel()
     event_log:relabel()
     graph_windows.relabel()
+    culture_window.relabel()
+    contracts_window.relabel()
+    contract_document.relabel()
     find_popup.relabel()
     if fill_ledger ~= nil then fill_ledger() end
     -- The tooltips last, once every list they were opened over is rebuilt: a tooltip opened over a place's row or a character's card is read

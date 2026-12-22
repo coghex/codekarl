@@ -5,11 +5,13 @@ use std::{
     error::Error,
     fmt,
     path::PathBuf,
-    sync::{Arc, Mutex, PoisonError, mpsc},
+    sync::{Arc, LazyLock, Mutex, PoisonError, mpsc},
     time::Duration,
 };
 
+use ck_economy::EconomyState;
 use ck_log::Level;
+use ck_map::Scenario;
 use ck_sim::{Cadence, Canonical, CanonicalError, Date, GameTime, Reader, Scheduler, Simulation};
 
 use super::{
@@ -28,15 +30,47 @@ mod character_view;
 pub(crate) mod core_behaviour;
 mod gameplay_runtime;
 mod life_cycle;
+mod opening_stocks;
+mod ore_claims;
 mod owner;
 mod presses;
 mod run;
 mod setup;
-mod start_768;
+pub(super) mod start_768;
+pub(crate) use start_768::small_opening_scenario;
 mod storage;
 mod switch_run;
 mod trade_swap;
 mod views;
+
+/// The seed-zero authored economy and its report supply the starting inputs to
+/// witnesses that read the same built world. Cases with different inputs build separately.
+pub(super) fn shipped_economy_fixture() -> (Scenario, EconomyState, Vec<String>) {
+    static SCENARIO: LazyLock<Scenario> = LazyLock::new(|| {
+        let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+        ck_map::load_scenario(assets.join("scenarios/ireland-768")).unwrap()
+    });
+    let (economy, report) = crate::testing::shared_shipped_economy(0);
+    (SCENARIO.clone(), economy, report)
+}
+
+/// The shared operation-0 fixture is only used for tests whose fields are all structural.
+pub(super) fn shipped_structural_fixture() -> (Scenario, EconomyState, Vec<String>) {
+    static STRUCTURAL: LazyLock<(Scenario, EconomyState, Vec<String>)> = LazyLock::new(|| {
+        let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+        let directory = assets.join("scenarios/ireland-768");
+        let scenario = ck_map::load_scenario(&directory).unwrap();
+        let (economy, report) =
+            super::economy::starting_structural_economy(&assets, &directory, &scenario, 0).unwrap();
+        (scenario, economy, report)
+    });
+    let (scenario, economy, report) = &*STRUCTURAL;
+    (
+        scenario.clone(),
+        crate::testing::private_economy_clone(economy),
+        report.clone(),
+    )
+}
 
 /// A state the test systems write: three counters folded from the random streams, and a flag a system may raise.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

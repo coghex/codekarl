@@ -19,6 +19,23 @@
 
 use ck_sim::{Canonical, CanonicalError, Reader};
 
+#[cfg(test)]
+mod campaign_witnesses {
+    use super::{setup::stretch_save_tests, tests::start_768};
+
+    // Libtest dispatches full names alphabetically. Register these two long campaign witnesses
+    // here so their runs overlap the shorter game tests.
+    #[test]
+    fn shipped_october_opening_reports_first_payday_wood_supply() {
+        stretch_save_tests::shipped_october_opening_reports_first_payday_wood_supply();
+    }
+
+    #[test]
+    fn shipped_prepared_parts_match_generated_fallback_and_rebuild_changed_inputs() {
+        start_768::shipped_prepared_parts_match_generated_fallback_and_rebuild_changed_inputs();
+    }
+}
+
 pub(crate) mod character_relations;
 mod character_storage;
 pub(crate) mod character_view;

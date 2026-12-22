@@ -340,10 +340,10 @@ impl MonthRecord {
                         people: pop.workers.saturating_add(pop.dependents),
                         workers: pop.workers,
                         dependents: pop.dependents,
-                        food_year_pm: pop.consumption.sustainability.as_ref().map(|score| {
-                            u64::try_from((score * num_bigint::BigInt::from(1000)).to_integer())
-                                .unwrap_or(u64::MAX)
-                        }),
+                        food_year_pm: pop
+                            .consumption
+                            .sustainability
+                            .map(|score| u64::try_from(score / 1000).unwrap_or(u64::MAX)),
                         births: pop.counters.last.births,
                         deaths: pop.counters.last.deaths,
                     })
@@ -358,29 +358,20 @@ impl MonthRecord {
                     .pops
                     .iter()
                     .filter_map(|pop| {
-                        pop.consumption.sustainability.as_ref().map(|score| {
+                        pop.consumption.sustainability.map(|score| {
                             (
-                                score * &pop.consumption.last_food_burn,
-                                pop.consumption.last_food_burn.clone(),
+                                score.saturating_mul(u128::from(pop.consumption.last_food_burn)),
+                                u128::from(pop.consumption.last_food_burn),
                             )
                         })
                     })
-                    .fold(
-                        (
-                            num_rational::BigRational::from_integer(0.into()),
-                            num_rational::BigRational::from_integer(0.into()),
-                        ),
-                        |(a, b), (x, y)| (a + x, b + y),
-                    );
-                let food_year_pm = if burn == num_rational::BigRational::from_integer(0.into()) {
+                    .fold((0_u128, 0_u128), |(a, b), (x, y)| {
+                        (a.saturating_add(x), b + y)
+                    });
+                let food_year_pm = if burn == 0 {
                     None
                 } else {
-                    Some(
-                        u64::try_from(
-                            (available * num_bigint::BigInt::from(1000) / burn).to_integer(),
-                        )
-                        .unwrap_or(u64::MAX),
-                    )
+                    Some(u64::try_from(available / (burn * 1000)).unwrap_or(u64::MAX))
                 };
                 let last = &place.counters.last;
                 let goods = rules
@@ -1033,6 +1024,10 @@ thread_local! {
 }
 
 impl Handoff {
+    pub(super) fn detached() -> Self {
+        Self::Detached
+    }
+
     pub(super) fn begin(file: &mut std::fs::File, saves: &std::path::Path) -> Self {
         match campaign_prefix(file) {
             Ok(Some(campaign)) => match CampaignLock::shared(saves, campaign) {

@@ -9,6 +9,7 @@
 mod calendar;
 mod canonical;
 mod clock;
+pub mod exact_ratio;
 mod random;
 pub mod route_search;
 mod save;

@@ -38,6 +38,7 @@ SOURCES = [
     "tools/chat/adapter.py",
     "tools/chat/inputs.py",
     "tools/chat/ck_chat.py",
+    "tools/chat/reconcile.py",
     "tools/ck-chat",
 ]
 

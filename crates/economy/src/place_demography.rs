@@ -3,6 +3,7 @@
 use crate::{
     DataError, EconomyState, LandCounts, NearbyPlace, Rules, missing_data, population::Population,
 };
+use rayon::prelude::*;
 use std::collections::BTreeMap;
 
 /// Inputs fixed for a noon step, in the same order as their places and populations.
@@ -39,25 +40,52 @@ pub fn apply(
     inputs: &Inputs<'_>,
 ) -> Result<(), DataError> {
     let mut next = economy.clone();
-    for place in &mut next.places {
-        let named = inputs.named.get(&place.id).ok_or_else(fail)?;
-        crate::place_ageing::advance(rules, place, named)?;
+    apply_in_transaction(rules, &mut next, inputs)?;
+    *economy = next;
+    Ok(())
+}
+
+/// Apply noon transitions to a private transaction. On error the caller
+/// must discard the entire target, which may have been partly changed.
+pub(crate) fn apply_in_transaction(
+    rules: &Rules,
+    next: &mut EconomyState,
+    inputs: &Inputs<'_>,
+) -> Result<(), DataError> {
+    let ageing: Vec<Result<(), DataError>> = next
+        .places
+        .par_iter_mut()
+        .map(|place| {
+            let named = inputs.named.get(&place.id).ok_or_else(fail)?;
+            crate::place_ageing::advance(rules, place, named)
+        })
+        .collect();
+    for result in ageing {
+        result?;
     }
     let mut crowding = BTreeMap::new();
-    for place in &next.places {
-        let shelter = *inputs.shelter.get(&place.id).ok_or_else(fail)?;
-        let fill = crate::housing_fill(rules, place, shelter)?;
-        crowding.insert(
-            place.id.clone(),
-            fill.pops
-                .iter()
-                .map(|pop| pop.crowding_pm.unwrap_or(1000))
-                .collect(),
-        );
+    let fills: Vec<Result<_, DataError>> = next
+        .places
+        .par_iter()
+        .map(|place| {
+            let shelter = *inputs.shelter.get(&place.id).ok_or_else(fail)?;
+            let fill = crate::housing_fill(rules, place, shelter)?;
+            Ok((
+                place.id.clone(),
+                fill.pops
+                    .iter()
+                    .map(|pop| pop.crowding_pm.unwrap_or(1000))
+                    .collect(),
+            ))
+        })
+        .collect();
+    for fill in fills {
+        let (id, rows) = fill?;
+        crowding.insert(id, rows);
     }
-    let plans = crate::place_disease::apply_world(
+    let plans = crate::place_disease::apply_world_in_transaction(
         rules,
-        &mut next,
+        next,
         &crate::place_disease::WorldInputs {
             named: inputs.named,
             crowding_pm: &crowding,
@@ -69,16 +97,23 @@ pub fn apply(
             month: inputs.month,
         },
     )?;
-    for place in &mut next.places {
-        crate::condition_start::apply_genetic_onsets(rules, place)?;
-        crate::condition_start::apply_environmental_onsets(rules, place)?;
-        crate::condition_start::apply_food_onsets(rules, place)?;
-        let named = inputs.named.get(&place.id).ok_or_else(fail)?;
-        let disease = plans.get(&place.id).ok_or_else(fail)?;
-        crate::place_death_plan::plan(rules, place, named, disease)?;
-        let shelter = *inputs.shelter.get(&place.id).ok_or_else(fail)?;
-        crate::place_births::plan(rules, place, named, shelter, inputs.marriage_law)?;
+    let onsets: Vec<Result<(), DataError>> = next
+        .places
+        .par_iter_mut()
+        .map(|place| {
+            crate::condition_start::apply_genetic_onsets(rules, place)?;
+            crate::condition_start::apply_environmental_onsets(rules, place)?;
+            crate::condition_start::apply_food_onsets(rules, place)?;
+            let named = inputs.named.get(&place.id).ok_or_else(fail)?;
+            crate::diet_rows::disability_day(rules, place, named)?;
+            let disease = plans.get(&place.id).ok_or_else(fail)?;
+            crate::place_death_plan::plan(rules, place, named, disease)?;
+            let shelter = *inputs.shelter.get(&place.id).ok_or_else(fail)?;
+            crate::place_births::plan(rules, place, named, shelter, inputs.marriage_law)
+        })
+        .collect();
+    for result in onsets {
+        result?;
     }
-    *economy = next;
     Ok(())
 }

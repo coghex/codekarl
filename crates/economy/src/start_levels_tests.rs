@@ -9,24 +9,13 @@
 //! fishing makes 800 fish; the wood focus makes 100 hardwood and 10 beef; turf cutting makes 100
 //! peat and 10 beef. Fifty people unless a case says otherwise. Room is ample unless it says not.
 //!
-//! The cases reach the rule through `starting_state`: the order of a building's levels is read by
+//! The cases reach the rule through the structural start: the order of a building's levels is read by
 //! starting it with one more authored level at a time and seeing which method gained it.
 
 use std::collections::BTreeMap;
 
 use super::*;
 
-#[test]
-fn shared_opening_order_matches_each_individual_good() {
-    for rules in [fixtures::rules(), fixtures::shipped()] {
-        let place = fixtures::place(&rules, 1);
-        let pop = &place.pops[0];
-        let expected = (0..rules.goods.len())
-            .map(|good| projected_pop_order_units(&rules, pop, good).unwrap())
-            .collect::<Vec<_>>();
-        assert_eq!(projected_pop_orders(&rules, pop).unwrap(), expected);
-    }
-}
 use crate::tests::tiny_rules;
 
 /// Ample room: levels of field room and sea cells.
@@ -34,6 +23,7 @@ const AMPLE: u32 = 400;
 
 fn good(id: &str, hunger: u32, niceties: u32, base_price: u64, fuel: bool) -> Good {
     Good {
+        spoil_ppm: 0,
         category: "grain".to_owned(),
         learn_pm: 50,
         kcal: u64::from(hunger) * 24,
@@ -160,6 +150,7 @@ fn building(id: &str, mut methods: Vec<Method>) -> BuildingType {
         };
     }
     BuildingType {
+        spoil_pm: SpoilageModifiers::default(),
         build_methods: Vec::new(),
         look: LookCadence::Quarterly,
         jobs: if id == "storehouse" {
@@ -177,6 +168,7 @@ fn building(id: &str, mut methods: Vec<Method>) -> BuildingType {
         labour_share_pm: 400,
         recruit_range_m: Some(30_000),
         market_capacity_ml_per_unit: 0,
+        market_capacity_g_per_unit: 0,
         // These fixtures keep cattle but produce the listed goods directly.
         herds: if id == "storehouse" {
             BTreeMap::new()
@@ -202,10 +194,15 @@ fn pop_type(id: &str, fuel_need_milli_day: u64) -> PopType {
         fuel_need_milli_day,
         fuel_heat_micro_per_degree_day: 0,
         fuel_comfort_niceties_pm: 0,
+        security_retinue_pm: 0,
     }
 }
 
 /// The fixture's rules, with the given buildings (each after `farm` in the order given).
+#[expect(
+    clippy::too_many_lines,
+    reason = "The opening-level fixture assembles its complete rules and authored buildings together."
+)]
 fn rules_with(buildings: Vec<BuildingType>, fuel_need_milli_day: u64) -> Rules {
     let mut rules = tiny_rules();
     rules.seasons.remove("food");
@@ -223,6 +220,12 @@ fn rules_with(buildings: Vec<BuildingType>, fuel_need_milli_day: u64) -> Rules {
         good("peat", 0, 0, 1, true),
         good("cattle", 0, 0, 10, false),
     ];
+    // CK-499 requires construction data and a tool reference even for these
+    // deliberately material-free opening-allocation fixtures.
+    let mut tools = good("iron_tools", 0, 0, 1, false);
+    tools.tags.push("tools".to_owned());
+    tools.supplies.insert("tools".to_owned(), 1000);
+    rules.goods.push(tools);
     rules.herd_species = vec![HerdSpecies {
         head_per_herder: 40,
         carcass_units: 6,
@@ -295,6 +298,21 @@ fn rules_with(buildings: Vec<BuildingType>, fuel_need_milli_day: u64) -> Rules {
         .clone();
     rules.buildings = buildings;
     rules.buildings.push(storehouse);
+    for building in &rules.buildings {
+        let forms = ["wattle_clay", "timber", "drystone", "masonry"]
+            .into_iter()
+            .map(|form| {
+                (
+                    form.to_owned(),
+                    BuildingCost {
+                        work_days: 1,
+                        ..BuildingCost::default()
+                    },
+                )
+            })
+            .collect();
+        rules.building_costs.insert(building.id.clone(), forms);
+    }
     rules
 }
 
@@ -346,6 +364,8 @@ impl Place {
 
     fn data(&self) -> ScenarioEconomy {
         ScenarioEconomy {
+            building_forms: BTreeMap::new(),
+            stone_built: Vec::new(),
             horses_always: Vec::new(),
             defaults: BTreeMap::from([(
                 "ringfort".to_owned(),
@@ -359,8 +379,6 @@ impl Place {
                         monastery_levels: self.monastery,
                         storehouse_levels: 0,
                         wright_levels: 0,
-                        pop_stock: BTreeMap::new(),
-                        building_stock: BTreeMap::new(),
                     },
                 )]),
             )]),
@@ -386,6 +404,7 @@ impl Place {
                     },
                 )])
             },
+            opening_contracts: Vec::new(),
         }
     }
 
@@ -406,7 +425,27 @@ impl Place {
 
     /// The levels of each method of each producing building, by building.
     fn levels(&self, rules: &Rules) -> BTreeMap<String, Vec<u32>> {
-        self.start(rules).0.places[0]
+        // Operation 0 is sufficient for the structural method-level witnesses.
+        let (state, _) = build_structural_state(
+            rules,
+            &self.data(),
+            &[StartLocation {
+                id: "fort".to_owned(),
+                kind: "ringfort".to_owned(),
+                size: 1,
+                land: self.land.clone(),
+            }],
+            Date {
+                year: 1,
+                month: 9,
+                day: 1,
+                hour: 0,
+            },
+            0,
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        state.places[0]
             .buildings
             .iter()
             .map(|item| (item.kind.clone(), item.method_levels.clone()))
@@ -501,17 +540,7 @@ fn place_levels(
 }
 
 fn peasants(rules: &Rules, people: u64) -> Vec<PopState> {
-    vec![
-        make_pop(
-            rules,
-            "peasant",
-            "connachta",
-            "christianity",
-            people,
-            &BTreeMap::new(),
-        )
-        .unwrap(),
-    ]
+    vec![make_pop(rules, "peasant", "connachta", "christianity", people).unwrap()]
 }
 
 /// What the levels placed provide of each good, oats, fish, beef, ale, hardwood and peat in that order.
@@ -528,811 +557,10 @@ fn units(rules: &Rules, id: &str) -> usize {
     rules.goods.iter().position(|item| item.id == id).unwrap()
 }
 
-// ---------------------------------------------------------------- needs and orders
-
-#[test]
-fn opening_food_credit_uses_calories_and_ignores_nonfood() {
-    let mut rules = farm_of(vec![farming("farming")], 4);
-    let oats = units(&rules, "oats");
-    let hardwood = units(&rules, "hardwood");
-    rules.goods[oats].kcal = 1320;
-    rules.goods[oats].hunger_centi = 0;
-    rules.goods[hardwood].kcal = 0;
-    rules.goods[hardwood].hunger_centi = 900;
-    assert_eq!(
-        StartDemand::food_credit(&rules, &vec![(oats, 3), (hardwood, 7)]),
-        3960
-    );
-}
-
-#[test]
-fn the_fixture_people_need_and_order_what_the_spec_states() {
-    let rules = farm_of(vec![farming("farming")], 4);
-    let demand = StartDemand::new(&rules, &peasants(&rules, 50)).unwrap();
-    assert_eq!(demand.food_need(), 43_800_000);
-    assert_eq!(demand.fuel_need(), 73_000);
-    let mut orders = vec![0_u128; rules.goods.len()];
-    orders[units(&rules, "oats")] = 4000;
-    orders[units(&rules, "white_fish")] = 750;
-    orders[units(&rules, "beef")] = 250;
-    assert_eq!(demand.orders(), orders);
-    // A food's order is the existing yearly projection.
-    for food in ["oats", "white_fish", "beef"] {
-        assert_eq!(
-            demand.orders()[units(&rules, food)],
-            projected_buy_units(&rules, &peasants(&rules, 50), food).unwrap(),
-            "{food}"
-        );
-    }
-}
-
-#[test]
-fn fuel_need_is_zero_without_data_and_shipped_at_twenty() {
-    let rules = farm_of(vec![farming("farming")], 0);
-    let demand = StartDemand::new(&rules, &peasants(&rules, 50)).unwrap();
-    assert_eq!(demand.fuel_need(), 0);
-    let shipped =
-        Rules::load(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/economy.toml"))
-            .unwrap();
-    assert!(
-        shipped
-            .pop_types
-            .iter()
-            .all(|kind| kind.fuel_need_milli_day == 20)
-    );
-    let fuel_methods: Vec<_> = shipped
-        .buildings
-        .iter()
-        .flat_map(|b| &b.methods)
-        .filter(|m| m.serves == "fuel")
-        .map(|m| m.id.as_str())
-        .collect();
-    assert_eq!(fuel_methods, ["wood_focus", "turf_cutting"]);
-}
-
-#[test]
-fn a_comfort_is_ordered_for_a_year_of_the_tier_rule_and_the_larger_tier_counts() {
-    let mut rules = farm_of(vec![farming("farming")], 0);
-    with_ale_order(&mut rules, 100);
-    let pops = peasants(&rules, 50);
-    let demand = StartDemand::new(&rules, &pops).unwrap();
-    let ale = units(&rules, "ale");
-    assert_eq!(demand.orders()[ale], 500);
-    assert_eq!(
-        demand.orders()[ale],
-        tier_target_units_for_days(&rules, "peasant", 50, ale, 1, 365).unwrap()
-    );
-    // The live market's own target is for 240 days, and is unchanged.
-    assert_eq!(
-        tier_target_units(&rules, "peasant", 50, ale, 1).unwrap(),
-        329
-    );
-    // Where a good is in both tiers, the larger amount is ordered, not the sum.
-    rules.pop_types[0].luxuries_expectation_pm = 300;
-    rules.goods[ale].luxuries_centi = 365;
-    rules.comfort_profiles.get_mut("peasant").unwrap().insert(
-        "luxuries".to_owned(),
-        BTreeMap::from([("ale".to_owned(), 1000)]),
-    );
-    let demand = StartDemand::new(&rules, &pops).unwrap();
-    assert_eq!(
-        demand.orders()[ale],
-        1500,
-        "the luxuries amount is the larger"
-    );
-}
-
-#[test]
-fn two_pops_order_a_good_by_each_pops_larger_amount_and_the_place_adds_them() {
-    // Fifty people whose diet gives a food 100‰ with no comfort for it, and fifty others with
-    // none of that food in their diet whose niceties are all of it.
-    let mut rules = farm_of(vec![farming("farming")], 0);
-    rules.goods.push(good("bread", 365, 100, 2, false));
-    rules.pop_types[1].niceties_expectation_pm = 100;
-    rules.pop_types[0].niceties_expectation_pm = 0;
-    rules.diet_profiles.insert(
-        "peasant".to_owned(),
-        BTreeMap::from([("oats".to_owned(), 900), ("bread".to_owned(), 100)]),
-    );
-    rules.diet_profiles.insert(
-        "noble".to_owned(),
-        BTreeMap::from([("oats".to_owned(), 1000)]),
-    );
-    rules.comfort_profiles.get_mut("noble").unwrap().insert(
-        "niceties".to_owned(),
-        BTreeMap::from([("bread".to_owned(), 1000)]),
-    );
-    let pops = vec![
-        make_pop(
-            &rules,
-            "peasant",
-            "connachta",
-            "christianity",
-            50,
-            &BTreeMap::new(),
-        )
-        .unwrap(),
-        make_pop(
-            &rules,
-            "noble",
-            "connachta",
-            "christianity",
-            50,
-            &BTreeMap::new(),
-        )
-        .unwrap(),
-    ];
-    let bread = units(&rules, "bread");
-    assert_eq!(
-        projected_pop_order_units(&rules, &pops[0], bread).unwrap(),
-        500
-    );
-    assert_eq!(
-        projected_pop_order_units(&rules, &pops[1], bread).unwrap(),
-        1825
-    );
-    let demand = StartDemand::new(&rules, &pops).unwrap();
-    assert_eq!(
-        demand.orders()[bread],
-        2325,
-        "not the larger of the sums, 1,825"
-    );
-}
-
-#[test]
-fn a_method_must_serve_food_or_fuel() {
-    let mut rules = farm_of(vec![farming("farming")], 0);
-    rules.validate("fixture").unwrap();
-    rules.buildings[0].methods[0].serves = "ghost".to_owned();
-    let error = rules.validate("fixture/economy.toml").unwrap_err();
-    assert_eq!(error.entry, "buildings[0].methods.farming.serves");
-    assert_eq!(error.problem, "must be `food` or `fuel`");
-}
-
-// ---------------------------------------------------------------- the worked cases
-
-#[test]
-fn case_a_fuel_and_food_share_the_levels_by_need() {
-    let rules = farm_of(vec![farming("farming"), wood()], 4);
-    let place = Place::new(50);
-    assert_eq!(place.sequence(&rules, "farm", 10), "FWFFWFFWFF");
-    assert_eq!(
-        place.sequence(&rules, "farm", 40),
-        "FWFFWFFWFF".to_owned() + "FWFFWFFFWF" + "FWFFFWFFWF" + "FFWFFWFFFW"
-    );
-    let (counts, demand) = place_levels(
-        &rules,
-        &peasants(&rules, 50),
-        land(AMPLE, AMPLE),
-        &[("farm", 40)],
-    );
-    assert_eq!(counts, [[28, 12]]);
-    // Seven farming levels meet both needs; the eighth level goes to fuel.
-    let (_, demand_ten) = place_levels(
-        &rules,
-        &peasants(&rules, 50),
-        land(AMPLE, AMPLE),
-        &[("farm", 10)],
-    );
-    assert_eq!(demand_ten.provided_goods()[units(&rules, "oats")], 6300);
-    assert_eq!(demand_ten.provided_goods()[units(&rules, "beef")], 730);
-    assert_eq!(demand_ten.provided_goods()[units(&rules, "hardwood")], 300);
-    assert_eq!(demand.provided_goods()[units(&rules, "hardwood")], 1200);
-    // Forty levels: 28 farming make 25,200 oats and 2,800 beef, 12 wood 120 more beef and 1,200 hardwood.
-    assert_eq!(supply(&rules, &demand), [25_200, 0, 2920, 0, 1200, 0]);
-    assert_eq!(supply(&rules, &demand_ten), [6300, 0, 730, 0, 300, 0]);
-}
-
-#[test]
-fn case_a_wood_and_turf_share_the_fuel_levels_and_a_place_without_wood_room_cuts_turf() {
-    // The wood focus is a sea method here and turf cutting a land one, so the sea cells decide
-    // whether wood has room: this base has no forest or bog resource.
-    let rules = farm_of(vec![farming("farming"), wood(), turf()], 4);
-    let with_wood = Place::new(50);
-    assert_eq!(with_wood.sequence(&rules, "farm", 10), "FWFFTFFWFF");
-    let without_wood = Place {
-        land: land(AMPLE, 0),
-        ..with_wood
-    };
-    assert_eq!(without_wood.sequence(&rules, "farm", 10), "FTFFTFFTFF");
-    // Seven farming levels, and fuel from two wood and one turf, or from three turf where wood has no room.
-    for (sea, expected) in [
-        (AMPLE, [6300, 0, 730, 0, 200, 100]),
-        (0, [6300, 0, 730, 0, 0, 300]),
-    ] {
-        let (_, demand) = place_levels(
-            &rules,
-            &peasants(&rules, 50),
-            land(AMPLE, sea),
-            &[("farm", 10)],
-        );
-        assert_eq!(supply(&rules, &demand), expected, "sea cells {sea}");
-    }
-}
-
-#[test]
-fn case_b_farming_and_fishing_take_turns_then_the_orders_decide() {
-    let rules = farm_of(vec![farming("farming"), fishing()], 0);
-    let place = Place::new(50);
-    assert_eq!(place.sequence(&rules, "farm", 12), "FSFSFSFFSSFF");
-    let (counts, _) = place_levels(
-        &rules,
-        &peasants(&rules, 50),
-        land(AMPLE, AMPLE),
-        &[("farm", 12)],
-    );
-    assert_eq!(counts, [[7, 5]]);
-    // Seven farming levels make 6,300 oats and 700 beef, five fishing levels 4,000 fish.
-    let (_, demand) = place_levels(
-        &rules,
-        &peasants(&rules, 50),
-        land(AMPLE, AMPLE),
-        &[("farm", 12)],
-    );
-    assert_eq!(supply(&rules, &demand), [6300, 4000, 700, 0, 0, 0]);
-}
-
-#[test]
-fn case_c_no_fuel_need_means_no_fuel_level_and_a_by_product_is_not_a_reason() {
-    let rules = farm_of(vec![farming("farming"), wood()], 0);
-    let place = Place {
-        land: land(2, AMPLE),
-        ..Place::new(50)
-    };
-    // The wood focus has room and would make beef, and beef may be wanted: it is not taken.
-    assert_eq!(place.sequence(&rules, "farm", 4), "FFxx");
-    let report = Place {
-        farm: 4,
-        ..place.clone()
-    }
-    .start(&rules)
-    .1;
-    // The wood focus has room, so the cut is for want of a method that serves food or a need, not for want of land or sea.
-    assert!(
-        report.iter().any(|line| line.ends_with(
-            "cut levels 4 -> 2 (a method has room, but none serves food or an unmet need)"
-        )),
-        "{report:?}"
-    );
-    let (_, demand) = place_levels(&rules, &peasants(&rules, 50), place.land, &[("farm", 4)]);
-    assert_eq!(supply(&rules, &demand), [1800, 0, 200, 0, 0, 0]);
-}
-
-#[test]
-fn a_cut_for_want_of_land_and_sea_is_reported_as_that() {
-    // Farming is the only method and its field room is two levels: the two cut levels have no room, whatever they serve.
-    let rules = farm_of(vec![farming("farming")], 0);
-    let place = Place {
-        land: land(2, 0),
-        farm: 4,
-        ..Place::new(50)
-    };
-    let (state, report) = place.start(&rules);
-    let farm = state.places[0]
-        .buildings
-        .iter()
-        .find(|building| building.kind == "farm")
-        .unwrap();
-    assert_eq!(farm.units, 10);
-    assert_eq!(
-        building_footprint(&rules, std::slice::from_ref(farm)).unwrap(),
-        4000
-    );
-    assert!(
-        report
-            .iter()
-            .any(|line| line.ends_with("cut levels 4 -> 2 (no method has enough land or sea)")),
-        "{report:?}"
-    );
-}
-
 fn monastery_of(methods: Vec<Method>) -> BuildingType {
     building("monastery", methods)
 }
 
-#[test]
-fn case_d_the_count_of_what_is_provided_carries_from_building_to_building() {
-    let rules = rules_with(
-        vec![
-            monastery_of(vec![farming("monastic")]),
-            building("farm", vec![farming("farming"), wood()]),
-        ],
-        4,
-    );
-    let place = Place {
-        monastery: 2,
-        ..Place::new(50)
-    };
-    assert_eq!(place.sequence(&rules, "monastery", 2), "MM");
-    assert_eq!(place.sequence(&rules, "farm", 8), "WFWFFWFF");
-    // Seven farming levels, two of them the monastery', make 6,300 oats; the three wood levels add 30 beef to their 700.
-    let (_, demand) = place_levels(
-        &rules,
-        &peasants(&rules, 50),
-        land(AMPLE, AMPLE),
-        &[("monastery", 2), ("farm", 8)],
-    );
-    assert_eq!(supply(&rules, &demand), [6300, 0, 730, 0, 300, 0]);
-}
-
-#[test]
-fn case_e_an_empty_place_is_filled_by_the_fallback() {
-    let rules = farm_of(vec![farming("farming"), fishing()], 4);
-    let place = Place {
-        land: land(2, AMPLE),
-        ..Place::new(0)
-    };
-    assert_eq!(place.sequence(&rules, "farm", 3), "FFS");
-    let (_, demand) = place_levels(&rules, &[], land(2, AMPLE), &[("farm", 3)]);
-    assert_eq!(supply(&rules, &demand), [1800, 800, 200, 0, 0, 0]);
-}
-
-#[test]
-fn case_f_a_noble_seat_counts_only_its_authored_pops_and_sizes_its_household_from_placed_levels() {
-    let rules = rules_with(
-        vec![
-            building("demesne", vec![farming("demesne_farming")]),
-            building("farm", vec![farming("farming")]),
-        ],
-        4,
-    );
-    let place = Place {
-        land: land(5, AMPLE),
-        demesne: 2,
-        ..Place::new(50)
-    };
-    // The place's needs and orders are those of the fifty peasants alone.
-    let demand = StartDemand::new(&rules, &peasants(&rules, 50)).unwrap();
-    assert_eq!(
-        (demand.food_need(), demand.fuel_need()),
-        (43_800_000, 73_000)
-    );
-    assert_eq!(place.sequence(&rules, "demesne", 2), "DD");
-    assert_eq!(place.sequence(&rules, "farm", 4), "FFFx");
-    // Five farming levels in all, the demesne's two among them.
-    let (_, demand) = place_levels(
-        &rules,
-        &peasants(&rules, 50),
-        land(5, AMPLE),
-        &[("demesne", 2), ("farm", 4)],
-    );
-    assert_eq!(supply(&rules, &demand), [4500, 0, 500, 0, 0, 0]);
-    let household = |place: &Place| {
-        let (state, _) = place.start(&rules);
-        let pops = &state.places[0].pops;
-        let demesne = state.places[0]
-            .buildings
-            .iter()
-            .find(|item| item.kind == "demesne")
-            .unwrap()
-            .levels;
-        let labourers = pops
-            .iter()
-            .filter(|pop| pop.kind == "labourer")
-            .map(|pop| pop.workers + pop.dependents)
-            .sum::<u64>();
-        (demesne, labourers)
-    };
-    let whole = Place {
-        farm: 4,
-        ..place.clone()
-    };
-    let (levels, labourers) = household(&whole);
-    assert_eq!(levels, 2);
-    assert_eq!(labourers, labourer_household_heads(&rules, 20).unwrap());
-    // With field room for one demesne level it is sized from one.
-    let narrow = Place {
-        land: land(1, AMPLE),
-        farm: 4,
-        ..place
-    };
-    let (levels, labourers) = household(&narrow);
-    assert_eq!(levels, 1);
-    assert_eq!(labourers, labourer_household_heads(&rules, 10).unwrap());
-}
-
-#[test]
-fn case_g_the_method_that_fills_more_of_what_is_ordered_wins_whatever_its_order_or_size() {
-    let monastery = |fish: u64| {
-        monastery_of(vec![method(
-            "pre",
-            "sea",
-            "food",
-            &[("oats", 3700), ("beef", 800), ("white_fish", fish)],
-        )])
-    };
-    for (fish, winner, provided) in [
-        (650, "farming", [4600_u128, 650, 900]),
-        (500, "fishing", [3700, 1300, 800]),
-    ] {
-        let rules = rules_with(
-            vec![
-                monastery(fish),
-                building("farm", vec![fishing(), farming("farming")]),
-            ],
-            0,
-        );
-        let pops = peasants(&rules, 50);
-        let (counts, demand) = place_levels(
-            &rules,
-            &pops,
-            land(AMPLE, AMPLE),
-            &[("monastery", 1), ("farm", 1)],
-        );
-        // The monastery feeds everyone (5,150 or 4,500 units of food, in hundredths 365 each).
-        let level = if winner == "fishing" { [1, 0] } else { [0, 1] };
-        assert_eq!(counts, [vec![1], level.to_vec()], "{winner}");
-        let place = Place {
-            monastery: 1,
-            ..Place::new(50)
-        };
-        assert_eq!(
-            place.sequence(&rules, "farm", 1),
-            letter(winner).to_string(),
-            "{winner}"
-        );
-        let got =
-            ["oats", "white_fish", "beef"].map(|id| demand.provided_goods()[units(&rules, id)]);
-        assert_eq!(got, provided, "{winner}: oats, fish and beef provided");
-    }
-}
-
-#[test]
-fn case_h_a_comfort_order_can_decide_the_last_levels() {
-    let mut rules = rules_with(
-        vec![monastery_of(vec![
-            method(
-                "monastic",
-                "usable_land",
-                "food",
-                &[("oats", 900), ("beef", 100), ("ale", 50)],
-            ),
-            fishing(),
-        ])],
-        0,
-    );
-    // The fifty people expect niceties at 100‰, ale is the whole of them, and a unit of ale is
-    // worth 365 hundredths of niceties: a yearly order of 500 ale.
-    with_ale_order(&mut rules, 100);
-    let place = Place {
-        monastery: 10,
-        ..Place::new(50)
-    };
-    assert_eq!(place.sequence(&rules, "monastery", 10), "MSMSMSMMMM");
-    let (_, demand) = place_levels(
-        &rules,
-        &peasants(&rules, 50),
-        land(AMPLE, AMPLE),
-        &[("monastery", 10)],
-    );
-    assert_eq!(supply(&rules, &demand), [6300, 2400, 700, 350, 0, 0]);
-    // With nobody ordering ale the same monastery gives M S M S M S M M S S.
-    with_ale_order(&mut rules, 0);
-    assert_eq!(place.sequence(&rules, "monastery", 10), "MSMSMSMMSS");
-    let (_, demand) = place_levels(
-        &rules,
-        &peasants(&rules, 50),
-        land(AMPLE, AMPLE),
-        &[("monastery", 10)],
-    );
-    assert_eq!(supply(&rules, &demand), [4500, 4000, 500, 250, 0, 0]);
-}
-
-#[test]
-fn case_i_a_raise_that_placed_a_level_carries_to_the_next_building() {
-    let rules = rules_with(
-        vec![
-            monastery_of(vec![fishing()]),
-            building("farm", vec![fishing(), farming("farming")]),
-        ],
-        0,
-    );
-    let place = Place {
-        monastery: 8,
-        ..Place::new(50)
-    };
-    assert_eq!(place.sequence(&rules, "monastery", 8), "SSSSSSSS");
-    // The farm starts from the raised need, with 56,064,000 of 87,600,000 kcal provided.
-    assert_eq!(place.sequence(&rules, "farm", 3), "SFS");
-    let (_, demand) = place_levels(
-        &rules,
-        &peasants(&rules, 50),
-        land(AMPLE, AMPLE),
-        &[("monastery", 8)],
-    );
-    assert_eq!(demand.provided_need(), (56_064_000, 0));
-    assert_eq!(demand.target_need(), (87_600_000, 0));
-    // Ten fishing levels (eight the monastery's, two the farm's) and one farming level in all.
-    let (_, demand) = place_levels(
-        &rules,
-        &peasants(&rules, 50),
-        land(AMPLE, AMPLE),
-        &[("monastery", 8), ("farm", 3)],
-    );
-    assert_eq!(supply(&rules, &demand), [900, 8000, 100, 0, 0, 0]);
-}
-
-#[test]
-fn case_j_a_raise_that_ends_in_a_cut_is_undone_so_the_next_building_is_not_overfed() {
-    let rules = rules_with(
-        vec![
-            monastery_of(vec![wood()]),
-            building("farm", vec![fishing(), farming("farming")]),
-        ],
-        1,
-    );
-    let place = Place {
-        monastery: 5,
-        ..Place::new(25)
-    };
-    // The first level meets the fuel need (9,125) four times over; the rest are cut.
-    assert_eq!(place.sequence(&rules, "monastery", 5), "Wxxxx");
-    // Three levels feed the twenty-five; the last two go to farming by the oats order. Had the
-    // failed raise been kept, the farm would be working to two years' food and its fifth level
-    // would be fishing.
-    assert_eq!(place.sequence(&rules, "farm", 5), "SFSFF");
-    let (_, demand) = place_levels(
-        &rules,
-        &peasants(&rules, 25),
-        land(AMPLE, AMPLE),
-        &[("monastery", 5)],
-    );
-    assert_eq!(
-        demand.target_need(),
-        (21_900_000, 9_125),
-        "the raise was undone"
-    );
-    // Three farming levels, two fishing, and the one wood level: 2,700 oats, 1,600 fish, 310 beef, 100 hardwood.
-    let (_, demand) = place_levels(
-        &rules,
-        &peasants(&rules, 25),
-        land(AMPLE, AMPLE),
-        &[("monastery", 5), ("farm", 5)],
-    );
-    assert_eq!(supply(&rules, &demand), [2700, 1600, 310, 0, 100, 0]);
-}
-
-#[test]
-fn fuel_has_no_opening_order_even_where_a_comfort_profile_names_it() {
-    // Nobody needs fuel, but the peasants expect niceties at 100‰ and hardwood, a fuel good, is the whole of them: the daily market
-    // would order it, the opening does not. A monastery level feeds everyone and fills every food order; the farm's one level is then
-    // fishing (the first food method, after the year's raise), not farming for the hardwood that farming also makes.
-    let mut rules = rules_with(
-        vec![
-            monastery_of(vec![method(
-                "pre",
-                "sea",
-                "food",
-                &[("oats", 5000), ("beef", 800), ("white_fish", 800)],
-            )]),
-            building(
-                "farm",
-                vec![
-                    fishing(),
-                    method(
-                        "farming",
-                        "usable_land",
-                        "food",
-                        &[("oats", 900), ("beef", 100), ("hardwood", 100)],
-                    ),
-                ],
-            ),
-        ],
-        0,
-    );
-    let hardwood = units(&rules, "hardwood");
-    rules.goods[hardwood].niceties_centi = 365;
-    rules.pop_types[0].niceties_expectation_pm = 100;
-    rules.comfort_profiles.get_mut("peasant").unwrap().insert(
-        "niceties".to_owned(),
-        BTreeMap::from([("hardwood".to_owned(), 1000)]),
-    );
-    let demand = StartDemand::new(&rules, &peasants(&rules, 50)).unwrap();
-    assert_eq!(demand.orders()[units(&rules, "hardwood")], 0);
-    // The daily market's own order for it is unchanged.
-    assert_eq!(
-        tier_target_units(&rules, "peasant", 50, units(&rules, "hardwood"), 1).unwrap(),
-        329
-    );
-    let place = Place {
-        monastery: 1,
-        ..Place::new(50)
-    };
-    assert_eq!(place.sequence(&rules, "farm", 1), "S");
-}
-
-#[test]
-fn needs_are_compared_exactly_through_the_start_when_their_products_overflow_128_bits() {
-    // Twenty million people each need 10^18 thousandths of fuel a day: a year's fuel need of 7.3 x 10^27 and a year's food need of
-    // 7.3 x 10^11. One fishing level provides half the food and none of the fuel; the cross products of the two shares are near
-    // 2.7 x 10^39, beyond `u128`, so the comparison is exact in any size. The second level goes to the less covered need, fuel.
-    let rules = farm_of(
-        vec![
-            method("fishing", "sea", "food", &[("white_fish", 1_000_000_000)]),
-            wood(),
-        ],
-        1_000_000_000_000_000_000,
-    );
-    let place = Place::new(20_000_000);
-    assert_eq!(place.sequence(&rules, "farm", 2), "SW");
-}
-
-#[test]
-fn a_noble_counted_early_would_change_the_levels_so_it_is_not() {
-    // The noble house's people need ten times the fuel of a peasant, so counting its twelve people when the levels are placed would
-    // ask for more wood than the fifty peasants alone. The start places the farm's twenty levels for the peasants only, and adds the
-    // house afterwards (the demesne's labourer household, when there is a demesne, the same).
-    let mut rules = rules_with(
-        vec![
-            building("demesne", vec![farming("demesne_farming")]),
-            building("farm", vec![farming("farming"), wood()]),
-        ],
-        4,
-    );
-    rules
-        .pop_types
-        .iter_mut()
-        .find(|kind| kind.id == "noble")
-        .unwrap()
-        .fuel_need_milli_day = 40;
-    let authored = peasants(&rules, 50);
-    let mut with_noble = authored.clone();
-    with_noble.push(
-        make_pop(
-            &rules,
-            "noble",
-            "connachta",
-            "christianity",
-            12,
-            &BTreeMap::new(),
-        )
-        .unwrap(),
-    );
-    let wood_levels =
-        |pops: &[PopState]| place_levels(&rules, pops, land(AMPLE, AMPLE), &[("farm", 20)]).0[0][1];
-    let (peasants_only, counted_early) = (wood_levels(&authored), wood_levels(&with_noble));
-    assert!(
-        counted_early > peasants_only,
-        "the fixture must tell the two apart: {peasants_only} and {counted_early} wood levels"
-    );
-    let place = Place {
-        farm: 20,
-        house: Some(12),
-        ..Place::new(50)
-    };
-    let started = place.levels(&rules);
-    assert_eq!(
-        started["farm"],
-        [20 - peasants_only, peasants_only],
-        "the farm is placed for the authored peasants alone"
-    );
-}
-
-#[test]
-fn a_fuel_method_is_never_taken_for_the_food_it_also_makes() {
-    // Nothing here serves food but a fuel method that makes plenty of it.
-    let rules = farm_of(
-        vec![method(
-            "wood",
-            "sea",
-            "fuel",
-            &[("hardwood", 100), ("oats", 4000), ("beef", 1000)],
-        )],
-        0,
-    );
-    let place = Place::new(50);
-    assert_eq!(place.sequence(&rules, "farm", 3), "xxx");
-}
-
-// ---------------------------------------------------------------- the shipped rules
-
-#[test]
-fn the_shipped_rules_start_every_level_on_a_method_or_cut_and_report_it() {
-    let rules =
-        Rules::load(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/economy.toml"))
-            .unwrap();
-    let farm = rules
-        .buildings
-        .iter()
-        .find(|item| item.id == "farm")
-        .unwrap();
-    let place = Place {
-        land: land(AMPLE, 0),
-        farm: 10,
-        ..Place::new(50)
-    };
-    // With no sea cell the fishing method has no room; land can also hold herds.
-    let counts = place.levels(&rules);
-    assert_eq!(farm.methods[0].id, "mixed_farming");
-    assert_eq!(counts["farm"][1], 0);
-    assert_eq!(
-        counts["farm"]
-            .iter()
-            .zip(&farm.methods)
-            .map(|(count, method)| count * method.size_units)
-            .sum::<u32>(),
-        50
-    );
-}
-
-#[test]
-fn opening_places_only_five_unit_methods() {
-    let mut small = farming("small");
-    small.size_units = 1;
-    let rules = farm_of(vec![small, farming("farming")], 4);
-    let (counts, _) = place_levels(&rules, &peasants(&rules, 50), land(8, 0), &[("farm", 2)]);
-    assert_eq!(counts[0], vec![0, 2]);
-}
-
-#[test]
-fn method_size_is_required_and_positive() {
-    let mut rules = farm_of(vec![farming("farming")], 4);
-    rules.buildings[0].methods[0].size_units = 0;
-    assert!(
-        rules
-            .validate("fixture")
-            .unwrap_err()
-            .entry
-            .ends_with("size_units")
-    );
-
-    let source = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/economy.toml"),
-    )
-    .unwrap();
-    let missing = source.replacen("size_units=5\n", "", 1);
-    assert!(toml::from_str::<Rules>(&missing).is_err());
-}
-
-#[test]
-fn resource_free_method_uses_no_ground_or_cells() {
-    let mut processing = farming("processing");
-    processing.resource = "none".into();
-    let mut rules = farm_of(vec![processing], 4);
-    rules.validate("fixture").unwrap();
-    let method = &rules.buildings[0].methods[0];
-    assert_eq!(
-        method_suitability_pm(&rules, &rules.buildings[0], method, "oats", None),
-        1000
-    );
-    let candidates = level_candidates(
-        &rules,
-        &rules.buildings[0],
-        &land(0, 0),
-        0,
-        1000,
-        &[0],
-        None,
-        5,
-        &[],
-        None,
-        (1, 1),
-        None,
-    )
-    .unwrap();
-    assert_eq!(candidates.len(), 1);
-    assert_eq!(candidates[0].terrain, None);
-    let shipped =
-        Rules::load(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/economy.toml"))
-            .unwrap();
-    let farm = shipped
-        .buildings
-        .iter()
-        .find(|building| building.id == "farm")
-        .unwrap();
-    let mut no_resource = farm.methods[0].clone();
-    no_resource.resource = "none".into();
-    assert!(!herd_supplies(&shipped, farm, "beef"));
-    assert_eq!(
-        method_suitability_pm(&shipped, farm, &no_resource, "beef", None),
-        1000
-    );
-    rules.buildings[0].methods[0].cells_per_level = Some(1);
-    assert!(
-        rules
-            .validate("fixture")
-            .unwrap_err()
-            .entry
-            .ends_with("cells_per_level")
-    );
-}
+mod allocation;
+mod authored_rules;
+mod demand;

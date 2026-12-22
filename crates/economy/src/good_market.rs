@@ -1,4 +1,6 @@
 //! Sparse per-place goods markets, in canonical good order.
+use rayon::prelude::*;
+
 use ck_sim::{Canonical, CanonicalError, Reader};
 use std::collections::BTreeMap;
 
@@ -8,6 +10,18 @@ use std::collections::BTreeMap;
 pub fn resident_signals(
     rules: &crate::Rules,
     place: &crate::PlaceState,
+) -> Option<(Vec<bool>, Vec<bool>)> {
+    resident_signals_with_estates(rules, place, &crate::contracts::ContractBook::default())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "The market signal reads goods and the estate-aware herd view together."
+)]
+fn resident_signals_with_estates(
+    rules: &crate::Rules,
+    place: &crate::PlaceState,
+    book: &crate::contracts::ContractBook,
 ) -> Option<(Vec<bool>, Vec<bool>)> {
     let count = rules.goods.len();
     let mut present = vec![false; count];
@@ -25,6 +39,13 @@ pub fn resident_signals(
     for pop in &place.pops {
         add_stock(&pop.stock)?;
     }
+    let locks = crate::contracts::PlaceEstateLocks::snapshot(place, book)?;
+    let status = crate::status::herd_plan(rules, place, book, Some(&locks))?;
+    let unlocked = if locks.is_empty() {
+        None
+    } else {
+        Some(locks.supply_view(place, rules)?)
+    };
     for building in &place.buildings {
         add_stock(&building.stock)?;
         if let Some(accounts) = &building.storehouse_accounts {
@@ -47,7 +68,7 @@ pub fn resident_signals(
             *out |= good.category_supplied("fuel", 1) > 0 || good.clothing_person_days > 0;
         }
     }
-    for building in &place.buildings {
+    for (building_index, building) in place.buildings.iter().enumerate() {
         let definition = rules
             .buildings
             .iter()
@@ -55,12 +76,18 @@ pub fn resident_signals(
         for animal in definition.herds.keys() {
             wanted[index(animal)?] = true;
         }
-        for (species, (offered, _)) in rules
+        let available = unlocked
+            .as_ref()
+            .map_or(building, |view| &view.buildings[building_index]);
+        for (species_index, (species, (offered, _))) in rules
             .herd_species
             .iter()
-            .zip(crate::herd_levels(rules, building).ok()?)
+            .zip(crate::herd_levels(rules, available).ok()?)
+            .enumerate()
         {
-            if offered > 0 {
+            let heads = available.herds.get(species_index).copied().unwrap_or(0);
+            if offered.min(heads.saturating_sub(status.reserve[building_index][species_index])) > 0
+            {
                 present[index(&species.animal)?] = true;
             }
         }
@@ -133,14 +160,21 @@ pub fn visitor_signals(
             {
                 continue;
             }
-            if visit.cargo.len() != present.len() || visit.plan.wanted.len() != wanted.len() {
+            if visit.cargo.len() != present.len()
+                || visit.plan.wanted.len() != wanted.len()
+                || visit.received.len() != wanted.len()
+            {
                 return None;
             }
             for (slot, &amount) in add_present.iter_mut().zip(&visit.cargo) {
                 *slot |= amount > 0;
             }
-            for (slot, &amount) in add_wanted.iter_mut().zip(&visit.plan.wanted) {
-                *slot |= amount > 0;
+            for ((slot, &amount), &received) in add_wanted
+                .iter_mut()
+                .zip(&visit.plan.wanted)
+                .zip(&visit.received)
+            {
+                *slot |= amount > received;
             }
         }
     }
@@ -212,6 +246,62 @@ pub fn advance_markets(
     markets: &mut [Market],
     now: u64,
 ) -> Option<()> {
+    snapshot_markets(rules, state, markets, now, true)
+}
+
+/// Initialize opening membership without treating a price iteration as a day.
+pub(crate) fn opening_markets(
+    rules: &crate::Rules,
+    state: &crate::EconomyState,
+    markets: &mut [Market],
+    now: u64,
+) -> Option<()> {
+    snapshot_markets(rules, state, markets, now, false)
+}
+
+/// Prepare the opening market's own visitor presence without aging prices or absences.
+pub(crate) fn opening_trade_presence(
+    rules: &crate::Rules,
+    state: &mut crate::EconomyState,
+    now: u64,
+) -> Option<()> {
+    let base = rules
+        .goods
+        .iter()
+        .map(|good| good.base_price.checked_mul(1000))
+        .collect::<Option<Vec<_>>>()?;
+    let mut markets: Vec<_> = state
+        .places
+        .iter()
+        .map(|place| place.market.clone())
+        .collect();
+    for (index, (place, market)) in state.places.iter().zip(&mut markets).enumerate() {
+        let (mut present, mut wanted) =
+            resident_signals_with_estates(rules, place, &state.contracts)?;
+        visitor_signals(state, index, now, &mut present, &mut wanted)?;
+        for (good, (&has, &price)) in present.iter().zip(&base).enumerate() {
+            let key = u32::try_from(good).ok()?;
+            if has {
+                market.enter(key, price);
+            }
+            if let Some(entry) = market.0.get_mut(&key) {
+                entry.present_today = has;
+            }
+        }
+    }
+    for (place, market) in state.places.iter_mut().zip(markets) {
+        place.market = market;
+    }
+    Some(())
+}
+
+fn snapshot_markets(
+    rules: &crate::Rules,
+    state: &crate::EconomyState,
+    markets: &mut [Market],
+    now: u64,
+    age: bool,
+) -> Option<()> {
     if markets.len() != state.places.len() {
         return None;
     }
@@ -221,11 +311,25 @@ pub fn advance_markets(
         .map(|good| good.base_price.checked_mul(1000))
         .collect::<Option<Vec<_>>>()?;
     let mut next = markets.to_vec();
-    for (index, place) in state.places.iter().enumerate() {
-        let (mut present, mut wanted) = resident_signals(rules, place)?;
-        visitor_signals(state, index, now, &mut present, &mut wanted)?;
-        taste_signals(rules, place, &state.culture_goods, &present, &mut wanted)?;
-        next[index].snapshot(&present, &wanted, &base, rules.goods_foundation.expiry_days)?;
+    let results: Vec<Option<()>> = state
+        .places
+        .par_iter()
+        .zip(next.par_iter_mut())
+        .enumerate()
+        .map(|(index, (place, market))| {
+            let (mut present, mut wanted) =
+                resident_signals_with_estates(rules, place, &state.contracts)?;
+            visitor_signals(state, index, now, &mut present, &mut wanted)?;
+            taste_signals(rules, place, &state.culture_goods, &present, &mut wanted)?;
+            if age {
+                market.snapshot(&present, &wanted, &base, rules.goods_foundation.expiry_days)
+            } else {
+                market.opening_snapshot(&present, &wanted, &base)
+            }
+        })
+        .collect();
+    for result in results {
+        result?;
     }
     markets.clone_from_slice(&next);
     Some(())
@@ -248,10 +352,20 @@ pub fn admit_present(
         .iter()
         .map(|place| place.market.clone())
         .collect();
-    for (index, place) in state.places.iter().enumerate() {
-        let (mut present, mut wanted) = resident_signals(rules, place)?;
-        visitor_signals(state, index, now, &mut present, &mut wanted)?;
-        markets[index].enter_present(&present, &base)?;
+    let results: Vec<Option<()>> = state
+        .places
+        .par_iter()
+        .zip(markets.par_iter_mut())
+        .enumerate()
+        .map(|(index, (place, market))| {
+            let (mut present, mut wanted) =
+                resident_signals_with_estates(rules, place, &state.contracts)?;
+            visitor_signals(state, index, now, &mut present, &mut wanted)?;
+            market.enter_present(&present, &base)
+        })
+        .collect();
+    for result in results {
+        result?;
     }
     for (place, market) in state.places.iter_mut().zip(markets) {
         place.market = market;
@@ -304,6 +418,31 @@ impl Canonical for Market {
     }
 }
 impl Market {
+    fn opening_snapshot(&mut self, present: &[bool], wanted: &[bool], base: &[u64]) -> Option<()> {
+        if present.len() != wanted.len() || present.len() != base.len() {
+            return None;
+        }
+        if self
+            .0
+            .keys()
+            .any(|good| usize::try_from(*good).map_or(true, |i| i >= present.len()))
+        {
+            return None;
+        }
+        let mut next = self.clone();
+        for (index, ((&has, &wants), &price)) in present.iter().zip(wanted).zip(base).enumerate() {
+            let good = u32::try_from(index).ok()?;
+            if has || wants {
+                next.enter(good, price);
+                next.0.get_mut(&good)?.absent_days = 0;
+            }
+            if let Some(entry) = next.0.get_mut(&good) {
+                entry.present_today = has;
+            }
+        }
+        *self = next;
+        Some(())
+    }
     /// Enter a good at its base price if absent, preserving existing state otherwise.
     pub fn enter(&mut self, good: u32, base_milli: u64) {
         self.0.entry(good).or_insert(Entry {
@@ -444,6 +583,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ck477_opening_snapshot_preserves_absence_and_existing_prices() {
+        let mut market = Market::default();
+        market.enter(0, 1_000);
+        let existing = market.0.get_mut(&0).unwrap();
+        existing.price_milli = 1_234;
+        existing.drift_carry = 47;
+        existing.absent_days = 8;
+        market
+            .opening_snapshot(&[false, true], &[false, true], &[1_000, 2_000])
+            .unwrap();
+        assert_eq!(market.0[&0].price_milli, 1_234);
+        assert_eq!(market.0[&0].drift_carry, 47);
+        assert_eq!(market.0[&0].absent_days, 8);
+        assert!(!market.0[&0].present_today);
+        assert_eq!(market.0[&1].price_milli, 2_000);
+        assert_eq!(market.0[&1].absent_days, 0);
+        assert!(market.0[&1].present_today);
+    }
+
+    #[test]
     fn day_presence_survives_reload_and_late_arrivals_wait_for_the_next_snapshot() {
         let mut market = Market::default();
         market.snapshot(&[false], &[true], &[1000], 365).unwrap();
@@ -533,6 +692,9 @@ mod tests {
                 factor_pm: 1000,
                 used_year: 0,
                 wanted_year: 0,
+                arrival: None,
+                comparison: None,
+                skipped_year: None,
             };
             rules.goods.len()
         ];
@@ -562,7 +724,10 @@ mod tests {
                 known: false,
                 factor_pm: 1000,
                 used_year: 0,
-                wanted_year: 0
+                wanted_year: 0,
+                arrival: None,
+                comparison: None,
+                skipped_year: None,
             };
             rules.goods.len()
         ];
@@ -601,11 +766,24 @@ mod tests {
             fed: None,
             phase: crate::Phase::Waiting,
             traded: false,
+            received: vec![0; rules.goods.len()],
+            received_live: vec![0; rules.goods.len()],
+            received_spoilage: crate::spoilage::Ages::default(),
+            sold: vec![0; rules.goods.len()],
+            homeward_load: vec![0; rules.goods.len()],
+            market_packed_cargo: vec![0; rules.goods.len()],
+            market_packed_supplies: vec![0; rules.goods.len()],
+            market_appended: vec![0; rules.goods.len()],
+            market_departure_bought: vec![0; rules.goods.len()],
+            market_departure_supplies: vec![0; rules.goods.len()],
+            received_fleece: BTreeMap::new(),
+            cargo_spoilage: crate::spoilage::Ages::default(),
             leg: 0,
-            done: num_rational::BigRational::default(),
+            done: ck_sim::exact_ratio::ExactRatio::default(),
             pace_pm: 1000,
             limiter: crate::Limiter::Nothing,
             reckoned: vec![],
+            reckoned_cargo: vec![],
             reckoned_mode: crate::Mode::Land,
             left: 0,
             arrived: Some(11),
@@ -619,6 +797,49 @@ mod tests {
         visitor_signals(&state, 1, 12, &mut present, &mut wanted).unwrap();
         assert!(present[barley] && wanted[fish]);
         assert!(!present[fish] && !wanted[barley]);
+        // The opening runs this snapshot with only staged visitors in the world.
+        let mut staged = state.clone();
+        staged.places[1].buildings.clear();
+        staged.places[1].pops[0].stock.fill(0);
+        staged.places[1].pops[0].consumption.pantry_kcal.fill(0);
+        let old = u32::try_from(fish).unwrap();
+        staged.places[1].market.enter(old, 1234);
+        staged.places[1].market.0.get_mut(&old).unwrap().absent_days = 8;
+        staged.places[1].market.0.get_mut(&old).unwrap().drift_carry = 37;
+        let visitor = staged.places[0].trade.expeditions.remove(0);
+        opening_trade_presence(&rules, &mut staged, 12).unwrap();
+        assert!(
+            !staged.places[1]
+                .market
+                .0
+                .contains_key(&u32::try_from(barley).unwrap())
+        );
+        staged.places[0].trade.expeditions.push(visitor);
+        opening_trade_presence(&rules, &mut staged, 12).unwrap();
+        let market = &staged.places[1].market;
+        assert_eq!(
+            market.0[&u32::try_from(barley).unwrap()].price_milli,
+            rules.goods[barley].base_price * 1000
+        );
+        assert!(market.0[&u32::try_from(barley).unwrap()].present_today);
+        assert_eq!(
+            (
+                market.0[&old].price_milli,
+                market.0[&old].drift_carry,
+                market.0[&old].absent_days
+            ),
+            (1234, 37, 8)
+        );
+        let honey = crate::fixtures::good(&rules, "honey");
+        let visitor = &mut state.places[0].trade.expeditions[0];
+        visitor.plan.wanted[honey] = 1;
+        visitor.received[fish] = visitor.plan.wanted[fish];
+        let mut present = vec![false; rules.goods.len()];
+        let mut wanted = present.clone();
+        visitor_signals(&state, 1, 12, &mut present, &mut wanted).unwrap();
+        assert!(present[barley]);
+        assert!(!wanted[fish], "fulfilled goods no longer signal a bid");
+        assert!(wanted[honey], "another unfilled good still signals a bid");
         state.places[0].trade.expeditions[0].traded = true;
         let mut present = vec![false; rules.goods.len()];
         let mut wanted = present.clone();
@@ -639,6 +860,9 @@ mod tests {
                 factor_pm: 1000,
                 used_year: 0,
                 wanted_year: 0,
+                arrival: None,
+                comparison: None,
+                skipped_year: None,
             };
             rules.goods.len()
         ];
@@ -662,6 +886,50 @@ mod tests {
         assert_eq!(markets, before);
     }
     #[test]
+    fn ck480_world_market_passes_match_across_thread_counts() {
+        let rules = crate::fixtures::rules();
+        let first = crate::fixtures::place(&rules, 1);
+        let mut second = crate::fixtures::place(&rules, 2);
+        second.id = "second".into();
+        let mut state = crate::fixtures::world(vec![first, second]);
+        for place in &state.places {
+            state
+                .culture_goods
+                .entry(place.pops[0].culture.clone())
+                .or_insert_with(|| {
+                    vec![
+                        crate::culture_goods::CultureGood {
+                            known: true,
+                            factor_pm: 1000,
+                            used_year: 0,
+                            wanted_year: 0,
+                            arrival: None,
+                            comparison: None,
+                            skipped_year: None,
+                        };
+                        rules.goods.len()
+                    ]
+                });
+        }
+        let mut outputs = Vec::new();
+        for threads in [1, 8] {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap();
+            let mut candidate = state.clone();
+            let markets = pool.install(|| {
+                let mut markets = vec![Market::default(); candidate.places.len()];
+                advance_markets(&rules, &candidate, &mut markets, 12).unwrap();
+                admit_present(&rules, &mut candidate, 12).unwrap();
+                markets
+            });
+            outputs.push((markets, candidate));
+        }
+        assert_eq!(outputs[0], outputs[1]);
+    }
+
+    #[test]
     fn price_step_moves_members_only_and_rejects_bad_orders_atomically() {
         let rules = crate::fixtures::rules();
         let oats = crate::fixtures::good(&rules, "oats");
@@ -674,6 +942,9 @@ mod tests {
         let mut orders = crate::DailyMarketOrders {
             buy_units: vec![0; rules.goods.len()],
             sell_units: vec![0; rules.goods.len()],
+            status_rows: Vec::new(),
+            status_room: Vec::new(),
+            status_unmet: Vec::new(),
         };
         orders.buy_units[oats] = 10;
         orders.buy_units[fish] = 10;

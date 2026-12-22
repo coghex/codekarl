@@ -47,7 +47,7 @@ fn node(scenario: &ck_map::Scenario, name: &str) -> u64 {
         .id
 }
 
-fn hours_of(journey: &Journey) -> BigRational {
+fn hours_of(journey: &Journey) -> ExactRatio {
     journey
         .legs
         .iter()
@@ -77,7 +77,7 @@ fn kinds_of(journey: &Journey) -> Vec<[u64; 3]> {
 }
 
 /// The centre of a place and its visiting radius, in fixed-point units, as the cut reads them.
-fn disc(scenario: &ck_map::Scenario, name: &str, radius_m: u64) -> (Point, BigRational) {
+fn disc(scenario: &ck_map::Scenario, name: &str, radius_m: u64) -> (Point, ExactRatio) {
     let n = scenario.network.as_ref().unwrap();
     let cell = n.place_node(name).unwrap().cell;
     let side = n.cell_side_mm[usize::try_from(cell[1]).unwrap()];
@@ -347,7 +347,7 @@ fn a_way_to_an_island_place_ends_on_the_island_after_the_landing() {
     let world = fixture();
     let out = way_between(&world, "currach", "e", "isle");
     assert_eq!(kinds_of(&out), [[2, 6, 1], [3, 6, 8], [2, 8, 0]]);
-    let hours: Vec<BigRational> = out.legs.iter().map(|leg| leg.hours(1000)).collect();
+    let hours: Vec<ExactRatio> = out.legs.iter().map(|leg| leg.hours(1000)).collect();
     assert_eq!(
         hours,
         [whole(2), ratio(4_750_117, 2_000_000), whole(2)],

@@ -84,19 +84,45 @@ fn share(amount: u64, remaining: u64, count: u64, size: u64, held: u64, last: bo
 }
 
 /// Settle one pair's share from the original snapshot, capped at the source's live holdings.
+/// Returns the whole held goods moved, in rules order.
 ///
 /// # Errors
 /// Rejects invalid slots, arithmetic or destination capacity without mutation.
-#[expect(
-    clippy::too_many_lines,
-    reason = "The snapshot settles each kind of holding and claim as one atomic transfer."
-)]
 pub fn transfer(
     rules: &Rules,
     economy: &mut EconomyState,
     source: (usize, usize),
     destination: (usize, usize),
     snapshot: &mut Snapshot,
+    people: u64,
+) -> Result<Vec<u64>, DataError> {
+    validate_transfer(rules, economy, source, destination, snapshot, people)?;
+    let mut next = economy.clone();
+    let goods = transfer_validated(rules, &mut next, source, destination, snapshot, people)?;
+    *economy = next;
+    Ok(goods)
+}
+
+/// Transfer a pair inside an owned settlement transaction. On error the
+/// private economy may be partly changed; discard the transaction immediately.
+pub(crate) fn transfer_in_transaction(
+    rules: &Rules,
+    economy: &mut EconomyState,
+    source: (usize, usize),
+    destination: (usize, usize),
+    snapshot: &mut Snapshot,
+    people: u64,
+) -> Result<Vec<u64>, DataError> {
+    validate_transfer(rules, economy, source, destination, snapshot, people)?;
+    transfer_validated(rules, economy, source, destination, snapshot, people)
+}
+
+fn validate_transfer(
+    rules: &Rules,
+    economy: &EconomyState,
+    source: (usize, usize),
+    destination: (usize, usize),
+    snapshot: &Snapshot,
     people: u64,
 ) -> Result<(), DataError> {
     if source == destination
@@ -112,8 +138,23 @@ pub fn transfer(
     {
         return Err(fail());
     }
-    let mut next = economy.clone();
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "The snapshot settles each kind of holding and claim in rules order."
+)]
+fn transfer_validated(
+    rules: &Rules,
+    next: &mut EconomyState,
+    source: (usize, usize),
+    destination: (usize, usize),
+    snapshot: &mut Snapshot,
+    people: u64,
+) -> Result<Vec<u64>, DataError> {
     let mut next_snapshot = snapshot.clone();
+    let mut moved_goods = vec![0_u64; rules.goods.len()];
     let last = people == snapshot.people_remaining;
     for pantry in [
         &mut next.places[source.0].pops[source.1].consumption.pantry_kcal,
@@ -143,7 +184,7 @@ pub fn transfer(
     {
         return Err(fail());
     }
-    for good in 0..rules.goods.len() {
+    for (good, moved_total) in moved_goods.iter_mut().enumerate() {
         let held = next.places[source.0].pops[source.1].stock[good];
         let offered = share(
             snapshot.pop.stock[good],
@@ -154,6 +195,7 @@ pub fn transfer(
             last,
         )
         .ok_or_else(fail)?;
+        let target_before = next.places[destination.0].pops[destination.1].stock[good];
         let remainder = crate::receive_pop(
             rules,
             &mut next.places[destination.0].pops[destination.1],
@@ -161,6 +203,26 @@ pub fn transfer(
             offered,
         )?;
         let taken = offered - remainder;
+        let key = u32::try_from(good).map_err(|_| fail())?;
+        let mut age = crate::spoilage::Ages::default();
+        next.places[source.0].pops[source.1]
+            .consumption
+            .stock_spoilage
+            .transfer(&mut age, key, held, taken, 0, 1)
+            .ok_or_else(|| {
+                missing_data(
+                    format!("movement.age.source.{}", rules.goods[good].id),
+                    "invalid source stock age",
+                )
+            })?;
+        let target_age = next.places[destination.0].pops[destination.1]
+            .consumption
+            .stock_spoilage
+            .get(key);
+        let incoming_age = age.get(key);
+        age.transfer(&mut next.places[destination.0].pops[destination.1].consumption.stock_spoilage,
+            key, taken, taken, target_before, 1).ok_or_else(|| missing_data(format!("movement.age.destination.{}", rules.goods[good].id), &format!("invalid destination stock age: held={target_before} age={target_age} incoming={taken} age={incoming_age}")))?;
+        *moved_total = moved_total.checked_add(taken).ok_or_else(fail)?;
         next.places[source.0].pops[source.1].stock[good] -= taken;
         next_snapshot.remaining.stock[good] -= taken;
         let held = next.places[source.0].pops[source.1].consumption.pantry_kcal[good];
@@ -174,6 +236,36 @@ pub fn transfer(
         let remaining = next_snapshot.remaining.consumption.pantry_kcal[good];
         let moved =
             share(original, remaining, people, snapshot.size, held, last).ok_or_else(fail)?;
+        let target_before = next.places[destination.0].pops[destination.1]
+            .consumption
+            .pantry_kcal[good];
+        let mut age = crate::spoilage::Ages::default();
+        next.places[source.0].pops[source.1]
+            .consumption
+            .pantry_spoilage
+            .transfer(&mut age, key, held, moved, 0, 1)
+            .ok_or_else(|| {
+                missing_data(
+                    format!("movement.age.source.{}", rules.goods[good].id),
+                    "invalid source pantry age",
+                )
+            })?;
+        age.transfer(
+            &mut next.places[destination.0].pops[destination.1]
+                .consumption
+                .pantry_spoilage,
+            key,
+            moved,
+            moved,
+            target_before,
+            1,
+        )
+        .ok_or_else(|| {
+            missing_data(
+                format!("movement.age.destination.{}", rules.goods[good].id),
+                "invalid destination pantry age",
+            )
+        })?;
         next.places[source.0].pops[source.1].consumption.pantry_kcal[good] -= moved;
         next_snapshot.remaining.consumption.pantry_kcal[good] -= moved;
         let destination_pantry = &mut next.places[destination.0].pops[destination.1]
@@ -286,6 +378,7 @@ pub fn transfer(
                 .ok_or_else(fail)?;
             let offered =
                 share(amount, remaining, people, snapshot.size, held, last).ok_or_else(fail)?;
+            let target_before = next.places[destination.0].pops[destination.1].stock[good];
             let remainder = crate::receive_pop(
                 rules,
                 &mut next.places[destination.0].pops[destination.1],
@@ -293,6 +386,32 @@ pub fn transfer(
                 offered,
             )?;
             let taken = offered - remainder;
+            let key = u32::try_from(good).map_err(|_| fail())?;
+            let source_key = u32::try_from(source.1).map_err(|_| fail())?;
+            let mut age = crate::spoilage::Ages::default();
+            let account_ages = &mut next.places[source.0].buildings[building_index]
+                .recipe_state
+                .account_spoilage;
+            if let Some(source_age) = account_ages.get_mut(&source_key) {
+                source_age
+                    .transfer(&mut age, key, held, taken, 0, 1)
+                    .ok_or_else(fail)?;
+                if source_age.is_empty() {
+                    account_ages.remove(&source_key);
+                }
+            }
+            age.transfer(
+                &mut next.places[destination.0].pops[destination.1]
+                    .consumption
+                    .stock_spoilage,
+                key,
+                taken,
+                taken,
+                target_before,
+                1,
+            )
+            .ok_or_else(fail)?;
+            moved_goods[good] = moved_goods[good].checked_add(taken).ok_or_else(fail)?;
             let building = &mut next.places[source.0].buildings[building_index];
             let account = building
                 .storehouse_accounts
@@ -375,6 +494,5 @@ pub fn transfer(
     }
     next_snapshot.people_remaining -= people;
     *snapshot = next_snapshot;
-    *economy = next;
-    Ok(())
+    Ok(moved_goods)
 }

@@ -1,0 +1,536 @@
+# Dolan (2012), Vol. 2, Table 5.1 and Sites Gazetteer.
+item = "7d9d44f8-f0fb-449c-92c6-88116ce35719"
+bitstream = "99ce62de-c85e-41cd-96aa-48a58682f262"
+date_read = "2026-12-06"
+
+[[site]]
+iid = 1
+name = "Adamstown 1"
+county = "Waterford"
+townland = "Adamstown"
+printed_grid = "25335 10948"
+reading = "x10"
+list_source = "Vol. 2 Table 5.1 (page 43 in the volume's list of tables)"
+position_source = "Vol. 2 Appendix 5 Sites Gazetteer, entry IID 1 (entries unnumbered, in IID order)"
+easting_m = 253350
+northing_m = 109480
+latitude = 52.2349581306
+longitude = -7.2198417639
+
+[[site]]
+iid = 17
+name = "Ballycasey More (Part 1)"
+county = "Clare"
+townland = "Ballycasey More"
+printed_grid = "14230 16309"
+reading = "x10"
+list_source = "Vol. 2 Table 5.1 (page 43 in the volume's list of tables)"
+position_source = "Vol. 2 Appendix 5 Sites Gazetteer, entry IID 17 (entries unnumbered, in IID order)"
+easting_m = 142300
+northing_m = 163090
+latitude = 52.7162185228
+longitude = -8.8545563087
+
+[[site]]
+iid = 21
+name = "Ballydavis 2"
+county = "Laois"
+townland = "Ballydavis"
+printed_grid = "25088 20035"
+reading = "x10"
+list_source = "Vol. 2 Table 5.1 (page 43 in the volume's list of tables)"
+position_source = "Vol. 2 Appendix 5 Sites Gazetteer, entry IID 21 (entries unnumbered, in IID order)"
+easting_m = 250880
+northing_m = 200350
+latitude = 53.0516846434
+longitude = -7.2419984763
+
+[[site]]
+iid = 22
+name = "Ballydavis 3"
+county = "Laois"
+townland = "Ballydavis"
+printed_grid = "25095 20013"
+reading = "x10"
+list_source = "Vol. 2 Table 5.1 (page 43 in the volume's list of tables)"
+position_source = "Vol. 2 Appendix 5 Sites Gazetteer, entry IID 22 (entries unnumbered, in IID order)"
+easting_m = 250950
+northing_m = 200130
+latitude = 53.0497013627
+longitude = -7.2409894655
+
+[[site]]
+iid = 24
+name = "Ballyhenry"
+county = "Antrim"
+townland = "Ballyhenry"
+printed_grid = "33122 38517"
+reading = "x10"
+list_source = "Vol. 2 Table 5.1 (page 43 in the volume's list of tables)"
+position_source = "Vol. 2 Appendix 5 Sites Gazetteer, entry IID 24 (entries unnumbered, in IID order)"
+easting_m = 331220
+northing_m = 385170
+latitude = 54.6974749629
+longitude = -5.9654630878
+
+[[site]]
+iid = 25
+name = "Ballykilmore 6"
+county = "Westmeath"
+townland = "Ballykilmore"
+printed_grid = "24184 23724"
+reading = "x10"
+list_source = "Vol. 2 Table 5.1 (page 43 in the volume's list of tables)"
+position_source = "Vol. 2 Appendix 5 Sites Gazetteer, entry IID 25 (entries unnumbered, in IID order)"
+easting_m = 241840
+northing_m = 237240
+latitude = 53.3839111876
+longitude = -7.3719633429
+
+[[site]]
+iid = 37
+name = "Caherweelder 7"
+county = "Galway"
+townland = "Caherweelder"
+printed_grid = "14462 21659"
+reading = "x10"
+list_source = "Vol. 2 Table 5.1 (page 43 in the volume's list of tables)"
+position_source = "Vol. 2 Appendix 5 Sites Gazetteer, entry IID 37 (entries unnumbered, in IID order)"
+easting_m = 144620
+northing_m = 216590
+latitude = 53.1971396248
+longitude = -8.8293719455
+
+[[site]]
+iid = 43
+name = "Carrickmines Great"
+county = "Dublin"
+townland = "Carrrickmines Great"
+printed_grid = "32228 22377"
+reading = "x10"
+list_source = "Vol. 2 Table 5.1 (page 43 in the volume's list of tables)"
+position_source = "Vol. 2 Appendix 5 Sites Gazetteer, entry IID 43 (entries unnumbered, in IID order)"
+easting_m = 322280
+northing_m = 223770
+latitude = 53.2504660088
+longitude = -6.1687495358
+
+[[site]]
+iid = 44
+name = "Carrigoran"
+county = "Clare"
+townland = "Carrigoran"
+printed_grid = "13894 16719"
+reading = "x10"
+list_source = "Vol. 2 Table 5.1 (page 43 in the volume's list of tables)"
+position_source = "Vol. 2 Appendix 5 Sites Gazetteer, entry IID 44 (entries unnumbered, in IID order)"
+easting_m = 138940
+northing_m = 167190
+latitude = 52.7526876648
+longitude = -8.9050321415
+
+[[site]]
+iid = 52
+name = "Cherryville Site 12"
+county = "Kildare"
+townland = "Cherryville"
+printed_grid = "26945 21190"
+reading = "x10"
+list_source = "Vol. 2 Table 5.1 (page 43 in the volume's list of tables)"
+position_source = "Vol. 2 Appendix 5 Sites Gazetteer, entry IID 52 (entries unnumbered, in IID order)"
+easting_m = 269450
+northing_m = 211900
+latitude = 53.1533614190
+longitude = -6.9626258954
+
+[[site]]
+iid = 57
+name = "Cloncollog 2"
+county = "Offaly"
+townland = "Cloncollog"
+printed_grid = "23585 22330"
+reading = "x10"
+list_source = "Vol. 2 Table 5.1 (page 43 in the volume's list of tables)"
+position_source = "Vol. 2 Appendix 5 Sites Gazetteer, entry IID 57 (entries unnumbered, in IID order)"
+easting_m = 235850
+northing_m = 223300
+latitude = 53.2591052768
+longitude = -7.4635509115
+
+[[site]]
+iid = 63
+name = "Clonmacnoise Water Treatment"
+county = "Offaly"
+townland = "Clonmacnoise"
+printed_grid = "20103 23068"
+reading = "x10"
+list_source = "Vol. 2 Table 5.1 (page 43 in the volume's list of tables)"
+position_source = "Vol. 2 Appendix 5 Sites Gazetteer, entry IID 63 (entries unnumbered, in IID order)"
+easting_m = 201030
+northing_m = 230680
+latitude = 53.3266226204
+longitude = -7.9852791009
+
+[[site]]
+iid = 67
+name = "Coonagh West"
+county = "Limerick"
+townland = "Coonagh West"
+printed_grid = "15330 15687"
+reading = "x10"
+list_source = "Vol. 2 Table 5.1 (page 43 in the volume's list of tables)"
+position_source = "Vol. 2 Appendix 5 Sites Gazetteer, entry IID 67 (entries unnumbered, in IID order)"
+easting_m = 153300
+northing_m = 156870
+latitude = 52.6613904671
+longitude = -8.6909143909
+
+[[site]]
+iid = 71
+name = "Cuffsborough 4"
+county = "Laois"
+townland = "Cuffsborough"
+printed_grid = "23432 18281"
+reading = "x10"
+list_source = "Vol. 2 Table 5.1 (page 43 in the volume's list of tables)"
+position_source = "Vol. 2 Appendix 5 Sites Gazetteer, entry IID 71 (entries unnumbered, in IID order)"
+easting_m = 234320
+northing_m = 182810
+latitude = 52.8954020127
+longitude = -7.4907896641
+
+[[site]]
+iid = 77
+name = "Derrinsallagh 4"
+county = "Laois"
+townland = "Derrinsallagh"
+printed_grid = "22506 18564"
+reading = "x10"
+list_source = "Vol. 2 Table 5.1 (page 43 in the volume's list of tables)"
+position_source = "Vol. 2 Appendix 5 Sites Gazetteer, entry IID 77 (entries unnumbered, in IID order)"
+easting_m = 225060
+northing_m = 185640
+latitude = 52.9213414206
+longitude = -7.6281577934
+
+[[site]]
+iid = 78
+name = "Derrinsallagh 5"
+county = "Laois"
+townland = "Derrinsallagh"
+printed_grid = "22535 18595"
+reading = "x10"
+list_source = "Vol. 2 Table 5.1 (page 43 in the volume's list of tables)"
+position_source = "Vol. 2 Appendix 5 Sites Gazetteer, entry IID 78 (entries unnumbered, in IID order)"
+easting_m = 225350
+northing_m = 185950
+latitude = 52.9241133227
+longitude = -7.6238221931
+
+[[site]]
+iid = 81
+name = "Dollas Lower"
+county = "Limerick"
+townland = "Dollas Lower"
+printed_grid = "14872 13926"
+reading = "x10"
+list_source = "Vol. 2 Table 5.1 (page 43 in the volume's list of tables)"
+position_source = "Vol. 2 Appendix 5 Sites Gazetteer, entry IID 81 (entries unnumbered, in IID order)"
+easting_m = 148720
+northing_m = 139260
+latitude = 52.5027444606
+longitude = -8.7558709707
+
+[[site]]
+iid = 90
+name = "Dun Emer"
+county = "Dublin"
+townland = "Lusk"
+printed_grid = "32081 25418"
+reading = "x10"
+list_source = "Vol. 2 Table 5.1 (page 43 in the volume's list of tables)"
+position_source = "Vol. 2 Appendix 5 Sites Gazetteer, entry IID 90 (entries unnumbered, in IID order)"
+easting_m = 320810
+northing_m = 254180
+latitude = 53.5238966744
+longitude = -6.1791387813
+
+[[site]]
+iid = 103
+name = "Garryduff 1"
+county = "Cork"
+townland = "Garryduff"
+printed_grid = "19255 86166"
+reading = "easting x10; northing printed in metres (leading 0 dropped)"
+list_source = "Vol. 2 Table 5.1 (page 43 in the volume's list of tables)"
+position_source = "Vol. 2 Appendix 5 Sites Gazetteer, entry IID 103 (entries unnumbered, in IID order)"
+easting_m = 192550
+northing_m = 86166
+latitude = 52.0279692336
+longitude = -8.1092680145
+
+[[site]]
+iid = 108
+name = "Grange 2"
+county = "Meath"
+townland = "Grange"
+printed_grid = "28058 27006"
+reading = "x10"
+list_source = "Vol. 2 Table 5.1 (page 43 in the volume's list of tables)"
+position_source = "Vol. 2 Appendix 5 Sites Gazetteer, entry IID 108 (entries unnumbered, in IID order)"
+easting_m = 280580
+northing_m = 270060
+latitude = 53.6742401576
+longitude = -6.7814480664
+
+[[site]]
+iid = 110
+name = "Hardwood 3"
+county = "Meath"
+townland = "Hardwood"
+printed_grid = "26076 24464"
+reading = "x10"
+list_source = "Vol. 2 Table 5.1 (page 43 in the volume's list of tables)"
+position_source = "Vol. 2 Appendix 5 Sites Gazetteer, entry IID 110 (entries unnumbered, in IID order)"
+easting_m = 260760
+northing_m = 244640
+latitude = 53.4485559050
+longitude = -7.0862411317
+
+[[site]]
+iid = 118
+name = "Johnstown 3"
+county = "Kildare"
+townland = "Johnstown"
+printed_grid = "27752 24013"
+reading = "x10"
+list_source = "Vol. 2 Table 5.1 (page 43 in the volume's list of tables)"
+position_source = "Vol. 2 Appendix 5 Sites Gazetteer, entry IID 118 (entries unnumbered, in IID order)"
+easting_m = 277520
+northing_m = 240130
+latitude = 53.4058464156
+longitude = -6.8351464911
+
+[[site]]
+iid = 127
+name = "Kilrussane"
+county = "Cork"
+townland = "Kilrussane"
+printed_grid = "17463 80658"
+reading = "easting x10; northing printed in metres (leading 0 dropped)"
+list_source = "Vol. 2 Table 5.1 (page 43 in the volume's list of tables)"
+position_source = "Vol. 2 Appendix 5 Sites Gazetteer, entry IID 127 (entries unnumbered, in IID order)"
+easting_m = 174630
+northing_m = 80658
+latitude = 51.9779391632
+longitude = -8.3699376409
+
+[[site]]
+iid = 131
+name = "Knockbrack"
+county = "Kerry"
+townland = "Knockbrack"
+printed_grid = "10766 12126"
+reading = "x10"
+list_source = "Vol. 2 Table 5.1 (page 43 in the volume's list of tables)"
+position_source = "Vol. 2 Appendix 5 Sites Gazetteer, entry IID 131 (entries unnumbered, in IID order)"
+easting_m = 107660
+northing_m = 121260
+latitude = 52.3356308373
+longitude = -9.3554028540
+
+[[site]]
+iid = 132
+name = "Knockcommane"
+county = "Limerick"
+townland = "Knockcommane"
+printed_grid = "18780 11622"
+reading = "x10"
+list_source = "Vol. 2 Table 5.1 (page 43 in the volume's list of tables)"
+position_source = "Vol. 2 Appendix 5 Sites Gazetteer, entry IID 132 (entries unnumbered, in IID order)"
+easting_m = 187800
+northing_m = 116220
+latitude = 52.2979727652
+longitude = -8.1795530677
+
+[[site]]
+iid = 138
+name = "Leap 1"
+county = "Laois"
+townland = "Leap"
+printed_grid = "23445 18255"
+reading = "x10"
+list_source = "Vol. 2 Table 5.1 (page 43 in the volume's list of tables)"
+position_source = "Vol. 2 Appendix 5 Sites Gazetteer, entry IID 138 (entries unnumbered, in IID order)"
+easting_m = 234450
+northing_m = 182550
+latitude = 52.8930575281
+longitude = -7.4888856465
+
+[[site]]
+iid = 140
+name = "Lislackagh"
+county = "Mayo"
+townland = "Lislackagh"
+printed_grid = "13567 29755"
+reading = "x10"
+list_source = "Vol. 2 Table 5.1 (page 43 in the volume's list of tables)"
+position_source = "Vol. 2 Appendix 5 Sites Gazetteer, entry IID 140 (entries unnumbered, in IID order)"
+easting_m = 135670
+northing_m = 297550
+latitude = 53.9234268579
+longitude = -8.9799284687
+
+[[site]]
+iid = 149
+name = "Mackney"
+county = "Galway"
+townland = "Mackney"
+printed_grid = "18374 22941"
+reading = "x10"
+list_source = "Vol. 2 Table 5.1 (page 43 in the volume's list of tables)"
+position_source = "Vol. 2 Appendix 5 Sites Gazetteer, entry IID 149 (entries unnumbered, in IID order)"
+easting_m = 183740
+northing_m = 229410
+latitude = 53.3149624358
+longitude = -8.2446982951
+
+[[site]]
+iid = 154
+name = "Monganstown"
+county = "Westmeath"
+townland = "Monganstown"
+printed_grid = "25800 24465"
+reading = "x10"
+list_source = "Vol. 2 Table 5.1 (page 43 in the volume's list of tables)"
+position_source = "Vol. 2 Appendix 5 Sites Gazetteer, entry IID 154 (entries unnumbered, in IID order)"
+easting_m = 258000
+northing_m = 244650
+latitude = 53.4489563433
+longitude = -7.1277745616
+
+[[site]]
+iid = 157
+name = "Moyally 2"
+county = "Offaly"
+townland = "Moyally"
+printed_grid = "22100 23754"
+reading = "x10"
+list_source = "Vol. 2 Table 5.1 (page 43 in the volume's list of tables)"
+position_source = "Vol. 2 Appendix 5 Sites Gazetteer, entry IID 157 (entries unnumbered, in IID order)"
+easting_m = 221000
+northing_m = 237540
+latitude = 53.3878442846
+longitude = -7.6851205636
+
+[[site]]
+iid = 164
+name = "Newrath"
+county = "Kilkenny"
+townland = "Newrath"
+printed_grid = "25921 11446"
+reading = "x10"
+list_source = "Vol. 2 Table 5.1 (page 43 in the volume's list of tables)"
+position_source = "Vol. 2 Appendix 5 Sites Gazetteer, entry IID 164 (entries unnumbered, in IID order)"
+easting_m = 259210
+northing_m = 114460
+latitude = 52.2791082518
+longitude = -7.1332063861
+
+[[site]]
+iid = 165
+name = "Newtown 1"
+county = "Westmeath"
+townland = "Newtown"
+printed_grid = "24516 25062"
+reading = "x10"
+list_source = "Vol. 2 Table 5.1 (page 43 in the volume's list of tables)"
+position_source = "Vol. 2 Appendix 5 Sites Gazetteer, entry IID 165 (entries unnumbered, in IID order)"
+easting_m = 245160
+northing_m = 250620
+latitude = 53.5038469096
+longitude = -7.3201563508
+
+[[site]]
+iid = 167
+name = "Oldcourt"
+county = "Cork"
+townland = "Oldcourt"
+printed_grid = "10865 31489"
+reading = "easting x10; northing printed in metres (leading 0 dropped)"
+list_source = "Vol. 2 Table 5.1 (page 43 in the volume's list of tables)"
+position_source = "Vol. 2 Appendix 5 Sites Gazetteer, entry IID 167 (entries unnumbered, in IID order)"
+easting_m = 108650
+northing_m = 31489
+latitude = 51.5292283511
+longitude = -9.3170594463
+
+[[site]]
+iid = 179
+name = "Rossan 6"
+county = "Meath"
+townland = "Rossan"
+printed_grid = "26029 24458"
+reading = "x10"
+list_source = "Vol. 2 Table 5.1 (page 43 in the volume's list of tables)"
+position_source = "Vol. 2 Appendix 5 Sites Gazetteer, entry IID 179 (entries unnumbered, in IID order)"
+easting_m = 260290
+northing_m = 244580
+latitude = 53.4480707945
+longitude = -7.0933255961
+
+[[site]]
+iid = 191
+name = "Tonybaun"
+county = "Mayo"
+townland = "Tonybaun"
+printed_grid = "12479 31231"
+reading = "x10"
+list_source = "Vol. 2 Table 5.1 (page 43 in the volume's list of tables)"
+position_source = "Vol. 2 Appendix 5 Sites Gazetteer, entry IID 191 (entries unnumbered, in IID order)"
+easting_m = 124790
+northing_m = 312310
+latitude = 54.0545397030
+longitude = -9.1491456245
+
+[[site]]
+iid = 193
+name = "Trantstown"
+county = "Cork"
+townland = "Trantstown"
+printed_grid = "17488 81130"
+reading = "easting x10; northing printed in metres (leading 0 dropped)"
+list_source = "Vol. 2 Table 5.1 (page 43 in the volume's list of tables)"
+position_source = "Vol. 2 Appendix 5 Sites Gazetteer, entry IID 193 (entries unnumbered, in IID order)"
+easting_m = 174880
+northing_m = 81130
+latitude = 51.9821923353
+longitude = -8.3663340189
+
+[[site]]
+iid = 196
+name = "Tullyallen 6"
+county = "Louth"
+townland = "Tullyallen"
+printed_grid = "30505 27624"
+reading = "x10"
+list_source = "Vol. 2 Table 5.1 (page 43 in the volume's list of tables)"
+position_source = "Vol. 2 Appendix 5 Sites Gazetteer, entry IID 196 (entries unnumbered, in IID order)"
+easting_m = 305050
+northing_m = 276240
+latitude = 53.7254029202
+longitude = -6.4092275826
+
+[[site]]
+iid = 201
+name = "Waterunder"
+county = "Louth"
+townland = "Waterunder"
+printed_grid = "30629 27646"
+reading = "x10"
+list_source = "Vol. 2 Table 5.1 (page 43 in the volume's list of tables)"
+position_source = "Vol. 2 Appendix 5 Sites Gazetteer, entry IID 201 (entries unnumbered, in IID order)"
+easting_m = 306290
+northing_m = 276460
+latitude = 53.7271278483
+longitude = -6.3903741377

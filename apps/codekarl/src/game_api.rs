@@ -8,6 +8,9 @@
 //! `game.place(id, revision)` returns the economy view of a place at a revision a `game_time` carried (milestone 9, design §6). It
 //! reads only the [`ViewCache`] the UI link fills when it posts a snapshot, never the live simulation.
 //!
+//! `game.culture(id, revision)` returns one culture's window data at a revision (CK-463): its header, the saved learning sample and each
+//! good's taste, learning, arrival and last January comparison. It reads the same [`ViewCache`] and refuses as `game.place` does.
+//!
 //! `game.characters(revision)` returns the cards of the live characters at that revision, in id order, and `game.character(id, revision)` the
 //! first-tab record of one (characters slice 9a): both read the same [`ViewCache`] and refuse a missing or retired revision, and an id that is
 //! not live there, by name. The `game_time` table also carries `world`: `0` for the session's first world, one more each time a load replaces the
@@ -37,7 +40,7 @@ use crate::game::controls::{self, GuardedLoadResult, SimControls};
 use crate::game::core::{SaveCall, SaveReply};
 use crate::game::saves::Entry;
 use crate::game::slot::{PauseReason, SimSnapshot};
-use crate::game::view::{BuildingView, EconomyView, PlaceView, PopView};
+use crate::game::view::{BuildingView, CultureView, EconomyView, PlaceView, PopView};
 use crate::place_names::PlaceNameSetting;
 use crate::vm::UI_CALL_LIMIT;
 use ck_economy::genetics::{ATTRIBUTES, HUMOURS};
@@ -330,9 +333,10 @@ fn history_export_function(host: crate::game::history_view::Host) -> HostFunctio
             return Err("game.history_export: expected name and table".to_owned());
         };
         Ok(vec![match host.export(name, csv) {
-            Ok(filename) => ConfigValue::Table(BTreeMap::from([
+            Ok(outcome) => ConfigValue::Table(BTreeMap::from([
                 ("ok".to_owned(), ConfigValue::Bool(true)),
-                ("filename".to_owned(), ConfigValue::String(filename)),
+                ("filename".to_owned(), ConfigValue::String(outcome.filename)),
+                ("unchanged".to_owned(), ConfigValue::Bool(outcome.unchanged)),
             ])),
             Err(reason) => error_value(reason),
         }])
@@ -1182,6 +1186,43 @@ fn demographic_month(
     ])
 }
 
+/// The body of a pop for the health tab (CK-459 §5): per-cell means (men then women inside each stage), the baselines, and the
+/// display flags.
+fn body_table(body: &crate::game::view::BodyView) -> ConfigValue {
+    let cells = |values: &[i64; 10]| {
+        ConfigValue::Array(
+            values
+                .iter()
+                .map(|&value| ConfigValue::Integer(value))
+                .collect(),
+        )
+    };
+    let pair = |values: &[i64; 2]| {
+        ConfigValue::Array(
+            values
+                .iter()
+                .map(|&value| ConfigValue::Integer(value))
+                .collect(),
+        )
+    };
+    table([
+        ("mass_g", cells(&body.mass_g)),
+        ("height_mm", cells(&body.height_mm)),
+        ("strength_milli", cells(&body.strength_milli)),
+        ("strength_base_milli", pair(&body.strength_base_milli)),
+        ("height_base_mm", pair(&body.height_base_mm)),
+        ("obese", ConfigValue::Bool(body.obese)),
+        ("obese_pm", ConfigValue::Integer(body.obese_pm)),
+        ("tall_and_strong", ConfigValue::Bool(body.tall_and_strong)),
+        ("gout_men", ConfigValue::Bool(body.gout_men)),
+        ("stunted", ConfigValue::Bool(body.stunted)),
+        (
+            "height_offset_milli_cm",
+            ConfigValue::Integer(body.height_offset_milli_cm),
+        ),
+    ])
+}
+
 fn demography_table(value: &crate::game::view::DemographyView) -> ConfigValue {
     use ck_economy::population::{Sex, Stage};
     let stages = [
@@ -1213,6 +1254,7 @@ fn demography_table(value: &crate::game::view::DemographyView) -> ConfigValue {
                     .collect(),
             ),
         ),
+        ("body", body_table(&value.body)),
         ("employed_men", integer(value.employed.men)),
         ("employed_women", integer(value.employed.women)),
         ("free_men", integer(value.free.men)),
@@ -1278,12 +1320,369 @@ fn demography_table(value: &crate::game::view::DemographyView) -> ConfigValue {
     ])
 }
 
+fn status_fraction(value: &ck_economy::switching::Fraction) -> String {
+    let n = value.numerator.to_u128().unwrap_or(u128::MAX);
+    let d = value.denominator.to_u128().unwrap_or(u128::MAX);
+    if d == 1 {
+        n.to_string()
+    } else {
+        format!("{n}/{d}")
+    }
+}
+
+fn status_fill_pm(value: &ck_economy::switching::Fraction) -> u64 {
+    let scaled = value.numerator.mul(&ck_economy::bigint::Big::new(1000));
+    u64::try_from(
+        scaled
+            .divmod(&value.denominator)
+            .0
+            .to_u128()
+            .unwrap_or(1000),
+    )
+    .unwrap_or(1000)
+    .min(1000)
+}
+
+fn format_millionths(millionths: u128, rounded: bool) -> String {
+    if millionths == 0 {
+        return if rounded { "<0.01" } else { "0" }.to_owned();
+    }
+    if millionths.is_multiple_of(1_000_000) {
+        return (millionths / 1_000_000).to_string();
+    }
+    let centi = (millionths + 5_000) / 10_000;
+    if centi == 0 {
+        "<0.01".to_owned()
+    } else {
+        format!("{}.{:02}", centi / 100, centi % 100)
+    }
+}
+
+fn format_value_billionths(billionths: u128) -> String {
+    if billionths == 0 {
+        return "0.00".to_owned();
+    }
+    let centi = (billionths + 5_000_000) / 10_000_000;
+    if centi == 0 {
+        "<0.01".to_owned()
+    } else {
+        format!("{}.{:02}", centi / 100, centi % 100)
+    }
+}
+
+fn resource_amount_table(item: &crate::game::view::ContractResourceAmountView) -> ConfigValue {
+    table([
+        ("resource_kind", text(item.resource_kind)),
+        ("id", text(&item.id)),
+        ("unit", text(&item.unit)),
+        (
+            "amount_text",
+            text(&format_millionths(item.millionths, item.rounded)),
+        ),
+        ("exact_one", ConfigValue::Bool(item.millionths == 1_000_000)),
+        (
+            "fractional",
+            ConfigValue::Bool(!item.millionths.is_multiple_of(1_000_000)),
+        ),
+    ])
+}
+
+fn date_table(date: ck_sim::Date) -> ConfigValue {
+    table([
+        ("year", integer(u64::from(date.year))),
+        ("month", integer(u64::from(date.month))),
+        ("day", integer(u64::from(date.day))),
+    ])
+}
+
+fn security_table(value: Option<&crate::game::view::SecurityView>) -> ConfigValue {
+    value.map_or(ConfigValue::Bool(false), |sec| {
+        table([
+            ("value_pm", integer(u64::from(sec.value_pm))),
+            ("wanted_pm", integer(u64::from(sec.wanted_pm))),
+            ("base_pm", integer(u64::from(sec.base_pm))),
+            (
+                "modifiers",
+                ConfigValue::Array(
+                    sec.modifiers
+                        .iter()
+                        .map(|entry| {
+                            table([
+                                ("source", text(entry.source)),
+                                (
+                                    "amount_pm",
+                                    ConfigValue::Integer(i64::from(entry.amount_pm)),
+                                ),
+                                (
+                                    "contract_number",
+                                    entry
+                                        .contract_number
+                                        .map_or(ConfigValue::Bool(false), integer),
+                                ),
+                                (
+                                    "contract_kind",
+                                    entry
+                                        .contract_kind
+                                        .as_deref()
+                                        .map_or(ConfigValue::Bool(false), text),
+                                ),
+                                (
+                                    "protector_kind",
+                                    entry
+                                        .protector_kind
+                                        .as_deref()
+                                        .map_or(ConfigValue::Bool(false), text),
+                                ),
+                                (
+                                    "protector_place",
+                                    entry
+                                        .protector_place
+                                        .as_deref()
+                                        .map_or(ConfigValue::Bool(false), text),
+                                ),
+                                (
+                                    "protector_status_pm",
+                                    entry
+                                        .protector_status_pm
+                                        .map_or(ConfigValue::Bool(false), |v| {
+                                            integer(u64::from(v))
+                                        }),
+                                ),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
+        ])
+    })
+}
+
+fn credit_table(credit: &crate::game::view::CreditView) -> ConfigValue {
+    table([
+        ("value_pm", integer(u64::from(credit.value_pm))),
+        (
+            "minimums",
+            ConfigValue::Array(
+                credit
+                    .minimums
+                    .iter()
+                    .map(|entry| {
+                        table([
+                            ("kind", text(&entry.kind)),
+                            ("minimum_pm", integer(u64::from(entry.minimum_pm))),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
+    ])
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "Serializes each immutable contract projection as one complete Lua table."
+)]
+fn contract_table(contract: &crate::game::view::PopContractView) -> ConfigValue {
+    table([
+        ("number", integer(contract.number)),
+        ("kind", text(&contract.kind)),
+        ("icon", text(&contract.icon)),
+        (
+            "culture",
+            contract
+                .culture
+                .as_deref()
+                .map_or(ConfigValue::Bool(false), text),
+        ),
+        ("pop_side", integer(u64::from(contract.pop_side))),
+        (
+            "parties",
+            ConfigValue::Array(
+                contract
+                    .parties
+                    .iter()
+                    .map(|party| {
+                        table([
+                            ("pop_id", integer(party.pop_id)),
+                            ("side", text(&party.side)),
+                            ("pop_kind", text(&party.pop_kind)),
+                            ("place", text(&party.place)),
+                            ("credit_pm", integer(u64::from(party.credit_pm))),
+                            (
+                                "protection_pm",
+                                party
+                                    .protection_pm
+                                    .map_or(ConfigValue::Bool(false), |pm| integer(u64::from(pm))),
+                            ),
+                            (
+                                "forced_end",
+                                party.forced_end.as_ref().map_or(
+                                    ConfigValue::Bool(false),
+                                    |consequence| {
+                                        table([
+                                            ("kind", text(consequence.kind)),
+                                            (
+                                                "triggers",
+                                                ConfigValue::Array(
+                                                    consequence
+                                                        .triggers
+                                                        .iter()
+                                                        .map(|trigger| text(trigger))
+                                                        .collect(),
+                                                ),
+                                            ),
+                                            (
+                                                "active_limit_group",
+                                                consequence
+                                                    .active_limit_group
+                                                    .as_deref()
+                                                    .map_or(ConfigValue::Bool(false), text),
+                                            ),
+                                        ])
+                                    },
+                                ),
+                            ),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
+        ("made", date_table(contract.made)),
+        (
+            "end_date",
+            contract.end.map_or(ConfigValue::Bool(false), date_table),
+        ),
+        ("period_kind", text(contract.period_kind)),
+        (
+            "period_days",
+            contract
+                .period_days
+                .map_or(ConfigValue::Bool(false), |days| integer(u64::from(days))),
+        ),
+        (
+            "duration_periods",
+            contract
+                .duration_periods
+                .map_or(ConfigValue::Bool(false), |n| integer(u64::from(n))),
+        ),
+        (
+            "elapsed_periods",
+            integer(u64::from(contract.elapsed_periods)),
+        ),
+        ("periods_paid", integer(u64::from(contract.periods_paid))),
+        ("open_ended", ConfigValue::Bool(contract.open_ended)),
+        ("in_arrears", ConfigValue::Bool(contract.in_arrears)),
+        (
+            "winter_hospitality",
+            ConfigValue::Bool(contract.winter_hospitality_days.is_some()),
+        ),
+        (
+            "winter_hospitality_days",
+            contract
+                .winter_hospitality_days
+                .map_or(ConfigValue::Bool(false), integer),
+        ),
+        (
+            "harvest_labour",
+            ConfigValue::Bool(contract.harvest_labour_days.is_some()),
+        ),
+        (
+            "harvest_labour_days",
+            contract
+                .harvest_labour_days
+                .map_or(ConfigValue::Bool(false), integer),
+        ),
+        (
+            "debt",
+            contract
+                .debt
+                .as_ref()
+                .map_or(ConfigValue::Bool(false), |debt| {
+                    let owes_billionths = debt.principal_milli.saturating_mul(1_000_000);
+                    let total_billionths =
+                        owes_billionths.saturating_add(debt.given_value_billionths);
+                    table([
+                        ("owes_text", text(&format_value_billionths(owes_billionths))),
+                        (
+                            "repaid_text",
+                            text(&format_value_billionths(debt.given_value_billionths)),
+                        ),
+                        (
+                            "booked_text",
+                            text(&format_value_billionths(total_billionths)),
+                        ),
+                    ])
+                }),
+        ),
+        (
+            "directions",
+            ConfigValue::Array(
+                contract
+                    .directions
+                    .iter()
+                    .map(|dir| {
+                        table([
+                            ("payer", integer(u64::from(dir.payer))),
+                            (
+                                "given_text",
+                                text(&format_value_billionths(dir.given_value_billionths)),
+                            ),
+                            (
+                                "initial",
+                                ConfigValue::Array(
+                                    dir.initial.iter().map(resource_amount_table).collect(),
+                                ),
+                            ),
+                            (
+                                "final_payment",
+                                ConfigValue::Array(
+                                    dir.final_payment
+                                        .iter()
+                                        .map(resource_amount_table)
+                                        .collect(),
+                                ),
+                            ),
+                            (
+                                "term",
+                                ConfigValue::Array(
+                                    dir.term.iter().map(resource_amount_table).collect(),
+                                ),
+                            ),
+                            (
+                                "arrears",
+                                ConfigValue::Array(
+                                    dir.arrears.iter().map(resource_amount_table).collect(),
+                                ),
+                            ),
+                            (
+                                "principal",
+                                ConfigValue::Array(
+                                    dir.principal.iter().map(resource_amount_table).collect(),
+                                ),
+                            ),
+                            ("rate_pm", integer(u64::from(dir.rate_pm))),
+                            ("term_due_once", ConfigValue::Bool(dir.term_due_once)),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
+    ])
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "The pop view is converted as one complete Lua table."
 )]
 fn pop_table(pop: &PopView) -> ConfigValue {
     table([
+        ("id", integer(pop.id)),
+        ("security", security_table(pop.security.as_ref())),
+        ("credit", credit_table(&pop.credit)),
+        (
+            "contracts",
+            ConfigValue::Array(pop.contracts.iter().map(contract_table).collect()),
+        ),
         ("demography", demography_table(&pop.demography)),
         ("stock", stock_table(&pop.stock)),
         ("room_ml", integer(pop.room_ml)),
@@ -1432,6 +1831,92 @@ fn pop_table(pop: &PopView) -> ConfigValue {
         ("luxuries", integer(pop.luxuries)),
         ("satisfaction", ConfigValue::Integer(pop.satisfaction)),
         ("equilibrium", ConfigValue::Integer(pop.equilibrium)),
+        (
+            "status",
+            pop.status
+                .as_ref()
+                .map_or(ConfigValue::Bool(false), |status| {
+                    table([
+                        ("value_pm", integer(u64::from(status.sample.status_pm))),
+                        ("wanted_pm", integer(u64::from(status.sample.wanted_pm))),
+                        ("cost", integer(status.cost)),
+                        ("culture", text(&status.sample.culture)),
+                        (
+                            "room",
+                            status.room.map_or(ConfigValue::Bool(false), |room| {
+                                table([
+                                    ("cattle", ConfigValue::Bool(room[0])),
+                                    ("horses", ConfigValue::Bool(room[1])),
+                                ])
+                            }),
+                        ),
+                        (
+                            "unmet",
+                            status.unmet.map_or(ConfigValue::Bool(false), |unmet| {
+                                table([
+                                    ("cattle", ConfigValue::Bool(unmet[0])),
+                                    ("horses", ConfigValue::Bool(unmet[1])),
+                                ])
+                            }),
+                        ),
+                        (
+                            "components",
+                            ConfigValue::Array(
+                                status
+                                    .sample
+                                    .components
+                                    .iter()
+                                    .map(|part| {
+                                        table([
+                                            ("kind", text(&part.kind)),
+                                            ("share_pm", integer(u64::from(part.share))),
+                                            ("held", text(&status_fraction(&part.held))),
+                                            ("full", text(&status_fraction(&part.full))),
+                                            (
+                                                "per_person",
+                                                part.per_person
+                                                    .as_ref()
+                                                    .map_or(ConfigValue::Bool(false), |amount| {
+                                                        text(&status_fraction(amount))
+                                                    }),
+                                            ),
+                                            ("fill_pm", integer(status_fill_pm(&part.fill))),
+                                            (
+                                                "targeted",
+                                                ConfigValue::Bool(match part.kind.as_str() {
+                                                    "cattle" => status.sample.targets[0].is_some(),
+                                                    "horses" => status.sample.targets[1].is_some(),
+                                                    _ => false,
+                                                }),
+                                            ),
+                                        ])
+                                    })
+                                    .collect(),
+                            ),
+                        ),
+                        (
+                            "orders",
+                            status
+                                .orders
+                                .as_ref()
+                                .map_or(ConfigValue::Bool(false), |orders| {
+                                    ConfigValue::Array(
+                                        orders
+                                            .iter()
+                                            .map(|(species, building, heads)| {
+                                                table([
+                                                    ("species", text(species)),
+                                                    ("building", text(building)),
+                                                    ("heads", integer(*heads)),
+                                                ])
+                                            })
+                                            .collect(),
+                                    )
+                                }),
+                        ),
+                    ])
+                }),
+        ),
         ("births", integer(pop.births)),
         ("deaths", integer(pop.deaths)),
         ("basic_housing", integer(pop.basic_housing)),
@@ -1465,6 +1950,46 @@ fn building_methods_table(building: &BuildingView) -> ConfigValue {
 )]
 fn building_table(building: &BuildingView) -> ConfigValue {
     table([
+        ("form", text(&building.form)),
+        ("condition", integer(u64::from(building.condition))),
+        ("ruins_only", ConfigValue::Bool(building.ruins_only)),
+        (
+            "ruins",
+            ConfigValue::Array(
+                building
+                    .ruins
+                    .iter()
+                    .map(|ruin| {
+                        table([
+                            ("form", text(&ruin.form)),
+                            ("units", integer(u64::from(ruin.units))),
+                            ("year", integer(u64::from(ruin.year))),
+                            ("month", integer(u64::from(ruin.month))),
+                            (
+                                "months_left",
+                                ruin.months_left.map_or(ConfigValue::Bool(false), |months| {
+                                    integer(u64::from(months))
+                                }),
+                            ),
+                            (
+                                "salvage",
+                                ConfigValue::Array(
+                                    ruin.salvage
+                                        .iter()
+                                        .map(|(class, amount)| {
+                                            table([
+                                                ("class", text(class)),
+                                                ("amount", text(amount)),
+                                            ])
+                                        })
+                                        .collect(),
+                                ),
+                            ),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
         ("stock", stock_table(&building.stock)),
         (
             "made",
@@ -1803,6 +2328,206 @@ pub(crate) fn place_function(
         }
         Ok(vec![result])
     })
+}
+
+/// `game.culture(id, revision)`: one culture's window data at a revision (CK-463): its header figures, the saved learning sample and
+/// every good with its taste, learning, arrival and last January comparison. Like `game.place` it reads only the [`ViewCache`].
+pub(crate) fn culture_function(cache: Arc<ViewCache>) -> HostFunction {
+    Arc::new(move |arguments| {
+        let [
+            Some(ConfigValue::String(id)),
+            Some(ConfigValue::Integer(revision)),
+        ] = arguments
+        else {
+            return Err("game.culture: expected a culture id and a revision".to_owned());
+        };
+        let revision = u64::try_from(*revision)
+            .map_err(|_| format!("game.culture: revision {revision} is missing"))?;
+        let view = cache.get(revision)?;
+        let culture = view
+            .cultures
+            .iter()
+            .find(|culture| culture.id == *id)
+            .ok_or_else(|| format!("game.culture: no culture `{id}` at revision {revision}"))?;
+        Ok(vec![culture_table(culture)])
+    })
+}
+
+fn strings(values: &[String]) -> ConfigValue {
+    ConfigValue::Array(values.iter().map(|value| text(value)).collect())
+}
+
+/// A culture's window data as the table `game.culture` returns. Amounts of use are in thousandths of a unit; shares are in parts per
+/// million; an absent arrival, comparison or skipped year is `false`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "The culture's goods and status are converted into one immutable Lua view."
+)]
+fn culture_table(culture: &CultureView) -> ConfigValue {
+    let flag = |value: Option<ConfigValue>| value.unwrap_or(ConfigValue::Bool(false));
+    table([
+        ("id", text(&culture.id)),
+        ("superculture", text(&culture.superculture)),
+        ("language", text(&culture.language)),
+        ("people", integer(culture.people)),
+        ("places", integer(culture.places)),
+        (
+            "sample",
+            table([
+                ("people", integer(culture.sample.0)),
+                ("year", integer(u64::from(culture.sample.1))),
+                ("month", integer(u64::from(culture.sample.2))),
+            ]),
+        ),
+        ("floor_pm", integer(u64::from(culture.floor_pm))),
+        ("ceiling_pm", integer(u64::from(culture.ceiling_pm))),
+        (
+            "status",
+            culture
+                .status
+                .as_ref()
+                .map_or(ConfigValue::Bool(false), |status| {
+                    table([
+                        ("source", text(&status.source)),
+                        ("sources", strings(&status.profile.sources)),
+                        (
+                            "components",
+                            ConfigValue::Array(
+                                status
+                                    .profile
+                                    .components
+                                    .iter()
+                                    .map(|part| {
+                                        table([
+                                            ("kind", text(&part.kind)),
+                                            ("share_pm", integer(u64::from(part.share))),
+                                        ])
+                                    })
+                                    .collect(),
+                            ),
+                        ),
+                        (
+                            "types",
+                            ConfigValue::Array(
+                                status
+                                    .wanted
+                                    .iter()
+                                    .map(|(kind, wanted)| {
+                                        let amounts = status.profile.full.get(kind);
+                                        table([
+                                            ("kind", text(kind)),
+                                            ("wanted_pm", integer(u64::from(*wanted))),
+                                            (
+                                                "tracked",
+                                                ConfigValue::Bool(
+                                                    amounts.is_some_and(|items| !items.is_empty()),
+                                                ),
+                                            ),
+                                            (
+                                                "amounts",
+                                                ConfigValue::Array(
+                                                    status
+                                                        .profile
+                                                        .components
+                                                        .iter()
+                                                        .filter(|part| part.kind != "luxuries")
+                                                        .map(|part| {
+                                                            let amount =
+                                                                amounts.and_then(|items| {
+                                                                    items.get(&part.kind)
+                                                                });
+                                                            table([
+                                                                ("kind", text(&part.kind)),
+                                                                (
+                                                                    "value",
+                                                                    amount.map_or(
+                                                                        ConfigValue::Bool(false),
+                                                                        |ratio| {
+                                                                            text(
+                                                                                &if ratio[1] == 1 {
+                                                                                    ratio[0]
+                                                                                        .to_string()
+                                                                                } else {
+                                                                                    format!(
+                                                                                        "{}/{}",
+                                                                                        ratio[0],
+                                                                                        ratio[1]
+                                                                                    )
+                                                                                },
+                                                                            )
+                                                                        },
+                                                                    ),
+                                                                ),
+                                                            ])
+                                                        })
+                                                        .collect(),
+                                                ),
+                                            ),
+                                        ])
+                                    })
+                                    .collect(),
+                            ),
+                        ),
+                    ])
+                }),
+        ),
+        (
+            "goods",
+            ConfigValue::Array(
+                culture
+                    .goods
+                    .iter()
+                    .map(|good| {
+                        table([
+                            ("good", text(&good.good)),
+                            ("path", strings(&good.category_path)),
+                            (
+                                "path_ranks",
+                                ConfigValue::Array(
+                                    good.path_ranks
+                                        .iter()
+                                        .map(|rank| integer(u64::from(*rank)))
+                                        .collect(),
+                                ),
+                            ),
+                            ("tags", strings(&good.tags)),
+                            ("base", integer(good.base)),
+                            ("known", ConfigValue::Bool(good.known)),
+                            ("factor_pm", integer(u64::from(good.factor_pm))),
+                            (
+                                "arrival",
+                                flag(good.arrival.as_ref().map(|arrival| {
+                                    table([
+                                        ("prehistoric", ConfigValue::Bool(arrival.year.is_none())),
+                                        ("year", integer(u64::from(arrival.year.unwrap_or(0)))),
+                                        ("source", text(arrival.source)),
+                                    ])
+                                })),
+                            ),
+                            ("used_milli", integer_u128(good.used_milli)),
+                            ("target_units", integer(good.target_units)),
+                            (
+                                "comparison",
+                                flag(good.comparison.as_ref().map(|comparison| {
+                                    table([
+                                        ("use_ppm", integer(u64::from(comparison.use_ppm))),
+                                        ("want_ppm", integer(u64::from(comparison.want_ppm))),
+                                        ("year", integer(u64::from(comparison.year))),
+                                        ("outcome", text(comparison.outcome)),
+                                    ])
+                                })),
+                            ),
+                            (
+                                "skipped_year",
+                                flag(good.skipped_year.map(|year| integer(u64::from(year)))),
+                            ),
+                            ("trial_places", strings(&good.trial_places)),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
+    ])
 }
 
 /// The card table of the ledger's Characters tab (CK-375).
@@ -2962,6 +3687,139 @@ mod tests {
         assert!(cache.held() <= VIEW_CACHE_CAPACITY);
     }
 
+    /// `game.culture(id, revision)` (CK-463): the header, the saved sample and each good's taste, learning, arrival and comparison, with
+    /// an absent arrival, comparison or skipped year as `false`; an unknown culture or revision is refused by name.
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "One fixture culture is read back table by table."
+    )]
+    fn game_culture_returns_one_cultures_window_data_and_refuses_what_it_cannot_serve() {
+        use crate::game::view::{ArrivalView, ComparisonView, CultureGoodView, CultureView};
+        let good = |id: &str| CultureGoodView {
+            good: id.to_owned(),
+            category_path: vec!["grain".to_owned()],
+            path_ranks: vec![0],
+            tags: vec!["food".to_owned()],
+            base: 4,
+            known: true,
+            factor_pm: 1200,
+            arrival: None,
+            used_milli: 0,
+            target_units: 100,
+            comparison: None,
+            skipped_year: None,
+            trial_places: Vec::new(),
+        };
+        let mut oats = good("oats");
+        oats.arrival = Some(ArrivalView {
+            year: None,
+            source: "start",
+        });
+        oats.comparison = Some(ComparisonView {
+            use_ppm: 300_000,
+            want_ppm: 250_000,
+            year: 768,
+            outcome: "rose",
+        });
+        let mut pepper = good("pepper");
+        pepper.known = false;
+        pepper.arrival = Some(ArrivalView {
+            year: Some(801),
+            source: "introduced",
+        });
+        pepper.used_milli = 30_000;
+        pepper.skipped_year = Some(769);
+        pepper.trial_places = vec!["rowan".to_owned()];
+        let cache = Arc::new(ViewCache::default());
+        cache.post(
+            3,
+            Arc::new(EconomyView {
+                cultures: vec![CultureView {
+                    status: None,
+                    id: "ulaid".to_owned(),
+                    superculture: "isles".to_owned(),
+                    language: "old_irish".to_owned(),
+                    people: 184_200,
+                    places: 58,
+                    sample: (2000, 768, 9),
+                    floor_pm: 250,
+                    ceiling_pm: 2000,
+                    goods: vec![oats, pepper, good("hops")],
+                }],
+                ..EconomyView::default()
+            }),
+        );
+        let function = culture_function(Arc::clone(&cache));
+        let call = |id: &str, revision: i64| {
+            function(&[
+                Some(ConfigValue::String(id.to_owned())),
+                Some(ConfigValue::Integer(revision)),
+            ])
+        };
+        let Ok(returned) = call("ulaid", 3) else {
+            panic!("a held revision of a known culture is served");
+        };
+        let [ConfigValue::Table(fields)] = returned.as_slice() else {
+            panic!("one table");
+        };
+        assert_eq!(fields["people"], ConfigValue::Integer(184_200));
+        assert_eq!(fields["places"], ConfigValue::Integer(58));
+        let ConfigValue::Table(sample) = &fields["sample"] else {
+            panic!("the sample is a table");
+        };
+        assert_eq!(sample["people"], ConfigValue::Integer(2000));
+        assert_eq!(
+            (sample["year"].clone(), sample["month"].clone()),
+            (ConfigValue::Integer(768), ConfigValue::Integer(9))
+        );
+        let ConfigValue::Array(goods) = &fields["goods"] else {
+            panic!("the goods are an array");
+        };
+        let table = |index: usize| match &goods[index] {
+            ConfigValue::Table(entry) => entry.clone(),
+            other => panic!("a good is a table, not {other:?}"),
+        };
+        let (oats, pepper, hops) = (table(0), table(1), table(2));
+        let ConfigValue::Table(arrival) = &oats["arrival"] else {
+            panic!("a dated good has its arrival");
+        };
+        assert_eq!(arrival["prehistoric"], ConfigValue::Bool(true));
+        assert_eq!(arrival["source"], ConfigValue::String("start".to_owned()));
+        let ConfigValue::Table(comparison) = &oats["comparison"] else {
+            panic!("a compared good has its comparison");
+        };
+        assert_eq!(comparison["use_ppm"], ConfigValue::Integer(300_000));
+        assert_eq!(
+            comparison["outcome"],
+            ConfigValue::String("rose".to_owned())
+        );
+        assert_eq!(oats["skipped_year"], ConfigValue::Bool(false));
+        let ConfigValue::Table(introduced) = &pepper["arrival"] else {
+            panic!("a learned good has its arrival");
+        };
+        assert_eq!(introduced["year"], ConfigValue::Integer(801));
+        assert_eq!(introduced["prehistoric"], ConfigValue::Bool(false));
+        assert_eq!(pepper["known"], ConfigValue::Bool(false));
+        assert_eq!(pepper["used_milli"], ConfigValue::Integer(30_000));
+        assert_eq!(pepper["skipped_year"], ConfigValue::Integer(769));
+        assert_eq!(
+            pepper["trial_places"],
+            ConfigValue::Array(vec![ConfigValue::String("rowan".to_owned())])
+        );
+        assert_eq!(
+            (&hops["arrival"], &hops["comparison"]),
+            (&ConfigValue::Bool(false), &ConfigValue::Bool(false))
+        );
+        assert!(
+            call("nowhere", 3)
+                .unwrap_err()
+                .contains("no culture `nowhere`")
+        );
+        assert!(call("ulaid", 99).is_err());
+        assert!(function(&[Some(ConfigValue::Integer(1)), None]).is_err());
+    }
+
     #[test]
     fn game_place_returns_the_revisions_view_and_refuses_what_it_cannot_serve() {
         let cache = Arc::new(ViewCache::default());
@@ -3182,6 +4040,11 @@ mod tests {
             makeshift_housing_occupants: 2,
             crowding_pm: 2000,
             pops: vec![PopView {
+                id: 0,
+                status: None,
+                security: None,
+                credit: crate::game::view::CreditView::default(),
+                contracts: Vec::new(),
                 demography: crate::game::view::DemographyView::default(),
                 jobs: Vec::new(),
                 stock: Vec::new(),
@@ -3212,6 +4075,17 @@ mod tests {
                 crowding_pm: Some(2000),
             }],
             buildings: vec![BuildingView {
+                form: "wattle_clay".into(),
+                condition: 120_000,
+                ruins_only: false,
+                ruins: vec![crate::game::view::RuinView {
+                    form: "timber".into(),
+                    units: 3,
+                    year: 768,
+                    month: 3,
+                    months_left: Some(12),
+                    salvage: vec![("timber".into(), "93/5".into())],
+                }],
                 jobs: Vec::new(),
                 offers: vec![("field_hands".into(), 4_200)],
                 abandoned: false,
@@ -3333,6 +4207,22 @@ mod tests {
         let ConfigValue::Table(farm) = &buildings[0] else {
             panic!("a table");
         };
+        assert_eq!(farm["condition"], ConfigValue::Integer(120_000));
+        assert_eq!(farm["form"], text("wattle_clay"));
+        let ConfigValue::Array(ruins) = &farm["ruins"] else {
+            panic!("a ruin array")
+        };
+        let ConfigValue::Table(ruin) = &ruins[0] else {
+            panic!("a ruin row")
+        };
+        assert_eq!(ruin["months_left"], ConfigValue::Integer(12));
+        let ConfigValue::Array(salvage) = &ruin["salvage"] else {
+            panic!("a salvage array")
+        };
+        let ConfigValue::Table(item) = &salvage[0] else {
+            panic!("a salvage row")
+        };
+        assert_eq!(item["amount"], text("93/5"));
         assert_eq!(farm["store_used_l"], ConfigValue::Integer(1));
         let ConfigValue::Array(offers) = &farm["offers"] else {
             panic!("an offer array");

@@ -1,12 +1,12 @@
 //! The opening's full-staffing, shared-processor food projection.
 
+use ck_sim::exact_ratio::ExactRatio;
 use num_bigint::BigInt;
-use num_rational::BigRational;
 
 use crate::{BuildingType, DataError, LevelRecord, RecipeInput, Rules, missing_data, recipe};
 
-fn zero() -> BigRational {
-    BigRational::from_integer(0.into())
+fn zero() -> ExactRatio {
+    ExactRatio::ZERO
 }
 
 /// Project a 70%-of-room herd through one year's milk and growth processing.
@@ -21,7 +21,7 @@ pub(crate) fn project(
     culture: &str,
     start_year: u16,
     start_month: u8,
-) -> Result<Vec<BigRational>, DataError> {
+) -> Result<Vec<ExactRatio>, DataError> {
     let mut heads = vec![zero(); rules.herd_species.len()];
     let mut counts = vec![0_u64; definition.methods.len()];
     for record in records {
@@ -51,7 +51,7 @@ pub(crate) fn project(
             .and_then(|values| values.get(name))
             .copied()
             .unwrap_or(0);
-        heads[species] += BigRational::new(
+        heads[species] += ExactRatio::new(
             BigInt::from(capacity) * BigInt::from(grazing) * 7,
             10_000.into(),
         );
@@ -60,7 +60,7 @@ pub(crate) fn project(
     for (index, species) in rules.herd_species.iter().enumerate() {
         let net = i128::from(species.births_pm_year) - i128::from(species.deaths_pm_year);
         if net > 0 {
-            growth[index] = &heads[index] * BigRational::new(BigInt::from(net), 12_000.into());
+            growth[index] = &heads[index] * ExactRatio::from_signed(net, 12_000);
         }
     }
     let mut available = vec![zero(); heads.len()];
@@ -90,7 +90,7 @@ pub(crate) fn project(
                 .iter()
                 .find(|job| &job.id == producer)
                 .map_or(0, |job| job.places);
-            let capacity = BigRational::from_integer(
+            let capacity = ExactRatio::from_integer(
                 BigInt::from(places) * BigInt::from(counts[method_index]) * BigInt::from(days),
             );
             let mut candidates = Vec::new();
@@ -131,7 +131,7 @@ pub(crate) fn project(
                         .iter()
                         .position(|good| good.id == *id)
                         .ok_or_else(|| missing_data("opening.recipes".into(), "unknown output"))?;
-                    let per_unit = BigRational::new(
+                    let per_unit = ExactRatio::new(
                         BigInt::from(*quantity) * BigInt::from(season),
                         1_000_000.into(),
                     );
@@ -156,8 +156,8 @@ pub(crate) fn project(
                 candidates.push(recipe::Candidate {
                     input: Some(input_index),
                     limit: ledger[input_index].clone(),
-                    work_per_unit: BigRational::new(BigInt::from(item.work_milli), 1000.into()),
-                    output_value: BigRational::from_integer(value),
+                    work_per_unit: ExactRatio::from_signed(i128::from(item.work_milli), 1000),
+                    output_value: ExactRatio::from_integer(value),
                 });
                 mapped.push(outputs);
             }

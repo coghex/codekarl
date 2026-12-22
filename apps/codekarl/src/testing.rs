@@ -18,6 +18,23 @@ use crate::ui_link::{CodekarlUi, UiSlot, UiVm};
 use crate::window_api::{self, HeadlessNotes};
 use crate::windowed::{RunEnv, RunNotes};
 
+/// Run one game hour and report every system that failed on that hour.
+#[track_caller]
+pub(crate) fn assert_step_succeeds(
+    simulation: &mut ck_sim::Simulation<crate::game::GameState, crate::game::GameCommand>,
+) {
+    let errors = simulation.step().unwrap();
+    assert!(
+        errors.is_empty(),
+        "simulation step failed:\n{}",
+        errors
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+}
+
 /// A scratch directory for scripts, removed on drop.
 pub(crate) struct Dir(pub(crate) PathBuf);
 
@@ -38,6 +55,118 @@ impl Drop for Dir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+/// One immutable prepared-start pair shared only by the unmodified shipped test fixtures.
+pub(crate) struct SharedPreparedParts {
+    people: Vec<u8>,
+    opening: Vec<u8>,
+}
+
+type ShippedStartKey = ((u16, u8, u8, u8), u64, bool);
+type SharedParts = Arc<std::sync::OnceLock<SharedPreparedParts>>;
+
+pub(crate) fn shared_prepared_parts(
+    config: &crate::config::GameConfig,
+    date: (u16, u8, u8, u8),
+    seed: u64,
+) -> SharedParts {
+    use std::sync::LazyLock;
+    static PARTS: LazyLock<Mutex<BTreeMap<ShippedStartKey, SharedParts>>> =
+        LazyLock::new(|| Mutex::new(BTreeMap::new()));
+    let looks = crate::game::economy::TRADE_LOOKS.with(std::cell::Cell::get);
+    let entry = Arc::clone(
+        PARTS
+            .lock()
+            .unwrap()
+            .entry((date, seed, looks))
+            .or_default(),
+    );
+    entry.get_or_init(|| {
+        let dir = Dir::new();
+        let mut build = config.clone();
+        build.saves = dir.0.join("saves");
+        let game = crate::game::setup::prepare(
+            &crate::game::setup::Request {
+                game: &build,
+                vms: &[],
+                load: None,
+                seed: Some(seed),
+            },
+            || Ok(seed),
+            &mut |_, _| {},
+        )
+        .expect("build shared opening with the ordinary loader");
+        drop(game);
+        let parts = dir.0.join("prepared/ireland_768");
+        SharedPreparedParts {
+            people: fs::read(parts.join("people")).expect("shared people part"),
+            opening: fs::read(parts.join("opening")).expect("shared opening part"),
+        }
+    });
+    entry
+}
+
+impl SharedPreparedParts {
+    pub(crate) fn files(&self) -> [&[u8]; 2] {
+        [&self.people, &self.opening]
+    }
+}
+
+/// Populate a test directory once. A subsequent start (including one after a
+/// deliberate deletion or corruption) uses its own files exactly as a player does.
+pub(crate) fn seed_shared_prepared(
+    config: &crate::config::GameConfig,
+    date: (u16, u8, u8, u8),
+    seed: u64,
+) {
+    use std::collections::BTreeSet;
+    use std::sync::LazyLock;
+    static FILLED: LazyLock<Mutex<BTreeSet<PathBuf>>> =
+        LazyLock::new(|| Mutex::new(BTreeSet::new()));
+    let parent = config
+        .saves
+        .parent()
+        .expect("test save parent")
+        .to_path_buf();
+    let path = parent.join("prepared/ireland_768");
+    if !FILLED.lock().unwrap().insert(parent) || path.exists() {
+        return;
+    }
+    let entry = shared_prepared_parts(config, date, seed);
+    let parts = entry.get().expect("shared opening ready");
+    fs::create_dir_all(&path).unwrap();
+    for (name, bytes) in ["people", "opening"].into_iter().zip(parts.files()) {
+        fs::write(path.join(name), bytes).unwrap();
+    }
+}
+
+/// Clone a reused state with private supply caches and the original derived prices.
+pub(crate) fn private_economy_clone(state: &ck_economy::EconomyState) -> ck_economy::EconomyState {
+    let mut result = state.clone();
+    for place in &mut result.places {
+        place.supply_cache = ck_economy::supply::Cache::default();
+    }
+    result
+}
+
+type EconomyFixture = (ck_economy::EconomyState, Vec<String>);
+type SharedEconomy = Arc<std::sync::OnceLock<EconomyFixture>>;
+
+/// The exact shipped date, files and normal climate, with the named seed.
+/// Callers with edited inputs or a startup witness use the ordinary entry.
+pub(crate) fn shared_shipped_economy(seed: u64) -> EconomyFixture {
+    use std::sync::LazyLock;
+    static STATES: LazyLock<Mutex<BTreeMap<u64, SharedEconomy>>> =
+        LazyLock::new(|| Mutex::new(BTreeMap::new()));
+    let entry = Arc::clone(STATES.lock().unwrap().entry(seed).or_default());
+    let (state, report) = entry.get_or_init(|| {
+        let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+        let directory = assets.join("scenarios/ireland-768");
+        let scenario = ck_map::load_scenario(&directory).unwrap();
+        crate::game::economy::starting_economy_seeded(&assets, &directory, &scenario, seed).unwrap()
+    });
+    (private_economy_clone(state), report.clone())
 }
 
 /// A gate a test opens: threads wait on it with a bound, so a bug fails a test instead of hanging it.

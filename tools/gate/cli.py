@@ -343,7 +343,7 @@ def _submit(root: Path, hub: Path, store: meta.Store, args: argparse.Namespace) 
         else [meta._issue_id(item) for item in args.issue.split(",")]
     )
     _ready_issues(store, issue_ids)
-    submitter = meta._authors(args.role)[0]
+    submitter = meta._authors(args.role, default_role="worker")[0]
     pipeline.clean(root)
     with locks.state(hub):
         state = pointer_module.read_pointer(hub)

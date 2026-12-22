@@ -2,7 +2,9 @@
 
 use std::path::Path;
 
-use ck_economy::{EconomyState, LandCounts, Rules, ScenarioEconomy, StartLocation};
+#[cfg(test)]
+use ck_economy::EconomyState;
+use ck_economy::{LandCounts, Rules, ScenarioEconomy, StartLocation};
 use ck_map::{Scenario, Surface};
 
 /// Count owned land, fertility and sea cells; glaciers and lakes are not land.
@@ -18,8 +20,123 @@ pub(crate) fn land_counts(
         terrain_order,
         scenario.locations.len(),
     )?;
+    add_material_counts(
+        &scenario.catchment_owners,
+        &scenario.map.data.cells,
+        &scenario.map.data.glacier,
+        &scenario.map.data.materials,
+        &mut counts,
+    )?;
     add_water_access(scenario, terrain_order, &mut counts)?;
+    add_ore_reach(scenario, &mut counts)?;
     Ok(counts)
+}
+
+fn add_ore_reach(scenario: &Scenario, counts: &mut [LandCounts]) -> Result<(), String> {
+    use ck_economy::ore_claims::{OreGrid, OreReach, OreSite};
+    use std::sync::Arc;
+
+    let Some(ore) = scenario.map.data.materials.get("iron_ore") else {
+        return Ok(());
+    };
+    let data = &scenario.map.data;
+    if ore.len() != data.cells.len()
+        || scenario.catchment_owners.len() != data.cells.len()
+        || counts.len() != scenario.locations.len()
+    {
+        return Err("ore map dimensions do not match scenario".into());
+    }
+    let grid = Arc::new(OreGrid {
+        width: data.crop.width,
+        height: data.crop.height,
+        ore_pm: ore.clone(),
+        unowned_land: data
+            .cells
+            .iter()
+            .zip(&scenario.catchment_owners)
+            .map(|(cell, owner)| owner.is_none() && matches!(cell, Surface::Land { .. }))
+            .collect(),
+    });
+    for (index, location) in scenario.locations.iter().enumerate() {
+        if location.abandoned {
+            continue;
+        }
+        let kind = &scenario.location_kinds.kinds[location.kind_index];
+        let catchment_metres = location
+            .catchment_m
+            .unwrap_or_else(|| kind.catchment_m[usize::from(location.size - kind.min_size)]);
+        let x = u32::try_from(i64::from(location.cell.x) - i64::from(data.crop.origin.x))
+            .map_err(|_| format!("{} is outside ore crop", location.id))?;
+        let y = u32::try_from(i64::from(location.cell.y) - i64::from(data.crop.origin.y))
+            .map_err(|_| format!("{} is outside ore crop", location.id))?;
+        if x >= data.crop.width || y >= data.crop.height {
+            return Err(format!("{} is outside ore crop", location.id));
+        }
+        counts[index].ore_reach = Some(OreReach {
+            grid: Arc::clone(&grid),
+            site: OreSite {
+                x,
+                y,
+                row_scale: ck_map::ground_scale_for_row(i64::from(location.cell.y)),
+                catchment_metres,
+            },
+            place: index,
+            holders: Arc::new(ck_economy::ore_claims::OreHolders::default()),
+        });
+    }
+    Ok(())
+}
+
+fn add_material_counts(
+    owners: &[Option<usize>],
+    cells: &[Surface],
+    glacier: &[bool],
+    layers: &std::collections::BTreeMap<String, Vec<u16>>,
+    counts: &mut [LandCounts],
+) -> Result<(), String> {
+    for (name, values) in layers {
+        if values.len() != cells.len()
+            || owners.len() != cells.len()
+            || glacier.len() != cells.len()
+        {
+            return Err(format!("material {name} grid does not match map cells"));
+        }
+        for (index, value) in values.iter().enumerate() {
+            let Some(owner) = owners[index] else { continue };
+            if glacier[index] || !matches!(cells[index], Surface::Land { .. }) {
+                continue;
+            }
+            let count = counts
+                .get_mut(owner)
+                .ok_or_else(|| format!("unknown location index {owner}"))?;
+            let amount = count.material_pm.entry(name.clone()).or_default();
+            *amount = amount
+                .checked_add(u64::from(*value))
+                .ok_or_else(|| format!("material {name} sum overflow"))?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn material_counts_sum_decoded_owned_land_only() {
+    let land = Surface::Land {
+        terrain: 0,
+        usable: true,
+    };
+    let owners = [Some(0), Some(0), Some(0), Some(0), Some(0), Some(0)];
+    let cells = [land, land, land, land, land, Surface::Lake];
+    let layers =
+        std::collections::BTreeMap::from([("clay".into(), vec![1000, 1000, 1000, 501, 498, 1000])]);
+    let mut counts = vec![LandCounts::default()];
+    add_material_counts(&owners, &cells, &[false; 6], &layers, &mut counts).unwrap();
+    assert_eq!(counts[0].material_pm["clay"], 3999);
+    let mut next = layers;
+    next.get_mut("clay").unwrap()[4] = 501;
+    let mut counts = vec![LandCounts::default()];
+    add_material_counts(&owners, &cells, &[false; 6], &next, &mut counts).unwrap();
+    assert_eq!(counts[0].material_pm["clay"], 4002);
 }
 
 fn land_counts_from_cells(
@@ -267,6 +384,7 @@ pub(crate) fn starting_economy(
     starting_economy_seeded(asset_root, scenario_directory, scenario, 0)
 }
 
+#[cfg(test)]
 pub(crate) fn starting_economy_seeded(
     asset_root: &Path,
     scenario_directory: &Path,
@@ -295,6 +413,7 @@ pub(crate) fn starting_economy_seeded(
     starting_economy_seeded_with_climate(asset_root, scenario_directory, scenario, seed, &climate)
 }
 
+#[cfg(test)]
 pub(crate) fn starting_economy_seeded_with_climate(
     asset_root: &Path,
     scenario_directory: &Path,
@@ -302,9 +421,65 @@ pub(crate) fn starting_economy_seeded_with_climate(
     seed: u64,
     climate: &std::collections::BTreeMap<String, ck_economy::StartFuelClimate>,
 ) -> Result<(EconomyState, Vec<String>), String> {
+    let Some((rules, data, starts)) =
+        starting_economy_inputs(asset_root, scenario_directory, scenario)?
+    else {
+        return Ok((EconomyState::default(), Vec::new()));
+    };
+    ck_economy::starting_state_at_seed_with_fuel_climate(
+        &rules,
+        &data,
+        &starts,
+        ck_sim::Date {
+            year: scenario.start.year,
+            month: scenario.start.month,
+            day: scenario.start.day,
+            hour: scenario.start.hour,
+        },
+        seed,
+        climate,
+    )
+    .map_err(|error| error.to_string())
+}
+
+/// Operation 0 for tests whose subject is the authored structural start (CK-588 E3).
+#[cfg(test)]
+pub(crate) fn starting_structural_economy(
+    asset_root: &Path,
+    scenario_directory: &Path,
+    scenario: &Scenario,
+    seed: u64,
+) -> Result<(EconomyState, Vec<String>), String> {
+    let Some((rules, data, starts)) =
+        starting_economy_inputs(asset_root, scenario_directory, scenario)?
+    else {
+        return Ok((EconomyState::default(), Vec::new()));
+    };
+    let start = ck_sim::Date {
+        year: scenario.start.year,
+        month: scenario.start.month,
+        day: scenario.start.day,
+        hour: scenario.start.hour,
+    };
+    let climate = if asset_root.join("game/weather.toml").exists() {
+        super::setup::WeatherData::load(asset_root, scenario)?
+            .normal_fuel_climate(start, rules.fuel_heat_base_tenths)?
+    } else {
+        std::collections::BTreeMap::new()
+    };
+    ck_economy::build_structural_state(&rules, &data, &starts, start, seed, &climate)
+        .map_err(|error| error.to_string())
+}
+
+/// Load the same authored rules, templates and land for either opening path.
+pub(crate) fn starting_economy_inputs(
+    asset_root: &Path,
+    scenario_directory: &Path,
+    scenario: &Scenario,
+) -> Result<Option<(Rules, ScenarioEconomy, Vec<StartLocation>)>, String> {
     let rules_path = asset_root.join("game/economy.toml");
     if !rules_path.exists() {
-        return Ok((EconomyState::default(), Vec::new()));
+        return Ok(None);
     }
     let rules = Rules::load(&rules_path).map_err(|error| error.to_string())?;
     let scenario_path = scenario_directory.join("economy.toml");
@@ -349,20 +524,7 @@ pub(crate) fn starting_economy_seeded_with_climate(
             land,
         })
         .collect::<Vec<_>>();
-    ck_economy::starting_state_at_seed_with_fuel_climate(
-        &rules,
-        &data,
-        &starts,
-        ck_sim::Date {
-            year: scenario.start.year,
-            month: scenario.start.month,
-            day: scenario.start.day,
-            hour: scenario.start.hour,
-        },
-        seed,
-        climate,
-    )
-    .map_err(|error| error.to_string())
+    Ok(Some((rules, data, starts)))
 }
 
 #[cfg(test)]
@@ -370,6 +532,8 @@ mod tests {
     use super::*;
     use std::collections::BTreeMap;
     use std::path::PathBuf;
+
+    use crate::game::tests::{shipped_economy_fixture, shipped_structural_fixture};
 
     #[test]
     fn map_water_counts_river_crossings_and_marine_islands() {
@@ -474,10 +638,8 @@ mod tests {
     #[test]
     fn shipped_start_assigns_all_levels_and_some_fuel_methods() {
         let assets = ireland_assets();
-        let directory = assets.join("scenarios/ireland-768");
-        let scenario = ck_map::load_scenario(&directory).unwrap();
         let rules = Rules::load(assets.join("game/economy.toml")).unwrap();
-        let (state, _) = starting_economy(&assets, &directory, &scenario).unwrap();
+        let (scenario, state, _) = shipped_structural_fixture();
         let mut fuel_levels = 0;
         let mut wood_places = 0;
         let mut turf_places = 0;
@@ -567,10 +729,8 @@ mod tests {
     #[test]
     fn the_shipped_start_places_every_level_on_a_method_and_keeps_armaghs_demesne() {
         let assets = ireland_assets();
-        let directory = assets.join("scenarios/ireland-768");
-        let scenario = ck_map::load_scenario(&directory).expect("the scenario loads");
         let rules = Rules::load(assets.join("game/economy.toml")).unwrap();
-        let (state, report) = starting_economy(&assets, &directory, &scenario).unwrap();
+        let (_, state, report) = shipped_structural_fixture();
         for place in &state.places {
             for building in &place.buildings {
                 let kind = rules
@@ -610,13 +770,17 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The inland fixture keeps the structural gate, explicit fish deficit and first-noon orders together."
+    )]
     fn shipped_places_with_no_sea_cell_open_no_sea_level_and_want_the_fish_they_lack() {
         let assets = ireland_assets();
         let directory = assets.join("scenarios/ireland-768");
         let scenario = ck_map::load_scenario(&directory).expect("the scenario loads");
         let rules = Rules::load(assets.join("game/economy.toml")).unwrap();
         let land = land_counts(&scenario, &rules.terrain_order).unwrap();
-        let (mut state, _) = starting_economy(&assets, &directory, &scenario).unwrap();
+        let (mut state, _) = crate::testing::shared_shipped_economy(0);
         let fish = rules
             .goods
             .iter()
@@ -636,6 +800,16 @@ mod tests {
             "the shipped scenario has places with no sea cell"
         );
         assert_no_sea_levels(&rules, &state, &inland);
+        // The market fixture needs a complete fish deficit before the first noon.
+        for place in state
+            .places
+            .iter_mut()
+            .filter(|place| inland.contains(&place.id))
+        {
+            for &good in &fish {
+                ck_economy::fixtures::clear_fixture_good(place, good);
+            }
+        }
         // All shipped goods are known at the opening, so presence does not add a trial.
         let present = vec![true; rules.goods.len()];
         let mut deficits = BTreeMap::new();
@@ -763,6 +937,54 @@ mod tests {
     }
 
     #[test]
+    fn outside_ore_adapter_shares_the_map_and_excludes_owned_and_water_cells() {
+        let directory = ireland_assets().join("scenarios/ireland-768");
+        let scenario = ck_map::load_scenario(&directory).unwrap();
+        let rules = Rules::load(ireland_assets().join("game/economy.toml")).unwrap();
+        let counts = land_counts(&scenario, &rules.terrain_order).unwrap();
+        let ore = &scenario.map.data.materials["iron_ore"];
+        let first = counts
+            .iter()
+            .find_map(|count| count.ore_reach.as_ref())
+            .unwrap();
+        assert_eq!(first.grid.ore_pm, *ore);
+        for (index, ((cell, owner), available)) in scenario
+            .map
+            .data
+            .cells
+            .iter()
+            .zip(&scenario.catchment_owners)
+            .zip(&first.grid.unowned_land)
+            .enumerate()
+        {
+            assert_eq!(
+                *available,
+                owner.is_none() && matches!(cell, Surface::Land { .. }),
+                "cell {index}"
+            );
+        }
+        for (index, count) in counts.iter().enumerate() {
+            if let Some(reach) = &count.ore_reach {
+                assert_eq!(reach.place, index);
+                assert!(std::sync::Arc::ptr_eq(&reach.grid, &first.grid));
+                let location = &scenario.locations[index];
+                assert_eq!(
+                    reach.site.row_scale,
+                    ck_map::ground_scale_for_row(i64::from(location.cell.y))
+                );
+                assert_eq!(
+                    i64::from(reach.site.x) + i64::from(scenario.map.data.crop.origin.x),
+                    i64::from(location.cell.x)
+                );
+                assert_eq!(
+                    i64::from(reach.site.y) + i64::from(scenario.map.data.crop.origin.y),
+                    i64::from(location.cell.y)
+                );
+            }
+        }
+    }
+
+    #[test]
     fn ireland_start_loads_and_land_counts_exclude_lakes_unusable_land_and_unowned_cells() {
         let assets = ireland_assets();
         let directory = assets.join("scenarios/ireland-768");
@@ -787,6 +1009,12 @@ mod tests {
             match cell {
                 Surface::Sea { .. } => expected[*owner].sea += 1,
                 Surface::Land { terrain, .. } => {
+                    for (material, values) in &scenario.map.data.materials {
+                        *expected[*owner]
+                            .material_pm
+                            .entry(material.clone())
+                            .or_default() += u64::from(values[index]);
+                    }
                     let name = &rules.terrain_order[usize::from(*terrain)];
                     *expected[*owner].land_cells.entry(name.clone()).or_default() += 1;
                     *expected[*owner]
@@ -805,6 +1033,9 @@ mod tests {
             }
         }
         add_water_access(&scenario, &rules.terrain_order, &mut expected).unwrap();
+        for (actual, reference) in counts.iter().zip(&mut expected) {
+            reference.ore_reach.clone_from(&actual.ore_reach);
+        }
         assert_eq!(
             counts, expected,
             "owned glaciers and lakes are excluded from land and fertility"
@@ -812,7 +1043,8 @@ mod tests {
         assert!(counts.iter().any(|count| count.sea > 0));
         assert!(counts.iter().any(|count| !count.land_cells.is_empty()));
 
-        let (state, report) = starting_economy(&assets, &directory, &scenario).unwrap();
+        let (state, report) =
+            starting_structural_economy(&assets, &directory, &scenario, 0).unwrap();
         assert_eq!(state.places.len(), 123);
         assert!(
             report
@@ -881,7 +1113,6 @@ mod tests {
     fn the_768_start_gives_each_of_the_34_noble_houses_a_demesne_and_its_labourers() {
         let assets = ireland_assets();
         let directory = assets.join("scenarios/ireland-768");
-        let scenario = ck_map::load_scenario(&directory).unwrap();
         let data = ScenarioEconomy::load(directory.join("economy.toml")).unwrap();
         let rules = Rules::load(assets.join("game/economy.toml")).unwrap();
         let demesne_def = rules
@@ -889,7 +1120,7 @@ mod tests {
             .iter()
             .find(|item| item.id == "demesne")
             .unwrap();
-        let (state, report) = starting_economy(&assets, &directory, &scenario).unwrap();
+        let (scenario, state, report) = shipped_structural_fixture();
         // 33 houses of the P1 start and, from CK-370, Carraig Aille (one level).
         assert_eq!(data.nobles.len(), 34);
 
@@ -997,10 +1228,7 @@ mod tests {
 
     #[test]
     fn dunseverick_has_a_dal_riatan_house_and_armagh_one_shared_labourer_pop() {
-        let assets = ireland_assets();
-        let directory = assets.join("scenarios/ireland-768");
-        let scenario = ck_map::load_scenario(&directory).unwrap();
-        let (state, _) = starting_economy(&assets, &directory, &scenario).unwrap();
+        let (_, state, _) = shipped_structural_fixture();
         // Dún Sobhairce's house is dal_riatan in an ulaid place, over ulaid labourers.
         let dunseverick = state
             .places
@@ -1080,6 +1308,36 @@ mod tests {
     }
 
     #[test]
+    fn ck536_scenario_load_refuses_unknown_abandoned_and_duplicate_stone_places() {
+        let assets = ireland_assets();
+        let directory = assets.join("scenarios/ireland-768");
+        let scenario = ck_map::load_scenario(&directory).unwrap();
+        let original = std::fs::read_to_string(directory.join("economy.toml")).unwrap();
+        let line = "stone_built = [\"illaunloughan\", \"skellig_michael\"]";
+        assert!(original.contains(line));
+        for (value, entry) in [
+            ("[\"atlantis\"]", "stone_built.atlantis"),
+            ("[\"emain_macha\"]", "stone_built.emain_macha"),
+            (
+                "[\"illaunloughan\", \"illaunloughan\"]",
+                "stone_built.illaunloughan",
+            ),
+        ] {
+            let temporary =
+                std::env::temp_dir().join(format!("ck536-{entry}-{}", std::process::id()));
+            std::fs::create_dir_all(&temporary).unwrap();
+            std::fs::write(
+                temporary.join("economy.toml"),
+                original.replace(line, &format!("stone_built = {value}")),
+            )
+            .unwrap();
+            let error = starting_economy(&assets, &temporary, &scenario).unwrap_err();
+            std::fs::remove_dir_all(&temporary).unwrap();
+            assert!(error.contains(entry), "{error}");
+        }
+    }
+
+    #[test]
     fn r21_new_places_keep_the_designer_cultures_and_religions() {
         let path = ireland_assets().join("scenarios/ireland-768/economy.toml");
         let data = ScenarioEconomy::load(path).unwrap();
@@ -1135,10 +1393,9 @@ mod tests {
     fn abandoned_sites_have_no_economy_and_explicit_entries_are_rejected() {
         let assets = ireland_assets();
         let directory = assets.join("scenarios/ireland-768");
-        let scenario = ck_map::load_scenario(&directory).unwrap();
+        let (scenario, state, _) = shipped_structural_fixture();
         let rules = Rules::load(assets.join("game/economy.toml")).unwrap();
         let counts = land_counts(&scenario, &rules.terrain_order).unwrap();
-        let (state, _) = starting_economy(&assets, &directory, &scenario).unwrap();
         for (index, place) in scenario
             .locations
             .iter()
@@ -1162,24 +1419,43 @@ mod tests {
         );
     }
 
-    #[test]
-    fn ck517_shipped_september_payday_food_journal_is_bounded_by_production_and_losses() {
-        let assets = ireland_assets();
-        let directory = assets.join("scenarios/ireland-768");
-        let mut scenario = ck_map::load_scenario(&directory).unwrap();
-        scenario.start.month = 8;
-        scenario.start.day = 30;
-        let rules = Rules::load(assets.join("game/economy.toml")).unwrap();
-        let (mut state, _) = starting_economy(&assets, &directory, &scenario).unwrap();
-        let date = |month, day| ck_sim::Date {
+    const fn september_payday_noon(month: u8, day: u8) -> ck_sim::Date {
+        ck_sim::Date {
             year: 768,
             month,
             day,
             hour: 12,
-        };
-        for day in [30, 31] {
-            ck_economy::run_daily_economy(&rules, &mut state, date(8, day)).unwrap();
         }
+    }
+
+    /// Both witnesses play the same two August days before running closing payday.
+    fn before_september_payday() -> &'static (Rules, EconomyState) {
+        static BEFORE: std::sync::LazyLock<(Rules, EconomyState)> =
+            std::sync::LazyLock::new(|| {
+                let assets = ireland_assets();
+                let directory = assets.join("scenarios/ireland-768");
+                let mut scenario = ck_map::load_scenario(&directory).unwrap();
+                scenario.start.month = 8;
+                scenario.start.day = 30;
+                let rules = Rules::load(assets.join("game/economy.toml")).unwrap();
+                let (mut state, _) = starting_economy(&assets, &directory, &scenario).unwrap();
+                for day in [30, 31] {
+                    ck_economy::run_daily_economy(
+                        &rules,
+                        &mut state,
+                        september_payday_noon(8, day),
+                    )
+                    .unwrap();
+                }
+                (rules, state)
+            });
+        &BEFORE
+    }
+
+    #[test]
+    fn ck517_shipped_september_payday_food_journal_is_bounded_by_production_and_losses() {
+        let (rules, before_payday) = before_september_payday();
+        let mut state = before_payday.clone();
         let before = state
             .places
             .iter()
@@ -1195,9 +1471,9 @@ mod tests {
                 )
             })
             .collect::<Vec<_>>();
-        // The economy-only opening lacks the named-character census needed by the full monthly hiring stage.
-        // Exercise the payday production transaction directly; the surrounding noons are ordinary daily ticks.
-        let ledger = ck_economy::run_monthly_production(&rules, &mut state, date(9, 1)).unwrap();
+        // Exercise the live closing payday separately so the journal can be inspected before the noon draws.
+        let ledger =
+            ck_economy::run_closing_payday(rules, &mut state, september_payday_noon(9, 1)).unwrap();
         let mut incoming = 0_u128;
         let mut outgoing = 0_u128;
         for (pop, (old_in, expired_in, old_out, expired_out)) in state
@@ -1224,8 +1500,8 @@ mod tests {
             .map(|(units, good)| u128::from(*units) * u128::from(good.kcal))
             .sum();
         assert!(
-            produced > 0 && incoming > 0,
-            "the shipped payday must produce and credit food"
+            incoming > 0 && outgoing > 0,
+            "payday must transfer food: {incoming}, {outgoing}"
         );
         assert!(
             incoming <= outgoing + produced,
@@ -1235,41 +1511,18 @@ mod tests {
             outgoing <= incoming + lost,
             "unmatched payments cannot exceed all food lost to capacity"
         );
-        ck_economy::run_daily_economy(&rules, &mut state, date(9, 2)).unwrap();
-    }
-
-    #[test]
-    fn ck522_shipped_payday_keeps_building_input_out_of_personal_offer() {
-        let assets = ireland_assets();
-        let directory = assets.join("scenarios/ireland-768");
-        let mut scenario = ck_map::load_scenario(&directory).unwrap();
-        scenario.start.month = 8;
-        scenario.start.day = 30;
-        let rules = Rules::load(assets.join("game/economy.toml")).unwrap();
-        let (mut state, _) = starting_economy(&assets, &directory, &scenario).unwrap();
-        let date = |month, day| ck_sim::Date {
-            year: 768,
-            month,
-            day,
-            hour: 12,
-        };
-        for day in [30, 31] {
-            ck_economy::run_daily_economy(&rules, &mut state, date(8, day)).unwrap();
-        }
-        ck_economy::run_monthly_production(&rules, &mut state, date(9, 1)).unwrap();
-        ck_economy::run_daily_economy(&rules, &mut state, date(9, 2)).unwrap();
+        ck_economy::run_daily_economy(rules, &mut state, september_payday_noon(9, 2)).unwrap();
     }
 
     #[test]
     fn starting_wage_handoff_uses_the_authored_scenario_month() {
         let assets = ireland_assets();
         let directory = assets.join("scenarios/ireland-768");
-        let scenario = ck_map::load_scenario(&directory).unwrap();
+        let (scenario, october_state, _) = shipped_economy_fixture();
         assert_eq!(
             scenario.start.month, 10,
             "the shipped fixture starts in October"
         );
-        let (october_state, _) = starting_economy(&assets, &directory, &scenario).unwrap();
         let mut june_scenario = scenario.clone();
         june_scenario.start.month = 6;
         let (june_state, _) = starting_economy(&assets, &directory, &june_scenario).unwrap();

@@ -6,8 +6,9 @@ use crate::{
     missing_data,
     population::{Population, Sex, Stage},
 };
+use ck_sim::exact_ratio::ExactRatio;
 use num_bigint::BigInt;
-use num_rational::BigRational;
+use rayon::prelude::*;
 use std::collections::BTreeMap;
 
 fn fail() -> DataError {
@@ -29,7 +30,7 @@ pub struct CellPlan {
     /// Infections, recoveries, and waning from the start snapshot.
     pub flows: DailyFlows,
     /// Expected disease deaths, not yet removed from infected people.
-    pub deaths: BigRational,
+    pub deaths: ExactRatio,
 }
 
 /// Stable inputs for a place's daily seeded reintroduction rolls.
@@ -102,13 +103,11 @@ pub fn snapshot(
     named: &[Population],
     month: u8,
     crowding_pm: &[u64],
-    imports: &BTreeMap<String, BigRational>,
+    imports: &BTreeMap<String, ExactRatio>,
 ) -> Result<Vec<CellPlan>, DataError> {
     if named.len() != place.pops.len()
         || crowding_pm.len() != place.pops.len()
-        || imports
-            .values()
-            .any(|value| value < &BigRational::from_integer(0.into()))
+        || imports.values().any(|value| value < &ExactRatio::ZERO)
     {
         return Err(fail());
     }
@@ -145,10 +144,7 @@ pub fn snapshot(
     for row in &rules.diseases.disease {
         let plague = row.id == "plague_bubonic" || row.id == "plague_pneumonic";
         let form = usize::from(row.id == "plague_pneumonic");
-        let mut pressure = imports
-            .get(&row.id)
-            .cloned()
-            .unwrap_or_else(|| BigRational::from_integer(0.into()));
+        let mut pressure = imports.get(&row.id).cloned().unwrap_or(ExactRatio::ZERO);
         for pop in &place.pops {
             if plague {
                 for cell in &pop.disease_state.plague {
@@ -177,7 +173,8 @@ pub fn snapshot(
                         month,
                         sex,
                         stage,
-                        pop.cell_weights.cells[cell_index].billionths(),
+                        crate::body::share_billionths(rules, &pop.genetics, &pop.cell_weights)
+                            .ok_or_else(fail)?,
                         introduction,
                         crowding_pm[pop_index],
                         &pop.cold_state.cold_day,
@@ -460,7 +457,7 @@ pub fn apply(
     named: &[Population],
     month: u8,
     crowding_pm: &[u64],
-    imports: &BTreeMap<String, BigRational>,
+    imports: &BTreeMap<String, ExactRatio>,
 ) -> Result<Vec<CellPlan>, DataError> {
     apply_inner(rules, place, named, month, crowding_pm, imports, None)
 }
@@ -475,7 +472,7 @@ pub fn apply_with_reintroduction(
     named: &[Population],
     month: u8,
     crowding_pm: &[u64],
-    imports: &BTreeMap<String, BigRational>,
+    imports: &BTreeMap<String, ExactRatio>,
     options: &Reintroduction,
 ) -> Result<Vec<CellPlan>, DataError> {
     apply_inner(
@@ -495,7 +492,7 @@ fn apply_inner(
     named: &[Population],
     month: u8,
     crowding_pm: &[u64],
-    imports: &BTreeMap<String, BigRational>,
+    imports: &BTreeMap<String, ExactRatio>,
     options: Option<&Reintroduction>,
 ) -> Result<Vec<CellPlan>, DataError> {
     let plans = snapshot(rules, place, named, month, crowding_pm, imports)?;
@@ -569,7 +566,7 @@ pub fn imports(
     roads: &[crate::NearbyPlace],
     seas: &[crate::NearbyPlace],
     land: &BTreeMap<String, crate::LandCounts>,
-) -> Result<BTreeMap<String, BigRational>, DataError> {
+) -> Result<BTreeMap<String, ExactRatio>, DataError> {
     if !economy.places.iter().any(|place| place.id == destination) {
         return Err(fail());
     }
@@ -589,7 +586,7 @@ pub fn imports(
         .diseases
         .disease
         .iter()
-        .map(|row| (row.id.clone(), BigRational::from_integer(0.into())))
+        .map(|row| (row.id.clone(), ExactRatio::ZERO))
         .collect::<BTreeMap<_, _>>();
     for (id, (road, sea_link)) in pairs {
         let source = economy
@@ -633,7 +630,7 @@ pub fn imports(
                 people = people.checked_add(count).ok_or_else(fail)?;
             }
             *result.get_mut(&row.id).ok_or_else(fail)? +=
-                BigRational::new(BigInt::from(people) * share, 1000.into());
+                ExactRatio::new(BigInt::from(people) * share, 1000.into());
         }
     }
     Ok(result)
@@ -669,42 +666,83 @@ pub fn apply_world(
     economy: &mut crate::EconomyState,
     inputs: &WorldInputs<'_>,
 ) -> Result<BTreeMap<String, Vec<CellPlan>>, DataError> {
-    let mut imported = Vec::with_capacity(economy.places.len());
-    for place in &economy.places {
-        let neighbours = inputs.neighbours.get(&place.id).ok_or_else(fail)?;
-        let seas = inputs.sea_neighbours.get(&place.id).ok_or_else(fail)?;
-        imported.push(imports(
-            rules,
-            economy,
-            &place.id,
-            neighbours,
-            seas,
-            inputs.land,
-        )?);
-    }
+    let imported = freeze_imports(rules, economy, inputs)?;
     let mut next = economy.clone();
+    let result = apply_imported(rules, &mut next, inputs, imported)?;
+    *economy = next;
+    Ok(result)
+}
+
+/// Apply world disease to a private transaction. If any operation fails,
+/// the caller must discard the whole target, which may be partly changed.
+pub(crate) fn apply_world_in_transaction(
+    rules: &Rules,
+    economy: &mut crate::EconomyState,
+    inputs: &WorldInputs<'_>,
+) -> Result<BTreeMap<String, Vec<CellPlan>>, DataError> {
+    let imported = freeze_imports(rules, economy, inputs)?;
+    apply_imported(rules, economy, inputs, imported)
+}
+
+fn freeze_imports(
+    rules: &Rules,
+    economy: &crate::EconomyState,
+    inputs: &WorldInputs<'_>,
+) -> Result<Vec<BTreeMap<String, ExactRatio>>, DataError> {
+    let outcomes: Vec<Result<_, DataError>> = economy
+        .places
+        .par_iter()
+        .map(|place| {
+            let neighbours = inputs.neighbours.get(&place.id).ok_or_else(fail)?;
+            let seas = inputs.sea_neighbours.get(&place.id).ok_or_else(fail)?;
+            imports(rules, economy, &place.id, neighbours, seas, inputs.land)
+        })
+        .collect();
+    let mut imported = Vec::with_capacity(outcomes.len());
+    for outcome in outcomes {
+        imported.push(outcome?);
+    }
+    Ok(imported)
+}
+
+// All imports come from the same unmodified world, before any of these
+// indexed mutable passes starts.
+fn apply_imported(
+    rules: &Rules,
+    next: &mut crate::EconomyState,
+    inputs: &WorldInputs<'_>,
+    imported: Vec<BTreeMap<String, ExactRatio>>,
+) -> Result<BTreeMap<String, Vec<CellPlan>>, DataError> {
     let mut result = BTreeMap::new();
-    for (place, imports) in next.places.iter_mut().zip(imported) {
-        let named = inputs.named.get(&place.id).ok_or_else(fail)?;
-        let crowding = inputs.crowding_pm.get(&place.id).ok_or_else(fail)?;
-        let options = Reintroduction {
-            seed: inputs.seed,
-            when: inputs.when,
-            sea_access: inputs.land.get(&place.id).is_some_and(|land| land.sea > 0),
-        };
-        let plans = apply_with_reintroduction(
-            rules,
-            place,
-            named,
-            inputs.month,
-            crowding,
-            &imports,
-            &options,
-        )?;
-        if result.insert(place.id.clone(), plans).is_some() {
+    let outcomes: Vec<Result<_, DataError>> = next
+        .places
+        .par_iter_mut()
+        .zip(imported)
+        .map(|(place, imports)| {
+            let named = inputs.named.get(&place.id).ok_or_else(fail)?;
+            let crowding = inputs.crowding_pm.get(&place.id).ok_or_else(fail)?;
+            let options = Reintroduction {
+                seed: inputs.seed,
+                when: inputs.when,
+                sea_access: inputs.land.get(&place.id).is_some_and(|land| land.sea > 0),
+            };
+            let plans = apply_with_reintroduction(
+                rules,
+                place,
+                named,
+                inputs.month,
+                crowding,
+                &imports,
+                &options,
+            )?;
+            Ok((place.id.clone(), plans))
+        })
+        .collect();
+    for outcome in outcomes {
+        let (id, plans) = outcome?;
+        if result.insert(id, plans).is_some() {
             return Err(fail());
         }
     }
-    *economy = next;
     Ok(result)
 }

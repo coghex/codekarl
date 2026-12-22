@@ -1,0 +1,705 @@
+//! Joint annual forecasts, input carries and monthly output.
+
+use super::monthly_forecasts::{needed_raw_goods, prime_forecast_raw_cached};
+use super::{
+    BTreeMap, BigInt, BuildingState, BuildingType, DataError, ExactRatio, Fraction, LevelRecord,
+    PlaceState, Rules, SignedFraction, add_weight_byproducts, amount, building_job_pools,
+    crew_production_staffing, herd_supplies, manager_factor, method_suitability_pm, missing_data,
+    pool_staffing,
+};
+
+#[derive(Clone)]
+pub(super) struct JointProjection {
+    pub(super) output: Vec<Fraction>,
+    pub(super) lost_mature: Vec<Fraction>,
+    pub(super) lost_mature_by_level: Vec<Vec<Fraction>>,
+    pub(super) lost_ramped: Vec<Fraction>,
+    pub(super) lost_ramped_by_level: Vec<Vec<Fraction>>,
+    pub(super) debit: Fraction,
+    pub(super) growth: SignedFraction,
+    /// The summed tool need the projection scheduled, which follows the nominal staffed days (CK-459 §2.4).
+    #[cfg(test)]
+    pub(super) tool_need: ExactRatio,
+}
+
+pub(super) struct LookUpkeep<'a> {
+    pub(super) place: &'a PlaceState,
+    pub(super) quality: u16,
+    pub(super) reserved: &'a [u64],
+}
+
+// Carry only nonzero quantities, in the original rules order.
+pub(super) fn sparse_output(row: Vec<Fraction>) -> Vec<(usize, Fraction)> {
+    row.into_iter()
+        .enumerate()
+        .filter(|(_, amount)| !amount.numerator.is_zero())
+        .collect()
+}
+
+pub(super) fn raw_gross(row: &[(usize, Fraction)], prices: &[u64]) -> ExactRatio {
+    row.iter()
+        .filter_map(|(good, amount)| prices.get(*good).map(|price| (amount, *price)))
+        .fold(ExactRatio::ZERO, |sum, (amount, price)| {
+            sum + amount.to_exact_ratio() * BigInt::from(price)
+        })
+}
+
+// All other look inputs, including the month and prices, are fixed while
+// this table lives. Own the ground so the table survives private upkeep.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct MonthOutputKey {
+    method: u32,
+    ground: Option<String>,
+    paused: bool,
+    ore_factor_pm: u16,
+    count: u8,
+}
+
+pub(super) struct MonthOutput {
+    pub(super) sparse: Vec<(usize, Fraction)>,
+    pub(super) gross: ExactRatio,
+}
+
+#[derive(Default)]
+pub(super) struct MonthOutputRows {
+    indices: BTreeMap<MonthOutputKey, usize>,
+    rows: Vec<MonthOutput>,
+}
+
+impl MonthOutputRows {
+    pub(super) fn get_or_compute(
+        &mut self,
+        record: &LevelRecord,
+        count: u8,
+        prices: &[u64],
+        compute: impl FnOnce() -> Result<Vec<Fraction>, DataError>,
+    ) -> Result<usize, DataError> {
+        let key = MonthOutputKey {
+            method: record.method,
+            ground: record.ground.clone(),
+            paused: record.paused,
+            ore_factor_pm: record.ore_factor_pm,
+            count,
+        };
+        match self.indices.entry(key) {
+            std::collections::btree_map::Entry::Occupied(entry) => Ok(*entry.get()),
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                let sparse = sparse_output(compute()?);
+                let gross = raw_gross(&sparse, prices);
+                let index = self.rows.len();
+                self.rows.push(MonthOutput { sparse, gross });
+                entry.insert(index);
+                Ok(index)
+            }
+        }
+    }
+
+    pub(super) fn row(&self, index: usize) -> &MonthOutput {
+        &self.rows[index]
+    }
+}
+
+fn accumulate_loss(
+    row: &[(usize, Fraction)],
+    factor: &Fraction,
+    total: &mut [Fraction],
+    level: &mut [Fraction],
+) {
+    for (good, amount) in row {
+        let loss = amount.mul(factor);
+        total[*good] = total[*good].add(&loss);
+        level[*good] = level[*good].add(&loss);
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "A look month uses the frozen candidate's staffing and level maturity."
+)]
+pub(crate) fn look_month_output(
+    rules: &Rules,
+    place: &PlaceState,
+    def: &BuildingType,
+    record: &LevelRecord,
+    pools: &[crate::JobPool],
+    staffed: &[ExactRatio],
+    manager: u64,
+    month: u8,
+    quality: u16,
+    count: u8,
+) -> Result<Vec<Fraction>, DataError> {
+    let mut values = vec![Fraction::integer(0); rules.goods.len()];
+    let method = def
+        .methods
+        .get(record.method as usize)
+        .ok_or_else(|| missing_data("look.upkeep".into(), "unknown method"))?;
+    if record.paused {
+        return Ok(values);
+    }
+    // The annual output, then the fixed by-products (CK-495), which an upkeep shortage reduces with the rest of the level's output.
+    let entries = method
+        .annual_output
+        .iter()
+        .map(|(good, annual)| (good, annual, false))
+        .chain(
+            method
+                .byproducts
+                .iter()
+                .map(|(good, annual)| (good, annual, true)),
+        );
+    for (good, annual, fixed) in entries {
+        if herd_supplies(rules, def, good) {
+            continue;
+        }
+        let index = rules
+            .goods
+            .iter()
+            .position(|item| item.id == *good)
+            .ok_or_else(|| missing_data("look.upkeep".into(), "unknown output"))?;
+        let selected = method.made_by.get(good);
+        let mut workers = ExactRatio::ZERO;
+        let mut places = 0_u64;
+        for (pool, count) in pools.iter().zip(staffed) {
+            if selected.map_or(!pool.job.manager, |id| *id == pool.job.id) {
+                workers += count;
+                places = places
+                    .checked_add(pool.places)
+                    .ok_or_else(|| missing_data("look.upkeep".into(), "capacity overflow"))?;
+            }
+        }
+        if places == 0 {
+            continue;
+        }
+        let key = crate::production_season(method, good);
+        let share = *rules
+            .seasons
+            .get(key)
+            .and_then(|values| values.get(usize::from(month - 1)))
+            .ok_or_else(|| missing_data("look.upkeep".into(), "missing output season"))?;
+        let suitability = if fixed {
+            1000
+        } else {
+            method_suitability_pm(rules, def, method, good, record.ground.as_deref())
+        };
+        let (q, reference) = if method.resource == "usable_land" && !fixed {
+            (quality, rules.fertility_reference_pm)
+        } else {
+            (1, 1)
+        };
+        let (annual_numerator, annual_denominator) = if fixed {
+            (u128::from(*annual), 1)
+        } else {
+            crate::water::annual_mean(&method.id, good, *annual, &place.waters)
+        };
+        values[index] = amount(
+            &[
+                annual_numerator,
+                u128::from(suitability),
+                u128::from(q),
+                u128::from(count.saturating_sub(1)),
+                u128::from(share),
+            ],
+            &[
+                1000,
+                u128::from(places),
+                1000,
+                u128::from(reference),
+                12,
+                1000,
+                annual_denominator,
+            ],
+        )
+        .mul(&SignedFraction::from_rational(&workers).magnitude)
+        .mul(&Fraction::integer(u128::from(manager)));
+    }
+    add_weight_byproducts(rules, method, &mut values)?;
+    if method.id == "bog_ore_digging" {
+        let carry = Fraction::ratio(u128::from(record.ore_factor_pm), 1000);
+        for value in &mut values {
+            *value = value.mul(&carry);
+        }
+    }
+    Ok(values)
+}
+
+#[cfg(test)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Tests exercise the joint projection without upkeep context."
+)]
+pub(super) fn joint_projection(
+    rules: &Rules,
+    building: &BuildingState,
+    def: &BuildingType,
+    pools: &[crate::JobPool],
+    staffed: &[ExactRatio],
+    manager: u64,
+    year: u16,
+    month: u8,
+    prices: &[u64],
+) -> Result<JointProjection, DataError> {
+    joint_projection_with_upkeep(
+        rules, building, def, pools, staffed, manager, year, month, prices, None, None,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "The projection advances one frozen staffing, herd and input snapshot month by month."
+)]
+pub(super) fn joint_projection_with_upkeep(
+    rules: &Rules,
+    building: &BuildingState,
+    def: &BuildingType,
+    pools: &[crate::JobPool],
+    staffed: &[ExactRatio],
+    manager: u64,
+    mut year: u16,
+    mut month: u8,
+    prices: &[u64],
+    upkeep: Option<&LookUpkeep<'_>>,
+    nominal_staffed: Option<&[ExactRatio]>,
+) -> Result<JointProjection, DataError> {
+    let mut projected = building.clone();
+    if let Some(context) = upkeep {
+        crate::upkeep::protect_forecast_reserves(rules, &mut projected, context.reserved)?;
+    }
+    projected.recipe_state.output_milli.clear();
+    projected.recipe_state.output_fractions.clear();
+    let rooms = crate::herd_rooms(rules, &projected)?;
+    let limits = crate::herding_soft_maximums_exact(rules, def, &projected, pools, staffed)?;
+    let season = rules
+        .seasons
+        .get("herd_births")
+        .ok_or_else(|| missing_data("seasons.herd_births".into(), "missing season"))?;
+    let mut output = vec![Fraction::integer(0); rules.goods.len()];
+    let mut lost_mature = output.clone();
+    let mut lost_mature_by_level = vec![output.clone(); projected.level_records.len()];
+    let mut lost_ramped = output.clone();
+    let mut lost_ramped_by_level = vec![output.clone(); projected.level_records.len()];
+    let mut debit = Fraction::integer(0);
+    #[cfg(test)]
+    let mut tool_need = ExactRatio::ZERO;
+    let mut births_value = Fraction::integer(0);
+    let mut deaths_value = Fraction::integer(0);
+    // With no heads, unfinished carcass or ordinary-stock recipe, no animal product or growth can arise.
+    if upkeep.is_none()
+        && (1..=12).contains(&month)
+        && (year < u16::MAX || month == 1)
+        && season.len() == 12
+        && projected.herds.len() == rules.herd_species.len()
+        && projected.herd_birth_carries.len() == rules.herd_species.len()
+        && projected.herd_death_carries.len() == rules.herd_species.len()
+        && prices.len() == rules.goods.len()
+        && rules
+            .herd_species
+            .iter()
+            .all(|species| rules.goods.iter().any(|good| good.id == species.animal))
+        && projected.herds.iter().all(|heads| *heads == 0)
+        && projected.recipe_state.work_in_hand.is_empty()
+        && def
+            .methods
+            .iter()
+            .flat_map(|method| &method.recipes)
+            .all(|recipe| {
+                !matches!(
+                    recipe.input,
+                    crate::RecipeInput::Good(_) | crate::RecipeInput::Class(_)
+                )
+            })
+    {
+        return Ok(JointProjection {
+            output,
+            lost_mature,
+            lost_mature_by_level,
+            lost_ramped,
+            lost_ramped_by_level,
+            debit,
+            growth: SignedFraction::difference(&births_value, &deaths_value),
+            #[cfg(test)]
+            tool_need,
+        });
+    }
+    // Staffing, standing records and grazing do not change inside this projection.
+    let mut herd_factors = Vec::with_capacity(rules.herd_species.len());
+    for (index, species) in rules.herd_species.iter().enumerate() {
+        if rooms[index].is_none() {
+            herd_factors.push(None);
+            continue;
+        }
+        let standing = projected
+            .level_records
+            .iter()
+            .filter(|record| {
+                def.methods
+                    .get(record.method as usize)
+                    .is_some_and(|method| {
+                        method.herding.as_deref() == Some(species.animal.as_str())
+                    })
+            })
+            .count() as u64;
+        let grazing = if standing == 0 {
+            0
+        } else {
+            projected.herd_grazing_sums[index] / standing
+        };
+        let care = crate::herding_care_exact(
+            def,
+            &projected,
+            pools,
+            staffed,
+            &species.animal,
+            1,
+            manager,
+        )?;
+        herd_factors.push(Some((grazing, care)));
+    }
+    let mut raw_needed = None;
+    for step in 0..12 {
+        for (index, species) in rules.herd_species.iter().enumerate() {
+            let Some(room) = rooms[index] else { continue };
+            let heads = *projected
+                .herds
+                .get(index)
+                .ok_or_else(|| missing_data("look.herds".into(), "head dimensions do not match"))?;
+            let (grazing, care) = herd_factors[index].as_ref().expect("room has factors");
+            let result = crate::herd::step(&crate::herd::Step {
+                heads,
+                room,
+                soft_limit: limits[index].unwrap_or(0),
+                births_pm_year: species.births_pm_year,
+                deaths_pm_year: species.deaths_pm_year,
+                grazing_pm: *grazing,
+                birth_season_pm: u64::from(season[usize::from(month - 1)]),
+                care,
+                birth_carry: projected.herd_birth_carries[index],
+                death_carry: projected.herd_death_carries[index],
+            })?;
+            let animal = rules
+                .goods
+                .iter()
+                .position(|good| good.id == species.animal)
+                .ok_or_else(|| missing_data("look.herds".into(), "animal price missing"))?;
+            let price = *prices
+                .get(animal)
+                .ok_or_else(|| missing_data("look.herds".into(), "animal price missing"))?;
+            births_value = births_value.add(&Fraction::integer(
+                u128::from(result.births) * u128::from(price),
+            ));
+            deaths_value = deaths_value.add(&Fraction::integer(
+                u128::from(result.deaths) * u128::from(price),
+            ));
+            if !species.shearing_months.is_empty() {
+                let fleece = projected
+                    .recipe_state
+                    .fleece
+                    .get(&species.animal)
+                    .copied()
+                    .unwrap_or(0);
+                let fleece =
+                    crate::herd::grow_fleece(fleece, heads, &result, room, *grazing, care)?;
+                projected
+                    .recipe_state
+                    .fleece
+                    .insert(species.animal.clone(), fleece);
+            }
+            projected.herds[index] = result.heads;
+            projected.herd_birth_carries[index] = result.birth_carry;
+            projected.herd_death_carries[index] = result.death_carry;
+        }
+        let days = u64::from(
+            ck_sim::days_in_month(year, month)
+                .map_err(|error| missing_data("look.month".into(), &error.to_string()))?,
+        );
+        let mut made = vec![0_u64; rules.goods.len()];
+        let mut opened = vec![0_u64; rules.goods.len()];
+        let mut slaughter = vec![0_u64; rules.herd_species.len()];
+        let mut head_months = (0..rules.herd_species.len())
+            .map(|index| {
+                ExactRatio::from_integer(projected.herds.get(index).copied().unwrap_or(0).into())
+            })
+            .collect::<Vec<_>>();
+        let mut monthly_output = MonthOutputRows::default();
+        if let Some(context) = upkeep {
+            let needed = raw_needed.get_or_insert_with(|| needed_raw_goods(rules, def, &projected));
+            prime_forecast_raw_cached(
+                rules,
+                context.place,
+                def,
+                &mut projected,
+                month,
+                context.quality,
+                pools,
+                staffed,
+                manager,
+                prices,
+                needed,
+                &mut monthly_output,
+            )?;
+        }
+        let primed_milk = crate::recipe::prime_forecast_milk(
+            rules,
+            def,
+            &mut projected,
+            pools,
+            staffed,
+            manager,
+            month,
+            days,
+            prices,
+            &limits,
+            &head_months,
+        )?;
+        let mut nominal = vec![BTreeMap::new(); projected.level_records.len()];
+        let mut internal_consumed = vec![ExactRatio::ZERO; rules.goods.len()];
+        crate::recipe::settle_all_exact_with_nominal(
+            rules,
+            def,
+            &mut projected,
+            pools,
+            staffed,
+            1,
+            days,
+            manager,
+            month,
+            prices,
+            &mut made,
+            &mut opened,
+            &mut slaughter,
+            &mut head_months,
+            &limits,
+            None,
+            None,
+            None,
+            upkeep.map(|_| nominal.as_mut_slice()),
+            Some(&mut internal_consumed),
+        )?;
+        if let Some(context) = upkeep {
+            use ExactRatio;
+            use num_bigint::BigInt;
+            let upkeep_month = month;
+            let upkeep_year = year;
+            let upkeep_days = u64::from(
+                ck_sim::days_in_month(upkeep_year, upkeep_month)
+                    .map_err(|error| missing_data("look.upkeep".into(), &error.to_string()))?,
+            );
+            let year_days = if ck_sim::days_in_month(upkeep_year, 2)
+                .map_err(|error| missing_data("look.upkeep".into(), &error.to_string()))?
+                == 29
+            {
+                366
+            } else {
+                365
+            };
+            if step == 0 && upkeep_month == 1 {
+                for record in &mut projected.level_records {
+                    record.upkeep_year.clear();
+                }
+            }
+            // Production reads the strength-scaled days, tools and crew upkeep the nominal ones (CK-459 §2.4).
+            let mut needs = crate::upkeep::schedule_levels_exact(
+                def,
+                &mut projected,
+                pools,
+                nominal_staffed.unwrap_or(staffed),
+                crate::upkeep::Period {
+                    day_scale: 1,
+                    month_days: upkeep_days,
+                    year_days,
+                    closes_year: upkeep_month == 12,
+                },
+            )?;
+            #[cfg(test)]
+            for need in needs.iter().filter(|need| need.class == "tools") {
+                tool_need += &need.amount;
+            }
+            needs.extend(crate::upkeep::container_needs(def, &projected, &nominal)?);
+            let mut gross_by_level = Vec::with_capacity(projected.level_records.len());
+            let mut raw_by_level = Vec::with_capacity(projected.level_records.len());
+            for (index, record) in projected.level_records.iter().enumerate() {
+                let count = record
+                    .paydays
+                    .saturating_add(u8::try_from(step + 1).unwrap_or(u8::MAX))
+                    .min(13);
+                let row = monthly_output.get_or_compute(record, count, prices, || {
+                    look_month_output(
+                        rules,
+                        context.place,
+                        def,
+                        record,
+                        pools,
+                        staffed,
+                        manager,
+                        upkeep_month,
+                        context.quality,
+                        count,
+                    )
+                })?;
+                let mut gross = monthly_output.row(row).gross.clone();
+                for (id, amount) in &nominal[index] {
+                    let good = rules
+                        .goods
+                        .iter()
+                        .position(|good| good.id == *id)
+                        .ok_or_else(|| missing_data("look.upkeep".into(), "unknown output"))?;
+                    gross += amount * BigInt::from(prices[good]);
+                }
+                gross_by_level.push(gross);
+                raw_by_level.push((count, row));
+            }
+            let forecast = crate::upkeep::forecast_month_upkeep_disposable(
+                rules,
+                prices,
+                &mut projected,
+                &needs,
+                &gross_by_level,
+            )?;
+            let factors = &forecast.factors;
+            // The forecast changes only inventory and its accounting. It preserves the
+            // order and output inputs of the level records (method, pause, ground, ore
+            // factor and paydays); all other look inputs are unchanged for this month.
+            for (index, (record, (count, ramped))) in
+                projected.level_records.iter().zip(raw_by_level).enumerate()
+            {
+                let mature = if count == 13 {
+                    ramped
+                } else {
+                    monthly_output.get_or_compute(record, 13, prices, || {
+                        look_month_output(
+                            rules,
+                            context.place,
+                            def,
+                            record,
+                            pools,
+                            staffed,
+                            manager,
+                            upkeep_month,
+                            context.quality,
+                            13,
+                        )
+                    })?
+                };
+                let loss_factor =
+                    SignedFraction::from_rational(&(ExactRatio::ONE - &factors[index])).magnitude;
+                if !loss_factor.numerator.is_zero() {
+                    accumulate_loss(
+                        &monthly_output.row(mature).sparse,
+                        &loss_factor,
+                        &mut lost_mature,
+                        &mut lost_mature_by_level[index],
+                    );
+                    accumulate_loss(
+                        &monthly_output.row(ramped).sparse,
+                        &loss_factor,
+                        &mut lost_ramped,
+                        &mut lost_ramped_by_level[index],
+                    );
+                }
+            }
+            for cost in &forecast.costs {
+                debit = debit.add(&SignedFraction::from_rational(cost).magnitude);
+            }
+            for (id, milli) in crate::upkeep::reduce_outputs(&nominal, factors)? {
+                crate::recipe::credit_output(rules, &mut projected, &mut made, &id, milli)?;
+            }
+        }
+        let primed_opened =
+            crate::recipe::clear_primed_milk(&mut projected, &primed_milk, &opened)?;
+        for (good, units) in primed_opened.into_iter().enumerate() {
+            opened[good] -= units;
+            internal_consumed[good] += ExactRatio::from(u128::from(units) * 1000);
+        }
+        crate::recipe::net_internal_outputs(rules, &mut projected, &mut made, &internal_consumed)?;
+        for (index, quantity) in made.into_iter().enumerate() {
+            output[index] = output[index].add(&Fraction::integer(u128::from(quantity)));
+            projected.stock[index] = projected.stock[index]
+                .checked_add(quantity)
+                .ok_or_else(|| missing_data("look.stock".into(), "stock overflow"))?;
+            debit = debit.add(&Fraction::integer(
+                u128::from(opened[index]) * u128::from(prices[index]),
+            ));
+        }
+        for (index, count) in slaughter.into_iter().enumerate() {
+            let animal = rules
+                .goods
+                .iter()
+                .position(|good| good.id == rules.herd_species[index].animal)
+                .ok_or_else(|| missing_data("look.herds".into(), "animal price missing"))?;
+            debit = debit.add(&Fraction::integer(
+                u128::from(count) * u128::from(prices[animal]),
+            ));
+        }
+        if month == 12 {
+            month = 1;
+            if step != 11 {
+                year = year
+                    .checked_add(1)
+                    .ok_or_else(|| missing_data("look.month".into(), "year overflow"))?;
+            }
+        } else {
+            month += 1;
+        }
+    }
+    for (index, good) in rules.goods.iter().enumerate() {
+        let carry = projected
+            .recipe_state
+            .output_milli
+            .get(&good.id)
+            .copied()
+            .unwrap_or(0);
+        output[index] = output[index].add(&Fraction::ratio(u128::from(carry), 1000));
+        let exact =
+            crate::recipe::fraction_value(projected.recipe_state.output_fractions.get(&good.id))?
+                / BigInt::from(1000);
+        output[index] = output[index].add(&SignedFraction::from_rational(&exact).magnitude);
+    }
+    Ok(JointProjection {
+        output,
+        lost_mature,
+        lost_mature_by_level,
+        lost_ramped,
+        lost_ramped_by_level,
+        debit,
+        growth: SignedFraction::difference(&births_value, &deaths_value),
+        #[cfg(test)]
+        tool_need,
+    })
+}
+
+pub(super) fn current_joint_projection(
+    rules: &Rules,
+    building: &BuildingState,
+    def: &BuildingType,
+    year: u16,
+    month: u8,
+    prices: &[u64],
+    context: &LookUpkeep<'_>,
+) -> Result<JointProjection, DataError> {
+    let pools = building_job_pools(def, &crate::working_method_levels(building)?)?;
+    let nominal = pool_staffing(
+        &pools,
+        &building.employment,
+        &vec![0; building.employment.len()],
+        1,
+    )?
+    .into_iter()
+    .map(ExactRatio::from)
+    .collect::<Vec<_>>();
+    // The standing crew produces at its own cells' factor (CK-459 §2.4); upkeep keeps the nominal days.
+    let staffed = crew_production_staffing(rules, &context.place.pops, building, &pools, false)?;
+    let manager = manager_factor(def, building, &vec![0; context.place.pops.len()], 1)?;
+    joint_projection_with_upkeep(
+        rules,
+        building,
+        def,
+        &pools,
+        &staffed,
+        manager,
+        year,
+        month,
+        prices,
+        Some(context),
+        Some(&nominal),
+    )
+}

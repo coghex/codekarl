@@ -1,7 +1,7 @@
 //! Saved clothing balance and condition.
 
+use ck_sim::exact_ratio::ExactRatio;
 use ck_sim::{Canonical, CanonicalError, Reader};
-use num_rational::BigRational;
 
 /// One available clothing good, in stable rules order.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -21,7 +21,7 @@ pub struct ClothingState {
     pub balance_tenths: u64,
     /// Clothing condition in per-mille.
     pub condition_pm: u16,
-    carry: BigRational,
+    carry: ExactRatio,
 }
 
 impl Default for ClothingState {
@@ -29,7 +29,7 @@ impl Default for ClothingState {
         Self {
             balance_tenths: 0,
             condition_pm: 1000,
-            carry: BigRational::from_integer(0.into()),
+            carry: ExactRatio::ZERO,
         }
     }
 }
@@ -72,9 +72,9 @@ impl ClothingState {
             u16::try_from(u128::from(taken) * 1000 / u128::from(need_tenths)).ok()?
         };
         let delta = if met == 1000 {
-            BigRational::new((1000 - next.condition_pm).into(), 30.into())
+            ExactRatio::from_signed(i128::from(1000 - next.condition_pm), 30)
         } else {
-            -BigRational::new((1000 - met).into(), 180.into())
+            -ExactRatio::from_signed(i128::from(1000 - met), 180)
         };
         next.carry += delta;
         let whole = next.carry.to_integer();
@@ -82,8 +82,8 @@ impl ClothingState {
         let condition = i64::from(next.condition_pm)
             .checked_add(change)?
             .clamp(0, 1000);
-        next.carry -= BigRational::from_integer(whole);
-        let zero = BigRational::from_integer(0.into());
+        next.carry -= ExactRatio::from_integer(whole);
+        let zero = ExactRatio::ZERO;
         if (condition == 0 && next.carry < zero) || (condition == 1000 && next.carry > zero) {
             next.carry = zero;
         }
@@ -104,10 +104,7 @@ impl Canonical for ClothingState {
         let balance_tenths = u64::decode(input)?;
         let condition_pm = u16::decode(input)?;
         let carry = crate::population::decode_signed(input)?;
-        if condition_pm > 1000
-            || carry <= BigRational::from_integer((-1).into())
-            || carry >= BigRational::from_integer(1.into())
-        {
+        if condition_pm > 1000 || carry <= ExactRatio::from(-1) || carry >= ExactRatio::ONE {
             return Err(CanonicalError::BadTag {
                 ty: "clothing condition",
                 tag: 0,
@@ -318,7 +315,7 @@ pub(super) fn draw_with_locks(
     let view = if locks.is_empty() {
         None
     } else {
-        Some(locks.supply_view(place).ok_or_else(fail)?)
+        Some(locks.supply_view(place, rules).ok_or_else(fail)?)
     };
     let (_, protected) =
         crate::building_supply_protection(rules, view.as_ref().unwrap_or(place), prices)?;
@@ -362,11 +359,38 @@ pub(super) fn draw_with_locks(
             let offered = u64::try_from(wanted).map_err(|_| fail())?;
             let moved =
                 offered - crate::receive_pop(rules, &mut place.pops[pop_index], i, offered)?;
-            if storehouse {
-                crate::debit_storehouse(&mut place.buildings[building_index], None, i, moved)?;
-                allowances[pop_index][i] -= moved;
+            let good = u32::try_from(i).map_err(|_| fail())?;
+            let before = place.pops[pop_index].stock[i]
+                .checked_sub(moved)
+                .ok_or_else(fail)?;
+            let building = &mut place.buildings[building_index];
+            let ages = if storehouse {
+                &mut building.recipe_state.communal_spoilage
             } else {
-                place.buildings[building_index].stock[i] -= moved;
+                &mut building.recipe_state.stock_spoilage
+            };
+            ages.transfer(
+                &mut place.pops[pop_index].consumption.stock_spoilage,
+                good,
+                physical,
+                moved,
+                before,
+                1,
+            )
+            .ok_or_else(fail)?;
+            let locked = locks
+                .building_good_split(building_index, good)
+                .ok_or_else(fail)?;
+            crate::daily_production::debit_building(
+                &mut place.buildings[building_index],
+                i,
+                moved,
+                locked,
+                crate::daily_production::DrawSource::Ordinary,
+            )
+            .ok_or_else(fail)?;
+            if storehouse {
+                allowances[pop_index][i] -= moved;
             }
             holding = holding
                 .checked_add(u128::from(moved).checked_mul(supply).ok_or_else(fail)?)
@@ -439,6 +463,18 @@ pub(super) fn consume_with_locks(
                 locks
                     .personal_available(pop_index, index, pop.stock[index])
                     .ok_or_else(fail)?,
+            )
+            .ok_or_else(fail)?;
+        let mut consumed_age = crate::spoilage::Ages::default();
+        pop.consumption
+            .stock_spoilage
+            .transfer(
+                &mut consumed_age,
+                u32::try_from(index).map_err(|_| fail())?,
+                pop.stock[index],
+                opened,
+                0,
+                1,
             )
             .ok_or_else(fail)?;
         pop.stock[index] = good.units.checked_add(reserved).ok_or_else(fail)?;

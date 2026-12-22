@@ -1,0 +1,488 @@
+place armagh wood=1 farm_units=250 turf=3 capacity=13526250 prices=hardwood:10000,peat:6000 land=forest:1,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=3000000
+pop armagh peasant airgialla christianity people=1000 fuel=peat:52134 target=36493672 holding=0 units=52134
+pop armagh clergy airgialla christianity people=200 fuel=peat:10427 target=7298734 holding=0 units=10427
+pop armagh labourer airgialla christianity people=156 fuel=peat:8133 target=5693012 holding=0 units=8133
+pop armagh noble airgialla christianity people=20 fuel=peat:1043 target=729873 holding=0 units=1043
+place clonmacnoise wood=0 farm_units=250 turf=3 capacity=9843750 prices=hardwood:10000,peat:6000 land=forest:0,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=0
+pop clonmacnoise peasant connachta christianity people=500 fuel=peat:23336 target=16335055 holding=0 units=23336
+pop clonmacnoise peasant mide_brega christianity people=500 fuel=peat:23336 target=16335055 holding=0 units=23336
+pop clonmacnoise clergy mide_brega christianity people=200 fuel=peat:9335 target=6534022 holding=0 units=9335
+pop clonmacnoise labourer mide_brega christianity people=150 fuel=peat:7001 target=4900516 holding=0 units=7001
+place kildare wood=1 farm_units=250 turf=4 capacity=16267500 prices=hardwood:10000,peat:6000 land=forest:1,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=3000000
+pop kildare peasant laigin christianity people=1000 fuel=peat:51725 target=36207046 holding=0 units=51725
+pop kildare clergy laigin christianity people=200 fuel=peat:10345 target=7241409 holding=0 units=10345
+pop kildare labourer laigin christianity people=150 fuel=peat:7759 target=5431057 holding=0 units=7759
+place glendalough wood=1 farm_units=150 turf=1 capacity=7301250 prices=hardwood:10000,peat:6000 land=forest:1,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=3000000
+pop glendalough peasant laigin christianity people=600 fuel=peat:31787 target=22250702 holding=0 units=31787
+pop glendalough clergy laigin christianity people=100 fuel=peat:5298 target=3708450 holding=0 units=5298
+pop glendalough labourer laigin christianity people=80 fuel=peat:4239 target=2966760 holding=0 units=4239
+place bangor wood=4 farm_units=150 turf=0 capacity=16237500 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=12000000
+pop bangor peasant ulaid christianity people=600 fuel=hardwood:20969 target=20968402 holding=0 units=20969
+pop bangor clergy ulaid christianity people=100 fuel=hardwood:3495 target=3494733 holding=0 units=3495
+pop bangor labourer ulaid christianity people=80 fuel=hardwood:2796 target=2795786 holding=0 units=2796
+place durrow wood=0 farm_units=150 turf=2 capacity=6360000 prices=hardwood:10000,peat:6000 land=forest:0,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=0
+pop durrow peasant mide_brega christianity people=600 fuel=peat:30970 target=21678447 holding=0 units=30970
+pop durrow clergy mide_brega christianity people=100 fuel=peat:5162 target=3613074 holding=0 units=5162
+pop durrow labourer mide_brega christianity people=80 fuel=peat:4130 target=2890459 holding=0 units=4130
+place clonard wood=0 farm_units=150 turf=2 capacity=6360000 prices=hardwood:10000,peat:6000 land=forest:0,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=0
+pop clonard peasant mide_brega christianity people=600 fuel=peat:30661 target=21462501 holding=0 units=30661
+pop clonard clergy mide_brega christianity people=100 fuel=peat:5111 target=3577083 holding=0 units=5111
+pop clonard labourer mide_brega christianity people=80 fuel=peat:4089 target=2861666 holding=0 units=4089
+place lismore wood=2 farm_units=150 turf=1 capacity=10916250 prices=hardwood:10000,peat:6000 land=forest:1,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=6000000
+pop lismore peasant mumu christianity people=600 fuel=peat:26141 target=18298174 holding=0 units=26141
+pop lismore clergy mumu christianity people=100 fuel=peat:4357 target=3049695 holding=0 units=4357
+pop lismore labourer mumu christianity people=80 fuel=peat:3486 target=2439756 holding=0 units=3486
+place clonfert wood=0 farm_units=150 turf=3 capacity=9168750 prices=hardwood:10000,peat:6000 land=forest:0,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=0
+pop clonfert peasant connachta christianity people=600 fuel=peat:27554 target=19287162 holding=0 units=27554
+pop clonfert clergy connachta christianity people=100 fuel=peat:4593 target=3214527 holding=0 units=4593
+pop clonfert labourer connachta christianity people=80 fuel=peat:3674 target=2571621 holding=0 units=3674
+place iniscealtra wood=1 farm_units=75 turf=0 capacity=4155000 prices=hardwood:10000,peat:6000 land=forest:1,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=3000000
+pop iniscealtra peasant mumu christianity people=300 fuel=peat:13053 target=9136845 holding=0 units=13053
+pop iniscealtra clergy mumu christianity people=50 fuel=peat:2176 target=1522807 holding=0 units=2176
+pop iniscealtra labourer mumu christianity people=40 fuel=peat:1741 target=1218246 holding=0 units=1741
+place emly wood=0 farm_units=150 turf=3 capacity=9506250 prices=hardwood:10000,peat:6000 land=forest:1,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=0
+pop emly peasant mumu christianity people=600 fuel=peat:28038 target=19626303 holding=0 units=28038
+pop emly clergy mumu christianity people=100 fuel=peat:4673 target=3271050 holding=0 units=4673
+pop emly labourer mumu christianity people=80 fuel=peat:3739 target=2616840 holding=0 units=3739
+place cork wood=3 farm_units=150 turf=0 capacity=12177500 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=9000000
+pop cork peasant mumu christianity people=600 fuel=hardwood:17000 target=16999481 holding=0 units=17000
+pop cork clergy mumu christianity people=100 fuel=hardwood:2834 target=2833246 holding=0 units=2834
+pop cork labourer mumu christianity people=80 fuel=hardwood:2267 target=2266597 holding=0 units=2267
+place movilla wood=2 farm_units=75 turf=0 capacity=7997500 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=6000000
+pop movilla peasant ulaid christianity people=300 fuel=hardwood:10767 target=10766312 holding=0 units=10767
+pop movilla clergy ulaid christianity people=50 fuel=hardwood:1795 target=1794385 holding=0 units=1795
+pop movilla labourer ulaid christianity people=40 fuel=hardwood:1436 target=1435508 holding=0 units=1436
+place derry wood=1 farm_units=75 turf=0 capacity=4155000 prices=hardwood:10000,peat:6000 land=forest:1,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=3000000
+pop derry peasant northern_ui_neill christianity people=300 fuel=peat:14554 target=10187224 holding=0 units=14554
+pop derry clergy northern_ui_neill christianity people=50 fuel=peat:2426 target=1697870 holding=0 units=2426
+pop derry labourer northern_ui_neill christianity people=40 fuel=peat:1941 target=1358296 holding=0 units=1941
+place inishmurray wood=0 farm_units=15 turf=0 capacity=137500 prices=hardwood:10000,peat:6000 land=forest:0,bog:0 seedprices=hardwood:10000,peat:6000 seeded=none estimate_milli=0
+pop inishmurray peasant northern_ui_neill christianity people=50 fuel= target=- holding=- units=-
+pop inishmurray clergy northern_ui_neill christianity people=10 fuel= target=- holding=- units=-
+pop inishmurray labourer northern_ui_neill christianity people=10 fuel= target=- holding=- units=-
+place skellig_michael wood=0 farm_units=0 turf=0 capacity=35000 prices=hardwood:10000,peat:6000 land=forest:0,bog:0 seedprices=hardwood:10000,peat:6000 seeded=none estimate_milli=0
+pop skellig_michael clergy mumu christianity people=12 fuel= target=- holding=- units=-
+pop skellig_michael labourer mumu christianity people=10 fuel= target=- holding=- units=-
+place monasterboice wood=1 farm_units=75 turf=1 capacity=6963750 prices=hardwood:10000,peat:6000 land=forest:1,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=3000000
+pop monasterboice peasant mide_brega christianity people=300 fuel=peat:15856 target=11098932 holding=0 units=15856
+pop monasterboice clergy mide_brega christianity people=50 fuel=peat:2643 target=1849822 holding=0 units=2643
+pop monasterboice labourer mide_brega christianity people=40 fuel=peat:2115 target=1479857 holding=0 units=2115
+place finglas wood=0 farm_units=75 turf=0 capacity=405000 prices=hardwood:10000,peat:6000 land=forest:0,bog:0 seedprices=hardwood:10000,peat:6000 seeded=none estimate_milli=0
+pop finglas peasant mide_brega christianity people=300 fuel= target=- holding=- units=-
+pop finglas clergy mide_brega christianity people=50 fuel= target=- holding=- units=-
+pop finglas labourer mide_brega christianity people=40 fuel= target=- holding=- units=-
+place lusk wood=3 farm_units=150 turf=0 capacity=12437500 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=9000000
+pop lusk peasant mide_brega christianity people=600 fuel=hardwood:20232 target=20231356 holding=0 units=20232
+pop lusk clergy mide_brega christianity people=100 fuel=hardwood:3372 target=3371892 holding=0 units=3372
+pop lusk labourer mide_brega christianity people=80 fuel=hardwood:2698 target=2697514 holding=0 units=2698
+place swords wood=0 farm_units=75 turf=0 capacity=540000 prices=hardwood:10000,peat:6000 land=forest:0,bog:0 seedprices=hardwood:10000,peat:6000 seeded=none estimate_milli=0
+pop swords peasant mide_brega christianity people=300 fuel= target=- holding=- units=-
+pop swords clergy mide_brega christianity people=50 fuel= target=- holding=- units=-
+pop swords labourer mide_brega christianity people=40 fuel= target=- holding=- units=-
+place terryglass wood=0 farm_units=75 turf=1 capacity=3213750 prices=hardwood:10000,peat:6000 land=forest:0,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=0
+pop terryglass peasant mumu christianity people=300 fuel=peat:13546 target=9482025 holding=0 units=13546
+pop terryglass clergy mumu christianity people=50 fuel=peat:2258 target=1580337 holding=0 units=2258
+pop terryglass labourer mumu christianity people=40 fuel=peat:1807 target=1264270 holding=0 units=1807
+place birr wood=0 farm_units=75 turf=1 capacity=3213750 prices=hardwood:10000,peat:6000 land=forest:1,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=0
+pop birr peasant mumu christianity people=300 fuel=peat:14222 target=9954921 holding=0 units=14222
+pop birr clergy mumu christianity people=50 fuel=peat:2371 target=1659153 holding=0 units=2371
+pop birr labourer mumu christianity people=40 fuel=peat:1897 target=1327322 holding=0 units=1897
+place seirkieran wood=1 farm_units=75 turf=0 capacity=4290000 prices=hardwood:10000,peat:6000 land=forest:1,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=3000000
+pop seirkieran peasant mumu christianity people=300 fuel=peat:15009 target=10506291 holding=0 units=15009
+pop seirkieran clergy mumu christianity people=50 fuel=peat:2502 target=1751048 holding=0 units=2502
+pop seirkieran labourer mumu christianity people=40 fuel=peat:2002 target=1400838 holding=0 units=2002
+place roscrea wood=1 farm_units=75 turf=1 capacity=6896250 prices=hardwood:10000,peat:6000 land=forest:1,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=3000000
+pop roscrea peasant mumu christianity people=300 fuel=peat:14789 target=10351926 holding=0 units=14789
+pop roscrea clergy mumu christianity people=50 fuel=peat:2465 target=1725321 holding=0 units=2465
+pop roscrea labourer mumu christianity people=40 fuel=peat:1972 target=1380256 holding=0 units=1972
+place lorrha wood=0 farm_units=75 turf=2 capacity=5955000 prices=hardwood:10000,peat:6000 land=forest:0,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=0
+pop lorrha peasant mumu christianity people=300 fuel=peat:13560 target=9491468 holding=0 units=13560
+pop lorrha clergy mumu christianity people=50 fuel=peat:2260 target=1581911 holding=0 units=2260
+pop lorrha labourer mumu christianity people=40 fuel=peat:1808 target=1265529 holding=0 units=1808
+place mungret wood=0 farm_units=75 turf=0 capacity=532500 prices=hardwood:10000,peat:6000 land=forest:0,bog:0 seedprices=hardwood:10000,peat:6000 seeded=none estimate_milli=0
+pop mungret peasant mumu christianity people=300 fuel= target=- holding=- units=-
+pop mungret clergy mumu christianity people=50 fuel= target=- holding=- units=-
+pop mungret labourer mumu christianity people=40 fuel= target=- holding=- units=-
+place ardfert wood=0 farm_units=75 turf=0 capacity=670000 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=0
+pop ardfert peasant mumu christianity people=300 fuel=hardwood:8416 target=8415087 holding=0 units=8416
+pop ardfert clergy mumu christianity people=50 fuel=hardwood:1403 target=1402514 holding=0 units=1403
+pop ardfert labourer mumu christianity people=40 fuel=hardwood:1123 target=1122011 holding=0 units=1123
+place inisfallen wood=0 farm_units=0 turf=0 capacity=67500 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=0
+pop inisfallen clergy mumu christianity people=20 fuel=hardwood:570 target=569611 holding=0 units=570
+pop inisfallen labourer mumu christianity people=20 fuel=hardwood:570 target=569611 holding=0 units=570
+place cloyne wood=2 farm_units=75 turf=0 capacity=7997500 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=6000000
+pop cloyne peasant mumu christianity people=300 fuel=hardwood:8644 target=8643698 holding=0 units=8644
+pop cloyne clergy mumu christianity people=50 fuel=hardwood:1441 target=1440616 holding=0 units=1441
+pop cloyne labourer mumu christianity people=40 fuel=hardwood:1153 target=1152493 holding=0 units=1153
+place ardmore wood=1 farm_units=75 turf=0 capacity=4300000 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=3000000
+pop ardmore peasant mumu christianity people=300 fuel=hardwood:8748 target=8747114 holding=0 units=8748
+pop ardmore clergy mumu christianity people=50 fuel=hardwood:1458 target=1457852 holding=0 units=1458
+pop ardmore labourer mumu christianity people=40 fuel=hardwood:1167 target=1166281 holding=0 units=1167
+place ferns wood=4 farm_units=150 turf=0 capacity=15675000 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=12000000
+pop ferns peasant laigin christianity people=600 fuel=hardwood:19882 target=19881961 holding=0 units=19882
+pop ferns clergy laigin christianity people=100 fuel=hardwood:3314 target=3313660 holding=0 units=3314
+pop ferns labourer laigin christianity people=102 fuel=hardwood:3380 target=3379933 holding=0 units=3380
+pop ferns noble laigin christianity people=40 fuel=hardwood:1326 target=1325464 holding=0 units=1326
+place taghmon wood=1 farm_units=40 turf=0 capacity=4020000 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=3000000
+pop taghmon peasant laigin christianity people=150 fuel=hardwood:4811 target=4810318 holding=0 units=4811
+pop taghmon clergy laigin christianity people=20 fuel=hardwood:642 target=641375 holding=0 units=642
+pop taghmon labourer laigin christianity people=20 fuel=hardwood:642 target=641375 holding=0 units=642
+place aghaboe wood=2 farm_units=75 turf=0 capacity=7837500 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=6000000
+pop aghaboe peasant mumu christianity people=300 fuel=hardwood:10794 target=10793254 holding=0 units=10794
+pop aghaboe clergy mumu christianity people=50 fuel=hardwood:1799 target=1798875 holding=0 units=1799
+pop aghaboe labourer mumu christianity people=40 fuel=hardwood:1440 target=1439100 holding=0 units=1440
+place old_leighlin wood=1 farm_units=75 turf=1 capacity=6828750 prices=hardwood:10000,peat:6000 land=forest:1,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=3000000
+pop old_leighlin peasant laigin christianity people=300 fuel=peat:14931 target=10451338 holding=0 units=14931
+pop old_leighlin clergy laigin christianity people=50 fuel=peat:2489 target=1741889 holding=0 units=2489
+pop old_leighlin labourer laigin christianity people=40 fuel=peat:1991 target=1393511 holding=0 units=1991
+place clonenagh wood=2 farm_units=75 turf=0 capacity=7972500 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=6000000
+pop clonenagh peasant laigin christianity people=300 fuel=hardwood:10953 target=10952664 holding=0 units=10953
+pop clonenagh clergy laigin christianity people=50 fuel=hardwood:1826 target=1825444 holding=0 units=1826
+pop clonenagh labourer laigin christianity people=40 fuel=hardwood:1461 target=1460355 holding=0 units=1461
+place slane wood=1 farm_units=75 turf=1 capacity=6828750 prices=hardwood:10000,peat:6000 land=forest:1,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=3000000
+pop slane peasant mide_brega christianity people=300 fuel=peat:15326 target=10727670 holding=0 units=15326
+pop slane clergy mide_brega christianity people=50 fuel=peat:2555 target=1787945 holding=0 units=2555
+pop slane labourer mide_brega christianity people=40 fuel=peat:2044 target=1430356 holding=0 units=2044
+place duleek wood=2 farm_units=75 turf=0 capacity=7770000 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=6000000
+pop duleek peasant mide_brega christianity people=300 fuel=hardwood:10171 target=10170549 holding=0 units=10171
+pop duleek clergy mide_brega christianity people=50 fuel=hardwood:1696 target=1695091 holding=0 units=1696
+pop duleek labourer mide_brega christianity people=40 fuel=hardwood:1357 target=1356073 holding=0 units=1357
+place trim wood=0 farm_units=75 turf=0 capacity=405000 prices=hardwood:10000,peat:6000 land=forest:0,bog:0 seedprices=hardwood:10000,peat:6000 seeded=none estimate_milli=0
+pop trim peasant mide_brega christianity people=300 fuel= target=- holding=- units=-
+pop trim clergy mide_brega christianity people=50 fuel= target=- holding=- units=-
+pop trim labourer mide_brega christianity people=40 fuel= target=- holding=- units=-
+place louth wood=0 farm_units=75 turf=0 capacity=405000 prices=hardwood:10000,peat:6000 land=forest:0,bog:0 seedprices=hardwood:10000,peat:6000 seeded=none estimate_milli=0
+pop louth peasant airgialla christianity people=300 fuel= target=- holding=- units=-
+pop louth clergy airgialla christianity people=50 fuel= target=- holding=- units=-
+pop louth labourer airgialla christianity people=40 fuel= target=- holding=- units=-
+place dromiskin wood=0 farm_units=40 turf=0 capacity=307500 prices=hardwood:10000,peat:6000 land=forest:0,bog:0 seedprices=hardwood:10000,peat:6000 seeded=none estimate_milli=0
+pop dromiskin peasant cruthin christianity people=150 fuel= target=- holding=- units=-
+pop dromiskin clergy cruthin christianity people=20 fuel= target=- holding=- units=-
+pop dromiskin labourer cruthin christianity people=20 fuel= target=- holding=- units=-
+place dunleer wood=1 farm_units=75 turf=0 capacity=4155000 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=3000000
+pop dunleer peasant mide_brega christianity people=300 fuel=hardwood:10257 target=10256531 holding=0 units=10257
+pop dunleer clergy mide_brega christianity people=50 fuel=hardwood:1710 target=1709421 holding=0 units=1710
+pop dunleer labourer mide_brega christianity people=40 fuel=hardwood:1368 target=1367537 holding=0 units=1368
+place fore wood=2 farm_units=75 turf=0 capacity=7837500 prices=hardwood:10000,peat:6000 land=forest:1,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=6000000
+pop fore peasant mide_brega christianity people=300 fuel=peat:15764 target=11034512 holding=0 units=15764
+pop fore clergy mide_brega christianity people=50 fuel=peat:2628 target=1839085 holding=0 units=2628
+pop fore labourer mide_brega christianity people=40 fuel=peat:2102 target=1471268 holding=0 units=2102
+place clones wood=2 farm_units=75 turf=0 capacity=7837500 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=6000000
+pop clones peasant airgialla christianity people=300 fuel=hardwood:10855 target=10854534 holding=0 units=10855
+pop clones clergy airgialla christianity people=50 fuel=hardwood:1810 target=1809089 holding=0 units=1810
+pop clones labourer airgialla christianity people=40 fuel=hardwood:1448 target=1447271 holding=0 units=1448
+place devenish wood=2 farm_units=75 turf=0 capacity=7770000 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=6000000
+pop devenish peasant airgialla christianity people=300 fuel=hardwood:10338 target=10337462 holding=0 units=10338
+pop devenish clergy airgialla christianity people=50 fuel=hardwood:1723 target=1722910 holding=0 units=1723
+pop devenish labourer airgialla christianity people=40 fuel=hardwood:1379 target=1378328 holding=0 units=1379
+place ardstraw wood=1 farm_units=40 turf=0 capacity=3952500 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=3000000
+pop ardstraw peasant airgialla christianity people=150 fuel=hardwood:5353 target=5352328 holding=0 units=5353
+pop ardstraw clergy airgialla christianity people=20 fuel=hardwood:714 target=713643 holding=0 units=714
+pop ardstraw labourer airgialla christianity people=20 fuel=hardwood:714 target=713643 holding=0 units=714
+place raphoe wood=1 farm_units=40 turf=0 capacity=4020000 prices=hardwood:10000,peat:6000 land=forest:1,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=3000000
+pop raphoe peasant northern_ui_neill christianity people=150 fuel=peat:7579 target=5304621 holding=0 units=7579
+pop raphoe clergy northern_ui_neill christianity people=20 fuel=peat:1011 target=707282 holding=0 units=1011
+pop raphoe labourer northern_ui_neill christianity people=26 fuel=peat:1314 target=919467 holding=0 units=1314
+pop raphoe noble northern_ui_neill christianity people=20 fuel=peat:1011 target=707282 holding=0 units=1011
+place fahan wood=1 farm_units=75 turf=1 capacity=6971250 prices=hardwood:10000,peat:6000 land=forest:1,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=3000000
+pop fahan peasant northern_ui_neill christianity people=300 fuel=peat:14484 target=10138586 holding=0 units=14484
+pop fahan clergy northern_ui_neill christianity people=50 fuel=peat:2414 target=1689764 holding=0 units=2414
+pop fahan labourer northern_ui_neill christianity people=40 fuel=peat:1932 target=1351811 holding=0 units=1932
+place carndonagh wood=1 farm_units=40 turf=0 capacity=3952500 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=3000000
+pop carndonagh peasant northern_ui_neill christianity people=150 fuel=hardwood:5313 target=5312491 holding=0 units=5313
+pop carndonagh clergy northern_ui_neill christianity people=20 fuel=hardwood:709 target=708332 holding=0 units=709
+pop carndonagh labourer northern_ui_neill christianity people=20 fuel=hardwood:709 target=708332 holding=0 units=709
+place drumcliff wood=2 farm_units=75 turf=0 capacity=7980000 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=6000000
+pop drumcliff peasant northern_ui_neill christianity people=300 fuel=hardwood:9447 target=9446522 holding=0 units=9447
+pop drumcliff clergy northern_ui_neill christianity people=50 fuel=hardwood:1575 target=1574420 holding=0 units=1575
+pop drumcliff labourer northern_ui_neill christianity people=40 fuel=hardwood:1260 target=1259536 holding=0 units=1260
+place cong wood=0 farm_units=40 turf=0 capacity=270000 prices=hardwood:10000,peat:6000 land=forest:0,bog:0 seedprices=hardwood:10000,peat:6000 seeded=none estimate_milli=0
+pop cong peasant connachta christianity people=128 fuel= target=- holding=- units=-
+pop cong peasant connachta irish_paganism people=22 fuel= target=- holding=- units=-
+pop cong clergy connachta christianity people=20 fuel= target=- holding=- units=-
+pop cong labourer connachta christianity people=20 fuel= target=- holding=- units=-
+place mayo wood=1 farm_units=75 turf=0 capacity=4290000 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=3000000
+pop mayo peasant connachta christianity people=300 fuel=hardwood:9725 target=9724059 holding=0 units=9725
+pop mayo clergy northumbrian christianity people=50 fuel=hardwood:1621 target=1620676 holding=0 units=1621
+pop mayo labourer connachta christianity people=40 fuel=hardwood:1297 target=1296541 holding=0 units=1297
+place tuam wood=0 farm_units=40 turf=0 capacity=270000 prices=hardwood:10000,peat:6000 land=forest:0,bog:0 seedprices=hardwood:10000,peat:6000 seeded=none estimate_milli=0
+pop tuam peasant connachta christianity people=150 fuel= target=- holding=- units=-
+pop tuam clergy connachta christianity people=20 fuel= target=- holding=- units=-
+pop tuam labourer connachta christianity people=20 fuel= target=- holding=- units=-
+place annaghdown wood=0 farm_units=40 turf=0 capacity=270000 prices=hardwood:10000,peat:6000 land=forest:0,bog:0 seedprices=hardwood:10000,peat:6000 seeded=none estimate_milli=0
+pop annaghdown peasant connachta christianity people=150 fuel= target=- holding=- units=-
+pop annaghdown clergy connachta christianity people=20 fuel= target=- holding=- units=-
+pop annaghdown labourer connachta christianity people=20 fuel= target=- holding=- units=-
+place kilmacduagh wood=0 farm_units=40 turf=0 capacity=337500 prices=hardwood:10000,peat:6000 land=forest:0,bog:0 seedprices=hardwood:10000,peat:6000 seeded=none estimate_milli=0
+pop kilmacduagh peasant connachta christianity people=150 fuel= target=- holding=- units=-
+pop kilmacduagh clergy connachta christianity people=20 fuel= target=- holding=- units=-
+pop kilmacduagh labourer connachta christianity people=20 fuel= target=- holding=- units=-
+place killeany wood=1 farm_units=75 turf=0 capacity=4265000 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=3000000
+pop killeany peasant connachta christianity people=300 fuel=hardwood:8633 target=8632367 holding=0 units=8633
+pop killeany clergy connachta christianity people=50 fuel=hardwood:1439 target=1438727 holding=0 units=1439
+pop killeany labourer connachta christianity people=40 fuel=hardwood:1151 target=1150982 holding=0 units=1151
+place inishbofin wood=0 farm_units=40 turf=0 capacity=307500 prices=hardwood:10000,peat:6000 land=forest:0,bog:0 seedprices=hardwood:10000,peat:6000 seeded=none estimate_milli=0
+pop inishbofin peasant connachta christianity people=150 fuel= target=- holding=- units=-
+pop inishbofin clergy connachta christianity people=20 fuel= target=- holding=- units=-
+pop inishbofin labourer connachta christianity people=20 fuel= target=- holding=- units=-
+place tory wood=0 farm_units=40 turf=0 capacity=275000 prices=hardwood:10000,peat:6000 land=forest:0,bog:0 seedprices=hardwood:10000,peat:6000 seeded=none estimate_milli=0
+pop tory peasant northern_ui_neill christianity people=135 fuel= target=- holding=- units=-
+pop tory peasant northern_ui_neill irish_paganism people=15 fuel= target=- holding=- units=-
+pop tory clergy northern_ui_neill christianity people=20 fuel= target=- holding=- units=-
+pop tory labourer northern_ui_neill christianity people=20 fuel= target=- holding=- units=-
+place roscommon wood=0 farm_units=75 turf=1 capacity=3348750 prices=hardwood:10000,peat:6000 land=forest:1,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=0
+pop roscommon peasant connachta christianity people=300 fuel=peat:14336 target=10034588 holding=0 units=14336
+pop roscommon clergy connachta christianity people=50 fuel=peat:2390 target=1672431 holding=0 units=2390
+pop roscommon labourer connachta christianity people=40 fuel=peat:1912 target=1337945 holding=0 units=1912
+place elphin wood=0 farm_units=40 turf=1 capacity=3078750 prices=hardwood:10000,peat:6000 land=forest:0,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=0
+pop elphin peasant connachta christianity people=150 fuel=peat:7485 target=5239178 holding=0 units=7485
+pop elphin clergy connachta christianity people=20 fuel=peat:998 target=698557 holding=0 units=998
+pop elphin labourer connachta christianity people=20 fuel=peat:998 target=698557 holding=0 units=998
+place ardagh wood=1 farm_units=75 turf=1 capacity=7031250 prices=hardwood:10000,peat:6000 land=forest:1,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=3000000
+pop ardagh peasant mide_brega christianity people=300 fuel=peat:15757 target=11029532 holding=0 units=15757
+pop ardagh clergy mide_brega christianity people=50 fuel=peat:2627 target=1838255 holding=0 units=2627
+pop ardagh labourer mide_brega christianity people=40 fuel=peat:2101 target=1470604 holding=0 units=2101
+place scattery wood=0 farm_units=75 turf=0 capacity=670000 prices=hardwood:10000,peat:6000 land=forest:0,bog:0 seedprices=hardwood:10000,peat:6000 seeded=none estimate_milli=0
+pop scattery peasant mumu christianity people=300 fuel= target=- holding=- units=-
+pop scattery clergy mumu christianity people=50 fuel= target=- holding=- units=-
+pop scattery labourer mumu christianity people=40 fuel= target=- holding=- units=-
+place nendrum wood=0 farm_units=75 turf=0 capacity=670000 prices=hardwood:10000,peat:6000 land=forest:0,bog:0 seedprices=hardwood:10000,peat:6000 seeded=none estimate_milli=0
+pop nendrum peasant ulaid christianity people=300 fuel= target=- holding=- units=-
+pop nendrum clergy ulaid christianity people=50 fuel= target=- holding=- units=-
+pop nendrum labourer ulaid christianity people=40 fuel= target=- holding=- units=-
+place connor wood=0 farm_units=75 turf=0 capacity=405000 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=0
+pop connor peasant cruthin christianity people=300 fuel=hardwood:10891 target=10890919 holding=0 units=10891
+pop connor clergy cruthin christianity people=50 fuel=hardwood:1816 target=1815153 holding=0 units=1816
+pop connor labourer cruthin christianity people=40 fuel=hardwood:1453 target=1452122 holding=0 units=1453
+place antrim wood=1 farm_units=40 turf=0 capacity=3952500 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=3000000
+pop antrim peasant cruthin christianity people=150 fuel=hardwood:5369 target=5368559 holding=0 units=5369
+pop antrim clergy cruthin christianity people=20 fuel=hardwood:716 target=715807 holding=0 units=716
+pop antrim labourer cruthin christianity people=20 fuel=hardwood:716 target=715807 holding=0 units=716
+place saul wood=0 farm_units=40 turf=0 capacity=270000 prices=hardwood:10000,peat:6000 land=forest:0,bog:0 seedprices=hardwood:10000,peat:6000 seeded=none estimate_milli=0
+pop saul peasant ulaid christianity people=150 fuel= target=- holding=- units=-
+pop saul clergy ulaid christianity people=20 fuel= target=- holding=- units=-
+pop saul labourer ulaid christianity people=20 fuel= target=- holding=- units=-
+place dromore wood=1 farm_units=40 turf=0 capacity=3952500 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=3000000
+pop dromore peasant cruthin christianity people=150 fuel=hardwood:5585 target=5584290 holding=0 units=5585
+pop dromore clergy cruthin christianity people=20 fuel=hardwood:745 target=744572 holding=0 units=745
+pop dromore labourer cruthin christianity people=20 fuel=hardwood:745 target=744572 holding=0 units=745
+place clondalkin wood=0 farm_units=75 turf=0 capacity=405000 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=0
+pop clondalkin peasant laigin christianity people=300 fuel=hardwood:10301 target=10300995 holding=0 units=10301
+pop clondalkin clergy laigin christianity people=50 fuel=hardwood:1717 target=1716832 holding=0 units=1717
+pop clondalkin labourer laigin christianity people=40 fuel=hardwood:1374 target=1373466 holding=0 units=1374
+place rahan wood=0 farm_units=75 turf=1 capacity=3348750 prices=hardwood:10000,peat:6000 land=forest:0,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=0
+pop rahan peasant mide_brega christianity people=300 fuel=peat:15107 target=10574639 holding=0 units=15107
+pop rahan clergy mide_brega christianity people=50 fuel=peat:2518 target=1762439 holding=0 units=2518
+pop rahan labourer mide_brega christianity people=40 fuel=peat:2015 target=1409951 holding=0 units=2015
+place killeigh wood=0 farm_units=75 turf=1 capacity=3348750 prices=hardwood:10000,peat:6000 land=forest:0,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=0
+pop killeigh peasant laigin christianity people=300 fuel=peat:15646 target=10951747 holding=0 units=15646
+pop killeigh clergy laigin christianity people=50 fuel=peat:2608 target=1825291 holding=0 units=2608
+pop killeigh labourer laigin christianity people=40 fuel=peat:2087 target=1460232 holding=0 units=2087
+place lemanaghan wood=0 farm_units=40 turf=1 capacity=3011250 prices=hardwood:10000,peat:6000 land=forest:0,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=0
+pop lemanaghan peasant mide_brega christianity people=150 fuel=peat:7418 target=5192112 holding=0 units=7418
+pop lemanaghan clergy mide_brega christianity people=20 fuel=peat:989 target=692281 holding=0 units=989
+pop lemanaghan labourer mide_brega christianity people=20 fuel=peat:989 target=692281 holding=0 units=989
+place killala wood=0 farm_units=40 turf=0 capacity=342500 prices=hardwood:10000,peat:6000 land=forest:0,bog:0 seedprices=hardwood:10000,peat:6000 seeded=none estimate_milli=0
+pop killala peasant connachta christianity people=128 fuel= target=- holding=- units=-
+pop killala peasant connachta irish_paganism people=22 fuel= target=- holding=- units=-
+pop killala clergy connachta christianity people=20 fuel= target=- holding=- units=-
+pop killala labourer connachta christianity people=20 fuel= target=- holding=- units=-
+place ross_carbery wood=1 farm_units=40 turf=0 capacity=3990000 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=3000000
+pop ross_carbery peasant mumu christianity people=150 fuel=hardwood:4165 target=4164555 holding=0 units=4165
+pop ross_carbery clergy mumu christianity people=20 fuel=hardwood:556 target=555274 holding=0 units=556
+pop ross_carbery labourer mumu christianity people=20 fuel=hardwood:556 target=555274 holding=0 units=556
+place ahenny wood=1 farm_units=40 turf=0 capacity=3952500 prices=hardwood:10000,peat:6000 land=forest:1,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=3000000
+pop ahenny peasant mumu christianity people=150 fuel=peat:7218 target=5051985 holding=0 units=7218
+pop ahenny clergy mumu christianity people=20 fuel=peat:963 target=673598 holding=0 units=963
+pop ahenny labourer mumu christianity people=20 fuel=peat:963 target=673598 holding=0 units=963
+place st_mullins wood=1 farm_units=40 turf=0 capacity=3952500 prices=hardwood:10000,peat:6000 land=forest:1,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=3000000
+pop st_mullins peasant laigin christianity people=150 fuel=peat:6746 target=4721894 holding=0 units=6746
+pop st_mullins clergy laigin christianity people=20 fuel=peat:900 target=629585 holding=0 units=900
+pop st_mullins labourer laigin christianity people=20 fuel=peat:900 target=629585 holding=0 units=900
+place tara wood=0 farm_units=250 turf=0 capacity=1147500 prices=hardwood:10000,peat:6000 land=forest:0,bog:0 seedprices=hardwood:10000,peat:6000 seeded=none estimate_milli=0
+pop tara peasant mide_brega christianity people=1000 fuel= target=- holding=- units=-
+place cashel wood=1 farm_units=250 turf=3 capacity=13256250 prices=hardwood:10000,peat:6000 land=forest:1,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=3000000
+pop cashel peasant mumu christianity people=1000 fuel=peat:47868 target=33507192 holding=0 units=47868
+pop cashel noble mumu christianity people=80 fuel=peat:3830 target=2680575 holding=0 units=3830
+pop cashel labourer mumu christianity people=52 fuel=peat:2490 target=1742374 holding=0 units=2490
+place rathcroghan wood=0 farm_units=250 turf=3 capacity=10113750 prices=hardwood:10000,peat:6000 land=forest:0,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=0
+pop rathcroghan peasant connachta christianity people=1000 fuel=peat:51183 target=35827518 holding=0 units=51183
+pop rathcroghan noble connachta christianity people=80 fuel=peat:4095 target=2866201 holding=0 units=4095
+pop rathcroghan labourer connachta christianity people=37 fuel=peat:1894 target=1325618 holding=0 units=1894
+place ailech wood=3 farm_units=250 turf=3 capacity=20913750 prices=hardwood:10000,peat:6000 land=forest:1,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=9000000
+pop ailech peasant northern_ui_neill christianity people=1000 fuel=peat:56363 target=39453437 holding=0 units=56363
+pop ailech noble northern_ui_neill christianity people=80 fuel=peat:4509 target=3156274 holding=0 units=4509
+pop ailech labourer northern_ui_neill christianity people=57 fuel=peat:3213 target=2248845 holding=0 units=3213
+place naas wood=0 farm_units=40 turf=1 capacity=3011250 prices=hardwood:10000,peat:6000 land=forest:0,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=0
+pop naas peasant laigin christianity people=150 fuel=peat:7610 target=5326465 holding=0 units=7610
+pop naas noble laigin christianity people=40 fuel=peat:2030 target=1420390 holding=0 units=2030
+pop naas labourer laigin christianity people=22 fuel=peat:1117 target=781214 holding=0 units=1117
+place downpatrick wood=0 farm_units=75 turf=0 capacity=472500 prices=hardwood:10000,peat:6000 land=forest:0,bog:0 seedprices=hardwood:10000,peat:6000 seeded=none estimate_milli=0
+pop downpatrick peasant ulaid christianity people=300 fuel= target=- holding=- units=-
+pop downpatrick clergy ulaid christianity people=50 fuel= target=- holding=- units=-
+pop downpatrick labourer ulaid christianity people=62 fuel= target=- holding=- units=-
+pop downpatrick noble ulaid christianity people=40 fuel= target=- holding=- units=-
+place clogher wood=2 farm_units=150 turf=1 capacity=10916250 prices=hardwood:10000,peat:6000 land=forest:1,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=6000000
+pop clogher peasant airgialla christianity people=600 fuel=peat:32176 target=22522600 holding=0 units=32176
+pop clogher clergy airgialla christianity people=10 fuel=peat:537 target=375376 holding=0 units=537
+pop clogher labourer airgialla christianity people=32 fuel=peat:1717 target=1201205 holding=0 units=1717
+pop clogher noble airgialla christianity people=40 fuel=peat:2146 target=1501506 holding=0 units=2146
+place uisneach wood=0 farm_units=150 turf=2 capacity=6630000 prices=hardwood:10000,peat:6000 land=forest:1,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=0
+pop uisneach peasant mide_brega christianity people=600 fuel=peat:33167 target=23216570 holding=0 units=33167
+pop uisneach noble mide_brega christianity people=40 fuel=peat:2212 target=1547771 holding=0 units=2212
+pop uisneach labourer mide_brega christianity people=22 fuel=peat:1217 target=851274 holding=0 units=1217
+place knowth wood=1 farm_units=40 turf=0 capacity=3952500 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=3000000
+pop knowth peasant mide_brega christianity people=150 fuel=hardwood:5225 target=5224793 holding=0 units=5225
+pop knowth noble mide_brega christianity people=40 fuel=hardwood:1394 target=1393278 holding=0 units=1394
+pop knowth labourer mide_brega christianity people=22 fuel=hardwood:767 target=766302 holding=0 units=767
+place lyons_hill wood=1 farm_units=150 turf=2 capacity=9975000 prices=hardwood:10000,peat:6000 land=forest:1,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=3000000
+pop lyons_hill peasant laigin christianity people=600 fuel=peat:30300 target=21209536 holding=0 units=30300
+pop lyons_hill noble laigin christianity people=40 fuel=peat:2020 target=1413969 holding=0 units=2020
+pop lyons_hill labourer laigin christianity people=22 fuel=peat:1111 target=777683 holding=0 units=1111
+place rathangan wood=1 farm_units=40 turf=0 capacity=4020000 prices=hardwood:10000,peat:6000 land=forest:1,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=3000000
+pop rathangan peasant laigin christianity people=150 fuel=peat:7669 target=5367856 holding=0 units=7669
+pop rathangan noble laigin christianity people=40 fuel=peat:2045 target=1431428 holding=0 units=2045
+pop rathangan labourer laigin christianity people=22 fuel=peat:1125 target=787285 holding=0 units=1125
+place knockainey wood=0 farm_units=150 turf=0 capacity=742500 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=0
+pop knockainey peasant mumu christianity people=600 fuel=hardwood:19505 target=19504189 holding=0 units=19505
+pop knockainey noble mumu christianity people=40 fuel=hardwood:1301 target=1300279 holding=0 units=1301
+pop knockainey labourer mumu christianity people=21 fuel=hardwood:683 target=682646 holding=0 units=683
+place bruree wood=0 farm_units=40 turf=0 capacity=270000 prices=hardwood:10000,peat:6000 land=forest:0,bog:0 seedprices=hardwood:10000,peat:6000 seeded=none estimate_milli=0
+pop bruree peasant mumu christianity people=150 fuel= target=- holding=- units=-
+pop bruree noble mumu christianity people=40 fuel= target=- holding=- units=-
+pop bruree labourer mumu christianity people=22 fuel= target=- holding=- units=-
+place rathmore wood=1 farm_units=40 turf=0 capacity=3952500 prices=hardwood:10000,peat:6000 land=forest:1,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=3000000
+pop rathmore peasant cruthin christianity people=150 fuel=peat:7840 target=5487821 holding=0 units=7840
+pop rathmore noble cruthin christianity people=40 fuel=peat:2091 target=1463419 holding=0 units=2091
+pop rathmore labourer cruthin christianity people=21 fuel=peat:1098 target=768295 holding=0 units=1098
+place dunseverick wood=1 farm_units=20 turf=0 capacity=3902500 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=3000000
+pop dunseverick peasant ulaid christianity people=80 fuel=hardwood:2828 target=2827464 holding=0 units=2828
+pop dunseverick noble dal_riatan christianity people=20 fuel=hardwood:707 target=706866 holding=0 units=707
+pop dunseverick labourer ulaid christianity people=6 fuel=hardwood:213 target=212059 holding=0 units=213
+place carraig_aille wood=1 farm_units=150 turf=0 capacity=4492500 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=3000000
+pop carraig_aille peasant mumu christianity people=600 fuel=hardwood:18954 target=18953395 holding=0 units=18954
+pop carraig_aille noble mumu christianity people=20 fuel=hardwood:632 target=631779 holding=0 units=632
+pop carraig_aille labourer mumu christianity people=6 fuel=hardwood:190 target=189533 holding=0 units=190
+place lagore wood=0 farm_units=30 turf=0 capacity=270000 prices=hardwood:10000,peat:6000 land=forest:0,bog:0 seedprices=hardwood:10000,peat:6000 seeded=none estimate_milli=0
+pop lagore peasant mide_brega christianity people=120 fuel= target=- holding=- units=-
+pop lagore noble mide_brega christianity people=40 fuel= target=- holding=- units=-
+pop lagore labourer mide_brega christianity people=21 fuel= target=- holding=- units=-
+place moynagh wood=1 farm_units=15 turf=0 capacity=3885000 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=3000000
+pop moynagh peasant mide_brega christianity people=60 fuel=hardwood:2155 target=2154150 holding=0 units=2155
+pop moynagh noble mide_brega christianity people=20 fuel=hardwood:719 target=718050 holding=0 units=719
+pop moynagh labourer mide_brega christianity people=6 fuel=hardwood:216 target=215415 holding=0 units=216
+place croaghan_hill wood=1 farm_units=75 turf=0 capacity=4087500 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=3000000
+pop croaghan_hill peasant northern_ui_neill christianity people=300 fuel=hardwood:11325 target=11324785 holding=0 units=11325
+place gowran wood=1 farm_units=40 turf=0 capacity=4020000 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=3000000
+pop gowran peasant mumu christianity people=150 fuel=hardwood:4945 target=4944636 holding=0 units=4945
+pop gowran noble mumu christianity people=40 fuel=hardwood:1319 target=1318569 holding=0 units=1319
+pop gowran labourer mumu christianity people=22 fuel=hardwood:726 target=725213 holding=0 units=726
+place mullaghmast wood=1 farm_units=40 turf=0 capacity=4020000 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=3000000
+pop mullaghmast peasant laigin christianity people=150 fuel=hardwood:5629 target=5628157 holding=0 units=5629
+pop mullaghmast noble laigin christianity people=40 fuel=hardwood:1501 target=1500841 holding=0 units=1501
+pop mullaghmast labourer laigin christianity people=22 fuel=hardwood:826 target=825463 holding=0 units=826
+place locha_lein wood=1 farm_units=40 turf=0 capacity=3952500 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=3000000
+pop locha_lein peasant mumu christianity people=150 fuel=hardwood:4272 target=4271634 holding=0 units=4272
+pop locha_lein noble mumu christianity people=40 fuel=hardwood:1140 target=1139102 holding=0 units=1140
+pop locha_lein labourer mumu christianity people=22 fuel=hardwood:627 target=626506 holding=0 units=627
+place ui_maine_seat wood=0 farm_units=40 turf=1 capacity=3011250 prices=hardwood:10000,peat:6000 land=forest:0,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=0
+pop ui_maine_seat peasant connachta christianity people=150 fuel=peat:7147 target=5002665 holding=0 units=7147
+pop ui_maine_seat noble connachta christianity people=40 fuel=peat:1906 target=1334044 holding=0 units=1906
+pop ui_maine_seat labourer connachta christianity people=22 fuel=peat:1049 target=733724 holding=0 units=1049
+place tailtiu wood=0 farm_units=150 turf=0 capacity=675000 prices=hardwood:10000,peat:6000 land=forest:0,bog:0 seedprices=hardwood:10000,peat:6000 seeded=none estimate_milli=0
+pop tailtiu peasant mide_brega christianity people=600 fuel= target=- holding=- units=-
+place tir_amalgaid wood=0 farm_units=40 turf=0 capacity=337500 prices=hardwood:10000,peat:6000 land=forest:0,bog:0 seedprices=hardwood:10000,peat:6000 seeded=none estimate_milli=0
+pop tir_amalgaid peasant connachta christianity people=150 fuel= target=- holding=- units=-
+pop tir_amalgaid noble connachta christianity people=40 fuel= target=- holding=- units=-
+pop tir_amalgaid labourer connachta christianity people=21 fuel= target=- holding=- units=-
+place corco_modruad wood=1 farm_units=20 turf=0 capacity=3885000 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=3000000
+pop corco_modruad peasant connachta christianity people=80 fuel=hardwood:2385 target=2384283 holding=0 units=2385
+pop corco_modruad noble connachta christianity people=20 fuel=hardwood:597 target=596070 holding=0 units=597
+pop corco_modruad labourer connachta christianity people=6 fuel=hardwood:179 target=178821 holding=0 units=179
+place ui_echach_seat wood=1 farm_units=20 turf=0 capacity=3885000 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=3000000
+pop ui_echach_seat peasant cruthin christianity people=80 fuel=hardwood:3114 target=3113528 holding=0 units=3114
+pop ui_echach_seat noble cruthin christianity people=20 fuel=hardwood:779 target=778382 holding=0 units=779
+pop ui_echach_seat labourer cruthin christianity people=6 fuel=hardwood:234 target=233514 holding=0 units=234
+place aidne_seat wood=0 farm_units=20 turf=0 capacity=202500 prices=hardwood:10000,peat:6000 land=forest:0,bog:0 seedprices=hardwood:10000,peat:6000 seeded=none estimate_milli=0
+pop aidne_seat peasant connachta christianity people=80 fuel= target=- holding=- units=-
+pop aidne_seat noble connachta christianity people=20 fuel= target=- holding=- units=-
+pop aidne_seat labourer connachta christianity people=6 fuel= target=- holding=- units=-
+place inchbofin wood=0 farm_units=40 turf=1 capacity=3011250 prices=hardwood:10000,peat:6000 land=forest:0,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=0
+pop inchbofin peasant mide_brega christianity people=150 fuel=peat:7206 target=5043618 holding=0 units=7206
+pop inchbofin clergy mide_brega christianity people=20 fuel=peat:961 target=672482 holding=0 units=961
+pop inchbofin labourer mide_brega christianity people=20 fuel=peat:961 target=672482 holding=0 units=961
+place inchcleraun wood=0 farm_units=75 turf=1 capacity=3213750 prices=hardwood:10000,peat:6000 land=forest:0,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=0
+pop inchcleraun peasant mide_brega christianity people=300 fuel=peat:14378 target=10064346 holding=0 units=14378
+pop inchcleraun clergy mide_brega christianity people=50 fuel=peat:2397 target=1677391 holding=0 units=2397
+pop inchcleraun labourer mide_brega christianity people=40 fuel=peat:1918 target=1341912 holding=0 units=1918
+place rechru wood=0 farm_units=75 turf=0 capacity=417500 prices=hardwood:10000,peat:6000 land=forest:0,bog:0 seedprices=hardwood:10000,peat:6000 seeded=none estimate_milli=0
+pop rechru peasant mide_brega christianity people=300 fuel= target=- holding=- units=-
+pop rechru clergy mide_brega christianity people=50 fuel= target=- holding=- units=-
+pop rechru labourer mide_brega christianity people=40 fuel= target=- holding=- units=-
+place inis_patraic wood=0 farm_units=40 turf=0 capacity=275000 prices=hardwood:10000,peat:6000 land=forest:0,bog:0 seedprices=hardwood:10000,peat:6000 seeded=none estimate_milli=0
+pop inis_patraic peasant mide_brega christianity people=150 fuel= target=- holding=- units=-
+pop inis_patraic clergy mide_brega christianity people=20 fuel= target=- holding=- units=-
+pop inis_patraic labourer mide_brega christianity people=20 fuel= target=- holding=- units=-
+place inishmacsaint wood=1 farm_units=40 turf=0 capacity=3952500 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=3000000
+pop inishmacsaint peasant airgialla christianity people=150 fuel=hardwood:5152 target=5151209 holding=0 units=5152
+pop inishmacsaint clergy airgialla christianity people=20 fuel=hardwood:687 target=686827 holding=0 units=687
+pop inishmacsaint labourer airgialla christianity people=20 fuel=hardwood:687 target=686827 holding=0 units=687
+place inishkeel wood=1 farm_units=40 turf=0 capacity=4057500 prices=hardwood:10000,peat:6000 land=forest:1,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=3000000
+pop inishkeel peasant northern_ui_neill christianity people=150 fuel=peat:6835 target=4784194 holding=0 units=6835
+pop inishkeel clergy northern_ui_neill christianity people=20 fuel=peat:912 target=637892 holding=0 units=912
+pop inishkeel labourer northern_ui_neill christianity people=20 fuel=peat:912 target=637892 holding=0 units=912
+place white_island wood=0 farm_units=40 turf=0 capacity=270000 prices=hardwood:10000,peat:6000 land=forest:0,bog:0 seedprices=hardwood:10000,peat:6000 seeded=none estimate_milli=0
+pop white_island peasant airgialla christianity people=150 fuel= target=- holding=- units=-
+pop white_island clergy airgialla christianity people=20 fuel= target=- holding=- units=-
+pop white_island labourer airgialla christianity people=20 fuel= target=- holding=- units=-
+place hare_island wood=0 farm_units=40 turf=1 capacity=3011250 prices=hardwood:10000,peat:6000 land=forest:0,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=0
+pop hare_island peasant mide_brega christianity people=150 fuel=peat:7204 target=5042260 holding=0 units=7204
+pop hare_island clergy mide_brega christianity people=20 fuel=peat:961 target=672301 holding=0 units=961
+pop hare_island labourer mide_brega christianity people=20 fuel=peat:961 target=672301 holding=0 units=961
+place tethbae_seat wood=0 farm_units=20 turf=0 capacity=202500 prices=hardwood:10000,peat:6000 land=forest:0,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=0
+pop tethbae_seat peasant mide_brega christianity people=80 fuel=peat:4202 target=2941236 holding=0 units=4202
+pop tethbae_seat noble mide_brega christianity people=20 fuel=peat:1051 target=735309 holding=0 units=1051
+pop tethbae_seat labourer mide_brega christianity people=6 fuel=peat:316 target=220592 holding=0 units=316
+place church_island_valentia wood=0 farm_units=0 turf=0 capacity=67500 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=0
+pop church_island_valentia clergy mumu christianity people=5 fuel=hardwood:137 target=136081 holding=0 units=137
+pop church_island_valentia labourer mumu christianity people=5 fuel=hardwood:137 target=136081 holding=0 units=137
+place illaunloughan wood=0 farm_units=0 turf=0 capacity=67500 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=0
+pop illaunloughan clergy mumu christianity people=5 fuel=hardwood:137 target=136043 holding=0 units=137
+pop illaunloughan labourer mumu christianity people=5 fuel=hardwood:137 target=136043 holding=0 units=137
+place inishkea_north wood=0 farm_units=40 turf=0 capacity=307500 prices=hardwood:10000,peat:6000 land=forest:0,bog:0 seedprices=hardwood:10000,peat:6000 seeded=none estimate_milli=0
+pop inishkea_north peasant connachta christianity people=150 fuel= target=- holding=- units=-
+pop inishkea_north clergy connachta christianity people=20 fuel= target=- holding=- units=-
+pop inishkea_north labourer connachta christianity people=20 fuel= target=- holding=- units=-
+place inishglora wood=0 farm_units=0 turf=0 capacity=67500 prices=hardwood:10000,peat:6000 land=forest:0,bog:0 seedprices=hardwood:10000,peat:6000 seeded=none estimate_milli=0
+pop inishglora clergy connachta christianity people=5 fuel= target=- holding=- units=-
+pop inishglora labourer connachta christianity people=5 fuel= target=- holding=- units=-
+place church_island_currane wood=0 farm_units=0 turf=0 capacity=67500 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=0
+pop church_island_currane clergy mumu christianity people=5 fuel=hardwood:135 target=134048 holding=0 units=135
+pop church_island_currane labourer mumu christianity people=5 fuel=hardwood:135 target=134048 holding=0 units=135
+place spike_island wood=0 farm_units=40 turf=0 capacity=290000 prices=hardwood:10000,peat:6000 land=forest:0,bog:0 seedprices=hardwood:10000,peat:6000 seeded=none estimate_milli=0
+pop spike_island peasant mumu christianity people=150 fuel= target=- holding=- units=-
+pop spike_island clergy mumu christianity people=20 fuel= target=- holding=- units=-
+pop spike_island labourer mumu christianity people=20 fuel= target=- holding=- units=-
+place cairpre_seat wood=1 farm_units=20 turf=0 capacity=3885000 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=3000000
+pop cairpre_seat peasant northern_ui_neill christianity people=80 fuel=hardwood:2558 target=2557105 holding=0 units=2558
+pop cairpre_seat noble northern_ui_neill christianity people=20 fuel=hardwood:640 target=639276 holding=0 units=640
+pop cairpre_seat labourer northern_ui_neill christianity people=6 fuel=hardwood:192 target=191782 holding=0 units=192
+place granard wood=0 farm_units=20 turf=0 capacity=135000 prices=hardwood:10000,peat:6000 land=forest:0,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=0
+pop granard peasant mide_brega christianity people=80 fuel=peat:4410 target=3086779 holding=0 units=4410
+pop granard noble mide_brega christianity people=20 fuel=peat:1103 target=771694 holding=0 units=1103
+pop granard labourer mide_brega christianity people=16 fuel=peat:882 target=617355 holding=0 units=882
+place loegaire_seat wood=0 farm_units=20 turf=0 capacity=135000 prices=hardwood:10000,peat:6000 land=forest:0,bog:0 seedprices=hardwood:10000,peat:6000 seeded=none estimate_milli=0
+pop loegaire_seat peasant mide_brega christianity people=80 fuel= target=- holding=- units=-
+pop loegaire_seat noble mide_brega christianity people=20 fuel= target=- holding=- units=-
+pop loegaire_seat labourer mide_brega christianity people=6 fuel= target=- holding=- units=-
+place uliathain_seat wood=1 farm_units=20 turf=0 capacity=3885000 prices=hardwood:10000,peat:6000 land=forest:1,bog:0 seedprices=hardwood:10000,peat:6000 seeded=hardwood estimate_milli=3000000
+pop uliathain_seat peasant mumu christianity people=80 fuel=hardwood:2400 target=2399429 holding=0 units=2400
+pop uliathain_seat noble mumu christianity people=20 fuel=hardwood:600 target=599857 holding=0 units=600
+pop uliathain_seat labourer mumu christianity people=6 fuel=hardwood:180 target=179957 holding=0 units=180
+place ciarraige_seat wood=0 farm_units=20 turf=0 capacity=202500 prices=hardwood:10000,peat:6000 land=forest:0,bog:0 seedprices=hardwood:10000,peat:6000 seeded=none estimate_milli=0
+pop ciarraige_seat peasant mumu christianity people=80 fuel= target=- holding=- units=-
+pop ciarraige_seat noble mumu christianity people=20 fuel= target=- holding=- units=-
+pop ciarraige_seat labourer mumu christianity people=6 fuel= target=- holding=- units=-
+place monaincha wood=0 farm_units=0 turf=0 capacity=67500 prices=hardwood:10000,peat:6000 land=forest:1,bog:1 seedprices=hardwood:10000,peat:6000 seeded=peat estimate_milli=0
+pop monaincha clergy mumu christianity people=5 fuel=peat:251 target=175052 holding=0 units=251
+pop monaincha labourer mumu christianity people=5 fuel=peat:251 target=175052 holding=0 units=251

@@ -4,6 +4,44 @@ use std::collections::BTreeMap;
 
 use crate::{DataError, LandCounts, missing_data};
 
+pub(crate) const MATERIALS: [&str; 5] = [
+    "clay",
+    "fieldstone",
+    "quality_stone",
+    "limestone",
+    "iron_ore",
+];
+
+/// A material layer is a separate budget measured in thousandths of a cell.
+pub(crate) struct MaterialClaims {
+    pub(crate) total: u64,
+    pub(crate) used: u64,
+}
+
+impl MaterialClaims {
+    pub(crate) fn new(total: u64) -> Self {
+        Self { total, used: 0 }
+    }
+
+    pub(crate) fn reserve(&mut self, cells: u64) -> bool {
+        let Some(next) = cells
+            .checked_mul(1000)
+            .and_then(|n| self.used.checked_add(n))
+        else {
+            return false;
+        };
+        if next > self.total {
+            return false;
+        }
+        self.used = next;
+        true
+    }
+
+    pub(crate) fn release(&mut self, cells: u64) {
+        self.used = self.used.saturating_sub(cells.saturating_mul(1000));
+    }
+}
+
 /// All claims on a terrain before the proposed pick.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TerrainClaims {
@@ -112,7 +150,21 @@ impl TerrainClaims {
 
 #[cfg(test)]
 mod tests {
-    use super::TerrainClaims;
+    use super::{MaterialClaims, TerrainClaims};
+
+    #[test]
+    fn material_budgets_are_independent_and_release_exact_thousandths() {
+        let mut claims = MaterialClaims::new(4002);
+        assert!(claims.reserve(2));
+        assert!(claims.reserve(2));
+        assert!(!claims.reserve(2));
+        claims.release(2);
+        assert!(claims.reserve(2));
+        let mut other_layer = MaterialClaims::new(2000);
+        assert!(other_layer.reserve(2));
+        assert!(!other_layer.reserve(1));
+        assert!(!MaterialClaims::new(3999).reserve(4));
+    }
 
     #[test]
     fn claims_hold_in_both_orders_and_preserve_wood() {

@@ -367,7 +367,7 @@ fn hourly_weather_refreshes_an_open_panel_without_a_new_economy_revision() {
         "VIEWS[1].rowan.temperature = {mean=128, month=9, expected=135} callbacks.time({year=768, month=10, day=1, hour=6, speed=1, economy_revision=1, weather={rowan={temperature=100, wind={knots=18, direction='S'}}}}) select_place('rowan', 'Rowan')",
         "callbacks.time({year=768, month=10, day=1, hour=7, speed=1, economy_revision=1, weather={rowan={temperature=110, wind={knots=16, direction='SW'}}}})",
         "callbacks.time({year=768, month=10, day=1, hour=7, speed=1, paused=true, economy_revision=1, weather={rowan={temperature=110, wind={knots=16, direction='SW'}}}})",
-        "callbacks.time({year=768, month=10, day=1, hour=7, speed=1, paused='load', economy_revision=1, world=1, weather={rowan={temperature=90, wind={knots=0, direction=''}}}})",
+        "callbacks.time({year=768, month=10, day=1, hour=7, speed=1, paused='load', economy_revision=1, world=1, weather={rowan={temperature=90, wind={knots=0, direction=''}}}}) assert(window_objects.Rowan.closed, 'location closes on load') select_place('rowan', 'Rowan')",
     ]);
     rig.opened();
     let first = rows(&rig);

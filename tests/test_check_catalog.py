@@ -2330,9 +2330,10 @@ class VulkanOptionalGroups(unittest.TestCase):
             self.assertFalse(set(self.NAMES) & set(check.select(level)), level)
         clippy = by_name["clippy"]
         self.assertEqual(clippy.category, "floor")
-        self.assertIn("--workspace", clippy.commands()[0])
-        self.assertIn("--all-targets", clippy.commands()[0])
-        self.assertIn("--all-features", clippy.commands()[0])
+        self.assertIs(clippy.action, check.check_clippy)
+        self.assertIn("--workspace", check.CLIPPY_COMMAND)
+        self.assertIn("--all-targets", check.CLIPPY_COMMAND)
+        self.assertIn("--all-features", check.CLIPPY_COMMAND)
         self.assertIn("compile check of the Vulkan path", clippy.description)
 
     def test_06_the_map_modes_window_witness_belongs_to_the_native_window_group(self) -> None:
@@ -2350,22 +2351,18 @@ class VulkanOptionalGroups(unittest.TestCase):
         self.assertNotIn("app.native-window", script)
         self.assertNotIn("metal.window-core", script)
 
-    def test_05_the_policy_text_states_the_rule_in_both_files(self) -> None:
-        agents = (REPO / "AGENTS.md").read_text()
-        policy = (REPO / "skills/AGENT-POLICY.md").read_text()
+    def test_05_the_check_reference_states_the_vulkan_policy(self) -> None:
+        checks = " ".join((REPO / "skills/references/checks.md").read_text().split())
         for name in self.NAMES:
-            self.assertIn(name, agents, name)
-        self.assertIn("compile-only", agents)
-        self.assertIn("Linux", agents)
-        self.assertIn("native-metal", policy)
-        self.assertIn("catch-up", policy)
-        self.assertIn("parked until the owner says so", policy)
-        self.assertIn("parked until the owner says so", agents)
-        # The catch-up is not scheduled at a milestone's end: the owner parked it (CK-239 and Linux enablement).
-        self.assertNotIn("one catch-up issue", policy)
-        self.assertIn("not a\n  milestone gate", policy)
-        self.assertIn("not a milestone gate", agents)
-        self.assertIn("compiling", policy)
+            self.assertIn(name, checks, name)
+        self.assertIn("compile-only", checks)
+        self.assertIn("Linux", checks)
+        self.assertIn("native-metal", checks)
+        self.assertIn("catch-up (CK-239)", checks)
+        self.assertIn("parked until the owner says so", checks)
+        self.assertNotIn("one catch-up issue", checks)
+        self.assertIn("Neither is a milestone gate", checks)
+        self.assertIn("compiling", checks)
 
 
 class VulkanAppGroups(unittest.TestCase):
@@ -2605,6 +2602,7 @@ GUARDS: tuple[Guard, ...] = (
             "tools/generate_weather.py",
         ),
     ),
+    Guard("tests/test_map_materials.py", "unittest-map", ("assets/map/ireland/",)),
     Guard(
         "tests/test_map_backdrop.py",
         "unittest-map",
@@ -2627,7 +2625,8 @@ GUARDS: tuple[Guard, ...] = (
         "rust.app",
         ("assets/map/backdrop/", "assets/game/weather.toml"),
     ),
-    Guard("crates/sim/src/travel.rs", "sim.core", ("assets/game/travel.toml",)),
+    Guard("crates/sim/src/travel/tests/arithmetic.rs", "sim.core", ("assets/game/travel.toml",)),
+    Guard("crates/sim/src/travel/tests/graph.rs", "sim.core", ("assets/game/travel.toml",)),
     Guard(
         "crates/sim/src/tide.rs",
         "sim.core",
@@ -2803,6 +2802,23 @@ GUARDS: tuple[Guard, ...] = (
         "rust.app",
         ("assets/scenarios/ireland-768/", "assets/game/economy.toml"),
     ),
+    # CK-464: the status panel uses a shipped opening; the culture profile test loads shipped rules.
+    Guard(
+        "apps/codekarl/src/ui_link/location_tests/character_pop.rs",
+        "rust.app",
+        ("assets/scenarios/ireland-768/", "assets/game/economy.toml"),
+    ),
+    # CK-476: the contracts display tests load the shipped opening and rules alongside real-view checks.
+    Guard(
+        "apps/codekarl/src/ui_link/location_tests/contracts.rs",
+        "rust.app",
+        ("assets/scenarios/ireland-768/", "assets/game/economy.toml"),
+    ),
+    Guard(
+        "apps/codekarl/src/ui_link/location_tests/culture_window.rs",
+        "rust.app",
+        ("assets/game/economy.toml",),
+    ),
     Guard(
         "apps/codekarl/src/ui_link/location_tests/panel_layout_refresh.rs",
         "rust.app",
@@ -2883,6 +2899,31 @@ GUARDS: tuple[Guard, ...] = (
             "assets/scenarios/ireland-768/",
         ),
     ),
+    # CK-588: shared shipped-economy test fixtures load the ordinary scenario and rules.
+    Guard(
+        "apps/codekarl/src/testing.rs",
+        "rust.app",
+        (
+            "assets/game/",
+            "assets/map/ireland/",
+            "assets/scenarios/ireland-768/",
+        ),
+    ),
+    # CK-587: Stage A uses the shipped economy, weather, characters and map.
+    Guard(
+        "apps/codekarl/src/game/tests/opening_stocks.rs",
+        "rust.app",
+        (
+            "assets/game/",
+            "assets/map/ireland/",
+            "assets/scenarios/ireland-768/",
+        ),
+    ),
+    Guard(
+        "apps/codekarl/src/game/tests/ore_claims.rs",
+        "rust.app",
+        ("assets/game/economy.toml", "assets/scenarios/ireland-768/"),
+    ),
     # CK-375: the character view's tests load the shipped rules and house names and read a new game of the shipped 768 scenario.
     Guard(
         "apps/codekarl/src/game/tests/character_view.rs",
@@ -2895,7 +2936,32 @@ GUARDS: tuple[Guard, ...] = (
     ),
     # CK-370: the start's tests add an event of their own to the shipped character events.
     Guard(
-        "crates/characters/tests/start.rs",
+        "crates/characters/tests/start/main.rs",
+        "economy.core",
+        ("assets/game/events/character-events.toml",),
+    ),
+    Guard(
+        "crates/characters/tests/start/figures_ancestry.rs",
+        "economy.core",
+        ("assets/game/events/character-events.toml",),
+    ),
+    Guard(
+        "crates/characters/tests/start/slots_households.rs",
+        "economy.core",
+        ("assets/game/events/character-events.toml",),
+    ),
+    Guard(
+        "crates/characters/tests/start/clergy_relatives.rs",
+        "economy.core",
+        ("assets/game/events/character-events.toml",),
+    ),
+    Guard(
+        "crates/characters/tests/start/burn_in.rs",
+        "economy.core",
+        ("assets/game/events/character-events.toml",),
+    ),
+    Guard(
+        "crates/characters/tests/start/generated_deaths.rs",
         "economy.core",
         ("assets/game/events/character-events.toml",),
     ),
@@ -2911,16 +2977,132 @@ GUARDS: tuple[Guard, ...] = (
     Guard("crates/economy/src/tide_tests.rs", "economy.core", ("assets/game/",)),
     # CK-495: the cases of straw, brushwood, hewn timber and the wright's workshop load the shipped economy rules.
     Guard("crates/economy/src/building_materials_tests.rs", "economy.core", ("assets/game/",)),
-    # CK-225: economy's shipped-data validation tests load both rules and Ireland's authored starts.
     Guard(
-        "crates/economy/src/lib.rs",
+        "crates/economy/src/building_materials_tests/harvest.rs", "economy.core", ("assets/game/",)
+    ),
+    Guard(
+        "crates/economy/src/building_materials_tests/wood_fuels.rs",
+        "economy.core",
+        ("assets/game/",),
+    ),
+    Guard(
+        "crates/economy/src/building_materials_tests/workshops.rs",
+        "economy.core",
+        ("assets/game/",),
+    ),
+    Guard(
+        "crates/economy/src/stone_iron_tests.rs",
+        "economy.core",
+        ("assets/game/economy.toml", "assets/scenarios/ireland-768/economy.toml"),
+    ),
+    Guard(
+        "crates/economy/src/stone_iron_daily_tests.rs",
+        "economy.core",
+        ("assets/game/economy.toml", "assets/scenarios/ireland-768/economy.toml"),
+    ),
+    # CK-475: the clientship opening-contract tests load the shipped game rules and Ireland-768 economy.
+    Guard(
+        "crates/economy/src/clientship_tests/support.rs",
+        "economy.core",
+        ("assets/game/economy.toml", "assets/scenarios/ireland-768/economy.toml"),
+    ),
+    Guard(
+        "crates/economy/src/clientship_tests/obligations.rs",
+        "economy.core",
+        ("assets/game/economy.toml", "assets/scenarios/ireland-768/economy.toml"),
+    ),
+    Guard(
+        "crates/economy/src/clientship_tests/hospitality.rs",
+        "economy.core",
+        ("assets/game/economy.toml", "assets/scenarios/ireland-768/economy.toml"),
+    ),
+    Guard(
+        "crates/economy/src/clientship_tests/harvest_labour.rs",
+        "economy.core",
+        ("assets/game/economy.toml", "assets/scenarios/ireland-768/economy.toml"),
+    ),
+    Guard(
+        "crates/economy/src/clientship_tests/opening.rs",
+        "economy.core",
+        ("assets/game/economy.toml", "assets/scenarios/ireland-768/economy.toml"),
+    ),
+    # CK-463: the arrival tests load the shipped economy rules.
+    Guard("crates/economy/src/culture_arrival_tests.rs", "economy.core", ("assets/game/",)),
+    Guard("crates/economy/src/lumber_camp_tests.rs", "economy.core", ("assets/game/",)),
+    Guard(
+        "crates/economy/src/lumber_camp_tests/camp_opening.rs", "economy.core", ("assets/game/",)
+    ),
+    Guard(
+        "crates/economy/src/lumber_camp_tests/camp_production.rs", "economy.core", ("assets/game/",)
+    ),
+    Guard("crates/economy/src/lumber_camp_tests/tool_inputs.rs", "economy.core", ("assets/game/",)),
+    Guard("crates/economy/src/ore_claims.rs", "economy.core", ("assets/game/economy.toml",)),
+    Guard("crates/economy/src/ore_claims/tests.rs", "economy.core", ("assets/game/economy.toml",)),
+    Guard(
+        "crates/economy/src/ore_claims/tests/claims.rs",
+        "economy.core",
+        ("assets/game/economy.toml",),
+    ),
+    # CK-471: security tests load the shipped economy rules.
+    Guard("crates/economy/src/security.rs", "economy.core", ("assets/game/economy.toml",)),
+    Guard("crates/economy/src/security/tests.rs", "economy.core", ("assets/game/economy.toml",)),
+    Guard(
+        "crates/economy/src/security/tests/support.rs",
+        "economy.core",
+        ("assets/game/economy.toml",),
+    ),
+    Guard(
+        "crates/economy/src/security/tests/modifiers.rs",
+        "economy.core",
+        ("assets/game/economy.toml",),
+    ),
+    Guard(
+        "crates/economy/src/security/tests/protection.rs",
+        "economy.core",
+        ("assets/game/economy.toml",),
+    ),
+    Guard(
+        "crates/economy/src/security/tests/lifecycle.rs",
+        "economy.core",
+        ("assets/game/economy.toml",),
+    ),
+    # CK-225/555: the crate-root tests and fixtures read these shipped inputs from their topic files.
+    *(
+        Guard(
+            f"crates/economy/src/lib/tests/{topic}.rs",
+            "economy.core",
+            ("assets/game/economy.toml",),
+        )
+        for topic in (
+            "clothing",
+            "comfort_orders",
+            "daily_food",
+            "herd_work",
+            "opening_jobs",
+            "production_fixtures",
+            "production_staffing",
+            "storehouse_fees",
+            "support",
+        )
+    ),
+    Guard(
+        "crates/economy/src/lib/tests/fuel_comfort.rs",
+        "economy.core",
+        ("assets/game/weather.toml",),
+    ),
+    Guard(
+        "crates/economy/src/lib/tests/shipped_data.rs",
         "economy.core",
         (
             "assets/game/economy.toml",
             "assets/game/causes.toml",
-            "assets/game/weather.toml",
             "assets/scenarios/ireland-768/economy.toml",
         ),
+    ),
+    Guard(
+        "crates/economy/src/lib/tests/storage_opening.rs",
+        "economy.core",
+        ("assets/scenarios/ireland-768/economy.toml",),
     ),
     # CK-361: the genetic data tests load the shipped rules and both genetic files, and the characters crate's tests read
     # the economy crate's genetic source for the no-floating-point check.
@@ -2935,7 +3117,7 @@ GUARDS: tuple[Guard, ...] = (
         ),
     ),
     Guard(
-        "crates/characters/tests/genetics.rs",
+        "crates/characters/tests/genetics/main.rs",
         "economy.core",
         (
             "assets/game/economy.toml",
@@ -2943,6 +3125,43 @@ GUARDS: tuple[Guard, ...] = (
             "assets/game/genetics/traits.toml",
             "assets/game/personality.toml",
             "crates/economy/src/genetics.rs",
+            "crates/economy/src/genetics/parsing.rs",
+        ),
+    ),
+    Guard(
+        "crates/characters/tests/genetics/quantitative.rs",
+        "economy.core",
+        (
+            "assets/game/economy.toml",
+            "assets/game/genetics/haplogroups.toml",
+            "assets/game/genetics/traits.toml",
+            "assets/game/personality.toml",
+            "crates/economy/src/genetics.rs",
+            "crates/economy/src/genetics/parsing.rs",
+        ),
+    ),
+    Guard(
+        "crates/characters/tests/genetics/conditions.rs",
+        "economy.core",
+        (
+            "assets/game/economy.toml",
+            "assets/game/genetics/haplogroups.toml",
+            "assets/game/genetics/traits.toml",
+            "assets/game/personality.toml",
+            "crates/economy/src/genetics.rs",
+            "crates/economy/src/genetics/parsing.rs",
+        ),
+    ),
+    Guard(
+        "crates/characters/tests/genetics/records.rs",
+        "economy.core",
+        (
+            "assets/game/economy.toml",
+            "assets/game/genetics/haplogroups.toml",
+            "assets/game/genetics/traits.toml",
+            "assets/game/personality.toml",
+            "crates/economy/src/genetics.rs",
+            "crates/economy/src/genetics/parsing.rs",
         ),
     ),
     Guard(
@@ -2958,7 +3177,47 @@ GUARDS: tuple[Guard, ...] = (
         ("assets/game/economy.toml", "assets/game/personality.toml"),
     ),
     Guard(
-        "crates/characters/tests/personality.rs",
+        "crates/characters/tests/personality/main.rs",
+        "economy.core",
+        (
+            "assets/game/economy.toml",
+            "assets/game/personality.toml",
+            "crates/economy/src/personality.rs",
+            "crates/characters/src/personality.rs",
+        ),
+    ),
+    Guard(
+        "crates/characters/tests/personality/stress.rs",
+        "economy.core",
+        (
+            "assets/game/economy.toml",
+            "assets/game/personality.toml",
+            "crates/economy/src/personality.rs",
+            "crates/characters/src/personality.rs",
+        ),
+    ),
+    Guard(
+        "crates/characters/tests/personality/state_passes.rs",
+        "economy.core",
+        (
+            "assets/game/economy.toml",
+            "assets/game/personality.toml",
+            "crates/economy/src/personality.rs",
+            "crates/characters/src/personality.rs",
+        ),
+    ),
+    Guard(
+        "crates/characters/tests/personality/inheritance.rs",
+        "economy.core",
+        (
+            "assets/game/economy.toml",
+            "assets/game/personality.toml",
+            "crates/economy/src/personality.rs",
+            "crates/characters/src/personality.rs",
+        ),
+    ),
+    Guard(
+        "crates/characters/tests/personality/opinion.rs",
         "economy.core",
         (
             "assets/game/economy.toml",
@@ -2980,13 +3239,64 @@ GUARDS: tuple[Guard, ...] = (
     # CK-363: the characters crate's event tests load the shipped rules and both event files, and read the new sources for the
     # no-floating-point check.
     Guard(
-        "crates/characters/tests/events.rs",
+        "crates/characters/tests/events/main.rs",
         "economy.core",
         (
             "assets/game/economy.toml",
             "assets/game/events/character-events.toml",
             "assets/game/events/attributes-skills.toml",
             "crates/economy/src/events.rs",
+            "crates/economy/src/events/parser.rs",
+            "crates/economy/src/events/epithets.rs",
+            "crates/economy/src/events/rules.rs",
+            "crates/characters/src/events.rs",
+            "crates/characters/src/life.rs",
+            "crates/characters/src/skills.rs",
+        ),
+    ),
+    Guard(
+        "crates/characters/tests/events/engine.rs",
+        "economy.core",
+        (
+            "assets/game/economy.toml",
+            "assets/game/events/character-events.toml",
+            "assets/game/events/attributes-skills.toml",
+            "crates/economy/src/events.rs",
+            "crates/economy/src/events/parser.rs",
+            "crates/economy/src/events/epithets.rs",
+            "crates/economy/src/events/rules.rs",
+            "crates/characters/src/events.rs",
+            "crates/characters/src/life.rs",
+            "crates/characters/src/skills.rs",
+        ),
+    ),
+    Guard(
+        "crates/characters/tests/events/happenings.rs",
+        "economy.core",
+        (
+            "assets/game/economy.toml",
+            "assets/game/events/character-events.toml",
+            "assets/game/events/attributes-skills.toml",
+            "crates/economy/src/events.rs",
+            "crates/economy/src/events/parser.rs",
+            "crates/economy/src/events/epithets.rs",
+            "crates/economy/src/events/rules.rs",
+            "crates/characters/src/events.rs",
+            "crates/characters/src/life.rs",
+            "crates/characters/src/skills.rs",
+        ),
+    ),
+    Guard(
+        "crates/characters/tests/events/skills.rs",
+        "economy.core",
+        (
+            "assets/game/economy.toml",
+            "assets/game/events/character-events.toml",
+            "assets/game/events/attributes-skills.toml",
+            "crates/economy/src/events.rs",
+            "crates/economy/src/events/parser.rs",
+            "crates/economy/src/events/epithets.rs",
+            "crates/economy/src/events/rules.rs",
             "crates/characters/src/events.rs",
             "crates/characters/src/life.rs",
             "crates/characters/src/skills.rs",
@@ -3005,10 +3315,58 @@ GUARDS: tuple[Guard, ...] = (
             "assets/game/lifecycle/generator.toml",
         ),
     ),
+    Guard(
+        "crates/economy/src/lifecycle_tests/rules.rs",
+        "economy.core",
+        (
+            "assets/game/economy.toml",
+            "assets/game/lifecycle/life-cycle.toml",
+            "assets/game/lifecycle/names.toml",
+            "assets/game/lifecycle/epithets.toml",
+            "assets/game/lifecycle/connections.toml",
+            "assets/game/lifecycle/generator.toml",
+        ),
+    ),
+    Guard(
+        "crates/economy/src/lifecycle_tests/death.rs",
+        "economy.core",
+        (
+            "assets/game/economy.toml",
+            "assets/game/lifecycle/life-cycle.toml",
+            "assets/game/lifecycle/names.toml",
+            "assets/game/lifecycle/epithets.toml",
+            "assets/game/lifecycle/connections.toml",
+            "assets/game/lifecycle/generator.toml",
+        ),
+    ),
+    Guard(
+        "crates/economy/src/lifecycle_tests/family.rs",
+        "economy.core",
+        (
+            "assets/game/economy.toml",
+            "assets/game/lifecycle/life-cycle.toml",
+            "assets/game/lifecycle/names.toml",
+            "assets/game/lifecycle/epithets.toml",
+            "assets/game/lifecycle/connections.toml",
+            "assets/game/lifecycle/generator.toml",
+        ),
+    ),
+    Guard(
+        "crates/economy/src/lifecycle_tests/generator.rs",
+        "economy.core",
+        (
+            "assets/game/economy.toml",
+            "assets/game/lifecycle/life-cycle.toml",
+            "assets/game/lifecycle/names.toml",
+            "assets/game/lifecycle/epithets.toml",
+            "assets/game/lifecycle/connections.toml",
+            "assets/game/lifecycle/generator.toml",
+        ),
+    ),
     # CK-364, CK-365: the characters crate's life-cycle tests load the shipped rules (and with them the three life-cycle files) and
     # read the attributes file for a world with no events; the namesake and epithet tests do the same.
     Guard(
-        "crates/characters/tests/lifecycle.rs",
+        "crates/characters/tests/lifecycle/main.rs",
         "economy.core",
         (
             "assets/game/economy.toml",
@@ -3021,7 +3379,98 @@ GUARDS: tuple[Guard, ...] = (
         ),
     ),
     Guard(
-        "crates/characters/tests/names_epithets.rs",
+        "crates/characters/tests/lifecycle/age_death.rs",
+        "economy.core",
+        (
+            "assets/game/economy.toml",
+            "assets/game/events/attributes-skills.toml",
+            "assets/game/lifecycle/life-cycle.toml",
+            "assets/game/lifecycle/names.toml",
+            "assets/game/lifecycle/epithets.toml",
+            "assets/game/lifecycle/connections.toml",
+            "assets/game/lifecycle/generator.toml",
+        ),
+    ),
+    Guard(
+        "crates/characters/tests/lifecycle/conception.rs",
+        "economy.core",
+        (
+            "assets/game/economy.toml",
+            "assets/game/events/attributes-skills.toml",
+            "assets/game/lifecycle/life-cycle.toml",
+            "assets/game/lifecycle/names.toml",
+            "assets/game/lifecycle/epithets.toml",
+            "assets/game/lifecycle/connections.toml",
+            "assets/game/lifecycle/generator.toml",
+        ),
+    ),
+    Guard(
+        "crates/characters/tests/lifecycle/delivery.rs",
+        "economy.core",
+        (
+            "assets/game/economy.toml",
+            "assets/game/events/attributes-skills.toml",
+            "assets/game/lifecycle/life-cycle.toml",
+            "assets/game/lifecycle/names.toml",
+            "assets/game/lifecycle/epithets.toml",
+            "assets/game/lifecycle/connections.toml",
+            "assets/game/lifecycle/generator.toml",
+        ),
+    ),
+    Guard(
+        "crates/characters/tests/lifecycle/names_records.rs",
+        "economy.core",
+        (
+            "assets/game/economy.toml",
+            "assets/game/events/attributes-skills.toml",
+            "assets/game/lifecycle/life-cycle.toml",
+            "assets/game/lifecycle/names.toml",
+            "assets/game/lifecycle/epithets.toml",
+            "assets/game/lifecycle/connections.toml",
+            "assets/game/lifecycle/generator.toml",
+        ),
+    ),
+    Guard(
+        "crates/characters/tests/names_epithets/main.rs",
+        "economy.core",
+        (
+            "assets/game/economy.toml",
+            "assets/game/events/attributes-skills.toml",
+            "assets/game/lifecycle/life-cycle.toml",
+            "assets/game/lifecycle/names.toml",
+            "assets/game/lifecycle/epithets.toml",
+            "assets/game/lifecycle/connections.toml",
+            "assets/game/lifecycle/generator.toml",
+        ),
+    ),
+    Guard(
+        "crates/characters/tests/names_epithets/epithets.rs",
+        "economy.core",
+        (
+            "assets/game/economy.toml",
+            "assets/game/events/attributes-skills.toml",
+            "assets/game/lifecycle/life-cycle.toml",
+            "assets/game/lifecycle/names.toml",
+            "assets/game/lifecycle/epithets.toml",
+            "assets/game/lifecycle/connections.toml",
+            "assets/game/lifecycle/generator.toml",
+        ),
+    ),
+    Guard(
+        "crates/characters/tests/names_epithets/namesakes.rs",
+        "economy.core",
+        (
+            "assets/game/economy.toml",
+            "assets/game/events/attributes-skills.toml",
+            "assets/game/lifecycle/life-cycle.toml",
+            "assets/game/lifecycle/names.toml",
+            "assets/game/lifecycle/epithets.toml",
+            "assets/game/lifecycle/connections.toml",
+            "assets/game/lifecycle/generator.toml",
+        ),
+    ),
+    Guard(
+        "crates/characters/tests/names_epithets/name_exclusions.rs",
         "economy.core",
         (
             "assets/game/economy.toml",
@@ -3036,7 +3485,59 @@ GUARDS: tuple[Guard, ...] = (
     # CK-366: the marriage tests load the shipped rules (and with them the life-cycle files, whose `[marriage.*]` tables they read) and
     # the attributes file for a world with no events.
     Guard(
-        "crates/characters/tests/marriage.rs",
+        "crates/characters/tests/marriage/main.rs",
+        "economy.core",
+        (
+            "assets/game/economy.toml",
+            "assets/game/events/attributes-skills.toml",
+            "assets/game/lifecycle/life-cycle.toml",
+            "assets/game/lifecycle/names.toml",
+            "assets/game/lifecycle/epithets.toml",
+            "assets/game/lifecycle/connections.toml",
+            "assets/game/lifecycle/generator.toml",
+        ),
+    ),
+    Guard(
+        "crates/characters/tests/marriage/eligibility.rs",
+        "economy.core",
+        (
+            "assets/game/economy.toml",
+            "assets/game/events/attributes-skills.toml",
+            "assets/game/lifecycle/life-cycle.toml",
+            "assets/game/lifecycle/names.toml",
+            "assets/game/lifecycle/epithets.toml",
+            "assets/game/lifecycle/connections.toml",
+            "assets/game/lifecycle/generator.toml",
+        ),
+    ),
+    Guard(
+        "crates/characters/tests/marriage/proposal.rs",
+        "economy.core",
+        (
+            "assets/game/economy.toml",
+            "assets/game/events/attributes-skills.toml",
+            "assets/game/lifecycle/life-cycle.toml",
+            "assets/game/lifecycle/names.toml",
+            "assets/game/lifecycle/epithets.toml",
+            "assets/game/lifecycle/connections.toml",
+            "assets/game/lifecycle/generator.toml",
+        ),
+    ),
+    Guard(
+        "crates/characters/tests/marriage/transition.rs",
+        "economy.core",
+        (
+            "assets/game/economy.toml",
+            "assets/game/events/attributes-skills.toml",
+            "assets/game/lifecycle/life-cycle.toml",
+            "assets/game/lifecycle/names.toml",
+            "assets/game/lifecycle/epithets.toml",
+            "assets/game/lifecycle/connections.toml",
+            "assets/game/lifecycle/generator.toml",
+        ),
+    ),
+    Guard(
+        "crates/characters/tests/marriage/economy.rs",
         "economy.core",
         (
             "assets/game/economy.toml",
@@ -3051,7 +3552,46 @@ GUARDS: tuple[Guard, ...] = (
     # CK-367: the upbringing, height and weight tests load the shipped rules (and with them the life-cycle files, whose `[upbringing]` and
     # `[nutrition]` tables they read) and the attributes file for a world with no events.
     Guard(
-        "crates/characters/tests/body.rs",
+        "crates/characters/tests/body/main.rs",
+        "economy.core",
+        (
+            "assets/game/economy.toml",
+            "assets/game/events/attributes-skills.toml",
+            "assets/game/lifecycle/life-cycle.toml",
+            "assets/game/lifecycle/names.toml",
+            "assets/game/lifecycle/epithets.toml",
+            "assets/game/lifecycle/connections.toml",
+            "assets/game/lifecycle/generator.toml",
+        ),
+    ),
+    Guard(
+        "crates/characters/tests/body/upbringing.rs",
+        "economy.core",
+        (
+            "assets/game/economy.toml",
+            "assets/game/events/attributes-skills.toml",
+            "assets/game/lifecycle/life-cycle.toml",
+            "assets/game/lifecycle/names.toml",
+            "assets/game/lifecycle/epithets.toml",
+            "assets/game/lifecycle/connections.toml",
+            "assets/game/lifecycle/generator.toml",
+        ),
+    ),
+    Guard(
+        "crates/characters/tests/body/height.rs",
+        "economy.core",
+        (
+            "assets/game/economy.toml",
+            "assets/game/events/attributes-skills.toml",
+            "assets/game/lifecycle/life-cycle.toml",
+            "assets/game/lifecycle/names.toml",
+            "assets/game/lifecycle/epithets.toml",
+            "assets/game/lifecycle/connections.toml",
+            "assets/game/lifecycle/generator.toml",
+        ),
+    ),
+    Guard(
+        "crates/characters/tests/body/weight.rs",
         "economy.core",
         (
             "assets/game/economy.toml",
@@ -3066,7 +3606,72 @@ GUARDS: tuple[Guard, ...] = (
     # CK-368: the connections and passions tests load the shipped rules (and with them the four life-cycle files, whose strand rules
     # they read) and the attributes file for a world with no events.
     Guard(
-        "crates/characters/tests/connections.rs",
+        "crates/characters/tests/connections/main.rs",
+        "economy.core",
+        (
+            "assets/game/economy.toml",
+            "assets/game/events/attributes-skills.toml",
+            "assets/game/lifecycle/life-cycle.toml",
+            "assets/game/lifecycle/names.toml",
+            "assets/game/lifecycle/epithets.toml",
+            "assets/game/lifecycle/connections.toml",
+            "assets/game/lifecycle/generator.toml",
+        ),
+    ),
+    Guard(
+        "crates/characters/tests/connections/orientation_contact.rs",
+        "economy.core",
+        (
+            "assets/game/economy.toml",
+            "assets/game/events/attributes-skills.toml",
+            "assets/game/lifecycle/life-cycle.toml",
+            "assets/game/lifecycle/names.toml",
+            "assets/game/lifecycle/epithets.toml",
+            "assets/game/lifecycle/connections.toml",
+            "assets/game/lifecycle/generator.toml",
+        ),
+    ),
+    Guard(
+        "crates/characters/tests/connections/yearly_strands.rs",
+        "economy.core",
+        (
+            "assets/game/economy.toml",
+            "assets/game/events/attributes-skills.toml",
+            "assets/game/lifecycle/life-cycle.toml",
+            "assets/game/lifecycle/names.toml",
+            "assets/game/lifecycle/epithets.toml",
+            "assets/game/lifecycle/connections.toml",
+            "assets/game/lifecycle/generator.toml",
+        ),
+    ),
+    Guard(
+        "crates/characters/tests/connections/happenings_passions.rs",
+        "economy.core",
+        (
+            "assets/game/economy.toml",
+            "assets/game/events/attributes-skills.toml",
+            "assets/game/lifecycle/life-cycle.toml",
+            "assets/game/lifecycle/names.toml",
+            "assets/game/lifecycle/epithets.toml",
+            "assets/game/lifecycle/connections.toml",
+            "assets/game/lifecycle/generator.toml",
+        ),
+    ),
+    Guard(
+        "crates/characters/tests/connections/handoffs_replay.rs",
+        "economy.core",
+        (
+            "assets/game/economy.toml",
+            "assets/game/events/attributes-skills.toml",
+            "assets/game/lifecycle/life-cycle.toml",
+            "assets/game/lifecycle/names.toml",
+            "assets/game/lifecycle/epithets.toml",
+            "assets/game/lifecycle/connections.toml",
+            "assets/game/lifecycle/generator.toml",
+        ),
+    ),
+    Guard(
+        "crates/characters/tests/connections/promotion_backfill.rs",
         "economy.core",
         (
             "assets/game/economy.toml",
@@ -3099,8 +3704,42 @@ GUARDS: tuple[Guard, ...] = (
         "economy.core",
         ("assets/game/economy.toml", "assets/scenarios/ireland-768/economy.toml"),
     ),
+    Guard(
+        "crates/economy/src/noble_tests/support.rs",
+        "economy.core",
+        ("assets/game/economy.toml", "assets/scenarios/ireland-768/economy.toml"),
+    ),
+    Guard(
+        "crates/economy/src/noble_tests/shipped_data.rs",
+        "economy.core",
+        ("assets/game/economy.toml", "assets/scenarios/ireland-768/economy.toml"),
+    ),
+    Guard(
+        "crates/economy/src/noble_tests/opening.rs",
+        "economy.core",
+        ("assets/game/economy.toml", "assets/scenarios/ireland-768/economy.toml"),
+    ),
+    Guard(
+        "crates/economy/src/noble_tests/production.rs",
+        "economy.core",
+        ("assets/game/economy.toml", "assets/scenarios/ireland-768/economy.toml"),
+    ),
+    Guard(
+        "crates/economy/src/noble_tests/housing.rs",
+        "economy.core",
+        ("assets/game/economy.toml", "assets/scenarios/ireland-768/economy.toml"),
+    ),
+    Guard(
+        "crates/economy/src/noble_tests/rent.rs",
+        "economy.core",
+        ("assets/game/economy.toml", "assets/scenarios/ireland-768/economy.toml"),
+    ),
     # CK-456/457: these demographic tests read their shipped data directly.
     Guard("crates/economy/src/births.rs", "economy.core", ("assets/game/economy.toml",)),
+    Guard("crates/economy/src/births/tests.rs", "economy.core", ("assets/game/economy.toml",)),
+    Guard(
+        "crates/economy/src/births/tests/delivery.rs", "economy.core", ("assets/game/economy.toml",)
+    ),
     Guard("crates/economy/src/clothing.rs", "economy.core", ("assets/game/economy.toml",)),
     Guard("crates/economy/src/cold.rs", "economy.core", ("assets/game/economy.toml",)),
     Guard("crates/economy/src/condition_seed.rs", "economy.core", ("assets/game/diseases.toml",)),
@@ -3110,17 +3749,95 @@ GUARDS: tuple[Guard, ...] = (
         "economy.core",
         ("assets/game/causes.toml", "assets/game/economy.toml"),
     ),
+    Guard(
+        "crates/economy/src/deaths/tests.rs",
+        "economy.core",
+        ("assets/game/causes.toml", "assets/game/economy.toml"),
+    ),
+    Guard(
+        "crates/economy/src/deaths/tests/rates.rs",
+        "economy.core",
+        ("assets/game/causes.toml", "assets/game/economy.toml"),
+    ),
+    Guard(
+        "crates/economy/src/deaths/tests/credits.rs",
+        "economy.core",
+        ("assets/game/causes.toml", "assets/game/economy.toml"),
+    ),
     Guard("crates/economy/src/disease.rs", "economy.core", ("assets/game/diseases.toml",)),
+    Guard("crates/economy/src/disease/opening.rs", "economy.core", ("assets/game/diseases.toml",)),
+    Guard("crates/economy/src/disease/factors.rs", "economy.core", ("assets/game/diseases.toml",)),
+    Guard("crates/economy/src/disease/tests.rs", "economy.core", ("assets/game/diseases.toml",)),
+    Guard(
+        "crates/economy/src/disease/tests/support.rs",
+        "economy.core",
+        ("assets/game/diseases.toml",),
+    ),
+    Guard(
+        "crates/economy/src/disease/tests/transitions.rs",
+        "economy.core",
+        ("assets/game/diseases.toml",),
+    ),
+    Guard(
+        "crates/economy/src/disease/tests/factors.rs",
+        "economy.core",
+        ("assets/game/diseases.toml",),
+    ),
+    Guard(
+        "crates/economy/src/disease/tests/opening.rs",
+        "economy.core",
+        ("assets/game/diseases.toml",),
+    ),
     Guard("crates/economy/src/disease_data.rs", "economy.core", ("assets/game/diseases.toml",)),
     Guard("crates/economy/src/weight.rs", "economy.core", ("assets/game/economy.toml",)),
-    Guard("crates/economy/src/food_energy.rs", "economy.core", ("assets/game/economy.toml",)),
+    Guard("crates/economy/src/body.rs", "economy.core", ("assets/game/economy.toml",)),
+    Guard("crates/economy/src/body/tests.rs", "economy.core", ("assets/game/economy.toml",)),
+    Guard(
+        "crates/economy/src/body/tests/strength_and_growth.rs",
+        "economy.core",
+        ("assets/game/economy.toml",),
+    ),
+    Guard(
+        "crates/economy/src/food_energy/tests/system_and_meal_checks.rs",
+        "economy.core",
+        ("assets/game/economy.toml",),
+    ),
     # CK-454: class, recipe and upkeep witnesses read the shipped economy rules.
-    Guard("crates/economy/src/recipe.rs", "economy.core", ("assets/game/economy.toml",)),
+    Guard(
+        "crates/economy/src/recipe/tests/input_allocation.rs",
+        "economy.core",
+        ("assets/game/economy.toml",),
+    ),
     Guard("crates/economy/src/recipe_batch.rs", "economy.core", ("assets/game/economy.toml",)),
-    Guard("crates/economy/src/supply.rs", "economy.core", ("assets/game/economy.toml",)),
-    Guard("crates/economy/src/upkeep.rs", "economy.core", ("assets/game/economy.toml",)),
+    Guard(
+        "crates/economy/src/supply/tests/support.rs",
+        "economy.core",
+        ("assets/game/economy.toml",),
+    ),
+    Guard(
+        "crates/economy/src/upkeep/tests/daily_schedule_and_shearing.rs",
+        "economy.core",
+        ("assets/game/economy.toml",),
+    ),
+    Guard(
+        "crates/economy/src/upkeep/tests/level_schedule_and_allocation.rs",
+        "economy.core",
+        ("assets/game/economy.toml",),
+    ),
+    Guard(
+        "crates/economy/src/upkeep/tests/oracle_parity.rs",
+        "economy.core",
+        ("assets/game/economy.toml",),
+    ),
     # CK-445: budget tests exercise the shipped near-tier rules.
     Guard("crates/economy/src/budget.rs", "economy.core", ("assets/game/economy.toml",)),
+    Guard("crates/economy/src/budget/tests.rs", "economy.core", ("assets/game/economy.toml",)),
+    Guard(
+        "crates/economy/src/budget/tests/routing.rs", "economy.core", ("assets/game/economy.toml",)
+    ),
+    Guard(
+        "crates/economy/src/budget/tests/funding.rs", "economy.core", ("assets/game/economy.toml",)
+    ),
     # CK-398: fuel ordering tests read the shipped economy rules.
     Guard("crates/economy/src/fuel.rs", "economy.core", ("assets/game/economy.toml",)),
     # CK-404: the start-by-need tests check the shipped fuel-rate and method data.
@@ -3129,10 +3846,35 @@ GUARDS: tuple[Guard, ...] = (
         "economy.core",
         ("assets/game/economy.toml",),
     ),
+    Guard(
+        "crates/economy/src/start_levels_tests/demand.rs",
+        "economy.core",
+        ("assets/game/economy.toml",),
+    ),
+    Guard(
+        "crates/economy/src/start_levels_tests/allocation.rs",
+        "economy.core",
+        ("assets/game/economy.toml",),
+    ),
+    Guard(
+        "crates/economy/src/start_levels_tests/authored_rules.rs",
+        "economy.core",
+        ("assets/game/economy.toml",),
+    ),
     # CK-391: the swap's tests load the shipped rules, whose two new numbers (the market capacity of a building level and the
     # swap's loss limit) they read, and run the exchange over them.
     Guard(
-        "crates/economy/src/swap_tests.rs",
+        "crates/economy/src/swap_tests/positions.rs",
+        "economy.core",
+        ("assets/game/economy.toml",),
+    ),
+    Guard(
+        "crates/economy/src/swap_tests/allowance.rs",
+        "economy.core",
+        ("assets/game/economy.toml",),
+    ),
+    Guard(
+        "crates/economy/src/swap_tests/herds.rs",
         "economy.core",
         ("assets/game/economy.toml",),
     ),
@@ -3143,12 +3885,41 @@ GUARDS: tuple[Guard, ...] = (
         "economy.core",
         ("assets/game/economy.toml",),
     ),
-    # CK-431: the vehicle and job tests load the shipped rules, whose vehicle rows and job times they read, and the payday test runs the
-    # shipped production fixture over them.
+    # CK-561: register each trade test topic that directly reads shipped game inputs.
     Guard(
-        "crates/economy/src/trade_tests.rs",
+        "crates/economy/src/trade_tests/crew_attendance.rs",
         "economy.core",
-        ("assets/game/economy.toml", "assets/game/causes.toml", "assets/game/diseases.toml"),
+        ("assets/game/economy.toml",),
+    ),
+    Guard(
+        "crates/economy/src/trade_tests/death_plans.rs",
+        "economy.core",
+        ("assets/game/causes.toml", "assets/game/diseases.toml"),
+    ),
+    Guard(
+        "crates/economy/src/trade_tests/disease_disability.rs",
+        "economy.core",
+        ("assets/game/diseases.toml",),
+    ),
+    Guard(
+        "crates/economy/src/trade_tests/disease_imports.rs",
+        "economy.core",
+        ("assets/game/diseases.toml",),
+    ),
+    Guard(
+        "crates/economy/src/trade_tests/disease_onsets.rs",
+        "economy.core",
+        ("assets/game/diseases.toml",),
+    ),
+    Guard(
+        "crates/economy/src/trade_tests/hourly_world.rs",
+        "economy.core",
+        ("assets/game/causes.toml",),
+    ),
+    Guard(
+        "crates/economy/src/trade_tests/save_validation.rs",
+        "economy.core",
+        ("assets/game/economy.toml",),
     ),
     # CK-391: the game-boundary witness of the swap loads the same shipped rules and runs the game's own noon step.
     Guard(
@@ -4253,7 +5024,7 @@ class GraphicsDoctor(unittest.TestCase):
 
 class Quick(unittest.TestCase):
     def test_01_quick_and_fast_keep_their_meaning_through_the_catalog(self) -> None:
-        self.assertEqual(check.select("quick"), ["fmt", "ruff", "shellcheck"])
+        self.assertEqual(check.select("quick"), ["fmt", "ruff", "shellcheck", "file-sizes"])
         self.assertEqual(
             check.select("fast"),
             [name for name in check.select("full") if name not in ("travel.scale", "methods.year")],
@@ -4534,7 +5305,9 @@ class Command(unittest.TestCase):
         self.assertIn("rust.core", names)
         self.assertNotIn("native.window", names)
         self.assertNotIn("metal.gpu", names)
-        self.assertEqual(names[:6], ["fmt", "ruff", "shellcheck", "doctor", "clippy", "doc"])
+        self.assertEqual(
+            names[:7], ["fmt", "ruff", "shellcheck", "file-sizes", "doctor", "clippy", "doc"]
+        )
 
     def test_03_group_names_a_group_and_runs_no_native_group_unless_named(self) -> None:
         _, _, started = self.run_main(["--group", "rust.core"])

@@ -138,7 +138,8 @@ fn remove_inner(
 ) -> Result<(), DataError> {
     let mut next = place.clone();
     let pop = next.pops.get(pop_index).ok_or_else(fail)?;
-    let mut staged_book = if pop.workers.checked_add(pop.dependents) == Some(1) {
+    let last_person = pop.workers.checked_add(pop.dependents) == Some(1);
+    let mut staged_book = if last_person {
         book.as_deref().cloned()
     } else {
         None
@@ -152,6 +153,11 @@ fn remove_inner(
         .ok_or_else(fail)?;
     if home.cell_count(sex, stage) == 0 {
         return Err(fail());
+    }
+    if let Some(book) = &staged_book {
+        let dead = next.pops.get(pop_index).ok_or_else(fail)?.id;
+        crate::building_condition::apply_estate_capture(&mut next, book, dead)
+            .map_err(|_| fail())?;
     }
     let jobs = crate::place_ageing::rosters(rules, &next, pop_index).ok_or_else(fail)?;
     if stage == Stage::Adult {

@@ -1,0 +1,409 @@
+//! Building records.
+
+use super::{
+    BTreeMap, BuildingForm, Canonical, CanonicalError, Employment, PlannedMove, Reader,
+    WAGE_HISTORY_MONTHS, bigint, building_condition, daily_rounding, encode_length, ore_claims,
+    population, spoilage, upkeep,
+};
+
+/// Completed paydays at which a level is mature: it earns its seasonal goods in full.
+pub const MATURE_PAYDAYS: u8 = 13;
+
+/// One level of a producing building: the method it works by, the ground it stands on and its completed paydays.
+///
+/// A level cut at the start has no record, and a storehouse's levels (kinds of storage) have none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LevelRecord {
+    /// Local and outside ore assigned for the life of this level.
+    pub ore_claim: Option<ore_claims::SavedOreClaim>,
+    /// Per-mille carrying factor, verified against the claim on load.
+    pub ore_factor_pm: u16,
+    /// Whether production on this standing level is paused.
+    pub paused: bool,
+    /// The level's place in the order the start placed the building's levels, from 0. It never changes.
+    pub number: u32,
+    /// Index of the method in the building definition's methods.
+    pub method: u32,
+    /// The terrain the level stands on: a land terrain for a usable-land method, forest for a forest method, bog for a bog method
+    /// and nothing for a sea method.
+    pub ground: Option<String>,
+    /// Paydays completed on this method without a break, from 0 to [`MATURE_PAYDAYS`].
+    pub paydays: u8,
+    /// Completed paydays saved when a growing level pauses.
+    pub paydays_at_pause: Option<u8>,
+    /// Year and month when a growing level paused.
+    pub paused_month: Option<(u16, u8)>,
+    /// Unpaid seasonal work, in 144,000ths of a good, keyed by good ID.
+    pub unpaid_work: BTreeMap<String, bigint::Big>,
+    /// This month's cumulative fractional unpaid-work basis, keyed by good.
+    pub unpaid_month: BTreeMap<String, daily_rounding::MonthlyRound>,
+    /// Per-class staffed time and scheduled upkeep in the current year.
+    pub upkeep_year: BTreeMap<String, upkeep::YearToDate>,
+    /// The current month's shearing tools needed and supplied.
+    pub shear_month: upkeep::ShearMonth,
+    /// The calendar year of the level's last switch of method, and none for a level that has never switched. A level that
+    /// switched in a year does not switch again in that year (owner, S6).
+    pub last_switch: Option<(u16, u8)>,
+    /// The fraction of a unit of each good made of the weight of the grain this level harvests (CK-495: straw) that its paydays left
+    /// unmade, exactly, keyed by good ID (a good with no fraction is absent). It is a reduced proper fraction whatever the staffing was
+    /// when it arose, so that no harvest rounds it. Each level keeps its own; a level that pauses keeps it and a level that is replaced
+    /// loses it.
+    pub byproduct_carries: BTreeMap<String, RecipeFraction>,
+}
+
+/// A non-negative proper fraction, encoded as little-endian numerator and denominator.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RecipeFraction {
+    /// Numerator of the fractional thousandth.
+    pub numerator: Vec<u8>,
+    /// Positive denominator of the fractional thousandth.
+    pub denominator: Vec<u8>,
+}
+
+impl Canonical for RecipeFraction {
+    fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
+        self.numerator.encode(out)?;
+        self.denominator.encode(out)
+    }
+
+    fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
+        Ok(Self {
+            numerator: Vec::decode(input)?,
+            denominator: Vec::decode(input)?,
+        })
+    }
+}
+
+/// A carcass opened by a method, with its remaining work and output.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WorkInHand {
+    /// The animal removed when work began.
+    pub species: String,
+    /// Remaining work in thousandths of a work-day.
+    pub work_milli: u64,
+    /// Remaining output in thousandths of each good.
+    pub outputs_milli: BTreeMap<String, u64>,
+    /// Fractional remainder of a thousandth of a work-day.
+    pub work_fraction: Option<RecipeFraction>,
+    /// Fractional remainders of thousandths of output units.
+    pub output_fractions: BTreeMap<String, RecipeFraction>,
+}
+
+impl Canonical for WorkInHand {
+    fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
+        self.species.encode(out)?;
+        self.work_milli.encode(out)?;
+        self.outputs_milli.encode(out)?;
+        self.work_fraction.encode(out)?;
+        self.output_fractions.encode(out)
+    }
+
+    fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
+        Ok(Self {
+            species: String::decode(input)?,
+            work_milli: u64::decode(input)?,
+            outputs_milli: BTreeMap::decode(input)?,
+            work_fraction: Option::decode(input)?,
+            output_fractions: BTreeMap::decode(input)?,
+        })
+    }
+}
+
+/// Saved inputs, output fractions and herd state for recipe production.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RecipeState {
+    /// Cumulative input rounding by pooled method and physical good for the current month.
+    pub monthly_inputs: BTreeMap<u32, BTreeMap<u32, daily_rounding::MonthlyRound>>,
+    /// Cumulative output rounding by level number and good for the current month.
+    pub monthly_outputs: BTreeMap<u32, BTreeMap<u32, daily_rounding::MonthlyRound>>,
+    /// Cumulative container rounding by level number and output good for the current month.
+    pub monthly_containers: BTreeMap<u32, BTreeMap<u32, daily_rounding::MonthlyRound>>,
+    /// Opened goods, in thousandths of a unit.
+    pub pantry_milli: BTreeMap<String, u64>,
+    /// Saved per-good spoilage age of opened input milli-units.
+    pub(crate) pantry_spoilage: spoilage::Ages,
+    /// Saved age of an ordinary building's whole stock.
+    pub(crate) stock_spoilage: spoilage::Ages,
+    /// Saved age of a storehouse's communal account.
+    pub(crate) communal_spoilage: spoilage::Ages,
+    /// Saved age of unpaid storehouse fees.
+    pub(crate) fee_spoilage: spoilage::Ages,
+    /// Saved ages of storehouse private accounts, by pop slot.
+    pub(crate) account_spoilage: BTreeMap<u32, spoilage::Ages>,
+    /// Fractions smaller than one thousandth of an opened input unit.
+    pub pantry_fractions: BTreeMap<String, RecipeFraction>,
+    /// Output fractions in thousandths of a unit.
+    pub output_milli: BTreeMap<String, u64>,
+    /// Fractions smaller than one thousandth in the output carry.
+    pub output_fractions: BTreeMap<String, RecipeFraction>,
+    /// Cumulative spoiled recipe output and opened input, in thousandths.
+    pub spoiled_milli: BTreeMap<String, u64>,
+    /// Fractions smaller than one thousandth in cumulative spoiled quantities.
+    pub spoiled_fractions: BTreeMap<String, RecipeFraction>,
+    /// Open carcasses, keyed by method.
+    pub work_in_hand: BTreeMap<String, WorkInHand>,
+    /// Total fleece in twelve-thousandths, keyed by species.
+    pub fleece: BTreeMap<String, u64>,
+    /// Culture saved from the opening or the last owner.
+    pub culture: Option<String>,
+}
+
+impl Canonical for RecipeState {
+    fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
+        self.monthly_inputs.encode(out)?;
+        self.monthly_outputs.encode(out)?;
+        self.monthly_containers.encode(out)?;
+        self.pantry_milli.encode(out)?;
+        self.pantry_spoilage.encode(out)?;
+        self.stock_spoilage.encode(out)?;
+        self.communal_spoilage.encode(out)?;
+        self.fee_spoilage.encode(out)?;
+        self.account_spoilage.encode(out)?;
+        self.pantry_fractions.encode(out)?;
+        self.output_milli.encode(out)?;
+        self.output_fractions.encode(out)?;
+        self.spoiled_milli.encode(out)?;
+        self.spoiled_fractions.encode(out)?;
+        self.work_in_hand.encode(out)?;
+        self.fleece.encode(out)?;
+        self.culture.encode(out)
+    }
+
+    fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
+        Ok(Self {
+            monthly_inputs: BTreeMap::decode(input)?,
+            monthly_outputs: BTreeMap::decode(input)?,
+            monthly_containers: BTreeMap::decode(input)?,
+            pantry_milli: BTreeMap::decode(input)?,
+            pantry_spoilage: spoilage::Ages::decode(input)?,
+            stock_spoilage: spoilage::Ages::decode(input)?,
+            communal_spoilage: spoilage::Ages::decode(input)?,
+            fee_spoilage: spoilage::Ages::decode(input)?,
+            account_spoilage: BTreeMap::decode(input)?,
+            pantry_fractions: BTreeMap::decode(input)?,
+            output_milli: BTreeMap::decode(input)?,
+            output_fractions: BTreeMap::decode(input)?,
+            spoiled_milli: BTreeMap::decode(input)?,
+            spoiled_fractions: BTreeMap::decode(input)?,
+            work_in_hand: BTreeMap::decode(input)?,
+            fleece: BTreeMap::decode(input)?,
+            culture: Option::<String>::decode(input)?,
+        })
+    }
+}
+
+/// A building in the initial economy state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BuildingState {
+    /// Structural form governing the building’s upkeep and repair.
+    pub form: BuildingForm,
+    /// Saved condition and its exact fractional carries.
+    pub condition: building_condition::StructuralCondition,
+    /// The current month's surviving make by good index (CK-519 §8.1).
+    pub monthly_make: BTreeMap<u32, u64>,
+    /// Original ownership type and build method for a barn or granary.
+    pub storage: Option<StorageIdentity>,
+    /// The owner type a lumber camp was placed with (CK-498): `peasant`, `noble` or `religious`. Its owners are the place's pops of
+    /// that type; no other building has one.
+    pub owner_type: Option<String>,
+    /// Saved target-sex hiring carries by job.
+    pub hire_carries: BTreeMap<String, population::HireCarry>,
+    /// Version of the ordered level records, incremented whenever their identities can change.
+    pub records_version: u64,
+    /// A decision waiting for the next month's payday.
+    pub planned_move: Option<PlannedMove>,
+    /// Owner shares retained by an unstaffed farm after its last working level pauses.
+    pub paused_owners: BTreeMap<u32, u64>,
+    /// Saved inheriting pop slot.
+    pub heir: Option<u32>,
+    /// The pop slot that owns an authored workshop (a wright's) nobody was hired to at the opening, until its first hire clears it for
+    /// good (CK-495). It is no heir: it is cleared too the day its pop has no people, and a later pop of the slot never revives it.
+    pub opening_owner: Option<u32>,
+    /// Whether the building currently has no owner.
+    pub abandoned: bool,
+    /// Building type key.
+    pub kind: String,
+    /// Total authored levels after resource cuts.
+    pub levels: u32,
+    /// Capacity units available to producing methods.
+    pub units: u32,
+    /// Levels per method in method order. For a producing building these are the counts of [`Self::level_records`] by method (a load
+    /// refuses a save where they differ); a storehouse's are its kinds of storage.
+    pub method_levels: Vec<u32>,
+    /// A record for each level of a producing building, in level-number order; empty for a storehouse.
+    pub level_records: Vec<LevelRecord>,
+    /// Herd counts in species order.
+    pub herds: Vec<u64>,
+    /// Employment by pop index.
+    pub employment: Vec<Employment>,
+    /// Goods stock in rules order.
+    pub stock: Vec<u64>,
+    /// Storehouse claims in pop order plus the communal account.
+    /// Present only for storehouses; inner vectors use goods order.
+    pub storehouse_accounts: Option<StorehouseAccounts>,
+    /// Fractional seasonal production carries, in method and good order, in twelfths of the old unit (the denominator is twelve
+    /// times the old one, so a carry can pass 64 bits).
+    pub production_carries: Vec<Vec<u128>>,
+    /// Sum of per-level product suitability in per-mille, by method and good, derived from the level records' grounds.
+    pub method_suitability: Vec<Vec<u64>>,
+    /// Fractional herd births per species, in 1e12ths of an animal.
+    pub herd_birth_carries: Vec<u64>,
+    /// Fractional herd deaths per species, in 12,000ths of an animal.
+    pub herd_death_carries: Vec<u64>,
+    /// Fractional `cow_milk` and wool product carries in good order.
+    pub herd_product_carries: Vec<u64>,
+    /// Saved recipe inputs, carries, work and fleece.
+    pub recipe_state: RecipeState,
+    /// Sum of per-level grazing suitability in species order, derived from the level records' grounds.
+    pub herd_grazing_sums: Vec<u64>,
+    /// Committed monthly offers by job id, in thousandths of value.
+    pub wage_offers: BTreeMap<String, u64>,
+    /// Unpaid earlier wages by creditor pop slot, in thousandths of value.
+    pub wage_arrears: BTreeMap<u32, u64>,
+    /// Current monthly wage claims by creditor pop slot, in thousandths of value.
+    pub wage_current: BTreeMap<u32, u64>,
+    /// Storehouse fee units awaiting its keepers, in good order.
+    pub fee_pending: Vec<u64>,
+    /// Gross output of the month the latest payday closed, in goods order.
+    pub last_made: Vec<u64>,
+    /// Gross output so far in the open month, in goods order; empty while zero. Payday moves it into `last_made`.
+    pub current_made: Vec<u64>,
+    /// Storehouse account fee carries in pop order, then communal account.
+    pub fee_carries: Vec<Vec<u64>>,
+    /// Posted wages in thousandths of a value unit per paid head, by calendar month.
+    pub wage_history: Vec<u64>,
+    /// Paid heads at each calendar month's payday, zero until the slot is written.
+    pub paid_history: Vec<u64>,
+    /// Year of the payday that last wrote each calendar-month slot, zero while seeded.
+    pub paid_years: Vec<u16>,
+    /// Harvest-labour worker-days served this month by job id (CK-475 §4.3); cleared at payday.
+    pub labour_days: BTreeMap<String, u64>,
+}
+
+/// Saved identity of a pop-owned storage building.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StorageIdentity {
+    /// Original owner type, retained through inheritance.
+    pub owner_type: String,
+}
+
+impl Canonical for StorageIdentity {
+    fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
+        self.owner_type.encode(out)
+    }
+
+    fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
+        Ok(Self {
+            owner_type: String::decode(input)?,
+        })
+    }
+}
+
+impl BuildingState {
+    /// The floor of the twelve saved monthly wages, or zero for malformed state.
+    #[must_use]
+    pub fn posted_wage(&self) -> u64 {
+        if self.wage_history.len() != WAGE_HISTORY_MONTHS {
+            return 0;
+        }
+        let total = self
+            .wage_history
+            .iter()
+            .map(|wage| u128::from(*wage))
+            .sum::<u128>();
+        u64::try_from(total / WAGE_HISTORY_MONTHS as u128).unwrap_or(u64::MAX)
+    }
+}
+
+/// Per-good claims against a storehouse's physical stock.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StorehouseAccounts {
+    /// Accounts for each place pop, including zero accounts for ineligible pops.
+    pub pops: Vec<Vec<u64>>,
+    /// The owners' communal account.
+    pub communal: Vec<u64>,
+}
+
+pub(super) fn encode_level_records(
+    records: &[LevelRecord],
+    out: &mut Vec<u8>,
+) -> Result<(), CanonicalError> {
+    encode_length(records.len(), out)?;
+    for record in records {
+        record.paused.encode(out)?;
+        record.number.encode(out)?;
+        record.method.encode(out)?;
+        match &record.ground {
+            Some(ground) => {
+                true.encode(out)?;
+                ground.encode(out)?;
+            }
+            None => false.encode(out)?,
+        }
+        record.paydays.encode(out)?;
+        record.paydays_at_pause.encode(out)?;
+        match record.paused_month {
+            Some((year, month)) => {
+                true.encode(out)?;
+                year.encode(out)?;
+                month.encode(out)?;
+            }
+            None => false.encode(out)?,
+        }
+        record.unpaid_work.encode(out)?;
+        record.unpaid_month.encode(out)?;
+        record.upkeep_year.encode(out)?;
+        record.shear_month.encode(out)?;
+        match record.last_switch {
+            Some((year, month)) => {
+                true.encode(out)?;
+                year.encode(out)?;
+                month.encode(out)?;
+            }
+            None => false.encode(out)?,
+        }
+        record.byproduct_carries.encode(out)?;
+        record.ore_claim.encode(out)?;
+        record.ore_factor_pm.encode(out)?;
+    }
+    Ok(())
+}
+
+pub(super) fn decode_level_records(
+    input: &mut Reader<'_>,
+) -> Result<Vec<LevelRecord>, CanonicalError> {
+    let count = input.length()?;
+    let mut records = Vec::with_capacity(count);
+    for _ in 0..count {
+        records.push(LevelRecord {
+            paused: bool::decode(input)?,
+            number: u32::decode(input)?,
+            method: u32::decode(input)?,
+            ground: if bool::decode(input)? {
+                Some(String::decode(input)?)
+            } else {
+                None
+            },
+            paydays: u8::decode(input)?,
+            paydays_at_pause: Option::<u8>::decode(input)?,
+            paused_month: if bool::decode(input)? {
+                Some((u16::decode(input)?, u8::decode(input)?))
+            } else {
+                None
+            },
+            unpaid_work: BTreeMap::decode(input)?,
+            unpaid_month: BTreeMap::decode(input)?,
+            upkeep_year: BTreeMap::decode(input)?,
+            shear_month: upkeep::ShearMonth::decode(input)?,
+            last_switch: if bool::decode(input)? {
+                Some((u16::decode(input)?, u8::decode(input)?))
+            } else {
+                None
+            },
+            byproduct_carries: BTreeMap::decode(input)?,
+            ore_claim: Option::decode(input)?,
+            ore_factor_pm: u16::decode(input)?,
+        });
+    }
+    Ok(records)
+}

@@ -1,0 +1,422 @@
+//! Annual targets, perishable supply, and alternative recipes.
+
+use super::*;
+
+#[test]
+fn ck518_structural_and_repair_rows_share_each_members_keep_limit() {
+    let mut rules = crate::fixtures::shipped();
+    let straw = crate::fixtures::good(&rules, "straw");
+    let brush = crate::fixtures::good(&rules, "brushwood");
+    rules.goods[straw].spoil_ppm = 70_000;
+    rules.goods[brush].spoil_ppm = 289;
+    rules
+        .building_class_values
+        .entry("straw".into())
+        .or_default()
+        .insert("brushwood".into(), 1_000);
+    let mut place = crate::fixtures::place(&rules, 1);
+    let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
+    let mut prices = place.prices_milli.clone();
+    prices[straw] = 1_000;
+    prices[brush] = 2_000;
+    let mut purposes = vec![
+        Purpose {
+            input: Input::BuildingClass("straw".into()),
+            target: q(568, 25),
+            daily_use: None,
+            backed: BTreeMap::new(),
+        },
+        Purpose {
+            input: Input::BuildingClass("straw".into()),
+            target: q(142, 1),
+            daily_use: Some(q(71, 150)),
+            backed: BTreeMap::new(),
+        },
+    ];
+    let building = &place.buildings[farm];
+    let plan = plan_stock(&rules, building, &prices, &purposes).unwrap();
+    assert_eq!((plan.wants[straw], plan.wants[brush]), (6, 159));
+    assert_eq!(
+        target_cap_bounded(&rules, building, &prices, straw, &purposes).unwrap(),
+        6
+    );
+    assert_eq!(
+        target_cap_bounded(&rules, building, &prices, brush, &purposes).unwrap(),
+        159
+    );
+    // An unlocked view excludes four already-backed repair units; they still consume its cap.
+    place.buildings[farm].stock[straw] = 1;
+    purposes[1].target = q(138, 1);
+    purposes[1].backed.insert(straw, q(4, 1));
+    let with_reserve = plan_stock(&rules, &place.buildings[farm], &prices, &purposes).unwrap();
+    assert_eq!(
+        (with_reserve.wants[straw], with_reserve.wants[brush]),
+        (1, 159)
+    );
+    rules
+        .building_class_values
+        .entry("wood".into())
+        .or_default()
+        .insert("brushwood".into(), 0);
+    let physical = &mut place.buildings[farm];
+    physical.units = 5;
+    physical.condition.value = 60_000;
+    physical.stock[straw] = 5;
+    physical.condition.repair_intent = Some(crate::building_condition::RepairIntent {
+        target: 120_000,
+        remaining_materials: BTreeMap::from([(
+            "straw".into(),
+            crate::building_condition::RepairAmount(q(142, 1)),
+        )]),
+        plan: None,
+    });
+    physical.condition.repair_reserve.insert(
+        crate::building_condition::RepairSource::Building,
+        BTreeMap::from([(
+            u32::try_from(straw).unwrap(),
+            crate::building_condition::RepairReserveLot {
+                pantry_milli: 0,
+                earmarked_units: 4,
+                reserved_milli: 4_000,
+            },
+        )]),
+    );
+    let physical = physical.clone();
+    let mut view = physical.clone();
+    view.stock[straw] = 1;
+    view.condition.repair_reserve.clear();
+    credit_repair_reserve(&rules, &mut view, &physical).unwrap();
+    let orders = plan_order_view_with_reserve(&rules, &view, &physical, 768, &prices).unwrap();
+    assert_eq!((orders.wants[straw], orders.wants[brush]), (1, 159));
+}
+
+#[test]
+fn ck518_direct_building_input_orders_only_keep_days() {
+    let mut rules = crate::fixtures::rules();
+    let good = crate::fixtures::good(&rules, "oats");
+    rules.goods[good].spoil_ppm = 500_000;
+    let mut place = crate::fixtures::place(&rules, 1);
+    let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
+    let purpose = Purpose {
+        input: Input::Good(good),
+        target: q(73, 1),
+        daily_use: None,
+        backed: BTreeMap::new(),
+    };
+    let building = &mut place.buildings[farm];
+    building.stock[good] = 0;
+    let empty = plan_stock(
+        &rules,
+        building,
+        &place.prices_milli,
+        std::slice::from_ref(&purpose),
+    )
+    .unwrap();
+    assert_eq!(empty.wants[good], 1);
+    building.stock[good] = 2;
+    let held = plan_stock(&rules, building, &place.prices_milli, &[purpose]).unwrap();
+    assert_eq!(held.wants[good], 0);
+    assert_eq!(building.stock[good], 2);
+}
+
+#[test]
+fn ck518_class_input_passes_the_rest_to_a_preserved_member() {
+    let mut rules = crate::fixtures::rules();
+    let fresh = crate::fixtures::good(&rules, "oats");
+    let preserved = crate::fixtures::good(&rules, "barley");
+    for index in [fresh, preserved] {
+        rules.goods[index].tags.push("fixture_class".into());
+        rules.goods[index]
+            .supplies
+            .insert("fixture_class".into(), 1000);
+    }
+    rules.goods[fresh].spoil_ppm = 70_000;
+    rules.goods[preserved].spoil_ppm = 0;
+    let mut place = crate::fixtures::place(&rules, 1);
+    let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
+    place.prices_milli[fresh] = 1000;
+    place.prices_milli[preserved] = 2000;
+    let purpose = class("fixture_class", q(3650, 1));
+    let building = &mut place.buildings[farm];
+    building.stock[fresh] = 0;
+    building.stock[preserved] = 0;
+    let plan = plan_stock(
+        &rules,
+        building,
+        &place.prices_milli,
+        std::slice::from_ref(&purpose),
+    )
+    .unwrap();
+    assert_eq!((plan.wants[fresh], plan.wants[preserved]), (100, 3550));
+    building.stock[fresh] = 120;
+    let plan = plan_stock(&rules, building, &place.prices_milli, &[purpose]).unwrap();
+    assert_eq!((plan.wants[fresh], plan.wants[preserved]), (0, 3530));
+    assert_eq!(building.stock[fresh], 120);
+}
+
+#[test]
+fn ck499_annual_structural_target_tracks_capacity_even_when_paused() {
+    let rules = crate::fixtures::shipped();
+    let mut place = crate::fixtures::place(&rules, 1);
+    let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
+    let definition = rules
+        .buildings
+        .iter()
+        .find(|item| item.id == "farm")
+        .unwrap();
+    place.buildings[farm].units = 5;
+    let method = definition
+        .methods
+        .iter()
+        .position(|item| item.id == "mixed_farming")
+        .unwrap();
+    place.buildings[farm].method_levels[method] = 1;
+    crate::tests::sync_levels(&rules, &mut place.buildings[farm]);
+    place.buildings[farm].level_records[0].paused = true;
+    let prices = rules
+        .goods
+        .iter()
+        .map(|item| item.base_price * 1000)
+        .collect::<Vec<_>>();
+    let targets = annual_targets(&rules, definition, &place.buildings[farm], 768, &prices).unwrap();
+    let straw = targets
+        .iter()
+        .find(|purpose| matches!(&purpose.input, Input::BuildingClass(id) if id == "straw"))
+        .unwrap();
+    assert_eq!(straw.target, ExactRatio::from_signed(568, 25));
+    place.buildings[farm].units = 1;
+    place.buildings[farm].level_records.clear();
+    place.buildings[farm].method_levels[method] = 0;
+    let reduced = annual_targets(&rules, definition, &place.buildings[farm], 768, &prices).unwrap();
+    let straw = reduced
+        .iter()
+        .find(|purpose| matches!(&purpose.input, Input::BuildingClass(id) if id == "straw"))
+        .unwrap();
+    assert_eq!(straw.target, ExactRatio::from_signed(568, 125));
+}
+
+#[test]
+fn alternatives_share_one_year_through_the_cached_plan() {
+    use crate::swap_tests::good;
+    let (rules, mut place, farm, prices) = cheese_plan_fixture();
+    let cow = good(&rules, "cow_milk");
+    let sheep = good(&rules, "sheep_milk");
+    let salt = good(&rules, "sea_salt");
+    let plan =
+        |place: &crate::PlaceState| cached_plan(&rules, place, farm, &prices, "fixture").unwrap();
+    let empty = plan(&place);
+    assert_eq!(
+        (empty.wants[cow], empty.wants[sheep], empty.wants[salt]),
+        (3650, 0, 115)
+    );
+    place.buildings[farm].stock[sheep] = 1825;
+    place.buildings[farm].stock[salt] = 58;
+    let half = plan(&place);
+    assert_eq!(
+        (half.wants[cow], half.wants[sheep], half.wants[salt]),
+        (1825, 0, 57)
+    );
+    assert_eq!((half.protected[sheep], half.protected[salt]), (1825, 58));
+    place.buildings[farm].stock[sheep] = 1;
+    place.buildings[farm].stock[salt] = 1;
+    let pound = plan(&place);
+    assert_eq!(
+        (pound.wants[cow], pound.wants[sheep], pound.wants[salt]),
+        (3649, 0, 114)
+    );
+    assert_eq!(pound.protected[salt], 1);
+    place.buildings[farm].stock[sheep] = 1825;
+    place.buildings[farm].stock[salt] = 0;
+    let no_salt = plan(&place);
+    assert_eq!(
+        (
+            no_salt.wants[cow],
+            no_salt.wants[sheep],
+            no_salt.wants[salt]
+        ),
+        (3650, 0, 115)
+    );
+    assert_eq!(no_salt.protected[sheep], 0);
+}
+
+#[test]
+fn containers_follow_the_actual_shared_recipe_year() {
+    use crate::swap_tests::good;
+    let (rules, place, farm, prices) = cheese_plan_fixture();
+    let building = &place.buildings[farm];
+    let def = rules.buildings.iter().find(|def| def.id == "farm").unwrap();
+    let groups = group::groups(&rules, def, building, place.supply_year, &prices).unwrap();
+    for (milk, salt) in [(0, 0), (1825, 58), (1, 1)] {
+        let mut stock = building.stock.clone();
+        stock[good(&rules, "sheep_milk")] = milk;
+        stock[good(&rules, "sea_salt")] = salt;
+        let mut pantry = vec![q(0, 1); rules.goods.len()];
+        let plan = group::plan(
+            &rules,
+            building,
+            &prices,
+            &mut stock,
+            &mut pantry,
+            &groups[0],
+        )
+        .unwrap();
+        assert_eq!(&groups[0].full_containers + plan.container_delta, q(73, 40));
+    }
+}
+
+#[test]
+fn alternative_recipes_share_opened_and_unopened_fractions() {
+    use crate::swap_tests::good;
+    let (rules, place, farm, prices) = cheese_plan_fixture();
+    let building = &place.buildings[farm];
+    let def = rules.buildings.iter().find(|def| def.id == "farm").unwrap();
+    let groups = group::groups(&rules, def, building, place.supply_year, &prices).unwrap();
+    let sheep = good(&rules, "sheep_milk");
+    let salt = good(&rules, "sea_salt");
+    let mut stock = building.stock.clone();
+    stock[sheep] = 1;
+    stock[salt] = 1;
+    let mut pantry = vec![q(0, 1); rules.goods.len()];
+    pantry[salt] = q(1, 2);
+    let plan = group::plan(
+        &rules,
+        building,
+        &prices,
+        &mut stock,
+        &mut pantry,
+        &groups[0],
+    )
+    .unwrap();
+    assert_eq!(plan.wants[salt], 113);
+    assert_eq!(stock[salt], 0);
+    assert_eq!(pantry[salt], q(0, 1));
+}
+
+#[test]
+fn ck518_alternative_recipe_cap_uses_full_work_daily_need() {
+    use crate::swap_tests::good;
+    let (mut rules, mut place, farm, prices) = cheese_plan_fixture();
+    let cow = good(&rules, "cow_milk");
+    let sheep = good(&rules, "sheep_milk");
+    let salt = good(&rules, "sea_salt");
+    rules.goods[cow].spoil_ppm = 500_000;
+    rules.goods[sheep].spoil_ppm = 0;
+    place.buildings[farm].stock[sheep] = 1825;
+    place.buildings[farm].stock[salt] = 58;
+    let plan = cached_plan(&rules, &place, farm, &prices, "fixture").unwrap();
+    assert_eq!(plan.protected[sheep], 1825);
+    assert_eq!(plan.wants[cow], 10);
+}
+
+#[test]
+fn single_recipe_methods_keep_the_accepted_targets_and_plans() {
+    use crate::swap_tests::add_building;
+    let rules = rules();
+    let methods: Vec<_> = rules
+        .buildings
+        .iter()
+        .flat_map(|def| {
+            def.methods
+                .iter()
+                .filter(|method| method.recipes.len() == 1 && method.producer.is_some())
+                .map(move |method| (def.id.as_str(), method.id.as_str()))
+        })
+        .collect();
+    assert!(methods.len() >= 5);
+    for (kind, method_id) in methods {
+        let mut place = crate::swap_tests::place(&rules, 1);
+        let index = add_building(&rules, &mut place, kind, 1);
+        let def = rules.buildings.iter().find(|def| def.id == kind).unwrap();
+        let method = def.methods.iter().position(|m| m.id == method_id).unwrap();
+        place.buildings[index].method_levels[method] = 1;
+        place.buildings[index]
+            .level_records
+            .push(crate::tests::level(
+                0,
+                u32::try_from(method).unwrap(),
+                None,
+                13,
+            ));
+        let prices = &place.prices_milli;
+        let targets = annual_targets(
+            &rules,
+            def,
+            &place.buildings[index],
+            place.supply_year,
+            prices,
+        )
+        .unwrap();
+        assert!(
+            group::groups(
+                &rules,
+                def,
+                &place.buildings[index],
+                place.supply_year,
+                prices
+            )
+            .unwrap()
+            .is_empty()
+        );
+        assert_eq!(
+            cached_plan(&rules, &place, index, prices, "test").unwrap(),
+            plan_stock(&rules, &place.buildings[index], prices, &targets).unwrap(),
+            "{kind}/{method_id}"
+        );
+    }
+}
+
+#[test]
+fn cheese_caps_stay_full_year_and_other_methods_keep_their_own_year() {
+    use crate::swap_tests::good;
+    let (rules, mut place, farm, prices) = cheese_plan_fixture();
+    let def = rules.buildings.iter().find(|def| def.id == "farm").unwrap();
+    let targets = annual_targets(
+        &rules,
+        def,
+        &place.buildings[farm],
+        place.supply_year,
+        &prices,
+    )
+    .unwrap();
+    for (id, expected) in [("cow_milk", 3650), ("sheep_milk", 3650), ("sea_salt", 230)] {
+        assert_eq!(
+            target_cap(&rules, good(&rules, id), &targets).unwrap(),
+            expected,
+            "{id}"
+        );
+    }
+    let cheese = cached_plan(&rules, &place, farm, &prices, "test").unwrap();
+    let butter = def
+        .methods
+        .iter()
+        .position(|m| m.id == "butter_making")
+        .unwrap();
+    place.buildings[farm].method_levels[butter] = 1;
+    place.buildings[farm]
+        .level_records
+        .push(crate::tests::level(
+            1,
+            u32::try_from(butter).unwrap(),
+            None,
+            13,
+        ));
+    let combined = cached_plan(&rules, &place, farm, &prices, "test").unwrap();
+    let cheese_method = def
+        .methods
+        .iter()
+        .position(|m| m.id == "cheese_making")
+        .unwrap();
+    place.buildings[farm].method_levels[cheese_method] = 0;
+    place.buildings[farm]
+        .level_records
+        .retain(|level| level.method != u32::try_from(cheese_method).unwrap());
+    let butter_only = cached_plan(&rules, &place, farm, &prices, "test").unwrap();
+    for id in ["cow_milk", "sheep_milk", "sea_salt"] {
+        let index = good(&rules, id);
+        assert_eq!(
+            combined.wants[index],
+            cheese.wants[index] + butter_only.wants[index],
+            "{id}"
+        );
+    }
+}

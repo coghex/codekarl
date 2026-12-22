@@ -36,6 +36,9 @@ farm.units, farm.free_units = 45, 0
 note('full ' .. location.lines('buildings', place)[2])
 farm.methods = {}; farm.units, farm.free_units = 2, 2
 note('empty ' .. location.lines('buildings', place)[2])
+farm.methods = {{id='cattle_herding', levels=2}, {id='milking', levels=2}}
+farm.units, farm.free_units = 7, 3
+note('fewer ' .. location.lines('buildings', place)[2])
 local store = {buildings = {place.buildings[3]}}
 store.buildings[1].has_methods = false
 note('store ' .. location.lines('buildings', store)[2])"]);
@@ -43,7 +46,7 @@ note('store ' .. location.lines('buildings', store)[2])"]);
     let recorded = notes(&rig);
     assert!(
         recorded.iter().any(|line| line.contains(
-            "filled   units: 47, free: 2, levels: mixed_farming 8, coastal_subsistence 1"
+            "filled   units: 47, unused: 2, levels: mixed_farming 8, coastal_subsistence 1"
         )),
         "{recorded:?}"
     );
@@ -55,7 +58,12 @@ note('store ' .. location.lines('buildings', store)[2])"]);
     assert!(
         recorded
             .iter()
-            .any(|line| line.contains("empty   units: 2, free: 2")),
+            .any(|line| line.contains("empty   units: 2, unused: 2")),
+        "{recorded:?}"
+    );
+    assert!(
+        recorded.iter().any(|line| line
+            .contains("fewer   units: 7, unused: 3, levels: cattle_herding 2, milking 2")),
         "{recorded:?}"
     );
     assert!(

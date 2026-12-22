@@ -153,6 +153,13 @@ def load_fingerprint(raw: object, where: str) -> Fingerprint:
     return cast("Fingerprint", obj)  # hashes, files and every entry were checked above
 
 
+class OffClass(TypedDict):
+    model: str
+    effort: str | None
+    events: int
+    family: NotRequired[str]
+
+
 class Author(TypedDict):
     """Who wrote or reviewed: an agent, an `unknown` author for a patch without provenance, or the
     owner (`identity: human`, which has no `families`)."""
@@ -169,6 +176,16 @@ class Author(TypedDict):
     evidence: NotRequired[Evidence]
 
 
+def _off_class(obj: JsonObject, where: str) -> None:
+    if "off_class" in obj:
+        for index, item in enumerate(_objects(obj, "off_class", where)):
+            _text(item, "model", f"{where}: off_class[{index}]")
+            _nullable_text(item, "effort", f"{where}: off_class[{index}]")
+            _integer(item, "events", f"{where}: off_class[{index}]")
+            if "family" in item:
+                _text(item, "family", f"{where}: off_class[{index}]")
+
+
 def load_author(raw: object, where: str) -> Author:
     obj = as_object(raw, where)
     _text(obj, "identity", where)
@@ -181,13 +198,7 @@ def load_author(raw: object, where: str) -> Author:
             _text(obj, key, where)
     if "role" in obj:
         _optional_text(obj, "role", where)
-    if "off_class" in obj:
-        for index, item in enumerate(_objects(obj, "off_class", where)):
-            _text(item, "model", f"{where}: off_class[{index}]")
-            _nullable_text(item, "effort", f"{where}: off_class[{index}]")
-            _integer(item, "events", f"{where}: off_class[{index}]")
-            if "family" in item:
-                _text(item, "family", f"{where}: off_class[{index}]")
+    _off_class(obj, where)
     if "models" in obj:
         _model_uses(obj, "models", where)
     if "evidence" in obj:
@@ -234,17 +245,17 @@ class BatchIntegration(TypedDict):
 
 
 class SingleSubmissionTiming(TypedDict):
-    """The CI timing evidence a single-submission publication was decided on (CK-38 1.8)."""
+    """The CI timing evidence a single-submission publication records (CK-38 1.8)."""
 
     log_sha256: str
     slowest_step: str
     slowest_seconds: float
     bound: NotRequired[
         float
-    ]  # CK-516: the fixed single-submission bound in seconds; every record from then on
+    ]  # CK-516 legacy: the fixed bound in seconds; never together with `margin`
     margin: NotRequired[
         float
-    ]  # watchdog / slowest_seconds, the form before CK-516; never together with `bound`
+    ]  # pre-CK-516 legacy: watchdog / slowest_seconds; never together with `bound`
 
 
 class SingleSubmissionIntegration(TypedDict):
@@ -357,12 +368,14 @@ def _integration(integration: JsonObject, where: str) -> None:
     _text(timing, "log_sha256", f"{where}: timing")
     _text(timing, "slowest_step", f"{where}: timing")
     _number(timing, "slowest_seconds", f"{where}: timing")
-    # Two forms, each read as itself: the bound of CK-516, or the margin ratio the records before it carry.
-    if ("bound" in timing) == ("margin" in timing):
-        raise _missing(
-            f"{where}: timing", "bound", "or `margin` (not both, not neither) must be a number"
-        )
-    _number(timing, "bound" if "bound" in timing else "margin", f"{where}: timing")
+    # Legacy records may carry CK-516 `bound` or pre-CK-516 `margin`, never both;
+    # current records (CK-537) carry neither.
+    if "bound" in timing and "margin" in timing:
+        raise _missing(f"{where}: timing", "bound", "and `margin` must not appear together")
+    if "bound" in timing:
+        _number(timing, "bound", f"{where}: timing")
+    elif "margin" in timing:
+        _number(timing, "margin", f"{where}: timing")
 
 
 def load_pointer(raw: object, where: str) -> PointerRecord:
@@ -469,23 +482,7 @@ class Evidence(TypedDict):
     sha256: str
 
 
-AiReviewer = TypedDict(  # functional form: `class` is a Python keyword
-    "AiReviewer",
-    {
-        "identity": str,
-        "family": str,
-        "role": str,
-        "client": str,
-        "session": str,
-        "model": str,
-        "effort": str,
-        "class": str,
-        "evidence": Evidence,
-    },
-)
-
-
-ReviewerIdentity = TypedDict(  # an AI reviewer before its session evidence is attached
+ReviewerIdentity = TypedDict(  # functional form: `class` is a Python keyword
     "ReviewerIdentity",
     {
         "identity": str,
@@ -496,8 +493,13 @@ ReviewerIdentity = TypedDict(  # an AI reviewer before its session evidence is a
         "model": str,
         "effort": str,
         "class": str,
+        "off_class": NotRequired[list[OffClass]],
     },
 )
+
+
+class AiReviewer(ReviewerIdentity):
+    evidence: Evidence
 
 
 class OwnerReviewer(TypedDict):
@@ -573,6 +575,7 @@ def _reviewer_identity(reviewer: JsonObject, where: str) -> bool:
         return True
     for key in _AI_REVIEWER_KEYS:
         _text(reviewer, key, where)
+    _off_class(reviewer, where)
     return False
 
 
@@ -596,8 +599,9 @@ def load_review_receipt(raw: object, where: str) -> ReviewReceipt:
         else:
             _text(subject, key, f"{where}: subject")
     reviewer = _mapping(obj, "reviewer", where)
-    if not _reviewer_identity(reviewer, f"{where}: reviewer"):
-        _evidence(reviewer, "evidence", f"{where}: reviewer")
+    reviewer_where = f"{where}: reviewer"
+    if not _reviewer_identity(reviewer, reviewer_where):
+        _evidence(reviewer, "evidence", reviewer_where)
     return cast("ReviewReceipt", obj)
 
 
@@ -749,6 +753,10 @@ class ProcessRow(TypedDict):
 
 # --- the shared model-class master --------------------------------------------------------------
 
+# The model families a review can name: the one definition the class master, provenance, coverage
+# and the batch all read (`gemini` is the Antigravity CLI, executable `agy`).
+FAMILIES: tuple[str, ...] = ("claude", "codex", "gemini")
+
 
 class ModelEffort(TypedDict):
     model: str
@@ -763,6 +771,7 @@ class ClassRow(TypedDict, total=False):
     route: str
     claude: object
     codex: object
+    gemini: object
 
 
 class ClientRow(TypedDict, total=False):
@@ -817,13 +826,6 @@ class ModelRun(TypedDict):
 StoredModelUse = ModelUse | ModelRun
 
 
-class OffClass(TypedDict):
-    model: str
-    effort: str | None
-    events: int
-    family: NotRequired[str]
-
-
 RoleMapping = TypedDict(  # functional form: `class` is a Python keyword
     "RoleMapping",
     {
@@ -848,10 +850,12 @@ class RegistryRow(TypedDict, total=False):
 
     name: str
     brand: str
-    session_id: str
+    session_id: str | None
     role: str | None
     pid: int
     pid_start: str
+    status: str
+    keys: list[str]
 
 
 def registry_row(raw: object) -> RegistryRow | None:
@@ -859,10 +863,15 @@ def registry_row(raw: object) -> RegistryRow | None:
     (such a row can never match this process, so it is skipped, not an error)."""
     if not isinstance(raw, dict):
         return None
-    for key in ("name", "brand", "session_id", "pid_start"):
+    for key in ("name", "brand", "pid_start", "status"):
         if key in raw and not isinstance(raw[key], str):
             return None
-    if "role" in raw and raw["role"] is not None and not isinstance(raw["role"], str):
+    for key in ("session_id", "role"):
+        if key in raw and raw[key] is not None and not isinstance(raw[key], str):
+            return None
+    if "keys" in raw and (
+        not isinstance(raw["keys"], list) or not all(isinstance(item, str) for item in raw["keys"])
+    ):
         return None
     if "pid" in raw and (not isinstance(raw["pid"], int) or isinstance(raw["pid"], bool)):
         return None
@@ -1991,8 +2000,10 @@ def load_bootstrap_receipt(raw: object, where: str) -> BootstrapReceipt:
     _text(obj, "recorded", where)
     _evidence_row(obj, "report", where)
     reviewer = _mapping(obj, "reviewer", where)
+    reviewer_where = f"{where}: reviewer"
     for key in _AI_REVIEWER_KEYS:
-        _text(reviewer, key, f"{where}: reviewer")
+        _text(reviewer, key, reviewer_where)
+    _off_class(reviewer, reviewer_where)
     subject = _mapping(obj, "subject", where)
     if kind == "spec":
         for key in ("path", "sha256"):

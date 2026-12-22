@@ -340,6 +340,43 @@ ICONS = {
             ".........",
         ),
     ),
+    # Contract kind icons (CK-476 §4 & §6; cow_head and sack from mockups/make_contracts_views_r2.py, scroll from plain shapes).
+    "cow_head": (
+        9,
+        (
+            ".#...#.",
+            ".#####.",
+            "##.#.##",
+            "#######",
+            ".#####.",
+            "..###..",
+            "..#.#..",
+        ),
+    ),
+    "sack": (
+        9,
+        (
+            "..###..",
+            "...#...",
+            ".#####.",
+            "#######",
+            "#######",
+            "#######",
+            ".#####.",
+        ),
+    ),
+    "scroll": (
+        9,
+        (
+            "#######",
+            "#.....#",
+            "#.###.#",
+            "#.....#",
+            "#.###.#",
+            "#.....#",
+            "#######",
+        ),
+    ),
 }
 
 # The sort picker's direction marks: 5 by 5, white on clear, an arrow with a one-pixel stem and a five-wide head.

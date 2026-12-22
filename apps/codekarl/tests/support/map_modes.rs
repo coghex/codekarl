@@ -1,9 +1,10 @@
-//! The map modes' window witness (milestone 9, slices 8 and 10b): the shipped `scripts/ui/main.lua` run unchanged over Ireland 768 with a
-//! few wrappers installed before it. Once the UI has had a frame, the wrapper presses the three map-mode buttons' own handlers in turn
-//! (stockpile, yield, yield again to turn the mode off, stockpile, elevation in its place, elevation again to turn it off), a fixed
-//! number of frames apart, logging each call of
-//! `game.set_map_mode` and what the host answered, and then closes the window. The real presenter draws every mode off the real economy
-//! views; a refused table or a refused map image would be logged, and the run must close normally.
+//! The map modes' window witness (milestone 9, slices 8 and 10b): the shipped `scripts/ui/main.lua` run unchanged over the shipped map
+//! and places of 768 without the economy (`places_list::scenario`), with a few wrappers installed before it. Once the UI has had a
+//! frame, the wrapper presses the three map-mode buttons' own handlers in turn (stockpile, yield, yield again to turn the mode off,
+//! stockpile, elevation in its place, elevation again to turn it off), a fixed number of frames apart, logging each call of
+//! `game.set_map_mode` and what the host answered, and then closes the window. The real presenter draws every mode over the real map,
+//! with no place coloured because no economy runs; a refused table or a refused map image would be logged, and the run must close
+//! normally.
 
 use std::path::Path;
 

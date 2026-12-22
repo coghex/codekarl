@@ -10,10 +10,7 @@ use ck_characters::{
 use ck_economy::{EconomyState, Rules, events::Kind};
 use ck_sim::{Canonical, Date, GameTime};
 
-use crate::game::{
-    character_view::{CharacterCard, CharacterView, Inputs, build, units},
-    economy::starting_economy,
-};
+use crate::game::character_view::{CharacterCard, CharacterView, Inputs, build, units};
 
 pub(super) fn assets() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets")
@@ -51,7 +48,7 @@ pub(super) fn world() -> &'static (EconomyState, BTreeMap<String, String>) {
     WORLD.get_or_init(|| {
         let directory = assets().join("scenarios/ireland-768");
         let scenario = ck_map::load_scenario(&directory).expect("the scenario");
-        let (economy, _) = starting_economy(&assets(), &directory, &scenario).expect("an economy");
+        let (economy, _) = crate::testing::shared_shipped_economy(0);
         (economy, crate::game::setup::place_names(&scenario))
     })
 }

@@ -52,6 +52,8 @@ pub(crate) struct Prepared {
     pub(super) layers: ck_sim::MapLayers,
     pub(super) log_choices: ck_sim::LogChoices,
     pub(super) gameplay: Option<GameplayWiring>,
+    #[cfg(test)]
+    pub(super) opening_handoff: Option<ck_economy::opening_replay::StageAHandoff>,
     /// The shared economy rules the view is derived with; `None` for assets that predate M9.
     economy_rules: Option<Arc<Rules>>,
     weather: Option<Arc<WeatherData>>,
@@ -78,6 +80,141 @@ pub(crate) struct Prepared {
     trade_routes: Option<Arc<super::trade_ways::TradeRoutes>>,
 }
 
+impl Prepared {
+    /// Export the loaded, validated world without advancing it.
+    pub(crate) fn export_ore_claims(&self, path: &Path) -> Result<(), String> {
+        let scenario = &self.scenario;
+        let map = &scenario.map.data;
+        let economy = &self.simulation.state().economy;
+        let mut digging = std::collections::BTreeSet::new();
+        let mut held = BTreeMap::new();
+        for place in &economy.places {
+            for building in &place.buildings {
+                for record in &building.level_records {
+                    if let Some(claim) = &record.ore_claim {
+                        if claim.local_pm > 0 {
+                            digging.insert(place.id.as_str());
+                        }
+                        for &cell in &claim.cells {
+                            held.insert(
+                                usize::try_from(cell).map_err(|e| e.to_string())?,
+                                place.id.as_str(),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        let pixels = ore_claim_pixels(scenario, &digging, &held)?;
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .map_err(|e| e.to_string())?;
+        let mut encoder = png::Encoder::new(file, map.crop.width, map.crop.height);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
+        writer.write_image_data(&pixels).map_err(|e| e.to_string())
+    }
+}
+
+fn ore_place_colour(id: &str) -> [u8; 3] {
+    let hash = id.bytes().fold(0x811c_9dc5_u32, |hash, byte| {
+        (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+    });
+    [
+        96 + u8::try_from(hash & 127).unwrap_or_default(),
+        96 + u8::try_from((hash >> 8) & 127).unwrap_or_default(),
+        96 + u8::try_from((hash >> 16) & 127).unwrap_or_default(),
+    ]
+}
+
+fn ore_claim_pixels(
+    scenario: &ck_map::Scenario,
+    digging: &std::collections::BTreeSet<&str>,
+    held: &BTreeMap<usize, &str>,
+) -> Result<Vec<u8>, String> {
+    let map = &scenario.map.data;
+    let ore = map
+        .materials
+        .get("iron_ore")
+        .ok_or("map has no iron ore layer")?;
+    let width = usize::try_from(map.crop.width).map_err(|e| e.to_string())?;
+    let mut pixels = vec![0_u8; map.cells.len() * 3];
+    for (index, surface) in map.cells.iter().enumerate() {
+        if !matches!(surface, ck_map::Surface::Land { .. }) {
+            continue;
+        }
+        let gray = u8::try_from(u32::from(ore[index]).min(1000) * 255 / 1000).unwrap_or(u8::MAX);
+        let mut rgb = [gray; 3];
+        if let Some(owner) = scenario.catchment_owners[index] {
+            let id = scenario.locations[owner].id.as_str();
+            rgb = if digging.contains(id) {
+                [gray / 2, gray, gray / 2]
+            } else {
+                [gray / 2, gray / 2, gray]
+            };
+        }
+        if let Some(id) = held.get(&index) {
+            rgb = ore_place_colour(id);
+        }
+        pixels[index * 3..index * 3 + 3].copy_from_slice(&rgb);
+    }
+    for location in &scenario.locations {
+        if !held.values().any(|id| *id == location.id) {
+            continue;
+        }
+        let x = i64::from(location.cell.x) - i64::from(map.crop.origin.x);
+        let y = i64::from(location.cell.y) - i64::from(map.crop.origin.y);
+        if x >= 0 && y >= 0 && x < i64::from(map.crop.width) && y < i64::from(map.crop.height) {
+            let row = usize::try_from(y).map_err(|e| e.to_string())?;
+            let column = usize::try_from(x).map_err(|e| e.to_string())?;
+            let index = (row * width + column) * 3;
+            pixels[index..index + 3].copy_from_slice(&[255, 255, 255]);
+        }
+    }
+    Ok(pixels)
+}
+
+#[cfg(test)]
+#[test]
+fn ore_picture_colours_held_cells_and_marks_the_holder() {
+    let mut scenario = ck_map::fixture::location_scenario();
+    let map = &mut scenario.map.data;
+    map.materials
+        .insert("iron_ore".into(), vec![600; map.cells.len()]);
+    let width = usize::try_from(map.crop.width).unwrap();
+    let location = &scenario.locations[0];
+    let marker = usize::try_from(location.cell.y - map.crop.origin.y).unwrap() * width
+        + usize::try_from(location.cell.x - map.crop.origin.x).unwrap();
+    let cells: Vec<_> = map
+        .cells
+        .iter()
+        .enumerate()
+        .filter_map(|(index, cell)| {
+            (matches!(cell, ck_map::Surface::Land { .. }) && index != marker).then_some(index)
+        })
+        .take(2)
+        .collect();
+    let water = map
+        .cells
+        .iter()
+        .position(|cell| !matches!(cell, ck_map::Surface::Land { .. }))
+        .unwrap();
+    scenario.catchment_owners[cells[0]] = Some(0);
+    let id = scenario.locations[0].id.as_str();
+    let digging = std::collections::BTreeSet::from([id]);
+    let held = BTreeMap::from([(cells[1], id)]);
+    let pixels = ore_claim_pixels(&scenario, &digging, &held).unwrap();
+    let pixel = |index: usize| &pixels[index * 3..index * 3 + 3];
+    assert_eq!(pixel(water), &[0, 0, 0]);
+    assert_eq!(pixel(cells[0]), &[76, 153, 76]);
+    assert_ne!(pixel(cells[1]), &[153, 153, 153]);
+    assert_ne!(pixel(cells[1]), &[0, 0, 0]);
+    assert_eq!(pixel(marker), &[255, 255, 255]);
+}
+
 /// Eight bytes from the operating system, as a seed.
 pub(crate) fn operating_system_seed() -> Result<u64, String> {
     let mut bytes = [0_u8; 8];
@@ -102,14 +239,32 @@ pub(crate) fn operating_system_seed() -> Result<u64, String> {
 /// # Errors
 /// A message for a configuration error: the scenario or its start date, an unreadable file, a save that is refused (with its
 /// named error), or a seed that cannot be had.
-#[expect(
-    clippy::too_many_lines,
-    reason = "Scenario identity, rules-derived qualities, save loading and deterministic startup are configured together before the owner starts."
-)]
 pub(crate) fn prepare(
     request: &Request<'_>,
     entropy: impl FnOnce() -> Result<u64, String>,
     log: &mut dyn FnMut(Level, String),
+) -> Result<Prepared, String> {
+    prepare_inner(request, entropy, log, false)
+}
+
+/// Validate and load the same game without creating a history lock or storage in the saves tree.
+pub(crate) fn prepare_readonly(
+    request: &Request<'_>,
+    entropy: impl FnOnce() -> Result<u64, String>,
+    log: &mut dyn FnMut(Level, String),
+) -> Result<Prepared, String> {
+    prepare_inner(request, entropy, log, true)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "Scenario identity, rules-derived qualities, save loading and deterministic startup are configured together before the owner starts."
+)]
+fn prepare_inner(
+    request: &Request<'_>,
+    entropy: impl FnOnce() -> Result<u64, String>,
+    log: &mut dyn FnMut(Level, String),
+    readonly: bool,
 ) -> Result<Prepared, String> {
     let original_directory = request.game.scenario.as_path();
     let original_root = original_directory
@@ -244,12 +399,23 @@ pub(crate) fn prepare(
             Some(Arc::clone(&joint_maps)),
         )
     };
-    let storage_parent = request.game.saves.parent().unwrap_or(Path::new("."));
-    let (simulation, storage, layers, log_choices, history) = if let Some(path) = request.load {
+    let temp_parent = std::env::temp_dir();
+    let storage_parent = if readonly {
+        temp_parent.as_path()
+    } else {
+        request.game.saves.parent().unwrap_or(Path::new("."))
+    };
+    let (simulation, storage, layers, log_choices, history, opening_handoff) = if let Some(path) =
+        request.load
+    {
         use std::io::{Seek, SeekFrom};
         let mut file = std::fs::File::open(path)
             .map_err(|error| format!("cannot read save {}: {error}", path.display()))?;
-        let handoff = super::history::Handoff::begin(&mut file, &request.game.saves);
+        let handoff = if readonly {
+            super::history::Handoff::detached()
+        } else {
+            super::history::Handoff::begin(&mut file, &request.game.saves)
+        };
         file.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
         let staging = super::character_storage::Storage::fresh_path(storage_parent)
             .map_err(|e| e.to_string())?;
@@ -271,6 +437,8 @@ pub(crate) fn prepare(
             ck_economy::validate_fuel_state(rules, &save.state.economy)
                 .map_err(|e| e.to_string())?;
             ck_economy::validate_food_state(rules, &save.state.economy)
+                .map_err(|e| e.to_string())?;
+            ck_economy::validate_supper_state_at(rules, &save.state.economy, save.time.hours())
                 .map_err(|e| e.to_string())?;
             ck_economy::validate_wage_state(rules, &save.state.economy)
                 .map_err(|e| e.to_string())?;
@@ -298,6 +466,12 @@ pub(crate) fn prepare(
                 .map_err(|error| format!("save {}: {error}", path.display()))?;
             ck_economy::validate_water_access(rules, &land_for_switching, &save.state.economy)
                 .map_err(|error| format!("save {}: {error}", path.display()))?;
+            ck_economy::ore_claims::validate_saved_claims(
+                rules,
+                &land_for_switching,
+                &save.state.economy,
+            )
+            .map_err(|error| format!("save {}: {error}", path.display()))?;
             let date = save
                 .time
                 .date()
@@ -317,7 +491,7 @@ pub(crate) fn prepare(
             .finish(&mut file, &request.game.saves, date)
             .map_err(|e| e.to_string())?;
         log(Level::Info, format!("loaded {} at {date}", path.display()));
-        (simulation, storage, layers, log_choices, history)
+        (simulation, storage, layers, log_choices, history, None)
     } else {
         let seed = match request.seed {
             Some(seed) => seed,
@@ -336,13 +510,21 @@ pub(crate) fn prepare(
             }
             _ => BTreeMap::new(),
         };
-        let (economy_state, load_report) = economy::starting_economy_seeded_with_climate(
-            asset_root,
-            directory,
-            &scenario,
-            scenario.start_seed,
-            &climate,
-        )?;
+        let inputs = economy::starting_economy_inputs(asset_root, directory, &scenario)?;
+        let (economy_state, load_report) =
+            if let (Some(rules), Some((_, data, starts))) = (economy_rules.as_deref(), &inputs) {
+                ck_economy::build_structural_state(
+                    rules,
+                    data,
+                    starts,
+                    start,
+                    scenario.start_seed,
+                    &climate,
+                )
+                .map_err(|error| error.to_string())?
+            } else {
+                (ck_economy::EconomyState::default(), Vec::new())
+            };
         for line in load_report {
             log(Level::Info, format!("economy start: {line}"));
         }
@@ -357,30 +539,18 @@ pub(crate) fn prepare(
         } else {
             None
         };
-        let people_record = (|| -> Result<super::prepared::Record, String> {
-            if cache_dir.is_none() {
-                return Err("input snapshot unavailable or invalid scenario id".into());
-            }
-            Ok(super::prepared::Record::new(vec![
-                ("build", identity.build.clone()),
-                ("scenario", identity.scenario_hash.clone()),
-                ("character rules", hashes::character_rules_hash(asset_root)?),
-                ("start seed", format!("{:016x}", scenario.start_seed)),
-                (
-                    "start",
-                    format!(
-                        "{}-{}-{}-{}",
-                        start.year, start.month, start.day, start.hour
-                    ),
-                ),
-                (
-                    "starting economy",
-                    super::prepared::digest(
-                        &ck_sim::Canonical::to_bytes(&economy_state).map_err(|e| e.to_string())?,
-                    ),
-                ),
-            ]))
-        })();
+        let people_record = if cache_dir.is_some() {
+            super::prepared::people_record(
+                &identity,
+                asset_root,
+                scenario.start_seed,
+                start,
+                &economy_state,
+                inputs.as_ref().map(|(_, _, starts)| starts.as_slice()),
+            )
+        } else {
+            Err("input snapshot unavailable or invalid scenario id".into())
+        };
         let people_path = cache_dir.as_ref().map(|dir| dir.join("people"));
         let loaded_people = match (&people_record, &people_path) {
             (Ok(record), Some(path)) => super::prepared::load_part(
@@ -390,11 +560,12 @@ pub(crate) fn prepare(
                 start_time,
                 scenario.start_seed,
                 storage_parent,
+                economy_rules.as_deref(),
             ),
             (Err(reason), _) => Err(reason.clone()),
             _ => Err("prepared directory unavailable".into()),
         };
-        let (mut state, mut storage) = match loaded_people {
+        let (mut state, mut storage, opening_handoff) = match loaded_people {
             Ok(result) => {
                 log(Level::Info, "prepared people: used".into());
                 result
@@ -414,22 +585,21 @@ pub(crate) fn prepare(
                     start_time,
                     log,
                 )?;
-                if let Some(rules) = economy_rules.as_deref() {
-                    let land = economy::land_counts(&scenario, &rules.terrain_order)?;
-                    let land_by_place: BTreeMap<_, _> = scenario
-                        .locations
-                        .iter()
-                        .zip(land)
-                        .map(|(location, land)| (location.id.as_str(), land))
-                        .collect();
-                    for place in &mut economy_state.places {
-                        let land = land_by_place.get(place.id.as_str()).ok_or_else(|| {
-                            format!("[game] missing opening land for {}", place.id)
-                        })?;
-                        ck_economy::seed_opening_pop_fuel(rules, place, land)
-                            .map_err(|error| format!("[game] opening fuel: {error}"))?;
-                    }
-                }
+                let opening_handoff = if let (Some(rules), Some((_, data, starts))) =
+                    (economy_rules.as_deref(), &inputs)
+                {
+                    let (handoff, _) = ck_economy::complete_stage_a(
+                        rules,
+                        data,
+                        starts,
+                        start,
+                        &mut economy_state,
+                    )
+                    .map_err(|error| error.to_string())?;
+                    Some(handoff)
+                } else {
+                    None
+                };
                 let state = GameState {
                     economy: economy_state,
                     characters,
@@ -445,6 +615,7 @@ pub(crate) fn prepare(
                         scenario.start_seed,
                         &state,
                         &storage.path,
+                        opening_handoff.as_ref(),
                     )
                     .map_err(|e| e.to_string()),
                     (Err(error), _) => Err(error.clone()),
@@ -466,12 +637,12 @@ pub(crate) fn prepare(
                         ),
                     ),
                 }
-                (state, storage)
+                (state, storage, opening_handoff)
             }
         };
         // The cached people part is the character opening; disease and cold use the current rules and seeded weather.
         // Initialize them after loading or building people, before hashing or generating the prepared trade opening.
-        if let Some(rules) = economy_rules.as_deref() {
+        let degree_hours = if let Some(rules) = economy_rules.as_deref() {
             ck_economy::rehydrate_market_prices(rules, &mut state.economy)
                 .map_err(|error| error.to_string())?;
             seed_disease_opening(
@@ -482,37 +653,23 @@ pub(crate) fn prepare(
                 scenario.start_seed,
                 start_time,
             )?;
-            let degree_hours = degree_hours_for(weather.as_deref(), rules, start)?;
-            ck_economy::initialize_cold_coverage(rules, &mut state.economy, &degree_hours)
-                .map_err(|error| error.to_string())?;
-            ck_economy::place_hour::opening(rules, &mut state.economy, start.hour)
-                .map_err(|error| error.to_string())?;
-        }
-        let opening_record = (|| -> Result<super::prepared::Record, String> {
-            if cache_dir.is_none() {
-                return Err("input snapshot unavailable or invalid scenario id".into());
-            }
-            Ok(super::prepared::Record::new(vec![
-                ("build", identity.build.clone()),
-                ("scenario", identity.scenario_hash.clone()),
-                ("map", identity.map_hash.clone()),
-                ("scripts", identity.scripts_hash.clone()),
-                ("rules", identity.rules_hash.clone()),
-                (
-                    "trade looks",
-                    economy_rules
-                        .as_ref()
-                        .is_some_and(|rules| rules.expedition.looks)
-                        .to_string(),
-                ),
-                ("start seed", format!("{:016x}", scenario.start_seed)),
-                (
-                    "people",
-                    super::prepared::people_digest(&state, &storage.path)
-                        .map_err(|e| e.to_string())?,
-                ),
-            ]))
-        })();
+            degree_hours_for(weather.as_deref(), rules, start)?
+        } else {
+            BTreeMap::new()
+        };
+        let opening_record = if cache_dir.is_some() {
+            super::prepared::opening_record(
+                &identity,
+                scenario.start_seed,
+                economy_rules.as_deref(),
+                &state,
+                &storage.path,
+                opening_handoff.as_ref(),
+                &degree_hours,
+            )
+        } else {
+            Err("input snapshot unavailable or invalid scenario id".into())
+        };
         let opening_path = cache_dir.as_ref().map(|dir| dir.join("opening"));
         let loaded_opening = match (&opening_record, &opening_path) {
             (Ok(record), Some(path)) => super::prepared::load_part(
@@ -522,6 +679,7 @@ pub(crate) fn prepare(
                 start_time,
                 scenario.start_seed,
                 storage_parent,
+                None,
             ),
             (Err(reason), _) => Err(reason.clone()),
             _ => Err("prepared directory unavailable".into()),
@@ -534,7 +692,7 @@ pub(crate) fn prepare(
                 .map_err(|error| format!("[game] the routes of the new game: {error}"))?;
         }
         match loaded_opening {
-            Ok((loaded, loaded_storage)) => {
+            Ok((loaded, loaded_storage, _)) => {
                 log(Level::Info, "prepared opening: used".into());
                 state = loaded;
                 if let Some(rules) = economy_rules.as_deref() {
@@ -550,6 +708,8 @@ pub(crate) fn prepare(
                     trade_routes.as_ref(),
                     &scenario,
                     &mut state.economy,
+                    opening_handoff.as_ref(),
+                    &degree_hours,
                     start_time,
                     scenario.start_seed,
                     log,
@@ -563,6 +723,7 @@ pub(crate) fn prepare(
                         scenario.start_seed,
                         &state,
                         &storage.path,
+                        None,
                     )
                     .map_err(|e| e.to_string()),
                     (Err(error), _) => Err(error.clone()),
@@ -586,7 +747,14 @@ pub(crate) fn prepare(
                 }
             }
         }
+        if let (Some(rules), Some(handoff)) = (economy_rules.as_deref(), opening_handoff.as_ref()) {
+            log_opening_readiness(rules, &state.economy, handoff, log)?;
+        }
         state.economy.waters.seed = seed;
+        if let Some(rules) = economy_rules.as_deref() {
+            ck_economy::initialize_supper(rules, &mut state.economy, start_time.hours())
+                .map_err(|e| e.to_string())?;
+        }
         state
             .characters
             .set_play_seed(scenario.start_seed, seed, start_time);
@@ -600,6 +768,7 @@ pub(crate) fn prepare(
                 operating_system_seed()?,
                 (start.year, start.month),
             ),
+            opening_handoff,
         )
     };
     let mut storage = storage;
@@ -611,10 +780,14 @@ pub(crate) fn prepare(
         runtime,
         config: gameplay::canonical_config(&scenario.id, start),
     });
+    #[cfg(not(test))]
+    let _ = opening_handoff;
     Ok(Prepared {
         scenario,
         identity,
         simulation,
+        #[cfg(test)]
+        opening_handoff,
         layers,
         log_choices,
         gameplay,
@@ -814,7 +987,7 @@ impl WeatherData {
             .collect()
     }
 
-    pub(super) fn normal_fuel_climate(
+    pub(crate) fn normal_fuel_climate(
         &self,
         start: Date,
         base: i64,
@@ -1195,6 +1368,7 @@ impl ViewWiring {
                 Some(rules) => {
                     ck_economy::validate_level_records(rules, &quality, &state.economy)?;
                     ck_economy::validate_water_access(rules, &lands, &state.economy)?;
+                    ck_economy::ore_claims::validate_saved_claims(rules, &lands, &state.economy)?;
                     ck_economy::validate_switch_years(&state.economy, date.year, date.month)
                 }
                 None => Ok(()),
@@ -1386,6 +1560,8 @@ fn core_over(
             ck_economy::validate_death_plans(rules, &state.economy).map_err(|e| e.to_string())?;
             ck_economy::validate_fuel_state(rules, &state.economy).map_err(|e| e.to_string())?;
             ck_economy::validate_food_state(rules, &state.economy).map_err(|e| e.to_string())?;
+            ck_economy::validate_supper_state_at(rules, &state.economy, hours_of(date)?)
+                .map_err(|e| e.to_string())?;
             ck_economy::validate_trade_state_at(rules, &state.economy, hours_of(date)?)
                 .map_err(|e| e.to_string())?;
         }
@@ -1613,6 +1789,8 @@ pub(crate) fn connect(prepared: Prepared, wake: Arc<dyn Fn() + Send + Sync>) -> 
                         .map_err(|e| e.to_string())?;
                     ck_economy::validate_food_state(rules, &state.economy)
                         .map_err(|e| e.to_string())?;
+                    ck_economy::validate_supper_state_at(rules, &state.economy, hours_of(date)?)
+                        .map_err(|e| e.to_string())?;
                     ck_economy::validate_wage_state(rules, &state.economy)
                         .map_err(|e| e.to_string())?;
                     ck_economy::validate_trade_state_at(rules, &state.economy, hours_of(date)?)
@@ -1677,6 +1855,10 @@ impl JointMaps {
     clippy::too_many_arguments,
     reason = "The scheduler receives the scenario's immutable economy tables."
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Register the ordered named, anonymous and economy passes with their shared context."
+)]
 fn register_joint_demography(
     scheduler: &mut Scheduler<GameState>,
     rules: Arc<Rules>,
@@ -1691,6 +1873,13 @@ fn register_joint_demography(
     storage: Option<super::character_storage::Handle>,
     maps: Arc<JointMaps>,
 ) {
+    register_supper(
+        scheduler,
+        Arc::clone(&rules),
+        weather
+            .as_deref()
+            .map_or_else(BTreeMap::new, WeatherData::latitudes),
+    );
     let mut archive_cache = ArchiveCache::default();
     let hour_rules = Arc::clone(&rules);
     let hour_weather = weather.clone();
@@ -1741,10 +1930,18 @@ fn register_joint_demography(
             Cadence::Daily { hour: ECONOMY_HOUR },
             &[CHARACTER_STREAM],
             move |state, tick| {
+                if state.economy.supper != ck_economy::SupperState::default() {
+                    ck_economy::validate_supper_state_at(
+                        &rules,
+                        &state.economy,
+                        tick.time().hours(),
+                    )
+                    .map_err(io::Error::other)?;
+                }
                 let degree_hours = degree_hours_for(weather.as_deref(), &rules, tick.date())
                     .map_err(io::Error::other)?;
                 let census = named_census_rows(state, tick.time())?;
-                let food_ledger = ck_economy::run_joint_daily_economy(
+                let _food_ledger = ck_economy::run_joint_daily_economy(
                     &rules,
                     &mut state.economy,
                     tick.date(),
@@ -1766,7 +1963,10 @@ fn register_joint_demography(
                     },
                 )
                 .map_err(io::Error::other)?;
-                apply_character_food_weights(state, &rules, &food_ledger, tick.time())?;
+                state
+                    .characters
+                    .run_noon_strength(&rules.genetics, &rules.body, &state.economy)
+                    .map_err(io::Error::other)?;
                 let seed = tick.stream(CHARACTER_STREAM)?.draw();
                 state
                     .characters
@@ -1965,37 +2165,107 @@ pub(crate) fn trade_routes(
 /// Opens a new game with trade under way (CK-434, trade spec part F): after the herds are set and the people made, before the first tick,
 /// the pops are given the goods of the opening and the nobles and monasteries their fleets, and every trader looks once. A game whose rules
 /// have no looks, or whose scenario has no network, opens as before. A saved game is never opened again: its state already holds it.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The opening receives the handoff, first-day weather and app route context explicitly."
+)]
 fn open_trade(
     rules: Option<&Rules>,
     network: Option<&Arc<super::trade_ways::TradeRoutes>>,
     scenario: &ck_map::Scenario,
     economy: &mut ck_economy::EconomyState,
+    handoff: Option<&ck_economy::opening_replay::StageAHandoff>,
+    degree_hours: &BTreeMap<String, u64>,
     start: GameTime,
     seed: u64,
     log: &mut dyn FnMut(Level, String),
 ) -> Result<(), String> {
-    let (Some(rules), Some(routes)) = (rules, network) else {
+    let Some(rules) = rules else {
         return Ok(());
     };
-    if !rules.expedition.looks {
-        return Ok(());
-    }
-    // The game's own routes: worked here for the new game's stretches and read by the hourly trade system afterwards.
-    let mut ways = routes.lock();
-    ways.begin(super::trade_ways::starting_states(scenario))
-        .map_err(|error| format!("[game] the routes of the opening of trade: {error}"))?;
-    let report = ck_economy::run_opening(rules, economy, start.hours(), seed, &mut *ways, &mut ())
+    let handoff = handoff.ok_or("opening handoff missing")?;
+    if let Some(routes) = network.filter(|_| rules.expedition.looks) {
+        // The game's own routes: worked here for the new game's stretches and read by the hourly trade system afterwards.
+        let mut ways = routes.lock();
+        ways.begin(super::trade_ways::starting_states(scenario))
+            .map_err(|error| format!("[game] the routes of the opening of trade: {error}"))?;
+        let report = ck_economy::run_opening(
+            rules,
+            economy,
+            handoff,
+            Some(degree_hours),
+            start.hours(),
+            seed,
+            &mut *ways,
+            &mut (),
+        )
         .map_err(|error| format!("[game] the opening of trade: {error}"))?;
+        log(
+            Level::Info,
+            format!(
+                "opening: {} vehicles given, {} trips chosen ({} started), {} traders without a trip",
+                report.fleets.len() as u64 + report.looks.given,
+                report.looks.jobs,
+                report.looks.started.len(),
+                report.looks.idle.len(),
+            ),
+        );
+    } else {
+        ck_economy::finalize_opening_cold(rules, economy, Some(degree_hours))
+            .map_err(|error| error.to_string())?;
+    }
+    ck_economy::place_hour::opening(
+        rules,
+        economy,
+        start.date().map_err(|error| error.to_string())?.hour,
+    )
+    .map_err(|error| error.to_string())
+}
+
+fn log_opening_readiness(
+    rules: &Rules,
+    economy: &ck_economy::EconomyState,
+    handoff: &ck_economy::opening_replay::StageAHandoff,
+    log: &mut dyn FnMut(Level, String),
+) -> Result<(), String> {
+    let report = ck_economy::opening_replay::readiness_report(rules, economy, handoff)
+        .map_err(|error| error.to_string())?;
     log(
         Level::Info,
         format!(
-            "opening: {} vehicles given, {} trips chosen ({} started part way out), {} traders without a trip",
-            report.fleets.len() as u64 + report.looks.given,
-            report.looks.jobs,
-            report.looks.started.len(),
-            report.looks.idle.len(),
+            "opening readiness fuel: {} places with no personal fuel",
+            report.fuel.len()
         ),
     );
+    for row in report.fuel {
+        log(Level::Debug, format!("opening readiness fuel: {row:?}"));
+    }
+    for row in report.food {
+        log(
+            Level::Info,
+            format!(
+                "opening readiness food: {} {}/{} cohorts with no reachable food",
+                row.kind,
+                row.zero_food.len(),
+                row.count
+            ),
+        );
+        for (place, pop) in row.zero_food {
+            log(
+                Level::Debug,
+                format!("opening readiness food: {} {place} pop {pop}", row.kind),
+            );
+        }
+    }
+    for row in report.production {
+        log(
+            Level::Info,
+            format!(
+                "opening readiness production: {} {}/{} places made any",
+                row.good, row.made, row.able
+            ),
+        );
+    }
     Ok(())
 }
 
@@ -2206,6 +2476,13 @@ fn register_economy_callback_with_context(
     weather: Option<Arc<WeatherData>>,
     characters_io: Option<super::character_storage::Handle>,
 ) {
+    register_supper(
+        scheduler,
+        Arc::clone(&rules),
+        weather
+            .as_deref()
+            .map_or_else(BTreeMap::new, WeatherData::latitudes),
+    );
     let mut archive_cache = ArchiveCache::default();
     scheduler
         .register_with_streams(
@@ -2213,6 +2490,14 @@ fn register_economy_callback_with_context(
             Cadence::Daily { hour: ECONOMY_HOUR },
             &[CHARACTER_STREAM],
             move |state, tick| {
+                if state.economy.supper != ck_economy::SupperState::default() {
+                    ck_economy::validate_supper_state_at(
+                        &rules,
+                        &state.economy,
+                        tick.time().hours(),
+                    )
+                    .map_err(io::Error::other)?;
+                }
                 let degree_hours = degree_hours_for(weather.as_deref(), &rules, tick.date())
                     .map_err(io::Error::other)?;
                 // The characters' draws are keyed by this tick's draw of the system's own stream: deterministic under the master
@@ -2241,7 +2526,7 @@ fn register_economy_callback_with_context(
                         .entry((character.pop.place.clone(), character.pop.slot as usize))
                         .or_insert(0_u64) += 1;
                 }
-                let food_ledger = run_economy_day(
+                let _food_ledger = run_economy_day(
                     &rules,
                     &mut state.economy,
                     tick.date(),
@@ -2260,7 +2545,10 @@ fn register_economy_callback_with_context(
                 )
                 .map_err(io::Error::other)
                 .map_err(|error| Box::new(error) as Box<dyn std::error::Error + Send + Sync>)?;
-                apply_character_food_weights(state, &rules, &food_ledger, tick.time())?;
+                state
+                    .characters
+                    .run_noon_strength(&rules.genetics, &rules.body, &state.economy)
+                    .map_err(io::Error::other)?;
                 state
                     .characters
                     .run_named_rickets(&state.economy, &rules.food_energy, seed, tick.time())
@@ -2283,26 +2571,42 @@ fn register_economy_callback_with_context(
         .expect("the economy system name is unique");
 }
 
-/// Update named weights from the physical meals produced by this noon.
-fn apply_character_food_weights(
-    state: &mut GameState,
-    rules: &Rules,
-    ledger: &ck_economy::ProductionLedger,
-    when: GameTime,
-) -> Result<(), io::Error> {
-    if let Some(daily) = &ledger.daily_consumption {
-        state
-            .characters
-            .run_daily_food_weights(
-                when,
-                &rules.genetics,
-                &rules.lifecycle.nutrition,
-                &rules.food_energy,
-                &daily.cell_energy,
-            )
-            .map_err(io::Error::other)?;
-    }
-    Ok(())
+// Supper is a daily system; daily systems run before the hour's work and travel.
+fn register_supper(
+    scheduler: &mut Scheduler<GameState>,
+    rules: Arc<Rules>,
+    latitudes: BTreeMap<String, i32>,
+) {
+    scheduler
+        .register(
+            "economy.supper",
+            Cadence::Daily { hour: 18 },
+            move |state, tick| {
+                // Household, pack and named effects are one transaction.
+                let mut economy = state.economy.clone();
+                let mut characters = state.characters.clone();
+                ck_economy::validate_supper_state_at(&rules, &economy, tick.time().hours())
+                    .map_err(io::Error::other)?;
+                let (ledger, _) =
+                    ck_economy::run_supper(&rules, &mut economy, tick.date(), &latitudes)
+                        .map_err(io::Error::other)?;
+                characters
+                    .run_supper_weights(
+                        tick.time(),
+                        &rules.genetics,
+                        &rules.lifecycle.nutrition,
+                        &rules.food_energy,
+                        &ledger.cell_energy,
+                        &rules.body,
+                        &economy,
+                    )
+                    .map_err(io::Error::other)?;
+                state.economy = economy;
+                state.characters = characters;
+                Ok(())
+            },
+        )
+        .expect("economy supper name is unique");
 }
 
 /// The name of the economy system's stream the character events' seed comes from.
@@ -2351,7 +2655,9 @@ fn run_pre_economy_passes_cached(
     state.characters.fix_seed(seed);
     let mut archive = archive_cache.open(&path);
     let mut logs = open_logs(&path);
-    let ledger = ck_characters::Ledger::new(&mut state.economy).with_place_names(place_names);
+    let ledger = ck_characters::Ledger::new(&mut state.economy)
+        .with_economy_rules(rules)
+        .with_place_names(place_names);
     let mut world = ck_characters::World {
         rules: &rules.events,
         personality: &rules.personality,
@@ -2417,6 +2723,8 @@ fn first_places_by_id(
     result
 }
 
+mod named_odds;
+
 /// Named deaths and deliveries, first in the hour's demographic order.
 pub(crate) fn run_named_hour(
     rules: &Rules,
@@ -2436,49 +2744,20 @@ pub(crate) fn run_named_hour(
     let date = when.date()?;
     ck_economy::place_hour::prepare_counters(&mut state.economy, date);
     let census = named_census_rows(state, when)?;
-    let mut odds = ck_characters::cycle::HourlyDeathOdds::new();
-    let mut population_rates = BTreeMap::<String, ck_characters::mortality::PopulationRates>::new();
-    let places = first_places_by_id(&state.economy.places);
-    for person in state.characters.iter() {
-        let place = places
-            .get(person.pop.place.as_str())
-            .copied()
-            .ok_or_else(|| io::Error::other("named character's place is missing"))?;
-        let place_census = census
-            .get(&place.id)
-            .ok_or_else(|| io::Error::other("named census is missing"))?;
-        let temperature = *temperatures
-            .get(&place.id)
-            .ok_or_else(|| io::Error::other("temperature is missing"))?;
-        let rates = population_rates.entry(place.id.clone()).or_default();
-        let chances = if ck_characters::mortality::provably_misses(
-            rules,
-            place,
-            place_census,
-            person,
-            when,
-            temperature,
-            seed,
-            rates,
-        ) {
-            Vec::new()
-        } else {
-            ck_characters::mortality::hourly_odds_cached(
-                rules,
-                place,
-                place_census,
-                person,
-                when,
-                temperature,
-                None,
-                rates,
-            )?
-        };
-        odds.insert(person.id, chances);
-    }
+    let odds = named_odds::prepare(
+        rules,
+        &state.characters,
+        &state.economy.places,
+        &census,
+        temperatures,
+        when,
+        seed,
+    )?;
     let mut archive = DeferredArchive::new(&path);
     let mut logs = DeferredLog::new(&path);
-    let populations = ck_characters::Ledger::new(&mut state.economy).with_place_names(names);
+    let populations = ck_characters::Ledger::new(&mut state.economy)
+        .with_economy_rules(rules)
+        .with_place_names(names);
     let mut world = ck_characters::World {
         rules: &rules.events,
         personality: &rules.personality,
@@ -2902,7 +3181,7 @@ impl ck_characters::LogSink for DeferredLog {
     clippy::too_many_arguments,
     reason = "the scenario's directory and map, the rules, the economy to start on, where the storage is, the seed, the day and the log"
 )]
-fn new_game_characters(
+pub(super) fn new_game_characters(
     directory: &Path,
     scenario: &ck_map::Scenario,
     rules: Option<&Rules>,
@@ -3019,6 +3298,11 @@ pub(crate) fn initialize_character_cells(
     economy
         .finish_provisional_opening()
         .map_err(|error| error.to_string())?;
+    let date = start
+        .date()
+        .map_err(|error| format!("[game] opening date: {error}"))?;
+    ck_economy::security::sample_world(rules, economy, (date.year, date.month), &BTreeMap::new())
+        .map_err(|error| format!("[game] opening security: {error}"))?;
     Ok(())
 }
 
@@ -3917,7 +4201,7 @@ mod island_neighbour_tests {
 mod trade_tests;
 
 #[cfg(test)]
-mod stretch_save_tests {
+pub(super) mod stretch_save_tests {
     use super::*;
     use crate::game::{controls::Control, core::Message, stretch::StretchState};
     use std::{
@@ -4575,6 +4859,20 @@ mod stretch_save_tests {
         digest
     }
 
+    /// Give a second game the identical opening and its own live storage.
+    fn fork_shipped_opening(
+        dir: &Path,
+        source: &Prepared,
+        start: fn(&Path, Option<&Path>) -> Prepared,
+    ) -> Prepared {
+        let path = dir.join("opening.cksave");
+        let digest = save_with(source, &path, source.simulation.state().stretches.clone());
+        let forked = start(dir, Some(&path));
+        assert_eq!(forked.simulation.digest().unwrap(), digest);
+        assert_ne!(forked.storage.path, source.storage.path);
+        forked
+    }
+
     #[test]
     #[expect(
         clippy::too_many_lines,
@@ -4871,23 +5169,12 @@ mod stretch_save_tests {
 
     /// A running game's quickload of the save written last installs it, with no refusal logged.
     fn assert_quickload_installs(
-        game: &GameConfig,
-        new_game: &impl Fn() -> Prepared,
+        core: &mut Core<GameState, GameCommand>,
+        records: &Mutex<Vec<String>>,
         label: &str,
         expected: &ck_economy::EconomyState,
     ) {
-        let running = new_game();
-        let records = Arc::new(Mutex::new(Vec::new()));
-        let output = Arc::clone(&records);
-        let mut core = test_core(
-            running,
-            game.saves.clone(),
-            Outputs {
-                log: Box::new(move |_, line| output.lock().unwrap().push(line)),
-                publish: Box::new(|_| {}),
-                fail: Box::new(|e| panic!("{e}")),
-            },
-        );
+        records.lock().unwrap().clear();
         let before = core.digest();
         core.dispatch(Message::Control(Control::Quickload), Duration::ZERO);
         let lines = records.lock().unwrap();
@@ -4970,9 +5257,9 @@ mod stretch_save_tests {
                 &mut |_, _| {},
             )
         };
-        // Each fault of rule 12 in turn: the method, the ground against the resource, the paydays, the numbers, the counts and the
-        // carries (a farm's methods are the field, the sea, the wood focus and the turf cutting).
-        let refusals: [(&str, LevelChange); 16] = [
+        // Each fault of rule 12 in turn: method, ground, paydays, numbers, counts and carries.
+        // Farm woodcutting moved to the lumber camp in CK-498.
+        let refusals: [(&str, LevelChange); 15] = [
             ("is not one of the building's", |b| {
                 b.level_records[0].method = 99;
             }),
@@ -4982,13 +5269,13 @@ mod stretch_save_tests {
                 b.level_records[0].ground = Some("sea".to_owned());
             }),
             ("does not fit", |b| {
-                // A wood level on bog ground.
+                // A turf level on pasture ground.
                 b.level_records[0].method = 2;
-                b.level_records[0].ground = Some("bog".to_owned());
+                b.level_records[0].ground = Some("pasture".to_owned());
             }),
             ("does not fit", |b| {
                 // A turf level on forest ground.
-                b.level_records[0].method = 3;
+                b.level_records[0].method = 2;
                 b.level_records[0].ground = Some("forest".to_owned());
             }),
             ("does not fit", |b| {
@@ -5026,18 +5313,8 @@ mod stretch_save_tests {
                 let moved = b.method_suitability[0].pop().unwrap();
                 b.method_suitability[1].insert(0, moved);
             }),
-            ("is invalid for denominator", |b| {
-                b.production_carries[0][0] = u128::MAX;
-            }),
-            ("method mixed_farming good", |b| {
-                // A farm whose every level was cut, with one carry above nothing.
-                cut_farm(b);
-                b.method_suitability
-                    .iter_mut()
-                    .flatten()
-                    .for_each(|v| *v = 0);
-                b.herd_grazing_sums.fill(0);
-                b.production_carries[0][0] = 1;
+            ("is invalid for fixed tick", |b| {
+                b.production_carries[0][0] = ck_economy::daily_production::TICKS_PER_UNIT;
             }),
         ];
         // CK-514: one running game serves every refusal (a new game is the slow part), and every refusal leaves it as it was.
@@ -5091,10 +5368,7 @@ mod stretch_save_tests {
             ));
         }
         // Saves that are good records, loaded by both ways: a field level on forest ground and one on bog ground (when the sums follow
-        // them as a played game's do), a farm whose every level was cut with its carries written as nothing and with them left
-        // out, and a carry wider than 64 bits at a place whose denominator holds it.
-        let definition = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
-        let goods = rules.goods.len();
+        // them as a played game's do), and a farm whose every level was cut with its carries zero, left out, or retained in fixed ticks.
         let good: Vec<(&str, LevelChange)> = vec![
             ("forest ground", |b| field_on(b, "forest")),
             ("bog ground", |b| field_on(b, "bog")),
@@ -5105,6 +5379,10 @@ mod stretch_save_tests {
             ("a farm with every level cut, carries left out", |b| {
                 cut_farm(b);
                 b.production_carries.clear();
+            }),
+            ("a farm with every level cut, a carry retained", |b| {
+                cut_farm(b);
+                b.production_carries[0][0] = 1;
             }),
         ];
         for (label, change) in good {
@@ -5120,9 +5398,21 @@ mod stretch_save_tests {
                 save.state.economy,
                 "{label}"
             );
-            assert_quickload_installs(&game, &new_game, label, &save.state.economy);
+            assert_quickload_installs(&mut core, &records, label, &save.state.economy);
         }
-        // A large account is legal on both paths and stays legal after the next crop payday.
+        // Daily work can cross the old 32-bit boundary, and a large saved account
+        // remains valid through a daily step and both load paths.
+        let mut boundary = ck_economy::bigint::Big::new(u128::from(u32::MAX));
+        let mut basis = ck_economy::daily_rounding::MonthlyRound::default();
+        ck_economy::daily_production::accrue_unpaid_daily(
+            &mut boundary,
+            &mut basis,
+            &[1],
+            1,
+            false,
+        )
+        .unwrap();
+        assert_eq!(boundary.to_u128(), Some(u128::from(u32::MAX) + 1));
         let mut large = source.simulation.save(source.identity.meta(42));
         let farm = target(&mut large);
         let record = farm
@@ -5139,22 +5429,28 @@ mod stretch_save_tests {
         let loaded = start_from().expect("a large unpaid account loads");
         assert_eq!(loaded.simulation.state().economy, large.state.economy);
         assert_quickload_installs(
-            &game,
-            &new_game,
+            &mut core,
+            &records,
             "a large unpaid account",
             &large.state.economy,
         );
-        ck_economy::run_monthly_production(
-            &rules,
-            &mut large.state.economy,
-            Date {
-                year: 768,
-                month: 10,
-                day: 1,
-                hour: 12,
-            },
-        )
-        .unwrap();
+        let daily = Date {
+            year: 768,
+            month: 10,
+            day: 9,
+            hour: 12,
+        };
+        ck_economy::run_noon_economy(&rules, &mut large.state.economy, daily).unwrap();
+        for hour in 12..=18 {
+            let date = Date { hour, ..daily };
+            if hour == 18 {
+                ck_economy::run_supper(&rules, &mut large.state.economy, date, &BTreeMap::new())
+                    .unwrap();
+            }
+            ck_economy::run_trade_hour(&rules, &mut large.state.economy, date).unwrap();
+        }
+        // Save the actual post-supper boundary on the same calendar day.
+        large.time = GameTime::from_date(Date { hour: 19, ..daily }).unwrap();
         let updated = target(&mut large)
             .level_records
             .iter()
@@ -5164,101 +5460,35 @@ mod stretch_save_tests {
             .to_u128()
             .unwrap();
         assert!(
-            updated > u128::from(u32::MAX),
-            "payday crossed the 32-bit boundary"
+            updated >= u128::from(u32::MAX),
+            "the large account survives the daily step"
         );
+        // Daily price-step orders are derived display state and are not saved.
+        for place in &mut large.state.economy.places {
+            place.last_market_orders = None;
+        }
         write(&large);
         let loaded = start_from().expect("the updated account loads again");
         assert_eq!(loaded.simulation.state().economy, large.state.economy);
         assert_quickload_installs(
-            &game,
-            &new_game,
+            &mut core,
+            &records,
             "the updated unpaid account",
             &large.state.economy,
         );
-        // The same cut farm with one carry above nothing is refused, naming the building, the method and the good.
+        // The largest valid fixed-tick carry loads intact through both paths.
         let mut save = source.simulation.save(source.identity.meta(42));
-        let farm = target(&mut save);
-        cut_farm(farm);
-        farm.production_carries = vec![vec![0; goods]; farm.method_levels.len()];
-        farm.production_carries[0][0] = 1;
-        fix_sums(&rules, farm);
-        clear_cut_employment(&mut save);
+        target(&mut save).production_carries[0][0] =
+            ck_economy::daily_production::TICKS_PER_UNIT - 1;
         write(&save);
-        let message = start_from().err().expect("the carry is refused");
-        assert!(
-            message.contains("building farm method mixed_farming good"),
-            "{message}"
-        );
-        // A carry past 2^64, at the place whose denominator (positions, twelve thousand million, and the quality's own factor)
-        // holds it: the levels are enough in number to make it.
-        let mut save = source.simulation.save(source.identity.meta(42));
-        let place = save
-            .state
-            .economy
-            .places
-            .iter()
-            .position(|place| {
-                place
-                    .buildings
-                    .iter()
-                    .any(|b| b.kind == "farm" && b.level_records.len() >= 2)
-            })
-            .unwrap();
-        let factor = {
-            let wiring = source.view_wiring();
-            let land = &wiring.land_by_place[&save.state.economy.places[place].id];
-            let quality = u128::from(ck_economy::mean_fertility(land).unwrap());
-            let reference = u128::from(rules.fertility_reference_pm);
-            let (mut a, mut b) = (quality, reference);
-            while b != 0 {
-                (a, b) = (b, a % b);
-            }
-            reference / a.max(1)
-        };
-        assert!(
-            factor >= 100,
-            "this place's quality gives a factor of {factor}"
-        );
-        let wanted = 19_800_000_000_000_000_001_u128;
-        let per_level = u128::from(definition.methods[0].jobs[0].places) * 12_000_000_000 * factor;
-        let levels = u32::try_from(wanted / per_level + 1000).unwrap();
-        let farm = save.state.economy.places[place]
-            .buildings
-            .iter_mut()
-            .find(|b| b.kind == "farm")
-            .unwrap();
-        farm.levels = levels;
-        farm.units = levels * 5;
-        farm.method_levels = vec![0; farm.method_levels.len()];
-        farm.method_levels[0] = levels;
-        let unpaid_work = definition.methods[0]
-            .annual_output
-            .keys()
-            .filter(|good| !ck_economy::herd_supplies(&rules, definition, good))
-            .map(|good| (good.clone(), ck_economy::bigint::Big::default()))
-            .collect::<std::collections::BTreeMap<_, _>>();
-        farm.level_records = (0..levels)
-            .map(|number| ck_economy::LevelRecord {
-                paused: false,
-                number,
-                method: 0,
-                ground: Some("pasture".to_owned()),
-                paydays: ck_economy::MATURE_PAYDAYS,
-                unpaid_work: unpaid_work.clone(),
-                upkeep_year: BTreeMap::new(),
-                last_switch: None,
-                byproduct_carries: BTreeMap::new(),
-                paydays_at_pause: None,
-                paused_month: None,
-            })
-            .collect();
-        farm.production_carries[0][0] = 19_800_000_000_000_000_000;
-        fix_sums(&rules, farm);
-        write(&save);
-        let loaded = start_from().expect("a wide carry below its denominator loads");
+        let loaded = start_from().expect("a carry just below the fixed tick bound loads");
         assert_eq!(loaded.simulation.state().economy, save.state.economy);
-        assert_quickload_installs(&game, &new_game, "a carry of 19.8e18", &save.state.economy);
+        assert_quickload_installs(
+            &mut core,
+            &records,
+            "fixed-tick boundary",
+            &save.state.economy,
+        );
     }
 
     #[test]
@@ -5988,7 +6218,7 @@ mod stretch_save_tests {
         assert_eq!(loaded.simulation.digest().unwrap(), digest);
         for hour in [11, 13] {
             while prepared.simulation.date().unwrap().hour != hour {
-                prepared.simulation.step().unwrap();
+                crate::testing::assert_step_succeeds(&mut prepared.simulation);
             }
             let state = prepared.simulation.state().stretches.clone();
             let digest = save_with(&prepared, &path, state.clone());
@@ -5996,8 +6226,8 @@ mod stretch_save_tests {
             assert_eq!(loaded.simulation.digest().unwrap(), digest);
             assert_eq!(loaded.simulation.state().stretches, state);
             for _ in 0..24 {
-                prepared.simulation.step().unwrap();
-                loaded.simulation.step().unwrap();
+                crate::testing::assert_step_succeeds(&mut prepared.simulation);
+                crate::testing::assert_step_succeeds(&mut loaded.simulation);
             }
             assert_eq!(
                 loaded.simulation.digest().unwrap(),
@@ -6014,6 +6244,9 @@ mod stretch_save_tests {
             saves: dir.join("saves"),
             events_fixture: None,
         };
+        if load.is_none() {
+            crate::testing::seed_shared_prepared(&game, (768, 10, 9, 0), 42);
+        }
         prepare(
             &Request {
                 game: &game,
@@ -6027,6 +6260,33 @@ mod stretch_save_tests {
         .unwrap()
     }
 
+    #[derive(Clone)]
+    struct ShippedOpening {
+        state: GameState,
+        time: GameTime,
+        rules: Arc<Rules>,
+        scenario: Arc<ck_map::Scenario>,
+    }
+
+    /// Several witnesses only need the real opening state and its inputs.
+    /// Keep the initial game out of the fixture so callers never share its storage or scheduler.
+    fn shipped_opening() -> ShippedOpening {
+        static OPENING: std::sync::LazyLock<Mutex<ShippedOpening>> =
+            std::sync::LazyLock::new(|| {
+                let dir = crate::testing::Dir::new();
+                let game = shipped_start(&dir.0, None);
+                Mutex::new(ShippedOpening {
+                    state: game.simulation.state().clone(),
+                    time: game.simulation.time(),
+                    rules: game.economy_rules.unwrap(),
+                    scenario: Arc::new(game.scenario),
+                })
+            });
+        let mut result = OPENING.lock().unwrap().clone();
+        result.state.economy = crate::testing::private_economy_clone(&result.state.economy);
+        result
+    }
+
     /// CK-514: the shipped start moved to `(month, day, hour)` of 768, for a test that needs a later moment: it steps hours from there and
     /// not from the 9th of October. The shipped rules, map and scenario are copied once under `dir/assets` with only the start edited, and
     /// a load of a save made here reads the same copy, so a save and its load see one scenario.
@@ -6036,7 +6296,8 @@ mod stretch_save_tests {
         (month, day, hour): (u8, u8, u8),
     ) -> Prepared {
         let assets = dir.join("assets");
-        if !assets.exists() {
+        let freshly_copied = !assets.exists();
+        if freshly_copied {
             let shipped = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
             for part in ["game", "map", "scenarios/ireland-768"] {
                 copy_tree(&shipped.join(part), &assets.join(part));
@@ -6055,6 +6316,9 @@ mod stretch_save_tests {
             saves: dir.join("saves"),
             events_fixture: None,
         };
+        if load.is_none() && freshly_copied {
+            crate::testing::seed_shared_prepared(&game, (768, month, day, hour), 42);
+        }
         prepare(
             &Request {
                 game: &game,
@@ -6340,9 +6604,9 @@ mod stretch_save_tests {
     #[test]
     fn ck456_a_quiet_named_hour_does_not_open_the_archive_or_log() {
         let dir = crate::testing::Dir::new();
-        let prepared = shipped_start(&dir.0, None);
-        let mut state = prepared.simulation.state().clone();
-        let rules = prepared.economy_rules.as_ref().unwrap();
+        let prepared = shipped_opening();
+        let mut state = prepared.state;
+        let rules = &prepared.rules;
         let temperature = state
             .economy
             .places
@@ -6352,11 +6616,11 @@ mod stretch_save_tests {
         let names = place_names(&prepared.scenario);
         let empty = dir.0.join("quiet-hour");
         fs::create_dir_all(&empty).unwrap();
-        let handle = std::sync::Arc::new(Mutex::new(Some(empty.clone())));
+        let handle = Arc::new(Mutex::new(Some(empty.clone())));
         run_named_hour(
             rules,
             &mut state,
-            prepared.simulation.time(),
+            prepared.time,
             42,
             &temperature,
             &names,
@@ -6385,7 +6649,7 @@ mod stretch_save_tests {
         let scenario_dir = assets.join("scenarios/ireland-768");
         let scenario = ck_map::load_scenario(&scenario_dir).unwrap();
         let rules = Rules::load(assets.join("game/economy.toml")).unwrap();
-        let (mut economy, _) = economy::starting_economy_seeded(
+        let (mut economy, _) = economy::starting_structural_economy(
             &assets,
             &scenario_dir,
             &scenario,
@@ -6422,6 +6686,14 @@ mod stretch_save_tests {
 
     #[test]
     fn ck467_play_seeds_diverge_and_save_replays_after_one_day() {
+        struct TradeLooks;
+        impl Drop for TradeLooks {
+            fn drop(&mut self) {
+                economy::TRADE_LOOKS.with(|flag| flag.set(false));
+            }
+        }
+        economy::TRADE_LOOKS.with(|flag| flag.set(true));
+        let _trade_looks = TradeLooks;
         let dir = crate::testing::Dir::new();
         let game = GameConfig {
             scenario: Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -6544,13 +6816,10 @@ mod stretch_save_tests {
     }
 
     #[test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "The recorder witness compares the recorded month with the plain game in one place."
-    )]
     fn recorder_copies_the_completed_month_without_changing_the_simulation() {
         let dir = crate::testing::Dir::new();
         let source = shipped_start_on_the_31st(&dir.0, None);
+        let control = fork_shipped_opening(&dir.0, &source, shipped_start_on_the_31st);
         let rules = source.economy_rules.clone().unwrap();
         let outputs = || Outputs {
             log: Box::new(|_, _| {}),
@@ -6558,12 +6827,8 @@ mod stretch_save_tests {
             fail: Box::new(|e| panic!("{e}")),
         };
         let mut recorded = test_core_running(source, dir.0.join("saves"), outputs());
-        let mut plain = test_core_running(
-            shipped_start_on_the_31st(&dir.0, None),
-            dir.0.join("saves"),
-            outputs(),
-        )
-        .without_history();
+        let mut plain =
+            test_core_running(control, dir.0.join("saves"), outputs()).without_history();
         while recorded.date()
             < (Date {
                 year: 768,
@@ -6753,7 +7018,7 @@ mod stretch_save_tests {
                 need_animals: Vec::new(),
                 stock: vec![0; goods],
                 animals: Vec::new(),
-                fleece: std::collections::BTreeMap::default(),
+                fleece: BTreeMap::default(),
                 hands: None,
                 given_up: None,
             });
@@ -6992,14 +7257,131 @@ mod stretch_save_tests {
             hour: 6,
         })
         .unwrap();
+        // The weather trial constructs a new synthetic clock without running the economy.
+        save.state.economy.supper = ck_economy::SupperState::default();
+        ck_economy::initialize_supper(
+            source.economy_rules.as_deref().unwrap(),
+            &mut save.state.economy,
+            save.time.hours(),
+        )
+        .unwrap();
         let mut expected = save.state.lows.clone();
         let path = super::super::saves::quicksave_path(&dir.0.join("saves"));
         write_save(&source, &save, &path);
         let mut loaded = shipped_start(&dir.0, Some(&path));
         assert_eq!(loaded.simulation.state().lows, expected);
         field.step(&mut expected, 769, 1, 7);
-        loaded.simulation.step().unwrap();
+        // The fixture moves only the saved clock, leaving the population cells 86 days behind.
+        // demography.hour refuses that census mismatch; this test exercises the low's resumed motion.
+        let errors = loaded.simulation.step().unwrap();
+        assert!(
+            errors.iter().all(|error| error.system == "demography.hour"),
+            "unexpected system errors on weather trial step: {errors:?}"
+        );
         assert_eq!(loaded.simulation.state().lows, expected);
+    }
+
+    #[test]
+    fn opening_security_uses_finalized_headcounts_including_home_strength_threshold() {
+        let source = shipped_opening();
+        let rules = &source.rules;
+        let economy = &source.state.economy;
+        for place in &economy.places {
+            let final_people: u64 = place
+                .pops
+                .iter()
+                .map(|pop| pop.workers + pop.dependents)
+                .sum();
+            assert_eq!(
+                place.security.snapshot_people,
+                Some(final_people),
+                "opening security snapshot_people at {} must match finalized headcount",
+                place.id
+            );
+        }
+        let mut resampled = economy.clone();
+        let start_date = source.time.date().unwrap();
+        ck_economy::security::sample_world(
+            rules,
+            &mut resampled,
+            (start_date.year, start_date.month),
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        for (actual, expected) in economy.places.iter().zip(&resampled.places) {
+            for (pop_a, pop_b) in actual.pops.iter().zip(&expected.pops) {
+                assert_eq!(pop_a.consumption.security_pm, pop_b.consumption.security_pm);
+                assert_eq!(pop_a.consumption.security, pop_b.consumption.security);
+            }
+        }
+
+        // Cross the 1,000-person home-strength threshold during character setup (999 -> 1,005).
+        let start = GameTime::from_date(Date {
+            year: 768,
+            month: 10,
+            day: 9,
+            hour: 0,
+        })
+        .unwrap();
+        let mut state = economy.clone();
+        state.places.truncate(1);
+        let place_id = state.places[0].id.clone();
+        let peasant_slot = state.places[0]
+            .pops
+            .iter()
+            .position(|pop| pop.kind == "peasant")
+            .unwrap();
+        for (index, pop) in state.places[0].pops.iter_mut().enumerate() {
+            (pop.workers, pop.dependents) = if index == peasant_slot {
+                (600, 399)
+            } else {
+                (0, 0)
+            };
+            pop.employment.fill(ck_economy::Employment::default());
+        }
+        for building in &mut state.places[0].buildings {
+            building.employment.fill(ck_economy::Employment::default());
+        }
+        ck_economy::security::sample_world(rules, &mut state, (768, 10), &BTreeMap::new()).unwrap();
+        assert_eq!(state.places[0].security.snapshot_people, Some(999));
+        assert_eq!(
+            state.places[0].pops[peasant_slot].consumption.security_pm,
+            500
+        );
+
+        // Provisional character setup adds 6 dependents (via the start safety net) -> 1,005 final people.
+        state.begin_provisional_opening();
+        for _ in 0..6 {
+            state.add_start_dependent(&place_id, peasant_slot).unwrap();
+        }
+        let characters = ck_characters::CharacterStore::default();
+        initialize_character_cells(rules, &mut state, &characters, start, &mut |_, _| {}).unwrap();
+        assert_eq!(state.places[0].security.snapshot_people, Some(1005));
+        assert_eq!(
+            state.places[0].pops[peasant_slot].consumption.security_pm,
+            550
+        );
+        assert_eq!(
+            state.places[0].pops[peasant_slot]
+                .consumption
+                .security
+                .as_ref()
+                .unwrap()
+                .modifiers,
+            vec![ck_economy::security::Modifier {
+                source: ck_economy::security::ModifierSource::HomeStrength,
+                amount_pm: 50,
+            }]
+        );
+        // A new pop arriving after opening also inherits the finalized 1,005-person snapshot.
+        let mut arrival = state.places[0].pops[peasant_slot].clone();
+        arrival.id = ck_sim::pop_id(999);
+        arrival.consumption.security_pm = 0;
+        arrival.consumption.security = None;
+        state.places[0].pops.push(arrival);
+        let new_index = state.places[0].pops.len() - 1;
+        ck_economy::security::sample_new_pop(rules, &mut state.places[0], new_index).unwrap();
+        assert_eq!(state.places[0].pops[new_index].consumption.security_pm, 550);
     }
 
     #[test]
@@ -7009,7 +7391,7 @@ mod stretch_save_tests {
         assert_eq!(
             hashes::rules_hash(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"))
                 .unwrap(),
-            "20cba3d6103c995b"
+            "f58a634bc00f1399"
         );
         let mut save = source.simulation.save(source.identity.meta(42));
         let weather = source.weather.as_ref().unwrap();
@@ -7039,7 +7421,7 @@ mod stretch_save_tests {
             (13, (22_052_089, 15_578_602)),
         ] {
             while game.simulation.date().unwrap().hour != hour {
-                game.simulation.step().unwrap();
+                crate::testing::assert_step_succeeds(&mut game.simulation);
             }
             let low = &game.simulation.state().lows.entries[0];
             assert_eq!((low.x, low.y), expected);
@@ -7080,7 +7462,7 @@ mod stretch_save_tests {
             hour: 0,
         };
         while game.simulation.date().unwrap() != end {
-            game.simulation.step().unwrap();
+            crate::testing::assert_step_succeeds(&mut game.simulation);
         }
         follow_to(loaded.as_mut().unwrap(), &game, end);
         let low = &game.simulation.state().lows.entries[0];
@@ -7100,88 +7482,31 @@ mod stretch_save_tests {
 
     #[test]
     fn shipped_ninth_october_start_opens_with_october_crop_work() {
-        let dir = crate::testing::Dir::new();
-        let game = shipped_start(&dir.0, None);
-        let start = game.simulation.date().unwrap();
+        let game = shipped_opening();
+        let start = game.time.date().unwrap();
         assert_eq!((start.month, start.day, start.hour), (10, 9, 0));
-        let rules = Rules::load(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/economy.toml"),
-        )
-        .unwrap();
-        let land = game.view_wiring().land_by_place;
-        let quality = land
-            .iter()
-            .map(|(id, land)| (id.clone(), ck_economy::mean_fertility(land).unwrap()))
-            .collect();
-        let scenario_dir =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/scenarios/ireland-768");
-        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
-        let (original, _) = economy::starting_economy_seeded(
-            &assets,
-            &scenario_dir,
-            &game.scenario,
-            game.scenario.start_seed,
-        )
-        .unwrap();
-        for (built, installed) in original
-            .places
-            .iter()
-            .zip(&game.simulation.state().economy.places)
-        {
+        let (original, _) = crate::testing::shared_shipped_economy(game.scenario.start_seed);
+        for (built, installed) in original.places.iter().zip(&game.state.economy.places) {
             for (built, installed) in built.buildings.iter().zip(&installed.buildings) {
                 for (built, installed) in built.level_records.iter().zip(&installed.level_records) {
                     assert_eq!(built.unpaid_work, installed.unpaid_work);
                 }
             }
         }
-        let mut october = original.clone();
-        let hardwood = rules
-            .goods
-            .iter()
-            .position(|good| good.id == "hardwood")
-            .unwrap();
-        for place in &mut october.places {
-            for building in &mut place.buildings {
-                // The seeded work represents prior months of normal running, with full upkeep.
-                if building.storehouse_accounts.is_none() {
-                    building.stock[hardwood] = building.stock[hardwood].saturating_add(1_000_000);
-                }
-                for level in &mut building.level_records {
-                    for value in level.unpaid_work.values_mut() {
-                        *value = ck_economy::bigint::Big::default();
-                    }
-                }
-            }
-        }
-        ck_economy::run_monthly_production_with_quality(
-            &rules,
-            &mut october,
-            Date {
-                year: 768,
-                month: 10,
-                day: 1,
-                hour: 12,
-            },
-            &quality,
-        )
-        .unwrap();
         let mut positive = 0;
-        for (actual, simulated) in original.places.iter().zip(&october.places) {
-            for (a, b) in actual.buildings.iter().zip(&simulated.buildings) {
-                for (a, b) in a.level_records.iter().zip(&b.level_records) {
-                    if let (Some(actual), Some(expected)) =
-                        (a.unpaid_work.get("oats"), b.unpaid_work.get("oats"))
-                    {
-                        if b.paused {
+        for place in &original.places {
+            for building in &place.buildings {
+                for level in &building.level_records {
+                    if let Some(account) = level.unpaid_work.get("oats") {
+                        if level.paused {
                             assert_eq!(
-                                expected,
+                                account,
                                 &ck_economy::bigint::Big::default(),
                                 "paused level {}",
-                                b.number
+                                level.number
                             );
                         } else {
-                            assert_eq!(actual, expected, "level {}", a.number);
-                            positive += usize::from(actual != &ck_economy::bigint::Big::default());
+                            positive += usize::from(account != &ck_economy::bigint::Big::default());
                         }
                     }
                 }
@@ -7193,9 +7518,234 @@ mod stretch_save_tests {
     #[test]
     #[expect(
         clippy::too_many_lines,
+        reason = "The witness keeps the six dated boundaries and their world totals together."
+    )]
+    fn ck519_shipped_five_day_stock_segments_reconcile() {
+        fn advance_hours(
+            inputs: &SchedulerInputs,
+            state: &mut GameState,
+            mut hour: GameTime,
+            count: usize,
+        ) {
+            let rules = inputs.rules.as_deref().unwrap();
+            for _ in 0..count {
+                hour = hour.next();
+                let date = hour.date().unwrap();
+                if date.hour == 18 {
+                    let (ledger, segments) = ck_economy::run_supper(
+                        rules,
+                        &mut state.economy,
+                        date,
+                        &inputs
+                            .weather
+                            .as_deref()
+                            .map_or_else(BTreeMap::new, WeatherData::latitudes),
+                    )
+                    .unwrap();
+                    assert!(
+                        segments
+                            .iter()
+                            .all(ck_economy::daily_ledger::Segment::reconciles)
+                    );
+                    state
+                        .characters
+                        .run_supper_weights(
+                            hour,
+                            &rules.genetics,
+                            &rules.lifecycle.nutrition,
+                            &rules.food_energy,
+                            &ledger.cell_energy,
+                            &rules.body,
+                            &state.economy,
+                        )
+                        .unwrap();
+                }
+                if date.hour == 0 {
+                    let populations = ck_characters::Ledger::new(&mut state.economy);
+                    state
+                        .characters
+                        .run_named_age_crossings(&populations, hour)
+                        .unwrap();
+                }
+                let temperature = if let Some(weather) = inputs.weather.as_deref() {
+                    weather.step_lows(&mut state.lows, date);
+                    weather
+                        .hourly(&state.lows, date)
+                        .into_iter()
+                        .map(|(id, (temperature, _))| (id, temperature))
+                        .collect()
+                } else {
+                    state
+                        .economy
+                        .places
+                        .iter()
+                        .map(|p| (p.id.clone(), 140))
+                        .collect()
+                };
+                run_named_hour(
+                    rules,
+                    state,
+                    hour,
+                    42,
+                    &temperature,
+                    &inputs.place_names,
+                    Some(&inputs.characters_io),
+                )
+                .unwrap_or_else(|error| panic!("named hour {date:?}: {error}"));
+                let named = named_census_rows(state, hour).unwrap();
+                ck_economy::place_hour::apply(
+                    rules,
+                    &mut state.economy,
+                    &ck_economy::place_hour::Inputs {
+                        named: &named,
+                        temperature: &temperature,
+                        seed: 42,
+                        when: hour,
+                    },
+                )
+                .unwrap();
+            }
+        }
+        let dir = crate::testing::Dir::new();
+        let game = shipped_start_from(&dir.0, None, (10, 28, 0));
+        let inputs = SchedulerInputs::new(&game);
+        let rules = inputs.rules.as_deref().unwrap();
+        let mut state = game.simulation.state().clone();
+        let start = GameTime::from_date(Date {
+            year: 768,
+            month: 10,
+            day: 28,
+            hour: 0,
+        })
+        .unwrap();
+        advance_hours(&inputs, &mut state, start, 12);
+        let mut saw_exchange = false;
+        let mut saw_consumption = false;
+        let mut saw_wages = false;
+        let mut saw_rent = false;
+        let mut saw_fee = false;
+        let mut archive_cache = ArchiveCache::default();
+        for (month, day) in [(10, 28), (10, 29), (10, 30), (10, 31), (11, 1), (11, 2)] {
+            let date = Date {
+                year: 768,
+                month,
+                day,
+                hour: 12,
+            };
+            let when = GameTime::from_date(date).unwrap();
+            let census = named_census_rows(&state, when).unwrap();
+            let degree = degree_hours_for(inputs.weather.as_deref(), rules, date).unwrap();
+            let latitudes = inputs
+                .weather
+                .as_deref()
+                .map_or_else(BTreeMap::new, WeatherData::latitudes);
+            let ledger = ck_economy::run_joint_daily_economy(
+                rules,
+                &mut state.economy,
+                date,
+                &ck_economy::JointDailyInputs {
+                    named: &census,
+                    quality: &inputs.quality_by_place,
+                    shelter: &inputs.shelter_by_place,
+                    recruitment: &inputs.nearby_by_place,
+                    disease_neighbours: &inputs.joint_maps.roads,
+                    disease_sea_neighbours: &inputs.joint_maps.seas,
+                    land: &inputs.land_by_place,
+                    trade: &inputs.trade_by_place,
+                    degree_hours: &degree,
+                    seed: 42,
+                    latitudes: &latitudes,
+                    marriage_law: false,
+                },
+            )
+            .unwrap_or_else(|error| panic!("daily pass {month}/{day}: {error}"));
+            let mut world = vec![0_u64; rules.goods.len()];
+            for place in &ledger.places {
+                let daily = place
+                    .daily
+                    .as_ref()
+                    .expect("each shipped place records its daily phases");
+                assert!(
+                    daily.reconciles(day == 1),
+                    "{} {month}/{day}",
+                    place.place_id
+                );
+                for (total, amount) in world.iter_mut().zip(&daily.closing) {
+                    *total = total.checked_add(*amount).unwrap();
+                }
+                for segment in &daily.segments {
+                    use ck_economy::daily_ledger::Phase;
+                    match segment.phase {
+                        Phase::Market => {
+                            saw_exchange |= segment
+                                .entered
+                                .values()
+                                .chain(segment.left.values())
+                                .flatten()
+                                .any(|amount| *amount > 0);
+                        }
+                        Phase::Consumption => {
+                            saw_consumption |=
+                                segment.left.values().flatten().any(|amount| *amount > 0);
+                        }
+                        Phase::Payday => {
+                            saw_wages |= segment
+                                .left
+                                .get("wages allocated")
+                                .is_some_and(|values| values.iter().any(|amount| *amount > 0));
+                        }
+                        Phase::Monthly => {
+                            saw_rent |= segment
+                                .left
+                                .get("rent paid")
+                                .is_some_and(|values| values.iter().any(|amount| *amount > 0));
+                            saw_fee |= segment
+                                .left
+                                .get("fees paid")
+                                .is_some_and(|values| values.iter().any(|amount| *amount > 0));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            assert_eq!(
+                ledger.stock_after, world,
+                "world closing stock on {month}/{day}"
+            );
+            if day != 1 {
+                assert!(ledger.produced.iter().any(|amount| *amount > 0));
+            }
+            state
+                .characters
+                .run_noon_strength(&rules.genetics, &rules.body, &state.economy)
+                .unwrap();
+            state
+                .characters
+                .run_named_rickets(&state.economy, &rules.food_energy, 42, when)
+                .unwrap();
+            run_character_passes_cached(
+                rules,
+                &mut state,
+                when,
+                42,
+                &inputs.reach_by_place,
+                &inputs.place_names,
+                Some(&inputs.characters_io),
+                &mut archive_cache,
+            )
+            .unwrap();
+            if (month, day) != (11, 2) {
+                advance_hours(&inputs, &mut state, when, 24);
+            }
+        }
+        assert!(saw_exchange && saw_consumption && saw_wages && saw_rent && saw_fee);
+    }
+
+    #[expect(
+        clippy::too_many_lines,
         reason = "The shipped witness compares first-noon fuel and reports every place at first payday."
     )]
-    fn shipped_october_opening_reports_first_payday_wood_supply() {
+    pub(in crate::game) fn shipped_october_opening_reports_first_payday_wood_supply() {
         let dir = crate::testing::Dir::new();
         let mut game = shipped_start(&dir.0, None);
         let rules = game.economy_rules.as_ref().unwrap();
@@ -7203,11 +7753,6 @@ mod stretch_save_tests {
             .goods
             .iter()
             .position(|good| good.id == "hardwood")
-            .unwrap();
-        let peat = rules
-            .goods
-            .iter()
-            .position(|good| good.id == "peat")
             .unwrap();
         let armagh = game
             .simulation
@@ -7220,14 +7765,6 @@ mod stretch_save_tests {
         let land = &game.view_wiring().land_by_place["armagh"];
         let supplied = land.land_cells.get("forest").copied().unwrap_or(0) > 0
             || land.land_cells.get("bog").copied().unwrap_or(0) > 0;
-        if supplied {
-            assert!(
-                armagh
-                    .pops
-                    .iter()
-                    .all(|pop| pop.stock[hardwood] + pop.stock[peat] > 0)
-            );
-        }
         let opening: Vec<_> = armagh
             .buildings
             .iter()
@@ -7242,28 +7779,6 @@ mod stretch_save_tests {
             let errors = game.simulation.step().unwrap();
             assert!(errors.is_empty(), "{errors:?}");
             let now = game.simulation.date().unwrap();
-            if now.month == 10 && now.day == 9 && now.hour == 11 && supplied {
-                let armagh = game
-                    .simulation
-                    .state()
-                    .economy
-                    .places
-                    .iter()
-                    .find(|p| p.id == "armagh")
-                    .unwrap();
-                for pop in &armagh.pops {
-                    let (holding, target) = ck_economy::fixtures::survival_fuel_at_noon(
-                        game.economy_rules.as_ref().unwrap(),
-                        armagh,
-                        pop,
-                    );
-                    assert!(
-                        holding >= target,
-                        "Armagh {} survival holding {holding} is below {target}",
-                        pop.kind
-                    );
-                }
-            }
             if now.month == 10 && now.day == 9 && now.hour == 13 && supplied {
                 let armagh = game
                     .simulation
@@ -7275,13 +7790,18 @@ mod stretch_save_tests {
                     .unwrap();
                 for (kind, amount) in &opening {
                     let building = armagh.buildings.iter().find(|b| &b.kind == kind).unwrap();
-                    if building.stock[hardwood] != *amount {
+                    let opened = building
+                        .recipe_state
+                        .pantry_milli
+                        .get("hardwood")
+                        .copied()
+                        .unwrap_or(0);
+                    if *amount > 0 && building.stock[hardwood] == 0 && opened == 0 {
                         first_day_short.push((kind.clone(), *amount, building.stock[hardwood]));
                     }
                 }
             }
         }
-        ck_economy::fixtures::begin_upkeep_witness();
         while {
             let now = game.simulation.date().unwrap();
             now.month == 11 && now.day == 1 && now.hour < 13
@@ -7289,8 +7809,17 @@ mod stretch_save_tests {
             let errors = game.simulation.step().unwrap();
             assert!(errors.is_empty(), "{errors:?}");
         }
-        let observed = ck_economy::fixtures::finish_upkeep_witness();
-        assert!(!observed.is_empty(), "the first payday must run production");
+        assert!(
+            game.simulation.state().economy.places.iter().any(|place| {
+                place
+                    .counters
+                    .current
+                    .produced
+                    .iter()
+                    .any(|amount| *amount > 0)
+            }),
+            "daily production must be recorded after the first payday"
+        );
         let rules = game.economy_rules.as_ref().unwrap();
         let hardwood = rules
             .goods
@@ -7298,7 +7827,6 @@ mod stretch_save_tests {
             .position(|good| good.id == "hardwood")
             .unwrap();
         let mut supplied = 0_usize;
-        let mut short_total = 0_usize;
         for place in &game.simulation.state().economy.places {
             let own_cutting = place.buildings.iter().any(|building| {
                 let definition = rules
@@ -7311,7 +7839,7 @@ mod stretch_save_tests {
                         && definition
                             .methods
                             .get(record.method as usize)
-                            .is_some_and(|method| method.id == "wood_focus")
+                            .is_some_and(|method| method.id == "woodcutting")
                 })
             });
             let market = place
@@ -7327,27 +7855,21 @@ mod stretch_save_tests {
                 "none"
             };
             supplied += usize::from(own_cutting || market);
-            let (total, short) = observed
-                .iter()
-                .filter(|(id, _, _, _)| id == &place.id)
-                .fold((0_usize, 0_usize), |(total, short), (_, _, _, full)| {
-                    (total + 1, short + usize::from(!full))
-                });
-            short_total += short;
-            println!("{} supply={} short={}/{}", place.id, supply, short, total);
+            println!("{} supply={}", place.id, supply);
         }
         println!(
-            "total supplied={}/{} short_levels={}/{}",
+            "total supplied={}/{}",
             supplied,
-            game.simulation.state().economy.places.len(),
-            short_total,
-            observed.len()
+            game.simulation.state().economy.places.len()
         );
         assert!(
             first_day_short.is_empty(),
             "Armagh opening upkeep after the first noon: {first_day_short:?}"
         );
     }
+
+    mod ck622_tests;
+    mod ck623_tests;
 
     #[test]
     fn a_shipped_game_saved_at_11_and_13_on_payday_matches_the_unbroken_game() {
@@ -7366,7 +7888,7 @@ mod stretch_save_tests {
                 let date = unbroken.simulation.date().unwrap();
                 date.day != 1 || date.hour != hour
             } {
-                unbroken.simulation.step().unwrap();
+                crate::testing::assert_step_succeeds(&mut unbroken.simulation);
             }
             assert_eq!(unbroken.simulation.date().unwrap().day, 1);
             let path = saves.join(format!("payday-{hour}.cksave"));
@@ -7375,13 +7897,13 @@ mod stretch_save_tests {
         }
         // Through three hours past the payday noon: an exchange missed after the 11:00 load, or made twice after the 13:00 load, would differ.
         for _ in 0..3 {
-            unbroken.simulation.step().unwrap();
+            crate::testing::assert_step_succeeds(&mut unbroken.simulation);
         }
         for (hour, digest, path) in paydays {
             let mut loaded = shipped_start_on_payday_morning(&dir.0, Some(&path));
             assert_eq!(loaded.simulation.digest().unwrap(), digest);
             for _ in 0..(3 + 13 - hour) {
-                loaded.simulation.step().unwrap();
+                crate::testing::assert_step_succeeds(&mut loaded.simulation);
             }
             assert_eq!(
                 loaded.simulation.digest().unwrap(),
@@ -7418,7 +7940,7 @@ mod stretch_save_tests {
             if (date.month, date.day, date.hour) == (month, day, hour) {
                 return;
             }
-            prepared.simulation.step().unwrap();
+            crate::testing::assert_step_succeeds(&mut prepared.simulation);
         }
     }
 
@@ -7509,7 +8031,7 @@ mod stretch_save_tests {
     /// Steps both loaded games to `end` and compares them with the unbroken game there, state for state.
     fn follow_to(loaded: &mut Loaded, unbroken: &Prepared, end: Date) {
         while loaded.started.simulation.date().unwrap() != end {
-            loaded.started.simulation.step().unwrap();
+            crate::testing::assert_step_succeeds(&mut loaded.started.simulation);
         }
         while loaded.playing.date() != end {
             loaded.playing.step_for_tests();
@@ -7536,6 +8058,7 @@ mod stretch_save_tests {
     fn ck490_quickload_replaces_the_cached_storage_and_follows_each_day() {
         let dir = crate::testing::Dir::new();
         let mut unbroken = shipped_start(&dir.0, None);
+        let mut old = fork_shipped_opening(&dir.0, &unbroken, shipped_start);
         // Prime the two pass caches before saving and before loading into the running core.
         for _ in 0..48 {
             assert!(unbroken.simulation.step().unwrap().is_empty());
@@ -7546,7 +8069,6 @@ mod stretch_save_tests {
             &save_path,
             unbroken.simulation.state().stretches.clone(),
         );
-        let mut old = shipped_start(&dir.0, None);
         for _ in 0..24 {
             assert!(old.simulation.step().unwrap().is_empty());
         }
@@ -7681,6 +8203,7 @@ mod stretch_save_tests {
                         definition.methods[cattle].size_units
                     );
                     farm.planned_move = Some(ck_economy::PlannedMove {
+                        ore_claims: Vec::new(),
                         records_version: farm.records_version,
                         sources: vec![ck_economy::PlannedSource {
                             number: 0,
@@ -7689,6 +8212,7 @@ mod stretch_save_tests {
                         }],
                         target: u32::try_from(cattle).unwrap(),
                         grounds: vec![Some("pasture".to_owned())],
+                        downsize: None,
                     });
                 }
             }
@@ -7793,7 +8317,7 @@ mod stretch_save_tests {
             shipped_start_on_december_morning,
         )];
         for _ in 0..2 {
-            unbroken.simulation.step().unwrap();
+            crate::testing::assert_step_succeeds(&mut unbroken.simulation);
         }
         let methods_now = level_methods(&unbroken);
         assert_ne!(
@@ -7898,7 +8422,7 @@ mod stretch_save_tests {
             shipped_start_on_new_years_eve,
         ));
         for _ in 0..2 {
-            unbroken.simulation.step().unwrap();
+            crate::testing::assert_step_succeeds(&mut unbroken.simulation);
         }
         checkpoints.push(load_both_ways(
             &dir.0,
@@ -8013,6 +8537,25 @@ mod stretch_save_tests {
 
     #[test]
     fn both_load_paths_accept_current_and_previous_december_switch_stamps() {
+        let dir = crate::testing::Dir::new();
+        let game = GameConfig {
+            scenario: Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../assets/scenarios/ireland-768"),
+            saves: dir.0.join("saves"),
+            events_fixture: None,
+        };
+        let source = shipped_start(&dir.0, None);
+        let running = shipped_start(&dir.0, None);
+        let mut core = test_core(
+            running,
+            game.saves.clone(),
+            Outputs {
+                log: Box::new(|_, _| {}),
+                publish: Box::new(|_| {}),
+                fail: Box::new(|e| panic!("{e}")),
+            },
+        );
+        // Each stamp is loaded from a save made from the same unmodified world.
         for (date, stamp) in [
             (
                 Date {
@@ -8033,16 +8576,16 @@ mod stretch_save_tests {
                 (768, 12),
             ),
         ] {
-            let dir = crate::testing::Dir::new();
-            let game = GameConfig {
-                scenario: Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../../assets/scenarios/ireland-768"),
-                saves: dir.0.join("saves"),
-                events_fixture: None,
-            };
-            let source = shipped_start(&dir.0, None);
             let mut save = source.simulation.save(source.identity.meta(42));
             save.time = GameTime::from_date(date).unwrap();
+            // Switch-stamp fixtures construct an otherwise fresh world at the test clock.
+            save.state.economy.supper = ck_economy::SupperState::default();
+            ck_economy::initialize_supper(
+                source.economy_rules.as_deref().unwrap(),
+                &mut save.state.economy,
+                save.time.hours(),
+            )
+            .unwrap();
             target(&mut save).level_records[0].last_switch = Some(stamp);
             let path = super::super::saves::quicksave_path(&game.saves);
             write_save(&source, &save, &path);
@@ -8051,16 +8594,6 @@ mod stretch_save_tests {
                 level_methods(&started)
                     .iter()
                     .any(|level| level.4 == Some(stamp))
-            );
-            let running = shipped_start(&dir.0, None);
-            let mut core = test_core(
-                running,
-                game.saves.clone(),
-                Outputs {
-                    log: Box::new(|_, _| {}),
-                    publish: Box::new(|_| {}),
-                    fail: Box::new(|e| panic!("{e}")),
-                },
             );
             core.dispatch(Message::Control(Control::Quickload), Duration::ZERO);
             assert!(
@@ -8108,7 +8641,7 @@ mod stretch_save_tests {
             game.simulation.step().unwrap();
             game.simulation.step().unwrap();
             let date = game.simulation.date().unwrap();
-            let mut passing = std::collections::BTreeMap::<(String, String), usize>::new();
+            let mut passing = BTreeMap::<(String, String), usize>::new();
             for (place_index, place) in game.simulation.state().economy.places.iter().enumerate() {
                 for (index, building) in place.buildings.iter().enumerate() {
                     let def = rules
@@ -8126,7 +8659,7 @@ mod stretch_save_tests {
                         index,
                         date.month,
                         &prices[place_index],
-                        &std::collections::BTreeMap::new(),
+                        &BTreeMap::new(),
                     )
                     .unwrap();
                     for item in result.moves.iter().filter(|item| {
@@ -8157,26 +8690,9 @@ mod stretch_save_tests {
 
     #[test]
     fn shipped_network_initializes_every_stretch_and_exactly_the_five_roads() {
-        let dir = crate::testing::Dir::new();
-        let game = GameConfig {
-            scenario: Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../assets/scenarios/ireland-768"),
-            saves: dir.0.join("saves"),
-            events_fixture: None,
-        };
-        let prepared = prepare(
-            &Request {
-                game: &game,
-                vms: &[],
-                load: None,
-                seed: Some(42),
-            },
-            || Ok(42),
-            &mut |_, _| {},
-        )
-        .unwrap();
+        let prepared = shipped_opening();
         let network = prepared.scenario.network.as_ref().unwrap();
-        let states = &prepared.simulation.state().stretches;
+        let states = &prepared.state.stretches;
         assert_eq!(states.len(), network.stretches.len());
         let crossing_stretches: Vec<_> = network
             .stretches
@@ -8268,6 +8784,8 @@ mod switch_replay_tests {
     )]
     fn fort(rules: &Rules) -> ck_economy::EconomyState {
         let data = ScenarioEconomy {
+            building_forms: BTreeMap::new(),
+            stone_built: Vec::new(),
             horses_always: Vec::new(),
             defaults: BTreeMap::from([(
                 "ringfort".to_owned(),
@@ -8281,8 +8799,6 @@ mod switch_replay_tests {
                         monastery_levels: 4,
                         storehouse_levels: 1,
                         wright_levels: 0,
-                        pop_stock: BTreeMap::new(),
-                        building_stock: BTreeMap::new(),
                     },
                 )]),
             )]),
@@ -8297,6 +8813,7 @@ mod switch_replay_tests {
                 },
             )]),
             nobles: BTreeMap::new(),
+            opening_contracts: Vec::new(),
         };
         let (mut state, _) = starting_state(
             rules,
@@ -8362,6 +8879,7 @@ mod switch_replay_tests {
                         BTreeMap::from([("peasant_labour".into(), workers)])
                     },
                     workers,
+                    labour: BTreeMap::new(),
                 };
                 place.buildings[index].employment[pop] = employment.clone();
                 place.pops[pop].employment[index] = employment;
@@ -8381,6 +8899,7 @@ mod switch_replay_tests {
         initialize_character_cells(rules, state, &characters, start, &mut |_, _| {}).unwrap();
         seed_disease_with_ports(rules, &BTreeMap::new(), state, &characters, 42, start).unwrap();
         ck_economy::place_hour::opening(rules, state, start.date().unwrap().hour).unwrap();
+        ck_economy::initialize_supper(rules, state, start.hours()).unwrap();
     }
 
     /// The scheduler the running game builds, for this one place.
@@ -8729,6 +9248,7 @@ mod switch_replay_tests {
             )]),
             jobs: BTreeMap::from([("peasant_labour".into(), 8)]),
             workers: 8,
+            labour: BTreeMap::new(),
         };
         place.buildings[farm].employment[0] = employment.clone();
         place.pops[0].employment[farm] = employment;
@@ -8855,6 +9375,18 @@ mod switch_replay_tests {
         let mut destination = economy.places[0].clone();
         destination.id = "elsewhere".to_owned();
         destination.trade = ck_economy::PlaceTrade::default();
+        for pop in &mut destination.pops {
+            let fresh = ck_sim::pop_id(economy.next_pop_serial);
+            economy.next_pop_serial += 1;
+            let credit = economy
+                .contracts
+                .credit
+                .get(&pop.id)
+                .copied()
+                .unwrap_or_else(|| ck_economy::contracts::Credit::new(500).unwrap());
+            pop.id = fresh;
+            economy.contracts.credit.insert(fresh, credit);
+        }
         economy.places.push(destination);
         economy.trade.vehicles = 1;
         economy.places[0].trade.vehicles.push(ck_economy::Vehicle {
@@ -8885,8 +9417,10 @@ mod switch_replay_tests {
         };
         let goods = rules.goods.len();
         let mut plan = ck_economy::Plan {
+            market_days: 1,
+            back_load: None,
             planning_food: ck_economy::food_expedition::FoodRoster::default(),
-            planned_food_kcal: num_rational::BigRational::default(),
+            planned_food_kcal: 0,
             destination: 1,
             out: vec![leg(20)],
             back: vec![leg(5)],

@@ -221,7 +221,7 @@ expect(math.abs(x + width / 2 - 500) <= P and math.abs(y + height / 2 - 350) <= 
 // ---- The list and the right column, with the shipped glossary ----
 
 #[test]
-fn the_list_holds_all_210_visible_titles_of_both_files_in_order_with_no_tooltip_and_the_right_column_starts_empty()
+fn the_list_holds_all_235_visible_titles_of_both_files_in_order_with_no_tooltip_and_the_right_column_starts_empty()
  {
     let mut rig = reader_rig(
         "",
@@ -235,7 +235,13 @@ for _, key in ipairs(glossary.keys()) do
   expected[#expected + 1] = {key = key, sort = string.lower(entry.title), title = entry.title}
 end
 table.sort(expected, function(a, b) if a.sort ~= b.sort then return a.sort < b.sort end return a.key < b.key end)
-eq(#expected, 210, "the default reader lists only visible entries")
+eq(#expected, 235, "the default reader lists only visible entries")
+for _, key in ipairs({"cured_fish", "salted_meat", "curers"}) do
+  expect(r.index_of[key] ~= nil, "the new food and worker entries are visible")
+end
+for _, key in ipairs({"fish_curing", "meat_salting"}) do
+  eq(r.index_of[key], nil, "the preservation method stays tooltip-only")
+end
 expect(r.index_of.method ~= nil, "the general Method entry is available")
 for _, key in ipairs({"milking", "mixed_farming", "monastic_farming"}) do
   eq(r.index_of[key], nil, "the tooltip-only method is absent from the index")
@@ -251,7 +257,7 @@ for _, key in ipairs({"christianity", "irish_paganism", "norse_paganism", "anglo
 end
 local tip = glossary.entry("airgialla")
 expect(tip.tooltip_only and tip.text:find("Old Irish", 1, true), "the culture description remains available for hover")
-eq(#r.list.items, 210, "the list holds all visible entries")
+eq(#r.list.items, 235, "the list holds all visible entries")
 local widest = 0
 for index, item in ipairs(r.list.items) do
   eq(item.cells[1].text, expected[index].title, "row " .. index .. " is in order of the lower-case title")
@@ -610,8 +616,8 @@ fn shipped_reader_with_proposals_excludes_tooltip_only_entries_and_links() {
         "mark_buttons()",
         r#"
 local r = the_reader()
-eq(#r.entries, 252, "the real setting includes proposals but excludes tooltip-only entries")
-eq(#r.list.items, 252)
+eq(#r.entries, 277, "the real setting includes proposals but excludes tooltip-only entries")
+eq(#r.list.items, 277)
 for _, entry in ipairs(r.entries) do
   expect(not glossary.entry(entry.key).tooltip_only, "tooltip-only entry listed: " .. entry.key)
 end

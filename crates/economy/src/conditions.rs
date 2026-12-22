@@ -12,6 +12,7 @@ pub struct ConditionStates {
     cells: [Memberships; 10],
     onset_carries: Vec<[crate::disease::FlowCarry; 10]>,
     recovery_carries: Vec<[crate::disease::FlowCarry; 10]>,
+    disability_carries: Vec<[crate::disease::FlowCarry; 10]>,
 }
 
 impl ConditionStates {
@@ -42,11 +43,16 @@ impl ConditionStates {
             .iter()
             .map(|_| std::array::from_fn(|_| crate::disease::FlowCarry::default()))
             .collect();
+        let disability_carries = ids
+            .iter()
+            .map(|_| std::array::from_fn(|_| crate::disease::FlowCarry::default()))
+            .collect();
         Some(Self {
             ids,
             cells,
             onset_carries,
             recovery_carries,
+            disability_carries,
         })
     }
 
@@ -69,6 +75,9 @@ impl ConditionStates {
     }
 
     /// Add a named independent condition to all home cells atomically.
+    ///
+    /// # Panics
+    /// Panics if a cell violates the shared schema after every new row has been validated.
     pub fn insert_condition(&mut self, id: String, counts: [Vec<u64>; 10]) -> bool {
         if id.is_empty() {
             return false;
@@ -80,22 +89,31 @@ impl ConditionStates {
         if width == 0 || counts.iter().any(|cell| cell.len() != width) {
             return false;
         }
-        let mut next = self.clone();
-        for (cell, states) in next.cells.iter_mut().zip(counts) {
-            if !cell.insert_condition(index, states) {
-                return false;
-            }
+        // Check every total before changing any cell. The common schema guarantees the insertion index is valid.
+        if self.cells.iter().zip(&counts).any(|(cell, states)| {
+            states
+                .iter()
+                .try_fold(0_u64, |sum, &count| sum.checked_add(count))
+                != Some(cell.people())
+        }) {
+            return false;
         }
-        next.recovery_carries.insert(
+        for (cell, states) in self.cells.iter_mut().zip(counts) {
+            assert!(cell.insert_condition(index, states));
+        }
+        self.recovery_carries.insert(
             index,
             std::array::from_fn(|_| crate::disease::FlowCarry::default()),
         );
-        next.ids.insert(index, id);
-        next.onset_carries.insert(
+        self.disability_carries.insert(
             index,
             std::array::from_fn(|_| crate::disease::FlowCarry::default()),
         );
-        *self = next;
+        self.ids.insert(index, id);
+        self.onset_carries.insert(
+            index,
+            std::array::from_fn(|_| crate::disease::FlowCarry::default()),
+        );
         true
     }
 
@@ -107,7 +125,7 @@ impl ConditionStates {
         id: &str,
         from: usize,
         to: usize,
-        expected: &num_rational::BigRational,
+        expected: &ck_sim::exact_ratio::ExactRatio,
     ) -> Option<u64> {
         if from == to {
             return None;
@@ -116,20 +134,17 @@ impl ConditionStates {
             .ids
             .binary_search_by(|name| name.as_str().cmp(id))
             .ok()?;
-        let mut next = self.clone();
-        let row = next.cells.get(cell)?;
-        let states = row.states().nth(index)?;
+        let group = self.cells.get_mut(cell)?;
+        let states = group.states().nth(index)?;
         let source = *states.get(from)?;
         states.get(to)?;
-        let moved = next
-            .onset_carries
-            .get_mut(index)?
-            .get_mut(cell)?
-            .take(expected, source)?;
-        if !next.cells.get_mut(cell)?.transition(index, from, to, moved) {
+        let carry = self.onset_carries.get_mut(index)?.get_mut(cell)?;
+        let mut next_carry = carry.clone();
+        let moved = next_carry.take(expected, source)?;
+        if !group.transition(index, from, to, moved) {
             return None;
         }
-        *self = next;
+        *carry = next_carry;
         Some(moved)
     }
 
@@ -139,7 +154,7 @@ impl ConditionStates {
         cell: usize,
         id: &str,
         mark: &str,
-        expected: &num_rational::BigRational,
+        expected: &ck_sim::exact_ratio::ExactRatio,
     ) -> Option<u64> {
         let index = self
             .ids
@@ -152,25 +167,28 @@ impl ConditionStates {
         if index == mark_index {
             return None;
         }
-        let mut next = self.clone();
-        let row = next.cells.get(cell)?.states().nth(index)?;
+        let group = self.cells.get_mut(cell)?;
+        let row = group.states().nth(index)?;
         let source = *row.first()?;
         row.get(1)?;
-        next.cells.get(cell)?.states().nth(mark_index)?.get(1)?;
-        let moved = next
-            .onset_carries
-            .get_mut(index)?
-            .get_mut(cell)?
-            .take(expected, source)?;
-        for _ in 0..moved {
-            let mut states = next.take_restricted(cell, id, &[0])?;
-            states[index] = 1;
-            states[mark_index] = 1;
-            if !next.put(cell, &states) {
-                return None;
+        group.states().nth(mark_index)?.get(1)?;
+        let carry = self.onset_carries.get_mut(index)?.get_mut(cell)?;
+        let mut next_carry = carry.clone();
+        let moved = next_carry.take(expected, source)?;
+        if moved != 0 {
+            // Restricted selection also advances the allocation carries of the other conditions.
+            let mut next_group = group.clone();
+            for _ in 0..moved {
+                let mut states = next_group.remove_restricted(index, &[0])?;
+                states[index] = 1;
+                states[mark_index] = 1;
+                if !next_group.add(&states) {
+                    return None;
+                }
             }
+            *group = next_group;
         }
-        *self = next;
+        *carry = next_carry;
         Some(moved)
     }
 
@@ -181,7 +199,7 @@ impl ConditionStates {
         id: &str,
         from: usize,
         to: usize,
-        expected: &num_rational::BigRational,
+        expected: &ck_sim::exact_ratio::ExactRatio,
     ) -> Option<u64> {
         if from == to {
             return None;
@@ -190,20 +208,39 @@ impl ConditionStates {
             .ids
             .binary_search_by(|name| name.as_str().cmp(id))
             .ok()?;
-        let mut next = self.clone();
-        let states = next.cells.get(cell)?.states().nth(index)?;
+        let group = self.cells.get_mut(cell)?;
+        let states = group.states().nth(index)?;
         let source = *states.get(from)?;
         states.get(to)?;
-        let moved = next
-            .recovery_carries
-            .get_mut(index)?
-            .get_mut(cell)?
-            .take(expected, source)?;
-        if !next.cells.get_mut(cell)?.transition(index, from, to, moved) {
+        let carry = self.recovery_carries.get_mut(index)?.get_mut(cell)?;
+        let mut next_carry = carry.clone();
+        let moved = next_carry.take(expected, source)?;
+        if !group.transition(index, from, to, moved) {
             return None;
         }
-        *self = next;
+        *carry = next_carry;
         Some(moved)
+    }
+
+    /// One day's disability flow for a condition's sick people in a cell (CK-459 §4): the whole people the saved fractional
+    /// carry gives from the expected number, taken against the cell's people in `state`. Nobody is moved here; the caller
+    /// disables or marks that many. The carry is unchanged on invalid input.
+    pub fn disability_flow(
+        &mut self,
+        cell: usize,
+        id: &str,
+        state: usize,
+        expected: &ck_sim::exact_ratio::ExactRatio,
+    ) -> Option<u64> {
+        let index = self
+            .ids
+            .binary_search_by(|name| name.as_str().cmp(id))
+            .ok()?;
+        let source = *self.cells.get(cell)?.states().nth(index)?.get(state)?;
+        self.disability_carries
+            .get_mut(index)?
+            .get_mut(cell)?
+            .take(expected, source)
     }
 
     /// Inspect one home cell without changing its allocation carries.
@@ -252,14 +289,14 @@ impl ConditionStates {
         if self.ids != destination.ids {
             return None;
         }
-        let mut source = self.clone();
-        let mut target = destination.clone();
-        let states = source.take(cell, fixed)?;
-        if !target.put(cell, &states) {
+        let source = self.cells.get_mut(cell)?;
+        let target = destination.cells.get_mut(cell)?;
+        let mut next_source = source.clone();
+        let states = next_source.remove(fixed)?;
+        if !target.add(&states) {
             return None;
         }
-        *self = source;
-        *destination = target;
+        *source = next_source;
         Some(states)
     }
 
@@ -268,14 +305,14 @@ impl ConditionStates {
         if from >= self.cells.len() || to >= self.cells.len() || from == to {
             return false;
         }
-        let mut next = self.clone();
-        let Some(states) = next.take(from, fixed) else {
+        let mut source = self.cells[from].clone();
+        let Some(states) = source.remove(fixed) else {
             return false;
         };
-        if !next.put(to, &states) {
+        if !self.cells[to].add(&states) {
             return false;
         }
-        *self = next;
+        self.cells[from] = source;
         true
     }
 }
@@ -292,6 +329,11 @@ impl Canonical for ConditionStates {
             }
         }
         for condition in &self.recovery_carries {
+            for carry in condition {
+                carry.encode(out)?;
+            }
+        }
+        for condition in &self.disability_carries {
             for carry in condition {
                 carry.encode(out)?;
             }
@@ -323,6 +365,11 @@ impl Canonical for ConditionStates {
                 *carry = crate::disease::FlowCarry::decode(input)?;
             }
         }
+        for condition in &mut result.disability_carries {
+            for carry in condition {
+                *carry = crate::disease::FlowCarry::decode(input)?;
+            }
+        }
         Ok(result)
     }
 }
@@ -331,12 +378,166 @@ impl Canonical for ConditionStates {
 mod tests {
     use super::*;
 
+    use ck_sim::exact_ratio::ExactRatio;
+
+    fn table(ids: &[&str], rows: &[Vec<u64>], people: u64) -> ConditionStates {
+        let empty = rows.iter().map(|row| vec![0; row.len()]).collect();
+        let empty = Memberships::new(0, empty).unwrap();
+        let mut cells = std::array::from_fn(|_| empty.clone());
+        cells[0] = Memberships::new(people, rows.to_vec()).unwrap();
+        ConditionStates::new(ids.iter().map(|id| (*id).into()).collect(), cells).unwrap()
+    }
+
+    #[test]
+    fn rejected_flows_leave_memberships_and_carries_unchanged() {
+        let mut state = table(
+            &["mark", "one_state", "scurvy"],
+            &[vec![2, 0], vec![2], vec![1, 1]],
+            2,
+        );
+        let half = ExactRatio::from_signed(1, 2);
+        let negative = ExactRatio::from(-1);
+        assert_eq!(state.onset(0, "scurvy", 0, 1, &half), Some(0));
+        assert_eq!(state.recover(0, "scurvy", 1, 0, &half), Some(0));
+        let before = state.clone();
+        for (cell, id, from, to, expected) in [
+            (10, "scurvy", 0, 1, &half),
+            (0, "missing", 0, 1, &half),
+            (0, "scurvy", 2, 1, &half),
+            (0, "scurvy", 0, 2, &half),
+            (0, "scurvy", 0, 0, &half),
+            (0, "scurvy", 0, 1, &negative),
+        ] {
+            assert_eq!(state.onset(cell, id, from, to, expected), None);
+            assert_eq!(state, before);
+            assert_eq!(state.recover(cell, id, from, to, expected), None);
+            assert_eq!(state, before);
+        }
+        for (cell, id, mark, expected) in [
+            (10, "scurvy", "mark", &half),
+            (0, "missing", "mark", &half),
+            (0, "scurvy", "missing", &half),
+            (0, "scurvy", "scurvy", &half),
+            (0, "one_state", "mark", &half),
+            (0, "scurvy", "one_state", &half),
+            (0, "scurvy", "mark", &negative),
+        ] {
+            assert_eq!(state.onset_with_mark(cell, id, mark, expected), None);
+            assert_eq!(state, before);
+        }
+    }
+
+    #[test]
+    fn marked_onset_keeps_the_third_conditions_allocation_across_save() {
+        let mut state = table(
+            &["pelvis_mark", "rickets", "scurvy"],
+            &[vec![2, 0], vec![2, 0], vec![1, 1]],
+            2,
+        );
+        assert_eq!(
+            state.onset_with_mark(0, "rickets", "pelvis_mark", &ExactRatio::ONE),
+            Some(1)
+        );
+
+        // A real unrestricted removal and return leaves the counts unchanged and sets the expected carries.
+        let mut expected = table(
+            &["pelvis_mark", "rickets", "scurvy"],
+            &[vec![1, 1], vec![1, 1], vec![1, 1]],
+            2,
+        );
+        let picked = expected.take(0, &[Some(0), Some(0), None]).unwrap();
+        assert_eq!(picked, [0, 0, 0]);
+        assert!(expected.put(0, &picked));
+        assert_eq!(state, expected);
+
+        let mut bytes = Vec::new();
+        state.encode(&mut bytes).unwrap();
+        let mut loaded = ConditionStates::decode(&mut Reader::new(&bytes)).unwrap();
+        assert_eq!(loaded, state);
+        assert_eq!(state.take(0, &[None; 3]), Some(vec![0, 0, 1]));
+        assert_eq!(loaded.take(0, &[None; 3]), Some(vec![0, 0, 1]));
+    }
+
+    #[test]
+    fn rejected_insert_keeps_all_existing_rows() {
+        let mut state = table(&["scurvy"], &[vec![1, 1]], 2);
+        let before = state.clone();
+        for id in ["", "scurvy"] {
+            assert!(!state.insert_condition(
+                id.into(),
+                std::array::from_fn(|i| vec![if i == 0 { 2 } else { 0 }])
+            ));
+            assert_eq!(state, before);
+        }
+        assert!(!state.insert_condition("mark".into(), std::array::from_fn(|_| vec![])));
+        assert_eq!(state, before);
+        assert!(
+            !state.insert_condition("mark".into(), std::array::from_fn(|i| vec![0; 1 + i % 2]))
+        );
+        assert_eq!(state, before);
+        assert!(!state.insert_condition(
+            "mark".into(),
+            std::array::from_fn(|i| if i == 0 {
+                vec![u64::MAX, 1]
+            } else {
+                vec![0, 0]
+            })
+        ));
+        assert_eq!(state, before);
+    }
+
+    #[test]
+    fn rejected_move_keeps_both_groups() {
+        let mut state = table(&["scurvy"], &[vec![1, 1]], 2);
+        state.cells[2] = Memberships::new(u64::MAX, vec![vec![u64::MAX, 0]]).unwrap();
+        let before = state.clone();
+        for (from, to, fixed) in [
+            (10, 1, &[None][..]),
+            (0, 10, &[None][..]),
+            (0, 0, &[None][..]),
+            (1, 0, &[None][..]),
+            (0, 1, &[][..]),
+            (0, 1, &[Some(2)][..]),
+            (0, 2, &[None][..]),
+        ] {
+            assert!(!state.move_person(from, to, fixed));
+            assert_eq!(state, before);
+        }
+    }
+
+    #[test]
+    fn rejected_transfer_keeps_both_tables_even_after_selection() {
+        let mut source = table(&["scurvy"], &[vec![1, 1]], 2);
+        for (ids, rows, people, cell, fixed) in [
+            (vec!["mark"], vec![vec![0, 0]], 0, 0, &[None][..]),
+            (vec!["scurvy"], vec![vec![0, 0]], 0, 10, &[None][..]),
+            (vec!["scurvy"], vec![vec![0, 0]], 0, 0, &[][..]),
+            (vec!["scurvy"], vec![vec![0, 0]], 0, 0, &[Some(2)][..]),
+            (vec!["scurvy"], vec![vec![0]], 0, 0, &[Some(1)][..]),
+            (
+                vec!["scurvy"],
+                vec![vec![u64::MAX, 0]],
+                u64::MAX,
+                0,
+                &[None][..],
+            ),
+        ] {
+            let mut destination = table(&ids, &rows, people);
+            let before = (source.clone(), destination.clone());
+            assert_eq!(
+                source.transfer_person_to(&mut destination, cell, fixed),
+                None
+            );
+            assert_eq!((&source, &destination), (&before.0, &before.1));
+        }
+    }
+
     #[test]
     fn onset_and_recovery_keep_independent_carries_through_save() {
         let mut cells = std::array::from_fn(|_| Memberships::new(0, vec![vec![0, 0]]).unwrap());
         cells[0] = Memberships::new(2, vec![vec![1, 1]]).unwrap();
         let mut state = ConditionStates::new(vec!["scurvy".into()], cells).unwrap();
-        let fraction = |a: i32, b: i32| num_rational::BigRational::new(a.into(), b.into());
+        let fraction = |a: i32, b: i32| ExactRatio::from_signed(i128::from(a), i128::from(b));
         assert_eq!(
             state.onset(0, "scurvy", 0, 1, &fraction(3_i32, 4_i32)),
             Some(0)
@@ -388,13 +589,12 @@ mod tests {
 
     #[test]
     fn onset_carry_survives_save_and_changes_only_its_condition() {
-        use num_rational::BigRational;
         let mut cells =
             std::array::from_fn(|_| Memberships::new(0, vec![vec![0, 0], vec![0, 0, 0]]).unwrap());
         cells[4] = Memberships::new(3, vec![vec![3, 0], vec![1, 2, 0]]).unwrap();
         let mut state =
             ConditionStates::new(vec!["cancer".into(), "haemochromatosis".into()], cells).unwrap();
-        let three_fifths = BigRational::new(3.into(), 5.into());
+        let three_fifths = ExactRatio::from_signed(3, 5);
         assert_eq!(state.onset(4, "cancer", 0, 1, &three_fifths), Some(0));
         let mut bytes = Vec::new();
         state.encode(&mut bytes).unwrap();
@@ -405,20 +605,11 @@ mod tests {
             vec![&[2, 1][..], &[1, 2, 0][..]]
         );
         assert_eq!(
-            loaded.onset(
-                4,
-                "haemochromatosis",
-                1,
-                2,
-                &BigRational::from_integer(3.into())
-            ),
+            loaded.onset(4, "haemochromatosis", 1, 2, &ExactRatio::from(3)),
             Some(2)
         );
         let before = loaded.clone();
-        assert_eq!(
-            loaded.onset(4, "cancer", 0, 1, &BigRational::from_integer((-1).into())),
-            None
-        );
+        assert_eq!(loaded.onset(4, "cancer", 0, 1, &ExactRatio::from(-1)), None);
         assert_eq!(loaded, before);
         assert_eq!(loaded.onset(4, "cancer", 0, 0, &three_fifths), None);
         assert_eq!(loaded, before);

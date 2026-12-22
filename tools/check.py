@@ -7,7 +7,7 @@ and runs each selected one once, in order:
 
 - no option: the **full** level, every group. Managers use this at milestone completion.
 - `--fast`: every group like full, without the build slot and the full-spec variable; `--quick`: the
-  three static floor groups (the record hook).
+  four static floor groups: fmt, Ruff, ShellCheck and the file sizes (the record hook).
 - `--changed` and/or `--group ID`: a **planned** level. `--changed` compares the copy with the accepted
   base and selects the floor groups, every affected group a changed path matches and the groups named by
   `--group`; the plan says, for every group, whether it runs and why. An unclaimed changed path or a
@@ -31,6 +31,7 @@ import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -52,13 +53,14 @@ SLOT_LIMIT = 64
 GRACE = 3.0
 KILL_PATIENCE = 10.0
 POLL = 0.05  # longest a wait on an owned child is allowed to block before the causes are looked at
-# One step of a fast or full run may take this long (seconds). CK-514: 15 minutes for every routine step. A single-submission batch
-# needs no step over 270 s (a fixed bound, CK-516, no longer a tenth of this).
+# One step of a fast or full run may take this long (seconds). CK-514: 15 minutes for every routine step.
 WATCHDOG = 15 * 60
 # The owner-only groups (CK-513) run only when the owner asks for them, and the ten-year test alone projects to about 6,600 s, so a run the
 # owner asks for gets its own per-step limit of 3 hours. The routine limit above does not change with it.
 OWNER_WATCHDOG = 3 * 60 * 60
 OWNER_ONLY_STEPS = ("travel.scale", "methods.year")
+# The largest file a copy may track (CK-644). GitHub refuses one over 100 MB, which stops the owner's mirror.
+FILE_SIZE_LIMIT = 95_000_000
 
 
 def step_watchdog(name: str | None) -> float:
@@ -314,6 +316,7 @@ def run(
     *,
     cwd: Path | None = None,
     stdout: IO[str] | IO[bytes] | int | None = None,
+    stderr: IO[str] | IO[bytes] | int | None = None,
 ) -> None:
     """Echo and run one command in its own process group, ending that group before returning.
 
@@ -348,6 +351,7 @@ def run(
             pass_fds=descriptors,
             process_group=0,
             stdout=stdout,
+            stderr=stderr,
         )
         own.group = process.pid
         if own.causes:  # a signal arrived before the group was known: end it now
@@ -378,6 +382,130 @@ def run(
             decide(own, cleaned)  # deliberately replaces whatever is in flight
         for number, handler in previous.items():
             signal.signal(number, handler)
+
+
+STACK_ARRAY_LINT = "clippy::large_stack_arrays"
+CARGO_BUILD_FAILED = 101
+CLIPPY_COMMAND = (
+    "cargo",
+    "clippy",
+    "--workspace",
+    "--all-targets",
+    "--all-features",
+    "--locked",
+    "--keep-going",
+    "--quiet",
+    "--color",
+    "never",
+    "--message-format=json",
+    "--",
+    "-D",
+    "warnings",
+)
+
+
+def _libtest_table_crate(event: dict[str, object], root: Path) -> str | None:
+    """Identify the crate for a pinned libtest-table diagnostic at the start of clippy.toml."""
+    if event["manifest_path"] == str(root / "crates/economy/Cargo.toml"):
+        crate = "ck-economy"
+    elif event["manifest_path"] == str(root / "apps/codekarl/Cargo.toml"):
+        crate = "codekarl"
+    else:
+        return None
+    target, diagnostic = event["target"], event["message"]
+    if not isinstance(target, dict) or not isinstance(diagnostic, dict):
+        return None
+    spans = diagnostic["spans"]
+    if target["kind"] != ["lib"] or not isinstance(spans, list) or len(spans) != 1:
+        return None
+    span = spans[0]
+    if (
+        span["file_name"] == str(root / "clippy.toml")
+        and span["byte_start"] == span["byte_end"] == 0
+        and span["is_primary"] is True
+        and span["text"] == []
+        and span["expansion"] is None
+    ):
+        return crate
+    return None
+
+
+def _report_clippy(output: IO[str], stderr: str, root: Path, returncode: int | None) -> bool:
+    """Render diagnostics and waive only a completed Cargo run that failed solely on the test table."""
+    output.seek(0)
+    reports: list[str] = []
+    table_errors: dict[str, int] = {}
+    finished: list[object] = []
+    unexpected = False
+    for line in output:
+        try:
+            event = json.loads(line)
+            reason = event["reason"]
+            if reason == "build-finished":
+                finished.append(event["success"])
+            if reason != "compiler-message":
+                continue
+            diagnostic = event["message"]
+            if diagnostic["level"].startswith("error"):
+                crate = (
+                    _libtest_table_crate(event, root)
+                    if (diagnostic["code"] or {}).get("code") == STACK_ARRAY_LINT
+                    else None
+                )
+                if crate is not None and crate not in table_errors:
+                    table_errors[crate] = len(reports)
+                else:
+                    unexpected = True
+            rendered = diagnostic["rendered"]
+            reports.append(rendered if isinstance(rendered, str) and rendered else line)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            # Cargo can emit plain text. Preserve it and make any unclassified failure non-waivable.
+            reports.append(line)
+            unexpected = True
+
+    # Rustc has no source site for the libtest table, and a crate-level expect fails below the cap.
+    # Keep the original lint levels and let Cargo check all independent targets before waiving the
+    # failures. Cargo's own summaries distinguish lib tests from ordinary libraries. The captured
+    # stderr order can differ from the JSON diagnostic order on stdout.
+    expected_summaries = sorted(
+        f"error: could not compile `{crate}` (lib test) due to 1 previous error\n"
+        for crate in table_errors
+    )
+    waived = (
+        returncode == CARGO_BUILD_FAILED
+        and sorted(stderr.splitlines(keepends=True)) == expected_summaries
+        and len(finished) == 1
+        and finished[0] is False
+        and bool(table_errors)
+        and not unexpected
+    )
+    if waived:
+        for crate, index in table_errors.items():
+            reports[index] = f"check: exempted Clippy's compiler-generated {crate} libtest table\n"
+        stderr = ""
+    print("".join(reports), end="", flush=True)
+    print(stderr, end="", file=sys.stderr, flush=True)
+    return waived
+
+
+def check_clippy(cwd: Path | None = None) -> None:
+    root = (cwd or (_state.root if _state else ROOT)).resolve()
+    with (
+        tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as output,
+        tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as errors,
+    ):
+        failure: subprocess.CalledProcessError | None = None
+        try:
+            run(CLIPPY_COMMAND, cwd=root, stdout=output, stderr=errors)
+        except subprocess.CalledProcessError as error:
+            failure = error
+        finally:
+            errors.seek(0)
+            waived = _report_clippy(
+                output, errors.read(), root, failure.returncode if failure else None
+            )
+        if failure and not waived:
+            raise failure
 
 
 INSTALL = "tools/bootstrap"  # installs every tool a recipe step needs; it only adds what is missing
@@ -736,6 +864,24 @@ def shellcheck_commands() -> list[list[str]]:
     return [[shellcheck, "--severity=style", *sources]]
 
 
+def check_file_sizes() -> None:
+    """Fail on a tracked file that GitHub, where the owner's mirror goes, would refuse for its size."""
+    root = _state.root if _state else ROOT
+    large = []
+    for name in sorted(capture(["pijul", "list"]).splitlines()):
+        try:
+            status = (root / name).lstat()
+        except FileNotFoundError:
+            continue  # removed from the copy, not recorded yet
+        if stat.S_ISREG(status.st_mode) and status.st_size > FILE_SIZE_LIMIT:
+            large.append(f"{name} ({status.st_size:,} bytes)")
+    if large:
+        raise RuntimeError(
+            f"tracked files over {FILE_SIZE_LIMIT:,} bytes; GitHub refuses a file over 100 MB, so split "
+            f"or shrink: {', '.join(large)}"
+        )
+
+
 def ruff_commands() -> list[list[str]]:
     ruff = str(Path(os.environ["CK_HUB"]) / ".tools/python/bin/ruff")
     # Bare commands: file discovery (including the extensionless entry points) comes from pyproject.toml.
@@ -770,21 +916,19 @@ def cargo_test(selection: Sequence[str], after: Sequence[str] = ()) -> list[str]
     return ["cargo", "test", *selection, *CARGO_FLAGS, *(["--", *after] if after else [])]
 
 
-# The Python test suite runs as several bounded `unittest-<group>` steps instead of one long step, so
-# the step watchdog stays at least 10x the slowest step without raising it again (CK-36). Each
+# The Python test suite runs as several bounded `unittest-<group>` steps instead of one long step. Each
 # module is loaded by its own `unittest discover -s tests -p <module>.py` exactly as the single
 # `discover` did (same working directory, environment and loader: the test modules import their
 # siblings by bare name, which a plain `python -m unittest <module>` could not resolve); a group
 # runs its modules one after another. The groups were sized from the per-module times of a quiet
-# full run (every group well under 3 minutes; a step over 270 s needs an integration review in a
-# single-submission batch since CK-516); `test_check` carries most of the
+# full run (every group well under 3 minutes); `test_check` carries most of the
 # `check` group because `RealToolchain` builds a copy of the workspace, so that group grows with the
 # workspace's dependencies, and the groups are regrouped when one nears the target. The guard below
 # makes a module in no group, in two groups, or missing a failure before any step runs.
 UNITTEST_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     # CK-351: the production drainage helper is deliberately stdlib-only so its valley-flow rule can
     # be checked whenever either the map scripts or this retained contract changes.
-    ("map", ("test_map_drainage", "test_map_weather", "test_map_backdrop")),
+    ("map", ("test_map_drainage", "test_map_weather", "test_map_backdrop", "test_map_materials")),
     (
         "batch",
         (
@@ -849,7 +993,7 @@ def unittest_step(group: str, modules: Sequence[str]) -> Step:
         lambda: [
             [
                 hub_tool("python")
-                if module in {"test_map_weather", "test_map_backdrop"}
+                if module in {"test_map_weather", "test_map_backdrop", "test_map_materials"}
                 else sys.executable,
                 "-m",
                 "unittest",
@@ -924,6 +1068,7 @@ UNITTEST_PATHS = {
         "tests/test_map_drainage.py",
         "tests/test_map_weather.py",
         "tests/test_map_backdrop.py",
+        "tests/test_map_materials.py",
         "crates/map/tests/fixtures/",
         "assets/scenarios/ireland-768/locations.toml",
     ),
@@ -1158,6 +1303,13 @@ STEPS = [
         category="floor",
     ),
     Step(
+        "file-sizes",
+        QUICK,
+        action=lambda: check_file_sizes(),
+        description="No tracked file is over 95,000,000 bytes: GitHub would refuse it.",
+        category="floor",
+    ),
+    Step(
         "doctor",
         FAST,
         action=lambda: doctor(graphics=False),
@@ -1189,19 +1341,7 @@ STEPS = [
     Step(
         "clippy",
         FAST,
-        lambda: [
-            [
-                "cargo",
-                "clippy",
-                "--workspace",
-                "--all-targets",
-                "--all-features",
-                "--locked",
-                "--",
-                "-D",
-                "warnings",
-            ]
-        ],
+        action=check_clippy,
         description="Clippy over every workspace target with all features (compiles all tests, runs none). It is the compile check of the "
         "Vulkan path: ck-gpu-vulkan, ck-window-glfw, the Vulkan render-2d code and the application's Vulkan tests are compiled here, which is "
         "all that runs of them while Vulkan is compile-only.",
@@ -1254,6 +1394,8 @@ STEPS = [
                     "lua_vms",
                     "--test",
                     "modes",
+                    "--test",
+                    "ore_export",
                     "--test",
                     "render",
                     "--test",
@@ -1521,6 +1663,7 @@ STEPS = [
             "apps/codekarl/tests/travel_scale.rs",
             "apps/codekarl/src/game/travel.rs",
             "crates/sim/src/travel.rs",
+            "crates/sim/src/travel/",
             "assets/scenarios/ireland-768/",
         ),
     ),

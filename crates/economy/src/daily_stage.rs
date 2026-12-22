@@ -1,0 +1,44 @@
+//! Building-local daily raw output and upkeep before the noon exchange.
+
+use std::collections::BTreeMap;
+
+use crate::{BuildingState, BuildingType, DataError, Rules, daily_production, upkeep};
+
+#[cfg(test)]
+mod tests;
+
+mod morning_planning;
+mod production_ledger;
+mod raw_building;
+mod raw_place;
+mod recipe_output;
+mod reservations;
+
+pub use morning_planning::BuildingMorning;
+use morning_planning::exact_recipe_work;
+pub(crate) use morning_planning::has_process_input;
+#[cfg(test)]
+pub(crate) use morning_planning::plan_place_morning;
+pub(crate) use morning_planning::plan_place_morning_at;
+pub(crate) use morning_planning::plan_place_morning_with_exact;
+
+pub use production_ledger::StructuralMonth;
+pub(crate) use production_ledger::add_production;
+pub(crate) use production_ledger::production_snapshots;
+pub use production_ledger::structural_month;
+
+pub use raw_place::PreparedDailyInputs;
+pub use raw_place::RawBuildingDay;
+pub use raw_place::RawBuildingResult;
+pub use raw_place::RawPlaceDay;
+pub use raw_place::RawPlaceResult;
+#[cfg(test)]
+use raw_place::raw_unstaffed_and_idle;
+use raw_place::valid_production_tools;
+
+use recipe_output::finish_recipe_output;
+use recipe_output::valid_tool_factors;
+
+pub use reservations::InputReservation;
+pub use reservations::consume_reserved_inputs;
+pub use reservations::reserve_inputs;

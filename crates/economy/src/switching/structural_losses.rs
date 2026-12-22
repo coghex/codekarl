@@ -1,0 +1,448 @@
+//! Settlement of structural collapse, upkeep and ruin.
+
+use super::{
+    DataError, Date, ExactRatio, PlaceState, Rules, add_counter_units, definition, missing_data,
+    settle_overflow, settle_sex_jobs, switching_heads_for, trim_and_rank_jobs_for_days,
+    validate_carries_across_levels,
+};
+
+pub(super) type HerdSwitch = (Vec<u64>, Vec<u64>, Vec<u64>, Vec<u64>);
+
+/// Complete a staged structural collapse with the normal job and herd transitions.
+/// The caller installs the place and its estate book together after all place
+/// operations succeed.
+///
+/// # Errors
+/// Rejects inconsistent buildings, jobs, herds, holds, dates or ledger dimensions.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "A collapse settles geometry, workers, herd and estate holds together."
+)]
+pub fn settle_collapse(
+    rules: &Rules,
+    place: &mut PlaceState,
+    building_index: usize,
+    date: Date,
+    prices: &[u64],
+    quality: u16,
+    ledger: &mut crate::PlaceProductionLedger,
+    seed: u64,
+    book: &mut crate::contracts::ContractBook,
+) -> Result<(), DataError> {
+    settle_lost_units(
+        rules,
+        place,
+        building_index,
+        date,
+        prices,
+        quality,
+        ledger,
+        seed,
+        book,
+        None,
+    )
+}
+
+/// Settle the structural transition of a collapse, or of a downsize (CK-541 §3.6) when `order` names the records it removes after
+/// the unused units. The two share every step but the choice of records.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "A collapse settles geometry, workers, herd and estate holds together."
+)]
+pub(super) fn settle_lost_units(
+    rules: &Rules,
+    place: &mut PlaceState,
+    building_index: usize,
+    date: Date,
+    prices: &[u64],
+    quality: u16,
+    ledger: &mut crate::PlaceProductionLedger,
+    seed: u64,
+    book: &mut crate::contracts::ContractBook,
+    order: Option<&[u32]>,
+) -> Result<(), DataError> {
+    let fail = || missing_data("building.collapse".into(), "invalid collapse settlement");
+    let species = rules.herd_species.len();
+    if ledger.produced.len() != rules.goods.len()
+        || ledger.herd_deaths.len() != species
+        || ledger.herd_slaughter.len() != species
+        || ledger.herd_arrivals.len() != species
+    {
+        return Err(fail());
+    }
+    let mut staged = place.clone();
+    let mut staged_book = book.clone();
+    let mut staged_ledger = ledger.clone();
+    let owners = crate::resolve_owner_shares(&mut staged, building_index)?;
+    let original = staged.buildings.get(building_index).ok_or_else(fail)?;
+    let def = definition(rules, original)?;
+    let old_working = crate::working_method_levels(original)?;
+    let prepared = match order {
+        Some(order) => crate::building_condition::prepare_downsize_geometry(
+            rules, original, date.year, date.month, order,
+        )?,
+        None => crate::building_condition::prepare_collapse_geometry(
+            rules, original, date.year, date.month,
+        )?,
+    };
+    let Some(mut geometry) = prepared else {
+        return Ok(());
+    };
+    if geometry.plan.remaining_units == 0 {
+        geometry
+            .building
+            .condition
+            .snapshot_ruin_owners(&owners)
+            .map_err(|_| fail())?;
+    }
+    staged.buildings[building_index] = geometry.building;
+    let building = &mut staged.buildings[building_index];
+    let new_working = crate::working_method_levels(building)?;
+    validate_carries_across_levels(rules, building, def, &old_working, &new_working)?;
+    let month_days = u64::from(ck_sim::days_in_month(date.year, date.month).map_err(|_| fail())?);
+    let when = ck_sim::GameTime::from_date(date).map_err(|_| fail())?;
+    if staged
+        .pops
+        .iter()
+        .any(|pop| !pop.disease_state.diseases.is_empty())
+    {
+        settle_sex_jobs(
+            rules,
+            prices,
+            &mut staged.pops,
+            building,
+            &mut staged.trade,
+            def,
+            building_index,
+            &staged.id,
+            when,
+            seed,
+            date.month,
+            quality,
+            None,
+            &staged.waters,
+        )?;
+    } else {
+        trim_and_rank_jobs_for_days(
+            rules,
+            prices,
+            &mut staged.pops,
+            building,
+            def,
+            building_index,
+            date.month,
+            month_days,
+            quality,
+            None,
+            &staged.waters,
+        )?;
+    }
+    let (_, gone, founders, dead) =
+        switching_heads_for(rules, building, def, &building.method_levels, false, None)?;
+    let mut output = vec![0_u64; rules.goods.len()];
+    if building.herds.len() == rules.herd_species.len() {
+        for (species_index, species) in rules.herd_species.iter().enumerate() {
+            let leaving = gone[species_index]
+                .checked_add(dead[species_index])
+                .ok_or_else(fail)?;
+            if let Some(total) = building.recipe_state.fleece.get_mut(&species.animal) {
+                *total -=
+                    crate::herd::fleece_share(*total, building.herds[species_index], leaving)?;
+            }
+            for item in &species.yields {
+                let Some(good) = rules.goods.iter().position(|entry| entry.id == item.good) else {
+                    continue;
+                };
+                let units = gone[species_index]
+                    .checked_mul(item.units)
+                    .ok_or_else(fail)?;
+                output[good] = output[good].checked_add(units).ok_or_else(fail)?;
+            }
+            building.herds[species_index] = building.herds[species_index]
+                .checked_sub(leaving)
+                .and_then(|n| n.checked_add(founders[species_index]))
+                .ok_or_else(fail)?;
+            staged_ledger.herd_deaths[species_index] = staged_ledger.herd_deaths[species_index]
+                .checked_add(dead[species_index])
+                .ok_or_else(fail)?;
+            staged_ledger.herd_slaughter[species_index] = staged_ledger.herd_slaughter
+                [species_index]
+                .checked_add(gone[species_index])
+                .ok_or_else(fail)?;
+            staged_ledger.herd_arrivals[species_index] = staged_ledger.herd_arrivals[species_index]
+                .checked_add(founders[species_index])
+                .ok_or_else(fail)?;
+            staged_book
+                .reconcile_herd_locks(
+                    &staged.id,
+                    u32::try_from(building_index).map_err(|_| fail())?,
+                    u32::try_from(species_index).map_err(|_| fail())?,
+                    building.herds[species_index],
+                )
+                .map_err(|_| fail())?;
+        }
+    }
+    for (good, &units) in output.iter().enumerate() {
+        if units == 0 {
+            continue;
+        }
+        add_counter_units(
+            &mut staged.counters.current.produced,
+            rules.goods.len(),
+            good,
+            units,
+            "counters.produced",
+        )?;
+        staged_ledger.produced[good] = staged_ledger.produced[good]
+            .checked_add(units)
+            .ok_or_else(fail)?;
+        settle_overflow(
+            rules,
+            &mut staged.pops,
+            &mut staged.buildings,
+            building_index,
+            good,
+            &[(None, units)],
+            &mut staged.counters,
+            &mut staged_ledger,
+        )?;
+    }
+    if let Some(target) = staged.buildings[building_index]
+        .condition
+        .repair_intent
+        .as_ref()
+        .map(|intent| intent.target)
+    {
+        let materials = crate::building_condition::remaining_repair_materials(
+            rules,
+            &staged.buildings[building_index],
+            target,
+        )?;
+        staged.buildings[building_index]
+            .condition
+            .repair_intent
+            .as_mut()
+            .ok_or_else(fail)?
+            .remaining_materials = materials;
+    }
+    *place = staged;
+    *book = staged_book;
+    *ledger = staged_ledger;
+    Ok(())
+}
+
+/// Release returned workers from a ruins-only building using the collapse path.
+///
+/// # Errors
+/// Rejects invalid workers, building definitions or calendar inputs.
+pub fn release_ruin_employment(
+    rules: &Rules,
+    place: &mut PlaceState,
+    building_index: usize,
+    date: Date,
+    prices: &[u64],
+    quality: u16,
+    seed: u64,
+) -> Result<(), DataError> {
+    let fail = || missing_data("building.ruin".into(), "invalid ruin workers");
+    let building = place.buildings.get_mut(building_index).ok_or_else(fail)?;
+    let definition = definition(rules, building)?;
+    if crate::building_condition::standing_units(definition, building).map_err(|_| fail())? != 0 {
+        return Err(fail());
+    }
+    let month_days = u64::from(ck_sim::days_in_month(date.year, date.month).map_err(|_| fail())?);
+    let when = ck_sim::GameTime::from_date(date).map_err(|_| fail())?;
+    if place
+        .pops
+        .iter()
+        .any(|pop| !pop.disease_state.diseases.is_empty())
+    {
+        settle_sex_jobs(
+            rules,
+            prices,
+            &mut place.pops,
+            building,
+            &mut place.trade,
+            definition,
+            building_index,
+            &place.id,
+            when,
+            seed,
+            date.month,
+            quality,
+            None,
+            &place.waters,
+        )?;
+    } else {
+        trim_and_rank_jobs_for_days(
+            rules,
+            prices,
+            &mut place.pops,
+            building,
+            definition,
+            building_index,
+            date.month,
+            month_days,
+            quality,
+            None,
+            &place.waters,
+        )?;
+    }
+    Ok(())
+}
+
+/// Apply one month's upkeep outcome and settle a collapse, if due, together.
+/// Reaching zero this month does not collapse until a later unmet month.
+///
+/// # Errors
+/// Rejects invalid upkeep shares or an inconsistent collapse transition.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The monthly condition transition shares collapse inputs."
+)]
+pub fn settle_structural_upkeep(
+    rules: &Rules,
+    place: &mut PlaceState,
+    building_index: usize,
+    date: Date,
+    prices: &[u64],
+    quality: u16,
+    ledger: &mut crate::PlaceProductionLedger,
+    seed: u64,
+    book: &mut crate::contracts::ContractBook,
+    unmet: &ExactRatio,
+    iron: &ExactRatio,
+    makeshift: &ExactRatio,
+) -> Result<bool, DataError> {
+    let fail = || {
+        missing_data(
+            "building.upkeep".into(),
+            "invalid structural upkeep outcome",
+        )
+    };
+    let mut next_condition = place
+        .buildings
+        .get(building_index)
+        .ok_or_else(fail)?
+        .condition
+        .clone();
+    let due = next_condition
+        .apply_month(unmet, iron, makeshift)
+        .map_err(|_| fail())?;
+    if !due {
+        if let Some(target) = next_condition
+            .repair_intent
+            .as_ref()
+            .map(|intent| intent.target)
+        {
+            let mut building = place.buildings[building_index].clone();
+            building.condition = next_condition;
+            let materials =
+                crate::building_condition::remaining_repair_materials(rules, &building, target)?;
+            building
+                .condition
+                .repair_intent
+                .as_mut()
+                .ok_or_else(fail)?
+                .remaining_materials = materials;
+            next_condition = building.condition;
+        }
+        place.buildings[building_index].condition = next_condition;
+        return Ok(false);
+    }
+    let mut staged = place.clone();
+    staged.buildings[building_index].condition = next_condition;
+    settle_collapse(
+        rules,
+        &mut staged,
+        building_index,
+        date,
+        prices,
+        quality,
+        ledger,
+        seed,
+        book,
+    )?;
+    *place = staged;
+    Ok(true)
+}
+
+/// Exact, already-valued upkeep outcome for one standing building.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StructuralUpkeepOutcome {
+    /// Fraction of upkeep value that was not supplied.
+    pub unmet: ExactRatio,
+    /// Fraction of the tools requirement supplied with iron tools.
+    pub iron: ExactRatio,
+    /// Fraction of the tools requirement supplied by makeshift pairs.
+    pub makeshift: ExactRatio,
+}
+
+/// Settle a place's already-computed upkeep outcomes in building order.
+/// A `None` entry denotes a row without standing capacity. The place, ledger
+/// and estate book are committed together only after every outcome succeeds.
+///
+/// # Errors
+/// Rejects a mismatched outcome vector or any invalid transition atomically.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Each place uses the collapse inputs."
+)]
+pub fn settle_place_structural_upkeep(
+    rules: &Rules,
+    place: &mut PlaceState,
+    date: Date,
+    prices: &[u64],
+    quality: u16,
+    ledger: &mut crate::PlaceProductionLedger,
+    seed: u64,
+    book: &mut crate::contracts::ContractBook,
+    outcomes: &[Option<StructuralUpkeepOutcome>],
+) -> Result<Vec<bool>, DataError> {
+    if outcomes.len() != place.buildings.len() {
+        return Err(missing_data("building.upkeep".into(), "outcome dimensions"));
+    }
+    let mut staged_place = place.clone();
+    let mut staged_ledger = ledger.clone();
+    let mut staged_book = book.clone();
+    let mut collapsed = Vec::with_capacity(outcomes.len());
+    for (index, outcome) in outcomes.iter().enumerate() {
+        let building = &staged_place.buildings[index];
+        let definition = rules
+            .buildings
+            .iter()
+            .find(|definition| definition.id == building.kind)
+            .ok_or_else(|| missing_data("building.upkeep".into(), "unknown building"))?;
+        let units = crate::building_condition::standing_units(definition, building)
+            .map_err(|problem| missing_data("building.upkeep".into(), problem))?;
+        if (units == 0) != outcome.is_none() {
+            return Err(missing_data(
+                "building.upkeep".into(),
+                "missing or unexpected outcome",
+            ));
+        }
+        collapsed.push(if let Some(outcome) = outcome {
+            settle_structural_upkeep(
+                rules,
+                &mut staged_place,
+                index,
+                date,
+                prices,
+                quality,
+                &mut staged_ledger,
+                seed,
+                &mut staged_book,
+                &outcome.unmet,
+                &outcome.iron,
+                &outcome.makeshift,
+            )?
+        } else {
+            false
+        });
+    }
+    *place = staged_place;
+    *ledger = staged_ledger;
+    *book = staged_book;
+    Ok(collapsed)
+}

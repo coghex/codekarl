@@ -7,7 +7,7 @@ use ck_economy::{BuildingState, EconomyState, LandCounts, PlannedMove, PlannedSo
 use ck_sim::{Date, days_in_month};
 
 use crate::game::{
-    economy::{land_counts, starting_economy},
+    economy::land_counts,
     setup::{max_recruit_range_m, nearby_places},
 };
 
@@ -103,7 +103,7 @@ fn shipped_setup() -> Shipped {
     let directory = assets().join("scenarios/ireland-768");
     let scenario = ck_map::load_scenario(&directory).unwrap();
     let rules = Rules::load(assets().join("game/economy.toml")).unwrap();
-    let (state, _) = starting_economy(&assets(), &directory, &scenario).unwrap();
+    let (state, _) = crate::testing::shared_shipped_economy(0);
     let lands = land_counts(&scenario, &rules.terrain_order).unwrap();
     let mut land_by_place = BTreeMap::<String, LandCounts>::new();
     let mut quality = BTreeMap::new();
@@ -152,76 +152,79 @@ fn first_shipped_month_reconciles_every_place_and_world_stock() {
     // that same day (the day's consumption and butchering), and the days before the 1st only carried the state there.
     date.month += 1;
     date.day = 1;
-    loop {
-        let ledger = ck_economy::run_daily_economy_with_land(
-            &rules,
-            &mut state,
-            date,
-            &quality,
-            &shelter,
-            &nearby,
-            &BTreeMap::new(),
-            &land_by_place,
-        )
-        .unwrap();
-        if date.day == 1 {
-            assert!(ledger.places.iter().any(|place| {
-                place
-                    .intervening_stock_change
-                    .iter()
-                    .any(|amount| *amount != 0)
-            }));
-            let mut world = vec![0_u64; rules.goods.len()];
-            for (place, entry) in state.places.iter().zip(&ledger.places) {
-                let mut measured = vec![0_u64; rules.goods.len()];
-                for stock in place
-                    .pops
-                    .iter()
-                    .map(|p| &p.stock)
-                    .chain(place.buildings.iter().map(|b| &b.stock))
-                {
-                    for (sum, value) in measured.iter_mut().zip(stock) {
-                        *sum += value;
-                    }
-                }
-                assert_eq!(entry.stock_after, measured, "{}", place.id);
-                for good in 0..rules.goods.len() {
-                    let production = i128::from(entry.production_stock_after[good])
-                        - i128::from(entry.stock_before[good]);
-                    assert_eq!(
-                        i128::from(entry.stock_before[good])
-                            + production
-                            + entry.intervening_stock_change[good]
-                            + entry.settlement_stock_change[good],
-                        i128::from(measured[good]),
-                        "{} {}",
-                        place.id,
-                        rules.goods[good].id
-                    );
-                    world[good] += measured[good];
-                }
+    let ledger = ck_economy::run_daily_economy_with_land(
+        &rules,
+        &mut state,
+        date,
+        &quality,
+        &shelter,
+        &nearby,
+        &BTreeMap::new(),
+        &land_by_place,
+    )
+    .unwrap();
+    assert!(ledger.places.iter().any(|place| {
+        place
+            .intervening_stock_change
+            .iter()
+            .any(|amount| *amount != 0)
+    }));
+    let mut world = vec![0_u64; rules.goods.len()];
+    assert_eq!(ledger.supper_segments.len(), state.places.len() * 2);
+    for ((place, entry), evening) in state
+        .places
+        .iter()
+        .zip(&ledger.places)
+        .zip(ledger.supper_segments.chunks_exact(2))
+    {
+        let mut measured = vec![0_u64; rules.goods.len()];
+        for stock in place
+            .pops
+            .iter()
+            .map(|p| &p.stock)
+            .chain(place.buildings.iter().map(|b| &b.stock))
+        {
+            for (sum, value) in measured.iter_mut().zip(stock) {
+                *sum += value;
             }
-            assert_eq!(ledger.stock_after, world);
-            for (good, total) in world.iter().enumerate() {
-                let production = i128::from(ledger.production_stock_after[good])
-                    - i128::from(ledger.stock_before[good]);
-                assert_eq!(
-                    i128::from(ledger.stock_before[good])
-                        + production
-                        + ledger.intervening_stock_change[good]
-                        + ledger.settlement_stock_change[good],
-                    i128::from(*total),
-                    "{}",
-                    rules.goods[good].id
-                );
-            }
-            break;
         }
-        date.day += 1;
-        if date.day > days_in_month(date.year, date.month).unwrap() {
-            date.day = 1;
-            date.month += 1;
+        assert_eq!(evening[0].opening, entry.stock_after, "{}", place.id);
+        assert_eq!(evening[0].closing, evening[1].opening, "{}", place.id);
+        assert_eq!(evening[1].closing, measured, "{}", place.id);
+        assert!(
+            evening
+                .iter()
+                .all(ck_economy::daily_ledger::Segment::reconciles)
+        );
+        for (good, total) in world.iter_mut().enumerate() {
+            let production = i128::from(entry.production_stock_after[good])
+                - i128::from(entry.stock_before[good]);
+            assert_eq!(
+                i128::from(entry.stock_before[good])
+                    + production
+                    + entry.intervening_stock_change[good]
+                    + entry.settlement_stock_change[good],
+                i128::from(entry.stock_after[good]),
+                "{} {}",
+                place.id,
+                rules.goods[good].id
+            );
+            *total += entry.stock_after[good];
         }
+    }
+    assert_eq!(ledger.stock_after, world);
+    for (good, total) in world.iter().enumerate() {
+        let production =
+            i128::from(ledger.production_stock_after[good]) - i128::from(ledger.stock_before[good]);
+        assert_eq!(
+            i128::from(ledger.stock_before[good])
+                + production
+                + ledger.intervening_stock_change[good]
+                + ledger.settlement_stock_change[good],
+            i128::from(*total),
+            "{}",
+            rules.goods[good].id
+        );
     }
 }
 
@@ -537,6 +540,271 @@ fn a_card_lists_a_moved_level_under_its_new_method_from_that_day() {
     assert!(changed > 0, "a card shows a level under its new method");
 }
 
+/// The look day a building has in the winter window (CK-483 §2): 0 is 1 November, 61 is 1 January.
+fn winter_look_offset(place_id: &str, index: usize) -> u64 {
+    let key = format!("{place_id}/{index}")
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+    key % 92
+}
+
+/// A level record for the filed milking fixture: nothing saved on it.
+fn fixture_record(number: u32, method: u32, ground: Option<&str>) -> ck_economy::LevelRecord {
+    ck_economy::LevelRecord {
+        ore_claim: None,
+        ore_factor_pm: 1000,
+        paused: false,
+        number,
+        method,
+        ground: ground.map(str::to_owned),
+        paydays: ck_economy::MATURE_PAYDAYS,
+        paydays_at_pause: None,
+        paused_month: None,
+        unpaid_work: BTreeMap::new(),
+        unpaid_month: BTreeMap::new(),
+        upkeep_year: BTreeMap::new(),
+        shear_month: ck_economy::upkeep::ShearMonth::default(),
+        last_switch: None,
+        byproduct_carries: BTreeMap::new(),
+    }
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The witness builds the filed milking farm, runs the look day and the 1st, and reads the view and the line together."
+)]
+fn the_filed_milking_case_reaches_the_building_line_through_the_production_bridge() {
+    // CK-541 §5 (spec lines 338-343 and 481-482): a 5-unit mixed-farming source, two herding levels holding 40 cows (two milking
+    // levels' work covers them, a third has nothing to milk) and 7 units. The place wants a million cow milk (the economy crate's
+    // `test-fixtures` hook, as the economy-side witness fixes it). The public daily step runs the look day (the real scheduled look
+    // saves its move) and then the 1st (the real switching step applies it); the game view reads the switched farm and the
+    // production bridge (`ViewCache`, `place_function`, the building serialization) hands it to the production Lua.
+    let Shipped {
+        rules: shipped,
+        scenario,
+        ..
+    } = shipped_setup();
+    let mut rules = shipped;
+    let cattle = rules
+        .herd_species
+        .iter()
+        .position(|species| species.animal == "cattle")
+        .unwrap();
+    // A herd that neither grows nor shrinks, so two levels cover it.
+    rules.herd_species[cattle].births_pm_year = rules.herd_species[cattle].deaths_pm_year;
+    rules
+        .grazing
+        .entry("pasture".into())
+        .or_default()
+        .insert("cattle".into(), 1000);
+    let farm = rules
+        .buildings
+        .iter_mut()
+        .find(|item| item.id == "farm")
+        .unwrap();
+    farm.methods
+        .retain(|item| ["mixed_farming", "cattle_herding", "milking"].contains(&item.id.as_str()));
+    for method in &mut farm.methods {
+        method.gear_annual_milli.clear();
+        if method.id == "milking" {
+            method
+                .recipes
+                .retain(|recipe| matches!(&recipe.input, ck_economy::RecipeInput::Milk(id) if id == "cattle"));
+        }
+    }
+    let farm = rules
+        .buildings
+        .iter()
+        .find(|item| item.id == "farm")
+        .unwrap();
+    let kept = farm.methods.len();
+    let at = |id: &str| {
+        u32::try_from(farm.methods.iter().position(|item| item.id == id).unwrap()).unwrap()
+    };
+    let (mixed, herding, milking) = (at("mixed_farming"), at("cattle_herding"), at("milking"));
+    // A scenario place stands for the fixture, so the production bridge can serve it; its first building's look day falls
+    // somewhere in the winter window, and the days from it to the next 1st are stepped one by one.
+    // It is a scenario place under an id no other test uses, so the wants fixed below are seen by this test's look alone.
+    let mut scenario = scenario;
+    let place_id = "ck541-milking-override".to_owned();
+    scenario.locations[0].id.clone_from(&place_id);
+    let offset = winter_look_offset(&place_id, 0);
+    let mut place = ck_economy::fixtures::place(&rules, 2);
+    ck_economy::fixtures::fishery(&rules, &mut place);
+    place.id.clone_from(&place_id);
+    for pop in &mut place.pops {
+        pop.kind = "peasant".into();
+        pop.workers = 0;
+        pop.culture = "connachta".into();
+    }
+    place.pops[0].workers = 100;
+    let mut hands = ck_economy::Employment {
+        workers: 100,
+        ..ck_economy::Employment::default()
+    };
+    hands.jobs.insert("peasant_labour".into(), 100);
+    hands.sex_jobs.insert(
+        "peasant_labour".into(),
+        ck_economy::SexCounts { women: 0, men: 100 },
+    );
+    place.pops[0].cells = ck_economy::population::Population::default();
+    place.pops[0].cells.men.adults = 100;
+    place.pops[0].employment[0] = hands.clone();
+    let goods = rules.goods.len();
+    let building = &mut place.buildings[0];
+    building.employment[0] = hands;
+    building.level_records = vec![
+        fixture_record(0, mixed, Some("pasture")),
+        fixture_record(1, herding, Some("pasture")),
+        fixture_record(2, herding, Some("pasture")),
+    ];
+    // A growing method keeps an account of unpaid seasonal work for each good it makes.
+    for record in &mut building.level_records {
+        let method = &farm.methods[record.method as usize];
+        if method.grows {
+            record.unpaid_work = method
+                .annual_output
+                .keys()
+                .map(|good| (good.clone(), ck_economy::bigint::Big::default()))
+                .collect();
+        }
+    }
+    building.method_levels = vec![0; kept];
+    building.method_levels[mixed as usize] = 1;
+    building.method_levels[herding as usize] = 2;
+    building.levels = 3;
+    building.units = 7;
+    building.production_carries = vec![vec![0; goods]; kept];
+    building.herds = vec![0; rules.herd_species.len()];
+    building.herds[cattle] = 40;
+    building.herd_birth_carries = vec![0; rules.herd_species.len()];
+    building.herd_death_carries = vec![0; rules.herd_species.len()];
+    building.herd_product_carries = vec![
+        0;
+        rules
+            .herd_species
+            .iter()
+            .map(|species| species.products.len())
+            .sum()
+    ];
+    building.recipe_state.culture = Some("connachta".into());
+    let (suitability, grazing) =
+        ck_economy::derive_level_sums(&rules, farm, &building.level_records).unwrap();
+    building.method_suitability = suitability;
+    building.herd_grazing_sums = grazing;
+    for job in farm.methods.iter().flat_map(|method| &method.jobs) {
+        building.wage_offers.entry(job.id.clone()).or_insert(0);
+    }
+    for (id, amount) in [("hardwood", 20), ("hemp", 50), ("iron_tools", 20)] {
+        let index = rules.goods.iter().position(|good| good.id == id).unwrap();
+        building.stock[index] = building.stock[index].max(amount);
+    }
+    let mut prices = vec![0_u64; goods];
+    prices[rules
+        .goods
+        .iter()
+        .position(|good| good.id == "cow_milk")
+        .unwrap()] = 1000;
+    place.month_opening_prices_milli = prices;
+    let land = LandCounts {
+        land_cells: BTreeMap::from([("pasture".into(), 10)]),
+        fertility_pm: BTreeMap::from([("pasture".into(), 10_000)]),
+        fertile_cells: 10,
+        fertile_cells_by_terrain: BTreeMap::from([("pasture".into(), 10)]),
+        ..LandCounts::default()
+    };
+    let land_by_place = BTreeMap::from([(place_id.clone(), land)]);
+    let mut state = ck_economy::fixtures::world(vec![place]);
+    let _wants = ck_economy::switching::fix_place_wants(
+        &place_id,
+        BTreeMap::from([("cow_milk".to_owned(), 1_000_000_u64)]),
+    );
+    let step = |state: &mut EconomyState, date: Date| {
+        ck_economy::run_daily_economy_with_land(
+            &rules,
+            state,
+            date,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &land_by_place,
+        )
+        .unwrap();
+    };
+    let year = scenario.start.year;
+    // The look day: 0 is 1 November, 30 is 1 December, 61 is 1 January.
+    let (mut month, mut dom, mut when) = match offset {
+        0..=29 => (11_u8, u8::try_from(offset + 1).unwrap(), year),
+        30..=60 => (12, u8::try_from(offset - 29).unwrap(), year),
+        _ => (1, u8::try_from(offset - 60).unwrap(), year + 1),
+    };
+    let calendar = |year: u16, month: u8, day: u8| Date {
+        year,
+        month,
+        day,
+        hour: 12,
+    };
+    step(&mut state, calendar(when, month, dom));
+    let saved = state.places[0].buildings[0]
+        .planned_move
+        .clone()
+        .expect("the look saved its move");
+    // Step on to the next 1st, which applies the plan.
+    loop {
+        dom += 1;
+        if dom > days_in_month(when, month).unwrap() {
+            dom = 1;
+            month = if month == 12 { 1 } else { month + 1 };
+            if month == 1 {
+                when += 1;
+            }
+        }
+        step(&mut state, calendar(when, month, dom));
+        if dom == 1 {
+            break;
+        }
+    }
+    let first = calendar(when, month, dom);
+    assert_eq!(saved.downsize, None);
+    assert_eq!(saved.target, milking);
+    assert_eq!(
+        saved
+            .sources
+            .iter()
+            .map(|source| source.number)
+            .collect::<Vec<_>>(),
+        [0]
+    );
+    // The filed choice: two milking levels (a third ties with two and the smaller count wins).
+    assert_eq!(saved.grounds.len(), 2);
+    let switched = &state.places[0].buildings[0];
+    assert!(switched.planned_move.is_none());
+    assert_eq!(switched.method_levels[mixed as usize], 0);
+    assert_eq!(switched.method_levels[herding as usize], 2);
+    assert_eq!(switched.method_levels[milking as usize], 2);
+    assert_eq!(switched.units, 7);
+    let ids = vec![place_id.clone()];
+    let world =
+        crate::game::view::build_with_land(Some(&rules), &state, &ids, &land_by_place, first);
+    let view = &world.place(&place_id).unwrap().buildings[0];
+    assert_eq!((view.units, view.free_units), (7, 3));
+    let lines = crate::ui_link::location_tests::bridge_building_lines(
+        std::sync::Arc::new(world.clone()),
+        &scenario,
+        &place_id,
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("units: 7, unused: 3, levels: cattle_herding 2, milking 2")),
+        "{lines:?}"
+    );
+}
+
 /// One level as a first-of-the-month snapshot sees it. Payday and pausing change other fields in the same tick, so a level is
 /// compared on its method, ground and lock only; its number is kept to find a planned move's sources.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -744,6 +1012,7 @@ mod settlement_cases {
 
     fn plan(sources: &[u32], target: u32, grounds: &[Option<&str>]) -> PlannedMove {
         PlannedMove {
+            ore_claims: Vec::new(),
             records_version: 0,
             sources: sources
                 .iter()
@@ -758,6 +1027,7 @@ mod settlement_cases {
                 .iter()
                 .map(|ground| ground.map(str::to_owned))
                 .collect(),
+            downsize: None,
         }
     }
 

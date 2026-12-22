@@ -16,9 +16,12 @@ build failed in its log implementation during setup.
 ## The review-gated acceptance transaction
 
 `ck issue new` creates a versioned issue specification in the sibling metadata
-repository. A spec must receive fresh, independent Class A/high review from the
-opposite model family before its issue is ready. Contract or acceptance
-criterion edits create a new revision and make the old receipt stale.
+repository. An issue becomes ready after fresh independent review of its spec
+from another model family. Starting with CK-542, the expected class at high
+effort is S for issue spec review and A for workers, submission reviewers and
+integration reviewers. Review receipts record any `off_class` history for
+audit. Contract or acceptance criterion edits create a new revision and make
+the old receipt stale.
 
 `ck record -m MESSAGE --issue CK-N[,CK-M]` records code with immutable,
 session-verified provenance. Once activated, `ck pijul record` is disabled;
@@ -45,8 +48,7 @@ and metadata locks before atomically replacing the accepted pointer.
 **Single-submission batches (CK-38).** If the batch has exactly one member and its candidate is byte-identical to the
 approved capture, `ck batch publish` needs no separate integration review. Under the publication locks it requires the
 member to be eligible with fresh AI submission coverage (an owner sign-off alone does not count), the base and patches to
-match, CI to have passed, and the CI log, bound at prepare, to show every step at least 10 times inside the run's own
-watchdog. Otherwise it refuses and asks for an integration review. The pointer records `basis: single-submission` with the
+match, CI to have passed, and the CI log, bound at prepare, to have one valid recipe header and finite step timings (no step-duration bound since CK-537). Otherwise it refuses and asks for an integration review. The pointer records `basis: single-submission` with the
 submission receipts and the timing evidence. `ck batch status BID` shows the expected basis beforehand; it is advisory.
 
 Only batch validation holds the project CI lock, so one batch validates at a time;
@@ -115,8 +117,7 @@ A group's class covers every command it starts, nested checks included.
 - `--fast` runs the full level's groups without the build slot or `CK_REQUIRE_FULL_SPEC`.
 - `--quick` runs formatting, Ruff and ShellCheck.
 
-Each routine step has a 15-minute watchdog (CK-514). A single-submission batch may have no step over 270 s (CK-516: a fixed bound, compared at the CI
-log's own precision, so 270.0 s passes and 270.1 s needs an integration review; it no longer follows the watchdog the run's header prints). The owner-only
+Each routine step has a 15-minute watchdog (CK-514). The owner-only
 groups (`methods.year`, `travel.scale`) have their own 3-hour limit per step, so a run the owner asks for can finish; the run header still carries the
 routine value. When a watchdog fires the check kills the
 step's process group and exits 75, which the gate treats as an infrastructure failure rather than a patch failure. The exact catalog

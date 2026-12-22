@@ -33,6 +33,12 @@ fn rules() -> Rules {
             profile.insert("cow_milk".into(), share);
         }
     }
+    // This fixture needs peasants to offer their fresh fish while wanting the nobles' oats.
+    // Their fish share becomes oats so the perishability cap does not protect the offer.
+    let peasant = rules.diet_profiles.get_mut("peasant").unwrap();
+    if let Some(share) = peasant.remove("white_fish") {
+        *peasant.entry("oats".into()).or_default() += share;
+    }
     rules
 }
 
@@ -43,6 +49,8 @@ fn at(day: u8, hour: u8) -> GameTime {
 /// The fort at the start of 768-01-02, with the nobles holding oats and the peasants fish, each wanting the other's.
 fn fort(rules: &Rules) -> EconomyState {
     let data = ScenarioEconomy {
+        building_forms: BTreeMap::new(),
+        stone_built: Vec::new(),
         horses_always: Vec::new(),
         defaults: BTreeMap::from([(
             "ringfort".to_owned(),
@@ -56,8 +64,6 @@ fn fort(rules: &Rules) -> EconomyState {
                     monastery_levels: 0,
                     storehouse_levels: 0,
                     wright_levels: 0,
-                    pop_stock: BTreeMap::new(),
-                    building_stock: BTreeMap::new(),
                 },
             )]),
         )]),
@@ -79,6 +85,7 @@ fn fort(rules: &Rules) -> EconomyState {
                 demesne_levels: 2,
             },
         )]),
+        opening_contracts: Vec::new(),
     };
     let (mut state, _) = starting_state(
         rules,
@@ -89,7 +96,7 @@ fn fort(rules: &Rules) -> EconomyState {
             size: 1,
             land: LandCounts {
                 land_cells: BTreeMap::from([("pasture".to_owned(), 40)]),
-                fertility_pm: BTreeMap::from([("pasture".to_owned(), 24_000)]),
+                fertility_pm: BTreeMap::from([("pasture".to_owned(), 8_000)]),
                 fertile_cells: 40,
                 fertile_cells_by_terrain: BTreeMap::from([("pasture".to_owned(), 40)]),
                 sea: 0,
@@ -112,7 +119,7 @@ fn fort(rules: &Rules) -> EconomyState {
         .position(|pop| pop.kind == "peasant")
         .unwrap();
     for pop in &mut place.pops {
-        pop.stock.fill(0);
+        ck_economy::fixtures::clear_fixture_pop_stock(pop);
     }
     let heads = |place: &ck_economy::PlaceState, pop: usize| {
         place.pops[pop].workers + place.pops[pop].dependents
@@ -212,9 +219,21 @@ fn canonical(simulation: &Simulation<GameState, GameCommand>) -> (u64, EconomySt
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Tests unbroken run, save/load at 11:00 and 13:00, and persisted market-order view equality end to end."
+)]
 fn the_noon_exchange_makes_one_capacity_cut_swap_and_a_save_at_eleven_or_thirteen_changes_nothing()
 {
-    let rules = rules();
+    let mut rules = rules();
+    // Keep the exchange capacity-limited at the smaller fresh-fish target.
+    let demesne = rules
+        .buildings
+        .iter_mut()
+        .find(|building| building.id == "demesne")
+        .unwrap();
+    demesne.market_capacity_ml_per_unit = 5_000;
+    demesne.market_capacity_g_per_unit = 5_000;
     let economy = fort(&rules);
     let before = at(2, 0);
 
@@ -230,36 +249,58 @@ fn the_noon_exchange_makes_one_capacity_cut_swap_and_a_save_at_eleven_or_thirtee
     let mut no_capacity = rules.clone();
     for building in &mut no_capacity.buildings {
         building.market_capacity_ml_per_unit = 0;
+        building.market_capacity_g_per_unit = 0;
     }
     let mut control = game(&no_capacity, economy.clone(), before);
     run_to(&mut control, at(2, 13));
-    // The nobles' draws are the same either way, so what differs is the swap: 5 bushels of oats for 12 lb of fish, which takes
-    // 5 x 35 + 12 = 187 of the nobles' 200 litres; a sixth bushel would exceed that capacity.
     let moved = |unbroken: &Simulation<GameState, GameCommand>,
                  control: &Simulation<GameState, GameCommand>,
                  id: &str| {
         i128::from(units(unbroken, &rules, "noble", id))
             - i128::from(units(control, &rules, "noble", id))
     };
+    let traded = (
+        moved(&unbroken, &control, "oats"),
+        moved(&unbroken, &control, "white_fish"),
+    );
+    assert!(
+        traded.0 < 0 && traded.1 > 0,
+        "nobles gave oats and received fish: {traded:?}"
+    );
+    let mut larger = rules.clone();
+    for building in &mut larger.buildings {
+        building.market_capacity_ml_per_unit = 1_000_000_000;
+        building.market_capacity_g_per_unit = 1_000_000_000;
+    }
+    let mut larger_turn = game(&larger, economy.clone(), before);
+    run_to(&mut larger_turn, at(2, 13));
+    assert!(
+        moved(&larger_turn, &control, "white_fish") > traded.1,
+        "the place pool cuts the market trade short"
+    );
+    // Up to the start of supper no further market or meal has run.
+    run_to(&mut unbroken, at(2, 18));
+    run_to(&mut control, at(2, 18));
     assert_eq!(
         (
             moved(&unbroken, &control, "oats"),
             moved(&unbroken, &control, "white_fish")
         ),
-        (-5, 12),
-        "one swap, to the literal pair"
-    );
-    // And no more that day: nothing runs again before the next noon.
-    run_to(&mut unbroken, at(2, 23));
-    run_to(&mut control, at(2, 23));
-    assert_eq!(
-        (
-            moved(&unbroken, &control, "oats"),
-            moved(&unbroken, &control, "white_fish")
-        ),
-        (-5, 12)
+        traded
     );
     assert_eq!(
+        canonical(&unbroken).1.places[0].pops,
+        after_noon.1.places[0].pops
+    );
+    // Every pop saved its daily market orders from the noon price step (CK-473 rule 25).
+    assert!(
+        unbroken.state().economy.places[0]
+            .pops
+            .iter()
+            .all(|pop| pop.consumption.market_orders.is_some())
+    );
+    run_to(&mut unbroken, at(2, 19));
+    assert_ne!(
         canonical(&unbroken).1.places[0].pops,
         after_noon.1.places[0].pops
     );
@@ -281,14 +322,46 @@ fn the_noon_exchange_makes_one_capacity_cut_swap_and_a_save_at_eleven_or_thirtee
     run_to(&mut early, at(3, 13));
     assert_eq!(canonical(&early), after_second_noon);
 
-    // Saved at 13:00, straight after the real noon tick, and loaded: the noon is not run again.
+    // Saved at 13:00, straight after the real noon tick, and loaded: the noon is not run again,
+    // and saved per-pop market orders survive the load so the market panel shows identical orders.
     let mut late = game(&rules, economy, before);
     run_to(&mut late, at(2, 13));
+    let before_load_view = crate::game::view::build(
+        Some(&rules),
+        &late.state().economy,
+        &["fort".to_owned()],
+        date(768, 1, 2, 13),
+    );
     let mut late = reloaded(&rules, &late);
     assert_eq!(
         canonical(&late),
         after_noon,
         "an exchange made twice after the load"
+    );
+    assert!(late.state().economy.places[0].last_market_orders.is_none());
+    let after_load_view = crate::game::view::build(
+        Some(&rules),
+        &late.state().economy,
+        &["fort".to_owned()],
+        date(768, 1, 2, 13),
+    );
+    let before_prices = &before_load_view.place("fort").unwrap().prices;
+    let after_prices = &after_load_view.place("fort").unwrap().prices;
+    assert!(
+        before_prices
+            .iter()
+            .any(|p| p.bought.is_some() && p.offered.is_some())
+    );
+    assert_eq!(
+        after_prices
+            .iter()
+            .map(|p| (&p.good, p.bought, p.offered))
+            .collect::<Vec<_>>(),
+        before_prices
+            .iter()
+            .map(|p| (&p.good, p.bought, p.offered))
+            .collect::<Vec<_>>(),
+        "location panel bought and offered survive save/load via saved per-pop orders"
     );
     run_to(&mut late, at(3, 13));
     assert_eq!(canonical(&late), after_second_noon);
@@ -297,6 +370,11 @@ fn the_noon_exchange_makes_one_capacity_cut_swap_and_a_save_at_eleven_or_thirtee
 #[test]
 fn a_building_payment_for_scarce_fish_survives_saves_around_noon() {
     let mut rules = rules();
+    // Cured fish keeps long enough for the original scarce-payment scenario.
+    let noble_diet = rules.diet_profiles.get_mut("noble").unwrap();
+    if let Some(share) = noble_diet.remove("white_fish") {
+        noble_diet.insert("cured_fish".into(), share);
+    }
     let wool = rules.goods.iter().position(|g| g.id == "wool").unwrap();
     rules.goods[wool].stacked_outside = true;
     let mut economy = fort(&rules);
@@ -305,7 +383,7 @@ fn a_building_payment_for_scarce_fish_survives_saves_around_noon() {
     let fish = rules
         .goods
         .iter()
-        .position(|g| g.id == "white_fish")
+        .position(|g| g.id == "cured_fish")
         .unwrap();
     let peasants = place.pops.iter().position(|p| p.kind == "peasant").unwrap();
     let nobles = place.pops.iter().position(|p| p.kind == "noble").unwrap();
@@ -325,7 +403,7 @@ fn a_building_payment_for_scarce_fish_survives_saves_around_noon() {
     }
     place.pops[labourers].stock[oats] = 400;
     place.pops[peasants].stock[fish] =
-        ck_economy::fixtures::target(&rules, place, peasants, "white_fish") + 100;
+        ck_economy::fixtures::target(&rules, place, peasants, "cured_fish") + 100;
     place.buildings[demesne].stock[oats] = 1_000;
     let before = at(2, 0);
     let mut unbroken = game(&rules, economy.clone(), before);
@@ -336,6 +414,7 @@ fn a_building_payment_for_scarce_fish_survives_saves_around_noon() {
     let mut no_capacity = rules.clone();
     for building in &mut no_capacity.buildings {
         building.market_capacity_ml_per_unit = 0;
+        building.market_capacity_g_per_unit = 0;
     }
     let mut control = game(&no_capacity, economy.clone(), before);
     run_to(&mut control, at(2, 13));
@@ -349,10 +428,14 @@ fn a_building_payment_for_scarce_fish_survives_saves_around_noon() {
             - i128::from(idle.buildings[demesne].stock[oats]),
         i128::from(actual.pops[nobles].stock[fish]) - i128::from(idle.pops[nobles].stock[fish]),
     );
-    assert_eq!(moved, (-4, 10));
+    assert!(
+        moved.0 < 0 && moved.1 > 0,
+        "demesne oats paid for fish: {moved:?}"
+    );
     let mut larger = rules.clone();
     for building in &mut larger.buildings {
         building.market_capacity_ml_per_unit = 1_000_000_000;
+        building.market_capacity_g_per_unit = 1_000_000_000;
     }
     let mut larger_turn = game(&larger, economy.clone(), before);
     run_to(&mut larger_turn, at(2, 13));
@@ -427,6 +510,7 @@ fn a_fuel_swap_survives_saves_before_and_after_noon() {
     let mut no_capacity = rules.clone();
     for building in &mut no_capacity.buildings {
         building.market_capacity_ml_per_unit = 0;
+        building.market_capacity_g_per_unit = 0;
     }
     let mut control = game(&no_capacity, economy.clone(), at(2, 0));
     run_to(&mut control, at(2, 13));

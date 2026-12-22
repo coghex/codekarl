@@ -44,11 +44,11 @@ fn node(scenario: &ck_map::Scenario, name: &str) -> u64 {
 }
 
 /// Half a millionth.
-fn half_millionth() -> BigRational {
+fn half_millionth() -> ExactRatio {
     ratio(1, 2_000_000)
 }
 
-fn within_half_millionth(whole: &BigRational, exact: &BigRational) -> bool {
+fn within_half_millionth(whole: &ExactRatio, exact: &ExactRatio) -> bool {
     let difference = if whole > exact {
         whole - exact
     } else {
@@ -59,7 +59,7 @@ fn within_half_millionth(whole: &BigRational, exact: &BigRational) -> bool {
 
 /// The most a leg's hours at a pace can differ between the whole-number way and the exact one (rule 3): half a millionth of an hour for
 /// each delay it holds, and for each term half a millionth of the work's unit over the term's speed at that pace.
-fn difference_bound(leg: &Leg, pace: u32) -> BigRational {
+fn difference_bound(leg: &Leg, pace: u32) -> ExactRatio {
     let mut bound = half_millionth();
     for term in &leg.terms {
         let probe = Leg {
@@ -75,7 +75,7 @@ fn difference_bound(leg: &Leg, pace: u32) -> BigRational {
     bound
 }
 
-fn hours_at(way: &Journey, pace: u32) -> BigRational {
+fn hours_at(way: &Journey, pace: u32) -> ExactRatio {
     way.legs
         .iter()
         .fold(ratio(0, 1), |sum, leg| sum + leg.hours(pace))
@@ -679,7 +679,7 @@ fn step_trip(
     scenario: &ck_map::Scenario,
     planner: &TravelPlanner,
     stretch_id: usize,
-    extra: BigRational,
+    extra: ExactRatio,
 ) -> Vec<TripLeg> {
     let index = planner
         .ways()
@@ -795,7 +795,7 @@ fn a_cut_between_millimetres_is_the_exact_clippers_way_with_that_cut() {
         tables: &tables,
     };
     let trip = step_trip(&scenario, &planner, stretch_id, ratio(0, 1));
-    let along = |millimetres: BigRational| Cut {
+    let along = |millimetres: ExactRatio| Cut {
         start: Along {
             leg: 0,
             along: whole(0),
@@ -936,7 +936,7 @@ enum Count {
     ButLast,
 }
 
-fn hours_counted(way: &Journey, pace: u32, count: Count) -> BigRational {
+fn hours_counted(way: &Journey, pace: u32, count: Count) -> ExactRatio {
     let legs = match count {
         Count::All => &way.legs[..],
         Count::ButLast => &way.legs[..way.legs.len().saturating_sub(1)],
@@ -1020,9 +1020,9 @@ fn made_cut(builder: &JourneyBuilder<'_>, route: &Route, cuts: Cuts) -> (Journey
 /// way not (`above`), or the exact way under it and the whole-number way not.
 fn straddles(
     above: bool,
-    target: &BigRational,
-    exact_hours: &BigRational,
-    whole_hours: &BigRational,
+    target: &ExactRatio,
+    exact_hours: &ExactRatio,
+    whole_hours: &ExactRatio,
 ) -> bool {
     if above {
         exact_hours > target && whole_hours <= target
@@ -1058,14 +1058,14 @@ fn linear_legs(builder: &JourneyBuilder<'_>, route: &Route) -> Vec<Linear> {
 }
 
 /// The hours at the first millimetre of a leg and what each millimetre after it adds, at `pace`.
-fn linear_hours(leg: &Linear, pace: u32, count: Count) -> (BigRational, BigRational) {
+fn linear_hours(leg: &Linear, pace: u32, count: Count) -> (ExactRatio, ExactRatio) {
     let at_one = hours_counted(&leg.one, pace, count);
     let per = hours_counted(&leg.two, pace, count) - &at_one;
     (at_one, per)
 }
 
 /// How far the hours the arithmetic predicts may be from the number for the cut to be tried through the clippers.
-fn near() -> BigRational {
+fn near() -> ExactRatio {
     ratio(4, 100_000_000)
 }
 
@@ -1081,7 +1081,7 @@ fn search_cuts(
     targets: &[i64],
     above: bool,
 ) -> Option<(i64, Cuts)> {
-    let tabled: Vec<(&Linear, BigRational, BigRational)> = legs
+    let tabled: Vec<(&Linear, ExactRatio, ExactRatio)> = legs
         .iter()
         .map(|leg| {
             let (at_one, per) = linear_hours(leg, pace, Count::All);
@@ -1424,7 +1424,7 @@ fn the_two_clippers_make_journeys_that_end_either_side_of_a_tick_at_the_same_cut
         )
     };
     // What each recorded way is made again as, by its own clipper, and its hours at its own pace.
-    let mut replayed: Vec<(String, String, i64, BigRational)> = Vec::new();
+    let mut replayed: Vec<(String, String, i64, ExactRatio)> = Vec::new();
     let mut check =
         |words: &[&str], legs: &[String], name: &str, made: (Journey, Journey), count: Count| {
             let clipper = words[2];

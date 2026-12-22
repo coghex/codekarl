@@ -96,7 +96,7 @@ fn a_core_without_a_view_builder_publishes_revision_zero_and_no_view() {
 }
 
 #[test]
-fn the_view_is_rebuilt_after_each_noon_tick_and_at_no_other_hour() {
+fn the_view_is_rebuilt_after_each_noon_and_supper_tick() {
     let (views, built) = recording_views();
     let start = Date {
         year: 768,
@@ -135,21 +135,31 @@ fn the_view_is_rebuilt_after_each_noon_tick_and_at_no_other_hour() {
         "the hourly fold has moved since the start"
     );
     assert_eq!(workers_of(&noon), folds(&built)[1]);
-    // The rest of the day builds nothing, and the next noon builds the third.
-    for _ in 0..11 {
+    // The view holds through 18:00, then includes the settled supper at 19:00.
+    for _ in 0..5 {
         harness.wake(Duration::from_secs(1));
     }
     assert_eq!(harness.core.snapshot().economy_revision, 2);
+    harness.wake(Duration::from_secs(1));
+    let supper = harness.core.snapshot();
+    assert_eq!(supper.date.hour, 19);
+    assert_eq!(supper.economy_revision, 3);
+    assert_eq!(supper.history_revision, noon.history_revision);
+    assert_eq!(dates(&built)[2], supper.date);
+    for _ in 0..5 {
+        harness.wake(Duration::from_secs(1));
+    }
+    assert_eq!(harness.core.snapshot().economy_revision, 3);
     for _ in 0..12 {
         harness.wake(Duration::from_secs(1));
     }
     assert_eq!(
         harness.core.snapshot().economy_revision,
-        2,
+        3,
         "hours 0 to 11 build nothing"
     );
     harness.wake(Duration::from_secs(1));
-    assert_eq!(harness.core.snapshot().economy_revision, 3);
+    assert_eq!(harness.core.snapshot().economy_revision, 4);
     // Every revision published rose by one and was published with its view, whatever the hours in between published.
     let mut last = 0;
     for snapshot in harness.published() {
@@ -161,7 +171,7 @@ fn the_view_is_rebuilt_after_each_noon_tick_and_at_no_other_hour() {
         last = snapshot.economy_revision;
         assert!(snapshot.economy.is_some());
     }
-    assert_eq!(last, 3);
+    assert_eq!(last, 4);
 }
 
 #[test]

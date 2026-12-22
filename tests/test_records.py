@@ -62,16 +62,22 @@ def single_integration() -> JsonObject:
             "log_sha256": SHA,
             "slowest_step": "unittest-check",
             "slowest_seconds": 96.0,
-            "bound": 270.0,
         },
     }
+
+
+def bound_timing_integration() -> JsonObject:
+    """The single-submission integration as it was written for CK-516: with the 270 s bound."""
+    integration = single_integration()
+    timing = cast("JsonObject", integration["timing"])
+    timing["bound"] = 270.0
+    return integration
 
 
 def historical_timing_integration() -> JsonObject:
     """The single-submission integration as it was written before CK-516: the margin ratio, not the bound."""
     integration = single_integration()
     timing = cast("JsonObject", integration["timing"])
-    del timing["bound"]
     timing["margin"] = 28.125
     return integration
 
@@ -237,18 +243,25 @@ class Pointers(LoaderCase):
             damaged["integration"] = single_integration()
             del cast("JsonObject", damaged["integration"])[key]
             self.rejects(records.load_pointer, damaged, "p", key)
-        for key, wrong in (("slowest_seconds", "96"), ("bound", None), ("log_sha256", 3)):
+        for key, wrong in (("slowest_seconds", "96"), ("log_sha256", 3)):
             damaged = pointer_v2()
             damaged["integration"] = single_integration()
             cast("JsonObject", cast("JsonObject", damaged["integration"])["timing"])[key] = wrong
             self.rejects(records.load_pointer, damaged, "p", key)
+        damaged = pointer_v2()
+        damaged["integration"] = bound_timing_integration()
+        cast("JsonObject", cast("JsonObject", damaged["integration"])["timing"])["bound"] = None
+        self.rejects(records.load_pointer, damaged, "p", "bound")
 
-    def test_01b_the_timing_of_ck516_and_the_margin_before_it_are_each_read_as_themselves(
+    def test_01b_all_three_single_submission_timing_forms_are_read_as_themselves(
         self,
     ) -> None:
-        new_form = pointer_v2()
-        new_form["integration"] = single_integration()
-        self.accepts(records.load_pointer, new_form, "the bound of CK-516")
+        current_form = pointer_v2()
+        current_form["integration"] = single_integration()
+        self.accepts(records.load_pointer, current_form, "timing without bound or margin")
+        bound_form = pointer_v2()
+        bound_form["integration"] = bound_timing_integration()
+        self.accepts(records.load_pointer, bound_form, "the bound of CK-516")
         old_form = pointer_v2()
         old_form["integration"] = historical_timing_integration()
         self.accepts(records.load_pointer, old_form, "the historical margin ratio")
@@ -256,10 +269,6 @@ class Pointers(LoaderCase):
         both["integration"] = historical_timing_integration()
         cast("JsonObject", cast("JsonObject", both["integration"])["timing"])["bound"] = 270.0
         self.rejects(records.load_pointer, both, "p", "bound")
-        neither = pointer_v2()
-        neither["integration"] = single_integration()
-        del cast("JsonObject", cast("JsonObject", neither["integration"])["timing"])["bound"]
-        self.rejects(records.load_pointer, neither, "p", "bound")
         wrong = pointer_v2()
         wrong["integration"] = historical_timing_integration()
         cast("JsonObject", cast("JsonObject", wrong["integration"])["timing"])["margin"] = "28"

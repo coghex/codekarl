@@ -44,7 +44,7 @@ pub struct Environmental {
     pub disability_pm_year: u16,
     /// Work penalty per thousand.
     pub work_penalty_pm: u16,
-    /// Exposure rule: hearth cancer, hearth smoke, or heavy work.
+    /// Exposure rule: hearth cancer, hearth smoke, heavy work, or one of the diet diseases (CK-459 §4).
     pub exposure: String,
 }
 
@@ -142,7 +142,12 @@ impl Diseases {
                 || row.work_penalty_pm > 1000
                 || !matches!(
                     row.exposure.as_str(),
-                    "hearth_cancer" | "hearth_smoke" | "heavy_work"
+                    "hearth_cancer"
+                        | "hearth_smoke"
+                        | "heavy_work"
+                        | "heart_disease"
+                        | "gout"
+                        | "bladder_stones"
                 )
             {
                 return Err(format!("invalid environmental condition {}", row.id));
@@ -212,7 +217,7 @@ mod tests {
         let influenza = data.disease.iter().find(|d| d.id == "influenza").unwrap();
         assert_eq!(influenza.fatal_pm, [10, 1, 2, 30]);
         assert_eq!(data.seasons[&influenza.season].months[0], 1800);
-        assert_eq!(data.environmental.len(), 3);
+        assert_eq!(data.environmental.len(), 6);
         assert_eq!(data.environmental[0].onset_ppm_year, [150, 150, 1000, 8000]);
         assert_eq!(data.environmental[1].disability_pm_year, 50);
         assert_eq!(data.environmental[2].death_pm_year, 0);

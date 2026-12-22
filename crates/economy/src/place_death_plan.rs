@@ -147,14 +147,18 @@ pub fn plan(
     }
     for (pop_index, cells) in expected.iter_mut().enumerate() {
         let pop = place.pops.get(pop_index).ok_or_else(fail)?;
-        for (cell, causes) in cells.iter_mut().enumerate() {
+        for causes in cells.iter_mut() {
             for (amount, cause) in causes.iter_mut().zip(&rules.causes.cause) {
-                *amount *= crate::food_energy::vulnerability(
-                    &rules.food_energy,
-                    &cause.id,
-                    &pop.consumption.nutrients[cell],
-                )
-                .ok_or_else(fail)?;
+                *amount *= ck_sim::exact_ratio::ExactRatio::new(
+                    crate::food_energy::vulnerability(
+                        &rules.food_energy,
+                        &cause.id,
+                        &pop.consumption.nutrients,
+                    )
+                    .ok_or_else(fail)?
+                    .into(),
+                    1_000_000.into(),
+                );
             }
         }
     }
@@ -195,7 +199,7 @@ pub fn hour(
     rules: &Rules,
     place: &mut PlaceState,
     named: &[Population],
-    cold: &[[num_rational::BigRational; 10]],
+    cold: &[[ck_sim::exact_ratio::ExactRatio; 10]],
 ) -> Result<(), DataError> {
     let mut next = place.clone();
     hour_in_place(rules, &mut next, named, cold, None)?;
@@ -207,7 +211,7 @@ pub(crate) fn hour_in_place(
     rules: &Rules,
     place: &mut PlaceState,
     named: &[Population],
-    cold: &[[num_rational::BigRational; 10]],
+    cold: &[[ck_sim::exact_ratio::ExactRatio; 10]],
     mut book: Option<&mut crate::contracts::ContractBook>,
 ) -> Result<(), DataError> {
     if named.len() != place.pops.len() || cold.len() != named.len() {
@@ -284,6 +288,9 @@ pub(crate) fn hour_in_place(
                     if !next.pops[pop_index].demography.death(&cause.id, sex) {
                         return Err(fail());
                     }
+                    if cause.id == "homicide" && !next.security.violence.record_homicide() {
+                        return Err(fail());
+                    }
                     next.pops[pop_index].counters.current.deaths = next.pops[pop_index]
                         .counters
                         .current
@@ -337,7 +344,7 @@ pub fn opening_pop(
         .iter()
         .position(|c| c.id == "cold")
         .ok_or_else(fail)?;
-    let zero = num_rational::BigRational::from_integer(0.into());
+    let zero = ck_sim::exact_ratio::ExactRatio::ZERO;
     let mut next = pop.clone();
     for slot in &mut next.death_plans.cells {
         if slot.is_some() {
@@ -398,8 +405,7 @@ pub(crate) fn hour_at_temperature_in_place(
             .cold_state
             .hour(&rules.cold, temperature_tenths, clothing)
             .ok_or_else(fail)?;
-        let mut amounts =
-            std::array::from_fn(|_| num_rational::BigRational::from_integer(0.into()));
+        let mut amounts = std::array::from_fn(|_| ck_sim::exact_ratio::ExactRatio::ZERO);
         for stage in [
             Stage::Infant,
             Stage::Child,

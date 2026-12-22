@@ -1,0 +1,545 @@
+//! Waiting-job demand, goods and animals, and build orders.
+
+use super::{Job, JobKind, convert, last_hour};
+use crate::{
+    DataError, EconomyState, PlaceState, Rules, building_market_sells, herd_levels, herd_maximums,
+    herd_standard_level, missing_data, resolve_owner_shares, swap::wide_shares,
+};
+use std::collections::BTreeMap;
+
+/// The place's whole lacks, as `(goods by pop, animals by pop)`: what the pops' waiting jobs want and have not got, which is added to
+/// their buy orders (r5 3.4) and to what they seek in the exchange.
+pub(crate) fn lacks(rules: &Rules, place: &PlaceState) -> (Vec<Vec<u64>>, Vec<Vec<u64>>) {
+    let mut goods = vec![vec![0_u64; rules.goods.len()]; place.pops.len()];
+    let mut animals = vec![vec![0_u64; rules.herd_species.len()]; place.pops.len()];
+    for job in &place.trade.jobs {
+        let pop = job.pop as usize;
+        for (good, total) in goods[pop].iter_mut().enumerate() {
+            *total = total.saturating_add(job.lack(good));
+        }
+        for (species, total) in animals[pop].iter_mut().enumerate() {
+            *total = total.saturating_add(job.animal_lack(species));
+        }
+    }
+    (goods, animals)
+}
+
+/// The units of a good a pop's waiting jobs still lack in all: what a swap may deliver straight into their stockpiles, beyond what the
+/// pop's own store has room for (r5 3.4: the job's stockpile is its own receiving account).
+pub(crate) fn lack_of(place: &PlaceState, pop: usize, good: usize) -> u64 {
+    place
+        .trade
+        .jobs
+        .iter()
+        .filter(|job| job.pop as usize == pop)
+        .fold(0, |sum, job| sum.saturating_add(job.lack(good)))
+}
+
+/// Delivers goods a pop received for its jobs straight into the oldest of its jobs that lack them, never through its store, and
+/// returns how many units went in (r5 3.4: goods got for a job go to the job).
+pub(crate) fn deliver_good(place: &mut PlaceState, pop: usize, good: usize, units: u64) -> u64 {
+    let mut left = units;
+    let mut moved = 0;
+    for job in &mut place.trade.jobs {
+        if left == 0 {
+            break;
+        }
+        if job.pop as usize != pop {
+            continue;
+        }
+        let take = job.lack(good).min(left);
+        job.stock[good] += take;
+        left -= take;
+        moved += take;
+    }
+    moved
+}
+
+/// Where an arriving head goes (11b.1 rule 1): to the trader's oldest job that still lacks that species, else to the first herd of
+/// that species, by building order, that the trader owns and that is below its standard level, else to the first such herd below its
+/// maximum. Returns the heads and fleece that found no place.
+pub(crate) fn place_head(
+    rules: &Rules,
+    place: &mut PlaceState,
+    pop: usize,
+    species: usize,
+    mut head: u64,
+    mut fleece: u64,
+) -> Result<(u64, u64), DataError> {
+    let name = &rules.herd_species[species].animal;
+    for job in &mut place.trade.jobs {
+        let take = job.animal_lack(species).min(head);
+        if job.pop as usize == pop && take > 0 {
+            let carried = crate::herd::fleece_share(fleece, head, take)?;
+            let total = job.fleece.entry(name.clone()).or_default();
+            *total = total
+                .checked_add(carried)
+                .ok_or_else(|| missing_data("trade.fleece".into(), "fleece overflow"))?;
+            fleece -= carried;
+            job.animals[species] += take;
+            head -= take;
+        }
+    }
+    let ownership = (0..place.buildings.len())
+        .map(|index| resolve_owner_shares(place, index))
+        .collect::<Result<Vec<_>, _>>()?;
+    for to_standard in [true, false] {
+        for (index, building) in place.buildings.iter_mut().enumerate() {
+            if head == 0 {
+                break;
+            }
+            if ownership[index].get(pop).copied().unwrap_or(0) == 0 {
+                continue;
+            }
+            let Some(maximum) = herd_maximums(rules, building)?[species] else {
+                continue;
+            };
+            let limit = if to_standard {
+                herd_standard_level(rules, maximum)
+            } else {
+                maximum
+            };
+            let room = limit.saturating_sub(building.herds[species]);
+            let taken = room.min(head);
+            let carried = crate::herd::fleece_share(fleece, head, taken)?;
+            if carried > 0 {
+                let total = building
+                    .recipe_state
+                    .fleece
+                    .entry(name.clone())
+                    .or_default();
+                *total = total
+                    .checked_add(carried)
+                    .ok_or_else(|| missing_data("trade.fleece".into(), "fleece overflow"))?;
+            }
+            fleece -= carried;
+            building.herds[species] += taken;
+            head -= taken;
+        }
+    }
+    Ok((head, fleece))
+}
+
+/// Takes from a pop what it holds of the given needs, for a job: its store first, then its storehouse account, then its part of the
+/// spare stock of the buildings it owns, animals from the herds it owns above their standard levels (r5 3.4). Returns what was got.
+#[expect(
+    clippy::type_complexity,
+    reason = "The returned goods, heads and fleece are transferred together"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Collection keeps each locked source and its transfer together."
+)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The job's existing holding and age are needed for each source transfer."
+)]
+pub(crate) fn take(
+    rules: &Rules,
+    place: &mut PlaceState,
+    prices: &[u64],
+    pop: usize,
+    goods: &[u64],
+    animals: &[u64],
+    locks: &crate::contracts::PlaceEstateLocks,
+    job_stock: &[u64],
+    job_age: &mut crate::spoilage::Ages,
+) -> Result<(Vec<u64>, Vec<u64>, BTreeMap<String, u64>), DataError> {
+    let mut got = vec![0_u64; goods.len()];
+    let mut head = vec![0_u64; animals.len()];
+    let mut fleece = BTreeMap::<String, u64>::new();
+    for (good, lack) in goods.iter().enumerate() {
+        let available = locks
+            .personal_available(pop, good, place.pops[pop].stock[good])
+            .ok_or_else(|| missing_data("trade.take".into(), "invalid personal estate lock"))?;
+        let moved = (*lack).min(available);
+        let key = u32::try_from(good)
+            .map_err(|_| missing_data("trade.spoilage".into(), "good index overflow"))?;
+        let destination = job_stock[good]
+            .checked_add(got[good])
+            .ok_or_else(|| missing_data("trade.spoilage".into(), "job stock overflow"))?;
+        let source_stock = place.pops[pop].stock[good];
+        place.pops[pop]
+            .consumption
+            .stock_spoilage
+            .transfer(job_age, key, source_stock, moved, destination, 1)
+            .ok_or_else(|| missing_data("trade.spoilage".into(), "invalid personal age"))?;
+        crate::fuel::debit_comfort_first(rules, &mut place.pops[pop], good, moved);
+        place.pops[pop].stock[good] -= moved;
+        got[good] += moved;
+    }
+    if let Some(house) = place
+        .buildings
+        .iter()
+        .position(|building| building.storehouse_accounts.is_some())
+    {
+        let building = &mut place.buildings[house];
+        if let Some(accounts) = &mut building.storehouse_accounts {
+            for (good, lack) in goods.iter().enumerate() {
+                let available = locks
+                    .account_available(house, pop, good, accounts.pops[pop][good])
+                    .ok_or_else(|| {
+                        missing_data("trade.take".into(), "invalid account estate lock")
+                    })?;
+                let moved = (*lack - got[good]).min(available);
+                let key = u32::try_from(good)
+                    .map_err(|_| missing_data("trade.spoilage".into(), "good index overflow"))?;
+                let owner = u32::try_from(pop)
+                    .map_err(|_| missing_data("trade.spoilage".into(), "pop index overflow"))?;
+                let mut ages = building
+                    .recipe_state
+                    .account_spoilage
+                    .remove(&owner)
+                    .unwrap_or_default();
+                let destination = job_stock[good]
+                    .checked_add(got[good])
+                    .ok_or_else(|| missing_data("trade.spoilage".into(), "job stock overflow"))?;
+                ages.transfer(
+                    job_age,
+                    key,
+                    accounts.pops[pop][good],
+                    moved,
+                    destination,
+                    1,
+                )
+                .ok_or_else(|| missing_data("trade.spoilage".into(), "invalid account age"))?;
+                if !ages.is_empty() {
+                    building.recipe_state.account_spoilage.insert(owner, ages);
+                }
+                accounts.pops[pop][good] -= moved;
+                building.stock[good] -= moved;
+                got[good] += moved;
+            }
+        }
+    }
+    let locked_view = if locks.is_empty() {
+        None
+    } else {
+        Some(
+            locks
+                .supply_view(place, rules)
+                .ok_or_else(|| missing_data("trade.take".into(), "invalid estate locks"))?,
+        )
+    };
+    let sells = building_market_sells(rules, locked_view.as_ref().unwrap_or(&*place), prices)?;
+    let ownership = (0..place.buildings.len())
+        .map(|index| resolve_owner_shares(place, index))
+        .collect::<Result<Vec<_>, _>>()?;
+    for b in 0..place.buildings.len() {
+        let weights = &ownership[b];
+        if weights.get(pop).is_none_or(|owners| *owners == 0) {
+            continue;
+        }
+        let status = crate::status::herd_plan_with_locks(rules, place, locks, true)
+            .ok_or_else(|| missing_data("trade.take".into(), "invalid status herd plan"))?;
+        let live_view = if locks.is_empty() {
+            None
+        } else {
+            Some(
+                locks
+                    .supply_view(place, rules)
+                    .ok_or_else(|| missing_data("trade.take".into(), "invalid estate locks"))?,
+            )
+        };
+        let herd_view = live_view
+            .as_ref()
+            .map_or(&place.buildings[b], |view| &view.buildings[b]);
+        let offers = herd_levels(rules, herd_view)?;
+        let available_heads = herd_view.herds.clone();
+        let building = &mut place.buildings[b];
+        for (good, lack) in goods.iter().enumerate() {
+            let wanted = *lack - got[good];
+            if wanted == 0 {
+                continue;
+            }
+            let share = wide_shares(sells[b][good], weights)
+                .map_err(|problem| missing_data("trade.take".to_owned(), problem))?[pop];
+            let moved = u64::try_from(share).unwrap_or(u64::MAX).min(wanted);
+            if moved == 0 {
+                continue;
+            }
+            let id = u32::try_from(good)
+                .map_err(|_| missing_data("trade.take".into(), "good index overflow"))?;
+            let reserved = locks
+                .building_good_split(b, id)
+                .ok_or_else(|| missing_data("trade.take".into(), "invalid building lock split"))?;
+            let physical = building
+                .storehouse_accounts
+                .as_ref()
+                .map_or(building.stock[good], |accounts| accounts.communal[good]);
+            let source_age = if building.storehouse_accounts.is_some() {
+                &mut building.recipe_state.communal_spoilage
+            } else {
+                &mut building.recipe_state.stock_spoilage
+            };
+            let destination = job_stock[good]
+                .checked_add(got[good])
+                .ok_or_else(|| missing_data("trade.spoilage".into(), "job stock overflow"))?;
+            source_age
+                .transfer(job_age, id, physical, moved, destination, 1)
+                .ok_or_else(|| missing_data("trade.spoilage".into(), "invalid building age"))?;
+            crate::daily_production::debit_building(
+                building,
+                good,
+                moved,
+                reserved,
+                crate::daily_production::DrawSource::Ordinary,
+            )
+            .ok_or_else(|| missing_data("trade.take".into(), "invalid building stock draw"))?;
+            got[good] += moved;
+        }
+        for (species, lack) in animals.iter().enumerate() {
+            let wanted = *lack - head[species];
+            if wanted == 0 {
+                continue;
+            }
+            let free = available_heads
+                .get(species)
+                .copied()
+                .unwrap_or(0)
+                .saturating_sub(status.reserve[b][species]);
+            let share = wide_shares(u128::from(offers[species].0.min(free)), weights)
+                .map_err(|problem| missing_data("trade.take".to_owned(), problem))?[pop];
+            let moved = u64::try_from(share).unwrap_or(u64::MAX).min(wanted);
+            if moved == 0 {
+                continue;
+            }
+            let name = &rules.herd_species[species].animal;
+            if let Some(total) = building.recipe_state.fleece.get_mut(name) {
+                let carried = crate::herd::fleece_share(*total, building.herds[species], moved)?;
+                *total -= carried;
+                let entry = fleece.entry(name.clone()).or_default();
+                *entry = entry
+                    .checked_add(carried)
+                    .ok_or_else(|| missing_data("trade.fleece".into(), "fleece overflow"))?;
+            }
+            building.herds[species] -= moved;
+            head[species] += moved;
+        }
+    }
+    Ok((got, head, fleece))
+}
+
+/// Makes a job take, from its trader, what it lacks and the trader holds.
+pub(crate) fn fill_job_with_locks(
+    rules: &Rules,
+    place: &mut PlaceState,
+    prices: &[u64],
+    index: usize,
+    locks: &crate::contracts::PlaceEstateLocks,
+) -> Result<(), DataError> {
+    let job = &place.trade.jobs[index];
+    let pop = job.pop as usize;
+    let goods: Vec<u64> = (0..rules.goods.len()).map(|good| job.lack(good)).collect();
+    let animals: Vec<u64> = (0..rules.herd_species.len())
+        .map(|species| job.animal_lack(species))
+        .collect();
+    if goods.iter().chain(&animals).all(|lack| *lack == 0) {
+        return Ok(());
+    }
+    let number = job.number;
+    let job_stock = job.stock.clone();
+    let mut job_age = place
+        .trade
+        .job_spoilage
+        .get(&number)
+        .cloned()
+        .unwrap_or_default();
+    let (got, head, fleece) = take(
+        rules,
+        place,
+        prices,
+        pop,
+        &goods,
+        &animals,
+        locks,
+        &job_stock,
+        &mut job_age,
+    )?;
+    if job_age.is_empty() {
+        place.trade.job_spoilage.remove(&number);
+    } else {
+        place.trade.job_spoilage.insert(number, job_age);
+    }
+    let job = &mut place.trade.jobs[index];
+    for (stock, more) in job.stock.iter_mut().zip(got) {
+        *stock += more;
+    }
+    for (held, more) in job.animals.iter_mut().zip(head) {
+        *held += more;
+    }
+    for (species, total) in fleece {
+        let stored = job.fleece.entry(species).or_default();
+        *stored = stored
+            .checked_add(total)
+            .ok_or_else(|| missing_data("trade.fleece".into(), "fleece overflow"))?;
+    }
+    Ok(())
+}
+
+/// Each waiting job takes again what its trader has come to hold of what it lacks, the jobs of a trader oldest first (r5 3.4). Run
+/// each noon before the exchange, at the prices the exchange begins with.
+#[cfg(test)]
+pub(crate) fn take_waiting(
+    rules: &Rules,
+    place: &mut PlaceState,
+    prices: &[u64],
+) -> Result<(), DataError> {
+    take_waiting_with_locks(
+        rules,
+        place,
+        prices,
+        &crate::contracts::PlaceEstateLocks::default(),
+    )
+}
+
+pub(crate) fn take_waiting_with_locks(
+    rules: &Rules,
+    place: &mut PlaceState,
+    prices: &[u64],
+    locks: &crate::contracts::PlaceEstateLocks,
+) -> Result<(), DataError> {
+    for index in 0..place.trade.jobs.len() {
+        if place.trade.jobs[index].waiting() {
+            fill_job_with_locks(rules, place, prices, index, locks)?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn good_index(rules: &Rules, id: &str) -> Result<usize, DataError> {
+    rules
+        .goods
+        .iter()
+        .position(|good| good.id == id)
+        .ok_or_else(|| missing_data(format!("goods.{id}"), "good is missing"))
+}
+
+/// The good a category need is filled from: the qualifying good that costs least at the place's prices for the amount needed, equal
+/// costs in the goods' order (r5 3.2). Returns it with the whole units needed.
+fn fill_category(
+    rules: &Rules,
+    place: &PlaceState,
+    category: &str,
+    amount: u64,
+) -> Result<(usize, u64), DataError> {
+    let mut best: Option<(u128, usize, u128)> = None;
+    for (index, good) in rules.goods.iter().enumerate() {
+        let Some(units) = good.units_for_category(category, amount) else {
+            continue;
+        };
+        let cost = units.saturating_mul(u128::from(place.prices_milli[index]));
+        if best.is_none_or(|(least, _, _)| cost < least) {
+            best = Some((cost, index, units));
+        }
+    }
+    let (_, index, units) = best.ok_or_else(|| {
+        missing_data(
+            format!("categories.{category}"),
+            "no good supplies the category",
+        )
+    })?;
+    let units = u64::try_from(units)
+        .map_err(|_| missing_data(format!("categories.{category}"), "units exceed u64"))?;
+    Ok((index, units))
+}
+
+impl EconomyState {
+    /// Orders a build: a job of the pop `pop` of the place `place` to build a vehicle of kind `vehicle` (the rules' vehicle id), made at
+    /// game hour `now`. The order is given (by a test, and by part D's choosing); the job takes at once whatever its trader holds of
+    /// what it needs (r5 3.4). Returns the job's number.
+    ///
+    /// # Errors
+    /// An unknown place, pop or vehicle, or a pop whose culture may not build the vehicle (the currach is for Irish pops, r47),
+    /// leaving the state unchanged.
+    pub fn order_build(
+        &mut self,
+        rules: &Rules,
+        place: usize,
+        pop: usize,
+        vehicle: &str,
+        now: u64,
+    ) -> Result<u64, DataError> {
+        let entry = || format!("trade.order_build.{vehicle}");
+        let kind = rules
+            .vehicles
+            .iter()
+            .position(|kind| kind.id == vehicle)
+            .ok_or_else(|| missing_data(entry(), "vehicle kind is missing"))?;
+        if now > last_hour() {
+            return Err(missing_data(entry(), "the hour is outside the calendar"));
+        }
+        let number = self
+            .trade
+            .jobs
+            .checked_add(1)
+            .ok_or_else(|| missing_data(entry(), "job numbers are used up"))?;
+        let state = self
+            .places
+            .get_mut(place)
+            .ok_or_else(|| missing_data(entry(), "place is outside the economy"))?;
+        let locks = crate::contracts::PlaceEstateLocks::snapshot(state, &self.contracts)
+            .ok_or_else(|| missing_data(entry(), "invalid estate locks"))?;
+        let culture = state
+            .pops
+            .get(pop)
+            .ok_or_else(|| missing_data(entry(), "pop is outside the place"))?
+            .culture
+            .clone();
+        let definition = &rules.vehicles[kind];
+        if !definition.cultures.is_empty() && !definition.cultures.contains(&culture) {
+            return Err(missing_data(entry(), "the pop's culture may not build it"));
+        }
+        let mut need_goods = vec![0_u64; rules.goods.len()];
+        for input in &definition.inputs {
+            let (good, units) = match (&input.category, &input.good) {
+                (Some(category), _) => fill_category(rules, state, category, input.amount)?,
+                (None, Some(good)) => (good_index(rules, good)?, input.amount),
+                (None, None) => return Err(missing_data(entry(), "an input names nothing")),
+            };
+            need_goods[good] = need_goods[good]
+                .checked_add(units)
+                .ok_or_else(|| missing_data(entry(), "need overflow"))?;
+        }
+        let mut need_animals = vec![0_u64; rules.herd_species.len()];
+        for animal in &definition.animals {
+            let species = rules
+                .herd_species
+                .iter()
+                .position(|species| species.animal == animal.species)
+                .ok_or_else(|| missing_data(entry(), "species is missing"))?;
+            need_animals[species] = need_animals[species].saturating_add(animal.count);
+        }
+        state.trade.jobs.push(Job {
+            number,
+            pop: convert(pop),
+            kind: JobKind::Build {
+                vehicle: convert(kind),
+                trip: None,
+            },
+            made: now,
+            need_goods,
+            need_animals,
+            stock: vec![0; rules.goods.len()],
+            animals: vec![0; rules.herd_species.len()],
+            fleece: BTreeMap::default(),
+            hands: None,
+            given_up: None,
+        });
+        let index = state.trade.jobs.len() - 1;
+        let prices = state.prices_milli.clone();
+        let result = fill_job_with_locks(rules, state, &prices, index, &locks);
+        if let Err(error) = result {
+            state.trade.jobs.pop();
+            return Err(error);
+        }
+        self.supper.interval_flow(
+            &state.id,
+            "new job goods collected",
+            &state.trade.jobs[index].stock,
+            false,
+        )?;
+        self.trade.jobs = number;
+        Ok(number)
+    }
+}

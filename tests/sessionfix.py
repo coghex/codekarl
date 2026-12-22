@@ -27,7 +27,13 @@ def no_agent(test: unittest.TestCase) -> None:
     patcher = mock.patch.dict(os.environ)
     patcher.start()
     test.addCleanup(patcher.stop)
-    for name in ("COPILOT_AGENT_SESSION_ID", "CK_SESSION_EVIDENCE", "CK_CHAT_REGISTRY"):
+    for name in (
+        "COPILOT_AGENT_SESSION_ID",
+        "ANTIGRAVITY_CONVERSATION_ID",
+        "CODEX_THREAD_ID",
+        "CK_SESSION_EVIDENCE",
+        "CK_CHAT_REGISTRY",
+    ):
         os.environ.pop(name, None)
     for target, value in (
         ("gate.sessions._ancestors", [os.getpid()]),

@@ -55,6 +55,14 @@
 //!
 //! The statuses are documented here, not printed. The control-path rule (every record the main thread
 //! or the panic hook emits goes through `log_within`) is in `lifecycle`.
+#![cfg_attr(
+    test,
+    expect(
+        clippy::large_stack_arrays,
+        reason = "The generated libtest table exceeds 16 KiB at more than 2,048 cases."
+    )
+)]
+
 use std::ffi::OsString;
 use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
@@ -316,6 +324,7 @@ fn execute_with(
         },
     };
     for (given, option) in [
+        (options.export_ore_claims.is_some(), "--export-ore-claims"),
         (options.load.is_some(), "--load"),
         (options.seed.is_some(), "--seed"),
         (options.save.is_some(), "--save"),
@@ -326,7 +335,14 @@ fn execute_with(
                 "config",
                 format_args!("{}", cli::needs_game(option)),
             );
-            return FAILED;
+            return if option == "--export-ore-claims" {
+                Status {
+                    code: 2,
+                    owners_incomplete: false,
+                }
+            } else {
+                FAILED
+            };
         }
     }
     let mode = match mode::select(
@@ -537,11 +553,19 @@ fn supervise(
                 load: options.load.as_deref(),
                 seed: options.seed,
             };
-            let prepared = game::setup::prepare(
-                &request,
-                game::setup::operating_system_seed,
-                &mut |level, message| emit(level, "sim", format_args!("{message}")),
-            );
+            let prepared = if options.export_ore_claims.is_some() {
+                game::setup::prepare_readonly(
+                    &request,
+                    game::setup::operating_system_seed,
+                    &mut |level, message| emit(level, "sim", format_args!("{message}")),
+                )
+            } else {
+                game::setup::prepare(
+                    &request,
+                    game::setup::operating_system_seed,
+                    &mut |level, message| emit(level, "sim", format_args!("{message}")),
+                )
+            };
             match prepared {
                 Ok(prepared) => (Some(prepared.scenario.map.clone()), Some(prepared)),
                 Err(message) => {
@@ -564,6 +588,22 @@ fn supervise(
     // The pixel font is read and checked now, so that an invalid one stops the run before anything starts. With a game it is
     // required (a missing font is a refusal too). Without one, a `ui` VM with `[render] assets` gets it when
     // `<assets>/ui/font/font.toml` exists, and no `font` extension when it does not. `game` stays scenario-only.
+    if let Some(path) = &options.export_ore_claims {
+        let result = game
+            .as_ref()
+            .ok_or_else(|| "no loaded game".to_owned())
+            .and_then(|game| game.export_ore_claims(path));
+        return match result {
+            Ok(()) => Status {
+                code: 0,
+                owners_incomplete: false,
+            },
+            Err(message) => {
+                emit(Level::Error, "config", format_args!("{message}"));
+                FAILED
+            }
+        };
+    }
     let font = match pixel_font(config) {
         Ok(font) => font,
         Err(message) => {
@@ -961,6 +1001,10 @@ fn supervise_with_owner_factory(
                     ),
                 )
                 .function(
+                    "culture",
+                    game_api::culture_function(Arc::clone(&view_cache)),
+                )
+                .function(
                     "place",
                     game_api::place_function(view_cache, places, place_names.clone()),
                 )
@@ -1241,7 +1285,11 @@ fn command(args: &[OsString]) -> ExitCode {
         Ok(Command::Run(options)) => run_runtime(&options),
         Err(message) => {
             eprintln!("codekarl: {message}");
-            ExitCode::FAILURE
+            if args.iter().any(|arg| arg == "--export-ore-claims") {
+                ExitCode::from(2)
+            } else {
+                ExitCode::FAILURE
+            }
         }
     }
 }
@@ -1310,6 +1358,7 @@ mod tests {
         let status = supervise(
             &config,
             &RunOptions {
+                export_ore_claims: None,
                 config: None,
                 headless: true,
                 backend: None,
@@ -1359,6 +1408,7 @@ mod tests {
         supervise(
             config,
             &RunOptions {
+                export_ore_claims: None,
                 config: None,
                 headless: true,
                 backend: None,
@@ -1932,6 +1982,7 @@ mod tests {
         )
         .expect("write custom close config");
         let options = RunOptions {
+            export_ore_claims: None,
             config: Some(config_path),
             headless: false,
             backend: None,
@@ -1976,6 +2027,7 @@ mod tests {
         )
         .expect("write frame config");
         let frame_options = RunOptions {
+            export_ore_claims: None,
             config: Some(frame_path),
             headless: false,
             backend: None,
@@ -2019,6 +2071,7 @@ mod tests {
         std::fs::write(&old_path, "[window]\nbackend = \"glfw-vulkan\"\n")
             .expect("write legacy config");
         let old_options = RunOptions {
+            export_ore_claims: None,
             config: Some(old_path),
             headless: false,
             backend: None,

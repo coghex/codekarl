@@ -5,7 +5,7 @@
 //! the seven places of the look trace (they work the routes of every place, so they are `app_long_` cases), and read what the routes did
 //! from the tally the game's routes keep (never from timing).
 
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 use ck_sim::{Scheduler, Simulation};
 
@@ -46,10 +46,10 @@ fn world() -> (Arc<TradeNetwork>, ck_map::Scenario, Rules) {
 
 fn economy(rules: &Rules) -> ck_economy::EconomyState {
     ck_economy::fixtures::world(vec![
-        ck_economy::fixtures::home_place(rules, "armagh", 4000, 4000),
+        ck_economy::fixtures::home_place(rules, "armagh", 1400, 4000),
         ck_economy::fixtures::dest_place(rules, "clogher", 8000, 1500),
         ck_economy::fixtures::dest_place(rules, "clones", 3000, 1500),
-        ck_economy::fixtures::home_place(rules, "dromore", 2500, 2500),
+        ck_economy::fixtures::home_place(rules, "dromore", 1200, 2500),
         ck_economy::fixtures::dest_place(rules, "dunleer", 1000, 500),
         ck_economy::fixtures::dest_place(rules, "dromiskin", 5000, 1200),
         ck_economy::fixtures::dest_place(rules, "connor", 2000, 900),
@@ -78,7 +78,7 @@ fn simulation(
         &mut scheduler,
         Arc::clone(rules),
         Some(Arc::clone(routes)),
-        std::collections::BTreeMap::new(),
+        BTreeMap::new(),
     );
     Simulation::new(time, 7, state, scheduler, apply)
 }
@@ -102,11 +102,14 @@ fn app_long_the_opening_works_the_game_s_routes_and_the_hours_read_them_without_
     let watch = SearchWatch::default();
     let routes = TradeRoutes::watched(Arc::clone(&network), Arc::clone(&watch));
     let mut economy = economy(&rules);
+    let handoff = ck_economy::fixtures::no_imports(&rules, &mut economy);
     open_trade(
         Some(&rules),
         Some(&routes),
         &scenario,
         &mut economy,
+        Some(&handoff),
+        &BTreeMap::new(),
         start(),
         42,
         &mut |_: Level, _: String| {},
@@ -128,7 +131,7 @@ fn app_long_the_opening_works_the_game_s_routes_and_the_hours_read_them_without_
     let rules = Arc::new(rules);
     let mut play = simulation(&rules, &routes, start(), state);
     for _ in 0..48 {
-        play.step().unwrap();
+        crate::testing::assert_step_succeeds(&mut play);
     }
     let played = counts(&watch);
     assert_eq!(played.prepares, 1, "the hours work no route again");
@@ -153,11 +156,14 @@ fn app_long_a_load_builds_its_routes_from_the_saved_stretches_before_an_hour_run
     let new_game = |watch: &SearchWatch| {
         let routes = TradeRoutes::watched(Arc::clone(&network), Arc::clone(watch));
         let mut economy = economy(&rules);
+        let handoff = ck_economy::fixtures::no_imports(&rules, &mut economy);
         open_trade(
             Some(&rules),
             Some(&routes),
             &scenario,
             &mut economy,
+            Some(&handoff),
+            &BTreeMap::new(),
             start(),
             42,
             &mut |_: Level, _: String| {},
@@ -175,7 +181,7 @@ fn app_long_a_load_builds_its_routes_from_the_saved_stretches_before_an_hour_run
     let (unbroken_routes, state) = new_game(&unbroken_watch);
     let mut unbroken = simulation(&rules, &unbroken_routes, start(), state);
     for _ in 0..48 {
-        unbroken.step().unwrap();
+        crate::testing::assert_step_succeeds(&mut unbroken);
     }
     // The same game saved at hour 24 and loaded: its state and time are carried over, its routes are the loaded game's own, worked from
     // the stretches the save holds before the load is published, so that the first hour finds them there.
@@ -183,7 +189,7 @@ fn app_long_a_load_builds_its_routes_from_the_saved_stretches_before_an_hour_run
     let (first_routes, state) = new_game(&first_watch);
     let mut first = simulation(&rules, &first_routes, start(), state);
     for _ in 0..24 {
-        first.step().unwrap();
+        crate::testing::assert_step_succeeds(&mut first);
     }
     let (saved_time, saved) = (first.time(), first.state().clone());
     let loaded_watch = SearchWatch::default();
@@ -201,7 +207,7 @@ fn app_long_a_load_builds_its_routes_from_the_saved_stretches_before_an_hour_run
     assert!(before.forward > 0 && before.reverse > 0);
     let mut loaded = simulation(&rules, &loaded_routes, saved_time, saved);
     for _ in 0..24 {
-        loaded.step().unwrap();
+        crate::testing::assert_step_succeeds(&mut loaded);
     }
     assert_eq!(
         digest(loaded.state()),
@@ -276,8 +282,8 @@ fn fixture_game(dir: &std::path::Path) -> (GameConfig, Prepared, Arc<TradeRoutes
 
 /// The stretches of a game with every road worn one level, so that its routes are not those of the starting stretches.
 fn worn(
-    stretches: &std::collections::BTreeMap<u64, crate::game::stretch::StretchState>,
-) -> std::collections::BTreeMap<u64, ck_sim::travel::WayState> {
+    stretches: &BTreeMap<u64, crate::game::stretch::StretchState>,
+) -> BTreeMap<u64, ck_sim::travel::WayState> {
     let mut states = crate::game::travel::current_way_states(stretches);
     for way in states.values_mut() {
         way.condition = way.condition.saturating_sub(7);
@@ -311,6 +317,16 @@ fn a_real_in_play_load_installs_its_saved_routes_when_it_commits_and_a_refused_l
     let (game, mut prepared, routes, watch) = fixture_game(&dir.0);
     // The game's economy rules, so that the load's validation checks the trade state after it has staged the routes.
     prepared.economy_rules = Some(Arc::new(ck_economy::fixtures::rules_with(&[])));
+    let mut initial = prepared.simulation.state().clone();
+    let time = prepared.simulation.time();
+    ck_economy::initialize_supper(
+        prepared.economy_rules.as_deref().unwrap(),
+        &mut initial.economy,
+        time.hours(),
+    )
+    .unwrap();
+    prepared.simulation = Simulation::new(time, 42, initial, Scheduler::new(), apply);
+
     let saved_states =
         crate::game::travel::current_way_states(&prepared.simulation.state().stretches);
     let wear = worn(&prepared.simulation.state().stretches);
@@ -435,7 +451,7 @@ impl Drop for LooksOn {
     }
 }
 
-/// The shipped assets the game reads, copied under `into/assets` with the economy's looks written on (the shipped game has none yet): the
+/// The shipped assets the game reads, copied under `into/assets` with economy looks enabled: the
 /// rules, the map and Ireland's scenario.
 fn assets_with_looks(into: &std::path::Path) -> GameConfig {
     fn copy(from: &std::path::Path, to: &std::path::Path) {
@@ -456,8 +472,10 @@ fn assets_with_looks(into: &std::path::Path) -> GameConfig {
     }
     let economy = assets.join("game/economy.toml");
     let text = std::fs::read_to_string(&economy).unwrap();
-    assert!(text.contains("looks = false"));
-    std::fs::write(&economy, text.replace("looks = false", "looks = true")).unwrap();
+    assert!(
+        text.contains("looks = true"),
+        "the shipped game has looks enabled"
+    );
     GameConfig {
         scenario: assets.join("scenarios/ireland-768"),
         saves: into.join("saves"),
@@ -547,4 +565,80 @@ fn app_long_a_game_started_from_a_save_holds_the_routes_of_its_saved_stretches_b
         starting,
         "the routes of the game that wrote the save are as they were"
     );
+}
+
+#[test]
+fn non_trade_opening_finalizes_cold_with_the_first_day_map() {
+    let dir = crate::testing::Dir::new();
+    let directory = crate::game::tests::small_opening_scenario(&dir);
+    let assets = directory.parent().unwrap().parent().unwrap();
+    let scenario = ck_map::load_scenario(&directory).unwrap();
+    let (mut rules, scenario_data, starts) =
+        crate::game::economy::starting_economy_inputs(assets, &directory, &scenario)
+            .unwrap()
+            .unwrap();
+    let date = ck_sim::Date {
+        year: scenario.start.year,
+        month: scenario.start.month,
+        day: scenario.start.day,
+        hour: scenario.start.hour,
+    };
+    let weather = super::WeatherData::load(assets, &scenario).unwrap();
+    let climate = weather
+        .normal_fuel_climate(date, rules.fuel_heat_base_tenths)
+        .unwrap();
+    let (mut base, _, handoff) =
+        ck_economy::starting_state_for_opening(&rules, &scenario_data, &starts, date, 42, &climate)
+            .unwrap();
+    let peat = ck_economy::fixtures::good(&rules, "peat");
+    let hours = BTreeMap::from([(base.places[0].id.clone(), 100)]);
+    let pop = &mut base.places[0].pops[0];
+    let kind = rules
+        .pop_types
+        .iter()
+        .find(|kind| kind.id == pop.kind)
+        .unwrap();
+    let heads = u128::from(pop.workers + pop.dependents);
+    let need = heads * u128::from(kind.fuel_need_milli_day)
+        + heads * u128::from(kind.fuel_heat_micro_per_degree_day) * 100 / 240_000;
+    for (good, definition) in rules.goods.iter().enumerate() {
+        if definition.category_supplied("fuel", 1) > 0 {
+            ck_economy::fixtures::clear_fixture_pop_good(pop, good);
+        }
+    }
+    pop.consumption.hearth_milli = 0;
+    pop.stock[peat] =
+        u64::try_from(need / (2 * rules.goods[peat].category_supplied("fuel", 1))).unwrap();
+    let time = ck_sim::GameTime::from_date(date).unwrap();
+    for looks in [false, true] {
+        rules.expedition.looks = looks;
+        let mut expected = base.clone();
+        ck_economy::finalize_opening_cold(&rules, &mut expected, Some(&hours)).unwrap();
+        ck_economy::place_hour::opening(&rules, &mut expected, date.hour).unwrap();
+        let mut actual = base.clone();
+        open_trade(
+            Some(&rules),
+            None,
+            &scenario,
+            &mut actual,
+            Some(&handoff),
+            &hours,
+            time,
+            42,
+            &mut |_, _| {},
+        )
+        .unwrap();
+        assert_eq!(actual, expected);
+        for (after, before) in actual.places.iter().zip(&base.places) {
+            for (after, before) in after.pops.iter().zip(&before.pops) {
+                assert_eq!(after.stock, before.stock);
+            }
+            for (after, before) in after.buildings.iter().zip(&before.buildings) {
+                assert_eq!(after.stock, before.stock);
+            }
+        }
+        let cover = actual.places[0].pops[0].cold_state.cover_pm;
+        assert!(cover > 0 && cover < 1000);
+        assert_ne!(cover, base.places[0].pops[0].cold_state.cover_pm);
+    }
 }

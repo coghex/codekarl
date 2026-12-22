@@ -1,7 +1,7 @@
 //! Budgeted market wants, in priority order.
 
 use crate::{
-    DataError, PlaceState, Rules, fuel, herd_wants, live_food_targets, live_species, missing_data,
+    DataError, PlaceState, Rules, fuel, live_food_targets, live_species, missing_data,
     mul_div_floor, pop_market_holding, pop_target_from_food, swap,
 };
 
@@ -27,7 +27,7 @@ pub(super) enum Destination {
     },
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Want {
     pub(super) tier: usize,
     pub(super) units: u128,
@@ -362,16 +362,20 @@ fn surplus_value(
 }
 
 type FoodTargets = Vec<Vec<u128>>;
-type FundedOrders = Vec<Vec<Want>>;
+pub(crate) type FundedOrders = Vec<Vec<Want>>;
 
 fn add_building_inputs(
     rules: &Rules,
     place: &PlaceState,
+    supply: &PlaceState,
     prices: &[u64],
     budgets: &[u128],
     rows: &mut [Vec<Want>],
 ) -> Result<(), DataError> {
-    if budgets.len() != place.pops.len() || rows.len() != place.pops.len() {
+    if budgets.len() != place.pops.len()
+        || rows.len() != place.pops.len()
+        || supply.buildings.len() != place.buildings.len()
+    {
         return Err(overflow());
     }
     let tier_three = rows
@@ -386,13 +390,43 @@ fn add_building_inputs(
             Ok(budget.saturating_sub(earlier))
         })
         .collect::<Result<Vec<_>, DataError>>()?;
-    let mut resolved = place.clone();
+    let mut view = supply.clone();
     for (index, building) in place.buildings.iter().enumerate() {
-        if building.storehouse_accounts.is_some() || building.level_records.is_empty() {
+        let definition = rules
+            .buildings
+            .iter()
+            .find(|item| item.id == building.kind)
+            .ok_or_else(|| missing_data("supply.orders".into(), "unknown building"))?;
+        if crate::building_condition::standing_units(definition, building)
+            .map_err(|problem| missing_data("supply.orders".into(), problem))?
+            == 0
+        {
             continue;
         }
-        let plan = crate::supply::cached_plan(rules, place, index, prices, "supply.orders")?;
-        let owners = crate::resolve_owner_shares(&mut resolved, index)?;
+        if let Some(communal) = view.buildings[index]
+            .storehouse_accounts
+            .as_ref()
+            .map(|accounts| accounts.communal.clone())
+        {
+            view.buildings[index].stock = communal;
+        }
+        crate::supply::credit_repair_reserve(rules, &mut view.buildings[index], building)?;
+        let plan = if building
+            .condition
+            .repair_reserve
+            .contains_key(&crate::building_condition::RepairSource::Building)
+        {
+            crate::supply::plan_order_view_with_reserve(
+                rules,
+                &view.buildings[index],
+                building,
+                view.supply_year,
+                prices,
+            )?
+        } else {
+            crate::supply::cached_plan(rules, &view, index, prices, "supply.orders")?
+        };
+        let (owners, _) = crate::owner_shares_readonly(place, index)?;
         let Some(payer) = crate::supply::choose_payer(&owners, &tier_three)? else {
             continue;
         };
@@ -403,16 +437,23 @@ fn add_building_inputs(
             .enumerate()
             .filter(|(_, units)| *units > 0)
         {
-            let cap = crate::building_good_cap(rules, building, good)?;
-            let room = crate::room_by_cap_and_volume(
-                rules,
-                &building.stock,
-                good,
-                cap,
-                capacity,
-                None,
-                units,
-            )?;
+            let room = if building.storehouse_accounts.is_some() {
+                let mut preview = building.clone();
+                units
+                    .checked_sub(crate::receive_building(rules, &mut preview, good, units)?)
+                    .ok_or_else(overflow)?
+            } else {
+                let cap = crate::building_good_cap(rules, building, good)?;
+                crate::room_by_cap_and_volume(
+                    rules,
+                    &building.stock,
+                    good,
+                    cap,
+                    capacity,
+                    None,
+                    units,
+                )?
+            };
             push_good(
                 &mut rows[payer],
                 2,
@@ -446,23 +487,49 @@ pub(super) fn orders_with_taste(
     prices: &[u64],
     taste: Option<&crate::TasteSnapshot<'_>>,
 ) -> Result<(FundedOrders, FoodTargets), DataError> {
-    orders_with_views(rules, place, place, prices, taste)
+    orders_with_views(rules, place, place, prices, taste, None)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "One snapshot keeps the shared budget and its six destination tiers together."
-)]
+/// Funded orders together with the resident-only (`visitors = 0`) herd wants and building parts
+/// computed alongside them, for reuse by resident-only market snapshots (CK-532).
+pub(super) struct OrdersWithParts {
+    pub(super) funded: FundedOrders,
+    pub(super) food_by_pop: FoodTargets,
+    pub(super) herds: Vec<Vec<Vec<u64>>>,
+    pub(super) building_parts: swap::BuildingParts,
+}
+
+#[cfg(test)]
 pub(super) fn orders_with_views(
     rules: &Rules,
     place: &PlaceState,
     supply: &PlaceState,
     prices: &[u64],
     taste: Option<&crate::TasteSnapshot<'_>>,
+    locks: Option<&crate::contracts::PlaceEstateLocks>,
 ) -> Result<(FundedOrders, FoodTargets), DataError> {
+    let parts = orders_with_views_and_parts(rules, place, supply, prices, taste, locks)?;
+    Ok((parts.funded, parts.food_by_pop))
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "One snapshot keeps the shared budget and its six destination tiers together."
+)]
+pub(super) fn orders_with_views_and_parts(
+    rules: &Rules,
+    place: &PlaceState,
+    supply: &PlaceState,
+    prices: &[u64],
+    taste: Option<&crate::TasteSnapshot<'_>>,
+    locks: Option<&crate::contracts::PlaceEstateLocks>,
+) -> Result<OrdersWithParts, DataError> {
     let live = live_species(rules);
-    let herds = herd_wants(rules, place)?;
-    let building_parts = swap::BuildingParts::new_with(rules, supply, prices, 0)?;
+    let empty = crate::contracts::PlaceEstateLocks::default();
+    let locks = locks.unwrap_or(&empty);
+    let herds = crate::herd_wants_with_status(rules, place, locks)?;
+    let building_parts =
+        swap::BuildingParts::new_with_status(rules, place, supply, prices, 0, locks)?;
     let mut parts = vec![vec![0_u128; rules.goods.len()]; place.pops.len()];
     for building in &building_parts.spare {
         for (pop, shares) in building.iter().enumerate() {
@@ -690,11 +757,16 @@ pub(super) fn orders_with_views(
         budgets.push(budget);
         food_by_pop.push(food_targets);
     }
-    add_building_inputs(rules, place, prices, &budgets, &mut result)?;
+    add_building_inputs(rules, place, supply, prices, &budgets, &mut result)?;
     for (rows, budget) in result.iter_mut().zip(budgets) {
         fund(rows, budget)?;
     }
-    Ok((result, food_by_pop))
+    Ok(OrdersWithParts {
+        funded: result,
+        food_by_pop,
+        herds,
+        building_parts,
+    })
 }
 
 #[cfg(test)]
@@ -707,727 +779,4 @@ pub(super) fn orders(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::collections::BTreeMap;
-
-    #[test]
-    fn a_partly_funded_building_input_row_routes_only_the_funded_units() {
-        let destination = Destination::BuildingInput {
-            building: 0,
-            good: 0,
-        };
-        let mut rows = [Want {
-            tier: 2,
-            units: 2,
-            value: 30_000,
-            funded: 0,
-            funded_value: 0,
-            destination,
-        }];
-        fund(&mut rows, 15_000).unwrap();
-        assert_eq!(rows[0].funded, 1);
-        let plan = route(&rows, 0, (0, 0), 15, 2, 0, false, 0, |_| 2).unwrap();
-        assert_eq!(plan.deliveries, [(destination, 1)]);
-        assert_eq!(
-            route(&rows, 0, (0, 0), 15, 2, 0, false, 0, |_| 0)
-                .unwrap()
-                .units,
-            0
-        );
-    }
-
-    #[test]
-    fn building_salt_shortfall_funds_one_of_two_units() {
-        use crate::swap_tests::{add_building, good, herd_rules, own, place};
-        let mut rules = herd_rules();
-        let farm = rules
-            .buildings
-            .iter_mut()
-            .find(|building| building.id == "farm")
-            .unwrap();
-        let method = farm
-            .methods
-            .iter()
-            .position(|method| method.id == "butter_making")
-            .unwrap();
-        farm.methods[method].recipes[0].work_milli = 366_000;
-        farm.methods[method].recipes[0].extra_inputs[0]
-            .quantity
-            .numerator = 2000;
-        farm.methods[method].recipes[0].extra_inputs[0]
-            .quantity
-            .denominator = 1;
-        let mut place = place(&rules, 1);
-        let index = add_building(&rules, &mut place, "farm", 1);
-        own(&mut place, index, 0, 1);
-        place.pops[0].workers = 1;
-        place.pops[0].dependents = 0;
-        place.buildings[index].units = 100;
-        place.buildings[index].method_levels[method] = 1;
-        place.buildings[index]
-            .level_records
-            .push(crate::tests::level(
-                0,
-                u32::try_from(method).unwrap(),
-                None,
-                13,
-            ));
-        place.buildings[index]
-            .recipe_state
-            .pantry_milli
-            .insert("cow_milk".into(), 2500);
-        place.buildings[index]
-            .recipe_state
-            .pantry_milli
-            .insert("hardwood".into(), 1000);
-        place.buildings[index].stock[good(&rules, "hardwood")] = 5;
-        let salt = good(&rules, "sea_salt");
-        let mut rows = vec![Vec::new()];
-        add_building_inputs(&rules, &place, &place.prices_milli, &[15_000], &mut rows).unwrap();
-        fund(&mut rows[0], 15_000).unwrap();
-        let row = rows[0]
-            .iter()
-            .find(|row| {
-                row.destination
-                    == (Destination::BuildingInput {
-                        building: index,
-                        good: salt,
-                    })
-            })
-            .unwrap();
-        assert_eq!(
-            (row.units, row.funded),
-            (2, 1),
-            "all funded rows: {:?}",
-            rows[0]
-        );
-    }
-
-    #[test]
-    fn building_inputs_use_one_owners_tier_three_budget_without_pooling() {
-        let input = Destination::BuildingInput {
-            building: 0,
-            good: 0,
-        };
-        let row = Want {
-            tier: 2,
-            units: 1,
-            value: 10_000,
-            funded: 0,
-            funded_value: 0,
-            destination: input,
-        };
-        let owners = [500, 500];
-        let budgets = [5_000, 5_000];
-        let payer = crate::supply::choose_payer(&owners, &budgets)
-            .unwrap()
-            .unwrap();
-        let mut rows = [row];
-        fund(&mut rows, budgets[payer]).unwrap();
-        assert_eq!(payer, 0);
-        assert_eq!(rows[0].funded, 0);
-        let budgets = [5_000, 12_000];
-        let payer = crate::supply::choose_payer(&owners, &budgets)
-            .unwrap()
-            .unwrap();
-        let mut rows = [row];
-        fund(&mut rows, budgets[payer]).unwrap();
-        assert_eq!((payer, rows[0].funded), (1, 1));
-        let herd = Want {
-            destination: Destination::Herd {
-                building: 0,
-                species: 0,
-                good: 1,
-            },
-            ..row
-        };
-        let mut rows = [row, herd];
-        fund(&mut rows, 10_000).unwrap();
-        assert_eq!((rows[0].funded, rows[1].funded), (0, 0));
-        let mut rows = [row, herd];
-        fund(&mut rows, 20_000).unwrap();
-        assert_eq!((rows[0].funded, rows[1].funded), (1, 1));
-    }
-
-    #[test]
-    fn route_skips_a_full_household_and_uses_only_a_funded_job() {
-        let job = Destination::Job {
-            job: 0,
-            good: 0,
-            species: None,
-        };
-        let rows = [
-            Want {
-                tier: 0,
-                units: 4,
-                value: 4000,
-                funded: 4,
-                funded_value: 4000,
-                destination: Destination::Household(0),
-            },
-            Want {
-                tier: 3,
-                units: 4,
-                value: 4000,
-                funded: 2,
-                funded_value: 2000,
-                destination: job,
-            },
-        ];
-        let full = route(&rows, 0, (0, 0), 1, 10, 0, false, 0, |_| 4).unwrap();
-        assert_eq!(full.units, 2);
-        assert_eq!(full.deliveries, [(job, 2)]);
-        let partial = route(&rows, 0, (0, 0), 1, 10, 1, false, 0, |_| 4).unwrap();
-        assert_eq!(partial.units, 3);
-        assert_eq!(
-            partial.deliveries,
-            [(Destination::Household(0), 1), (job, 2)]
-        );
-        assert_eq!(rows[0].funded, 4, "planning does not spend the source rows");
-        assert_eq!(partial.rows[0].funded, 3);
-    }
-
-    #[test]
-    fn fuel_load_spends_heat_and_value_across_survival_tiers_before_a_job() {
-        let job = Destination::Job {
-            job: 0,
-            good: 0,
-            species: None,
-        };
-        let rows = [
-            Want {
-                tier: 0,
-                units: 300,
-                value: 3000,
-                funded: 300,
-                funded_value: 3000,
-                destination: Destination::Fuel,
-            },
-            Want {
-                tier: 1,
-                units: 400,
-                value: 3000,
-                funded: 400,
-                funded_value: 3000,
-                destination: Destination::Fuel,
-            },
-            Want {
-                tier: 3,
-                units: 1,
-                value: 6000,
-                funded: 1,
-                funded_value: 6000,
-                destination: job,
-            },
-        ];
-        let plan = route(&rows, 0, (700, 0), 6, 1, 10, false, 0, |_| 1).unwrap();
-        assert_eq!(plan.deliveries, [(Destination::Fuel, 1)]);
-        assert_eq!(plan.rows[0].funded + plan.rows[1].funded, 0);
-        assert_eq!(plan.rows[2].funded, 1);
-    }
-
-    #[test]
-    fn fuel_orders_spend_survival_before_comfort_without_sharing_their_budgets() {
-        let rows = [
-            Want {
-                tier: 1,
-                units: 1000,
-                value: 10_000,
-                funded: 1000,
-                funded_value: 10_000,
-                destination: Destination::Fuel,
-            },
-            Want {
-                tier: 5,
-                units: 700,
-                value: 6000,
-                funded: 700,
-                funded_value: 6000,
-                destination: Destination::ComfortFuel,
-            },
-        ];
-        let first = route(&rows, 0, (1000, 0), 10, 1, 2, false, 0, |_| 0).unwrap();
-        assert_eq!(first.deliveries, [(Destination::Fuel, 1)]);
-        assert_eq!((first.rows[0].funded, first.rows[1].funded), (0, 700));
-        let second = route(&first.rows, 1, (700, 0), 6, 1, 2, false, 0, |_| 0).unwrap();
-        assert_eq!(second.deliveries, [(Destination::ComfortFuel, 1)]);
-        assert_eq!((second.rows[1].funded, second.rows[1].funded_value), (0, 0));
-        assert_eq!(
-            route(&rows, 1, (700, 0), 6, 2, 2, false, 1, |_| 0)
-                .unwrap()
-                .deliveries,
-            [(Destination::Fuel, 1)]
-        );
-    }
-
-    #[test]
-    fn herd_rows_precede_job_rows_and_a_sale_deposit_excludes_both() {
-        let herd = Destination::Herd {
-            building: 0,
-            species: 0,
-            good: 1,
-        };
-        let job = Destination::Job {
-            job: 0,
-            good: 1,
-            species: Some(0),
-        };
-        let rows = [
-            Want {
-                tier: 2,
-                units: 1,
-                value: 1000,
-                funded: 1,
-                funded_value: 1000,
-                destination: herd,
-            },
-            Want {
-                tier: 3,
-                units: 1,
-                value: 1000,
-                funded: 1,
-                funded_value: 1000,
-                destination: job,
-            },
-        ];
-        let plan = route(&rows, 1, (0, 0), 1, 1, 10, false, 0, |_| 1).unwrap();
-        assert_eq!(plan.deliveries, [(herd, 1)]);
-        assert_eq!(plan.rows[1].funded, 1);
-        assert_eq!(
-            route(&rows, 1, (0, 0), 1, 2, 10, true, 0, |_| 1)
-                .unwrap()
-                .units,
-            0
-        );
-    }
-
-    #[test]
-    fn funded_clothing_routes_one_shared_need_and_uses_cheapest_person_days() {
-        let rows = [
-            Want {
-                tier: 0,
-                units: 1000,
-                value: 40_000,
-                funded: 1000,
-                funded_value: 40_000,
-                destination: Destination::Clothing,
-            },
-            Want {
-                tier: 1,
-                units: 5000,
-                value: 160_000,
-                funded: 5000,
-                funded_value: 160_000,
-                destination: Destination::Clothing,
-            },
-        ];
-        let plan = route(&rows, 0, (0, 1500), 40, 10, 10, false, 0, |_| 0).unwrap();
-        assert_eq!(plan.deliveries, [(Destination::Clothing, 4)]);
-        assert_eq!(plan.rows.iter().map(|row| row.funded).sum::<u128>(), 0);
-        assert_eq!(
-            route(&rows, 0, (1000, 0), 40, 10, 10, false, 0, |_| 0)
-                .unwrap()
-                .units,
-            0
-        );
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/economy.toml");
-        let rules = Rules::load(path).unwrap();
-        let wool = rules
-            .goods
-            .iter()
-            .position(|good| good.id == "wool")
-            .unwrap();
-        let linen = rules
-            .goods
-            .iter()
-            .position(|good| good.id == "linen")
-            .unwrap();
-        let mut prices = rules
-            .goods
-            .iter()
-            .map(|good| good.base_price * 1000)
-            .collect::<Vec<_>>();
-        prices[linen] = 1;
-        assert_eq!(
-            price_clothing_order(&rules, &prices, 6000, 1_000_000).unwrap(),
-            Some((linen, 5))
-        );
-        prices[linen] = 500_000;
-        prices[wool] = 1;
-        assert_eq!(
-            price_clothing_order(&rules, &prices, 6000, 1_000_000).unwrap(),
-            Some((wool, 4))
-        );
-    }
-
-    #[test]
-    fn target_kinds_read_their_own_near_term_shares() {
-        use crate::swap_tests::{good, herd_rules, place};
-        let mut rules = herd_rules();
-        let place = place(&rules, 1);
-        let oats = good(&rules, "oats");
-        let herbs = good(&rules, "herbs");
-        let defaults = orders(&rules, &place, &place.prices_milli).unwrap();
-        assert!(
-            defaults[0]
-                .iter()
-                .any(|row| row.tier == 0 && row.destination == Destination::Household(oats))
-        );
-        assert!(
-            defaults[0]
-                .iter()
-                .any(|row| row.tier == 0 && row.destination == Destination::Fuel)
-        );
-        assert!(
-            defaults[0]
-                .iter()
-                .any(|row| row.tier == 4 && row.destination == Destination::Household(herbs))
-        );
-        rules.food_near_pm = 0;
-        rules.comfort_near_pm = 0;
-        rules.fuel_near_pm = 0;
-        let later = orders(&rules, &place, &place.prices_milli).unwrap();
-        assert!(!later[0].iter().any(|row| row.tier == 0
-            && (row.destination == Destination::Household(oats)
-                || row.destination == Destination::Fuel)));
-        assert!(
-            !later[0]
-                .iter()
-                .any(|row| row.tier == 4 && row.destination == Destination::Household(herbs))
-        );
-        for which in 0..3 {
-            let mut invalid = rules.clone();
-            match which {
-                0 => invalid.food_near_pm = 1001,
-                1 => invalid.comfort_near_pm = 1001,
-                _ => invalid.fuel_near_pm = 1001,
-            }
-            assert!(invalid.validate("fixture").is_err());
-        }
-    }
-
-    #[test]
-    fn budget_sums_two_goods_at_base_values() {
-        use crate::swap_tests::{good, herd_rules, place, settle_the_rest, spare};
-        let rules = herd_rules();
-        let mut place = place(&rules, 1);
-        settle_the_rest(&rules, &mut place, &[]);
-        spare(&rules, &mut place, 0, "oats", 10);
-        spare(&rules, &mut place, 0, "honey", 7);
-        let oats = good(&rules, "oats");
-        let honey = good(&rules, "honey");
-        let parts = vec![0; rules.goods.len()];
-        let amount = surplus_value(&rules, &place, 0, &place.prices_milli, &parts).unwrap();
-        assert_eq!(
-            amount,
-            (10 * u128::from(rules.goods[oats].base_price)
-                + 7 * u128::from(rules.goods[honey].base_price))
-                * 1000
-        );
-    }
-
-    #[test]
-    fn budget_uses_the_exchange_parts_for_resolved_building_owners() {
-        use crate::swap_tests::{add_building, good, herd_rules, own, place, settle_the_rest};
-        let rules = herd_rules();
-        let mut place = place(&rules, 2);
-        settle_the_rest(&rules, &mut place, &[]);
-        let building = add_building(&rules, &mut place, "farm", 1);
-        own(&mut place, building, 0, 1);
-        own(&mut place, building, 1, 3);
-        let herbs = good(&rules, "herbs");
-        place.buildings[building].stock[herbs] = 80;
-        let split = swap::BuildingParts::new_with(&rules, &place, &place.prices_milli, 0).unwrap();
-        let shares = [
-            split.spare[building][0][herbs],
-            split.spare[building][1][herbs],
-        ];
-        assert_eq!(shares, [20, 60]);
-        for (pop, share) in shares.into_iter().enumerate() {
-            let amount = surplus_value(
-                &rules,
-                &place,
-                pop,
-                &place.prices_milli,
-                &split.spare[building][pop],
-            )
-            .unwrap();
-            assert_eq!(
-                amount,
-                share * u128::from(rules.goods[herbs].base_price) * 1000
-            );
-        }
-    }
-
-    #[test]
-    fn a_private_storehouse_account_funds_only_its_holder() {
-        use crate::swap_tests::{add_building, good, herd_rules, place, settle_the_rest};
-        let rules = herd_rules();
-        let mut place = place(&rules, 2);
-        settle_the_rest(&rules, &mut place, &[]);
-        let house = add_building(&rules, &mut place, "storehouse", 1);
-        let herbs = good(&rules, "herbs");
-        let mut accounts = crate::empty_storehouse_accounts(&rules, 2);
-        accounts.pops[1][herbs] = 30;
-        place.buildings[house].stock[herbs] = 30;
-        place.buildings[house].storehouse_accounts = Some(accounts);
-        let parts = swap::BuildingParts::new_with(&rules, &place, &place.prices_milli, 0).unwrap();
-        assert_eq!(parts.spare[house][0][herbs], 0);
-        assert_eq!(parts.spare[house][1][herbs], 0);
-        assert_eq!(
-            surplus_value(
-                &rules,
-                &place,
-                0,
-                &place.prices_milli,
-                &parts.spare[house][0]
-            )
-            .unwrap(),
-            0
-        );
-        assert_eq!(
-            surplus_value(
-                &rules,
-                &place,
-                1,
-                &place.prices_milli,
-                &parts.spare[house][1]
-            )
-            .unwrap(),
-            30 * u128::from(rules.goods[herbs].base_price) * 1000
-        );
-    }
-
-    #[test]
-    fn first_of_month_production_can_fund_the_exchange_but_not_opening_orders() {
-        let path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/economy.toml");
-        let mut rules = Rules::load(path).unwrap();
-        crate::tests::flatten_pasture(&mut rules);
-        let mut state = crate::tests::shipped_production_fixture(&rules);
-        for pop in &mut state.places[0].pops {
-            pop.stock.fill(0);
-        }
-        for building in &mut state.places[0].buildings {
-            building.stock.fill(0);
-            if let Some(accounts) = &mut building.storehouse_accounts {
-                accounts.communal.fill(0);
-                for account in &mut accounts.pops {
-                    account.fill(0);
-                }
-            }
-        }
-        let prices = state.places[0].prices_milli.clone();
-        let opening = orders(&rules, &state.places[0], &prices).unwrap();
-        assert!(opening.iter().flatten().all(|row| row.funded_value == 0));
-        crate::run_monthly_production(
-            &rules,
-            &mut state,
-            crate::Date {
-                year: 768,
-                month: 3,
-                day: 1,
-                hour: 12,
-            },
-        )
-        .unwrap();
-        let exchange = orders(&rules, &state.places[0], &prices).unwrap();
-        assert!(exchange.iter().flatten().any(|row| row.funded > 0));
-    }
-
-    #[test]
-    fn waiting_job_changes_the_exchange_snapshot_after_taking_stock() {
-        use crate::swap_tests::{good, herd_rules, place, settle_the_rest, spare};
-        let rules = herd_rules();
-        let mut place = place(&rules, 1);
-        settle_the_rest(&rules, &mut place, &[]);
-
-        spare(&rules, &mut place, 0, "oats", 10);
-        let oats = good(&rules, "oats");
-        let mut needs = vec![0; rules.goods.len()];
-        needs[oats] = 4;
-        place.trade.jobs.push(crate::Job {
-            number: 1,
-            pop: 0,
-            kind: crate::JobKind::Build {
-                vehicle: 0,
-                trip: None,
-            },
-            made: 0,
-            need_goods: needs,
-            need_animals: vec![0; rules.herd_species.len()],
-            stock: vec![0; rules.goods.len()],
-            animals: vec![0; rules.herd_species.len()],
-            fleece: BTreeMap::default(),
-            hands: None,
-            given_up: None,
-        });
-        let prices = place.prices_milli.clone();
-        let before = orders(&rules, &place, &prices).unwrap();
-        let job_amount = |rows: &[Want]| {
-            rows.iter().filter(|row| matches!(row.destination, Destination::Job { job: 0, good, .. } if good == oats)).map(|row| row.funded).sum::<u128>()
-        };
-        assert_eq!(job_amount(&before[0]), 4);
-        crate::trade::take_waiting(&rules, &mut place, &prices).unwrap();
-        let after = orders(&rules, &place, &prices).unwrap();
-        assert_eq!(job_amount(&after[0]), 0);
-        assert_eq!(place.trade.jobs[0].stock[oats], 4);
-        assert_eq!(
-            pop_market_holding(&place, 0, oats).unwrap()
-                - crate::live_pop_target_units(&rules, &place, 0, oats).unwrap(),
-            6
-        );
-    }
-
-    #[test]
-    fn price_fuel_skips_a_cheaper_heat_good_when_its_base_value_is_unfunded() {
-        let rules = crate::swap_tests::herd_rules();
-        let wood = crate::swap_tests::good(&rules, "hardwood");
-        let peat = crate::swap_tests::good(&rules, "peat");
-        let mut prices: Vec<_> = rules.goods.iter().map(|g| g.base_price * 1000).collect();
-        prices[wood] = 1000;
-        prices[peat] = 1400;
-        assert_eq!(
-            price_fuel_order(&rules, &prices, 1050, 9000).unwrap(),
-            Some((peat, 1))
-        );
-        assert_eq!(
-            price_fuel_order(&rules, &prices, 1050, 10000).unwrap(),
-            Some((wood, 1))
-        );
-    }
-
-    #[test]
-    fn fuel_loads_obey_both_heat_and_base_value() {
-        assert_eq!(fuel_loads(1050, 9000, 1000, 10), 0);
-        assert_eq!(fuel_loads(1050, 9000, 700, 6), 1);
-        assert_eq!(fuel_loads(1050, 10000, 1000, 10), 1);
-        assert_eq!(fuel_loads(699, 6000, 700, 6), 0);
-    }
-
-    #[test]
-    fn no_spare_means_no_funded_orders() {
-        let rules = crate::swap_tests::herd_rules();
-        let mut place = crate::swap_tests::place(&rules, 1);
-        place.pops[0].stock.fill(0);
-        place.buildings.clear();
-        let rows = orders(&rules, &place, &place.prices_milli).unwrap();
-        assert!(rows[0].iter().any(|row| row.units > 0));
-        assert!(rows[0].iter().all(|row| row.funded == 0));
-        let market = crate::daily_market_orders(&rules, &place).unwrap();
-        assert!(market.buy_units.iter().all(|units| *units == 0));
-        let opening = place.prices_milli.clone();
-        let mut state = crate::EconomyState {
-            places: vec![place],
-            ..crate::EconomyState::default()
-        };
-        crate::update_daily_prices(&rules, &mut state).unwrap();
-        assert_eq!(state.places[0].prices_milli, opening);
-    }
-
-    #[test]
-    fn a_real_pop_cannot_order_more_base_value_than_its_spare() {
-        use crate::swap_tests::{good, herd_rules, place, spare};
-        let rules = herd_rules();
-        let mut place = place(&rules, 1);
-        spare(&rules, &mut place, 0, "oats", 10);
-        let oats = good(&rules, "oats");
-        let budget = 10 * u128::from(rules.goods[oats].base_price) * 1000;
-        let rows = orders(&rules, &place, &place.prices_milli).unwrap();
-        let funded: u128 = rows[0].iter().map(|row| row.funded_value).sum();
-        assert!(funded > 0);
-        assert!(funded <= budget);
-    }
-
-    #[test]
-    fn ck462_partial_tier_prorates_a_trial_and_survival_heat_together() {
-        let mut rows = [
-            Want {
-                tier: 2,
-                units: 1,
-                value: 10_000,
-                funded: 0,
-                funded_value: 0,
-                destination: Destination::Household(0),
-            },
-            Want {
-                tier: 2,
-                units: 10,
-                value: 10_000,
-                funded: 0,
-                funded_value: 0,
-                destination: Destination::Fuel,
-            },
-        ];
-        fund(&mut rows, 10_000).unwrap();
-        assert_eq!((rows[0].funded, rows[0].funded_value), (0, 5_000));
-        assert_eq!((rows[1].funded, rows[1].funded_value), (5, 5_000));
-        assert_eq!(fuel_loads(rows[1].funded, rows[1].funded_value, 1, 1), 5);
-    }
-
-    #[test]
-    fn a_partial_tier_shares_the_remaining_budget_and_blocks_later_tiers() {
-        let mut rows = [
-            Want {
-                tier: 0,
-                units: 5,
-                value: 10,
-                funded: 0,
-                funded_value: 0,
-                destination: Destination::Household(0),
-            },
-            Want {
-                tier: 0,
-                units: 8,
-                value: 16,
-                funded: 0,
-                funded_value: 0,
-                destination: Destination::Household(0),
-            },
-            Want {
-                tier: 1,
-                units: 7,
-                value: 7,
-                funded: 0,
-                funded_value: 0,
-                destination: Destination::Household(0),
-            },
-        ];
-        fund(&mut rows, 13).unwrap();
-        assert_eq!(rows.map(|row| row.funded), [2, 4, 0]);
-    }
-
-    #[test]
-    fn full_tiers_precede_the_partial_tier() {
-        let mut rows = [
-            Want {
-                tier: 0,
-                units: 4,
-                value: 8,
-                funded: 0,
-                funded_value: 0,
-                destination: Destination::Household(0),
-            },
-            Want {
-                tier: 1,
-                units: 3,
-                value: 6,
-                funded: 0,
-                funded_value: 0,
-                destination: Destination::Household(0),
-            },
-            Want {
-                tier: 4,
-                units: 10,
-                value: 20,
-                funded: 0,
-                funded_value: 0,
-                destination: Destination::Household(0),
-            },
-        ];
-        fund(&mut rows, 24).unwrap();
-        assert_eq!(rows.map(|row| row.funded), [4, 3, 5]);
-    }
-}
+mod tests;

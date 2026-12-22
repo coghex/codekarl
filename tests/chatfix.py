@@ -154,6 +154,7 @@ def build_checkout(root: str | Path, *, chat_test: str = PASSING) -> Path:
             "tools/chat/codekarl_chat.py": "VALUE = 1\n",
             "tools/chat/identity_conflicts.py": "VALUE = 1\n",
             "tools/chat/ck_chat.py": "VALUE = 1\n",
+            "tools/chat/reconcile.py": "VALUE = 1\n",
             "tools/chat/test_integration.py": chat_test,
             "tools/chat/test_identity_conflict.py": PASSING,
             "tools/ck-chat": "#!/usr/bin/env python3\n",

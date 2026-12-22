@@ -246,9 +246,23 @@ pub fn monthly_earnings(jobs: &[(u64, u64)], month_days: u64) -> Option<u64> {
     .ok()
 }
 
+/// Sum committed job offers against worked millionth-days, flooring once for the month (CK-519 §3.4).
+#[must_use]
+pub fn monthly_effective_earnings(jobs: &[(u64, u64)], month_days: u64) -> Option<u64> {
+    use super::bigint::Big;
+    if month_days == 0 {
+        return None;
+    }
+    let numerator = jobs.iter().fold(Big::new(0), |sum, &(offer, days)| {
+        sum.add(&Big::new(u128::from(offer) * u128::from(days)))
+    });
+    let denominator = u128::from(month_days) * 1_000_000;
+    u64::try_from(numerator.divmod(&Big::new(denominator)).0.to_u128()?).ok()
+}
+
 #[cfg(test)]
 mod earnings_tests {
-    use super::monthly_earnings;
+    use super::{monthly_earnings, monthly_effective_earnings};
 
     #[test]
     fn calendar_month_and_absence_proration() {
@@ -257,5 +271,23 @@ mod earnings_tests {
         assert_eq!(monthly_earnings(&[(31, 28)], 28), Some(31));
         assert_eq!(monthly_earnings(&[(1, 15), (1, 15)], 30), Some(1));
         assert_eq!(monthly_earnings(&[(1, 1)], 0), None);
+    }
+
+    #[test]
+    fn ck519_effective_days_keep_job_offers_and_floor_after_the_sum() {
+        assert_eq!(
+            monthly_effective_earnings(&[(155, 10_000_000)], 31),
+            Some(50)
+        );
+        assert_eq!(monthly_effective_earnings(&[(62, 9_000_000)], 31), Some(18));
+        assert_eq!(
+            monthly_effective_earnings(&[(1, 15_000_000), (1, 15_000_000)], 30),
+            Some(1)
+        );
+        assert_eq!(monthly_effective_earnings(&[(1, 1_000_000)], 0), None);
+        assert_eq!(
+            monthly_effective_earnings(&[(u64::MAX, u64::MAX); 2], 1),
+            None
+        );
     }
 }

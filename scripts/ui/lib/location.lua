@@ -21,6 +21,7 @@ local list_look = require("lib.list_look")
 local place_names = require("lib.place_names")
 local tooltip = require("lib.tooltip")
 local food_display = require("lib.food")
+local goods_art = require("lib.goods_art")
 local pointer = require("lib.pointer")
 
 local P = ui.P
@@ -28,6 +29,7 @@ local P = ui.P
 local location = {}
 location.__index = location
 local price_revision
+local culture_handler
 
 local TABS = {
   {key = "location", label = "location", short = "loc", tiny = "l", label_tooltip = false},
@@ -53,20 +55,7 @@ local function update_location_tab(self, selection)
   tooltip.attach(self.tabs.buttons[1].key, {class = "location", args = {place = selection.id}})
 end
 
--- This list is deliberately fixed: an unlisted future good keeps its readable name without an asynchronous file lookup.
-local GOODS_WITH_ICONS = {
-  "oats", "barley", "peas_beans", "vegetables", "apples", "cow_milk", "sheep_milk", "beef", "pork", "mutton", "fish", "seabirds",
-  "ale", "mead", "wine", "honey", "herbs", "wool", "beeswax", "hides", "linen", "hemp", "hardwood", "peat", "cattle", "pigs", "sheep", "horses",
-  "straw", "brushwood", "hewn_timber_hard",
-}
-local HAS_GOODS_ICON = {}
-for _, good in ipairs(GOODS_WITH_ICONS) do HAS_GOODS_ICON[good] = true end
-
-local GOOD_ART_ALIAS = {white_fish = "fish", oily_fish = "fish", salmon = "fish", eels = "fish", freshwater_fish = "fish", bird_game = "seabirds", butter = "cow_milk", buttermilk = "cow_milk", cow_cheese = "cow_milk", sheep_cheese = "sheep_milk"}
-local function good_icon(good)
-  good = GOOD_ART_ALIAS[good] or good
-  return HAS_GOODS_ICON[good] and ("goods/" .. good) or "goods/fallback/unknown"
-end
+local good_icon = goods_art.good_icon
 
 -- A price given in thousandths: whole units, then the fraction without trailing zeros ("100", "100.5").
 local function milli(value)
@@ -249,10 +238,7 @@ local function building_icon(kind)
   return nil
 end
 
-local function method_texture(id)
-  if id == "nunnery_farming" then id = "monastic_farming" end
-  return "ui/location/icon_method_" .. id .. ".png"
-end
+local method_texture = goods_art.method_texture
 
 local function wage_text(building)
   if building.has_methods then return "offers" end
@@ -284,7 +270,48 @@ local function card_layout(building, width)
     herds[#herds + 1] = {x = hx, y = hy, herd = herd}
     hx = hx + w + 10
   end
-  return {method = method, herds = herds, kind = kind, housing_left = housing_left, height = bottom and (50 + hy - 37) or 39}
+  local body_height = bottom and (50 + hy - 37) or 39
+  local condition_y = building.condition ~= nil and not building.ruins_only and body_height + 1 or nil
+  if condition_y ~= nil then body_height = body_height + 12 end
+  local ruins = building.ruins or {}
+  return {method = method, herds = herds, kind = kind, housing_left = housing_left,
+    body_height = body_height, condition_y = condition_y, ruin_y = #ruins > 0 and body_height + 1 or nil,
+    height = body_height + (#ruins > 0 and 12 or 0)}
+end
+
+local function ruin_tip(building)
+  local lines = {title = "collapsed levels"}
+  for _, ruin in ipairs(building.ruins or {}) do
+    local duration = ruin.months_left and (ruin.months_left .. " months left") or "does not decay"
+    lines[#lines + 1] = (ruin.form or ""):gsub("_", " ") .. " · " .. ruin.units .. " units · "
+      .. ruin.month .. "/" .. ruin.year .. " · " .. duration
+    local salvage = ruin.salvage or {}
+    if #salvage == 0 then
+      lines[#lines + 1] = "  no salvage"
+    else
+      for _, item in ipairs(salvage) do
+        lines[#lines + 1] = "  " .. item.class:gsub("_", " ") .. ": " .. item.amount
+      end
+    end
+  end
+  return lines, "ruins"
+end
+
+local function ruin_summary(building)
+  local ruins, earliest, latest, permanent = building.ruins or {}, nil, nil, false
+  for _, ruin in ipairs(ruins) do
+    if ruin.months_left then
+      earliest = math.min(earliest or ruin.months_left, ruin.months_left)
+      latest = math.max(latest or ruin.months_left, ruin.months_left)
+    else permanent = true end
+  end
+  local text = #ruins .. (#ruins == 1 and " level collapsed" or " levels collapsed")
+  if earliest then
+    local months = permanent and earliest or latest
+    local duration = months < 12 and (months .. " mo") or (((months + 11) // 12) .. " y")
+    text = text .. (permanent and " · next decay in " or " · gone in ") .. duration
+  elseif permanent then text = text .. " · permanent" end
+  return text
 end
 
 local function card_method_tip(building)
@@ -373,6 +400,10 @@ local function food_statuses(pop, d, total)
   if type(f.adult_weight_pm) == 'number' and f.adult_weight_pm < t[7] then
     add('bone', 3, 'over_limit', {'Thin: adult weight ' .. (f.adult_weight_pm // 10) .. '%.', 'Low weight raises mortality.'})
   end
+  if d.body and d.body.obese then
+    add('heavy', 1, 'lock', {'Obese: the heaviest adults weigh ' .. ((d.body.obese_pm or 0) // 10) .. '% of their baseline (obese from 125%).',
+      'Childbirth deaths x1.3, heavy work output -10%, more heart disease and gout.'})
+  end
   if (d.clothing_pm or 1000) < t[8] then
     add('tunic', 2, 'lock', {'Ragged clothing: condition ' .. ((d.clothing_pm or 0) // 10) .. '%.', 'Poor clothing worsens cold and necessities.'})
   end
@@ -406,6 +437,9 @@ local function draw_food_status(result, group, x, y, item)
     put_quad(result, group, x + 1, y + 3, 6, 2, ink); put_quad(result, group, x, y + 2, 2, 4, ink); put_quad(result, group, x + 6, y + 2, 2, 4, ink)
   elseif id == 'tunic' then
     put_quad(result, group, x + 2, y + 1, 4, 6, ink); put_quad(result, group, x, y + 2, 8, 2, ink)
+  elseif id == 'heavy' then
+    put_quad(result, group, x + 3, y, 2, 2, ink); put_quad(result, group, x + 1, y + 2, 6, 3, ink)
+    put_quad(result, group, x + 2, y + 5, 1, 2, ink); put_quad(result, group, x + 5, y + 5, 1, 2, ink)
   elseif id == 'roof' then
     put_quad(result, group, x + 1, y + 3, 6, 1, ink); put_quad(result, group, x + 2, y + 2, 4, 1, ink); put_quad(result, group, x + 1, y + 4, 1, 3, ink); put_quad(result, group, x + 6, y + 4, 1, 3, ink)
   else
@@ -540,6 +574,9 @@ local function building_card(building, place_id, building_index)
     tooltip = function(x, y)
       if card_width == nil then return nil end
       local layout = card_layout(building, card_width)
+      if layout.ruin_y ~= nil and within(x, y, 1, layout.ruin_y, card_width - 1, layout.height) then
+        return ruin_tip(building)
+      end
       if within(x, y, 5, 3, 14, 14) or within(x, y, 17, 3, 17 + font.layout(layout.kind).width, 3 + font.layout(layout.kind).height) then
         return explanation_tip(building.kind, "kind")
       end
@@ -605,8 +642,7 @@ local function building_card(building, place_id, building_index)
       local colours = theme.kind("place")
       local w = width // P
       local layout = card_layout(building, w)
-      local height = layout.height
-      result:add(frame.new{x = x, y = y, width = width, height = height * P, cut = 3, corners = "tl_br", fill = colours.fill, line = colours.outline, group = group})
+      result:add(frame.new{x = x, y = y, width = width, height = layout.body_height * P, cut = 3, corners = "tl_br", fill = colours.fill, line = colours.outline, group = group})
       if icon ~= nil then draw_icon(result, group, icon, dx + 5, dy + 3, theme.colour("text")) end
       put_term_text(result, group, dx + 17, dy + 3, {term(layout.kind)})
       put_term_text(result, group, dx + w - 5, dy + 3,
@@ -648,6 +684,31 @@ local function building_card(building, place_id, building_index)
         local count = herd.head .. "/" .. herd.maximum
         draw_goods_icon(result, group, herd.species, hx, hy + 1)
         put_text(result, group, hx + 11, hy, count, herd.head < herd.maximum and theme.colour("dim") or theme.colour("text"))
+      end
+      if layout.condition_y ~= nil then
+        local condition = math.max(0, math.min(building.condition, 120000))
+        local label = condition == 0 and "derelict"
+          or condition <= 60 and "condition <0.1%"
+          or string.format("condition %.1f%%", condition / 1200)
+        local bar_x = 10 + font.layout(label).width
+        local bar_width = math.max(0, w - bar_x - 5)
+        put_text(result, group, dx + 5, dy + layout.condition_y + 1, label,
+          theme.colour(condition < 60000 and "over_limit" or "dim"))
+        if bar_width > 0 then
+          local bar_y = dy + layout.condition_y + 4
+          put_quad(result, group, dx + bar_x, bar_y, bar_width, 3, theme.colour("track"))
+          local fill = require("lib.draw").bar_fill(condition, 120000, bar_width)
+          if fill > 0 then
+            -- The sound/worn colour boundary is pending the design ruling.
+            local colour = condition < 60000 and "over_limit" or (condition < 90000 and "lock" or "number")
+            put_quad(result, group, dx + bar_x, bar_y, fill, 3, theme.colour(colour))
+          end
+          put_quad(result, group, dx + bar_x + (bar_width - 1) // 2, bar_y - 1, 1, 5, theme.colour("dim"))
+        end
+      end
+      if layout.ruin_y ~= nil then
+        put_quad(result, group, dx + 1, dy + layout.ruin_y, w - 2, 10, theme.colour("track"))
+        put_text(result, group, dx + 5, dy + layout.ruin_y + 1, ruin_summary(building), theme.colour("dim"))
       end
       return result
     end,
@@ -771,25 +832,20 @@ end
 local function building_row(building, _, place_id, building_index)
   local layout
   local function arrange(width)
-    local wage = building.has_methods and "offers" or milli(building.wage)
-    local wage_left = width - 3 - font.layout(wage).width
     local count = building.filled .. "/" .. (building.filled + building.open)
-    local count_width = font.layout(count).width
+    local count_left = width - 3 - font.layout(count).width
     local method = #building.methods > 0
-    local positions = true
     local name = building_label(building)
-    local function needed() return 16 + font.layout(name).width + (method and 13 or 0) + (positions and count_width + 4 or 0) + 4 end
-    if needed() > wage_left then positions = false end
-    if needed() > wage_left then method = false end
-    if needed() > wage_left then
-      while utf8.len(name) > 0 and 16 + font.layout(name .. "…").width + 4 > wage_left do
+    local function needed() return 16 + font.layout(name).width + (method and 13 or 0) + 4 end
+    if needed() > count_left then method = false end
+    if needed() > count_left then
+      while utf8.len(name) > 0 and 16 + font.layout(name .. "…").width + 4 > count_left do
         name = name:sub(1, utf8.offset(name, -1) - 1)
       end
       name = name .. "…"
     end
     local method_x = 16 + font.layout(name).width + 4
-    return {name = name, method = method, method_x = method_x, positions = positions, count = count,
-      count_x = wage_left - 4, wage = wage, wage_x = width - 3}
+    return {name = name, method = method, method_x = method_x, count = count, count_x = width - 3}
   end
   return {
     height = 13,
@@ -797,11 +853,8 @@ local function building_row(building, _, place_id, building_index)
       if layout == nil or y < 1 or y >= 13 then return nil end
       if x < 16 + font.layout(layout.name).width then return explanation_tip(building.kind, "kind") end
       if layout.method and within(x, y, layout.method_x, 1, layout.method_x + 9, 12) then return card_method_tip(building) end
-      if layout.positions and within(x, y, layout.count_x - font.layout(layout.count).width, 1, layout.count_x, 12) then
+      if within(x, y, layout.count_x - font.layout(layout.count).width, 1, layout.count_x, 12) then
         return class_tip("staff", place_id, "building", building_index, "staff")
-      end
-      if within(x, y, layout.wage_x - font.layout(layout.wage).width, 1, layout.wage_x, 12) then
-        return class_tip("wage", place_id, "building", building_index, "wage")
       end
       return nil
     end,
@@ -818,8 +871,7 @@ local function building_row(building, _, place_id, building_index)
           y = (dy + 1) * P, width = 9 * P, height = 11 * P, group = group}
         result:add({destroy = function() render.destroy_quad(quad) end})
       end
-      if layout.positions then put_text(result, group, dx + layout.count_x, dy + 1, layout.count, theme.colour("text"), "right") end
-      put_text(result, group, dx + layout.wage_x, dy + 1, layout.wage, theme.colour("text"), "right")
+      put_text(result, group, dx + layout.count_x, dy + 1, layout.count, theme.colour("text"), "right")
       return result
     end,
   }
@@ -839,6 +891,13 @@ local function clip_column(value, width)
     count = count - 1
   end
   return ".."
+end
+
+-- Returns a market-row hotspot x whose 13-pixel hit box [x - 2, x + 11) stays clear of `price_left`, or nil if it will not fit.
+local function market_hotspot_x(name_x, shown_name, price_left)
+  local spot_x = shown_name ~= "" and (name_x + font.layout(shown_name).width + 3) or name_x
+  if spot_x + 11 <= price_left then return spot_x end
+  return nil
 end
 
 local function temperature_line(place)
@@ -964,6 +1023,7 @@ local function location_lines(place, width)
       if graphs then
         local graph = entry[5]
         hotspots[#hotspots + 1] = {x = x + font.layout(number .. entry[2]).width + 3, icon = "graph",
+          id = place.id .. ":" .. graph,
           on_click = function() graph_handler({kind = "place", id = place.id}, graph) end}
       end
     end
@@ -983,13 +1043,16 @@ local function location_lines(place, width)
   local thresholds = place.food_status_thresholds_pm or {900, 600}
   local food_colour = food_score and (food_score < thresholds[2] and 'over_limit' or (food_score < thresholds[1] and 'lock' or 'number')) or 'dim'
   local food_text = food_score and string.format('%.2f', food_score / 1000) or '—'
+  local food_left = right - font.layout(food_text).width
   local bar_start = math.min(right - 3, 110)
+  local food_spot_x = 4 + font.layout('food for the year').width
   lines[#lines + 1] = {
     cells = {{text = 'food for the year', x = 1, align = 'left', colour = theme.colour('term')},
       {text = food_text, x = right, align = 'right'}},
     bar = {x = bar_start, width = math.max(3, right - bar_start - font.layout(food_text).width - 4), mode = 'year',
       value = food_score and math.min(1, food_score / 2000) or 0, colour = theme.colour(food_colour)},
-    hotspots = graphs and {{x = 4 + font.layout('food for the year').width, icon = 'graph',
+    hotspots = graphs and food_spot_x + 11 <= math.min(food_left, bar_start) and {{x = food_spot_x, icon = 'graph',
+      id = place.id .. ':food_year',
       on_click = function() graph_handler({kind = 'place', id = place.id}, 'food_year') end}} or nil,
     tooltip = function() return food_display.year_tooltip({sustainability_pm = place.sustainability_pm, year = place.food_year, status_thresholds_pm = place.food_status_thresholds_pm}), 'food_for_year' end,
   }
@@ -1016,7 +1079,8 @@ local function location_lines(place, width)
   for _, price in ipairs(place.prices) do
     widest_price = math.max(widest_price, font.layout(milli(price.price_milli)).width)
   end
-  local name_width = math.max(0, price_right - widest_price - 4 - 16 - (graph_handler ~= nil and 12 or 0))
+  local price_left = price_right - widest_price
+  local name_width = math.max(0, price_left - 4 - 16 - (graph_handler ~= nil and 12 or 0))
   local header = {cells = {
     {text = "good", x = 16, align = "left", colour = theme.colour("term"), identity = true},
     {text = "price", x = price_right, align = "right", colour = theme.colour("term"), identity = true},
@@ -1039,10 +1103,11 @@ local function location_lines(place, width)
       value = largest > 0 and (price.offered - price.bought) / largest or 0
     end
     local shown_name = clip_column(name, name_width)
+    local spot_x = graph_handler ~= nil and market_hotspot_x(16, shown_name, price_left) or nil
     local row = {
-      market = {path = price.category_path or {}, name = name, name_width = name_width, price = price.price_milli, base = price.base, balance = value},
-      -- A graph icon after the good's name (CK-441).
-      hotspots = graph_handler ~= nil and {{x = 16 + font.layout(shown_name).width + 3, icon = "graph",
+      market = {path = price.category_path or {}, name = name, name_width = name_width, price_left = price_left, price = price.price_milli, base = price.base, balance = value},
+      -- A graph icon after the good's name (CK-441), omitted when the narrow row leaves no room clear of the price column.
+      hotspots = spot_x ~= nil and {{x = spot_x, icon = "graph", id = place.id .. ":price:" .. price.good,
         on_click = function() graph_handler({kind = "place", id = place.id}, "price:" .. price.good) end}} or nil,
       -- What the list bar sorts and filters by (CK-296): the name as shown before it is clipped, and the good's tags.
       sort = {name = name, price = price.price_milli, base_price = price.base, buy_sell = value},
@@ -1106,7 +1171,7 @@ local function buildings_lines(place)
     lines[#lines + 1] = building_label(building)
     if building.has_methods then
       local line = "  units: " .. building.units
-      if building.free_units > 0 then line = line .. ", free: " .. building.free_units end
+      if building.free_units > 0 then line = line .. ", unused: " .. building.free_units end
       if #building.methods > 0 then
         local methods = {}
         for _, method in ipairs(building.methods) do
@@ -1145,6 +1210,16 @@ local FORMATTERS = {
 -- Sets the function the graph icons call, `handler(subject, graph)` with a subject `{kind, id}` and a graph key; nil takes the icons away.
 function location.set_graph_handler(handler)
   graph_handler = handler
+end
+
+-- `handler(culture_id)` opens a culture's window (CK-463); the name of a culture on a pop card, a pop's row or its detail is the click for it.
+function location.set_culture_handler(handler)
+  culture_handler = handler
+end
+
+-- Opens the window of the culture `id` through the handler, when there is one (the pop panel's culture name, CK-463).
+function location.open_culture(id)
+  if culture_handler ~= nil then culture_handler(id) end
 end
 
 function location.lines(key, place, width)
@@ -1558,6 +1633,16 @@ local function ensure_bar(self)
   }
 end
 
+-- Whether a click at (`at_x`, `at_y`), UI pixels in a pop's card or row, is on its culture's name: it is where the item's tooltip is the
+-- culture's own (the same regions, so the click and the hover never disagree). Opens the culture's window and returns true when it is.
+local function culture_click(item, culture_id, at_x, at_y)
+  if culture_handler == nil or item.tooltip == nil or type(at_x) ~= "number" or type(at_y) ~= "number" then return false end
+  local _, part = item.tooltip(at_x, at_y)
+  if part ~= "culture" then return false end
+  culture_handler(culture_id)
+  return true
+end
+
 local function row_items(self, key, place, shown)
   local items = {}
   local function header(columns)
@@ -1579,13 +1664,16 @@ local function row_items(self, key, place, shown)
       local pop, index = entry.item, entry.index
       local item = pop_row(pop, false, place.id, index)
       local world = self.world
-      item.on_click = function() pointer.defer(function()
-        if self.world == world and self.on_detail ~= nil then self.on_detail("pop", place.id, index, world) end
-      end) end
+      item.on_click = function(at_x, at_y)
+        if culture_click(item, pop.culture, at_x, at_y) then return end
+        pointer.defer(function()
+          if self.world == world and self.on_detail ~= nil then self.on_detail("pop", place.id, index, world) end
+        end)
+      end
       items[#items + 1] = item
     end
   else
-    header({{text = "building", x = 16}, {text = "positions", right = 44}, {text = "pay", right = 3}})
+    header({{text = "building", x = 16}, {text = "positions", right = 3}})
     for _, entry in ipairs(shown) do
       local building, index = entry.item, entry.index
       local item = building_row(building, false, place.id, index)
@@ -1613,9 +1701,12 @@ local function card_items(self, key, place, reason, shown)
     local item, index = entry.item, entry.index
     local card = key == "pops" and pop_card(item, place.id, index) or building_card(item, place.id, index)
     local world = self.world
-    card.on_click = function() pointer.defer(function()
-      if self.world == world and self.on_detail ~= nil then self.on_detail(key == "pops" and "pop" or "building", place.id, index, world) end
-    end) end
+    card.on_click = function(at_x, at_y)
+      if key == "pops" and culture_click(card, item.culture, at_x, at_y) then return end
+      pointer.defer(function()
+        if self.world == world and self.on_detail ~= nil then self.on_detail(key == "pops" and "pop" or "building", place.id, index, world) end
+      end)
+    end
     items[#items + 1] = card
   end
   return items
@@ -1694,9 +1785,14 @@ local function market_category_rows(self, all, shown, width)
         row.cells[1].x = row.cells[1].x + indent
         if row.icon ~= nil then row.icon.x = 4 + indent end
         row.cells[1].text = clip_column(row.market.name, math.max(0, row.market.name_width - indent))
-        if row.hotspots ~= nil then for _, spot in ipairs(row.hotspots) do
-          spot.x = row.cells[1].x + font.layout(row.cells[1].text).width + 3
-        end end
+        if row.hotspots ~= nil then
+          local spot_x = market_hotspot_x(row.cells[1].x, row.cells[1].text, row.market.price_left)
+          if spot_x == nil then
+            row.hotspots = nil
+          else
+            for _, spot in ipairs(row.hotspots) do spot.x = spot_x end
+          end
+        end
         rows[#rows + 1] = row
       end
     end

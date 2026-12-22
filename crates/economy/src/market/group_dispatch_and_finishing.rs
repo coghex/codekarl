@@ -1,0 +1,400 @@
+//! Independent market group execution, visitor packing, and unsold cargo handling.
+
+use super::{
+    BTreeMap, DataError, Exchange, GroupMarket, MarketFill, MarketStockFlow, PlaceDay,
+    PlaceEstateLocks, PlaceState, Rules, TasteSnapshot, Visit, capacity_bound, max_fitting,
+    missing_data,
+};
+
+pub(super) struct GroupInput {
+    pub(super) place_indices: Vec<usize>,
+    pub(super) places: Vec<PlaceState>,
+    pub(super) opening_prices: Vec<Vec<u64>>,
+    pub(super) locks: Vec<PlaceEstateLocks>,
+    pub(super) visits: Vec<Vec<Visit>>,
+    pub(super) presence: Vec<Vec<bool>>,
+    pub(super) local_adj: Vec<Vec<bool>>,
+}
+
+pub(super) struct GroupOutcome {
+    pub(super) place_indices: Vec<usize>,
+    pub(super) places: Vec<PlaceState>,
+    pub(super) days: Vec<Option<PlaceDay>>,
+    pub(super) flows: Vec<MarketStockFlow>,
+    pub(super) trace: Vec<MarketFill>,
+}
+
+/// Phase 2 for one independent market group (rules 5a, 6–22).
+pub(super) fn run_group_market(
+    rules: &Rules,
+    cultures: &BTreeMap<String, Vec<crate::culture_goods::CultureGood>>,
+    mut input: GroupInput,
+    opening: bool,
+) -> Result<GroupOutcome, DataError> {
+    let local_count = input.places.len();
+    if opening && input.visits.iter().all(Vec::is_empty) {
+        return Ok(GroupOutcome {
+            place_indices: input.place_indices,
+            places: input.places,
+            days: (0..local_count).map(|_| None).collect(),
+            flows: vec![MarketStockFlow::new(rules.goods.len()); local_count],
+            trace: Vec::new(),
+        });
+    }
+    let mut days = Vec::with_capacity(local_count);
+    for lp in 0..local_count {
+        let taste = (!cultures.is_empty()).then(|| TasteSnapshot {
+            cultures,
+            present: &input.presence[lp],
+        });
+        let day = PlaceDay::new_with_locks(
+            rules,
+            &input.places[lp],
+            &input.opening_prices[lp],
+            std::mem::take(&mut input.visits[lp]),
+            taste.as_ref(),
+            input.locks[lp].clone(),
+        )?;
+        day.record_status_read(rules, &mut input.places[lp]);
+        days.push(day);
+    }
+
+    let mut group = GroupMarket::new(
+        rules,
+        input.place_indices[0],
+        &input.place_indices,
+        input.places,
+        days,
+        input.local_adj,
+    );
+    group.run()?;
+
+    let flows = group
+        .days
+        .iter_mut()
+        .map(|day| MarketStockFlow {
+            entered: std::mem::take(&mut day.book.stock_entered),
+            left: std::mem::take(&mut day.book.stock_left),
+        })
+        .collect();
+
+    let group_places = group.places;
+    let group_days = group.days;
+    let group_trace = group.trace;
+
+    Ok(GroupOutcome {
+        place_indices: input.place_indices,
+        places: group_places,
+        days: group_days.into_iter().map(Some).collect(),
+        flows,
+        trace: group_trace,
+    })
+}
+
+/// Packs a visitor without changing destination stock, shared by departure and projection.
+fn pack_visitor(rules: &Rules, prices: &[u64], visit: &mut Visit) -> Result<Vec<u64>, DataError> {
+    let goods = rules.goods.len();
+    let mut loaded = visit.received.clone();
+    let mut appended = vec![0_u64; goods];
+    let mut worth: Vec<usize> = (0..goods).filter(|&g| visit.cargo[g] > 0).collect();
+    worth.sort_by(|a, b| {
+        let bulk = |good: usize| u128::from(rules.goods[good].volume_ml.max(1));
+        (u128::from(prices[*b]) * bulk(*a))
+            .cmp(&(u128::from(prices[*a]) * bulk(*b)))
+            .then(a.cmp(b))
+    });
+    for good in worth {
+        let have = u128::from(visit.cargo[good]);
+        let bound = capacity_bound(rules, &visit.expedition, good);
+        let low = max_fitting(have.min(bound), &|units| {
+            let mut trial = appended.clone();
+            let Some(total) = u64::try_from(units)
+                .ok()
+                .and_then(|units| trial[good].checked_add(units))
+            else {
+                return false;
+            };
+            trial[good] = total;
+            visit
+                .expedition
+                .assigns_home_appending(rules, &visit.received, &trial)
+        });
+        let take = u64::try_from(low).unwrap_or(0);
+        let key = u32::try_from(good)
+            .map_err(|_| missing_data("swap.spoilage".into(), "good index overflow"))?;
+        visit
+            .expedition
+            .cargo_spoilage
+            .transfer(
+                &mut visit.expedition.received_spoilage,
+                key,
+                visit.cargo[good],
+                take,
+                loaded[good],
+                1,
+            )
+            .ok_or_else(|| missing_data("swap.spoilage".into(), "invalid cargo packing age"))?;
+        if crate::expedition::species_of(rules, good).is_some() {
+            let name = &rules.goods[good].id;
+            let total = visit.cargo_fleece.get(name).copied().unwrap_or(0);
+            let carried = crate::herd::fleece_share(total, visit.cargo[good], take)?;
+            visit.cargo_fleece.insert(name.clone(), total - carried);
+            let received = visit.received_fleece.entry(name.clone()).or_default();
+            *received = received
+                .checked_add(carried)
+                .ok_or_else(|| missing_data("swap.fleece".into(), "fleece overflow"))?;
+        }
+        loaded[good] += take;
+        appended[good] += take;
+        visit.cargo[good] -= take;
+    }
+    visit.expedition.market_appended = appended;
+    visit
+        .expedition
+        .market_departure_bought
+        .clone_from(&visit.received);
+    visit
+        .expedition
+        .market_departure_supplies
+        .clone_from(&visit.expedition.supplies);
+    Ok(loaded)
+}
+
+/// Play another noon and the journey on a copy, with no market or random draws.
+pub(crate) fn can_stay(
+    rules: &Rules,
+    prices: &[u64],
+    visit: &Visit,
+    now: u64,
+) -> Result<bool, DataError> {
+    let mut projected = visit.clone();
+    let departure = now.saturating_add(24);
+    if projected.expedition.gone {
+        return Ok(false);
+    }
+    if departure > crate::trade::last_hour() {
+        return Ok(true);
+    }
+    // The live visit has not yet committed today's market cargo into the trip.
+    // Its projected stay must start from those actual holdings and their ages.
+    projected.expedition.cargo.clone_from(&projected.cargo);
+    projected
+        .expedition
+        .received_live
+        .clone_from(&projected.received);
+    projected
+        .expedition
+        .commit_market_packing(&projected.received);
+    // Wait through this evening and tomorrow's noon before the return.
+    for hour in now.saturating_add(1)..=departure {
+        if hour % 24 == 12 {
+            crate::spoilage::spoil_expedition(rules, &mut projected.expedition)?;
+        }
+        if hour % 24 == crate::expedition::SUPPER {
+            crate::expedition::feed_one(rules, &mut projected.expedition, hour)?;
+        }
+        if projected.expedition.gone {
+            return Ok(false);
+        }
+    }
+    projected.cargo.clone_from(&projected.expedition.cargo);
+    projected
+        .received
+        .clone_from(&projected.expedition.received_live);
+    projected.expedition.cargo = pack_visitor(rules, prices, &mut projected)?;
+    projected.expedition.cargo_spoilage =
+        std::mem::take(&mut projected.expedition.received_spoilage);
+    projected.expedition.received_live.fill(0);
+    projected.expedition.start_back(rules)?;
+    for hour in departure..=crate::trade::last_hour() {
+        if hour > departure && hour % 24 == 12 {
+            crate::spoilage::spoil_expedition(rules, &mut projected.expedition)?;
+        }
+        if hour % 24 == crate::expedition::SUPPER {
+            crate::expedition::feed_one(rules, &mut projected.expedition, hour)?;
+        }
+        if projected.expedition.gone {
+            return Ok(false);
+        }
+        if crate::expedition::step(rules, &mut projected.expedition, hour)? {
+            return Ok(true);
+        }
+    }
+    Ok(true)
+}
+
+/// Phase 3 hand-off for one destination's visitors (rules 5d, 23): load unsold cargo that fits
+/// alongside received goods, give away what does not fit, record remaining losses, mark traded,
+/// and start home.
+#[cfg(test)]
+pub(crate) fn finish_place_visitors(
+    rules: &Rules,
+    place: &mut PlaceState,
+    day: &mut PlaceDay,
+    flow: &mut MarketStockFlow,
+    now: u64,
+) -> Result<Vec<Visit>, DataError> {
+    finish_place_visitors_with_mode(rules, place, day, flow, now, false)
+}
+
+pub(super) fn finish_place_visitors_with_mode(
+    rules: &Rules,
+    place: &mut PlaceState,
+    day: &mut PlaceDay,
+    flow: &mut MarketStockFlow,
+    now: u64,
+    force_departure: bool,
+) -> Result<Vec<Visit>, DataError> {
+    let locks = day.estate_locks.clone();
+    let exchange = Exchange {
+        estate_locks: Some(&locks),
+        rules,
+        house: place
+            .buildings
+            .iter()
+            .position(|b| b.storehouse_accounts.is_some()),
+    };
+    let goods = rules.goods.len();
+    let visitors = std::mem::take(&mut day.visitors);
+    let mut finished = Vec::with_capacity(visitors.len());
+    for mut visit in visitors {
+        let complete = visit
+            .expedition
+            .plan
+            .wanted
+            .iter()
+            .zip(&visit.expedition.received)
+            .all(|(want, got)| got >= want);
+        if !force_departure
+            && !complete
+            && (visit.traded_today || visit.pool_barred)
+            && can_stay(rules, &place.prices_milli, &visit, now)?
+        {
+            visit.expedition.cargo.clone_from(&visit.cargo);
+            visit.expedition.fleece.clone_from(&visit.cargo_fleece);
+            visit.expedition.received_live.clone_from(&visit.received);
+            visit
+                .expedition
+                .received_fleece
+                .clone_from(&visit.received_fleece);
+            finished.push(visit);
+            continue;
+        }
+        let loaded = pack_visitor(rules, &place.prices_milli, &mut visit)?;
+        for good in 0..goods {
+            let mut left = visit.cargo[good];
+            if left == 0 {
+                continue;
+            }
+            let fleece = visit
+                .cargo_fleece
+                .remove(&rules.goods[good].id)
+                .unwrap_or(0);
+            (left, _) = give_unsold(
+                &exchange,
+                place,
+                day,
+                flow,
+                good,
+                left,
+                fleece,
+                &mut visit.expedition.cargo_spoilage,
+            )?;
+            visit.expedition.cargo_spoilage.set(
+                u32::try_from(good)
+                    .map_err(|_| missing_data("swap.spoilage".into(), "good index overflow"))?,
+                0,
+            );
+            if left > 0 {
+                place.counters.current.losses = place
+                    .counters
+                    .current
+                    .losses
+                    .checked_add(left)
+                    .ok_or_else(|| {
+                        missing_data("counters.losses".to_owned(), "place loss counter overflow")
+                    })?;
+                crate::add_counter_units(
+                    &mut place.counters.current.lost,
+                    goods,
+                    good,
+                    left,
+                    "counters.lost",
+                )?;
+            }
+            visit.cargo[good] = 0;
+        }
+        visit.expedition.cargo = loaded;
+        visit.expedition.cargo_spoilage = std::mem::take(&mut visit.expedition.received_spoilage);
+        visit.expedition.fleece = std::mem::take(&mut visit.received_fleece);
+        visit.expedition.received_live.fill(0);
+        visit.expedition.received_fleece.clear();
+        visit.expedition.traded = true;
+        visit.expedition.start_back(rules)?;
+        finished.push(visit);
+    }
+    Ok(finished)
+}
+
+/// Free cargo follows unbudgeted need and does not spend purchase orders (r5 3.6).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The transaction carries stock and its spoilage age together. "
+)]
+pub(crate) fn give_unsold(
+    exchange: &Exchange<'_>,
+    place: &mut PlaceState,
+    day: &mut PlaceDay,
+    flow: &mut MarketStockFlow,
+    good: usize,
+    mut left: u64,
+    mut fleece: u64,
+    age: &mut crate::spoilage::Ages,
+) -> Result<(u64, u64), DataError> {
+    let mut takers: Vec<(u128, usize)> = (0..day.book.pops)
+        .filter_map(|pop| {
+            let want = day.book.raw_position(pop, good).want;
+            (want > 0).then_some((want, pop))
+        })
+        .collect();
+    takers.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    for (want, pop) in takers {
+        let room = exchange.room(place, pop, good)?;
+        let give = u128::from(left).min(want).min(room);
+        if give == 0 {
+            continue;
+        }
+        let give = u64::try_from(give).unwrap_or(0);
+        let carried = if exchange.live(good).is_some() {
+            crate::herd::fleece_share(fleece, left, give)?
+        } else {
+            0
+        };
+        let key = u32::try_from(good)
+            .map_err(|_| missing_data("swap.spoilage".into(), "good index overflow"))?;
+        let mut gift_age = crate::spoilage::Ages::default();
+        age.transfer(&mut gift_age, key, left, give, 0, 1)
+            .ok_or_else(|| missing_data("swap.spoilage".into(), "invalid cargo gift"))?;
+        let job = exchange.receive(
+            place,
+            &mut day.herds,
+            pop,
+            good,
+            give,
+            carried,
+            &mut gift_age,
+            None,
+        )?;
+        if exchange.live(good).is_none() {
+            let received = give
+                .checked_sub(job)
+                .ok_or_else(|| missing_data("ledger.market".into(), "job receipt exceeds gift"))?;
+            flow.entered[good] = flow.entered[good]
+                .checked_add(received)
+                .ok_or_else(|| missing_data("ledger.market".into(), "visitor gifts overflow"))?;
+        }
+        fleece -= carried;
+        left -= give;
+    }
+    Ok((left, fleece))
+}

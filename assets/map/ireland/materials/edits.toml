@@ -1,0 +1,14 @@
+# Educated guesses from documented early medieval iron smelting sites.
+[[edit]]
+layer = "iron_ore"
+latitude = 54.542058
+longitude = -7.405594
+value = 450
+evidence = "Harper, A.E.T. (1972), The excavation of a rath in Mullaghbane townland, Co. Tyrone, Ulster Journal of Archaeology 35; NISMR TYR042:004."
+
+[[edit]]
+layer = "iron_ore"
+latitude = 54.298571
+longitude = -5.779027
+value = 450
+evidence = "Collins (1955), Excavations in Lough Faughan crannog, Co. Down, 1951–52, Ulster Journal of Archaeology 18, 45–82; NISMR DOW037:050."

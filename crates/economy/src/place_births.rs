@@ -1,7 +1,7 @@
 //! Noon delivery planning for anonymous at-home women.
 
+use ck_sim::exact_ratio::ExactRatio;
 use num_bigint::BigInt;
-use num_rational::BigRational;
 
 use crate::{DataError, PlaceState, Rules, births, missing_data, population::Population};
 
@@ -63,9 +63,9 @@ pub fn plan(
     let fill = crate::housing_fill(rules, place, shelter)?;
     let mut plans = Vec::with_capacity(place.pops.len());
     for (index, pop) in place.pops.iter().enumerate() {
-        let curve = |id: &str, x: u64| -> Result<BigRational, DataError> {
+        let curve = |id: &str, x: u64| -> Result<ExactRatio, DataError> {
             let points = rules.curves.get(id).ok_or_else(fail)?;
-            Ok(BigRational::from_integer(BigInt::from(crate::curve_value(
+            Ok(ExactRatio::from_integer(BigInt::from(crate::curve_value(
                 points, x,
             )?)))
         };
@@ -88,7 +88,7 @@ pub fn plan(
                 .ok_or_else(fail)?,
             factors_pm: [
                 curve("births_food", u64::from(pop.consumption.food_part_pm))?,
-                births::held_factor(pop.consumption.sustainability.as_ref()),
+                births::held_factor(pop.consumption.sustainability),
                 curve(
                     "births_crowding",
                     fill.pops
@@ -97,13 +97,13 @@ pub fn plan(
                         .crowding_pm
                         .unwrap_or(1000),
                 )?,
-                BigRational::from_integer(BigInt::from(crate::curve_value_signed(
+                ExactRatio::from_integer(BigInt::from(crate::curve_value_signed(
                     satisfaction,
                     i64::from(pop.consumption.satisfaction),
                 )?)),
                 curve("births_literacy", u64::from(pop.literacy_pm))?,
-                BigRational::from_integer(rules.birth_rules.culture_pm.into()),
-                BigRational::from_integer(rules.birth_rules.religion_pm.into()),
+                ExactRatio::from(rules.birth_rules.culture_pm),
+                ExactRatio::from(rules.birth_rules.religion_pm),
             ],
         };
         let expected = births::daily_expectation(&inputs).ok_or_else(fail)?;

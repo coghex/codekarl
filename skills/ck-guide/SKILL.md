@@ -10,8 +10,8 @@ The guide is dead reckoning for the project. The vision (`docs/vision.md`) and t
 is the last fix. The accepted work and the changed plan since that fix are the movement. Each run takes a new fix: where the
 project is relative to its heading. It proposes the smallest corrections and helps the owner apply them.
 
-Read `~/work/codekarl/skills/AGENT-POLICY.md` at entry and after resumption. Guide review is Class S at high
-effort. Use `ck-chat` for messages, always through the root `~/work/codekarl/tools/ck-chat`.
+Start with the [agent policy](~/work/codekarl/skills/AGENT-POLICY.md) and
+[ck-chat](~/work/codekarl/skills/ck-chat/SKILL.md) for coordination.
 
 Each submission has already had its own gate review. The guide sees what a per-submission review structurally cannot:
 
@@ -31,13 +31,14 @@ principle does it move toward or away from?).
 - **The guide is not a gate role.** `tools/ck session` reports "Unknown agent role guide", and the gate's `--role` choices are manager,
   worker and reviewer. Neither use nor impersonate any of them. The helper needs no role.
 - **Check your identity first.** `pchat agent who` must show role `guide`, project `codekarl`, and your session's current model must be
-  the `modelclass` Class S model at high effort (`modelclass check`, `modelclass list`; never copy model IDs). A mismatch is reported to
-  the owner, not worked around.
+  the one resolved by the [guide's role rules](~/work/codekarl/skills/AGENT-POLICY.md#classes-brands-and-effort). Report a mismatch to
+  the owner.
 - The owner's intent comes from explicit owner decisions. Agent proposals, review receipts and accepted code are evidence of what
   happened, not of what the owner wants. When code and vision disagree, report it; never rewrite the vision to fit the code.
 - Tracker writes, issue filing and documentation landing happen only in the follow-up step (8), with the owner's approval already
   given in this conversation. A conversation about configuring this skill is not approval to act on its findings.
-- Repository instructions (AGENTS.md, CLAUDE.md, memory) govern builds, tests and delivery. Follow them over anything here.
+- Follow repository instructions (AGENTS.md, CLAUDE.md, memory) over this skill. Read the
+  [test restrictions](~/work/codekarl/skills/references/checks.md#owner-only-checks) before running a probe.
 
 ## What the guide reviews
 

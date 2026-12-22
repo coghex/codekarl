@@ -196,6 +196,7 @@ fn prepared_builders_and_an_open_reader_keep_complete_game_sections() {
         42,
         &state,
         &built.storage.path,
+        None,
     )
     .unwrap();
     let (record_bytes, mut original) = prepared::open(&path).unwrap();
@@ -239,8 +240,8 @@ fn prepared_builders_and_an_open_reader_keep_complete_game_sections() {
         )
         .unwrap();
         let old_storage = Storage::at(staged, None, None, None);
-        let (new_state, new_storage) =
-            prepared::load_part(&path, &record, &built.identity, time, 42, &dir.0).unwrap();
+        let (new_state, new_storage, _) =
+            prepared::load_part(&path, &record, &built.identity, time, 42, &dir.0, None).unwrap();
         assert_eq!(old.state, state);
         assert_eq!(new_state, state);
         for name in ["ARCH", "LOGS"] {
@@ -571,7 +572,7 @@ fn a_network_changes_the_content_hash_but_not_the_simulation() {
     let old_hash = hashes::scenario_hash(&game.scenario).unwrap();
     let mut digests = vec![before.simulation.digest().unwrap()];
     for _ in 0..3 {
-        before.simulation.step().unwrap();
+        crate::testing::assert_step_succeeds(&mut before.simulation);
         digests.push(before.simulation.digest().unwrap());
     }
     let crop = before.scenario.map.data.crop;
@@ -619,7 +620,7 @@ fn a_network_changes_the_content_hash_but_not_the_simulation() {
     assert!(after.scenario.network.is_some());
     assert_eq!(after.simulation.digest().unwrap(), digests[0]);
     for expected in &digests[1..] {
-        after.simulation.step().unwrap();
+        crate::testing::assert_step_succeeds(&mut after.simulation);
         assert_eq!(after.simulation.digest().unwrap(), *expected);
     }
 }
@@ -717,7 +718,7 @@ fn write_genetics(root: &Path, haplogroups: &str, traits: &str) {
 }
 
 #[test]
-fn prepared_people_key_tracks_job_pool_rules_but_not_trade_limits() {
+fn character_rules_and_opening_rules_cover_their_inputs() {
     let dir = Dir::new();
     let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
     let snapshot = crate::game::prepared::Snapshot::new(&assets, &dir.0).unwrap();
@@ -725,6 +726,7 @@ fn prepared_people_key_tracks_job_pool_rules_but_not_trade_limits() {
     let path = root.join("game/economy.toml");
     let original = fs::read_to_string(&path).unwrap();
     let before = hashes::character_rules_hash(root).unwrap();
+    let opening_before = hashes::opening_rules_hash(root).unwrap();
     let jobs = original.replacen(
         "sex_max={ women=500, men=1000 }",
         "sex_max={ women=400, men=1000 }",
@@ -741,6 +743,7 @@ fn prepared_people_key_tracks_job_pool_rules_but_not_trade_limits() {
     assert_ne!(trade, original);
     fs::write(&path, trade).unwrap();
     assert_eq!(hashes::character_rules_hash(root).unwrap(), before);
+    assert_ne!(hashes::opening_rules_hash(root).unwrap(), opening_before);
 }
 
 #[test]
@@ -1116,21 +1119,35 @@ fn the_build_id_is_the_version_and_the_simulation_source_hash() {
             .iter()
             .any(|file| file == "apps/codekarl/src/game/core.rs")
     );
-    assert!(files.iter().any(|file| file == "crates/sim/src/save.rs"));
+    for save_source in ["crates/sim/src/save.rs", "crates/sim/src/save/header.rs"] {
+        assert!(files.iter().any(|file| file == save_source));
+        let mut changed = framed.clone();
+        let save_contents = fs::read(root.join(save_source)).unwrap();
+        let offset = changed
+            .windows(save_contents.len())
+            .position(|window| window == save_contents)
+            .unwrap();
+        changed[offset] ^= 1;
+        assert_ne!(fnv1a(&changed), fnv1a(&framed));
+    }
     assert!(files.iter().any(|file| file == "crates/economy/src/lib.rs"));
-    assert!(
-        files
-            .iter()
-            .any(|file| file == "crates/characters/src/lib.rs")
-    );
-    let mut changed = framed.clone();
-    let character_contents = fs::read(root.join("crates/characters/src/lib.rs")).unwrap();
-    let offset = changed
-        .windows(character_contents.len())
-        .position(|window| window == character_contents)
-        .unwrap();
-    changed[offset] ^= 1;
-    assert_ne!(fnv1a(&changed), fnv1a(&framed));
+    for character_source in [
+        "crates/characters/src/lib.rs",
+        "crates/characters/src/persistence.rs",
+        "crates/characters/src/populations.rs",
+        "crates/characters/src/record.rs",
+        "crates/characters/src/store.rs",
+    ] {
+        assert!(files.iter().any(|file| file == character_source));
+        let mut changed = framed.clone();
+        let character_contents = fs::read(root.join(character_source)).unwrap();
+        let offset = changed
+            .windows(character_contents.len())
+            .position(|window| window == character_contents)
+            .unwrap();
+        changed[offset] ^= 1;
+        assert_ne!(fnv1a(&changed), fnv1a(&framed));
+    }
     assert!(files.iter().any(|file| file == "crates/map/src/lib.rs"));
 }
 

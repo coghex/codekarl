@@ -7,7 +7,7 @@
 //! nutrition offset, held to the floor once, last. The offset comes from the food of childhood: one sample of the pop's food part
 //! at birth (or at creation) and one on each birthday from 1 through 18, kept as a count and a sum.
 //!
-//! **Weight.** Each noon uses the cell meal and gluttony-adjusted energy balance, held to the height floor on loss.
+//! **Weight.** Each supper uses the cell meal and gluttony-adjusted energy balance, held to the height floor on loss.
 //!
 //! Every shown value is read through [`Character::shown_height`], [`Character::shown_weight`] and [`Character::shown_stat`].
 //!
@@ -35,6 +35,8 @@ const GLUTTONY_TEMPERANCE: usize = 4;
 const HEIGHT: usize = 0;
 /// Index of weight in a genetic attribute array.
 const WEIGHT: usize = 1;
+/// Index of strength in a genetic attribute array.
+const STRENGTH: usize = 2;
 
 fn narrow(value: i128) -> Result<i64, Error> {
     i64::try_from(value).map_err(|_| Error::Arithmetic)
@@ -79,6 +81,19 @@ impl Character {
         self.life.weight
     }
 
+    /// The shown strength in thousandths of a point (CK-459 §2.5): the stored drifting value, or the effective baseline (the genetic
+    /// strength and a woman's offset, at least 1) until the first daily pass has stored one.
+    #[must_use]
+    pub fn shown_strength(&self, rules: &Genetics) -> i64 {
+        if self.life.strength_units > 0 {
+            self.life
+                .strength_units
+                .div_euclid(ck_economy::weight::STRENGTH_UNITS)
+        } else {
+            self.genetics.shown(rules, self.sex, STRENGTH)
+        }
+    }
+
     /// The shown value of any stat: height and weight as above, every other stat its genetic value and a woman's offset held to the
     /// attribute's bounds. Every consumer reads a shown body value through this route or the two above.
     #[must_use]
@@ -86,6 +101,7 @@ impl Character {
         match attribute {
             HEIGHT => self.shown_height(rules),
             WEIGHT => self.shown_weight(),
+            STRENGTH => self.shown_strength(rules),
             _ => self.genetics.shown(rules, self.sex, attribute),
         }
     }
@@ -105,19 +121,36 @@ pub fn height_offset(
     count: u32,
     sum_pm: u64,
     age: u32,
+    protein_upm: Option<i64>,
 ) -> Result<i64, Error> {
     if count == 0 {
         return Ok(0);
     }
     let age = i128::from(age.min(ADULT_AGE));
     let count = i128::from(count);
-    let denominator = 1000 * count;
+    // Over `1000 count` for the food term and a further million for the protein record, which the pop keeps in millionths of a
+    // permille (CK-459 §1.5).
+    let denominator = 1000 * count * 1_000_000;
     // per x (sum / count - reference / 1000), over `1000 count`, in unbounded integers: a coefficient the loader admits must reach
     // the cap whatever its size, and never fail on the way to it.
-    let adult = Signed::of(&[
+    let food = Signed::of(&[
         i128::from(rules.height_per_food_milli),
         i128::from(sum_pm) * 1000 - i128::from(rules.height_reference_milli) * count,
+        1_000_000,
     ]);
+    // The protein term: per x (record - reference), the record in millionths of a permille, over the same denominator.
+    let protein = protein_upm.map_or_else(
+        || Signed::of(&[0]),
+        |record| {
+            Signed::of(&[
+                i128::from(rules.height_per_protein_milli),
+                count,
+                i128::from(record) * 1000
+                    - i128::from(rules.height_protein_reference_milli) * 1_000_000,
+            ])
+        },
+    );
+    let adult = Signed::add(&[food, protein]);
     let low = Signed::of(&[i128::from(rules.height_low), denominator]);
     let high = Signed::of(&[i128::from(rules.height_high), denominator]);
     let adult = if adult.cmp(&high) == Ordering::Greater {
@@ -270,6 +303,7 @@ impl CharacterStore {
                 character.life.food_count,
                 character.life.food_sum,
                 age,
+                populations.protein_record_upm(&character.pop),
             )?;
         }
         let floor = ck_economy::weight::minimum_grams(
@@ -368,7 +402,8 @@ impl CharacterStore {
             .food_sum
             .checked_add(u64::from(necessities))
             .ok_or(Error::Arithmetic)?;
-        let offset = height_offset(&world.lifecycle.nutrition, count, total, age)?;
+        let protein = world.populations.protein_record_upm(&c.pop);
+        let offset = height_offset(&world.lifecycle.nutrition, count, total, age, protein)?;
         if let Some(c) = self.live.get_mut(&id) {
             c.life.food_count = count;
             c.life.food_sum = total;
@@ -413,7 +448,8 @@ impl CharacterStore {
             c.life.food_count = 1;
             c.life.food_sum = u64::from(necessities);
             c.life.food_age = 0;
-            match height_offset(&world.lifecycle.nutrition, 1, c.life.food_sum, 0) {
+            let protein = world.populations.protein_record_upm(&c.pop);
+            match height_offset(&world.lifecycle.nutrition, 1, c.life.food_sum, 0, protein) {
                 Ok(offset) => c.life.height_offset = offset,
                 Err(error) => keep(&mut first, error.into()),
             }
@@ -425,6 +461,10 @@ impl CharacterStore {
     ///
     /// # Errors
     /// Returns an arithmetic or character-cell error without inventing a meal.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The meal takes the rules, body rules and populations with its shared inputs"
+    )]
     pub fn run_daily_food_weights(
         &mut self,
         when: GameTime,
@@ -432,9 +472,80 @@ impl CharacterStore {
         nutrition: &NutritionRules,
         food: &ck_economy::food_energy::FoodEnergyRules,
         meals: &ck_economy::CellEnergyLedger,
+        body: &ck_economy::body::BodyRules,
+        populations: &impl Populations,
     ) -> Result<(), Error> {
-        use num_bigint::BigInt;
-        use num_rational::BigRational;
+        self.run_food_weights(
+            when,
+            genetics,
+            nutrition,
+            food,
+            meals,
+            body,
+            populations,
+            true,
+        )
+    }
+
+    /// Apply only the physical meal's weight change to its current diners.
+    /// # Errors
+    /// Returns an arithmetic or cell error.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The real supper uses the named population and nutrition rules."
+    )]
+    pub fn run_supper_weights(
+        &mut self,
+        when: GameTime,
+        genetics: &Genetics,
+        nutrition: &NutritionRules,
+        food: &ck_economy::food_energy::FoodEnergyRules,
+        meals: &ck_economy::CellEnergyLedger,
+        body: &ck_economy::body::BodyRules,
+        populations: &impl Populations,
+    ) -> Result<(), Error> {
+        self.run_food_weights(
+            when,
+            genetics,
+            nutrition,
+            food,
+            meals,
+            body,
+            populations,
+            false,
+        )
+    }
+
+    /// Once-daily strength drift from the preceding completed meal's protein.
+    /// # Errors
+    /// Returns an arithmetic error.
+    pub fn run_noon_strength(
+        &mut self,
+        genetics: &Genetics,
+        body: &ck_economy::body::BodyRules,
+        populations: &impl Populations,
+    ) -> Result<(), Error> {
+        for character in self.live.values_mut() {
+            food_strength(character, genetics, body, populations)?;
+        }
+        Ok(())
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The same meal arithmetic serves the explicit and scheduler paths."
+    )]
+    fn run_food_weights(
+        &mut self,
+        when: GameTime,
+        genetics: &Genetics,
+        nutrition: &NutritionRules,
+        food: &ck_economy::food_energy::FoodEnergyRules,
+        meals: &ck_economy::CellEnergyLedger,
+        body: &ck_economy::body::BodyRules,
+        populations: &impl Populations,
+        immediate_strength: bool,
+    ) -> Result<(), Error> {
         if !food.valid() {
             return Err(Error::Arithmetic);
         }
@@ -449,27 +560,25 @@ impl CharacterStore {
             let Some(meal) = cells.get(index).and_then(Option::as_ref) else {
                 continue;
             };
+            if immediate_strength {
+                food_strength(character, genetics, body, populations)?;
+            }
             let glutton = character.personality.vice[GLUTTONY_TEMPERANCE]
                 .saturating_neg()
                 .max(0);
             if glutton == 0 && meal.intake == meal.burn {
                 continue;
             }
-            let mut balance = &meal.intake - &meal.burn;
-            if glutton != 0 {
-                let factor = BigRational::new(
-                    BigInt::from(nutrition.weight_gluttony) * BigInt::from(glutton),
-                    BigInt::from(1_000_000_000_u64),
-                );
-                balance += &meal.intake * factor;
-            }
-            let divisor = food.weight_kcal_per_kg
-                [usize::from(balance >= BigRational::from_integer(0.into()))];
-            let grams = i64::try_from(
-                (balance * BigInt::from(1000) / BigInt::from(divisor))
-                    .round()
-                    .to_integer(),
-            )
+            // The balance in billionths of a kcal, with the extra the glutton eats on top of the meal.
+            let balance = (i128::from(meal.intake) - i128::from(meal.burn)) * 1_000_000_000
+                + i128::from(meal.intake)
+                    * i128::from(nutrition.weight_gluttony)
+                    * i128::from(glutton);
+            let divisor = food.weight_kcal_per_kg[usize::from(balance >= 0)];
+            let grams = i64::try_from(ck_economy::genetics::round_div(
+                balance * 1000,
+                i128::from(divisor) * 1_000_000_000,
+            ))
             .map_err(|_| Error::Arithmetic)?;
             let old = character.life.weight;
             let moved = old.checked_add(grams).ok_or(Error::Arithmetic)?;
@@ -487,4 +596,35 @@ impl CharacterStore {
         }
         Ok(())
     }
+}
+
+fn food_strength(
+    character: &mut Character,
+    genetics: &Genetics,
+    body: &ck_economy::body::BodyRules,
+    populations: &impl Populations,
+) -> Result<(), Error> {
+    // Shown strength drifts a point a year toward its target (CK-459 §2.5): a character has no economy job.
+    let base = character.base_weight(genetics);
+    if base > 0 {
+        let weight =
+            i64::try_from(i128::from(character.life.weight) * 1_000_000 / i128::from(base))
+                .map_err(|_| Error::Overflow)?;
+        let baseline = character.genetics.shown(genetics, character.sex, STRENGTH);
+        let target = ck_economy::body::character_strength_target_milli(
+            body,
+            baseline,
+            body.labouring_roles.contains(&character.life.role),
+            populations.protein_pm(&character.pop).unwrap_or(0),
+            weight,
+        );
+        let current = if character.life.strength_units > 0 {
+            character.life.strength_units
+        } else {
+            baseline.saturating_mul(ck_economy::weight::STRENGTH_UNITS)
+        };
+        character.life.strength_units =
+            ck_economy::body::strength_step_units(body, current, target);
+    }
+    Ok(())
 }

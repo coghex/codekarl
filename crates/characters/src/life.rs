@@ -110,6 +110,9 @@ pub struct LifeRecord {
     pub food_age: u32,
     /// The nutrition offset of the height, in thousandths of a centimetre: the adult offset fixed from the 18th birthday's sample on.
     pub height_offset: i64,
+    /// The shown strength in 365ths of a thousandth of a point (CK-459 §2.5): 0 until the first daily pass sets it to the
+    /// effective baseline, then drifting a point a year toward its target.
+    pub strength_units: i64,
     /// The shown weight, in thousandths of a kilogram: it starts at the base weight and moves a twelfth of the way to its target each
     /// month.
     pub weight: i64,
@@ -165,6 +168,7 @@ impl Canonical for LifeRecord {
         self.food_sum.encode(out)?;
         self.food_age.encode(out)?;
         self.height_offset.encode(out)?;
+        self.strength_units.encode(out)?;
         self.weight.encode(out)?;
         self.role.encode(out)?;
         self.slot_key.encode(out)?;
@@ -204,6 +208,7 @@ impl Canonical for LifeRecord {
             food_sum: u64::decode(r)?,
             food_age: u32::decode(r)?,
             height_offset: i64::decode(r)?,
+            strength_units: i64::decode(r)?,
             weight: i64::decode(r)?,
             role: String::decode(r)?,
             slot_key: String::decode(r)?,

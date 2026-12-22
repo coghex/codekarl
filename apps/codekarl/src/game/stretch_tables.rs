@@ -22,23 +22,22 @@ use std::{
 };
 
 use ck_map::ReachLine;
-use num_bigint::BigInt;
-use num_rational::BigRational;
+use ck_sim::exact_ratio::ExactRatio;
 
 use super::travel::{Routes, TripKind, TripLeg, WaterStep, centre, land_step_length};
 
 /// A point of the map in fixed-point cell units.
-pub(crate) type Point = (BigRational, BigRational);
+pub(crate) type Point = (ExactRatio, ExactRatio);
 
 /// Micrometres in a millimetre.
 const UM: i128 = 1000;
 
-fn zero() -> BigRational {
-    BigRational::from_integer(BigInt::from(0))
+fn zero() -> ExactRatio {
+    ExactRatio::ZERO
 }
 
 /// `along / length`, or 0 for a step of no length (the walk's own proportion).
-fn proportion(length: &BigRational, along: &BigRational) -> BigRational {
+fn proportion(length: &ExactRatio, along: &ExactRatio) -> ExactRatio {
     if *length == zero() {
         zero()
     } else {
@@ -47,7 +46,7 @@ fn proportion(length: &BigRational, along: &BigRational) -> BigRational {
 }
 
 /// A distance in millimetres as whole micrometres, when it is exactly that.
-pub(crate) fn to_um(distance_mm: &BigRational) -> Option<i128> {
+pub(crate) fn to_um(distance_mm: &ExactRatio) -> Option<i128> {
     let denom = i128::try_from(distance_mm.denom()).ok()?;
     if denom <= 0 || UM % denom != 0 {
         return None;
@@ -58,25 +57,22 @@ pub(crate) fn to_um(distance_mm: &BigRational) -> Option<i128> {
 }
 
 /// A whole number of micrometres as millimetres.
-pub(crate) fn from_um(micrometres: i128) -> BigRational {
-    BigRational::new(BigInt::from(micrometres), BigInt::from(UM))
+pub(crate) fn from_um(micrometres: i128) -> ExactRatio {
+    ExactRatio::from_signed(micrometres, UM)
 }
 
 /// A point of a straight step: `a + (b - a) * left / length`, exactly, as one fraction in each coordinate.
 fn along_step(a: (i128, i128), b: (i128, i128), left: i128, length: i128) -> Option<Point> {
     if length == 0 {
-        return Some((
-            BigRational::from_integer(BigInt::from(a.0)),
-            BigRational::from_integer(BigInt::from(a.1)),
-        ));
+        return Some((ExactRatio::from(a.0), ExactRatio::from(a.1)));
     }
     let numerator = |from: i128, to: i128| -> Option<i128> {
         from.checked_mul(length)?
             .checked_add((to - from).checked_mul(left)?)
     };
     Some((
-        BigRational::new(BigInt::from(numerator(a.0, b.0)?), BigInt::from(length)),
-        BigRational::new(BigInt::from(numerator(a.1, b.1)?), BigInt::from(length)),
+        ExactRatio::from_signed(numerator(a.0, b.0)?, length),
+        ExactRatio::from_signed(numerator(a.1, b.1)?, length),
     ))
 }
 
@@ -162,9 +158,9 @@ pub(crate) struct LandTable {
     /// The cell centres, in travel order.
     centres: Vec<Point>,
     /// The exact length of each step, in millimetres, up to the first step that has no legal length.
-    steps: Vec<BigRational>,
+    steps: Vec<ExactRatio>,
     /// The running sums of `steps`: `sums[k]` is the distance from the start to the end of step `k`.
-    sums: Vec<BigRational>,
+    sums: Vec<ExactRatio>,
     /// Whether a step with no legal length follows the ones in `steps` (a point beyond them cannot be placed).
     broken: bool,
     /// The same in whole micrometres and whole map units, when every length is a whole number of micrometres and every centre a whole
@@ -224,7 +220,7 @@ impl LandTable {
     }
 
     /// The point at `distance_mm` along the leg, which the walk of `Routes::position` gives.
-    pub(crate) fn position(&self, leg: &TripLeg, distance_mm: &BigRational) -> Option<Point> {
+    pub(crate) fn position(&self, leg: &TripLeg, distance_mm: &ExactRatio) -> Option<Point> {
         if *distance_mm < zero() {
             return None;
         }
@@ -283,7 +279,7 @@ impl LandTable {
     }
 
     /// The same point by the rational walk's own arithmetic over the table.
-    fn position_rational(&self, leg: &TripLeg, distance_mm: &BigRational) -> Option<Point> {
+    fn position_rational(&self, leg: &TripLeg, distance_mm: &ExactRatio) -> Option<Point> {
         let distance = distance_mm.min(&leg.length_mm).clone();
         if self.tidal {
             return Some(ck_sim::travel::interpolate(
@@ -330,7 +326,7 @@ impl LandTable {
 
     /// The distances along the leg where its path bends, which `Routes::breakpoints` gives for a land leg: empty if any step has no
     /// legal length.
-    pub(crate) fn breakpoints(&self) -> Vec<BigRational> {
+    pub(crate) fn breakpoints(&self) -> Vec<ExactRatio> {
         if self.broken {
             Vec::new()
         } else {
@@ -391,7 +387,7 @@ impl WaterTable {
         routes: &Routes,
         tables: &StretchTables,
         leg: &TripLeg,
-        distance_mm: &BigRational,
+        distance_mm: &ExactRatio,
     ) -> Option<Point> {
         if *distance_mm < zero() {
             return None;
@@ -420,10 +416,7 @@ impl WaterTable {
                 let point = tables
                     .reach_line(scenario, *reach)?
                     .position(u64::try_from(done / UM).ok()?)?;
-                Some((
-                    BigRational::from_integer(BigInt::from(point.x)),
-                    BigRational::from_integer(BigInt::from(point.y)),
-                ))
+                Some((ExactRatio::from(point.x), ExactRatio::from(point.y)))
             }
             _ => step.position(scenario, &proportion(&from_um(step_length), &from_um(left))),
         }

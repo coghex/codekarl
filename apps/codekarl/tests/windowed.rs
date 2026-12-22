@@ -1288,9 +1288,9 @@ fn map_selection_fixture(fixture: &Fixture) -> PathBuf {
     fixture.windowed(&config_text, map_selection_fixture::body())
 }
 
-/// The Places window on a real window over Ireland 768: an injected click on `places` opens the 94-place list, an injected wheel over it
-/// scrolls it (the UI logs the scroll) and leaves the map camera alone, and an injected click on a row opens the place window of
-/// the place under it.
+/// The Places window on a real window over the shipped map and places, without the economy: an injected click on `places` opens the
+/// list of 125 places, an injected wheel over it scrolls it (the UI logs the scroll) and leaves the map camera alone, and an injected
+/// click on a row opens the place window of the place under it.
 fn a_places_click_opens_the_list_a_wheel_scrolls_it_and_a_row_click_opens_the_place_window() {
     let fixture = Fixture::new();
     let config = places_list_fixture(&fixture);
@@ -1302,7 +1302,9 @@ fn a_places_click_opens_the_list_a_wheel_scrolls_it_and_a_row_click_opens_the_pl
 
 fn places_list_fixture(fixture: &Fixture) -> PathBuf {
     time_bar_witness::install_fixture_assets(&fixture.path(""), &fixture.path("assets"));
-    let config_text = places_list_witness::config_text("native-metal", &fixture.path("saves"));
+    let scenario = places_list_witness::scenario(&fixture.path("assets"));
+    let config_text =
+        places_list_witness::config_text("native-metal", &scenario, &fixture.path("saves"));
     fixture.windowed(&config_text, &places_list_witness::script())
 }
 
@@ -1317,9 +1319,9 @@ fn places_list_output_assertion_accepts_a_captured_run_offline() {
     assert!(places_list_witness::validate(&hidden_click).is_err());
 }
 
-/// The map modes on a real window over Ireland 768: the shipped UI's two mode buttons' handlers are pressed in turn (stockpile, yield,
-/// off, stockpile) a number of frames apart, each one reaching the host and the map lane and drawn by the real presenter off the real
-/// economy views, and the run closes normally.
+/// The map modes on a real window over the shipped map and places, without the economy: the shipped UI's two mode buttons' handlers are
+/// pressed in turn (stockpile, yield, off, stockpile) a number of frames apart, each one reaching the host and the map lane and drawn
+/// by the real presenter over the real map (no place is coloured), and the run closes normally.
 fn switching_the_map_modes_draws_each_and_the_run_closes_normally() {
     let fixture = Fixture::new();
     let config = map_modes_fixture(&fixture);
@@ -1331,7 +1333,9 @@ fn switching_the_map_modes_draws_each_and_the_run_closes_normally() {
 
 fn map_modes_fixture(fixture: &Fixture) -> PathBuf {
     time_bar_witness::install_fixture_assets(&fixture.path(""), &fixture.path("assets"));
-    let config_text = places_list_witness::config_text("native-metal", &fixture.path("saves"));
+    let scenario = places_list_witness::scenario(&fixture.path("assets"));
+    let config_text =
+        places_list_witness::config_text("native-metal", &scenario, &fixture.path("saves"));
     fixture.windowed(&config_text, &map_modes_witness::script())
 }
 
@@ -1347,11 +1351,22 @@ fn map_modes_output_assertion_accepts_a_captured_run_offline() {
     assert!(map_modes_witness::validate(&unfinished).is_err());
 }
 
+/// The two witnesses' scenario has no economy: working out its opening takes most of the window tests' time limit in the test build.
+fn assert_no_economy_opening(output: &str) {
+    for line in ["economy start:", "opening readiness"] {
+        assert!(
+            !output.contains(line),
+            "the start worked out an economy opening ({line:?})"
+        );
+    }
+}
+
 fn map_modes_fixture_starts_windowlessly_with_its_rooted_ui_library() {
     let fixture = Fixture::new();
     let config = map_modes_fixture(&fixture);
     let seen = run(&config, &["--headless"]);
     assert_eq!(seen.code, Some(0), "{}", seen.stdout);
+    assert_no_economy_opening(&seen.stdout);
 }
 
 fn places_list_fixture_starts_windowlessly_with_its_rooted_ui_library() {
@@ -1359,6 +1374,7 @@ fn places_list_fixture_starts_windowlessly_with_its_rooted_ui_library() {
     let config = places_list_fixture(&fixture);
     let seen = run(&config, &["--headless"]);
     assert_eq!(seen.code, Some(0), "{}", seen.stdout);
+    assert_no_economy_opening(&seen.stdout);
 }
 
 fn map_selection_fixture_starts_windowlessly_with_its_rooted_ui_library() {

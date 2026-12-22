@@ -178,6 +178,123 @@ fn the_geometry_of_a_list_is_literal_at_two_points_per_pixel() {
     assert_ne!(rig.key_at(150.0, 216.5).as_deref(), Some(area.as_str()));
 }
 
+/// The taste and progress bars (CK-463): the taste bar runs the whole track with its tick at a fraction of the width and fills from
+/// the tick to the value on whichever side it lies; the progress bar fills from the left, at least one pixel once it is above 0.
+#[test]
+fn a_taste_bar_fills_from_its_tick_and_a_progress_bar_from_the_left() {
+    let script = format!(
+        r##"{HEADER}
+local made = {{}}
+local real_create = render.create_quad
+render.create_quad = function(spec)
+  made[#made + 1] = {{x = spec.x, y = spec.y, w = spec.width, h = spec.height, tint = spec.tint}}
+  return real_create(spec)
+end
+local function fills()
+  local out = {{}}
+  for _, quad in ipairs(made) do
+    if quad.h == 3 * P and quad.tint == "#5fb35a" or quad.tint == "#f66155" or quad.tint == "#92ddea" then
+      out[#out + 1] = string.format("%g,%g,%s", quad.x, quad.w, quad.tint)
+    end
+  end
+  return table.concat(out, " ")
+end
+local function ticks()
+  local out = {{}}
+  for _, quad in ipairs(made) do
+    if quad.w == P and quad.h == 5 * P then out[#out + 1] = tostring(quad.x) end
+  end
+  return table.concat(out, ",")
+end
+w = windows.new{{title = "Bars", x = 100, y = 50, content_width = 200, content_height = 130}}
+local function bar(mode, value, colour)
+  return {{cells = {{{{text = "x", x = 1, align = "left"}}}}, bar = {{mode = mode, x = 10, width = 60, tick = 0.5, value = value, colour = colour}}}}
+end
+lst = lists.new{{window = w, x = 0, y = 0, width = 200, rows = 5, items = {{
+  bar("taste", 0.8, "#5fb35a"), bar("taste", 0.2, "#f66155"), bar("taste", 0.5, "#5fb35a"), bar("progress", 0.3, "#92ddea"),
+  bar("progress", 0.001, "#92ddea"), bar("progress", 0, "#92ddea"),
+}}}}
+note("fills=" .. fills())
+note("ticks=" .. ticks())
+for _, bad in ipairs({{{{"taste", nil}}, {{"taste", -0.1}}, {{"progress", nil}}, {{"progress", -1}}}}) do
+  local item = bar(bad[1], bad[2], "#92ddea")
+  note("refused=" .. tostring(not pcall(lists.new, {{window = w, x = 0, y = 0, width = 200, rows = 5, items = {{item}}}})))
+end
+local untick = bar("taste", 0.5, "#92ddea"); untick.bar.tick = 1.5
+note("tick_refused=" .. tostring(not pcall(lists.new, {{window = w, x = 0, y = 0, width = 200, rows = 5, items = {{untick}}}})))
+-- A value equal to the tick fills nothing, whatever pixel the fraction falls on: the shipped bounds put 1.0 at 3/7 of the track.
+made = {{}}
+local equal = lists.new{{window = w, x = 0, y = 0, width = 200, rows = 5, items = {{
+  {{cells = {{{{text = "x", x = 1, align = "left"}}}}, bar = {{mode = "taste", x = 10, width = 62, tick = 3 / 7, value = 3 / 7, colour = "#5fb35a"}}}}}}}}
+note("equal_fills=" .. fills())
+-- The rules allow a bound at 1.0, which puts the tick at either end of the track: both are drawn, the tick on the end pixel.
+made = {{}}
+local function at(tick, value) local item = bar("taste", value, "#5fb35a"); item.bar.tick = tick; return item end
+local ends = lists.new{{window = w, x = 0, y = 0, width = 200, rows = 5, items = {{at(1, 1), at(0, 1), at(1, 0), at(0, 0)}}}}
+note("end_fills=" .. fills())
+window.on_opened(function() end)
+"##
+    );
+    let rig = Rig::new(&script);
+    // Window x 100 plus content origin is not in the group's own coordinates: the quads are made in the rows group, at (20, ..) for a
+    // bar at x = 10 UI pixels (2 points a pixel). The tick of 0.5 over 60 pixels is at pixel 30: x = 20 + 60 = 80.
+    // A value of 0.8 is pixel 48, 18 past the tick: 36 points from 82. A value of 0.2 is pixel 12, 18 before it: 36 points from 44.
+    // Progress 0.3 is 18 pixels from 20; 0.001 is the one pixel minimum; 0 has no fill.
+    assert_eq!(
+        note_of(&rig, "fills").trim(),
+        "82,36,#5fb35a 44,36,#f66155 20,36,#92ddea 20,2,#92ddea"
+    );
+    assert_eq!(note_of(&rig, "ticks").trim_start_matches(','), "80,80,80");
+    assert_eq!(note_of(&rig, "equal_fills").trim(), "");
+    // Tick at the end with the fill at the end: nothing to fill; tick at the start, fill to the end: 59 pixels from 1; tick at the end,
+    // fill nothing: 59 pixels up to it; tick and fill at the start: nothing. The tick is drawn on the track at either end without an error.
+    assert_eq!(
+        note_of(&rig, "end_fills").trim(),
+        "22,118,#5fb35a 20,118,#5fb35a"
+    );
+    for name in ["refused", "tick_refused"] {
+        assert!(
+            notes(&rig)
+                .iter()
+                .any(|line| line.starts_with(&format!("{name}=true"))),
+            "{name}: {:?}",
+            notes(&rig)
+        );
+    }
+    assert_eq!(
+        notes(&rig)
+            .iter()
+            .filter(|line| line.as_str() == "refused=true")
+            .count(),
+        4
+    );
+}
+
+/// A row's `on_select` is told where in the row the release was, in UI pixels from its top-left (CK-463), for a row with several places
+/// to press.
+#[test]
+fn on_select_is_told_where_in_the_row_the_release_was() {
+    let script = format!(
+        r#"{HEADER}
+w = windows.new{{title = "Places", x = 100, y = 50, content_width = 100, content_height = 130}}
+lst = lists.new{{window = w, x = 0, y = 0, width = 100, rows = 5, items = names(5),
+  on_select = function(index, at_x, at_y) note(string.format("selected=%d %s %s", index, tostring(at_x), tostring(at_y))) end}}
+window.on_opened(function()
+  local key = lst.row_keys[2]
+  -- The window's content origin is at (106, 86) at two points a pixel; row 2 starts 26 points down.
+  dispatch({{ev("down", key, 130, 86 + 26 + 6), ev("up", key, 130, 86 + 26 + 6)}}, key)
+end)
+"#
+    );
+    let mut rig = Rig::new_fixture_body(&script);
+    rig.opened();
+    let noted = notes(&rig);
+    assert!(
+        noted.iter().any(|line| line == "selected=2 12.0 3.0"),
+        "the release at 24 points right and 6 points down of row 2 is at (12, 3) UI pixels: {noted:?}"
+    );
+}
+
 #[test]
 fn column_rows_align_right_cells_and_keep_string_rows_unchanged() {
     let script = format!(
@@ -2295,6 +2412,10 @@ fn the_judgment_accepts_a_good_run_and_refuses_each_way_a_run_can_be_wrong() {
             captured(16, "A", "A").replace("people: 1280", "people: many"),
             "the people line has no count",
         ),
+        (
+            captured(16, "A", "A").replace("95 items 12 rows", "12 items 12 rows"),
+            "a list no longer than its visible rows cannot scroll",
+        ),
     ] {
         assert!(places_list::validate(&wrong).is_err(), "{why}");
     }
@@ -2730,12 +2851,166 @@ callbacks.time({{day=1, month=1, year=768, hour=0, paused=false, speed=1}})
     }
 }
 
+fn hotspot_z_order_script() -> String {
+    format!(
+        r##"{HEADER}
+local theme = require("lib.theme")
+local tints = {{}}
+local real_set_tint = render.set_tint
+render.set_tint = function(quad, tint)
+  tints[quad] = tint
+  return real_set_tint(quad, tint)
+end
+local clicked, selected_count, frame_n = 0, 0, 0
+local function make_item(label, tag)
+  return {{
+    cells = {{{{text = label, x = 1, align = "left"}}}},
+    tooltip = function() return {{title = label}} end,
+    hotspots = {{{{
+      x = 80,
+      icon = "graph",
+      id = "place:people",
+      tooltip = "graph " .. tag,
+      on_click = function()
+        clicked = clicked + 1
+        note("clicked=" .. clicked .. ":" .. tag)
+      end,
+    }}}},
+  }}
+end
+w = windows.new{{title = "Places", x = 100, y = 50, content_width = 200, content_height = 130}}
+lst = lists.new{{
+  window = w,
+  x = 0,
+  y = 0,
+  width = 200,
+  rows = 5,
+  tooltips = true,
+  selectable = true,
+  on_select = function(index)
+    selected_count = selected_count + 1
+    note("selected=" .. selected_count .. ":" .. index)
+  end,
+  items = {{make_item("412 people", "initial"), "plain"}},
+}}
+window.on_opened(function()
+  note("row_key=" .. lst.row_keys[1])
+  note("spot_key=" .. lst.lines[1].hot[1].key)
+end)
+frame.on_update(function(f)
+  frame_n = frame_n + 1
+  pointer.dispatch(f.pointer)
+  if frame_n == 2 then
+    -- Refresh with a brand-new hotspots table and 12 items so the scrollbar appears and `refresh_bar` updates row hit rects.
+    local refreshed = {{make_item("413 people", "refreshed")}}
+    for i = 2, 12 do refreshed[i] = "Item " .. i end
+    lst:set_items(refreshed)
+    note("spot_key_after=" .. lst.lines[1].hot[1].key)
+  elseif frame_n == 5 then
+    -- Scroll row 1 completely out of view and back in, then change a palette base so `theme.refresh()` actually notifies watchers.
+    lst:set_pos(200)
+    lst:set_pos(0)
+    local before_hot = lst.colours.hot
+    local target = theme.bases().general == "#cc6622" and "#2266cc" or "#cc6622"
+    settings.colours = function() return {{general = target}} end
+    theme.refresh()
+    local spot = lst.lines[1].hot[1]
+    assert(lst.colours.hot ~= before_hot, "theme.refresh must change kind hot colour")
+    assert(tints[spot.square] == lst.colours.hot, "retheme must tint hotspot square to new hot colour")
+    note("spot_key_recreated=" .. spot.key)
+  end
+end)
+"##
+    )
+}
+
+/// Row hotspots sit above their row's full-width hit region in the published scene (`GroupHits` Z-order) both on initial render and
+/// across live `set_items` refreshes, including when a scrollbar appears and `refresh_bar` updates row hit rects.
+#[test]
+fn list_row_hotspots_sit_above_row_hits_on_initial_render_and_after_refresh() {
+    let mut rig = Rig::new_fixture_body(&hotspot_z_order_script());
+    rig.opened();
+    let row_key = note_of(&rig, "row_key");
+    let spot_key = note_of(&rig, "spot_key");
+    // Content origin is (106, 86). Row 1 is y = 86..112. Hotspot x = 80 UI px -> local (78..91)*2 = 156..182 -> screen 262..288.
+    assert_eq!(
+        rig.key_at(270.0, 96.0).as_deref(),
+        Some(spot_key.as_str()),
+        "hotspot must beat row hit on initial render"
+    );
+    assert_eq!(
+        rig.key_at(120.0, 96.0).as_deref(),
+        Some(row_key.as_str()),
+        "non-hotspot area of the row still hits the row"
+    );
+    // Frame 1: real click on the hotspot opens the graph without selecting the row.
+    rig.feed(&[
+        PointerEvent::Down(points(270.0, 96.0)),
+        PointerEvent::Up(points(270.0, 96.0)),
+    ]);
+    rig.deliver_fixture_frame();
+    assert_eq!(note_of(&rig, "clicked"), "1:initial");
+    assert!(!notes(&rig).iter().any(|line| line.starts_with("selected=")));
+
+    // Frame 2: press down on the hotspot, then `set_items` refreshes rows + adds a scrollbar while held.
+    rig.feed(&[PointerEvent::Down(points(270.0, 96.0))]);
+    rig.deliver_fixture_frame();
+    assert_eq!(
+        note_of(&rig, "spot_key_after"),
+        spot_key,
+        "set_items must keep the hotspot key in place"
+    );
+    assert_eq!(
+        rig.key_at(270.0, 96.0).as_deref(),
+        Some(spot_key.as_str()),
+        "hotspot must still beat row hit after set_items and scrollbar resize"
+    );
+
+    // Frame 3: release completes the click using the refreshed callback, still without selecting the row.
+    rig.feed(&[PointerEvent::Up(points(270.0, 96.0))]);
+    rig.deliver_fixture_frame();
+    assert_eq!(note_of(&rig, "clicked"), "2:refreshed");
+    assert!(!notes(&rig).iter().any(|line| line.starts_with("selected=")));
+
+    // Frame 4: clicking outside the hotspot on row 1 still selects the row.
+    rig.feed(&[
+        PointerEvent::Down(points(120.0, 96.0)),
+        PointerEvent::Up(points(120.0, 96.0)),
+    ]);
+    rig.deliver_fixture_frame();
+    assert_eq!(note_of(&rig, "selected"), "1:1");
+    assert_eq!(note_of(&rig, "clicked"), "2:refreshed");
+
+    // Frame 5: scroll out and back + theme refresh recreate row 1 with hotspot still on top.
+    rig.deliver_fixture_frame();
+    let recreated_key = note_of(&rig, "spot_key_recreated");
+    assert_ne!(recreated_key, spot_key);
+    assert_eq!(
+        rig.key_at(270.0, 96.0).as_deref(),
+        Some(recreated_key.as_str()),
+        "hotspot must beat row hit after scrolling out/back and retheming"
+    );
+    rig.feed(&[
+        PointerEvent::Down(points(270.0, 96.0)),
+        PointerEvent::Up(points(270.0, 96.0)),
+    ]);
+    rig.deliver_fixture_frame();
+    assert_eq!(note_of(&rig, "clicked"), "3:refreshed");
+    assert_eq!(note_of(&rig, "selected"), "1:1");
+}
+
 /// The witness's configuration is one the application accepts, for either backend (the window targets write it to their scratch
-/// directory and start the shipped binary on it).
+/// directory and start the shipped binary on it), and its scenario has the shipped places and no economy to open.
 #[test]
 fn the_witness_configuration_loads_for_each_backend() {
+    let scratch = crate::testing::Dir::new();
+    let assets = scratch.0.join("assets");
+    let scenario = places_list::scenario(&assets);
+    let loaded = ck_map::load_scenario(&scenario).expect("the witness scenario loads");
+    assert_eq!(loaded.locations.len(), 125, "every shipped place");
+    assert!(!assets.join("game/economy.toml").exists());
     for backend in ["native-metal", "glfw-vulkan"] {
-        let text = places_list::config_text(backend, std::path::Path::new("/tmp/codekarl-saves"));
+        let text = places_list::config_text(backend, &scenario, &scratch.0.join("saves"));
         let _ = crate::config::load_text_for_test(&text);
     }
 }

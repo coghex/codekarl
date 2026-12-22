@@ -1,0 +1,147 @@
+//! CK-624 active noon contracts across the outer joint and non-joint transactions.
+use super::*;
+use crate::contracts::{
+    Contract, Credit, Direction, OrderedBundle, Period, Resource, Schedule, TermCarry, TermItem,
+};
+
+fn active_fixture() -> (Fixture, usize, u64) {
+    let mut f = Fixture::new();
+    f.date.day = 1;
+    for kind in &mut f.rules.contract_kinds {
+        kind.seeking_rule = "never".into();
+    }
+    let oats = crate::fixtures::good(&f.rules, "oats");
+    let payer = f.state.places[0].pops[0].id;
+    let receiver = f.state.places[1].pops[0].id;
+    f.state.places[0].pops[0].stock[oats] = 1000;
+    f.state.places[1].pops[0].stock[oats] = 0;
+    for id in [payer, receiver] {
+        f.state
+            .contracts
+            .credit
+            .insert(id, Credit::new(500).unwrap());
+    }
+    let start = Date {
+        month: 10,
+        day: 1,
+        ..f.date
+    };
+    let schedule = Schedule::new(start, Period::Monthly, Some(12)).unwrap();
+    let number = f
+        .state
+        .contracts
+        .insert(Contract {
+            kind: "loan".into(),
+            parties: [payer, receiver],
+            start: ck_sim::GameTime::from_date(start).unwrap().hours(),
+            number: 0,
+            schedule,
+            directions: vec![Direction {
+                given_value: 0,
+                payer: 0,
+                initial: OrderedBundle::default(),
+                final_payment: OrderedBundle::default(),
+                principal: OrderedBundle::default(),
+                rate_pm: 1000,
+                term: BTreeMap::from([(
+                    Resource::Good(u32::try_from(oats).unwrap()),
+                    TermItem {
+                        base_millionths: 5_000_000,
+                        arrears: 0,
+                        carry: TermCarry::default(),
+                    },
+                )])
+                .into(),
+                term_due_once: false,
+            }],
+        })
+        .unwrap();
+    (f, oats, number)
+}
+
+fn assert_contract_payment(
+    state: &EconomyState,
+    ledger: &crate::ProductionLedger,
+    oats: usize,
+    number: u64,
+) {
+    let contract = &state.contracts.records[&number];
+    assert_eq!(contract.schedule.periods_paid(), 1);
+    let payer = ledger.places[0]
+        .daily
+        .as_ref()
+        .unwrap()
+        .segments
+        .iter()
+        .find(|s| s.phase == crate::daily_ledger::Phase::Contracts)
+        .unwrap();
+    let receiver = ledger.places[1]
+        .daily
+        .as_ref()
+        .unwrap()
+        .segments
+        .iter()
+        .find(|s| s.phase == crate::daily_ledger::Phase::Contracts)
+        .unwrap();
+    assert_eq!(payer.left["contract payments"][oats], 5);
+    assert_eq!(receiver.entered["contract receipts"][oats], 5);
+    assert!(payer.reconciles() && receiver.reconciles());
+}
+
+#[test]
+fn ck624_joint_daily_active_contract_late_error_retry_and_thread_parity() {
+    let (f, oats, number) = active_fixture();
+    let [one, eight] = both_threads(|| {
+        let mut state = f.state.clone();
+        let before = format!("{state:?}");
+        let mut seas = f.neighbours.clone();
+        seas.remove(&state.places[2].id);
+        let error = missing_data(
+            "disease.snapshot".into(),
+            "inconsistent census, disease state, or exposure",
+        );
+        assert_eq!(f.daily(&mut state, &seas).unwrap_err(), error);
+        assert_eq!(format!("{state:?}"), before);
+        let mut clean = f.state.clone();
+        let control = f.daily(&mut clean, &f.neighbours).unwrap();
+        let actual = f.daily(&mut state, &f.neighbours).unwrap();
+        assert_eq!(actual, control);
+        assert_eq!(format!("{state:?}"), format!("{clean:?}"));
+        assert_contract_payment(&state, &actual, oats, number);
+        (
+            digest(&format!("{state:?}")),
+            digest(&format!("{actual:?}")),
+        )
+    });
+    assert_eq!(one, eight);
+    assert_eq!(one, (5_748_149_379_114_470_448, 10_130_068_185_266_083_372));
+}
+
+#[test]
+fn ck624_non_joint_daily_active_contract_matches_accepted() {
+    let (f, oats, number) = active_fixture();
+    let mut state = f.state.clone();
+    let empty = BTreeMap::new();
+    let actual = crate::run_daily_economy_with_climate(
+        &f.rules,
+        &mut state,
+        f.date,
+        &empty,
+        &f.shelter,
+        &f.neighbours,
+        &BTreeMap::new(),
+        &f.land,
+        &f.neighbours,
+        &f.shelter,
+        &BTreeMap::new(),
+    )
+    .unwrap();
+    assert_contract_payment(&state, &actual, oats, number);
+    assert_eq!(
+        (
+            digest(&format!("{state:?}")),
+            digest(&format!("{actual:?}"))
+        ),
+        (7_087_544_308_682_948_556, 10_130_068_185_266_083_372)
+    );
+}

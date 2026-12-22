@@ -1,0 +1,597 @@
+//! Monthly method values, crew factors, inputs and upkeep reserves.
+
+use super::joint_projection::MonthOutputRows;
+use super::{
+    BTreeMap, Big, BuildingState, BuildingType, DataError, ExactRatio, Fraction, LevelRecord,
+    Method, PlaceState, PopState, Rules, SignedFraction, add_weight_byproducts, amount,
+    as_rational, building_job_pools, crew_production_staffing, herd_supplies, look_month_output,
+    method_suitability_pm, missing_data, paid_share, scale_fraction,
+};
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "A standing level is valued against its place and month"
+)]
+pub(super) fn monthly_level_value(
+    rules: &Rules,
+    def: &BuildingType,
+    prices: &[u64],
+    method: &Method,
+    ground: Option<&str>,
+    month: u8,
+    quality: u16,
+    waters: &crate::PlaceWaters,
+    crew: Option<&CrewFactors>,
+) -> Result<Fraction, DataError> {
+    let units = method_units(
+        rules,
+        def,
+        method,
+        ground,
+        quality,
+        waters,
+        Span::Month(month),
+    )?;
+    let mut sum = Fraction::integer(0);
+    for (index, quantity) in units.iter().enumerate() {
+        if quantity.numerator == Big::default() {
+            continue;
+        }
+        let price = *prices
+            .get(index)
+            .ok_or_else(|| missing_data("wages.prices".into(), "missing price"))?;
+        let mut value = quantity.mul(&Fraction::integer(u128::from(price)));
+        // Each good is made by its own job, at that crew's factor (CK-459 §2.4).
+        if let (Some(crew), Some(good)) = (crew, rules.goods.get(index)) {
+            value = value.mul(&crew.good_factor(method, &good.id));
+        }
+        sum = sum.add(&value);
+    }
+    Ok(sum)
+}
+
+/// The output factor of each job's standing crew over a full pool (CK-459 §2.4): its present workers at their own cells'
+/// factor and every open place at one (an estimated hire), as the offers and the pause decision value a level at full staffing.
+pub(super) struct CrewFactors {
+    by_job: BTreeMap<String, ExactRatio>,
+}
+
+impl CrewFactors {
+    pub(super) fn of(
+        rules: &Rules,
+        pops: &[PopState],
+        building: &BuildingState,
+        def: &BuildingType,
+    ) -> Result<Self, DataError> {
+        let pools = building_job_pools(def, &crate::working_method_levels(building)?)?;
+        let staffed = crew_production_staffing(rules, pops, building, &pools, true)?;
+        let by_job = pools
+            .iter()
+            .zip(staffed)
+            .filter(|(pool, _)| !pool.job.manager && pool.places > 0)
+            .map(|(pool, staffed)| (pool.job.id.clone(), staffed / ExactRatio::from(pool.places)))
+            .collect();
+        Ok(Self { by_job })
+    }
+
+    /// The factor of the job that makes `good` on `method`; where no one job does, the places-weighted mean of its jobs'.
+    pub(super) fn good_factor(&self, method: &Method, good: &str) -> Fraction {
+        let one = || Fraction::integer(1);
+        if let Some(job) = method.made_by.get(good) {
+            return self.by_job.get(job).map_or_else(one, scale_fraction);
+        }
+        let mut sum = Fraction::integer(0);
+        let mut places = 0_u128;
+        for job in &method.jobs {
+            let weight = u128::from(job.places);
+            if let Some(factor) = self.by_job.get(&job.id) {
+                sum = sum.add(&scale_fraction(factor).mul(&Fraction::integer(weight)));
+                places += weight;
+            }
+        }
+        if places == 0 {
+            one()
+        } else {
+            sum.mul(&Fraction::ratio(1, places))
+        }
+    }
+}
+
+/// The span a method's units are projected over.
+#[derive(Clone, Copy)]
+pub(super) enum Span {
+    /// A mature year.
+    Year,
+    /// One month, the numbered one: a growing method's twelfth of its year, any other method's season share.
+    Month(u8),
+}
+
+/// The units of each good one standing level makes over a span at full staffing and maturity: its annual output on its ground and its
+/// fixed by-products (CK-495: brushwood, which no ground, fertility or water changes and which keeps its season on a growing method),
+/// and the goods made of the weight of its grain (straw). A good no job of the method makes counts for nothing.
+pub(super) fn method_units(
+    rules: &Rules,
+    def: &BuildingType,
+    method: &Method,
+    ground: Option<&str>,
+    quality: u16,
+    waters: &crate::PlaceWaters,
+    span: Span,
+) -> Result<Vec<Fraction>, DataError> {
+    let mut units = vec![Fraction::integer(0); rules.goods.len()];
+    let entries = method
+        .annual_output
+        .iter()
+        .map(|(good, annual)| (good, annual, false))
+        .chain(
+            method
+                .byproducts
+                .iter()
+                .map(|(good, annual)| (good, annual, true)),
+        );
+    for (good, annual, fixed) in entries {
+        if herd_supplies(rules, def, good) {
+            continue;
+        }
+        let has_maker = method.jobs.iter().any(|job| {
+            job.places > 0
+                && method
+                    .made_by
+                    .get(good)
+                    .map_or(!job.manager, |id| *id == job.id)
+        });
+        if !has_maker {
+            continue;
+        }
+        let idx = rules
+            .goods
+            .iter()
+            .position(|item| item.id == *good)
+            .ok_or_else(|| missing_data(format!("goods.{good}"), "missing good"))?;
+        let (suitability, q, reference) = if fixed {
+            (1000, 1, 1)
+        } else if method.resource == "usable_land" {
+            (
+                method_suitability_pm(rules, def, method, good, ground),
+                quality,
+                rules.fertility_reference_pm,
+            )
+        } else {
+            (
+                method_suitability_pm(rules, def, method, good, ground),
+                1,
+                1,
+            )
+        };
+        if reference == 0 {
+            return Err(missing_data(
+                "fertility_reference_pm".into(),
+                "zero denominator",
+            ));
+        }
+        let (season, divisor) = match span {
+            Span::Year => (1_u128, 1_u128),
+            Span::Month(_) if method.grows && !fixed => (1, 12),
+            Span::Month(month) => {
+                let key = crate::production_season(method, good);
+                let season = rules
+                    .seasons
+                    .get(key)
+                    .ok_or_else(|| missing_data(format!("seasons.{key}"), "missing season"))?;
+                (u128::from(season[usize::from(month - 1)]), 1000)
+            }
+        };
+        let (annual_numerator, annual_denominator) = if fixed {
+            (u128::from(*annual), 1)
+        } else {
+            crate::water::annual_mean(&method.id, good, *annual, waters)
+        };
+        units[idx] = units[idx].add(&amount(
+            &[
+                annual_numerator,
+                u128::from(suitability),
+                u128::from(q),
+                season,
+            ],
+            &[1000, u128::from(reference), divisor, annual_denominator],
+        ));
+    }
+    add_weight_byproducts(rules, method, &mut units)?;
+    Ok(units)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Business projections use the same normal output valuation as wage offers."
+)]
+pub(crate) fn normal_forecast_value(
+    rules: &Rules,
+    def: &BuildingType,
+    prices: &[u64],
+    method: &Method,
+    ground: Option<&str>,
+    month: u8,
+    quality: u16,
+    waters: &crate::PlaceWaters,
+) -> Result<ExactRatio, DataError> {
+    Ok(as_rational(&monthly_level_value(
+        rules, def, prices, method, ground, month, quality, waters, None,
+    )?))
+}
+
+/// Signed full-staffing herd growth value of one standing record per month.
+pub(super) fn monthly_herding_value(
+    rules: &Rules,
+    def: &BuildingType,
+    prices: &[u64],
+    method: &Method,
+    ground: Option<&str>,
+) -> Result<SignedFraction, DataError> {
+    let Some(name) = &method.herding else {
+        return Ok(SignedFraction::difference(
+            &Fraction::integer(0),
+            &Fraction::integer(0),
+        ));
+    };
+    let species = rules
+        .herd_species
+        .iter()
+        .find(|species| species.animal == *name)
+        .ok_or_else(|| missing_data("herds.value".into(), "unknown species"))?;
+    let room = def
+        .herds
+        .get(name)
+        .ok_or_else(|| missing_data("herds.value".into(), "species not kept"))?
+        .maximum;
+    let grazing = ground
+        .and_then(|terrain| rules.grazing.get(terrain))
+        .and_then(|values| values.get(name))
+        .copied()
+        .unwrap_or(0);
+    let good = rules
+        .goods
+        .iter()
+        .position(|good| good.id == *name)
+        .ok_or_else(|| missing_data("herds.value".into(), "animal price missing"))?;
+    let price = *prices
+        .get(good)
+        .ok_or_else(|| missing_data("herds.value".into(), "animal price missing"))?;
+    let magnitude = amount(
+        &[
+            u128::from(room),
+            u128::from(grazing),
+            7,
+            u128::from(species.births_pm_year.abs_diff(species.deaths_pm_year)),
+            u128::from(price),
+        ],
+        &[1000, 10, 1000, 12],
+    );
+    Ok(SignedFraction {
+        negative: species.births_pm_year < species.deaths_pm_year
+            && magnitude.numerator != Big::default(),
+        magnitude,
+    })
+}
+
+pub(super) fn needed_raw_goods(
+    rules: &Rules,
+    definition: &BuildingType,
+    source: &BuildingState,
+) -> Vec<bool> {
+    let needed = |good: &crate::Good| {
+        source
+            .level_records
+            .iter()
+            .filter_map(|record| definition.methods.get(record.method as usize))
+            .flat_map(|method| &method.recipes)
+            .any(|recipe| {
+                let inputs = std::iter::once(&recipe.input)
+                    .chain(recipe.extra_inputs.iter().map(|item| &item.input));
+                inputs.into_iter().any(|input| match input {
+                    crate::RecipeInput::Good(id) => id == &good.id,
+                    crate::RecipeInput::Class(id) => good.category_supplied(id, 1) > 0,
+                    _ => false,
+                })
+            })
+    };
+    rules.goods.iter().map(needed).collect()
+}
+
+fn receive_primed_raw(
+    rules: &Rules,
+    source: &mut BuildingState,
+    needed: &[bool],
+    raw: &[Fraction],
+) -> Result<(), DataError> {
+    for (index, amount) in raw.iter().enumerate() {
+        if !needed[index] {
+            continue;
+        }
+        let units = amount
+            .numerator
+            .divmod(&amount.denominator)
+            .0
+            .to_u128()
+            .and_then(|n| u64::try_from(n).ok())
+            .ok_or_else(|| missing_data("recipe.forecast".into(), "raw output overflow"))?;
+        if units == 0 {
+            continue;
+        }
+        if source.storehouse_accounts.is_some() {
+            crate::receive_storehouse(rules, source, None, index, units)?;
+        } else {
+            crate::receive_building(rules, source, index, units)?;
+        }
+    }
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Priming uses the same frozen monthly output inputs and table as the look."
+)]
+pub(super) fn prime_forecast_raw_cached(
+    rules: &Rules,
+    place: &PlaceState,
+    definition: &BuildingType,
+    source: &mut BuildingState,
+    month: u8,
+    quality: u16,
+    pools: &[crate::JobPool],
+    staffed: &[ExactRatio],
+    manager: u64,
+    prices: &[u64],
+    needed: &[bool],
+    rows: &mut MonthOutputRows,
+) -> Result<(), DataError> {
+    if !needed.iter().any(|value| *value) {
+        return Ok(());
+    }
+    let mut raw = vec![Fraction::integer(0); rules.goods.len()];
+    // Every active record is evaluated in order, including outputs that no
+    // recipe needs. All output checks still precede the first receipt.
+    for record in source.level_records.iter().filter(|record| !record.paused) {
+        let count = record.paydays.saturating_add(1).min(13);
+        let index = rows.get_or_compute(record, count, prices, || {
+            look_month_output(
+                rules, place, definition, record, pools, staffed, manager, month, quality, count,
+            )
+        })?;
+        for (good, amount) in &rows.row(index).sparse {
+            raw[*good] = raw[*good].add(amount);
+        }
+    }
+    receive_primed_raw(rules, source, needed, &raw)
+}
+
+// Make this month's own raw goods available to a forecast recipe, without
+// adding them to the real building. They are still valued by their producing
+// levels separately; opening them remains a cost to the consuming recipe.
+///
+/// `staffing` gives the look's own pools and production staffing: the raw output primed is then that crew's, from the levels
+/// that are active in the projection (CK-459 §2.4, CK-519 §9). The monthly wage and pause projection passes `None` and primes
+/// from a full pool with every level standing.
+pub(super) fn prime_forecast_raw(
+    rules: &Rules,
+    place: &PlaceState,
+    definition: &BuildingType,
+    source: &mut BuildingState,
+    month: u8,
+    quality: u16,
+    staffing: Option<(&[crate::JobPool], &[ExactRatio], u64)>,
+) -> Result<(), DataError> {
+    let needed = needed_raw_goods(rules, definition, source);
+    if !needed.iter().any(|value| *value) {
+        return Ok(());
+    }
+    let mut projected = source.clone();
+    // The look passes its own side's nominal manager factor with its crew (a vacant prior costs the building's penalty); the
+    // monthly full-pool projection assumes a full manager.
+    let (pools, staffed, manager) = if let Some((pools, staffed, manager)) = staffing {
+        (pools.to_vec(), staffed.to_vec(), manager)
+    } else {
+        for record in &mut projected.level_records {
+            record.paused = false;
+        }
+        let pools = building_job_pools(definition, &projected.method_levels)?;
+        let staffed = crew_production_staffing(rules, &place.pops, &projected, &pools, true)?;
+        (pools, staffed, 1000)
+    };
+    let mut raw = vec![Fraction::integer(0); rules.goods.len()];
+    for record in projected
+        .level_records
+        .iter()
+        .filter(|record| staffing.is_none() || !record.paused)
+    {
+        let count = record.paydays.saturating_add(1).min(13);
+        let output = look_month_output(
+            rules, place, definition, record, &pools, &staffed, manager, month, quality, count,
+        )?;
+        for (sum, amount) in raw.iter_mut().zip(output) {
+            *sum = sum.add(&amount);
+        }
+    }
+    receive_primed_raw(rules, source, &needed, &raw)
+}
+
+pub(super) fn monthly_forecast_values(
+    rules: &Rules,
+    place: &PlaceState,
+    building_index: usize,
+    def: &BuildingType,
+    month: u8,
+    month_days: u64,
+    quality: u16,
+) -> Result<Vec<ExactRatio>, DataError> {
+    let reserves = crate::no_building_fuel_reserves(rules, place, &place.prices_milli);
+    monthly_forecast_values_with_reserve(
+        rules,
+        place,
+        building_index,
+        def,
+        month,
+        month_days,
+        quality,
+        &reserves[building_index],
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The forecast shares one recipe and upkeep allocation."
+)]
+pub(super) fn monthly_forecast_values_with_reserve(
+    rules: &Rules,
+    place: &PlaceState,
+    building_index: usize,
+    def: &BuildingType,
+    month: u8,
+    month_days: u64,
+    quality: u16,
+    reserved: &[u64],
+) -> Result<Vec<ExactRatio>, DataError> {
+    use ExactRatio;
+    use num_bigint::BigInt;
+    let prices = &place.prices_milli;
+    let mut source = place.buildings[building_index].clone();
+    crate::upkeep::protect_forecast_reserves(rules, &mut source, reserved)?;
+    prime_forecast_raw(rules, place, def, &mut source, month, quality, None)?;
+    // The incumbent crew produces at its own cells' factor and an open place at one (CK-459 §2.4); upkeep keeps nominal days.
+    let production = crew_production_staffing(
+        rules,
+        &place.pops,
+        &source,
+        &building_job_pools(def, &source.method_levels)?,
+        true,
+    )?;
+    let mut projection = crate::recipe::monthly_recipe_projection(
+        rules,
+        def,
+        &source,
+        month,
+        month_days,
+        prices,
+        Some(&production),
+    )?;
+    let year = place.supply_year;
+    let year_days = if ck_sim::days_in_month(year, 2)
+        .map_err(|error| missing_data("upkeep.forecast".into(), &error.to_string()))?
+        == 29
+    {
+        366
+    } else {
+        365
+    };
+    let mut needs = crate::upkeep::schedule_levels_exact(
+        def,
+        &mut projection.projected,
+        &projection.pools,
+        &projection.staffed,
+        crate::upkeep::Period {
+            day_scale: 1,
+            month_days,
+            year_days,
+            closes_year: month == 12,
+        },
+    )?;
+    needs.extend(crate::upkeep::container_needs(
+        def,
+        &projection.projected,
+        &projection.nominal,
+    )?);
+    // The shortage operates on the same strength-adjusted per-good gross the raw output is valued at (CK-459 §2.4); worker and
+    // crew needs stay on the nominal days.
+    let crew = CrewFactors::of(rules, &place.pops, &place.buildings[building_index], def)?;
+    let mut gross_by_level = Vec::with_capacity(projection.projected.level_records.len());
+    for (index, record) in projection.projected.level_records.iter().enumerate() {
+        let method = def
+            .methods
+            .get(record.method as usize)
+            .ok_or_else(|| missing_data("upkeep.forecast".into(), "unknown method"))?;
+        let mut gross = as_rational(&monthly_level_value(
+            rules,
+            def,
+            prices,
+            method,
+            record.ground.as_deref(),
+            month,
+            quality,
+            &place.waters,
+            Some(&crew),
+        )?);
+        for (id, amount) in &projection.nominal[index] {
+            let good = rules
+                .goods
+                .iter()
+                .position(|good| good.id == *id)
+                .ok_or_else(|| missing_data("upkeep.forecast".into(), "unknown output"))?;
+            gross += amount * BigInt::from(prices[good]);
+        }
+        gross_by_level.push(gross);
+    }
+    let forecast = crate::upkeep::forecast_month_upkeep(
+        rules,
+        prices,
+        &mut projection.projected,
+        &needs,
+        &gross_by_level,
+    )?;
+    for (index, gross) in gross_by_level.iter().enumerate() {
+        projection.values[index] -= gross * (ExactRatio::ONE - &forecast.factors[index]);
+        projection.values[index] -= &forecast.costs[index];
+    }
+    Ok(projection.values)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The decision uses one frozen building, ownership and price snapshot."
+)]
+pub(super) fn monthly_level_profit(
+    rules: &Rules,
+    pops: &[PopState],
+    prices: &[u64],
+    building: &BuildingState,
+    def: &BuildingType,
+    record: &LevelRecord,
+    owners: &[u64],
+    month: u8,
+    quality: u16,
+    waters: &crate::PlaceWaters,
+) -> Result<SignedFraction, DataError> {
+    let method = def
+        .methods
+        .get(record.method as usize)
+        .ok_or_else(|| missing_data("pause.method".into(), "unknown method"))?;
+    // The standing crew produces at its own cells' factor, an open place at one (CK-459 §2.4).
+    let crew = CrewFactors::of(rules, pops, building, def)?;
+    let mut value = monthly_level_value(
+        rules,
+        def,
+        prices,
+        method,
+        record.ground.as_deref(),
+        month,
+        quality,
+        waters,
+        Some(&crew),
+    )?;
+    let herd = monthly_herding_value(rules, def, prices, method, record.ground.as_deref())?;
+    let mut wages = Fraction::integer(0);
+    if herd.negative {
+        wages = wages.add(&herd.magnitude);
+    } else {
+        value = value.add(&herd.magnitude);
+    }
+    for job in &method.jobs {
+        let offer = building
+            .wage_offers
+            .get(&job.id)
+            .copied()
+            .ok_or_else(|| missing_data("pause.offer".into(), "missing committed offer"))?;
+        let cost = Fraction::integer(u128::from(job.places) * u128::from(offer))
+            .mul(&paid_share(pops, building, job, owners));
+        wages = wages.add(&cost);
+    }
+    Ok(SignedFraction::difference(&value, &wages))
+}

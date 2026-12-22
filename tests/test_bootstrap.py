@@ -581,6 +581,24 @@ class BootstrapGateSpecification(unittest.TestCase):
         self.assertTrue((self.hub / ".pipeline/accepted-v2.json").exists())
         self.assertTrue((self.hub / ".pipeline/bootstrap" / bid / "published.json").exists())
 
+    def test_c31_bootstrap_verification_refuses_off_class_reviewer_history(self) -> None:
+        helper, bid, evidence, digest = self.prepared_with_evidence()
+        session_log = self.session_roots / "claude-reviewer.jsonl"
+        original = session_log.read_text()
+        # Prepend an earlier Class B turn before the Class A/high turn so current model matches A/high
+        # while the whole-history bootstrap check in bootstrap_core.py must still reject it.
+        session_log.write_text(
+            '{"type":"assistant","payload":{"message":{"model":"claude-sonnet-5-5"},"effort":"high"}}\n'
+            + original
+        )
+        env = {"CK_SESSION_ROOTS": json.dumps({"claude": str(self.session_roots)})}
+        with (
+            mock.patch.dict(os.environ, env),
+            self.assertRaisesRegex(RuntimeError, "does not match role"),
+        ):
+            helper.publish(bid, evidence, digest)
+        self.assertFalse((self.hub / ".pipeline/accepted-v2.json").exists())
+
     def test_c29_crash_before_publishing_intent_leaves_hold_and_reruns(self) -> None:
         _helper, bid, evidence, digest = self.prepared_with_evidence()
         before = (self.hub / ".pipeline/accepted.json").read_bytes()

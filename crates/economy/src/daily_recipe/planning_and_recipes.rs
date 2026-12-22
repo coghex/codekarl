@@ -1,0 +1,402 @@
+//! Morning planners, stock-backed recipe requirements, and prepaid recipe planning.
+
+use super::{
+    DataError, Fraction, Input, MorningPlan, MorningRecipe, Ordering, Plan, Requirement, Rules,
+    missing_data, recipe_order,
+};
+
+/// Reserve the morning's stock-backed recipes in method and value order.
+/// The saved rounding bases are previewed on a private copy; no building state
+/// changes until processing. Herd-backed recipes are handled in their own path.
+///
+/// # Errors
+/// Returns an error for invalid state or a method mixing herd and stock recipes.
+#[expect(
+    clippy::too_many_lines,
+    reason = "The full operation is kept together to preserve its ordered accounting."
+)]
+pub fn plan_morning(
+    rules: &Rules,
+    definition: &crate::BuildingType,
+    building: &crate::BuildingState,
+    prices: &[u64],
+    month: u8,
+    estate: &[crate::daily_production::HoldSplit],
+    work_days: &[Fraction],
+) -> Result<MorningPlan, DataError> {
+    let fail = || missing_data("production.recipe".into(), "invalid morning recipe plan");
+    if !(1..=12).contains(&month)
+        || prices.len() != rules.goods.len()
+        || estate.len() != rules.goods.len()
+        || work_days.len() != definition.methods.len()
+    {
+        return Err(fail());
+    }
+    let physical = building
+        .storehouse_accounts
+        .as_ref()
+        .map_or(&building.stock, |accounts| &accounts.communal);
+    if physical.len() != rules.goods.len() {
+        return Err(fail());
+    }
+    let mut available = Vec::with_capacity(physical.len());
+    for (good, item) in rules.goods.iter().enumerate() {
+        let held = estate[good]
+            .old
+            .checked_add(estate[good].made)
+            .ok_or_else(fail)?;
+        let free = physical[good].checked_sub(held).ok_or_else(fail)?;
+        let pantry = building
+            .recipe_state
+            .pantry_milli
+            .get(&item.id)
+            .copied()
+            .unwrap_or(0)
+            .checked_sub(
+                crate::building_condition::reserved_building_pantry(building, good)
+                    .ok_or_else(fail)?,
+            )
+            .ok_or_else(fail)?;
+        available.push(
+            free.checked_mul(1000)
+                .and_then(|n| n.checked_add(pantry))
+                .ok_or_else(fail)?,
+        );
+    }
+    let mut rounding = crate::RecipeState::default();
+    rounding
+        .monthly_inputs
+        .clone_from(&building.recipe_state.monthly_inputs);
+    let mut totals = vec![0_u64; rules.goods.len()];
+    let mut remaining_work = work_days.to_vec();
+    let mut recipes = Vec::new();
+    let zero = Fraction::integer(0);
+    for (method_index, method) in definition.methods.iter().enumerate() {
+        let stock_backed = |item: &crate::Recipe| {
+            matches!(
+                item.input,
+                crate::RecipeInput::Good(_) | crate::RecipeInput::Class(_)
+            )
+        };
+        for recipe_index in recipe_order(rules, prices, method)? {
+            let item = &method.recipes[recipe_index];
+            if !stock_backed(item) || remaining_work[method_index] == zero {
+                continue;
+            }
+            if item.season.as_ref().is_some_and(|season| {
+                rules
+                    .seasons
+                    .get(season)
+                    .and_then(|shares| shares.get(usize::from(month - 1)))
+                    .copied()
+                    .unwrap_or(0)
+                    == 0
+            }) {
+                continue;
+            }
+            let (inputs, selected) = plan_recipe_prepaid(
+                rules,
+                prices,
+                method,
+                item,
+                &available,
+                &remaining_work[method_index],
+                &rounding,
+                u32::try_from(method_index).map_err(|_| fail())?,
+            )?;
+            if selected.batches == zero {
+                continue;
+            }
+            let method_id = u32::try_from(method_index).map_err(|_| fail())?;
+            let debits = selected
+                .post_debits(&mut rounding, method_id)
+                .ok_or_else(fail)?;
+            for good in 0..available.len() {
+                available[good] = available[good].checked_sub(debits[good]).ok_or_else(fail)?;
+                totals[good] = totals[good].checked_add(debits[good]).ok_or_else(fail)?;
+            }
+            let work = selected
+                .batches
+                .mul(&Fraction::ratio(u128::from(item.work_milli), 1000));
+            remaining_work[method_index] =
+                remaining_work[method_index].sub(&work).ok_or_else(fail)?;
+            recipes.push(MorningRecipe {
+                method: method_index,
+                recipe: recipe_index,
+                plan: selected,
+                inputs,
+            });
+        }
+    }
+    let reservation = crate::daily_stage::reserve_inputs(rules, building, estate, &totals)?;
+    Ok(MorningPlan {
+        reservation,
+        recipes,
+        remaining_work,
+    })
+}
+
+/// Read a stock-backed recipe's authored requirements without rational arithmetic.
+///
+/// # Errors
+/// Returns an error for invalid coefficients or non-stock inputs.
+pub fn requirements(
+    rules: &Rules,
+    method: &crate::Method,
+    item: &crate::Recipe,
+) -> Result<Vec<Requirement>, DataError> {
+    let fail = || missing_data("production.recipe".into(), "invalid recipe input");
+    let one = |input: &crate::RecipeInput, n: u64, d: u64| -> Result<Requirement, DataError> {
+        if n == 0 || d == 0 {
+            return Err(fail());
+        }
+        let (input, denominator) = match input {
+            crate::RecipeInput::Good(id) => (
+                Input::Good(
+                    rules
+                        .goods
+                        .iter()
+                        .position(|good| &good.id == id)
+                        .ok_or_else(fail)?,
+                ),
+                u128::from(d),
+            ),
+            crate::RecipeInput::Class(id) => (
+                Input::Class {
+                    id: id.clone(),
+                    quality: method.input_quality_pm.clone(),
+                },
+                u128::from(d) * 1000,
+            ),
+            _ => return Err(fail()),
+        };
+        Ok(Requirement {
+            input,
+            per_batch: Fraction::ratio(u128::from(n), denominator),
+        })
+    };
+    let mut result = vec![one(&item.input, item.input_units, item.input_denominator)?];
+    for extra in &item.extra_inputs {
+        result.push(one(
+            &extra.input,
+            extra.quantity.numerator,
+            extra.quantity.denominator,
+        )?);
+    }
+    Ok(result)
+}
+
+fn members(
+    rules: &Rules,
+    prices: &[u64],
+    input: &Input,
+) -> Result<Vec<(usize, Fraction)>, DataError> {
+    let fail = || missing_data("production.recipe".into(), "invalid recipe members");
+    match input {
+        Input::Good(good) if *good < rules.goods.len() => Ok(vec![(*good, Fraction::integer(1))]),
+        Input::Good(_) | Input::BuildingClass(_) => Err(fail()),
+        Input::Class { id, quality } => {
+            let order = crate::fuel::class_ranking(rules, prices, id, quality, false)?;
+            Ok(order
+                .into_iter()
+                .map(|index| {
+                    let good = &rules.goods[index];
+                    let potency = good.category_supplied(id, 1)
+                        * u128::from(quality.get(&good.id).copied().unwrap_or(1000));
+                    (index, Fraction::ratio(potency, 1_000_000))
+                })
+                .collect())
+        }
+    }
+}
+
+/// Plan a stock-backed recipe from exact daily work-days and morning inventory.
+///
+/// # Errors
+/// Returns an error for invalid data or an inconsistent pooled allocation.
+pub fn plan_recipe(
+    rules: &Rules,
+    prices: &[u64],
+    method: &crate::Method,
+    item: &crate::Recipe,
+    available_milli: &[u64],
+    work_days: &Fraction,
+) -> Result<(Vec<Requirement>, Plan), DataError> {
+    if item.work_milli == 0 {
+        return Err(missing_data("production.recipe".into(), "zero recipe work"));
+    }
+    let inputs = requirements(rules, method, item)?;
+    let limit = work_days.mul(&Fraction::ratio(1000, u128::from(item.work_milli)));
+    let result = plan(rules, prices, available_milli, &inputs, &limit)?;
+    Ok((inputs, result))
+}
+
+/// Plan against physical stock plus this method's own already-debited rounding excess.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The planner needs stock, work and the method's saved rounding basis."
+)]
+pub(super) fn plan_recipe_prepaid(
+    rules: &Rules,
+    prices: &[u64],
+    method: &crate::Method,
+    item: &crate::Recipe,
+    available_milli: &[u64],
+    work_days: &Fraction,
+    rounding: &crate::RecipeState,
+    method_id: u32,
+) -> Result<(Vec<Requirement>, Plan), DataError> {
+    let fail = || missing_data("production.recipe".into(), "invalid prepaid input basis");
+    if item.work_milli == 0 {
+        return Err(fail());
+    }
+    let inputs = requirements(rules, method, item)?;
+    let limit = work_days.mul(&Fraction::ratio(1000, u128::from(item.work_milli)));
+    let mut stock = Vec::with_capacity(available_milli.len());
+    for (good, &available) in available_milli.iter().enumerate() {
+        let credit = rounding
+            .monthly_inputs
+            .get(&method_id)
+            .and_then(|goods| u32::try_from(good).ok().and_then(|id| goods.get(&id)))
+            .map_or_else(
+                || Some(Fraction::integer(0)),
+                crate::daily_rounding::MonthlyRound::prepaid,
+            )
+            .ok_or_else(fail)?;
+        stock.push(
+            Fraction::integer(u128::from(available))
+                .add(&credit)
+                .div(&Fraction::integer(1000)),
+        );
+    }
+    let result = plan_with_stock(rules, prices, &stock, &inputs, &limit)?;
+    Ok((inputs, result))
+}
+
+/// Plan ingredients from the day's available pantry and stock, using the same
+/// price order and pooling as the monthly planner. Two ingredients may overlap;
+/// a larger set must be disjoint.
+///
+/// # Errors
+/// Returns an error for invalid dimensions, inputs or an inconsistent allocation.
+pub fn plan(
+    rules: &Rules,
+    prices: &[u64],
+    available_milli: &[u64],
+    inputs: &[Requirement],
+    work_limit: &Fraction,
+) -> Result<Plan, DataError> {
+    let stock = available_milli
+        .iter()
+        .map(|&amount| Fraction::ratio(u128::from(amount), 1000))
+        .collect::<Vec<_>>();
+    plan_with_stock(rules, prices, &stock, inputs, work_limit)
+}
+
+fn plan_with_stock(
+    rules: &Rules,
+    prices: &[u64],
+    stock: &[Fraction],
+    inputs: &[Requirement],
+    work_limit: &Fraction,
+) -> Result<Plan, DataError> {
+    let fail = || missing_data("production.recipe".into(), "invalid pooled recipe plan");
+    let zero = Fraction::integer(0);
+    if prices.len() != rules.goods.len()
+        || stock.len() != rules.goods.len()
+        || inputs.is_empty()
+        || inputs
+            .iter()
+            .any(|input| input.per_batch.cmp(&zero) != Ordering::Greater)
+    {
+        return Err(fail());
+    }
+    let sources = inputs
+        .iter()
+        .map(|input| members(rules, prices, &input.input))
+        .collect::<Result<Vec<_>, _>>()?;
+    // The general three-input shipped recipe has disjoint fish, salt and fuel.
+    // Retain the existing joint solver for the two-input overlap case.
+    if sources.len() > 2
+        && sources.iter().enumerate().any(|(index, source)| {
+            sources[index + 1..].iter().any(|other| {
+                source
+                    .iter()
+                    .any(|(good, _)| other.iter().any(|(candidate, _)| good == candidate))
+            })
+        })
+    {
+        return Err(fail());
+    }
+    let capacity = sources
+        .iter()
+        .map(|source| {
+            source.iter().fold(zero.clone(), |sum, (good, value)| {
+                sum.add(&stock[*good].mul(value))
+            })
+        })
+        .collect::<Vec<_>>();
+    let mut limit = work_limit.clone();
+    for (amount, input) in capacity.iter().zip(inputs) {
+        limit = limit.min(&amount.div(&input.per_batch));
+    }
+    if inputs.len() == 2 && limit.cmp(&zero) == Ordering::Greater {
+        let mut second_value = vec![zero.clone(); stock.len()];
+        for (good, value) in &sources[1] {
+            second_value[*good] = value.clone();
+        }
+        let (mut prior_a, mut prior_b, mut feasible) = (zero.clone(), zero.clone(), zero.clone());
+        for (good, value_a) in &sources[0] {
+            if stock[*good] == zero {
+                continue;
+            }
+            let value_b = &second_value[*good];
+            let low = prior_a.div(&inputs[0].per_batch);
+            if low.cmp(&limit) == Ordering::Greater {
+                break;
+            }
+            let high = prior_a
+                .add(&stock[*good].mul(value_a))
+                .div(&inputs[0].per_batch);
+            let numerator = capacity[1]
+                .sub(&prior_b)
+                .ok_or_else(fail)?
+                .add(&prior_a.mul(value_b).div(value_a));
+            let denominator = inputs[1]
+                .per_batch
+                .add(&inputs[0].per_batch.mul(value_b).div(value_a));
+            let candidate = limit.min(&high).min(&numerator.div(&denominator));
+            if candidate.cmp(&low) != Ordering::Less
+                && candidate.cmp(&feasible) == Ordering::Greater
+            {
+                feasible = candidate;
+            }
+            prior_a = prior_a.add(&stock[*good].mul(value_a));
+            prior_b = prior_b.add(&stock[*good].mul(value_b));
+        }
+        limit = feasible;
+    }
+    let mut remaining = stock.to_vec();
+    let mut physical = Vec::with_capacity(inputs.len());
+    for (input, source) in inputs.iter().zip(&sources) {
+        let mut need = limit.mul(&input.per_batch);
+        let mut drawn = vec![zero.clone(); remaining.len()];
+        for (good, value) in source {
+            if need == zero {
+                break;
+            }
+            let amount = remaining[*good].min(&need.div(value));
+            remaining[*good] = remaining[*good].sub(&amount).ok_or_else(fail)?;
+            need = need.sub(&amount.mul(value)).ok_or_else(fail)?;
+            drawn[*good] = amount;
+        }
+        if need != zero {
+            return Err(fail());
+        }
+        physical.push(drawn);
+    }
+    Ok(Plan {
+        batches: limit,
+        physical,
+    })
+}

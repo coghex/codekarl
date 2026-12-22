@@ -1,5 +1,6 @@
-//! The ledger's locations-tab witness: the shipped `scripts/ui/main.lua` run unchanged over Ireland 768, with
-//! observation wrappers installed before it and markers the native driver (`native/testing.m`, `ck_app_t_schedule_places_list`) polls.
+//! The ledger's locations-tab witness: the shipped `scripts/ui/main.lua` run unchanged over the shipped map and places of 768 without
+//! the economy (see `scenario`), with observation wrappers installed before it and markers the native driver (`native/testing.m`,
+//! `ck_app_t_schedule_places_list`) polls.
 //!
 //! The driver clicks the locations icon, scrolls over the ledger, clicks a row (which opens the location panel, whose Location tab logs
 //! its people line), closes the panel with Escape and the ledger with its close button. The wrapper publishes the real ledger geometry.
@@ -7,7 +8,8 @@
 //! **Markers are written one frame after the callback that made them returns**, so that the scene the callback edited has been
 //! published (and the router holds its regions) before the driver acts on the marker.
 
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 /// The prefix: wrappers over the libraries' module tables, installed before `main.lua` runs and so seen by it.
 const PREFIX: &str = r"
@@ -193,16 +195,46 @@ end
 /// The shipped UI script behind the wrappers.
 pub(crate) fn script() -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/ui/main.lua");
-    let main = std::fs::read_to_string(path).expect("the shipped UI script");
+    let main = fs::read_to_string(path).expect("the shipped UI script");
     format!("{PREFIX}\n{main}")
 }
 
-/// The configuration text of the witness, for `backend` (`native-metal` or `glfw-vulkan`): Ireland 768 with the shipped assets.
-pub(crate) fn config_text(backend: &str, saves: &Path) -> String {
+/// Makes the witnesses' scenario under the scratch assets folder `assets`, and returns its directory: the shipped Ireland map and the
+/// shipped places of 768, copied, and no economy. The economy starts only if the scenario's own assets folder has `game/economy.toml`,
+/// and working out its opening takes most of the window tests' time limit in the test build. The id is not `ireland_768`, which
+/// requires the economy's files, and the files are copies because the prepared-start check refuses links.
+pub(crate) fn scenario(assets: &Path) -> PathBuf {
+    let shipped = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    let scenario = assets.join("scenarios/fixture_768");
+    let map = assets.join("map/ireland");
+    fs::create_dir_all(&scenario).expect("the witness scenario directory");
+    fs::create_dir_all(&map).expect("the witness map directory");
+    for entry in fs::read_dir(shipped.join("map/ireland")).expect("the shipped map") {
+        let entry = entry.expect("a shipped map entry");
+        if entry.path().is_file() {
+            fs::copy(entry.path(), map.join(entry.file_name())).expect("copy a shipped map file");
+        }
+    }
+    fs::write(
+        scenario.join("scenario.toml"),
+        "id = \"fixture_768\"\nstart_seed = 768\nmap = \"ireland\"\nlocations = \"locations.toml\"\n[start]\nyear = 768\nmonth = 1\nday = 1\nhour = 0\n",
+    )
+    .expect("the witness scenario file");
+    fs::copy(
+        shipped.join("scenarios/ireland-768/locations.toml"),
+        scenario.join("locations.toml"),
+    )
+    .expect("copy the shipped places");
+    scenario
+}
+
+/// The configuration text of the witness, for `backend` (`native-metal` or `glfw-vulkan`): `scenario` (made by the function of that
+/// name) with the shipped assets.
+pub(crate) fn config_text(backend: &str, scenario: &Path, saves: &Path) -> String {
     let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     format!(
         "[window]\nbackend = \"{backend}\"\n\n[game]\nscenario = '{}'\nsaves = '{}'\n\n[render]\nassets = '{}'\n\n[frame]\nupdates_per_second = 60\n",
-        project.join("assets/scenarios/ireland-768").display(),
+        scenario.display(),
         saves.display(),
         project.join("assets").display()
     )
@@ -230,7 +262,7 @@ pub(crate) fn validate(output: &str) -> Result<(), String> {
             "the click opened {title:?} but the place under it was {wanted:?}"
         ));
     }
-    // The panel's Location tab was built from the clicked place's view of the real start: its people line is a count.
+    // The panel's Location tab was built from the clicked place's view: its people line is a count (0, as no economy runs).
     let people = next_line(&lines, &mut start, "lua.ui: location tab people: ")?;
     let count = lines[people]
         .rsplit_once("people: ")
@@ -312,6 +344,11 @@ fn validate_list_layout(lines: &[&str], start: &mut usize) -> Result<(), String>
     if item_count < 2 || visible_rows == 0 {
         return Err(format!(
             "the list has no place rows or visible rows: {summary:?}"
+        ));
+    }
+    if item_count <= visible_rows {
+        return Err(format!(
+            "every list item fits in the visible rows, so the list cannot scroll: {summary:?}"
         ));
     }
     let geometry_line = next_line(lines, start, "lua.ui: places list geometry ")?;

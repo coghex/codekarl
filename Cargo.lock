@@ -72,7 +72,6 @@ dependencies = [
  "ck-economy",
  "ck-sim",
  "num-bigint",
- "num-rational",
  "toml",
 ]
 
@@ -82,7 +81,8 @@ version = "0.1.0"
 dependencies = [
  "ck-sim",
  "num-bigint",
- "num-rational",
+ "num-integer",
+ "rayon",
  "serde",
  "toml",
 ]
@@ -169,6 +169,7 @@ name = "ck-sim"
 version = "0.1.0"
 dependencies = [
  "num-bigint",
+ "num-integer",
  "num-rational",
  "serde",
  "toml",
@@ -222,7 +223,6 @@ dependencies = [
  "flate2",
  "libc",
  "num-bigint",
- "num-rational",
  "png",
  "rayon",
  "serde",

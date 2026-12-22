@@ -4,8 +4,8 @@ use crate::{
     DataError, PlaceState, Rules, missing_data,
     population::{Population, Sex, Stage},
 };
+use ck_sim::exact_ratio::ExactRatio;
 use num_bigint::BigInt;
-use num_rational::BigRational;
 
 fn fail() -> DataError {
     missing_data(
@@ -21,22 +21,22 @@ fn condition_expectation(
     stage: Stage,
     people: u64,
     cause: &str,
-) -> Option<BigRational> {
+) -> Option<ExactRatio> {
     if cause == "scurvy" {
         let Some(conditions) = &pop.condition_states else {
-            return Some(BigRational::from_integer(0.into()));
+            return Some(ExactRatio::ZERO);
         };
         let Ok(index) = conditions
             .ids()
             .binary_search_by(|id| id.as_str().cmp("scurvy"))
         else {
-            return Some(BigRational::from_integer(0.into()));
+            return Some(ExactRatio::ZERO);
         };
         let row = conditions.cell(cell)?.states().nth(index)?;
         if row.len() != 2 || row[0].checked_add(row[1])? != people {
             return None;
         }
-        return Some(BigRational::new(
+        return Some(ExactRatio::new(
             BigInt::from(row[1]) * rules.food_energy.scurvy_death_pm_month * 1000,
             30.into(),
         ));
@@ -59,10 +59,10 @@ fn condition_expectation(
         .find(|row| row.id == cause)
         .map(|row| u32::from(row.death_pm_year) * 1000);
     let Some(rate) = genetic.or(environmental) else {
-        return Some(BigRational::from_integer(0.into()));
+        return Some(ExactRatio::ZERO);
     };
     let Some(conditions) = &pop.condition_states else {
-        return Some(BigRational::from_integer(0.into()));
+        return Some(ExactRatio::ZERO);
     };
     let id = if cause == "haemophilia" {
         "bleeder"
@@ -73,14 +73,14 @@ fn condition_expectation(
         .ids()
         .binary_search_by(|name| name.as_str().cmp(id))
     else {
-        return Some(BigRational::from_integer(0.into()));
+        return Some(ExactRatio::ZERO);
     };
     let row = conditions.cell(cell)?.states().nth(position)?;
     if row.iter().try_fold(0_u64, |sum, &n| sum.checked_add(n))? != people {
         return None;
     }
     let affected = *row.get(if cause == "haemochromatosis" { 2 } else { 1 })?;
-    Some(BigRational::new(BigInt::from(affected) * rate, 365.into()))
+    Some(ExactRatio::new(BigInt::from(affected) * rate, 365.into()))
 }
 
 /// Compute exact steady-cause millionths for each pop and cell, in cause-table order.
@@ -92,7 +92,7 @@ pub fn expectations(
     rules: &Rules,
     place: &PlaceState,
     named: &[Population],
-) -> Result<Vec<[Vec<BigRational>; 10]>, DataError> {
+) -> Result<Vec<[Vec<ExactRatio>; 10]>, DataError> {
     if named.len() != place.pops.len() {
         return Err(fail());
     }
@@ -102,9 +102,7 @@ pub fn expectations(
             .trade
             .anonymous_at_home(pop_index, &pop.cells, census)
             .ok_or_else(fail)?;
-        let mut cells = std::array::from_fn(|_| {
-            vec![BigRational::from_integer(0.into()); rules.causes.cause.len()]
-        });
+        let mut cells = std::array::from_fn(|_| vec![ExactRatio::ZERO; rules.causes.cause.len()]);
         for stage in [
             Stage::Infant,
             Stage::Child,
@@ -131,7 +129,8 @@ pub fn expectations(
                             &cause.id,
                             sex,
                             stage,
-                            &pop.cell_weights.cells[index],
+                            crate::body::share_millionths(rules, &pop.genetics, &pop.cell_weights)
+                                .ok_or_else(fail)?,
                             &rules.weight,
                             pop.consumption.satisfaction,
                             pop.consumption.food_part_pm,

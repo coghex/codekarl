@@ -40,6 +40,17 @@ pub fn seed_environmental(
                     "hearth_cancer" => [1.2, 1.2, if sex == Sex::Woman { 1.2 } else { 1.0 }, 1.2],
                     "hearth_smoke" => [2.0, 2.0, if sex == Sex::Woman { 2.0 } else { 1.0 }, 2.0],
                     "heavy_work" => [1.0, 1.0, 1.0, if sex == Sex::Woman { 1.5 } else { 1.0 }],
+                    // The diet diseases (CK-459 §4) start from their base rates, men's heart disease at 1.5 and
+                    // women's gout at a fifth.
+                    "heart_disease" => {
+                        let men = if sex == Sex::Man { 1.5 } else { 1.0 };
+                        [1.0, 1.0, men, men]
+                    }
+                    "gout" => {
+                        let women = if sex == Sex::Woman { 0.2 } else { 1.0 };
+                        [1.0, 1.0, women, women]
+                    }
+                    "bladder_stones" => [1.0; 4],
                     _ => return None,
                 };
                 let profile = crate::condition_start::OpeningProfile {
@@ -385,13 +396,21 @@ mod tests {
         seed_environmental(
             &anonymous,
             &data.environmental,
-            &[500_000; 3],
+            &[500_000; 6],
             &mut conditions,
         )
         .unwrap();
         assert_eq!(
             conditions[0].ids(),
-            ["cancer", "pku_mark", "smoke_lung", "worn_joints"]
+            [
+                "bladder_stones",
+                "cancer",
+                "gout",
+                "heart_disease",
+                "pku_mark",
+                "smoke_lung",
+                "worn_joints"
+            ]
         );
         let adult = conditions[0]
             .cell(5)
@@ -405,15 +424,18 @@ mod tests {
             .states()
             .map(<[u64]>::to_vec)
             .collect::<Vec<_>>();
-        assert!((1600..=1800).contains(&adult[0][1]));
-        assert!((7400..=7500).contains(&adult[2][1]));
-        assert!((730..=760).contains(&disabled[2][1]));
+        assert!((1600..=1800).contains(&adult[1][1]));
+        assert!((7400..=7500).contains(&adult[5][1]));
+        assert!((730..=760).contains(&disabled[5][1]));
+        // The diet diseases start from their base rates: stones begun in childhood persist into adult women, and both
+        // gout and heart disease have begun among them.
+        assert!(adult[0][1] > 0 && adult[2][1] > 0 && adult[3][1] > 0);
         let before = conditions.clone();
         assert!(
             seed_environmental(
                 &anonymous,
                 &data.environmental,
-                &[500_000; 3],
+                &[500_000; 6],
                 &mut conditions
             )
             .is_none()

@@ -245,3 +245,54 @@ def require_quiescent(hub: Path, lister: Lister | None = None) -> None:
     if rows:
         details = "; ".join(f"pid {row['pid']}: {row['command']}" for row in rows)
         raise RuntimeError(f"State writers are still running: {details}")
+
+
+def _open_file_records(raw: str) -> list[tuple[int, str, Path]]:
+    if not raw.endswith("\0\n"):
+        raise RuntimeError("process path scan returned an unterminated field set")
+    current: int | None = None
+    descriptor: str | None = None
+    seen: set[int] = set()
+    records: list[tuple[int, str, Path]] = []
+    for token in raw[:-2].split("\0"):
+        field = token[1:] if token.startswith("\n") else token
+        if field.startswith("p"):
+            try:
+                current = int(field[1:])
+            except ValueError as error:
+                raise RuntimeError(f"invalid process scan pid: {field!r}") from error
+            if current in seen:
+                raise RuntimeError(f"process path scan repeated pid {current}")
+            seen.add(current)
+            descriptor = None
+        elif field.startswith("f") and current is not None and field[1:]:
+            descriptor = field[1:]
+        elif field.startswith("n") and current is not None and descriptor is not None:
+            if field[1:]:
+                records.append((current, descriptor, Path(field[1:])))
+        else:
+            raise RuntimeError(f"process path scan returned an unreadable record: {field!r}")
+    if not seen:
+        raise RuntimeError("process path scan returned no processes")
+    return records
+
+
+def users_of_except_fds(directory: Path, excluded: set[tuple[int, int]]) -> list[tuple[int, Path]]:
+    """Find all users, excluding only explicitly named descriptors in their owning processes."""
+    root = directory.resolve(strict=True)
+    records = _open_file_records(_lsof("-F0pfn").stdout)
+    seen_fds = {(pid, int(fd)) for pid, fd, _ in records if fd.isdecimal()}
+    if not excluded <= seen_fds:
+        raise RuntimeError("process path scan omitted a recovery descriptor")
+    found: list[tuple[int, Path]] = []
+    for pid, descriptor, path in records:
+        if not path.is_absolute():
+            continue
+        try:
+            resolved = path.resolve(strict=False)
+        except OSError as error:
+            raise RuntimeError(f"cannot resolve process {pid} path {path}: {error}") from error
+        ignored = descriptor.isdecimal() and (pid, int(descriptor)) in excluded
+        if not ignored and (resolved == root or root in resolved.parents):
+            found.append((pid, path))
+    return found

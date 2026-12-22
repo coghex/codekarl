@@ -145,8 +145,10 @@ end)
         Arc::new(move |_| {
             holds.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             if hold_next.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                // The test thread needs the mutex to open the gate.
+                let frame_gate = Arc::clone(&gate.lock().unwrap_or_else(PoisonError::into_inner));
                 entered.store(true, std::sync::atomic::Ordering::SeqCst);
-                Arc::clone(&gate.lock().unwrap_or_else(PoisonError::into_inner)).wait();
+                frame_gate.wait();
             }
             Ok(Vec::new())
         })

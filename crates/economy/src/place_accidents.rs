@@ -4,8 +4,8 @@ use crate::{
     DataError, PlaceState, Rules, missing_data,
     population::{EmploymentChoice, Population, Sex},
 };
+use ck_sim::exact_ratio::ExactRatio;
 use num_bigint::BigInt;
-use num_rational::BigRational;
 
 fn fail() -> DataError {
     missing_data(
@@ -14,11 +14,11 @@ fn fail() -> DataError {
     )
 }
 
-fn roll(stream: &mut ck_sim::Stream, chance: &BigRational) -> Result<bool, DataError> {
-    if chance < &BigRational::from_integer(0.into()) {
+fn roll(stream: &mut ck_sim::Stream, chance: &ExactRatio) -> Result<bool, DataError> {
+    if chance < &ExactRatio::ZERO {
         return Err(fail());
     }
-    if chance >= &BigRational::from_integer(1.into()) {
+    if chance >= &ExactRatio::ONE {
         return Ok(true);
     }
     Ok(BigInt::from(stream.draw()) * chance.denom() < chance.numer() * (BigInt::from(1_u8) << 64))
@@ -26,14 +26,14 @@ fn roll(stream: &mut ck_sim::Stream, chance: &BigRational) -> Result<bool, DataE
 
 fn accident_count(
     stream: &mut ck_sim::Stream,
-    expected: &BigRational,
+    expected: &ExactRatio,
     people: u64,
 ) -> Result<u64, DataError> {
-    if expected < &BigRational::from_integer(0.into()) {
+    if expected < &ExactRatio::ZERO {
         return Err(fail());
     }
     let whole = expected.numer() / expected.denom();
-    let fraction = expected - BigRational::from_integer(whole.clone());
+    let fraction = expected - ExactRatio::from_integer(whole.clone());
     let additional = u64::from(roll(stream, &fraction)?);
     Ok(u64::try_from(whole)
         .unwrap_or(people)
@@ -112,11 +112,11 @@ pub(crate) fn quiet(
             let rates = [men, women];
             let expected = (0..2)
                 .map(|sex| (&rates[sex].0 + &rates[sex].1) * BigInt::from(totals[sex]))
-                .sum::<BigRational>()
+                .sum::<ExactRatio>()
                 / BigInt::from(1_000_000_u64 * 365 * 12);
-            let capped_mean = BigRational::new(
-                BigInt::from(800 + 120 * n.min(2) + 60 * n.min(4) + 20 * n.min(12)),
-                1000.into(),
+            let capped_mean = ExactRatio::from_signed(
+                i128::from(800 + 120 * n.min(2) + 60 * n.min(4) + 20 * n.min(12)),
+                1000,
             );
             let mut stream = ck_sim::Stream::new(
                 seed,
@@ -223,11 +223,11 @@ pub(crate) fn hour_in_place(
             let rates = [men, women];
             let expected = (0..2)
                 .map(|sex| (&rates[sex].0 + &rates[sex].1) * BigInt::from(totals[sex]))
-                .sum::<BigRational>()
+                .sum::<ExactRatio>()
                 / BigInt::from(1_000_000_u64 * 365 * 12);
-            let capped_mean = BigRational::new(
-                BigInt::from(800 + 120 * n.min(2) + 60 * n.min(4) + 20 * n.min(12)),
-                1000.into(),
+            let capped_mean = ExactRatio::from_signed(
+                i128::from(800 + 120 * n.min(2) + 60 * n.min(4) + 20 * n.min(12)),
+                1000,
             );
             let mut stream = ck_sim::Stream::new(
                 seed,
@@ -266,7 +266,7 @@ pub(crate) fn hour_in_place(
                             * BigInt::from(roster.iter().map(|row| row[sex]).sum::<u64>())
                     });
                     let total = &weighted[0] + &weighted[1];
-                    if total == BigRational::from_integer(0.into()) {
+                    if total == ExactRatio::ZERO {
                         break 'accidents;
                     }
                     let sex_index = usize::from(!roll(&mut stream, &(&weighted[0] / &total))?);
@@ -286,18 +286,20 @@ pub(crate) fn hour_in_place(
                         choice -= row[sex_index];
                     }
                     let pop = chosen.ok_or_else(fail)?;
-                    let cell =
-                        crate::deaths::DeathPlans::index(sex, crate::population::Stage::Adult);
-                    let factor = crate::food_energy::vulnerability(
-                        &rules.food_energy,
-                        "work",
-                        &next.pops[pop].consumption.nutrients[cell],
-                    )
-                    .ok_or_else(fail)?;
+                    let factor = ExactRatio::new(
+                        crate::food_energy::vulnerability(
+                            &rules.food_energy,
+                            "work",
+                            &next.pops[pop].consumption.nutrients,
+                        )
+                        .ok_or_else(fail)?
+                        .into(),
+                        1_000_000.into(),
+                    );
                     let death_chance = (&rates[sex_index].0
                         / (&rates[sex_index].0 + &rates[sex_index].1)
                         * factor)
-                        .min(BigRational::from_integer(1.into()));
+                        .min(ExactRatio::ONE);
                     let death = roll(&mut stream, &death_chance)?;
                     if death {
                         if let Some(book) = book.as_deref_mut() {
@@ -366,7 +368,7 @@ mod tests {
         })
         .unwrap();
         let mut stream = ck_sim::Stream::new(42, "test.work", time);
-        let expectation = BigRational::new(21.into(), 4.into());
+        let expectation = ExactRatio::from_signed(21, 4);
         let count = accident_count(&mut stream, &expectation, 20).unwrap();
         assert!((5..=6).contains(&count));
         let mut stream = ck_sim::Stream::new(42, "test.work", time);

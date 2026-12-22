@@ -632,8 +632,12 @@ note('after_all ' .. #panel_shown)",
         pnote(&rig, "pbar_filter_rect "),
         format!("pbar_filter_rect {} {} 26 30", width - 58, height - 34)
     );
-    assert_eq!(pnote(&rig, "goods "), "goods 35");
-    assert_eq!(pnote(&rig, "untagged "), "untagged herbs,beeswax");
+    // CK-588's replayed stocks change the visible market rows on this shipped start.
+    assert_eq!(pnote(&rig, "goods "), "goods 41");
+    assert_eq!(
+        pnote(&rig, "untagged "),
+        "untagged herbs,beeswax,wrought iron"
+    );
     assert_eq!(
         pnote(&rig, "pcount "),
         "pcount ",
@@ -643,17 +647,17 @@ note('after_all ' .. #panel_shown)",
     rig.opened();
     assert_eq!(
         pnote(&rig, "ppicker "),
-        "ppicker filter clothing,container,cordage,dairy,fabric,fish,food,fuel,herd,milk,roundwood,tools,wood",
+        "ppicker filter clothing,container,cordage,dairy,fabric,fish,food,fresh fish,fresh meat,fuel,herd,meat,milk,roundwood,straw,tools,wood",
         "the tags the goods carry, with no heading"
     );
     ppick_click(&mut rig, "herd");
     rig.opened();
     assert_eq!(pnote(&rig, "herd_order "), "herd_order cattle,pigs,sheep");
-    assert_eq!(pnote(&rig, "pcount "), "pcount 3 of 35");
+    assert_eq!(pnote(&rig, "pcount "), "pcount 3 of 41");
     assert_eq!(pnote(&rig, "figures_same "), "figures_same true");
     rig.opened();
     assert_eq!(pnote(&rig, "untagged_in_filters "), "untagged_in_filters 0");
-    assert_eq!(pnote(&rig, "after_all "), "after_all 35");
+    assert_eq!(pnote(&rig, "after_all "), "after_all 41");
     assert_eq!(
         pnote(&rig, "fabric_order "),
         "fabric_order hemp,hides,linen"
@@ -936,4 +940,483 @@ fn a_width_where_the_bar_forces_one_more_wrapped_line_lays_the_figures_out_again
         (items, rows, again_width),
         (narrow_rows, narrow_rows, row_width)
     );
+}
+
+#[test]
+fn market_hotspots_cancel_on_reorder_and_stay_clear_of_narrow_prices() {
+    assert_reordered_market_cancels_held_click();
+    assert_queued_down_before_reorder_is_rejected();
+    assert_narrow_expanded_market_omits_overlapping_hotspots();
+    assert_narrow_food_score_omits_overlapping_hotspot();
+    assert_wide_expanded_market_hotspot_opens_graph();
+}
+
+fn assert_reordered_market_cancels_held_click() {
+    let mut rig = rig_with_prelude_at(
+        PANEL_BARS,
+        &[r"
+local loc = require('lib.location')
+local pointer = require('lib.pointer')
+local opened = {}
+loc.set_graph_handler(function(subject, graph)
+  opened[#opened + 1] = subject.id .. ':' .. graph
+end)
+local oats1 = price('oats', 100000, 100, 10, 5); oats1.category_path = {'grain'}
+local barley1 = price('barley', 50000, 50, 5, 10); barley1.category_path = {'grain'}
+VIEWS[1].rowan.prices = {oats1, barley1}
+local oats2 = price('oats', 40000, 100, 10, 5); oats2.category_path = {'grain'}
+local barley2 = price('barley', 200000, 50, 5, 10); barley2.category_path = {'grain'}
+VIEWS[2].rowan.prices = {oats2, barley2}
+time(1, 1); select_place('rowan', 'Rowan')
+-- Sort by price descending and expand grain so oats is row 1 of the category and barley is row 2.
+panel_bar:choose(2)
+local cat_index
+for index, item in ipairs(list_object.items) do
+  if type(item.tag) == 'table' and item.tag.market_category == 'grain' then cat_index = index end
+end
+assert(cat_index ~= nil)
+list_object.on_select(cat_index)
+local first_index = cat_index + 1
+assert(list_object.items[first_index].cells[1].text == 'oats')
+local spot = list_object.lines[first_index].hot[1]
+assert(spot ~= nil and spot.id == 'rowan:price:oats')
+local widget = pointer.widget(spot.key)
+widget:on_event({kind = 'down'}, true)
+assert(spot.pressed)
+-- Live refresh swaps barley into that row while the mouse button is still held.
+time(2, 2)
+assert(list_object.items[first_index].cells[1].text == 'barley')
+assert(list_object.lines[first_index].hot[1] == spot and spot.id == 'rowan:price:barley')
+assert(not spot.pressed, 'reordering into another good cancels the held press')
+widget:on_event({kind = 'up', inside = true}, true)
+assert(#opened == 0, 'releasing after reorder must not open the wrong good: ' .. table.concat(opened, ','))
+-- A fresh click now opens barley as expected.
+widget:on_event({kind = 'down'}, true)
+widget:on_event({kind = 'up', inside = true}, true)
+assert(#opened == 1 and opened[1] == 'rowan:price:barley', table.concat(opened, ','))
+loc.set_graph_handler(nil)
+note('reordered_market_ok')
+"],
+        1800,
+        900,
+        2,
+    );
+    rig.opened();
+    assert!(
+        notes(&rig).iter().any(|line| line == "reordered_market_ok"),
+        "{:?}",
+        notes(&rig)
+    );
+}
+
+fn assert_narrow_expanded_market_omits_overlapping_hotspots() {
+    let mut narrow = rig_with_prelude_at(
+        PANEL_BARS,
+        &[r"
+local loc = require('lib.location')
+local ui = require('lib.ui')
+loc.set_graph_handler(function() end)
+local goods = {}
+local target = price('oats', 97250, 100, 10, 5); target.category_path = {'grain'}
+goods[1] = target
+for i = 2, 60 do
+  goods[i] = price('good' .. i, 1000 + i * 10, 5, 10, 20)
+end
+VIEWS[1].rowan.prices = goods
+time(1, 1); select_place('rowan', 'Rowan')
+assert(#list_object.items * 26 > list_object.view_height, 'list overflows to 133px row width')
+local cat_index
+for index, item in ipairs(list_object.items) do
+  if type(item.tag) == 'table' and item.tag.market_category == 'grain' then cat_index = index end
+end
+assert(cat_index ~= nil, 'grain category found')
+list_object.on_select(cat_index)
+local good_index = cat_index + 1
+local row = list_object.items[good_index]
+assert(row ~= nil and row.cells ~= nil and row.cells[1].x == 24 and row.cells[2].text == '97.25',
+  'expected indented oats row at 97.25')
+local price_left = row.cells[2].x - font.layout(row.cells[2].text).width
+-- At the floor width (133 px) with price 97.25 (price_left = 25) and one level of indent (name_x = 24), no hotspot fits clear of the price.
+assert(row.hotspots == nil, 'overlapping market hotspot must be omitted on narrow expanded rows')
+for _, item in ipairs(list_object.items) do
+  if type(item) == 'table' and item.cells ~= nil and #item.cells == 3 and item.hotspots ~= nil then
+    local col_price_left = item.cells[2].x - font.layout(item.cells[2].text).width
+    for _, spot in ipairs(item.hotspots) do
+      assert(spot.x + 11 <= col_price_left, 'hotspot hit box must stay clear of price column')
+    end
+  end
+end
+-- Scroll the indented row into view and record the screen point over its price text.
+list_object:scroll_to(good_index)
+local row_key = list_object.row_keys[good_index]
+assert(row_key ~= nil, 'row_key exists after scroll_to')
+local px = list_object.origin_x + list_object.x + (price_left + 4) * ui.P
+local py = list_object.origin_y + list_object.y - list_object.s + (good_index - 1) * require('lib.list').ROW + 6 * ui.P
+note('narrow_row_key ' .. row_key)
+note(string.format('narrow_price_pt %g %g', px, py))
+loc.set_graph_handler(nil)
+"],
+        200,
+        800,
+        2,
+    );
+    narrow.opened();
+    let row_key = pnote(&narrow, "narrow_row_key ")
+        .strip_prefix("narrow_row_key ")
+        .unwrap()
+        .to_owned();
+    let (px, py) = ppoint(&narrow, "narrow_price_pt");
+    assert_eq!(
+        narrow.key_at(px, py).as_deref(),
+        Some(row_key.as_str()),
+        "price area must hit the row (for price tooltip) rather than an overlapping hotspot"
+    );
+}
+
+fn assert_wide_expanded_market_hotspot_opens_graph() {
+    // At a wider width, the same expanded market row keeps its graph hotspot clear of the price column and opens the graph on click.
+    let mut wide = rig_with_prelude_at(
+        PANEL_BARS,
+        &[r"
+local loc = require('lib.location')
+local ui = require('lib.ui')
+local opened = {}
+loc.set_graph_handler(function(subject, graph) opened[#opened + 1] = subject.id .. ':' .. graph end)
+local target = price('oats', 97250, 100, 10, 5); target.category_path = {'grain'}
+VIEWS[1].rowan.prices = {target}
+time(1, 1); select_place('rowan', 'Rowan')
+local cat_index
+for index, item in ipairs(list_object.items) do
+  if type(item.tag) == 'table' and item.tag.market_category == 'grain' then cat_index = index end
+end
+assert(cat_index ~= nil)
+list_object.on_select(cat_index)
+local good_index = cat_index + 1
+local row = list_object.items[good_index]
+assert(row.hotspots ~= nil and #row.hotspots == 1)
+local wide_price_left = row.cells[2].x - font.layout(row.cells[2].text).width
+assert(row.hotspots[1].x + 11 <= wide_price_left, 'wide expanded hotspot stays clear of price')
+local spot = list_object.lines[good_index].hot[1]
+local hx = list_object.origin_x + list_object.x + (row.hotspots[1].x + 4) * ui.P
+local hy = list_object.origin_y + list_object.y - list_object.s + (good_index - 1) * require('lib.list').ROW + 6 * ui.P
+note('wide_spot_key ' .. spot.key)
+note(string.format('wide_spot_pt %g %g', hx, hy))
+frame.on_update(function(f)
+  require('lib.pointer').dispatch(f.pointer)
+  if #opened > 0 then note('wide_opened ' .. table.concat(opened, ',')) end
+end)
+"],
+        1800,
+        900,
+        2,
+    );
+    wide.opened();
+    let spot_key = pnote(&wide, "wide_spot_key ")
+        .strip_prefix("wide_spot_key ")
+        .unwrap()
+        .to_owned();
+    let (hx, hy) = ppoint(&wide, "wide_spot_pt");
+    assert_eq!(
+        wide.key_at(hx, hy).as_deref(),
+        Some(spot_key.as_str()),
+        "expanded market hotspot must win hit test at wide width"
+    );
+    wide.feed(&[
+        PointerEvent::Down(points(hx, hy)),
+        PointerEvent::Up(points(hx, hy)),
+    ]);
+    wide.deliver_fixture_frame_at(1800, 900, 2);
+    assert_eq!(pnote(&wide, "wide_opened "), "wide_opened rowan:price:oats");
+}
+
+fn assert_queued_down_before_reorder_is_rejected() {
+    let mut rig = rig_with_prelude_at(
+        PANEL_BARS,
+        &[r"
+local loc = require('lib.location')
+local ui = require('lib.ui')
+local pointer = require('lib.pointer')
+local opened, frame_n = {}, 0
+loc.set_graph_handler(function(subject, graph) opened[#opened + 1] = subject.id .. ':' .. graph end)
+local oats1 = price('oats', 100000, 100, 10, 5); oats1.category_path = {'grain'}
+local barley1 = price('barley', 50000, 50, 5, 10); barley1.category_path = {'grain'}
+VIEWS[1].rowan.prices = {oats1, barley1}
+local oats2 = price('oats', 40000, 100, 10, 5); oats2.category_path = {'grain'}
+local barley2 = price('barley', 200000, 50, 5, 10); barley2.category_path = {'grain'}
+VIEWS[2].rowan.prices = {oats2, barley2}
+time(1, 1); select_place('rowan', 'Rowan')
+panel_bar:choose(2)
+local cat_index
+for index, item in ipairs(list_object.items) do
+  if type(item.tag) == 'table' and item.tag.market_category == 'grain' then cat_index = index end
+end
+list_object.on_select(cat_index)
+local first_index = cat_index + 1
+local spot = list_object.lines[first_index].hot[1]
+local old_tag = spot.tag
+local hx = list_object.origin_x + list_object.x + (list_object.items[first_index].hotspots[1].x + 4) * ui.P
+local hy = list_object.origin_y + list_object.y - list_object.s + (first_index - 1) * require('lib.list').ROW + 6 * ui.P
+note(string.format('queued_pt %g %g', hx, hy))
+frame.on_update(function(f)
+  frame_n = frame_n + 1
+  if frame_n == 1 then
+    -- Reorder before dispatching the buffered down/up routed against the pre-reorder scene.
+    time(2, 2)
+    assert(list_object.items[first_index].cells[1].text == 'barley')
+    assert(spot.tag ~= old_tag, 'reorder must advance published hit tag')
+    pointer.dispatch(f.pointer)
+    local saw_stale = false
+    for _, ev in ipairs(f.pointer.events) do
+      if ev.kind == 'down' then
+        assert(ev.tag == old_tag, 'routed down carried pre-reorder tag')
+        assert(ev.functional == false, 'stale queued down must be non-functional')
+        saw_stale = true
+      end
+    end
+    assert(saw_stale, 'queued down event delivered')
+    local bx = list_object.origin_x + list_object.x + (list_object.items[first_index].hotspots[1].x + 4) * ui.P
+    note(string.format('fresh_pt %g %g', bx, hy))
+    note('after_stale ' .. tostring(#opened))
+  else
+    pointer.dispatch(f.pointer)
+    note('after_fresh ' .. table.concat(opened, ','))
+  end
+end)
+"],
+        1800,
+        900,
+        2,
+    );
+    rig.opened();
+    let (hx, hy) = ppoint(&rig, "queued_pt");
+    // Routed against pre-reorder scene (oats); frame 1 reorders to barley before dispatching this click.
+    rig.feed(&[
+        PointerEvent::Down(points(hx, hy)),
+        PointerEvent::Up(points(hx, hy)),
+    ]);
+    rig.deliver_fixture_frame_at(1800, 900, 2);
+    assert_eq!(pnote(&rig, "after_stale "), "after_stale 0");
+    // Fresh click routed after reorder at barley's updated hotspot coordinates opens barley.
+    let (bx, by) = ppoint(&rig, "fresh_pt");
+    rig.feed(&[
+        PointerEvent::Down(points(bx, by)),
+        PointerEvent::Up(points(bx, by)),
+    ]);
+    rig.deliver_fixture_frame_at(1800, 900, 2);
+    assert_eq!(
+        pnote(&rig, "after_fresh "),
+        "after_fresh rowan:price:barley"
+    );
+}
+
+fn assert_narrow_food_score_omits_overlapping_hotspot() {
+    let mut rig = rig_with_prelude_at(
+        PANEL_BARS,
+        &[r"
+local loc = require('lib.location')
+local ui = require('lib.ui')
+loc.set_graph_handler(function() end)
+local goods = {}
+for i = 1, 60 do goods[i] = price('good' .. i, 1000 + i * 10, 5, 10, 20) end
+VIEWS[1].rowan.prices = goods
+local function food_row()
+  for index, item in ipairs(list_object.items) do
+    if type(item) == 'table' and item.cells ~= nil and item.cells[1].text == 'food for the year' then
+      return index, item
+    end
+  end
+end
+-- Normal score at 133px keeps the hotspot strictly clear of the displayed value and bar.
+VIEWS[1].rowan.sustainability_pm = 740
+time(1, 1); select_place('rowan', 'Rowan')
+local _, normal = food_row()
+assert(normal.hotspots ~= nil and #normal.hotspots == 1)
+assert(normal.hotspots[1].x + 11 <= normal.cells[2].x - font.layout(normal.cells[2].text).width)
+-- Large scores (20.00 and 100.00) at 133px omit the hotspot so it cannot intercept the displayed value.
+VIEWS[2].rowan.prices = goods
+VIEWS[2].rowan.sustainability_pm = 20000
+time(2, 2)
+local _, twenty = food_row()
+assert(twenty.cells[2].text == '20.00' and twenty.hotspots == nil, '20.00 must omit overlapping food hotspot')
+VIEWS[3] = {rowan = VIEWS[2].rowan}
+VIEWS[3].rowan.sustainability_pm = 100000
+time(3, 3)
+local food_index, hundred = food_row()
+assert(hundred.cells[2].text == '100.00' and hundred.hotspots == nil, '100.00 must omit overlapping food hotspot')
+local food_left = hundred.cells[2].x - font.layout(hundred.cells[2].text).width
+local fx = list_object.origin_x + list_object.x + (food_left + 4) * ui.P
+local fy = list_object.origin_y + list_object.y - list_object.s + (food_index - 1) * require('lib.list').ROW + 6 * ui.P
+note('food_row_key ' .. list_object.row_keys[food_index])
+note(string.format('food_val_pt %g %g', fx, fy))
+loc.set_graph_handler(nil)
+"],
+        200,
+        800,
+        2,
+    );
+    rig.opened();
+    let row_key = pnote(&rig, "food_row_key ")
+        .strip_prefix("food_row_key ")
+        .unwrap()
+        .to_owned();
+    let (fx, fy) = ppoint(&rig, "food_val_pt");
+    assert_eq!(
+        rig.key_at(fx, fy).as_deref(),
+        Some(row_key.as_str()),
+        "large food score text must hit the row rather than an overlapping hotspot"
+    );
+}
+
+/// The icon after a Location-tab figure, whose row's full-width region once covered it (CK-639).
+#[test]
+fn a_real_press_on_a_location_graph_icon_opens_its_graph() {
+    assert_graph_shortcut_opens("icon", "rowan:people");
+}
+
+/// The time bar's graph button (CK-639).
+#[test]
+fn a_real_press_on_the_time_bar_graph_button_opens_the_graph_picker() {
+    assert_graph_shortcut_opens("bar", "picker");
+}
+
+/// A press on a time-bar button just before the date's width changes, released just after with the mouse still, is a click (CK-650).
+#[test]
+fn a_press_held_across_a_date_change_still_clicks_the_time_bar_buttons() {
+    let prelude = format!(
+        "{PANEL_BARS}{}",
+        r"
+game.events = function() return {} end
+game.history_subjects = function() return {revision = 1, tags = {'global'}, places = {global = {}}, goods = {}, pops = {}} end
+game.history_graph = function() end
+game.history_take = function() return {} end
+do
+  local button = require('lib.button')
+  local real_button = button.new
+  bar_buttons = {}
+  button.new = function(spec)
+    local made = real_button(spec)
+    if spec.kind == 'time_bar' and spec.tooltip ~= nil then bar_buttons[spec.tooltip] = made end
+    return made
+  end
+  local events = require('lib.event_log')
+  local real_log = events.new
+  events.new = function(spec)
+    the_event_log = real_log(spec)
+    return the_event_log
+  end
+end
+function date(month, day, hour)
+  callbacks.time({year = 768, month = month, day = day, hour = hour, paused = false, speed = 1, economy_revision = 1, events_revision = 1, world = 0})
+end
+function note_state(name)
+  note(string.format('%s pressed=%s log=%s graphs=%d', name, tostring(bar_buttons[SHORTCUT].pressed),
+    tostring(the_event_log:is_open()), #require('lib.graph_window').windows()))
+end
+"
+    );
+    let released = ["graphs", "event log"].map(|shortcut| {
+        let mut rig = rig_with_prelude_at(
+            &format!("{prelude}\nSHORTCUT = '{shortcut}'\n"),
+            &[
+                r"
+date(6, 30, 23)
+note('bar_key ' .. bar_buttons[SHORTCUT].key)
+note(string.format('bar_pt %g %g', hit_centre(bar_buttons[SHORTCUT].key)))
+",
+                "note_state('held'); date(7, 1, 0)",
+                "note_state('after')",
+            ],
+            1800,
+            900,
+            2,
+        );
+        rig.opened();
+        let (x, y) = ppoint(&rig, "bar_pt");
+        assert_eq!(
+            rig.key_at(x, y).as_deref(),
+            pnote(&rig, "bar_key ").strip_prefix("bar_key "),
+            "the {shortcut} button is on top where it is drawn"
+        );
+        rig.feed(&[PointerEvent::Down(points(x, y))]);
+        rig.deliver_fixture_frame_at(1800, 900, 2);
+        rig.opened();
+        assert_eq!(
+            pnote(&rig, "held "),
+            "held pressed=true log=false graphs=0",
+            "the press on {shortcut} is held when the date changes"
+        );
+        rig.feed(&[PointerEvent::Up(points(x, y))]);
+        rig.deliver_fixture_frame_at(1800, 900, 2);
+        rig.opened();
+        pnote(&rig, "after ")
+    });
+    assert_eq!(
+        released,
+        [
+            "after pressed=false log=false graphs=1",
+            "after pressed=false log=true graphs=0",
+        ],
+        "the graph picker and then the event log open"
+    );
+}
+
+/// Presses a shipped graph shortcut through the published hit regions, as a mouse does, and checks the graph windows then open.
+fn assert_graph_shortcut_opens(name: &str, expected: &str) {
+    let prelude = format!(
+        "{PANEL_BARS}{}",
+        r"
+game.history_subjects = function() return {revision = 1, tags = {'global'}, places = {global = {}}, goods = {}, pops = {}} end
+game.history_graph = function() end
+game.history_take = function() return {} end
+do
+  local button = require('lib.button')
+  local real_new = button.new
+  button.new = function(spec)
+    local made = real_new(spec)
+    if spec.tooltip == 'graphs' then time_bar_graph_button = made end
+    return made
+  end
+end
+function note_graphs(name)
+  local shown = {}
+  for _, one in ipairs(require('lib.graph_window').windows()) do
+    shown[#shown + 1] = one.subject ~= nil and one.subject.id .. ':' .. one.graph or 'picker'
+  end
+  note(name .. ' ' .. table.concat(shown, ','))
+end
+"
+    );
+    let mut rig = rig_with_prelude_at(
+        &prelude,
+        &[
+            r"
+time(1, 1); select_place('rowan', 'Rowan')
+for index, item in ipairs(list_object.items) do
+  if type(item) == 'table' and item.hotspots ~= nil then
+    local spot = list_object.lines[index].hot[1]
+    note('icon_key ' .. spot.key)
+    note(string.format('icon_pt %g %g', hit_centre(spot.key)))
+    break
+  end
+end
+note('bar_key ' .. time_bar_graph_button.key)
+note(string.format('bar_pt %g %g', hit_centre(time_bar_graph_button.key)))
+",
+            "note_graphs('graphs')",
+        ],
+        1800,
+        900,
+        2,
+    );
+    rig.opened();
+    let at = ppoint(&rig, &format!("{name}_pt"));
+    let key = pnote(&rig, &format!("{name}_key "));
+    assert_eq!(
+        rig.key_at(at.0, at.1).as_deref(),
+        key.strip_prefix(&format!("{name}_key ")),
+        "the {name} graph shortcut is on top where it is drawn"
+    );
+    pclick_at(&mut rig, at);
+    rig.opened();
+    assert_eq!(pnote(&rig, "graphs "), format!("graphs {expected}"));
 }

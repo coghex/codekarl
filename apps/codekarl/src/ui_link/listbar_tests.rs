@@ -710,6 +710,37 @@ expect(bar.picker == kept, "the same boxes keep the same picker")
     rig.opened();
 }
 
+/// A group's `fixed` values (CK-463) are always boxes, before the values the rows add and in their own order, whether or not any row
+/// has them; unticking one never removes it.
+#[test]
+fn a_groups_fixed_values_are_always_boxes_first_and_in_their_order() {
+    let mut rig = rig(
+        r"new_window(120, 100) new_bar{groups = {{key = 'kind', label = 'kind', fixed = {'royal_site', 'ringfort'}}}}",
+        &[r#"
+local function values()
+  local out = {}
+  for _, box in ipairs(bar.boxes[1]) do out[#out + 1] = box.value end
+  return table.concat(out, ",")
+end
+bar:view({row("a", "crannog", 1)})
+eq(values(), "royal_site,ringfort,crannog", "the fixed values first, then what the rows add")
+eq(bar.boxes[1][1].label, "royal site")
+bar:toggle(1, "royal_site")
+bar:view({row("a", "crannog", 1)})
+eq(values(), "royal_site,ringfort,crannog", "ticked and no row has it: still a box")
+eq(#bar:view({row("a", "crannog", 1)}), 0, "a ticked value no row has lets no row through")
+bar:toggle(1, "royal_site")
+bar:view({row("a", "crannog", 1)})
+eq(values(), "royal_site,ringfort,crannog", "unticked: it stays")
+bar:view({})
+eq(values(), "royal_site,ringfort", "with no rows at all the fixed values are the boxes")
+expect(not pcall(lb.new, {window = W, groups = {{key = "k", label = "k", fixed = 3}}}), "fixed must be a list")
+expect(not pcall(lb.new, {window = W, groups = {{key = "k", label = "k", fixed = {1}}}}), "fixed values are strings")
+"#],
+    );
+    rig.opened();
+}
+
 // ---------------------------------------------------------------------------------------------
 // The sort picker (rules 10, 12)
 // ---------------------------------------------------------------------------------------------

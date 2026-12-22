@@ -1,6 +1,7 @@
 """The gate batch state machine exercises immutable manifests and real Pijul merges."""
 
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -24,7 +25,19 @@ import chatfix
 import pipeline
 import procfix
 from environment import signing
-from gate import batch, docsqueue, locks, meta, pointer, postpublish, procscan, provenance, reviews
+from gate import (
+    batch,
+    docs_orphans,
+    docsqueue,
+    gc,
+    locks,
+    meta,
+    pointer,
+    postpublish,
+    procscan,
+    provenance,
+    reviews,
+)
 from gate import cli as gate_cli
 from gate.records import (
     Author,
@@ -146,6 +159,12 @@ class BatchGateSpecification(unittest.TestCase):
         "session": "claude-worker-session",
         "client": "claude",
         "family": "claude",
+    }
+    GEMINI: ClassVar[Author] = {
+        "identity": "gemini-worker",
+        "session": "gemini-worker-session",
+        "client": "gemini",
+        "family": "gemini",
     }
 
     def description(self, author: Author, issues: Iterable[str] = (), **override: object) -> str:
@@ -813,7 +832,7 @@ class BatchGateSpecification(unittest.TestCase):
         (right / "README.md").write_text("right docs\n")
         first = docsqueue.Queue(self.hub).capture(left, "Left docs", ["README.md"])
         self.record(right, "Right docs")
-        second = "Z-CONFLICT"
+        second = "D999999999999999999998"
         second_repo = self.hub / ".pipeline/docs/captures" / second
         pipeline.clone(right, second_repo, self.hub)
         state = json.loads((self.hub / ".pipeline/accepted-v2.json").read_bytes())
@@ -831,13 +850,13 @@ class BatchGateSpecification(unittest.TestCase):
         pointer.atomic_bytes(
             self.hub / ".pipeline/docs" / f"{second}.json", pointer.canonical(second_row)
         )
-        dependent_repo = self.hub / ".pipeline/docs/captures/Z-DEPENDENT"
+        dependent_repo = self.hub / ".pipeline/docs/captures/D999999999999999999999"
         pipeline.clone(second_repo, dependent_repo, self.hub)
         (dependent_repo / "docs").mkdir(exist_ok=True)
         (dependent_repo / "docs/dependent.md").write_text("depends on D1\n")
         self.record(dependent_repo, "Dependent docs")
         dependent_row = {
-            "id": "Z-DEPENDENT",
+            "id": "D999999999999999999999",
             "state": "pending",
             "created": 2,
             "repo": str(dependent_repo),
@@ -847,13 +866,21 @@ class BatchGateSpecification(unittest.TestCase):
             "message": "Dependent docs",
         }
         pointer.atomic_bytes(
-            self.hub / ".pipeline/docs/Z-DEPENDENT.json", pointer.canonical(dependent_row)
+            self.hub / ".pipeline/docs/D999999999999999999999.json",
+            pointer.canonical(dependent_row),
         )
         pointer.atomic_bytes(sentinel / "published.json", b"{}")
         self.assertEqual(docsqueue.Queue(self.hub).flush(), 1)
         conflict = json.loads((self.hub / ".pipeline/docs" / f"{second}.json").read_bytes())
         self.assertEqual(conflict["state"], "conflict")
-        blocked = json.loads((self.hub / ".pipeline/docs/Z-DEPENDENT.json").read_bytes())
+        self.assertEqual(
+            list((self.hub / ".pipeline/checkpoints").glob(f".partial-docs-{second}-*")), []
+        )
+        trash = list((self.hub / ".pipeline/trash").iterdir())
+        self.assertTrue(
+            any(second in path.name and gc.TRASH_NAME.fullmatch(path.name) for path in trash)
+        )
+        blocked = json.loads((self.hub / ".pipeline/docs/D999999999999999999999.json").read_bytes())
         self.assertEqual(blocked["state"], "blocked")
         blocked_source = Path(self.temp.name) / "blocked-capture"
         pipeline.clone(Path(pointer.read_pointer(self.hub)["repo"]), blocked_source, self.hub)
@@ -929,7 +956,9 @@ class BatchGateSpecification(unittest.TestCase):
         }
         self.assertEqual(flushed, 2, {name: row.get("state") for name, row in final_rows.items()})
         self.assertEqual(
-            json.loads((self.hub / ".pipeline/docs/Z-DEPENDENT.json").read_bytes())["state"],
+            json.loads((self.hub / ".pipeline/docs/D999999999999999999999.json").read_bytes())[
+                "state"
+            ],
             "published",
         )
 
@@ -1658,7 +1687,10 @@ class BatchGateSpecification(unittest.TestCase):
         unknown = [entry for entry in derived if entry["identity"] == "unknown"]
         self.assertEqual(len(unknown), 1)
         self.assertEqual(unknown[0]["hashes"], sorted(hashes.values()))
-        self.assertEqual(reviews.requirements(derived), {"claude", "codex"})
+        self.assertEqual(
+            reviews.requirements(derived),
+            reviews.Requirement(frozenset({"claude", "codex", "gemini"}), 2),
+        )
         self.assertTrue(base)
         with self.assertRaisesRegex(RuntimeError, "does not contain"):
             provenance.from_capture(worker, ["NOSUCHHASH" + "A" * 42])
@@ -1872,7 +1904,10 @@ class BatchGateSpecification(unittest.TestCase):
         )
         self.assertEqual(entry["families"], ["claude", "codex"])
         self.assertEqual(entry["hashes"], ["H1", "H2", "H3"])
-        self.assertEqual(reviews.requirements(merged), {"claude", "codex"})
+        self.assertEqual(
+            reviews.requirements(merged),
+            reviews.Requirement(frozenset({"claude", "codex", "gemini"}), 2),
+        )
         same = provenance.authors({"H1": payload("codex"), "H2": payload("codex")})
         self.assertEqual(
             (len(same), same[0]["family"], same[0]["hashes"]), (1, "codex", ["H1", "H2"])
@@ -1884,7 +1919,7 @@ class BatchGateSpecification(unittest.TestCase):
         bad = {
             "missing session": self.description(self.CODEX, session=None),
             "empty families": self.description(self.CODEX, families=[]),
-            "unknown family": self.description(self.CODEX, families=["gemini"]),
+            "unknown family": self.description(self.CODEX, families=["unknown-brand"]),
             "non-string identity": self.description(self.CODEX, identity=5),
             "missing client": self.description(self.CODEX, client=None),
         }
@@ -1899,6 +1934,54 @@ class BatchGateSpecification(unittest.TestCase):
         self.submission("well-formed", authors=[self.CLAUDE], review=False)
         self.review_as("well-formed", "codex", "codex-wf")
         self.assertEqual(self.eligible_ids(), {"well-formed"})
+
+    def test_rc2_12a_a_gemini_patch_carries_known_provenance(self) -> None:
+        worker = Path(self.temp.name) / "gemini-patches"
+        pipeline.clone(Path(pointer.read_pointer(self.hub)["repo"]), worker, self.hub)
+        (worker / "gemini.txt").write_text("gemini\n")
+        before = pipeline.hashes(worker)
+        self.record_as(worker, "gemini", self.GEMINI)
+        hashes = self.new_hashes(worker, before)
+        payload = provenance.from_capture(worker, hashes)[hashes[0]]
+        assert payload is not None
+        self.assertEqual((payload["families"], payload["client"]), (["gemini"], "gemini"))
+        authors = provenance.authors({hashes[0]: payload})
+        self.assertEqual(reviews.requirements(authors).families, {"claude", "codex"})
+
+    def test_rc2_12b_each_brand_is_reviewed_by_either_other_brand_and_never_its_own(self) -> None:
+        brands = {"claude": self.CLAUDE, "codex": self.CODEX, "gemini": self.GEMINI}
+        for author_family, author in brands.items():
+            for reviewer_family in brands:
+                name = f"{author_family}-by-{reviewer_family}"
+                with self.subTest(author=author_family, reviewer=reviewer_family):
+                    self.submission(name, authors=[author], review=False)
+                    self.review_as(name, reviewer_family, f"{reviewer_family}-reviewer-session")
+                    self.assertEqual(name in self.eligible_ids(), author_family != reviewer_family)
+
+    def test_rc2_12c_an_earlier_unknown_model_keeps_the_known_author_through_capture_and_review(
+        self,
+    ) -> None:
+        marked = self.description(self.GEMINI, families=["gemini", "unknown"])
+        self.submission("unk", authors=[self.GEMINI], descriptions={0: marked}, review=False)
+        path = self.hub / ".pipeline/queue/unk.json"
+        derived = reviews.derive(json.loads(path.read_bytes()))
+        assert derived is not None
+        (author,) = derived["authors"]
+        # Still the known actor and session, with the explicit unresolved marker kept in its families.
+        self.assertEqual(
+            (author["identity"], author["session"]), ("gemini-worker", "gemini-worker-session")
+        )
+        self.assertEqual(author["families"], ["gemini", "unknown"])
+        self.assertEqual(reviews.requirements(derived["authors"]).count, 2)
+        payload = next(iter(derived["payloads"].values()))
+        assert payload is not None
+        self.assertEqual(payload["issues"], [])
+        # Two brands and two sessions are still required, and the author's own session never counts.
+        self.review_as("unk", "claude", "c1")
+        self.review_as("unk", "codex", "gemini-worker-session", identity="gemini-worker")
+        self.assertNotIn("unk", self.eligible_ids())
+        self.review_as("unk", "codex", "x1")
+        self.assertIn("unk", self.eligible_ids())
 
     def test_rc2_13_the_submitter_cannot_review_its_own_submission(self) -> None:
         manifest = self.submission(
@@ -2204,6 +2287,238 @@ class BatchGateSpecification(unittest.TestCase):
         self.assertIn("README.md", accepted["fingerprint"]["files"])
         self.assertNotIn("blamed", accepted["submissions"])
 
+    def test_ck527_orphans_recover_and_publish_once(self) -> None:
+        for mode in ("legacy", "partial", "renamed", "receipt"):
+            with self.subTest(mode=mode):
+                hold = self.hold(f"HOLD-{mode}")
+                did = self.queue_docs(f"ck527-{mode}", {"README.md": f"{mode} docs\n"})
+                pointer.atomic_bytes(hold / "published.json", b"{}")
+                checkpoints = self.hub / ".pipeline/checkpoints"
+                final = checkpoints / f"docs-{did}"
+                if mode in ("legacy", "partial"):
+                    orphan = (
+                        final if mode == "legacy" else checkpoints / f".partial-docs-{did}-abcd"
+                    )
+                    (orphan / ".pijul").mkdir(parents=True)
+                else:
+
+                    def interrupt(point: str, *, variant: str = mode, **_: object) -> None:
+                        if point == (
+                            "after_candidate_rename" if variant == "renamed" else "after_receipt"
+                        ):
+                            raise RuntimeError("simulated interruption")
+
+                    with self.assertRaisesRegex(RuntimeError, "simulated interruption"):
+                        docsqueue.Queue(self.hub, hook=interrupt).flush()
+                    self.assertTrue(final.is_dir())
+                with contextlib.redirect_stdout(io.StringIO()) as log:
+                    self.assertEqual(docsqueue.Queue(self.hub).flush(), 1)
+                self.assertIn("moved orphan", log.getvalue())
+                self.assertEqual(self.docs_row(did)["state"], "published")
+                published = pointer.read_pointer(self.hub)
+                receipt = json.loads(
+                    (self.hub / ".pipeline/docs/receipts" / f"{did}.json").read_text()
+                )
+                self.assertEqual(receipt["fingerprint"], published["fingerprint"])
+                journals = [
+                    json.loads(path.read_text())
+                    for path in (self.hub / ".pipeline/docs/journal").glob("*.json")
+                ]
+                self.assertEqual(sum(did in journal["entries"] for journal in journals), 1)
+                self.assertEqual(
+                    (Path(published["repo"]) / "README.md").read_text(),
+                    f"{mode} docs\n",
+                )
+                self.assertEqual(docsqueue.Queue(self.hub).flush(), 0)
+
+    def test_ck527_interrupted_staging_has_no_final_candidate(self) -> None:
+        hold = self.hold("CK527-STAGING")
+        did = self.queue_docs("ck527-staging", {"README.md": "staging\n"})
+        pointer.atomic_bytes(hold / "published.json", b"{}")
+
+        def interrupt_clone(_source: Path, checkout: Path, _hub: Path) -> None:
+            self.assertRegex(checkout.parent.name, rf"^\.partial-docs-{did}-[0-9a-f]+$")
+            self.assertEqual(list(checkout.parent.iterdir()), [])
+            (checkout / ".pijul").mkdir(parents=True)
+            raise RuntimeError("interrupted during clone")
+
+        with (
+            mock.patch.object(pipeline, "clone", side_effect=interrupt_clone),
+            self.assertRaisesRegex(RuntimeError, "interrupted during clone"),
+        ):
+            docsqueue.Queue(self.hub).flush()
+        checkpoints = self.hub / ".pipeline/checkpoints"
+        self.assertFalse((checkpoints / f"docs-{did}").exists())
+        staging = list(checkpoints.glob(f".partial-docs-{did}-*"))
+        self.assertEqual(len(staging), 1)
+        self.assertTrue((staging[0] / "checkout/.pijul").is_dir())
+        self.assertEqual(docsqueue.Queue(self.hub).flush(), 1)
+
+    def test_ck527_orphan_inspection_failure_keeps_every_candidate(self) -> None:
+        hold = self.hold("CK527-INSPECT")
+        did = self.queue_docs("ck527-inspect", {"README.md": "inspect\n"})
+        pointer.atomic_bytes(hold / "published.json", b"{}")
+        orphan = self.hub / ".pipeline/checkpoints" / f"docs-{did}"
+        orphan.mkdir()
+        with (
+            mock.patch.object(
+                procscan, "users_of_except_fds", side_effect=RuntimeError("unavailable")
+            ),
+            self.assertRaisesRegex(RuntimeError, "process inspection failed"),
+        ):
+            docsqueue.Queue(self.hub).flush()
+        self.assertTrue(orphan.is_dir())
+        self.assertEqual(self.docs_row(did)["state"], "pending")
+
+    def test_ck527_blocked_replay_recovers_but_unresolved_conflict_keeps_orphan(self) -> None:
+        hold = self.hold("CK527-BLOCKED")
+        earlier = self.queue_docs("ck527-conflict", {"README.md": "conflict\n"})
+        source = self.accepted_clone("ck527-dependent-base")
+        prior = self.docs_row(earlier)
+        self.assertEqual(pipeline.pull(source, Path(prior["repo"]), prior["hashes"]), [])
+        later = self.queue_docs("ck527-dependent", {"README.md": "replayed\n"}, source)
+        root = self.hub / ".pipeline/docs"
+        for did, state in ((earlier, "conflict"), (later, "blocked")):
+            row = self.docs_row(did)
+            row["state"] = state
+            pointer.atomic_bytes(root / f"{did}.json", pointer.canonical(row))
+        orphan = self.hub / ".pipeline/checkpoints" / f"docs-{later}"
+        orphan.mkdir()
+        pointer.atomic_bytes(hold / "published.json", b"{}")
+        self.assertEqual(docsqueue.Queue(self.hub).flush(), 0)
+        self.assertTrue(orphan.is_dir())
+        row = self.docs_row(earlier)
+        row["state"] = "resolved-by D123"
+        pointer.atomic_bytes(root / f"{earlier}.json", pointer.canonical(row))
+
+        def interrupt(point: str, **_: object) -> None:
+            if point == "after_candidate_rename":
+                raise RuntimeError("interrupted replay")
+
+        with self.assertRaisesRegex(RuntimeError, "interrupted replay"):
+            docsqueue.Queue(self.hub, hook=interrupt).flush()
+        self.assertEqual(self.docs_row(later)["state"], "blocked")
+        self.assertEqual(docsqueue.Queue(self.hub).flush(), 1)
+        self.assertEqual(self.docs_row(later)["state"], "published")
+        self.assertEqual(
+            (Path(pointer.read_pointer(self.hub)["repo"]) / "README.md").read_text(), "replayed\n"
+        )
+        self.assertEqual(docsqueue.Queue(self.hub).flush(), 0)
+
+    def test_ck527_blocked_replay_journal_finishes_without_replaying_twice(self) -> None:
+        hold = self.hold("CK527-BLOCKED-JOURNAL")
+        did = self.queue_docs("ck527-blocked-journal", {"README.md": "one replay\n"})
+        following = self.queue_docs("ck527-after-journal", {"docs/after.md": "after\n"})
+        entry = self.docs_row(did)
+        entry["state"] = "blocked"
+        pointer.atomic_bytes(self.hub / ".pipeline/docs" / f"{did}.json", pointer.canonical(entry))
+        pointer.atomic_bytes(hold / "published.json", b"{}")
+
+        def interrupt(point: str, **_: object) -> None:
+            if point == "after_journal":
+                raise RuntimeError("journal written")
+
+        with self.assertRaisesRegex(RuntimeError, "journal written"):
+            docsqueue.Queue(self.hub, hook=interrupt).flush()
+        self.assertEqual(self.docs_row(did)["state"], "blocked")
+        self.assertEqual(docsqueue.Queue(self.hub).flush(), 2)
+        self.assertEqual(self.docs_row(did)["state"], "published")
+        self.assertEqual(self.docs_row(following)["state"], "published")
+        self.assertEqual(docsqueue.Queue(self.hub).flush(), 0)
+        self.assertEqual(
+            (Path(pointer.read_pointer(self.hub)["repo"]) / "README.md").read_text(), "one replay\n"
+        )
+
+    def test_ck527_refuses_live_lease_and_cwd_and_keeps_unrelated_paths(self) -> None:
+        hold = self.hold("CK527-LIVE")
+        did = self.queue_docs("ck527-live", {"README.md": "safe\n"})
+        pointer.atomic_bytes(hold / "published.json", b"{}")
+        root = self.hub / ".pipeline/checkpoints"
+        orphan = root / f"docs-{did}"
+        orphan.mkdir()
+        other = root / "docs-D987654321"
+        other.mkdir()
+        malformed = root / ".partial-docs-invalid-zz"
+        malformed.mkdir()
+        outside = self.hub / f"docs-{did}"
+        outside.mkdir()
+        locker = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                "import fcntl,os,sys,time; fd=os.open(sys.argv[1],os.O_RDONLY); fcntl.flock(fd,fcntl.LOCK_EX); print('locked',flush=True); time.sleep(60)",
+                str(orphan),
+            ],
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            assert locker.stdout is not None
+            self.assertEqual(locker.stdout.readline().strip(), "locked")
+            with self.assertRaisesRegex(RuntimeError, "exclusive lease unavailable"):
+                docsqueue.Queue(self.hub).flush()
+        finally:
+            locker.terminate()
+            locker.wait()
+            if locker.stdout is not None:
+                locker.stdout.close()
+        extra = root / f".partial-docs-{did}-abcd"
+        extra.mkdir()
+        held_file = extra / "open"
+        held_file.write_text("in use")
+        with held_file.open() as opened:
+            self.assertFalse(opened.closed)
+            with self.assertRaisesRegex(RuntimeError, "process in use"):
+                docsqueue.Queue(self.hub).flush()
+            self.assertTrue(orphan.is_dir(), "no candidate moves when another fails")
+            self.assertTrue(extra.is_dir())
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], cwd=orphan)
+        try:
+            with self.assertRaisesRegex(RuntimeError, "process in use"):
+                docsqueue.Queue(self.hub).flush()
+        finally:
+            child.terminate()
+            child.wait()
+        with self.assertRaisesRegex(RuntimeError, "invalid docs entry id"):
+            docs_orphans.recover(self.hub, "../bad")
+        self.assertTrue(all(path.is_dir() for path in (orphan, other, malformed, outside)))
+        self.assertEqual(docsqueue.Queue(self.hub).flush(), 1)
+        self.assertTrue(all(path.is_dir() for path in (other, malformed, outside)))
+
+    def test_ck527_journal_candidate_is_protected_and_recovers_first(self) -> None:
+        hold = self.hold("CK527-JOURNAL")
+        did = self.queue_docs("ck527-journal", {"README.md": "journal\n"})
+        pointer.atomic_bytes(hold / "published.json", b"{}")
+
+        def interrupt(point: str, **_: object) -> None:
+            if point == "after_journal":
+                raise RuntimeError("after durable journal")
+
+        with self.assertRaisesRegex(RuntimeError, "after durable journal"):
+            docsqueue.Queue(self.hub, hook=interrupt).flush()
+        candidate = self.hub / ".pipeline/checkpoints" / f"docs-{did}"
+        self.assertTrue(candidate.is_dir())
+        with self.assertRaisesRegex(RuntimeError, "named by a pointer or journal"):
+            docs_orphans.recover(self.hub, did)
+        self.assertEqual(docsqueue.Queue(self.hub).flush(), 1)
+        self.assertTrue(candidate.is_dir())
+        self.assertEqual(Path(pointer.read_pointer(self.hub)["repo"]), candidate)
+        self.assertEqual(self.docs_row(did)["state"], "published")
+
+    def test_ck527_refuses_symlink_as_final_candidate(self) -> None:
+        hold = self.hold("CK527-SYMLINK")
+        did = self.queue_docs("ck527-symlink", {"README.md": "safe\n"})
+        pointer.atomic_bytes(hold / "published.json", b"{}")
+        outside = self.hub / "outside"
+        outside.mkdir()
+        link = self.hub / ".pipeline/checkpoints" / f"docs-{did}"
+        link.symlink_to(outside, target_is_directory=True)
+        with self.assertRaisesRegex(RuntimeError, "not a real checkpoint directory"):
+            docsqueue.Queue(self.hub).flush()
+        self.assertTrue(link.is_symlink())
+        self.assertTrue(outside.is_dir())
+        self.assertEqual(self.docs_row(did)["state"], "pending")
+
     # G1: queued documentation reaches synced copies and never enters a code closure.
 
     def hold(self, name: str = "G1-HOLD") -> Path:
@@ -2292,8 +2607,8 @@ class BatchGateSpecification(unittest.TestCase):
         winner = self.queue_docs("g1-winner", {"README.md": "winner\ntwo\nthree\n"})
         rivals: dict[str, DocsEntry] = {}
         for name, text in (
-            ("Z1-CONFLICT", "rival\ntwo\nthree\n"),
-            ("Z2-BLOCKED", "one\ntwo\nblocked\n"),
+            ("D999999999999999999996", "rival\ntwo\nthree\n"),
+            ("D999999999999999999997", "one\ntwo\nblocked\n"),
         ):
             repo = self.hub / ".pipeline/docs/captures" / name
             pipeline.clone(Path(pointer.read_pointer(self.hub)["repo"]), repo, self.hub)
@@ -2315,8 +2630,8 @@ class BatchGateSpecification(unittest.TestCase):
         pointer.atomic_bytes(hold / "published.json", b"{}")
         self.assertEqual(docsqueue.Queue(self.hub).flush(), 1)
         self.assertEqual(self.docs_row(winner)["state"], "published")
-        self.assertEqual(self.docs_row("Z1-CONFLICT")["state"], "conflict")
-        self.assertEqual(self.docs_row("Z2-BLOCKED")["state"], "blocked")
+        self.assertEqual(self.docs_row("D999999999999999999996")["state"], "conflict")
+        self.assertEqual(self.docs_row("D999999999999999999997")["state"], "blocked")
         self.hold("G1-LIVE-HOLD")
         live = self.queue_docs("g1-live", {"docs/live.md": "live\n"})
         live_hashes = set(self.docs_row(live)["hashes"])
@@ -2325,17 +2640,17 @@ class BatchGateSpecification(unittest.TestCase):
         docsqueue.sync(fresh, self.hub)
         have = pipeline.hashes(fresh)
         self.assertTrue(live_hashes <= have)
-        self.assertFalse(set(rivals["Z1-CONFLICT"]["hashes"]) & have)
-        self.assertFalse(set(rivals["Z2-BLOCKED"]["hashes"]) & have)
+        self.assertFalse(set(rivals["D999999999999999999996"]["hashes"]) & have)
+        self.assertFalse(set(rivals["D999999999999999999997"]["hashes"]) & have)
         pipeline.clean(fresh)
 
         holder = Path(self.temp.name) / "g1-holder"
-        pipeline.clone(Path(rivals["Z2-BLOCKED"]["repo"]), holder, self.hub)
+        pipeline.clone(Path(rivals["D999999999999999999997"]["repo"]), holder, self.hub)
         docsqueue.sync(holder, self.hub)
         have = pipeline.hashes(holder)
-        self.assertTrue(set(rivals["Z2-BLOCKED"]["hashes"]) <= have)
+        self.assertTrue(set(rivals["D999999999999999999997"]["hashes"]) <= have)
         self.assertTrue(live_hashes <= have)
-        self.assertFalse(set(rivals["Z1-CONFLICT"]["hashes"]) & have)
+        self.assertFalse(set(rivals["D999999999999999999996"]["hashes"]) & have)
         with self.assertRaisesRegex(RuntimeError, "ck docs resolve"):
             docsqueue.Queue(self.hub).capture(fresh, "blocked", ["README.md"])
 
@@ -2612,7 +2927,7 @@ class BatchGateSpecification(unittest.TestCase):
         self.assertEqual(integration["receipts"], [])
         self.assertEqual(integration["timing"]["slowest_step"], "unittest-check")
         self.assertEqual(integration["timing"]["slowest_seconds"], 96.0)
-        self.assertEqual(integration["timing"]["bound"], 270.0)
+        self.assertNotIn("bound", integration["timing"])
         self.assertNotIn("margin", integration["timing"])
         self.assertEqual(integration["timing"]["log_sha256"], self.validated(bid)["ci_log_sha256"])
         self.assertIn("solo", written["submissions"])
@@ -2815,10 +3130,59 @@ class BatchGateSpecification(unittest.TestCase):
         published = json.loads((batch.batch_path(self.hub, bid) / "published.json").read_bytes())
         self.assertEqual(published["basis"], "single-submission")
 
-    def test_single_11_a_step_over_270_seconds_needs_a_review(self) -> None:
+    def _rewrite_single_intent_timing(
+        self, name: str, edits: dict[str, object]
+    ) -> tuple[str, bytes]:
+        _, bid = self.single_batch(name)
+        with self.assertRaisesRegex(RuntimeError, "injected after_publish_intent"):
+            batch.Manager(self.hub, hook=self.crash_at("after_publish_intent")).publish(bid)
+        directory = batch.batch_path(self.hub, bid)
+        intent = json.loads((directory / "publishing.json").read_bytes())
+        written = json.loads(intent["pointer"])
+        written["integration"]["timing"].update(edits)
+        raw = pointer.canonical(written)
+        intent["pointer"] = raw.decode()
+        intent["sha256"] = hashlib.sha256(raw).hexdigest()
+        pointer.atomic_bytes(directory / "publishing.json", pointer.canonical(intent))
+        return bid, raw
+
+    def test_single_10e_pre_write_recovery_accepts_legacy_bound_and_margin_intents(self) -> None:
+        for suffix, field, value in (("bound", "bound", 270.0), ("margin", "margin", 28.125)):
+            bid, raw = self._rewrite_single_intent_timing(f"intent-{suffix}", {field: value})
+            batch.Manager(self.hub).publish(bid)
+            directory = batch.batch_path(self.hub, bid)
+            self.assertEqual((self.hub / ".pipeline/accepted-v2.json").read_bytes(), raw)
+            published = json.loads((directory / "published.json").read_bytes())
+            self.assertEqual(published["basis"], "single-submission")
+
+    def _assert_refuses_legacy_intent(self, name: str, edits: dict[str, object]) -> None:
+        bid, _ = self._rewrite_single_intent_timing(name, edits)
+        directory = batch.batch_path(self.hub, bid)
+        before = (self.hub / ".pipeline/accepted-v2.json").read_bytes()
+        with self.assertRaisesRegex(
+            RuntimeError, "Publication intent does not match the validated result"
+        ):
+            batch.Manager(self.hub).publish(bid)
+        self.assertEqual((self.hub / ".pipeline/accepted-v2.json").read_bytes(), before)
+        self.assertFalse((directory / "published.json").exists())
+
+    def test_single_10f_pre_write_recovery_refuses_legacy_intent_with_both_fields(self) -> None:
+        self._assert_refuses_legacy_intent("intent-bad-both", {"bound": 270.0, "margin": 28.125})
+
+    def test_single_10g_pre_write_recovery_refuses_legacy_intent_with_changed_timing(self) -> None:
+        self._assert_refuses_legacy_intent(
+            "intent-bad-changed", {"bound": 270.0, "slowest_seconds": 123.0}
+        )
+
+    def test_single_11_a_slow_step_still_publishes_without_an_integration_review(self) -> None:
         manager, bid = self.single_batch("slow", self.timed({"fmt": 1.0, "clippy": 300.0}))
-        self.assertEqual(manager.status(bid)["publication_basis"], "integration-review")
-        self.refused_single(manager, bid, "step clippy took 300 s, over the 270 s bound")
+        self.assertEqual(manager.status(bid)["publication_basis"], "single-submission")
+        manager.publish(bid)
+        written = json.loads((self.hub / ".pipeline/accepted-v2.json").read_bytes())
+        timing = written["integration"]["timing"]
+        self.assertEqual((timing["slowest_step"], timing["slowest_seconds"]), ("clippy", 300.0))
+        self.assertNotIn("bound", timing)
+        self.assertNotIn("margin", timing)
 
     def test_single_12_a_log_without_a_header_or_a_step_timing_needs_a_review(self) -> None:
         listed = "check: recipe full; watchdog 2700 s; steps fmt,ghost"
@@ -3076,38 +3440,43 @@ class BatchGateSpecification(unittest.TestCase):
             manager.publish(bid)
         self.retire(manager, bid, "unbound")
 
-    def test_single_14_the_bound_does_not_follow_the_watchdog_the_header_prints(self) -> None:
-        """CK-516: a header with a short or a long watchdog moves nothing; the bound is 270 s whatever the run printed."""
-        manager, bid = self.single_batch(
-            "short", self.timed(watchdog=600)
-        )  # 96 s: a tenth of 600 s was 60 s
+    def test_single_14_the_single_submission_path_has_no_step_bound_under_any_watchdog(
+        self,
+    ) -> None:
+        """CK-537: step duration and printed watchdog impose no bound on single-submission publication."""
+        manager, bid = self.single_batch("short", self.timed(watchdog=600))
         manager.publish(bid)
         written = json.loads((self.hub / ".pipeline/accepted-v2.json").read_bytes())
-        self.assertEqual(written["integration"]["timing"]["bound"], 270.0)
-        # 500 s is within a tenth of the run's own 99999 s watchdog and still over the bound.
+        self.assertNotIn("bound", written["integration"]["timing"])
+        self.assertNotIn("margin", written["integration"]["timing"])
         long = self.timed({"fmt": 1.0, "slow": 500.0}, watchdog=99999)
         manager, bid = self.single_batch("long", long)
-        self.refused_single(manager, bid, "step slow took 500 s, over the 270 s bound")
-        self.retire(manager, bid, "long")
+        self.assertEqual(manager.status(bid)["publication_basis"], "single-submission")
+        manager.publish(bid)
+        written = json.loads((self.hub / ".pipeline/accepted-v2.json").read_bytes())
+        self.assertEqual(written["integration"]["timing"]["slowest_seconds"], 500.0)
+        self.assertNotIn("bound", written["integration"]["timing"])
+        self.assertNotIn("margin", written["integration"]["timing"])
 
-    def test_single_15_the_bound_is_270_seconds_at_the_logs_precision(self) -> None:
-        """CK-516: 270.0 s publishes and 270.1 s needs an integration review, under the 900 s routine watchdog header and under
-        another valid header (2,700 s), with the same result. The owner-only groups' limit is not in the run header."""
-        for watchdog in (900, 2700):
+    def test_single_15_steps_near_and_beyond_old_bound_publish_under_any_watchdog(self) -> None:
+        """CK-537: 270.0 s, 270.1 s, and steps just below the printed watchdog all publish on single-submission."""
+        for label, watchdog, slowest in (
+            ("edge-900", 900, 270.0),
+            ("over-900", 900, 270.1),
+            ("near-900", 900, 899.9),
+            ("over-2700", 2700, 270.1),
+            ("near-2700", 2700, 2699.9),
+        ):
             manager, bid = self.single_batch(
-                f"edge-{watchdog}", self.timed({"fmt": 1.0, "slow": 270.0}, watchdog=watchdog)
+                label, self.timed({"fmt": 1.0, "slow": slowest}, watchdog=watchdog)
             )
+            self.assertEqual(manager.status(bid)["publication_basis"], "single-submission")
             manager.publish(bid)
             written = json.loads((self.hub / ".pipeline/accepted-v2.json").read_bytes())
             timing = written["integration"]["timing"]
-            self.assertEqual((timing["slowest_seconds"], timing["bound"]), (270.0, 270.0))
+            self.assertEqual(timing["slowest_seconds"], slowest)
+            self.assertNotIn("bound", timing)
             self.assertNotIn("margin", timing)
-            manager, bid = self.single_batch(
-                f"over-{watchdog}", self.timed({"fmt": 1.0, "slow": 270.1}, watchdog=watchdog)
-            )
-            self.assertEqual(manager.status(bid)["publication_basis"], "integration-review")
-            self.refused_single(manager, bid, "step slow took 270.1 s, over the 270 s bound")
-            self.retire(manager, bid, f"over-{watchdog}")
 
     # CK-152: the owner's optional post-publish hook, started once per command that advanced the pointer.
 

@@ -303,6 +303,7 @@ pub fn fixture() -> Fixture {
         cells,
         elevations,
         fertility,
+        materials: BTreeMap::new(),
         climate_temperature_tenths: vec![100; width * height],
         climate_half_range: vec![40; width * height],
         climate_sea_nearness: vec![500; width * height],

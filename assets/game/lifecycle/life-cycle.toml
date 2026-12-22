@@ -26,9 +26,8 @@ constitution_per_point = -0.04
 # the pop's conditions: the economy's own death multipliers for the character's pop (deaths_hunger, deaths_comfort, deaths_crowding
 # curves, in permille) multiply the base and old-age terms, as they do for the pop
 use_pop_curves = true
-# weight extremes (nutrition-r1): below 80% or above 125% of rolled weight, x1.2, +0.1 per further 5% (TUNE)
+# underweight (nutrition-r1): below 80% of rolled weight, x1.2, +0.1 per further 5% (TUNE); obesity is the body rules' (CK-459)
 weight_low = 0.80
-weight_high = 1.25
 weight_factor = 1.2
 weight_step = 0.1
 childbirth = 0.015      # a mother's chance of dying at each birth (x1.5 under 16 or over 40, TUNE)
@@ -118,6 +117,8 @@ noise = { vice_virtue = 0.48, manner = 1.28 }   # yearly happenings in childhood
 # Nutrition (height and weight): history-scratch/nutrition-r1.md, as data:
 [nutrition]
 height_per_food_point = 0.03   # cm per permille of childhood necessities above or below 900
+height_per_protein_point = 0.02   # cm per permille of kcal from protein above or below 120, the pop's record (CK-459 §1.5)
+height_protein_reference = 120
 height_range = [-8, 2]
 height_reference = 900
 weight_gluttony = 0.01         # +1% per point of gluttony_temperance below 0

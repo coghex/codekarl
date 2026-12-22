@@ -1,6 +1,118 @@
 use super::*;
 
 #[test]
+fn ck499_standing_building_condition_line_shows_warning_and_derelict() {
+    let make = |condition: u32| {
+        let script = format!(
+            r"local b = VIEWS[1].cards.buildings[1]
+b.herds = {{}}; b.condition = {condition}
+time(1, 1); select_place('cards', 'Cards'); tabs_by_title.Cards:select('buildings', true)"
+        );
+        let mut rig = rig(&[&script]);
+        rig.opened();
+        notes(&rig)
+    };
+    let worn = make(30_000);
+    assert!(
+        worn.iter().any(|line| line.contains("condition 25.0%")),
+        "{worn:?}"
+    );
+    assert!(
+        worn.iter()
+            .any(|line| line.starts_with("cardquad ") && line.ends_with(" #f66155")),
+        "{worn:?}"
+    );
+    assert!(
+        worn.iter()
+            .any(|line| line.starts_with("cardquad ") && line.ends_with(" 2 10 #9a927e")),
+        "halfway tick: {worn:?}"
+    );
+    let gold = make(88_800);
+    assert!(
+        gold.iter()
+            .any(|line| line.starts_with("cardquad ") && line.ends_with(" #f0a830")),
+        "74% condition must be gold: {gold:?}"
+    );
+    let green = make(90_000);
+    assert!(
+        green
+            .iter()
+            .any(|line| line.starts_with("cardquad ") && line.ends_with(" #5fb35a")),
+        "75% condition must be green: {green:?}"
+    );
+    let derelict = make(0);
+    assert!(
+        derelict
+            .iter()
+            .any(|line| line.contains("derelict") && line.contains("#f66155")),
+        "{derelict:?}"
+    );
+    let barely_standing = make(1);
+    assert!(
+        barely_standing
+            .iter()
+            .any(|line| line.contains("condition <0.1%")),
+        "{barely_standing:?}"
+    );
+}
+
+#[test]
+fn ck499_building_card_shows_ruin_strip_and_salvage_tooltip() {
+    let mut rig = rig(&[r"local b = VIEWS[1].cards.buildings[1]
+b.herds = {}
+b.condition = 60000
+b.ruins = {{form='timber', units=3, year=768, month=3, months_left=12,
+  salvage={{class='timber', amount='93/5'}}}}
+time(1, 1); select_place('cards', 'Cards'); tabs_by_title.Cards:select('buildings', true)
+local card = card_object.items[1]
+local tip, part = card.tooltip(10, 54)
+note('ruin tooltip ' .. tostring(tip and tip.title) .. ' ' .. tostring(part))
+if tip then for _, line in ipairs(tip) do note('ruin line ' .. line) end end
+"]);
+    rig.opened();
+    let recorded = notes(&rig);
+    assert!(
+        recorded
+            .iter()
+            .any(|line| line.contains("1 level collapsed · gone in 1 y")),
+        "{recorded:?}"
+    );
+    assert!(
+        recorded
+            .iter()
+            .any(|line| line == "ruin tooltip collapsed levels ruins"),
+        "{recorded:?}"
+    );
+    assert!(
+        recorded.iter().any(|line| line.contains("timber: 93/5")),
+        "{recorded:?}"
+    );
+}
+
+#[test]
+fn ck499_ruins_only_row_has_no_standing_condition_line() {
+    let mut rig = rig(&[r"local b = VIEWS[1].cards.buildings[1]
+b.herds = {}; b.condition = 0; b.ruins_only = true
+b.ruins = {{form='drystone', units=5, year=768, month=3, salvage={}}}
+time(1, 1); select_place('cards', 'Cards'); tabs_by_title.Cards:select('buildings', true)
+local tip, part = card_object.items[1].tooltip(10, 42)
+note('ruin-only tooltip ' .. tostring(tip and tip.title) .. ' ' .. tostring(part))
+"]);
+    rig.opened();
+    let recorded = notes(&rig);
+    assert!(
+        recorded
+            .iter()
+            .any(|line| line == "ruin-only tooltip collapsed levels ruins"),
+        "{recorded:?}"
+    );
+    assert!(
+        !recorded.iter().any(|line| line.contains("derelict")),
+        "{recorded:?}"
+    );
+}
+
+#[test]
 fn storage_keeper_limit_renders_a_tick_on_the_capacity_bar() {
     let make = |limit: &str| {
         let first = format!(
@@ -852,6 +964,7 @@ fn location_method_and_demesne_art_matches_the_approved_pixels() {
         ("split", 0x21b4_81e3_6ee5_44a5),
         ("turf_cutting", 0x3132_bfc4_2155_9892),
         ("wood_focus", 0x07bb_7c87_6c5e_2b71),
+        ("woodcutting", 0x07bb_7c87_6c5e_2b71),
         ("demesne", 0x40fa_7500_bbd6_b079),
     ] {
         let file = if name == "demesne" {
@@ -875,6 +988,57 @@ fn location_method_and_demesne_art_matches_the_approved_pixels() {
                 (h ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3)
             });
         assert_eq!(hash, expected, "{name}");
+    }
+    for name in [
+        "sea_fishing",
+        "river_fishing",
+        "pond_fishing",
+        "shore_gathering",
+        "seabird_fowling",
+        "cattle_herding",
+        "sheep_herding",
+        "pig_keeping",
+        "horse_herding",
+        "butchering",
+        "milking",
+        "shearing",
+        "monastic_garden",
+        "beekeeping",
+        "brewing",
+        "mead_making",
+        "butter_making",
+        "cheese_making",
+        "salt_boiling",
+        "fish_curing",
+        "meat_salting",
+        "clay_digging",
+        "stone_gathering",
+        "quarrying",
+        "limestone_quarrying",
+        "bog_ore_digging",
+        "hewing",
+        "dressing",
+        "lime_burning",
+        "charcoal_burning",
+        "smelting",
+        "smithing",
+    ] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/ui/location")
+            .join(format!("icon_method_{name}.png"));
+        let mut reader =
+            png::Decoder::new(std::io::BufReader::new(std::fs::File::open(path).unwrap()))
+                .read_info()
+                .unwrap();
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut pixels).unwrap();
+        assert_eq!((info.width, info.height), (9, 11), "{name}");
+        assert!(
+            pixels[..info.buffer_size()]
+                .chunks_exact(4)
+                .any(|px| px[3] > 0),
+            "{name} has opaque pixels"
+        );
     }
 }
 
@@ -946,6 +1110,27 @@ time(2, 2)
 local nunnery = draw(card_object.items[1])
 assert(nunnery['ui/theme/icon_monastery.png'] == 1, 'nunnery kind icon')
 assert(nunnery['ui/location/icon_method_monastic_farming.png'] == 1, 'nunnery method icon')
+building.methods = {{id='sea_fishing', levels=2}}
+local fishing = draw(card_object.items[1])
+assert(fishing['ui/location/icon_method_sea_fishing.png'] == 1, 'sea_fishing method icon')
+building.methods = {{id='smelting', levels=1}}
+local bloomery = draw(card_object.items[1])
+assert(bloomery['ui/location/icon_method_smelting.png'] == 1, 'smelting method icon')
+building.methods = {{id='nunnery_farming', levels=1}}
+local detail = require('lib.location_detail').new{
+  view={width=1800,height=900}, top=function() return 0 end,
+  open_character=function() end, on_go=function() end,
+}
+seen = {}
+detail:open('building', 'cards', 'Cards', 1, 2, 2, 0)
+assert(seen['ui/location/icon_method_monastic_farming.png'] == 1, 'building detail aliases nunnery_farming to monastic_farming')
+local goods_art = require('lib.goods_art')
+assert(goods_art.good_icon('white_fish') == 'goods/white_fish', 'white_fish uses own icon')
+assert(goods_art.good_icon('eels') == 'goods/eels', 'eels uses own icon')
+assert(goods_art.good_icon('shellfish') == 'goods/shellfish', 'shellfish uses own icon')
+assert(goods_art.good_icon('wrought_iron') == 'goods/wrought_iron', 'wrought_iron uses own icon')
+assert(goods_art.good_icon('unknown_future_good') == 'goods/fallback/unknown', 'unknown fallback kept')
+assert(goods_art.method_icon_name('nunnery_farming') == 'icon_method_monastic_farming', 'nunnery_farming alias shared')
 "]);
     rig.opened();
 }

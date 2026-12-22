@@ -17,9 +17,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ck_economy::{Journey, Modes, NearbyPlace, Paces, Party, Way, Ways};
+use ck_economy::{ConcurrentJourney, Journey, Modes, NearbyPlace, Paces, Party, Way, Ways};
+use ck_sim::exact_ratio::ExactRatio;
 use ck_sim::travel::{LandWay, TravelProfile, TravelRules, WayState};
-use num_rational::BigRational;
 use rayon::prelude::*;
 
 use super::expedition_route::{Cut, JourneyBuilder, scaled_by_mode};
@@ -183,7 +183,40 @@ fn base_profile(rules: &TravelRules, party: &Party) -> Result<TravelProfile, Str
 type Item<'a> = (String, Key, &'a Arc<TransitionGraph>, u64, [bool; 2]);
 
 /// What the two searches of one item found: each search's key, routes, states settled and time.
-type Found = Vec<(UsualKey, Routes, usize, Duration)>;
+type Found = (
+    Vec<(UsualKey, Routes, usize, Duration)>,
+    Option<((String, Key), PendingReach)>,
+);
+
+/// The two-way result of a prepared search in neighbourhood row order.
+struct PendingReach {
+    node: u64,
+    len: usize,
+    bits: Vec<u8>,
+}
+
+impl PendingReach {
+    fn new(node: u64, joined: &[(bool, bool)]) -> Self {
+        let len = joined.len();
+        let mut bits = vec![0; len.div_ceil(8)];
+        for (row, &(out, back)) in joined.iter().enumerate() {
+            if out && back {
+                bits[row / 8] |= 1 << (row % 8);
+            }
+        }
+        Self { node, len, bits }
+    }
+
+    fn matches(&self, node: u64, len: usize) -> bool {
+        self.node == node && self.len == len
+    }
+
+    fn linked(&self) -> Vec<bool> {
+        (0..self.len)
+            .map(|row| self.bits[row / 8] & (1 << (row % 8)) != 0)
+            .collect()
+    }
+}
 
 /// What one kind of travel is made of for the present states: its planner and the transitions of the network.
 struct Built {
@@ -298,6 +331,8 @@ pub(crate) struct NetworkWays {
     near_m: BTreeMap<(String, String), u32>,
     /// The places the network reaches from each home for each kind and back, which does not change with the stretches' states.
     reached: BTreeMap<(String, Key), Vec<String>>,
+    /// Unconsumed two-way answers for the current prepared graphs.
+    pending: BTreeMap<(String, Key), PendingReach>,
     /// Where the searches are tallied, for the evidence's harness and the cases; the game gives none and keeps no counts.
     watch: Option<SearchWatch>,
 }
@@ -358,6 +393,7 @@ impl NetworkWays {
             near,
             near_m,
             reached: BTreeMap::new(),
+            pending: BTreeMap::new(),
             watch,
         }
     }
@@ -382,6 +418,7 @@ impl NetworkWays {
         self.began = true;
         self.states = states;
         self.graphs.clear();
+        self.pending.clear();
         self.clipped.clear();
         self.cuts.clear();
         self.store.drop_usual();
@@ -393,6 +430,7 @@ impl NetworkWays {
             self.began = false;
             self.states = BTreeMap::new();
             self.graphs.clear();
+            self.pending.clear();
             self.store.drop_usual();
             return Err(problem);
         }
@@ -548,6 +586,15 @@ impl NetworkWays {
         home_node: u64,
         near: &[(String, u64)],
     ) -> Result<[Vec<u64>; 2], String> {
+        Self::goals_and_reach(graph, home_node, near, false).map(|(goals, _)| goals)
+    }
+
+    fn goals_and_reach(
+        graph: &Arc<TransitionGraph>,
+        home_node: u64,
+        near: &[(String, u64)],
+        retain: bool,
+    ) -> Result<([Vec<u64>; 2], Option<PendingReach>), String> {
         let nodes: Vec<u64> = near.iter().map(|(_, node)| *node).collect();
         let joined = graph.joined(home_node, &nodes)?;
         let goals = |back: bool| -> Vec<u64> {
@@ -558,7 +605,9 @@ impl NetworkWays {
                 .map(|(node, _)| *node)
                 .collect()
         };
-        Ok([goals(false), goals(true)])
+        let goals = [goals(false), goals(true)];
+        let pending = retain.then(|| PendingReach::new(home_node, &joined));
+        Ok((goals, pending))
     }
 
     /// The search of one home for one kind and direction: the routes of the goals, final, and no more worked than that.
@@ -589,6 +638,10 @@ impl NetworkWays {
     ///
     /// # Errors
     /// A message when a kind cannot be made or a search fails.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Eager graph and route preparation keeps ordered installation and pending answers in one transaction."
+    )]
     pub(crate) fn prepare(&mut self) -> Result<(), String> {
         let started = Instant::now();
         let kinds = self.kinds();
@@ -618,6 +671,10 @@ impl NetworkWays {
         }
         // The searches of every home and kind, the two directions of each, those not held, in the order of the places and kinds.
         let mut items: Vec<Item> = Vec::new();
+        let mut first_nodes = BTreeMap::new();
+        for (name, node) in &self.places {
+            first_nodes.entry(name.as_str()).or_insert(*node);
+        }
         for (name, node) in &self.places {
             for (_, key) in &kinds {
                 let wanted = [false, true].map(|backward| {
@@ -633,7 +690,13 @@ impl NetworkWays {
         let found: Vec<Result<Found, String>> = items
             .par_iter()
             .map(|(name, key, graph, node, wanted)| {
-                let goals = Self::goals_of(graph, *node, self.neighbourhood(name))?;
+                let slot = (name.clone(), key.clone());
+                let retain = key.2 == Modes::BOTH.usual_paces()
+                    && first_nodes.get(name.as_str()) == Some(node)
+                    && !self.reached.contains_key(&slot)
+                    && !self.pending.contains_key(&slot);
+                let (goals, pending) =
+                    Self::goals_and_reach(graph, *node, self.neighbourhood(name), retain)?;
                 let mut done = Vec::new();
                 for (backward, wanted) in [false, true].into_iter().zip(wanted) {
                     if *wanted {
@@ -652,13 +715,16 @@ impl NetworkWays {
                         ));
                     }
                 }
-                Ok(done)
+                Ok((done, pending.map(|answer| (slot, answer))))
             })
             .collect();
         let (mut forward, mut reverse, mut settled_all) = (0, 0, 0_u64);
         let (mut forward_time, mut reverse_time) = (Duration::ZERO, Duration::ZERO);
+        let mut pending = Vec::new();
         for result in found {
-            for (usual, routes, settled, spent) in result? {
+            let (routes_found, answer) = result?;
+            pending.extend(answer);
+            for (usual, routes, settled, spent) in routes_found {
                 if usual.2 {
                     reverse += 1;
                     reverse_time += spent;
@@ -670,6 +736,9 @@ impl NetworkWays {
                 self.store.put_usual(usual, Arc::new(routes));
             }
         }
+        // The existing store installs successful searches in item order even
+        // if a later item fails. Publish the reach answers only after all succeed.
+        self.pending.extend(pending);
         let spent = started.elapsed();
         self.note(|counts| {
             counts.forward += forward;
@@ -882,13 +951,8 @@ impl NetworkWays {
 
 /// The cut-off of the opening's nearness in whole seconds (CK-478 rule 8): `ceil(hours x 3600) + margin_hours x 3600`. A way whose stored
 /// seconds are over it is left out; one of exactly that many is kept. `None` for hours below nothing.
-fn nearness_cutoff_seconds(hours: &BigRational, margin_hours: u64) -> Option<u128> {
-    let seconds = u128::try_from(
-        (hours * BigRational::from_integer(3600.into()))
-            .ceil()
-            .to_integer(),
-    )
-    .ok()?;
+fn nearness_cutoff_seconds(hours: &ExactRatio, margin_hours: u64) -> Option<u128> {
+    let seconds = u128::try_from((hours * ExactRatio::from(3600)).ceil().to_integer()).ok()?;
     Some(seconds + u128::from(margin_hours) * 3600)
 }
 
@@ -978,8 +1042,17 @@ impl Ways for NetworkWays {
         }
         let graph = self.graph(&key, party)?;
         let near = self.neighbourhood(home).to_vec();
-        let nodes: Vec<u64> = near.iter().map(|(_, node)| *node).collect();
-        let linked = graph.connected(self.node(home)?, &nodes)?;
+        let node = self.node(home)?;
+        let linked = if let Some(pending) = self
+            .pending
+            .get(&slot)
+            .filter(|answer| answer.matches(node, near.len()))
+        {
+            pending.linked()
+        } else {
+            let nodes: Vec<u64> = near.iter().map(|(_, node)| *node).collect();
+            graph.connected(node, &nodes)?
+        };
         let kept: BTreeSet<&str> = near
             .iter()
             .zip(linked)
@@ -992,6 +1065,7 @@ impl Ways for NetworkWays {
             .filter(|(name, _)| kept.contains(name.as_str()))
             .map(|(name, _)| name.clone())
             .collect();
+        self.pending.remove(&slot);
         self.reached.insert(slot, found.clone());
         Ok(found)
     }
@@ -1041,7 +1115,7 @@ impl Ways for NetworkWays {
         home: &str,
         other: &str,
         party: &Party,
-        hours: &BigRational,
+        hours: &ExactRatio,
     ) -> Result<bool, String> {
         let Some(seconds) = self.stored_seconds(home, other, party, false)? else {
             return Ok(false);
@@ -1063,6 +1137,15 @@ impl Ways for NetworkWays {
         self.way(home, other, party, modes.usual_paces(), way, false)
     }
 
+    fn concurrent_journey(&mut self) -> Option<ConcurrentJourney<'_>> {
+        let ways = std::sync::Mutex::new(self);
+        Some(Box::new(move |home, other, party, modes, way| {
+            ways.lock()
+                .map_err(|_| "trade network lock poisoned".to_owned())?
+                .journey(home, other, party, modes, way)
+        }))
+    }
+
     fn freeze(
         &mut self,
         home: &str,
@@ -1079,14 +1162,14 @@ impl Ways for NetworkWays {
         home: &str,
         other: &str,
         party: &Party,
-    ) -> Result<Option<BigRational>, String> {
+    ) -> Result<Option<ExactRatio>, String> {
         let paces = Paces::uniform(1000);
         match self.way(home, other, party, paces, Way::Out, false) {
             Ok(journey) => Ok(journey.map(|journey| journey.hours(paces))),
             // A way that never leaves the radius of home is a valid way of no time (the expedition chooser keeps neighbours away from
             // it; the opening's nearness does not).
             Err(problem) if problem == super::expedition_route::WITHIN_RADIUS => {
-                Ok(Some(BigRational::from_integer(0.into())))
+                Ok(Some(ExactRatio::ZERO))
             }
             Err(problem) => Err(problem),
         }
@@ -1111,7 +1194,7 @@ mod store_tests;
 mod tests {
     use std::fmt::Write as _;
 
-    use num_rational::BigRational;
+    use ck_sim::exact_ratio::ExactRatio;
 
     use super::*;
 
@@ -1166,13 +1249,11 @@ mod tests {
         }
     }
 
-    fn hours(journey: &Journey, pace: u32) -> BigRational {
+    fn hours(journey: &Journey, pace: u32) -> ExactRatio {
         journey
             .legs
             .iter()
-            .fold(BigRational::from_integer(0.into()), |sum, leg| {
-                sum + leg.hours(pace)
-            })
+            .fold(ExactRatio::ZERO, |sum, leg| sum + leg.hours(pace))
     }
 
     /// CK-434: the opening's two questions of the network. An island is a place with an `[[access]]` entry, and the clipped hours of a way
@@ -1353,9 +1434,7 @@ mod tests {
                         .unwrap_or_else(|| panic!("{name}: an itinerary from {place}"));
                     let total = trip
                         .iter()
-                        .fold(BigRational::from_integer(0.into()), |sum, leg| {
-                            sum + &leg.hours
-                        });
+                        .fold(ExactRatio::ZERO, |sum, leg| sum + &leg.hours);
                     assert_eq!(total, path.hours, "{name}: the legs add up to the path");
                 }
             }
@@ -1380,7 +1459,7 @@ mod tests {
         other: &str,
         party: &Party,
         paces: Paces,
-    ) -> Option<BigRational> {
+    ) -> Option<ExactRatio> {
         let modes = Modes {
             land: paces.land != 0,
             water: paces.water != 0,
@@ -1539,7 +1618,7 @@ mod tests {
         assert!(hours(&back, 1000) < centre_back, "so is the way back");
         // The reverse search gives the way back its own direction's time: the same as a forward search from the destination, less the
         // clip (which is the same two ends' radius).
-        assert!(hours(&back, 1000) > BigRational::from_integer(0.into()));
+        assert!(hours(&back, 1000) > ExactRatio::ZERO);
         // Places with no way between them for a party have none, which is not an error.
         let island = ways
             .journey("tara", "killeany", &cart, Modes::LAND, Way::Out)
@@ -1628,22 +1707,17 @@ mod tests {
         let routes =
             super::super::travel::routes_from(&scenario, &ways, &states, &boat, &rules, 6).unwrap();
         let path = routes.to(7).expect("the strait is crossed");
-        let limit = BigRational::from_integer(41.into());
+        let limit = ExactRatio::from(41);
         assert!(path.hours <= limit, "{} h", path.hours);
         // The strait itself takes the time the stored 8 km takes at the currach's sea speed, not 300 km's.
         let trip = routes.itinerary(&scenario, &ways, 7, &rules).unwrap();
         assert_eq!(trip.len(), 3, "a transfer at either end");
-        let sea = BigRational::from_integer(8000.into())
-            / BigRational::from_integer(boat.sea.unwrap().into());
+        let sea = ExactRatio::from(8000) / ExactRatio::from_integer(boat.sea.unwrap().into());
         assert!(
             trip[1].hours >= sea,
             "the strait takes at least its stored length"
         );
-        assert!(
-            trip[1].hours < BigRational::from_integer(41.into()),
-            "{}",
-            trip[1].hours
-        );
+        assert!(trip[1].hours < ExactRatio::from(41), "{}", trip[1].hours);
     }
 
     /// CK-433 spec 12 part D: a place whose centre-to-centre round trip is over a limit but whose clipped trip (2 km off each end, both
@@ -1703,7 +1777,7 @@ mod tests {
             .unwrap();
         let round = hours(&clipped, 1000) + hours(&home, 1000);
         // A limit an hour over the clipped trip is under the centre-to-centre one (which the clipping shortens by 4 km each way).
-        let limit = &round + BigRational::from_integer(1.into());
+        let limit = &round + ExactRatio::ONE;
         assert!(
             round <= limit && limit < centre,
             "{round} <= {limit} < {centre}"
@@ -1764,25 +1838,20 @@ mod tests {
         date: ck_sim::Date,
         limit: u64,
     ) -> Option<ck_economy::Plan> {
-        looks_for(scenario, rules, states, economy, state, (date, limit), true)
+        look_at_limit(
+            &mut look_ways(scenario, rules, states),
+            economy,
+            state,
+            date,
+            limit,
+        )
     }
 
-    /// The same look over the network (`bounded`) or over the reference that asks it for the usual route at explicit walking paces on the
-    /// modes of each kind, as the definition says it (CK-465).
-    fn looks_for(
+    fn look_ways(
         scenario: &ck_map::Scenario,
         rules: &TravelRules,
         states: &BTreeMap<u64, WayState>,
-        economy: &ck_economy::Rules,
-        state: &ck_economy::EconomyState,
-        (date, limit): (ck_sim::Date, u64),
-        bounded: bool,
-    ) -> Option<ck_economy::Plan> {
-        let mut economy = economy.clone();
-        economy
-            .expedition
-            .limit_hours
-            .insert("peasant".to_owned(), limit);
+    ) -> NetworkWays {
         let network = Arc::new(TradeNetwork {
             reach: wide(rules),
             scenario: scenario.clone(),
@@ -1792,11 +1861,22 @@ mod tests {
         });
         let mut ways = NetworkWays::new(network, None);
         ways.begin(states.clone()).unwrap();
-        if bounded {
-            look_with(&mut ways, &economy, state, date)
-        } else {
-            look_with(&mut Unbounded(&mut ways), &economy, state, date)
-        }
+        ways
+    }
+
+    fn look_at_limit(
+        ways: &mut dyn Ways,
+        economy: &ck_economy::Rules,
+        state: &ck_economy::EconomyState,
+        date: ck_sim::Date,
+        limit: u64,
+    ) -> Option<ck_economy::Plan> {
+        let mut economy = economy.clone();
+        economy
+            .expedition
+            .limit_hours
+            .insert("peasant".to_owned(), limit);
+        look_with(ways, &economy, state, date)
     }
 
     /// The look of `date` over `ways` for the trader of pop 0 of place 0, and the plan it chose.
@@ -1893,7 +1973,7 @@ mod tests {
             home: &str,
             other: &str,
             party: &Party,
-        ) -> Result<Option<BigRational>, String> {
+        ) -> Result<Option<ExactRatio>, String> {
             self.ways.clipped_hours(home, other, party)
         }
         fn farther_than(
@@ -1901,7 +1981,7 @@ mod tests {
             home: &str,
             other: &str,
             party: &Party,
-            hours: &BigRational,
+            hours: &ExactRatio,
         ) -> Result<bool, String> {
             self.ways.farther_than(home, other, party, hours)
         }
@@ -1936,14 +2016,23 @@ mod tests {
         .hours();
         let open = |seed: u64| {
             let mut state = ck_economy::fixtures::world(vec![
-                ck_economy::fixtures::home_place(&economy, "a", 4000, 4000),
+                ck_economy::fixtures::home_place(&economy, "a", 1400, 4000),
                 ck_economy::fixtures::dest_place(&economy, "b", 8000, 1500),
             ]);
+            let handoff = ck_economy::fixtures::no_imports(&economy, &mut state);
             let mut ways = NetworkWays::new(Arc::clone(&network), None);
             ways.begin(states.clone()).unwrap();
-            let report =
-                ck_economy::run_opening(&economy, &mut state, start, seed, &mut ways, &mut ())
-                    .unwrap();
+            let report = ck_economy::run_opening(
+                &economy,
+                &mut state,
+                &handoff,
+                None,
+                start,
+                seed,
+                &mut ways,
+                &mut (),
+            )
+            .unwrap();
             (state, report)
         };
         let (state, report) = open(42);
@@ -2010,7 +2099,7 @@ mod tests {
             home: &str,
             other: &str,
             party: &Party,
-        ) -> Result<Option<BigRational>, String> {
+        ) -> Result<Option<ExactRatio>, String> {
             self.0.clipped_hours(home, other, party)
         }
         fn island(&self, place: &str) -> bool {
@@ -2110,25 +2199,23 @@ mod tests {
         (line, watched.destinations, kept)
     }
 
-    fn rational(text: &str) -> BigRational {
+    fn rational(text: &str) -> ExactRatio {
         let (numer, denom) = text.split_once('/').unwrap_or((text, "1"));
-        BigRational::new(numer.parse().unwrap(), denom.parse().unwrap())
+        ExactRatio::new(numer.parse().unwrap(), denom.parse().unwrap())
     }
 
     /// The trip a chosen plan's trace line holds: its travel hours (the legs of both ways) and its hours with the wait.
-    fn trip_of(line: &str) -> Option<(BigRational, BigRational)> {
+    fn trip_of(line: &str) -> Option<(ExactRatio, ExactRatio)> {
         if !line.contains("outcome=trade ") {
             return None;
         }
-        let list = |key: &str| -> BigRational {
+        let list = |key: &str| -> ExactRatio {
             let rest = &line[line.find(key).unwrap() + key.len()..];
             rest[..rest.find(']').unwrap()]
                 .split(',')
                 .filter(|part| !part.is_empty())
                 .map(rational)
-                .fold(BigRational::from_integer(0.into()), |sum, hours| {
-                    sum + hours
-                })
+                .fold(ExactRatio::ZERO, |sum, hours| sum + hours)
         };
         let with_wait = rational(
             line.split(' ')
@@ -2157,10 +2244,10 @@ mod tests {
             }
         }
         let (travel, with_wait) = kept(fast).expect("the least speed that keeps it");
-        let limit = BigRational::from_integer(48.into());
+        let limit = ExactRatio::from(48);
         assert!(travel <= limit, "{travel} travel hours");
         assert!(
-            limit.clone() - &travel < BigRational::from_integer(1.into()),
+            limit.clone() - &travel < ExactRatio::ONE,
             "just within the limit: {travel}"
         );
         assert!(
@@ -2293,7 +2380,7 @@ mod tests {
         let back = planner.routes_to(&scenario, &states, place("a")).unwrap();
         let centre = &out.to(place("b")).unwrap().hours + &back.to(place("b")).unwrap().hours;
         assert!(
-            BigRational::from_integer(cap.into()) < centre,
+            ExactRatio::from(cap) < centre,
             "{cap} h is under the centre-to-centre round trip of {centre} h at walking pace"
         );
     }
@@ -2315,6 +2402,14 @@ mod tests {
      {
         let (scenario, rules, states) = world();
         let mut economy = ck_economy::fixtures::rules_with(&["covered_wagon", "currach"]);
+        // The route threshold is independent of spoilage; cured fish survives the round trip.
+        for profile in economy.diet_profiles.values_mut() {
+            for entry in ["fish", "white_fish"] {
+                if let Some(share) = profile.remove(entry) {
+                    *profile.entry("cured_fish".into()).or_default() += share;
+                }
+            }
+        }
         economy.vehicles[0].carried_ml = Some(2_000_000);
         economy.expedition.foot_people = 0;
         economy.expedition.full_load_slowing_pm = 0;
@@ -2324,7 +2419,8 @@ mod tests {
                 item.weight_g = 500;
             }
         }
-        let mut home = ck_economy::fixtures::home_place(&economy, "cork", 40, 40);
+        let mut home =
+            ck_economy::fixtures::home_place_for_good(&economy, "cork", "cured_fish", 40, 40);
         home.trade.vehicles.push(ck_economy::Vehicle {
             number: 2,
             kind: 1,
@@ -2334,7 +2430,7 @@ mod tests {
         });
         let mut state = ck_economy::fixtures::world(vec![
             home,
-            ck_economy::fixtures::dest_place(&economy, "naas", 100, 100),
+            ck_economy::fixtures::dest_place_for_good(&economy, "naas", "cured_fish", 100, 100),
         ]);
         state.trade.vehicles = 2;
         let date = ck_sim::Date {
@@ -2345,16 +2441,13 @@ mod tests {
         };
         let paces = ck_economy::fastest_paces(&economy);
         assert_eq!(paces, fastest(), "the load does not slow the pair");
-        let chosen = |limit: u64, bounded: bool| {
-            looks_for(
-                &scenario,
-                &rules,
-                &states,
-                &economy,
-                &state,
-                (date, limit),
-                bounded,
-            )
+        let chosen = |limit: u64, screened: bool| {
+            let mut ways = look_ways(&scenario, &rules, &states);
+            if screened {
+                look_at_limit(&mut ways, &economy, &state, date, limit)
+            } else {
+                look_at_limit(&mut Unbounded(&mut ways), &economy, &state, date, limit)
+            }
         };
         // The least whole limit at which the reference with no screen chooses a trip, looked for from the usual round trip of the party on
         // land and water (a window to search in, nothing is claimed of it).
@@ -2367,11 +2460,23 @@ mod tests {
             .unwrap()
             .saturating_sub(24)
             .max(1);
-        let limit = (first..first + 64)
-            .find(|limit| chosen(*limit, false).is_some())
-            .expect("the reference chooses a trip within the window");
-        // At that limit both choose, and the same trip; one hour less, neither.
+        // The route keys depend on the fixed network and journey arguments. Each probe changes
+        // only the economic limit and starts with a fresh economy.
+        let (limit, cached_plan) = {
+            let mut probe = look_ways(&scenario, &rules, &states);
+            (first..first + 64)
+                .find_map(|limit| {
+                    look_at_limit(&mut Unbounded(&mut probe), &economy, &state, date, limit)
+                        .map(|plan| (limit, plan))
+                })
+                .expect("the reference chooses a trip within the window")
+        };
+        // At that limit both choose the same trip. One hour less, neither chooses a trip.
         let reference = chosen(limit, false).expect("the reference chooses the trip");
+        assert_eq!(
+            cached_plan, reference,
+            "the probe found the fresh network's trip"
+        );
         let screened = chosen(limit, true).expect("the look with the screens chooses the trip");
         assert_eq!(
             screened, reference,
@@ -2421,8 +2526,8 @@ mod tests {
         };
         // The same party and kinds, made independently: the usual routes and the quickest ways, each way at its own kind's paces.
         let (mut fresh, _, _) = network_ways();
-        let mut usual = BigRational::from_integer(0.into());
-        let mut quickest = BigRational::from_integer(0.into());
+        let mut usual = ExactRatio::ZERO;
+        let mut quickest = ExactRatio::ZERO;
         // (A way is asked for between home and the other place; the way back is the one from the other place to home.)
         for (froze, legs) in [(out, &plan.out), (back, &plan.back)] {
             let (from, to) = ("cork", "naas");
@@ -2444,9 +2549,7 @@ mod tests {
             );
             let hours = |legs: &[ck_economy::Leg]| {
                 legs.iter()
-                    .fold(BigRational::from_integer(0.into()), |sum, leg| {
-                        sum + leg.hours(1000)
-                    })
+                    .fold(ExactRatio::ZERO, |sum, leg| sum + leg.hours(1000))
             };
             assert_eq!(
                 hours(&route.legs),
@@ -2460,7 +2563,7 @@ mod tests {
                 .expect("a quickest way of the kind")
                 .hours(at(froze.modes));
         }
-        let limit_hours = BigRational::from_integer(limit.into());
+        let limit_hours = ExactRatio::from(limit);
         assert!(
             usual <= limit_hours && limit_hours < quickest,
             "the usual round trip {usual} fits {limit} h and the quickest {quickest} does not, for the party and kinds the plan was made with"
@@ -2470,7 +2573,7 @@ mod tests {
             .out
             .iter()
             .chain(&plan.back)
-            .fold(BigRational::from_integer(0.into()), |hours, leg| {
+            .fold(ExactRatio::ZERO, |hours, leg| {
                 hours + leg.hours(paces.on(leg.mode))
             });
         assert!(
@@ -2478,7 +2581,7 @@ mod tests {
             "the trip's legs take {travel} h at the paces of its load, over the limit {limit}"
         );
         assert!(
-            travel > BigRational::from_integer((limit - 1).into()),
+            travel > ExactRatio::from(limit - 1),
             "{travel} h is the edge of the limit {limit}"
         );
     }
@@ -2555,7 +2658,7 @@ mod tests {
         // are more than ten hours).
         assert!(looks(&scenario, &rules, &states, &economy, &state, date, 10).is_none());
         assert!(
-            strait.hours(1000) < BigRational::from_integer(41.into()),
+            strait.hours(1000) < ExactRatio::from(41),
             "the strait takes {} h at walking pace",
             strait.hours(1000)
         );
@@ -2643,7 +2746,11 @@ mod tests {
                 // The daily step refuses rules in which no one walks (the plans of these cases have none); nothing in it plans a trip.
                 let mut daily = economy.clone();
                 daily.expedition.foot_people = 1;
-                ck_economy::run_daily_economy(&daily, &mut state, date).unwrap();
+                ck_economy::run_noon_economy(&daily, &mut state, date).unwrap();
+            } else if date.hour == 18 {
+                let mut daily = economy.clone();
+                daily.expedition.foot_people = 1;
+                ck_economy::run_supper(&daily, &mut state, date, &BTreeMap::new()).unwrap();
             }
             ck_economy::run_trade_hour_with_looks(
                 &economy,
@@ -2666,10 +2773,7 @@ mod tests {
 
     /// The point of a plan's arrival as an expedition's position holds it.
     fn at_point(point: [i64; 2]) -> (ck_economy::Hours, ck_economy::Hours) {
-        (
-            BigRational::from_integer(point[0].into()),
-            BigRational::from_integer(point[1].into()),
-        )
+        (ExactRatio::from(point[0]), ExactRatio::from(point[1]))
     }
 
     /// CK-489 spec r2, an island destination: a trader of the mainland shore (`b`) goes to a place on an island (`isle`) within 2 km of
@@ -2874,19 +2978,96 @@ mod tests {
     /// The fixture's places.
     fn fixture_look_state(economy: &ck_economy::Rules) -> ck_economy::EconomyState {
         ck_economy::fixtures::world(vec![
-            ck_economy::fixtures::home_place(economy, "armagh", 4000, 4000),
+            ck_economy::fixtures::home_place(economy, "armagh", 1400, 4000),
             ck_economy::fixtures::dest_place(economy, "clogher", 8000, 1500),
             ck_economy::fixtures::dest_place(economy, "clones", 3000, 1500),
-            ck_economy::fixtures::home_place(economy, "dromore", 2500, 2500),
+            ck_economy::fixtures::home_place(economy, "dromore", 1200, 2500),
             ck_economy::fixtures::dest_place(economy, "dunleer", 1000, 500),
             ck_economy::fixtures::dest_place(economy, "dromiskin", 5000, 1200),
             ck_economy::fixtures::dest_place(economy, "connor", 2000, 900),
         ])
     }
 
+    #[test]
+    fn an_application_fixture_look_chooses_the_same_plan_with_one_or_eight_workers() {
+        let (scenario, travel, states) = world();
+        let economy = fixture_look_economy();
+        let mut state = fixture_look_state(&economy);
+        let date = ck_sim::Date {
+            year: 768,
+            month: 3,
+            day: 10,
+            hour: 6,
+        };
+        let now = ck_sim::GameTime::from_date(date).unwrap().hours();
+        // Keep only Armagh's peasant due so the observer counts this look alone.
+        for place in &mut state.places {
+            for pop in 0..place.pops.len() {
+                if place.id != "armagh" || pop != 0 {
+                    place.trade.looks.insert(
+                        u32::try_from(pop).unwrap(),
+                        ck_economy::Look {
+                            last: now,
+                            rest: None,
+                        },
+                    );
+                }
+            }
+        }
+        let neighbours = super::super::setup::trade_neighbours(&scenario, 2_000);
+        let network = Arc::new(TradeNetwork {
+            reach: wide(&travel),
+            scenario,
+            rules: travel,
+            neighbours,
+            radius_m: 2000,
+        });
+        let look = |threads| {
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap()
+                .install(|| {
+                    let mut ways = NetworkWays::new(Arc::clone(&network), None);
+                    ways.begin(states.clone()).unwrap();
+                    let mut state = state.clone();
+                    let mut report = ck_economy::LookReport::default();
+                    ck_economy::run_trade_hour_with_looks(
+                        &economy,
+                        &mut state,
+                        date,
+                        &mut ways,
+                        &mut report,
+                    )
+                    .unwrap();
+                    assert_eq!(report.looks, 1);
+                    assert!(
+                        report.destinations > 1,
+                        "the Armagh look must evaluate several destinations"
+                    );
+                    assert_eq!(report.trades, 1, "the Armagh look must choose a trade");
+                    eprintln!(
+                        "Armagh peasant look evaluated {} destinations with {threads} threads",
+                        report.destinations,
+                    );
+                    let armagh = state
+                        .places
+                        .into_iter()
+                        .find(|place| place.id == "armagh")
+                        .unwrap();
+                    (armagh.trade, report)
+                })
+        };
+        assert_eq!(look(1), look(8));
+    }
+
     /// The same trace; with `plain` the network is a reference: built afresh each hour on that hour's states, with no screen, no kept search
     /// and no cache from an earlier hour, so every way is the accepted complete search at walking pace on the modes it is asked for
     /// (CK-465, the definition of the usual route).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The same fixture runs the complete and screened routes through an identical opening and hourly trace."
+    )]
     fn fixture_look_trace_with(plain: bool) -> (String, ck_economy::OpeningReport) {
         let (scenario, rules, mut states) = world();
         let economy = fixture_look_economy();
@@ -2899,6 +3080,7 @@ mod tests {
             radius_m: 2000,
         });
         let mut state = fixture_look_state(&economy);
+        let handoff = ck_economy::fixtures::no_imports(&economy, &mut state);
         let mut date = ck_sim::Date {
             year: 768,
             month: 3,
@@ -2913,15 +3095,27 @@ mod tests {
             ck_economy::run_opening(
                 &economy,
                 &mut state,
+                &handoff,
+                None,
                 start,
                 42,
                 &mut Unbounded(&mut ways),
                 &mut watcher,
             )
         } else {
-            ck_economy::run_opening(&economy, &mut state, start, 42, &mut ways, &mut watcher)
+            ck_economy::run_opening(
+                &economy,
+                &mut state,
+                &handoff,
+                None,
+                start,
+                42,
+                &mut ways,
+                &mut watcher,
+            )
         }
         .unwrap();
+        ck_economy::initialize_supper(&economy, &mut state, start).unwrap();
         writeln!(
             watcher.text,
             "opening digest {:016x}",
@@ -2939,6 +3133,11 @@ mod tests {
                 for way in states.values_mut().filter(|way| way.road) {
                     way.condition = condition;
                 }
+            }
+            if date.hour == 12 {
+                ck_economy::run_noon_economy(&economy, &mut state, date).unwrap();
+            } else if date.hour == 18 {
+                ck_economy::run_supper(&economy, &mut state, date, &BTreeMap::new()).unwrap();
             }
             if plain {
                 let mut fresh = NetworkWays::new(Arc::clone(&network), None);
@@ -3034,14 +3233,14 @@ mod tests {
                 let forward = planner.routes_from(&scenario, &states, from).unwrap();
                 let reverse = planner.routes_to(&scenario, &states, from).unwrap();
                 // The places reached both ways, by the hours of the way out, so the nearest and the farthest are in the sample.
-                let mut reached: Vec<(BigRational, u64, &str)> = network
+                let mut reached: Vec<(ExactRatio, u64, &str)> = network
                     .nodes
                     .iter()
                     .filter(|node| node.kind == ck_map::LandNodeKind::Place)
                     .filter_map(|node| {
                         let name = node.place.as_deref()?;
                         let (out, back) = (forward.to(node.id)?, reverse.to(node.id)?);
-                        (name != *home && back.hours >= BigRational::from_integer(0.into()))
+                        (name != *home && back.hours >= ExactRatio::ZERO)
                             .then(|| (out.hours.clone(), node.id, name))
                     })
                     .collect();

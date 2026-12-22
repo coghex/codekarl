@@ -56,6 +56,16 @@ series_5 = "#e24d8b"
 series_6 = "#0aac23"
 chip_light = "#d8dce0"        # the light chips of the attributes, and the dark ink on them
 chip_light_text = "#2a221a"
+# Contracts, security and credit (CK-476 §6; placeholder values from signed-off mock-ups).
+parchment = "#d8c69b"
+parchment_edge = "#8a6a3a"
+ink = "#3a2a18"
+ink_dim = "#6b5536"
+ink_red = "#8e2a1c"
+ink_green = "#3f5a22"
+seal = "#9c2a1e"
+security = "#6fb0e6"
+credit = "#8fc06a"
 
 [kind_colours]
 general = "#6e130f"

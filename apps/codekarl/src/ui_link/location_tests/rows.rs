@@ -31,6 +31,7 @@ fn building_rows_header_uses_positions() {
     let captured = notes(&rig);
     assert!(card_run(&captured, "#9a927e", "positions"), "{captured:?}");
     assert!(!card_run(&captured, "#9a927e", "staff"), "{captured:?}");
+    assert!(!card_run(&captured, "#9a927e", "pay"), "{captured:?}");
 }
 
 #[test]
@@ -147,20 +148,29 @@ fn overflowing_building_rows_draw_their_header_and_numbers_5_pixels_narrower_and
  {
     let (fits, fit_tip) = building_rows_drawing(900);
     let (over, over_tip) = building_rows_drawing(260);
-    // The header: `building` is at the left and `positions` and `pay` are right-aligned.
+    // The header: `building` is at the left and `positions` is right-aligned.
     assert_eq!(text_x_of(&over, "building"), text_x_of(&fits, "building"));
     assert_eq!(
         text_x_of(&over, "positions"),
         text_x_of(&fits, "positions") - 10
     );
-    assert_eq!(text_x_of(&over, "pay"), text_x_of(&fits, "pay") - 10);
-    // The first building's offer label is right-aligned too, and its kind is at the left.
-    assert_eq!(text_x_of(&over, "offers"), text_x_of(&fits, "offers") - 10);
+    assert!(
+        !fits.iter().any(|line| line.ends_with(" pay"))
+            && !over.iter().any(|line| line.ends_with(" pay")),
+        "building rows omit the pay header"
+    );
+    assert!(
+        !fits.iter().any(|line| line.ends_with(" offers"))
+            && !over.iter().any(|line| line.ends_with(" offers")),
+        "building rows omit the wage/offers value"
+    );
+    // The first building's positions count is right-aligned at the edge, and its kind is at the left.
+    assert_eq!(text_x_of(&over, "80/88"), text_x_of(&fits, "80/88") - 10);
     assert_eq!(
         text_x_of(&over, "subsistence farm"),
         text_x_of(&fits, "subsistence farm")
     );
-    // The tooltip of the wage follows the drawn wage: at the narrower edge it answers, at the old edge it does not.
+    // The tooltip of positions follows the drawn count: at the narrower edge it answers, at the old edge it does not.
     let field = |tip: &str, name: &str| {
         tip.split_whitespace()
             .find_map(|part| part.strip_prefix(&format!("{name}=")).map(str::to_owned))
@@ -170,9 +180,9 @@ fn overflowing_building_rows_draw_their_header_and_numbers_5_pixels_narrower_and
         field(&over_tip, "row").parse::<i64>().unwrap(),
         field(&over_tip, "full").parse::<i64>().unwrap() - 5
     );
-    assert_eq!(field(&over_tip, "at_row_edge"), "wage", "{over_tip}");
+    assert_eq!(field(&over_tip, "at_row_edge"), "staff", "{over_tip}");
     assert_eq!(field(&over_tip, "at_full_edge"), "nil", "{over_tip}");
-    assert_eq!(field(&fit_tip, "at_full_edge"), "wage", "{fit_tip}");
+    assert_eq!(field(&fit_tip, "at_full_edge"), "staff", "{fit_tip}");
 }
 
 #[test]
@@ -274,13 +284,127 @@ assert(window_objects.building.closed and not window_objects.Cards.closed, 'remo
 callbacks.time({year=768, month=1, day=1, hour=3, speed=1, economy_revision=2, events_revision=2, world=1})
 queued_click(); require('lib.pointer').dispatch({})
 assert(window_objects.building.closed, 'old-world queued click does nothing')
-assert(not window_objects.Cards.closed, 'location stays open on load')
+assert(window_objects.Cards.closed, 'location closes on load')
 note('removed_and_queued_ok')"]);
     rig.opened();
     assert!(
         notes(&rig)
             .iter()
             .any(|line| line == "removed_and_queued_ok")
+    );
+}
+
+#[test]
+fn a_load_closes_every_window_and_leaves_the_bars_working() {
+    let prelude = r#"
+local event_log = require("lib.event_log")
+local real_log_new = event_log.new
+event_log.new = function(spec) event_log_object = real_log_new(spec); return event_log_object end
+local button_lib = require("lib.button")
+local real_btn_new = button_lib.new
+button_lib.new = function(spec)
+  local created = real_btn_new(spec)
+  if spec.text == "?" then help_button = created end
+  return created
+end
+local function stub_culture(id)
+  return {id = id, superculture = "isles", language = "old_irish", people = 100, places = 1,
+    sample = {people = 100, year = 768, month = 9}, floor_pm = 250, ceiling_pm = 2000, goods = {}}
+end
+game.culture = function(id) return stub_culture(id) end
+game.events = function() return {revision = 1, rows = {}} end
+"#;
+    let mut rig = rig_with_prelude_at(
+        prelude,
+        &[
+            "time(1, 1) announce_bars()",
+            r"select_place('cards', 'Cards')
+event_log_object:open()
+help_button.on_click()
+graph_win = require('lib.graph_window').open{columns = true}
+require('lib.culture_window').open('ulaid')
+require('lib.culture_window').open('mide')
+assert(window_objects.Cards and not window_objects.Cards.closed, 'location open')
+assert(window_objects.ledger and not window_objects.ledger.closed, 'ledger open')
+assert(event_log_object:is_open(), 'event log open')
+assert(window_objects.Help and not window_objects.Help.closed, 'help open')
+assert(graph_win:is_open(), 'graph open')
+assert(require('lib.culture_window').window_of('ulaid') ~= nil, 'first culture open')
+assert(require('lib.culture_window').window_of('mide') ~= nil, 'second culture open')
+callbacks.time({year=768, month=1, day=1, hour=2, speed=1, economy_revision=2, events_revision=2, world=1})
+assert(window_objects.Cards.closed, 'location closed on load')
+assert(window_objects.ledger.closed, 'ledger closed on load')
+assert(not event_log_object:is_open(), 'event log closed on load')
+assert(window_objects.Help.closed, 'help closed on load')
+assert(not graph_win:is_open(), 'graph closed on load')
+assert(require('lib.culture_window').window_of('ulaid') == nil, 'first culture closed on load')
+assert(require('lib.culture_window').window_of('mide') == nil, 'second culture closed on load')
+announce_bars()",
+            r"assert(window_objects.ledger and not window_objects.ledger.closed, 'HUD bar still reopens ledger after load')
+select_place('cards', 'Cards')
+assert(window_objects.Cards and not window_objects.Cards.closed, 'location reopens cleanly after load')
+note('all_panels_closed_on_load_ok')",
+        ],
+        1800,
+        900,
+        2,
+    );
+    rig.opened();
+    press_bar(&mut rig, "location");
+    rig.opened();
+    press_bar(&mut rig, "location");
+    rig.opened();
+    assert!(
+        notes(&rig)
+            .iter()
+            .any(|line| line == "all_panels_closed_on_load_ok"),
+        "{:?}",
+        notes(&rig)
+    );
+}
+
+/// The game may publish the loaded world before it answers the save screen, so the load itself closes the menu, which gives the
+/// pointer and the game's keys back.
+#[test]
+fn a_load_that_arrives_before_the_save_screens_answer_closes_the_menu_and_frees_the_bars() {
+    let mut rig = rig_with_prelude_at(
+        r#"
+game.pause = function() end
+game.set_modal = function(on) note("modal " .. tostring(on)) end
+game.saves = function() return {ok = true, entries = {}} end
+game.scenario = function() return "fixture" end
+game.on_save_result = function() end
+"#,
+        &[
+            r"time(1, 1)
+local menu, saves = require('lib.menu'), require('lib.save_screen')
+local view = {width = 1800, height = 900}
+menu.open(view)
+local screen = saves.open(view)
+assert(menu.is_open() and not screen.closed, 'menu and save screen open')
+callbacks.time({year=768, month=1, day=1, hour=2, speed=1, economy_revision=2, events_revision=2, world=1})
+assert(not menu.is_open() and screen.closed, 'menu and save screen closed on load')
+announce_bars()",
+            r"assert(window_objects.ledger and not window_objects.ledger.closed, 'the bar answers after the load')
+note('menu_closed_on_load_ok')",
+        ],
+        1800,
+        900,
+        2,
+    );
+    rig.opened();
+    press_bar(&mut rig, "location");
+    rig.opened();
+    let seen = notes(&rig);
+    assert_eq!(
+        seen.iter()
+            .filter(|line| line.starts_with("modal "))
+            .collect::<Vec<_>>(),
+        ["modal true", "modal false"]
+    );
+    assert!(
+        seen.iter().any(|line| line == "menu_closed_on_load_ok"),
+        "{seen:?}"
     );
 }
 
@@ -292,23 +416,28 @@ b.kind='demesne'; b.filled=999; b.open=1; b.wage=1234567890
 b.methods={{id='mixed_farming', levels=15}}
 time(1, 1); select_place('cards', 'Cards'); tabs_by_title.Cards:select('buildings', true)
 look_buttons.rows.on_click()
-local row = card_object.items[2]; local width = card_object.row_w // require('lib.ui').P
-local wage = 'offers'; local count = '999/1000'; local kind = 'demesne'
-local wage_left = width - 3 - font.layout(wage).width
-local need = 16 + font.layout(kind).width + 13 + font.layout(count).width + 8
-local positions = need <= wage_left
-local method = (16 + font.layout(kind).width + 13 + (positions and font.layout(count).width + 4 or 0) + 4) <= wage_left
-local textlib = require('lib.text'); local move = textlib.move; local drawn = {}
-textlib.move = function(line, x, y) move(line, x, y); drawn[#drawn+1] = line.ck_test_text end
-local made = row.draw(card_object.group, 0, 0, card_object.row_w); made:destroy(); textlib.move = move
-local seen = {}; for x=0,width-1 do local _, part = row.tooltip(x, 2); if part then seen[part] = true end end
-assert(seen.kind and seen.wage, 'kind and wage retain hits')
-assert((seen.staff == true) == positions, 'positions hit agrees with the omission rule')
-assert((seen.methods == true) == method, 'method hit agrees with the omission rule')
-local joined = table.concat(drawn, '|')
-assert(joined:find(wage, 1, true), 'the wage is drawn')
-assert((joined:find(count, 1, true) ~= nil) == positions, 'positions drawing agrees with hits')
-assert(joined:find(kind, 1, true) or joined:find('…', 1, true), 'kind is drawn or clipped')
+local row = card_object.items[2]; local P = require('lib.ui').P
+local count = '999/1000'; local kind = 'demesne'
+local count_w, kind_w = font.layout(count).width, font.layout(kind).width
+local textlib = require('lib.text'); local move = textlib.move
+local function check_width(width)
+  local drawn = {}
+  textlib.move = function(line, x, y) move(line, x, y); drawn[#drawn+1] = line.ck_test_text end
+  local made = row.draw(card_object.group, 0, 0, width * P); made:destroy(); textlib.move = move
+  local seen = {}; for x=0,width-1 do local _, part = row.tooltip(x, 2); if part then seen[part] = true end end
+  return seen, table.concat(drawn, '|')
+end
+-- Width 1: fits full kind + count, omits method icon (no room for 13px method slot).
+local drop_method_w = 16 + kind_w + 4 + count_w + 3
+local seen1, joined1 = check_width(drop_method_w)
+assert(seen1.kind and seen1.staff and not seen1.methods and not seen1.wage, 'omits method before clipping name')
+assert(joined1:find(kind, 1, true) and not joined1:find('…', 1, true), 'full name kept when only method dropped')
+assert(joined1:find(count, 1, true) and not joined1:find('offers', 1, true), 'count kept, pay absent')
+-- Width 2: narrower still forces ellipsis clipping of the name while keeping count and staff hit.
+local clip_name_w = 16 + kind_w - 6 + 4 + count_w + 3
+local seen2, joined2 = check_width(clip_name_w)
+assert(seen2.kind and seen2.staff and not seen2.methods and not seen2.wage, 'clipped width keeps kind and staff hits')
+assert(joined2:find('…', 1, true) and joined2:find(count, 1, true), 'name clipped with ellipsis while count stays')
 note('narrow_row_ok')"],
         432,
         800,

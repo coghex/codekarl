@@ -6,12 +6,14 @@ import hashlib
 import os
 import time
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol, TypedDict
 
 from . import classes, meta, pipeline_api, provenance, sessions
 from .pointer import canonical, file_digest
 from .records import (
+    FAMILIES,
     AgentSession,
     AnySubject,
     Author,
@@ -53,13 +55,22 @@ def families(authors: Sequence[Author]) -> set[str]:
     return result or {"unknown"}
 
 
-def requirements(authors: Sequence[Author]) -> set[str]:
+@dataclass(frozen=True)
+class Requirement:
+    """The review a set of authors needs: `count` reviewers from `families`, each of a different family
+    (and, for two or more, a different session)."""
+
+    families: frozenset[str]
+    count: int
+
+
+def requirements(authors: Sequence[Author]) -> Requirement:
+    """One authoring family is reviewed by any one of the other brands; unknown, human or
+    multi-family authorship needs two distinct families (and two distinct sessions)."""
     source = families(authors)
-    if source == {"claude"}:
-        return {"codex"}
-    if source == {"codex"}:
-        return {"claude"}
-    return {"claude", "codex"}
+    if len(source) == 1 and next(iter(source)) in FAMILIES:
+        return Requirement(frozenset(FAMILIES) - source, 1)
+    return Requirement(frozenset(FAMILIES), 2)
 
 
 def independent(
@@ -153,7 +164,7 @@ def coverage(  # noqa: PLR0913  # explicit arguments; a parameter object would o
 
     The owner rule applies only to the subject itself: the recursive `incremental_over` check
     passes `owner=False`, so an owner receipt is never an incremental parent, and an owner receipt
-    never counts toward a Claude or Codex family below."""
+    never counts toward a family below."""
     rows: ManifestRows = manifests if manifests is not None else {}
     if (
         owner
@@ -172,9 +183,7 @@ def coverage(  # noqa: PLR0913  # explicit arguments; a parameter object would o
             and receipt.get("subject") == subject
             and receipt.get("revoked") is not True
             and reviewer.get("role") == "reviewer"
-            and reviewer.get("class") == "A"
-            and reviewer.get("effort") == "high"
-            and reviewer.get("family") in ("claude", "codex")
+            and reviewer.get("family") in FAMILIES
             and independent(reviewer, authors, submitters)
         ):
             parent_id = receipt.get("incremental_over")
@@ -205,20 +214,31 @@ def coverage(  # noqa: PLR0913  # explicit arguments; a parameter object would o
                     continue
             accepted.setdefault(reviewer["family"], set()).add(reviewer.get("session"))
     needed = requirements(authors)
-    return all(accepted.get(family) for family in needed) and (
-        len(needed) < 2 or len(set.union(*(accepted[f] for f in needed))) >= 2  # noqa: PLR2004  # two independent families are required
-    )
+    eligible = {
+        family for family, reviewers in accepted.items() if family in needed.families and reviewers
+    }
+    if len(eligible) < needed.count:
+        return False
+    return needed.count < 2 or len(set().union(*(accepted[f] for f in eligible))) >= needed.count  # noqa: PLR2004  # two independent sessions are required
 
 
-def _reviewer(declared: str | None) -> tuple[ReviewerIdentity, AgentSession]:
+def _reviewer(
+    declared: str | None, kind: ReviewKind | None = None
+) -> tuple[ReviewerIdentity, AgentSession]:
     session = sessions.resolve()
     if not is_agent(session) and not declared:
         raise RuntimeError("Human-authored reviews are not valid gate receipts")
-    role = sessions.effective_role(session, declared)
+    role = sessions.effective_role(session, declared, default="reviewer")
     if role != "reviewer" or not is_agent(session):
         raise RuntimeError("Reviews require the reviewer role")
-    mapping = classes.readiness(role, session["client"], session["models"], session.get("current"))
-    if mapping.get("family") not in ("claude", "codex"):
+    mapping = classes.readiness(
+        role,
+        session["client"],
+        session["models"],
+        session.get("current"),
+        nominal_class="S" if kind == "spec" else None,
+    )
+    if mapping.get("family") not in FAMILIES:
         raise RuntimeError("Unknown or multi-family sessions cannot review")
     identity: ReviewerIdentity = {
         "identity": session["identity"],
@@ -230,6 +250,8 @@ def _reviewer(declared: str | None) -> tuple[ReviewerIdentity, AgentSession]:
         "model": mapping["model"],
         "effort": mapping["effort"],
     }
+    if kind is not None and "off_class" in mapping:
+        identity["off_class"] = mapping["off_class"]
     return identity, session
 
 
@@ -249,7 +271,7 @@ def write_review(  # noqa: PLR0913  # explicit arguments; a parameter object wou
 ) -> str:
     if verdict not in {"approved", "changes-requested", "rejected"}:
         raise RuntimeError(f"Unsupported review verdict {verdict!r}")
-    reviewer, session = _reviewer(role)
+    reviewer, session = _reviewer(role, kind)
     if not independent(reviewer, authors):
         raise RuntimeError("Reviewer is an author of this subject")
     if not independent(reviewer, [], submitters):

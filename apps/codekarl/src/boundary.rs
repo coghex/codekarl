@@ -451,6 +451,7 @@ fn child_main(name: &str, dir: &Path) -> ! {
     lifecycle::install_logger().expect("the logger");
     lifecycle::install_panic_hook();
     let options = RunOptions {
+        export_ore_claims: None,
         config: Some(config),
         headless: case.headless,
         backend: None,

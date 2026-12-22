@@ -121,14 +121,7 @@ fn move_inner(
     if !pop.disease_state.move_person_fixed(from, to, disease) {
         return Err(fail());
     }
-    let source_weight = pop.cell_weights.cells[from].clone();
-    if !pop.cell_weights.cells[to].mix(
-        pop.cells.cell_count(sex, Stage::Disabled),
-        &source_weight,
-        1,
-    ) {
-        return Err(fail());
-    }
+    // A disability changes neither the pop's body nor its stores (CK-538 rule 11).
     if !pop.cells.move_person(
         PersonCell {
             sex,

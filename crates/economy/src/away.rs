@@ -257,7 +257,7 @@ pub fn valid_rows(
     by_building: &[(u32, u64)],
 ) -> bool {
     if rows.is_empty() {
-        return states.diseases.is_empty();
+        return states.diseases.is_empty() && by_building.is_empty();
     }
     let mut total = 0_u64;
     let mut buildings = BTreeMap::<u32, u64>::new();

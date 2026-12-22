@@ -605,17 +605,8 @@ fn the_pop_state_round_trips_through_the_canonical_form() {
 #[test]
 fn a_household_merged_into_a_cohort_blends_its_genetic_state() {
     let rules = shipped_rules();
-    let make = |people| {
-        crate::make_pop(
-            &rules,
-            "labourer",
-            "ulaid",
-            "christianity",
-            people,
-            &BTreeMap::new(),
-        )
-        .unwrap()
-    };
+    let make =
+        |people| crate::make_pop(&rules, "labourer", "ulaid", "christianity", people).unwrap();
     let mut pops = vec![make(300)];
     assert_eq!(
         pops[0].genetics,
@@ -636,17 +627,7 @@ fn a_household_merged_into_a_cohort_blends_its_genetic_state() {
 #[test]
 fn ck486_merged_pop_carries_the_fraction_modulo_one_person() {
     let rules = shipped_rules();
-    let make = || {
-        crate::make_pop(
-            &rules,
-            "labourer",
-            "ulaid",
-            "christianity",
-            20,
-            &BTreeMap::new(),
-        )
-        .unwrap()
-    };
+    let make = || crate::make_pop(&rules, "labourer", "ulaid", "christianity", 20).unwrap();
     let mut first = make();
     first.leave_carry = 700;
     let mut second = make();
@@ -695,17 +676,8 @@ fn a_blend_whose_exact_sum_does_not_fit_is_refused_and_changes_nothing() {
 #[test]
 fn a_cohort_merge_that_overflows_returns_the_named_error_instead_of_panicking() {
     let rules = shipped_rules();
-    let make = |people| {
-        crate::make_pop(
-            &rules,
-            "labourer",
-            "ulaid",
-            "christianity",
-            people,
-            &BTreeMap::new(),
-        )
-        .unwrap()
-    };
+    let make =
+        |people| crate::make_pop(&rules, "labourer", "ulaid", "christianity", people).unwrap();
     let mut cohort = make(10);
     cohort.workers = u64::MAX;
     cohort.dependents = 0;

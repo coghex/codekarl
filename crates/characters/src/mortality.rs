@@ -3,26 +3,20 @@
 use crate::{Character, Error, events::age_on};
 use ck_economy::{PlaceState, Rules, deaths::DeathPlans, population::Population};
 use ck_sim::GameTime;
+use ck_sim::exact_ratio::ExactRatio;
 use num_bigint::BigInt;
-use num_rational::BigRational;
 use std::collections::BTreeMap;
 
-fn zero() -> BigRational {
-    BigRational::from_integer(0.into())
+fn zero() -> ExactRatio {
+    ExactRatio::ZERO
 }
 
-fn scale(value: i64, per_point: i64) -> BigRational {
+fn scale(value: i64, per_point: i64) -> ExactRatio {
     let value = 1_000_000_000_i128 + i128::from(per_point) * (i128::from(value) - 10_000);
-    let numerator = value.max(300_000_000).unsigned_abs();
-    let denominator = 1_000_000_000_u128;
-    let (mut left, mut right) = (numerator, denominator);
-    while right != 0 {
-        (left, right) = (right, left % right);
-    }
-    BigRational::new_raw((numerator / left).into(), (denominator / left).into())
+    ExactRatio::from_signed(value.max(300_000_000), 1_000_000_000)
 }
 
-fn per_person_millionths(value: &BigRational, people: u64) -> BigRational {
+fn per_person_millionths(value: &ExactRatio, people: u64) -> ExactRatio {
     value / (BigInt::from(people) * 1_000_000_u32)
 }
 
@@ -32,7 +26,7 @@ fn population_rate(
     pop_index: usize,
     person: ck_economy::population::PersonCell,
     cause: usize,
-) -> Result<BigRational, Error> {
+) -> Result<ExactRatio, Error> {
     let pop = place.pops.get(pop_index).ok_or(Error::MissingPop)?;
     let census = named.get(pop_index).ok_or(Error::Lifecycle)?;
     let home = place
@@ -78,7 +72,7 @@ fn population_rate(
 /// Shared population-derived rates for one immutable place snapshot and hour.
 #[derive(Default)]
 pub struct PopulationRates {
-    rates: BTreeMap<(usize, usize, usize), BigRational>,
+    rates: BTreeMap<(usize, usize, usize), ExactRatio>,
     safe_cells: BTreeMap<(usize, usize), bool>,
     safe_rules: Option<bool>,
 }
@@ -91,7 +85,7 @@ impl PopulationRates {
         pop: usize,
         cell: ck_economy::population::PersonCell,
         cause: usize,
-    ) -> Result<BigRational, Error> {
+    ) -> Result<ExactRatio, Error> {
         let key = (pop, DeathPlans::index(cell.sex, cell.stage), cause);
         if let Some(rate) = self.rates.get(&key) {
             return Ok(rate.clone());
@@ -166,7 +160,7 @@ pub fn provably_misses(
             && rules
                 .cold
                 .exposure_at(temperature)
-                .is_some_and(|v| v <= BigRational::from_integer(20.into()))
+                .is_some_and(|v| v <= ExactRatio::from(20))
     });
     if !valid_rules || named.len() != place.pops.len() || person.pop.place != place.id {
         return false;
@@ -177,14 +171,11 @@ pub fn provably_misses(
     let Some(pop) = place.pops.get(index) else {
         return false;
     };
-    if pop.consumption.nutrients.iter().any(|cell| {
-        cell.values[0]
-            < BigRational::from_integer(rules.food_energy.vulnerability_threshold_pm[1].into())
-            || cell.values[1]
-                < BigRational::from_integer(rules.food_energy.vulnerability_threshold_pm[0].into())
-            || cell.values[4]
-                < BigRational::from_integer(rules.food_energy.vulnerability_threshold_pm[2].into())
-    }) {
+    let store = &pop.consumption.nutrients;
+    if store.millionths(0) < i64::from(rules.food_energy.vulnerability_threshold_pm[1]) * 1000
+        || store.millionths(1) < i64::from(rules.food_energy.vulnerability_threshold_pm[0]) * 1000
+        || store.millionths(4) < i64::from(rules.food_energy.vulnerability_threshold_pm[2]) * 1000
+    {
         return false;
     }
     let (Ok(today), Ok(birth), Ok(cell)) = (
@@ -236,7 +227,7 @@ pub fn provably_misses(
         .all(|(i, _)| {
             rates
                 .rate(place, named, index, cell, i)
-                .is_ok_and(|v| v >= zero() && v <= BigRational::new(1.into(), 1000.into()))
+                .is_ok_and(|v| v >= zero() && v <= ExactRatio::from_signed(1, 1000))
         });
     rates.safe_cells.insert(key, safe);
     safe
@@ -254,8 +245,8 @@ pub fn hourly_odds(
     person: &Character,
     when: GameTime,
     temperature_tenths: i64,
-    work_ppm_year: Option<&BigRational>,
-) -> Result<Vec<(String, BigRational)>, Error> {
+    work_ppm_year: Option<&ExactRatio>,
+) -> Result<Vec<(String, ExactRatio)>, Error> {
     hourly_odds_cached(
         rules,
         place,
@@ -285,9 +276,9 @@ pub fn hourly_odds_cached(
     person: &Character,
     when: GameTime,
     temperature_tenths: i64,
-    work_ppm_year: Option<&BigRational>,
+    work_ppm_year: Option<&ExactRatio>,
     rates: &mut PopulationRates,
-) -> Result<Vec<(String, BigRational)>, Error> {
+) -> Result<Vec<(String, ExactRatio)>, Error> {
     if named.len() != place.pops.len() || person.pop.place != place.id {
         return Err(Error::Lifecycle);
     }
@@ -309,10 +300,10 @@ pub fn hourly_odds_cached(
     if base_weight <= 0 {
         return Err(Error::Lifecycle);
     }
-    let relative_weight =
+    // The character's shown weight against its own base weight, both in grams, as whole millionths.
+    let share_millionths =
         i64::try_from(i128::from(person.shown_weight()) * 1_000_000 / i128::from(base_weight))
             .map_err(|_| Error::Overflow)?;
-    let weight = ck_economy::weight::Weight::new(relative_weight);
     let cold_pressure = pop
         .cold_state
         .pressure(&rules.cold, temperature_tenths)
@@ -341,7 +332,7 @@ pub fn hourly_odds_cached(
                         .live_age_factor(age)
                         .to_u128()
                         .ok_or(Error::Overflow)?;
-                    BigRational::new(
+                    ExactRatio::new(
                         BigInt::from(factor) * BigInt::from(death.live_age_ppb),
                         BigInt::from(1_000_000_000_u64) * BigInt::from(1_000_000_000_u64) * 365,
                     ) * &longevity
@@ -359,7 +350,7 @@ pub fn hourly_odds_cached(
                         &cause.id,
                         cell.sex,
                         cell.stage,
-                        &weight,
+                        share_millionths,
                         &rules.weight,
                         pop.consumption.satisfaction,
                         pop.consumption.food_part_pm,
@@ -368,7 +359,7 @@ pub fn hourly_odds_cached(
                 let modifier = if cause.id == "starvation" {
                     constitution.clone()
                 } else {
-                    BigRational::from_integer(1.into())
+                    ExactRatio::ONE
                 };
                 annual / BigInt::from(1_000_000_u64 * 365) * modifier * hourly_share
             }
@@ -405,18 +396,22 @@ pub fn hourly_odds_cached(
                 } else {
                     0
                 };
-                BigRational::new(rate.into(), (1_000_000_u64 * 365).into())
+                ExactRatio::from_signed(i128::from(rate), i128::from(1_000_000_u64 * 365))
                     * &constitution
                     * hourly_share
             }
             _ => zero(),
         };
-        let vulnerability = ck_economy::food_energy::vulnerability(
-            &rules.food_energy,
-            &cause.id,
-            &pop.consumption.nutrients[DeathPlans::index(cell.sex, cell.stage)],
-        )
-        .ok_or(Error::Lifecycle)?;
+        let vulnerability = ExactRatio::new(
+            ck_economy::food_energy::vulnerability(
+                &rules.food_energy,
+                &cause.id,
+                &pop.consumption.nutrients,
+            )
+            .ok_or(Error::Lifecycle)?
+            .into(),
+            1_000_000.into(),
+        );
         result.push((cause.id.clone(), chance * vulnerability));
     }
     Ok(result)
@@ -429,10 +424,10 @@ mod tests {
     #[test]
     fn per_person_millionths_matches_separate_divisions() {
         let values = [
-            BigRational::new_raw(0.into(), 7.into()),
-            BigRational::new_raw(2.into(), 4.into()),
-            BigRational::new((-7).into(), 11.into()),
-            BigRational::new((BigInt::from(1_u8) << 200) + 1, 3.into()),
+            ExactRatio::from_signed(0, 7),
+            ExactRatio::from_signed(2, 4),
+            ExactRatio::from_signed(-7, 11),
+            ExactRatio::new((BigInt::from(1_u8) << 200) + 1, 3.into()),
         ];
         for value in &values {
             for people in [1, 2, 50, 100_000, u64::MAX] {
@@ -452,7 +447,7 @@ mod tests {
             for per_point in [i64::MIN, -50_000, -40_000, 0, 1, i64::MAX] {
                 let raw = 1_000_000_000_i128 + i128::from(per_point) * (i128::from(value) - 10_000);
                 let reference =
-                    BigRational::new(raw.max(300_000_000).into(), 1_000_000_000_u64.into());
+                    ExactRatio::new(raw.max(300_000_000).into(), 1_000_000_000_u64.into());
                 let actual = scale(value, per_point);
                 assert_eq!(
                     (actual.numer(), actual.denom()),

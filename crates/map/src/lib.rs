@@ -497,6 +497,8 @@ pub struct MapData {
     pub elevations: Vec<u16>,
     /// Fertility in per-thousand units, one entry per crop cell.
     pub fertility: Vec<u16>,
+    /// Independent material layers, decoded in thousandths of a cell.
+    pub materials: BTreeMap<String, Vec<u16>>,
     /// Mean annual temperature in tenths of a degree Celsius.
     pub climate_temperature_tenths: Vec<i16>,
     /// Seasonal temperature half range, in tenths of a degree.
@@ -558,6 +560,7 @@ impl MapData {
             return Err("elevation count does not match crop dimensions");
         }
         if self.fertility.len() != expected
+            || self.materials.values().any(|layer| layer.len() != expected)
             || self.climate_temperature_tenths.len() != expected
             || self.climate_half_range.len() != expected
             || self.climate_sea_nearness.len() != expected
@@ -569,6 +572,7 @@ impl MapData {
             return Err("climate and fertility counts do not match crop dimensions");
         }
         if self.fertility.iter().any(|value| *value > 1000)
+            || self.materials.values().flatten().any(|value| *value > 1000)
             || self
                 .climate_temperature_tenths
                 .iter()

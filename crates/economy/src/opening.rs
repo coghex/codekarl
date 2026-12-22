@@ -5,35 +5,100 @@
 //!
 //! 1. each pop is given, free, goods it wants and its place does not make but another place does, fewer the farther that place is;
 //! 2. each noble and monastic pop is given its fleet, already built with its animal;
-//! 3. every trader looks once, in a seeded order, by the chooser of part D with vehicles it lacks given free and ranked by the cost of a
-//!    year of the trip (`choose::run_first_looks`): a trip chosen starts part way out if it can start at once, or starts the game
-//!    gathering;
-//! 4. a trader whose first look made no job is given a seeded last look within the look timer before the start, so that its next looks
+//! 3. prices settle against the frozen opening stocks and memberships;
+//! 4. every trader looks once, in a seeded order, with missing vehicles given free; started trips receive a played history and an opening market;
+//! 5. a trader whose first look made no job is given a seeded last look within the look timer before the start, so that its next looks
 //!    spread over the first 30 days.
-//!
-//! The opening's hour is the hour before the first tick: the engine's own convention that a job started in an hour first moves in the next
-//! one then gives a trip that has travelled `k` hours the departure hour `start - 1 - k` and the saved clock `start` finds it where the
-//! unbroken game would have.
+
+pub(crate) mod imports;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::choose::{FirstLooks, LookObserver, Party, Ways, run_first_looks};
-use crate::expedition::{Hours, ratio, species_of, whole};
-use crate::swap;
+use crate::expedition::{self, Hours, Phase, ratio, whole};
 use crate::trade::{self, Look};
-use crate::{DataError, EconomyState, PlaceState, Rules, herd_levels, missing_data};
+use crate::{DataError, EconomyState, Rules, herd_levels, missing_data};
 
 /// What the opening did, for the evidence and the cases.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OpeningReport {
     /// Goods given, by good in rules order: the units and the pops that were given any.
     pub goods: Vec<(u64, u64)>,
+    /// Units and recipient buildings, by good in rules order.
+    pub building_goods: Vec<(u64, u64)>,
     /// The vehicles given as fleets: `(place, pop slot, vehicle kind)`.
     pub fleets: Vec<(usize, u32, usize)>,
+    /// Price iterations performed for each place, in place order.
+    pub price_iterations: Vec<u16>,
     /// The first looks.
     pub looks: FirstLooks,
     /// Traders given a last look before the start (those whose first look made no job).
     pub last_looks: u64,
+}
+
+/// Settle prices on the frozen opening state, stopping each place independently.
+pub(crate) fn settle_prices(
+    rules: &Rules,
+    state: &mut EconomyState,
+    start: u64,
+) -> Result<Vec<u16>, DataError> {
+    rules.validate("economy rules")?;
+    if !state.culture_goods.is_empty() {
+        let mut markets: Vec<_> = state
+            .places
+            .iter()
+            .map(|place| place.market.clone())
+            .collect();
+        crate::good_market::opening_markets(rules, state, &mut markets, start).ok_or_else(
+            || missing_data("market.snapshot".into(), "invalid opening market signals"),
+        )?;
+        for (place, market) in state.places.iter_mut().zip(markets) {
+            place.market = market;
+        }
+        crate::rehydrate_market_prices(rules, state)?;
+    }
+    let locks = state
+        .places
+        .iter()
+        .map(|place| {
+            crate::contracts::PlaceEstateLocks::snapshot(place, &state.contracts)
+                .ok_or_else(|| missing_data("market.estate".into(), "invalid estate locks"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut active = vec![true; state.places.len()];
+    let mut iterations = vec![0_u16; state.places.len()];
+    for _ in 0..240 {
+        if !active.iter().any(|item| *item) {
+            break;
+        }
+        let before: Vec<_> = state
+            .places
+            .iter()
+            .map(|place| {
+                (
+                    place.prices_milli.clone(),
+                    place.price_drift_carries.clone(),
+                )
+            })
+            .collect();
+        crate::update_daily_prices_selected(rules, state, start, Some(&active), Some(&locks))?;
+        for (index, place) in state.places.iter().enumerate() {
+            if active[index] {
+                iterations[index] += 1;
+                active[index] = before[index].0 != place.prices_milli
+                    || before[index].1 != place.price_drift_carries;
+            }
+        }
+    }
+    for place in &mut state.places {
+        place
+            .month_opening_prices_milli
+            .clone_from(&place.prices_milli);
+        for entry in place.market.0.values_mut() {
+            entry.month_opening_milli = entry.price_milli;
+        }
+    }
+    Ok(iterations)
 }
 
 /// A draw in `[0, bound)` for a purpose, keyed by the seed, the pop's place id and slot, and any more keys (11b.6 rule 6).
@@ -44,50 +109,289 @@ fn draw(seed: u64, place: &str, slot: u32, purpose: &str, more: &[&str], bound: 
     crate::herd_draw(seed, &keys) % bound.max(1)
 }
 
-/// Opens a new game with trade under way (section 10). `start` is the hour of the first tick; `ways` is the network. Nothing is done
-/// when the rules have the looks off (trade is not on in that game).
+/// An expedition held at its historical departure noon for the one opening market.
+struct OpeningVisitor {
+    home: usize,
+    number: u64,
+    departure: u64,
+}
+
+pub(crate) fn opening_departure(arrival: u64, market_days: u16) -> Option<u64> {
+    let day = arrival / 24 + u64::from(arrival % 24 > 11);
+    day.checked_mul(24)?
+        .checked_add(12)?
+        .checked_add(u64::from(market_days.checked_sub(1)?).checked_mul(24)?)
+}
+
+/// The sampled departure is bounded by the first calendar tick.
+pub(crate) fn sampled_departure(start: u64, fraction: u64, round: u64) -> u64 {
+    let offset = (u128::from(fraction) * u128::from(round) / 1000).min(u128::from(start));
+    start - u64::try_from(offset).unwrap_or(start)
+}
+
+/// Place every first-look expedition up to the first unrun tick, stopping visitors before their opening trade.
+fn place_outbound_histories(
+    rules: &Rules,
+    state: &mut EconomyState,
+    start: u64,
+    seed: u64,
+    report: &mut FirstLooks,
+) -> Result<Vec<OpeningVisitor>, DataError> {
+    let mut visitors = Vec::new();
+    for (home, number, elapsed) in &mut report.started {
+        let place = &mut state.places[*home];
+        let trip = place
+            .trade
+            .expeditions
+            .iter_mut()
+            .find(|trip| trip.number == *number)
+            .ok_or_else(|| missing_data("trade.opening".into(), "first-look expedition missing"))?;
+        let first = start
+            .checked_add(1)
+            .ok_or_else(|| missing_data("trade.opening".into(), "start clock overflow"))?;
+        let (_, _, home_tick) =
+            expedition::plan_ticks(rules, &trip.vehicles, trip.people(), &trip.plan, first)
+                .ok_or_else(|| missing_data("trade.opening".into(), "cannot time opening plan"))?;
+        let round = home_tick
+            .checked_add(rules.expedition.rest_hours)
+            .and_then(|end| end.checked_sub(start))
+            .ok_or_else(|| missing_data("trade.opening".into(), "opening round clock overflow"))?;
+        let fraction = draw(seed, &place.id, trip.trader, "opening-start", &[], 1000);
+        let left = sampled_departure(start, fraction, round);
+        trip.left = left;
+        *elapsed = start - left;
+        let mut market_departure = None;
+        for hour in left.saturating_add(1)..start {
+            if hour % 24 == 12 {
+                crate::spoilage::spoil_expedition(rules, trip)?;
+            }
+            if trip.phase == Phase::Waiting && market_departure == Some(hour) {
+                visitors.push(OpeningVisitor {
+                    home: *home,
+                    number: *number,
+                    departure: hour,
+                });
+                break;
+            }
+            if hour % 24 == expedition::SUPPER {
+                expedition::feed_one(rules, trip, hour)?;
+            }
+            if trip.phase == Phase::Outbound {
+                expedition::step(rules, trip, hour)?;
+                if trip.phase == Phase::Waiting {
+                    market_departure = opening_departure(
+                        trip.arrived.ok_or_else(|| {
+                            missing_data("trade.opening".into(), "missing arrival")
+                        })?,
+                        trip.plan.market_days,
+                    );
+                    if market_departure.is_none() {
+                        return Err(missing_data(
+                            "trade.opening".into(),
+                            "market clock overflow",
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    Ok(visitors)
+}
+
+fn play_opening_market(
+    rules: &Rules,
+    state: &mut EconomyState,
+    start: u64,
+    ways: &dyn Ways,
+    visitors: &[OpeningVisitor],
+) -> Result<(), DataError> {
+    if visitors.is_empty() {
+        return Ok(());
+    }
+    let staged: BTreeSet<_> = visitors
+        .iter()
+        .map(|visit| (visit.home, visit.number))
+        .collect();
+    let mut held = Vec::with_capacity(state.places.len());
+    for (home, place) in state.places.iter_mut().enumerate() {
+        let mut keep = Vec::new();
+        let mut other = Vec::new();
+        for trip in std::mem::take(&mut place.trade.expeditions) {
+            if staged.contains(&(home, trip.number)) {
+                keep.push(trip);
+            } else {
+                other.push(trip);
+            }
+        }
+        place.trade.expeditions = keep;
+        held.push(other);
+    }
+    let prices: Vec<_> = state
+        .places
+        .iter()
+        .map(|place| place.prices_milli.clone())
+        .collect();
+    let prior_presence = opening_presence(state);
+    let neighbours = opening_neighbours(state, ways);
+    let result = crate::market::run_opening_market(rules, state, &prices, &neighbours, start);
+    for (place, other) in state.places.iter_mut().zip(held) {
+        place.trade.expeditions.extend(other);
+        place.trade.expeditions.sort_by_key(|trip| trip.number);
+    }
+    result?;
+    // Visitor presence is for the synthetic market alone. New members stay at base price,
+    // but the next live day supplies their first ordinary presence snapshot.
+    restore_opening_presence(state, prior_presence);
+    let mut ordered: Vec<_> = visitors.iter().collect();
+    ordered.sort_by_key(|visitor| (visitor.home, visitor.number));
+    let mut returned = vec![false; ordered.len()];
+    let first = ordered
+        .iter()
+        .map(|visitor| visitor.departure)
+        .min()
+        .unwrap_or(start);
+    for hour in first..start {
+        for (at, visitor) in ordered.iter().enumerate() {
+            if returned[at] || hour < visitor.departure {
+                continue;
+            }
+            let place = &mut state.places[visitor.home];
+            let index = place
+                .trade
+                .expeditions
+                .iter()
+                .position(|trip| trip.number == visitor.number)
+                .ok_or_else(|| missing_data("trade.opening".into(), "market expedition missing"))?;
+            if hour % 24 == 12 && hour != visitor.departure {
+                crate::spoilage::spoil_expedition(rules, &mut place.trade.expeditions[index])?;
+            }
+            if hour % 24 == expedition::SUPPER {
+                expedition::feed_one(rules, &mut place.trade.expeditions[index], hour)?;
+            }
+            if expedition::step(rules, &mut place.trade.expeditions[index], hour)? {
+                let trip = place.trade.expeditions.remove(index);
+                let market = place.market.clone();
+                let prices = place.prices_milli.clone();
+                let carries = place.price_drift_carries.clone();
+                let opening_prices = place.month_opening_prices_milli.clone();
+                let locks = crate::contracts::PlaceEstateLocks::snapshot(place, &state.contracts)
+                    .ok_or_else(|| {
+                    missing_data("trade.estate".into(), "invalid estate locks")
+                })?;
+                let month = ck_sim::GameTime::from_hours(hour)
+                    .date()
+                    .map_err(|_| missing_data("trade.opening".into(), "invalid historical date"))?
+                    .month;
+                // Opening crews have no flagged returns, so fertility quality cannot affect their release.
+                expedition::complete_return(
+                    rules,
+                    place,
+                    &mut state.trade,
+                    &trip,
+                    hour,
+                    month,
+                    1000,
+                    &locks,
+                    &mut BTreeMap::new(),
+                )?;
+                // The first live day, not a historical unloading, updates membership.
+                place.market = market;
+                place.prices_milli = prices;
+                place.price_drift_carries = carries;
+                place.month_opening_prices_milli = opening_prices;
+                if let Some(look) = place.trade.looks.get_mut(&trip.trader) {
+                    look.rest = look.rest.map(|rest| rest.max(start));
+                }
+                returned[at] = true;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn opening_neighbours(
+    state: &EconomyState,
+    ways: &dyn Ways,
+) -> BTreeMap<String, Vec<crate::NearbyPlace>> {
+    state
+        .places
+        .iter()
+        .map(|place| {
+            let near = state
+                .places
+                .iter()
+                .filter(|other| other.id != place.id && ways.neighbours(&place.id, &other.id))
+                .map(|other| crate::NearbyPlace {
+                    id: other.id.clone(),
+                    distance_m: 0,
+                })
+                .collect();
+            (place.id.clone(), near)
+        })
+        .collect()
+}
+
+fn opening_presence(state: &EconomyState) -> Vec<BTreeMap<u32, bool>> {
+    state
+        .places
+        .iter()
+        .map(|place| {
+            place
+                .market
+                .0
+                .iter()
+                .map(|(&good, entry)| (good, entry.present_today))
+                .collect()
+        })
+        .collect()
+}
+
+fn restore_opening_presence(state: &mut EconomyState, saved: Vec<BTreeMap<u32, bool>>) {
+    for (place, presence) in state.places.iter_mut().zip(saved) {
+        for (good, entry) in &mut place.market.0 {
+            entry.present_today = presence.get(good).copied().unwrap_or(false);
+        }
+    }
+}
+
+/// Opens a new game with historical imports and trade under way (section 10). `start` is the hour of the first tick; `ways` is the network. Trade is skipped
+/// when looks are off, while cold and comfort finalization still runs.
 ///
 /// # Errors
 /// A malformed state or rules, or a way the network cannot give. The state is left as far as it got: a new game that fails to open is
 /// not played.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The opening receives the replay handoff, first-day weather and live trade context explicitly."
+)]
 pub fn run_opening(
     rules: &Rules,
     state: &mut EconomyState,
+    handoff: &crate::opening_replay::StageAHandoff,
+    first_day_degree_hours: Option<&BTreeMap<String, u64>>,
     start: u64,
     seed: u64,
     ways: &mut dyn Ways,
     observer: &mut dyn LookObserver,
 ) -> Result<OpeningReport, DataError> {
     if !rules.expedition.looks {
+        crate::finalize_opening_cold(rules, state, first_day_degree_hours)?;
         return Ok(OpeningReport::default());
     }
-    // The first looks are at the hour before the first tick and the others up to a look timer before it: all within the calendar.
-    let hour = start
-        .checked_sub(rules.expedition.look_hours.saturating_add(1))
-        .and_then(|_| start.checked_sub(1))
-        .ok_or_else(|| {
-            missing_data(
-                "trade.opening".to_owned(),
-                "the scenario starts less than a look timer after the calendar's first hour",
-            )
-        })?;
+    let hour = start.saturating_sub(1);
+    let imports = imports::import_goods(rules, state, handoff, ways, seed)?;
+    crate::finalize_opening_cold(rules, state, first_day_degree_hours)?;
     let mut report = OpeningReport {
-        goods: vec![(0, 0); rules.goods.len()],
+        goods: imports.goods,
+        building_goods: imports.building_goods,
         ..OpeningReport::default()
     };
-    give_goods(rules, state, ways, seed, &mut report)?;
     give_fleets(rules, state, ways, &mut report)?;
+    report.price_iterations = settle_prices(rules, state, start)?;
     let order = first_look_order(state, seed);
-    report.looks = run_first_looks(
-        rules,
-        state,
-        hour,
-        start,
-        &order,
-        ways,
-        observer,
-        &|place, slot| draw(seed, place, slot, "opening-start", &[], 1000),
-    )?;
+    report.looks = run_first_looks(rules, state, hour, start, &order, ways, observer)?;
+    let visitors = place_outbound_histories(rules, state, start, seed, &mut report.looks)?;
+    play_opening_market(rules, state, start, ways, &visitors)?;
     // A trader whose look made no job looked at some hour in the timer before the start, so its next look is in the first 30 days.
     for &(place, slot) in &report.looks.idle {
         let id = state.places[place].id.clone();
@@ -107,6 +411,10 @@ pub fn run_opening(
             },
         );
         report.last_looks += 1;
+    }
+    // This display cache is not serialized; both built and loaded openings must start alike.
+    for place in &mut state.places {
+        place.last_market_orders = None;
     }
     Ok(report)
 }
@@ -133,55 +441,6 @@ fn first_look_order(state: &EconomyState, seed: u64) -> Vec<(usize, usize)> {
         .into_iter()
         .map(|(_, _, pop, place)| (place, pop))
         .collect()
-}
-
-/// The goods a place makes at the start (section 10 rule 1): the outputs of the methods its buildings have levels on, and the recurring
-/// products and slaughter yields of the herds they keep.
-pub(crate) fn made_goods(rules: &Rules, place: &PlaceState) -> BTreeSet<usize> {
-    let index = |id: &str| rules.goods.iter().position(|good| good.id == id);
-    let mut made = BTreeSet::new();
-    for building in place
-        .buildings
-        .iter()
-        .filter(|building| !building.abandoned)
-    {
-        let Some(kind) = rules
-            .buildings
-            .iter()
-            .find(|candidate| candidate.id == building.kind)
-        else {
-            continue;
-        };
-        for (method, levels) in kind.methods.iter().zip(&building.method_levels) {
-            if *levels == 0 {
-                continue;
-            }
-            for (good, output) in &method.annual_output {
-                if *output > 0
-                    && let Some(good) = index(good)
-                {
-                    made.insert(good);
-                }
-            }
-        }
-        for (species, head) in rules.herd_species.iter().zip(&building.herds) {
-            if *head == 0 {
-                continue;
-            }
-            // A herd makes its meat and hides as surely as its milk or wool (the designer): its recurring products and its slaughter yields.
-            for good in species
-                .products
-                .iter()
-                .map(|product| &product.good)
-                .chain(species.yields.iter().map(|item| &item.good))
-            {
-                if let Some(good) = index(good) {
-                    made.insert(good);
-                }
-            }
-        }
-    }
-    made
 }
 
 /// The parties whose reach the opening reads the nearness of a producer by: the shipped profiles, the cart's and each boat's.
@@ -234,116 +493,12 @@ fn clipped_hours(
     Ok(best)
 }
 
-/// Gives each pop the traded goods of the opening (section 10 rule 1, 11b.6 rule 22, 11c.5 rules 17 and 18): for each good it has a buy
-/// order for that no building at its place makes and some place does, a seeded share of 30 days of its target times the nearness of the
-/// nearest producer, rounded down once, in the goods' data order, each as far as its store takes it. Live animals are never given, and a
-/// good no place makes (from abroad) has no producer.
-fn give_goods(
-    rules: &Rules,
-    state: &mut EconomyState,
-    ways: &mut dyn Ways,
-    seed: u64,
-    report: &mut OpeningReport,
-) -> Result<(), DataError> {
-    let opening = &rules.expedition.opening;
-    let made: Vec<BTreeSet<usize>> = state
-        .places
-        .iter()
-        .map(|place| made_goods(rules, place))
-        .collect();
-    let mut producers: Vec<Vec<usize>> = vec![Vec::new(); rules.goods.len()];
-    for (place, goods) in made.iter().enumerate() {
-        for good in goods {
-            producers[*good].push(place);
-        }
-    }
-    let parties = shipped_parties(rules);
-    for (place, made_here) in made.iter().enumerate() {
-        // The greatest clipped one-way time at which a pop of this place is given a positive share: `floor(1000 - reach * t / limit)` is
-        // positive for `t` at most `999 * limit / reach` (CK-460), and `reach` may be any positive number, so this can exceed the limit.
-        let farthest = (opening.reach_pm > 0)
-            .then(|| {
-                state.places[place]
-                    .pops
-                    .iter()
-                    .filter_map(|pop| rules.expedition.limit_hours.get(&pop.kind).copied())
-                    .max()
-                    .map(|limit| ratio(999 * u128::from(limit), u128::from(opening.reach_pm)))
-            })
-            .flatten();
-        // The exact clipped hours to a producer, asked once for all this place's pops and goods.
-        let mut clipped: BTreeMap<usize, Option<Hours>> = BTreeMap::new();
-        for pop in 0..state.places[place].pops.len() {
-            let kind = state.places[place].pops[pop].kind.clone();
-            let Some(limit) = rules.expedition.limit_hours.get(&kind).copied() else {
-                continue;
-            };
-            let current = &state.places[place];
-            let day = crate::choose::look_taste(rules, state, current)?;
-            let taste = day.as_ref().map(crate::choose::LookTaste::snapshot);
-            let view = swap::trader_view_with_taste(rules, current, pop, taste.as_ref())?;
-            let (id, slot) = (state.places[place].id.clone(), trade::convert(pop));
-            for (good, makers) in producers.iter().enumerate() {
-                if view.deficit[good] == 0
-                    || species_of(rules, good).is_some()
-                    || made_here.contains(&good)
-                {
-                    continue;
-                }
-                let mut nearest: Option<Hours> = None;
-                for producer in makers.iter().copied().filter(|producer| *producer != place) {
-                    if let std::collections::btree_map::Entry::Vacant(slot) =
-                        clipped.entry(producer)
-                    {
-                        slot.insert(clipped_hours(
-                            ways,
-                            &parties,
-                            &state.places[place].id,
-                            &state.places[producer].id,
-                            farthest.as_ref(),
-                        )?);
-                    }
-                    if let Some(found) = &clipped[&producer]
-                        && nearest.as_ref().is_none_or(|best| found < best)
-                    {
-                        nearest = Some(found.clone());
-                    }
-                }
-                // An unreachable producer gives none.
-                let Some(nearest) = nearest else {
-                    continue;
-                };
-                let share = opening.share_pm[0]
-                    + draw(
-                        seed,
-                        &id,
-                        slot,
-                        "opening-share",
-                        &[rules.goods[good].id.as_str()],
-                        opening.share_pm[1] - opening.share_pm[0] + 1,
-                    );
-                let units = opening_amount(opening, view.target[good], share, &nearest, limit);
-                if units == 0 {
-                    continue;
-                }
-                let left =
-                    crate::receive_pop(rules, &mut state.places[place].pops[pop], good, units)?;
-                if units > left {
-                    report.goods[good].0 += units - left;
-                    report.goods[good].1 += 1;
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
 /// The units of a good a pop is given (11b.6 rule 22, 11c.5 rule 17): the base amount, `target` (the pop's 240-day target) over the target
 /// days times the goods days, times the seeded `share` per-mille and the nearness, the whole per-mille `floor(1000 - reach * t / limit)`
 /// of the producer `t` hours away for a pop whose round-trip limit is `limit` (rule 17 floors it, as its example does), the units
 /// rounded down at the end. A producer half the limit away or farther gives none.
 pub(crate) fn opening_amount(
-    opening: &crate::expedition::OpeningRules,
+    opening: &expedition::OpeningRules,
     target: u128,
     share: u64,
     t: &Hours,
@@ -467,3 +622,6 @@ fn give_fleets(
     state.trade = counters;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

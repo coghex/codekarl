@@ -752,6 +752,7 @@ mod tests {
             "ui/theme/make_theme.py",
             "ui/font/make_font.py",
             "ui/goods/make_goods.py",
+            "ui/location/make_location.py",
             "ui/characters/make_characters.py",
         ] {
             let output = output_guarded(
@@ -806,55 +807,31 @@ mod tests {
         let mut covered = art_ids.clone();
         covered.remove("fish");
         covered.remove("seabirds");
-        covered.extend(
-            [
-                "white_fish",
-                "oily_fish",
-                "salmon",
-                "eels",
-                "freshwater_fish",
-                "bird_game",
-                "shellfish",
-                "seaweed",
-                "seabird_eggs",
-                "feathers",
-                "butter",
-                "buttermilk",
-                "cow_cheese",
-                "sheep_cheese",
-                "sea_salt",
-            ]
-            .into_iter()
-            .map(str::to_owned),
-        );
-        assert_eq!(
-            covered, good_ids,
-            "each shipped good uses its own icon, an existing fish or bird icon, or the fallback"
-        );
-
-        let scripts = assets()
-            .parent()
-            .expect("the project root")
-            .join("scripts/ui/lib/location.lua");
-        let location = fs::read_to_string(scripts).expect("the location UI script");
-        for (good, art) in [
-            ("white_fish", "fish"),
-            ("oily_fish", "fish"),
-            ("salmon", "fish"),
-            ("eels", "fish"),
-            ("freshwater_fish", "fish"),
+        let aliases = [
+            ("salted_meat", "pork"),
             ("bird_game", "seabirds"),
             ("butter", "cow_milk"),
             ("buttermilk", "cow_milk"),
             ("cow_cheese", "cow_milk"),
             ("sheep_cheese", "sheep_milk"),
-        ] {
+        ];
+        covered.extend(aliases.iter().map(|(good, _)| (*good).to_owned()));
+        assert_eq!(
+            covered, good_ids,
+            "every shipped good has its own icon or an explicit alias (zero unknown-sack goods)"
+        );
+
+        let assets_dir = assets();
+        let root = assets_dir.parent().expect("the project root");
+        let goods_art = fs::read_to_string(root.join("scripts/ui/lib/goods_art.lua"))
+            .expect("the shared goods/method art module");
+        for (good, art) in aliases {
             assert!(
-                location.contains(&format!("{good} = \"{art}\"")),
+                goods_art.contains(&format!("{good} = \"{art}\"")),
                 "{good} maps to existing art"
             );
         }
-        let fixed_list = location
+        let fixed_list = goods_art
             .split("local GOODS_WITH_ICONS = {")
             .nth(1)
             .expect("the fixed goods icon list")
@@ -871,6 +848,75 @@ mod tests {
             listed_ids, art_ids,
             "the UI fallback list matches the generator ids"
         );
+        for panel in [
+            "scripts/ui/lib/location.lua",
+            "scripts/ui/lib/location_detail.lua",
+            "scripts/ui/lib/expedition_panel.lua",
+        ] {
+            let source = fs::read_to_string(root.join(panel)).expect(panel);
+            assert!(
+                source.contains("require(\"lib.goods_art\")"),
+                "{panel} delegates icon lookup to lib.goods_art"
+            );
+            assert!(
+                !source.contains("GOOD_ART_ALIAS"),
+                "{panel} keeps no stale inline GOOD_ART_ALIAS copy"
+            );
+        }
+
+        // Every production method in economy.toml resolves to a real 9x11 PNG in assets/ui/location/.
+        let loc_generator = assets().join("ui/location/make_location.py");
+        let loc_out = output_guarded(
+            std::process::Command::new("python3")
+                .arg("-I")
+                .arg("-c")
+                .arg("import runpy,sys; print('\\n'.join(sorted(runpy.run_path(sys.argv[1])['METHODS'])))")
+                .arg(&loc_generator),
+        )
+        .expect("python3 reads the location method generator ids");
+        assert!(
+            loc_out.status.success(),
+            "reading location method ids: {}",
+            String::from_utf8_lossy(&loc_out.stderr)
+        );
+        let generated_methods: BTreeSet<String> = String::from_utf8(loc_out.stdout)
+            .expect("location method ids are UTF-8")
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        let method_ids: BTreeSet<String> = economy["buildings"]
+            .as_array()
+            .expect("buildings array")
+            .iter()
+            .flat_map(|b| {
+                b.get("methods")
+                    .and_then(toml::Value::as_array)
+                    .into_iter()
+                    .flatten()
+            })
+            .map(|m| m["id"].as_str().expect("method id").to_owned())
+            .collect();
+        for method_id in &method_ids {
+            let resolved = if method_id == "nunnery_farming" {
+                assert!(
+                    goods_art.contains("nunnery_farming = \"monastic_farming\""),
+                    "goods_art aliases nunnery_farming to monastic_farming"
+                );
+                "monastic_farming"
+            } else {
+                method_id.as_str()
+            };
+            assert!(
+                generated_methods.contains(resolved),
+                "method `{method_id}` resolves to `{resolved}`, which must exist in make_location.py"
+            );
+            let png_path = assets().join(format!("ui/location/icon_method_{resolved}.png"));
+            assert!(
+                png_path.is_file(),
+                "method `{method_id}` PNG missing at {}",
+                png_path.display()
+            );
+        }
 
         let oats = Image::decode(
             fs::File::open(assets().join("ui/goods/oats.png")).expect("the oats icon"),
@@ -936,7 +982,7 @@ mod tests {
     }
 
     /// The application's icons: name, width in pixels and the seven shape rows after the two blank ones.
-    const ICONS: [(&str, usize, &[&str]); 26] = [
+    const ICONS: [(&str, usize, &[&str]); 29] = [
         (
             "graph_f1",
             9,
@@ -1281,6 +1327,27 @@ mod tests {
                 ".#.......",
                 ".........",
                 ".........",
+            ],
+        ),
+        (
+            "cow_head",
+            9,
+            &[
+                ".#...#.", ".#####.", "##.#.##", "#######", ".#####.", "..###..", "..#.#..",
+            ],
+        ),
+        (
+            "sack",
+            9,
+            &[
+                "..###..", "...#...", ".#####.", "#######", "#######", "#######", ".#####.",
+            ],
+        ),
+        (
+            "scroll",
+            9,
+            &[
+                "#######", "#.....#", "#.###.#", "#.....#", "#.###.#", "#.....#", "#######",
             ],
         ),
     ];

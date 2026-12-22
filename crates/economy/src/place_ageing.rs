@@ -161,8 +161,6 @@ pub fn advance(
                     &mut home,
                     &mut pop.disease_state,
                     &mut pop.condition_states,
-                    &mut pop.cell_weights,
-                    &mut pop.consumption.nutrients,
                 )
                 .ok_or_else(fail)?
         };
