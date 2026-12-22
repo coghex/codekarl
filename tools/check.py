@@ -1385,6 +1385,8 @@ STEPS = [
                     "--bin",
                     "travel-times",
                     "--bin",
+                    "sim-bench",
+                    "--bin",
                     "weather-trial",
                     "--bin",
                     "colour-sheet-data",

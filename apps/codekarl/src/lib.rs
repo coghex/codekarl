@@ -134,6 +134,7 @@ mod resource_runtime;
 mod scene_api_tests;
 mod settings;
 mod signals;
+mod sim_bench;
 #[cfg(test)]
 mod testing;
 mod texture_api;
@@ -158,6 +159,14 @@ mod window_api;
 /// Returns a message for invalid arguments, scenario/setup failures, or economy arithmetic refusal.
 pub fn economy_soak_main(arguments: impl IntoIterator<Item = String>) -> Result<String, String> {
     economy_soak::run(arguments)
+}
+
+/// Run the headless benchmark of a new game's running days.
+///
+/// # Errors
+/// Returns why nothing was measured, or what stopped the run; no result file is then written.
+pub fn sim_bench_main(arguments: impl IntoIterator<Item = String>) -> Result<String, String> {
+    sim_bench::command(arguments)
 }
 
 /// Run the headless travel-time command.

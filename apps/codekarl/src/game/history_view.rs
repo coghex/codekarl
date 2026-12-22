@@ -391,6 +391,25 @@ struct Sample {
     used: BTreeMap<String, f64>,
 }
 
+/// The places' food for the year, averaged over their people; none when no place with people has a figure.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "People and counts are far below 2^52; the figures are for drawing"
+)]
+pub(super) fn food_year<'a>(places: impl IntoIterator<Item = &'a PlaceRecord>) -> Option<f64> {
+    let food: Vec<(f64, f64)> = places
+        .into_iter()
+        .filter_map(|place| {
+            place
+                .food_year_pm
+                .map(|score| (score as f64 / 1000.0, place.people as f64))
+        })
+        .filter(|(_, count)| *count > 0.0)
+        .collect();
+    let people = food.iter().map(|(_, count)| count).sum::<f64>();
+    (people > 0.0).then(|| food.iter().map(|(score, count)| score * count).sum::<f64>() / people)
+}
+
 #[expect(
     clippy::cast_precision_loss,
     reason = "People and counts are far below 2^52; the figures are for drawing"
@@ -417,19 +436,7 @@ fn sample(graph: &Graph, cut: &Cut<'_>) -> Sample {
                 ..Sample::default()
             };
             // Food-for-the-year values and prices do not add: they are averaged weighted by people (rule 32).
-            let food: Vec<(f64, f64)> = places
-                .iter()
-                .filter_map(|place| {
-                    place
-                        .food_year_pm
-                        .map(|score| (score as f64 / 1000.0, place.people as f64))
-                })
-                .filter(|(_, count)| *count > 0.0)
-                .collect();
-            let food_people = food.iter().map(|(_, count)| count).sum::<f64>();
-            result.food_year_pm = (food_people > 0.0).then(|| {
-                food.iter().map(|(score, count)| score * count).sum::<f64>() / food_people
-            });
+            result.food_year_pm = food_year(places.iter().copied());
             if let Graph::Price(good) = graph {
                 let priced: Vec<(f64, f64)> = places
                     .iter()

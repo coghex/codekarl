@@ -453,6 +453,7 @@ fn keyboard_offences(root: &Path) -> Vec<(String, usize, &'static str)> {
                 relative.as_str(),
                 "src/main.rs"
                     | "src/bin/economy_soak.rs"
+                    | "src/bin/sim_bench.rs"
                     | "src/bin/travel_times.rs"
                     | "src/bin/weather_trial.rs"
                     | "src/bin/colour-sheet-data.rs"
@@ -526,6 +527,12 @@ fn nothing_in_the_program_names_the_keyboard_filter_or_reads_the_arguments_outsi
     assert!(
         travel.contains("env::args"),
         "the travel-times binary reads its process arguments"
+    );
+    let bench = fs::read_to_string(root.join("src/bin/sim_bench.rs"))
+        .expect("the standalone sim-bench binary");
+    assert!(
+        bench.contains("env::args"),
+        "the sim-bench binary reads its process arguments"
     );
 }
 

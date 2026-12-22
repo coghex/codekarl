@@ -457,7 +457,10 @@ pub fn run_trade_hour_with_looks_and_quality(
     let now = GameTime::from_date(date)
         .map_err(|_| missing_data("trade.hour".to_owned(), "the date is outside the calendar"))?
         .hours();
-    crate::choose::run_looks(rules, state, now, &built, ways, observer)
+    observer.looks_begin();
+    let looked = crate::choose::run_looks(rules, state, now, &built, ways, observer);
+    observer.looks_end();
+    looked
 }
 
 /// The hour's builds, jobs and expeditions, without the looks; returns the `(place, pop)` of each build that completed.

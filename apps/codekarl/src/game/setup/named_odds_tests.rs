@@ -387,6 +387,7 @@ fn ck636_odds_error_keeps_counters_and_reaches_no_events_or_storage() {
                     &BTreeMap::from([("zeta".into(), 140)]),
                     &BTreeMap::new(),
                     Some(&handle),
+                    &None,
                 )
                 .unwrap_err();
                 assert_eq!(

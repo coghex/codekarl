@@ -15,6 +15,7 @@ use ck_sim::{Canonical, Clock, Date, Save, Scheduler, Simulation, Speed};
 
 use super::{
     controls::{Control, GuardedLoadResult, GuardedResultSink},
+    phases::{Phase, Phases, within},
     saves::{self, Entry, Fit, Identity, quicksave_path},
     slot::{MapLayer, MapLayers, PauseReason, SimSnapshot},
     view::EconomyView,
@@ -178,6 +179,10 @@ pub(crate) struct Core<S, C> {
     events: Arc<Vec<super::events::Event>>,
     events_revision: u64,
     events_world: u64,
+    /// Who watches the parts of an hour: nobody, but in a benchmark (CK-647).
+    phases: Phases,
+    /// Whether the view is built once more in the last hour of a month's first day: with a history, and in a benchmark, which has none.
+    month_view: bool,
 }
 
 impl<S, C> Core<S, C>
@@ -346,6 +351,8 @@ where
             events: Arc::new(Vec::new()),
             events_revision: 0,
             events_world: 0,
+            phases: None,
+            month_view: false,
         };
         core.refresh_view();
         core.publish_if_changed();
@@ -398,6 +405,33 @@ where
         self
     }
 
+    /// Has `phases` watch the parts of each hour the core itself runs (CK-647).
+    pub(super) fn with_phases(mut self, phases: Phases) -> Self {
+        self.phases = phases;
+        self
+    }
+
+    /// Builds the view when a game with a history would, without one (CK-647).
+    pub(super) const fn with_month_view(mut self) -> Self {
+        self.month_view = true;
+        self
+    }
+
+    /// Runs one hour now, whatever the clock says: a benchmark has no clock (CK-647).
+    pub(super) fn run_hour(&mut self) {
+        self.tick();
+    }
+
+    /// Whether an error or a terminal failure has stopped the game.
+    pub(super) fn stopped(&self) -> bool {
+        self.failed || self.paused == Some(PauseReason::Error)
+    }
+
+    /// The simulation as it is between two hours.
+    pub(super) const fn simulation(&self) -> &Simulation<S, C> {
+        &self.simulation
+    }
+
     /// Adds the inexpensive hourly expedition readback to snapshots.
     pub(crate) fn with_expeditions(
         mut self,
@@ -426,6 +460,7 @@ where
         let date = self.simulation.date().unwrap_or(LAST_DATE);
         let has_anchor = history.previous_food_year(date).is_some();
         self.history = Some((history, builder));
+        self.month_view = true;
         self.publish_history(true);
         if has_anchor {
             self.refresh_view();
@@ -465,6 +500,7 @@ where
     #[cfg(test)]
     pub(super) fn without_history(mut self) -> Self {
         self.history = None;
+        self.month_view = false;
         self
     }
 
@@ -738,19 +774,22 @@ where
                             self.publish_history(false);
                         }
                     }
+                    let _phase = within(&self.phases, Phase::NoonView);
                     self.refresh_view();
                 }
                 // From day 2 on, the month-over-month food change is measured from the month just closed (CK-641).
                 if let Ok(date) = began
                     && date.day == 1
                     && date.hour == 23
-                    && self.history.is_some()
+                    && self.month_view
                 {
+                    let _phase = within(&self.phases, Phase::MonthView);
                     self.refresh_view();
                 }
                 if let Ok(date) = began
                     && date.hour == 18
                 {
+                    let _phase = within(&self.phases, Phase::SupperView);
                     self.refresh_view();
                 }
                 if let Ok(date) = began
@@ -776,6 +815,7 @@ where
                 self.pause_for_error();
             }
         }
+        let _phase = within(&self.phases, Phase::HourlySnapshot);
         self.publish_if_changed();
     }
 

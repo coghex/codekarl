@@ -104,7 +104,7 @@ fn ck622_failed_supper_system_leaves_entry_economy_and_named_people_unchanged() 
     let entry = game.simulation.state().clone();
     let run = |state: GameState| {
         let mut scheduler = Scheduler::<GameState>::new();
-        register_supper(&mut scheduler, Arc::clone(rules), latitudes.clone());
+        register_supper(&mut scheduler, Arc::clone(rules), latitudes.clone(), &None);
         Simulation::<GameState, GameCommand>::new(when, 42, state, scheduler, apply)
     };
     let mut invalid = entry.clone();

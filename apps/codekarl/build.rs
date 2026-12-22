@@ -110,6 +110,9 @@ fn simulation_sources() {
         println!("cargo::rerun-if-changed={}", root.join(path).display());
     }
     println!("cargo::rustc-env=CK_SIM_SOURCES={:016x}", fnv1a(&framed));
+    // The same sources have the same hash in every profile, so a benchmark's result says which one it was built with (CK-647).
+    let profile = env::var("PROFILE").expect("PROFILE");
+    println!("cargo::rustc-env=CK_BUILD_PROFILE={profile}");
 }
 
 /// The test support's native sources and its archive, linked into the integration tests only.

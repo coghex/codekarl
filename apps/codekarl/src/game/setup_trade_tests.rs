@@ -79,6 +79,7 @@ fn simulation(
         Arc::clone(rules),
         Some(Arc::clone(routes)),
         BTreeMap::new(),
+        &None,
     );
     Simulation::new(time, 7, state, scheduler, apply)
 }

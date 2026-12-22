@@ -1136,7 +1136,7 @@ fn unsafe_words(text: &str) -> usize {
 /// test support's `fcntl` calls. The Vulkan integration's five are in `src/vulkan/real.rs`. A source that
 /// is not here has none; a new `unsafe` anywhere (this crate's `lib.rs` included) changes a count and
 /// fails [`every_unsafe_of_codekarl_is_the_accepted_baseline_plus_the_five_of_the_vulkan_integration`].
-const BASELINE: [(&str, usize); 13] = [
+const BASELINE: [(&str, usize); 14] = [
     ("src/native.rs", 1),
     ("src/signals.rs", 16),
     ("src/lifecycle.rs", 1),
@@ -1144,6 +1144,8 @@ const BASELINE: [(&str, usize); 13] = [
     ("src/lib.rs", 1),
     // CK-195: the simulation's `getentropy`, for the master seed of a new game, with a SAFETY comment.
     ("src/game/setup.rs", 1),
+    // CK-647: the benchmark's `proc_pid_rusage` and taking up what it wrote, each with a SAFETY comment.
+    ("src/sim_bench/counter.rs", 2),
     ("src/vulkan/real.rs", 5),
     // The real-window test's `kill`, and the worker's (CK-131): the filter and typist FFI, the signal mask
     // (`pthread_sigmask` and its set operations) and the mask probe, each with a SAFETY comment.

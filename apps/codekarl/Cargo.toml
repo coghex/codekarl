@@ -35,6 +35,7 @@ ck-window-glfw = { path = "../../crates/window-glfw", optional = true }
 ck-runtime = { path = "../../crates/runtime" }
 libc = "0.2.189"
 serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
 toml = { version = "1.1.8", default-features = false, features = ["parse", "serde", "std"] }
 
 [[test]]
@@ -44,6 +45,10 @@ harness = false  # per-case results and skips appear in plain `cargo test` outpu
 [[bin]]
 name = "economy-soak"
 path = "src/bin/economy_soak.rs"
+
+[[bin]]
+name = "sim-bench"
+path = "src/bin/sim_bench.rs"
 
 [[bin]]
 name = "weather-trial"
@@ -96,4 +101,3 @@ ck-input = { path = "../../crates/input" }
 ck-map = { path = "../../crates/map", features = ["test-support"] }
 # The real-window integration workers alone opt into the window core's test-only focus control; normal app builds do not.
 ck-window = { path = "../../crates/window", features = ["test-support"] }
-serde_json = "1.0.154"
