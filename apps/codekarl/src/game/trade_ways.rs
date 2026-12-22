@@ -3009,6 +3009,7 @@ mod tests {
                         ck_economy::Look {
                             last: now,
                             rest: None,
+                            rotation: None,
                         },
                     );
                 }

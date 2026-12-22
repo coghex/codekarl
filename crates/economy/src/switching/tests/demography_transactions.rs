@@ -224,9 +224,9 @@ fn ck621_linked_world_and_daily_plans_match_accepted() {
         one,
         [
             0x8f16_e629_0dee_c867,
-            0xa1c2_a3e1_1df1_da96,
-            0xf60e_da52_8992_099e,
-            0xa4f6_87ff_b0c5_13bc,
+            0xafd3_8830_a8d5_2407,
+            0x4f07_9dee_8ea0_e8ab,
+            0xbaf3_75dc_aaa9_4da2,
             0x44d3_e3c3_b3f1_b254
         ]
     );

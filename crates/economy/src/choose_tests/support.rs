@@ -287,10 +287,14 @@ pub(super) fn way_hours(
 pub(super) fn all_looked(state: &mut EconomyState, last: u64) {
     for place in &mut state.places {
         for pop in 0..place.pops.len() {
-            place
-                .trade
-                .looks
-                .insert(u32::try_from(pop).unwrap(), Look { last, rest: None });
+            place.trade.looks.insert(
+                u32::try_from(pop).unwrap(),
+                Look {
+                    last,
+                    rest: None,
+                    rotation: None,
+                },
+            );
         }
     }
 }

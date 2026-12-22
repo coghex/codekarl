@@ -184,7 +184,7 @@ fn ck618_noon_claims_share_one_opening_allowance() {
     );
     assert_eq!(
         f.digest(&segments, stages.as_deref()),
-        0x15fc_0572_e578_bd2b
+        0xa39d_4b73_7612_fdbf
     );
     let mut stages = stages.unwrap();
     let mut payer = f.state.places[0].clone();
@@ -211,7 +211,7 @@ fn ck618_empty_fast_path_and_estate_release_keep_stage_distinction() {
     assert_eq!(format!("{:?}", empty.state), before);
     assert_eq!(
         empty.digest(&segments, stages.as_deref()),
-        0x847d_07f8_acf1_c2a8
+        0xf9ce_7275_82d9_a356
     );
     let mut estate = Fixture::new();
     estate.state.contracts.records.clear();
@@ -222,7 +222,7 @@ fn ck618_empty_fast_path_and_estate_release_keep_stage_distinction() {
     assert_eq!(estate.stock(), (12, 0, 0));
     assert_eq!(
         estate.digest(&segments, stages.as_deref()),
-        0x110d_09b6_84a4_1be5
+        0x8175_156f_2622_5fcf
     );
     let mut held = Fixture::new();
     held.state.contracts.records.clear();
@@ -242,7 +242,7 @@ fn ck618_empty_fast_path_and_estate_release_keep_stage_distinction() {
     assert_eq!(held.stock(), (6, 6, 0));
     assert_eq!(
         held.digest(&segments, stages.as_deref()),
-        0x3c31_96cc_e25e_61ef
+        0x6b01_a852_02d4_6017
     );
 }
 
@@ -294,7 +294,7 @@ fn ck618_forced_close_after_saved_rebinding_precedes_due_payment() {
     assert!(f.state.contracts.merged_pops.is_empty());
     assert_eq!(
         f.digest(&segments, stages.as_deref()),
-        0x0c51_5f63_ed83_467a
+        0xcac2_1232_6cf1_6f2a
     );
 }
 

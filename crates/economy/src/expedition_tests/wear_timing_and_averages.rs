@@ -526,7 +526,7 @@ fn ck480_waiting_and_away_daily_reference() {
         // CK-474 adds return estimates and receipts; CK-499 adds condition and ruin accounting.
         // CK-518 r27 §§4.1–4.2 change the fresh-food prices and add two goods.
         // CK-538: the food system in whole numbers on one body a pop changes the state's last digits.
-        assert_eq!(hash(&format!("{candidate:?}")), 1_367_633_786_166_286_947);
+        assert_eq!(hash(&format!("{candidate:?}")), 12_966_327_666_764_879_427);
         assert_eq!(hash(&format!("{ledger:?}")), 9_881_687_014_679_756_093);
     }
 }

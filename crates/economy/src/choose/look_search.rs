@@ -3,7 +3,8 @@
 use super::{
     BTreeMap, BigInt, Crew, DataError, EconomyState, Held, Hours, JourneyQuery, LookCache,
     LookObserver, Mode, Paces, Party, PlaceState, Plan, Rules, Shape, Trip, Way, Ways,
-    fastest_paces, gather_destinations, missing_data, swap, trade, work_destination,
+    choose_markets, fastest_paces, gather_destinations, missing_data, swap, trade,
+    work_destination,
 };
 use rayon::prelude::*;
 use std::fmt::Write as _;
@@ -74,6 +75,8 @@ pub(super) struct Looker<'a> {
     pub(super) reason: &'static str,
     /// What the look chose, as the look trace writes it, when the observer keeps one.
     pub(super) chosen: Option<String>,
+    /// The place the trader's rotation reaches with this look, when it looked closely at eight markets only (CK-653).
+    pub(super) rotation: Option<u32>,
 }
 
 /// The presence fixed at the start of the destination's current economy day.
@@ -289,7 +292,7 @@ impl Looker<'_> {
 
     /// The goods the trader wants, necessities first, the biggest share of its target first (r5 3.5 item 1); a hungry trader plans for
     /// food only (T6).
-    fn wants(&self, view: &swap::TraderView, expected: Option<&Vec<u64>>) -> Vec<Want> {
+    pub(super) fn wants(&self, view: &swap::TraderView, expected: Option<&Vec<u64>>) -> Vec<Want> {
         let mut wants = Vec::new();
         for (good, item) in self.rules.goods.iter().enumerate() {
             if view.hungry && item.kcal == 0 {
@@ -492,6 +495,12 @@ impl Looker<'_> {
                 "no plan: no destination"
             };
             return Ok(None);
+        }
+        if !self.opening
+            && let Some(choice) = choose_markets(rules, state, home, pop, &wants, &destinations)?
+        {
+            destinations = choice.destinations;
+            self.rotation = Some(choice.rotation);
         }
         let forecasts = self
             .cache

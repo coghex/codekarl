@@ -559,9 +559,9 @@ fn ck499_economy_schema_refuses_pre_condition_state_bytes() {
             .unwrap(),
         bytes
     );
-    // The CK-622 layout has no output for the open month: its marker is refused.
+    // The CK-640 layout has no market reports and no rotation: its marker is refused.
     let mut previous = Vec::new();
-    0x434b_3632_u32.encode(&mut previous).unwrap();
+    0x434b_3634_u32.encode(&mut previous).unwrap();
     previous.extend_from_slice(&bytes[size_of::<u32>()..]);
     assert!(matches!(
         EconomyState::from_bytes(&previous),

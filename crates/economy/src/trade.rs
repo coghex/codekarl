@@ -241,6 +241,9 @@ pub struct Look {
     pub last: u64,
     /// The hour a look is pending after an expedition of its unloaded (that hour plus the rest), if one is.
     pub rest: Option<u64>,
+    /// The place the trader's rotation through the markets outside its fullest six has reached, by its index in the economy; none until
+    /// its first look at eight markets only (CK-653).
+    pub rotation: Option<u32>,
 }
 
 /// The hands a started job holds.
@@ -347,6 +350,9 @@ pub struct PlaceTrade {
     pub looks: BTreeMap<u32, Look>,
     /// Saved spoilage age of each waiting job's stock, keyed by job number.
     pub(crate) job_spoilage: BTreeMap<u64, crate::spoilage::Ages>,
+    /// What the place held when the last noon closed, or at the start: units of each good in rules order, with the heads in its building
+    /// herds for a live animal good. Every place has one or none has. Saved, and never compared with what is held now (CK-653).
+    pub(crate) market_report: Option<Vec<u64>>,
 }
 
 impl PlaceTrade {
@@ -457,6 +463,7 @@ mod attendance;
 mod canonical;
 mod hands;
 mod lifecycle;
+mod market_report;
 mod stock;
 mod validation;
 mod wages;
@@ -498,6 +505,8 @@ pub(crate) use lifecycle::start_ready_with_locks;
 pub(crate) use attendance::accumulate_sick_days;
 pub(crate) use attendance::count_days_away;
 pub(crate) use attendance::take_days_away;
+
+pub(crate) use market_report::{open_market_reports, refresh_market_reports};
 
 pub(crate) use validation::last_hour;
 pub use validation::validate_trade_state;

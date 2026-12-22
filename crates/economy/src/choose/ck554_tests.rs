@@ -489,6 +489,7 @@ fn destinations_tie_in_gain_and_time_on_both_pools_and_the_serial_network() {
             opening: false,
             reason: "",
             chosen: None,
+            rotation: None,
         }
         .look(0, PEASANT)
         .unwrap();

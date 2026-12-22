@@ -246,6 +246,15 @@ pub(crate) fn run_looks(
     ways: &mut dyn Ways,
     observer: &mut dyn LookObserver,
 ) -> Result<(), DataError> {
+    // An economy that runs without the application's opening writes its first reports here, before any trader acts (CK-653). Every place
+    // has a report or none has, so the first place tells.
+    if state
+        .places
+        .first()
+        .is_some_and(|place| place.trade.market_report.is_none())
+    {
+        trade::open_market_reports(rules, &mut state.places)?;
+    }
     let mut cache = LookCache::new(state.places.len());
     run_looks_with_cache(rules, state, now, built, ways, observer, &mut cache)
 }
@@ -278,15 +287,20 @@ pub(super) fn run_looks_with_cache(
                 rest: due.rest,
                 build: due.build,
             });
-            // Every look, whatever it finds, sets its last look and clears the pending rest look (rule 4).
-            state.places[place].trade.looks.insert(
-                trade::convert(pop),
+            // Every look, whatever it finds, sets its last look and clears the pending rest look (rule 4). Its rotation stays where the
+            // last completed look left it until this one and what it orders have succeeded (CK-653).
+            let slot = trade::convert(pop);
+            let looks = &mut state.places[place].trade.looks;
+            let rotation = looks.get(&slot).and_then(|look| look.rotation);
+            looks.insert(
+                slot,
                 Look {
                     last: now,
                     rest: None,
+                    rotation,
                 },
             );
-            let decision = Looker {
+            let mut looker = Looker {
                 rules,
                 state,
                 now,
@@ -296,8 +310,10 @@ pub(super) fn run_looks_with_cache(
                 opening: false,
                 reason: "",
                 chosen: None,
-            }
-            .look(place, pop)?;
+                rotation: None,
+            };
+            let decision = looker.look(place, pop)?;
+            let reached = looker.rotation;
             let before = observer
                 .tracing()
                 .then(|| trade_snapshot(&state.places[place]));
@@ -325,6 +341,11 @@ pub(super) fn run_looks_with_cache(
             }
             if mutated {
                 cache.invalidate_place(place);
+            }
+            if reached.is_some()
+                && let Some(look) = state.places[place].trade.looks.get_mut(&slot)
+            {
+                look.rotation = reached;
             }
             if let Some(before) = &before {
                 trace_changes(observer, before, &state.places[place]);
@@ -398,6 +419,7 @@ pub(super) fn run_first_looks_with_cache(
             Look {
                 last: stamp,
                 rest: None,
+                rotation: None,
             },
         );
         report.order.push((place, slot));
@@ -411,6 +433,7 @@ pub(super) fn run_first_looks_with_cache(
             opening: true,
             reason: "",
             chosen: None,
+            rotation: None,
         }
         .look(place, pop)?;
         let snapshot = observer

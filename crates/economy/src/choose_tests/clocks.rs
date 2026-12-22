@@ -41,7 +41,8 @@ fn a_trader_looks_again_after_720_hours_and_a_pending_rest_look_after_it_clears(
         state.places[0].trade.looks[&peasant()],
         Look {
             last: start + 100,
-            rest: None
+            rest: None,
+            rotation: None,
         },
         "a look sets the last look and clears the pending one"
     );
@@ -79,6 +80,7 @@ fn an_early_timer_look_clears_the_rest_look_and_coincident_triggers_make_one_loo
         Look {
             last: now - 720,
             rest: Some(now),
+            rotation: None,
         },
     );
     let report = step(&rules, &mut state, &mut ways, now);
@@ -90,6 +92,7 @@ fn an_early_timer_look_clears_the_rest_look_and_coincident_triggers_make_one_loo
         Look {
             last: now + 1 - 720,
             rest: Some(now + 8),
+            rotation: None,
         },
     );
     assert_eq!(step(&rules, &mut state, &mut ways, now + 1).by_timer, 1);
@@ -191,7 +194,8 @@ fn a_look_builds_the_vehicle_a_trip_needs_when_the_year_pays_and_looks_again_whe
         state.places[0].trade.looks[&peasant()],
         Look {
             last: made + 4,
-            rest: None
+            rest: None,
+            rotation: None,
         },
         "the look at the hour it was built, which cleared the pending rest look"
     );
@@ -232,6 +236,7 @@ fn nothing_looks_when_the_rules_have_looks_off_and_a_save_holds_the_clocks() {
         Look {
             last: 5,
             rest: Some(9),
+            rotation: None,
         },
     );
     fixtures::save_fixture_prices(&mut state);
@@ -248,6 +253,7 @@ fn nothing_looks_when_the_rules_have_looks_off_and_a_save_holds_the_clocks() {
         Look {
             last: 5,
             rest: None,
+            rotation: None,
         },
     );
     assert!(validate_trade_state_at(&rules, &bad, hours(at(10, 3))).is_err());
@@ -257,6 +263,7 @@ fn nothing_looks_when_the_rules_have_looks_off_and_a_save_holds_the_clocks() {
         Look {
             last: hours(at(10, 3)) + 1,
             rest: None,
+            rotation: None,
         },
     );
     assert!(validate_trade_state_at(&rules, &bad, hours(at(10, 3))).is_err());

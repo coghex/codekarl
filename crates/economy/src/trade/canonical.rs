@@ -121,9 +121,10 @@ impl Canonical for PlaceTrade {
                 }
                 None => false.encode(out)?,
             }
+            look.rotation.encode(out)?;
         }
         self.job_spoilage.encode(out)?;
-        Ok(())
+        self.market_report.encode(out)
     }
 
     #[expect(
@@ -277,7 +278,12 @@ impl Canonical for PlaceTrade {
             } else {
                 None
             };
-            if looks.insert(pop, Look { last, rest }).is_some() {
+            let look = Look {
+                last,
+                rest,
+                rotation: Option::decode(input)?,
+            };
+            if looks.insert(pop, look).is_some() {
                 return Err(CanonicalError::BadTag {
                     ty: "PlaceTrade.looks",
                     tag: 0,
@@ -306,6 +312,7 @@ impl Canonical for PlaceTrade {
             expeditions,
             looks,
             job_spoilage,
+            market_report: Option::decode(input)?,
         })
     }
 }
