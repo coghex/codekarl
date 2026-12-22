@@ -124,6 +124,7 @@ fn ck539_aged_home_stock_and_retiming_use_the_fresh_count() {
             opening: false,
             reason: "",
             chosen: None,
+            rotation: None,
         };
         let view = swap::trader_view(&rules, &state.places[0], PEASANT).unwrap();
         let (dest_want, dest_spare) = swap::place_totals(&rules, &state.places[1]).unwrap();

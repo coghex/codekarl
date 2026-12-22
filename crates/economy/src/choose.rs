@@ -34,6 +34,7 @@ mod evaluation;
 mod journeys;
 mod look_cache;
 mod look_search;
+mod market_choice;
 mod return_loads;
 mod trade_looks;
 
@@ -66,7 +67,6 @@ use look_search::Decision;
 use look_search::LookInputs;
 pub(crate) use look_search::LookTaste;
 use look_search::Looker;
-#[cfg(test)]
 use look_search::Want;
 use look_search::Worked;
 pub(crate) use look_search::look_taste;
@@ -74,6 +74,8 @@ use look_search::price;
 #[cfg(test)]
 pub(crate) use look_search::trips_in_a_year;
 use look_search::worth;
+
+use market_choice::choose_markets;
 
 pub(crate) use return_loads::carrier_bound;
 use return_loads::divide_worth;

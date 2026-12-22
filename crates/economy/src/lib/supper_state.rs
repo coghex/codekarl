@@ -269,7 +269,7 @@ fn fail() -> DataError {
 }
 
 /// Set the original starting clock, including an opening that starts between noon and supper.
-/// No stock is used here.
+/// Holdings are only counted here, for each place's first market report (CK-653) and the interval to supper; no stock is used.
 /// # Errors
 /// Rejects invalid place ownership or opening clock.
 pub fn initialize_supper(
@@ -308,6 +308,17 @@ pub fn initialize_supper(
             noon: now - now % 24 + 12,
             places,
         });
+    }
+    if let Some(pending) = &pending {
+        let closing = state
+            .places
+            .iter()
+            .map(|place| Some(pending.places.get(&place.id)?.noon_close.as_slice()))
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(fail)?;
+        super::trade::refresh_market_reports(rules, &mut state.places, &closing)?;
+    } else {
+        super::trade::open_market_reports(rules, &mut state.places)?;
     }
     state.supper = SupperState {
         opened_at: Some(now),

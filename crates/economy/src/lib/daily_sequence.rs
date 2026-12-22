@@ -92,6 +92,20 @@ fn stage_daily_state(state: &EconomyState) -> EconomyState {
     }
 }
 
+/// Give the traders each place's reconciled closing stock as its market report until the next noon closes (CK-653).
+fn refresh_reports_at_close(
+    rules: &Rules,
+    next: &mut EconomyState,
+    ledger: &ProductionLedger,
+) -> Result<(), DataError> {
+    let closing: Vec<&[u64]> = ledger
+        .places
+        .iter()
+        .map(|place| place.stock_after.as_slice())
+        .collect();
+    trade::refresh_market_reports(rules, &mut next.places, &closing)
+}
+
 /// Install the whole successful attempt before releasing its displaced originals.
 fn commit_daily_state(state: &mut EconomyState, next: EconomyState) {
     let displaced = std::mem::replace(state, next);
@@ -1064,6 +1078,7 @@ fn run_daily_economy_attempt(
             date.day == 1,
         )?;
         next.supper.finish_noon(rules, &next.places)?;
+        refresh_reports_at_close(rules, &mut next, &ledger)?;
         commit_daily_state(state, next);
         return Ok(ledger);
     }
@@ -1139,6 +1154,7 @@ fn run_daily_economy_attempt(
         date.day == 1,
     )?;
     next.supper.finish_noon(rules, &next.places)?;
+    refresh_reports_at_close(rules, &mut next, &ledger)?;
     commit_daily_state(state, next);
     Ok(ledger)
 }

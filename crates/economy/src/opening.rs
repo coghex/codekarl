@@ -408,6 +408,7 @@ pub fn run_opening(
             Look {
                 last: start - before.min(start),
                 rest: None,
+                rotation: None,
             },
         );
         report.last_looks += 1;

@@ -10,9 +10,9 @@ use super::{
     encode_pop_consumption, good_market, population, security, supply, weight,
 };
 
-// CK-640 adds each building's output in the open month. The explicit marker
+// CK-653 adds each place's market report and each trader's rotation. The explicit marker
 // prevents an older economy from being interpreted as the new field layout.
-const ECONOMY_STATE_SCHEMA_CK640: u32 = 0x434b_3634;
+const ECONOMY_STATE_SCHEMA_CK653: u32 = 0x434b_3635;
 
 impl Canonical for EconomyState {
     #[expect(
@@ -26,7 +26,7 @@ impl Canonical for EconomyState {
                 tag: 1,
             });
         }
-        ECONOMY_STATE_SCHEMA_CK640.encode(out)?;
+        ECONOMY_STATE_SCHEMA_CK653.encode(out)?;
         encode_length(self.places.len(), out)?;
         for place in &self.places {
             place.id.encode(out)?;
@@ -148,7 +148,7 @@ impl Canonical for EconomyState {
         reason = "The decoder follows the canonical economy field order."
     )]
     fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
-        if u32::decode(input)? != ECONOMY_STATE_SCHEMA_CK640 {
+        if u32::decode(input)? != ECONOMY_STATE_SCHEMA_CK653 {
             return Err(CanonicalError::BadTag {
                 ty: "economy schema",
                 tag: 0,

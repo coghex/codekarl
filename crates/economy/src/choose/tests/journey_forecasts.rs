@@ -115,6 +115,7 @@ fn chooser_forecast_packs_purchases_before_unsold_cargo() {
         opening: false,
         reason: "",
         chosen: None,
+        rotation: None,
     };
     let home = CachedPlace::build(looker.rules, looker.state, 0).unwrap();
     let destination = CachedPlace::build(looker.rules, looker.state, 1).unwrap();
@@ -345,6 +346,7 @@ fn ck518_chooser_forecasts_outbound_spoilage() {
         opening: false,
         reason: "",
         chosen: None,
+        rotation: None,
     };
     let home = CachedPlace::build(looker.rules, looker.state, 0).unwrap();
     let destination = CachedPlace::build(looker.rules, looker.state, 1).unwrap();
@@ -581,6 +583,7 @@ fn ck462_direct_forecast_uses_the_saved_day_presence_for_trial_demand() {
             opening: false,
             reason: "",
             chosen: None,
+            rotation: None,
         };
         let home = CachedPlace::build(looker.rules, looker.state, 0).unwrap();
         let destination = CachedPlace::build(looker.rules, looker.state, 1).unwrap();

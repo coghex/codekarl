@@ -108,6 +108,7 @@ pub fn validate_trade_state_at(
             "the next vehicle or job number cannot be issued",
         ));
     }
+    super::market_report::validate_market_reports(rules, state)?;
     let mut vehicle_numbers = std::collections::BTreeSet::new();
     let mut job_numbers = std::collections::BTreeSet::new();
     let mut expedition_numbers = std::collections::BTreeSet::new();
@@ -364,10 +365,13 @@ pub fn validate_trade_state_at(
                 || look
                     .rest
                     .is_some_and(|rest| rest < look.last || !in_calendar(rest, 0))
+                || look.rotation.is_some_and(|reached| {
+                    reached as usize >= state.places.len() || reached as usize == place_index
+                })
             {
                 return Err(refuse(
                     "looks".to_owned(),
-                    "names a pop that does not exist, a look that has not happened, or a pending look before its last",
+                    "names a pop that does not exist, a look that has not happened, a pending look before its last, or a rotation at home or at no place",
                 ));
             }
         }

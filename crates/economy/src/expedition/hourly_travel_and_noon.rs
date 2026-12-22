@@ -411,6 +411,7 @@ pub(super) fn unload(
         .or_insert(trade::Look {
             last: expedition.left.min(now),
             rest: None,
+            rotation: None,
         });
     look.rest = Some(look.rest.map_or(rest, |pending| pending.min(rest)));
     Ok((received, lost))
