@@ -115,7 +115,7 @@ A group's class covers every command it starts, nested checks included.
   submission remains, keep the existing empty-batch refusal and run `tools/ck check` on a clean accepted copy, retaining the log as
   milestone evidence.
 - `--fast` runs the full level's groups without the build slot or `CK_REQUIRE_FULL_SPEC`.
-- `--quick` runs formatting, Ruff and ShellCheck.
+- `--quick` runs formatting, Ruff, ShellCheck and the file size check, which refuses a tracked file over 95,000,000 bytes.
 
 Each routine step has a 15-minute watchdog (CK-514). The owner-only
 groups (`methods.year`, `travel.scale`) have their own 3-hour limit per step, so a run the owner asks for can finish; the run header still carries the
