@@ -32,7 +32,7 @@ pub(in crate::game) fn serial_build(
                     supply.as_ref().unwrap_or(row),
                     &context,
                     land.get(id),
-                    date,
+                    Moment::of(state, date),
                     census.and_then(|all| all.get(id)).map(Vec::as_slice),
                 )
             }

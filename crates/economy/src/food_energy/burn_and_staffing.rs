@@ -82,10 +82,13 @@ pub fn requested_intake(rules: &FoodEnergyRules, burn: u64, available: u128) -> 
     u64::try_from(requested).ok()
 }
 
-/// How well a household's held and expected kcal cover its forecast burn, in whole millionths (CK-538 rule 14).
+/// How well a household's held and expected kcal cover its forecast burn, in whole millionths (CK-538 rule 14). The burn is wide
+/// because a place's is the sum of its households' (CK-641).
 #[must_use]
-pub fn sustainability(rules: &FoodEnergyRules, burn: u64, available: u128) -> Option<u128> {
-    let denominator = i128::from(burn).checked_mul(i128::from(rules.forecast_days))?;
+pub fn sustainability(rules: &FoodEnergyRules, burn: u128, available: u128) -> Option<u128> {
+    let denominator = i128::try_from(burn)
+        .ok()?
+        .checked_mul(i128::from(rules.forecast_days))?;
     u128::try_from(nearest(
         i128::try_from(available).ok()?.checked_mul(1_000_000)?,
         denominator,

@@ -1094,6 +1094,23 @@ fn integer_u128(value: u128) -> ConfigValue {
     ConfigValue::Integer(i64::try_from(value).unwrap_or(i64::MAX))
 }
 
+/// A food figure of any size (CK-641): exact while Lua's integers hold it, and beyond them the nearest float, never a clipped
+/// integer. The tooltips divide these by each other, and a clipped one would not agree with the coverage beside it.
+fn food_figure(value: u128) -> ConfigValue {
+    i64::try_from(value).map_or_else(
+        |_| ConfigValue::Float(nearest_float(value)),
+        ConfigValue::Integer,
+    )
+}
+
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "The nearest float is what is wanted of a figure no integer holds."
+)]
+fn nearest_float(value: u128) -> f64 {
+    value as f64
+}
+
 fn text(value: &str) -> ConfigValue {
     ConfigValue::String(value.to_owned())
 }
@@ -1670,6 +1687,60 @@ fn contract_table(contract: &crate::game::view::PopContractView) -> ConfigValue 
     ])
 }
 
+fn month_pair_value(pair: Option<(u16, u8)>) -> ConfigValue {
+    pair.map_or(ConfigValue::Bool(false), |(year, month)| {
+        table([
+            ("year", integer(u64::from(year))),
+            ("month", integer(u64::from(month))),
+        ])
+    })
+}
+
+fn hour_value(date: Option<ck_sim::Date>) -> ConfigValue {
+    date.map_or(ConfigValue::Bool(false), |date| {
+        table([
+            ("year", integer(u64::from(date.year))),
+            ("month", integer(u64::from(date.month))),
+            ("day", integer(u64::from(date.day))),
+            ("hour", integer(u64::from(date.hour))),
+        ])
+    })
+}
+
+/// A food table with the amounts counted now added to it (CK-641). An amount there is no figure for is `false`.
+fn with_live_food<const N: usize>(
+    fields: [(&str, ConfigValue); N],
+    live: &crate::game::view::LiveFoodView,
+) -> ConfigValue {
+    let amount = |value: Option<u128>| value.map_or(ConfigValue::Bool(false), food_figure);
+    let signed = |value: i128| match food_figure(value.unsigned_abs()) {
+        ConfigValue::Integer(size) => ConfigValue::Integer(if value < 0 { -size } else { size }),
+        ConfigValue::Float(size) => ConfigValue::Float(if value < 0 { -size } else { size }),
+        other => other,
+    };
+    let live = [
+        ("live_failed", ConfigValue::Bool(live.failed)),
+        ("coverage_now_pm", amount(live.coverage_now_pm)),
+        ("held_kcal", amount(live.held_kcal)),
+        ("inbound_kcal", amount(live.inbound_kcal)),
+        ("expected_in_kcal", amount(live.expected_in_kcal)),
+        ("expected_out_kcal", amount(live.expected_out_kcal)),
+        (
+            "net_expected_kcal",
+            live.net_expected_kcal
+                .map_or(ConfigValue::Bool(false), signed),
+        ),
+        ("shortfall_kcal", amount(live.shortfall_kcal)),
+    ];
+    ConfigValue::Table(
+        fields
+            .into_iter()
+            .chain(live)
+            .map(|(name, value)| (name.to_owned(), value))
+            .collect(),
+    )
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "The pop view is converted as one complete Lua table."
@@ -1710,105 +1781,171 @@ fn pop_table(pop: &PopView) -> ConfigValue {
         ("unemployed", integer(pop.unemployed)),
         (
             "food_energy",
-            table([
-                (
-                    "sustainability_pm",
-                    pop.food_energy
-                        .sustainability_pm
-                        .map_or(ConfigValue::Bool(false), integer),
-                ),
-                ("eaten_kcal", integer(pop.food_energy.eaten_kcal)),
-                ("burn_kcal", integer(pop.food_energy.burn_kcal)),
-                ("protein_pm", integer(u64::from(pop.food_energy.protein_pm))),
-                (
-                    "necessity_parts_pm",
-                    ConfigValue::Array(
+            with_live_food(
+                [
+                    (
+                        "sustainability_pm",
                         pop.food_energy
-                            .necessity_parts_pm
-                            .iter()
-                            .map(|&v| integer(u64::from(v)))
-                            .collect(),
+                            .sustainability_pm
+                            .map_or(ConfigValue::Bool(false), food_figure),
                     ),
-                ),
-                (
-                    "necessity_weights_pm",
-                    ConfigValue::Array(
+                    (
+                        "needs_recorded",
+                        ConfigValue::Bool(pop.food_energy.needs_recorded),
+                    ),
+                    (
+                        "no_needs_reason",
                         pop.food_energy
-                            .necessity_weights_pm
-                            .iter()
-                            .map(|&v| integer(u64::from(v)))
-                            .collect(),
+                            .no_needs_reason
+                            .map_or(ConfigValue::Bool(false), text),
                     ),
-                ),
-                (
-                    "nicety_parts_pm",
-                    ConfigValue::Array(
+                    (
+                        "meal_recorded",
+                        ConfigValue::Bool(pop.food_energy.meal_recorded),
+                    ),
+                    (
+                        "eaten_kcal",
+                        food_figure(u128::from(pop.food_energy.eaten_kcal)),
+                    ),
+                    (
+                        "burn_kcal",
+                        food_figure(u128::from(pop.food_energy.burn_kcal)),
+                    ),
+                    (
+                        "meal_burn_kcal",
+                        food_figure(u128::from(pop.food_energy.meal_burn_kcal)),
+                    ),
+                    (
+                        "no_meal_reason",
                         pop.food_energy
-                            .nicety_parts_pm
-                            .iter()
-                            .map(|&v| integer(u64::from(v)))
-                            .collect(),
+                            .no_meal_reason
+                            .map_or(ConfigValue::Bool(false), text),
                     ),
-                ),
-                (
-                    "status_thresholds_pm",
-                    ConfigValue::Array(
+                    ("supper_at", hour_value(pop.food_energy.supper_at)),
+                    ("counted_at", hour_value(pop.food_energy.counted_at)),
+                    (
+                        "forecast_days",
+                        integer(u64::from(pop.food_energy.forecast_days)),
+                    ),
+                    (
+                        "last_month_in_kcal",
+                        integer(pop.food_energy.last_month_in_kcal),
+                    ),
+                    (
+                        "last_month_out_kcal",
+                        integer(pop.food_energy.last_month_out_kcal),
+                    ),
+                    (
+                        "month_closed",
+                        ConfigValue::Bool(pop.food_energy.month_closed),
+                    ),
+                    (
+                        "month_includes_seed",
+                        ConfigValue::Bool(pop.food_energy.month_includes_seed),
+                    ),
+                    ("month_date", month_pair_value(pop.food_energy.month_date)),
+                    (
+                        "previous_sustainability_pm",
                         pop.food_energy
-                            .status_thresholds_pm
-                            .iter()
-                            .map(|&v| integer(u64::from(v)))
-                            .collect(),
+                            .previous_sustainability_pm
+                            .map_or(ConfigValue::Bool(false), integer),
                     ),
-                ),
-                (
-                    "nutrient_thresholds_pm",
-                    ConfigValue::Array(
+                    (
+                        "previous_month",
+                        month_pair_value(pop.food_energy.previous_month),
+                    ),
+                    ("protein_pm", integer(u64::from(pop.food_energy.protein_pm))),
+                    (
+                        "necessity_parts_pm",
+                        ConfigValue::Array(
+                            pop.food_energy
+                                .necessity_parts_pm
+                                .iter()
+                                .map(|&v| integer(u64::from(v)))
+                                .collect(),
+                        ),
+                    ),
+                    (
+                        "necessity_weights_pm",
+                        ConfigValue::Array(
+                            pop.food_energy
+                                .necessity_weights_pm
+                                .iter()
+                                .map(|&v| integer(u64::from(v)))
+                                .collect(),
+                        ),
+                    ),
+                    (
+                        "nicety_parts_pm",
+                        ConfigValue::Array(
+                            pop.food_energy
+                                .nicety_parts_pm
+                                .iter()
+                                .map(|&v| integer(u64::from(v)))
+                                .collect(),
+                        ),
+                    ),
+                    (
+                        "status_thresholds_pm",
+                        ConfigValue::Array(
+                            pop.food_energy
+                                .status_thresholds_pm
+                                .iter()
+                                .map(|&v| integer(u64::from(v)))
+                                .collect(),
+                        ),
+                    ),
+                    (
+                        "nutrient_thresholds_pm",
+                        ConfigValue::Array(
+                            pop.food_energy
+                                .nutrient_thresholds_pm
+                                .iter()
+                                .map(|&v| integer(u64::from(v)))
+                                .collect(),
+                        ),
+                    ),
+                    (
+                        "cold_pm",
                         pop.food_energy
-                            .nutrient_thresholds_pm
-                            .iter()
-                            .map(|&v| integer(u64::from(v)))
-                            .collect(),
+                            .cold_pm
+                            .map_or(ConfigValue::Bool(false), integer),
                     ),
-                ),
-                (
-                    "cold_pm",
-                    pop.food_energy
-                        .cold_pm
-                        .map_or(ConfigValue::Bool(false), integer),
-                ),
-                (
-                    "adult_weight_pm",
-                    pop.food_energy
-                        .adult_weight_pm
-                        .map_or(ConfigValue::Bool(false), integer),
-                ),
-                (
-                    "year",
-                    ConfigValue::Array(
+                    (
+                        "adult_weight_pm",
                         pop.food_energy
-                            .year
-                            .iter()
-                            .map(|&(year, month, score)| {
-                                table([
-                                    ("year", integer(u64::from(year))),
-                                    ("month", integer(u64::from(month))),
-                                    ("score_pm", integer(score)),
-                                ])
-                            })
-                            .collect(),
+                            .adult_weight_pm
+                            .map_or(ConfigValue::Bool(false), integer),
                     ),
-                ),
-                (
-                    "nutrients_pm",
-                    ConfigValue::Array(
-                        pop.food_energy
-                            .nutrients_pm
-                            .iter()
-                            .map(|&value| integer(u64::from(value)))
-                            .collect(),
+                    (
+                        "year",
+                        ConfigValue::Array(
+                            pop.food_energy
+                                .year
+                                .iter()
+                                .map(|&(year, month, score)| {
+                                    table([
+                                        ("year", integer(u64::from(year))),
+                                        ("month", integer(u64::from(month))),
+                                        ("score_pm", integer(score)),
+                                    ])
+                                })
+                                .collect(),
+                        ),
                     ),
-                ),
-            ]),
+                    (
+                        "nutrients_pm",
+                        ConfigValue::Array(
+                            pop.food_energy
+                                .nutrients_pm
+                                .iter()
+                                .map(|&value| integer(u64::from(value)))
+                                .collect(),
+                        ),
+                    ),
+                ],
+                &pop.food_energy.live,
+            ),
         ),
         (
             "food",
@@ -2134,7 +2271,7 @@ pub(crate) fn place_table(place: &PlaceView) -> ConfigValue {
             "sustainability_pm",
             place
                 .sustainability_pm
-                .map_or(ConfigValue::Bool(false), integer),
+                .map_or(ConfigValue::Bool(false), food_figure),
         ),
         (
             "food_year",
@@ -2160,6 +2297,59 @@ pub(crate) fn place_table(place: &PlaceView) -> ConfigValue {
                     .iter()
                     .map(|&v| integer(u64::from(v)))
                     .collect(),
+            ),
+        ),
+        (
+            "food_summary",
+            with_live_food(
+                [
+                    (
+                        "meal_recorded",
+                        ConfigValue::Bool(place.food_summary.meal_recorded),
+                    ),
+                    ("burn_kcal", food_figure(place.food_summary.burn_kcal)),
+                    ("eaten_kcal", food_figure(place.food_summary.eaten_kcal)),
+                    (
+                        "meal_burn_kcal",
+                        food_figure(place.food_summary.meal_burn_kcal),
+                    ),
+                    (
+                        "no_meal_reason",
+                        place
+                            .food_summary
+                            .no_meal_reason
+                            .map_or(ConfigValue::Bool(false), text),
+                    ),
+                    ("supper_at", hour_value(place.food_summary.supper_at)),
+                    ("counted_at", hour_value(place.food_summary.counted_at)),
+                    (
+                        "forecast_days",
+                        integer(u64::from(place.food_summary.forecast_days)),
+                    ),
+                    ("produced_kcal", integer(place.food_summary.produced_kcal)),
+                    ("used_kcal", integer(place.food_summary.used_kcal)),
+                    ("lost_kcal", integer(place.food_summary.lost_kcal)),
+                    (
+                        "month_closed",
+                        ConfigValue::Bool(place.food_summary.month_closed),
+                    ),
+                    (
+                        "month_date",
+                        month_pair_value(place.food_summary.month_date),
+                    ),
+                    (
+                        "previous_sustainability_pm",
+                        place
+                            .food_summary
+                            .previous_sustainability_pm
+                            .map_or(ConfigValue::Bool(false), integer),
+                    ),
+                    (
+                        "previous_month",
+                        month_pair_value(place.food_summary.previous_month),
+                    ),
+                ],
+                &place.food_summary.live,
             ),
         ),
         ("storage_used_l", integer(place.storage_used_ml / 1000)),
@@ -3845,6 +4035,7 @@ mod tests {
                 "farmland_quality_pm",
                 "field_room",
                 "food_status_thresholds_pm",
+                "food_summary",
                 "food_year",
                 "footprint_m2",
                 "id",
@@ -3964,6 +4155,43 @@ mod tests {
             sustainability_pm: Some(1000),
             food_year: Vec::new(),
             food_status_thresholds_pm: [900, 600, 1100, 20, 100, 500, 850, 500, 250],
+            food_summary: crate::game::view::PlaceFoodSummaryView {
+                meal_recorded: true,
+                no_meal_reason: None,
+                burn_kcal: 1_100,
+                meal_burn_kcal: 1_060,
+                eaten_kcal: 1_050,
+                live: crate::game::view::LiveFoodView {
+                    failed: false,
+                    coverage_now_pm: Some(1_139),
+                    held_kcal: Some(280_400),
+                    inbound_kcal: Some(15_200),
+                    expected_in_kcal: Some(198_000),
+                    expected_out_kcal: Some(36_000),
+                    net_expected_kcal: Some(162_000),
+                    shortfall_kcal: Some(0),
+                },
+                supper_at: Some(ck_sim::Date {
+                    year: 768,
+                    month: 10,
+                    day: 31,
+                    hour: 18,
+                }),
+                counted_at: Some(ck_sim::Date {
+                    year: 768,
+                    month: 11,
+                    day: 1,
+                    hour: 13,
+                }),
+                forecast_days: 365,
+                produced_kcal: 61_400,
+                used_kcal: 11_200,
+                lost_kcal: 2_000,
+                month_closed: true,
+                month_date: Some((768, 10)),
+                previous_sustainability_pm: Some(920),
+                previous_month: Some((768, 9)),
+            },
             storage_used_ml: 5_400_999,
             storage_capacity_ml: 86_400_000,
             prices: vec![
@@ -4056,7 +4284,26 @@ mod tests {
                 dependents: 40,
                 employed: 70,
                 unemployed: 10,
-                food_energy: crate::game::view::FoodEnergyView::default(),
+                food_energy: crate::game::view::FoodEnergyView {
+                    sustainability_pm: Some(1_140),
+                    meal_recorded: false,
+                    no_meal_reason: Some("not_recorded"),
+                    no_needs_reason: Some("opening"),
+                    burn_kcal: 520,
+                    live: crate::game::view::LiveFoodView {
+                        failed: true,
+                        ..crate::game::view::LiveFoodView::default()
+                    },
+                    forecast_days: 365,
+                    last_month_in_kcal: 24_500,
+                    last_month_out_kcal: 1_800,
+                    month_closed: true,
+                    month_includes_seed: true,
+                    month_date: Some((768, 10)),
+                    previous_sustainability_pm: Some(1_020),
+                    previous_month: Some((768, 9)),
+                    ..crate::game::view::FoodEnergyView::default()
+                },
                 food: vec![crate::game::view::FoodView {
                     good: "oats".to_owned(),
                     units: 300,
@@ -4201,6 +4448,66 @@ mod tests {
             panic!("a food row");
         };
         assert_eq!(oats["share_pm"], ConfigValue::Integer(658));
+        let ConfigValue::Table(food_summary) = &fields["food_summary"] else {
+            panic!("a food_summary table");
+        };
+        assert_eq!(food_summary["meal_recorded"], ConfigValue::Bool(true));
+        assert_eq!(food_summary["no_meal_reason"], ConfigValue::Bool(false));
+        assert_eq!(food_summary["burn_kcal"], ConfigValue::Integer(1_100));
+        assert_eq!(food_summary["meal_burn_kcal"], ConfigValue::Integer(1_060));
+        for (name, value) in [
+            ("coverage_now_pm", 1_139),
+            ("held_kcal", 280_400),
+            ("inbound_kcal", 15_200),
+            ("expected_in_kcal", 198_000),
+            ("expected_out_kcal", 36_000),
+            ("net_expected_kcal", 162_000),
+            ("shortfall_kcal", 0),
+        ] {
+            assert_eq!(food_summary[name], ConfigValue::Integer(value), "{name}");
+        }
+        assert_eq!(food_summary["live_failed"], ConfigValue::Bool(false));
+        for (name, day, hour) in [("supper_at", 31, 18), ("counted_at", 1, 13)] {
+            let ConfigValue::Table(at) = &food_summary[name] else {
+                panic!("a {name} table");
+            };
+            assert_eq!(at["day"], ConfigValue::Integer(day));
+            assert_eq!(at["hour"], ConfigValue::Integer(hour));
+        }
+        assert_eq!(food_summary["produced_kcal"], ConfigValue::Integer(61_400));
+        assert_eq!(
+            food_summary["previous_sustainability_pm"],
+            ConfigValue::Integer(920)
+        );
+        let ConfigValue::Table(prev_month) = &food_summary["previous_month"] else {
+            panic!("a previous_month table");
+        };
+        assert_eq!(prev_month["year"], ConfigValue::Integer(768));
+        assert_eq!(prev_month["month"], ConfigValue::Integer(9));
+        let ConfigValue::Table(pop_fe) = &pop["food_energy"] else {
+            panic!("a pop food_energy table");
+        };
+        assert_eq!(pop_fe["meal_recorded"], ConfigValue::Bool(false));
+        assert_eq!(
+            pop_fe["no_meal_reason"],
+            ConfigValue::String("not_recorded".to_owned())
+        );
+        assert_eq!(pop_fe["needs_recorded"], ConfigValue::Bool(false));
+        assert_eq!(
+            pop_fe["no_needs_reason"],
+            ConfigValue::String("opening".to_owned())
+        );
+        assert_eq!(pop_fe["live_failed"], ConfigValue::Bool(true));
+        for name in ["held_kcal", "coverage_now_pm", "supper_at", "counted_at"] {
+            assert_eq!(pop_fe[name], ConfigValue::Bool(false), "{name}");
+        }
+        assert_eq!(pop_fe["last_month_in_kcal"], ConfigValue::Integer(24_500));
+        assert_eq!(pop_fe["last_month_out_kcal"], ConfigValue::Integer(1_800));
+        assert_eq!(pop_fe["month_includes_seed"], ConfigValue::Bool(true));
+        assert_eq!(
+            pop_fe["previous_sustainability_pm"],
+            ConfigValue::Integer(1_020)
+        );
         let ConfigValue::Array(buildings) = &fields["buildings"] else {
             panic!("an array");
         };

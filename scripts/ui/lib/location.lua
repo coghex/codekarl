@@ -113,6 +113,14 @@ local function put_term_text(result, group, x, y, segments, align, number_colour
   return result:add({destroy = function() text.destroy(line) end})
 end
 
+local function put_plain_segments(result, group, x, y, segments, align)
+  local line = text.line(0, 0, group, theme.colour("text"))
+  text.set_segments(line, segments)
+  if align == "right" then x = x - line.width end
+  text.move(line, x * P, y * P)
+  return result:add({destroy = function() text.destroy(line) end})
+end
+
 local function term(text_value)
   return {text = text_value, term = true}
 end
@@ -381,12 +389,13 @@ local function food_statuses(pop, d, total)
     rows[#rows + 1] = {id = id, severity = severity, colour = colour, lines = lines, order = #rows + 1}
   end
   local s = f.sustainability_pm
-  if type(s) == 'number' and s < t[1] then
+  -- Rationing is what a supper did. An estimate made before one is not evidence of it (CK-641).
+  if f.meal_recorded ~= false and type(s) == 'number' and s < t[1] then
     add('bowl_empty', s < t[2] and 3 or 2, s < t[2] and 'over_limit' or 'lock',
       {'Rationing: food for the year ' .. (s / 1000), 'Food intake falls with supplies.'})
   end
-  if (f.burn_kcal or 0) > 0 and (f.eaten_kcal or 0) * 1000 > f.burn_kcal * t[3] then
-    add('bowl_full', 0, 'number', {'Gorging: ' .. f.eaten_kcal .. ' kcal eaten, ' .. f.burn_kcal .. ' kcal burned.', 'Surplus food raises weight.'})
+  if food_display.is_gorging(f) then
+    add('bowl_full', 0, 'number', {'Gorging: ' .. food_display.format_int(f.eaten_kcal or 0) .. ' kcal eaten, ' .. food_display.format_int(f.burn_kcal or 0) .. ' kcal burned.', 'Surplus food raises weight.'})
   end
   for _, disease in ipairs(d.diseases or {}) do
     if total > 0 and disease.sick * 1000 > total * t[4] then
@@ -459,6 +468,53 @@ local function demographic_pop_card(pop, place_id, pop_index)
   local sex_text = 'M ' .. men .. '  F ' .. women
   local statuses = food_statuses(pop, d, total)
   local status_x = 20 + font.layout(pop.kind).width
+  local function segments_width(segs)
+    local total_w = 0
+    for _, seg in ipairs(segs) do
+      if seg.text ~= '' then total_w = total_w + font.layout(seg.text).width end
+    end
+    return total_w
+  end
+  local function row5_layout(w)
+    local mood_text = (pop.satisfaction >= 0 and '+' or '') .. pop.satisfaction
+    local mood_right = 82 + font.layout(mood_text).width
+    local f = pop.food_energy or {}
+    local score = type(f.sustainability_pm) == 'number' and f.sustainability_pm or nil
+    local prev = type(f.previous_sustainability_pm) == 'number' and f.previous_sustainability_pm or nil
+    local main_s, delta_s, delta_col = food_display.readout(score, prev)
+    local score_col = theme.colour(food_display.status_colour(score, f.status_thresholds_pm))
+    local right_edge = w - 5
+    local segments, width_used
+    if delta_s ~= nil then
+      local cand = {
+        {text = 'food ', colour = theme.colour('term')},
+        {text = main_s, colour = score_col},
+        {text = ' ' .. delta_s, colour = theme.colour(delta_col)},
+      }
+      local cw = segments_width(cand)
+      if right_edge - cw >= mood_right + 6 then segments, width_used = cand, cw end
+    end
+    if segments == nil then
+      local cand = {
+        {text = 'food ', colour = theme.colour('term')},
+        {text = main_s, colour = score_col},
+      }
+      local cw = segments_width(cand)
+      if right_edge - cw >= mood_right + 6 then segments, width_used = cand, cw end
+    end
+    if segments == nil then
+      local cand = {{text = main_s, colour = score_col}}
+      local cw = segments_width(cand)
+      if right_edge - cw >= mood_right + 4 then segments, width_used = cand, cw end
+    end
+    return {
+      mood_text = mood_text,
+      mood_right = mood_right,
+      right_edge = right_edge,
+      food_left = width_used and (right_edge - width_used) or nil,
+      segments = segments,
+    }
+  end
   return {
     height = 61,
     tooltip = function(x, y)
@@ -498,22 +554,98 @@ local function demographic_pop_card(pop, place_id, pop_index)
         local width = math.max(3, (card_width - 45) // 3)
         local part = math.min(3, math.floor((x - 35) / width) + 1)
         local f = pop.food_energy or {}
-        local function row(name, value, weight)
-          local filled = math.max(0, math.min(10, math.floor((value or 0) / 100)))
-          return name .. '  ' .. string.rep('|', filled) .. string.rep('.', 10 - filled) .. ' ' .. ((value or 0) // 10) .. '%  (' .. weight .. '%)'
+        local dim = theme.colour('dim')
+        local function need_colour(pct)
+          if pct >= 80 then return theme.colour('number') end
+          if pct >= 50 then return theme.colour('lock') end
+          return theme.colour('over_limit')
+        end
+        local recorded = f.needs_recorded ~= false
+        -- Only an opening household has a starting level. A later pop's is a mean of the people who joined it.
+        local opening = f.no_needs_reason == 'opening'
+        local function build_needs_table(title, overall_pm, rows)
+          local overall_pct = math.max(0, math.floor((overall_pm or 0) / 10))
+          local function sw(s) return font.layout(s, 'small').width end
+          local part_w = sw('part')
+          for _, r in ipairs(rows) do part_w = math.max(part_w, sw(r[1])) end
+          part_w = part_w + 6
+          local met_w = math.max(sw('met'), sw('100%'), sw('—')) + 6
+          local weight_w = math.max(sw('weight'), sw('100%')) + 4
+          local lines = {title = title}
+          if recorded then
+            local weighted, weight_sum = 0, 0
+            for _, r in ipairs(rows) do
+              weighted = weighted + r[2] * r[3]
+              weight_sum = weight_sum + r[3]
+            end
+            local noon_pct = weight_sum > 0 and weighted // weight_sum // 10 or 0
+            lines[#lines + 1] = {
+              'Overall: ',
+              {text = overall_pct .. '%', colour = need_colour(overall_pct)},
+              {text = ' (last noon at home ' .. noon_pct .. '%)', colour = dim},
+            }
+          else
+            lines[#lines + 1] = {
+              'Overall: ',
+              {text = overall_pct .. '%', colour = need_colour(overall_pct)},
+              opening and {text = ' (starting level)', colour = dim} or nil,
+            }
+          end
+          lines[#lines + 1] = {
+            {text = 'part', colour = dim, width = part_w, align = 'left'},
+            {text = 'met', colour = dim, width = met_w, align = 'right'},
+            {text = 'weight', colour = dim, width = weight_w, align = 'right'},
+          }
+          for _, r in ipairs(rows) do
+            local met_text, met_col
+            if recorded then
+              local pct = math.max(0, math.floor(r[2] / 10))
+              met_text, met_col = pct .. '%', need_colour(pct)
+            else
+              met_text, met_col = '—', dim
+            end
+            lines[#lines + 1] = {
+              {text = r[1], colour = theme.colour('term'), width = part_w, align = 'left'},
+              {text = met_text, colour = met_col, width = met_w, align = 'right'},
+              {text = math.floor(r[3] / 10) .. '%', colour = dim, width = weight_w, align = 'right'},
+            }
+          end
+          if not recorded then
+            lines[#lines + 1] = {{text = opening and 'Updates after first noon.' or 'Nothing above zero recorded at noon yet.', colour = dim}}
+          end
+          return lines
         end
         if part == 1 then
           local values, weights = f.necessity_parts_pm or {}, f.necessity_weights_pm or {500, 100, 150, 250}
-          return {title = 'necessities', row('food', values[1], weights[1] // 10), row('fuel', values[2], weights[2] // 10),
-            row('clothing', values[3], weights[3] // 10), row('shelter', values[4], weights[4] // 10)}, 'necessities'
+          return build_needs_table('necessities', pop.necessities, {
+            {'food', values[1] or 0, weights[1] or 500},
+            {'fuel', values[2] or 0, weights[2] or 100},
+            {'clothing', values[3] or 0, weights[3] or 150},
+            {'shelter', values[4] or 0, weights[4] or 250},
+          }), 'necessities'
         elseif part == 2 then
           local values = f.nicety_parts_pm or {}
-          return {title = 'niceties', row('food', values[1], 50), row('other goods', values[2], 50)}, 'niceties'
+          return build_needs_table('niceties', pop.niceties, {
+            {'food', values[1] or 0, 500},
+            {'other goods', values[2] or 0, 500},
+          }), 'niceties'
         end
-        return explanation_tip('needs', 'luxuries')
+        local lux_pct = math.max(0, math.floor((pop.luxuries or 0) / 10))
+        return {
+          title = 'luxuries',
+          {'Overall: ', {text = lux_pct .. '%', colour = need_colour(lux_pct)}},
+          {{text = 'Rare or prestige goods above', colour = dim}},
+          {{text = 'daily need; raises satisfaction.', colour = dim}},
+        }, 'luxuries'
       end
-      if within(x, y, 5, 44, 70, 55) then return class_tip('jobs', place_id, 'pop', pop_index, 'jobs') end
-      if within(x, y, 73, 44, 130, 55) then return explanation_tip('satisfaction', 'mood') end
+      if within(x, y, 5, 44, card_width - 5, 55) then
+        local r5 = row5_layout(card_width)
+        if x <= 52 then return class_tip('jobs', place_id, 'pop', pop_index, 'jobs') end
+        if x >= 55 and x <= r5.mood_right + 2 then return explanation_tip('satisfaction', 'mood') end
+        if r5.food_left ~= nil and x >= r5.food_left and x <= r5.right_edge then
+          return food_display.year_tooltip(pop.food_energy or {}), 'food_for_year'
+        end
+      end
       return nil
     end,
     draw = function(group, x, y, width)
@@ -546,10 +678,14 @@ local function demographic_pop_card(pop, place_id, pop_index)
       for index, need in ipairs({pop.necessities, pop.niceties, pop.luxuries}) do
         draw_bar(result, group, dx + 35 + (index - 1) * needs_width, dy + 38, needs_width - 2, math.max(0, math.min(need, 1000)), 1000)
       end
+      local r5 = row5_layout(card_width)
       put_term_text(result, group, dx + 5, dy + 44, {term('job')})
-      draw_bar(result, group, dx + 25, dy + 49, 40, pop.employed, pop.workers)
-      put_term_text(result, group, dx + 73, dy + 44, {term('mood')})
-      put_text(result, group, dx + 101, dy + 44, (pop.satisfaction >= 0 and '+' or '') .. pop.satisfaction, theme.colour('text'))
+      draw_bar(result, group, dx + 23, dy + 49, 26, pop.employed, pop.workers)
+      put_term_text(result, group, dx + 55, dy + 44, {term('mood')})
+      put_text(result, group, dx + 82, dy + 44, r5.mood_text, theme.colour('text'))
+      if r5.segments ~= nil then
+        put_plain_segments(result, group, dx + r5.right_edge, dy + 44, r5.segments, 'right')
+      end
       return result
     end,
   }
@@ -1040,22 +1176,88 @@ local function location_lines(place, width)
   if columns then for index = 1, #people, 2 do people_row(people[index], people[index + 1]) end
   else for _, entry in ipairs(people) do people_row(entry) end end
   local food_score = type(place.sustainability_pm) == 'number' and place.sustainability_pm or nil
-  local thresholds = place.food_status_thresholds_pm or {900, 600}
-  local food_colour = food_score and (food_score < thresholds[2] and 'over_limit' or (food_score < thresholds[1] and 'lock' or 'number')) or 'dim'
-  local food_text = food_score and string.format('%.2f', food_score / 1000) or '—'
-  local food_left = right - font.layout(food_text).width
-  local bar_start = math.min(right - 3, 110)
-  local food_spot_x = 4 + font.layout('food for the year').width
-  lines[#lines + 1] = {
-    cells = {{text = 'food for the year', x = 1, align = 'left', colour = theme.colour('term')},
-      {text = food_text, x = right, align = 'right'}},
-    bar = {x = bar_start, width = math.max(3, right - bar_start - font.layout(food_text).width - 4), mode = 'year',
-      value = food_score and math.min(1, food_score / 2000) or 0, colour = theme.colour(food_colour)},
-    hotspots = graphs and food_spot_x + 11 <= math.min(food_left, bar_start) and {{x = food_spot_x, icon = 'graph',
-      id = place.id .. ':food_year',
-      on_click = function() graph_handler({kind = 'place', id = place.id}, 'food_year') end}} or nil,
-    tooltip = function() return food_display.year_tooltip({sustainability_pm = place.sustainability_pm, year = place.food_year, status_thresholds_pm = place.food_status_thresholds_pm}), 'food_for_year' end,
-  }
+  local food_summary = type(place.food_summary) == 'table' and place.food_summary or nil
+  local prev_score = food_summary and type(food_summary.previous_sustainability_pm) == 'number'
+    and food_summary.previous_sustainability_pm or nil
+  local food_colour = food_display.status_colour(food_score, place.food_status_thresholds_pm)
+  local food_text, delta_text, delta_text_colour = food_display.readout(food_score, prev_score)
+  local label_w = font.layout('food for the year').width
+  local hot_x = 4 + label_w
+  -- Hotspots occupy a 13-px hot square [hot_x - 1, hot_x + 12); reserve measured left bounds before placing the bar.
+  local left_end = graphs and (hot_x + 12) or (1 + label_w)
+  local main_w = font.layout(food_text).width
+  local delta_w_text = delta_text and font.layout(delta_text).width or 0
+  local food_tip = function() return food_display.year_tooltip(food_display.place_data(place)), 'food_for_year' end
+  local food_hotspots = graphs and {{x = hot_x, icon = 'graph',
+    id = place.id .. ':food_year',
+    on_click = function() graph_handler({kind = 'place', id = place.id}, 'food_year') end}} or nil
+  local function build_food_bar(x, width)
+    local base_w, delta_x, delta_w, delta_bar_colour = food_display.delta_segments(food_score, prev_score, width)
+    local bar_spec = {
+      x = x, width = width, mode = 'year',
+      value = food_score and math.min(1, food_score / 2000) or 0,
+      colour = theme.colour(food_colour),
+      base_width = base_w,
+    }
+    if delta_w > 0 and delta_bar_colour ~= nil then
+      bar_spec.delta_x = delta_x
+      bar_spec.delta_width = delta_w
+      bar_spec.delta_colour = theme.colour(delta_bar_colour)
+    end
+    return bar_spec
+  end
+  local preferred_start = math.max(110, left_end + 1)
+  local full_readout_w = main_w + 3 + delta_w_text
+  local single_with_delta_w = delta_text and (right - preferred_start - full_readout_w - 4) or -1
+  local single_main_start = (right - preferred_start - main_w - 4) >= 3 and preferred_start or (left_end + 3)
+  local single_main_w = right - single_main_start - main_w - 4
+  if single_with_delta_w >= 24 then
+    lines[#lines + 1] = {
+      cells = {
+        {text = 'food for the year', x = 1, align = 'left', colour = theme.colour('term')},
+        {text = food_text, x = right - delta_w_text - 3, align = 'right'},
+        {text = delta_text, x = right, align = 'right', colour = theme.colour(delta_text_colour), plain = true},
+      },
+      bar = build_food_bar(preferred_start, single_with_delta_w),
+      hotspots = food_hotspots,
+      tooltip = food_tip,
+    }
+  elseif single_main_w >= 3 then
+    lines[#lines + 1] = {
+      cells = {
+        {text = 'food for the year', x = 1, align = 'left', colour = theme.colour('term')},
+        {text = food_text, x = right, align = 'right'},
+      },
+      bar = build_food_bar(single_main_start, single_main_w),
+      hotspots = food_hotspots,
+      tooltip = food_tip,
+    }
+  else
+    -- Narrow panel: keep label + graph hotspot on row 1 and place bar + readout on row 2 with zero overlap.
+    lines[#lines + 1] = {
+      cells = {{text = 'food for the year', x = 1, align = 'left', colour = theme.colour('term')}},
+      hotspots = food_hotspots,
+      tooltip = food_tip,
+    }
+    local row2_with_delta = delta_text and (right - 1 - full_readout_w - 4) or -1
+    if row2_with_delta >= 24 then
+      lines[#lines + 1] = {
+        cells = {
+          {text = food_text, x = right - delta_w_text - 3, align = 'right'},
+          {text = delta_text, x = right, align = 'right', colour = theme.colour(delta_text_colour), plain = true},
+        },
+        bar = build_food_bar(1, row2_with_delta),
+        tooltip = food_tip,
+      }
+    else
+      local row2_w = right - 1 - main_w - 4
+      lines[#lines + 1] = {
+        cells = {{text = food_text, x = right, align = 'right'}},
+        bar = row2_w >= 3 and build_food_bar(1, row2_w) or nil,
+        tooltip = food_tip,
+      }
+    end
+  end
   heading("housing", "housing")
   figure("basic", "basic_housing", place.basic_housing_occupants or 0, place.basic_housing_capacity or 0, nil, "housing")
   figure("makeshift", "makeshift_housing", place.makeshift_housing_occupants or 0, place.makeshift_housing_capacity or 0, nil, "housing")

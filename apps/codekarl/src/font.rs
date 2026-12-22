@@ -17,13 +17,13 @@ pub(crate) const GLYPH_HEIGHT: usize = 11;
 /// The widest a glyph may be, in font pixels.
 pub(crate) const GLYPH_WIDTH_MAX: usize = 5;
 
-/// The characters beyond printable ASCII the font draws: fada vowels, the middle dot, degree sign, ellipsis, and small superscript and subscript digits and signs.
-const EXTRA: [char; 35] = [
-    'á', 'é', 'í', 'ó', 'ú', 'Á', 'É', 'Í', 'Ó', 'Ú', '·', '°', '…', '⁰', '¹', '²', '³', '⁴', '⁵',
-    '⁶', '⁷', '⁸', '⁹', '⁺', '⁻', '₀', '₁', '₂', '₃', '₄', '₅', '₆', '₇', '₈', '₉',
+/// The characters beyond printable ASCII the font draws: fada vowels, the middle dot, degree sign, ellipsis, em-dash, and small superscript and subscript digits and signs.
+const EXTRA: [char; 36] = [
+    'á', 'é', 'í', 'ó', 'ú', 'Á', 'É', 'Í', 'Ó', 'Ú', '·', '°', '…', '—', '⁰', '¹', '²', '³', '⁴',
+    '⁵', '⁶', '⁷', '⁸', '⁹', '⁺', '⁻', '₀', '₁', '₂', '₃', '₄', '₅', '₆', '₇', '₈', '₉',
 ];
 
-/// Every character the font draws a glyph for: printable ASCII (U+0020 to U+007E), fada vowels, the middle dot, degree sign, ellipsis, and small superscript and subscript digits and signs.
+/// Every character the font draws a glyph for: printable ASCII (U+0020 to U+007E), fada vowels, the middle dot, degree sign, ellipsis, em-dash, and small superscript and subscript digits and signs.
 pub(crate) fn font_set() -> Vec<char> {
     (0x20_u8..=0x7E).map(char::from).chain(EXTRA).collect()
 }
@@ -366,7 +366,7 @@ mod tests {
     fn every_character_of_the_set_has_a_glyph_of_the_right_shape_and_nothing_else_has() {
         let font = shipped();
         let set = font_set();
-        assert_eq!(set.len(), 95 + 10 + 3 + 22);
+        assert_eq!(set.len(), 95 + 10 + 4 + 22);
         assert_eq!(
             font.characters().collect::<BTreeSet<_>>(),
             set.iter().copied().collect()
@@ -434,12 +434,13 @@ mod tests {
     #[test]
     fn a_fada_vowel_has_its_own_glyph_and_an_unknown_character_the_replacement() {
         assert_eq!(
-            layout(&shipped(), "á ŵ"),
+            layout(&shipped(), "á — ŵ"),
             table(
-                16,
+                26,
                 vec![
                     entry("ui/font/glyphs/U+00E1.png", 0, 5),
-                    entry("ui/font/glyphs/replacement.png", 10, 5),
+                    entry("ui/font/glyphs/U+2014.png", 10, 5),
+                    entry("ui/font/glyphs/replacement.png", 20, 5),
                 ]
             )
         );

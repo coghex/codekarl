@@ -23,6 +23,7 @@ local location = require("lib.location")
 local location_detail = require("lib.location_detail")
 local tooltip = require("lib.tooltip")
 local classes = require("lib.classes")
+local food_display = require("lib.food")
 local menu = require("lib.menu")
 local typing = require("lib.typing")
 local fullscreen_key = require("lib.fullscreen_key")
@@ -834,7 +835,7 @@ if game ~= nil then
             row.cells[2] = {text = "abandoned", x = width - 3, align = "right", colour = theme.colour("term"), identity = true}
           elseif place_view ~= nil and #place_view.pops > 0 then
             row.cells[2] = {text = tostring(place_view.workers + place_view.dependents), x = width - 37, align = "right"}
-            row.cells[3] = {text = (type(place_view.sustainability_pm) == "number" and string.format("%.2f", place_view.sustainability_pm / 1000) or "—"), x = width - 3, align = "right"}
+            row.cells[3] = {text = food_display.label(place_view.sustainability_pm), x = width - 3, align = "right"}
           end
         end
         if place_view ~= nil and #place_view.pops > 0 then

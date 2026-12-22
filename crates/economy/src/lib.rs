@@ -190,7 +190,7 @@ mod culture_targets;
 mod daily_consumption;
 #[path = "lib/supper_state.rs"]
 mod supper_state;
-pub use supper_state::{SupperState, initialize_supper, validate_supper_state_at};
+pub use supper_state::{MealRecord, SupperState, initialize_supper, validate_supper_state_at};
 #[path = "lib/daily_requests.rs"]
 mod daily_requests;
 #[path = "lib/daily_sequence.rs"]

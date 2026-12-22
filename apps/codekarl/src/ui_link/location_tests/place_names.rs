@@ -198,7 +198,9 @@ ptime()
 announce_bars()
 "#;
 
-fn locked_rig(steps: &[&str]) -> Rig {
+/// The rig and its settings folder. The folder is returned so that it outlives the rig: a press saves the settings, and saving after the
+/// folder was removed would make it again and leave it behind (CK-643).
+fn locked_rig(steps: &[&str]) -> (crate::testing::Dir, Rig) {
     let directory = crate::testing::Dir::new();
     let config_path = directory.0.join("config.toml");
     std::fs::write(&config_path, "").expect("write isolated config");
@@ -211,7 +213,7 @@ fn locked_rig(steps: &[&str]) -> Rig {
         settings.extension(),
     );
     rig.deliver_fixture_frame_at(1800, 900, 2);
-    rig
+    (directory, rig)
 }
 
 fn frames(rig: &mut Rig, count: usize) {
@@ -255,7 +257,7 @@ fn press_local_button(rig: &mut Rig) {
 #[test]
 fn a_locked_card_tooltip_keeps_its_character_and_takes_the_new_name_through_the_routed_general_button()
  {
-    let mut rig = locked_rig(&[
+    let (directory, mut rig) = locked_rig(&[
         "announce_ledger_origin()",
         "open_general() note('before_change')",
         "note('after_change ' .. chosen()) ptime() note('after_time')",
@@ -303,11 +305,20 @@ fn a_locked_card_tooltip_keeps_its_character_and_takes_the_new_name_through_the_
         !later.iter().any(|line| line.contains("wife of the ruler")),
         "{later:?}"
     );
+    // The press saved the choice in the rig's folder, and nothing of it is left once both are dropped (CK-643).
+    let folder = directory.0.clone();
+    assert!(
+        folder.join("settings.toml").exists(),
+        "the press saved the settings"
+    );
+    drop(rig);
+    drop(directory);
+    assert!(!folder.exists(), "the settings folder is gone");
 }
 
 #[test]
 fn a_locked_card_tooltip_takes_the_new_name_when_its_characters_tab_is_no_longer_showing() {
-    let mut rig = locked_rig(&[
+    let (_directory, mut rig) = locked_rig(&[
         "announce_ledger_origin()",
         "note('on_places') open_general() note('before_change')",
     ]);
@@ -337,7 +348,7 @@ fn a_locked_card_tooltip_takes_the_new_name_when_its_characters_tab_is_no_longer
 #[test]
 fn a_locked_places_row_tooltip_stays_on_its_place_after_the_rows_are_sorted_again_and_a_time_delivery()
  {
-    let mut rig = locked_rig(&[
+    let (_directory, mut rig) = locked_rig(&[
         "announce_ledger_origin()",
         "open_general() note('before_change')",
         "note('after_change ' .. chosen()) ptime() note('after_time')",
@@ -400,7 +411,7 @@ fn a_locked_places_row_tooltip_stays_on_its_place_after_the_rows_are_sorted_agai
 #[test]
 fn a_locked_card_tooltip_does_not_outlive_a_world_a_load_replaced_whose_character_number_is_reused()
 {
-    let mut rig = locked_rig(&[
+    let (_directory, mut rig) = locked_rig(&[
         "announce_ledger_origin()",
         "note('on_places')",
         "replaced = true callbacks.time({year = 768, month = 1, day = 1, hour = 1, paused = true, speed = 1, economy_revision = 2, world = 1}) note('world_replaced')",

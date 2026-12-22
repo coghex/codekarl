@@ -327,6 +327,18 @@ impl FoodHistory {
         let paid: i128 = out.months.iter().map(|&v| i128::from(v)).sum();
         received - paid
     }
+
+    /// Food recorded in the current in-progress calendar month, in whole kcal.
+    #[must_use]
+    pub fn current_month_kcal(&self) -> u64 {
+        self.months[usize::from(self.current)]
+    }
+
+    /// Food recorded in the most recently completed calendar month, in whole kcal.
+    #[must_use]
+    pub fn last_completed_month_kcal(&self) -> u64 {
+        self.months[(usize::from(self.current) + 11) % 12]
+    }
 }
 
 impl Default for FoodHistory {

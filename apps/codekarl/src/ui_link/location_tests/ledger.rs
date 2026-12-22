@@ -326,9 +326,9 @@ end
 #[test]
 fn real_ledger_hover_uses_the_drawn_row_cell_after_scroll_and_resize() {
     let mut rig = rig(&[
-        "use_many_ledger_places(); time(1, 1) announce_bars()",
+        "VIEWS[1].cards.sustainability_pm = 1125; local lb = require('lib.listbar'); local orig_lb = lb.new; lb.new = function(s) local b = orig_lb(s); local orig_v = b.view; b.view = function(self, rows) last_ledger_rows = rows; return orig_v(self, rows) end; return b end; use_many_ledger_places(); time(1, 1) announce_bars()",
         "announce_ledger()",
-        "announce_ledger_cell_tips()",
+        "announce_ledger_cell_tips(); local c = list_object.items[3]; assert(c.cells[3].text == '1.13' and last_ledger_rows[2].sort.food == 1125, 'ledger food cell uses shared half-up rounding and preserves sort key'); local ct = c.tooltip(0, 0, 3); local p = {}; for _, sp in ipairs(ct[1]) do p[#p + 1] = type(sp) == 'string' and sp or sp.text end; assert(ct.title == 'food for the year' and table.concat(p):find('1.13 yr', 1, true), 'ledger food cell agrees with its tooltip at 1125'); note('ledger_food_1125_ok')",
         "announce_ledger()",
     ]);
     rig.opened();
@@ -434,9 +434,16 @@ fn assert_ledger_heading_and_place_tooltips(rig: &Rig) {
         "the place-name cell opens that place's location content: {captured:?}"
     );
     assert!(
-        captured.iter().any(|line| line.starts_with(
-            "tooltip place_food title=food for the year|Food balance is not available yet. part=3"
-        )),
+        captured.iter().any(|line| line == "ledger_food_1125_ok"),
+        "ledger food cell and tooltip must agree on 1.13 at 1125 pm: {captured:?}"
+    );
+    assert!(
+        captured.iter().any(|line| {
+            line.starts_with(
+                "tooltip place_food title=food for the year|No food coverage recorded yet.|2.0 |",
+            ) && line.contains("1.0 |")
+                && line.ends_with(" part=3")
+        }),
         "the place food cell opens the food breakdown with cell part 3: {captured:?}"
     );
 }
@@ -470,7 +477,8 @@ fn hover_food_cell_after_delay(rig: &mut Rig, point: (f64, f64)) {
     let opened = notes(rig);
     assert!(
         opened.iter().any(|line| line.starts_with("source ")
-            && line.contains("Food balance is not available yet. part=3")),
+            && line.contains("No food coverage recorded yet.|2.0 |")
+            && line.ends_with(" part=3")),
         "after the restarted delay, the real food-cell hover opens place_food: {opened:?}"
     );
     assert!(

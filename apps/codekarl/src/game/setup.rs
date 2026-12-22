@@ -1311,6 +1311,7 @@ pub(super) struct ViewWiring {
     /// Where the current life-log reader is, replaced by a load like the archive reader.
     log_cell: super::character_storage::LogCell,
     start_year: u16,
+    start_month: u8,
 }
 
 impl Prepared {
@@ -1344,6 +1345,7 @@ impl Prepared {
             archive_cell: Arc::clone(&self.archive_cell),
             log_cell: Arc::clone(&self.log_cell),
             start_year: self.scenario.start.year,
+            start_month: self.scenario.start.month,
         }
     }
 }
@@ -1403,6 +1405,7 @@ pub(super) fn view_builder(wiring: ViewWiring) -> super::core::ViewBuilder<GameS
             date,
             census.as_ref(),
         );
+        view.mark_seeded_opening_month((wiring.start_year, wiring.start_month));
         if let Some(weather) = &wiring.weather {
             weather.add_to_view(&mut view, date);
         }
@@ -4230,6 +4233,256 @@ pub(super) mod stretch_save_tests {
         )
         .unwrap();
         (game, prepared)
+    }
+
+    fn first_place_and_pop_food(
+        view: &view::EconomyView,
+    ) -> (&view::PlaceFoodSummaryView, &view::FoodEnergyView) {
+        view.places
+            .iter()
+            .find_map(|p| Some((&p.food_summary, &p.pops.first()?.food_energy)))
+            .expect("ireland-768 has a pop")
+    }
+
+    fn write_save_without_history(source: &Prepared, path: &Path, date: Date, closed: bool) {
+        let mut save = source.simulation.save(source.identity.meta(42));
+        save.time = GameTime::from_date(date).unwrap();
+        for place in &mut save.state.economy.places {
+            place.counters.closed = closed;
+        }
+        // The supper record must agree with the clock, so the moved save is one of a game that opened at that hour.
+        let rules = source.economy_rules.as_ref().unwrap();
+        save.state.economy.supper = ck_economy::SupperState::default();
+        ck_economy::initialize_supper(rules, &mut save.state.economy, save.time.hours()).unwrap();
+        let mut archive = fs::File::open(source.storage.path.join("ARCH")).unwrap();
+        let mut logs = fs::File::open(source.storage.path.join("LOGS")).unwrap();
+        let lengths = (
+            archive.metadata().unwrap().len(),
+            logs.metadata().unwrap().len(),
+        );
+        let mut file = fs::File::create(path).unwrap();
+        save.write_with_sections(
+            &mut file,
+            &mut [
+                (*b"ARCH", lengths.0, &mut archive),
+                (*b"LOGS", lengths.1, &mut logs),
+            ],
+        )
+        .unwrap();
+    }
+
+    fn assert_pre_rollover_reload_keeps_opening_month_label(
+        source: &Prepared,
+        path: &Path,
+        live: &mut Core<GameState, GameCommand>,
+    ) {
+        let oct_31 = Date {
+            year: 768,
+            month: 10,
+            day: 31,
+            hour: 23,
+        };
+        let nov_1_pre = Date {
+            year: 768,
+            month: 11,
+            day: 1,
+            hour: 6,
+        };
+        let build_view = view_builder(source.view_wiring());
+        let uninterrupted = build_view(source.simulation.state(), oct_31);
+        let (unint_place, unint_pop) = first_place_and_pop_food(&uninterrupted);
+        assert!(!unint_place.month_closed);
+        assert_eq!(unint_place.month_date, Some((768, 10)));
+        assert_eq!(unint_pop.month_date, Some((768, 10)));
+        assert!(unint_pop.month_includes_seed);
+
+        write_save_without_history(source, path, nov_1_pre, false);
+        live.dispatch(Message::Control(Control::Quickload), Duration::ZERO);
+        let reloaded = live.snapshot();
+        assert_eq!(reloaded.date, nov_1_pre);
+        let (rel_place, rel_pop) = first_place_and_pop_food(reloaded.economy.as_ref().unwrap());
+        assert!(!rel_place.month_closed);
+        assert_eq!(rel_place.month_date, unint_place.month_date);
+        assert_eq!(rel_pop.month_date, unint_pop.month_date);
+        assert!(rel_pop.month_includes_seed);
+    }
+
+    /// A quickload brings back the saved month to compare with, not the one the running game had since moved on to.
+    fn assert_quickload_restores_the_saved_food_anchor(
+        source: &Prepared,
+        path: &Path,
+        saves: &Path,
+        mut live: Core<GameState, GameCommand>,
+    ) {
+        use super::super::history::{MonthRecord, PlaceRecord, Recorder};
+        let dec_2 = Date {
+            year: 768,
+            month: 12,
+            day: 2,
+            hour: 13,
+        };
+        write_save_without_history(source, path, dec_2, true);
+        live.dispatch(Message::Control(Control::Quickload), Duration::ZERO);
+        let place = live
+            .snapshot()
+            .economy
+            .as_ref()
+            .and_then(|view| view.places.iter().find(|place| !place.pops.is_empty()))
+            .map(|place| place.id.clone())
+            .expect("ireland-768 has a pop");
+        let month = |month, food_year_pm| MonthRecord {
+            year: 768,
+            month,
+            places: vec![PlaceRecord {
+                id: place.clone(),
+                tag: None,
+                people: 0,
+                workers: 0,
+                dependents: 0,
+                food_year_pm: Some(food_year_pm),
+                births: 0,
+                deaths: 0,
+                goods: Vec::new(),
+                pops: Vec::new(),
+            }],
+        };
+        let with_november = |live: Core<GameState, GameCommand>, campaign, november| {
+            let mut history = Recorder::new(saves, campaign, (768, 10));
+            history.record(month(10, 910));
+            history.record(month(11, november));
+            live.with_history(history, history_builder(None))
+        };
+        let anchor = |live: &Core<GameState, GameCommand>| {
+            let snapshot = live.snapshot();
+            let food = &snapshot
+                .economy
+                .as_ref()
+                .unwrap()
+                .place(&place)
+                .unwrap()
+                .food_summary;
+            (food.previous_month, food.previous_sustainability_pm)
+        };
+        live = with_november(live, 55, 1080);
+        assert_eq!(anchor(&live), (Some((768, 11)), Some(1080)));
+        live.dispatch(Message::Control(Control::Quicksave), Duration::ZERO);
+        live = with_november(live, 99, 420);
+        assert_eq!(anchor(&live), (Some((768, 11)), Some(420)));
+        live.dispatch(Message::Control(Control::Quickload), Duration::ZERO);
+        assert_eq!(anchor(&live), (Some((768, 11)), Some(1080)));
+    }
+
+    #[test]
+    // Long run: selected by app.long.
+    fn app_long_recovered_history_preserves_opening_month_seed_warning() {
+        let dir = crate::testing::Dir::new();
+        let game = GameConfig {
+            scenario: Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../assets/scenarios/ireland-768"),
+            saves: dir.0.join("saves"),
+            events_fixture: None,
+        };
+        let new_game = || {
+            prepare(
+                &Request {
+                    game: &game,
+                    vms: &[],
+                    load: None,
+                    seed: Some(42),
+                },
+                || Ok(42),
+                &mut |_, _| {},
+            )
+            .unwrap()
+        };
+        let quiet = || Outputs {
+            log: Box::new(|_, _| {}),
+            publish: Box::new(|_| {}),
+            fail: Box::new(|e| panic!("{e}")),
+        };
+        let source = new_game();
+        assert_eq!(
+            (source.scenario.start.year, source.scenario.start.month),
+            (768, 10)
+        );
+        let path = super::super::saves::quicksave_path(&game.saves);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+
+        let nov_15 = Date {
+            year: 768,
+            month: 11,
+            day: 15,
+            hour: 13,
+        };
+        let dec_1 = Date {
+            year: 768,
+            month: 12,
+            day: 1,
+            hour: 13,
+        };
+        write_save_without_history(&source, &path, nov_15, true);
+
+        let mut loaded = prepare(
+            &Request {
+                game: &game,
+                vms: &[],
+                load: Some(&path),
+                seed: None,
+            },
+            || Ok(42),
+            &mut |_, _| {},
+        )
+        .unwrap();
+        assert_eq!(loaded.simulation.date().unwrap(), nov_15);
+        let index =
+            super::super::history::Index::decode(&loaded.history.trailer().unwrap()).unwrap();
+        assert_eq!(index.origin, (768, 11));
+
+        let build_view = view_builder(loaded.view_wiring());
+        let dec_view = build_view(loaded.simulation.state(), dec_1);
+        let (_, dec_food) = first_place_and_pop_food(&dec_view);
+        assert!(dec_food.month_closed);
+        assert_eq!(dec_food.month_date, Some((768, 11)));
+        assert!(!dec_food.month_includes_seed);
+
+        let loaded_core = test_core(loaded, game.saves.clone(), quiet());
+        let nov_snap = loaded_core.snapshot();
+        let (_, nov_food) = first_place_and_pop_food(nov_snap.economy.as_ref().unwrap());
+        assert!(nov_food.month_closed);
+        assert_eq!(nov_food.month_date, Some((768, 10)));
+        assert!(nov_food.month_includes_seed);
+
+        // Second real load path: live Quickload of the history-less November and December saves,
+        // plus a pre-first-rollover Nov 1 06:00 reload whose unclosed buckets remain Oct 768.
+        let mut live = test_core(new_game(), game.saves.clone(), quiet());
+        live.dispatch(Message::Control(Control::Quickload), Duration::ZERO);
+        let quick_nov = live.snapshot();
+        assert_eq!(quick_nov.date, nov_15);
+        let (_, quick_nov_food) = first_place_and_pop_food(quick_nov.economy.as_ref().unwrap());
+        assert_eq!(quick_nov_food.month_date, Some((768, 10)));
+        assert!(quick_nov_food.month_includes_seed);
+
+        live.dispatch(Message::Control(Control::Quicksave), Duration::ZERO);
+        let saved = fs::read(&path).unwrap();
+        let len = usize::try_from(u64::from_le_bytes(
+            saved[saved.len() - 16..saved.len() - 8].try_into().unwrap(),
+        ))
+        .unwrap();
+        let live_index =
+            super::super::history::Index::decode(&saved[saved.len() - 16 - len..]).unwrap();
+        assert_eq!(live_index.origin, (768, 11));
+
+        write_save_without_history(&source, &path, dec_1, true);
+        live.dispatch(Message::Control(Control::Quickload), Duration::ZERO);
+        let quick_dec = live.snapshot();
+        assert_eq!(quick_dec.date, dec_1);
+        let (_, quick_dec_food) = first_place_and_pop_food(quick_dec.economy.as_ref().unwrap());
+        assert!(quick_dec_food.month_closed);
+        assert_eq!(quick_dec_food.month_date, Some((768, 11)));
+        assert!(!quick_dec_food.month_includes_seed);
+
+        assert_pre_rollover_reload_keeps_opening_month_label(&source, &path, &mut live);
+        assert_quickload_restores_the_saved_food_anchor(&source, &path, &game.saves, live);
     }
 
     #[test]

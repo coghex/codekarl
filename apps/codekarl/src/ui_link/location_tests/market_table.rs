@@ -947,7 +947,7 @@ fn market_hotspots_cancel_on_reorder_and_stay_clear_of_narrow_prices() {
     assert_reordered_market_cancels_held_click();
     assert_queued_down_before_reorder_is_rejected();
     assert_narrow_expanded_market_omits_overlapping_hotspots();
-    assert_narrow_food_score_omits_overlapping_hotspot();
+    assert_narrow_food_score_stays_clear_of_its_hotspot();
     assert_wide_expanded_market_hotspot_opens_graph();
 }
 
@@ -1209,7 +1209,9 @@ end)
     );
 }
 
-fn assert_narrow_food_score_omits_overlapping_hotspot() {
+/// A narrow panel puts the food row's bar and value on a second row (CK-641), so the graph icon stays and never covers the value,
+/// however long it is (CK-639).
+fn assert_narrow_food_score_stays_clear_of_its_hotspot() {
     let mut rig = rig_with_prelude_at(
         PANEL_BARS,
         &[r"
@@ -1219,31 +1221,34 @@ loc.set_graph_handler(function() end)
 local goods = {}
 for i = 1, 60 do goods[i] = price('good' .. i, 1000 + i * 10, 5, 10, 20) end
 VIEWS[1].rowan.prices = goods
-local function food_row()
+-- The label's row must keep its icon; the value's row and cell are returned.
+local function food_value(text)
   for index, item in ipairs(list_object.items) do
     if type(item) == 'table' and item.cells ~= nil and item.cells[1].text == 'food for the year' then
-      return index, item
+      assert(item.hotspots ~= nil and #item.hotspots == 1 and item.hotspots[1].id == 'rowan:food_year', text .. ' keeps its hotspot')
+      local row, cell = index, item.cells[2]
+      if cell == nil then row, cell = index + 1, list_object.items[index + 1].cells[1] end
+      assert(cell.text == text, text .. ' got ' .. cell.text)
+      local left = cell.x - font.layout(cell.text).width
+      local shown = list_object.items[row]
+      assert(row ~= index or item.hotspots[1].x + 11 <= left, text .. ' must stay clear of the food hotspot')
+      assert(row == index or shown.hotspots == nil, text .. ' has a row without a hotspot')
+      assert(left >= 0 and (shown.bar == nil or shown.bar.x + shown.bar.width <= left), text .. ' must stay clear of its bar')
+      return row, left
     end
   end
 end
--- Normal score at 133px keeps the hotspot strictly clear of the displayed value and bar.
 VIEWS[1].rowan.sustainability_pm = 740
 time(1, 1); select_place('rowan', 'Rowan')
-local _, normal = food_row()
-assert(normal.hotspots ~= nil and #normal.hotspots == 1)
-assert(normal.hotspots[1].x + 11 <= normal.cells[2].x - font.layout(normal.cells[2].text).width)
--- Large scores (20.00 and 100.00) at 133px omit the hotspot so it cannot intercept the displayed value.
+food_value('0.74')
 VIEWS[2].rowan.prices = goods
 VIEWS[2].rowan.sustainability_pm = 20000
 time(2, 2)
-local _, twenty = food_row()
-assert(twenty.cells[2].text == '20.00' and twenty.hotspots == nil, '20.00 must omit overlapping food hotspot')
+food_value('20.00')
 VIEWS[3] = {rowan = VIEWS[2].rowan}
 VIEWS[3].rowan.sustainability_pm = 100000
 time(3, 3)
-local food_index, hundred = food_row()
-assert(hundred.cells[2].text == '100.00' and hundred.hotspots == nil, '100.00 must omit overlapping food hotspot')
-local food_left = hundred.cells[2].x - font.layout(hundred.cells[2].text).width
+local food_index, food_left = food_value('100.00')
 local fx = list_object.origin_x + list_object.x + (food_left + 4) * ui.P
 local fy = list_object.origin_y + list_object.y - list_object.s + (food_index - 1) * require('lib.list').ROW + 6 * ui.P
 note('food_row_key ' .. list_object.row_keys[food_index])

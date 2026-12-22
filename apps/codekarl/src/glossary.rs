@@ -559,7 +559,7 @@ mod tests {
                 "[term.pop]\ntitle=\"Pop\"\ntext=\"body\"\ncolour=\"red\"\n",
                 "colour",
             ),
-            ("[term.pop]\ntitle=\"Pop\"\ntext=\"—\"\n", "font small"),
+            ("[term.pop]\ntitle=\"Pop\"\ntext=\"ŵ\"\n", "font small"),
             (
                 "[term.pop]\ntitle='Pop'\ntext='body'\nproposed='yes'\n",
                 "`proposed` must be a boolean",
@@ -573,7 +573,7 @@ mod tests {
                 "proposed_note: term `{missing}` names no glossary entry",
             ),
             (
-                "[term.pop]\ntitle='Pop'\ntext='body'\nproposed_note='—'\n",
+                "[term.pop]\ntitle='Pop'\ntext='body'\nproposed_note='ŵ'\n",
                 "proposed_note: character",
             ),
         ] {
