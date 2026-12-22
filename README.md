@@ -50,7 +50,7 @@ tools/ck cargo run --features vulkan -- --config config/demo-scene.toml --backen
 tools/ck cargo run --features metal -- --metal-smoke
 tools/ck cargo run --release --bin economy-soak -- --years 10   # the economy, headless, as CSV (below)
 tools/ck check --changed # the groups your change affects (and why); the usual check, and what a batch runs
-tools/ck check --quick   # fmt, Ruff, ShellCheck: while editing
+tools/ck check --quick   # fmt, Ruff, ShellCheck, file sizes: while editing
 tools/ck check           # full milestone check, including native Metal (not the owner-only travel.scale and methods.year)
 tools/ck status
 ```
