@@ -91,6 +91,41 @@ pub(crate) fn plan_order_view_with_reserve(
         .iter()
         .find(|item| item.id == view.kind)
         .ok_or_else(|| missing_data("supply.repair".into(), "unknown building"))?;
+    let (targets, recipe_count) = order_purposes(rules, definition, view, physical, year, prices)?;
+    let groups = group::groups(rules, definition, view, year, prices)?;
+    grouped_plan(rules, view, prices, &targets, &groups, recipe_count)
+}
+
+/// What upkeep and repairs take of the order view's stock, and still lack, when everything it holds serves them first (CK-658).
+///
+/// The planner gives stock to the recipes first, so a building that also works with a repair good would lack it for repairs until
+/// its whole year of work was in store.
+pub(crate) fn repairs_first(
+    rules: &Rules,
+    view: &crate::BuildingState,
+    physical: &crate::BuildingState,
+    year: u16,
+    prices: &[u64],
+) -> Result<StockPlan, DataError> {
+    let definition = rules
+        .buildings
+        .iter()
+        .find(|item| item.id == view.kind)
+        .ok_or_else(|| missing_data("supply.repair".into(), "unknown building"))?;
+    let (mut purposes, _) = order_purposes(rules, definition, view, physical, year, prices)?;
+    purposes.retain(|purpose| matches!(purpose.input, Input::BuildingClass(_)));
+    plan_stock(rules, view, prices, &purposes)
+}
+
+/// The purposes an order view buys for, recipes first, and how many of them are recipes.
+fn order_purposes(
+    rules: &Rules,
+    definition: &crate::BuildingType,
+    view: &crate::BuildingState,
+    physical: &crate::BuildingState,
+    year: u16,
+    prices: &[u64],
+) -> Result<(Vec<Purpose>, usize), DataError> {
     let (mut targets, upkeep) = annual_targets_parts(rules, definition, view, year, prices)?;
     let recipe_count = targets.len();
     targets.extend(upkeep);
@@ -128,8 +163,7 @@ pub(crate) fn plan_order_view_with_reserve(
             }
         }
     }
-    let groups = group::groups(rules, definition, view, year, prices)?;
-    grouped_plan(rules, view, prices, &targets, &groups, recipe_count)
+    Ok((targets, recipe_count))
 }
 
 /// Assign annual purposes once, then form whole wants.

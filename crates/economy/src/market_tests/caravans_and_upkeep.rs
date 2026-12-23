@@ -329,9 +329,16 @@ fn ck477_opening_market_keeps_repair_stock_but_sells_unearmarked_surplus() {
         );
     let locks =
         contracts::PlaceEstateLocks::snapshot(dest, &contracts::ContractBook::default()).unwrap();
-    let book =
-        market::PlaceDay::new_with_locks(&rules, dest, &dest.prices_milli, vec![], None, locks)
-            .unwrap();
+    let book = market::PlaceDay::new_with_locks(
+        &rules,
+        dest,
+        &dest.prices_milli,
+        vec![],
+        None,
+        locks,
+        None,
+    )
+    .unwrap();
     let missing = u64::try_from(book.book.raw_position(CLERGY, fish).want).unwrap();
     dest.pops[CLERGY].stock[fish] = missing;
     let mut plan = the_plan(&rules, 6, 5);

@@ -14,6 +14,8 @@ pub struct StartLocation {
     pub kind: String,
     /// Authored location size.
     pub size: u8,
+    /// Authored latitude in ten-thousandths of a degree, north positive.
+    pub latitude_e4: i32,
     /// Derived land counts; never copied into the saved state.
     pub land: LandCounts,
 }

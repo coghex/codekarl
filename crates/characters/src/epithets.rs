@@ -9,7 +9,7 @@
 
 use crate::{
     ArchiveSink, Character, CharacterStore, Error, Populations, character_stream,
-    events::{EventError, LogSink, PopFacts, World, age_years, holds, pop_facts},
+    events::{EventError, LogSink, PopFacts, World, age_years, holds, nth_purpose, pop_facts},
     genetics::roll,
 };
 use ck_economy::{Epithet, EpithetScope, EpithetTrigger, events::Conditions, genetics::Genetics};
@@ -109,6 +109,18 @@ impl CharacterStore {
         today: GameTime,
         trigger: &EpithetTrigger,
     ) -> Result<(), EventError> {
+        self.gain_epithets_nth(world, id, today, trigger, 0)
+    }
+
+    /// [`gain_epithets`](Self::gain_epithets) for the `occurrence`-th time the trigger comes to the character at this tick.
+    pub(crate) fn gain_epithets_nth<P: Populations, A: ArchiveSink, L: LogSink>(
+        &mut self,
+        world: &World<'_, P, A, L>,
+        id: u64,
+        today: GameTime,
+        trigger: &EpithetTrigger,
+        occurrence: usize,
+    ) -> Result<(), EventError> {
         let rules = world.lifecycle;
         for epithet in &rules.epithets {
             if epithet.trigger != *trigger {
@@ -138,8 +150,8 @@ impl CharacterStore {
             {
                 continue;
             }
-            let mut stream =
-                character_stream(world.seed, id, &format!("epithet.{}", epithet.key), today);
+            let purpose = nth_purpose(format!("epithet.{}", epithet.key), occurrence);
+            let mut stream = character_stream(world.seed, id, &purpose, today);
             if !roll(&mut stream, epithet.chance_ppb)? {
                 continue;
             }

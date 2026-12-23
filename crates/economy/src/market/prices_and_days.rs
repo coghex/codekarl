@@ -185,6 +185,7 @@ impl PlaceDay {
             visitors,
             None,
             PlaceEstateLocks::default(),
+            None,
         )
     }
 
@@ -195,6 +196,7 @@ impl PlaceDay {
         visitors: Vec<Visit>,
         taste: Option<&TasteSnapshot<'_>>,
         estate_locks: PlaceEstateLocks,
+        parts: Option<BuildingParts>,
     ) -> Result<Self, DataError> {
         if place.prices_milli.len() != rules.goods.len() || opening.len() != rules.goods.len() {
             return Err(missing_data(
@@ -229,6 +231,7 @@ impl PlaceDay {
             &visitors,
             taste,
             Some(&estate_locks),
+            parts,
         )?;
         let (status_rows, status_room, status_unmet) = crate::status::funded_status_rows(
             rules,

@@ -424,6 +424,73 @@ pub(super) fn draw_and_burn_with_owners(
     )
 }
 
+/// The order in which an owner takes fuel home from its buildings.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FuelPass {
+    /// Stock not set aside for work, up to the year's target.
+    Spare,
+    /// Stock set aside for work, up to the year's target, but not a workshop's month of materials.
+    SetAside,
+    /// A workshop's month of materials, only until the home has its near need (CK-658).
+    WorkshopMonth,
+    /// Stock earmarked for repairs, up to the year's target.
+    Repairs,
+    /// Stock not set aside for work, for comfort.
+    Comfort,
+}
+
+impl FuelPass {
+    const ORDER: [Self; 5] = [
+        Self::Spare,
+        Self::SetAside,
+        Self::WorkshopMonth,
+        Self::Repairs,
+        Self::Comfort,
+    ];
+}
+
+/// The month of materials in each craft workshop the pop has a share in, by building.
+///
+/// It is part of what the yearly plan sets aside, so the passes over spare stock never reach it.
+fn workshop_months(
+    rules: &Rules,
+    place: &PlaceState,
+    pop_index: usize,
+    prices: &[u64],
+    owners: &[Vec<u64>],
+    locks: &crate::contracts::PlaceEstateLocks,
+) -> Result<BTreeMap<usize, Vec<u64>>, DataError> {
+    let mut months = BTreeMap::new();
+    for (index, building) in place.buildings.iter().enumerate() {
+        if !super::is_craft_workshop(&building.kind)
+            || owners
+                .get(index)
+                .is_none_or(|shares| shares[pop_index] == 0)
+        {
+            continue;
+        }
+        let stock = building
+            .stock
+            .iter()
+            .enumerate()
+            .map(|(good, &held)| {
+                let good = crate::contracts::Resource::Good(u32::try_from(good).ok()?);
+                locks.building_available(index, good, held)
+            })
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| missing_data("fuel.estate".into(), "invalid building lock"))?;
+        let month = crate::supply::reserve::workshop_month(
+            rules,
+            building,
+            place.supply_year,
+            prices,
+            &stock,
+        )?;
+        months.insert(index, month.kept);
+    }
+    Ok(months)
+}
+
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
@@ -484,9 +551,17 @@ pub(super) fn draw_and_burn_with_locks(
     } else {
         (Vec::new(), Vec::new())
     };
-    // Survival exhausts unassigned, then assigned, then earmarked stock; comfort uses only unassigned stock.
-    for pass in 0..4 {
-        let mut assigned_drawn = false;
+    let near = super::mul_div_floor(survival_target, u128::from(rules.fuel_near_pm), 1000)
+        .ok_or_else(|| missing_data("fuel.draw".to_owned(), "near need overflow"))?;
+    let mut months = BTreeMap::new();
+    let mut assigned_drawn = false;
+    for pass in FuelPass::ORDER {
+        if pass == FuelPass::SetAside
+            && holding.saturating_sub(u128::from(place.pops[pop_index].consumption.comfort_milli))
+                < survival_target
+        {
+            months = workshop_months(rules, place, pop_index, prices, owners, locks)?;
+        }
         for building_index in super::needs_draw_order(&place.buildings) {
             let Some(owner_shares) = owners.get(building_index) else {
                 continue;
@@ -497,10 +572,12 @@ pub(super) fn draw_and_burn_with_locks(
             for &index in &ranking {
                 let survival_holding = holding
                     .saturating_sub(u128::from(place.pops[pop_index].consumption.comfort_milli));
-                let shortfall = if pass < 3 {
-                    survival_target.saturating_sub(survival_holding)
-                } else {
-                    target.saturating_sub(holding)
+                let shortfall = match pass {
+                    FuelPass::Spare | FuelPass::SetAside | FuelPass::Repairs => {
+                        survival_target.saturating_sub(survival_holding)
+                    }
+                    FuelPass::WorkshopMonth => near.saturating_sub(survival_holding),
+                    FuelPass::Comfort => target.saturating_sub(holding),
                 };
                 if shortfall == 0 {
                     break;
@@ -538,9 +615,13 @@ pub(super) fn draw_and_burn_with_locks(
                     .min(eligible);
                 let good = u32::try_from(index)
                     .map_err(|_| missing_data("fuel.estate".into(), "good overflow"))?;
+                let month = months
+                    .get(&building_index)
+                    .map_or(0, |kept: &Vec<u64>| kept[index]);
                 let available = match pass {
-                    1 => eligible.saturating_sub(free),
-                    2 => {
+                    FuelPass::SetAside => eligible.saturating_sub(free).saturating_sub(month),
+                    FuelPass::WorkshopMonth => eligible.saturating_sub(free).min(month),
+                    FuelPass::Repairs => {
                         let earmarked =
                             locks
                                 .repair_fuel_units(building_index, good)
@@ -553,7 +634,7 @@ pub(super) fn draw_and_burn_with_locks(
                             earmarked
                         }
                     }
-                    _ => free,
+                    FuelPass::Spare | FuelPass::Comfort => free,
                 };
                 let wanted = shortfall.div_ceil(supply).min(u128::from(available));
                 let offered = u64::try_from(wanted)
@@ -576,7 +657,7 @@ pub(super) fn draw_and_burn_with_locks(
                     1,
                 )
                 .ok_or_else(|| missing_data("fuel.spoilage".into(), "invalid owner draw age"))?;
-                if pass == 2 && moved > 0 {
+                if pass == FuelPass::Repairs && moved > 0 {
                     locks
                         .displace_repair_fuel(
                             &mut place.buildings[building_index],
@@ -609,14 +690,14 @@ pub(super) fn draw_and_burn_with_locks(
                 if is_storehouse {
                     allowances[pop_index][index] -= moved;
                 }
-                if pass == 1 {
+                if matches!(pass, FuelPass::SetAside | FuelPass::WorkshopMonth) {
                     protected[building_index][index] -= moved;
                     assigned_drawn |= moved > 0;
                 }
                 holding += u128::from(moved) * supply;
             }
         }
-        if pass == 1 && assigned_drawn {
+        if pass == FuelPass::WorkshopMonth && assigned_drawn {
             let view = if locks.is_empty() {
                 None
             } else {

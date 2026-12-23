@@ -77,22 +77,22 @@ fn case_a_wood_and_turf_share_the_fuel_levels_and_a_place_without_wood_room_cuts
 fn case_b_farming_and_fishing_take_turns_then_the_orders_decide() {
     let rules = farm_of(vec![farming("farming"), fishing()], 0);
     let place = Place::new(50);
-    assert_eq!(place.sequence(&rules, "farm", 12), "FSFSFSFFSSFF");
+    assert_eq!(place.sequence(&rules, "farm", 12), "FFFFFSFFFFSF");
     let (counts, _) = place_levels(
         &rules,
         &peasants(&rules, 50),
         land(AMPLE, AMPLE),
         &[("farm", 12)],
     );
-    assert_eq!(counts, [[7, 5]]);
-    // Seven farming levels make 6,300 oats and 700 beef, five fishing levels 4,000 fish.
+    assert_eq!(counts, [[10, 2]]);
+    // Ten farming levels make 9,000 oats and 1,000 beef, two fishing levels 1,600 fish.
     let (_, demand) = place_levels(
         &rules,
         &peasants(&rules, 50),
         land(AMPLE, AMPLE),
         &[("farm", 12)],
     );
-    assert_eq!(supply(&rules, &demand), [6300, 4000, 700, 0, 0, 0]);
+    assert_eq!(supply(&rules, &demand), [9000, 1600, 1000, 0, 0, 0]);
 }
 
 #[test]
@@ -325,27 +325,30 @@ fn case_h_a_comfort_order_can_decide_the_last_levels() {
     // worth 365 hundredths of niceties: a yearly order of 500 ale.
     with_ale_order(&mut rules, 100);
     let place = Place {
-        monastery: 10,
+        monastery: 12,
         ..Place::new(50)
     };
-    assert_eq!(place.sequence(&rules, "monastery", 10), "MSMSMSMMMM");
+    // Ten farming levels fill the order of ale, so the twelfth level fishes; without the order the
+    // eleventh does, as either method gives the little food still lacking.
+    assert_eq!(place.sequence(&rules, "monastery", 12), "MMMMMSMMMMMS");
     let (_, demand) = place_levels(
         &rules,
         &peasants(&rules, 50),
         land(AMPLE, AMPLE),
-        &[("monastery", 10)],
+        &[("monastery", 12)],
     );
-    assert_eq!(supply(&rules, &demand), [6300, 2400, 700, 350, 0, 0]);
-    // With nobody ordering ale the same monastery gives M S M S M S M M S S.
+    assert_eq!(supply(&rules, &demand), [9000, 1600, 1000, 500, 0, 0]);
+    // With nobody ordering ale the same monastery fishes before its last level.
     with_ale_order(&mut rules, 0);
-    assert_eq!(place.sequence(&rules, "monastery", 10), "MSMSMSMMSS");
+    assert_eq!(place.sequence(&rules, "monastery", 12), "MMMMMSMMMMSM");
+    // The totals end the same; one level sooner the two monasteries differ.
     let (_, demand) = place_levels(
         &rules,
         &peasants(&rules, 50),
         land(AMPLE, AMPLE),
-        &[("monastery", 10)],
+        &[("monastery", 11)],
     );
-    assert_eq!(supply(&rules, &demand), [4500, 4000, 500, 250, 0, 0]);
+    assert_eq!(supply(&rules, &demand), [8100, 1600, 900, 450, 0, 0]);
 }
 
 #[test]
@@ -363,7 +366,9 @@ fn case_i_a_raise_that_placed_a_level_carries_to_the_next_building() {
     };
     assert_eq!(place.sequence(&rules, "monastery", 8), "SSSSSSSS");
     // The farm starts from the raised need, with 56,064,000 of 87,600,000 kcal provided.
-    assert_eq!(place.sequence(&rules, "farm", 3), "SFS");
+    // Three farming levels leave little lacking, which either method gives, so the fourth fishes. Without
+    // the raise all five would be farming, for the oats and beef ordered.
+    assert_eq!(place.sequence(&rules, "farm", 5), "FFFSF");
     let (_, demand) = place_levels(
         &rules,
         &peasants(&rules, 50),
@@ -372,14 +377,14 @@ fn case_i_a_raise_that_placed_a_level_carries_to_the_next_building() {
     );
     assert_eq!(demand.provided_need(), (56_064_000, 0));
     assert_eq!(demand.target_need(), (87_600_000, 0));
-    // Ten fishing levels (eight the monastery's, two the farm's) and one farming level in all.
+    // Nine fishing levels (eight the monastery's, one the farm's) and four farming levels in all.
     let (_, demand) = place_levels(
         &rules,
         &peasants(&rules, 50),
         land(AMPLE, AMPLE),
-        &[("monastery", 8), ("farm", 3)],
+        &[("monastery", 8), ("farm", 5)],
     );
-    assert_eq!(supply(&rules, &demand), [900, 8000, 100, 0, 0, 0]);
+    assert_eq!(supply(&rules, &demand), [3600, 7200, 400, 0, 0, 0]);
 }
 
 #[test]
@@ -397,10 +402,10 @@ fn case_j_a_raise_that_ends_in_a_cut_is_undone_so_the_next_building_is_not_overf
     };
     // The first level meets the fuel need (9,125) four times over; the rest are cut.
     assert_eq!(place.sequence(&rules, "monastery", 5), "Wxxxx");
-    // Three levels feed the twenty-five; the last two go to farming by the oats order. Had the
-    // failed raise been kept, the farm would be working to two years' food and its fifth level
-    // would be fishing.
-    assert_eq!(place.sequence(&rules, "farm", 5), "SFSFF");
+    // Three levels feed the twenty-five: two of farming, which gives more, and one of fishing, as either
+    // gives the little still lacking. The oats order takes the fourth and a year's raise the fifth. Had
+    // the failed raise been kept, the farm would be working to two years' food and never fish.
+    assert_eq!(place.sequence(&rules, "farm", 5), "FFSFF");
     let (_, demand) = place_levels(
         &rules,
         &peasants(&rules, 25),
@@ -412,14 +417,14 @@ fn case_j_a_raise_that_ends_in_a_cut_is_undone_so_the_next_building_is_not_overf
         (21_900_000, 9_125),
         "the raise was undone"
     );
-    // Three farming levels, two fishing, and the one wood level: 2,700 oats, 1,600 fish, 310 beef, 100 hardwood.
+    // Four farming levels, one fishing, and the one wood level: 3,600 oats, 800 fish, 410 beef, 100 hardwood.
     let (_, demand) = place_levels(
         &rules,
         &peasants(&rules, 25),
         land(AMPLE, AMPLE),
         &[("monastery", 5), ("farm", 5)],
     );
-    assert_eq!(supply(&rules, &demand), [2700, 1600, 310, 0, 100, 0]);
+    assert_eq!(supply(&rules, &demand), [3600, 800, 410, 0, 100, 0]);
 }
 
 #[test]

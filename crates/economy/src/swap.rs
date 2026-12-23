@@ -258,12 +258,16 @@ impl Book {
         taste: Option<&crate::TasteSnapshot<'_>>,
         locks: Option<&crate::contracts::PlaceEstateLocks>,
     ) -> Result<Self, DataError> {
-        let (book, _) =
-            Self::new_with_views_and_parts(rules, place, supply, opening, visits, taste, locks)?;
+        let (book, _) = Self::new_with_views_and_parts(
+            rules, place, supply, opening, visits, taste, locks, None,
+        )?;
         Ok(book)
     }
 
+    /// Builds the book, with the owners' parts of the buildings' spare goods: `building_parts` where the noon has already made
+    /// them, or those of the place as it stands.
     #[expect(
+        clippy::too_many_arguments,
         clippy::too_many_lines,
         reason = "The physical and spendable views build one consistent market snapshot."
     )]
@@ -275,6 +279,7 @@ impl Book {
         visits: &[Visit],
         taste: Option<&crate::TasteSnapshot<'_>>,
         locks: Option<&crate::contracts::PlaceEstateLocks>,
+        building_parts: Option<BuildingParts>,
     ) -> Result<(Self, BuildingParts), DataError> {
         let rows = place.pops.len() + visits.len();
         let crate::budget::OrdersWithParts {
@@ -283,7 +288,13 @@ impl Book {
             herds: wants,
             building_parts,
         } = crate::budget::orders_with_views_and_parts(
-            rules, place, supply, opening, taste, locks,
+            rules,
+            place,
+            supply,
+            opening,
+            taste,
+            locks,
+            building_parts,
         )?;
         let mut book = Self {
             fuel_round: 0,
@@ -740,6 +751,7 @@ impl PlaceMarketSnapshot {
             &[],
             taste,
             Some(locks),
+            None,
         )?;
         let goods = rules.goods.len();
         let (mut want, mut spare) = (vec![0_u128; goods], vec![0_u128; goods]);

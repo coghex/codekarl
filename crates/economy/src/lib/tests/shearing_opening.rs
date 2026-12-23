@@ -249,6 +249,7 @@ fn october_sheep_opening(
         id: "fort".into(),
         kind: "ringfort".into(),
         size: 1,
+        latitude_e4: 530_000,
         land: LandCounts {
             land_cells: BTreeMap::from([("pasture".into(), 2)]),
             fertility_pm: BTreeMap::from([("pasture".into(), 2000)]),
@@ -534,6 +535,7 @@ fn shearing_trade_waits_until_all_buildings_have_picked() {
             id: "fort".into(),
             kind: "ringfort".into(),
             size: 1,
+            latitude_e4: 530_000,
             land: LandCounts {
                 land_cells: BTreeMap::from([("pasture".into(), 100)]),
                 fertility_pm: BTreeMap::from([("pasture".into(), 100_000)]),
@@ -580,8 +582,9 @@ fn shearing_trade_waits_until_all_buildings_have_picked() {
         };
         let mut old = ids(baseline);
         let mut new = ids(current);
-        if new.last() == Some(&"shearing") {
-            new.pop();
+        // The shearer stands with its flock, before the other levels (CK-660).
+        if let Some(shearer) = new.iter().position(|id| *id == "shearing") {
+            new.remove(shearer);
             if old.len() > new.len() {
                 let removed = old
                     .iter()
@@ -849,6 +852,7 @@ fn noble_household_sizing_counts_the_added_shearing_places() {
             id: "fort".into(),
             kind: "ringfort".into(),
             size: 1,
+            latitude_e4: 530_000,
             land: LandCounts {
                 land_cells: BTreeMap::from([("pasture".into(), 2)]),
                 fertility_pm: BTreeMap::from([("pasture".into(), 2000)]),

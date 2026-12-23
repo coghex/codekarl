@@ -27,12 +27,8 @@ struct StagedHead {
     named_death: Option<(String, population::Sex)>,
     /// The building and job whose position was released.
     release: Option<(usize, String, Option<population::Sex>)>,
-    /// Heir slots cleared by the removal, restored if it is undone.
-    cleared_heirs: Vec<usize>,
-    /// Opening owners cleared by the removal, restored if it is undone.
-    cleared_openers: Vec<usize>,
-    /// Workshop records of last owners that lost this pop, restored if the removal is undone.
-    cleared_records: Vec<(usize, BTreeMap<u32, u64>)>,
+    /// What the buildings recorded of the pop as an owner, restored if the removal is undone.
+    forgotten_owner: crate::ForgottenOwner,
     /// Wage claims and worked days cleared by an extinction death, restored if the death is undone.
     lapsed_work: place_deaths::LapsedWork,
     /// A hold created for this death, removed again if the staged death is undone.
@@ -560,31 +556,10 @@ impl EconomyState {
         }
         pop.pending_deaths = pending;
         let empty = pop.workers == 0 && pop.dependents == 0;
-        let mut cleared_heirs = Vec::new();
-        let mut cleared_openers = Vec::new();
-        let mut cleared_records = Vec::new();
         let mut lapsed_work = place_deaths::LapsedWork::default();
-        if empty {
-            for (index, building) in place_state.buildings.iter_mut().enumerate() {
-                if building.heir.and_then(|heir| usize::try_from(heir).ok()) == Some(slot) {
-                    building.heir = None;
-                    cleared_heirs.push(index);
-                }
-                if building
-                    .opening_owner
-                    .and_then(|owner| usize::try_from(owner).ok())
-                    == Some(slot)
-                {
-                    building.opening_owner = None;
-                    cleared_openers.push(index);
-                }
-                if let Some(record) = crate::forget_recorded_owner(building, slot) {
-                    cleared_records.push((index, record));
-                }
-            }
-            if death {
-                lapsed_work = place_deaths::LapsedWork::clear(place_state, slot);
-            }
+        let forgotten_owner = crate::ForgottenOwner::clear(place_state, slot);
+        if empty && death {
+            lapsed_work = place_deaths::LapsedWork::clear(place_state, slot);
         }
         let maintenance = if let Some((staged, undo)) = staged_maintenance {
             for (building, staged_building) in
@@ -607,9 +582,7 @@ impl EconomyState {
                 worker,
                 person: named,
                 release,
-                cleared_heirs,
-                cleared_openers,
-                cleared_records,
+                forgotten_owner,
                 lapsed_work,
                 estate: estate_id,
                 maintenance,
@@ -657,21 +630,7 @@ impl EconomyState {
             }
             place.pops[staged.slot].employment[*building] = job.clone();
         }
-        for index in &staged.cleared_heirs {
-            if let Some(building) = place.buildings.get_mut(*index) {
-                building.heir = u32::try_from(staged.slot).ok();
-            }
-        }
-        for index in &staged.cleared_openers {
-            if let Some(building) = place.buildings.get_mut(*index) {
-                building.opening_owner = u32::try_from(staged.slot).ok();
-            }
-        }
-        for (index, record) in &staged.cleared_records {
-            if let Some(building) = place.buildings.get_mut(*index) {
-                building.paused_owners.clone_from(record);
-            }
-        }
+        staged.forgotten_owner.restore(place, staged.slot);
         staged.lapsed_work.restore(place, staged.slot);
         let Some(pop) = place.pops.get_mut(staged.slot) else {
             return;

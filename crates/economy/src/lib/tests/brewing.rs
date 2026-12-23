@@ -353,6 +353,7 @@ fn a_full_holdings_reports_its_missing_brewing_companion() {
         id: "fort".into(),
         kind: "ringfort".into(),
         size: 1,
+        latitude_e4: 530_000,
         land: LandCounts {
             land_cells: BTreeMap::from([("pasture".into(), 20)]),
             fertility_pm: BTreeMap::from([("pasture".into(), 20_000)]),
@@ -426,6 +427,7 @@ fn a_full_holdings_reports_its_missing_mead_companion() {
         id: "fort".into(),
         kind: "ringfort".into(),
         size: 1,
+        latitude_e4: 530_000,
         land: LandCounts {
             land_cells: BTreeMap::from([("pasture".into(), 20)]),
             fertility_pm: BTreeMap::from([("pasture".into(), 20_000)]),

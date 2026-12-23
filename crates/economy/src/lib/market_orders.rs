@@ -327,6 +327,7 @@ pub(super) fn daily_market_orders_with_pop_orders(
         &place.prices_milli,
         taste,
         locks,
+        None,
     )?;
     (orders.status_rows, orders.status_room, orders.status_unmet) =
         status::funded_status_rows(rules, place, locks.unwrap_or(&empty_locks), &funded)?;

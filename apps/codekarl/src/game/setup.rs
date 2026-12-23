@@ -9113,6 +9113,7 @@ mod switch_replay_tests {
                 id: "fort".to_owned(),
                 kind: "ringfort".to_owned(),
                 size: 1,
+                latitude_e4: 530_000,
                 land: land(),
             }],
             1,

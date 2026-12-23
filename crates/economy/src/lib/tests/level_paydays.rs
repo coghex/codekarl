@@ -290,6 +290,7 @@ fn a_started_building_keeps_a_record_for_each_level_in_order_and_all_are_mature(
             id: "fort".to_owned(),
             kind: "ringfort".to_owned(),
             size: 1,
+            latitude_e4: 530_000,
             land,
         }],
         9,

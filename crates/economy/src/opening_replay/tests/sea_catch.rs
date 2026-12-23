@@ -150,6 +150,7 @@ fn replay_checks_waters_once_and_stage_a_refusal_is_atomic() {
         id: "sea-fixture".into(),
         kind: "ringfort".into(),
         size: 1,
+        latitude_e4: 530_000,
         land: LandCounts {
             sea: 1,
             ..LandCounts::default()

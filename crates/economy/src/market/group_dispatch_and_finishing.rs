@@ -47,6 +47,17 @@ pub(super) fn run_group_market(
             cultures,
             present: &input.presence[lp],
         });
+        // The opening's single market is before the first noon, so nobody supplies a building there.
+        let parts = if opening {
+            None
+        } else {
+            Some(super::own_supply::supply_own_buildings(
+                rules,
+                &mut input.places[lp],
+                &input.opening_prices[lp],
+                &input.locks[lp],
+            )?)
+        };
         let day = PlaceDay::new_with_locks(
             rules,
             &input.places[lp],
@@ -54,6 +65,7 @@ pub(super) fn run_group_market(
             std::mem::take(&mut input.visits[lp]),
             taste.as_ref(),
             input.locks[lp].clone(),
+            parts,
         )?;
         day.record_status_read(rules, &mut input.places[lp]);
         days.push(day);

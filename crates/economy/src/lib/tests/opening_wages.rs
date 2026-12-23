@@ -37,6 +37,7 @@ fn opening_wage_is_per_weighted_share() {
         id: "fort".into(),
         kind: "ringfort".into(),
         size: 1,
+        latitude_e4: 530_000,
         land: LandCounts {
             land_cells: BTreeMap::from([("pasture".into(), 8)]),
             fertility_pm: BTreeMap::from([("pasture".into(), 8000)]),
@@ -68,6 +69,7 @@ fn opening_offers_do_not_depend_on_starting_stock() {
         id: "fort".into(),
         kind: "ringfort".into(),
         size: 1,
+        latitude_e4: 530_000,
         land: LandCounts {
             land_cells: BTreeMap::from([("pasture".into(), 8)]),
             fertility_pm: BTreeMap::from([("pasture".into(), 8000)]),
@@ -99,6 +101,7 @@ fn a_wrong_length_wage_history_is_a_named_refusal_and_rolls_back() {
         id: "fort".to_owned(),
         kind: "ringfort".to_owned(),
         size: 1,
+        latitude_e4: 530_000,
         land: LandCounts {
             land_cells: BTreeMap::from([("pasture".to_owned(), 8)]),
             fertility_pm: BTreeMap::from([("pasture".to_owned(), 8000)]),
@@ -140,6 +143,7 @@ fn paid_head_history_arrays_must_match_the_calendar_ring_length() {
         id: "fort".to_owned(),
         kind: "ringfort".to_owned(),
         size: 1,
+        latitude_e4: 530_000,
         land: LandCounts {
             land_cells: BTreeMap::from([("pasture".to_owned(), 8)]),
             fertility_pm: BTreeMap::from([("pasture".to_owned(), 8000)]),
@@ -199,6 +203,7 @@ fn an_offer_that_exceeds_u64_is_a_named_refusal_and_rolls_back() {
         id: "fort".to_owned(),
         kind: "ringfort".to_owned(),
         size: 1,
+        latitude_e4: 530_000,
         land: LandCounts {
             land_cells: BTreeMap::from([("pasture".to_owned(), 8)]),
             fertility_pm: BTreeMap::from([("pasture".to_owned(), 8000)]),

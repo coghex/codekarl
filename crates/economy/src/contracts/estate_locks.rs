@@ -360,6 +360,7 @@ impl EstateHold {
     /// Draw locked goods directly in estate order: personal stores, building locks, then private accounts.
     /// Storehouse ownership locks debit the communal account, never another pop's private account.
     /// The hold and place are unchanged on invalid dimensions, missing assets or arithmetic failure.
+    /// The comfort set-aside is the caller's: a committed payment of personal fuel must lower it.
     pub fn draw_good(
         &mut self,
         place: &mut crate::PlaceState,

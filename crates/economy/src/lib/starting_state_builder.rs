@@ -1,18 +1,19 @@
 //! Assembly of the starting economy and its authored placements.
 
 use super::{
-    BTreeMap, BuildingForm, BuildingState, CounterBuckets, DataError, EconomyState, Employment,
-    PlaceState, PlaceTrade, PlaceWaters, RecipeState, Rules, ScenarioEconomy, StartDemand,
-    StartFuelClimate, StartLocation, WAGE_HISTORY_MONTHS, allocate_pop_id,
-    assign_building_levels_with_budget, assign_opening_owners, building_condition,
+    BTreeMap, BuildingAssignment, BuildingForm, BuildingState, CounterBuckets, DataError,
+    EconomyState, Employment, Ground, KeptLevels, Opening, PlaceState, PlaceTrade, PlaceWaters,
+    Placing, RecipeState, Rules, ScenarioEconomy, StartDemand, StartFuelClimate, StartLocation,
+    WAGE_HISTORY_MONTHS, allocate_pop_id, assign_opening_owners, building_condition,
     building_footprint, camp_building, contracts, craft_workshop, culture_goods, derive_level_sums,
     empty_storehouse_accounts, fill_starting_employment, food_energy, good_market, herd_draw,
-    horse_keep_chance, labourer_household_heads, land_claims, largest_remainder, make_pop,
-    max_buildable_m2, mean_fertility, merge_into_cohort, missing_data, opening_fleece_for_payday,
-    opening_herds, opening_output_for_records, opening_recipe_culture, opening_storage,
-    owned_horse_grazing, place_camp, place_opening_shearing, report_unstaffed_shearers,
-    resolve_owner_shares_for, security, seed_unpaid_work, starting_vacancies, storehouse_kinds,
-    storehouse_physical_stock, supply, trade_food_for_opening_shearing, wright_workshop,
+    horse_keep_chance, keeps_sheep, kept_levels, labourer_household_heads, land_claims,
+    largest_remainder, make_pop, max_buildable_m2, mean_fertility, merge_into_cohort, missing_data,
+    opening_fleece_for_payday, opening_herds, opening_output_for_records, opening_recipe_culture,
+    opening_storage, owned_horse_grazing, place_camp, place_opening_shearing,
+    report_unstaffed_shearers, resolve_owner_shares_for, security, seed_unpaid_work,
+    starting_vacancies, storehouse_kinds, storehouse_physical_stock, supply,
+    trade_food_for_opening_shearing, wright_workshop,
 };
 
 #[expect(
@@ -271,6 +272,7 @@ pub(super) fn starting_state_with_payday(
         let mut buildings = Vec::new();
         let mut food_forecasts = Vec::<BTreeMap<String, u64>>::new();
         let mut remaining_sea = land.sea;
+        let quality_pm = mean_fertility(&location.land)?;
         let mut production = BTreeMap::<String, u64>::new();
         // The needs and orders are those of the pops counted now: a noble seat's nobles and its
         // labourer household are added only after every level is placed.
@@ -290,9 +292,15 @@ pub(super) fn starting_state_with_payday(
             0
         };
         let mut demand = if let Some(normal) = normal {
-            StartDemand::with_fuel_climate(rules, &pops, normal.year_days, annual_dh)?
+            StartDemand::with_fuel_climate(
+                rules,
+                &pops,
+                normal.year_days,
+                annual_dh,
+                location.latitude_e4,
+            )?
         } else {
-            StartDemand::new(rules, &pops)?
+            StartDemand::with_fuel_climate(rules, &pops, 365, 0, location.latitude_e4)?
         };
         // Authored lumber camps are placed first (CK-498): they claim their forest and are credited to the fuel need before any pick.
         let mut camp_buildings = Vec::new();
@@ -322,7 +330,7 @@ pub(super) fn starting_state_with_payday(
         }
         // Preserve accepted estate priority while deferring final placement until all picks finish.
         let (mut demesne, mut monastery, mut farm) = (None, None, None);
-        let mut pending_openings = Vec::new();
+        let (mut openings, mut slots) = (Vec::new(), Vec::new());
         for (kind, wanted, slot) in [
             (
                 "demesne",
@@ -406,46 +414,84 @@ pub(super) fn starting_state_with_payday(
                         >= u64::from(rules.herd_opening.keep_pm)
                 })
                 .map(str::to_owned)
-                .collect::<std::collections::BTreeSet<_>>();
+                .collect();
             let wanted_units = wanted_units
                 .ok_or_else(|| missing_data("projection".into(), "capacity overflow"))?;
-            let assignment = assign_building_levels_with_budget(
-                rules,
+            openings.push(Opening {
+                kind,
+                units: wanted_units,
                 building,
-                wanted_units,
-                &mut land,
-                &mut remaining_sea,
-                &mut demand,
-                mean_fertility(&location.land)?,
-                shares_budget.then_some(&mut land_budget),
-                recipe_culture.as_deref(),
-                (settled_year, settled_month),
+                culture: recipe_culture,
+                calendar: (settled_year, settled_month),
                 reserved_horse,
-                Some(&excluded_species),
-            )?;
-            let herds = opening_herds(
+                excluded_species,
+            });
+            slots.push(slot);
+        }
+        let mut ground = Ground {
+            land: &mut land,
+            sea: remaining_sea,
+            budget: shares_budget.then_some(&mut land_budget),
+        };
+        let herds_of = |opening: &Opening, assignment: &BuildingAssignment| {
+            opening_herds(
                 rules,
                 &assignment.method_levels,
-                building,
+                opening.building,
                 &assignment.herd_grazing_sums,
                 seed,
                 &location.id,
                 noble.map_or(0, |n| n.people),
-                if uses_herding_methods && kind == "demesne" {
-                    reserved_horse.is_some()
+                if uses_herding_methods && opening.kind == "demesne" {
+                    opening.reserved_horse.is_some()
                 } else {
                     data.horses_always.contains(&location.id)
                 },
+            )
+        };
+        let kept = if uses_herding_methods {
+            kept_levels(rules, &openings, &ground, &demand, quality_pm, herds_of)?
+        } else {
+            vec![KeptLevels::default(); openings.len()]
+        };
+        let mut placings = Vec::with_capacity(openings.len());
+        for (opening, kept) in openings.iter().zip(kept) {
+            let site = opening.site(rules, quality_pm);
+            let mut placing =
+                Placing::new(&site, opening.units, &mut ground, opening.reserved_horse)?;
+            placing.place_kept(&site, kept, &mut ground, &mut demand)?;
+            placings.push(placing);
+        }
+        let mut units_left = openings.iter().map(Opening::food_units).sum::<u64>();
+        let mut pending_openings = Vec::with_capacity(openings.len());
+        for ((slot, opening), mut placing) in slots.into_iter().zip(openings).zip(placings) {
+            let site = opening.site(rules, quality_pm);
+            demand.begin_building(rules, opening.units, units_left);
+            units_left -= opening.food_units();
+            let herding = opening
+                .building
+                .methods
+                .iter()
+                .filter_map(|method| method.herding.clone())
+                .collect();
+            placing.fill(
+                &site,
+                opening.units,
+                &mut ground,
+                &mut demand,
+                Some(&herding),
             )?;
+            let assignment = placing.finish(&site)?;
+            let herds = herds_of(&opening, &assignment)?;
             pending_openings.push((
-                kind,
-                wanted_units,
+                opening.kind,
+                opening.units,
                 slot,
                 assignment,
                 herds,
-                recipe_culture,
-                settled_year,
-                settled_month,
+                opening.culture,
+                opening.calendar.0,
+                opening.calendar.1,
             ));
         }
         // A trade must not affect the choices of any later building at this place.
@@ -465,11 +511,7 @@ pub(super) fn starting_state_with_payday(
                 .iter()
                 .find(|item| item.id == kind)
                 .expect("opening building definition");
-            let sheep = rules
-                .herd_species
-                .iter()
-                .position(|species| species.animal == "sheep")
-                .is_some_and(|index| herds[index] > 0);
+            let sheep = keeps_sheep(rules, &herds);
             if ["monastery", "nunnery"].contains(&kind) && assignment.used_units == wanted_units {
                 for (source, companion) in [
                     (

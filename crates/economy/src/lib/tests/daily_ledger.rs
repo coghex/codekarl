@@ -305,6 +305,7 @@ fn conservation_ledger_balances_goods_and_herds_after_monthly_systems() {
             id: "fort".to_owned(),
             kind: "ringfort".to_owned(),
             size: 1,
+            latitude_e4: 530_000,
             land: LandCounts {
                 land_cells: BTreeMap::from([("pasture".to_owned(), 4)]),
                 fertility_pm: BTreeMap::from([("pasture".to_owned(), 4000)]),

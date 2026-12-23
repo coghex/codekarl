@@ -321,22 +321,7 @@ pub(super) fn transfer_pop(
         .dependents
         .checked_sub(source_dependents_removed)
         .ok_or_else(|| missing_data("movement.source".to_owned(), "dependent removal underflow"))?;
-    let source_empty = source_pop.workers == 0 && source_pop.dependents == 0;
-    if source_empty {
-        for building in &mut places[source_place_index].buildings {
-            if building.heir.and_then(|slot| usize::try_from(slot).ok()) == Some(source_pop_index) {
-                building.heir = None;
-            }
-            if building
-                .opening_owner
-                .and_then(|slot| usize::try_from(slot).ok())
-                == Some(source_pop_index)
-            {
-                building.opening_owner = None;
-            }
-            crate::forget_recorded_owner(building, source_pop_index);
-        }
-    }
+    crate::ForgottenOwner::clear(&mut places[source_place_index], source_pop_index);
 
     transfer_movement_assets(
         rules,

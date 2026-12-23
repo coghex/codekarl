@@ -18,7 +18,7 @@ use ck_sim::{Canonical, CanonicalError, Date, Reader, days_in_month, encode_leng
 use rayon::prelude::*;
 use serde::Deserialize;
 
-use start_levels::{Candidate, StartDemand};
+use start_levels::{Candidate, LevelOutput, StartDemand};
 
 pub mod away;
 pub mod bigint;
@@ -568,11 +568,13 @@ use opening_employment::fill_starting_employment;
 pub use opening_employment::reconcile_named_staff;
 use opening_employment::select_provisional_release;
 
-use opening_level_selection::BuildingAssignment;
+#[cfg(test)]
+use opening_level_selection::Site;
 #[cfg(test)]
 use opening_level_selection::assign_building_levels;
-use opening_level_selection::assign_building_levels_with_budget;
 use opening_level_selection::level_candidates;
+use opening_level_selection::{BuildingAssignment, Ground, KeptLevels, Opening, Placing};
+use opening_level_selection::{keeps_sheep, kept_levels};
 
 use opening_population::culture_populations;
 use opening_population::labourer_household_heads;
@@ -599,7 +601,7 @@ use overflow_settlement::settle_overflow_credited;
 #[cfg(test)]
 use overflow_settlement::settle_overflow_tracked;
 
-use ownership_shares::forget_recorded_owner;
+use ownership_shares::ForgottenOwner;
 use ownership_shares::is_craft_workshop;
 pub use ownership_shares::is_farm_like;
 use ownership_shares::opening_recipe_culture;

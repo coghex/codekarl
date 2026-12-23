@@ -158,6 +158,7 @@ fn two_places_that_differ_only_in_their_sea_cells_give_the_same_orders_and_baske
         id: id.to_owned(),
         kind: "ringfort".to_owned(),
         size: 1,
+        latitude_e4: 530_000,
         land: LandCounts {
             land_cells: BTreeMap::from([("pasture".to_owned(), 2)]),
             fertility_pm: BTreeMap::from([("pasture".to_owned(), 2000)]),
@@ -387,6 +388,7 @@ fn fish_demand_opens_no_sea_level_at_a_place_with_no_sea_cell() {
             id: "inland".to_owned(),
             kind: "ringfort".to_owned(),
             size: 1,
+            latitude_e4: 530_000,
             land: LandCounts {
                 land_cells: BTreeMap::from([("pasture".to_owned(), 2)]),
                 fertility_pm: BTreeMap::from([("pasture".to_owned(), 2000)]),

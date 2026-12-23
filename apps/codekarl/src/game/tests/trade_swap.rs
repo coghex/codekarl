@@ -94,6 +94,7 @@ fn fort(rules: &Rules) -> EconomyState {
             id: "fort".to_owned(),
             kind: "ringfort".to_owned(),
             size: 1,
+            latitude_e4: 530_000,
             land: LandCounts {
                 land_cells: BTreeMap::from([("pasture".to_owned(), 40)]),
                 fertility_pm: BTreeMap::from([("pasture".to_owned(), 8_000)]),

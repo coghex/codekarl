@@ -1,9 +1,12 @@
 //! Opening level selection.
 
+use std::collections::BTreeSet;
+
 use super::{
-    BTreeMap, BuildingType, Candidate, DataError, LandCounts, LevelRecord, MATURE_PAYDAYS, Rules,
-    StartDemand, choose_terrain, derive_level_sums, land_claims, missing_data,
-    opening_output_for_records, opening_recipes, seasonal_accounts, starting_method_output, upkeep,
+    BTreeMap, BuildingType, Candidate, DataError, FOOD_NEED, LandCounts, LevelOutput, LevelRecord,
+    MATURE_PAYDAYS, Method, Rules, StartDemand, bigint, choose_terrain, derive_level_sums,
+    land_claims, missing_data, opening_output_for_records, opening_recipes, place_opening_shearing,
+    seasonal_accounts, starting_method_output, trade_food_for_opening_shearing, upkeep,
     water_access,
 };
 
@@ -19,6 +22,163 @@ pub(super) struct BuildingAssignment {
     /// Why the building's levels were cut, when they were: no method had room (`Some(true)`), or a method had room and none
     /// served food or an unmet need (`Some(false)`).
     pub(super) cut_for_room: Option<bool>,
+}
+
+/// The building whose levels are placed, and what its output is worked with.
+pub(super) struct Site<'a> {
+    pub(super) rules: &'a Rules,
+    pub(super) building: &'a BuildingType,
+    pub(super) quality_pm: u16,
+    pub(super) culture: Option<&'a str>,
+    pub(super) calendar: (u16, u8),
+}
+
+/// The land and sea a place's buildings share.
+pub(super) struct Ground<'a> {
+    pub(super) land: &'a mut LandCounts,
+    pub(super) sea: u32,
+    pub(super) budget: Option<&'a mut land_claims::LandBudget>,
+}
+
+/// A copy of a place's land budget, for a trial.
+fn budget_copy(ground: &Ground) -> Option<land_claims::LandBudget> {
+    ground
+        .budget
+        .as_deref()
+        .map(|budget| land_claims::LandBudget {
+            terrains: budget.terrains.clone(),
+        })
+}
+
+/// A herding level to place again as it stands: its method, its ground and the processors placed with it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct HerdLevel {
+    pub(super) method: usize,
+    pub(super) ground: Option<String>,
+    pub(super) companions: Vec<usize>,
+}
+
+/// A building's levels while they are being placed.
+#[derive(Clone)]
+pub(super) struct Placing {
+    assigned: Vec<u32>,
+    level_records: Vec<LevelRecord>,
+    used_land: u32,
+    used_sea: u32,
+    used_units: u32,
+    output: BTreeMap<String, u64>,
+    cut_for_room: Option<bool>,
+}
+
+/// A mature level of `method` as the opening records it.
+fn opening_level(
+    number: usize,
+    method: usize,
+    ground: Option<String>,
+    unpaid_work: BTreeMap<String, bigint::Big>,
+) -> Result<LevelRecord, DataError> {
+    Ok(LevelRecord {
+        ore_claim: None,
+        ore_factor_pm: 1000,
+        paused: false,
+        number: u32::try_from(number)
+            .map_err(|_| missing_data("projection".into(), "level count overflow"))?,
+        method: u32::try_from(method)
+            .map_err(|_| missing_data("projection".into(), "method count overflow"))?,
+        ground,
+        paydays: MATURE_PAYDAYS,
+        unpaid_work,
+        upkeep_year: BTreeMap::new(),
+        unpaid_month: BTreeMap::new(),
+        shear_month: upkeep::ShearMonth::default(),
+        last_switch: None,
+        byproduct_carries: BTreeMap::new(),
+        paydays_at_pause: None,
+        paused_month: None,
+    })
+}
+
+/// What one level of `method` makes directly on `terrain` in a year.
+fn direct_output(
+    rules: &Rules,
+    building: &BuildingType,
+    method: &Method,
+    terrain: Option<&str>,
+    quality_pm: u16,
+) -> Result<LevelOutput, DataError> {
+    let mut output = Vec::with_capacity(method.annual_output.len());
+    for (good_id, base_output) in &method.annual_output {
+        let good_index = rules
+            .goods
+            .iter()
+            .position(|good| &good.id == good_id)
+            .ok_or_else(|| {
+                missing_data(
+                    format!("goods.{good_id}"),
+                    "method output references unknown good",
+                )
+            })?;
+        let units = starting_method_output(
+            rules,
+            building,
+            method,
+            good_id,
+            *base_output,
+            terrain,
+            quality_pm,
+        )?;
+        output.push((good_index, units));
+    }
+    Ok(output)
+}
+
+/// Add to `output` and `removed` what a herding level and its processors change in the building's
+/// yearly herd products, worked from the levels already recorded.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "A herd level's products depend on the building's records and calendar"
+)]
+fn add_herd_products(
+    rules: &Rules,
+    building: &BuildingType,
+    records: &[LevelRecord],
+    culture: &str,
+    calendar: (u16, u8),
+    level: &HerdLevel,
+    output: &mut LevelOutput,
+    removed: &mut LevelOutput,
+) -> Result<(), DataError> {
+    let before =
+        opening_recipes::project(rules, building, records, culture, calendar.0, calendar.1)?;
+    let mut after = records.to_vec();
+    after.push(opening_level(
+        after.len(),
+        level.method,
+        level.ground.clone(),
+        BTreeMap::new(),
+    )?);
+    for processor in &level.companions {
+        after.push(opening_level(
+            after.len(),
+            *processor,
+            None,
+            BTreeMap::new(),
+        )?);
+    }
+    let after = opening_recipes::project(rules, building, &after, culture, calendar.0, calendar.1)?;
+    for (good, (old, new)) in before.into_iter().zip(after).enumerate() {
+        let (change, amount) = if new >= old {
+            (&mut *output, new - old)
+        } else {
+            (&mut *removed, old - new)
+        };
+        let amount = u128::try_from(amount.to_integer())
+            .map_err(|_| missing_data("projection".into(), "output overflow"))?;
+        if amount != 0 {
+            change.push((good, amount));
+        }
+    }
+    Ok(())
 }
 
 /// The methods of `building` that have room for one more level, each with what that level makes.
@@ -39,7 +199,7 @@ pub(super) fn level_candidates(
     records: &[LevelRecord],
     culture: Option<&str>,
     calendar: (u16, u8),
-    excluded_species: Option<&std::collections::BTreeSet<String>>,
+    excluded_species: Option<&BTreeSet<String>>,
 ) -> Result<Vec<Candidate>, DataError> {
     let mut candidates = Vec::new();
     for (index, method) in building.methods.iter().enumerate() {
@@ -124,55 +284,10 @@ pub(super) fn level_candidates(
         if method.herding.is_some() && terrain.is_none() {
             continue;
         }
-        let mut output = Vec::with_capacity(method.annual_output.len());
-        for (good_id, base_output) in &method.annual_output {
-            let good_index = rules
-                .goods
-                .iter()
-                .position(|good| &good.id == good_id)
-                .ok_or_else(|| {
-                    missing_data(
-                        format!("goods.{good_id}"),
-                        "method output references unknown good",
-                    )
-                })?;
-            let units = starting_method_output(
-                rules,
-                building,
-                method,
-                good_id,
-                *base_output,
-                terrain.as_deref(),
-                quality_pm,
-            )?;
-            output.push((good_index, units));
-        }
+        let mut output = direct_output(rules, building, method, terrain.as_deref(), quality_pm)?;
         let mut removed = Vec::new();
         let mut accompanies = Vec::new();
         if let (Some(species), Some(culture)) = (&method.herding, culture) {
-            let before = opening_recipes::project(
-                rules, building, records, culture, calendar.0, calendar.1,
-            )?;
-            let mut after_records = records.to_vec();
-            after_records.push(LevelRecord {
-                ore_claim: None,
-                ore_factor_pm: 1000,
-                paused: false,
-                number: u32::try_from(after_records.len())
-                    .map_err(|_| missing_data("projection".into(), "level overflow"))?,
-                method: u32::try_from(index)
-                    .map_err(|_| missing_data("projection".into(), "method overflow"))?,
-                ground: terrain.clone(),
-                paydays: MATURE_PAYDAYS,
-                unpaid_work: BTreeMap::new(),
-                upkeep_year: BTreeMap::new(),
-                unpaid_month: BTreeMap::new(),
-                shear_month: upkeep::ShearMonth::default(),
-                last_switch: None,
-                byproduct_carries: BTreeMap::new(),
-                paydays_at_pause: None,
-                paused_month: None,
-            });
             let mut room = units_left - method.size_units;
             for (id, needed) in [
                 ("butchering", rules.peoples.eats(culture, species)),
@@ -190,50 +305,23 @@ pub(super) fn level_candidates(
                 {
                     room -= building.methods[processor].size_units;
                     accompanies.push(processor);
-                    after_records.push(LevelRecord {
-                        ore_claim: None,
-                        ore_factor_pm: 1000,
-                        paused: false,
-                        number: u32::try_from(after_records.len())
-                            .map_err(|_| missing_data("projection".into(), "level overflow"))?,
-                        method: u32::try_from(processor)
-                            .map_err(|_| missing_data("projection".into(), "method overflow"))?,
-                        ground: None,
-                        paydays: MATURE_PAYDAYS,
-                        unpaid_work: BTreeMap::new(),
-                        upkeep_year: BTreeMap::new(),
-                        unpaid_month: BTreeMap::new(),
-                        shear_month: upkeep::ShearMonth::default(),
-                        last_switch: None,
-                        byproduct_carries: BTreeMap::new(),
-                        paydays_at_pause: None,
-                        paused_month: None,
-                    });
                 }
             }
-            let after = opening_recipes::project(
+            let level = HerdLevel {
+                method: index,
+                ground: terrain.clone(),
+                companions: accompanies.clone(),
+            };
+            add_herd_products(
                 rules,
                 building,
-                &after_records,
+                records,
                 culture,
-                calendar.0,
-                calendar.1,
+                calendar,
+                &level,
+                &mut output,
+                &mut removed,
             )?;
-            for (good, (old, new)) in before.into_iter().zip(after).enumerate() {
-                if new >= old {
-                    let amount = u128::try_from((new - old).to_integer())
-                        .map_err(|_| missing_data("projection".into(), "output overflow"))?;
-                    if amount != 0 {
-                        output.push((good, amount));
-                    }
-                } else {
-                    let amount = u128::try_from((old - new).to_integer())
-                        .map_err(|_| missing_data("projection".into(), "output overflow"))?;
-                    if amount != 0 {
-                        removed.push((good, amount));
-                    }
-                }
-            }
         }
         if ["monastery", "nunnery"].contains(&building.id.as_str()) {
             let companion = match method.id.as_str() {
@@ -243,25 +331,12 @@ pub(super) fn level_candidates(
             };
             if let Some(companion) = companion {
                 let mut after = records.to_vec();
-                after.push(LevelRecord {
-                    ore_claim: None,
-                    ore_factor_pm: 1000,
-                    paused: false,
-                    number: u32::try_from(after.len())
-                        .map_err(|_| missing_data("projection.drinks".into(), "level overflow"))?,
-                    method: u32::try_from(index)
-                        .map_err(|_| missing_data("projection.drinks".into(), "method overflow"))?,
-                    ground: terrain.clone(),
-                    paydays: MATURE_PAYDAYS,
-                    unpaid_work: BTreeMap::new(),
-                    upkeep_year: BTreeMap::new(),
-                    unpaid_month: BTreeMap::new(),
-                    shear_month: upkeep::ShearMonth::default(),
-                    last_switch: None,
-                    byproduct_carries: BTreeMap::new(),
-                    paydays_at_pause: None,
-                    paused_month: None,
-                });
+                after.push(opening_level(
+                    after.len(),
+                    index,
+                    terrain.clone(),
+                    BTreeMap::new(),
+                )?);
                 if let Some(companion_index) = building
                     .methods
                     .iter()
@@ -271,27 +346,12 @@ pub(super) fn level_candidates(
                         <= units_left - method.size_units
                 {
                     accompanies.push(companion_index);
-                    after.push(LevelRecord {
-                        ore_claim: None,
-                        ore_factor_pm: 1000,
-                        paused: false,
-                        number: u32::try_from(after.len()).map_err(|_| {
-                            missing_data("projection.drinks".into(), "level overflow")
-                        })?,
-                        method: u32::try_from(companion_index).map_err(|_| {
-                            missing_data("projection.drinks".into(), "method overflow")
-                        })?,
-                        ground: None,
-                        paydays: MATURE_PAYDAYS,
-                        unpaid_work: BTreeMap::new(),
-                        upkeep_year: BTreeMap::new(),
-                        unpaid_month: BTreeMap::new(),
-                        shear_month: upkeep::ShearMonth::default(),
-                        last_switch: None,
-                        byproduct_carries: BTreeMap::new(),
-                        paydays_at_pause: None,
-                        paused_month: None,
-                    });
+                    after.push(opening_level(
+                        after.len(),
+                        companion_index,
+                        None,
+                        BTreeMap::new(),
+                    )?);
                 }
                 // Neither drink source changes a herd, so its recipe projection cancels in the delta.
                 let before_supply = opening_output_for_records(
@@ -340,49 +400,169 @@ pub(super) fn assign_building_levels(
     let capacity_units = wanted
         .checked_mul(5)
         .ok_or_else(|| missing_data("projection".into(), "capacity overflow"))?;
-    assign_building_levels_with_budget(
+    let site = Site {
         rules,
         building,
-        capacity_units,
-        land,
-        remaining_sea,
-        demand,
         quality_pm,
-        None,
-        None,
-        (1, 1),
-        None,
-        None,
-    )
+        culture: None,
+        calendar: (1, 1),
+    };
+    let mut ground = Ground {
+        land,
+        sea: *remaining_sea,
+        budget: None,
+    };
+    let mut placing = Placing::new(&site, capacity_units, &mut ground, None)?;
+    placing.fill(&site, capacity_units, &mut ground, demand, None)?;
+    placing.finish(&site)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "The opening allocator preserves its shared budgets and placement order"
-)]
-pub(super) fn assign_building_levels_with_budget(
+/// A building of a place before its levels are placed.
+pub(super) struct Opening<'a> {
+    pub(super) kind: &'a str,
+    pub(super) units: u32,
+    pub(super) building: &'a BuildingType,
+    pub(super) culture: Option<String>,
+    /// The year and month its yearly output is worked to.
+    pub(super) calendar: (u16, u8),
+    pub(super) reserved_horse: Option<usize>,
+    /// The species this building does not keep.
+    pub(super) excluded_species: BTreeSet<String>,
+}
+
+impl Opening<'_> {
+    pub(super) fn site<'a>(&'a self, rules: &'a Rules, quality_pm: u16) -> Site<'a> {
+        Site {
+            rules,
+            building: self.building,
+            quality_pm,
+            culture: self.culture.as_deref(),
+            calendar: self.calendar,
+        }
+    }
+
+    /// The building's units, when it has a method that serves food.
+    pub(super) fn food_units(&self) -> u64 {
+        if self
+            .building
+            .methods
+            .iter()
+            .any(|method| method.serves == FOOD_NEED)
+        {
+            self.units.into()
+        } else {
+            0
+        }
+    }
+}
+
+/// The levels of a building that are fixed before the division of its other units.
+#[derive(Clone, Debug, Default)]
+pub(super) struct KeptLevels {
+    /// Its herding levels, in the order they were placed.
+    pub(super) herds: Vec<HerdLevel>,
+    /// Whether it has a shearing level.
+    pub(super) shearing: bool,
+}
+
+/// Whether `herds`, in the order of the rules' species, hold any sheep.
+pub(super) fn keeps_sheep(rules: &Rules, herds: &[u64]) -> bool {
+    rules
+        .herd_species
+        .iter()
+        .position(|species| species.animal == "sheep")
+        .is_some_and(|index| herds[index] > 0)
+}
+
+/// The herding and shearing levels of each opening of a place, as the rule that shares every need's
+/// levels evenly gives them. The whole place is placed by it on copies of its land and counts, and
+/// nothing else of that placing is kept (CK-660). `herds` gives the heads a placed building opens with.
+pub(super) fn kept_levels(
     rules: &Rules,
-    building: &BuildingType,
-    unit_capacity: u32,
-    land: &mut LandCounts,
-    remaining_sea: &mut u32,
-    demand: &mut StartDemand,
+    openings: &[Opening],
+    ground: &Ground,
+    demand: &StartDemand,
     quality_pm: u16,
-    mut budget: Option<&mut land_claims::LandBudget>,
-    culture: Option<&str>,
-    calendar: (u16, u8),
-    reserved_horse: Option<usize>,
-    excluded_species: Option<&std::collections::BTreeSet<String>>,
-) -> Result<BuildingAssignment, DataError> {
-    let mut assigned = vec![0_u32; building.methods.len()];
-    let mut level_records = Vec::<LevelRecord>::new();
-    let mut used_land = 0_u32;
-    let mut used_sea = 0_u32;
-    let mut output = BTreeMap::<String, u64>::new();
-    let mut cut_for_room = None;
-    let mut used_units = 0_u32;
-    if let Some(index) = reserved_horse {
+    herds: impl Fn(&Opening, &BuildingAssignment) -> Result<Vec<u64>, DataError>,
+) -> Result<Vec<KeptLevels>, DataError> {
+    let mut land = ground.land.clone();
+    let mut budget = budget_copy(ground);
+    let mut ground = Ground {
+        land: &mut land,
+        sea: ground.sea,
+        budget: budget.as_mut(),
+    };
+    let mut demand = demand.shared_evenly(rules);
+    let mut placed = Vec::with_capacity(openings.len());
+    for opening in openings {
+        let site = opening.site(rules, quality_pm);
+        let mut placing = Placing::new(&site, opening.units, &mut ground, opening.reserved_horse)?;
+        placing.fill(
+            &site,
+            opening.units,
+            &mut ground,
+            &mut demand,
+            Some(&opening.excluded_species),
+        )?;
+        let reserved = usize::from(opening.reserved_horse.is_some());
+        let kept = placing.herd_levels(opening.building, reserved);
+        placed.push((opening, kept, placing.finish(&site)?));
+    }
+    // The shearers come after every building's other levels, as they do in the real placing.
+    placed
+        .into_iter()
+        .map(|(opening, kept, mut assignment)| {
+            let building = opening.building;
+            if keeps_sheep(rules, &herds(opening, &assignment)?) {
+                if assignment.used_units == opening.units {
+                    trade_food_for_opening_shearing(
+                        rules,
+                        building,
+                        &mut assignment,
+                        ground.land,
+                        ground.budget.as_deref_mut(),
+                        quality_pm,
+                    )?;
+                }
+                place_opening_shearing(rules, building, &mut assignment, opening.units, true)?;
+            }
+            Ok(KeptLevels {
+                herds: kept,
+                shearing: shearing_method(building)
+                    .is_some_and(|index| assignment.method_levels[index] > 0),
+            })
+        })
+        .collect()
+}
+
+fn shearing_method(building: &BuildingType) -> Option<usize> {
+    building
+        .methods
+        .iter()
+        .position(|method| method.id == "shearing")
+}
+
+impl Placing {
+    /// Begin a building of `unit_capacity`, with the horse level it reserves before every other level.
+    pub(super) fn new(
+        site: &Site,
+        unit_capacity: u32,
+        ground: &mut Ground,
+        reserved_horse: Option<usize>,
+    ) -> Result<Self, DataError> {
+        let building = site.building;
+        let mut placing = Self {
+            assigned: vec![0; building.methods.len()],
+            level_records: Vec::new(),
+            used_land: 0,
+            used_sea: 0,
+            used_units: 0,
+            output: BTreeMap::new(),
+            cut_for_room: None,
+        };
+        let Some(index) = reserved_horse else {
+            return Ok(placing);
+        };
         let method = &building.methods[index];
         if method.size_units > unit_capacity {
             return Err(missing_data(
@@ -391,148 +571,322 @@ pub(super) fn assign_building_levels_with_budget(
             ));
         }
         let cost = u64::from(method.herding_land_size.unwrap_or(0)) * 1000;
-        budget
+        ground
+            .budget
             .as_deref_mut()
             .ok_or_else(|| missing_data("projection.horses".into(), "missing land budget"))?
             .claim_herd("pasture", cost)?;
-        let fertility = land
+        let fertility = ground
+            .land
             .fertility_pm
             .get_mut("pasture")
             .ok_or_else(|| missing_data("projection.horses".into(), "missing pasture"))?;
         *fertility = fertility
             .checked_sub(cost)
             .ok_or_else(|| missing_data("projection.horses".into(), "pasture exhausted"))?;
-        used_units = method.size_units;
-        assigned[index] = 1;
-        used_land = u32::try_from(cost / 1000).unwrap_or(u32::MAX);
-        level_records.push(LevelRecord {
-            ore_claim: None,
-            ore_factor_pm: 1000,
-            paused: false,
-            number: 0,
-            method: u32::try_from(index)
-                .map_err(|_| missing_data("projection".into(), "method overflow"))?,
-            ground: Some("pasture".into()),
-            paydays: MATURE_PAYDAYS,
-            unpaid_work: BTreeMap::new(),
-            upkeep_year: BTreeMap::new(),
-            unpaid_month: BTreeMap::new(),
-            shear_month: upkeep::ShearMonth::default(),
-            last_switch: None,
-            byproduct_carries: BTreeMap::new(),
-            paydays_at_pause: None,
-            paused_month: None,
-        });
+        placing.used_units = method.size_units;
+        placing.assigned[index] = 1;
+        placing.used_land = u32::try_from(cost / 1000).unwrap_or(u32::MAX);
+        placing.level_records.push(opening_level(
+            0,
+            index,
+            Some("pasture".into()),
+            BTreeMap::new(),
+        )?);
+        Ok(placing)
     }
-    while used_units < unit_capacity {
-        let candidates = level_candidates(
-            rules,
-            building,
-            land,
-            *remaining_sea,
-            quality_pm,
-            &assigned,
-            budget.as_deref(),
-            unit_capacity - used_units,
-            &level_records,
-            culture,
-            calendar,
-            excluded_species,
-        )?;
-        let shares = if budget.is_some() {
-            assigned
-                .iter()
-                .zip(&building.methods)
-                .map(|(count, method)| count.saturating_mul(method.size_units))
-                .collect::<Vec<_>>()
-        } else {
-            assigned.clone()
-        };
-        let mut chosen = demand.choose(rules, building, &candidates, &shares);
-        let mut raised = None;
-        if chosen.is_none() {
-            raised = Some(demand.raise());
-            chosen = demand.choose(rules, building, &candidates, &shares);
-            if chosen.is_none() {
-                chosen = StartDemand::fallback(rules, building, &candidates);
+
+    /// The herding levels chosen so far, without the first `reserved` levels: each with its ground
+    /// and the processors placed with it, which are recorded right after it.
+    pub(super) fn herd_levels(&self, building: &BuildingType, reserved: usize) -> Vec<HerdLevel> {
+        let mut levels = Vec::<HerdLevel>::new();
+        for record in self.level_records.iter().skip(reserved) {
+            let method = record.method as usize;
+            if building.methods[method].herding.is_some() {
+                levels.push(HerdLevel {
+                    method,
+                    ground: record.ground.clone(),
+                    companions: Vec::new(),
+                });
+            } else if ["butchering", "milking"].contains(&building.methods[method].id.as_str())
+                && let Some(level) = levels.last_mut()
+            {
+                level.companions.push(method);
             }
         }
-        let Some(position) = chosen else {
-            if let Some(before) = raised {
-                demand.undo(before);
+        levels
+    }
+
+    /// Place the kept levels as they stand, before any other level. They are not judged again, and what
+    /// the herds make is counted whole.
+    pub(super) fn place_kept(
+        &mut self,
+        site: &Site,
+        kept: KeptLevels,
+        ground: &mut Ground,
+        demand: &mut StartDemand,
+    ) -> Result<(), DataError> {
+        for level in kept.herds {
+            let mut output = direct_output(
+                site.rules,
+                site.building,
+                &site.building.methods[level.method],
+                level.ground.as_deref(),
+                site.quality_pm,
+            )?;
+            let mut removed = Vec::new();
+            if let Some(culture) = site.culture {
+                add_herd_products(
+                    site.rules,
+                    site.building,
+                    &self.level_records,
+                    culture,
+                    site.calendar,
+                    &level,
+                    &mut output,
+                    &mut removed,
+                )?;
             }
-            cut_for_room = Some(candidates.is_empty());
-            break;
+            demand.withdraw(site.rules, &removed);
+            demand.provide(site.rules, &output);
+            self.place(
+                site,
+                Candidate {
+                    index: level.method,
+                    terrain: level.ground,
+                    output,
+                    removed,
+                    accompanies: level.companions,
+                },
+                ground,
+            )?;
+        }
+        if let Some(index) = shearing_method(site.building).filter(|_| kept.shearing) {
+            self.place(
+                site,
+                Candidate {
+                    index,
+                    terrain: None,
+                    output: Vec::new(),
+                    removed: Vec::new(),
+                    accompanies: Vec::new(),
+                },
+                ground,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Give each unit left of `unit_capacity` a method, one level at a time (economy design §3.4).
+    pub(super) fn fill(
+        &mut self,
+        site: &Site,
+        unit_capacity: u32,
+        ground: &mut Ground,
+        demand: &mut StartDemand,
+        excluded_species: Option<&BTreeSet<String>>,
+    ) -> Result<(), DataError> {
+        let (rules, building) = (site.rules, site.building);
+        while self.used_units < unit_capacity {
+            let (candidates, shares) =
+                self.candidates(site, unit_capacity, ground, excluded_species)?;
+            let mut chosen = demand.choose(rules, building, &candidates, &shares);
+            let mut raised = None;
+            if chosen.is_none() {
+                raised = Some(demand.raise(rules));
+                chosen = demand.choose(rules, building, &candidates, &shares);
+                if chosen.is_none() {
+                    chosen = StartDemand::fallback(rules, building, &candidates);
+                }
+            }
+            let Some(position) = chosen else {
+                if let Some(before) = raised {
+                    demand.undo(rules, before);
+                }
+                self.cut_for_room = Some(candidates.is_empty());
+                break;
+            };
+            let position = self.or_a_larger(
+                site,
+                unit_capacity,
+                ground,
+                demand,
+                excluded_species,
+                (&candidates, &shares),
+                position,
+            )?;
+            let candidate = candidates
+                .into_iter()
+                .nth(position)
+                .expect("the chosen candidate exists");
+            demand.provide_by_month(
+                rules,
+                &building.methods[candidate.index],
+                &candidate.output,
+                &candidate.removed,
+            );
+            self.place(site, candidate, ground)?;
+        }
+        Ok(())
+    }
+
+    /// What may be the next level of a building of `unit_capacity`, and the units (without a land budget
+    /// the levels) each of its methods holds.
+    fn candidates(
+        &self,
+        site: &Site,
+        unit_capacity: u32,
+        ground: &Ground,
+        excluded_species: Option<&BTreeSet<String>>,
+    ) -> Result<(Vec<Candidate>, Vec<u32>), DataError> {
+        let candidates = level_candidates(
+            site.rules,
+            site.building,
+            ground.land,
+            ground.sea,
+            site.quality_pm,
+            &self.assigned,
+            ground.budget.as_deref(),
+            unit_capacity - self.used_units,
+            &self.level_records,
+            site.culture,
+            site.calendar,
+            excluded_species,
+        )?;
+        let shares = if ground.budget.is_some() {
+            self.assigned
+                .iter()
+                .zip(&site.building.methods)
+                .map(|(count, method)| count.saturating_mul(method.size_units))
+                .collect()
+        } else {
+            self.assigned.clone()
         };
+        Ok((candidates, shares))
+    }
+
+    /// The `chosen` candidate, or a larger one that it would shut out of the building's last units (CK-660).
+    /// The larger one is taken if it adds at least as much food as the smaller levels that would fill its
+    /// units, picked one after the other on copies.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "A trial of the next picks needs all that a pick does"
+    )]
+    fn or_a_larger(
+        &self,
+        site: &Site,
+        unit_capacity: u32,
+        ground: &Ground,
+        demand: &StartDemand,
+        excluded_species: Option<&BTreeSet<String>>,
+        (candidates, shares): (&[Candidate], &[u32]),
+        chosen: usize,
+    ) -> Result<usize, DataError> {
+        let (rules, building) = (site.rules, site.building);
+        // A pick for fuel stands. A food pick beside a candidate that adds food was made for the food it adds.
+        if building.methods[candidates[chosen].index].serves != FOOD_NEED {
+            return Ok(chosen);
+        }
+        let units = |candidate: &Candidate| {
+            std::iter::once(&candidate.index)
+                .chain(&candidate.accompanies)
+                .map(|method| building.methods[*method].size_units)
+                .sum::<u32>()
+        };
+        let free = unit_capacity - self.used_units;
+        let smaller = units(&candidates[chosen]);
+        let shut_out = |candidate: &Candidate| {
+            let units = units(candidate);
+            units > smaller && units <= free && units > free - smaller
+        };
+        let Some(larger) = demand.best_food(rules, building, candidates, shares, shut_out) else {
+            return Ok(chosen);
+        };
+        let provide = |demand: &mut StartDemand, candidate: &Candidate| {
+            demand.provide_by_month(
+                rules,
+                &building.methods[candidate.index],
+                &candidate.output,
+                &candidate.removed,
+            );
+        };
+        let mut with_larger = demand.clone();
+        provide(&mut with_larger, &candidates[larger]);
+
+        let mut land = ground.land.clone();
+        let mut budget = budget_copy(ground);
+        let mut ground = Ground {
+            land: &mut land,
+            sea: ground.sea,
+            budget: budget.as_mut(),
+        };
+        let capacity = self.used_units + units(&candidates[larger]);
+        let mut trial = self.clone();
+        let mut with_smaller = demand.clone();
+        let mut next = Some(candidates[chosen].clone());
+        while let Some(candidate) = next {
+            provide(&mut with_smaller, &candidate);
+            trial.place(site, candidate, &mut ground)?;
+            let (mut options, shares) =
+                trial.candidates(site, capacity, &ground, excluded_species)?;
+            next = with_smaller
+                .best_food(rules, building, &options, &shares, |option| {
+                    option.index != candidates[larger].index
+                })
+                .map(|position| options.swap_remove(position));
+        }
+        let larger_adds_more =
+            demand.gain_to(rules, &with_larger) >= demand.gain_to(rules, &with_smaller);
+        Ok(if larger_adds_more { larger } else { chosen })
+    }
+
+    /// Record a chosen level and the levels placed with it, and claim their land.
+    fn place(
+        &mut self,
+        site: &Site,
+        candidate: Candidate,
+        ground: &mut Ground,
+    ) -> Result<(), DataError> {
+        let (rules, building) = (site.rules, site.building);
         let Candidate {
             index,
             terrain,
             output: level_output,
             removed,
             accompanies,
-        } = candidates
-            .into_iter()
-            .nth(position)
-            .expect("the chosen candidate exists");
+        } = candidate;
         let method = &building.methods[index];
-        used_units = used_units
+        self.used_units = self
+            .used_units
             .checked_add(method.size_units)
             .ok_or_else(|| missing_data("projection".into(), "capacity overflow"))?;
-        assigned[index] += 1;
-        level_records.push(LevelRecord {
-            ore_claim: None,
-            ore_factor_pm: 1000,
-            paused: false,
-            number: u32::try_from(level_records.len())
-                .map_err(|_| missing_data("projection".to_owned(), "level count overflow"))?,
-            method: u32::try_from(index)
-                .map_err(|_| missing_data("projection".to_owned(), "method count overflow"))?,
-            ground: terrain.clone(),
-            paydays: MATURE_PAYDAYS,
-            unpaid_work: seasonal_accounts(rules, building, method),
-            upkeep_year: BTreeMap::new(),
-            unpaid_month: BTreeMap::new(),
-            shear_month: upkeep::ShearMonth::default(),
-            last_switch: None,
-            byproduct_carries: BTreeMap::new(),
-            paydays_at_pause: None,
-            paused_month: None,
-        });
-        demand.withdraw(rules, &removed);
-        demand.provide(rules, &level_output);
+        self.assigned[index] += 1;
+        self.level_records.push(opening_level(
+            self.level_records.len(),
+            index,
+            terrain.clone(),
+            seasonal_accounts(rules, building, method),
+        )?);
         for (good, units) in removed {
             let amount = u64::try_from(units)
                 .map_err(|_| missing_data("projection".into(), "output overflow"))?;
-            let existing = output.entry(rules.goods[good].id.clone()).or_default();
+            let existing = self.output.entry(rules.goods[good].id.clone()).or_default();
             *existing = existing.saturating_sub(amount);
         }
         for processor in accompanies {
-            let processor_method = &building.methods[processor];
-            used_units = used_units
-                .checked_add(processor_method.size_units)
+            self.used_units = self
+                .used_units
+                .checked_add(building.methods[processor].size_units)
                 .ok_or_else(|| missing_data("projection".into(), "capacity overflow"))?;
-            assigned[processor] += 1;
-            level_records.push(LevelRecord {
-                ore_claim: None,
-                ore_factor_pm: 1000,
-                paused: false,
-                number: u32::try_from(level_records.len())
-                    .map_err(|_| missing_data("projection".into(), "level overflow"))?,
-                method: u32::try_from(processor)
-                    .map_err(|_| missing_data("projection".into(), "method overflow"))?,
-                ground: None,
-                paydays: MATURE_PAYDAYS,
-                unpaid_work: BTreeMap::new(),
-                upkeep_year: BTreeMap::new(),
-                unpaid_month: BTreeMap::new(),
-                shear_month: upkeep::ShearMonth::default(),
-                last_switch: None,
-                byproduct_carries: BTreeMap::new(),
-                paydays_at_pause: None,
-                paused_month: None,
-            });
+            self.assigned[processor] += 1;
+            self.level_records.push(opening_level(
+                self.level_records.len(),
+                processor,
+                None,
+                BTreeMap::new(),
+            )?);
         }
-        if let Some(budget) = budget.as_deref_mut() {
+        if let Some(budget) = ground.budget.as_deref_mut() {
             if method.herding.is_some() {
                 budget.claim_herd(
                     terrain.as_deref().expect("herding has terrain"),
@@ -551,10 +905,11 @@ pub(super) fn assign_building_levels_with_budget(
             }
         }
         if method.resource == "sea" {
-            used_sea = used_sea.saturating_add(1);
+            self.used_sea = self.used_sea.saturating_add(1);
         } else if method.resource == "usable_land" || method.herding.is_some() {
             let terrain = terrain.as_ref().expect("land method has terrain");
-            let fertility = land
+            let fertility = ground
+                .land
                 .fertility_pm
                 .get_mut(terrain)
                 .expect("selected terrain exists");
@@ -564,30 +919,38 @@ pub(super) fn assign_building_levels_with_budget(
                 u64::from(building.land_per_level) * 1000
             };
             *fertility -= cost;
-            used_land = used_land.saturating_add(u32::try_from(cost / 1000).unwrap_or(u32::MAX));
+            self.used_land = self
+                .used_land
+                .saturating_add(u32::try_from(cost / 1000).unwrap_or(u32::MAX));
         }
         for (good_index, units) in level_output {
             let produced = u64::try_from(units)
                 .map_err(|_| missing_data("projection".to_owned(), "annual output exceeds u64"))?;
-            let current = output
+            let current = self
+                .output
                 .entry(rules.goods[good_index].id.clone())
                 .or_default();
             *current = (*current).checked_add(produced).ok_or_else(|| {
                 missing_data("projection".to_owned(), "annual output sum overflow")
             })?;
         }
+        Ok(())
     }
-    let (method_suitability, herd_grazing_sums) =
-        derive_level_sums(rules, building, &level_records)?;
-    Ok(BuildingAssignment {
-        method_levels: assigned,
-        level_records,
-        method_suitability,
-        herd_grazing_sums,
-        used_land,
-        used_sea,
-        used_units,
-        output,
-        cut_for_room,
-    })
+
+    /// The placed building.
+    pub(super) fn finish(self, site: &Site) -> Result<BuildingAssignment, DataError> {
+        let (method_suitability, herd_grazing_sums) =
+            derive_level_sums(site.rules, site.building, &self.level_records)?;
+        Ok(BuildingAssignment {
+            method_levels: self.assigned,
+            level_records: self.level_records,
+            method_suitability,
+            herd_grazing_sums,
+            used_land: self.used_land,
+            used_sea: self.used_sea,
+            used_units: self.used_units,
+            output: self.output,
+            cut_for_room: self.cut_for_room,
+        })
+    }
 }

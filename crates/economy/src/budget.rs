@@ -364,6 +364,54 @@ fn surplus_value(
 type FoodTargets = Vec<Vec<u128>>;
 pub(crate) type FundedOrders = Vec<Vec<Want>>;
 
+/// What a building sets aside and wants to buy, before anyone's budget or its own room limits it, or nothing for one that does not
+/// stand.
+/// The building's `view` is left as the stock those wants were planned from.
+pub(crate) fn building_plan(
+    rules: &Rules,
+    place: &PlaceState,
+    view: &mut PlaceState,
+    index: usize,
+    prices: &[u64],
+) -> Result<Option<crate::supply::StockPlan>, DataError> {
+    let building = &place.buildings[index];
+    let definition = rules
+        .buildings
+        .iter()
+        .find(|item| item.id == building.kind)
+        .ok_or_else(|| missing_data("supply.orders".into(), "unknown building"))?;
+    if crate::building_condition::standing_units(definition, building)
+        .map_err(|problem| missing_data("supply.orders".into(), problem))?
+        == 0
+    {
+        return Ok(None);
+    }
+    if let Some(communal) = view.buildings[index]
+        .storehouse_accounts
+        .as_ref()
+        .map(|accounts| accounts.communal.clone())
+    {
+        view.buildings[index].stock = communal;
+    }
+    crate::supply::credit_repair_reserve(rules, &mut view.buildings[index], building)?;
+    let plan = if building
+        .condition
+        .repair_reserve
+        .contains_key(&crate::building_condition::RepairSource::Building)
+    {
+        crate::supply::plan_order_view_with_reserve(
+            rules,
+            &view.buildings[index],
+            building,
+            view.supply_year,
+            prices,
+        )?
+    } else {
+        crate::supply::cached_plan(rules, view, index, prices, "supply.orders")?
+    };
+    Ok(Some(plan))
+}
+
 fn add_building_inputs(
     rules: &Rules,
     place: &PlaceState,
@@ -392,39 +440,8 @@ fn add_building_inputs(
         .collect::<Result<Vec<_>, DataError>>()?;
     let mut view = supply.clone();
     for (index, building) in place.buildings.iter().enumerate() {
-        let definition = rules
-            .buildings
-            .iter()
-            .find(|item| item.id == building.kind)
-            .ok_or_else(|| missing_data("supply.orders".into(), "unknown building"))?;
-        if crate::building_condition::standing_units(definition, building)
-            .map_err(|problem| missing_data("supply.orders".into(), problem))?
-            == 0
-        {
+        let Some(plan) = building_plan(rules, place, &mut view, index, prices)? else {
             continue;
-        }
-        if let Some(communal) = view.buildings[index]
-            .storehouse_accounts
-            .as_ref()
-            .map(|accounts| accounts.communal.clone())
-        {
-            view.buildings[index].stock = communal;
-        }
-        crate::supply::credit_repair_reserve(rules, &mut view.buildings[index], building)?;
-        let plan = if building
-            .condition
-            .repair_reserve
-            .contains_key(&crate::building_condition::RepairSource::Building)
-        {
-            crate::supply::plan_order_view_with_reserve(
-                rules,
-                &view.buildings[index],
-                building,
-                view.supply_year,
-                prices,
-            )?
-        } else {
-            crate::supply::cached_plan(rules, &view, index, prices, "supply.orders")?
         };
         let (owners, _) = crate::owner_shares_readonly(place, index)?;
         let Some(payer) = crate::supply::choose_payer(&owners, &tier_three)? else {
@@ -509,7 +526,7 @@ pub(super) fn orders_with_views(
     taste: Option<&crate::TasteSnapshot<'_>>,
     locks: Option<&crate::contracts::PlaceEstateLocks>,
 ) -> Result<(FundedOrders, FoodTargets), DataError> {
-    let parts = orders_with_views_and_parts(rules, place, supply, prices, taste, locks)?;
+    let parts = orders_with_views_and_parts(rules, place, supply, prices, taste, locks, None)?;
     Ok((parts.funded, parts.food_by_pop))
 }
 
@@ -524,13 +541,16 @@ pub(super) fn orders_with_views_and_parts(
     prices: &[u64],
     taste: Option<&crate::TasteSnapshot<'_>>,
     locks: Option<&crate::contracts::PlaceEstateLocks>,
+    building_parts: Option<swap::BuildingParts>,
 ) -> Result<OrdersWithParts, DataError> {
     let live = live_species(rules);
     let empty = crate::contracts::PlaceEstateLocks::default();
     let locks = locks.unwrap_or(&empty);
     let herds = crate::herd_wants_with_status(rules, place, locks)?;
-    let building_parts =
-        swap::BuildingParts::new_with_status(rules, place, supply, prices, 0, locks)?;
+    let building_parts = match building_parts {
+        Some(parts) => parts,
+        None => swap::BuildingParts::new_with_status(rules, place, supply, prices, 0, locks)?,
+    };
     let mut parts = vec![vec![0_u128; rules.goods.len()]; place.pops.len()];
     for building in &building_parts.spare {
         for (pop, shares) in building.iter().enumerate() {

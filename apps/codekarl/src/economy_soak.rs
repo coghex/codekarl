@@ -2453,6 +2453,7 @@ mod tests {
                 id: "herd_fixture".to_owned(),
                 kind: "monastery".to_owned(),
                 size: 1,
+                latitude_e4: 530_000,
                 land: ck_economy::LandCounts {
                     land_cells: BTreeMap::from([("pasture".to_owned(), 100)]),
                     fertility_pm: BTreeMap::from([("pasture".to_owned(), 100_000)]),

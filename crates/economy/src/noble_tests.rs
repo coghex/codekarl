@@ -74,6 +74,7 @@ pub(super) fn start(
             id: "fort".to_owned(),
             kind: "ringfort".to_owned(),
             size: 1,
+            latitude_e4: 530_000,
             land,
         }],
         9,

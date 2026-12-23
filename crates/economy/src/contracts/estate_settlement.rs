@@ -77,17 +77,31 @@ impl SettlementHost for EstateAssets<'_> {
             return Err("invalid estate settlement parties");
         }
         let mut next = self.clone();
-        let (place, _) = next.world.location(payer).ok_or("estate payer missing")?;
+        let (place, slot) = next.world.location(payer).ok_or("estate payer missing")?;
         let before = next.hold.clone();
         let paid = match resource {
             Resource::Good(index) => {
-                let good = usize::try_from(index).map_err(|_| "invalid contract good")?;
+                let good = usize::try_from(index)
+                    .ok()
+                    .filter(|&good| good < next.world.rules.goods.len())
+                    .ok_or("invalid contract good")?;
                 let held =
                     crate::workshop_earnings::holdings(&next.world.state.places[place], good);
                 let (units, mut age) = next
                     .hold
                     .draw_good_with_age(&mut next.world.state.places[place], index, requested)
                     .ok_or("estate good draw failed")?;
+                // Personal fuel alone backs the comfort set-aside, and the fall of the personal lock is what was drawn from it.
+                let locked = |hold: &EstateHold| hold.personal.get(&index).copied().unwrap_or(0);
+                let personal = locked(&before)
+                    .checked_sub(locked(&next.hold))
+                    .ok_or("estate locks inconsistent")?;
+                crate::fuel::debit_comfort_first(
+                    next.world.rules,
+                    &mut next.world.state.places[place].pops[slot],
+                    good,
+                    personal,
+                );
                 crate::workshop_earnings::contract_payment(
                     next.world.rules,
                     &mut next.world.state.places[place],

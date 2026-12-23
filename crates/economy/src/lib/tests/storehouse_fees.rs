@@ -248,6 +248,7 @@ fn tiny_storehouse_payday_state_with_maintenance(maintenance: bool) -> (Rules, E
         id: "fort".to_owned(),
         kind: "ringfort".to_owned(),
         size: 1,
+        latitude_e4: 530_000,
         land: LandCounts {
             land_cells: BTreeMap::from([("pasture".to_owned(), 8)]),
             fertility_pm: BTreeMap::from([("pasture".to_owned(), 8000)]),

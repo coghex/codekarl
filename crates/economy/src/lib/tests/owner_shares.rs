@@ -283,3 +283,237 @@ fn recipe_culture_starts_with_largest_owner_type_and_follows_owner_shares() {
     update_recipe_culture(&place.pops, building, &[0, 0, 0, 0]);
     assert_eq!(building.recipe_state.culture.as_deref(), Some("connachta"));
 }
+
+/// Buildings of [`owned_place`]: a wright nobody was hired to, a farm whose every level is paused, an inherited farm and a
+/// farm that has free places.
+const WRIGHT: usize = 0;
+const PAUSED: usize = 1;
+const INHERITED: usize = 2;
+const WORKING: usize = 3;
+
+/// A place with `people` unemployed men in each pop, whose first pop is the heir and opening owner, and `owners` of the paused
+/// farm (CK-675).
+fn owned_place(rules: &Rules, people: &[u64], owners: &[u64]) -> PlaceState {
+    let mut place = fixtures::place(rules, 1);
+    let first = place.pops[0].clone();
+    place.pops = (1..)
+        .zip(people)
+        .map(|(id, &workers)| PopState {
+            id,
+            workers,
+            dependents: 0,
+            culture: if id == 1 {
+                first.culture.clone()
+            } else {
+                format!("culture {id}")
+            },
+            ..first.clone()
+        })
+        .collect();
+    place
+        .buildings
+        .push(craft_workshop(rules, people.len(), "wright", 1, Some("isles".into())).unwrap());
+    for pop in &mut place.pops {
+        pop.employment.push(Employment::default());
+    }
+    for _ in [PAUSED, INHERITED, WORKING] {
+        let farm = swap_tests::add_building(rules, &mut place, "farm", 1);
+        let farm = &mut place.buildings[farm];
+        farm.method_levels[0] = 1;
+        farm.units = 5;
+        sync_levels(rules, farm);
+    }
+    for building in &mut place.buildings {
+        let kind = rules
+            .buildings
+            .iter()
+            .find(|item| item.id == building.kind)
+            .unwrap();
+        building.wage_offers = building_job_pools(kind, &vec![1; kind.methods.len()])
+            .unwrap()
+            .into_iter()
+            .map(|pool| (pool.job.id, 0))
+            .collect();
+    }
+    place.buildings[WRIGHT].opening_owner = Some(0);
+    place.buildings[INHERITED].heir = Some(0);
+    let paused = &mut place.buildings[PAUSED];
+    let level = &mut paused.level_records[0];
+    level.paused = true;
+    level.paydays_at_pause = Some(level.paydays);
+    level.paused_month = Some((768, 9));
+    paused.paused_owners = (0..).zip(owners.iter().copied()).collect();
+    let farm = rules
+        .buildings
+        .iter()
+        .find(|item| item.id == "farm")
+        .unwrap();
+    for building in &mut place.buildings[PAUSED..] {
+        (building.method_suitability, building.herd_grazing_sums) =
+            derive_level_sums(rules, farm, &building.level_records).unwrap();
+    }
+    prepare_test_people(&mut place);
+    place
+}
+
+/// The state after a save and a load, which must be valid as it stands: nobody has worked out the owners again.
+fn saved(rules: &Rules, state: &EconomyState) -> EconomyState {
+    let loaded = EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
+    validate_level_records(rules, &BTreeMap::new(), &loaded).unwrap();
+    validate_wage_state(rules, &loaded).unwrap();
+    loaded
+}
+
+/// One man of a pop dies as an unnamed person, and his estate is captured if he was the last.
+fn unnamed_death(rules: &Rules, state: &mut EconomyState, pop: usize) {
+    place_deaths::remove_with_estates(
+        rules,
+        &mut state.places[0],
+        pop,
+        &population::Population::default(),
+        population::Sex::Man,
+        population::Stage::Adult,
+        None,
+        &mut state.contracts,
+    )
+    .unwrap();
+}
+
+fn assert_first_pop_owns_nothing(place: &PlaceState) {
+    assert_eq!(place.buildings[INHERITED].heir, None);
+    assert_eq!(place.buildings[WRIGHT].opening_owner, None);
+    assert_eq!(
+        place.buildings[PAUSED].paused_owners,
+        BTreeMap::from([(1, 1000)])
+    );
+}
+
+#[test]
+fn a_pop_that_dies_out_is_no_longer_named_as_an_owner() {
+    let rules = fixtures::shipped();
+    let mut state = fixtures::world(vec![owned_place(&rules, &[1, 5], &[600, 400])]);
+    saved(&rules, &state);
+    unnamed_death(&rules, &mut state, 0);
+    let loaded = saved(&rules, &state);
+    assert_first_pop_owns_nothing(&loaded.places[0]);
+    let inherited = u32::try_from(INHERITED).unwrap();
+    assert_eq!(loaded.contracts.estates[&1].owner_shares[&inherited], 1000);
+}
+
+#[test]
+fn a_named_death_and_a_move_take_a_pop_off_a_paused_farms_record() {
+    use population::{EmploymentChoice, Population, Sex};
+    let rules = fixtures::shipped();
+    let state = fixtures::world(vec![owned_place(&rules, &[1, 5], &[600, 400])]);
+
+    let mut named = state.clone();
+    let person = population::PersonCell {
+        sex: Sex::Man,
+        stage: population::Stage::Adult,
+        childhood_mark: false,
+    };
+    let undo = named
+        .remove_character_head_named("fixture", 0, person, "age")
+        .unwrap();
+    assert_first_pop_owns_nothing(&saved(&rules, &named).places[0]);
+    named.restore_character_head(&undo);
+    assert_eq!(named.places[0].buildings, state.places[0].buildings);
+
+    let mut moved = state;
+    let request = place_movement::LocalMove {
+        source_pop: 0,
+        destination_pop: 1,
+        destination_building: WORKING,
+        destination_job: "peasant_labour",
+        named: &Population::default(),
+        primaries: &[place_movement::Primary {
+            sex: Sex::Man,
+            employment: EmploymentChoice::Unemployed,
+        }],
+        alone: false,
+    };
+    place_movement::move_local(&rules, &mut moved.places[0], &request).unwrap();
+    assert_eq!(moved.places[0].pops[0].workers, 0);
+    assert_first_pop_owns_nothing(&saved(&rules, &moved).places[0]);
+}
+
+#[test]
+fn owners_lost_in_turn_are_scaled_after_each() {
+    let rules = fixtures::shipped();
+    let place = owned_place(&rules, &[1, 1, 5, 5], &[100, 100, 54, 746]);
+    let mut state = fixtures::world(vec![place]);
+    // Scaling once after both would give 68 and 932.
+    for (pop, left) in [
+        (0, BTreeMap::from([(1, 111), (2, 60), (3, 829)])),
+        (1, BTreeMap::from([(2, 67), (3, 933)])),
+    ] {
+        unnamed_death(&rules, &mut state, pop);
+        let loaded = saved(&rules, &state);
+        assert_eq!(loaded.places[0].buildings[PAUSED].paused_owners, left);
+    }
+}
+
+#[test]
+fn a_slot_filled_again_in_one_hiring_owns_nothing_of_the_old_pop() {
+    use population::{EmploymentChoice, Population, Sex};
+    let rules = fixtures::shipped();
+    let home = owned_place(&rules, &[1, 5], &[600, 400]);
+    let mut away = owned_place(&rules, &[3], &[1000]);
+    away.id = "away".into();
+    away.pops[0].id = 9;
+    let mut state = fixtures::world(vec![home, away]);
+    state.next_pop_serial = 100;
+    for id in [1, 2, 9] {
+        state
+            .contracts
+            .credit
+            .insert(id, contracts::Credit::new(500).unwrap());
+    }
+    let mut ledger = place_movement::StagedLedger::snapshot_world(&rules, &state).unwrap();
+    let nobody = Population::default();
+    let hired = [place_movement::Primary {
+        sex: Sex::Man,
+        employment: EmploymentChoice::Unemployed,
+    }];
+    let leaving = place_movement::LocalMove {
+        source_pop: 0,
+        destination_pop: 1,
+        destination_building: WORKING,
+        destination_job: "peasant_labour",
+        named: &nobody,
+        primaries: &hired,
+        alone: false,
+    };
+    place_movement::move_local_primary_deferred(
+        &rules,
+        &mut state.places[0],
+        0,
+        &leaving,
+        &mut ledger,
+    )
+    .unwrap();
+    assert_eq!(state.places[0].pops[0].workers, 0);
+    let kind = state.places[1].pops[0].kind.clone();
+    let arriving = place_movement::RemoteMove {
+        source_place: 1,
+        source_pop: 0,
+        destination_place: 0,
+        destination_kind: &kind,
+        destination_building: WORKING,
+        destination_job: "peasant_labour",
+        named: &nobody,
+        primaries: &hired,
+        alone: true,
+        degree_hours: 0,
+    };
+    // One person comes into slot 0, which is not a new slot.
+    assert_eq!(
+        place_movement::move_remote_primary_deferred(&rules, &mut state, &arriving, &mut ledger)
+            .unwrap(),
+        (1, 0, false)
+    );
+    let named = [vec![Population::default(); 2], vec![Population::default()]];
+    ledger.settle(&rules, &mut state, &named).unwrap();
+    assert_eq!(state.places[0].pops[0].workers, 1);
+    assert_first_pop_owns_nothing(&saved(&rules, &state).places[0]);
+}
