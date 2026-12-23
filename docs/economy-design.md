@@ -959,6 +959,8 @@ No random draw is used (map-design §5.1). Every number goes into the scenario's
   - `last_month = {closed, produced, used_by_pops, lost}`: each a list of `{good, units, value_milli}` for the goods with units
     above zero, in the goods' order (`lost` has no value). While `closed` is false the lists are empty. Integers too large for Lua
     are given as its largest integer;
+  - `pop_storage_used_l` and `pop_storage_capacity_l` (CK-691): the litres the pops' own stores hold and have room for, apart from
+    the place's totals, for the storage tooltip's line on pops;
   - the location tooltip and its breakdowns show the land counts and the `produced` and `used_by_pops` lists (CK-275;
     `docs/ui-design.md` §3.13). Nothing in the UI shows `lost` yet.
 - **A price's orders, in the view** (CK-272, CK-473): each entry of `prices` is `{good, price_milli, base}`, and it gains `bought` and

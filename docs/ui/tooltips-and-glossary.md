@@ -548,7 +548,7 @@ Lengths below are in UI pixels (`ui.P` units each, §3.3) unless they say units.
 
     | Class | Its lines |
     |---|---|
-    | `pop_food` | one line per food the pop holds: the good, its units and unit, and its share as `P% of meals` |
+    | `pop_food` | one line per food the pop holds: the good, its units and unit, and its share as `P% of food held` |
     | `jobs` | `employed N`; `unemployed N` |
     | `pop_housing` | basic and makeshift, the pop's people in each |
     | `pop_crowding` | the pop's crowding in % (`—` when it has none); housing, its housed people |

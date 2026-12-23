@@ -352,7 +352,7 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
     a job a look makes that is ready (its trader held everything) starts in that hour. `run_trade_hour_with_looks` is that hour; each
     look is whole, so an error leaves the looks before it.
   - **What it wants (item 1).** Its deficits against its targets, less what the plans under way will bring it, necessities first (food
-    and fuel), the biggest share of the target first; a trader holding under 60 days of food plans for food only (T6). A trader
+    and fuel), the biggest share of the target first; a trader holding under 20 days of food (CK-677) plans for food only (T6). A trader
     considers only places within its type's travel limit (`limit_hours`, CK-461: peasant and labourer 48, clergy and noble 144, a day each way and three days each way). The limit measures the **travel hours**, the clipped way out plus the clipped way back, each at the pace its load gives; the wait for the noon exchange is not counted. The trip with its wait is kept beside it for the supplies, the days away, the ties between destinations, the trace and the trips a year. A type with none does not trade.
   - **The neighbourhood and the routes (11d.2 rule 3; CK-465, CK-478).** The destinations of a home are the places of its
     **neighbourhood**: those other than home and its neighbours within **the store's distance** of it (CK-487: worked out from the rules, not set) by the ground distance the
