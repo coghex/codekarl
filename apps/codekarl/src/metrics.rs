@@ -391,8 +391,7 @@ mod tests {
         let mut settings = VmSettings::new("test", entry, ConfigValue::Table(BTreeMap::new()));
         settings.extensions = vec![extension];
         let mut vm = VmOwner::spawn(settings).expect("the VM spawns");
-        vm.wait_ready(Duration::from_secs(5)).expect("ready");
-        let started = vm.start(Duration::from_secs(5));
+        let started = crate::testing::start_vm(&mut vm, crate::testing::VM_WAIT);
         let _ = vm.stop(Duration::from_secs(5));
         let _ = fs::remove_dir_all(&dir);
         started.expect("the script ran to its end");

@@ -71,6 +71,64 @@ fn ck499_final_collapse_retains_owners_and_stock_after_releasing_workers() {
 }
 
 #[test]
+fn a_partial_storehouse_collapse_leaves_the_storehouse_to_its_owners() {
+    // With a disease census the staff are settled by sex, without one by count.
+    let cases = [(false, 0), (false, 1), (true, 0), (true, 1)];
+    let after = cases.map(|(census, keepers)| {
+        let (rules, mut place, store) = storehouse_after_a_peasant_farm(keepers);
+        for pop in &mut place.pops {
+            pop.disease_state = crate::disease::DiseaseStates::default();
+        }
+        if census {
+            place.pops[0].disease_state.diseases.insert(
+                "marker".into(),
+                crate::disease::DiseaseTrack {
+                    introduction_ppm: 0,
+                    cells: std::array::from_fn(|_| crate::disease::DiseaseCell::default()),
+                },
+            );
+        }
+        place.buildings[store].condition.value = 0;
+        // The collapse first resolves the storehouse in its place, which resolves the buildings before it; settling adds nothing.
+        let mut resolved = place.clone();
+        crate::resolve_owner_shares(&mut resolved, store).unwrap();
+        let prices = place.prices_milli.clone();
+        let mut ledger = crate::PlaceProductionLedger::new(
+            &place.id,
+            rules.goods.len(),
+            rules.herd_species.len(),
+        );
+        settle_collapse(
+            &rules,
+            &mut place,
+            store,
+            Date {
+                year: 768,
+                month: 4,
+                day: 1,
+                hour: 12,
+            },
+            &prices,
+            rules.fertility_reference_pm,
+            &mut ledger,
+            42,
+            &mut crate::contracts::ContractBook::default(),
+        )
+        .unwrap();
+        let building = &place.buildings[store];
+        assert_eq!(building.levels, 1);
+        assert_eq!(place.buildings[..store], resolved.buildings[..store]);
+        let (abandoned, heir) = (building.abandoned, building.heir);
+        let owners = crate::resolve_owner_shares(&mut place, store).unwrap();
+        ((census, keepers), abandoned, heir, owners)
+    });
+    assert_eq!(
+        after,
+        cases.map(|case| (case, false, None, vec![1000, 0, 0]))
+    );
+}
+
+#[test]
 fn ck499_barn_collapse_preserves_stock_and_level_count() {
     let rules = crate::fixtures::shipped();
     let mut place = crate::fixtures::place(&rules, 1);

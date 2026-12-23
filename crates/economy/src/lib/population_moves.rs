@@ -341,5 +341,6 @@ pub(super) fn transfer_pop(
         source_heads_removed,
         source_size,
     )?;
+    crate::resolve_emptied_pop(&mut places[source_place_index], source_pop_index)?;
     Ok(destination_pop_index)
 }

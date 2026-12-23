@@ -19,6 +19,9 @@ mod tests;
 #[cfg(test)]
 mod turn_demand_tests;
 
+/// With fewer days of food than this, a household bids for food only, plans trips for food only and pays for no repairs.
+pub(crate) const FOOD_DAYS_KEPT: u128 = 20;
+
 /// Every owner pop's remaining want of each building's herds below standard, `[building][pop][species]` (CK-430): fixed when the
 /// exchange begins, and spent by the animals the pops receive, in the buildings' order.
 pub(crate) type HerdWants = Vec<Vec<Vec<u64>>>;
@@ -172,7 +175,7 @@ pub(crate) struct Book {
     pub(crate) pops: usize,
     pub(crate) target: Vec<Vec<u128>>,
     pub(crate) holding: Vec<Vec<u128>>,
-    /// Whether each pop holds less than 60 days of food, counted once when the exchange begins (rule 18).
+    /// Whether each pop holds less than [`FOOD_DAYS_KEPT`] days of food, counted once when the exchange begins (rule 18).
     pub(crate) hungry: Vec<bool>,
     fuel: Vec<Vec<Option<Position>>>,
     fuel_prices: Vec<u64>,
@@ -287,6 +290,7 @@ impl Book {
             food_by_pop,
             herds: wants,
             building_parts,
+            ..
         } = crate::budget::orders_with_views_and_parts(
             rules,
             place,
@@ -343,7 +347,7 @@ impl Book {
             };
             let mut target = Vec::with_capacity(rules.goods.len());
             let mut holding = Vec::with_capacity(rules.goods.len());
-            // The alms rule's count: less than 60 days of food, the store and the account, the pantry left out.
+            // What it has to eat: the store, the account and the opened food.
             let mut food = 0_u128;
             for (good_index, good) in rules.goods.iter().enumerate() {
                 let held = pop_market_holding(supply, pop_index, good_index)?;
@@ -390,7 +394,8 @@ impl Book {
             let burn = crate::food_energy::household_burn(rules, place, pop_index)
                 .ok_or_else(|| missing_data("swap.food".into(), "invalid cohort"))?
                 .total;
-            book.hungry.push(burn > 0 && food < u128::from(burn) * 60);
+            book.hungry
+                .push(burn > 0 && food < u128::from(burn) * FOOD_DAYS_KEPT);
             book.target.push(target);
             book.holding.push(holding);
             book.fuel_target_heat
@@ -832,7 +837,7 @@ pub(crate) fn place_totals_with_locks(
 
 /// One pop's position for every good as the exchange counts it, without what its jobs lack (which is not a want of its own): what it
 /// wants (a deficit against its target) and what it can offer (its spare and its shares of the buildings'), and whether it is hungry
-/// (under 60 days of food, rule 18).
+/// (under [`FOOD_DAYS_KEPT`] days of food, rule 18).
 pub(crate) struct TraderView {
     /// The deficit against its target, by good.
     pub(crate) deficit: Vec<u128>,
@@ -840,7 +845,7 @@ pub(crate) struct TraderView {
     pub(crate) target: Vec<u128>,
     /// What it could offer, by good.
     pub(crate) spare: Vec<u128>,
-    /// Whether it holds less than 60 days of food.
+    /// Whether it holds less than [`FOOD_DAYS_KEPT`] days of food.
     pub(crate) hungry: bool,
 }
 

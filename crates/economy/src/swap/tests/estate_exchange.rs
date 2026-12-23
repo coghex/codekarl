@@ -375,7 +375,7 @@ fn expected_locked_funded_orders() -> crate::budget::FundedOrders {
             row(
                 2,
                 2,
-                2000,
+                6000,
                 0,
                 0,
                 Destination::BuildingInput {

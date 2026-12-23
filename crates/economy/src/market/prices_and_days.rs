@@ -121,6 +121,20 @@ pub(super) struct Bid {
     pub(super) buyer: usize,
     pub(super) quote: u128,
     pub(super) want: u128,
+    /// The order it is for, in the repair step.
+    pub(super) repair: Option<usize>,
+}
+
+impl Bid {
+    /// A bid in the ordinary market.
+    pub(super) const fn new(buyer: usize, quote: u128, want: u128) -> Self {
+        Self {
+            buyer,
+            quote,
+            want,
+            repair: None,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]

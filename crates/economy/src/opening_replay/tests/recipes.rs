@@ -345,36 +345,41 @@ fn fish_curing_requires_free_container_even_with_reserved_fuel() {
         good(&rules, "hardwood"),
         good(&rules, "cured_fish"),
     );
+    // The reserved load is the fuel of 200 lb (5/1000 of a load each); the 200 lb also need a fifth of a load in containers.
     for free in [0, 1] {
         let mut place = farm_place(&rules, "fish_curing");
         stock(
             &rules,
             &mut place,
             0,
-            &[("white_fish", 3), ("sea_salt", 1), ("hardwood", 5 + free)],
+            &[
+                ("white_fish", 541),
+                ("sea_salt", 50),
+                ("hardwood", 1 + free),
+            ],
         );
         let mut case = Case::new(&rules, place);
         case.reserve(
             &rules,
             0,
             mi,
-            &[("white_fish", 3), ("sea_salt", 1), ("hardwood", 5)],
+            &[("white_fish", 541), ("sea_salt", 50), ("hardwood", 1)],
         );
-        case.setup_work(0, mi, recipe, Q::ONE);
+        case.setup_work(0, mi, recipe, Q::from(200));
         let assignment = case.execute(&rules, mi, recipe);
-        assert_eq!(assignment.batches, Q::from(free));
-        assert_eq!(case.ledger.gross_recipe[cured], free);
+        assert_eq!(assignment.batches, Q::from(200 * free));
+        assert_eq!(case.ledger.gross_recipe[cured], 200 * free);
         assert_eq!(
             (
                 case.ledger.recipe_opened[fish],
                 case.ledger.recipe_opened[salt],
                 case.ledger.recipe_opened[wood]
             ),
-            (3 * free, free, 6 * free)
+            (541 * free, 50 * free, 2 * free)
         );
         if free == 1 {
             assert_eq!(case.pantries.free[&(0, wood)].total(), Q::ZERO);
-            assert_eq!(case.pantries.reserved[&(0, mi, wood)].total(), Q::from(999));
+            assert_eq!(case.pantries.reserved[&(0, mi, wood)].total(), Q::from(800));
         }
         case.commit(&rules);
         case.finish(&rules);
@@ -508,13 +513,14 @@ fn grouped_recipe_uses_real_daily_protection_and_conserves_both_ledgers() {
         good(&rules, "cured_fish"),
     );
     let day = date(769, 1, 2, 12);
+    // 540 fish make 199.8 lb, which take 49.95 lb of salt, 0.999 of a load of fuel and 0.1998 of a load in containers.
     for free in [0, 1] {
         let mut place = farm_place(&rules, "fish_curing");
         stock(
             &rules,
             &mut place,
             0,
-            &[("white_fish", 3), ("sea_salt", 1), ("hardwood", 5)],
+            &[("white_fish", 540), ("sea_salt", 50), ("hardwood", 1)],
         );
         place.pops[0].stock[wood] = 100_000;
         place.buildings.push(farm(&rules, &[], "pasture"));
@@ -529,32 +535,29 @@ fn grouped_recipe_uses_real_daily_protection_and_conserves_both_ledgers() {
         )
         .unwrap();
         let row = &case.protection.reserved_recipe[&(0, mi)];
-        assert_eq!((row[fish], row[salt], row[wood]), (3, 1, 5));
+        assert_eq!((row[fish], row[salt], row[wood]), (540, 50, 1));
         assert_eq!(
             case.protection.free[&Holding::Building(0)][wood]
                 + case.protection.free[&Holding::Building(1)][wood],
             free
         );
-        case.production.work[0][mi] = Q::ONE;
+        case.production.work[0][mi] = Q::from(6);
         case.day(&rules).run(day).unwrap();
-        assert_eq!(case.ledger.gross_recipe[cured], free);
+        assert_eq!(case.ledger.gross_recipe[cured], 199 * free);
         assert_eq!(
             (
                 case.ledger.recipe_opened[fish],
                 case.ledger.recipe_opened[salt],
                 case.ledger.recipe_opened[wood]
             ),
-            (3 * free, free, 6 * free)
+            (540 * free, 50 * free, 2 * free)
         );
         if free == 1 {
             assert_eq!(case.pantries.reserved[&(0, mi, fish)].total(), Q::ZERO);
-            assert_eq!(case.pantries.reserved[&(0, mi, salt)].total(), q(1445, 2));
+            assert_eq!(case.pantries.reserved[&(0, mi, salt)].total(), Q::from(50));
             assert_eq!(case.pantries.free[&(0, wood)].total(), Q::ZERO);
-            assert_eq!(
-                case.pantries.reserved[&(0, mi, wood)].total(),
-                q(44889, 100)
-            );
-            assert_eq!(case.production.carry[0][mi][cured], q(11, 100));
+            assert_eq!(case.pantries.reserved[&(0, mi, wood)].total(), q(4006, 5));
+            assert_eq!(case.production.carry[0][mi][cured], q(4, 5));
         }
         case.commit(&rules);
         case.finish(&rules);

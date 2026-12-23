@@ -1,7 +1,7 @@
 //! CK-576 (opening stocks, slice 1): the grouped planner takes three or more disjoint requirements.
 //!
 //! Both cases use the shipped rules. One `fish_curing` batch needs 1 effective unit of `fresh_fish` (a `white_fish` supplies
-//! 37/100), 1/4 of `salt` (a `sea_salt` supplies 1) and 5 of `fuel` (a `hardwood` supplies 1).
+//! 37/100), 1/4 of `salt` (a `sea_salt` supplies 1) and 5/1000 of `fuel` (a `hardwood` supplies 1).
 
 use super::*;
 use crate::{Date, Method, RecipeInput};
@@ -31,11 +31,11 @@ fn base_prices(rules: &Rules) -> Vec<u64> {
         .collect()
 }
 
-/// A balance of zero but for the named goods.
+/// A balance of zero but for the named goods, in thousandths of a unit.
 fn held(rules: &Rules, goods: &[(&str, i128)]) -> Vec<ExactRatio> {
     let mut balance = vec![ExactRatio::ZERO; rules.goods.len()];
-    for (id, units) in goods {
-        balance[crate::fixtures::good(rules, id)] = q(*units, 1);
+    for (id, milli) in goods {
+        balance[crate::fixtures::good(rules, id)] = q(*milli, 1000);
     }
     balance
 }
@@ -53,17 +53,17 @@ fn three_disjoint_requirements_are_limited_by_the_scarcest() {
 
     let enough = held(
         &rules,
-        &[("white_fish", 3), ("sea_salt", 1), ("hardwood", 5)],
+        &[("white_fish", 3000), ("sea_salt", 1000), ("hardwood", 5)],
     );
     // The three limits are 111/100 (fish), 4 (salt) and 1 (fuel).
     assert_eq!(batches(&enough, q(100, 1)), q(1, 1));
     assert_eq!(batches(&enough, q(1, 2)), q(1, 2));
     let short_fuel = held(
         &rules,
-        &[("white_fish", 3), ("sea_salt", 1), ("hardwood", 2)],
+        &[("white_fish", 3000), ("sea_salt", 1000), ("hardwood", 2)],
     );
     assert_eq!(batches(&short_fuel, q(100, 1)), q(2, 5));
-    let no_salt = held(&rules, &[("white_fish", 3), ("hardwood", 5)]);
+    let no_salt = held(&rules, &[("white_fish", 3000), ("hardwood", 5)]);
     assert_eq!(batches(&no_salt, q(100, 1)), q(0, 1));
 
     // Two of three requirements asking the same fuel class share every member: refused whatever is held.
@@ -124,7 +124,7 @@ fn a_curing_recipe_in_a_group_is_planned_end_to_end() {
     crate::swap_tests::own(&mut place, farm, 0, 1);
     place.buildings[farm].stock[fish] = 3;
     place.buildings[farm].stock[salt] = 1;
-    place.buildings[farm].stock[wood] = 5;
+    place.buildings[farm].stock[wood] = 1;
     place.prices_milli[clay] = 1;
     let prices = place.prices_milli.clone();
     let definition = rules
@@ -150,7 +150,8 @@ fn a_curing_recipe_in_a_group_is_planned_end_to_end() {
     ));
     assert_eq!(group.recipes.len(), 2);
 
-    // 2. One curing batch is claimed: 100/37 fish, 1/4 salt and 5 hardwood, each rounded up to whole units.
+    // 2. The fish allow 111/100 curing batches: 3 fish, 111/400 salt and 111/20000 hardwood are claimed, each rounded up to
+    // whole units.
     let mut stock = place.buildings[farm].stock.clone();
     let mut pantry = vec![ExactRatio::ZERO; rules.goods.len()];
     plan(
@@ -172,7 +173,7 @@ fn a_curing_recipe_in_a_group_is_planned_end_to_end() {
             cached.protected[salt],
             cached.protected[wood]
         ),
-        (3, 1, 5)
+        (3, 1, 1)
     );
 
     // 4. The owning pop's trader view is built.

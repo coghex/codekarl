@@ -208,7 +208,7 @@ fn a_noon_refuses_unfair_payments_and_goes_on() {
     let next = find(&group, ParticipantKind::Pop(THIRD));
     let mut fish_sale = sale(&group, 0, fish, 50, 2);
     fish_sale.bids = [(buyer, 100, 2), (next, 60, 1)]
-        .map(|(buyer, quote, want)| Bid { buyer, quote, want })
+        .map(|(buyer, quote, want)| Bid::new(buyer, quote, want))
         .to_vec();
     group.sales = vec![fish_sale];
     assert_eq!(group.settle_round(1).unwrap(), 1);

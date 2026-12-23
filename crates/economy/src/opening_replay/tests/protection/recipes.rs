@@ -167,12 +167,12 @@ fn the_grouped_planner_reserves_a_three_requirement_alternative() {
         .recipes
         .push(alternative);
     let (mut place, farm) = place_with(&rules, "farm", &[("fish_curing", 1)]);
-    for (id, held) in [("white_fish", 3), ("sea_salt", 1), ("hardwood", 5)] {
+    for (id, held) in [("white_fish", 3), ("sea_salt", 1), ("hardwood", 1)] {
         place.buildings[farm].stock[good(&rules, id)] = held;
     }
     let curing = method_index(&rules, "farm", "fish_curing");
     let protection = compute(&rules, &place, YEAR, None);
-    for (id, reserved) in [("white_fish", 3), ("sea_salt", 1), ("hardwood", 5)] {
+    for (id, reserved) in [("white_fish", 3), ("sea_salt", 1), ("hardwood", 1)] {
         assert_eq!(
             recipe_units(&protection, &rules, farm, curing, id),
             reserved

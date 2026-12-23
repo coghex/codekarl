@@ -82,6 +82,29 @@ pub fn resolve_owner_shares(
     Ok(shares)
 }
 
+/// Resolve every building of a place in building order. A step that empties a pop does this before its result can be saved: until
+/// the next noon or supper, the place could otherwise owe wages to the pop that is now the owner.
+///
+/// # Errors
+/// Returns the first building's error, with the buildings before it already resolved.
+pub(super) fn resolve_place_ownership(place: &mut PlaceState) -> Result<(), DataError> {
+    for index in 0..place.buildings.len() {
+        resolve_owner_shares(place, index)?;
+    }
+    Ok(())
+}
+
+/// [`resolve_place_ownership`] after people left a pop, if nobody is left in it.
+pub(super) fn resolve_emptied_pop(
+    place: &mut PlaceState,
+    pop_index: usize,
+) -> Result<(), DataError> {
+    if place.pops[pop_index].workers == 0 && place.pops[pop_index].dependents == 0 {
+        resolve_place_ownership(place)?;
+    }
+    Ok(())
+}
+
 fn retained_paused_owners(
     building: &mut BuildingState,
     people: &[u64],

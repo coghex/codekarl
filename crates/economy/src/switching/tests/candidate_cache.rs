@@ -187,7 +187,7 @@ fn switch_forecast_and_commit_share_the_seeded_sex_settlement() {
     replace_levels(
         &rules,
         &mut actual.pops,
-        &mut actual.buildings[0],
+        &mut actual.buildings,
         &def,
         0,
         &[0],
@@ -205,7 +205,7 @@ fn switch_forecast_and_commit_share_the_seeded_sex_settlement() {
             seed: 42,
         }),
         &actual.waters,
-        Some(&forecast_place),
+        Some(forecast_place),
     )
     .unwrap();
     assert!(actual.buildings[0].level_records[0].upkeep_year.is_empty());

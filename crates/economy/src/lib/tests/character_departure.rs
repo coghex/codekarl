@@ -138,11 +138,12 @@ fn extinction_death_clears_claims_and_undo_restores_them() {
         .unwrap();
     let pop_id = state.places[0].pops[0].id;
     assert!(state.contracts.estates.contains_key(&pop_id));
-    assert_eq!(
-        state.places[0].buildings[0].condition.repair_reserve
-            [&building_condition::RepairSource::Building][&0]
-            .reserved_milli,
-        0
+    assert!(state.places[0].buildings[0].abandoned);
+    assert!(
+        !state.places[0].buildings[0]
+            .condition
+            .repair_reserve
+            .contains_key(&building_condition::RepairSource::Building)
     );
     assert!(state.places[0].buildings[0].wage_arrears.is_empty());
     assert!(state.places[0].buildings[0].wage_current.is_empty());

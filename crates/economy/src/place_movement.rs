@@ -4,7 +4,7 @@ use crate::{
     DataError, PlaceState, Rules, SexCounts, missing_data,
     population::{EmploymentChoice, Population, Sex, Stage},
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 /// Read-only observations of successful household settlements, enabled only by tests.
 #[cfg(feature = "test-fixtures")]
 pub mod test_trace {
@@ -97,12 +97,37 @@ struct StagedPair {
 }
 
 /// Monthly primary arrivals and the original source snapshots awaiting settlement.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct StagedLedger {
     sources: BTreeMap<(usize, usize), StagedSource>,
     pairs: BTreeMap<(usize, usize, usize, usize), StagedPair>,
     incoming_jobs: BTreeMap<(usize, usize, u32, String, u8), u64>,
     stock_flows: Vec<(Vec<u64>, Vec<u64>)>,
+    /// Places where a primary was the last to leave a pop. A later arrival can fill the slot
+    /// before the settlement, which then cannot see it from the head counts.
+    emptied_places: BTreeSet<usize>,
+}
+
+impl std::fmt::Debug for StagedLedger {
+    /// As derived, but `emptied_places` is shown only when there are any: a test pins the text by digest.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            sources,
+            pairs,
+            incoming_jobs,
+            stock_flows,
+            emptied_places,
+        } = self;
+        let mut out = f.debug_struct("StagedLedger");
+        out.field("sources", sources)
+            .field("pairs", pairs)
+            .field("incoming_jobs", incoming_jobs)
+            .field("stock_flows", stock_flows);
+        if !emptied_places.is_empty() {
+            out.field("emptied_places", emptied_places);
+        }
+        out.finish()
+    }
 }
 
 impl StagedLedger {
@@ -357,6 +382,13 @@ impl StagedLedger {
         Ok(())
     }
 
+    /// Keep the place of a pop that a primary's move left with nobody, for the settlement.
+    fn note_emptied(&mut self, place: usize, source: &crate::PopState) {
+        if source.workers == 0 && source.dependents == 0 {
+            self.emptied_places.insert(place);
+        }
+    }
+
     fn stage_for(
         &mut self,
         source: (usize, usize),
@@ -461,6 +493,7 @@ impl StagedLedger {
             .map(|place| vec![0_u64; place.pops.len()])
             .collect::<Vec<_>>();
         let mut sources = self.sources.clone();
+        let mut emptied_places = self.emptied_places.clone();
         let mut stock_flows = vec![
             (
                 vec![0_u64; rules.goods.len()],
@@ -650,6 +683,10 @@ impl StagedLedger {
                 }
             }
             crate::ForgottenOwner::clear(&mut next.places[sp], si);
+            let left = &next.places[sp].pops[si];
+            if left.workers == 0 && left.dependents == 0 {
+                emptied_places.insert(sp);
+            }
             total_household = total_household
                 .checked_add(moved_household)
                 .ok_or_else(fail)?;
@@ -721,12 +758,17 @@ impl StagedLedger {
                     .ok_or_else(fail)?;
             }
         }
+        // Only now: an heir is chosen from who works in a building after every arrival of the step.
+        for place in emptied_places {
+            crate::resolve_place_ownership(&mut next.places[place])?;
+        }
         *economy = next;
         #[cfg(feature = "test-fixtures")]
         test_trace::record(observations);
         self.sources.clear();
         self.pairs.clear();
         self.incoming_jobs.clear();
+        self.emptied_places.clear();
         self.stock_flows = stock_flows;
         Ok((total_household, movement))
     }
@@ -897,6 +939,7 @@ pub fn move_household(
             request.destination_pop,
         )?;
     }
+    crate::resolve_emptied_pop(&mut next.places[request.source_place], request.source_pop)?;
     *economy = next;
     Ok(moved)
 }

@@ -1165,7 +1165,7 @@ stacked_outside=true
 necessities_centi=0
 niceties_centi=0
 luxuries_centi=0
-base_price=1
+base_price=3
 pop_limit_milli=2000
 [[goods]]
 id="stone"
@@ -1178,7 +1178,7 @@ stacked_outside=true
 necessities_centi=0
 niceties_centi=0
 luxuries_centi=0
-base_price=1
+base_price=3
 pop_limit_milli=2000
 [[goods]]
 id="quarry_stone"
@@ -1191,7 +1191,7 @@ stacked_outside=true
 necessities_centi=0
 niceties_centi=0
 luxuries_centi=0
-base_price=4
+base_price=6
 pop_limit_milli=1000
 [[goods]]
 id="limestone"
@@ -1204,7 +1204,7 @@ stacked_outside=true
 necessities_centi=0
 niceties_centi=0
 luxuries_centi=0
-base_price=2
+base_price=4
 pop_limit_milli=1000
 [[goods]]
 id="bog_ore"
@@ -1217,7 +1217,7 @@ stacked_outside=true
 necessities_centi=0
 niceties_centi=0
 luxuries_centi=0
-base_price=3
+base_price=11
 pop_limit_milli=500
 [[goods]]
 id="shells"
@@ -1243,7 +1243,7 @@ stacked_outside=true
 necessities_centi=0
 niceties_centi=0
 luxuries_centi=0
-base_price=12
+base_price=19
 pop_limit_milli=500
 [[goods]]
 id="lime"
@@ -1257,7 +1257,7 @@ stacked_outside=false
 necessities_centi=0
 niceties_centi=0
 luxuries_centi=0
-base_price=6
+base_price=22
 pop_limit_milli=500
 [[goods]]
 id="charcoal"
@@ -1270,7 +1270,7 @@ stacked_outside=true
 necessities_centi=0
 niceties_centi=0
 luxuries_centi=0
-base_price=15
+base_price=21
 pop_limit_milli=1000
 [[goods]]
 id="wrought_iron"
@@ -1283,7 +1283,7 @@ stacked_outside=false
 necessities_centi=0
 niceties_centi=0
 luxuries_centi=0
-base_price=90
+base_price=261
 pop_limit_milli=200
 [[goods]]
 id="iron_tools"
@@ -1297,7 +1297,7 @@ stacked_outside=false
 necessities_centi=0
 niceties_centi=0
 luxuries_centi=0
-base_price=130
+base_price=353
 pop_limit_milli=500
 
 [[goods]]
@@ -1448,7 +1448,7 @@ suitability="none"
 serves="materials"
 jobs=[{ id="peasant_labour", activity=4, places=10, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
 made_by={ clay="peasant_labour", brushwood="peasant_labour" }
-annual_output={ clay=2000, brushwood=35 }
+annual_output={ clay=36500, brushwood=35 }
 score_share_pm={ clay=1000 }
 [[buildings.methods]]
 id="stone_gathering"
@@ -1460,7 +1460,7 @@ suitability="none"
 serves="materials"
 jobs=[{ id="peasant_labour", activity=4, places=10, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
 made_by={ stone="peasant_labour", brushwood="peasant_labour" }
-annual_output={ stone=2000, brushwood=35 }
+annual_output={ stone=36500, brushwood=35 }
 score_share_pm={ stone=1000 }
 [[buildings.methods]]
 id="quarrying"
@@ -1472,7 +1472,7 @@ suitability="none"
 serves="materials"
 jobs=[{ id="peasant_labour", activity=4, places=10, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
 made_by={ quarry_stone="peasant_labour", brushwood="peasant_labour" }
-annual_output={ quarry_stone=600, brushwood=35 }
+annual_output={ quarry_stone=18250, brushwood=35 }
 score_share_pm={ quarry_stone=1000 }
 [[buildings.methods]]
 id="limestone_quarrying"
@@ -1484,7 +1484,7 @@ suitability="none"
 serves="materials"
 jobs=[{ id="peasant_labour", activity=4, places=10, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
 made_by={ limestone="peasant_labour", brushwood="peasant_labour" }
-annual_output={ limestone=1500, brushwood=35 }
+annual_output={ limestone=29200, brushwood=35 }
 score_share_pm={ limestone=1000 }
 [[buildings.methods]]
 id="bog_ore_digging"
@@ -1496,7 +1496,7 @@ suitability="none"
 serves="materials"
 jobs=[{ id="peasant_labour", activity=4, places=10, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
 made_by={ bog_ore="peasant_labour", brushwood="peasant_labour" }
-annual_output={ bog_ore=300, brushwood=35 }
+annual_output={ bog_ore=10950, brushwood=35 }
 score_share_pm={ bog_ore=1000 }
 [[buildings.methods]]
 id="cattle_herding"
@@ -1656,7 +1656,7 @@ suitability="none"
 producer="peasant_labour"
 jobs=[{id="peasant_labour", activity=3, places=1, pop_types=["peasant"], wage_weight_pm=1000, manager=false}]
 containers_per_output={cured_fish={numerator=1,denominator=1000}}
-recipes=[{input={kind="class",id="fresh_fish"}, input_units=1000, work_milli=30, outputs_milli={cured_fish=1000}, extra_inputs=[{input={kind="class",id="salt"}, quantity={numerator=250,denominator=1}}, {input={kind="class",id="fuel"}, quantity={numerator=5000,denominator=1}}]}]
+recipes=[{input={kind="class",id="fresh_fish"}, input_units=1000, work_milli=30, outputs_milli={cured_fish=1000}, extra_inputs=[{input={kind="class",id="salt"}, quantity={numerator=250,denominator=1}}, {input={kind="class",id="fuel"}, quantity={numerator=5,denominator=1}}]}]
 
 [[buildings.methods]]
 id="meat_salting"
@@ -1868,7 +1868,7 @@ suitability="none"
 producer="curers"
 jobs=[{id="curers", activity=3, places=1, pop_types=["labourer"], wage_weight_pm=1000, manager=false}]
 containers_per_output={cured_fish={numerator=1,denominator=1000}}
-recipes=[{input={kind="class",id="fresh_fish"}, input_units=1000, work_milli=30, outputs_milli={cured_fish=1000}, extra_inputs=[{input={kind="class",id="salt"}, quantity={numerator=250,denominator=1}}, {input={kind="class",id="fuel"}, quantity={numerator=5000,denominator=1}}]}]
+recipes=[{input={kind="class",id="fresh_fish"}, input_units=1000, work_milli=30, outputs_milli={cured_fish=1000}, extra_inputs=[{input={kind="class",id="salt"}, quantity={numerator=250,denominator=1}}, {input={kind="class",id="fuel"}, quantity={numerator=5,denominator=1}}]}]
 
 [[buildings.methods]]
 id="meat_salting"
@@ -2002,7 +2002,7 @@ suitability="none"
 producer="curers"
 jobs=[{id="curers", activity=3, places=1, pop_types=["labourer"], wage_weight_pm=1000, manager=false}]
 containers_per_output={cured_fish={numerator=1,denominator=1000}}
-recipes=[{input={kind="class",id="fresh_fish"}, input_units=1000, work_milli=30, outputs_milli={cured_fish=1000}, extra_inputs=[{input={kind="class",id="salt"}, quantity={numerator=250,denominator=1}}, {input={kind="class",id="fuel"}, quantity={numerator=5000,denominator=1}}]}]
+recipes=[{input={kind="class",id="fresh_fish"}, input_units=1000, work_milli=30, outputs_milli={cured_fish=1000}, extra_inputs=[{input={kind="class",id="salt"}, quantity={numerator=250,denominator=1}}, {input={kind="class",id="fuel"}, quantity={numerator=5,denominator=1}}]}]
 
 [[buildings.methods]]
 id="meat_salting"
@@ -2214,7 +2214,7 @@ suitability="none"
 producer="curers"
 jobs=[{id="curers", activity=3, places=1, pop_types=["labourer"], wage_weight_pm=1000, manager=false}]
 containers_per_output={cured_fish={numerator=1,denominator=1000}}
-recipes=[{input={kind="class",id="fresh_fish"}, input_units=1000, work_milli=30, outputs_milli={cured_fish=1000}, extra_inputs=[{input={kind="class",id="salt"}, quantity={numerator=250,denominator=1}}, {input={kind="class",id="fuel"}, quantity={numerator=5000,denominator=1}}]}]
+recipes=[{input={kind="class",id="fresh_fish"}, input_units=1000, work_milli=30, outputs_milli={cured_fish=1000}, extra_inputs=[{input={kind="class",id="salt"}, quantity={numerator=250,denominator=1}}, {input={kind="class",id="fuel"}, quantity={numerator=5,denominator=1}}]}]
 
 [[buildings.methods]]
 id="meat_salting"
@@ -2250,7 +2250,7 @@ resource="none"
 suitability="none"
 producer="masons"
 jobs=[{ id="masons", activity=4, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=4, pop_types=["peasant", "labourer"], wage_weight_pm=1000, manager=false }]
-recipes=[{input={kind="class",id="freestone"}, input_units=1200, work_milli=1000, outputs_milli={cut_stone=1000}}]
+recipes=[{input={kind="class",id="freestone"}, input_units=1200, work_milli=333, outputs_milli={cut_stone=1000}}]
 [[buildings]]
 id="lime_kiln"
 land_per_level=0

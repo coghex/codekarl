@@ -450,7 +450,10 @@ fn ore_look_replans_the_far_cell_after_the_near_claim_is_taken() {
     let eligible = grid.nearby(site).unwrap();
     let near_claim = crate::ore_claims::restore_claim(&near, &eligible).unwrap();
     assert_eq!(near_claim.carry_factor_pm(), 916);
-    assert_eq!(300 * u32::from(near_claim.carry_factor_pm()) / 1000, 274);
+    assert_eq!(
+        10_950 * u32::from(near_claim.carry_factor_pm()) / 1000,
+        10_030
+    );
     let mut holders = OreHolders::default();
     assert!(holders.reserve(
         OreHolder {
@@ -467,7 +470,10 @@ fn ore_look_replans_the_far_cell_after_the_near_claim_is_taken() {
     assert_eq!(far.cells, vec![5]);
     let far_claim = crate::ore_claims::restore_claim(&far, &eligible).unwrap();
     assert_eq!(far_claim.carry_factor_pm(), 821);
-    assert_eq!(300 * u32::from(far_claim.carry_factor_pm()) / 1000, 246);
+    assert_eq!(
+        10_950 * u32::from(far_claim.carry_factor_pm()) / 1000,
+        8_989
+    );
     let mut near_only = (*grid).clone();
     near_only.ore_pm[5] = 0;
     land.ore_reach.as_mut().unwrap().grid = Arc::new(near_only);
@@ -538,7 +544,7 @@ fn carried_ore_look_scales_both_monthly_outputs() {
     .unwrap();
     assert_eq!(
         made[crate::tests::good_at(&rules, "bog_ore")],
-        Fraction::ratio(1149, 25)
+        Fraction::ratio(83_877, 50)
     );
     assert_eq!(
         made[crate::tests::good_at(&rules, "brushwood")],
@@ -552,10 +558,10 @@ fn carried_ore_look_scales_both_monthly_outputs() {
         .unwrap();
         add_quantities(&mut annual, &projected);
     }
-    // The payday witness carries these exact annual fractions to 229 and 26 whole loads.
+    // The payday witness carries these exact annual fractions to 8,387 and 26 whole loads.
     assert_eq!(
         annual[crate::tests::good_at(&rules, "bog_ore")],
-        Fraction::ratio(1149, 5)
+        Fraction::ratio(83_877, 10)
     );
     assert_eq!(
         annual[crate::tests::good_at(&rules, "brushwood")],

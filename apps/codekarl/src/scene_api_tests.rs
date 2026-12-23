@@ -20,7 +20,7 @@ use ck_window::{Notifier, PixelSize, Requests, UpdateSettings, WindowDesc};
 
 use crate::frame_api::{self, FrameBackend, FrameRegistration};
 use crate::render_api::{self, RenderEnd};
-use crate::testing::{Dir, error_in_ui, png, run_in_ui};
+use crate::testing::{Dir, VM_WAIT, error_in_ui, png, run_in_ui, start_vm};
 use crate::texture_api;
 use crate::window_api::{self, HeadlessNotes};
 
@@ -268,8 +268,7 @@ impl Rig {
         settings.call_limit = 4;
         settings.on_complete = Some(self.end.completion_hook());
         let mut owner = VmOwner::spawn(settings).expect("the VM spawns");
-        owner.wait_ready(Duration::from_secs(5)).expect("ready");
-        owner.start(Duration::from_secs(5)).expect("started");
+        start_vm(&mut owner, VM_WAIT).expect("started");
         (owner, dir)
     }
 }
@@ -277,7 +276,7 @@ impl Rig {
 /// Posts `callback` and waits for its outcome.
 fn call(owner: &mut VmOwner, callback: &str) -> CallOutcome {
     owner.post(callback, Vec::new()).expect("posted");
-    let give_up = Instant::now() + Duration::from_secs(5);
+    let give_up = Instant::now() + VM_WAIT;
     loop {
         if let Some(result) = owner.take_result() {
             return result.outcome;

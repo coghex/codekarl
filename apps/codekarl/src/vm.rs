@@ -469,7 +469,7 @@ mod tests {
         settings.extensions = vec![Extension::new("hold").function("mark", hold)];
         let mut owner = VmOwner::spawn(settings).expect("VM starts");
         owner
-            .wait_ready(Duration::from_secs(5))
+            .wait_ready(crate::testing::VM_WAIT)
             .expect("entry runs");
         let exit = owner.exit_watch();
         let vm = Arc::new(Mutex::new(owner));

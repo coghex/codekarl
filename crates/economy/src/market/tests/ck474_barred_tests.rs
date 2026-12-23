@@ -105,11 +105,7 @@ fn closing_requotes_against_opening_pool_without_mutating_the_market() {
             good,
             ask,
             amount,
-            bids: vec![Bid {
-                buyer,
-                quote,
-                want: amount,
-            }],
+            bids: vec![Bid::new(buyer, quote, amount)],
         });
         group.days[0].pool = PlacePool {
             volume_ml: 0,
@@ -193,11 +189,7 @@ fn ck474_successful_trade_sweep_records_a_pending_caravan_sale() {
             good: barley,
             ask: caravan_ask,
             amount: caravan_amount,
-            bids: vec![Bid {
-                buyer: seller,
-                quote: u128::MAX,
-                want: caravan_amount,
-            }],
+            bids: vec![Bid::new(seller, u128::MAX, caravan_amount)],
         });
         let amount = group.participant_surplus(seller, fish).unwrap();
         let ask = group.participant_asking_price(seller, fish, amount);

@@ -394,7 +394,7 @@ fn curing_group() -> (Rules, crate::PlaceState, usize) {
 fn the_grouped_planner_assigns_a_building_whose_method_has_alternatives() {
     let (rules, mut home, farm) = curing_group();
     // The farm holds a whole batch of the salting alternative, which the walk completes before the preferred one (clay) is asked for.
-    for (id, held) in [("white_fish", 3), ("sea_salt", 1), ("hardwood", 5)] {
+    for (id, held) in [("white_fish", 3), ("sea_salt", 1), ("hardwood", 1)] {
         home.buildings[farm].stock[good(&rules, id)] = held;
     }
     let maker = place(&rules, "maker", 6, 4);

@@ -571,6 +571,7 @@ mod tests {
     use ck_window::{Notifier, Requests};
 
     use super::*;
+    use crate::testing::{VM_WAIT, start_vm};
 
     /// A scratch directory for scripts, removed on drop.
     struct Dir(PathBuf);
@@ -670,10 +671,9 @@ mod tests {
         settings.extensions = vec![rig.extension.clone()];
         settings.call_limit = 4;
         let mut vm = VmOwner::spawn(settings).expect("the VM spawns");
-        vm.wait_ready(Duration::from_secs(5)).expect("ready");
-        vm.start(Duration::from_secs(5)).expect("started");
+        start_vm(&mut vm, VM_WAIT).expect("started");
         vm.post(OPENED, Vec::new()).expect("posted");
-        let give_up = Instant::now() + Duration::from_secs(5);
+        let give_up = Instant::now() + VM_WAIT;
         let result = loop {
             if let Some(result) = vm.take_result() {
                 break result;
@@ -934,8 +934,7 @@ mod tests {
         fs::write(&entry, "function startup() assert(window == nil) end").expect("a script");
         let settings = VmSettings::new("gameplay", entry, ConfigValue::Table(BTreeMap::new()));
         let mut vm = VmOwner::spawn(settings).expect("the VM spawns");
-        vm.wait_ready(Duration::from_secs(5)).expect("ready");
-        vm.start(Duration::from_secs(5)).expect("no window global");
+        start_vm(&mut vm, VM_WAIT).expect("no window global");
         let _ = vm.stop(Duration::from_secs(5));
     }
 

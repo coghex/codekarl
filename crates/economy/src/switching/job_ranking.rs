@@ -1,8 +1,8 @@
 //! Job forecasts, trimming and ranking before worker settlement.
 
 use super::{
-    BuildingState, BuildingType, DataError, ExactRatio, Fraction, Ordering, PopState, Rules,
-    SignedFraction, building_job_pools, give, missing_data, monthly_level_profit,
+    BuildingState, BuildingType, DataError, ExactRatio, Fraction, Ordering, PlaceState, PopState,
+    Rules, SignedFraction, building_job_pools, give, missing_data, monthly_level_profit,
 };
 
 #[cfg(test)]
@@ -199,7 +199,7 @@ pub(super) fn trim_and_rank_jobs(
     rules: &Rules,
     prices: &[u64],
     pops: &mut [PopState],
-    building: &mut BuildingState,
+    buildings: &mut [BuildingState],
     definition: &BuildingType,
     building_index: usize,
     month: u8,
@@ -211,7 +211,7 @@ pub(super) fn trim_and_rank_jobs(
         rules,
         prices,
         pops,
-        building,
+        buildings,
         definition,
         building_index,
         month,
@@ -220,6 +220,57 @@ pub(super) fn trim_and_rank_jobs(
         None,
         &crate::PlaceWaters::default(),
     )
+}
+
+/// A copy of the buildings before a storehouse, whose owners are found by resolving them; empty for any other kind, which reads
+/// only itself.
+fn earlier_buildings(buildings: &[BuildingState], building_index: usize) -> Vec<BuildingState> {
+    match buildings.get(building_index) {
+        Some(building) if building.kind == "storehouse" => buildings[..building_index].to_vec(),
+        _ => Vec::new(),
+    }
+}
+
+fn put_back(buildings: &mut [BuildingState], earlier: Vec<BuildingState>) {
+    for (building, saved) in buildings.iter_mut().zip(earlier) {
+        *building = saved;
+    }
+}
+
+/// `resolve_owner_shares_for` in the building's place, changing no other building.
+pub(super) fn resolve_alone(
+    pops: &[PopState],
+    buildings: &mut [BuildingState],
+    building_index: usize,
+) -> Result<Vec<u64>, DataError> {
+    let earlier = earlier_buildings(buildings, building_index);
+    let owners = crate::resolve_owner_shares_for(pops, buildings, building_index);
+    put_back(buildings, earlier);
+    owners
+}
+
+/// `resolve_owner_shares`, by which the owners' own wage claims in the building lapse, changing no other building.
+pub(super) fn resolve_alone_in_place(
+    place: &mut PlaceState,
+    building_index: usize,
+) -> Result<Vec<u64>, DataError> {
+    let earlier = earlier_buildings(&place.buildings, building_index);
+    let owners = crate::resolve_owner_shares(place, building_index);
+    put_back(&mut place.buildings, earlier);
+    owners
+}
+
+/// The owners by whom a building's jobs are ranked while its workers are between jobs. Nothing is changed: a farm must not be
+/// abandoned before its released workers have had a chance to take the new jobs.
+pub(super) fn ranking_owners(
+    pops: &[PopState],
+    buildings: &mut [BuildingState],
+    building_index: usize,
+) -> Result<Vec<u64>, DataError> {
+    let saved = buildings[building_index].clone();
+    let owners = resolve_alone(pops, buildings, building_index);
+    buildings[building_index] = saved;
+    owners
 }
 
 /// Drop up to `max_drop` harvest-labour workers from `entry.labour[job]`, returning how many were
@@ -257,7 +308,7 @@ pub(super) fn trim_and_rank_jobs_for_days(
     rules: &Rules,
     prices: &[u64],
     pops: &mut [PopState],
-    building: &mut BuildingState,
+    buildings: &mut [BuildingState],
     definition: &BuildingType,
     building_index: usize,
     month: u8,
@@ -266,6 +317,7 @@ pub(super) fn trim_and_rank_jobs_for_days(
     forecast: Option<&[ExactRatio]>,
     waters: &crate::PlaceWaters,
 ) -> Result<(), DataError> {
+    let building = &mut buildings[building_index];
     let mut pools = building_job_pools(definition, &crate::working_method_levels(building)?)?;
     if building.employment.len() != pops.len() {
         return Err(missing_data(
@@ -315,10 +367,8 @@ pub(super) fn trim_and_rank_jobs_for_days(
             .try_fold(0_u64, |sum, count| sum.checked_add(*count))
             .ok_or_else(|| missing_data("employment.jobs".into(), "worker count overflow"))?;
     }
-    // Resolving the temporary, post-release snapshot must not abandon a farm
-    // before its released workers have had a chance to take the new jobs.
-    let mut snapshot = building.clone();
-    let owners = crate::resolve_owner_shares_for(pops, std::slice::from_mut(&mut snapshot), 0)?;
+    let owners = ranking_owners(pops, buildings, building_index)?;
+    let building = &mut buildings[building_index];
     let order = ranked_jobs(
         rules, pops, prices, building, definition, &owners, month, month_days, quality, forecast,
         waters,
@@ -376,6 +426,6 @@ pub(super) fn trim_and_rank_jobs_for_days(
             .ok_or_else(|| missing_data("employment.jobs".into(), "worker count overflow"))?;
         pop.employment[building_index] = entry.clone();
     }
-    crate::resolve_owner_shares_for(pops, std::slice::from_mut(building), 0)?;
+    resolve_alone(pops, buildings, building_index)?;
     Ok(())
 }

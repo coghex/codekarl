@@ -153,13 +153,13 @@ fn store_free(
 }
 
 /// How far goods that are not a workshop's own may fill one building: its repairs, and a workshop's month of materials.
-struct Limits {
+pub(super) struct Limits {
     repair: Vec<u64>,
     month: Option<WorkshopMonth>,
 }
 
 impl Limits {
-    fn new(
+    pub(super) fn new(
         rules: &Rules,
         place: &PlaceState,
         view: &PlaceState,
@@ -202,7 +202,16 @@ impl Limits {
         Ok(Self { repair, month })
     }
 
-    fn room(&self, good: usize) -> Result<u64, DataError> {
+    /// Leaves out what a hearth could burn where it is for repairs: the evening would only take it home (CK-659).
+    pub(super) fn leave_out_fuel_for_repairs(&mut self, rules: &Rules) {
+        for (units, good) in self.repair.iter_mut().zip(&rules.goods) {
+            if good.category_supplied("fuel", 1) > 0 {
+                *units = 0;
+            }
+        }
+    }
+
+    pub(super) fn room(&self, good: usize) -> Result<u64, DataError> {
         let month = match &self.month {
             Some(month) => month.room(good)?,
             None => 0,
@@ -211,7 +220,7 @@ impl Limits {
     }
 
     /// Repairs are filled before work.
-    fn count(&mut self, good: usize, units: u64) {
+    pub(super) fn count(&mut self, good: usize, units: u64) {
         let repaired = units.min(self.repair[good]);
         self.repair[good] -= repaired;
         if let Some(month) = &mut self.month {

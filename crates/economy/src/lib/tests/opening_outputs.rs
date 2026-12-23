@@ -156,11 +156,11 @@ fn raised_opening_output_tables_and_herd_limits_match_the_approved_numbers() {
     }
     let farm = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
     for (id, product, units) in [
-        ("clay_digging", "clay", 2000),
-        ("stone_gathering", "stone", 2000),
-        ("quarrying", "quarry_stone", 600),
-        ("limestone_quarrying", "limestone", 1500),
-        ("bog_ore_digging", "bog_ore", 300),
+        ("clay_digging", "clay", 36_500),
+        ("stone_gathering", "stone", 36_500),
+        ("quarrying", "quarry_stone", 18_250),
+        ("limestone_quarrying", "limestone", 29_200),
+        ("bog_ore_digging", "bog_ore", 10_950),
     ] {
         let actual = farm.methods.iter().find(|m| m.id == id).unwrap();
         assert_eq!(

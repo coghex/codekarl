@@ -43,7 +43,7 @@ fn days_of_fish(days: u64) -> u64 {
 }
 
 #[test]
-fn a_pop_with_59_days_in_its_store_and_2_in_its_account_is_not_hungry_and_works_a_comfort_want() {
+fn a_pop_with_19_days_in_its_store_and_2_in_its_account_is_not_hungry_and_works_a_comfort_want() {
     let Hunger {
         mut rules,
         mut place,
@@ -51,7 +51,7 @@ fn a_pop_with_59_days_in_its_store_and_2_in_its_account_is_not_hungry_and_works_
     } = hunger_place();
     let fish = good(&rules, "white_fish");
     // The pop being tested is the second; the first has beeswax to spare and wants nothing; the third is the swap's partner.
-    place.pops[CLERGY].stock[fish] = days_of_fish(59);
+    place.pops[CLERGY].stock[fish] = days_of_fish(19);
     account(&mut place, house, CLERGY, fish, days_of_fish(2));
     want(&rules, &mut place, CLERGY, "herbs", 20);
     spare(&rules, &mut place, CLERGY, "beeswax", 50);
@@ -61,7 +61,7 @@ fn a_pop_with_59_days_in_its_store_and_2_in_its_account_is_not_hungry_and_works_
     let mut place2 = place.clone();
     exchange(&rules, &mut place);
     assert_eq!(position(&rules, &place, CLERGY, "herbs"), (0, 0));
-    // The same pop with 59 days in all is hungry (whereas 59 in store + 2 in account is not).
+    // The same pop with 19 days in all is hungry (whereas 19 in store + 2 in account is not).
     place2.buildings[house]
         .storehouse_accounts
         .as_mut()
@@ -75,14 +75,14 @@ fn a_pop_with_59_days_in_its_store_and_2_in_its_account_is_not_hungry_and_works_
 }
 
 #[test]
-fn a_hungry_pop_that_a_first_swap_takes_past_sixty_days_still_leaves_its_comfort_wants_alone() {
+fn a_hungry_pop_that_a_first_swap_takes_past_twenty_days_still_leaves_its_comfort_wants_alone() {
     let Hunger {
         mut rules,
         mut place,
         ..
     } = hunger_place();
     let fish = good(&rules, "white_fish");
-    place.pops[CLERGY].stock[fish] = days_of_fish(59);
+    place.pops[CLERGY].stock[fish] = days_of_fish(19);
     spare(&rules, &mut place, CLERGY, "beeswax", 50);
     want(&rules, &mut place, CLERGY, "herbs", 20);
     // The third pop has fish and herbs to spare and wants beeswax: a food swap first, then a comfort swap that is not made.
@@ -93,7 +93,7 @@ fn a_hungry_pop_that_a_first_swap_takes_past_sixty_days_still_leaves_its_comfort
     let before_fish = place.pops[CLERGY].stock[fish];
     exchange(&rules, &mut place);
     // Under Market M1, THIRD's beeswax bid is priced at market rates, so CLERGY receives fish
-    // (taking it past 60 days) and still places no comfort bid on herbs.
+    // (taking it past 20 days) and still places no comfort bid on herbs.
     assert!(place.pops[CLERGY].stock[fish] > before_fish + 10);
     assert_eq!(position(&rules, &place, CLERGY, "herbs"), (0, 20));
     assert_eq!(position(&rules, &place, THIRD, "herbs"), (20, 0));
@@ -107,8 +107,8 @@ fn the_same_hungry_pop_as_a_partner_receives_a_good_without_a_hunger_value() {
         ..
     } = hunger_place();
     let fish = good(&rules, "white_fish");
-    // The peasants, not hungry, start for beeswax; the hungry monks (59 days) want herbs and have beeswax to spare.
-    place.pops[CLERGY].stock[fish] = days_of_fish(59);
+    // The peasants, not hungry, start for beeswax; the hungry monks (19 days) want herbs and have beeswax to spare.
+    place.pops[CLERGY].stock[fish] = days_of_fish(19);
     spare(&rules, &mut place, CLERGY, "beeswax", 20);
     want(&rules, &mut place, CLERGY, "herbs", 20);
     want(&rules, &mut place, PEASANT, "beeswax", 20);
@@ -126,9 +126,9 @@ fn opened_kcal_in_the_pantry_counts_toward_the_hunger_threshold() {
         rules, mut place, ..
     } = hunger_place();
     let fish = good(&rules, "white_fish");
-    place.pops[CLERGY].stock[fish] = 599;
+    place.pops[CLERGY].stock[fish] = 199;
     assert!(swap::trader_view(&rules, &place, CLERGY).unwrap().hungry);
-    place.pops[CLERGY].consumption.pantry_kcal[fish] = 300;
+    place.pops[CLERGY].consumption.pantry_kcal[fish] = rules.goods[fish].kcal;
     assert!(!swap::trader_view(&rules, &place, CLERGY).unwrap().hungry);
 }
 
@@ -299,7 +299,7 @@ fn a_hungry_starter_seeks_food_even_when_fuel_is_offered() {
     for id in ["oats", "barley", "white_fish", "honey"] {
         place.pops[PEASANT].stock[good(&rules, id)] = 0;
     }
-    // Pay with a comfort good, while holding less than 60 days of food.
+    // Pay with a comfort good, while holding less than 20 days of food.
     spare(&rules, &mut place, PEASANT, "herbs", 1000);
     // Let a third pop accept herbs for food; the fuel seller has no unrelated
     // herb demand, so it cannot initiate a separate purchase paid with peat.
@@ -315,6 +315,62 @@ fn a_hungry_starter_seeks_food_even_when_fuel_is_offered() {
     assert!(place.pops[PEASANT].stock[fish] > 0);
     assert_eq!(place.pops[PEASANT].stock[peat], 0);
     assert_eq!(place.pops[CLERGY].stock[peat], 3);
+}
+
+#[test]
+fn a_household_without_fuel_buys_turf_from_20_days_of_food_on_and_only_food_below() {
+    for (days, buys_fuel) in [(40, true), (20, true), (19, false)] {
+        let (mut rules, mut place, _) = fuel_fixture(3);
+        let (fish, herbs) = (good(&rules, "white_fish"), good(&rules, "herbs"));
+        let peat = good(&rules, "peat");
+        rules.goods[herbs].stacked_outside = true;
+        for id in ["oats", "barley", "honey"] {
+            place.pops[PEASANT].stock[good(&rules, id)] = 0;
+        }
+        let burn = food_energy::household_burn(&rules, &place, PEASANT)
+            .unwrap()
+            .total;
+        let held = (burn * days).div_ceil(rules.goods[fish].kcal);
+        place.pops[PEASANT].stock[fish] = held;
+        place.pops[PEASANT].consumption.hearth_milli = 0;
+        // It pays with herbs. One neighbour takes them for turf and the other for oats. Each neighbour's first sale is that good, and the
+        // household's is its wool, which nobody wants: so it can bid for turf and oats before anyone can bid for its herbs.
+        for (id, price) in [("herbs", 1), ("wool", 1), ("peat", 5), ("oats", 1)] {
+            set_price(&rules, &mut place, id, price);
+        }
+        spare(&rules, &mut place, PEASANT, "wool", 5000);
+        spare(&rules, &mut place, PEASANT, "herbs", 200);
+        for pop in [CLERGY, THIRD] {
+            want(&rules, &mut place, pop, "herbs", 20);
+            spare(&rules, &mut place, pop, "wool", 20);
+        }
+        place.pops[CLERGY].stock[peat] = 10;
+        spare(&rules, &mut place, CLERGY, "oats", 0);
+        spare(&rules, &mut place, THIRD, "oats", 30);
+        capacity(&mut rules, &mut place, PEASANT, 10_000_000);
+        let prices = vec![place.prices_milli.clone()];
+        let mut state = fixtures::world(vec![place]);
+        let outcome =
+            market::run_noon_market_traced(&rules, &mut state, &prices, &BTreeMap::new(), 0, None)
+                .unwrap();
+        // What it bids for itself. Turf that a neighbour pays it with is no purchase of its own.
+        let bought: Vec<_> = outcome
+            .trace
+            .iter()
+            .filter(|fill| matches!(fill.buyer, market::ParticipantKind::Pop(PEASANT)))
+            .map(|fill| fill.good)
+            .collect();
+        if buys_fuel {
+            assert!(bought.contains(&peat), "{days} days: {:?}", outcome.trace);
+        } else {
+            assert!(
+                bought.contains(&good(&rules, "oats")),
+                "{days} days: {:?}",
+                outcome.trace
+            );
+            assert!(bought.iter().all(|&item| rules.goods[item].kcal > 0));
+        }
+    }
 }
 
 #[test]

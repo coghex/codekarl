@@ -44,7 +44,7 @@ use crate::config::TooltipsConfig;
 use crate::frame_api::{self, FrameBackend, FrameRegistration};
 use crate::game::core::Message;
 use crate::game::slot::{PauseReason, SimSnapshot};
-use crate::testing::Dir;
+use crate::testing::{Dir, VM_WAIT, start_vm};
 use crate::window_api::FRAME_UPDATE;
 use crate::{font, game_api, window_api};
 
@@ -1179,8 +1179,7 @@ impl Readout {
             .push(crate::glossary::extension(Arc::new(glossary), || false));
         settings.call_limit = 4;
         let mut owner = VmOwner::spawn(settings).expect("the UI VM spawns");
-        owner.wait_ready(Duration::from_secs(5)).expect("ready");
-        owner.start(Duration::from_secs(5)).expect("started");
+        start_vm(&mut owner, VM_WAIT).expect("started");
         Self {
             owner,
             log,
@@ -1286,7 +1285,7 @@ impl Readout {
             .owner
             .post(game_api::GAME_TIME, vec![game_api::time_table(snapshot)])
             .expect("posted");
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + VM_WAIT;
         loop {
             if let Some(result) = self.owner.take_result() {
                 assert_eq!(result.id, id);
@@ -1315,7 +1314,7 @@ impl Readout {
             .owner
             .post(game_api::GAME_SELECT, arguments)
             .expect("posted");
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + VM_WAIT;
         loop {
             if let Some(result) = self.owner.take_result() {
                 assert_eq!(result.id, id);
@@ -1345,7 +1344,7 @@ impl Readout {
             .owner
             .post(game_api::GAME_HOVER, arguments)
             .expect("posted");
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + VM_WAIT;
         loop {
             if let Some(result) = self.owner.take_result() {
                 assert_eq!(result.id, id);
@@ -1385,7 +1384,7 @@ impl Readout {
             .owner
             .post(FRAME_UPDATE, vec![ConfigValue::Table(fields)])
             .expect("posted");
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + VM_WAIT;
         loop {
             if let Some(result) = self.owner.take_result() {
                 assert_eq!(result.id, id);

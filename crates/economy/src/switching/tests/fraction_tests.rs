@@ -56,6 +56,6 @@ mod upkeep_forecasts;
 #[path = "worker_placement.rs"]
 mod worker_placement;
 use fraction_support::{
-    capacity_review_fixture, fixture, ranked_transfer_fixture, test_look_in_year, test_make_move,
-    test_offers,
+    add_abandoned_camp, capacity_review_fixture, fixture, ranked_transfer_fixture,
+    storehouse_after_a_peasant_farm, test_look_in_year, test_make_move, test_offers,
 };

@@ -6,3 +6,4 @@ use crate::swap_tests::{CLERGY, PEASANT, THIRD, good, herd_rules, spare, want};
 
 mod ck474_barred_tests;
 mod ck656_fair_payment_tests;
+mod ck659_repair_tests;

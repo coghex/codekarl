@@ -404,6 +404,39 @@ mod tests {
         );
     }
 
+    /// The owner's amounts for a pound: 1/4 lb of salt and about half a pound of wood (5/1000 of a 50 kg load) for cured fish.
+    #[test]
+    fn a_thousand_pounds_of_each_keeping_recipe_take_salt_and_wood_as_ordered() {
+        let (rules, prices) = fixture();
+        for (host, id, main, salt_lb, wood_milli) in [
+            ("farm", "fish_curing", "white_fish", 250, 5_000),
+            ("monastery", "fish_curing", "white_fish", 250, 5_000),
+            ("nunnery", "fish_curing", "white_fish", 250, 5_000),
+            ("demesne", "fish_curing", "white_fish", 250, 5_000),
+            ("farm", "meat_salting", "beef", 200, 0),
+            ("farm", "salt_boiling", "hardwood", 0, 63_500),
+        ] {
+            let building = rules.buildings.iter().find(|b| b.id == host).unwrap();
+            let method = building.methods.iter().find(|m| m.id == id).unwrap();
+            let recipe = &method.recipes[0];
+            let mut held = vec![0; rules.goods.len()];
+            for good in [main, "sea_salt", "hardwood"] {
+                held[crate::fixtures::good(&rules, good)] = 10_000_000;
+            }
+            // Work for exactly a thousand batches of a pound.
+            let work = ExactRatio::from(recipe.work_milli);
+            let plan = plan_recipe(&rules, &prices, method, recipe, &held, &work).unwrap();
+            let made = plan.outputs.values().collect::<Vec<_>>();
+            assert_eq!(made, [&q(1000, 1)], "{host} {id}");
+            let taken = |good| plan.inputs.debit_milli[crate::fixtures::good(&rules, good)];
+            assert_eq!(
+                (taken("sea_salt"), taken("hardwood")),
+                (salt_lb * 1000, wood_milli),
+                "{host} {id}"
+            );
+        }
+    }
+
     #[test]
     fn mixed_milk_and_salt_keep_physical_byproduct_and_round_at_the_pool() {
         let (rules, prices) = fixture();

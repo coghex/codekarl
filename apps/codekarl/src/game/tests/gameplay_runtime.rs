@@ -16,7 +16,7 @@ use crate::{
         gameplay::{Gameplay, canonical_config},
         setup::{register_economy_callback, register_gameplay_lua_callbacks},
     },
-    testing::Dir,
+    testing::{Dir, VM_WAIT, start_vm},
     vm::gameplay_extension,
 };
 
@@ -133,9 +133,7 @@ impl RuntimeHarness {
         gameplay.attach_vm(Arc::clone(&vm));
         {
             let mut owner = locked(&vm);
-            owner.wait_ready(BOUND).expect("the gameplay script loads");
-            owner.request_start().expect("startup is requested");
-            owner.await_started(BOUND).expect("startup completes");
+            start_vm(&mut owner, VM_WAIT).expect("startup completes");
         }
 
         let logs = Arc::new(Mutex::new(Vec::new()));

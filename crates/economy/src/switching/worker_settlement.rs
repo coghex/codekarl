@@ -2,7 +2,8 @@
 
 use super::{
     BTreeMap, BuildingState, BuildingType, DataError, ExactRatio, PlaceState, PopState, Rules,
-    building_job_pools, definition, give, missing_data, ranked_jobs,
+    building_job_pools, definition, give, missing_data, ranked_jobs, ranking_owners, resolve_alone,
+    resolve_alone_in_place,
 };
 
 #[derive(Clone, Copy)]
@@ -67,7 +68,7 @@ pub(crate) fn settle_sex_jobs(
     rules: &Rules,
     prices: &[u64],
     pops: &mut [PopState],
-    building: &mut BuildingState,
+    buildings: &mut [BuildingState],
     trade: &mut crate::trade::PlaceTrade,
     definition: &BuildingType,
     building_index: usize,
@@ -86,6 +87,7 @@ pub(crate) fn settle_sex_jobs(
             "invalid sex roster, held place or arithmetic",
         )
     };
+    let building = &mut buildings[building_index];
     if building.employment.len() != pops.len()
         || building
             .employment
@@ -199,7 +201,8 @@ pub(crate) fn settle_sex_jobs(
         rules,
         prices,
         pops,
-        building,
+        buildings,
+        building_index,
         definition,
         month,
         u64::from(
@@ -211,10 +214,10 @@ pub(crate) fn settle_sex_jobs(
         forecast,
         waters,
     )?;
-    for (pop, entry) in pops.iter_mut().zip(&building.employment) {
+    for (pop, entry) in pops.iter_mut().zip(&buildings[building_index].employment) {
         pop.employment[building_index] = entry.clone();
     }
-    crate::resolve_owner_shares_for(pops, std::slice::from_mut(building), 0)?;
+    resolve_alone(pops, buildings, building_index)?;
     Ok(())
 }
 
@@ -226,7 +229,8 @@ pub(super) fn offer_released(
     rules: &Rules,
     prices: &[u64],
     pops: &[PopState],
-    building: &mut BuildingState,
+    buildings: &mut [BuildingState],
+    building_index: usize,
     definition: &BuildingType,
     month: u8,
     month_days: u64,
@@ -242,9 +246,9 @@ pub(super) fn offer_released(
             "invalid sex roster or arithmetic",
         )
     };
+    let owners = ranking_owners(pops, buildings, building_index)?;
+    let building = &mut buildings[building_index];
     let pools = building_job_pools(definition, &crate::working_method_levels(building)?)?;
-    let mut snapshot = building.clone();
-    let owners = crate::resolve_owner_shares_for(pops, std::slice::from_mut(&mut snapshot), 0)?;
     let order = ranked_jobs(
         rules, pops, prices, building, definition, &owners, month, month_days, quality, forecast,
         waters,
@@ -319,20 +323,20 @@ pub(crate) fn offer_flagged_returns(
         }
         let building_index =
             usize::try_from(row.building.ok_or_else(failure)?).map_err(|_| failure())?;
-        let building = place
-            .buildings
-            .get_mut(building_index)
-            .ok_or_else(failure)?;
+        let building = place.buildings.get(building_index).ok_or_else(failure)?;
         let definition = definition(rules, building)?;
         if pop_index >= place.pops.len() || building.employment.len() != place.pops.len() {
             return Err(failure());
         }
+        let abandoned = building.abandoned;
+        let workers = building.employment[pop_index].workers;
         for _ in 0..row.flagged {
             offer_released(
                 rules,
                 &place.prices_milli,
                 &place.pops,
-                building,
+                &mut place.buildings,
+                building_index,
                 definition,
                 month,
                 u64::from(
@@ -351,10 +355,21 @@ pub(crate) fn offer_flagged_returns(
                 &place.waters,
             )?;
         }
+        let building = &mut place.buildings[building_index];
+        if abandoned && building.employment[pop_index].workers == workers {
+            // Nobody took it up: even resolving it would drop its repair plan and reserve.
+            continue;
+        }
         for (pop, entry) in place.pops.iter_mut().zip(&building.employment) {
             pop.employment[building_index] = entry.clone();
         }
-        crate::resolve_owner_shares_for(&place.pops, std::slice::from_mut(building), 0)?;
+        if abandoned {
+            // The worker's pop takes the building up as a hire's does, and its own wage claims there lapse.
+            building.abandoned = false;
+            resolve_alone_in_place(place, building_index)?;
+        } else {
+            resolve_alone(&place.pops, &mut place.buildings, building_index)?;
+        }
     }
     Ok(())
 }
@@ -466,7 +481,7 @@ pub(crate) fn place_internal(
     rules: &Rules,
     prices: &[u64],
     pops: &mut [PopState],
-    building: &mut BuildingState,
+    buildings: &mut [BuildingState],
     def: &BuildingType,
     building_index: usize,
     month: u8,
@@ -479,7 +494,7 @@ pub(crate) fn place_internal(
         rules,
         prices,
         pops,
-        building,
+        buildings,
         def,
         building_index,
         month,
@@ -498,7 +513,7 @@ pub(crate) fn place_internal_for_days(
     rules: &Rules,
     prices: &[u64],
     pops: &mut [PopState],
-    building: &mut BuildingState,
+    buildings: &mut [BuildingState],
     def: &BuildingType,
     building_index: usize,
     month: u8,
@@ -507,8 +522,9 @@ pub(crate) fn place_internal_for_days(
     held: &[BTreeMap<String, crate::SexCounts>],
     waters: &crate::PlaceWaters,
 ) -> Result<(), DataError> {
+    let owners = resolve_alone(pops, buildings, building_index)?;
+    let building = &mut buildings[building_index];
     let pools = building_job_pools(def, &crate::working_method_levels(building)?)?;
-    let owners = crate::resolve_owner_shares_for(pops, std::slice::from_mut(building), 0)?;
     let order = ranked_jobs(
         rules, pops, prices, building, def, &owners, month, month_days, quality, None, waters,
     )?;

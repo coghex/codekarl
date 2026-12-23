@@ -41,7 +41,7 @@ pub(super) struct SettlementContext<'a> {
 pub(super) fn replace_levels(
     rules: &Rules,
     pops: &mut [PopState],
-    building: &mut BuildingState,
+    buildings: &mut Vec<BuildingState>,
     def: &BuildingType,
     building_index: usize,
     sources: &[u32],
@@ -54,8 +54,9 @@ pub(super) fn replace_levels(
     quality: u16,
     settlement: Option<SettlementContext<'_>>,
     waters: &crate::PlaceWaters,
-    forecast_place: Option<&PlaceState>,
+    forecast_place: Option<PlaceState>,
 ) -> Result<(), DataError> {
+    let building = &mut buildings[building_index];
     let old_working = crate::working_method_levels(building)?;
     let target = def
         .methods
@@ -124,29 +125,20 @@ pub(super) fn replace_levels(
     building.method_levels = counts;
     let new_working = crate::working_method_levels(building)?;
     validate_carries_across_levels(rules, building, def, &old_working, &new_working)?;
-    let forecast = if let Some(place) = forecast_place {
-        let mut snapshot = place.clone();
+    let forecast = if let Some(mut snapshot) = forecast_place {
         snapshot.pops = pops.to_vec();
-        *snapshot
-            .buildings
-            .get_mut(building_index)
-            .ok_or_else(|| missing_data("look.building".into(), "unknown index"))? =
-            building.clone();
         snapshot.prices_milli = prices.to_vec();
         snapshot.supply_year = year;
         let days = u64::from(
             ck_sim::days_in_month(year.max(1), month)
                 .map_err(|error| missing_data("employment.month".into(), &error.to_string()))?,
         );
-        Some(monthly_forecast_values(
-            rules,
-            &snapshot,
-            building_index,
-            def,
-            month,
-            days,
-            quality,
-        )?)
+        // The forecast reads the changed building in its place, so lend the snapshot the buildings instead of copying them.
+        std::mem::swap(buildings, &mut snapshot.buildings);
+        let values =
+            monthly_forecast_values(rules, &snapshot, building_index, def, month, days, quality);
+        std::mem::swap(buildings, &mut snapshot.buildings);
+        Some(values?)
     } else {
         None
     };
@@ -158,7 +150,7 @@ pub(super) fn replace_levels(
             rules,
             prices,
             pops,
-            building,
+            buildings,
             context.trade,
             def,
             building_index,
@@ -175,7 +167,7 @@ pub(super) fn replace_levels(
             rules,
             prices,
             pops,
-            building,
+            buildings,
             def,
             building_index,
             month,
@@ -188,6 +180,7 @@ pub(super) fn replace_levels(
             waters,
         )?;
     }
+    let building = &mut buildings[building_index];
     let (suitability, grazing) = derive_level_sums(rules, def, &building.level_records)?;
     building.method_suitability = suitability;
     building.herd_grazing_sums = grazing;
@@ -215,13 +208,18 @@ pub(super) fn candidate_for_move(
     when: ck_sim::GameTime,
     seed: u64,
 ) -> Result<BuildingState, DataError> {
-    let mut exact = building.clone();
+    let mut snapshot = place.clone();
+    let mut buildings = std::mem::take(&mut snapshot.buildings);
+    buildings
+        .get_mut(building_index)
+        .ok_or_else(|| missing_data("look.building".into(), "unknown index"))?
+        .clone_from(building);
     let mut pops = place.pops.clone();
     let mut trade = place.trade.clone();
     replace_levels(
         rules,
         &mut pops,
-        &mut exact,
+        &mut buildings,
         def,
         building_index,
         sources,
@@ -239,9 +237,9 @@ pub(super) fn candidate_for_move(
             seed,
         }),
         &place.waters,
-        Some(place),
+        Some(snapshot),
     )?;
-    Ok(exact)
+    Ok(buildings.swap_remove(building_index))
 }
 
 /// Makes the move the look chose for one building, at once: the level changes method and ground and starts over, the building's
@@ -271,7 +269,6 @@ pub(super) fn make_move(
     let def = definition(rules, &place.buildings[building_index])?;
     let target = &def.methods[entry.method];
     let forecast_place = place.clone();
-    let building = &mut place.buildings[building_index];
     let fallback = MovePlan {
         ore_claims: Vec::new(),
         sources: vec![entry.level],
@@ -288,7 +285,7 @@ pub(super) fn make_move(
     replace_levels(
         rules,
         &mut place.pops,
-        building,
+        &mut place.buildings,
         def,
         building_index,
         &plan.sources,
@@ -306,8 +303,9 @@ pub(super) fn make_move(
             seed,
         }),
         &place.waters,
-        Some(&forecast_place),
+        Some(forecast_place),
     )?;
+    let building = &mut place.buildings[building_index];
     let (_, gone, founders, dead) = switching_heads_for(
         rules,
         building,
