@@ -2876,6 +2876,7 @@ fn run_character_passes_cached(
     let mut archive = archive_cache.open(&path);
     let mut logs = open_logs(&path);
     let ledger = ck_characters::Ledger::with_nearby(&mut state.economy, reach_by_place)
+        .with_economy_rules(rules)
         .with_place_names(place_names);
     let mut world = ck_characters::World {
         rules: &rules.events,

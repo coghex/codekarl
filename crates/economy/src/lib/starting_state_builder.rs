@@ -270,7 +270,6 @@ pub(super) fn starting_state_with_payday(
         // authored lumber camp's four forest cells a level (CK-498), whether or not any method herds.
         let shares_budget = uses_herding_methods || !override_.lumber_camps.is_empty();
         let mut buildings = Vec::new();
-        let mut food_forecasts = Vec::<BTreeMap<String, u64>>::new();
         let mut remaining_sea = land.sea;
         let quality_pm = mean_fertility(&location.land)?;
         let mut production = BTreeMap::<String, u64>::new();
@@ -462,12 +461,17 @@ pub(super) fn starting_state_with_payday(
             placing.place_kept(&site, kept, &mut ground, &mut demand)?;
             placings.push(placing);
         }
-        let mut units_left = openings.iter().map(Opening::food_units).sum::<u64>();
+        let mut units_left = openings
+            .iter()
+            .zip(&placings)
+            .map(|(opening, placing)| placing.free_units(opening))
+            .sum::<u64>();
         let mut pending_openings = Vec::with_capacity(openings.len());
         for ((slot, opening), mut placing) in slots.into_iter().zip(openings).zip(placings) {
             let site = opening.site(rules, quality_pm);
-            demand.begin_building(rules, opening.units, units_left);
-            units_left -= opening.food_units();
+            let free = placing.free_units(&opening);
+            demand.begin_building(rules, free, units_left);
+            units_left -= free;
             let herding = opening
                 .building
                 .methods
@@ -591,7 +595,7 @@ pub(super) fn starting_state_with_payday(
                 (settled_year, settled_month),
                 mean_fertility(&location.land)?,
             )?;
-            food_forecasts.push(assignment.output.clone());
+            let forecast = assignment.output.clone();
             for (good, quantity) in assignment.output {
                 let current = production.entry(good.clone()).or_default();
                 *current = (*current).checked_add(quantity).ok_or_else(|| DataError {
@@ -623,7 +627,7 @@ pub(super) fn starting_state_with_payday(
                     );
                 }
             }
-            *slot = Some(BuildingState {
+            let opened = BuildingState {
                 form: BuildingForm::WattleClay,
                 condition: building_condition::StructuralCondition::default(),
                 monthly_make: BTreeMap::new(),
@@ -672,10 +676,16 @@ pub(super) fn starting_state_with_payday(
                 paid_years: vec![0; WAGE_HISTORY_MONTHS],
                 labour_days: BTreeMap::new(),
                 earnings: crate::workshop_earnings::WorkshopEarnings::default(),
-            });
+            };
+            *slot = Some((opened, forecast));
             let _ = (assignment.used_land, assignment.used_sea);
         }
-        buildings.extend([monastery, demesne, farm].into_iter().flatten());
+        // Estates are chosen in one order and stored in another, so each forecast keeps its building's index.
+        let mut food_forecasts = Vec::<(usize, BTreeMap<String, u64>)>::new();
+        for (building, forecast) in [monastery, demesne, farm].into_iter().flatten() {
+            food_forecasts.push((buildings.len(), forecast));
+            buildings.push(building);
+        }
         // An authored wright's workshop (CK-495): levels of the one method, staffed and owned like a farm's.
         let wright_levels = override_.wright_levels.unwrap_or(defaults.wright_levels);
         if wright_levels > 0 {
@@ -832,16 +842,16 @@ pub(super) fn starting_state_with_payday(
         fill_starting_employment(rules, &mut pops, &mut buildings);
         assign_opening_owners(&pops, &mut buildings);
         let mut annual_food = vec![0_u64; pops.len()];
-        for (building_index, output) in food_forecasts.iter().enumerate() {
+        for (building_index, output) in food_forecasts {
             let shares = resolve_owner_shares_for(&pops, &mut buildings, building_index)?;
             if !shares.iter().any(|&share| share > 0) {
                 continue;
             }
-            for (id, &units) in output {
+            for (id, units) in output {
                 let kcal = rules
                     .goods
                     .iter()
-                    .find(|good| &good.id == id)
+                    .find(|good| good.id == id)
                     .ok_or_else(|| missing_data("food.forecast".into(), "unknown output"))?
                     .kcal;
                 if kcal == 0 {

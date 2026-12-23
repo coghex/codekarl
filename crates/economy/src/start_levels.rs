@@ -68,13 +68,28 @@ struct Counted {
     nutrients: [u128; NUTRIENTS],
 }
 
-/// A building's part of the place's nutrients: what was counted when its division began, and its
-/// opening units out of those of the food buildings not yet divided.
+/// A building's share of what is left to do: its units left free when its division begins, out of those
+/// of the food buildings not yet divided.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Share {
+    free: u128,
+    left: u128,
+}
+
+impl Share {
+    /// The part of `target` the building works to, when the place had `base` of it as its division began.
+    fn part(self, base: u128, target: u128) -> u128 {
+        let base = base.min(target);
+        base + (target - base).saturating_mul(self.free) / self.left.max(1)
+    }
+}
+
+/// A building's own part of the place's calories and of each order, which it fills before it works for the
+/// whole place (CK-669).
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Part {
-    base: [u128; NUTRIENTS],
-    units: u128,
-    units_left: u128,
+struct OwnPart {
+    kcal: u128,
+    order: Vec<u128>,
 }
 
 /// The fresh goods, by good index, each with the index of its one room, and the diet entry of each room.
@@ -98,7 +113,9 @@ struct Nourishment {
     /// The vitamin D one year of sun gives.
     sun: u128,
     food: Food,
-    part: Part,
+    /// What was counted of each nutrient, up to its target, when the building's division began, and its share.
+    base: [u128; NUTRIENTS],
+    share: Share,
 }
 
 fn nutrients_of(good: &Good) -> [u64; NUTRIENTS] {
@@ -198,11 +215,8 @@ impl Nourishment {
             stores,
             years: 1,
             sun,
-            part: Part {
-                base: [0; NUTRIENTS],
-                units: 1,
-                units_left: 1,
-            },
+            base: [0; NUTRIENTS],
+            share: Share { free: 1, left: 1 },
         })
     }
 
@@ -334,9 +348,7 @@ impl Nourishment {
 
     /// How much of a nutrient the building being divided counts.
     fn part(&self, nutrient: usize) -> u128 {
-        let base = self.part.base[nutrient];
-        let lacking = self.target[nutrient].saturating_sub(base);
-        base + lacking.saturating_mul(self.part.units) / self.part.units_left.max(1)
+        self.share.part(self.base[nutrient], self.target[nutrient])
     }
 }
 
@@ -376,6 +388,8 @@ pub(super) struct StartDemand {
     /// The food need by what each level adds to it. Without it food is counted whole and the levels
     /// are shared evenly, as the first placing that fixes the herds and shearers does.
     nourishment: Option<Nourishment>,
+    /// The part of the building being divided, until it goes on to the whole place.
+    own: Option<OwnPart>,
 }
 
 /// The targets of a place before a raise, kept so a raise that ends in a cut can be undone.
@@ -444,6 +458,7 @@ impl StartDemand {
             provided_need: [0; 2],
             provided_goods: vec![0; rules.goods.len()],
             nourishment: Some(Nourishment::new(rules, pops, latitude_e4)?),
+            own: None,
         })
     }
 
@@ -452,6 +467,7 @@ impl StartDemand {
     pub(super) fn shared_evenly(&self, rules: &Rules) -> Self {
         let mut even = self.clone();
         even.nourishment = None;
+        even.own = None;
         even.provided_need[FOOD] = self
             .provided_goods
             .iter()
@@ -461,19 +477,43 @@ impl StartDemand {
         even
     }
 
-    /// Begin the division of a building with `units` opening units, of the `units_left` that it and
-    /// the food buildings after it have: the nutrients it counts are its part of what is lacking now.
-    pub(super) fn begin_building(&mut self, rules: &Rules, units: u32, units_left: u64) {
+    /// Begin the division of a building with `free` units left, of the `left` that it and the food buildings
+    /// after it have: it works to its part of what the place lacks now of the calories, each order and each
+    /// nutrient.
+    pub(super) fn begin_building(&mut self, rules: &Rules, free: u64, left: u64) {
+        let share = Share {
+            free: free.into(),
+            left: left.into(),
+        };
+        self.own = Some(OwnPart {
+            kcal: share.part(self.provided_need[FOOD], self.target_need[FOOD]),
+            order: self
+                .provided_goods
+                .iter()
+                .zip(&self.target_order)
+                .map(|(provided, target)| share.part(*provided, *target))
+                .collect(),
+        });
         if let Some(nourishment) = &mut self.nourishment {
             let mut base = nourishment.count(rules, &nourishment.food).nutrients;
             for (base, target) in base.iter_mut().zip(nourishment.target) {
                 *base = (*base).min(target);
             }
-            nourishment.part = Part {
-                base,
-                units: units.into(),
-                units_left: units_left.into(),
-            };
+            nourishment.base = base;
+            nourishment.share = share;
+        }
+    }
+
+    /// Leave the building's own part for the whole place's needs and orders. False when it had left it before.
+    pub(super) fn go_to_whole(&mut self) -> bool {
+        self.own.take().is_some()
+    }
+
+    /// The need being worked to: for the calories the building's own part, until it leaves it.
+    fn limit(&self, need: usize) -> u128 {
+        match &self.own {
+            Some(own) if need == FOOD => own.kcal,
+            _ => self.target_need[need],
         }
     }
 
@@ -492,6 +532,7 @@ impl StartDemand {
             provided_need: [0; 2],
             provided_goods: vec![0; rules.goods.len()],
             nourishment: Some(nourishment),
+            own: None,
         }
     }
 
@@ -565,7 +606,7 @@ impl StartDemand {
     /// The shares are compared exactly, as products of amounts that may each be near the limit of `u128`: `Big` does not overflow.
     fn unmet_needs(&self) -> Vec<usize> {
         let mut unmet = (0..2)
-            .filter(|need| self.provided_need[*need] < self.target_need[*need])
+            .filter(|need| self.provided_need[*need] < self.limit(*need))
             .collect::<Vec<_>>();
         if unmet.len() == 2 {
             let food = product(&[self.provided_need[FOOD], self.target_need[FUEL]]);
@@ -579,11 +620,14 @@ impl StartDemand {
 
     /// The value, at base prices, of the part of the empty orders that `output` would fill.
     fn empty_order_value(&self, rules: &Rules, output: &LevelOutput) -> u128 {
+        let order = self
+            .own
+            .as_ref()
+            .map_or(&self.target_order, |own| &own.order);
         output
             .iter()
             .map(|(good_index, units)| {
-                let empty =
-                    self.target_order[*good_index].saturating_sub(self.provided_goods[*good_index]);
+                let empty = order[*good_index].saturating_sub(self.provided_goods[*good_index]);
                 (*units).min(empty) * u128::from(rules.goods[*good_index].base_price)
             })
             .fold(0_u128, u128::saturating_add)
@@ -644,7 +688,7 @@ impl StartDemand {
         units: &[u32],
         allowed: impl Fn(&Candidate) -> bool,
     ) -> Option<usize> {
-        if self.nourishment.is_none() || self.provided_need[FOOD] >= self.target_need[FOOD] {
+        if self.nourishment.is_none() || self.provided_need[FOOD] >= self.limit(FOOD) {
             return None;
         }
         let mut best: Option<(u128, u128, u32, usize)> = None;
@@ -850,6 +894,7 @@ mod tests {
             provided_need: provided,
             provided_goods: Vec::new(),
             nourishment: None,
+            own: None,
         }
     }
 

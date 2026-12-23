@@ -367,7 +367,12 @@ pub fn hourly_odds_cached(
                 || cause.category == "environmental"
                 || cause.id == "haemochromatosis" =>
             {
-                rates.rate(place, named, index, cell, cause_index)? * &constitution * hourly_share
+                // The noon plan already carries the pop's malnutrition factor, so skip the one below.
+                let chance = rates.rate(place, named, index, cell, cause_index)?
+                    * &constitution
+                    * hourly_share;
+                result.push((cause.id.clone(), chance));
+                continue;
             }
             _ if cause.category == "genetic" => {
                 let trait_name = if cause.id == "haemophilia" {
@@ -456,5 +461,149 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "One snapshot carries a planned and a direct cause through the real noon plan."
+    )]
+    fn malnutrition_factor_is_applied_once_to_planned_and_direct_causes() {
+        const DISEASED: usize = 4; // Adult men, in `DeathPlans::index` order.
+        let rules = ck_economy::fixtures::shipped();
+        let adults = |count| {
+            let mut cells = Population::default();
+            cells.men.adults = count;
+            cells
+        };
+        let mut place = ck_economy::fixtures::place(&rules, 1);
+        let pop = &mut place.pops[0];
+        pop.cells = adults(11);
+        pop.workers = 11;
+        pop.dependents = 0;
+        pop.disease_state.plague[DISEASED] = ck_economy::disease::PlagueCell::new(10, 0, 0, 0);
+        pop.consumption.nutrients.units = [0; 6];
+        let nutrients = pop.consumption.nutrients;
+        let named = [adults(1)];
+        let factor = |cause: &str| {
+            let millionths =
+                ck_economy::food_energy::vulnerability(&rules.food_energy, cause, &nutrients)
+                    .unwrap();
+            assert!(millionths > 1_000_000, "{cause}: {millionths}");
+            ExactRatio::from_signed(millionths.into(), 1_000_000)
+        };
+
+        // The real noon plan, with half a measles death expected among the ten anonymous men.
+        let deaths = ExactRatio::from_signed(1, 2);
+        ck_economy::place_death_plan::plan(
+            &rules,
+            &mut place,
+            &named,
+            &[ck_economy::place_disease::CellPlan {
+                pop: 0,
+                cell: DISEASED,
+                disease: "measles".into(),
+                flows: ck_economy::disease::DailyFlows {
+                    infections: zero(),
+                    recoveries: zero(),
+                    waning: zero(),
+                    immunity: true,
+                },
+                deaths: deaths.clone(),
+            }],
+        )
+        .unwrap();
+
+        let date = |year, hour| {
+            GameTime::from_date(ck_sim::Date {
+                year,
+                month: 10,
+                day: 9,
+                hour,
+            })
+            .unwrap()
+        };
+        let mut genetics = crate::GeneticRecord::default();
+        genetics.value.fill(10_000);
+        genetics.value[0] = 170_000;
+        genetics.value[1] = 70_000;
+        let constitution = ck_economy::genetics::ATTRIBUTES
+            .iter()
+            .position(|name| *name == "constitution")
+            .unwrap();
+        // Five points above the middle: four fifths of the average risk.
+        genetics.value[constitution] = 15_000;
+        let mut person = Character {
+            id: 7,
+            name: "Person".into(),
+            sex: crate::Sex::Male,
+            birth: date(730, 0),
+            death: None,
+            pop: crate::PopLocator {
+                place: place.id.clone(),
+                slot: 0,
+            },
+            father: crate::UNKNOWN,
+            mother: crate::UNKNOWN,
+            spouses: Vec::new(),
+            children: Vec::new(),
+            office: None,
+            full_until: None,
+            genetics: Box::new(genetics),
+            personality: crate::PersonalityRecord::default(),
+            life: Box::default(),
+            ties: Box::default(),
+        };
+        person.life.weight = 70_000;
+
+        let odds = hourly_odds(&rules, &place, &named, &person, date(768, 12), 100, None).unwrap();
+        let row = |id: &str| {
+            let index = rules.causes.cause.iter().position(|c| c.id == id).unwrap();
+            assert_eq!(odds[index].0, id);
+            (
+                index,
+                rules.causes.cause[index].share(12).unwrap(),
+                &odds[index].1,
+            )
+        };
+
+        // Homicide is computed for the person, not read from the plan, so the factor is still due.
+        let (_, share, chance) = row("homicide");
+        let annual = rules
+            .steady_deaths
+            .annual_ppm(
+                "homicide",
+                ck_economy::population::Sex::Man,
+                ck_economy::population::Stage::Adult,
+                1_000_000,
+                &rules.weight,
+                place.pops[0].consumption.satisfaction,
+                1000,
+            )
+            .unwrap();
+        assert!(annual > zero());
+        assert_eq!(
+            chance,
+            &(annual / BigInt::from(1_000_000_u64 * 365) * share * factor("homicide"))
+        );
+
+        let (measles, share, chance) = row("measles");
+        let planned = &place.pops[0].death_plans.cells[DISEASED]
+            .as_ref()
+            .unwrap()
+            .expected()[measles];
+        assert_eq!(
+            planned,
+            &(deaths * BigInt::from(1_000_000) * factor("measles")),
+            "the plan already carries the factor"
+        );
+        let expected =
+            planned / BigInt::from(10 * 1_000_000) * ExactRatio::from_signed(4, 5) * share;
+        assert_eq!(
+            chance,
+            &expected,
+            "measles: actual / expected = {:?}",
+            chance / &expected
+        );
     }
 }

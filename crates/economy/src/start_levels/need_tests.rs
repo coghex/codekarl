@@ -8,6 +8,8 @@ use crate::{
     StartOverride, build_structural_state, level_candidates, make_pop, tests::tiny_rules,
 };
 
+mod part_tests;
+
 const LATITUDE: i32 = 530_000;
 const NONE: [u64; NUTRIENTS] = [0; NUTRIENTS];
 

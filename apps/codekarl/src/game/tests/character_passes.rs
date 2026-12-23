@@ -4,7 +4,12 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use ck_characters::{Character, CharacterStore, GeneticRecord, PersonalityRecord, PopLocator, Sex};
-use ck_economy::{CounterBuckets, EconomyState, PlaceState, PlaceTrade, Rules, TradeCounters};
+use ck_economy::{
+    CounterBuckets, EconomyState, PlaceState, PlaceTrade, Rules, TradeCounters,
+    body::{ChildhoodRecord, genetic_strength_milli, normal_g},
+    population::{Population, Stages},
+    weight::{CellWeights, STRENGTH_UNITS},
+};
 use ck_sim::{Canonical, Date, GameTime, Scheduler, Simulation};
 
 use super::date;
@@ -337,13 +342,13 @@ fn economy_with_a_noble_pop() -> EconomyState {
         ageing: ck_economy::population::Ageing::default(),
         employment_allocations: Default::default(),
         condition_states: None,
-        cell_weights: ck_economy::weight::CellWeights::default(),
+        cell_weights: CellWeights::default(),
         cold_state: ck_economy::cold::ColdState::default(),
         clothing_state: ck_economy::clothing::ClothingState::default(),
         disease_state: ck_economy::disease::DiseaseStates::default(),
         death_plans: ck_economy::deaths::DeathPlans::default(),
         demography: ck_economy::deaths::DemographyCounters::default(),
-        cells: ck_economy::population::Population::default(),
+        cells: Population::default(),
         id: 0,
         kind: "noble".to_owned(),
         culture: "ulaid".to_owned(),
@@ -437,6 +442,209 @@ fn the_daily_passes_run_the_event_engine_with_the_character_storage_on_the_first
     );
     assert!(error.is_err());
     std::fs::remove_dir_all(&directory).ok();
+}
+
+/// The shipped rules with every marriage wish certain, no generated candidates and no events.
+fn wedding_rules() -> Rules {
+    let mut rules = shipped_rules();
+    rules.events.events.clear();
+    let marriage = &mut rules.lifecycle.marriage;
+    marriage.wish.men = vec![(12, 1_000_000_000)];
+    marriage.wish.women = vec![(12, 1_000_000_000)];
+    marriage.pool.min_candidates = 0;
+    marriage.accept.base_ppb = 1_000_000_000;
+    rules
+}
+
+/// A Christian noble pop of `cells` with this inheritance and childhood record, at its normal weight and strength baseline.
+fn wedding_pop(
+    rules: &Rules,
+    cells: Population,
+    mass_milli_kg: i64,
+    strength_milli: i64,
+    childhood: ChildhoodRecord,
+) -> ck_economy::PopState {
+    let mut pop = economy_with_a_noble_pop().places[0].pops.remove(0);
+    pop.religion = "christianity".to_owned();
+    pop.cells = cells;
+    pop.workers = pop.cells.workers();
+    pop.dependents = pop.cells.dependents();
+    pop.genetics.mean[..3].copy_from_slice(&[170_000, mass_milli_kg, strength_milli]);
+    pop.cell_weights = CellWeights::at_genetics(rules, &pop.genetics).unwrap();
+    pop.cell_weights.childhood = childhood;
+    pop.cell_weights.grams = normal_g(rules, &pop.genetics, &pop.cell_weights, 4).unwrap();
+    pop
+}
+
+/// B26: a wife who joins her husband's pop in play is averaged into its people at home (`docs/economy/body.md`, "Joining and
+/// leaving"), not only into its genetics.
+#[test]
+fn a_marriage_in_play_averages_the_bride_into_her_husbands_pop() {
+    let directory = std::env::temp_dir().join(format!("ck-passes-wedding-{}", std::process::id()));
+    std::fs::remove_dir_all(&directory).ok();
+    std::fs::create_dir_all(&directory).unwrap();
+    let handle: crate::game::character_storage::Handle =
+        Arc::new(std::sync::Mutex::new(Some(directory.clone())));
+    let rules = wedding_rules();
+    let stages = |adults, children| Stages {
+        adults,
+        children,
+        ..Stages::default()
+    };
+    // The husband's pop: 4 at home, 3 of them adults, 2 points above its strength baseline.
+    let cells = Population {
+        women: stages(1, 0),
+        men: stages(2, 1),
+    };
+    let mut home = wedding_pop(
+        &rules,
+        cells,
+        68_000,
+        10_000,
+        ChildhoodRecord::seeded(1000, 120),
+    );
+    home.cell_weights.strength_units += 2000 * STRENGTH_UNITS;
+    // The bride's: 80% of its normal weight, 2 points below its baseline and half a store of vitamin C.
+    let cells = Population {
+        women: stages(6, 0),
+        men: stages(4, 0),
+    };
+    let mut source = wedding_pop(
+        &rules,
+        cells,
+        84_000,
+        12_000,
+        ChildhoodRecord::seeded(500, 70),
+    );
+    source.id = 1;
+    source.cell_weights.grams = source.cell_weights.grams * 8 / 10;
+    source.cell_weights.strength_units -= 2000 * STRENGTH_UNITS;
+    source.consumption.nutrients.units[0] = 500_000;
+    let mut economy = economy_with_a_noble_pop();
+    economy.places[0].pops = vec![home.clone(), source.clone()];
+    let husband = person(1, at(740, 6, 15, 0), [5000; 4], mind(0, 0));
+    let mut wife = person(2, at(745, 3, 3, 0), [5000; 4], mind(0, 0));
+    wife.sex = Sex::Female;
+    wife.pop.slot = 1;
+    let mut state = GameState {
+        economy,
+        characters: store_of(vec![husband, wife]),
+        stretches: BTreeMap::new(),
+        lows: crate::game::lows::Lows::default(),
+    };
+    run_character_passes(
+        &rules,
+        &mut state,
+        at(768, 6, 15, 12),
+        9,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        Some(&handle),
+    )
+    .unwrap();
+    std::fs::remove_dir_all(&directory).ok();
+
+    // The marriage was made and moved her head.
+    assert_eq!(state.characters.get(1).unwrap().spouses, [2]);
+    assert_eq!(state.characters.get(2).unwrap().pop.slot, 0);
+    let pops = &state.economy.places[0].pops;
+    let joined = &pops[0];
+    assert_eq!((joined.workers, joined.dependents), (4, 1));
+    assert_eq!((pops[1].workers, pops[1].dependents), (9, 0));
+    let mut genetics = home.genetics.clone();
+    genetics.blend(4, &source.genetics, 1).unwrap();
+    assert_eq!(joined.genetics, genetics);
+
+    // Four at home and one arriving: the weight is the mean share, set on the pop's normal weight of now.
+    let normal = |pop: &ck_economy::PopState| {
+        i128::from(normal_g(&rules, &pop.genetics, &pop.cell_weights, 4).unwrap())
+    };
+    let mut expected = joined.clone();
+    expected.cell_weights.childhood = ChildhoodRecord::seeded(900, 110);
+    let (own, hers) = (normal(&home), normal(&source));
+    let shares = 4 * i128::from(home.cell_weights.grams) * hers
+        + i128::from(source.cell_weights.grams) * own;
+    let whole = 5 * own * hers;
+    let grams = (2 * shares * normal(&expected) + whole) / (2 * whole);
+    // Three adults at home 2 points above and one arriving 2 below: 1 point above the baseline of now.
+    let strength =
+        (genetic_strength_milli(&rules, &joined.genetics, false) + 1000) * STRENGTH_UNITS;
+    let found = (
+        joined.consumption.nutrients.units[0],
+        joined.cell_weights.childhood,
+        i128::from(joined.cell_weights.grams),
+        joined.cell_weights.strength_units,
+    );
+    assert_eq!(
+        found,
+        (900_000, ChildhoodRecord::seeded(900, 110), grams, strength),
+        "store, childhood record, weight and strength; before the marriage {:?}",
+        home.cell_weights
+    );
+}
+
+/// B26: a marriage candidate generated in play starts no lighter than the authored minimum body mass allows, as one generated at
+/// the start does, not the built-in default's.
+#[test]
+fn a_candidate_generated_in_play_starts_at_the_authored_minimum_weight() {
+    let directory = std::env::temp_dir().join(format!("ck-passes-floor-{}", std::process::id()));
+    std::fs::remove_dir_all(&directory).ok();
+    std::fs::create_dir_all(&directory).unwrap();
+    let handle: crate::game::character_storage::Handle =
+        Arc::new(std::sync::Mutex::new(Some(directory.clone())));
+    // One candidate is made for the seeker, whose proposal is then refused, so nobody moves.
+    let mut rules = wedding_rules();
+    rules.lifecycle.marriage.pool.min_candidates = 1;
+    rules.lifecycle.marriage.accept.base_ppb = 0;
+    rules.food_energy.minimum_bmi = 25;
+    let default_bmi = ck_economy::food_energy::FoodEnergyRules::default().minimum_bmi;
+    let stages = Stages {
+        adults: 10,
+        ..Stages::default()
+    };
+    let cells = Population {
+        women: stages.clone(),
+        men: stages,
+    };
+    let mut pop = wedding_pop(&rules, cells, 68_000, 10_000, ChildhoodRecord::default());
+    pop.genetics.paternal.insert("p".to_owned(), 1000);
+    pop.genetics.maternal.insert("m".to_owned(), 1000);
+    let mut economy = economy_with_a_noble_pop();
+    economy.places[0].pops = vec![pop];
+    let mut state = GameState {
+        economy,
+        characters: store_of(vec![person(1, at(740, 6, 15, 0), [5000; 4], mind(0, 0))]),
+        stretches: BTreeMap::new(),
+        lows: crate::game::lows::Lows::default(),
+    };
+    run_character_passes(
+        &rules,
+        &mut state,
+        at(768, 6, 15, 12),
+        9,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        Some(&handle),
+    )
+    .unwrap();
+    std::fs::remove_dir_all(&directory).ok();
+
+    assert!(state.characters.get(1).unwrap().spouses.is_empty());
+    // She comes with her family; only she has a recorded father.
+    let candidate = state
+        .characters
+        .iter()
+        .find(|c| c.father != ck_characters::UNKNOWN)
+        .expect("a candidate was generated");
+    // The floor is taken at birth, when childhood food has not yet moved the height: BMI x height squared, rounded up to a gram.
+    let height = candidate.base_height(&rules.genetics);
+    let floor = |bmi: u16| (i64::from(bmi) * height * height + 9_999_999) / 10_000_000;
+    let own = candidate.base_weight(&rules.genetics);
+    assert!(
+        floor(default_bmi) < own && own < floor(25),
+        "only the authored floor lifts her own {own} g"
+    );
+    assert_eq!(candidate.shown_weight(), floor(25), "her own is {own} g");
 }
 
 #[test]
