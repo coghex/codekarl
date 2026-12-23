@@ -1679,10 +1679,15 @@ class MethodsYearGroup(unittest.TestCase):
         }
     )
 
-    # CK-668: the economy crate's one, likewise the test's copy of `check.ECONOMY_YEAR_SCALE_TESTS`.
+    # CK-668, CK-676: the economy crate's six, likewise the test's copy of `check.ECONOMY_YEAR_SCALE_TESTS`.
     ECONOMY_YEAR_SCALE = frozenset(
         {
             "two_years_of_the_real_start_follow_seeded_opening",
+            "shipped_herd_daily_pause_witness",
+            "shipped_herd_starvation_pause_witness",
+            "category_labels_do_not_change_production",
+            "where_no_move_passes_two_years_are_day_for_day_the_build_without_switching",
+            "a_five_year_daily_replay_has_deterministic_first_of_month_moves",
         }
     )
 
@@ -1745,7 +1750,7 @@ class MethodsYearGroup(unittest.TestCase):
         names = self.ignored_for_methods_year(self.library_sources())
         self.assertEqual(names, set(self.YEAR_SCALE))
 
-    def test_the_economy_crates_year_scale_test_is_ignored_and_runs_only_in_the_group(
+    def test_the_economy_crates_year_scale_tests_are_ignored_and_run_only_in_the_group(
         self,
     ) -> None:
         step = next(item for item in check.STEPS if item.name == "methods.year")

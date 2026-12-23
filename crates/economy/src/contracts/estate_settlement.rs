@@ -228,7 +228,10 @@ fn settle_keeper_debt_estate(
         let filtered = std::mem::replace(&mut assets.hold, full);
         match source {
             0 => assets.hold.personal = filtered.personal,
-            1 => assets.hold.buildings = filtered.buildings,
+            1 => {
+                assets.hold.buildings = filtered.buildings;
+                assets.hold.building_made = filtered.building_made;
+            }
             _ => assets.hold.accounts = filtered.accounts,
         }
     }

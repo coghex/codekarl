@@ -211,6 +211,7 @@ fn herd_daily_trace(fed: bool) -> (String, [[u64; 6]; 3]) {
 }
 
 #[test]
+#[ignore = "year-scale: steps two years of a herd fixture; it runs only in the methods.year group, and only when the owner asks for it"]
 fn shipped_herd_daily_pause_witness() {
     let (trace, exercise) = herd_daily_trace(true);
     for (index, counts) in exercise.iter().enumerate() {
@@ -229,6 +230,7 @@ fn shipped_herd_daily_pause_witness() {
 }
 
 #[test]
+#[ignore = "year-scale: steps two years of an unfed herd fixture; it runs only in the methods.year group, and only when the owner asks for it"]
 fn shipped_herd_starvation_pause_witness() {
     let (trace, _) = herd_daily_trace(false);
     assert_eq!(
