@@ -178,5 +178,6 @@ pub(super) fn opening_storage(
         paid_history: vec![0; WAGE_HISTORY_MONTHS],
         paid_years: vec![0; WAGE_HISTORY_MONTHS],
         labour_days: BTreeMap::new(),
+        earnings: crate::workshop_earnings::WorkshopEarnings::default(),
     })
 }

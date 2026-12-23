@@ -2,7 +2,7 @@
 
 use super::{
     BuildingState, DataError, PlaceState, PopState, StorageIdentity, largest_remainder,
-    missing_data,
+    missing_data, workshop_earnings::WorkshopEarnings,
 };
 
 pub(super) fn opening_recipe_culture(pops: &[PopState], kind: &str) -> Option<String> {
@@ -388,6 +388,7 @@ pub(super) fn resolve_owner_shares_for(
         shares[index] = 1000;
     } else {
         buildings[building_index].abandoned = true;
+        buildings[building_index].earnings = WorkshopEarnings::default();
     }
     update_recipe_culture(pops, &mut buildings[building_index], &shares);
     release_departed_maintenance_owners(&mut buildings[building_index]);

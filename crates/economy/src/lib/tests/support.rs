@@ -510,6 +510,7 @@ pub(super) fn daily_accounting_fixture() -> (Rules, EconomyState) {
         paid_history: vec![0; WAGE_HISTORY_MONTHS],
         paid_years: vec![0; WAGE_HISTORY_MONTHS],
         labour_days: BTreeMap::new(),
+        earnings: workshop_earnings::WorkshopEarnings::default(),
     };
     let farm = BuildingState {
         form: BuildingForm::WattleClay,
@@ -576,6 +577,7 @@ pub(super) fn daily_accounting_fixture() -> (Rules, EconomyState) {
         paid_history: vec![0; WAGE_HISTORY_MONTHS],
         paid_years: vec![0; WAGE_HISTORY_MONTHS],
         labour_days: BTreeMap::new(),
+        earnings: workshop_earnings::WorkshopEarnings::default(),
     };
     drawer.employment = vec![Employment::default(); 2];
     starver.employment = vec![Employment::default(), farm.employment[1].clone()];
@@ -810,6 +812,7 @@ pub(super) fn reserve_test_building(workers: u64, food_stock: u64) -> BuildingSt
         paid_history: vec![0; WAGE_HISTORY_MONTHS],
         paid_years: vec![0; WAGE_HISTORY_MONTHS],
         labour_days: BTreeMap::new(),
+        earnings: workshop_earnings::WorkshopEarnings::default(),
     }
 }
 

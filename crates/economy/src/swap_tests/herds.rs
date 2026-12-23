@@ -274,6 +274,7 @@ fn a_payment_into_a_building_spends_the_owners_want_once_across_two_farms() {
     // One owner, two farms of 8 head each (one over the standard of 7): it wants 24 bushels, the price of one head.
     let (rules, mut place, first) = cattle_case(8, &[(CLERGY, 1)]);
     let second = cattle_farm(&rules, &mut place, 8, &[(CLERGY, 1)]);
+    set_price(&rules, &mut place, "cattle", 15);
     want(&rules, &mut place, CLERGY, "oats", 24);
     // The buyer has two empty places below the standard in one herd (5 of 7).
     let buyer = cattle_farm(&rules, &mut place, 5, &[(THIRD, 1)]);
@@ -303,7 +304,7 @@ fn a_payment_into_a_building_spends_the_owners_want_once_across_two_farms() {
 fn a_fuel_payment_into_a_building_also_spends_the_owners_want_once() {
     let mut rules = herd_rules();
     let mut place = place(&rules, 3);
-    set_price(&rules, &mut place, "cattle", 72);
+    set_price(&rules, &mut place, "cattle", 48);
     set_price(&rules, &mut place, "peat", 1);
     set_price(&rules, &mut place, "hardwood", 1000);
     settle_the_rest(&rules, &mut place, &[]);
@@ -400,6 +401,8 @@ fn heat_paid(rules: &Rules, place: &PlaceState, farm: usize) -> u128 {
 #[test]
 fn a_payment_in_one_fuel_spends_the_owners_want_for_the_other_fuel_too() {
     let (rules, mut place, [first, second, buyer], supply) = two_fuels_case(24);
+    // One head costs nearly the whole shortfall in hardwood.
+    set_price(&rules, &mut place, "cattle", 52);
     exchange(&rules, &mut place);
     assert_eq!(
         (
@@ -467,6 +470,8 @@ fn funded_herds_barter_live_animals_for_live_animals() {
         .unwrap();
     let mut place = place(&rules, 2);
     settle_the_rest(&rules, &mut place, &[]);
+    // The cattle ask 1_200_000 a head; a sheep is worth 1_275_000 to their seller.
+    place.prices_milli[sheep] = 850_000;
     spare(&rules, &mut place, PEASANT, "oats", 1000);
     spare(&rules, &mut place, CLERGY, "oats", 1000);
     capacity(&mut rules, &mut place, PEASANT, 100_000_000);

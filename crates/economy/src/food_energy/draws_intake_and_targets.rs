@@ -179,6 +179,14 @@ pub(crate) fn draw_kcal_in_place(
                 locked,
                 crate::daily_production::DrawSource::Ordinary,
             )?;
+            crate::workshop_earnings::taken_home(
+                rules,
+                &mut next.buildings[index],
+                good,
+                moved,
+                *prices.get(good)?,
+            )
+            .ok()?;
         }
     }
     if let Some(index) = storehouse

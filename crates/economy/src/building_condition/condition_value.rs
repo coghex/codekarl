@@ -55,20 +55,26 @@ pub fn structural_tool_reference_price(
     rules: &crate::Rules,
     prices: &[u64],
 ) -> Result<ck_sim::exact_ratio::ExactRatio, crate::DataError> {
-    use ck_sim::exact_ratio::ExactRatio as R;
-    let class_price = |class: &str| -> Result<R, crate::DataError> {
-        let index = *building_class_ranking(rules, prices, class)?
-            .first()
-            .ok_or_else(|| crate::missing_data("building.upkeep".into(), "missing tool class"))?;
-        let supply = building_class_supply(rules, &rules.goods[index], class);
-        Ok(R::new(
-            (num_bigint::BigInt::from(prices[index])) * 1000,
-            supply.into(),
-        ))
-    };
+    let class_price = |class: &str| class_reference_price(rules, prices, class);
     let iron = class_price("tools")?;
     let pair = class_price("stone")? + class_price("wood")?;
     Ok(iron.min(pair))
+}
+
+/// Price one class unit of a building material at its cheapest member.
+pub(super) fn class_reference_price(
+    rules: &crate::Rules,
+    prices: &[u64],
+    class: &str,
+) -> Result<ck_sim::exact_ratio::ExactRatio, crate::DataError> {
+    let index = *building_class_ranking(rules, prices, class)?
+        .first()
+        .ok_or_else(|| crate::missing_data("building.upkeep".into(), "missing tool class"))?;
+    let supply = building_class_supply(rules, &rules.goods[index], class);
+    Ok(ck_sim::exact_ratio::ExactRatio::new(
+        (num_bigint::BigInt::from(prices[index])) * 1000,
+        supply.into(),
+    ))
 }
 
 /// Value a year's structural upkeep and the currently saved repair reserve.
@@ -264,9 +270,21 @@ impl ck_sim::Canonical for ProductionValueRing {
 pub struct UpkeepValue {
     required: ck_sim::exact_ratio::ExactRatio,
     missing: ck_sim::exact_ratio::ExactRatio,
+    /// The part a craft workshop supplied from its own products (CK-655).
+    own: ck_sim::exact_ratio::ExactRatio,
 }
 
 impl UpkeepValue {
+    /// Note value the building supplied from its own products, already included in the supplied share.
+    pub(super) fn add_own(&mut self, value: &ck_sim::exact_ratio::ExactRatio) {
+        self.own += value;
+    }
+
+    /// The month's full cost, met or not, less what the building's own products supplied.
+    pub(super) fn bought(&self) -> ck_sim::exact_ratio::ExactRatio {
+        &self.required - &self.own
+    }
+
     /// Add a class requirement and its supplied share at the opening class price.
     ///
     /// # Errors

@@ -5,6 +5,7 @@ use super::{
     MoveLook, MovePlan, PlaceState, Rules, SignedFraction, Usage, cells_of, definition,
     free_capacity, make_move, mean_fertility, missing_data, settle_lost_units,
 };
+use crate::workshop_earnings::WorkshopEarnings;
 
 pub(super) fn planned_ore_claims(
     land: &LandCounts,
@@ -355,6 +356,7 @@ pub(crate) fn run_place_switches_with_estates(
             {
                 continue;
             }
+            let units = building.units;
             let mut spare = crate::contracts::ContractBook::default();
             let held = book.as_deref_mut().unwrap_or(&mut spare);
             settle_lost_units(
@@ -369,6 +371,9 @@ pub(crate) fn run_place_switches_with_estates(
                 held,
                 Some(order),
             )?;
+            if place.buildings[building_index].units < units {
+                place.buildings[building_index].earnings = WorkshopEarnings::default();
+            }
             if let (Some(reach), Some(holders)) = (&land.ore_reach, ore_holders.as_deref_mut())
                 && !holders.refresh_place(reach.place, place)
             {

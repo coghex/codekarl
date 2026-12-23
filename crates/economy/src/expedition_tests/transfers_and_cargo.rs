@@ -60,7 +60,7 @@ fn a_cart_and_a_boat_change_what_moves_at_a_transfer_and_the_return_load_sets_th
     let mut state = two_places(&mut rules);
     // The market's ask and willing price exchange the barley for two fish.
     for place in &mut state.places {
-        set_price(&rules, place, "barley", 4);
+        set_price(&rules, place, "barley", 6);
     }
     let boat = add_vehicle(&mut state, &rules, "currach");
     let (barley, oats, fish) = (
@@ -137,7 +137,7 @@ fn a_cart_and_a_boat_change_what_moves_at_a_transfer_and_the_return_load_sets_th
         .map(|(_, pace)| *pace);
     assert_eq!(water_pace, Some(974));
     assert_eq!(trip_expedition(&state).phase, Phase::Waiting);
-    // The noon market brings 2 fish (4 barley at ask 500 = 2_000 -> ceil(2_000 / 1_500) = 2), and the way
+    // The noon market brings 2 fish (1 barley at ask 3_000, two fish at 1_500), and the way
     // back is lighter (2 fish and the oat, with no barley): its water leg is reckoned faster than the way out.
     for hour in last + 1..=hours(at(11, 12)) {
         tick(&rules, &mut state, date_of(hour));
@@ -292,7 +292,8 @@ fn ck474_hand_cart_counts_the_food_aboard_when_packing_after_a_stay() {
     let (oats, barley) = (good(&rules, "oats"), good(&rules, "barley"));
     state.places[0].pops[PEASANT].stock[oats] += 100;
     for place in &mut state.places {
-        set_price(&rules, place, "barley", 6);
+        // At this ask one oat stays a fair payment for one barley as the merchant's want shrinks.
+        place.prices_milli[barley] = 2_750;
     }
     state.places[1].pops[CLERGY].stock[oats] += 40;
     let mut plan = the_plan(&rules, 6, 5);
@@ -308,8 +309,10 @@ fn ck474_hand_cart_counts_the_food_aboard_when_packing_after_a_stay() {
         .unwrap();
     tick(&rules, &mut state, at(10, 5));
     state.places[0].pops[PEASANT].stock[oats] -= 3;
+    state.places[0].pops[PEASANT].stock[barley] -= 3;
     let trip = &mut state.places[0].trade.expeditions[0];
     trip.supplies[oats] = 3;
+    trip.cargo[barley] += 3;
     trip.plan.wanted[oats] = 40;
     for hour in 6..=12 {
         tick(&rules, &mut state, at(10, hour));

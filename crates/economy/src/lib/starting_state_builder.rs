@@ -629,6 +629,7 @@ pub(super) fn starting_state_with_payday(
                 paid_history: vec![0; WAGE_HISTORY_MONTHS],
                 paid_years: vec![0; WAGE_HISTORY_MONTHS],
                 labour_days: BTreeMap::new(),
+                earnings: crate::workshop_earnings::WorkshopEarnings::default(),
             });
             let _ = (assignment.used_land, assignment.used_sea);
         }
@@ -749,6 +750,7 @@ pub(super) fn starting_state_with_payday(
                 paid_years: vec![0; WAGE_HISTORY_MONTHS],
                 herd_grazing_sums: Vec::new(),
                 labour_days: BTreeMap::new(),
+                earnings: crate::workshop_earnings::WorkshopEarnings::default(),
             });
         }
         for (index, authored) in override_.storage.iter().enumerate() {

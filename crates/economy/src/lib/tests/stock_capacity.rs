@@ -134,6 +134,7 @@ fn pop_building_and_storehouse_receipts_obey_good_and_volume_limits() {
         paid_history: vec![0; WAGE_HISTORY_MONTHS],
         paid_years: vec![0; WAGE_HISTORY_MONTHS],
         labour_days: BTreeMap::new(),
+        earnings: workshop_earnings::WorkshopEarnings::default(),
     };
     assert_eq!(receive_building(&rules, &mut farm, 0, 4).unwrap(), 3);
     assert_eq!(
@@ -186,6 +187,7 @@ fn pop_building_and_storehouse_receipts_obey_good_and_volume_limits() {
         paid_history: vec![0; WAGE_HISTORY_MONTHS],
         paid_years: vec![0; WAGE_HISTORY_MONTHS],
         labour_days: BTreeMap::new(),
+        earnings: workshop_earnings::WorkshopEarnings::default(),
     };
     assert_eq!(
         receive_storehouse(&rules, &mut storehouse, Some(0), 0, 8).unwrap(),
@@ -255,6 +257,7 @@ fn monastery_receipt_uses_standing_capacity_and_overflows_one_unit_past_it() {
         paid_history: vec![0; WAGE_HISTORY_MONTHS],
         paid_years: vec![0; WAGE_HISTORY_MONTHS],
         labour_days: BTreeMap::new(),
+        earnings: workshop_earnings::WorkshopEarnings::default(),
     };
     assert_eq!(store_capacity_ml(&rules, &monastery).unwrap(), 11_700_000);
     assert!(building_good_cap(&rules, &monastery, 0).unwrap() >= 118);

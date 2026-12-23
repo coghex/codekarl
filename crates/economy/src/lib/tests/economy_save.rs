@@ -353,6 +353,7 @@ fn canonical_economy_round_trip_is_byte_stable() {
                     paid_history: (101..=112).collect(),
                     paid_years: vec![768; WAGE_HISTORY_MONTHS],
                     labour_days: BTreeMap::new(),
+                    earnings: workshop_earnings::WorkshopEarnings::default(),
                 },
                 BuildingState {
                     form: BuildingForm::WattleClay,
@@ -398,6 +399,7 @@ fn canonical_economy_round_trip_is_byte_stable() {
                     paid_history: vec![7; WAGE_HISTORY_MONTHS],
                     paid_years: vec![769; WAGE_HISTORY_MONTHS],
                     labour_days: BTreeMap::new(),
+                    earnings: workshop_earnings::WorkshopEarnings::default(),
                 },
             ],
             prices_milli: vec![120_000],

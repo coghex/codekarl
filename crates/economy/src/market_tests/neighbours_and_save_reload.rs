@@ -137,7 +137,7 @@ fn hungry_pop_bids_only_for_food_and_tiers_precede_gaps() {
         settle_the_rest(&r, &mut p, &["oats", "herbs", "white_fish"]);
         set_price(&r, &mut p, "oats", 10);
         set_price(&r, &mut p, "herbs", 100);
-        set_price(&r, &mut p, "white_fish", 10);
+        set_price(&r, &mut p, "white_fish", 9); // 5 fish are a fair payment for 5 oats
         p.pops[0].consumption.status_pm = 0;
         p.pops[1].consumption.status_pm = 50;
         p.pops[2].consumption.status_pm = 100;
@@ -350,7 +350,7 @@ fn two_trading_groups_and_caravans_away_from_home_on_1_and_8_threads() {
         }
         small(&mut b, 10);
         settle_the_rest(&r, &mut b, &["oats", "barley", "honey"]);
-        set_price(&r, &mut b, "oats", 100);
+        set_price(&r, &mut b, "oats", 92); // two oats are a fair payment for four barley
         set_price(&r, &mut b, "white_fish", 100);
         set_price(&r, &mut b, "barley", 100);
         set_price(&r, &mut b, "honey", 100);
@@ -394,7 +394,7 @@ fn two_trading_groups_and_caravans_away_from_home_on_1_and_8_threads() {
             plan.cargo = vec![0; r.goods.len()];
             plan.cargo[oats] = 5;
             plan.wanted = vec![0; r.goods.len()];
-            plan.wanted[barley] = 5;
+            plan.wanted[barley] = 4; // two oats
             plan.supplies = vec![0; r.goods.len()];
             Expedition {
                 number: num,

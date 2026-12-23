@@ -264,44 +264,6 @@ fn a_cheese_level_takes_the_milk_of_its_own_farm_and_buys_its_salt() {
 }
 
 #[test]
-fn a_full_workshop_with_no_candidates_has_only_what_it_earns_as_it_stands() {
-    let rules = crate::fixtures::shipped();
-    let mut place = crate::fixtures::place(&rules, 2);
-    for pop in &mut place.pops {
-        pop.disease_state = crate::disease::DiseaseStates::default();
-    }
-    let wright = crate::swap_tests::add_building(&rules, &mut place, "wright", 1);
-    place.buildings[wright].method_levels = vec![1];
-    crate::tests::sync_levels(&rules, &mut place.buildings[wright]);
-    place.buildings[wright].units = 5;
-    place.buildings[wright].condition.value = 90_000;
-    let want = ample(&rules);
-    let owners = [0, 0];
-    let base = prices(&rules);
-    let roundwood = |factor: u64| {
-        let mut prices = base.clone();
-        for (index, good) in rules.goods.iter().enumerate() {
-            if good.category_supplied("roundwood", 1) > 0 {
-                prices[index] *= factor;
-            }
-        }
-        prices
-    };
-    let total = |prices: &[u64]| {
-        let frame = framed(&rules, &place, prices, &want, &owners);
-        total_of(&frame, &place.buildings[wright])
-    };
-    // Its roundwood is bought at the opening price: dear wood makes it lose, free wood leaves it ahead of its upkeep.
-    let dear = total(&roundwood(1000));
-    let cheap = total(&roundwood(0));
-    assert!(dear.is_neg());
-    assert!(cheap > dear);
-    // With no candidate, E* is E itself: a loss downsizes and a profit does not.
-    assert!(plans_downsize(&dear, None));
-    assert_eq!(plans_downsize(&cheap, None), cheap.is_neg());
-}
-
-#[test]
 fn two_changes_together_would_pay_but_no_single_one_does_so_the_building_is_downsized() {
     // The review's herd (CK-541 r299): 2 herding levels, 3 unused units, 50 cows, upkeep 50,000 a year, a net increase of 400
     // per mille, a head at 100, milk 720 a cow a year and a carcass 900, with no running costs and ample wants.

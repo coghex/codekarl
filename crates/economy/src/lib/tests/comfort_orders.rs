@@ -382,6 +382,7 @@ fn pop_comfort_orders_subtract_pop_storehouse_accounts_once() {
         paid_history: vec![0; WAGE_HISTORY_MONTHS],
         paid_years: vec![0; WAGE_HISTORY_MONTHS],
         labour_days: BTreeMap::new(),
+        earnings: workshop_earnings::WorkshopEarnings::default(),
     };
     let mut farm_stock = vec![0; rules.goods.len()];
     farm_stock[index("apples")] = 20;
@@ -456,6 +457,7 @@ fn pop_comfort_orders_subtract_pop_storehouse_accounts_once() {
         paid_history: vec![0; WAGE_HISTORY_MONTHS],
         paid_years: vec![0; WAGE_HISTORY_MONTHS],
         labour_days: BTreeMap::new(),
+        earnings: workshop_earnings::WorkshopEarnings::default(),
     };
     let mut pop = pop;
     pop.cells.men.adults = 10;

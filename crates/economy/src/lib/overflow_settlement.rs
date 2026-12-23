@@ -5,7 +5,7 @@ use super::{
     add_counter_units, alms_order, daily_production, food_credit, missing_data, receive_building,
     receive_pop, receive_storehouse_at, record_food_kcal, record_shared_food_kcal,
     record_shared_food_payment, resolve_owner_shares_for, route_pop_surplus_aged, spoilage,
-    take_food_credit,
+    take_food_credit, workshop_earnings,
 };
 
 #[expect(
@@ -148,7 +148,7 @@ pub(super) fn settle_overflow_credited(
                     .checked_sub(account_before)
                     .ok_or_else(|| missing_data("food.receipt".into(), "account decreased"))?;
                 let kcal = take_food_credit(&mut lot, received)?;
-                if lot.owner_move {
+                if let Some(price) = lot.owner_move {
                     let personal = pops[*giver].stock[good_index]
                         .checked_sub(stocks_before[*giver])
                         .ok_or_else(|| missing_data("food.receipt".into(), "stock decreased"))?;
@@ -159,6 +159,13 @@ pub(super) fn settle_overflow_credited(
                         .ok_or_else(|| {
                             missing_data("food.payment".into(), "owner receipt exceeds wage")
                         })?;
+                    workshop_earnings::taken_home(
+                        rules,
+                        &mut buildings[source_building],
+                        good_index,
+                        initial_lot.units - left_held,
+                        price,
+                    )?;
                     let shares = resolve_owner_shares_for(pops, buildings, source_building)?;
                     record_shared_food_payment(rules, pops, &shares, good_index, left_held)?;
                 } else {
@@ -185,7 +192,7 @@ pub(super) fn settle_overflow_credited(
                         .checked_sub(before)
                         .ok_or_else(|| missing_data("food.receipt".into(), "stock decreased"))?;
                     let kcal = take_food_credit(&mut lot, received)?;
-                    if !lot.owner_move || index != *giver {
+                    if lot.owner_move.is_none() || index != *giver {
                         record_food_kcal(pop, kcal)?;
                     }
                 }

@@ -304,7 +304,13 @@ pub(crate) fn plan_place_switches(
         // A building with nothing to change can still be downsized (CK-541 §3.3: a full single-method workshop has only `E`).
         let can_look = can_open || (def.methods.len() >= 2 && !building.level_records.is_empty());
         let downsizable = building.units > 0;
-        if !can_look && !downsizable {
+        let workshop = crate::is_craft_workshop(&building.kind);
+        if workshop && downsizable && building.earnings.loses() {
+            place.buildings[building_index].planned_move =
+                Some(downsize::workshop_plan(def, building));
+            continue;
+        }
+        if !can_look && (workshop || !downsizable) {
             continue;
         }
         if shared.is_none() {
@@ -319,8 +325,9 @@ pub(crate) fn plan_place_switches(
             )?);
             shared.as_mut().expect("just initialized").eligibility = Some((date.year, date.month));
         }
-        // The yearly figure of the building as it stands (CK-541 §3.2), worked once for the look and its downsize.
-        let standing = if downsizable {
+        // The yearly figure of the building as it stands (CK-541 §3.2), worked once for the look and its downsize. A craft
+        // workshop is judged on what it really earned instead (CK-655).
+        let standing = if downsizable && !workshop {
             let context = shared.as_ref().expect("just initialized");
             Some(downsize::Standing::new(
                 rules,

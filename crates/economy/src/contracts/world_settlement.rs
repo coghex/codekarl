@@ -55,6 +55,7 @@ impl SettlementHost for WorldAssets<'_> {
         match resource {
             Resource::Good(index) => {
                 let good = usize::try_from(index).map_err(|_| "invalid contract good")?;
+                let held = crate::workshop_earnings::holdings(&self.state.places[source], good);
                 let (paid, mut age) = self.stages[source]
                     .draw_good_with_make(
                         &mut self.state.places[source],
@@ -65,6 +66,13 @@ impl SettlementHost for WorldAssets<'_> {
                         &self.made_locks[source],
                     )
                     .ok_or("contract good draw failed")?;
+                crate::workshop_earnings::contract_payment(
+                    self.rules,
+                    &mut self.state.places[source],
+                    good,
+                    &held,
+                )
+                .map_err(|_| "contract workshop earnings failed")?;
                 let total = self.stock_flows[source]
                     .paid
                     .get_mut(good)

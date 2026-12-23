@@ -1718,6 +1718,13 @@ fn a_new_game_of_the_768_scenario_starts_with_its_real_figures_and_families() {
         }
     }
     for place in &state.economy.places {
+        // CK-655: what the opening's market sold is not a workshop's earnings.
+        for building in &place.buildings {
+            assert_eq!(
+                building.earnings,
+                ck_economy::workshop_earnings::WorkshopEarnings::default()
+            );
+        }
         for (slot, pop) in place.pops.iter().enumerate() {
             assert_eq!(pop.cells.workers(), pop.workers);
             assert_eq!(pop.cells.dependents(), pop.dependents);
@@ -3812,6 +3819,7 @@ fn ck467_accepted_seed_768_reference() {
     // CK-499 adds saved structural condition and maintenance to each building.
     // CK-518 changes opening food targets and saved spoilage ages; day one also applies spoilage.
     // CK-588 opens with historically replayed stocks and cold coverage; the first day carries those holdings forward.
+    // CK-656 trades only at fair payments, which moves the economy after the first noon.
     let (_dir, mut game, _) = shipped_fresh(768);
     let mut actuals = Vec::new();
     let mut references = Vec::new();
@@ -3841,7 +3849,7 @@ fn ck467_accepted_seed_768_reference() {
                 0xc7ba_fc9b_5cf2_da1d,
                 2_110_198,
                 0xf4e6_df8b_30c0_abfa,
-                0x29d0_acd4_52d9_5e70,
+                0x5fd5_8874_13ae_bfd9,
             )
         };
         actuals.push((

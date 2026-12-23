@@ -416,6 +416,10 @@ pub fn run_opening(
     // This display cache is not serialized; both built and loaded openings must start alike.
     for place in &mut state.places {
         place.last_market_orders = None;
+        // The opening's market comes before the game: no workshop starts with earnings (CK-655).
+        for building in &mut place.buildings {
+            building.earnings = crate::workshop_earnings::WorkshopEarnings::default();
+        }
     }
     Ok(report)
 }

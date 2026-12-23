@@ -428,7 +428,7 @@ fn the_filed_fifteen_unit_farm_decides_from_its_own_earnings() {
 }
 
 #[test]
-fn the_full_wright_through_its_real_look_downsizes_only_when_it_loses() {
+fn a_full_wright_whose_forecast_loses_plans_no_downsize_without_a_record() {
     let rules = crate::fixtures::shipped();
     let mut place = crate::fixtures::place(&rules, 2);
     for pop in &mut place.pops {
@@ -480,46 +480,28 @@ fn the_full_wright_through_its_real_look_downsizes_only_when_it_loses() {
             12,
             context.quality,
             &prices,
-        )
-        .unwrap();
-        context.collect_after = true;
-        let look = crate::switching::look_in_year_with_context(
-            &rules,
-            &place,
-            &land,
-            wright,
-            12,
-            Some(768),
-            &prices,
-            &BTreeMap::new(),
-            0,
-            Some(&context),
-        )
-        .unwrap();
-        // A full single-method workshop: the look builds no candidate, so E* is E.
-        assert!(look.moves.is_empty() && look.after.is_empty());
+        );
+        let mut looked = place.clone();
+        looked.month_opening_prices_milli = prices;
+        for month in 10..=12 {
+            for day in 1..=crate::days_in_month(768, month).unwrap() {
+                let date = Date {
+                    year: 768,
+                    month,
+                    day,
+                    hour: 12,
+                };
+                crate::switching::plan_place_switches(&rules, &mut looked, &land, date, 0).unwrap();
+            }
+        }
         (
-            standing.loses(),
-            standing
-                .plan(
-                    &rules,
-                    &place,
-                    wright,
-                    context.quality,
-                    &prices,
-                    &look.after,
-                )
-                .unwrap(),
+            standing.unwrap().loses(),
+            looked.buildings[wright].planned_move.is_some(),
         )
     };
-    // Dear wood, cheap timber: it loses and plans a downsize of its one level.
-    let (loses, plan) = decide(1000, 1);
-    assert!(loses);
-    assert_eq!(plan.unwrap().downsize, Some(vec![0]));
-    // Free wood, dear timber: it earns more than its upkeep and plans nothing.
-    let (loses, plan) = decide(0, 1_000_000);
-    assert!(!loses);
-    assert!(plan.is_none());
+    // CK-655: the yearly figure no longer decides for a workshop. Dear wood and cheap timber lose, but it has no year behind it.
+    assert_eq!(decide(1000, 1), (true, false));
+    assert_eq!(decide(0, 1_000_000), (false, false));
 }
 
 #[test]

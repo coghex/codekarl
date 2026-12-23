@@ -84,16 +84,10 @@ fn bidder_skips_cheapest_sale_whose_seller_wants_nothing_it_has() {
     reason = "Builds a full caravan scenario with two-good payment and verifies exact pack-limit truncation."
 )]
 fn caravan_as_seller_full_paid_in_two_goods_cut_to_assigns_home() {
-    // Caravan arrives at dest selling 20 barley, wants oats (14.5 kg) and white_fish (0.45 kg).
-    // Hand cart holds 150 kg (+ 1 walker pack 25 kg = 175 kg). With 8 oats already in supplies?
-    // Even cleaner: 1 person on foot (pack_g = 25_000 g, pack_ml = 50_000 ml), 0 supplies.
-    // Caravan sells 10 wool (ask 50_000), wants 1 oats (14_500 g, 35_000 ml) + 50 white_fish (450 g, 1_000 ml).
-    // 1 oat takes 14.5 kg / 35 L, leaving 10.5 kg / 15 L -> fits at most 15 white_fish!
-    // Resident buyer wants 10 wool, pays in 1 oats (biggest surplus, worth 150_000) + white_fish (worth 15_000 each).
-    // At ask 50_000: q=10 needs 500_000 -> 1 oat (150_000) + 24 fish (360_000) -> 35 L + 24 L = 59 L > 50 L (FAILS assigns_home!).
-    // Greatest feasible q is where 1 oat + fish <= 15 fish (35 L + 15 L = 50 L):
-    // 1 oat (150_000) + 15 fish (225_000) = 375_000 -> q = 7 (cost 350_000 -> 1 oat + 14 fish = 49 L, 20.8 kg -> PASSES!).
-    // q = 8 (cost 400_000 -> 1 oat + 17 fish = 52 L -> FAILS!).
+    // One person on foot (pack_g = 25_000 g, pack_ml = 50_000 ml) sells 10 wool (ask 45_000) and
+    // wants 1 oats (35_000 ml, worth 93_000) and 30 white_fish (1_000 ml, worth 3_000 each).
+    // The buyer's goods are worth 183_000, so the search starts at 4 wool: 180_000 is 1 oat and
+    // 29 fish, 64 L, which does not go home. 2 wool are 1 oat. 3 wool are 1 oat and 14 fish, 49 L.
     let mut r = herd_rules();
     let wool = good(&r, "wool");
     let oats = good(&r, "oats");
@@ -109,8 +103,8 @@ fn caravan_as_seller_full_paid_in_two_goods_cut_to_assigns_home() {
     for pl in [&mut home, &mut dest] {
         small(pl, 10);
         settle_the_rest(&r, pl, &[]);
-        set_price(&r, pl, "wool", 50); // caravan ask = 25_000
-        set_price(&r, pl, "oats", 100); // 1 oat surplus value 100_000 > 30 fish value 60_000; caravan willing = 150_000
+        set_price(&r, pl, "wool", 90); // caravan ask = 45_000
+        set_price(&r, pl, "oats", 62); // 1 oat surplus value 62_000 > 30 fish value 60_000; caravan willing = 93_000
         set_price(&r, pl, "white_fish", 2); // caravan willing = 3_000
     }
     ample_pool(&mut r, &mut dest);
@@ -228,14 +222,14 @@ fn caravan_as_seller_full_paid_in_two_goods_cut_to_assigns_home() {
         .find(|f| matches!(f.seller, ParticipantKind::Caravan { .. }) && f.good == wool)
         .expect("caravan sold wool");
     assert_eq!(
-        fill.quantity, 7,
-        "cut to greatest q whose two-good payment assigns home"
+        fill.quantity, 3,
+        "cut to an amount whose two-good payment assigns home"
     );
-    assert_eq!(fill.payment, vec![(oats, 1), (fish, 9)]);
+    assert_eq!(fill.payment, vec![(oats, 1), (fish, 14)]);
     exp = state.places[0].trade.expeditions[0].clone();
     assert_eq!(exp.phase, Phase::Waiting);
     assert_eq!(exp.received[oats], 1);
-    assert!(exp.received[fish] >= 9);
+    assert!(exp.received[fish] >= 14);
     for now in [36, 60, 84, 108] {
         if state.places[0].trade.expeditions[0].phase == Phase::Homeward {
             break;
@@ -247,7 +241,7 @@ fn caravan_as_seller_full_paid_in_two_goods_cut_to_assigns_home() {
     assert!(exp.traded);
     assert!(exp.assigns_home(&r, &exp.cargo));
     assert_eq!(exp.cargo[oats], 1);
-    assert!(exp.cargo[fish] >= 9);
+    assert!(exp.cargo[fish] >= 14);
 }
 
 #[test]
@@ -494,7 +488,8 @@ fn paying_from_own_open_sale_in_both_settle_orders() {
         settle_the_rest(&r, &mut p, &["oats", "white_fish", "barley"]);
         set_price(&r, &mut p, "oats", 100);
         set_price(&r, &mut p, "white_fish", 100);
-        set_price(&r, &mut p, "barley", 100);
+        // One barley is worth about one salt, so any amount of salt has a fair payment.
+        set_price(&r, &mut p, "barley", 78);
 
         if own_sale_first {
             // Pop 0 (status 0) sells 10 salt & wants grain (and barley); Pop 1 (status 100) sells grain (wants salt);

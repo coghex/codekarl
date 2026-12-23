@@ -99,7 +99,7 @@ fn ck624_public_matching_late_policy_failure_rolls_back_and_retries() {
     assert_eq!(world.state.places[0].pops[0].stock[f.oats], 0);
     assert_eq!(world.state.places[1].pops[0].stock[f.oats], 10);
     let digest = ck_sim::fnv1a(format!("{}\n{book:?}", world_snapshot(&world)).as_bytes());
-    assert_eq!(digest, 4_944_492_378_016_650_493);
+    assert_eq!(digest, 14_350_448_805_577_393_164);
 }
 
 #[test]
@@ -140,7 +140,7 @@ fn ck624_owned_stage_keeps_accepted_pins_and_stage_distinction() {
     assert_eq!(f.stock(), (6, 5, 1));
     assert_eq!(
         f.digest(&segments, stages.as_deref()),
-        0xa39d_4b73_7612_fdbf
+        0x2048_ae12_e3b9_0df2
     );
     assert_eq!(
         f.state.contracts.records[&2].directions[0].term[&f.resource()].arrears,
@@ -161,7 +161,7 @@ fn ck624_owned_stage_keeps_accepted_pins_and_stage_distinction() {
     assert_eq!(format!("{:?}", empty.state), before);
     assert_eq!(
         empty.digest(&segments, stages.as_deref()),
-        0xf9ce_7275_82d9_a356
+        0xbea4_b736_863a_31b1
     );
 
     let mut estate = Fixture::new();
@@ -173,7 +173,7 @@ fn ck624_owned_stage_keeps_accepted_pins_and_stage_distinction() {
     assert_eq!(estate.stock(), (12, 0, 0));
     assert_eq!(
         estate.digest(&segments, stages.as_deref()),
-        0x8175_156f_2622_5fcf
+        0x36b9_9549_11b8_6994
     );
 
     let mut forced = Fixture::new();
@@ -213,7 +213,7 @@ fn ck624_owned_stage_keeps_accepted_pins_and_stage_distinction() {
     assert!(!forced.state.contracts.records.contains_key(&number));
     assert_eq!(
         forced.digest(&segments, stages.as_deref()),
-        0xcac2_1232_6cf1_6f2a
+        0x602d_c5a7_ae76_f66b
     );
 }
 

@@ -4,6 +4,7 @@ use super::{
     DataError, Date, Employment, PlaceProductionLedger, PlaceState, Rules, add_counter_units,
     building_condition, contracts, herd, herd_maximums, largest_remainder, missing_data,
     receive_pop, resolve_owner_shares, route_pop_surplus_excluding, spoilage, switching,
+    workshop_earnings::WorkshopEarnings,
 };
 
 #[expect(
@@ -193,6 +194,7 @@ pub(super) fn liquidate_insolvent_with_locks(
     let (stock, herds, mut fleece) = {
         let building = &mut place.buildings[debtor];
         building.abandoned = true;
+        building.earnings = WorkshopEarnings::default();
         building.condition.repair_intent = None;
         building.condition.repair_reserve.clear();
         building.heir = None;

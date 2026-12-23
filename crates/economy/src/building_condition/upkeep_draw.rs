@@ -162,6 +162,8 @@ pub struct StructuralClassDraw {
     pub supplied: ck_sim::exact_ratio::ExactRatio,
     /// Whole units opened in good order.
     pub opened: Vec<u64>,
+    /// The part of `supplied` that a craft workshop's own products made up (CK-655).
+    pub own: ck_sim::exact_ratio::ExactRatio,
 }
 
 /// Draw one structural material class from a building in opening-price order.
@@ -192,6 +194,7 @@ pub fn draw_building_structural_class(
     }
     let mut staged = building.clone();
     let mut left = need.clone();
+    let mut own = R::ZERO;
     let mut opened = vec![0; rules.goods.len()];
     for index in ranking {
         if left == R::ZERO {
@@ -227,6 +230,9 @@ pub fn draw_building_structural_class(
         if supplied > left {
             return Err(fail());
         }
+        if crate::workshop_earnings::is_product(rules, &building.kind, index) {
+            own += &supplied;
+        }
         left -= supplied;
         opened[index] = draw.opened_units;
     }
@@ -234,6 +240,7 @@ pub fn draw_building_structural_class(
     Ok(StructuralClassDraw {
         supplied: need - left,
         opened,
+        own,
     })
 }
 
@@ -287,6 +294,7 @@ pub fn draw_building_structural_materials(
         value
             .add(need, &draw.supplied, &price)
             .map_err(|_| fail())?;
+        value.add_own(&(&draw.own * &price));
         for (total, amount) in opened.iter_mut().zip(draw.opened) {
             *total = total.checked_add(amount).ok_or_else(fail)?;
         }
@@ -454,6 +462,7 @@ pub fn prepare_place_structural_upkeep(
             for (total, opened) in materials.opened.iter_mut().zip(draw.opened) {
                 *total = total.checked_add(opened).ok_or_else(fail)?;
             }
+            value.add_own(&draw.own_value);
             (draw.iron, draw.pairs)
         } else {
             (R::default(), R::default())
@@ -462,6 +471,7 @@ pub fn prepare_place_structural_upkeep(
             .add_tools(&need, &iron, &pairs, tool_price.as_ref().ok_or_else(fail)?)
             .map_err(|_| fail())?
             .ok_or_else(fail)?;
+        crate::workshop_earnings::upkeep(&mut staged.buildings[index], &value.bought())?;
         outcomes.push(Some(crate::switching::StructuralUpkeepOutcome {
             unmet: value.unmet(),
             iron,

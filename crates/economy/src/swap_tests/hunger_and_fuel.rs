@@ -182,7 +182,7 @@ fn funded_clothing_order_buys_cheapest_available_good_in_the_exchange() {
     let linen = good(&rules, "linen");
     rules.goods[wool].base_price = 10;
     rules.goods[linen].base_price = 100;
-    set_price(&rules, &mut place, "oats", 5000);
+    set_price(&rules, &mut place, "oats", 15);
     set_price(&rules, &mut place, "wool", 40);
     set_price(&rules, &mut place, "linen", 1000);
     capacity(&mut rules, &mut place, PEASANT, 100_000_000);
@@ -214,7 +214,7 @@ fn fuel_for_oats_moves_whole_loads_and_leaves_hearth_untouched() {
     rules.goods[wool_index].stacked_outside = true;
     spare(&rules, &mut place, CLERGY, "wool", 1000);
     set_price(&rules, &mut place, "oats", 100);
-    set_price(&rules, &mut place, "peat", 100);
+    set_price(&rules, &mut place, "peat", 75); // two loads are a fair payment for 3 oats
     set_price(&rules, &mut place, "hardwood", 100);
     let before_oats = place.pops[PEASANT].stock[oats];
     let before_total = total(&rules, &place);
@@ -365,7 +365,7 @@ fn full_store_takes_fuel_up_to_its_limit_and_capacity_counts_load_volume() {
             .market_capacity_ml_per_unit = capacity_ml;
         let before = place.pops[PEASANT].stock[oats];
         let before_total = total(&rules, &place);
-        set_price(&rules, &mut place, "oats", 100);
+        set_price(&rules, &mut place, "oats", 10);
         exchange(&rules, &mut place);
         assert_eq!(total(&rules, &place), before_total);
         assert_eq!(place.pops[PEASANT].stock[wood], held + expected);
@@ -482,7 +482,7 @@ fn spare_fuel_sale_preserves_the_survival_target_and_comfort_set_aside() {
     place.pops[PEASANT].consumption.hearth_milli = 0;
     want(&rules, &mut place, CLERGY, "oats", 6);
     spare(&rules, &mut place, PEASANT, "oats", 50);
-    set_price(&rules, &mut place, "oats", 20);
+    set_price(&rules, &mut place, "oats", 17);
     exchange(&rules, &mut place);
     let seller = &place.pops[CLERGY];
     assert_eq!(seller.stock[peat], 2);
@@ -522,9 +522,10 @@ fn mixed_fuel_orders_and_exchange_preserve_both_funded_budgets() {
     want(&rules, &mut place, CLERGY, "oats", 6);
     want(&rules, &mut place, THIRD, "oats", 6);
     spare(&rules, &mut place, PEASANT, "oats", 50);
-    set_price(&rules, &mut place, "oats", 20);
+    // A load of either fuel is a fair payment for the oats its owner wants.
+    set_price(&rules, &mut place, "oats", 30);
     set_price(&rules, &mut place, "hardwood", 80);
-    set_price(&rules, &mut place, "peat", 100);
+    set_price(&rules, &mut place, "peat", 72);
     let rows = budget::orders(&rules, &place, &place.prices_milli).unwrap();
     let buyer = &rows[PEASANT];
     let totals = |destination| {

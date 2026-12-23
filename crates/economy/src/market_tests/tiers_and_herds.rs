@@ -34,6 +34,7 @@ fn partially_filled_exhausted_sale_closes_and_live_neighbour_fills() {
     // Place 0: cheaper ask, pool fits only 1 oat + 1 fish (2 L, 200 g) via farm.
     p0.pops[0].consumption.status_pm = 0;
     set_price(&r, &mut p0, "oats", 80);
+    set_price(&r, &mut p0, "white_fish", 70); // one fish is a fair payment for one oat
     spare(&r, &mut p0, 0, "oats", 20);
     want(&r, &mut p0, 0, "white_fish", 10);
     exact_pool(&mut r, &mut p0, 2_000, 200);
@@ -58,6 +59,7 @@ fn partially_filled_exhausted_sale_closes_and_live_neighbour_fills() {
     // Place 2: slightly dearer oats ask (still below p1's willing price), ample pool, wants fish.
     p2.pops[0].consumption.status_pm = 100;
     set_price(&r, &mut p2, "oats", 95);
+    set_price(&r, &mut p2, "white_fish", 80);
     spare(&r, &mut p2, 0, "oats", 20);
     want(&r, &mut p2, 0, "white_fish", 10);
     let m2 = add_building(&r, &mut p2, "monastery", 1);
@@ -128,7 +130,7 @@ fn option_a_holds_niceties_on_round_1_until_necessities_are_posted() {
     let mut p = place(&r, 3);
     small(&mut p, 10);
     settle_the_rest(&r, &mut p, &["oats", "herbs", "white_fish", "wool"]);
-    set_price(&r, &mut p, "oats", 100);
+    set_price(&r, &mut p, "oats", 90);
     set_price(&r, &mut p, "herbs", 100);
     set_price(&r, &mut p, "white_fish", 100);
     set_price(&r, &mut p, "wool", 100);
@@ -139,12 +141,12 @@ fn option_a_holds_niceties_on_round_1_until_necessities_are_posted() {
     want(&r, &mut p, 0, "white_fish", 10);
     // Pop 1 (status 100, non-hungry): wants 5 oats (tier 1 necessity) + 5 herbs (tier 4/5 comfort).
     // Holds 10 wool (unwanted by Pop 0/2, so Pop 1 posts wool in Round 1 and both orders fund)
-    // plus 5 fish (only enough to buy oats, not both).
+    // plus 4 fish (only enough to buy oats, not both).
     p.pops[1].consumption.status_pm = 100;
     want(&r, &mut p, 1, "oats", 5);
     want(&r, &mut p, 1, "herbs", 5);
     spare(&r, &mut p, 1, "wool", 10);
-    spare(&r, &mut p, 1, "white_fish", 5);
+    spare(&r, &mut p, 1, "white_fish", 4);
     // Pop 2 (status 200): sells oats, wants fish.
     p.pops[2].consumption.status_pm = 200;
     spare(&r, &mut p, 2, "oats", 20);
@@ -221,7 +223,7 @@ fn full_personal_store_buys_non_animal_good_into_owned_herd_building() {
     let mut p = place(&r, 3);
     small(&mut p, 10);
     settle_the_rest(&r, &mut p, &["oats"]);
-    set_price(&r, &mut p, "cattle", 24);
+    set_price(&r, &mut p, "cattle", 17); // one head is a fair payment for 50 oats
     set_price(&r, &mut p, "oats", 1);
     // Pop 2 (THIRD, status 0) posts oats first; Pop 1 (CLERGY, status 100) buys oats paying cattle.
     p.pops[THIRD].consumption.status_pm = 0;
@@ -414,11 +416,10 @@ fn impossible_cheap_offer_with_split_dimension_wants_closes_so_neighbour_fills()
 }
 
 #[test]
-fn two_herd_communal_receipt_finds_largest_feasible_quantity_without_skipping() {
+fn two_herd_communal_receipt_splits_two_oats_across_both_farms() {
     // Re-review finding #3 (Rule 18): buyer pays 2 cattle drawn equally (1 each) from two owned
-    // farms. Farm 0 has room for only 1 oat, Farm 1 has room for many. For q=3 oats, the communal
-    // split is (2, 1) which fails on Farm 0; for q=2 oats, the split is (1, 1) which succeeds.
-    // The scan must fill 2 oats rather than skipping to 1.
+    // farms. Farm 0 has room for only 1 oat, Farm 1 has room for many. The two head pay fairly for
+    // 2 oats, and the communal split of (1, 1) fits both farms.
     let mut r = herd_rules();
     for cost in r.building_costs.get_mut("farm").unwrap().values_mut() {
         *cost = BuildingCost {
@@ -438,13 +439,9 @@ fn two_herd_communal_receipt_finds_largest_feasible_quantity_without_skipping() 
     p.pops[THIRD].consumption.status_pm = 0;
     p.pops[CLERGY].consumption.status_pm = 100;
     spare(&r, &mut p, THIRD, "oats", 100);
-    // CLERGY wants 3 oats; ask of THIRD on oats (100 spare) is 5_000; 3 oats cost 15_000,
-    // 2 oats cost 10_000. Seller wants 4 cattle (target 8, holds 4 -> willing price ~12_500 ->
-    // wait: with 1 head spare per farm, 2 heads pay up to 25_000, so q=3 and q=2 both pay 2 heads!).
-    // Ensure seller's willing price for cattle is below 10_000 so q=2 needs 2 heads (1 from each farm):
-    // Set cattle price to 8 -> seller willing price ~8_000..10_000; 2 oats at ask 5_000 = 10_000 ->
-    // ceil(10_000 / 9_000) = 2 heads! And 3 oats = 15_000 -> ceil(15_000 / 9_000) = 2 heads!
-    set_price(&r, &mut p, "cattle", 6);
+    // CLERGY wants 3 oats at THIRD's ask of 5_000. A head is worth 5_333 to THIRD, so the two
+    // spare heads, 1 from each farm, pay for 2.
+    set_price(&r, &mut p, "cattle", 4);
     want(&r, &mut p, CLERGY, "oats", 3);
     capacity(&mut r, &mut p, THIRD, 100_000_000);
     // Two buyer farms each with 1 spare head (farm target = 7, heads = 8 -> 1 spare each!).
@@ -487,7 +484,7 @@ fn two_herd_communal_receipt_finds_largest_feasible_quantity_without_skipping() 
     assert_eq!(fills[0].good, oats);
     assert_eq!(
         fills[0].quantity, 2,
-        "must find feasible q=2 (split 1+1) instead of skipping to 1: {fills:?}"
+        "two head buy 2 oats, split 1+1: {fills:?}"
     );
     assert_eq!(p.buildings[buyer_farm_0].stock[oats], b0_oats_before + 1);
     assert_eq!(p.buildings[buyer_farm_1].stock[oats], b1_oats_before + 1);
@@ -496,10 +493,9 @@ fn two_herd_communal_receipt_finds_largest_feasible_quantity_without_skipping() 
 #[test]
 fn two_herd_seller_receipt_finds_two_head_fill_through_bid_screening() {
     // Re-review finding (Rule 18): seller offers 3 cattle drawn across two owned farms (1 from
-    // Farm 0, 2 from Farm 1). Farm 1's communal store is full; Farm 0 has room. At q=3 a 1-oat
-    // payment routes solely to Farm 1 (weight 2 > 1) and fails; at q=2 the debits are (1, 1) so
-    // the 1-oat payment routes to Farm 0 (equal-weight tie-break) and succeeds. Bid screening and
-    // settlement must retry q=2 rather than jumping to 0.
+    // Farm 0, 2 from Farm 1). Farm 1's communal store is full; Farm 0 has room. 3 cattle have no
+    // fair payment in oats; at q=2 the debits are (1, 1) so the 1-oat payment routes to Farm 0
+    // (equal-weight tie-break) and succeeds. Bid screening and settlement must both find q=2.
     let mut r = herd_rules();
     for cost in r.building_costs.get_mut("farm").unwrap().values_mut() {
         *cost = BuildingCost {
@@ -514,10 +510,10 @@ fn two_herd_seller_receipt_finds_two_head_fill_through_bid_screening() {
     let mut p = place(&r, 3);
     small(&mut p, 10);
     settle_the_rest(&r, &mut p, &["oats"]);
-    // Cattle day price 1 -> ask 500 milli per head; oats day price 2 -> willing price >= 2_000
-    // so 1 oat pays for up to 3 cattle (cost 1_500 <= 2_000) and 2 cattle (cost 1_000 <= 2_000).
+    // Cattle day price 1 -> ask 500 milli per head; oats day price 1 -> willing price 1_089, so
+    // 1 oat is a fair payment for 2 cattle (1_000).
     set_price(&r, &mut p, "cattle", 1);
-    set_price(&r, &mut p, "oats", 2);
+    set_price(&r, &mut p, "oats", 1);
     set_price(&r, &mut p, "beeswax", 1);
     p.pops[CLERGY].consumption.status_pm = 0;
     p.pops[THIRD].consumption.status_pm = 100;

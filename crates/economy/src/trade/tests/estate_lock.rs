@@ -69,7 +69,7 @@ fn job_collection_leaves_personal_and_account_estate_goods_in_place() {
         None
     );
     assert!(pay_from_with_locks(&rules, &mut place, 0, oats, 1, &locks).is_err());
-    let (held, _, _) = take(
+    let super::super::stock::Taken { goods: held, .. } = take(
         &rules,
         &mut place,
         &prices,
@@ -91,7 +91,7 @@ fn job_collection_leaves_personal_and_account_estate_goods_in_place() {
             .pops[0][oats],
         3
     );
-    let (other, _, _) = take(
+    let super::super::stock::Taken { goods: other, .. } = take(
         &rules,
         &mut place,
         &prices,
@@ -139,7 +139,7 @@ fn waiting_collection_respects_the_live_status_reserve() {
     let prices = place.prices_milli.clone();
     let mut without_status = place.clone();
     without_status.pops[0].consumption.status = None;
-    let (_, free, _) = take(
+    let super::super::stock::Taken { animals: free, .. } = take(
         &rules,
         &mut without_status,
         &prices,
@@ -155,7 +155,7 @@ fn waiting_collection_respects_the_live_status_reserve() {
         free[cattle], 1,
         "the ordinary offer is available without the status reserve"
     );
-    let (_, got, _) = take(
+    let super::super::stock::Taken { animals: got, .. } = take(
         &rules,
         &mut place,
         &prices,
@@ -193,7 +193,7 @@ fn waiting_collection_respects_the_estate_aware_reserve() {
     let mut animals = vec![0; rules.herd_species.len()];
     animals[0] = 1;
     let prices = place.prices_milli.clone();
-    let (_, got, _) = take(
+    let super::super::stock::Taken { animals: got, .. } = take(
         &rules,
         &mut place,
         &prices,
@@ -227,7 +227,7 @@ fn job_collection_cannot_draw_another_owners_building_lock() {
     goods[oats] = 1_000_000;
     let animals = vec![0; rules.herd_species.len()];
     let prices = place.prices_milli.clone();
-    let (got, _, _) = take(
+    let super::super::stock::Taken { goods: got, .. } = take(
         &rules,
         &mut place,
         &prices,

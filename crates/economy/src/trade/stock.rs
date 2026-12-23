@@ -120,12 +120,18 @@ pub(crate) fn place_head(
     Ok((head, fleece))
 }
 
+/// What `take` got for a job.
+pub(crate) struct Taken {
+    pub(crate) goods: Vec<u64>,
+    pub(crate) animals: Vec<u64>,
+    fleece: BTreeMap<String, u64>,
+    /// The building, good and units of each draw on a building's own stock.
+    drawn: Vec<(usize, usize, u64)>,
+}
+
 /// Takes from a pop what it holds of the given needs, for a job: its store first, then its storehouse account, then its part of the
 /// spare stock of the buildings it owns, animals from the herds it owns above their standard levels (r5 3.4). Returns what was got.
-#[expect(
-    clippy::type_complexity,
-    reason = "The returned goods, heads and fleece are transferred together"
-)]
+/// Forecasts call it on a copy, so it records no workshop earnings; the job that really loads does.
 #[expect(
     clippy::too_many_lines,
     reason = "Collection keeps each locked source and its transfer together."
@@ -144,7 +150,8 @@ pub(crate) fn take(
     locks: &crate::contracts::PlaceEstateLocks,
     job_stock: &[u64],
     job_age: &mut crate::spoilage::Ages,
-) -> Result<(Vec<u64>, Vec<u64>, BTreeMap<String, u64>), DataError> {
+) -> Result<Taken, DataError> {
+    let mut drawn = Vec::new();
     let mut got = vec![0_u64; goods.len()];
     let mut head = vec![0_u64; animals.len()];
     let mut fleece = BTreeMap::<String, u64>::new();
@@ -286,6 +293,7 @@ pub(crate) fn take(
                 crate::daily_production::DrawSource::Ordinary,
             )
             .ok_or_else(|| missing_data("trade.take".into(), "invalid building stock draw"))?;
+            drawn.push((b, good, moved));
             got[good] += moved;
         }
         for (species, lack) in animals.iter().enumerate() {
@@ -317,7 +325,12 @@ pub(crate) fn take(
             head[species] += moved;
         }
     }
-    Ok((got, head, fleece))
+    Ok(Taken {
+        goods: got,
+        animals: head,
+        fleece,
+        drawn,
+    })
 }
 
 /// Makes a job take, from its trader, what it lacks and the trader holds.
@@ -345,7 +358,7 @@ pub(crate) fn fill_job_with_locks(
         .get(&number)
         .cloned()
         .unwrap_or_default();
-    let (got, head, fleece) = take(
+    let taken = take(
         rules,
         place,
         prices,
@@ -356,19 +369,23 @@ pub(crate) fn fill_job_with_locks(
         &job_stock,
         &mut job_age,
     )?;
+    for (building, good, units) in taken.drawn {
+        let building = &mut place.buildings[building];
+        crate::workshop_earnings::income(rules, building, good, units, prices[good])?;
+    }
     if job_age.is_empty() {
         place.trade.job_spoilage.remove(&number);
     } else {
         place.trade.job_spoilage.insert(number, job_age);
     }
     let job = &mut place.trade.jobs[index];
-    for (stock, more) in job.stock.iter_mut().zip(got) {
+    for (stock, more) in job.stock.iter_mut().zip(taken.goods) {
         *stock += more;
     }
-    for (held, more) in job.animals.iter_mut().zip(head) {
+    for (held, more) in job.animals.iter_mut().zip(taken.animals) {
         *held += more;
     }
-    for (species, total) in fleece {
+    for (species, total) in taken.fleece {
         let stored = job.fleece.entry(species).or_default();
         *stored = stored
             .checked_add(total)
@@ -510,7 +527,9 @@ impl EconomyState {
                 .ok_or_else(|| missing_data(entry(), "species is missing"))?;
             need_animals[species] = need_animals[species].saturating_add(animal.count);
         }
-        state.trade.jobs.push(Job {
+        // The goods leave their stores, and what that earns a workshop is recorded, or the order changes nothing.
+        let mut staged = state.clone();
+        staged.trade.jobs.push(Job {
             number,
             pop: convert(pop),
             kind: JobKind::Build {
@@ -526,19 +545,15 @@ impl EconomyState {
             hands: None,
             given_up: None,
         });
-        let index = state.trade.jobs.len() - 1;
-        let prices = state.prices_milli.clone();
-        let result = fill_job_with_locks(rules, state, &prices, index, &locks);
-        if let Err(error) = result {
-            state.trade.jobs.pop();
-            return Err(error);
-        }
+        let index = staged.trade.jobs.len() - 1;
+        fill_job_with_locks(rules, &mut staged, &state.prices_milli, index, &locks)?;
         self.supper.interval_flow(
-            &state.id,
+            &staged.id,
             "new job goods collected",
-            &state.trade.jobs[index].stock,
+            &staged.trade.jobs[index].stock,
             false,
         )?;
+        *state = staged;
         self.trade.jobs = number;
         Ok(number)
     }

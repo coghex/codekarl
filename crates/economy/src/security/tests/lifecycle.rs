@@ -68,6 +68,7 @@ fn open_farm_building(rules: &Rules) -> crate::BuildingState {
         opening_owner: None,
         abandoned: false,
         labour_days: BTreeMap::new(),
+        earnings: crate::workshop_earnings::WorkshopEarnings::default(),
     }
 }
 

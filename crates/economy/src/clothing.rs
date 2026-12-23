@@ -389,6 +389,13 @@ pub(super) fn draw_with_locks(
                 crate::daily_production::DrawSource::Ordinary,
             )
             .ok_or_else(fail)?;
+            crate::workshop_earnings::taken_home(
+                rules,
+                &mut place.buildings[building_index],
+                i,
+                moved,
+                prices[i],
+            )?;
             if storehouse {
                 allowances[pop_index][i] -= moved;
             }

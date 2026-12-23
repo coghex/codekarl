@@ -1,6 +1,9 @@
 //! Structural tool draws, production tool choices, and exact work factors.
 
-use super::draw_building_structural_class;
+use super::{
+    condition_value::class_reference_price, draw_building_structural_class,
+    structural_tool_reference_price,
+};
 
 /// Structural tools drawn iron first, with a makeshift pair committed atomically.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -11,6 +14,8 @@ pub struct StructuralTools {
     pub pairs: ck_sim::exact_ratio::ExactRatio,
     /// Whole goods opened in rules order.
     pub opened: Vec<u64>,
+    /// Value a craft workshop's own products supplied, within what the tools are priced at (CK-655).
+    pub own_value: ck_sim::exact_ratio::ExactRatio,
 }
 
 /// Draw a structural tool need from building stock and its pantry.
@@ -87,11 +92,21 @@ pub fn draw_structural_tools(
         .map(|((&a, &b), &c)| a.checked_add(b)?.checked_add(c))
         .collect::<Option<Vec<_>>>()
         .ok_or_else(fail)?;
+    let mut own_value = ck_sim::exact_ratio::ExactRatio::ZERO;
+    for (class, draw) in [("tools", &iron), ("stone", &stone), ("wood", &wood)] {
+        if draw.own > ck_sim::exact_ratio::ExactRatio::ZERO {
+            // Half a pair can cost more than the iron tool the need is priced at.
+            let price = class_reference_price(rules, prices, class)?
+                .min(structural_tool_reference_price(rules, prices)?);
+            own_value += &draw.own * &price;
+        }
+    }
     *building = staged;
     Ok(StructuralTools {
         iron: iron.supplied,
         pairs,
         opened,
+        own_value,
     })
 }
 

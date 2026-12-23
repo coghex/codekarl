@@ -161,6 +161,7 @@ fn emergency_butchering_respects_and_can_waive_the_breeding_floor() {
             paid_history: vec![0; WAGE_HISTORY_MONTHS],
             paid_years: vec![0; WAGE_HISTORY_MONTHS],
             labour_days: BTreeMap::new(),
+            earnings: workshop_earnings::WorkshopEarnings::default(),
         };
         PlaceState {
             month_food_reference: None,
@@ -511,6 +512,7 @@ fn emergency_butchering_skips_owned_buildings_without_herds() {
         paid_history: vec![0; WAGE_HISTORY_MONTHS],
         paid_years: vec![0; WAGE_HISTORY_MONTHS],
         labour_days: BTreeMap::new(),
+        earnings: workshop_earnings::WorkshopEarnings::default(),
     };
     let mut place = PlaceState {
         month_food_reference: None,

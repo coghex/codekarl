@@ -81,11 +81,20 @@ impl SettlementHost for EstateAssets<'_> {
         let before = next.hold.clone();
         let paid = match resource {
             Resource::Good(index) => {
+                let good = usize::try_from(index).map_err(|_| "invalid contract good")?;
+                let held =
+                    crate::workshop_earnings::holdings(&next.world.state.places[place], good);
                 let (units, mut age) = next
                     .hold
                     .draw_good_with_age(&mut next.world.state.places[place], index, requested)
                     .ok_or("estate good draw failed")?;
-                let good = usize::try_from(index).map_err(|_| "invalid contract good")?;
+                crate::workshop_earnings::contract_payment(
+                    next.world.rules,
+                    &mut next.world.state.places[place],
+                    good,
+                    &held,
+                )
+                .map_err(|_| "estate workshop earnings failed")?;
                 let total = next.world.stock_flows[place]
                     .paid
                     .get_mut(good)
