@@ -453,12 +453,29 @@ pub(super) fn joint_projection_with_upkeep(
         )?;
         let mut nominal = vec![BTreeMap::new(); projected.level_records.len()];
         let mut internal_consumed = vec![ExactRatio::ZERO; rules.goods.len()];
+        let slowed = if upkeep.is_some() {
+            crate::recipe::workshop_staffing(
+                rules,
+                def,
+                &projected,
+                pools,
+                staffed,
+                nominal_staffed.unwrap_or(staffed),
+                manager,
+                (year, month),
+                prices,
+                &limits,
+            )?
+        } else {
+            None
+        };
+        // Like the yearly business value, this leaves the room in a workshop's store out (CK-657 A2).
         crate::recipe::settle_all_exact_with_nominal(
             rules,
             def,
             &mut projected,
             pools,
-            staffed,
+            slowed.as_deref().unwrap_or(staffed),
             1,
             days,
             manager,
@@ -548,13 +565,16 @@ pub(super) fn joint_projection_with_upkeep(
                 gross_by_level.push(gross);
                 raw_by_level.push((count, row));
             }
-            let forecast = crate::upkeep::forecast_month_upkeep_disposable(
+            let mut forecast = crate::upkeep::forecast_month_upkeep_disposable(
                 rules,
                 prices,
                 &mut projected,
                 &needs,
                 &gross_by_level,
             )?;
+            if slowed.is_some() {
+                forecast.without_tools();
+            }
             let factors = &forecast.factors;
             // The forecast changes only inventory and its accounting. It preserves the
             // order and output inputs of the level records (method, pause, ground, ore

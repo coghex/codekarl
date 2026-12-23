@@ -1,5 +1,7 @@
 //! Ownership shares.
 
+use std::collections::BTreeMap;
+
 use super::{
     BuildingState, DataError, PlaceState, PopState, StorageIdentity, largest_remainder,
     missing_data, workshop_earnings::WorkshopEarnings,
@@ -85,7 +87,10 @@ fn retained_paused_owners(
     people: &[u64],
 ) -> Result<Option<Vec<u64>>, DataError> {
     if building.employment.iter().any(|entry| entry.workers > 0) {
-        building.paused_owners.clear();
+        // A workshop keeps the record of its last owners while people work there (CK-657).
+        if !is_craft_workshop(&building.kind) {
+            building.paused_owners.clear();
+        }
     } else if !building.paused_owners.is_empty() {
         let weights = (0..people.len())
             .map(|index| {
@@ -113,6 +118,55 @@ fn retained_paused_owners(
         building.paused_owners.clear();
     }
     Ok(None)
+}
+
+/// Save this morning's owners of every workshop that has workers, so that it keeps them when nobody works there (CK-657).
+pub(super) fn record_workshop_owners(place: &mut PlaceState) -> Result<(), DataError> {
+    for index in 0..place.buildings.len() {
+        let building = &place.buildings[index];
+        if building.abandoned
+            || !is_craft_workshop(&building.kind)
+            || building.employment.iter().all(|entry| entry.workers == 0)
+        {
+            continue;
+        }
+        let (shares, _) = owner_shares_readonly(place, index)?;
+        let owners = shares
+            .into_iter()
+            .enumerate()
+            .filter(|(_, share)| *share > 0)
+            .map(|(slot, share)| u32::try_from(slot).map(|slot| (slot, share)))
+            .collect::<Result<_, _>>()
+            .map_err(|_| missing_data("ownership".into(), "pop slot overflow"))?;
+        let building = &mut place.buildings[index];
+        building.paused_owners = owners;
+        // The first hire ends the opening owner's part for good.
+        building.opening_owner = None;
+    }
+    Ok(())
+}
+
+/// Take a pop whose slot is given up out of a workshop's record of its last owners, and scale the others back to 1000
+/// (CK-657). Returns the record as it was if the pop was in it.
+pub(super) fn forget_recorded_owner(
+    building: &mut BuildingState,
+    slot: usize,
+) -> Option<BTreeMap<u32, u64>> {
+    let slot = u32::try_from(slot).ok()?;
+    if !is_craft_workshop(&building.kind) || !building.paused_owners.contains_key(&slot) {
+        return None;
+    }
+    let before = building.paused_owners.clone();
+    building.paused_owners.remove(&slot);
+    let weights = building.paused_owners.values().copied().collect::<Vec<_>>();
+    // Only an empty record cannot be shared out; it stays empty, and today's rule then decides.
+    if let Ok(shares) = largest_remainder(1000, &weights) {
+        for (share, scaled) in building.paused_owners.values_mut().zip(shares) {
+            *share = scaled;
+        }
+        building.paused_owners.retain(|_, share| *share > 0);
+    }
+    Some(before)
 }
 
 fn storage_owner_weights(

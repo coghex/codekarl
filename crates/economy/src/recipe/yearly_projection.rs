@@ -465,12 +465,30 @@ fn yearly_recipe_projection_inner(
             .collect::<Vec<_>>();
         let mut nominal = vec![BTreeMap::new(); projected.level_records.len()];
         let mut internal_consumed = vec![zero(); rules.goods.len()];
+        let slowed = if upkeep.is_some() {
+            super::workshop_staffing(
+                rules,
+                definition,
+                &projected,
+                &pools,
+                &staffed,
+                &staffed,
+                1000,
+                (year, month),
+                prices,
+                &limits,
+            )?
+        } else {
+            None
+        };
+        // A year's forecast assumes that the goods are sold, so it leaves the room in the store out: with it, a wright whose
+        // store is full today would be valued at nothing and closed for a small wage debt (CK-657 A2).
         settle_all_exact_with_nominal(
             rules,
             definition,
             &mut projected,
             &pools,
-            &staffed,
+            slowed.as_deref().unwrap_or(&staffed),
             1,
             u64::from(days),
             1000,
@@ -540,13 +558,16 @@ fn yearly_recipe_projection_inner(
                 raw_by_level.push(raw);
                 gross_by_level.push(gross);
             }
-            let forecast = crate::upkeep::forecast_month_upkeep(
+            let mut forecast = crate::upkeep::forecast_month_upkeep(
                 rules,
                 prices,
                 &mut projected,
                 &needs,
                 &gross_by_level,
             )?;
+            if slowed.is_some() {
+                forecast.without_tools();
+            }
             for (index, raw) in raw_by_level.iter().enumerate() {
                 upkeep_adjustment -= raw * (ExactRatio::ONE - &forecast.factors[index]);
                 upkeep_adjustment -= &forecast.costs[index];

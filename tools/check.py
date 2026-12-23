@@ -177,28 +177,44 @@ class Ownership:
         self.owned = False
         self.group: int | None = None
         self.causes: list[str] = []
+        self.unended: set[int] = set()  # groups started and not confirmed as ended
 
     def reset(self) -> None:
         """No cause or ownership carries over from an earlier run in this process."""
         self.owned = False
         self.group = None
         self.causes = []
+        self.unended = set()
 
 
 _own = Ownership()
 
 
+def processes() -> list[tuple[int, int, str]]:
+    """(pid, process group, state) of every process, from `ps`.
+
+    The same reader as `lease.processes`, row for row (`test_scratch.test_04`). It is repeated here
+    because an accepted controller loads this file beside its own, older `gate` (`batch._checker`)."""
+    listing = subprocess.run(
+        ["ps", "-axo", "pid=,pgid=,stat="], capture_output=True, text=True, check=False
+    )
+    rows: list[tuple[int, int, str]] = []
+    for line in listing.stdout.splitlines():
+        match line.split():
+            case []:
+                pass
+            case [pid, group, state] if pid.isdecimal() and group.isdecimal():
+                rows.append((int(pid), int(group), state))
+            case _:
+                raise RuntimeError(f"cannot read this row of ps: {line!r}")
+    if listing.returncode or os.getpid() not in [pid for pid, _, _ in rows]:
+        raise RuntimeError(f"ps gave no complete list of processes (status {listing.returncode})")
+    return rows
+
+
 def group_members(group: int) -> list[tuple[int, str]]:
     """(pid, state) of every process in the group, from ps (a zombie shows state Z)."""
-    output = subprocess.run(
-        ["ps", "-axo", "pid=,pgid=,stat="], capture_output=True, text=True, check=True
-    ).stdout
-    members: list[tuple[int, str]] = []
-    for line in output.splitlines():
-        fields = line.split()
-        if len(fields) == 3 and fields[1] == str(group):  # noqa: PLR2004  # a ps row has three fields: pid, pgid, state
-            members.append((int(fields[0]), fields[2]))
-    return members
+    return [(pid, state) for pid, member, state in processes() if member == group]
 
 
 def live_members(group: int) -> list[int]:
@@ -354,6 +370,7 @@ def run(
             stderr=stderr,
         )
         own.group = process.pid
+        own.unended.add(process.pid)
         if own.causes:  # a signal arrived before the group was known: end it now
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(own.group, signal.SIGKILL)
@@ -374,6 +391,8 @@ def run(
         # State first, decision after: ownership is cleared and only then are the causes tested, so a
         # signal before the clear is in the list when tested, and one after it takes the no-child
         # path, which records its cause before raising. The handlers stay record-only meanwhile.
+        if process is not None and cleaned:
+            own.unended.discard(process.pid)
         own.group = None
         own.owned = False
         if own.causes:
@@ -974,6 +993,7 @@ UNITTEST_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "lease",
         (
             "test_lease",
+            "test_scratch",
             "test_gc",
             "test_records",
             "test_pipeline_api",
@@ -1023,7 +1043,7 @@ UNITTEST_DESCRIPTIONS = {
     "waters": "Python tests of the Ireland water import tooling: the list, the network, the widths, the cells and the mask.",
     "network": "Python tests of the travel network tool and Ireland network data.",
     "bootstrap": "Python tests of the bootstrap, the pipeline, the owner sign-off, the chat and the tools.",
-    "lease": "Python tests of the checkout lease, gc, the records, the pipeline API, roll-outs and the guide.",
+    "lease": "Python tests of the checkout lease, gc, the records, the pipeline API, roll-outs, the guide and the test runs' temp folders.",
 }
 PYTHON_PATHS = (
     "tools/",
@@ -2328,6 +2348,37 @@ def watchdog(enabled: bool, seconds: float | None = None) -> Iterator[None]:
             signal.signal(signal.SIGALRM, previous)
 
 
+@contextlib.contextmanager
+def step_folder() -> Iterator[None]:
+    """Give one step its own temp folder, for its commands and its in-process action (CK-654).
+
+    Signals are only recorded while the folder is made or removed, as while a child is owned; the
+    recorded cause then ends the run in `checks` or `execute`."""
+    # Imported only here: an accepted controller loads this file beside a `gate` that may not have it.
+    from gate import scratch  # noqa: PLC0415  # see above
+
+    variable, cached = os.environ.get("TMPDIR"), tempfile.tempdir
+    folder = None
+    _own.owned = True
+    try:
+        folder = scratch.make()
+        os.environ["TMPDIR"] = tempfile.tempdir = str(folder.path)
+        _own.owned = False
+        if _own.causes:
+            decide(_own, None)
+        yield
+    finally:
+        _own.owned = True
+        tempfile.tempdir = cached
+        if variable is None:
+            os.environ.pop("TMPDIR", None)
+        else:
+            os.environ["TMPDIR"] = variable
+        if folder is not None:
+            scratch.finish(folder, ended=not (_own.unended or lease.unended()))
+        _own.owned = False
+
+
 def checks(
     hub: Path,
     level: str | bool,
@@ -2349,7 +2400,7 @@ def checks(
         try:
             # Fast and full runs put every part of each step (its commands and its in-process
             # actions) under the watchdog; quick runs do not.
-            with watchdog(timed, step_watchdog(step.name)):
+            with step_folder(), watchdog(timed, step_watchdog(step.name)):
                 if step.action is not None:
                     step.action()
                 for arguments in step.commands():

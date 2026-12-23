@@ -2,8 +2,8 @@
 
 use super::{
     BTreeMap, DataError, HousingFill, PlaceProductionLedger, PlaceState, Rules, food_credit,
-    food_target_units, missing_data, mul_div_floor, record_stock_change, settle_overflow_credited,
-    spoilage, total_stored_goods, value_at_price,
+    food_target_units, fuel, missing_data, mul_div_floor, record_stock_change,
+    settle_overflow_credited, spoilage, total_stored_goods, value_at_price,
 };
 
 /// The population type whose buildings charge rent on their living space (rent-r1 rule 1).
@@ -223,18 +223,21 @@ pub(super) fn collect_monthly_rent_traced(
         // 2. Debit every tenant, in pop order.
         for debit in &mut debits {
             let pop = &mut place.pops[debit.pop_index];
-            for (good, (stock, units)) in pop.stock.iter_mut().zip(&debit.units).enumerate() {
+            // The opening stock total checked every store against the rules' goods, and the units match the store.
+            for (good, units) in debit.units.iter().copied().enumerate() {
                 let key = u32::try_from(good)
                     .map_err(|_| missing_data("rent.spoilage".into(), "good index overflow"))?;
                 let mut age = spoilage::Ages::default();
                 pop.consumption
                     .stock_spoilage
-                    .transfer(&mut age, key, *stock, *units, 0, 1)
+                    .transfer(&mut age, key, pop.stock[good], units, 0, 1)
                     .ok_or_else(|| missing_data("rent.spoilage".into(), "invalid rent age"))?;
                 debit.ages.push(age.get(key));
-                *stock -= units;
+                // Fuel paid away leaves the comfort set-aside first, or it would outlast its holding.
+                fuel::debit_comfort_first(rules, pop, good, units);
+                pop.stock[good] -= units;
                 paid[good] = paid[good]
-                    .checked_add(*units)
+                    .checked_add(units)
                     .ok_or_else(|| missing_data("ledger.rent".into(), "rent total overflow"))?;
             }
         }

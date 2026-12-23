@@ -93,6 +93,8 @@ pub(crate) fn pay_keeper_wages_traced(
                 .stock_spoilage
                 .transfer(&mut age, key, payer.stock[good], amount, 0, 1)
                 .ok_or("keeper wage age invalid")?;
+            // Fuel paid away leaves the comfort set-aside first, or it would outlast its holding.
+            crate::fuel::debit_comfort_first(rules, payer, good, amount);
             payer.stock[good] = payer.stock[good]
                 .checked_sub(amount)
                 .ok_or("keeper wage stock underflow")?;

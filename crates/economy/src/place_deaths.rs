@@ -69,6 +69,14 @@ impl LapsedWork {
     }
 }
 
+/// Take a pop that has died out of every workshop's record of its last owners. A save made before the next morning must not
+/// name an owner with no people (CK-657).
+fn forget_dead_owner(place: &mut PlaceState, pop_index: usize) {
+    for building in &mut place.buildings {
+        crate::forget_recorded_owner(building, pop_index);
+    }
+}
+
 /// A cause's eligible condition membership.
 #[derive(Clone, Copy, Debug)]
 pub enum CausePool<'a> {
@@ -80,8 +88,8 @@ pub enum CausePool<'a> {
 
 /// Remove a person at home, optionally fixing the cause's condition membership.
 /// Employment and all condition memberships are settled with the person, and a pop's last
-/// death ends what it is owed for work. The caller records the cause and counters after
-/// this operation succeeds.
+/// death ends what it is owed for work and its part in a workshop's record of last owners.
+/// The caller records the cause and counters after this operation succeeds.
 ///
 /// # Errors
 /// Returns an error without changing the place if the person or any roster is unavailable.
@@ -287,6 +295,7 @@ fn remove_inner(
     pop.dependents = pop.cells.dependents();
     if last_person {
         LapsedWork::clear(&mut next, pop_index);
+        forget_dead_owner(&mut next, pop_index);
     }
     *place = next;
     if let (Some(book), Some(staged)) = (book, staged_book) {

@@ -135,6 +135,29 @@ def exit_status(returncode: int) -> int:
     return returncode if returncode >= 0 else 128 - returncode
 
 
+def cargo_subcommand(args: list[str]) -> str:
+    """Cargo's subcommand: the first word that is no option, option value or `+toolchain`."""
+    words = iter(args)
+    for word in words:
+        if word in {"--color", "--config", "-C", "-Z"}:
+            next(words, None)
+        elif not word.startswith(("-", "+")):
+            return word
+    return ""
+
+
+def run_tests(executable: list[str], root: Path, env: dict[str, str]) -> int:
+    """Run a cargo test command in its own temp folder, removed when it ends (CK-654)."""
+    try:
+        # Imported only here: every other command must work from a copy of this file alone.
+        sys.path.insert(0, str(root / "tools"))
+        from gate import scratch  # noqa: PLC0415  # see above
+
+        return scratch.run(executable, cwd=root, env=env)
+    except KeyboardInterrupt:
+        return 128 + signal.SIGINT
+
+
 def main() -> None:
     root = Path(__file__).resolve().parent.parent
     marker = root / ".ck-hub"
@@ -174,19 +197,24 @@ def main() -> None:
                 env[name] = output.split(name + "=", 1)[1].split(";", 1)[0]
             subprocess.run(["ssh-add", str(key)], env=env, check=True, capture_output=True)
             env["CK_SIGNING_ACTIVE"] = str(hub)
-            # Ctrl+C sends SIGINT to the whole foreground group: the child handles it as it
-            # always did, and this wrapper keeps waiting for it instead of raising
-            # KeyboardInterrupt, which would make `subprocess.run` kill the child while it
-            # unwinds. A handler, unlike SIG_IGN, is reset by exec, so the child's own SIGINT
-            # behaviour is untouched.
-            signal.signal(signal.SIGINT, lambda _signal, _frame: None)
             try:
-                result = subprocess.run(executable, check=False, cwd=root, env=env)
+                if command == "cargo" and cargo_subcommand(args[1:]) in {"test", "t", "bench"}:
+                    returncode = run_tests(executable, root, env)
+                else:
+                    # Ctrl+C sends SIGINT to the whole foreground group: the child handles it as it
+                    # always did, and this wrapper keeps waiting for it instead of raising
+                    # KeyboardInterrupt, which would make `subprocess.run` kill the child while it
+                    # unwinds. A handler, unlike SIG_IGN, is reset by exec, so the child's own SIGINT
+                    # behaviour is untouched.
+                    signal.signal(signal.SIGINT, lambda _signal, _frame: None)
+                    returncode = subprocess.run(
+                        executable, check=False, cwd=root, env=env
+                    ).returncode
             finally:
                 # A second Ctrl+C must not cut short the agent's stop (the one child that inherits this).
                 signal.signal(signal.SIGINT, signal.SIG_IGN)
                 subprocess.run(["ssh-agent", "-k"], env=env, capture_output=True, check=False)
-        raise SystemExit(exit_status(result.returncode))
+        raise SystemExit(exit_status(returncode))
     os.environ.update(env)
     state = pointer(hub)
     launch(verify(hub, state), root, args)

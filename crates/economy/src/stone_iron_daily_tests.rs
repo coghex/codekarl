@@ -52,7 +52,7 @@ fn opening_smithy() -> (Rules, PlaceState, usize) {
 }
 
 #[test]
-fn opening_smithy_produces_and_overflows_first_day_with_two_smiths() {
+fn opening_smithy_keeps_its_first_days_tools_with_two_smiths() {
     let (rules, mut place, index) = opening_smithy();
     let good = |id: &str| rules.goods.iter().position(|good| good.id == id).unwrap();
     let (iron, charcoal, wood, tools) = (
@@ -148,8 +148,8 @@ fn opening_smithy_produces_and_overflows_first_day_with_two_smiths() {
     assert_eq!(smithy.recipe_state.output_milli["iron_tools"], 333);
     assert_eq!(smithy.stock[iron], 996);
     assert_eq!(
-        smithy.stock[tools], 0,
-        "all three whole tools overflow the smithy's 0.8 litres"
+        smithy.stock[tools], 3,
+        "the smithy has room for all it makes in two months"
     );
     assert_eq!(smithy.recipe_state.pantry_milli["charcoal"], 666);
 }

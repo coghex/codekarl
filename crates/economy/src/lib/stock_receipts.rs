@@ -1,5 +1,7 @@
 //! Stock receipts.
 
+use std::borrow::Cow;
+
 use super::{
     BuildingState, DataError, LiveCaps, PopState, ReceiptCaps, Rules, StorehouseAccounts,
     building_good_cap_with_caps, missing_data, receipt_capacity_ml, room_by_cap_and_volume,
@@ -40,14 +42,14 @@ pub(super) fn pop_store_accepts(
 pub(super) fn pop_occupied_stock<'a>(
     rules: &Rules,
     pop: &'a PopState,
-) -> Result<std::borrow::Cow<'a, [u64]>, DataError> {
+) -> Result<Cow<'a, [u64]>, DataError> {
     if pop.stock.len() != rules.goods.len() {
         return Err(missing_data(
             "pop.stock".into(),
             "stock dimensions do not match goods",
         ));
     }
-    Ok(std::borrow::Cow::Borrowed(&pop.stock))
+    Ok(Cow::Borrowed(&pop.stock))
 }
 
 pub(super) fn receive_pop(
@@ -117,7 +119,40 @@ fn ordinary_building_accepts(
     }
     let capacity = receipt_capacity_ml(rules, building)?;
     let cap = building_good_cap_with_caps(rules, building, good_index, caps)?;
-    room_by_cap_and_volume(rules, stock, good_index, cap, capacity, None, offered)
+    let stock = stock_with_held_room(building, stock, None)?;
+    room_by_cap_and_volume(rules, &stock, good_index, cap, capacity, None, offered)
+}
+
+/// The stock with the units whose room is held for the day's own work (CK-657), but not those of the good that is `arriving`
+/// from that work: its room was held for it.
+fn stock_with_held_room<'a>(
+    building: &BuildingState,
+    stock: &'a [u64],
+    arriving: Option<usize>,
+) -> Result<Cow<'a, [u64]>, DataError> {
+    let mut occupied = Cow::Borrowed(stock);
+    for (&good, &units) in &building.recipe_state.held_room {
+        let index = usize::try_from(good)
+            .ok()
+            .filter(|&index| index < stock.len())
+            .ok_or_else(|| missing_data("building.stock".into(), "held good is outside rules"))?;
+        if Some(index) != arriving {
+            let total = &mut occupied.to_mut()[index];
+            *total = total
+                .checked_add(units)
+                .ok_or_else(|| missing_data("building.stock".into(), "held room overflow"))?;
+        }
+    }
+    Ok(occupied)
+}
+
+/// The units of its own `good` that an ordinary building's store would take now.
+pub(super) fn own_make_room(
+    rules: &Rules,
+    building: &BuildingState,
+    good: usize,
+) -> Result<u64, DataError> {
+    ordinary_make_accepts(rules, building, &building.stock, good, u64::MAX, &LiveCaps)
 }
 
 pub(super) fn receive_storehouse(
@@ -252,7 +287,8 @@ fn ordinary_make_accepts(
 ) -> Result<u64, DataError> {
     let capacity = receipt_capacity_ml(rules, building)?;
     let cap = caps.own_make(rules, building, good)?;
-    room_by_cap_and_volume(rules, stock, good, cap, capacity, None, offered)
+    let stock = stock_with_held_room(building, stock, Some(good))?;
+    room_by_cap_and_volume(rules, &stock, good, cap, capacity, None, offered)
 }
 
 pub(super) fn receive_own_make_with_caps(
@@ -285,6 +321,8 @@ pub(super) fn receive_own_make_with_caps(
         building.stock[good] = building.stock[good]
             .checked_add(accepted)
             .ok_or_else(fail)?;
+        // The goods are here, so the room held for them is used.
+        building.recipe_state.held_room.remove(&id);
         offered.checked_sub(accepted).ok_or_else(fail)?
     };
     let accepted = offered.checked_sub(overflow).ok_or_else(fail)?;

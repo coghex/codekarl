@@ -116,7 +116,7 @@ fn ck624_joint_daily_active_contract_late_error_retry_and_thread_parity() {
     assert_eq!(one, eight);
     assert_eq!(
         one,
-        (11_502_178_547_672_308_113, 10_130_068_185_266_083_372)
+        (17_408_175_954_804_857_270, 10_130_068_185_266_083_372)
     );
 }
 
@@ -145,6 +145,6 @@ fn ck624_non_joint_daily_active_contract_matches_accepted() {
             digest(&format!("{state:?}")),
             digest(&format!("{actual:?}"))
         ),
-        (9_439_464_122_413_509_511, 10_130_068_185_266_083_372)
+        (5_387_464_517_747_370_956, 10_130_068_185_266_083_372)
     );
 }

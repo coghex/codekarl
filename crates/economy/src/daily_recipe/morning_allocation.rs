@@ -26,6 +26,8 @@ pub struct MorningPlan {
     pub recipes: Vec<MorningRecipe>,
     /// Exact uncommitted work by method for possible noon arrivals.
     pub remaining_work: Vec<Fraction>,
+    /// A craft workshop's main goods planned today, in thousandths by good; empty for every other building (CK-657).
+    pub(crate) planned_milli: std::collections::BTreeMap<u32, u64>,
 }
 
 /// One opening allocation, before upkeep factors are known.
@@ -366,6 +368,7 @@ pub(crate) fn allocate_shared_morning(
             reservation,
             recipes,
             remaining_work,
+            planned_milli: std::collections::BTreeMap::new(),
         },
         stock_nominal,
         herd_nominal,

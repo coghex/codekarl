@@ -1,14 +1,14 @@
 //! Monthly food and goods projections and forecast stock preparation.
 
 use super::{
-    BTreeMap, BuildingState, BuildingType, DataError, ExactRatio, ForecastTrace, JobPool,
+    BTreeMap, BigInt, BuildingState, BuildingType, DataError, ExactRatio, ForecastTrace, JobPool,
     RecipeInput, Rules, missing_data, settle_all_exact_with_nominal, zero,
 };
 
 #[cfg(test)]
 use super::{
-    BigInt, Candidate, ValuedWork, allocate, allocation_order, attribute_level_values,
-    herd_maximums, herd_standard_level,
+    Candidate, ValuedWork, allocate, allocation_order, attribute_level_values, herd_maximums,
+    herd_standard_level,
 };
 
 /// Value the full-staffing milk allocation, filling working records before paused ones.
@@ -767,10 +767,6 @@ pub(crate) fn clear_primed_milk(
     Ok(internal_opened)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "The projection binds herd births and recipe allocation to one staffing snapshot."
-)]
 pub(crate) fn monthly_recipe_projection(
     rules: &Rules,
     definition: &BuildingType,
@@ -779,6 +775,149 @@ pub(crate) fn monthly_recipe_projection(
     month_days: u64,
     prices: &[u64],
     production: Option<&[ExactRatio]>,
+) -> Result<MonthlyRecipeProjection, DataError> {
+    monthly_projection_with_tools(
+        rules, definition, building, month, month_days, prices, production, None,
+    )
+}
+
+/// The staffing that does the work of `staffed` when each level works only at its tool factor (CK-657).
+fn slowed_staffing(
+    definition: &BuildingType,
+    building: &BuildingState,
+    pools: &[JobPool],
+    staffed: &[ExactRatio],
+    tools: &[ExactRatio],
+) -> Vec<ExactRatio> {
+    pools
+        .iter()
+        .zip(staffed)
+        .map(|(pool, staffed)| {
+            let factors = building
+                .level_records
+                .iter()
+                .zip(tools)
+                .filter(|(record, _)| {
+                    definition
+                        .methods
+                        .get(record.method as usize)
+                        .and_then(|method| method.producer.as_ref())
+                        == Some(&pool.job.id)
+                })
+                .map(|(_, factor)| factor.clone())
+                .collect::<Vec<_>>();
+            let levels = factors.len();
+            if levels == 0 {
+                return staffed.clone();
+            }
+            staffed * factors.into_iter().sum::<ExactRatio>() / BigInt::from(levels)
+        })
+        .collect()
+}
+
+/// A craft workshop's staffing slowed to the tools it would get in the month, for the forecasts that settle a month without
+/// a trace of its levels (CK-657). They are forecasts of a year, so the room in the store is left out here too. `None` if
+/// nothing slows it, or for any other building.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The trial month takes the inputs of the settlement it stands for."
+)]
+pub(crate) fn workshop_staffing(
+    rules: &Rules,
+    definition: &BuildingType,
+    building: &BuildingState,
+    pools: &[JobPool],
+    staffed: &[ExactRatio],
+    nominal_staffed: &[ExactRatio],
+    manager: u64,
+    (year, month): (u16, u8),
+    prices: &[u64],
+    limits: &[Option<u64>],
+) -> Result<Option<Vec<ExactRatio>>, DataError> {
+    if !crate::is_craft_workshop(&definition.id) {
+        return Ok(None);
+    }
+    let days = |month| {
+        ck_sim::days_in_month(year, month)
+            .map(u64::from)
+            .map_err(|error| missing_data("recipe.forecast".into(), &error.to_string()))
+    };
+    let mut trial = building.clone();
+    let mut nominal = vec![BTreeMap::new(); trial.level_records.len()];
+    settle_all_exact_with_nominal(
+        rules,
+        definition,
+        &mut trial,
+        pools,
+        staffed,
+        1,
+        days(month)?,
+        manager,
+        month,
+        prices,
+        &mut vec![0; rules.goods.len()],
+        &mut vec![0; rules.goods.len()],
+        &mut vec![0; rules.herd_species.len()],
+        &mut vec![zero(); rules.herd_species.len()],
+        limits,
+        None,
+        None,
+        None,
+        Some(&mut nominal),
+        None,
+    )?;
+    let mut needs = crate::upkeep::schedule_levels_exact(
+        definition,
+        &mut trial,
+        pools,
+        nominal_staffed,
+        crate::upkeep::Period {
+            day_scale: 1,
+            month_days: days(month)?,
+            year_days: 337 + days(2)?,
+            closes_year: month == 12,
+        },
+    )?;
+    needs.extend(crate::upkeep::container_needs(
+        definition, &trial, &nominal,
+    )?);
+    let gross = nominal
+        .iter()
+        .map(|goods| {
+            goods.iter().try_fold(zero(), |sum, (id, amount)| {
+                let good = rules
+                    .goods
+                    .iter()
+                    .position(|good| good.id == *id)
+                    .ok_or_else(|| missing_data("recipe.forecast".into(), "unknown output"))?;
+                Ok(sum + amount * BigInt::from(prices[good]))
+            })
+        })
+        .collect::<Result<Vec<_>, DataError>>()?;
+    let tools =
+        crate::upkeep::forecast_month_upkeep_disposable(rules, prices, &mut trial, &needs, &gross)?
+            .tools;
+    Ok(tools
+        .iter()
+        .any(|factor| *factor != ExactRatio::ONE)
+        .then(|| slowed_staffing(definition, building, pools, staffed, &tools)))
+}
+
+/// The month's recipes, with each level's work slowed to its factor in `tools` when they are given (CK-657).
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "The projection binds herd births and recipe allocation to one staffing snapshot."
+)]
+pub(crate) fn monthly_projection_with_tools(
+    rules: &Rules,
+    definition: &BuildingType,
+    building: &BuildingState,
+    month: u8,
+    month_days: u64,
+    prices: &[u64],
+    production: Option<&[ExactRatio]>,
+    tools: Option<&[ExactRatio]>,
 ) -> Result<MonthlyRecipeProjection, DataError> {
     let mut projected = building.clone();
     for record in &mut projected.level_records {
@@ -792,7 +931,7 @@ pub(crate) fn monthly_recipe_projection(
         .iter()
         .map(|pool| ExactRatio::from(pool.places))
         .collect::<Vec<_>>();
-    let staffed = production.map_or_else(|| nominal_staffed.clone(), <[ExactRatio]>::to_vec);
+    let mut staffed = production.map_or_else(|| nominal_staffed.clone(), <[ExactRatio]>::to_vec);
     let factors = pools
         .iter()
         .zip(&nominal_staffed)
@@ -801,6 +940,12 @@ pub(crate) fn monthly_recipe_projection(
         .map(|((pool, nominal), scaled)| (pool.job.id.clone(), scaled / nominal))
         .collect::<BTreeMap<_, _>>();
     let mut trace = ForecastTrace::new(rules, definition, building, month_days, &factors)?;
+    if let Some(tools) = tools {
+        staffed = slowed_staffing(definition, building, &pools, &staffed, tools);
+        for (level, work) in trace.remaining.iter_mut().flatten() {
+            *work *= &tools[*level];
+        }
+    }
     let limits =
         crate::herding_soft_maximums_exact(rules, definition, &projected, &pools, &staffed)?;
     // A butchering offer includes births expected in the coming month, using

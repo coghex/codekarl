@@ -100,6 +100,7 @@ pub mod wages;
 mod water;
 pub mod weight;
 pub mod workshop_earnings;
+mod workshop_store;
 pub use choose::{
     ConcurrentJourney, FirstLooks, Journey, LookEvent, LookObserver, LookReport, LookTrace, Modes,
     Paces, Party, Way, Ways, fastest_paces,
@@ -159,6 +160,8 @@ mod swap_tests;
 mod tide_tests;
 #[cfg(test)]
 mod trade_tests;
+#[cfg(test)]
+mod workshop_store_tests;
 
 #[cfg(test)]
 #[path = "lib/tests.rs"]
@@ -596,9 +599,11 @@ use overflow_settlement::settle_overflow_credited;
 #[cfg(test)]
 use overflow_settlement::settle_overflow_tracked;
 
+use ownership_shares::forget_recorded_owner;
 use ownership_shares::is_craft_workshop;
 pub use ownership_shares::is_farm_like;
 use ownership_shares::opening_recipe_culture;
+use ownership_shares::record_workshop_owners;
 pub use ownership_shares::resolve_owner_shares;
 use ownership_shares::resolve_owner_shares_for;
 use ownership_shares::storage_keeper_pool;

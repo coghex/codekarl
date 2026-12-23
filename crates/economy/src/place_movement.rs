@@ -662,6 +662,7 @@ impl StagedLedger {
                     {
                         building.opening_owner = None;
                     }
+                    crate::forget_recorded_owner(building, si);
                 }
             }
             total_household = total_household
@@ -907,6 +908,7 @@ pub fn move_household(
             {
                 building.opening_owner = None;
             }
+            crate::forget_recorded_owner(building, request.source_pop);
         }
     }
     crate::transfer_movement_assets(

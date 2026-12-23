@@ -4,23 +4,61 @@ use super::{
     BTreeMap, BuildingState, BuildingType, DataError, Rules, daily_production,
     finish_recipe_output, valid_tool_factors,
 };
+use crate::switching::Fraction;
 
 /// Frozen recipe plan and physical splits for one building's day.
 pub struct BuildingMorning {
     /// Stock-backed recipes reserved before upkeep.
     pub recipes: crate::daily_recipe::MorningPlan,
     /// Effective producer work by method and level.
-    pub level_work: Vec<Vec<(u32, crate::switching::Fraction)>>,
+    pub level_work: Vec<Vec<(u32, Fraction)>>,
     /// Each reservation's old and make parts, fixed before raw output.
     pub reservation_splits: Vec<daily_production::HoldSplit>,
     /// Saved estate holds for the same building and goods.
     pub estate: Vec<daily_production::HoldSplit>,
-    pub(crate) stock_nominal: BTreeMap<u32, BTreeMap<String, crate::switching::Fraction>>,
-    pub(crate) herd_nominal: BTreeMap<u32, BTreeMap<String, crate::switching::Fraction>>,
-    pub(crate) milk_nominal: Vec<BTreeMap<u32, BTreeMap<String, crate::switching::Fraction>>>,
+    pub(crate) stock_nominal: BTreeMap<u32, BTreeMap<String, Fraction>>,
+    pub(crate) herd_nominal: BTreeMap<u32, BTreeMap<String, Fraction>>,
+    pub(crate) milk_nominal: Vec<BTreeMap<u32, BTreeMap<String, Fraction>>>,
     pub(crate) herd_preview: Option<BuildingState>,
     pub(crate) slaughtered: Vec<u64>,
     pub(crate) has_herd: bool,
+    /// What a craft workshop's plan is worked out from again once its tools are known (CK-657).
+    pub(crate) workshop: Option<WorkshopMorning>,
+}
+
+/// A craft workshop as the morning found it.
+pub(crate) struct WorkshopMorning {
+    /// The building before upkeep and tools drew on it.
+    before: BuildingState,
+    /// The day's whole work by method and level.
+    work: Vec<Vec<(u32, Fraction)>>,
+}
+
+/// The old and made parts of each reservation, from the building it was made in.
+fn split_reservation(
+    building: &BuildingState,
+    estate: &[daily_production::HoldSplit],
+    reserved: &[u64],
+) -> Option<Vec<daily_production::HoldSplit>> {
+    let physical = building
+        .storehouse_accounts
+        .as_ref()
+        .map_or(&building.stock, |accounts| &accounts.communal);
+    physical
+        .iter()
+        .enumerate()
+        .map(|(good, &stock)| {
+            let id = u32::try_from(good).ok()?;
+            let make = building.monthly_make.get(&id).copied().unwrap_or(0);
+            daily_production::split_hold(
+                stock,
+                make,
+                estate.get(good)?.old,
+                estate.get(good)?.made,
+                *reserved.get(good)?,
+            )
+        })
+        .collect()
 }
 
 /// A pure processing-visit test over active recipes and their held inputs.
@@ -28,7 +66,7 @@ pub(crate) fn has_process_input(
     rules: &Rules,
     definition: &BuildingType,
     building: &BuildingState,
-    work: &[Vec<(u32, crate::switching::Fraction)>],
+    work: &[Vec<(u32, Fraction)>],
 ) -> bool {
     let physical = building
         .storehouse_accounts
@@ -78,7 +116,7 @@ pub(crate) fn has_process_input(
                                                     crate::daily_rounding::MonthlyRound::prepaid,
                                                 )
                                                 .is_some_and(|credit| {
-                                                    credit != crate::switching::Fraction::integer(0)
+                                                    credit != Fraction::integer(0)
                                                 }))
                                 })
                             }
@@ -230,6 +268,12 @@ pub(crate) fn plan_place_morning_with_exact(
         } else {
             vec![None; rules.herd_species.len()]
         };
+        let workshop = (crate::is_craft_workshop(&building.kind)
+            && level_work.iter().any(|levels| !levels.is_empty()))
+        .then(|| WorkshopMorning {
+            before: building.clone(),
+            work: level_work.clone(),
+        });
         let shared = if has_herd {
             let resolved = if building.kind == "storehouse" {
                 let mut buildings = place.buildings.clone();
@@ -259,9 +303,7 @@ pub(crate) fn plan_place_morning_with_exact(
                 .map(|levels| {
                     levels
                         .iter()
-                        .fold(crate::switching::Fraction::integer(0), |sum, (_, value)| {
-                            sum.add(value)
-                        })
+                        .fold(Fraction::integer(0), |sum, (_, value)| sum.add(value))
                 })
                 .collect::<Vec<_>>();
             let stock = crate::daily_recipe::plan_morning(
@@ -285,25 +327,8 @@ pub(crate) fn plan_place_morning_with_exact(
             projected.buildings[index].herds.clone_from(&preview.herds);
         }
         let recipes = shared.stock;
-        let physical = building
-            .storehouse_accounts
-            .as_ref()
-            .map_or(&building.stock, |accounts| &accounts.communal);
-        let mut reservation_splits = Vec::with_capacity(rules.goods.len());
-        for (good, &stock) in physical.iter().enumerate() {
-            let id = u32::try_from(good).map_err(|_| fail())?;
-            let make = building.monthly_make.get(&id).copied().unwrap_or(0);
-            reservation_splits.push(
-                daily_production::split_hold(
-                    stock,
-                    make,
-                    locks[good].old,
-                    locks[good].made,
-                    recipes.reservation.stock[good],
-                )
-                .ok_or_else(fail)?,
-            );
-        }
+        let reservation_splits =
+            split_reservation(building, &locks, &recipes.reservation.stock).ok_or_else(fail)?;
         result.push(BuildingMorning {
             recipes,
             level_work: shared.remaining,
@@ -315,6 +340,7 @@ pub(crate) fn plan_place_morning_with_exact(
             herd_preview: shared.preview,
             slaughtered: shared.slaughtered,
             has_herd,
+            workshop,
         });
     }
     Ok(result)
@@ -322,14 +348,14 @@ pub(crate) fn plan_place_morning_with_exact(
 
 pub(super) fn exact_recipe_work(
     days: &[ck_sim::exact_ratio::ExactRatio],
-) -> Result<Vec<crate::switching::Fraction>, DataError> {
+) -> Result<Vec<Fraction>, DataError> {
     let fail = || crate::missing_data("production.attendance".into(), "negative exact work");
     days.iter()
         .map(|day| {
             if day < &ck_sim::exact_ratio::ExactRatio::ZERO {
                 return Err(fail());
             }
-            Ok(crate::switching::Fraction::new(
+            Ok(Fraction::new(
                 crate::bigint::Big::from_le_bytes(&day.numer().magnitude().to_bytes_le()),
                 crate::bigint::Big::from_le_bytes(&day.denom().magnitude().to_bytes_le()),
             ))
@@ -363,6 +389,94 @@ pub(crate) fn plan_place_morning(
 }
 
 impl BuildingMorning {
+    /// Slow a craft workshop to the tools its levels got (CK-657): each level works the smaller of its plan and its day's
+    /// work times its tool factor, and the reservation is worked out again as if that had been the plan. The work left for
+    /// the pass after noon is slowed too. The room for the goods of the final plan is held in `building`.
+    ///
+    /// # Errors
+    /// Rejects invalid factors or a plan that no longer matches the morning's inventory.
+    pub(crate) fn slow_to_tools(
+        &mut self,
+        rules: &Rules,
+        building: &mut BuildingState,
+        prices: &[u64],
+        month: u8,
+        tools: &[Fraction],
+    ) -> Result<(), DataError> {
+        let Some(workshop) = &self.workshop else {
+            return Ok(());
+        };
+        let fail = || crate::missing_data("production.tools".into(), "invalid workshop plan");
+        if !valid_tool_factors(tools, building.level_records.len()) {
+            return Err(fail());
+        }
+        if tools.iter().any(|factor| *factor != Fraction::integer(1)) {
+            let definition = rules
+                .buildings
+                .iter()
+                .find(|kind| kind.id == building.kind)
+                .ok_or_else(fail)?;
+            let mut chosen = Vec::with_capacity(workshop.work.len());
+            let mut spare = Vec::with_capacity(workshop.work.len());
+            for (levels, unplanned) in workshop.work.iter().zip(&self.level_work) {
+                let mut row = Vec::with_capacity(levels.len());
+                let mut left = Vec::with_capacity(levels.len());
+                for ((level, work), (_, free)) in levels.iter().zip(unplanned) {
+                    let position = building
+                        .level_records
+                        .iter()
+                        .position(|record| record.number == *level)
+                        .ok_or_else(fail)?;
+                    let able = work.mul(&tools[position]);
+                    let batches = work.sub(free).ok_or_else(fail)?.min(&able);
+                    left.push((*level, able.sub(&batches).ok_or_else(fail)?));
+                    row.push((*level, batches));
+                }
+                chosen.push(row);
+                spare.push(left);
+            }
+            let totals = chosen
+                .iter()
+                .map(|levels| {
+                    levels
+                        .iter()
+                        .fold(Fraction::integer(0), |sum, (_, work)| sum.add(work))
+                })
+                .collect::<Vec<_>>();
+            let recipes = crate::daily_recipe::plan_morning(
+                rules,
+                definition,
+                &workshop.before,
+                prices,
+                month,
+                &self.estate,
+                &totals,
+            )?;
+            // The smaller batches fit the materials and the room of the larger ones, so nothing is left over here.
+            if recipes
+                .remaining_work
+                .iter()
+                .any(|left| *left != Fraction::integer(0))
+            {
+                return Err(fail());
+            }
+            self.stock_nominal = recipes
+                .attribute(definition, &mut chosen)
+                .ok_or_else(fail)?;
+            self.reservation_splits =
+                split_reservation(&workshop.before, &self.estate, &recipes.reservation.stock)
+                    .ok_or_else(fail)?;
+            self.level_work = spare;
+            self.recipes = recipes;
+        }
+        crate::workshop_store::hold_room(
+            rules,
+            building,
+            &self.recipes.planned_milli,
+            &self.stock_nominal,
+        )
+    }
+
     /// Settle the morning herd using exact tool factors and non-tool shortages.
     ///
     /// # Errors
@@ -379,8 +493,8 @@ impl BuildingMorning {
         prices: &[u64],
         month: u8,
         factors: &[u16],
-        tools: &[crate::switching::Fraction],
-        rates: &[Option<crate::switching::Fraction>],
+        tools: &[Fraction],
+        rates: &[Option<Fraction>],
     ) -> Result<Option<crate::PlaceProductionLedger>, DataError> {
         self.process_morning_herd_inner(
             rules,
@@ -406,8 +520,8 @@ impl BuildingMorning {
         prices: &[u64],
         _month: u8,
         factors: &[u16],
-        exact_tools: Option<&[crate::switching::Fraction]>,
-        rates: &[Option<crate::switching::Fraction>],
+        exact_tools: Option<&[Fraction]>,
+        rates: &[Option<Fraction>],
     ) -> Result<Option<crate::PlaceProductionLedger>, DataError> {
         if !self.has_herd {
             return Ok(None);
@@ -484,7 +598,7 @@ impl BuildingMorning {
         prices: &[u64],
         month: u8,
         daily_factors_pm: &[u16],
-        rates: &[Option<crate::switching::Fraction>],
+        rates: &[Option<Fraction>],
     ) -> Result<crate::PlaceProductionLedger, DataError> {
         self.process_reserved_inner(
             rules,
@@ -514,8 +628,8 @@ impl BuildingMorning {
         prices: &[u64],
         month: u8,
         daily_factors_pm: &[u16],
-        tools: &[crate::switching::Fraction],
-        rates: &[Option<crate::switching::Fraction>],
+        tools: &[Fraction],
+        rates: &[Option<Fraction>],
     ) -> Result<crate::PlaceProductionLedger, DataError> {
         self.process_reserved_inner(
             rules,
@@ -541,8 +655,8 @@ impl BuildingMorning {
         prices: &[u64],
         month: u8,
         daily_factors_pm: &[u16],
-        exact_tools: Option<&[crate::switching::Fraction]>,
-        rates: &[Option<crate::switching::Fraction>],
+        exact_tools: Option<&[Fraction]>,
+        rates: &[Option<Fraction>],
     ) -> Result<crate::PlaceProductionLedger, DataError> {
         let fail =
             || crate::missing_data("production.processing".into(), "invalid daily processing");
@@ -576,12 +690,10 @@ impl BuildingMorning {
             .map(|levels| {
                 levels
                     .iter()
-                    .fold(crate::switching::Fraction::integer(0), |sum, (_, work)| {
-                        sum.add(work)
-                    })
+                    .fold(Fraction::integer(0), |sum, (_, work)| sum.add(work))
             })
             .collect::<Vec<_>>();
-        let additional = crate::daily_recipe::plan_morning(
+        let additional = crate::daily_recipe::plan_after(
             rules,
             definition,
             building,
@@ -589,26 +701,11 @@ impl BuildingMorning {
             month,
             &self.estate,
             &remaining_work,
+            &self.recipes.planned_milli,
         )?;
-        let physical = building
-            .storehouse_accounts
-            .as_ref()
-            .map_or(&building.stock, |accounts| &accounts.communal);
-        let mut additional_splits = Vec::with_capacity(rules.goods.len());
-        for (good, &stock) in physical.iter().enumerate() {
-            let id = u32::try_from(good).map_err(|_| fail())?;
-            let make = building.monthly_make.get(&id).copied().unwrap_or(0);
-            additional_splits.push(
-                daily_production::split_hold(
-                    stock,
-                    make,
-                    self.estate[good].old,
-                    self.estate[good].made,
-                    additional.reservation.stock[good],
-                )
-                .ok_or_else(fail)?,
-            );
-        }
+        let additional_splits =
+            split_reservation(building, &self.estate, &additional.reservation.stock)
+                .ok_or_else(fail)?;
         let additional_output = additional
             .attribute(definition, &mut level_work)
             .ok_or_else(fail)?;
@@ -619,20 +716,24 @@ impl BuildingMorning {
         for (level, goods) in additional_output {
             let target = nominal.entry(level).or_default();
             for (id, amount) in goods {
-                let prior = target
-                    .remove(&id)
-                    .unwrap_or_else(|| crate::switching::Fraction::integer(0));
+                let prior = target.remove(&id).unwrap_or_else(|| Fraction::integer(0));
                 target.insert(id, prior.add(&amount));
             }
         }
+        if self.workshop.is_some() {
+            crate::workshop_store::hold_room(rules, building, &additional.planned_milli, &nominal)?;
+        }
         let no_reservations = vec![0; rules.goods.len()];
+        // A workshop's tools have already slowed its work, so they do not reduce its goods again.
+        let worked_tools = (self.workshop.is_some() && exact_tools.is_some())
+            .then(|| vec![Fraction::integer(1); daily_factors_pm.len()]);
         let ledger = finish_recipe_output(
             rules,
             place,
             index,
             prices,
             daily_factors_pm,
-            exact_tools,
+            worked_tools.as_deref().or(exact_tools),
             rates,
             &self.estate,
             &no_reservations,
@@ -643,6 +744,7 @@ impl BuildingMorning {
             ledger,
         )?;
         self.level_work = level_work;
+        place.buildings[index].recipe_state.held_room.clear();
         Ok(ledger)
     }
 }

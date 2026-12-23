@@ -10,7 +10,6 @@ use std::collections::BTreeMap;
 mod calendar_production;
 mod consumption;
 mod craft;
-mod craft_proof;
 mod herd;
 mod payday;
 mod protection;

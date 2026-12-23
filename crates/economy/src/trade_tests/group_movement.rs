@@ -741,7 +741,7 @@ fn ck619_shared_source_live_cap_and_remainder_match_accepted() {
     assert_eq!(first[fish], 2);
     assert_eq!(
         transfer_digest(&economy, &snapshot, &first),
-        0xdb8d_3a4d_05e1_139a
+        0x7a8b_a7b2_2ce4_76ed
     );
 
     // The final pair can take only the four remaining opening oats, even
@@ -758,7 +758,7 @@ fn ck619_shared_source_live_cap_and_remainder_match_accepted() {
     assert_eq!(economy.places[0].pops[0].stock[oats], 1);
     assert_eq!(
         transfer_digest(&economy, &snapshot, &second),
-        0x906f_121c_b725_072e
+        0xf370_20ab_182c_9199
     );
 }
 
@@ -769,7 +769,7 @@ fn ck619_standalone_salt_overflow_preserves_first_pair_and_retries() {
         staged_assets::transfer(&rules, &mut economy, (0, 0), (0, 1), &mut snapshot, 2).unwrap();
     assert_eq!(
         transfer_digest(&economy, &snapshot, &first),
-        0x1b35_eda4_f6b4_71c6
+        0x52fb_832f_69b8_6f01
     );
 
     let mut clean = economy.clone();
@@ -780,7 +780,7 @@ fn ck619_standalone_salt_overflow_preserves_first_pair_and_retries() {
     assert_eq!(clean.places[0].pops[2].consumption.salt_pantry_milli, 488);
     assert_eq!(
         transfer_digest(&clean, &clean_snapshot, &expected_goods),
-        0x3477_bb49_daa7_5339
+        0xdbd4_f854_6d2c_404e
     );
 
     let saved_salt = economy.places[0].pops[2].consumption.salt_pantry_milli;

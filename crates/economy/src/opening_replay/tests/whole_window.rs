@@ -134,13 +134,10 @@ fn shipped_one_place_replay_balances_is_deterministic_and_changes_only_holdings(
     let started = std::time::Instant::now();
     let ledger = replay_place(&rules, &mut first, &land, start).unwrap();
     let elapsed = started.elapsed();
-    let _ = std::fs::write(
-        std::env::temp_dir().join("ck-opening-replay-frame-seconds.txt"),
-        format!(
-            "{:.9} seconds, debug_assertions={}\n",
-            elapsed.as_secs_f64(),
-            cfg!(debug_assertions)
-        ),
+    println!(
+        "opening replay frame: {:.9} seconds, debug_assertions={}",
+        elapsed.as_secs_f64(),
+        cfg!(debug_assertions)
     );
     assert_eq!(ledger.start_stock, vec![0; rules.goods.len()]);
     let end_stock = (0..rules.goods.len())

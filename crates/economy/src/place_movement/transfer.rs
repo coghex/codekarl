@@ -190,6 +190,7 @@ pub fn move_local(
             {
                 building.opening_owner = None;
             }
+            crate::forget_recorded_owner(building, request.source_pop);
         }
     }
     crate::transfer_movement_assets(
@@ -654,6 +655,7 @@ pub fn move_remote(
             {
                 building.opening_owner = None;
             }
+            crate::forget_recorded_owner(building, request.source_pop);
         }
     }
     crate::transfer_movement_assets(

@@ -1,10 +1,6 @@
 //! Stage A of the historical opening on the shipped inputs, before any game day.
 
-use std::{
-    fmt::Write as _,
-    fs,
-    time::{Instant, SystemTime, UNIX_EPOCH},
-};
+use std::{fmt::Write as _, time::Instant};
 
 use ck_sim::Canonical;
 use sha2::{Digest, Sha256};
@@ -22,12 +18,6 @@ use ck_economy::{
 
 #[test]
 fn ireland_stage_a_before_imports() {
-    let report_path = std::env::temp_dir().join("ck-opening-stocks-ireland.txt");
-    match fs::remove_file(&report_path) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => panic!("cannot remove old Ireland report: {error}"),
-    }
     let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets");
     let directory = assets.join("scenarios/ireland-768");
     let scenario = ck_map::load_scenario(&directory).unwrap();
@@ -91,8 +81,7 @@ fn ireland_stage_a_before_imports() {
 
     let readiness = readiness_report(&rules, &economy, &handoff).unwrap();
     let mut report = format!(
-        "Stage A stock before imports, cold initialization or trade\nWritten: {:?} since Unix epoch\nOperation 0: {op0_seconds:.6} seconds\nPeople: {people_seconds:.6} seconds\nOpening pigs after people, before replay: {opening_pigs}\nOperation 1: {op1_seconds:.6} seconds\nRayon threads: {}; debug_assertions={}\nThese timings omit imports, cold initialization, trade opening, and other application startup work.\nGood | Pop stocks | Buildings and storehouses | Gross produced | Exportable surplus\n",
-        SystemTime::now().duration_since(UNIX_EPOCH).unwrap(),
+        "Stage A stock before imports, cold initialization or trade\nOperation 0: {op0_seconds:.6} seconds\nPeople: {people_seconds:.6} seconds\nOpening pigs after people, before replay: {opening_pigs}\nOperation 1: {op1_seconds:.6} seconds\nRayon threads: {}; debug_assertions={}\nThese timings omit imports, cold initialization, trade opening, and other application startup work.\nGood | Pop stocks | Buildings and storehouses | Gross produced | Exportable surplus\n",
         rayon::current_num_threads(),
         cfg!(debug_assertions),
     );
@@ -116,7 +105,7 @@ fn ireland_stage_a_before_imports() {
     .unwrap();
     append_stock_table(&mut report, &rules, &economy, &handoff);
     writeln!(report, "\n{readiness:#?}").unwrap();
-    fs::write(report_path, report).unwrap();
+    println!("{report}");
 }
 
 fn append_stock_table(

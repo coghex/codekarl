@@ -5,7 +5,7 @@
 
 use crate::{
     BuildingState, Canonical, CanonicalError, DataError, Date, PlaceState, Reader, Rules,
-    is_craft_workshop, missing_data,
+    is_craft_workshop, missing_data, workshop_store::main_good_cost,
 };
 use ck_sim::exact_ratio::ExactRatio;
 
@@ -26,6 +26,8 @@ pub struct WorkshopEarnings {
     filled: u8,
     /// Whether the running quarter began on its first day. One that did not is thrown away at its end.
     full: bool,
+    /// The units of the main good in the store when the running quarter began (CK-657).
+    store: u64,
 }
 
 impl WorkshopEarnings {
@@ -33,6 +35,12 @@ impl WorkshopEarnings {
     pub(crate) fn loses(&self) -> bool {
         usize::from(self.filled) == YEAR_QUARTERS
             && self.quarters.iter().copied().map(i128::from).sum::<i128>() < 0
+    }
+
+    /// The running quarter, the counted quarters and how many of them are filled, and the store count.
+    #[cfg(test)]
+    pub(crate) fn figures(&self) -> (i64, [i64; YEAR_QUARTERS], u8, u64) {
+        (self.running, self.quarters, self.filled, self.store)
     }
 
     fn add(&mut self, amount: i128) -> Result<(), DataError> {
@@ -43,14 +51,29 @@ impl WorkshopEarnings {
         Ok(())
     }
 
-    fn close_quarter(&mut self) {
+    /// An empty record for a workshop that goes on with what is in its store.
+    pub(crate) fn begin(rules: &Rules, building: &BuildingState) -> Result<Self, DataError> {
+        Ok(Self {
+            store: main_good_in_store(rules, building)?.0,
+            ..Self::default()
+        })
+    }
+
+    /// Count the running quarter if it was full, with what its store of `store` units gained or lost at `cost_milli` each.
+    fn close_quarter(&mut self, store: u64, cost_milli: u64) -> Result<(), DataError> {
         if self.full {
+            let gained = (i128::from(store) - i128::from(self.store))
+                .checked_mul(i128::from(cost_milli))
+                .ok_or_else(overflow)?;
+            self.add(gained)?;
             self.quarters.rotate_right(1);
             self.quarters[0] = self.running;
             self.filled = (self.filled + 1).min(4);
         }
         self.running = 0;
         self.full = true;
+        self.store = store;
+        Ok(())
     }
 }
 
@@ -61,7 +84,8 @@ impl Canonical for WorkshopEarnings {
             quarter.encode(out)?;
         }
         self.filled.encode(out)?;
-        self.full.encode(out)
+        self.full.encode(out)?;
+        self.store.encode(out)
     }
 
     fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
@@ -87,6 +111,7 @@ impl Canonical for WorkshopEarnings {
             quarters,
             filled,
             full: bool::decode(input)?,
+            store: u64::decode(input)?,
         })
     }
 }
@@ -97,6 +122,14 @@ fn overflow() -> DataError {
 
 fn value(units: u64, price_milli: u64) -> Result<i128, DataError> {
     i128::try_from(u128::from(units) * u128::from(price_milli)).map_err(|_| overflow())
+}
+
+/// The units of a workshop's main good in its store, and the fixed cost of one.
+fn main_good_in_store(rules: &Rules, building: &BuildingState) -> Result<(u64, u64), DataError> {
+    let Some((good, cost)) = main_good_cost(rules, &building.kind)? else {
+        return Ok((0, 0));
+    };
+    Ok((building.stock.get(good).copied().unwrap_or(0), cost))
 }
 
 fn keeps_record(building: &BuildingState) -> bool {
@@ -294,14 +327,20 @@ pub(crate) fn upkeep(building: &mut BuildingState, cost: &ExactRatio) -> Result<
 }
 
 /// On the first day of a quarter, after that day's payday, downsizes and upkeep, count the quarter just ended if it was full
-/// and begin the next.
-pub(crate) fn close_quarters(place: &mut PlaceState, date: Date) {
+/// and begin the next. Main goods that joined or left the store count at their fixed cost, so filling it is not a loss (CK-657).
+pub(crate) fn close_quarters(
+    rules: &Rules,
+    place: &mut PlaceState,
+    date: Date,
+) -> Result<(), DataError> {
     if date.day != 1 || !matches!(date.month, 1 | 4 | 7 | 10) {
-        return;
+        return Ok(());
     }
     for building in &mut place.buildings {
         if keeps_record(building) {
-            building.earnings.close_quarter();
+            let (store, cost) = main_good_in_store(rules, building)?;
+            building.earnings.close_quarter(store, cost)?;
         }
     }
+    Ok(())
 }

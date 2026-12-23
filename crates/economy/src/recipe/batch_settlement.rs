@@ -44,6 +44,9 @@ pub(crate) struct ForecastTrace {
     pub(super) old_pantry: Vec<ExactRatio>,
     pub(super) fresh_pantry: Vec<ExactRatio>,
     pub(super) last_fresh: Vec<Option<usize>>,
+    /// The thousandths of each main good that a workshop's own store has room for this month (CK-657). Only a forecast of the
+    /// coming month has a trace; the forecasts of a year do not use the room.
+    pub(super) room_milli: BTreeMap<usize, ExactRatio>,
 }
 
 pub(super) struct OutputAttribution {
@@ -134,6 +137,7 @@ impl ForecastTrace {
                 .collect();
         }
         Ok(Self {
+            room_milli: crate::workshop_store::forecast_room(rules, definition, building)?,
             remaining,
             values: vec![zero(); building.level_records.len()],
             old_pantry: rules
@@ -545,11 +549,28 @@ pub(super) fn settle_batch_method(
                     })?;
                 available.push(units);
             }
-            let plan = crate::recipe_batch::plan_recipe(
-                rules, prices, method, item, &available, capacity,
-            )?;
+            // A workshop stops when its own store is full of its main good (CK-657).
+            let main = crate::workshop_store::main_good(rules, item);
+            let mut limit = capacity.clone();
+            if let Some((good, milli)) = main
+                && let Some(room) = trace.as_deref().and_then(|t| t.room_milli.get(&good))
+            {
+                limit = limit.min(
+                    room / ExactRatio::from(milli)
+                        * ExactRatio::from_signed(i128::from(item.work_milli), 1000),
+                );
+            }
+            let plan =
+                crate::recipe_batch::plan_recipe(rules, prices, method, item, &available, &limit)?;
             if plan.inputs.batches == zero() {
                 continue;
+            }
+            if let Some((good, milli)) = main
+                && let Some(room) = trace
+                    .as_deref_mut()
+                    .and_then(|trace| trace.room_milli.get_mut(&good))
+            {
+                *room -= &plan.inputs.batches * ExactRatio::from(milli);
             }
             let mut debit_value = zero();
             let mut fresh_goods = Vec::new();

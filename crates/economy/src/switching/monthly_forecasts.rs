@@ -450,8 +450,6 @@ pub(super) fn monthly_forecast_values_with_reserve(
     quality: u16,
     reserved: &[u64],
 ) -> Result<Vec<ExactRatio>, DataError> {
-    use ExactRatio;
-    use num_bigint::BigInt;
     let prices = &place.prices_milli;
     let mut source = place.buildings[building_index].clone();
     crate::upkeep::protect_forecast_reserves(rules, &mut source, reserved)?;
@@ -464,15 +462,67 @@ pub(super) fn monthly_forecast_values_with_reserve(
         &building_job_pools(def, &source.method_levels)?,
         true,
     )?;
-    let mut projection = crate::recipe::monthly_recipe_projection(
-        rules,
-        def,
-        &source,
-        month,
-        month_days,
-        prices,
-        Some(&production),
-    )?;
+    let project = |tools: Option<&[ExactRatio]>| {
+        crate::recipe::monthly_projection_with_tools(
+            rules,
+            def,
+            &source,
+            month,
+            month_days,
+            prices,
+            Some(&production),
+            tools,
+        )
+    };
+    let upkeep = |projection: &mut crate::recipe::MonthlyRecipeProjection| {
+        projected_upkeep(
+            rules,
+            place,
+            building_index,
+            def,
+            month,
+            month_days,
+            quality,
+            projection,
+        )
+    };
+    let mut projection = project(None)?;
+    let (mut gross_by_level, mut forecast) = upkeep(&mut projection)?;
+    if crate::is_craft_workshop(&source.kind)
+        && forecast
+            .tools
+            .iter()
+            .any(|factor| *factor != ExactRatio::ONE)
+    {
+        // Missing tools slow a workshop, so it uses less material too (CK-657).
+        projection = project(Some(&forecast.tools))?;
+        (gross_by_level, forecast) = upkeep(&mut projection)?;
+        forecast.without_tools();
+    }
+    for (index, gross) in gross_by_level.iter().enumerate() {
+        projection.values[index] -= gross * (ExactRatio::ONE - &forecast.factors[index]);
+        projection.values[index] -= &forecast.costs[index];
+    }
+    Ok(projection.values)
+}
+
+/// Each level's gross value in the projected month, and the upkeep and tools that it would get.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The upkeep reads the same frozen month as the projection."
+)]
+fn projected_upkeep(
+    rules: &Rules,
+    place: &PlaceState,
+    building_index: usize,
+    def: &BuildingType,
+    month: u8,
+    month_days: u64,
+    quality: u16,
+    projection: &mut crate::recipe::MonthlyRecipeProjection,
+) -> Result<(Vec<ExactRatio>, crate::upkeep::ForecastMonthUpkeep), DataError> {
+    use num_bigint::BigInt;
+    let prices = &place.prices_milli;
     let year = place.supply_year;
     let year_days = if ck_sim::days_in_month(year, 2)
         .map_err(|error| missing_data("upkeep.forecast".into(), &error.to_string()))?
@@ -536,11 +586,7 @@ pub(super) fn monthly_forecast_values_with_reserve(
         &needs,
         &gross_by_level,
     )?;
-    for (index, gross) in gross_by_level.iter().enumerate() {
-        projection.values[index] -= gross * (ExactRatio::ONE - &forecast.factors[index]);
-        projection.values[index] -= &forecast.costs[index];
-    }
-    Ok(projection.values)
+    Ok((gross_by_level, forecast))
 }
 
 #[expect(

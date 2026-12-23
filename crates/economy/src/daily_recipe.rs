@@ -24,6 +24,7 @@ pub(crate) use morning_allocation::SharedMorning;
 pub(crate) use morning_allocation::allocate_shared_morning;
 
 pub use planning_and_recipes::plan;
+pub(crate) use planning_and_recipes::plan_after;
 pub use planning_and_recipes::plan_morning;
 pub use planning_and_recipes::plan_recipe;
 use planning_and_recipes::plan_recipe_prepaid;

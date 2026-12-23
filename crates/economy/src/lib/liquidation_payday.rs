@@ -3,7 +3,7 @@
 use super::{
     DataError, Date, Employment, PlaceProductionLedger, PlaceState, Rules, add_counter_units,
     building_condition, contracts, herd, herd_maximums, largest_remainder, missing_data,
-    receive_pop, resolve_owner_shares, route_pop_surplus_excluding, spoilage, switching,
+    receive_pop, resolve_owner_shares, route_pop_surplus_excluding, spoilage, switching, trade,
     workshop_earnings::WorkshopEarnings,
 };
 
@@ -71,6 +71,31 @@ fn liquidated_goods(
             .ok_or_else(|| missing_data("ledger.loss".into(), "loss overflow"))?;
     }
     Ok(())
+}
+
+/// Take from everyone away the place they hold in a building that has lost all its jobs, leaving the rows of people who
+/// left unemployed. A flagged row would not do: its people are offered the building's jobs again when they return.
+fn release_held_places(trade: &mut trade::PlaceTrade, building: usize) {
+    let hands = trade
+        .jobs
+        .iter_mut()
+        .filter_map(|job| job.hands.as_mut())
+        .map(|hands| (&mut hands.by_building, &mut hands.rows));
+    let groups = trade
+        .expeditions
+        .iter_mut()
+        .flat_map(|trip| &mut trip.groups)
+        .map(|group| (&mut group.by_building, &mut group.rows));
+    for (by_building, rows) in hands.chain(groups) {
+        by_building.retain(|(slot, _)| *slot as usize != building);
+        for row in rows {
+            if row.building.is_some_and(|slot| slot as usize == building) {
+                row.building = None;
+                row.job = None;
+                row.flagged = 0;
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -191,6 +216,8 @@ pub(super) fn liquidate_insolvent_with_locks(
             Ok(physical - available)
         })
         .collect::<Result<Vec<_>, DataError>>()?;
+    // A row left behind would still claim one of the places cleared below, and the next attendance count would fail.
+    release_held_places(&mut place.trade, debtor);
     let (stock, herds, mut fleece) = {
         let building = &mut place.buildings[debtor];
         building.abandoned = true;

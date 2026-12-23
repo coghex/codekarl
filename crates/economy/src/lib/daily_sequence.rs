@@ -8,9 +8,10 @@ use super::{
     culture_populations, daily_ledger, daily_production, daily_recipe, daily_stage, days_in_month,
     diet_rows, fuel, good_market, missing_data, monthly_production, ore_claims, place_demography,
     place_hiring, place_hour, population, reconcile_intervening_stock, record_degree_hours,
-    record_trial_contacts, rehydrate_market_prices, replay_ordered_production, security, spoilage,
-    status, swap, switching, total_herds, total_stored_goods, trade, update_daily_prices_at,
-    upkeep, working_method_levels, workshop_earnings,
+    record_trial_contacts, record_workshop_owners, rehydrate_market_prices,
+    replay_ordered_production, security, spoilage, status, swap, switching, total_herds,
+    total_stored_goods, trade, update_daily_prices_at, upkeep, working_method_levels,
+    workshop_earnings,
 };
 
 use super::daily_consumption::{ConsumptionError, run_noon_consumption_in_transaction};
@@ -153,6 +154,10 @@ fn run_daily_economy_attempt(
         }
     }
     let mut next = stage_daily_state(state);
+    // Before anything else can change who works where.
+    for place in &mut next.places {
+        record_workshop_owners(place)?;
+    }
     let mut spoilage_segments = Vec::with_capacity(next.places.len());
     let mut spoilage_entries = Vec::with_capacity(next.places.len());
     for place in &mut next.places {
@@ -431,7 +436,7 @@ fn run_daily_economy_attempt(
                 quality,
                 joint.map_or(0, |input| input.seed),
             )?;
-            workshop_earnings::close_quarters(place, date);
+            workshop_earnings::close_quarters(rules, place, date)?;
             Ok(Some((month, local_book)))
         })
         .collect();
@@ -563,32 +568,15 @@ fn run_daily_economy_attempt(
                         &crews,
                     )?
                 };
-                let stock = plans
+                let mut stock = plans
                     .iter()
                     .map(|plan| plan.recipes.reservation.stock.clone())
                     .collect::<Vec<_>>();
-                let pantry = plans
+                let mut pantry = plans
                     .iter()
                     .map(|plan| plan.recipes.reservation.pantry_milli.clone())
                     .collect::<Vec<_>>();
                 let waters = place.waters.clone();
-                let raw = daily_stage::RawPlaceDay {
-                    rules,
-                    contracts,
-                    waters: &waters,
-                    seed: water_seed,
-                    date,
-                    quality_pm: quality_by_place
-                        .get(&place.id)
-                        .copied()
-                        .unwrap_or(rules.fertility_reference_pm),
-                    prices: &day_prices[index],
-                    today: &today,
-                    crews: &crews,
-                    reserved_stock: &stock,
-                    reserved_pantry_milli: &pantry,
-                };
-                let locks = raw.noon_locks(place)?;
                 let estate =
                     contracts::PlaceEstateLocks::snapshot(place, contracts).ok_or_else(|| {
                         missing_data("production.estate".into(), "invalid estate locks")
@@ -597,7 +585,7 @@ fn run_daily_economy_attempt(
                 let mut tool_factors = Vec::with_capacity(place.buildings.len());
                 let mut other_rows = Vec::with_capacity(place.buildings.len());
                 let mut opened = vec![0_u64; rules.goods.len()];
-                for (building_index, plan) in plans.iter().enumerate() {
+                for (building_index, plan) in plans.iter_mut().enumerate() {
                     let definition = rules
                         .buildings
                         .iter()
@@ -715,10 +703,40 @@ fn run_daily_economy_attempt(
                             )
                         })
                         .collect::<Result<Vec<_>, _>>()?;
+                    if plan.workshop.is_some() {
+                        plan.slow_to_tools(
+                            rules,
+                            building,
+                            &day_prices[index],
+                            date.month,
+                            &factors,
+                        )?;
+                        stock[building_index].clone_from(&plan.recipes.reservation.stock);
+                        pantry[building_index].clone_from(&plan.recipes.reservation.pantry_milli);
+                    }
                     tool_factors.push(factors);
                     tool_rows.push(allocation.levels);
                     other_rows.push(prepared.other_factors_pm);
                 }
+                let raw = daily_stage::RawPlaceDay {
+                    rules,
+                    contracts,
+                    waters: &waters,
+                    seed: water_seed,
+                    date,
+                    quality_pm: quality_by_place
+                        .get(&place.id)
+                        .copied()
+                        .unwrap_or(rules.fertility_reference_pm),
+                    prices: &day_prices[index],
+                    today: &today,
+                    crews: &crews,
+                    reserved_stock: &stock,
+                    reserved_pantry_milli: &pantry,
+                };
+                // Tools draw only unreserved stock, old units first, so they leave every reservation's split as it was. A
+                // workshop that they slowed has already given back what it will not use (CK-657).
+                let locks = raw.noon_locks(place)?;
                 let result = raw.settle_after_prepared(
                     place,
                     has_repair.then_some(repair_days.as_slice()),

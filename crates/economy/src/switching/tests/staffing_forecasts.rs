@@ -8,6 +8,7 @@ fn ck459_forecasts_count_crews_by_their_own_cells() {
     ck459_a_forecast_counts_transferred_heavy_workers_at_their_strength_and_hires_at_one();
     ck459_each_good_takes_its_producing_jobs_crew_factor();
     ck459_a_standing_strong_smith_raises_the_standing_recipe_forecasts();
+    ck657_a_full_store_stops_the_month_but_not_the_year();
 }
 
 fn ck459_a_forecast_counts_transferred_heavy_workers_at_their_strength_and_hires_at_one() {
@@ -515,7 +516,11 @@ fn ck459_each_good_takes_its_producing_jobs_crew_factor() {
 /// recipe values than a neutral one, stock, prices and level held fixed; hires and open places stay at one.
 #[expect(clippy::too_many_lines, reason = "Test scenario stays together")]
 fn ck459_a_standing_strong_smith_raises_the_standing_recipe_forecasts() {
-    let rules = crate::fixtures::shipped();
+    let mut rules = crate::fixtures::shipped();
+    // A year's iron must not fill the smithy's store, or it would make no tools (CK-657).
+    let iron = crate::tests::good_at(&rules, "wrought_iron");
+    rules.goods[iron].stacked_outside = true;
+    let rules = rules;
     let def = rules.buildings.iter().find(|b| b.id == "smithy").unwrap();
     let iron_tools = crate::tests::good_at(&rules, "iron_tools");
     let build = |points: i64, smiths: u64| {
@@ -649,5 +654,88 @@ fn ck459_a_standing_strong_smith_raises_the_standing_recipe_forecasts() {
     assert_eq!(
         crew.good_factor(&def.methods[0], "iron_tools"),
         Fraction::ratio(21, 20)
+    );
+}
+
+/// CK-657: two wrights differ only in the beams they hold. The forecasts of a year value them alike, and the forecast for
+/// pay and pausing makes only the beams that the store has room for.
+fn ck657_a_full_store_stops_the_month_but_not_the_year() {
+    let rules = crate::fixtures::shipped();
+    let def = rules.buildings.iter().find(|b| b.id == "wright").unwrap();
+    let good = |id| crate::tests::good_at(&rules, id);
+    let (beams, wood) = (good("hewn_timber_hard"), good("hardwood"));
+    // `room` is `None` for an empty store. Beams set aside for the wright's own repairs still take their room.
+    let forecasts = |room: Option<u64>, tools: u64, repairs: u64| {
+        let mut place = crate::fixtures::place(&rules, 1);
+        let shop = crate::swap_tests::add_building(&rules, &mut place, "wright", 1);
+        let building = &mut place.buildings[shop];
+        building.method_levels = vec![1];
+        crate::tests::sync_levels(&rules, building);
+        building.condition.value = 90_000;
+        let places = u64::from(def.methods[0].jobs[0].places);
+        building.employment[0] = crate::Employment {
+            workers: places,
+            jobs: BTreeMap::from([(def.methods[0].jobs[0].id.clone(), places)]),
+            ..crate::Employment::default()
+        };
+        let cap = crate::daily_capacity::good_cap(&rules, building, beams).unwrap();
+        building.stock.fill(0);
+        building.stock[beams] = room.map_or(0, |room| cap - room);
+        building.stock[wood] = 20_000;
+        building.stock[good("iron_tools")] = tools;
+        if repairs > 0 {
+            building.condition.repair_reserve = BTreeMap::from([(
+                crate::building_condition::RepairSource::Building,
+                BTreeMap::from([(
+                    u32::try_from(beams).unwrap(),
+                    crate::building_condition::RepairReserveLot {
+                        pantry_milli: 0,
+                        earmarked_units: repairs,
+                        reserved_milli: repairs * 1000,
+                    },
+                )]),
+            )]);
+        }
+        // Only beams have a price in the place, so the month's value counts them.
+        place.prices_milli.fill(0);
+        place.prices_milli[beams] = 1000;
+        let building = &place.buildings[shop];
+        let date = Date {
+            year: 769,
+            month: 4,
+            day: 1,
+            hour: 12,
+        };
+        let business = business_value_at(&rules, &place, building, shop, 1000, date).unwrap();
+        let reserved = vec![0; rules.goods.len()];
+        let context = LookUpkeep {
+            place: &place,
+            quality: 1000,
+            reserved: &reserved,
+        };
+        let look =
+            current_joint_projection(&rules, building, def, 769, 4, &place.prices_milli, &context)
+                .unwrap()
+                .output[beams]
+                .clone();
+        let month = monthly_forecast_values(&rules, &place, shop, def, 4, 30, 1000).unwrap();
+        (business, look, month[0].clone())
+    };
+    let worth = |beams: u64| ExactRatio::from(beams * 1000);
+    for tools in [0, 1000] {
+        let (business, look, month) = forecasts(None, tools, 0);
+        assert!(business > 0);
+        assert!(month > worth(3));
+        assert_eq!(
+            forecasts(Some(0), tools, 0),
+            (business, look.clone(), worth(0))
+        );
+        assert_eq!(forecasts(Some(3), tools, 0), (business, look, worth(3)));
+        assert_eq!(forecasts(Some(3), tools, 5).2, worth(3));
+    }
+    // Without tools the year is slower too, so the tool rule still holds there.
+    assert_eq!(
+        forecasts(None, 0, 0).1.cmp(&forecasts(None, 1000, 0).1),
+        Ordering::Less
     );
 }
