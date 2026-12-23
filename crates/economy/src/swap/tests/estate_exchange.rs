@@ -133,6 +133,7 @@ fn payment_skips_locked_personal_goods_and_uses_only_unlocked_account() {
         Vec::new(),
         None,
         locks.clone(),
+        None,
     )
     .unwrap();
     assert_eq!(day.book.holding[0][oats], 5);

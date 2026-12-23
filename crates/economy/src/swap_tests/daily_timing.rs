@@ -153,6 +153,7 @@ pub(super) fn fort(rules: &Rules) -> EconomyState {
             id: "fort".to_owned(),
             kind: "ringfort".to_owned(),
             size: 1,
+            latitude_e4: 530_000,
             land: pasture(40),
         }],
         9,

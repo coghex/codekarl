@@ -266,6 +266,7 @@ use planning::order_lots;
 pub(crate) use planning::plan_order_view_with_reserve;
 pub use planning::plan_stock;
 use planning::repair_daily_use;
+pub(crate) use planning::repairs_first;
 
 pub(crate) use walk::walk_purposes;
 

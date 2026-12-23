@@ -299,12 +299,28 @@ pub(crate) fn product_ppb(base: u32, ratios: &[(u128, u128)]) -> u32 {
     }
 }
 
-/// Roll `p` (ppb) on the stream of purpose `event.<id>` for character `id` at `tick`.
-fn rolls(seed: u64, id: u64, event: &str, tick: GameTime, p: u32) -> Result<bool, Error> {
-    roll(
-        &mut character_stream(seed, id, &format!("event.{event}"), tick),
-        p,
-    )
+/// The stream purpose of a happening's roll. A happening that comes to a character again at the same tick (`occurrence` 1 and up)
+/// needs a purpose of its own, or its rolls repeat the first's. The number goes in front because event ids are free text: no
+/// `event.<id>` can spell a repeat.
+pub(crate) fn nth_purpose(purpose: String, occurrence: usize) -> String {
+    if occurrence == 0 {
+        purpose
+    } else {
+        format!("repeat.{occurrence}.{purpose}")
+    }
+}
+
+/// Roll `p` (ppb) on the stream of purpose `event.<id>` (see [`nth_purpose`]) for character `id` at `tick`.
+fn rolls(
+    seed: u64,
+    id: u64,
+    event: &str,
+    occurrence: usize,
+    tick: GameTime,
+    p: u32,
+) -> Result<bool, Error> {
+    let purpose = nth_purpose(format!("event.{event}"), occurrence);
+    roll(&mut character_stream(seed, id, &purpose, tick), p)
 }
 
 /// The result of applying an event's effects to a copy.
@@ -502,6 +518,19 @@ impl CharacterStore {
         date: GameTime,
         first: &mut FirstError,
     ) -> Result<Step, EventError> {
+        self.run_event_nth(world, event, id, date, 0, first)
+    }
+
+    /// [`run_event`](Self::run_event) for the `occurrence`-th time its happening comes to the character at this tick.
+    fn run_event_nth<P: Populations, A: ArchiveSink, L: LogSink>(
+        &mut self,
+        world: &mut World<'_, P, A, L>,
+        event: &Event,
+        id: u64,
+        date: GameTime,
+        occurrence: usize,
+        first: &mut FirstError,
+    ) -> Result<Step, EventError> {
         let c = self.live.get(&id).ok_or(Error::MissingCharacter)?;
         let pop = pop_facts(world.rules, world.populations, &c.pop)?;
         let age = age_years(
@@ -512,7 +541,7 @@ impl CharacterStore {
             return Ok(Step::Continue);
         }
         let p = chance_ppb(event, c, &pop)?;
-        if !rolls(world.seed, id, &event.id, date, p)? {
+        if !rolls(world.seed, id, &event.id, occurrence, date, p)? {
             return Ok(Step::Continue);
         }
         let excluded = self.start.excluded.get(&id).map_or(&[][..], Vec::as_slice);
@@ -628,9 +657,24 @@ impl CharacterStore {
         date: GameTime,
         first: &mut FirstError,
     ) {
+        self.emit_nth(world, recipients, happening, date, 0, first);
+    }
+
+    /// [`emit`](Self::emit) for a happening that comes to the same recipients several times at one tick, as each child of a
+    /// delivery does: every `occurrence`, counted from 0, has rolls of its own, and the first has [`emit`](Self::emit)'s.
+    pub(crate) fn emit_nth<P: Populations, A: ArchiveSink, L: LogSink>(
+        &mut self,
+        world: &mut World<'_, P, A, L>,
+        recipients: &[u64],
+        happening: &str,
+        date: GameTime,
+        occurrence: usize,
+        first: &mut FirstError,
+    ) {
         for id in recipients {
             if self.live.contains_key(id)
-                && let Err(error) = self.dispatch(world, *id, happening, date, first)
+                && let Err(error) =
+                    self.dispatch_nth(world, *id, happening, date, occurrence, first, false)
             {
                 keep(first, error);
             }
@@ -661,11 +705,29 @@ impl CharacterStore {
         first: &mut FirstError,
         skip_fatal: bool,
     ) -> Result<(), EventError> {
+        self.dispatch_nth(world, id, happening, date, 0, first, skip_fatal)
+    }
+
+    /// [`dispatch_with`](Self::dispatch_with) for the `occurrence`-th time the happening comes to the character at this tick.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the arguments of `dispatch_with` and the occurrence"
+    )]
+    fn dispatch_nth<P: Populations, A: ArchiveSink, L: LogSink>(
+        &mut self,
+        world: &mut World<'_, P, A, L>,
+        id: u64,
+        happening: &str,
+        date: GameTime,
+        occurrence: usize,
+        first: &mut FirstError,
+        skip_fatal: bool,
+    ) -> Result<(), EventError> {
         let rules = world.rules;
         for event in &rules.events {
             if matches!(&event.trigger, Trigger::Happening(name) if name == happening)
                 && !(skip_fatal && is_fatal(event))
-                && self.run_event(world, event, id, date, first)? == Step::Died
+                && self.run_event_nth(world, event, id, date, occurrence, first)? == Step::Died
             {
                 return Ok(());
             }
@@ -677,11 +739,12 @@ impl CharacterStore {
         }
         self.precedence(world, id, date, first)?;
         // The happening's epithets (CK-365), after its events and the precedence check.
-        self.gain_epithets(
+        self.gain_epithets_nth(
             world,
             id,
             date,
             &ck_economy::EpithetTrigger::Happening(happening.to_owned()),
+            occurrence,
         )
     }
 

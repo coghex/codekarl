@@ -241,9 +241,7 @@ impl CharacterStore {
             c.life.nursing_until = Some(nursing);
         }
         let mut first: FirstError = None;
-        for _ in &children {
-            self.emit(world, &[mother, father_id], "child_born", today, &mut first);
-        }
+        self.emit_births(world, [mother, father_id], &children, today, &mut first);
         if mother_dies
             && self.live.contains_key(&mother)
             && let Err(error) = self.die_of_cause(
@@ -261,6 +259,21 @@ impl CharacterStore {
             children,
             output: first,
         })
+    }
+
+    /// Emit `child_born` to both parents for each child of one delivery, in order. The children share a tick, so each is an occurrence of
+    /// its own: a parent's rolls for a twin would otherwise repeat those for the first.
+    fn emit_births<P: Populations, A: ArchiveSink, L: LogSink>(
+        &mut self,
+        world: &mut World<'_, P, A, L>,
+        parents: [u64; 2],
+        children: &[u64],
+        today: GameTime,
+        first: &mut FirstError,
+    ) {
+        for occurrence in 0..children.len() {
+            self.emit_nth(world, &parents, "child_born", today, occurrence, first);
+        }
     }
 
     /// Run due character deliveries in identifier order during an hour.
@@ -449,9 +462,7 @@ impl CharacterStore {
             c.life.nursing_until = Some(nursing);
         }
         let mut first: FirstError = None;
-        for _ in &children {
-            self.emit(world, &[mother, father_id], "child_born", today, &mut first);
-        }
+        self.emit_births(world, [mother, father_id], &children, today, &mut first);
         self.childbirth_risk(world, &m, today, &mut first);
         Ok(Delivery {
             children,

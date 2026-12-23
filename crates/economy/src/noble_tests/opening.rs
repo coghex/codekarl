@@ -145,7 +145,7 @@ fn the_demesne_takes_land_before_the_monastery_and_the_farm() {
     assert_eq!(
         report,
         [
-            "fort demesne: cut units 10 -> 6 (a method has room, but none serves food or an unmet need)",
+            "fort demesne: cut units 10 -> 6 (no method has enough land or sea)",
             "fort monastery: brewing companion not placed: no unit left",
             "fort farm: cut units 20 -> 0 (no method has enough land or sea)",
             "fort: building 0 (monastery) job prior: 1 vacancies",
@@ -347,6 +347,7 @@ fn court_horse_draw_uses_all_owned_land_and_is_not_rechecked() {
                 id: "fort".into(),
                 kind: "ringfort".into(),
                 size: 1,
+                latitude_e4: 530_000,
                 land: land.clone(),
             }],
             Date {
@@ -389,6 +390,7 @@ fn failed_opening_keep_draw_never_places_that_species() {
                 id: "fort".into(),
                 kind: "ringfort".into(),
                 size: 1,
+                latitude_e4: 530_000,
                 land: land.clone(),
             }],
             Date {

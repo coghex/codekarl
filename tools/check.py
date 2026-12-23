@@ -1282,9 +1282,14 @@ APP_PATHS = (
     "specs/",
 )
 
-# CK-509: the year-scale tests of the `codekarl` library, by name. Each carries `#[ignore]` naming `methods.year`, so `rust.app` and
-# `app.long` skip it; the group runs them with `--ignored`. A test that steps 365 or more simulated days of the shipped game, a shipped
-# scenario, the economy soak or a fixture it builds belongs here (a shorter test stays in its group, however long it takes).
+# CK-509: the tests of `methods.year` by name: twelve of the `codekarl` library, then one of the `ck-economy` crate (CK-668). Each
+# carries `#[ignore]` naming `methods.year`, so `rust.app`, `app.long` and `economy.core` skip it; the group runs them with `--ignored`.
+# A test that steps 365 or more simulated days of the shipped game, a shipped scenario, the economy soak or a fixture it builds belongs
+# here (a shorter test stays in its group, however long it takes).
+# Five tests of `ck-economy` step a year or more of the daily economy and still run in `economy.core` as ordinary tests; the owner has
+# been asked about them and has not decided (CK-668): `shipped_herd_daily_pause_witness`, `shipped_herd_starvation_pause_witness`,
+# `category_labels_do_not_change_production`, `where_no_move_passes_two_years_are_day_for_day_the_build_without_switching` and
+# `a_five_year_daily_replay_has_deterministic_first_of_month_moves`.
 YEAR_SCALE_TESTS = (
     "shipped_yearly_monthly_looks_report_passing_moves",
     "the_shipped_game_runs_ten_years_without_an_error",
@@ -1299,6 +1304,7 @@ YEAR_SCALE_TESTS = (
     "app_long_a_year_of_the_shipped_game_with_seeded_herds_and_levels_that_switch",
     "app_long_the_shipped_economy_runs_ten_years_with_levels_that_switch_without_an_error",
 )
+ECONOMY_YEAR_SCALE_TESTS = ("two_years_of_the_real_start_follow_seeded_opening",)
 
 STEPS = [
     Step(
@@ -1704,14 +1710,29 @@ STEPS = [
                 "--ignored",
                 "--nocapture",
                 *YEAR_SCALE_TESTS,
-            ]
+            ],
+            [
+                "cargo",
+                "test",
+                "-p",
+                "ck-economy",
+                "--lib",
+                "--locked",
+                "--",
+                "--ignored",
+                "--nocapture",
+                *ECONOMY_YEAR_SCALE_TESTS,
+            ],
         ],
         category="optional",
-        description="Every year-scale test, CK-509: a test that steps 365 or more simulated days of the shipped game, "
+        description="Year-scale tests, twelve of the codekarl library and one of the ck-economy crate, CK-509: a test that steps "
+        "365 or more simulated days of the shipped game, "
         "a shipped scenario, the economy soak or a fixture it builds. The shipped Ireland year's monthly production-method "
         "look, ten years of the shipped game with levels that switch (CK-409), the soak's years and herds, the authored "
         "islands' ten years, the shipped scenario's year in the economy, the game and the seeded opening, and the fixture "
-        "years (five switching years saved and loaded, the daily weather year, the stretches year). Owner-only "
+        "years (five switching years saved and loaded, the daily weather year, the stretches year). In the economy crate "
+        "(CK-668): two years of the shipped-levels fixture; five more tests that step a year or more of its daily economy still run "
+        "in economy.core as ordinary tests, as the owner has been asked about them and has not decided. Owner-only "
         "(CK-513): it runs only when the owner asks for it specifically, with `--group methods.year`; no level, planned "
         "check or batch runs it.",
         paths=("apps/codekarl/src/game/setup.rs", "crates/economy/"),

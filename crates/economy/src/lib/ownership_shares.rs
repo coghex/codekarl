@@ -146,27 +146,78 @@ pub(super) fn record_workshop_owners(place: &mut PlaceState) -> Result<(), DataE
     Ok(())
 }
 
-/// Take a pop whose slot is given up out of a workshop's record of its last owners, and scale the others back to 1000
-/// (CK-657). Returns the record as it was if the pop was in it.
-pub(super) fn forget_recorded_owner(
-    building: &mut BuildingState,
-    slot: usize,
-) -> Option<BTreeMap<u32, u64>> {
-    let slot = u32::try_from(slot).ok()?;
-    if !is_craft_workshop(&building.kind) || !building.paused_owners.contains_key(&slot) {
-        return None;
-    }
-    let before = building.paused_owners.clone();
-    building.paused_owners.remove(&slot);
-    let weights = building.paused_owners.values().copied().collect::<Vec<_>>();
-    // Only an empty record cannot be shared out; it stays empty, and today's rule then decides.
-    if let Ok(shares) = largest_remainder(1000, &weights) {
-        for (share, scaled) in building.paused_owners.values_mut().zip(shares) {
-            *share = scaled;
+/// What the buildings of a place recorded of a pop that has no people left, kept so that a staged removal can put it back.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct ForgottenOwner {
+    /// Buildings the pop had inherited.
+    heirs: Vec<usize>,
+    /// Workshops it opened that nobody was hired to.
+    openers: Vec<usize>,
+    /// Buildings whose record of last owners named it, with that record as it was.
+    records: Vec<(usize, BTreeMap<u32, u64>)>,
+}
+
+impl ForgottenOwner {
+    /// Stop every building of the place from naming a pop with no people as its heir, opening owner or recorded owner, and
+    /// scale the other recorded owners back to 1000 (CK-675). A pop that still has people keeps its records. Every step that
+    /// can take a pop's last person calls this at once: a save must not name an owner with no people, and a later pop of the
+    /// slot must not own what the old one did.
+    pub(super) fn clear(place: &mut PlaceState, pop_index: usize) -> Self {
+        let mut forgotten = Self::default();
+        let empty = place
+            .pops
+            .get(pop_index)
+            .is_some_and(|pop| pop.workers == 0 && pop.dependents == 0);
+        // The records are keyed by `u32`, so a slot past it has none.
+        let (true, Ok(slot)) = (empty, u32::try_from(pop_index)) else {
+            return forgotten;
+        };
+        for (index, building) in place.buildings.iter_mut().enumerate() {
+            if building.heir == Some(slot) {
+                building.heir = None;
+                forgotten.heirs.push(index);
+            }
+            if building.opening_owner == Some(slot) {
+                building.opening_owner = None;
+                forgotten.openers.push(index);
+            }
+            if building.paused_owners.contains_key(&slot) {
+                forgotten
+                    .records
+                    .push((index, building.paused_owners.clone()));
+                building.paused_owners.remove(&slot);
+                let weights = building.paused_owners.values().copied().collect::<Vec<_>>();
+                // Only an empty record cannot be shared out; it stays empty, and today's rule then decides.
+                if let Ok(shares) = largest_remainder(1000, &weights) {
+                    for (share, scaled) in building.paused_owners.values_mut().zip(shares) {
+                        *share = scaled;
+                    }
+                    building.paused_owners.retain(|_, share| *share > 0);
+                }
+            }
         }
-        building.paused_owners.retain(|_, share| *share > 0);
+        forgotten
     }
-    Some(before)
+
+    /// Put back exactly what [`clear`](Self::clear) removed.
+    pub(super) fn restore(&self, place: &mut PlaceState, pop_index: usize) {
+        let slot = u32::try_from(pop_index).ok();
+        for index in &self.heirs {
+            if let Some(building) = place.buildings.get_mut(*index) {
+                building.heir = slot;
+            }
+        }
+        for index in &self.openers {
+            if let Some(building) = place.buildings.get_mut(*index) {
+                building.opening_owner = slot;
+            }
+        }
+        for (index, record) in &self.records {
+            if let Some(building) = place.buildings.get_mut(*index) {
+                building.paused_owners.clone_from(record);
+            }
+        }
+    }
 }
 
 fn storage_owner_weights(

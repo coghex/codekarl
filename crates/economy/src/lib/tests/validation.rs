@@ -256,6 +256,7 @@ fn scenario_refusal_cases_name_the_invalid_entry() {
             id: "fort".to_owned(),
             kind: "ringfort".to_owned(),
             size: 1,
+            latitude_e4: 530_000,
             land: LandCounts::default(),
         };
         match case {

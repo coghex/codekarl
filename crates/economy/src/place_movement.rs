@@ -649,22 +649,7 @@ impl StagedLedger {
                         .ok_or_else(fail)?;
                 }
             }
-            let source_place = &mut next.places[sp];
-            if source_place.pops[si].workers == 0 && source_place.pops[si].dependents == 0 {
-                for building in &mut source_place.buildings {
-                    if building.heir.and_then(|slot| usize::try_from(slot).ok()) == Some(si) {
-                        building.heir = None;
-                    }
-                    if building
-                        .opening_owner
-                        .and_then(|slot| usize::try_from(slot).ok())
-                        == Some(si)
-                    {
-                        building.opening_owner = None;
-                    }
-                    crate::forget_recorded_owner(building, si);
-                }
-            }
+            crate::ForgottenOwner::clear(&mut next.places[sp], si);
             total_household = total_household
                 .checked_add(moved_household)
                 .ok_or_else(fail)?;
@@ -892,25 +877,7 @@ pub fn move_household(
     if !crate::population_transfer::move_group(rules, from, to, counts, away) {
         return Err(fail());
     }
-    let source = &mut next.places[request.source_place];
-    if source.pops[request.source_pop].workers == 0
-        && source.pops[request.source_pop].dependents == 0
-    {
-        for building in &mut source.buildings {
-            if building.heir.and_then(|slot| usize::try_from(slot).ok()) == Some(request.source_pop)
-            {
-                building.heir = None;
-            }
-            if building
-                .opening_owner
-                .and_then(|slot| usize::try_from(slot).ok())
-                == Some(request.source_pop)
-            {
-                building.opening_owner = None;
-            }
-            crate::forget_recorded_owner(building, request.source_pop);
-        }
-    }
+    crate::ForgottenOwner::clear(&mut next.places[request.source_place], request.source_pop);
     crate::transfer_movement_assets(
         rules,
         &mut next.places,

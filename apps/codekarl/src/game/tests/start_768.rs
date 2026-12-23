@@ -3835,13 +3835,15 @@ fn ck467_accepted_seed_768_reference() {
         // an i64, spec r11 §2.5), 8 bytes a record: 3,663,795 -> 3,681,331 is +17,536 = 2,192 records x 8. The logs are unchanged;
         // the economy digest moves with the body state (weights, strength, diet rows) and the standing forecasts.
         // CK-536 changes opening building forms and their seeded upkeep; the first day carries that economy forward.
+        // CK-660 divides each opening building's food work by what the place's people need; the archive and the logs are unchanged.
+        // CK-658 lets owners supply their own buildings before the market, which moves the economy after the first noon only.
         let expected = if day == 0 {
             (
                 3_681_331,
                 0xc7ba_fc9b_5cf2_da1d,
                 2_109_934,
                 0x0545_8b69_31e6_73b1,
-                0xb92e_cfd6_61f0_df21,
+                0x36ad_4e75_64f9_caab,
             )
         } else {
             (
@@ -3849,7 +3851,7 @@ fn ck467_accepted_seed_768_reference() {
                 0xc7ba_fc9b_5cf2_da1d,
                 2_110_198,
                 0xf4e6_df8b_30c0_abfa,
-                0x18cb_e7c3_bffc_af33,
+                0x1589_e886_63f3_9b5d,
             )
         };
         actuals.push((

@@ -20,6 +20,7 @@ fn starting_crop_levels_do_not_create_herds() {
         id: "fort".into(),
         kind: "ringfort".into(),
         size: 1,
+        latitude_e4: 530_000,
         land: LandCounts {
             land_cells: BTreeMap::from([("pasture".into(), 8)]),
             fertility_pm: BTreeMap::from([("pasture".into(), 8000)]),

@@ -1679,12 +1679,30 @@ class MethodsYearGroup(unittest.TestCase):
         }
     )
 
+    # CK-668: the economy crate's one, likewise the test's copy of `check.ECONOMY_YEAR_SCALE_TESTS`.
+    ECONOMY_YEAR_SCALE = frozenset(
+        {
+            "two_years_of_the_real_start_follow_seeded_opening",
+        }
+    )
+
     @staticmethod
-    def library_sources() -> dict[str, str]:
-        """Every Rust source of the `codekarl` library, by path."""
+    def library_sources(library: str = "apps/codekarl/src") -> dict[str, str]:
+        """Every Rust source of a library, by path."""
         return {
             str(path.relative_to(REPO)): path.read_text()
-            for path in sorted((REPO / "apps/codekarl/src").rglob("*.rs"))
+            for path in sorted((REPO / library).rglob("*.rs"))
+        }
+
+    @staticmethod
+    def ignored_for_methods_year(sources: dict[str, str]) -> set[str]:
+        return {
+            match.group(1)
+            for source in sources.values()
+            for match in re.finditer(
+                r'#\[ignore = "[^"\n]*methods\.year[^"\n]*"\](?:\s*#\[(?:[^\]]|\n)*?\])*\s*(?:pub\(super\) )?fn (\w+)',
+                source,
+            )
         }
 
     @staticmethod
@@ -1724,19 +1742,29 @@ class MethodsYearGroup(unittest.TestCase):
             )
 
     def test_a_test_ignored_for_methods_year_is_one_the_group_runs(self) -> None:
-        names = {
-            match.group(1)
-            for source in self.library_sources().values()
-            for match in re.finditer(
-                r'#\[ignore = "[^"\n]*methods\.year[^"\n]*"\](?:\s*#\[(?:[^\]]|\n)*?\])*\s*(?:pub\(super\) )?fn (\w+)',
-                source,
-            )
-        }
+        names = self.ignored_for_methods_year(self.library_sources())
         self.assertEqual(names, set(self.YEAR_SCALE))
 
-    def test_the_two_long_groups_hold_no_year_scale_test(self) -> None:
-        # `rust.app` and `app.long` run without `--ignored`, so an ignored test never runs in either.
-        for name in ("rust.app", "app.long"):
+    def test_the_economy_crates_year_scale_test_is_ignored_and_runs_only_in_the_group(
+        self,
+    ) -> None:
+        step = next(item for item in check.STEPS if item.name == "methods.year")
+        app, economy = step.commands()
+        self.assertEqual(app[app.index("-p") + 1], "codekarl")
+        filters = economy.index("--nocapture") + 1
+        self.assertEqual(
+            " ".join(economy[:filters]),
+            "cargo test -p ck-economy --lib --locked -- --ignored --nocapture",
+        )
+        self.assertEqual(sorted(economy[filters:]), sorted(self.ECONOMY_YEAR_SCALE))
+        sources = self.library_sources("crates/economy/src")
+        for name in sorted(self.ECONOMY_YEAR_SCALE):
+            self.assertEqual(self.year_ignore_state(sources, name), [True], name)
+        self.assertEqual(self.ignored_for_methods_year(sources), set(self.ECONOMY_YEAR_SCALE))
+
+    def test_the_ordinary_groups_never_run_an_ignored_test(self) -> None:
+        # An ordinary group runs without `--ignored`, so it never runs an ignored test.
+        for name in ("rust.app", "app.long", "economy.core"):
             step = next(item for item in check.STEPS if item.name == name)
             for command in step.commands():
                 self.assertNotIn("--ignored", command, name)
@@ -3488,6 +3516,20 @@ GUARDS: tuple[Guard, ...] = (
             "assets/game/lifecycle/generator.toml",
         ),
     ),
+    # CK-672: the multiple-birth test loads the shipped rules, and with them the attributes and life-cycle files.
+    Guard(
+        "crates/characters/src/cycle/tests/multiple_birth.rs",
+        "economy.core",
+        (
+            "assets/game/economy.toml",
+            "assets/game/events/attributes-skills.toml",
+            "assets/game/lifecycle/life-cycle.toml",
+            "assets/game/lifecycle/names.toml",
+            "assets/game/lifecycle/epithets.toml",
+            "assets/game/lifecycle/connections.toml",
+            "assets/game/lifecycle/generator.toml",
+        ),
+    ),
     # CK-366: the marriage tests load the shipped rules (and with them the life-cycle files, whose `[marriage.*]` tables they read) and
     # the attributes file for a world with no events.
     Guard(
@@ -3864,6 +3906,12 @@ GUARDS: tuple[Guard, ...] = (
     ),
     Guard(
         "crates/economy/src/start_levels_tests/authored_rules.rs",
+        "economy.core",
+        ("assets/game/economy.toml",),
+    ),
+    # CK-660: the tests of food work by need check the shipped foods and methods.
+    Guard(
+        "crates/economy/src/start_levels/need_tests.rs",
         "economy.core",
         ("assets/game/economy.toml",),
     ),

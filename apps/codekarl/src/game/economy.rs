@@ -521,6 +521,7 @@ pub(crate) fn starting_economy_inputs(
                 .id
                 .clone(),
             size: location.size,
+            latitude_e4: location.latitude_e4,
             land,
         })
         .collect::<Vec<_>>();

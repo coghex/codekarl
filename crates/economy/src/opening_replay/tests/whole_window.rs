@@ -75,6 +75,7 @@ pub(super) fn shipped_place(rules: &Rules) -> (PlaceState, LandCounts) {
             id: "fort".into(),
             kind: "ringfort".into(),
             size: 1,
+            latitude_e4: 530_000,
             land: land.clone(),
         }],
         date(768, 10, 9, 0),

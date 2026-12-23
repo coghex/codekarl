@@ -397,26 +397,6 @@ impl Runtime {
         reason = "validate, persist and publish a binding replacement as one operation"
     )]
     fn set_bindings(&self, args: &[Option<ConfigValue>]) -> Result<Vec<ConfigValue>, String> {
-        const PLAYER_ACTIONS: [&str; 18] = [
-            "time_pause",
-            "time_speed_1",
-            "time_speed_2",
-            "time_speed_3",
-            "time_speed_4",
-            "time_speed_5",
-            "time_faster",
-            "time_slower",
-            "game_quicksave",
-            "game_quickload",
-            "window_fullscreen",
-            "map_pan_left",
-            "map_pan_right",
-            "map_pan_up",
-            "map_pan_down",
-            "map_zoom_in",
-            "map_zoom_out",
-            "debug_layer",
-        ];
         if args.len() != 1 {
             return Err(
                 "settings.set_bindings: expected one table of complete action binding lists"
@@ -463,7 +443,9 @@ impl Runtime {
             })
             .collect::<std::collections::BTreeMap<_, _>>();
         for (action, value) in changes {
-            if !PLAYER_ACTIONS.contains(&action.as_str()) || bindings.action(action).is_none() {
+            if !crate::config::REBINDABLE_ACTIONS.contains(&action.as_str())
+                || bindings.action(action).is_none()
+            {
                 return Err(format!(
                     "settings.set_bindings: `{action}` is not a rebindable player action in this run"
                 ));
@@ -1710,6 +1692,69 @@ assert(settings.bindings()[1].name == before[1].name)
             fs::read_to_string(config.settings_file.as_ref().unwrap()).expect("settings persist");
         assert!(!written.contains("[input.bindings]"));
         assert!(written.contains("pan_pixels_per_frame = 9"));
+    }
+
+    #[test]
+    fn every_rebindable_action_the_find_key_included_can_be_rebound_and_cleared() {
+        let dir = crate::testing::Dir::new();
+        let config_path = dir.0.join("config.toml");
+        fs::write(&config_path, "[game]\nscenario = '.'\n").expect("write config");
+        let config = crate::config::load(&config_path).expect("load config");
+        let requests = ck_window::Requests::new();
+        let reader = requests.reader();
+        let runtime = Runtime::new_with_requests(
+            &config,
+            None,
+            Some(requests.writer(ck_window::Notifier::new())),
+        )
+        .expect("runtime settings");
+        let run = |script: &str| {
+            let _harness = crate::testing::Harness::new(
+                &format!(
+                    r"
+local function keys(name)
+  for _, action in ipairs(settings.bindings()) do
+    if action.name == name then return table.concat(action.bindings, ' ') end
+  end
+  error('the run has no action ' .. name)
+end
+{script}"
+                ),
+                crate::testing::Extras {
+                    extensions: vec![runtime.extension()],
+                    ..Default::default()
+                },
+            );
+        };
+        run(r"
+assert(keys('game_find') == 'KeyF')
+settings.set_bindings({game_find={'KeyG'}})
+assert(keys('game_find') == 'KeyG')
+settings.set_bindings({game_find={'Control+KeyG'}, time_pause={'KeyF'}})
+assert(keys('game_find') == 'Control+KeyG' and keys('time_pause') == 'KeyF')
+");
+        let published = reader.take().bindings.expect("binding change was queued");
+        let saved = crate::config::load(&config_path).expect("second start reads settings");
+        assert!(saved.settings_warnings.is_empty());
+        for bindings in [&published, &saved.bindings] {
+            let find = bindings.action("game_find").unwrap().bindings();
+            assert_eq!(find.len(), 1);
+            assert_eq!(find[0].key().name(), "KeyG");
+            assert!(find[0].requires_control());
+            let pause = bindings.action("time_pause").unwrap().bindings();
+            assert_eq!(pause.len(), 1);
+            assert_eq!(pause[0].key().name(), "KeyF");
+        }
+        // The setter once kept its own list, which missed an action the settings window offered.
+        for action in crate::config::REBINDABLE_ACTIONS {
+            run(&format!(
+                r"
+settings.set_bindings({{{action}={{'Control+KeyJ'}}}})
+assert(keys('{action}') == 'Control+KeyJ')
+settings.set_bindings({{{action}={{}}}})
+assert(keys('{action}') == '')"
+            ));
+        }
     }
 
     #[test]

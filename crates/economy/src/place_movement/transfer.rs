@@ -114,6 +114,8 @@ fn apply_local_deferred(
             }
         }
     }
+    // Another hire can fill the emptied slot before the ledger is settled (CK-675).
+    crate::ForgottenOwner::clear(next, request.source_pop);
     assign_destination(rules, next, request, &selected)?;
     for primary in request.primaries {
         next_ledger.note(
@@ -177,22 +179,7 @@ pub fn move_local(
         return Err(fail());
     }
     assign_destination(rules, &mut next, request, &selected)?;
-    if next.pops[request.source_pop].workers == 0 && next.pops[request.source_pop].dependents == 0 {
-        for building in &mut next.buildings {
-            if building.heir.and_then(|slot| usize::try_from(slot).ok()) == Some(request.source_pop)
-            {
-                building.heir = None;
-            }
-            if building
-                .opening_owner
-                .and_then(|slot| usize::try_from(slot).ok())
-                == Some(request.source_pop)
-            {
-                building.opening_owner = None;
-            }
-            crate::forget_recorded_owner(building, request.source_pop);
-        }
-    }
+    crate::ForgottenOwner::clear(&mut next, request.source_pop);
     crate::transfer_movement_assets(
         rules,
         std::slice::from_mut(&mut next),
@@ -528,6 +515,8 @@ fn apply_remote_deferred(
             }
         }
     }
+    // Another hire can fill the emptied slot before the ledger is settled (CK-675).
+    crate::ForgottenOwner::clear(&mut next.places[request.source_place], request.source_pop);
     assign_destination(
         rules,
         &mut next.places[request.destination_place],
@@ -561,10 +550,6 @@ fn apply_remote_deferred(
 ///
 /// # Errors
 /// Rejects invalid inputs, selected states, job capacity, or arithmetic without mutation.
-#[expect(
-    clippy::too_many_lines,
-    reason = "The atomic remote transfer updates destination security alongside cold cover and assets."
-)]
 pub fn move_remote(
     rules: &Rules,
     economy: &mut crate::EconomyState,
@@ -639,25 +624,7 @@ pub fn move_remote(
         &local,
         &selected,
     )?;
-    let source = &mut next.places[request.source_place];
-    if source.pops[request.source_pop].workers == 0
-        && source.pops[request.source_pop].dependents == 0
-    {
-        for building in &mut source.buildings {
-            if building.heir.and_then(|slot| usize::try_from(slot).ok()) == Some(request.source_pop)
-            {
-                building.heir = None;
-            }
-            if building
-                .opening_owner
-                .and_then(|slot| usize::try_from(slot).ok())
-                == Some(request.source_pop)
-            {
-                building.opening_owner = None;
-            }
-            crate::forget_recorded_owner(building, request.source_pop);
-        }
-    }
+    crate::ForgottenOwner::clear(&mut next.places[request.source_place], request.source_pop);
     crate::transfer_movement_assets(
         rules,
         &mut next.places,

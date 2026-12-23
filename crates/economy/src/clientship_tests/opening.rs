@@ -29,24 +29,28 @@ fn opening_ireland_768_contracts_armagh_carry_and_missing_party_refusal() {
             id: "cashel".into(),
             kind: "cashel".into(),
             size: 3,
+            latitude_e4: 530_000,
             land: land.clone(),
         },
         StartLocation {
             id: "ailech".into(),
             kind: "cashel".into(),
             size: 3,
+            latitude_e4: 530_000,
             land: land.clone(),
         },
         StartLocation {
             id: "clonmacnoise".into(),
             kind: "monastery".into(),
             size: 4,
+            latitude_e4: 530_000,
             land: land.clone(),
         },
         StartLocation {
             id: "armagh".into(),
             kind: "monastery".into(),
             size: 4,
+            latitude_e4: 530_000,
             land: land.clone(),
         },
     ];

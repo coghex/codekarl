@@ -6,7 +6,8 @@
 //! would run for a year is reserved as the month it is, not as a share of the year.
 
 use super::{
-    DataError, ExactRatio, Input, Purpose, Rules, annual_targets_parts, assign, group, missing_data,
+    Assignment, DataError, ExactRatio, Input, Purpose, Rules, annual_targets_parts, assign, group,
+    missing_data,
 };
 
 /// The whole units one building keeps back, by the group or purpose that keeps them.
@@ -129,13 +130,160 @@ pub(crate) fn thirty_day_reserve(
         .find(|item| item.id == building.kind)
         .ok_or_else(|| error("unknown building"))?;
     let (recipes, upkeep) = annual_targets_parts(rules, definition, building, year, prices)?;
-    let groups = group::groups(rules, definition, building, year, prices)?;
-    let ranges = method_ranges(rules, definition, building, recipes.len())?;
     let mut free = stock.to_vec();
     let mut pantry = vec![ExactRatio::ZERO; stock.len()];
     let mut reserve = Reserve::default();
-    for range in ranges {
+    for (method, before, after, _) in scaled_recipes(
+        rules,
+        definition,
+        building,
+        year,
+        prices,
+        scale,
+        &recipes,
+        &mut free,
+        &mut pantry,
+    )? {
+        if let Some(units) = taken(&before, &after) {
+            reserve.recipes.push((method, units));
+        }
+    }
+    for (position, purpose) in upkeep.iter().enumerate() {
+        if is_container(&purpose.input) {
+            continue;
+        }
         let before = free.clone();
+        scaled_assign(rules, prices, &mut free, &mut pantry, purpose, scale)?;
+        if let Some(units) = taken(&before, &free) {
+            reserve.upkeep.push((position, units));
+        }
+    }
+    Ok(reserve)
+}
+
+/// The month of materials a craft workshop keeps for its own work (CK-658).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct WorkshopMonth {
+    /// Units of its stock that belong to the month, by good, the cheapest of a class first.
+    pub kept: Vec<u64>,
+    /// What the month still lacks of each material.
+    lacks: Vec<Lack>,
+}
+
+#[derive(Clone, Debug)]
+struct Lack {
+    /// The goods that serve, each with what a unit of it contributes.
+    members: Vec<(usize, ExactRatio)>,
+    left: ExactRatio,
+}
+
+impl WorkshopMonth {
+    /// The most units of `good` the month still takes. A material that several goods serve is one lack for all of them.
+    pub(crate) fn room(&self, good: usize) -> Result<u64, DataError> {
+        let mut units = 0_u64;
+        for lack in &self.lacks {
+            for (_, effective) in lack.members.iter().filter(|(index, _)| *index == good) {
+                let more = u64::try_from((&lack.left / effective).ceil().to_integer())
+                    .map_err(|_| error("month overflow"))?;
+                units = units
+                    .checked_add(more)
+                    .ok_or_else(|| error("month overflow"))?;
+            }
+        }
+        Ok(units)
+    }
+
+    /// Count `units` of `good` that arrived towards what the month lacks.
+    pub(crate) fn fill(&mut self, good: usize, units: u64) {
+        let mut units = ExactRatio::from(units);
+        for lack in &mut self.lacks {
+            for (_, effective) in lack.members.iter().filter(|(index, _)| *index == good) {
+                let used = units.clone().min(&lack.left / effective);
+                lack.left -= &used * effective;
+                units -= used;
+            }
+        }
+    }
+}
+
+/// Thirty days of full work by all the standing levels of `building`, set against `stock`.
+///
+/// # Errors
+/// Returns an error for invalid rules, records, prices or dimensions.
+pub(crate) fn workshop_month(
+    rules: &Rules,
+    building: &crate::BuildingState,
+    year: u16,
+    prices: &[u64],
+    stock: &[u64],
+) -> Result<WorkshopMonth, DataError> {
+    if stock.len() != rules.goods.len() {
+        return Err(error("stock dimensions differ"));
+    }
+    let definition = rules
+        .buildings
+        .iter()
+        .find(|item| item.id == building.kind)
+        .ok_or_else(|| error("unknown building"))?;
+    let year = year.max(1);
+    let (recipes, _) = annual_targets_parts(rules, definition, building, year, prices)?;
+    let days = if ck_sim::is_leap_year(year) { 366 } else { 365 };
+    let scale = ExactRatio::from_signed(30, days);
+    let mut free = stock.to_vec();
+    let mut pantry = vec![ExactRatio::ZERO; stock.len()];
+    let mut lacks = Vec::new();
+    for (_, _, _, purposes) in scaled_recipes(
+        rules,
+        definition,
+        building,
+        year,
+        prices,
+        &scale,
+        &recipes,
+        &mut free,
+        &mut pantry,
+    )? {
+        for (purpose, assignment) in purposes {
+            if assignment.shortfall > ExactRatio::ZERO {
+                lacks.push(Lack {
+                    members: group::members(rules, prices, &purpose.input)?,
+                    left: assignment.shortfall,
+                });
+            }
+        }
+    }
+    let kept = stock
+        .iter()
+        .zip(&free)
+        .map(|(held, left)| held - left)
+        .collect();
+    Ok(WorkshopMonth { kept, lacks })
+}
+
+/// One method's scaled recipes: the method, the stock before and after it, and what each purpose was given.
+type ScaledMethod = (usize, Vec<u64>, Vec<u64>, Vec<(Purpose, Assignment)>);
+
+/// Walk the recipe purposes of `building` over `free`, each scaled before it is allocated.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The walk takes the planner's own inputs and the two balances it draws down."
+)]
+fn scaled_recipes(
+    rules: &Rules,
+    definition: &crate::BuildingType,
+    building: &crate::BuildingState,
+    year: u16,
+    prices: &[u64],
+    scale: &ExactRatio,
+    recipes: &[Purpose],
+    free: &mut [u64],
+    pantry: &mut [ExactRatio],
+) -> Result<Vec<ScaledMethod>, DataError> {
+    let groups = group::groups(rules, definition, building, year, prices)?;
+    let mut walked = Vec::new();
+    for range in method_ranges(rules, definition, building, recipes.len())? {
+        let before = free.to_vec();
+        let mut purposes = Vec::new();
         if let Some(found) = groups.iter().find(|item| item.start == range.start) {
             if found.end != range.end {
                 return Err(error("a recipe group does not match its method"));
@@ -150,30 +298,18 @@ pub(crate) fn thirty_day_reserve(
                     .retain(|requirement| !is_container(&requirement.input));
             }
             let month = skip_container_only(month);
-            group::plan(rules, building, prices, &mut free, &mut pantry, &month)?;
+            purposes = group::plan(rules, building, prices, free, pantry, &month)?.purposes;
         } else {
             for purpose in recipes[range.start..range.end]
                 .iter()
                 .filter(|purpose| !is_container(&purpose.input))
             {
-                scaled_assign(rules, prices, &mut free, &mut pantry, purpose, scale)?;
+                purposes.push(scaled_assign(rules, prices, free, pantry, purpose, scale)?);
             }
         }
-        if let Some(units) = taken(&before, &free) {
-            reserve.recipes.push((range.method, units));
-        }
+        walked.push((range.method, before, free.to_vec(), purposes));
     }
-    for (position, purpose) in upkeep.iter().enumerate() {
-        if is_container(&purpose.input) {
-            continue;
-        }
-        let before = free.clone();
-        scaled_assign(rules, prices, &mut free, &mut pantry, purpose, scale)?;
-        if let Some(units) = taken(&before, &free) {
-            reserve.upkeep.push((position, units));
-        }
-    }
-    Ok(reserve)
+    Ok(walked)
 }
 
 /// Skip an alternative that asks for nothing but containers once they are left out (design ruling on CK-580, option c).
@@ -216,9 +352,9 @@ fn scaled_assign(
     pantry: &mut [ExactRatio],
     purpose: &Purpose,
     scale: &ExactRatio,
-) -> Result<(), DataError> {
+) -> Result<(Purpose, Assignment), DataError> {
     let mut month = purpose.clone();
     month.target = &month.target * scale;
-    assign(rules, prices, stock, pantry, std::slice::from_ref(&month))?;
-    Ok(())
+    let assignment = assign(rules, prices, stock, pantry, std::slice::from_ref(&month))?.remove(0);
+    Ok((month, assignment))
 }

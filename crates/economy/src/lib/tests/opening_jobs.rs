@@ -181,6 +181,7 @@ fn matching_start_cohorts_keep_distinct_slots_and_named_people() {
         id: "fort".into(),
         kind: "ringfort".into(),
         size: 1,
+        latitude_e4: 530_000,
         land: LandCounts {
             land_cells: BTreeMap::from([("pasture".into(), 8)]),
             fertility_pm: BTreeMap::from([("pasture".into(), 8000)]),
@@ -230,6 +231,7 @@ fn starting_state_fills_jobs_without_monthly_limits() {
         id: "fort".to_owned(),
         kind: "ringfort".to_owned(),
         size: 1,
+        latitude_e4: 530_000,
         land: LandCounts {
             land_cells: BTreeMap::from([("pasture".to_owned(), 8)]),
             fertility_pm: BTreeMap::from([("pasture".to_owned(), 8000)]),
@@ -715,6 +717,7 @@ fn monastery_start_fills_manager_and_ordinary_jobs_from_their_eligible_pops() {
             id: "fort".to_owned(),
             kind: "ringfort".to_owned(),
             size: 1,
+            latitude_e4: 530_000,
             land: LandCounts {
                 land_cells: BTreeMap::from([("pasture".to_owned(), 6)]),
                 fertility_pm: BTreeMap::from([("pasture".to_owned(), 6000)]),

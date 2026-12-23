@@ -153,7 +153,7 @@ fn two_pops_order_a_good_by_each_pops_larger_amount_and_the_place_adds_them() {
 fn fuel_has_no_opening_order_even_where_a_comfort_profile_names_it() {
     // Nobody needs fuel, but the peasants expect niceties at 100‰ and hardwood, a fuel good, is the whole of them: the daily market
     // would order it, the opening does not. A monastery level feeds everyone and fills every food order; the farm's one level is then
-    // fishing (the first food method, after the year's raise), not farming for the hardwood that farming also makes.
+    // fishing (which gives the more food, after the year's raise), not farming for the hardwood that farming also makes.
     let mut rules = rules_with(
         vec![
             monastery_of(vec![method(
@@ -170,7 +170,7 @@ fn fuel_has_no_opening_order_even_where_a_comfort_profile_names_it() {
                         "farming",
                         "usable_land",
                         "food",
-                        &[("oats", 900), ("beef", 100), ("hardwood", 100)],
+                        &[("oats", 600), ("beef", 100), ("hardwood", 100)],
                     ),
                 ],
             ),

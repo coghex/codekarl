@@ -56,7 +56,8 @@ fn good(id: &str, hunger: u32, niceties: u32, base_price: u64, fuel: bool) -> Go
         niceties_centi: niceties,
         luxuries_centi: 0,
         base_price,
-        pop_limit_milli: 1000,
+        // More of each than a person eats in years: these cases are not about what people can store (CK-660).
+        pop_limit_milli: 1_000_000,
     }
 }
 
@@ -416,6 +417,7 @@ impl Place {
                 id: "fort".to_owned(),
                 kind: "ringfort".to_owned(),
                 size: 1,
+                latitude_e4: 530_000,
                 land: self.land.clone(),
             }],
             9,
@@ -433,6 +435,7 @@ impl Place {
                 id: "fort".to_owned(),
                 kind: "ringfort".to_owned(),
                 size: 1,
+                latitude_e4: 530_000,
                 land: self.land.clone(),
             }],
             Date {

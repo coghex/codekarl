@@ -284,6 +284,7 @@ fn opening_reads_edited_craft_workshops_without_reapplying_placement_rules() {
         id: "armagh".to_owned(),
         kind: "monastery".to_owned(),
         size: 4,
+        latitude_e4: 530_000,
         land,
     }];
     let (state, _) = build_structural_state(

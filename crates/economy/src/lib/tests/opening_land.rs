@@ -81,6 +81,7 @@ fn starting_footprints_are_saved_and_construction_obeys_the_smaller_cap() {
         id: "built".to_owned(),
         kind: "ringfort".to_owned(),
         size: 1,
+        latitude_e4: 530_000,
         land: LandCounts {
             land_cells: BTreeMap::from([("pasture".to_owned(), 8)]),
             fertility_pm: BTreeMap::from([("pasture".to_owned(), 8000)]),
@@ -131,6 +132,7 @@ fn authored_building_levels_are_cut_when_no_resource_method_fits() {
             id: "island".to_owned(),
             kind: "ringfort".to_owned(),
             size: 1,
+            latitude_e4: 530_000,
             land: LandCounts::default(),
         }],
         10,
@@ -325,6 +327,7 @@ fn coastal_methods_need_nearby_sea_but_one_sea_cell_allows_many_levels() {
             id: "inland".to_owned(),
             kind: "ringfort".to_owned(),
             size: 1,
+            latitude_e4: 530_000,
             land: LandCounts {
                 land_cells: BTreeMap::from([("pasture".to_owned(), 2)]),
                 fertility_pm: BTreeMap::from([("pasture".to_owned(), 2000)]),
@@ -345,6 +348,7 @@ fn coastal_methods_need_nearby_sea_but_one_sea_cell_allows_many_levels() {
             id: "coast".to_owned(),
             kind: "ringfort".to_owned(),
             size: 1,
+            latitude_e4: 530_000,
             land: LandCounts {
                 land_cells: BTreeMap::from([("pasture".to_owned(), 2)]),
                 fertility_pm: BTreeMap::from([("pasture".to_owned(), 2000)]),
@@ -403,12 +407,9 @@ fn close_startup_methods_share_the_levels_by_need() {
         550,
     )
     .unwrap();
-    // Both methods serve food and neither is worth more by an estimate any longer (CK-404): they share the six levels evenly.
-    assert_eq!(result.method_levels, [3, 3]);
-    assert_eq!(
-        result.output,
-        BTreeMap::from([("cow_milk".to_owned(), 1806), ("oats".to_owned(), 774)])
-    );
+    // Both methods serve food with the same hands, and a level of oats gives the more of it (CK-660): it has all six levels.
+    assert_eq!(result.method_levels, [0, 6]);
+    assert_eq!(result.output, BTreeMap::from([("oats".to_owned(), 1548)]));
 }
 
 #[test]
@@ -516,6 +517,7 @@ fn monastery_takes_shared_farming_land_before_the_farm() {
             id: "fort".to_owned(),
             kind: "ringfort".to_owned(),
             size: 1,
+            latitude_e4: 530_000,
             land: LandCounts {
                 land_cells: BTreeMap::from([("pasture".to_owned(), 2)]),
                 fertility_pm: BTreeMap::from([("pasture".to_owned(), 2000)]),

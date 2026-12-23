@@ -17,6 +17,7 @@ fn ck499_authored_and_place_override_forms_survive_save() {
         id: "fort".into(),
         kind: "ringfort".into(),
         size: 1,
+        latitude_e4: 530_000,
         land: LandCounts {
             land_cells: BTreeMap::from([("pasture".into(), 8)]),
             fertility_pm: BTreeMap::from([("pasture".into(), 8000)]),
@@ -74,6 +75,7 @@ fn ck536_listed_islands_and_crannogs_use_the_table_and_overrides_survive_save() 
         id: id.into(),
         kind: kind.into(),
         size: 1,
+        latitude_e4: 530_000,
         land: LandCounts {
             land_cells: BTreeMap::from([("pasture".into(), 8)]),
             fertility_pm: BTreeMap::from([("pasture".into(), 8000)]),

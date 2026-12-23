@@ -454,6 +454,62 @@ fn estate_release_debits_the_comfort_set_aside_for_personal_fuel_only() {
     assert_eq!(dead.consumption.comfort_milli, 100);
 }
 
+#[test]
+fn estate_payment_debits_the_comfort_set_aside_for_personal_fuel() {
+    let rules = crate::fixtures::rules();
+    let wood = crate::fixtures::good(&rules, "hardwood");
+    let heat = |units: u64| {
+        let heat = rules.goods[wood].category_supplied("fuel", u128::from(units));
+        u64::try_from(heat).unwrap()
+    };
+    for (owed, left) in [(10, 0), (4, 6)] {
+        let mut place = crate::fixtures::place(&rules, 2);
+        place.pops[0].id = 42;
+        place.pops[1].id = 99;
+        place.pops[1].kind = "labourer".into();
+        place.pops[0].stock[wood] = 10;
+        place.pops[0].consumption.hearth_milli = 0;
+        place.pops[0].consumption.comfort_milli = heat(10);
+        let mut book = ContractBook::default();
+        book.capture_estate(&place, 0).unwrap();
+        let resource = Resource::Good(u32::try_from(wood).unwrap());
+        book.insert(Contract {
+            kind: "loan".into(),
+            parties: [42, 99],
+            start: 0,
+            number: 0,
+            schedule: Schedule::new(date(768, 1, 1), Period::Monthly, Some(12)).unwrap(),
+            directions: vec![Direction {
+                given_value: 0,
+                payer: 0,
+                initial: OrderedBundle::default(),
+                term: OrderedBundle::default(),
+                final_payment: std::collections::BTreeMap::from([(resource, owed)]).into(),
+                principal: OrderedBundle::default(),
+                rate_pm: 0,
+                term_due_once: false,
+            }],
+        })
+        .unwrap();
+        place.pops[0].workers = 0;
+        place.pops[0].dependents = 0;
+        let mut state = crate::fixtures::world(vec![place]);
+        crate::validate_fuel_state(&rules, &state).unwrap();
+
+        settle_held_contracts(&rules, &mut state, &mut book, 0).unwrap();
+        let dead = &state.places[0].pops[0];
+        assert_eq!(dead.stock[wood], left);
+        assert_eq!(dead.consumption.comfort_milli, heat(left));
+        crate::validate_fuel_state(&rules, &state).unwrap();
+
+        release_settled_estates(&rules, &mut state, &mut book).unwrap();
+        let dead = &state.places[0].pops[0];
+        assert_eq!(dead.stock[wood], 0);
+        assert_eq!(dead.consumption.comfort_milli, 0);
+        crate::validate_fuel_state(&rules, &state).unwrap();
+    }
+}
+
 /// A dead pop with four held oats of its own and three in a storehouse account, which releases cleanly.
 fn releasable_estate(rules: &crate::Rules) -> (crate::EconomyState, ContractBook, usize) {
     let oats = crate::fixtures::good(rules, "oats");

@@ -103,6 +103,7 @@ fn pop_ids_follow_creation_order_and_survive_state_round_trip() {
         id: "fort".into(),
         kind: "ringfort".into(),
         size: 1,
+        latitude_e4: 530_000,
         land: LandCounts::default(),
     }];
     let (state, _) = starting_state(&rules, &data, &locations, 10).unwrap();
@@ -138,6 +139,7 @@ fn saved_pop_retains_noninfectious_condition_memberships() {
         id: "fort".into(),
         kind: "ringfort".into(),
         size: 1,
+        latitude_e4: 530_000,
         land: LandCounts::default(),
     }];
     let (mut state, _) = starting_state(&rules, &data, &locations, 10).unwrap();
@@ -252,6 +254,7 @@ fn newborns_enter_cells_and_conditions_while_stillbirths_only_count() {
         id: "fort".into(),
         kind: "ringfort".into(),
         size: 1,
+        latitude_e4: 530_000,
         land: LandCounts::default(),
     }];
     let (mut state, _) = starting_state(&rules, &data, &locations, 10).unwrap();
@@ -361,6 +364,7 @@ fn mixed_peasant_cultures_are_split_by_authored_per_mille_shares() {
             id: "fort".to_owned(),
             kind: "ringfort".to_owned(),
             size: 1,
+            latitude_e4: 530_000,
             land: LandCounts::default(),
         }],
         10,

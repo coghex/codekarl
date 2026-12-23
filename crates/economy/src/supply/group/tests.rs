@@ -216,6 +216,7 @@ fn the_owned_curing_group_survives_the_deferred_opening_and_first_noon() {
         id: "fort".into(),
         kind: "ringfort".into(),
         size: 1,
+        latitude_e4: 530_000,
         land: crate::noble_tests::pasture(100, 1000),
     }];
     let date = Date {

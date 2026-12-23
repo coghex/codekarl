@@ -3,11 +3,16 @@
 //! A place has two needs, food and fuel, and a yearly order for every good its people want. A level
 //! is given a method by the first rule that gives one: an unmet need, then the empty orders, then
 //! one more year of both, then the first food method with room (economy design §3.4).
+//!
+//! The food need has two halves, calories and the six nutrients of the meal. A food level goes to the
+//! method whose level adds most to them for each worker, with fresh food counted only as far as the
+//! place's people eat it in the month it arrives (CK-660).
 
 use std::cmp::Ordering;
 
 use super::{
-    BuildingType, DataError, FOOD_NEED, FUEL_NEED, PopState, Rules, bigint::product, missing_data,
+    BuildingType, DataError, FOOD_NEED, FUEL_NEED, Good, Method, PopState, RecipeInput, Rules,
+    bigint::product, diet_classes, food_energy, missing_data, production_season, spoilage,
 };
 
 /// The yearly count of days the opening's needs and orders are worked for.
@@ -16,10 +21,21 @@ const YEAR_DAYS: u128 = 365;
 const FOOD: usize = 0;
 const FUEL: usize = 1;
 
+/// The nutrients the meal tracks, in its order: vitamin C, vitamin A, iron, iodine, vitamin D and calcium.
+const NUTRIENTS: usize = 6;
+const VITAMIN_D: usize = 4;
+
+/// The days of each month of the opening's 365-day year.
+const MONTH_DAYS: [u16; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
+/// A food that keeps fewer days than this is fresh.
+const KEEPS_DAYS: u16 = 30;
+
 /// One level's yearly output as the start works it out, by good index, in whole units.
 pub(super) type LevelOutput = Vec<(usize, u128)>;
 
 /// A method that has room for the next level, with what that level would make.
+#[derive(Clone)]
 pub(super) struct Candidate {
     /// Index of the method in its building.
     pub(super) index: usize,
@@ -33,9 +49,319 @@ pub(super) struct Candidate {
     pub(super) accompanies: Vec<usize>,
 }
 
+/// Food provided so far, before the rooms and the stores cut it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Food {
+    /// Calories and nutrients of what the herds give, and the sun's vitamin D: counted whole.
+    kcal: u128,
+    nutrients: [u128; NUTRIENTS],
+    /// The units of each fresh good arriving in each month, in the order of `Nourishment::fresh`.
+    fresh: Vec<[u128; 12]>,
+    /// The units of every other good that a level makes, by good index.
+    kept: Vec<u128>,
+}
+
+/// The calories and nutrients that count towards the food need.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Counted {
+    kcal: u128,
+    nutrients: [u128; NUTRIENTS],
+}
+
+/// A building's part of the place's nutrients: what was counted when its division began, and its
+/// opening units out of those of the food buildings not yet divided.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Part {
+    base: [u128; NUTRIENTS],
+    units: u128,
+    units_left: u128,
+}
+
+/// The fresh goods, by good index, each with the index of its one room, and the diet entry of each room.
+type FreshGoods = (Vec<(usize, usize)>, Vec<String>);
+
+/// The food need as the division of the food work counts it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Nourishment {
+    /// The fresh goods, by good index, each with the index of its one room.
+    fresh: Vec<(usize, usize)>,
+    /// What the place's people eat of each room's diet entry in each month, in kcal.
+    rooms: Vec<[u128; 12]>,
+    /// The goods whose order a raise leaves alone: every fresh one but the meat and milk of the herds.
+    unraised: Vec<usize>,
+    /// One year's need of each nutrient, and the need being worked to.
+    need: [u128; NUTRIENTS],
+    target: [u128; NUTRIENTS],
+    /// What the place's people store of each good, by good index, and the years being worked to: a store for each.
+    stores: Vec<u128>,
+    years: u128,
+    /// The vitamin D one year of sun gives.
+    sun: u128,
+    food: Food,
+    part: Part,
+}
+
+fn nutrients_of(good: &Good) -> [u64; NUTRIENTS] {
+    [
+        good.vitamin_c_mg,
+        good.vitamin_a_ug,
+        good.iron_mg,
+        good.iodine_ug,
+        good.vitamin_d_ug,
+        good.calcium_mg,
+    ]
+}
+
+/// A gain in millionths of one year's need, rounded towards minus infinity.
+fn share(before: u128, after: u128, cap: u128, need: u128) -> i128 {
+    if need == 0 {
+        return 0;
+    }
+    let capped = |amount: u128| i128::try_from(amount.min(cap)).unwrap_or(i128::MAX);
+    (capped(after) - capped(before))
+        .saturating_mul(1_000_000)
+        .div_euclid(i128::try_from(need).unwrap_or(i128::MAX))
+}
+
+impl Nourishment {
+    /// The nutrition need, the rooms for fresh food and the sun's vitamin D of `pops` at a latitude.
+    fn new(rules: &Rules, pops: &[PopState], latitude_e4: i32) -> Result<Self, DataError> {
+        let overflow = || missing_data("projection".to_owned(), "nutrition need overflow");
+        let (fresh, entries) = Self::fresh_goods(rules)?;
+        let mut rooms = vec![[0_u128; 12]; entries.len()];
+        let mut everyone = 0_u128;
+        for pop in pops {
+            let people = u128::from(pop.workers) + u128::from(pop.dependents);
+            everyone += people;
+            let profile = rules.diet_profiles.get(&pop.kind).ok_or_else(|| {
+                missing_data(format!("diet_profiles.{}", pop.kind), "profile is missing")
+            })?;
+            for (room, entry) in rooms.iter_mut().zip(&entries) {
+                let weight = u128::from(profile.get(entry).copied().unwrap_or(0));
+                for (kcal, days) in room.iter_mut().zip(MONTH_DAYS) {
+                    let eaten = people
+                        .checked_mul(2400 * u128::from(days) * weight)
+                        .ok_or_else(overflow)?
+                        / 1000;
+                    *kcal = kcal.checked_add(eaten).ok_or_else(overflow)?;
+                }
+            }
+        }
+        let mut need = [0; NUTRIENTS];
+        for (need, reference) in need.iter_mut().zip(rules.food_energy.nutrient_reference) {
+            *need = everyone
+                .checked_mul(u128::from(reference) * YEAR_DAYS)
+                .ok_or_else(overflow)?;
+        }
+        let mut sun = 0_u128;
+        for (month, days) in (1_u8..).zip(MONTH_DAYS) {
+            let part = food_energy::sun_millionths(&rules.food_energy, latitude_e4, month)
+                .and_then(|part| u128::try_from(part).ok())
+                .ok_or_else(|| missing_data("latitude_e4".to_owned(), "no sun at this latitude"))?;
+            sun += everyone
+                .checked_mul(
+                    u128::from(rules.food_energy.nutrient_reference[VITAMIN_D]) * u128::from(days),
+                )
+                .and_then(|daily| daily.checked_mul(part))
+                .ok_or_else(overflow)?
+                / 1_000_000;
+        }
+        let unraised = fresh
+            .iter()
+            .map(|(good, _)| *good)
+            .filter(|good| !from_herds(rules, &rules.goods[*good].id))
+            .collect();
+        let mut nutrients = [0; NUTRIENTS];
+        nutrients[VITAMIN_D] = sun;
+        let stores = rules
+            .goods
+            .iter()
+            .map(|good| {
+                everyone
+                    .checked_mul(u128::from(good.pop_limit_milli))
+                    .map(|milli| milli / 1000)
+                    .ok_or_else(overflow)
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            food: Food {
+                kcal: 0,
+                nutrients,
+                fresh: vec![[0; 12]; fresh.len()],
+                kept: vec![0; rules.goods.len()],
+            },
+            fresh,
+            rooms,
+            unraised,
+            need,
+            target: need,
+            stores,
+            years: 1,
+            sun,
+            part: Part {
+                base: [0; NUTRIENTS],
+                units: 1,
+                units_left: 1,
+            },
+        })
+    }
+
+    /// The fresh goods with their rooms, and the diet entry of each room. A good's room is the entry
+    /// that names it, else the first class entry by id that holds it.
+    fn fresh_goods(rules: &Rules) -> Result<FreshGoods, DataError> {
+        let mut entry_of = vec![None::<(bool, String)>; rules.goods.len()];
+        for (kind, profile) in &rules.diet_profiles {
+            let invalid = || missing_data(format!("diet_profiles.{kind}"), "invalid entry");
+            let order = diet_classes::profile_order(rules, profile).ok_or_else(invalid)?;
+            let weights = diet_classes::profile_weights(rules, profile).ok_or_else(invalid)?;
+            for (entry, weight) in order.into_iter().zip(weights) {
+                for good in weight.members {
+                    let found = (entry.class, entry.id.clone());
+                    if entry_of[good].as_ref().is_none_or(|held| found < *held) {
+                        entry_of[good] = Some(found);
+                    }
+                }
+            }
+        }
+        let mut fresh = Vec::new();
+        let mut entries = Vec::<String>::new();
+        for (index, (good, entry)) in rules.goods.iter().zip(entry_of).enumerate() {
+            let Some((_, entry)) = entry else { continue };
+            let keeps = spoilage::keep_days(good.spoil_ppm).ok_or_else(|| {
+                missing_data(format!("goods.{}.spoil_ppm", good.id), "invalid rate")
+            })?;
+            if good.kcal == 0 || keeps.is_none_or(|days| days >= KEEPS_DAYS) {
+                continue;
+            }
+            let room = entries.iter().position(|held| *held == entry);
+            fresh.push((index, room.unwrap_or(entries.len())));
+            if room.is_none() {
+                entries.push(entry);
+            }
+        }
+        Ok((fresh, entries))
+    }
+
+    /// Add `output` to `food`, or take it away. What `method` makes is kept by good, its fresh goods by the
+    /// month they arrive; without a method everything is counted whole, as a herd's output is.
+    fn change(
+        &self,
+        rules: &Rules,
+        food: &mut Food,
+        method: Option<&Method>,
+        output: &LevelOutput,
+        add: bool,
+    ) {
+        let apply = |total: &mut u128, amount: u128| {
+            *total = if add {
+                total.saturating_add(amount)
+            } else {
+                total.saturating_sub(amount)
+            };
+        };
+        for (good_index, units) in output {
+            let good = &rules.goods[*good_index];
+            let Some(method) = method else {
+                apply(&mut food.kcal, units.saturating_mul(u128::from(good.kcal)));
+                for (total, each) in food.nutrients.iter_mut().zip(nutrients_of(good)) {
+                    apply(total, units.saturating_mul(u128::from(each)));
+                }
+                continue;
+            };
+            let fresh = self.fresh.iter().position(|(good, _)| good == good_index);
+            if let Some(fresh) = fresh {
+                let season = rules.seasons.get(production_season(method, &good.id));
+                for (month, total) in food.fresh[fresh].iter_mut().enumerate() {
+                    let (part, whole) = match season {
+                        Some(shares) => (u128::from(shares[month]), 1000),
+                        None => (u128::from(MONTH_DAYS[month]), YEAR_DAYS),
+                    };
+                    apply(total, units.saturating_mul(part) / whole);
+                }
+            } else {
+                apply(&mut food.kept[*good_index], *units);
+            }
+        }
+    }
+
+    /// What of `food` counts: the whole of what the herds give, each month's fresh food up to its room,
+    /// with its nutrients in the same proportion, and every other food up to the people's stores of it.
+    fn count(&self, rules: &Rules, food: &Food) -> Counted {
+        let mut counted = Counted {
+            kcal: food.kcal,
+            nutrients: food.nutrients,
+        };
+        for ((good, units), store) in rules.goods.iter().zip(&food.kept).zip(&self.stores) {
+            let units = (*units).min(store.saturating_mul(self.years));
+            counted.kcal = counted
+                .kcal
+                .saturating_add(units.saturating_mul(u128::from(good.kcal)));
+            for (total, each) in counted.nutrients.iter_mut().zip(nutrients_of(good)) {
+                *total = total.saturating_add(units.saturating_mul(u128::from(each)));
+            }
+        }
+        for (room, months) in self.rooms.iter().enumerate() {
+            for (month, room_kcal) in months.iter().enumerate() {
+                let mut kcal = 0_u128;
+                let mut nutrients = [0_u128; NUTRIENTS];
+                for ((good, _), arriving) in self
+                    .fresh
+                    .iter()
+                    .zip(&food.fresh)
+                    .filter(|((_, held), _)| *held == room)
+                {
+                    let good = &rules.goods[*good];
+                    let units = arriving[month];
+                    kcal = kcal.saturating_add(units.saturating_mul(u128::from(good.kcal)));
+                    for (total, each) in nutrients.iter_mut().zip(nutrients_of(good)) {
+                        *total = total.saturating_add(units.saturating_mul(u128::from(each)));
+                    }
+                }
+                let eaten = kcal.min(*room_kcal);
+                counted.kcal = counted.kcal.saturating_add(eaten);
+                for (total, amount) in counted.nutrients.iter_mut().zip(nutrients) {
+                    let amount = if eaten < kcal {
+                        amount.saturating_mul(eaten) / kcal
+                    } else {
+                        amount
+                    };
+                    *total = total.saturating_add(amount);
+                }
+            }
+        }
+        counted
+    }
+
+    /// How much of a nutrient the building being divided counts.
+    fn part(&self, nutrient: usize) -> u128 {
+        let base = self.part.base[nutrient];
+        let lacking = self.target[nutrient].saturating_sub(base);
+        base + lacking.saturating_mul(self.part.units) / self.part.units_left.max(1)
+    }
+}
+
+/// Whether a herd gives the good: butchering or milking an animal makes it.
+fn from_herds(rules: &Rules, good: &str) -> bool {
+    rules
+        .buildings
+        .iter()
+        .flat_map(|building| &building.methods)
+        .flat_map(|method| &method.recipes)
+        .any(|recipe| {
+            matches!(recipe.input, RecipeInput::Butcher(_) | RecipeInput::Milk(_))
+                && recipe.outputs_milli.contains_key(good)
+        })
+}
+
+/// The job places of one level of `method`.
+fn job_places(method: &Method) -> u64 {
+    method.jobs.iter().map(|job| u64::from(job.places)).sum()
+}
+
 /// A place's needs and orders, what its levels provide so far, and the amounts being worked to.
 ///
 /// The counts carry from building to building: they belong to the place.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct StartDemand {
     /// One year's need: food in kcal, fuel in thousandths of a fuel unit.
     need: [u128; 2],
@@ -47,12 +373,16 @@ pub(super) struct StartDemand {
     /// What the levels placed so far provide.
     provided_need: [u128; 2],
     provided_goods: Vec<u128>,
+    /// The food need by what each level adds to it. Without it food is counted whole and the levels
+    /// are shared evenly, as the first placing that fixes the herds and shearers does.
+    nourishment: Option<Nourishment>,
 }
 
 /// The targets of a place before a raise, kept so a raise that ends in a cut can be undone.
 pub(super) struct Targets {
     need: [u128; 2],
     order: Vec<u128>,
+    nutrients: Option<[u128; NUTRIENTS]>,
 }
 
 fn need_index(serves: &str) -> Option<usize> {
@@ -64,16 +394,19 @@ fn need_index(serves: &str) -> Option<usize> {
 }
 
 impl StartDemand {
-    /// The needs and orders of `pops`, the people the start counts when it places levels.
+    /// The needs and orders of `pops` in mid Ireland, with no fuel climate.
+    #[cfg(test)]
     pub(super) fn new(rules: &Rules, pops: &[PopState]) -> Result<Self, DataError> {
-        Self::with_fuel_climate(rules, pops, 365, 0)
+        Self::with_fuel_climate(rules, pops, 365, 0, 530_000)
     }
 
+    /// The needs and orders of `pops`, the people the start counts when it places levels.
     pub(super) fn with_fuel_climate(
         rules: &Rules,
         pops: &[PopState],
         days: u64,
         degree_hours: u64,
+        latitude_e4: i32,
     ) -> Result<Self, DataError> {
         let mut need = [0_u128; 2];
         let mut order = vec![0_u128; rules.goods.len()];
@@ -110,13 +443,47 @@ impl StartDemand {
             order,
             provided_need: [0; 2],
             provided_goods: vec![0; rules.goods.len()],
+            nourishment: Some(Nourishment::new(rules, pops, latitude_e4)?),
         })
+    }
+
+    /// The same demand under the rule the herds and shearers are fixed by: food counted whole, and every need's
+    /// levels shared evenly among its methods.
+    pub(super) fn shared_evenly(&self, rules: &Rules) -> Self {
+        let mut even = self.clone();
+        even.nourishment = None;
+        even.provided_need[FOOD] = self
+            .provided_goods
+            .iter()
+            .zip(&rules.goods)
+            .map(|(units, good)| units.saturating_mul(u128::from(good.kcal)))
+            .fold(0, u128::saturating_add);
+        even
+    }
+
+    /// Begin the division of a building with `units` opening units, of the `units_left` that it and
+    /// the food buildings after it have: the nutrients it counts are its part of what is lacking now.
+    pub(super) fn begin_building(&mut self, rules: &Rules, units: u32, units_left: u64) {
+        if let Some(nourishment) = &mut self.nourishment {
+            let mut base = nourishment.count(rules, &nourishment.food).nutrients;
+            for (base, target) in base.iter_mut().zip(nourishment.target) {
+                *base = (*base).min(target);
+            }
+            nourishment.part = Part {
+                base,
+                units: units.into(),
+                units_left: units_left.into(),
+            };
+        }
     }
 
     #[cfg(test)]
     pub(super) fn fixture(rules: &Rules, food: u128, fuel: u128) -> Self {
         let need = [food, fuel];
         let order = vec![0; rules.goods.len()];
+        // The need is given without people, so nothing limits what they store.
+        let mut nourishment = Nourishment::new(rules, &[], 530_000).unwrap();
+        nourishment.stores.fill(u128::MAX);
         Self {
             need,
             target_need: need,
@@ -124,6 +491,7 @@ impl StartDemand {
             order,
             provided_need: [0; 2],
             provided_goods: vec![0; rules.goods.len()],
+            nourishment: Some(nourishment),
         }
     }
 
@@ -221,6 +589,94 @@ impl StartDemand {
             .fold(0_u128, u128::saturating_add)
     }
 
+    /// The score of a candidate: what the place would count of the food need after the level less what
+    /// it counts now, in millionths of a year's need, the six nutrients together weighing as much as
+    /// the calories. The trial is worked on a copy.
+    fn score(&self, rules: &Rules, building: &BuildingType, candidate: &Candidate) -> i128 {
+        let Some(nourishment) = &self.nourishment else {
+            return 0;
+        };
+        let method = Some(&building.methods[candidate.index]);
+        let mut trial = nourishment.food.clone();
+        nourishment.change(rules, &mut trial, method, &candidate.removed, false);
+        nourishment.change(rules, &mut trial, method, &candidate.output, true);
+        self.gain(rules, nourishment, &trial)
+    }
+
+    /// What the place would count of the food need with `after` provided less what it counts now, as `score` weighs it.
+    fn gain(&self, rules: &Rules, nourishment: &Nourishment, after: &Food) -> i128 {
+        let before = nourishment.count(rules, &nourishment.food);
+        let after = nourishment.count(rules, after);
+        let nutrients = (0..NUTRIENTS)
+            .map(|nutrient| {
+                share(
+                    before.nutrients[nutrient],
+                    after.nutrients[nutrient],
+                    nourishment.part(nutrient),
+                    nourishment.need[nutrient],
+                )
+            })
+            .sum::<i128>();
+        share(
+            before.kcal,
+            after.kcal,
+            self.target_need[FOOD],
+            self.need[FOOD],
+        ) + nutrients.div_euclid(6)
+    }
+
+    /// The gain of all that `after`, a copy with more levels placed, provides more than this.
+    pub(super) fn gain_to(&self, rules: &Rules, after: &Self) -> i128 {
+        match (&self.nourishment, &after.nourishment) {
+            (Some(now), Some(then)) => self.gain(rules, now, &then.food),
+            _ => 0,
+        }
+    }
+
+    /// The candidate that adds most to the food need for each worker, among those `allowed` lets through
+    /// that add to it, while the calories are not met. On a tie the method holding fewer units goes first,
+    /// then the earlier one.
+    pub(super) fn best_food(
+        &self,
+        rules: &Rules,
+        building: &BuildingType,
+        candidates: &[Candidate],
+        units: &[u32],
+        allowed: impl Fn(&Candidate) -> bool,
+    ) -> Option<usize> {
+        if self.nourishment.is_none() || self.provided_need[FOOD] >= self.target_need[FOOD] {
+            return None;
+        }
+        let mut best: Option<(u128, u128, u32, usize)> = None;
+        for (position, candidate) in candidates.iter().enumerate() {
+            if need_index(&building.methods[candidate.index].serves) != Some(FOOD)
+                || !allowed(candidate)
+            {
+                continue;
+            }
+            let score = match u128::try_from(self.score(rules, building, candidate)) {
+                Ok(score) if score > 0 => score,
+                _ => continue,
+            };
+            let workers = std::iter::once(&candidate.index)
+                .chain(&candidate.accompanies)
+                .map(|method| u128::from(job_places(&building.methods[*method])))
+                .sum::<u128>()
+                .max(1);
+            let held = units[candidate.index];
+            let better = best.is_none_or(|(most, most_workers, least, _)| {
+                product(&[score, most_workers])
+                    .cmp(&product(&[most, workers]))
+                    .then(least.cmp(&held))
+                    == Ordering::Greater
+            });
+            if better {
+                best = Some((score, workers, held, position));
+            }
+        }
+        best.map(|(_, _, _, position)| position)
+    }
+
     /// Steps one and two: the candidate for the next level by an unmet need, else by the empty
     /// orders. `levels` is the building's count of levels on each of its methods so far.
     pub(super) fn choose(
@@ -231,6 +687,14 @@ impl StartDemand {
         levels: &[u32],
     ) -> Option<usize> {
         for need in self.unmet_needs() {
+            if need == FOOD && self.nourishment.is_some() {
+                if let Some(position) =
+                    self.best_food(rules, building, candidates, levels, |_| true)
+                {
+                    return Some(position);
+                }
+                continue;
+            }
             let chosen = candidates
                 .iter()
                 .enumerate()
@@ -273,48 +737,105 @@ impl StartDemand {
 
     /// Count the whole of a placed level's output as provided.
     pub(super) fn provide(&mut self, rules: &Rules, output: &LevelOutput) {
-        for need in [FOOD, FUEL] {
-            self.provided_need[need] =
-                self.provided_need[need].saturating_add(Self::contribution(rules, need, output));
-        }
-        for (good_index, units) in output {
-            self.provided_goods[*good_index] =
-                self.provided_goods[*good_index].saturating_add(*units);
-        }
+        self.change(rules, None, output, true);
     }
 
+    /// Take away the whole of what a placed level displaces.
     pub(super) fn withdraw(&mut self, rules: &Rules, output: &LevelOutput) {
+        self.change(rules, None, output, false);
+    }
+
+    /// Count a placed level of `method`, less what it displaces, its fresh goods in the months they arrive.
+    pub(super) fn provide_by_month(
+        &mut self,
+        rules: &Rules,
+        method: &Method,
+        output: &LevelOutput,
+        removed: &LevelOutput,
+    ) {
+        self.change(rules, Some(method), removed, false);
+        self.change(rules, Some(method), output, true);
+    }
+
+    fn change(&mut self, rules: &Rules, method: Option<&Method>, output: &LevelOutput, add: bool) {
+        let apply = |total: &mut u128, amount: u128| {
+            *total = if add {
+                total.saturating_add(amount)
+            } else {
+                total.saturating_sub(amount)
+            };
+        };
         for need in [FOOD, FUEL] {
-            self.provided_need[need] =
-                self.provided_need[need].saturating_sub(Self::contribution(rules, need, output));
+            apply(
+                &mut self.provided_need[need],
+                Self::contribution(rules, need, output),
+            );
         }
         for (good_index, units) in output {
-            self.provided_goods[*good_index] =
-                self.provided_goods[*good_index].saturating_sub(*units);
+            apply(&mut self.provided_goods[*good_index], *units);
+        }
+        if let Some(nourishment) = &mut self.nourishment {
+            let mut food = nourishment.food.clone();
+            nourishment.change(rules, &mut food, method, output, add);
+            nourishment.food = food;
+            self.provided_need[FOOD] = nourishment.count(rules, &nourishment.food).kcal;
         }
     }
 
     /// Raise the needs and orders being worked to by one more year; the targets before are returned.
-    pub(super) fn raise(&mut self) -> Targets {
+    ///
+    /// The rooms are not raised, nor the orders of fresh food other than a herd's: nobody eats a second
+    /// year's fish, and it does not keep. The sun gives its vitamin D once for each year, and the people
+    /// store the food that keeps once for each.
+    pub(super) fn raise(&mut self, rules: &Rules) -> Targets {
         let before = Targets {
             need: self.target_need,
             order: self.target_order.clone(),
+            nutrients: self
+                .nourishment
+                .as_ref()
+                .map(|nourishment| nourishment.target),
         };
         for need in [FOOD, FUEL] {
             self.target_need[need] = self.target_need[need].saturating_add(self.need[need]);
         }
-        for (target, year) in self.target_order.iter_mut().zip(&self.order) {
-            *target = target.saturating_add(*year);
+        for (good, (target, year)) in self.target_order.iter_mut().zip(&self.order).enumerate() {
+            let kept_down = self
+                .nourishment
+                .as_ref()
+                .is_some_and(|nourishment| nourishment.unraised.contains(&good));
+            if !kept_down {
+                *target = target.saturating_add(*year);
+            }
+        }
+        if let Some(nourishment) = &mut self.nourishment {
+            for (target, year) in nourishment.target.iter_mut().zip(nourishment.need) {
+                *target = target.saturating_add(year);
+            }
+            let counted = &mut nourishment.food.nutrients[VITAMIN_D];
+            *counted = counted.saturating_add(nourishment.sun);
+            nourishment.years += 1;
+            self.provided_need[FOOD] = nourishment.count(rules, &nourishment.food).kcal;
         }
         before
     }
 
     /// Undo a raise that ended in a cut.
-    pub(super) fn undo(&mut self, before: Targets) {
+    pub(super) fn undo(&mut self, rules: &Rules, before: Targets) {
         self.target_need = before.need;
         self.target_order = before.order;
+        if let (Some(nourishment), Some(nutrients)) = (&mut self.nourishment, before.nutrients) {
+            nourishment.target = nutrients;
+            let counted = &mut nourishment.food.nutrients[VITAMIN_D];
+            *counted = counted.saturating_sub(nourishment.sun);
+            nourishment.years -= 1;
+            self.provided_need[FOOD] = nourishment.count(rules, &nourishment.food).kcal;
+        }
     }
 }
+
+#[cfg(test)]
+mod need_tests;
 
 #[cfg(test)]
 mod tests {
@@ -328,6 +849,7 @@ mod tests {
             target_order: Vec::new(),
             provided_need: provided,
             provided_goods: Vec::new(),
+            nourishment: None,
         }
     }
 

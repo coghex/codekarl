@@ -635,6 +635,7 @@ fn roomless_herds_die_without_automatic_products_or_slaughter() {
             id: "fort".to_owned(),
             kind: "ringfort".to_owned(),
             size: 1,
+            latitude_e4: 530_000,
             land: LandCounts {
                 land_cells: BTreeMap::from([("pasture".to_owned(), 2)]),
                 fertility_pm: BTreeMap::from([("pasture".to_owned(), 2000)]),

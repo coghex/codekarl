@@ -54,6 +54,7 @@ fn levels_witness_state(rules: &Rules) -> EconomyState {
             id: "fort".to_owned(),
             kind: "ringfort".to_owned(),
             size: 1,
+            latitude_e4: 530_000,
             land: LandCounts {
                 land_cells: BTreeMap::from([cells("pasture"), cells("forest"), cells("bog")]),
                 fertility_pm: BTreeMap::from([
@@ -310,6 +311,7 @@ fn the_witness_start_has_valid_mixed_levels_and_partial_staffing() {
 }
 
 #[test]
+#[ignore = "year-scale: steps two years of a fixture; it runs only in the methods.year group, and only when the owner asks for it"]
 fn two_years_of_the_real_start_follow_seeded_opening() {
     let trace = levels_two_year_trace();
     assert_eq!(

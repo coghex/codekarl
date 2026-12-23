@@ -61,6 +61,7 @@ fn fixture() -> (
             id: id.into(),
             kind: "ringfort".into(),
             size: u8::try_from(i + 1).unwrap(),
+            latitude_e4: 530_000,
             land: land.clone(),
         })
         .collect();

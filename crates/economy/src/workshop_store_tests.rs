@@ -5,12 +5,12 @@ use std::collections::BTreeMap;
 use ck_sim::Canonical;
 
 use crate::{
-    DataError, Date, EconomyState, Employment, PlaceState, Rules, building_good_cap,
-    building_target_cap, contracts, craft_workshop, daily_capacity, daily_production, daily_recipe,
-    daily_stage, fixtures, forget_recorded_owner, place_deaths, population, receipt_capacity_ml,
-    receive_building, record_workshop_owners, resolve_owner_shares, swap_tests::add_building,
-    switching::Fraction, tests::prepare_test_people, validate_level_records, volume_used,
-    workshop_earnings,
+    DataError, Date, EconomyState, Employment, ForgottenOwner, PlaceState, Rules,
+    building_good_cap, building_target_cap, contracts, craft_workshop, daily_capacity,
+    daily_production, daily_recipe, daily_stage, fixtures, place_deaths, population,
+    receipt_capacity_ml, receive_building, record_workshop_owners, resolve_owner_shares,
+    swap_tests::add_building, switching::Fraction, tests::prepare_test_people,
+    validate_level_records, volume_used, workshop_earnings,
 };
 
 /// A workshop of `kind` with a full crew from the first pop.
@@ -443,7 +443,9 @@ fn an_empty_wright_keeps_its_last_owner() {
     let mut place = state.places.remove(0);
     place.pops[1].dependents = 10;
     assert_eq!(owners(&place), [1000, 0, 0]);
-    forget_recorded_owner(&mut place.buildings[0], 0);
+    place.pops[0].workers = 0;
+    place.pops[0].dependents = 0;
+    ForgottenOwner::clear(&mut place, 0);
     assert_eq!(owners(&place), [0, 0, 0]);
     a_pop_that_dies_out_leaves_the_record_at_once();
 }

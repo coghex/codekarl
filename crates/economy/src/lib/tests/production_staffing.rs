@@ -27,6 +27,7 @@ fn daily_production_keeps_fractional_seasonal_output_and_defers_storehouse_fee()
             id: "fort".to_owned(),
             kind: "ringfort".to_owned(),
             size: 1,
+            latitude_e4: 530_000,
             land: LandCounts {
                 land_cells: BTreeMap::from([("pasture".to_owned(), 4)]),
                 fertility_pm: BTreeMap::from([("pasture".to_owned(), 4000)]),
@@ -521,6 +522,7 @@ fn daily_farm_output_scales_by_fertility_without_changing_the_reference_carry() 
                 id: "farm".to_owned(),
                 kind: "ringfort".to_owned(),
                 size: 1,
+                latitude_e4: 530_000,
                 land: LandCounts {
                     land_cells: BTreeMap::from([("pasture".to_owned(), 2)]),
                     fertility_pm: BTreeMap::from([("pasture".to_owned(), 2_000)]),
@@ -796,6 +798,10 @@ fn split_methods_retain_their_pooled_work_risks() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The split's staffing and its opening are witnessed on one nunnery."
+)]
 fn nunnery_split_keeps_linen_on_nuns_and_offers_no_water_method() {
     let rules = shipped_rules();
     let nunnery = rules.buildings.iter().find(|b| b.id == "nunnery").unwrap();
@@ -875,21 +881,23 @@ fn nunnery_split_keeps_linen_on_nuns_and_offers_no_water_method() {
     let mut opening_land = land.clone();
     let mut budget = land_claims::LandBudget::new(&opening_land);
     let mut demand = StartDemand::fixture(&rules, 1_000_000, 0);
-    let assignment = assign_building_levels_with_budget(
-        &rules,
-        nunnery,
-        3,
-        &mut opening_land,
-        &mut 5,
-        &mut demand,
-        550,
-        Some(&mut budget),
-        None,
-        (768, 10),
-        None,
-        None,
-    )
-    .unwrap();
+    let site = Site {
+        rules: &rules,
+        building: nunnery,
+        quality_pm: 550,
+        culture: None,
+        calendar: (768, 10),
+    };
+    let mut ground = Ground {
+        land: &mut opening_land,
+        sea: 5,
+        budget: Some(&mut budget),
+    };
+    let mut placing = Placing::new(&site, 3, &mut ground, None).unwrap();
+    placing
+        .fill(&site, 3, &mut ground, &mut demand, None)
+        .unwrap();
+    let assignment = placing.finish(&site).unwrap();
     assert!(!assignment.level_records.is_empty());
     assert!(
         assignment

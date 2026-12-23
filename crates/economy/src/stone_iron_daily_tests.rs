@@ -24,6 +24,7 @@ fn opening_smithy() -> (Rules, PlaceState, usize) {
         id: "armagh".into(),
         kind: "monastery".into(),
         size: 4,
+        latitude_e4: 530_000,
         land,
     };
     let date = Date {
