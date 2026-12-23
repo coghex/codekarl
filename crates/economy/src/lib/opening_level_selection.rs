@@ -677,6 +677,11 @@ impl Placing {
         Ok(())
     }
 
+    /// The units a food building has left for the division of the food work.
+    pub(super) fn free_units(&self, opening: &Opening) -> u64 {
+        opening.food_units().saturating_sub(self.used_units.into())
+    }
+
     /// Give each unit left of `unit_capacity` a method, one level at a time (economy design §3.4).
     pub(super) fn fill(
         &mut self,
@@ -691,6 +696,10 @@ impl Placing {
             let (candidates, shares) =
                 self.candidates(site, unit_capacity, ground, excluded_species)?;
             let mut chosen = demand.choose(rules, building, &candidates, &shares);
+            // Its own part gives no level: the building goes on to the whole place (CK-669).
+            if chosen.is_none() && demand.go_to_whole() {
+                chosen = demand.choose(rules, building, &candidates, &shares);
+            }
             let mut raised = None;
             if chosen.is_none() {
                 raised = Some(demand.raise(rules));

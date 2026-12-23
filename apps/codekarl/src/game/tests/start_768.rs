@@ -3837,13 +3837,15 @@ fn ck467_accepted_seed_768_reference() {
         // CK-536 changes opening building forms and their seeded upkeep; the first day carries that economy forward.
         // CK-660 divides each opening building's food work by what the place's people need; the archive and the logs are unchanged.
         // CK-658 lets owners supply their own buildings before the market, which moves the economy after the first noon only.
+        // CK-669 has each building do its own part of the food and the orders first; the archive and the logs are unchanged.
+        // CK-667 seeds the owners of a demesne and of a monastery with their own building's food history; the archive and the logs are unchanged.
         let expected = if day == 0 {
             (
                 3_681_331,
                 0xc7ba_fc9b_5cf2_da1d,
                 2_109_934,
                 0x0545_8b69_31e6_73b1,
-                0x36ad_4e75_64f9_caab,
+                0x7b91_4632_3924_218a,
             )
         } else {
             (
@@ -3851,7 +3853,7 @@ fn ck467_accepted_seed_768_reference() {
                 0xc7ba_fc9b_5cf2_da1d,
                 2_110_198,
                 0xf4e6_df8b_30c0_abfa,
-                0x1589_e886_63f3_9b5d,
+                0x9426_dc8c_4a9a_9237,
             )
         };
         actuals.push((
