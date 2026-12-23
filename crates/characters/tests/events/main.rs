@@ -6,14 +6,16 @@
 use ck_characters::{
     Archive, ArchiveSink, Character, CharacterStore, Context, EventError, GeneticRecord, LifeLog,
     Lineage, LogSink, NewCharacter, PersonalityRecord, PopLocator, Populations, Sex, UNKNOWN,
-    World,
+    World, character_stream,
     events::{PopFacts, chance_ppb},
+    genetics::succeeds,
     personality::threshold,
 };
 
 use ck_economy::{
-    EventRules, PopGenetics, Rules,
-    events::{Registry, Trigger},
+    Epithet, EpithetScope, EpithetTrigger, EventRules, PopGenetics, Rules,
+    events::{Conditions, Registry, Trigger},
+    genetics::PPB,
 };
 
 use ck_sim::{Canonical, Date, GameTime};

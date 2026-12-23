@@ -406,6 +406,93 @@ fn ck617_full_fill_rolls_back_after_first_fresh_destination() {
 }
 
 #[test]
+fn newcomers_do_not_take_an_emptied_slot_whose_pop_has_a_contract() {
+    let rules = hiring_rules();
+    // The abbey, hiring first, takes the last labourer of the home place as a monk. The home place then hires peasants as
+    // labourers.
+    let mut abbey = place(&rules, 0);
+    abbey.id = "abbey".into();
+    let garden = add_building(&rules, &mut abbey, "monastery", 1);
+    let garden = &mut abbey.buildings[garden];
+    let monastery = rules
+        .buildings
+        .iter()
+        .find(|b| b.id == "monastery")
+        .unwrap();
+    garden.method_levels = monastery
+        .methods
+        .iter()
+        .map(|method| u32::from(method.id == "monastic_garden"))
+        .collect();
+    garden.wage_offers.insert("monks".into(), 100_000);
+    let mut home = adults(&rules, "home", 20, 0);
+    home.pops[0].id = 2;
+    let mut labourer = adults(&rules, "home", 1, 0).pops.remove(0);
+    labourer.id = 1;
+    labourer.kind = "labourer".into();
+    home.pops.insert(0, labourer);
+    let _ = field_building(&rules, &mut home);
+    let mut economy = EconomyState {
+        places: vec![abbey, home],
+        next_pop_serial: 100,
+        ..EconomyState::default()
+    };
+    for (id, credit) in [(1, 300), (2, 500)] {
+        economy
+            .contracts
+            .credit
+            .insert(id, contracts::Credit::new(credit).unwrap());
+    }
+    let named = BTreeMap::from([
+        ("abbey".into(), Vec::new()),
+        ("home".into(), vec![Population::default(); 2]),
+    ]);
+    let nearby = BTreeMap::from([(
+        "abbey".into(),
+        vec![NearbyPlace {
+            id: "home".into(),
+            distance_m: 1,
+        }],
+    )]);
+    let input = place_hiring::FillInputs {
+        named: &named,
+        nearby: &nearby,
+        degree_hours: &BTreeMap::new(),
+        placement: None,
+    };
+    let mut free = economy.clone();
+    place_hiring::fill_places(&rules, &mut free, &input).unwrap();
+    assert_eq!(free.places[0].pops[0].workers, 1);
+    assert_eq!(free.places[1].pops.len(), 2);
+    assert!(free.places[1].pops[0].workers > 0);
+
+    economy
+        .contracts
+        .insert(contracts::Contract {
+            kind: "loan".into(),
+            parties: [2, 1],
+            start: 0,
+            number: 0,
+            schedule: contracts::Schedule::new(at(1, 12), contracts::Period::Monthly, Some(2))
+                .unwrap(),
+            directions: Vec::new(),
+        })
+        .unwrap();
+    place_hiring::fill_places(&rules, &mut economy, &input).unwrap();
+    let monk = economy.places[0].pops[0].id;
+    let pops = &economy.places[1].pops;
+    assert_eq!((pops[0].id, pops[0].workers), (1, 0));
+    let newcomers = &pops[2];
+    assert_eq!(newcomers.kind, "labourer");
+    assert!(newcomers.workers > 0);
+    assert!(![1, 2, monk].contains(&newcomers.id));
+    let book = &economy.contracts;
+    assert_eq!(book.records[&1].parties, [2, monk]);
+    assert_eq!(book.credit[&monk].value(), 300);
+    assert_eq!(book.credit[&newcomers.id].value(), 500);
+}
+
+#[test]
 fn ck619_second_pair_salt_failure_rolls_back_entire_settlement() {
     let mut f = Fixture::with_salt(900);
     let job = f.job.job.clone();

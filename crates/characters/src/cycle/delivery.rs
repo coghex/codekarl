@@ -6,7 +6,7 @@ use super::{
 use crate::{
     ArchiveSink, Character, CharacterStore, Context, Error, NewCharacter, PopLocator, Populations,
     Sex, character_stream,
-    events::{EventError, FirstError, LogSink, World, keep},
+    events::{EventError, FirstError, LogSink, Occurrence, World, keep},
     genetics::{below, roll},
 };
 use ck_economy::{PopGenetics, genetics::PPB};
@@ -272,7 +272,14 @@ impl CharacterStore {
         first: &mut FirstError,
     ) {
         for occurrence in 0..children.len() {
-            self.emit_nth(world, &parents, "child_born", today, occurrence, first);
+            self.emit_nth(
+                world,
+                &parents,
+                "child_born",
+                today,
+                Occurrence::Nth(occurrence),
+                first,
+            );
         }
     }
 

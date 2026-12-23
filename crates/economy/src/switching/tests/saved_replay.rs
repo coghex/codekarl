@@ -47,8 +47,9 @@ fn quiet() -> (Rules, EconomyState, LandCounts) {
     (rules, state, land)
 }
 
-#[test]
-fn where_no_move_passes_two_years_are_day_for_day_the_build_without_switching() {
+/// Steps the quiet fixture for some days from the first of a month of 768 by both daily entry points, with and without land, and
+/// compares every day.
+fn compare_the_step_with_land_to_the_plain_one(month: u8, days: u32) {
     let (rules, state, land) = quiet();
     // Wood is tried, and no move passes.
     let tried = look_with_test_offers(
@@ -69,11 +70,11 @@ fn where_no_move_passes_two_years_are_day_for_day_the_build_without_switching() 
     let lands = BTreeMap::from([("fixture".to_owned(), land)]);
     let mut date = Date {
         year: YEAR,
-        month: 1,
+        month,
         day: 1,
         hour: 12,
     };
-    for _ in 0..=(2 * 365) {
+    for _ in 0..days {
         let (a, b) = (
             crate::run_daily_economy(&rules, &mut plain, date).unwrap(),
             crate::run_daily_economy_with_land(
@@ -92,6 +93,29 @@ fn where_no_move_passes_two_years_are_day_for_day_the_build_without_switching() 
         assert_eq!(plain, switching, "{date:?}");
         date = next_day(date);
     }
+}
+
+/// CK-676: November, with the farm's look of the winter in it, and the payday after it.
+#[test]
+fn where_no_move_passes_a_month_is_day_for_day_the_build_without_switching() {
+    let (rules, state, _) = quiet();
+    let farm = rules.buildings.iter().find(|b| b.id == "farm").unwrap();
+    let november = |day| Date {
+        year: YEAR,
+        month: 11,
+        day,
+        hour: 12,
+    };
+    assert!(
+        (1..=30).any(|day| look_on_day(farm.look, &state.places[0].id, 0, november(day)).unwrap())
+    );
+    compare_the_step_with_land_to_the_plain_one(11, 31);
+}
+
+#[test]
+#[ignore = "year-scale: steps two years of a fixture twice; it runs only in the methods.year group, and only when the owner asks for it"]
+fn where_no_move_passes_two_years_are_day_for_day_the_build_without_switching() {
+    compare_the_step_with_land_to_the_plain_one(1, 2 * 365 + 1);
 }
 
 /// The march fixture made ready for the whole daily step (valid dimensions), with the place's own prices.
@@ -304,6 +328,7 @@ fn replay() -> Vec<(u16, u8, usize, u32, u32, u32)> {
 }
 
 #[test]
+#[ignore = "year-scale: steps five years of a fixture twice; it runs only in the methods.year group, and only when the owner asks for it"]
 fn a_five_year_daily_replay_has_deterministic_first_of_month_moves() {
     let first = replay();
     assert!(!first.is_empty());

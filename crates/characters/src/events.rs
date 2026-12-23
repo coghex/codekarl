@@ -299,14 +299,23 @@ pub(crate) fn product_ppb(base: u32, ratios: &[(u128, u128)]) -> u32 {
     }
 }
 
-/// The stream purpose of a happening's roll. A happening that comes to a character again at the same tick (`occurrence` 1 and up)
-/// needs a purpose of its own, or its rolls repeat the first's. The number goes in front because event ids are free text: no
-/// `event.<id>` can spell a repeat.
-pub(crate) fn nth_purpose(purpose: String, occurrence: usize) -> String {
-    if occurrence == 0 {
-        purpose
-    } else {
-        format!("repeat.{occurrence}.{purpose}")
+/// Which coming of a happening to a character this is, among those that can share a tick.
+#[derive(Clone, Copy)]
+pub(crate) enum Occurrence {
+    /// The n-th time, counted from 0.
+    Nth(usize),
+    /// The bereavement for this dead character. Deaths come from several callers at one tick, so none of them could number them.
+    Death(u64),
+}
+
+/// The stream purpose of a happening's roll. A happening that comes to a character again at the same tick needs a purpose of its own,
+/// or its rolls repeat the first's. The marker goes in front because event ids are free text: no `event.<id>` can spell a repeat or
+/// a death.
+pub(crate) fn nth_purpose(purpose: String, occurrence: Occurrence) -> String {
+    match occurrence {
+        Occurrence::Nth(0) => purpose,
+        Occurrence::Nth(n) => format!("repeat.{n}.{purpose}"),
+        Occurrence::Death(dead) => format!("death.{dead}.{purpose}"),
     }
 }
 
@@ -315,7 +324,7 @@ fn rolls(
     seed: u64,
     id: u64,
     event: &str,
-    occurrence: usize,
+    occurrence: Occurrence,
     tick: GameTime,
     p: u32,
 ) -> Result<bool, Error> {
@@ -518,17 +527,17 @@ impl CharacterStore {
         date: GameTime,
         first: &mut FirstError,
     ) -> Result<Step, EventError> {
-        self.run_event_nth(world, event, id, date, 0, first)
+        self.run_event_nth(world, event, id, date, Occurrence::Nth(0), first)
     }
 
-    /// [`run_event`](Self::run_event) for the `occurrence`-th time its happening comes to the character at this tick.
+    /// [`run_event`](Self::run_event) for one `occurrence` of its happening at this tick.
     fn run_event_nth<P: Populations, A: ArchiveSink, L: LogSink>(
         &mut self,
         world: &mut World<'_, P, A, L>,
         event: &Event,
         id: u64,
         date: GameTime,
-        occurrence: usize,
+        occurrence: Occurrence,
         first: &mut FirstError,
     ) -> Result<Step, EventError> {
         let c = self.live.get(&id).ok_or(Error::MissingCharacter)?;
@@ -624,7 +633,8 @@ impl CharacterStore {
         Ok(())
     }
 
-    /// Emit `death_in_family` to each live parent, spouse and child of `dead`, which has just died.
+    /// Emit `death_in_family` to each live parent, spouse and child of `dead`, which has just died. Their rolls are keyed by who died:
+    /// two deaths in a family can share a tick.
     pub(crate) fn bereave<P: Populations, A: ArchiveSink, L: LogSink>(
         &mut self,
         world: &mut World<'_, P, A, L>,
@@ -645,7 +655,14 @@ impl CharacterStore {
                 family.push(relative);
             }
         }
-        self.emit(world, &family, "death_in_family", date, first);
+        self.emit_nth(
+            world,
+            &family,
+            "death_in_family",
+            date,
+            Occurrence::Death(dead.id),
+            first,
+        );
     }
 
     /// Dispatch a happening to each of `recipients` that is still live; a failure is kept and the rest still run.
@@ -657,18 +674,25 @@ impl CharacterStore {
         date: GameTime,
         first: &mut FirstError,
     ) {
-        self.emit_nth(world, recipients, happening, date, 0, first);
+        self.emit_nth(
+            world,
+            recipients,
+            happening,
+            date,
+            Occurrence::Nth(0),
+            first,
+        );
     }
 
     /// [`emit`](Self::emit) for a happening that comes to the same recipients several times at one tick, as each child of a
-    /// delivery does: every `occurrence`, counted from 0, has rolls of its own, and the first has [`emit`](Self::emit)'s.
+    /// delivery or each death in a family does: every `occurrence` has rolls of its own, and the 0th has [`emit`](Self::emit)'s.
     pub(crate) fn emit_nth<P: Populations, A: ArchiveSink, L: LogSink>(
         &mut self,
         world: &mut World<'_, P, A, L>,
         recipients: &[u64],
         happening: &str,
         date: GameTime,
-        occurrence: usize,
+        occurrence: Occurrence,
         first: &mut FirstError,
     ) {
         for id in recipients {
@@ -705,10 +729,18 @@ impl CharacterStore {
         first: &mut FirstError,
         skip_fatal: bool,
     ) -> Result<(), EventError> {
-        self.dispatch_nth(world, id, happening, date, 0, first, skip_fatal)
+        self.dispatch_nth(
+            world,
+            id,
+            happening,
+            date,
+            Occurrence::Nth(0),
+            first,
+            skip_fatal,
+        )
     }
 
-    /// [`dispatch_with`](Self::dispatch_with) for the `occurrence`-th time the happening comes to the character at this tick.
+    /// [`dispatch_with`](Self::dispatch_with) for one `occurrence` of the happening at this tick.
     #[expect(
         clippy::too_many_arguments,
         reason = "the arguments of `dispatch_with` and the occurrence"
@@ -719,7 +751,7 @@ impl CharacterStore {
         id: u64,
         happening: &str,
         date: GameTime,
-        occurrence: usize,
+        occurrence: Occurrence,
         first: &mut FirstError,
         skip_fatal: bool,
     ) -> Result<(), EventError> {

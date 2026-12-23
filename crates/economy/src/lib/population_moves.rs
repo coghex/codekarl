@@ -45,7 +45,13 @@ pub(super) fn ensure_pop_with_estates(
         .pops
         .iter()
         .position(|pop| matches(pop) && (pop.workers > 0 || pop.dependents > 0))
-        .or_else(|| place.pops.iter().position(matches))
+        .or_else(|| {
+            // The contracts of a pop emptied this month move with its people only when the ledger is settled.
+            place
+                .pops
+                .iter()
+                .position(|pop| matches(pop) && book.for_pop(pop.id).next().is_none())
+        })
     {
         return Ok(index);
     }

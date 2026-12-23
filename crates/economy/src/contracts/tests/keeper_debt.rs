@@ -653,3 +653,45 @@ fn keeper_debt_estate_exhausts_personal_goods_before_more_valuable_building_good
     assert_eq!(state.places[0].buildings[farm].stock[barley], 1);
     assert_eq!(state.places[0].pops[1].stock[oats], 10);
 }
+
+#[test]
+fn keeper_debt_estate_payment_takes_this_months_make_out_of_the_hold() {
+    let rules = crate::fixtures::rules();
+    let oats = crate::fixtures::good(&rules, "oats");
+    let good = u32::try_from(oats).unwrap();
+    let mut place = crate::fixtures::place(&rules, 2);
+    place.pops[0].id = 1;
+    place.pops[1].id = 2;
+    place.market.enter(good, 1_000);
+    let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
+    crate::swap_tests::own(&mut place, farm, 0, 1);
+    place.buildings[farm].stock[oats] = 10;
+    place.buildings[farm].monthly_make.insert(good, 6);
+    let building = u32::try_from(farm).unwrap();
+    let mut book = ContractBook::default();
+    book.add_keeper_debt(2, 1, date(768, 1, 1), 8_000).unwrap();
+    book.capture_estate(&place, 0).unwrap();
+    assert_eq!(book.estates[&1].building_made[&building][&good], 6);
+    place.pops[0].workers = 0;
+    place.pops[0].dependents = 0;
+    let mut state = crate::fixtures::world(vec![place]);
+    state.contracts = book.clone();
+    let mut world = WorldAssets::new(&rules, &state, &book, 0).unwrap();
+
+    run_noon_stage(
+        &rules,
+        &mut state,
+        date(768, 2, 1),
+        &std::collections::BTreeMap::new(),
+        0,
+    )
+    .unwrap();
+    assert!(state.contracts.keeper_debts.is_empty() && state.contracts.estates.is_empty());
+    assert_eq!(state.places[0].pops[1].stock[oats], 8);
+    assert_eq!(state.places[0].buildings[farm].stock[oats], 2);
+    assert!(state.places[0].buildings[farm].monthly_make.is_empty());
+
+    settle_held_contracts_in_world(&mut world, &mut book).unwrap();
+    assert_eq!(book.estates[&1].building_made[&building][&good], 2);
+    assert_eq!(world.made_locks[0][&(building, good)], 2);
+}

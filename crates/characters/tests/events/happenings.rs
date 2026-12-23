@@ -108,6 +108,106 @@ fn a_death_emits_death_in_family_to_its_live_family() {
     assert!(env.lines(3).is_empty(), "nor is the dead");
 }
 
+/// Half the deaths in a family are answered by `withdrew`.
+fn withdrew_rules() -> EventRules {
+    only_events(
+        r#"
+[[event]]
+id = "withdrew"
+trigger = "happening:death_in_family"
+chance = 0.5
+effects = []
+text = "{name} withdrew."
+"#,
+    )
+}
+
+#[test]
+fn two_deaths_in_a_family_at_one_tick_each_have_rolls_of_their_own() {
+    let rules = withdrew_rules();
+    let mut lifecycle = ck_rules().lifecycle.clone();
+    lifecycle.epithets = vec![Epithet {
+        key: "bereft".into(),
+        shown: "the Bereft".into(),
+        importance: 1,
+        scope: EpithetScope::Universal,
+        trigger: EpithetTrigger::Happening("death_in_family".into()),
+        when: Conditions::default(),
+        chance_ppb: PPB / 2,
+    }];
+    // Father `f` loses his children `100 + f` and `200 + f` in the order given. For each father: whether he withdrew at the death of
+    // each child, and whether he was bereft after the first death and after the second.
+    let bury = |order: [usize; 2], tag: &str| {
+        let children = |father: u64| [100 + father, 200 + father];
+        let mut people = Vec::new();
+        for id in 1..=64 {
+            let mut father = man(id, "a");
+            father.children = children(id).to_vec();
+            people.push(father);
+            for child in children(id) {
+                let mut child = person(child, date(765, 1, 1), "a", Sex::Female);
+                child.father = id;
+                people.push(child);
+            }
+        }
+        let mut store = store_of(people);
+        let mut env = Env::new(tag);
+        let (mut withdrew, mut bereft) = (vec![[false; 2]; 64], vec![[false; 2]; 64]);
+        for (index, id) in (1..=64).enumerate() {
+            for (nth, child) in order.into_iter().enumerate() {
+                let before = env.lines(id).len();
+                let mut world = world(&rules, &mut env, &POPS);
+                world.lifecycle = &lifecycle;
+                store
+                    .die_with_events(&mut world, children(id)[child], date(768, 6, 6), "plague")
+                    .expect("death");
+                withdrew[index][child] = env.lines(id).len() > before;
+                bereft[index][nth] = get(&store, id).epithets().next().is_some();
+            }
+        }
+        (withdrew, bereft)
+    };
+    let (withdrew, bereft) = bury([0, 1], "two-deaths");
+    assert_eq!(
+        (
+            withdrew.iter().any(|[a, b]| a != b),
+            bereft.iter().any(|[first, second]| !first && *second)
+        ),
+        (true, true),
+        "over 64 fathers, the second death's event and epithet rolls against the first's"
+    );
+    // The rolls go with the dead, not with the order of the deaths.
+    assert_eq!(bury([1, 0], "two-deaths-reversed").0, withdrew);
+}
+
+#[test]
+fn a_death_in_the_family_that_names_no_dead_rolls_on_the_events_own_purpose() {
+    let rules = withdrew_rules();
+    let mut store = store_of(vec![man(1, "a")]);
+    let mut env = Env::new("nameless-death");
+    for day in 1..=28 {
+        let today = date(768, 3, day);
+        let before = env.lines(1).len();
+        store
+            .report_happening(
+                &mut world(&rules, &mut env, &POPS),
+                1,
+                "death_in_family",
+                today,
+            )
+            .expect("happening");
+        // The key is spelled out: a generated past rolls on it too.
+        let draw = character_stream(7, 1, "event.withdrew", today)
+            .below(u64::from(PPB))
+            .expect("draw");
+        assert_eq!(
+            env.lines(1).len() > before,
+            succeeds(draw, PPB / 2),
+            "day {day}"
+        );
+    }
+}
+
 #[test]
 fn marrying_an_existing_spouse_emits_nothing_and_applies_no_relief() {
     let mut a = man(1, "a");

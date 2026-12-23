@@ -4,16 +4,9 @@
 
 A year-scale test (CK-509) steps at least 365 simulated days of the shipped
 game, a shipped scenario, the economy soak or a fixture it builds. Twelve
-tests of the `codekarl` library and one of the `ck-economy` crate
-(`two_years_of_the_real_start_follow_seeded_opening`, CK-668) belong to
-`methods.year`. They are ignored in `rust.app`, `app.long` and `economy.core`.
-
-Five more tests of `ck-economy` step a year or more of the daily economy and
-still run in `economy.core`. The owner has been asked about them and has not
-decided (CK-668). Until then they are ordinary tests: running `economy.core`
-or one of them by name is allowed. The ban below covers `methods.year`,
-`travel.scale` and the tests ignored for them. The exception is for these five
-alone: any other year-scale test belongs to `methods.year`.
+tests of the `codekarl` library and six of the `ck-economy` crate (CK-668,
+CK-676) belong to `methods.year`. They are ignored in `rust.app`, `app.long`
+and `economy.core`.
 
 **`methods.year` and `travel.scale` are owner-only** (CK-513). No level,
 planned check or batch runs them. An agent may run one only if the owner
