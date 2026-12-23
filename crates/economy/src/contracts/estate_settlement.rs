@@ -429,6 +429,72 @@ fn check_estates_settled(book: &ContractBook) -> Result<(), &'static str> {
     Ok(())
 }
 
+// Receivers take no age, so each debit moves its share into a fresh age and drops it.
+fn debit_released_personal(
+    rules: &crate::Rules,
+    pop: &mut crate::PopState,
+    good: u32,
+    amount: u64,
+) -> Result<(), &'static str> {
+    let index = usize::try_from(good)
+        .ok()
+        .filter(|&index| index < rules.goods.len())
+        .ok_or("estate good invalid")?;
+    let stock = *pop.stock.get(index).ok_or("estate stock missing")?;
+    let left = stock.checked_sub(amount).ok_or("estate stock missing")?;
+    pop.consumption
+        .stock_spoilage
+        .transfer(
+            &mut crate::spoilage::Ages::default(),
+            good,
+            stock,
+            amount,
+            0,
+            1,
+        )
+        .ok_or("estate stock age invalid")?;
+    crate::fuel::debit_comfort_first(rules, pop, index, amount);
+    pop.stock[index] = left;
+    Ok(())
+}
+
+// The comfort set-aside is backed by personal fuel alone, so an account debit leaves it.
+fn debit_released_account(
+    building: &mut crate::BuildingState,
+    pop: usize,
+    good: u32,
+    amount: u64,
+) -> Result<(), &'static str> {
+    let index = usize::try_from(good).map_err(|_| "estate good invalid")?;
+    let owner = u32::try_from(pop).map_err(|_| "estate pop invalid")?;
+    let stock = building
+        .storehouse_accounts
+        .as_ref()
+        .and_then(|accounts| accounts.pops.get(pop)?.get(index).copied())
+        .filter(|&stock| amount <= stock)
+        .ok_or("estate account missing")?;
+    // No entry means no age to move, but a saved empty entry is itself invalid.
+    if let Some(ages) = building.recipe_state.account_spoilage.get_mut(&owner) {
+        if ages.is_empty() {
+            return Err("estate account age invalid");
+        }
+        ages.transfer(
+            &mut crate::spoilage::Ages::default(),
+            good,
+            stock,
+            amount,
+            0,
+            1,
+        )
+        .ok_or("estate account age invalid")?;
+        if ages.is_empty() {
+            building.recipe_state.account_spoilage.remove(&owner);
+        }
+    }
+    crate::debit_storehouse(building, Some(pop), index, amount)
+        .map_err(|_| "estate account missing")
+}
+
 fn release_estates(
     rules: &crate::Rules,
     next: &mut crate::EconomyState,
@@ -466,11 +532,7 @@ fn release_estates(
         }
         let mut amounts = hold.personal;
         for (&good, &amount) in &amounts {
-            let stock = place.pops[pop]
-                .stock
-                .get_mut(usize::try_from(good).map_err(|_| "estate good invalid")?)
-                .ok_or("estate stock missing")?;
-            *stock = stock.checked_sub(amount).ok_or("estate stock missing")?;
+            debit_released_personal(rules, &mut place.pops[pop], good, amount)?;
         }
         for (slot, goods) in hold.accounts {
             let building = place
@@ -478,13 +540,7 @@ fn release_estates(
                 .get_mut(usize::try_from(slot).map_err(|_| "estate building invalid")?)
                 .ok_or("estate building missing")?;
             for (good, amount) in goods {
-                crate::debit_storehouse(
-                    building,
-                    Some(pop),
-                    usize::try_from(good).map_err(|_| "estate good invalid")?,
-                    amount,
-                )
-                .map_err(|_| "estate account missing")?;
+                debit_released_account(building, pop, good, amount)?;
                 let total = amounts.entry(good).or_default();
                 *total = total.checked_add(amount).ok_or("estate amount overflow")?;
             }

@@ -152,7 +152,7 @@ impl Fixture {
     }
 }
 
-fn world_snapshot(world: &WorldAssets<'_>) -> String {
+pub(super) fn world_snapshot(world: &WorldAssets<'_>) -> String {
     let flows = world
         .stock_flows
         .iter()

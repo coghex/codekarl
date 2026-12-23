@@ -142,8 +142,8 @@ fn monthly_payday_pays_keeper_shares_from_the_owners_personal_stores() {
     }
 }
 
-#[test]
-fn later_keeper_hire_earns_the_saved_offer_and_a_departure_earns_nothing() {
+/// A peasant pop's barn whose one keeper is the only person of a labourer pop, with 31 worked days and four oats to pay from.
+fn sole_keeper_fixture() -> (Rules, EconomyState) {
     let mut rules = shipped_rules();
     flatten_pasture(&mut rules);
     let mut state = shipped_production_fixture(&rules);
@@ -186,6 +186,13 @@ fn later_keeper_hire_earns_the_saved_offer_and_a_departure_earns_nothing() {
             .credit
             .insert(id, contracts::Credit::new(500).unwrap());
     }
+    (rules, state)
+}
+
+#[test]
+fn later_keeper_hire_earns_the_saved_offer_and_a_departure_earns_nothing() {
+    let (rules, mut state) = sole_keeper_fixture();
+    let oats = good_at(&rules, "oats");
     rehydrate_market_prices(&rules, &mut state).unwrap();
     let mut reloaded = EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
     rehydrate_market_prices(&rules, &mut reloaded).unwrap();
@@ -207,6 +214,93 @@ fn later_keeper_hire_earns_the_saved_offer_and_a_departure_earns_nothing() {
     assert_eq!(departed.places[0].pops[1].stock[oats], 0);
     assert_eq!(departed.places[0].pops[0].stock[oats], 4);
     assert!(departed.contracts.keeper_debts.is_empty());
+}
+
+/// The last person of the keeper pop dies anonymously, as an ordinary death does.
+fn keeper_pop_dies_out(rules: &Rules, state: &mut EconomyState) {
+    prepare_test_people(&mut state.places[0]);
+    place_deaths::remove_with_estates(
+        rules,
+        &mut state.places[0],
+        1,
+        &population::Population::default(),
+        population::Sex::Man,
+        population::Stage::Adult,
+        None,
+        &mut state.contracts,
+    )
+    .unwrap();
+    let keeper = &state.places[0].pops[1];
+    assert_eq!((keeper.workers, keeper.dependents), (0, 0));
+    assert!(state.contracts.estates.contains_key(&keeper.id));
+}
+
+#[test]
+fn extinct_pop_of_keepers_with_a_held_estate_does_not_stop_payday() {
+    let (rules, mut state) = sole_keeper_fixture();
+    let oats = good_at(&rules, "oats");
+    // Thirty mornings are seeded; the last one is the real attendance pass, and the keeper dies after it.
+    seed_test_worked_days(&mut state.places[0], 30);
+    daily_production::sample_attendance(&mut state.places[0], false).unwrap();
+    assert_eq!(
+        state.places[0].trade.worked_days_millionths[&(0, 1, "keepers".to_owned())],
+        31_000_000
+    );
+    keeper_pop_dies_out(&rules, &mut state);
+    let ledger = run_closing_payday(
+        &rules,
+        &mut state,
+        Date {
+            year: 768,
+            month: 4,
+            day: 1,
+            hour: 0,
+        },
+    )
+    .unwrap();
+    assert_eq!(ledger.places[0].payday_keeper_paid[oats], 0);
+    assert_eq!(state.places[0].pops[0].stock[oats], 4);
+    assert_eq!(state.places[0].pops[1].stock[oats], 0);
+    assert!(state.places[0].buildings[0].wage_arrears.is_empty());
+    assert!(state.places[0].buildings[0].wage_current.is_empty());
+    assert!(state.contracts.keeper_debts.is_empty());
+}
+
+#[test]
+fn extinct_pop_of_keepers_with_a_released_estate_is_paid_nothing() {
+    let (rules, mut state) = sole_keeper_fixture();
+    let oats = good_at(&rules, "oats");
+    // One unit cannot cover the wage, so a surviving claim would leave both a payment and a debt.
+    state.places[0].pops[0].stock[oats] = 1;
+    seed_test_worked_days(&mut state.places[0], 20);
+    keeper_pop_dies_out(&rules, &mut state);
+    let mut book = state.contracts.clone();
+    contracts::release_settled_estates(&rules, &mut state, &mut book).unwrap();
+    state.contracts = book;
+    assert!(state.contracts.estates.is_empty());
+    // A later morning of the month writes no new row for a pop with no workers.
+    daily_production::sample_attendance(&mut state.places[0], false).unwrap();
+    let ledger = run_closing_payday(
+        &rules,
+        &mut state,
+        Date {
+            year: 768,
+            month: 4,
+            day: 1,
+            hour: 0,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        (
+            ledger.places[0].payday_keeper_paid[oats],
+            state.contracts.keeper_debts.len(),
+        ),
+        (0, 0),
+        "oats paid to the dead keepers, debts owed to them"
+    );
+    assert_eq!(state.places[0].pops[0].stock[oats], 1);
+    assert_eq!(state.places[0].pops[1].stock[oats], 0);
 }
 
 #[test]

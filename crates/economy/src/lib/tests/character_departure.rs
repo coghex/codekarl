@@ -151,6 +151,33 @@ fn extinction_death_clears_claims_and_undo_restores_them() {
 }
 
 #[test]
+fn extinct_pop_after_a_named_death_loses_its_worked_days_and_undo_restores_them() {
+    let mut state = employed_place(1, &[1, 0]);
+    let place = &mut state.places[0];
+    place.buildings[0].wage_arrears.insert(0, 42);
+    place.buildings[1].wage_current.insert(0, 7);
+    let other = ((0, 1, "peasant_labour".to_owned()), 9_000_000);
+    place.trade.worked_days_millionths = BTreeMap::from([
+        ((0, 0, "peasant_labour".to_owned()), 12_000_000),
+        ((1, 0, "milkers".to_owned()), 3_000_000),
+        ((1, 0, "peasant_labour".to_owned()), 1_500_000),
+        other.clone(),
+    ]);
+    let before = state.clone();
+    let undo = state
+        .remove_character_head("owner_reserve", 0, false)
+        .unwrap();
+    assert!(state.places[0].buildings[0].wage_arrears.is_empty());
+    assert!(state.places[0].buildings[1].wage_current.is_empty());
+    assert_eq!(
+        state.places[0].trade.worked_days_millionths,
+        BTreeMap::from([other])
+    );
+    state.restore_character_head(&undo);
+    assert_eq!(state, before);
+}
+
+#[test]
 fn character_move_to_owner_writes_off_claim_and_undo_restores_it() {
     let (_, mut state) = daily_accounting_fixture();
     state.begin_provisional_opening();
