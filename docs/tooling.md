@@ -102,10 +102,13 @@ A group's class covers every command it starts, nested checks included.
   until they say so.
 - **`ck check`** (full): every floor and affected group once, except `app.ui-witness`, which is in no level: the full and fast levels
   run `app.native-window`, which includes those cases. Two groups are **owner-only** (CK-513) and in no level, planned check or batch:
-  `travel.scale` checks reachability from every place in Ireland, and `methods.year` runs every year-scale test (CK-509: a test
+  `travel.scale` checks reachability from every place in Ireland, and `methods.year` runs thirteen year-scale tests (CK-509: a test
   that steps 365 or more simulated days of the shipped game, a shipped scenario, the economy soak or a fixture it builds):
-  the yearly method checks, ten years of the shipped game and the soak's years, the shipped scenario's year in the economy and
-  the game, and the fixture years. These tests carry `#[ignore]` naming `methods.year`, so `rust.app` and `app.long` skip them.
+  twelve of the `codekarl` library (the yearly method checks, ten years of the shipped game and the soak's years, the shipped
+  scenario's year in the economy and the game, and the fixture years) and one of the `ck-economy` crate (two years of the
+  shipped-levels fixture, CK-668). These tests carry `#[ignore]` naming `methods.year`, so `rust.app`, `app.long` and `economy.core`
+  skip them. Five more tests of `ck-economy` step a year or more of the daily economy and still run in `economy.core` as ordinary
+  tests; the owner has been asked about them and has not decided (CK-668).
   They run only when the owner asks for them specifically, with `--group methods.year` or `--group travel.scale`. An agent never adds
   either group to a planned check to widen its coverage, and never runs a test of either group in any form (the group, a test by name, a witness, or a capture or regeneration of a yearly
   reference), and reviewers do not ask for them. A change expected to move a yearly reference (a daily trace, a yearly digest,
@@ -226,6 +229,12 @@ number when a signal ended the child (130 for Ctrl+C), as a shell reports it. Th
 this way: for them `tools/ck` replaces itself with the accepted controller, and what that does at an interrupt
 is unchanged. Two tests in `tests/test_bootstrap.py` (`test_c32_…`) send the interrupt to the launcher's process
 group, with a child that exits 0 after it and with one that the signal ends.
+
+**Temp folders of test runs (CK-654).** Each step of `tools/ck check`, and each `tools/ck cargo test`, `t` or `bench`, runs with `TMPDIR` set
+to a new `ckt-…` folder, which is removed when the run ends. To look at a test's files, have the test print what matters. If the run's
+processes could not be ended, or the folder could not be removed, one line names the folder that was left. A run ended by SIGKILL also
+leaves its folder; macOS clears it after about three days. These cargo commands run in their own process group with no terminal input;
+Ctrl+C ends the group and gives status 130. A test program started without `tools/ck` is not covered.
 
 ## Metal and Cargo
 

@@ -407,20 +407,45 @@ monastery, both, or neither. The kind-and-size tables of §3.12–3.13 are autho
     has a **yearly order for every good** its people want: a food's order is the yearly diet projection, a comfort's is the live
     market's tier rule for 365 days instead of 240, each pop orders the larger of its food and comfort amounts for a good, and the
     place's order is the sum of its pops'.
-  - **What a level provides** is its method's whole yearly output as the start works it out for that level: each food counts towards
-    food by its hunger value, each fuel good towards fuel by what a unit supplies, each good towards its own order. One count of what
-    has been provided is kept for the place and carries from building to building.
+  - **What a level provides (CK-660).** One count of what has been provided is kept for the place and carries from building to building.
+    Each fuel good counts towards fuel by what a unit supplies, and each good towards its own order. Towards food a level gives calories
+    and the six nutrients of the meal (vitamin C, vitamin A, iron, iodine, vitamin D and calcium), and each year of sun gives its vitamin
+    D by the place's latitude. What herds give is counted whole. **Fresh food** (it keeps under 30 days and a diet entry
+    holds it) is counted in the month it arrives and only as far as the place's people eat it: up to what their diets give its entry
+    that month, with its nutrients in the same proportion. Each fresh good has one entry, the one that names it or else the first class
+    by id. **Every other food** is counted by the good up to the people's store of it: the place's people times the good's
+    `pop_limit_milli`, once for each year worked to.
+  - **The herds and shearers are fixed first (CK-660).** The place is placed once on a copy by the rule of CK-404 (for every need the
+    method with the fewest units, everything counted whole, the shearers after all the picks). Of that copy only each building's herding
+    levels are kept, with their ground and the butchering and milking placed with them, and its shearing level if it has one. They are
+    placed first, building by building, and herding is no choice after that. A building with sheep and no kept shearer still gets one
+    after the division if a unit is free or a one-unit food level can be given up.
   - **Each method serves one need** (`serves`, `food` by default or `fuel`) and can be chosen only for that need. A fuel method is
     never chosen for what else it makes.
   - **A level takes the first of these that gives a method:** (1) the **unmet need**, the less covered of the two first (shares
-    compared exactly, food when equal): among the building's methods that serve it, have room and would provide some of it, the one
-    with the fewest levels in this building so far, earlier in method order when equal, so methods that provide the same thing share
-    the levels evenly; (2) the **empty orders**: among the food methods with room, the one that fills most of the still-empty orders,
-    valued at base prices, a method that fills nothing not taken, equal ones in method order; (3) **one more year**: the place's needs
-    and orders are each raised by a year's amount and steps 1 and 2 tried once more (a raise that places a level stays for the
-    place, a raise that ends in a cut is undone); (4) the **fallback**: the first food method with room; (5) **cut**: the level is
-    cut and reported, and so are the rest of the building's levels.
-  - **The order:** places in file order; within a place, the demesne, then the monastery, then the subsistence farm; levels one at a time.
+    compared exactly, food by its counted calories, food when equal). For **food** it is the method whose level adds most for each of
+    its workers: the calories it adds and the mean of the six nutrients it adds, each as a share of a year's need, after everything the
+    level displaces is taken away, divided by the job places of the level and of the levels placed with it. On a tie the method with
+    fewer units in this building goes first, then the earlier one. A building counts a nutrient only up to its part
+    (below). The food step ends when the calories reach the building's part, or the whole need once it works for the whole place,
+    even if a nutrient is short. **Room for a larger level:** when the pick would shut out a larger food
+    candidate that fits now, the best such one by the same rule is tried against it on copies: the larger level with the levels placed
+    with it, or the pick and what the rule picks after it in the same units without the larger level's method. The larger one is taken if
+    it adds at least as much in all. For **fuel** it is the method with the fewest units in this building so
+    far, earlier in method order when equal; (2) the **empty orders**: among the food methods with room, the one that fills most of the
+    still-empty orders, valued at base prices, a method that fills nothing not taken, equal ones in method order; (3) **one more year**:
+    the place's needs, nutrients and orders are each raised by a year's amount, with a year of sun, and steps 1 and 2 tried once more (a
+    raise that places a level stays for the place, a raise that ends in a cut is undone). What people eat fresh in a month is not
+    raised, nor are the orders of fresh food that is not a herd's; food that keeps has one more store; (4) the **fallback**: the first food method with room; (5) **cut**:
+    the level is cut and reported, and so are the rest of the building's levels.
+  - **Each building does its own part first (CK-669).** When a food building's turn begins, its share is its units left free after the
+    kept levels, out of those of the food buildings not yet done. Its part of the place's calories, of each order and of each nutrient is
+    what the place has of it then plus that share of what is lacking. The building works to its part of the calories and then of the
+    orders; it also comes to its orders when no food level it can place adds anything. When its part gives no level it works for the
+    place's whole need and whole orders, and only then comes the year more of (3). The part only says when to stop: what a level
+    adds is still measured by the place's whole need. The last food building's part is the whole.
+  - **The order:** places in file order; within a place, the kept levels, then the demesne, the monastery and the subsistence farm; levels one
+    at a time.
 - **The result (CK-406)** keeps each producing level in placement order, with its method, ground and completed paydays on that method.
   The method counts, the suitability sums (each level's own suitability for each good on its own ground, added up) and the grazing
   sums (each level's ground, added up) are kept equal to those records: they are saved with the building, and a load refuses a save

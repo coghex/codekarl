@@ -289,7 +289,8 @@ and the spec is `runtime-m55/ck309-spec-r2.md` (sha256 `e85d479f…`).
   `map_pan_left`, `map_pan_right`, `map_pan_up`, `map_pan_down`, `map_zoom_in` and `map_zoom_out` (`REBINDABLE_ACTIONS`,
   `apps/codekarl/src/config.rs`). **Since CK-326 there are seventeen:** `window_fullscreen`, the fullscreen key (below),
   is in that list after `game_quickload`. **Since CK-335 there are eighteen:** `debug_layer`, the debug layer's key
-  (§3.24), is the last of the list. Any other action, the demo's included, is not listed, set or reset by these
+  (§3.24), is the last of the list. **Since CK-674 there are nineteen:** `game_find`, the find key, is in that list after
+  `game_quickload`. Any other action, the demo's included, is not listed, set or reset by these
   calls and keeps the configuration's keys.
 - **`close` is fixed.** Its keys are the configuration file's, or Escape. No call and no entry of the settings file changes
   them.
@@ -417,7 +418,7 @@ the setting in the same settings file" (`owner-direction-designer-r2.md` in
 - **Each set, step and reset also says** whether a frame is to be drawn at every display refresh (§3.24).
 - **Since CK-336 the settings window's development tab calls them** (§3.18): it reads `settings.debug()`, sets the
   two settings and resets them. Before CK-336 no shipped script did.
-- **The key,** `debug_layer`, is the eighteenth of the player's actions (above).
+- **The key,** `debug_layer`, is the last of the player's nineteen actions (above).
 - **Tests:** in §3.24.
 
 ### 3.18 The settings window (accepted, CK-301, CK-310 and CK-308)
@@ -623,7 +624,7 @@ Lengths below are in UI pixels.
 - **The input tab** (CK-310) shows the keys in force, from `settings.bindings()` (§3.17), and changes them. Before CK-310 it
   was a read-only list of eight rows, with "changing keys comes later" under them.
   - **Groups and rows.** There are three groups, each under its name in `dim`: **time** (pause, speed 1 to speed 5, faster,
-    slower), **game** (quicksave, quickload, fullscreen, debug layer, menu) and **map** (pan left, pan right, pan up,
+    slower), **game** (quicksave, quickload, find, fullscreen, debug layer, menu) and **map** (pan left, pan right, pan up,
     pan down, zoom in, zoom out). A heading and a row are each 15 tall. Only the actions the run has are listed, and a group with none
     of its actions is left out. The menu's row, for `close`, is always there.
     - **"fullscreen"** (CK-326) is the row of `window_fullscreen` (§3.17), with `F11` in its first slot by default. It is
