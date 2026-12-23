@@ -102,13 +102,13 @@ A group's class covers every command it starts, nested checks included.
   until they say so.
 - **`ck check`** (full): every floor and affected group once, except `app.ui-witness`, which is in no level: the full and fast levels
   run `app.native-window`, which includes those cases. Two groups are **owner-only** (CK-513) and in no level, planned check or batch:
-  `travel.scale` checks reachability from every place in Ireland, and `methods.year` runs thirteen year-scale tests (CK-509: a test
-  that steps 365 or more simulated days of the shipped game, a shipped scenario, the economy soak or a fixture it builds):
+  `travel.scale` checks reachability from every place in Ireland, and `methods.year` runs eighteen year-scale tests (CK-509: a
+  test that steps 365 or more simulated days of the shipped game, a shipped scenario, the economy soak or a fixture it builds):
   twelve of the `codekarl` library (the yearly method checks, ten years of the shipped game and the soak's years, the shipped
-  scenario's year in the economy and the game, and the fixture years) and one of the `ck-economy` crate (two years of the
-  shipped-levels fixture, CK-668). These tests carry `#[ignore]` naming `methods.year`, so `rust.app`, `app.long` and `economy.core`
-  skip them. Five more tests of `ck-economy` step a year or more of the daily economy and still run in `economy.core` as ordinary
-  tests; the owner has been asked about them and has not decided (CK-668).
+  scenario's year in the economy and the game, and the fixture years) and six of the `ck-economy` crate (CK-668, CK-676: two
+  years of the shipped-levels fixture and of the herd fixture, fed and unfed, a year of production with and without category
+  labels, and two and five years of switching). These tests carry `#[ignore]` naming `methods.year`, so `rust.app`, `app.long`
+  and `economy.core` skip them.
   They run only when the owner asks for them specifically, with `--group methods.year` or `--group travel.scale`. An agent never adds
   either group to a planned check to widen its coverage, and never runs a test of either group in any form (the group, a test by name, a witness, or a capture or regeneration of a yearly
   reference), and reviewers do not ask for them. A change expected to move a yearly reference (a daily trace, a yearly digest,
