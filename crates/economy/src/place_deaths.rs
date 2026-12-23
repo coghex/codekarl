@@ -12,6 +12,63 @@ fn fail() -> DataError {
     )
 }
 
+/// What a pop was owed for work when it died out, kept so that a staged death can put it back.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct LapsedWork {
+    /// Building index with the arrears and the current claim it held.
+    claims: Vec<(usize, Option<u64>, Option<u64>)>,
+    /// Worked-day rows, by building, pop slot and job.
+    worked_days: Vec<((u32, u32, String), u64)>,
+}
+
+impl LapsedWork {
+    /// Remove everything a place owes for work to a pop that has died out. A claim or worked day left behind would make the next
+    /// payday pay a pop with no people; the employers keep the goods instead.
+    pub(crate) fn clear(place: &mut PlaceState, pop_index: usize) -> Self {
+        let mut lapsed = Self::default();
+        // Claims and worked days are keyed by `u32`, so a slot past it has none.
+        let Ok(slot) = u32::try_from(pop_index) else {
+            return lapsed;
+        };
+        for (index, building) in place.buildings.iter_mut().enumerate() {
+            let arrears = building.wage_arrears.remove(&slot);
+            let current = building.wage_current.remove(&slot);
+            if arrears.is_some() || current.is_some() {
+                lapsed.claims.push((index, arrears, current));
+            }
+        }
+        place.trade.worked_days_millionths.retain(|key, days| {
+            let kept = key.1 != slot;
+            if !kept {
+                lapsed.worked_days.push((key.clone(), *days));
+            }
+            kept
+        });
+        lapsed
+    }
+
+    /// Put back exactly what [`clear`](Self::clear) removed from the pop.
+    pub(crate) fn restore(&self, place: &mut PlaceState, pop_index: usize) {
+        let Ok(slot) = u32::try_from(pop_index) else {
+            return;
+        };
+        for (index, arrears, current) in &self.claims {
+            if let Some(building) = place.buildings.get_mut(*index) {
+                if let Some(amount) = arrears {
+                    building.wage_arrears.insert(slot, *amount);
+                }
+                if let Some(amount) = current {
+                    building.wage_current.insert(slot, *amount);
+                }
+            }
+        }
+        place
+            .trade
+            .worked_days_millionths
+            .extend(self.worked_days.iter().cloned());
+    }
+}
+
 /// A cause's eligible condition membership.
 #[derive(Clone, Copy, Debug)]
 pub enum CausePool<'a> {
@@ -22,8 +79,9 @@ pub enum CausePool<'a> {
 }
 
 /// Remove a person at home, optionally fixing the cause's condition membership.
-/// Employment and all condition memberships are settled with the person. The caller
-/// records the cause and counters after this operation succeeds.
+/// Employment and all condition memberships are settled with the person, and a pop's last
+/// death ends what it is owed for work. The caller records the cause and counters after
+/// this operation succeeds.
 ///
 /// # Errors
 /// Returns an error without changing the place if the person or any roster is unavailable.
@@ -227,6 +285,9 @@ fn remove_inner(
     }
     pop.workers = pop.cells.workers();
     pop.dependents = pop.cells.dependents();
+    if last_person {
+        LapsedWork::clear(&mut next, pop_index);
+    }
     *place = next;
     if let (Some(book), Some(staged)) = (book, staged_book) {
         *book = staged;

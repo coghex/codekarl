@@ -1,5 +1,6 @@
 //! Estate collection, lock ownership, and release.
 
+use super::settlement_transactions::world_snapshot;
 use super::*;
 
 #[test]
@@ -342,6 +343,210 @@ fn estate_release_sends_personal_and_account_goods_to_church_first() {
     assert_eq!(place.buildings[house].stock[oats], 0);
     assert_eq!(place.buildings[church].stock[oats], 7);
     assert_eq!(place.pops[1].stock[oats], 0);
+}
+
+/// Release the first pop's goods to a living labourer through both entry points, which must agree.
+fn release_dead_pop(
+    rules: &crate::Rules,
+    mut place: crate::PlaceState,
+    hold: EstateHold,
+) -> (crate::EconomyState, ContractBook) {
+    place.pops[1].kind = "labourer".into();
+    place.pops[0].workers = 0;
+    place.pops[0].dependents = 0;
+    let mut state = crate::fixtures::world(vec![place]);
+    let mut book = ContractBook::default();
+    book.estates.insert(hold.pop, hold);
+    let mut assets = WorldAssets::new(rules, &state, &book, 0).unwrap();
+    let mut stage_book = book.clone();
+    release_settled_estates_in_world(&mut assets, &mut stage_book).unwrap();
+    release_settled_estates(rules, &mut state, &mut book).unwrap();
+    assert_eq!(assets.state, state);
+    assert_eq!(stage_book, book);
+    (state, book)
+}
+
+#[test]
+fn estate_release_takes_personal_spoilage_with_the_goods() {
+    let rules = crate::fixtures::rules();
+    let oats = crate::fixtures::good(&rules, "oats");
+    let barley = crate::fixtures::good(&rules, "barley");
+    let oats_key = u32::try_from(oats).unwrap();
+    let barley_key = u32::try_from(barley).unwrap();
+    let mut place = crate::fixtures::place(&rules, 2);
+    place.pops[0].id = 42;
+    place.pops[1].id = 99;
+    place.pops[0].stock[oats] = 4;
+    place.pops[0].stock[barley] = 6;
+    let hold = EstateHold::capture(&place, 0, &[], &std::collections::BTreeMap::new()).unwrap();
+    // Four barley lie outside the hold, so their share of the age must stay.
+    place.pops[0].stock[barley] = 10;
+    let ages = &mut place.pops[0].consumption.stock_spoilage;
+    ages.set(oats_key, 800_000);
+    ages.set(barley_key, 500_000);
+    let (state, book) = release_dead_pop(&rules, place, hold);
+
+    let (mut noon, mut noon_book) = (state.clone(), book);
+    crate::spoilage::spoil_place(&rules, &mut noon.places[0], &mut noon_book).unwrap();
+    crate::validate_food_state(&rules, &state).unwrap();
+    let [dead, living] = &state.places[0].pops[..] else {
+        panic!("two pops expected");
+    };
+    assert_eq!((dead.stock[oats], dead.stock[barley]), (0, 4));
+    assert_eq!(dead.consumption.stock_spoilage.get(oats_key), 0);
+    assert_eq!(dead.consumption.stock_spoilage.get(barley_key), 200_000);
+    assert_eq!((living.stock[oats], living.stock[barley]), (4, 6));
+}
+
+#[test]
+fn estate_release_takes_account_spoilage_with_the_goods() {
+    let rules = crate::fixtures::rules();
+    let oats = crate::fixtures::good(&rules, "oats");
+    let key = u32::try_from(oats).unwrap();
+    let mut place = crate::fixtures::place(&rules, 2);
+    place.pops[0].id = 42;
+    place.pops[1].id = 99;
+    place.pops[0].stock[oats] = 4;
+    place.pops[0].consumption.stock_spoilage.set(key, 800_000);
+    let house = crate::swap_tests::storehouse(&rules, &mut place);
+    crate::swap_tests::account(&mut place, house, 0, oats, 3);
+    let mut ages = crate::spoilage::Ages::default();
+    ages.set(key, 900_000);
+    place.buildings[house]
+        .recipe_state
+        .account_spoilage
+        .insert(0, ages);
+    let hold = EstateHold::capture(&place, 0, &[0], &std::collections::BTreeMap::new()).unwrap();
+    let (state, book) = release_dead_pop(&rules, place, hold);
+
+    let building = &state.places[0].buildings[house];
+    assert_eq!(
+        building.storehouse_accounts.as_ref().unwrap().pops[0][oats],
+        0
+    );
+    assert_eq!(building.recipe_state.account_spoilage.get(&0), None);
+    let (mut noon, mut noon_book) = (state.clone(), book);
+    crate::spoilage::spoil_place(&rules, &mut noon.places[0], &mut noon_book).unwrap();
+}
+
+#[test]
+fn estate_release_debits_the_comfort_set_aside_for_personal_fuel_only() {
+    let rules = crate::fixtures::rules();
+    let wood = crate::fixtures::good(&rules, "hardwood");
+    let mut place = crate::fixtures::place(&rules, 2);
+    place.pops[0].id = 42;
+    place.pops[1].id = 99;
+    place.pops[0].stock[wood] = 3;
+    place.pops[0].consumption.hearth_milli = 250;
+    place.pops[0].consumption.comfort_milli = 3_100;
+    let house = crate::swap_tests::storehouse(&rules, &mut place);
+    crate::swap_tests::account(&mut place, house, 0, wood, 5);
+    let hold = EstateHold::capture(&place, 0, &[0], &std::collections::BTreeMap::new()).unwrap();
+    let before = crate::fixtures::world(vec![place.clone()]);
+    crate::validate_fuel_state(&rules, &before).unwrap();
+    let (state, _) = release_dead_pop(&rules, place, hold);
+
+    crate::validate_fuel_state(&rules, &state).unwrap();
+    let dead = &state.places[0].pops[0];
+    assert_eq!(dead.stock[wood], 0);
+    assert_eq!(dead.consumption.hearth_milli, 250);
+    // The account's five units never backed the set-aside, so releasing them must not lower it.
+    assert_eq!(dead.consumption.comfort_milli, 100);
+}
+
+/// A dead pop with four held oats of its own and three in a storehouse account, which releases cleanly.
+fn releasable_estate(rules: &crate::Rules) -> (crate::EconomyState, ContractBook, usize) {
+    let oats = crate::fixtures::good(rules, "oats");
+    let mut place = crate::fixtures::place(rules, 2);
+    place.pops[0].id = 42;
+    place.pops[0].workers = 0;
+    place.pops[0].dependents = 0;
+    place.pops[1].id = 99;
+    place.pops[1].kind = "labourer".into();
+    place.pops[0].stock[oats] = 4;
+    let house = crate::swap_tests::storehouse(rules, &mut place);
+    crate::swap_tests::account(&mut place, house, 0, oats, 3);
+    let hold = EstateHold::capture(&place, 0, &[0], &std::collections::BTreeMap::new()).unwrap();
+    let state = crate::fixtures::world(vec![place]);
+    let mut book = ContractBook::default();
+    book.estates.insert(42, hold);
+    release_settled_estates(rules, &mut state.clone(), &mut book.clone()).unwrap();
+    (state, book, house)
+}
+
+/// Both release entry points must return the error and change nothing.
+fn assert_release_refused(
+    rules: &crate::Rules,
+    mut state: crate::EconomyState,
+    mut book: ContractBook,
+    error: &'static str,
+) {
+    let (state_before, book_before) = (state.clone(), book.clone());
+    assert_eq!(
+        release_settled_estates(rules, &mut state, &mut book),
+        Err(error)
+    );
+    assert_eq!(state, state_before);
+    assert_eq!(book, book_before);
+    let mut world = WorldAssets::new(rules, &state, &book, 0).unwrap();
+    let snapshot = world_snapshot(&world);
+    assert_eq!(
+        release_settled_estates_in_world(&mut world, &mut book),
+        Err(error)
+    );
+    assert_eq!(world_snapshot(&world), snapshot);
+    assert_eq!(book, book_before);
+}
+
+#[test]
+fn estate_release_refuses_an_excessive_personal_age() {
+    let rules = crate::fixtures::rules();
+    let key = u32::try_from(crate::fixtures::good(&rules, "oats")).unwrap();
+    let (mut state, book, _) = releasable_estate(&rules);
+    // Four units allow at most five million.
+    state.places[0].pops[0]
+        .consumption
+        .stock_spoilage
+        .set(key, 5_000_001);
+    assert_release_refused(&rules, state, book, "estate stock age invalid");
+}
+
+#[test]
+fn estate_release_refuses_an_excessive_account_age() {
+    let rules = crate::fixtures::rules();
+    let key = u32::try_from(crate::fixtures::good(&rules, "oats")).unwrap();
+    let (mut state, book, house) = releasable_estate(&rules);
+    // Three units allow at most four million.
+    let mut ages = crate::spoilage::Ages::default();
+    ages.set(key, 4_000_001);
+    state.places[0].buildings[house]
+        .recipe_state
+        .account_spoilage
+        .insert(0, ages);
+    assert_release_refused(&rules, state, book, "estate account age invalid");
+}
+
+#[test]
+fn estate_release_refuses_an_empty_account_age_entry() {
+    let rules = crate::fixtures::rules();
+    let (mut state, book, house) = releasable_estate(&rules);
+    state.places[0].buildings[house]
+        .recipe_state
+        .account_spoilage
+        .insert(0, crate::spoilage::Ages::default());
+    assert_release_refused(&rules, state, book, "estate account age invalid");
+}
+
+#[test]
+fn estate_release_refuses_a_held_good_outside_the_rules() {
+    let rules = crate::fixtures::rules();
+    let (mut state, mut book, _) = releasable_estate(&rules);
+    let place = &mut state.places[0];
+    place.pops[0].stock.push(2);
+    let hold = EstateHold::capture(place, 0, &[0], &std::collections::BTreeMap::new()).unwrap();
+    assert_eq!(hold.personal[&u32::try_from(rules.goods.len()).unwrap()], 2);
+    book.estates.insert(42, hold);
+    assert_release_refused(&rules, state, book, "estate good invalid");
 }
 
 #[test]

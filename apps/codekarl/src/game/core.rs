@@ -162,6 +162,8 @@ pub(crate) struct Core<S, C> {
     failure_probe: FailureProbe<S>,
     terminal_probe: Box<dyn FnMut() -> Option<String> + Send>,
     failed: bool,
+    /// The systems whose error ends the run, by the name each was registered under.
+    unrecoverable: &'static [&'static str],
     views: Option<ViewBuilder<S>>,
     weather: Option<WeatherBuilder<S>>,
     expeditions: Option<ExpeditionBuilder<S>>,
@@ -337,6 +339,7 @@ where
             failure_probe: Box::new(|_| None),
             terminal_probe: Box::new(|| None),
             failed: false,
+            unrecoverable: &[],
             views,
             weather,
             expeditions: None,
@@ -402,6 +405,16 @@ where
         probe: impl FnMut(&S) -> Option<String> + Send + 'static,
     ) -> Self {
         self.failure_probe = Box::new(probe);
+        self
+    }
+
+    /// Makes an error of any system named in `systems` a terminal failure: a step it skips can never be made up, so a resumed game
+    /// would only fail again.
+    pub(super) const fn with_unrecoverable_systems(
+        mut self,
+        systems: &'static [&'static str],
+    ) -> Self {
+        self.unrecoverable = systems;
         self
     }
 
@@ -751,6 +764,21 @@ where
         let began = self.simulation.date();
         match self.simulation.step() {
             Ok(errors) => {
+                // Before the terminal probe, whose own failure must not hide the system's.
+                let unrecoverable = errors
+                    .iter()
+                    .find(|error| self.unrecoverable.contains(&error.system.as_str()));
+                if let Some(first) = unrecoverable {
+                    for error in &errors {
+                        self.log(Level::Error, error.to_string());
+                    }
+                    if let Some(message) = (self.terminal_probe)() {
+                        self.log(Level::Error, format!("error sim: {message}"));
+                    }
+                    self.fail(first.to_string());
+                    self.publish_if_changed();
+                    return;
+                }
                 if let Some(message) = (self.terminal_probe)() {
                     self.log(Level::Error, format!("error sim: {message}"));
                     self.fail(message);

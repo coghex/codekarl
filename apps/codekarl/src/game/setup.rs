@@ -1630,6 +1630,7 @@ impl CoreParts {
             Ok(())
         })
         .with_character_storage(storage, super::character_storage::Storage::validate)
+        .with_unrecoverable_systems(UNRECOVERABLE_SYSTEMS)
     }
 }
 
@@ -1834,6 +1835,10 @@ impl JointMaps {
         }
     }
 }
+
+/// The systems registered below whose skipped step can never be made up: noon and supper each need the other's last one complete, and
+/// noon needs all 24 hours of its birth and death plans. An error in one ends the run.
+const UNRECOVERABLE_SYSTEMS: &[&str] = &["economy.daily", "economy.supper", "demography.hour"];
 
 /// Wire the shared noon plan and its character-first hourly application.
 #[expect(

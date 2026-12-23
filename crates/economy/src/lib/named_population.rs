@@ -2,7 +2,7 @@
 
 use super::{
     BTreeMap, DataError, EconomyState, PlaceState, PopGenetics, PopState, Rules, births,
-    building_condition, contracts, deaths, food_energy, missing_data, population,
+    building_condition, contracts, deaths, food_energy, missing_data, place_deaths, population,
     population_transfer, security, select_provisional_release, transfer_wage_claims, weight,
 };
 
@@ -31,8 +31,8 @@ struct StagedHead {
     cleared_heirs: Vec<usize>,
     /// Opening owners cleared by the removal, restored if it is undone.
     cleared_openers: Vec<usize>,
-    /// Claims cleared by an extinction death, restored if the death is undone.
-    cleared_claims: Vec<(usize, Option<u64>, Option<u64>)>,
+    /// Wage claims and worked days cleared by an extinction death, restored if the death is undone.
+    lapsed_work: place_deaths::LapsedWork,
     /// A hold created for this death, removed again if the staged death is undone.
     estate: Option<u64>,
     /// Maintenance state before an extinction death, for rollback.
@@ -560,7 +560,7 @@ impl EconomyState {
         let empty = pop.workers == 0 && pop.dependents == 0;
         let mut cleared_heirs = Vec::new();
         let mut cleared_openers = Vec::new();
-        let mut cleared_claims = Vec::new();
+        let mut lapsed_work = place_deaths::LapsedWork::default();
         if empty {
             for (index, building) in place_state.buildings.iter_mut().enumerate() {
                 if building.heir.and_then(|heir| usize::try_from(heir).ok()) == Some(slot) {
@@ -575,13 +575,9 @@ impl EconomyState {
                     building.opening_owner = None;
                     cleared_openers.push(index);
                 }
-                if death && let Ok(key) = u32::try_from(slot) {
-                    let arrears = building.wage_arrears.remove(&key);
-                    let current = building.wage_current.remove(&key);
-                    if arrears.is_some() || current.is_some() {
-                        cleared_claims.push((index, arrears, current));
-                    }
-                }
+            }
+            if death {
+                lapsed_work = place_deaths::LapsedWork::clear(place_state, slot);
             }
         }
         let maintenance = if let Some((staged, undo)) = staged_maintenance {
@@ -607,7 +603,7 @@ impl EconomyState {
                 release,
                 cleared_heirs,
                 cleared_openers,
-                cleared_claims,
+                lapsed_work,
                 estate: estate_id,
                 maintenance,
                 counted: death && named.is_none(),
@@ -664,18 +660,7 @@ impl EconomyState {
                 building.opening_owner = u32::try_from(staged.slot).ok();
             }
         }
-        if let Ok(slot) = u32::try_from(staged.slot) {
-            for (index, arrears, current) in &staged.cleared_claims {
-                if let Some(building) = place.buildings.get_mut(*index) {
-                    if let Some(amount) = arrears {
-                        building.wage_arrears.insert(slot, *amount);
-                    }
-                    if let Some(amount) = current {
-                        building.wage_current.insert(slot, *amount);
-                    }
-                }
-            }
-        }
+        staged.lapsed_work.restore(place, staged.slot);
         let Some(pop) = place.pops.get_mut(staged.slot) else {
             return;
         };
