@@ -132,6 +132,14 @@ fn fort(rules: &Rules) -> EconomyState {
     state
 }
 
+fn set_price(rules: &Rules, economy: &mut EconomyState, id: &str, price: u64) {
+    let good = rules.goods.iter().position(|item| item.id == id).unwrap();
+    let place = &mut economy.places[0];
+    place.prices_milli[good] = price;
+    let market = place.market.0.get_mut(&u32::try_from(good).unwrap());
+    market.unwrap().price_milli = price;
+}
+
 fn scheduler(rules: &Rules) -> Scheduler<GameState> {
     let mut scheduler = Scheduler::<GameState>::new();
     register_economy_callback_with_storage(
@@ -234,7 +242,9 @@ fn the_noon_exchange_makes_one_capacity_cut_swap_and_a_save_at_eleven_or_thirtee
         .unwrap();
     demesne.market_capacity_ml_per_unit = 5_000;
     demesne.market_capacity_g_per_unit = 5_000;
-    let economy = fort(&rules);
+    let mut economy = fort(&rules);
+    // Five fish are a fair payment for one bushel at noon.
+    set_price(&rules, &mut economy, "oats", 108_000);
     let before = at(2, 0);
 
     // The unbroken game: one noon, then the next.
@@ -377,6 +387,9 @@ fn a_building_payment_for_scarce_fish_survives_saves_around_noon() {
     }
     let wool = rules.goods.iter().position(|g| g.id == "wool").unwrap();
     rules.goods[wool].stacked_outside = true;
+    // The oats for all the fish need more room than this.
+    let demesne = rules.buildings.iter_mut().find(|b| b.id == "demesne");
+    demesne.unwrap().market_capacity_ml_per_unit = 30_000;
     let mut economy = fort(&rules);
     let place = &mut economy.places[0];
     let oats = rules.goods.iter().position(|g| g.id == "oats").unwrap();
@@ -475,12 +488,7 @@ fn a_fuel_swap_survives_saves_before_and_after_noon() {
     let mut economy = fort(&rules);
     let place = &mut economy.places[0];
     let good = |id: &str| rules.goods.iter().position(|g| g.id == id).unwrap();
-    let (wood, peat, fish, oats) = (
-        good("hardwood"),
-        good("peat"),
-        good("white_fish"),
-        good("oats"),
-    );
+    let (wood, peat, fish) = (good("hardwood"), good("peat"), good("white_fish"));
     let noble = place.pops.iter().position(|p| p.kind == "noble").unwrap();
     let peasant = place.pops.iter().position(|p| p.kind == "peasant").unwrap();
     // The fuel witness leaves unrelated household wants satisfied so they do not spend its trade budget.
@@ -498,14 +506,8 @@ fn a_fuel_swap_survives_saves_before_and_after_noon() {
     place.pops[peasant].stock[wood] = 2;
     place.pops[peasant].consumption.hearth_milli = peasant_heads * 20 * 365;
     place.prices_milli[wood] = 100_000;
-    // Keep a whole oat payment within the swap's loss limit after the noon price drift.
-    place.prices_milli[oats] = 107_000;
-    place
-        .market
-        .0
-        .get_mut(&u32::try_from(oats).unwrap())
-        .unwrap()
-        .price_milli = 107_000;
+    // One load is a fair payment for two bushels after the noon price drift.
+    set_price(&rules, &mut economy, "oats", 98_000);
 
     let mut no_capacity = rules.clone();
     for building in &mut no_capacity.buildings {

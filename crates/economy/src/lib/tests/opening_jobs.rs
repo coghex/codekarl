@@ -407,6 +407,7 @@ fn starting_state_fills_jobs_without_monthly_limits() {
                     paid_history: vec![0; WAGE_HISTORY_MONTHS],
                     paid_years: vec![0; WAGE_HISTORY_MONTHS],
                     labour_days: BTreeMap::new(),
+                    earnings: workshop_earnings::WorkshopEarnings::default(),
                 },
                 BuildingState {
                     form: BuildingForm::WattleClay,
@@ -464,6 +465,7 @@ fn starting_state_fills_jobs_without_monthly_limits() {
                     paid_history: vec![0; WAGE_HISTORY_MONTHS],
                     paid_years: vec![0; WAGE_HISTORY_MONTHS],
                     labour_days: BTreeMap::new(),
+                    earnings: workshop_earnings::WorkshopEarnings::default(),
                 },
             ],
             prices_milli: vec![100_000],

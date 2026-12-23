@@ -383,7 +383,7 @@ fn a_driven_head_is_kept_and_one_can_be_bought_to_drive_home_by_an_expedition_on
         .unwrap();
     cattle_farm(&rules, &mut state.places[1], 10, &[(CLERGY, 1)]);
     set_price(&rules, &mut state.places[1], "cattle", 1);
-    set_price(&rules, &mut state.places[1], "barley", 1);
+    set_price(&rules, &mut state.places[1], "barley", 3);
     want(&rules, &mut state.places[1], CLERGY, "barley", 1);
     for hour in 5..=12 {
         tick(&rules, &mut state, at(10, hour));
@@ -643,14 +643,14 @@ fn a_residents_unspent_resident_share_does_not_block_a_visitor_share_when_neighb
 
     let dest = &mut state.places[1];
     for (id, price) in [
-        ("white_fish", 10),
+        ("white_fish", 17),
         ("oats", 3),
         ("barley", 3),
         ("hides", 100_000),
     ] {
         set_price(&rules, dest, id, price);
     }
-    // The wealthier local wins the first visitor share but has only one of the three oats needed.
+    // The wealthier local wins the first visitor share but has only one of the two oats needed.
     dest.pops[PEASANT].stock[good(&rules, "hides")] += 10;
     capacity(&mut rules, dest, THIRD, 1_000_000);
     want(&rules, dest, PEASANT, "white_fish", 1);

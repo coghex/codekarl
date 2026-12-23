@@ -1,5 +1,6 @@
 //! Independent `GroupMarket` clearing engine (one intact `impl`) and pop fuel heat targets.
 
+use super::fair_payment::{Basket, PayGood, search};
 use super::{
     BTreeMap, Bid, DataError, Destination, Exchange, MarketFill, Participant, ParticipantKind,
     PlaceDay, PlacePool, PlaceState, Route, RoutedReceipt, Rules, Sale, Want, asking_price,
@@ -14,8 +15,8 @@ mod turn_demand_tests;
 pub(super) struct SellerValuation {
     /// Total worth `B` to the seller of the buyer's maximum feasible payment basket.
     total_worth: u128,
-    /// Buyer's surplus goods in payment priority order: `(good, buyer_surplus, seller_willing_price, max_units_seller_can_take)`.
-    goods: Vec<(usize, u128, u128, u128)>,
+    /// Buyer's surplus goods in payment order, at the seller's willing price.
+    goods: Vec<PayGood>,
 }
 
 /// Planned source debits for one side giving `units` of `good`.
@@ -36,25 +37,9 @@ struct PaymentLeg {
     seller_deliveries: Vec<(Option<usize>, u64, Route)>,
 }
 
-/// Exact failure detail from `plan_seller_receipts` for zero-false-negative scan skipping.
-#[derive(Clone, Copy)]
-struct SellerReceiptFail {
-    leg_index: usize,
-    accepted: u64,
-    exact_cap: bool,
-}
-
 type BuyerReceiptPlan = (Vec<Want>, Vec<(Option<usize>, u64, Route)>);
 
 type SellerReceiptPlan = (Vec<Want>, Vec<Vec<(Option<usize>, u64, Route)>>);
-
-/// Outcome of testing one quantity `q` during rule 18's descending scan.
-enum PlanAttempt {
-    Feasible(TradePlan),
-    /// No quantity in `(next_q + 1)..=q` can be feasible.
-    SkipTo(u64),
-    TryNext,
-}
 
 /// Complete verified trade plan produced by rule 18's feasibility check and executed by `commit_trade`.
 pub(super) struct TradePlan {
@@ -548,7 +533,7 @@ impl<'a> GroupMarket<'a> {
     /// Per owner direction (Option A), buyers skip unavailable goods across tiers (necessities first,
     /// then niceties/luxuries), holding tier 1/2 bids until Round 2+ when any tier-0 necessity is
     /// unmet so higher-status sellers can post Round-1 necessities first.
-    fn place_bid_turn(
+    pub(super) fn place_bid_turn(
         &mut self,
         round: usize,
         buyer: usize,
@@ -832,7 +817,11 @@ impl<'a> GroupMarket<'a> {
                     }
                     sim_rows = route.rows;
                     total_worth = total_worth.saturating_add(route.units.saturating_mul(w_seller));
-                    goods.push((g, buyer_surplus, w_seller, route.units));
+                    goods.push(PayGood {
+                        good: g,
+                        worth: w_seller,
+                        most: route.units,
+                    });
                 }
             }
             ParticipantKind::Caravan { visit_index, .. } => {
@@ -852,7 +841,11 @@ impl<'a> GroupMarket<'a> {
                         continue;
                     }
                     total_worth = total_worth.saturating_add(take.saturating_mul(w_seller));
-                    goods.push((g, buyer_surplus, w_seller, take));
+                    goods.push(PayGood {
+                        good: g,
+                        worth: w_seller,
+                        most: take,
+                    });
                 }
             }
         }
@@ -860,8 +853,9 @@ impl<'a> GroupMarket<'a> {
         Ok(SellerValuation { total_worth, goods })
     }
 
-    /// Rule 18 descending scan: finds the greatest feasible whole quantity `q` in `1..=cap`,
-    /// using mathematically exact upper bounds and step skips that never skip a feasible `q`.
+    /// Finds how much the buyer takes at `price`: starts at a simple upper limit and searches down
+    /// for an amount with a fair payment that passes every rule 18 check (CK-656). Without the pool
+    /// this only screens a bid, so the first amount that passes is enough.
     pub(super) fn find_best_quantity(
         &self,
         sale_idx: usize,
@@ -926,58 +920,32 @@ impl<'a> GroupMarket<'a> {
             }
             if price > 0 {
                 let mut max_pool_pay_val = 0_u128;
-                for &(pg, _, w_s, max_u) in &valuation.goods {
-                    let pv = u128::from(self.rules.goods[pg].volume_ml);
-                    let pw = u128::from(self.rules.goods[pg].weight_g);
-                    let mut u_bound = max_u;
+                for item in &valuation.goods {
+                    let pv = u128::from(self.rules.goods[item.good].volume_ml);
+                    let pw = u128::from(self.rules.goods[item.good].weight_g);
+                    let mut u_bound = item.most;
                     if pv > 0 {
                         u_bound = u_bound.min(pool.volume_ml / pv);
                     }
                     if pw > 0 {
                         u_bound = u_bound.min(pool.weight_g / pw);
                     }
-                    max_pool_pay_val = max_pool_pay_val.saturating_add(u_bound.saturating_mul(w_s));
+                    max_pool_pay_val =
+                        max_pool_pay_val.saturating_add(u_bound.saturating_mul(item.worth));
                 }
                 cap = cap.min(max_pool_pay_val / price);
                 if cap == 0 {
                     return Ok(None);
                 }
             }
-            // Binary search exact pool ceiling if `cap` exceeds pool.
-            let cap_u64 = u64::try_from(cap).unwrap_or(u64::MAX);
-            if !self.fits_pool_for(sale_idx, price, cap_u64, valuation)? {
-                let mut lo = 0_u64;
-                let mut hi = cap_u64;
-                while lo + 1 < hi {
-                    let mid = lo + (hi - lo) / 2;
-                    if self.fits_pool_for(sale_idx, price, mid, valuation)? {
-                        lo = mid;
-                    } else {
-                        hi = mid;
-                    }
-                }
-                cap = u128::from(lo);
-                if cap == 0 {
-                    return Ok(None);
-                }
-            }
         }
 
-        let Ok(mut q) = u64::try_from(cap) else {
+        let Ok(start) = u64::try_from(cap) else {
             return Ok(None);
         };
-        while q >= 1 {
-            match self.plan_trade_detailed(sale_idx, buyer, price, q, check_pool, valuation)? {
-                PlanAttempt::Feasible(plan) => return Ok(Some(plan)),
-                PlanAttempt::SkipTo(next_q) => {
-                    q = next_q.min(q - 1);
-                }
-                PlanAttempt::TryNext => {
-                    q -= 1;
-                }
-            }
-        }
-        Ok(None)
+        search(&valuation.goods, price, start, !check_pool, |q, basket| {
+            self.plan_trade(sale_idx, buyer, price, q, check_pool, basket)
+        })
     }
 
     /// Exact safe upper bound on how many units of `good` a resident buyer could possibly receive,
@@ -997,13 +965,14 @@ impl<'a> GroupMarket<'a> {
         let people = Exchange::people(place, pop)?;
         let (_, capacity) = pop_store_limits(self.rules, people, good)?;
         let mut used_ml = volume_used(self.rules, &place.pops[pop].stock, None)?;
-        for &(pg, _, _, max_u) in &valuation.goods {
+        for item in &valuation.goods {
+            let pg = item.good;
             if self.live[pg].is_none() && !self.rules.goods[pg].stacked_outside {
                 let avail = day
                     .estate_locks
                     .personal_available(pop, pg, place.pops[pop].stock[pg])
                     .ok_or_else(|| missing_data("swap.estate".into(), "invalid personal lock"))?;
-                let freed_u = max_u.min(u128::from(avail));
+                let freed_u = item.most.min(u128::from(avail));
                 used_ml = used_ml.saturating_sub(
                     freed_u.saturating_mul(u128::from(self.rules.goods[pg].volume_ml)),
                 );
@@ -1039,11 +1008,11 @@ impl<'a> GroupMarket<'a> {
             && valuation
                 .goods
                 .iter()
-                .any(|&(pg, _, _, _)| self.live[pg].is_some())
+                .any(|item| self.live[item.good].is_some())
         {
             for (b, building) in place.buildings.iter().enumerate() {
-                let owns_herd = valuation.goods.iter().any(|&(pg, _, _, _)| {
-                    self.live[pg].is_some() && day.parts.spare[b][pop][pg] > 0
+                let owns_herd = valuation.goods.iter().any(|item| {
+                    self.live[item.good].is_some() && day.parts.spare[b][pop][item.good] > 0
                 });
                 if !owns_herd {
                     continue;
@@ -1059,319 +1028,100 @@ impl<'a> GroupMarket<'a> {
         Ok(total)
     }
 
-    /// Fast arithmetic check of whether `q` and its payment basket fit the seller's place pool.
-    fn fits_pool_for(
-        &self,
-        sale_idx: usize,
-        price: u128,
-        q: u64,
-        valuation: &SellerValuation,
-    ) -> Result<bool, DataError> {
-        let sale = &self.sales[sale_idx];
-        let good = sale.good;
-        let pool = self.days[sale.local_place].pool;
-        let Some(cost) = u128::from(q).checked_mul(price) else {
-            return Ok(false);
-        };
-        let Some(mut vol) = u128::from(q).checked_mul(u128::from(self.rules.goods[good].volume_ml))
-        else {
-            return Ok(false);
-        };
-        let Some(mut wt) = u128::from(q).checked_mul(u128::from(self.rules.goods[good].weight_g))
-        else {
-            return Ok(false);
-        };
-        if !pool.fits(vol, wt) {
-            return Ok(false);
-        }
-        if cost == 0 {
-            return Ok(true);
-        }
-        let Some(basket) = self.build_payment_basket(sale.seller, good, cost, valuation)? else {
-            return Ok(false);
-        };
-        for (pg, pu) in basket {
-            let Some(v) = u128::from(pu)
-                .checked_mul(u128::from(self.rules.goods[pg].volume_ml))
-                .and_then(|v| vol.checked_add(v))
-            else {
-                return Ok(false);
-            };
-            let Some(w) = u128::from(pu)
-                .checked_mul(u128::from(self.rules.goods[pg].weight_g))
-                .and_then(|w| wt.checked_add(w))
-            else {
-                return Ok(false);
-            };
-            vol = v;
-            wt = w;
-            if !pool.fits(vol, wt) {
-                return Ok(false);
-            }
-        }
-        Ok(true)
-    }
-
-    /// Builds the exact payment basket for `cost` using rule 10 and rule 19.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "Builds resident funded-route and caravan payment baskets with exact rule 10 fuel rounding."
-    )]
-    fn build_payment_basket(
-        &self,
-        seller: usize,
-        good: usize,
-        cost: u128,
-        valuation: &SellerValuation,
-    ) -> Result<Option<Vec<(usize, u64)>>, DataError> {
-        let mut basket_items: Vec<(usize, u64)> = Vec::new();
-        let mut remaining = cost;
-        if remaining == 0 {
-            return Ok(Some(basket_items));
-        }
-        match self.participants[seller].kind {
-            ParticipantKind::Pop(sp) => {
-                let slp = self.participants[seller].local_place;
-                let building_only_live_sale =
-                    self.live[good].is_some() && self.days[slp].book.position(sp, good).spare == 0;
-                let mut sim_rows = self.days[slp]
-                    .book
-                    .funded
-                    .as_ref()
-                    .and_then(|rows| rows.get(sp))
-                    .cloned()
-                    .unwrap_or_default();
-                let goods_count = self.rules.goods.len();
-                let has_jobs = !self.places[slp].trade.jobs.is_empty();
-                let mut job_lacks: Vec<Vec<u64>> = if has_jobs {
-                    self.places[slp]
-                        .trade
-                        .jobs
-                        .iter()
-                        .map(|job| {
-                            (0..goods_count)
-                                .map(|g| {
-                                    self.live[g].map_or_else(|| job.lack(g), |s| job.animal_lack(s))
-                                })
-                                .collect()
-                        })
-                        .collect()
-                } else {
-                    Vec::new()
-                };
-
-                for &(pg, buyer_surplus, w_seller, _) in &valuation.goods {
-                    if remaining == 0 {
-                        break;
-                    }
-                    let need = remaining.div_ceil(w_seller);
-                    let cap_u = need.min(buyer_surplus);
-                    if cap_u == 0 {
-                        continue;
-                    }
-                    let building_payment = building_only_live_sale && self.live[pg].is_none();
-                    let data = &self.rules.goods[pg];
-                    let route = crate::budget::route(
-                        &sim_rows,
-                        pg,
-                        (
-                            data.category_supplied("fuel", 1),
-                            u128::from(data.clothing_person_days) * 10,
-                        ),
-                        data.base_price,
-                        cap_u,
-                        u128::MAX,
-                        building_payment,
-                        0,
-                        |dest| match dest {
-                            Destination::Job { job, good, .. } => u128::from(job_lacks[job][good]),
-                            Destination::Herd { .. } | Destination::BuildingInput { .. } => {
-                                u128::MAX
-                            }
-                            _ => 0,
-                        },
-                    )?;
-                    if route.units == 0 {
-                        continue;
-                    }
-                    let Ok(take_u64) = u64::try_from(route.units) else {
-                        return Ok(None);
-                    };
-                    for &(dest, amount) in &route.deliveries {
-                        if let Destination::Job { job, good, .. } = dest {
-                            let amt = u64::try_from(amount).unwrap_or(u64::MAX);
-                            job_lacks[job][good] = job_lacks[job][good].saturating_sub(amt);
-                        }
-                    }
-                    sim_rows = route.rows;
-                    remaining = remaining.saturating_sub(route.units.saturating_mul(w_seller));
-                    basket_items.push((pg, take_u64));
-                }
-            }
-            ParticipantKind::Caravan { .. } => {
-                for &(pg, _, w_seller, max_take) in &valuation.goods {
-                    if remaining == 0 {
-                        break;
-                    }
-                    let need = remaining.div_ceil(w_seller);
-                    let take = need.min(max_take);
-                    if take == 0 {
-                        continue;
-                    }
-                    let Ok(take_u64) = u64::try_from(take) else {
-                        return Ok(None);
-                    };
-                    remaining = remaining.saturating_sub(take.saturating_mul(w_seller));
-                    basket_items.push((pg, take_u64));
-                }
-            }
-        }
-        if remaining > 0 {
-            return Ok(None);
-        }
-        Ok(Some(basket_items))
-    }
-
-    /// Tests whether a single whole quantity `q` at `price` is feasible under every rule 18 test
-    /// (with pool optional for bid/re-quote screening), returning either the exact plan or an
-    /// exact safe skip bound for the descending scan.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "Feasibility tests basket, pool, both sides' store/route room, and caravan packing together."
-    )]
-    fn plan_trade_detailed(
+    /// Tests one amount and its payment under every rule 18 check (with the pool optional for bid
+    /// and re-quote screening) and returns the exact plan if they all pass.
+    fn plan_trade(
         &self,
         sale_idx: usize,
         buyer: usize,
         price: u128,
         q: u64,
         check_pool: bool,
-        valuation: &SellerValuation,
-    ) -> Result<PlanAttempt, DataError> {
+        basket: &Basket,
+    ) -> Result<Option<TradePlan>, DataError> {
         let sale = &self.sales[sale_idx];
         let good = sale.good;
         let seller = sale.seller;
-        let cost = u128::from(q)
-            .checked_mul(price)
-            .ok_or_else(|| missing_data("market.cost".into(), "trade cost overflow"))?;
 
-        // 1. Build payment basket (rule 19) using rule 10's unified row allocation.
-        let Some(basket_items) = self.build_payment_basket(seller, good, cost, valuation)? else {
-            return Ok(PlanAttempt::TryNext);
+        // 1. Arithmetic pool check (rule 3, before any caravan packing).
+        let Some((pool_volume_ml, pool_weight_g)) = self.trade_size(good, q, basket) else {
+            return Ok(None);
         };
-
-        // 2. Arithmetic pool check (rule 3, before any caravan packing).
-        let mut pool_volume_ml = u128::from(q)
-            .checked_mul(u128::from(self.rules.goods[good].volume_ml))
-            .ok_or_else(|| missing_data("market.pool".into(), "volume overflow"))?;
-        let mut pool_weight_g = u128::from(q)
-            .checked_mul(u128::from(self.rules.goods[good].weight_g))
-            .ok_or_else(|| missing_data("market.pool".into(), "weight overflow"))?;
-        for &(pg, pu) in &basket_items {
-            pool_volume_ml = pool_volume_ml
-                .checked_add(
-                    u128::from(pu)
-                        .checked_mul(u128::from(self.rules.goods[pg].volume_ml))
-                        .ok_or_else(|| missing_data("market.pool".into(), "volume overflow"))?,
-                )
-                .ok_or_else(|| missing_data("market.pool".into(), "volume overflow"))?;
-            pool_weight_g = pool_weight_g
-                .checked_add(
-                    u128::from(pu)
-                        .checked_mul(u128::from(self.rules.goods[pg].weight_g))
-                        .ok_or_else(|| missing_data("market.pool".into(), "weight overflow"))?,
-                )
-                .ok_or_else(|| missing_data("market.pool".into(), "weight overflow"))?;
-        }
         if check_pool
             && !self.days[sale.local_place]
                 .pool
                 .fits(pool_volume_ml, pool_weight_g)
         {
-            return Ok(PlanAttempt::TryNext);
+            return Ok(None);
         }
 
-        // 3. Plan source debits for seller giving `q` and buyer giving `basket_items`.
+        // 2. Plan source debits for seller giving `q` and buyer giving the payment.
         let Some(seller_debit) = self.plan_source_debit(seller, good, q)? else {
-            return Ok(PlanAttempt::TryNext);
+            return Ok(None);
         };
-        let mut buyer_debits = Vec::with_capacity(basket_items.len());
-        for &(pg, pu) in &basket_items {
+        let mut buyer_debits = Vec::with_capacity(basket.len());
+        for &(pg, pu) in basket {
             let Some(debit) = self.plan_source_debit(buyer, pg, pu)? else {
-                return Ok(PlanAttempt::TryNext);
+                return Ok(None);
             };
             buyer_debits.push(debit);
         }
 
-        // 4. Arithmetic check: resident buyer receipt room AFTER basket leaves buyer (rule 18).
+        // 3. Arithmetic check: resident buyer receipt room AFTER basket leaves buyer (rule 18).
         let (buyer_final_rows, buyer_deliveries) = match self.participants[buyer].kind {
             ParticipantKind::Pop(bp) => {
                 let blp = self.participants[buyer].local_place;
-                match self.plan_buyer_receipt(blp, bp, good, q, &basket_items, &buyer_debits)? {
-                    Ok((rows, deliveries)) => (Some(rows), deliveries),
-                    Err(Some(max_fit)) => return Ok(PlanAttempt::SkipTo(max_fit)),
-                    Err(None) => return Ok(PlanAttempt::TryNext),
+                match self.plan_buyer_receipt(blp, bp, good, q, basket, &buyer_debits)? {
+                    Some((rows, deliveries)) => (Some(rows), deliveries),
+                    None => return Ok(None),
                 }
             }
             ParticipantKind::Caravan { .. } => (None, Vec::new()),
         };
 
-        // 5. Arithmetic check: resident seller receipt room AFTER `q` leaves seller (rule 18).
+        // 4. Arithmetic check: resident seller receipt room AFTER `q` leaves seller (rule 18).
         let (seller_final_rows, seller_leg_deliveries) = match self.participants[seller].kind {
             ParticipantKind::Pop(sp) => {
                 let slp = self.participants[seller].local_place;
-                match self.plan_seller_receipts(slp, sp, good, &seller_debit, &basket_items)? {
-                    Ok((rows, legs)) => (Some(rows), legs),
-                    Err(fail) => {
-                        if !fail.exact_cap || self.live[good].is_some() {
-                            return Ok(PlanAttempt::TryNext);
-                        }
-                        let next_q = self.seller_room_skip_q(
-                            slp,
-                            sp,
-                            good,
-                            price,
-                            &basket_items,
-                            valuation,
-                            fail,
-                        )?;
-                        return Ok(PlanAttempt::SkipTo(next_q));
-                    }
+                match self.plan_seller_receipts(slp, sp, good, &seller_debit, basket)? {
+                    Some((rows, legs)) => (Some(rows), legs),
+                    None => return Ok(None),
                 }
             }
             ParticipantKind::Caravan { .. } => {
-                (None, (0..basket_items.len()).map(|_| Vec::new()).collect())
+                (None, (0..basket.len()).map(|_| Vec::new()).collect())
             }
         };
 
-        // 6. Caravan packing checks ONLY after all arithmetic checks pass (rule 18).
+        // 5. Caravan packing checks ONLY after all arithmetic checks pass (rule 18).
         if let ParticipantKind::Caravan { visit_index, .. } = self.participants[buyer].kind {
             let visit = &self.days[self.participants[buyer].local_place].visitors[visit_index];
             let mut load = visit.received.clone();
             let Some(total) = load[good].checked_add(q) else {
-                return Ok(PlanAttempt::TryNext);
+                return Ok(None);
             };
             load[good] = total;
             if !visit.expedition.assigns_home(self.rules, &load) {
-                return Ok(PlanAttempt::TryNext);
+                return Ok(None);
             }
         }
         if let ParticipantKind::Caravan { visit_index, .. } = self.participants[seller].kind {
             let visit = &self.days[self.participants[seller].local_place].visitors[visit_index];
             let mut load = visit.received.clone();
-            for &(pg, pu) in &basket_items {
+            for &(pg, pu) in basket {
                 let Some(total) = load[pg].checked_add(pu) else {
-                    return Ok(PlanAttempt::TryNext);
+                    return Ok(None);
                 };
                 load[pg] = total;
             }
             if !visit.expedition.assigns_home(self.rules, &load) {
-                return Ok(PlanAttempt::TryNext);
+                return Ok(None);
             }
         }
 
-        let payments = basket_items
-            .into_iter()
+        let payments = basket
+            .iter()
+            .copied()
             .zip(buyer_debits)
             .zip(seller_leg_deliveries)
             .map(|(((pg, pu), buyer_debit), seller_deliveries)| PaymentLeg {
@@ -1382,7 +1132,7 @@ impl<'a> GroupMarket<'a> {
             })
             .collect();
 
-        Ok(PlanAttempt::Feasible(TradePlan {
+        Ok(Some(TradePlan {
             sale_idx,
             buyer,
             quantity: q,
@@ -1397,105 +1147,17 @@ impl<'a> GroupMarket<'a> {
         }))
     }
 
-    /// Exact safe jump target when resident seller receipt fails for `basket_items`.
-    /// Never skips any `q' < q` that could pass `plan_seller_receipts`.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Exact skip calculation combines seller place, good, price, basket, valuation, and failing leg."
-    )]
-    fn seller_room_skip_q(
-        &self,
-        slp: usize,
-        sp: usize,
-        sale_good: usize,
-        price: u128,
-        basket_items: &[(usize, u64)],
-        valuation: &SellerValuation,
-        fail: SellerReceiptFail,
-    ) -> Result<u64, DataError> {
-        if price == 0 || basket_items.is_empty() {
-            return Ok(0);
+    /// Volume and weight that a trade carries through the place's market, both ways.
+    fn trade_size(&self, good: usize, q: u64, basket: &Basket) -> Option<(u128, u128)> {
+        let mut volume_ml = 0_u128;
+        let mut weight_g = 0_u128;
+        for &(g, units) in std::iter::once(&(good, q)).chain(basket) {
+            let data = &self.rules.goods[g];
+            let units = u128::from(units);
+            volume_ml = volume_ml.checked_add(units.checked_mul(u128::from(data.volume_ml))?)?;
+            weight_g = weight_g.checked_add(units.checked_mul(u128::from(data.weight_g))?)?;
         }
-        let fail_idx = fail.leg_index.min(basket_items.len() - 1);
-        let (fail_good, fail_units) = basket_items[fail_idx];
-        let mut prev_val = 0_u128;
-        let mut fail_w = 0_u128;
-        for (i, &(pg, pu)) in basket_items.iter().enumerate().take(fail_idx + 1) {
-            let w = valuation
-                .goods
-                .iter()
-                .find(|&&(g, _, _, _)| g == pg)
-                .map_or(0, |&(_, _, w, _)| w);
-            if i < fail_idx {
-                prev_val = prev_val.saturating_add(u128::from(pu).saturating_mul(w));
-            } else {
-                fail_w = w;
-            }
-        }
-        if fail_w == 0 || fail_units == 0 {
-            return Ok(0);
-        }
-        // For a single-target leg (not split across multiple herd buildings), legs 0..fail_idx stay
-        // saturated for any q' * price > prev_val + accepted * fail_w and seller frees <= room, so
-        // leg fail_idx can take at most `accepted` units. For multi-building herd splits, fall back
-        // conservatively to `fail_units - 1`.
-        let max_fail_units = if fail.exact_cap {
-            fail.accepted.min(fail_units - 1)
-        } else {
-            fail_units - 1
-        };
-        let mut next_val =
-            prev_val.saturating_add(u128::from(max_fail_units).saturating_mul(fail_w));
-        let mut next_q = u64::try_from(next_val / price).unwrap_or(u64::MAX);
-
-        // Additional exact linear acceleration when the failing leg is leg 0, pure inside-store
-        // household good, and `price * vol_pay > fail_w * vol_sold`.
-        let last_item = &self.rules.goods[fail_good];
-        if fail_idx == 0
-            && self.live[sale_good].is_none()
-            && self.live[fail_good].is_none()
-            && !last_item.stacked_outside
-            && last_item.volume_ml > 0
-        {
-            let place = &self.places[slp];
-            let has_non_house = self.days[slp]
-                .book
-                .funded
-                .as_ref()
-                .and_then(|r| r.get(sp))
-                .is_some_and(|rows| {
-                    rows.iter().any(|row| {
-                        matches!(
-                            row.destination,
-                            Destination::Job { good: g, .. }
-                                | Destination::Herd { good: g, .. }
-                                | Destination::BuildingInput { good: g, .. }
-                                if g == fail_good && row.funded > 0
-                        )
-                    })
-                });
-            if !has_non_house {
-                let vol_pay = u128::from(last_item.volume_ml);
-                let vol_sold = if self.rules.goods[sale_good].stacked_outside {
-                    0_u128
-                } else {
-                    u128::from(self.rules.goods[sale_good].volume_ml)
-                };
-                let lhs = price.saturating_mul(vol_pay);
-                let rhs = fail_w.saturating_mul(vol_sold);
-                if lhs > rhs {
-                    let people = Exchange::people(place, sp)?;
-                    let (_, cap_ml) = pop_store_limits(self.rules, people, fail_good)?;
-                    let used_ml = volume_used(self.rules, &place.pops[sp].stock, None)?;
-                    let free_now = cap_ml.saturating_sub(used_ml);
-                    let max_u = price.saturating_mul(free_now) / (lhs - rhs);
-                    next_val = max_u.saturating_mul(fail_w);
-                    next_q = next_q.min(u64::try_from(next_val / price).unwrap_or(u64::MAX));
-                }
-            }
-        }
-
-        Ok(next_q)
+        Some((volume_ml, weight_g))
     }
 
     /// Plans how `part` gives `units` of `good`: personal store/account first, then buildings in
@@ -1633,9 +1295,7 @@ impl<'a> GroupMarket<'a> {
 
     /// Checks whether a resident buyer can receive `q` units of `good` by its funded routes,
     /// counted after the payment basket has left it (rule 18).
-    /// Returns `Ok(route)` if all `q` units fit, `Err(Some(max_fit))` when `max_fit` is a
-    /// mathematically safe upper bound for all smaller quantities, or `Err(None)` when smaller
-    /// quantities must still be tested individually (e.g. live-animal payment splits).
+    /// Returns the route if all `q` units fit.
     #[expect(
         clippy::too_many_lines,
         reason = "Handles CK-430 herd-payment building receipts alongside standard funded pop/building/job receipt routes."
@@ -1648,7 +1308,7 @@ impl<'a> GroupMarket<'a> {
         q: u64,
         basket_items: &[(usize, u64)],
         buyer_debits: &[SourceDebit],
-    ) -> Result<Result<BuyerReceiptPlan, Option<u64>>, DataError> {
+    ) -> Result<Option<BuyerReceiptPlan>, DataError> {
         let place = &self.places[lp];
         let day = &self.days[lp];
         let Some(mut sim_rows) = day
@@ -1658,7 +1318,7 @@ impl<'a> GroupMarket<'a> {
             .and_then(|rows| rows.get(pop))
             .cloned()
         else {
-            return Ok(Err(Some(0)));
+            return Ok(None);
         };
 
         let has_live_payment = self.live[good].is_none()
@@ -1723,14 +1383,12 @@ impl<'a> GroupMarket<'a> {
                     |_| 0,
                 )?;
                 if route.units != u128::from(part_units) {
-                    // Multi-herd splits or changing herd debit weights are non-monotone in q, so
-                    // never skip smaller quantities on a communal herd-receipt failure.
-                    return Ok(Err(None));
+                    return Ok(None);
                 }
                 sim_rows.clone_from(&route.rows);
                 deliveries.push((Some(b), part_units, route));
             }
-            return Ok(Ok((sim_rows, deliveries)));
+            return Ok(Some((sim_rows, deliveries)));
         }
 
         let people = Exchange::people(place, pop)?;
@@ -1804,15 +1462,10 @@ impl<'a> GroupMarket<'a> {
             },
         )?;
         if route.units != u128::from(q) {
-            if has_live_payment {
-                // A smaller q could drop non-animal payment legs and switch into CK-430 herd
-                // building communal receipt, so test smaller quantities without skipping.
-                return Ok(Err(None));
-            }
-            return Ok(Err(Some(u64::try_from(route.units).unwrap_or(0))));
+            return Ok(None);
         }
         let final_rows = route.rows.clone();
-        Ok(Ok((final_rows, vec![(None, q, route)])))
+        Ok(Some((final_rows, vec![(None, q, route)])))
     }
 
     /// Checks whether a resident seller can receive the entire payment basket by its funded routes
@@ -1828,7 +1481,7 @@ impl<'a> GroupMarket<'a> {
         sale_good: usize,
         seller_debit: &SourceDebit,
         basket_items: &[(usize, u64)],
-    ) -> Result<Result<SellerReceiptPlan, SellerReceiptFail>, DataError> {
+    ) -> Result<Option<SellerReceiptPlan>, DataError> {
         let place = &self.places[lp];
         let day = &self.days[lp];
         let Some(mut sim_rows) = day
@@ -1838,14 +1491,10 @@ impl<'a> GroupMarket<'a> {
             .and_then(|rows| rows.get(pop))
             .cloned()
         else {
-            return Ok(Err(SellerReceiptFail {
-                leg_index: 0,
-                accepted: 0,
-                exact_cap: true,
-            }));
+            return Ok(None);
         };
         if basket_items.is_empty() {
-            return Ok(Ok((sim_rows, Vec::new())));
+            return Ok(Some((sim_rows, Vec::new())));
         }
 
         let people = Exchange::people(place, pop)?;
@@ -1925,7 +1574,7 @@ impl<'a> GroupMarket<'a> {
         };
 
         let mut all_legs = Vec::with_capacity(basket_items.len());
-        for (leg_index, &(pg, pu)) in basket_items.iter().enumerate() {
+        for &(pg, pu) in basket_items {
             let splits: Vec<(Option<usize>, u64)> = if self.live[pg].is_some() {
                 vec![(None, pu)]
             } else if let Some((targets, weights)) = &live_targets {
@@ -1944,7 +1593,6 @@ impl<'a> GroupMarket<'a> {
             } else {
                 vec![(None, pu)]
             };
-            let single_split = live_targets.is_none() && splits.len() == 1;
 
             let mut leg_deliveries = Vec::with_capacity(splits.len());
             for (to_building, part_units) in splits {
@@ -2008,11 +1656,7 @@ impl<'a> GroupMarket<'a> {
                     },
                 )?;
                 if route.units != u128::from(part_units) {
-                    return Ok(Err(SellerReceiptFail {
-                        leg_index,
-                        accepted: u64::try_from(route.units).unwrap_or(0),
-                        exact_cap: single_split,
-                    }));
+                    return Ok(None);
                 }
 
                 // Advance running store/building/job state for subsequent basket goods.
@@ -2057,7 +1701,7 @@ impl<'a> GroupMarket<'a> {
             all_legs.push(leg_deliveries);
         }
 
-        Ok(Ok((sim_rows, all_legs)))
+        Ok(Some((sim_rows, all_legs)))
     }
 
     /// Executes a verified `TradePlan`, updating stocks, accounts, herds, jobs, funded rows,
@@ -2080,6 +1724,8 @@ impl<'a> GroupMarket<'a> {
 
         let mut seller_touched_fuel_or_cloth = self.is_fuel_or_clothing(good);
         let mut buyer_touched_fuel_or_cloth = seller_touched_fuel_or_cloth;
+
+        self.credit_workshops(&plan)?;
 
         // 1. Debit seller for `q` units of `good`.
         let (seller_fleece, seller_age) =
@@ -2287,6 +1933,45 @@ impl<'a> GroupMarket<'a> {
             payment: payment_trace,
         });
 
+        Ok(())
+    }
+
+    /// Credits each workshop that supplies either side of a committed trade with its share of the agreed price (CK-655).
+    fn credit_workshops(&mut self, plan: &TradePlan) -> Result<(), DataError> {
+        let sale = &self.sales[plan.sale_idx];
+        let (good, seller, seller_lp) = (sale.good, sale.seller, sale.local_place);
+        let price = u64::try_from(plan.price)
+            .map_err(|_| missing_data("market.cost".into(), "trade price overflow"))?;
+        if matches!(self.participants[seller].kind, ParticipantKind::Pop(_)) {
+            for &(source, units) in plan.seller_debit.sources.iter().filter(|item| item.0 > 0) {
+                let building = &mut self.places[seller_lp].buildings[source - 1];
+                crate::workshop_earnings::income(self.rules, building, good, units, price)?;
+            }
+        }
+        let payer = self.participants[plan.buyer];
+        if matches!(payer.kind, ParticipantKind::Pop(_)) {
+            let mut parts = Vec::new();
+            for leg in &plan.payments {
+                let price_milli = self.places[seller_lp].prices_milli[leg.good];
+                for &(source, units) in &leg.buyer_debit.sources {
+                    parts.push(crate::workshop_earnings::PaymentPart {
+                        building: source.checked_sub(1),
+                        good: leg.good,
+                        units,
+                        price_milli,
+                    });
+                }
+            }
+            let agreed = u128::from(plan.quantity)
+                .checked_mul(plan.price)
+                .ok_or_else(|| missing_data("market.cost".into(), "trade cost overflow"))?;
+            crate::workshop_earnings::payment(
+                self.rules,
+                &mut self.places[payer.local_place].buildings,
+                agreed,
+                &parts,
+            )?;
+        }
         Ok(())
     }
 

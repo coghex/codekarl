@@ -3,6 +3,7 @@
 use super::{
     BuildingState, DataError, PopState, Rules, contracts, daily_production, food_credit,
     largest_remainder, missing_data, receive_pop, resolve_owner_shares_for, spoilage, wages,
+    workshop_earnings,
 };
 
 /// What one payday-style split of a building's output left to settle: the wages' worth, and for each good the amounts that did
@@ -276,6 +277,7 @@ pub(super) fn settle_claim_class_traced(
                 .as_ref()
                 .map_or(building.stock[good], |accounts| accounts.communal[good]);
             let mut spent = 0_u64;
+            let mut taken_home = 0_u64;
             for (pop, units) in allocations.into_iter().enumerate() {
                 if units == 0 {
                     continue;
@@ -317,6 +319,9 @@ pub(super) fn settle_claim_class_traced(
                     let before = pops[pop].stock[good];
                     let rest = receive_pop(rules, &mut pops[pop], good, lot.units)?;
                     let accepted = lot.units - rest;
+                    taken_home = taken_home
+                        .checked_add(accepted)
+                        .ok_or_else(|| missing_data("wages.delivery".into(), "units overflow"))?;
                     let mut age = spoilage::Ages::default();
                     age.set(id, lot.spoilage_age);
                     age.transfer(
@@ -333,7 +338,7 @@ pub(super) fn settle_claim_class_traced(
                         record_food_kcal(&mut pops[pop], accepted_kcal)?;
                     }
                     if rest > 0 {
-                        lot.owner_move = source != 0 && !allow_stock;
+                        lot.owner_move = (source != 0 && !allow_stock).then_some(price);
                         contributions.push((Some(pop), lot));
                     }
                 }
@@ -356,6 +361,11 @@ pub(super) fn settle_claim_class_traced(
                     },
                 )
                 .ok_or_else(|| missing_data("wages.delivery".into(), "invalid building stock"))?;
+            }
+            if allow_stock {
+                workshop_earnings::income(rules, building, good, spent, price)?;
+            } else {
+                workshop_earnings::taken_home(rules, building, good, taken_home, price)?;
             }
             wages[good] = wages[good]
                 .checked_add(spent)

@@ -271,15 +271,41 @@ impl Standing {
         }
         let building = &place.buildings[building_index];
         let def = crate::switching::definition(rules, building)?;
-        Ok(Some(crate::PlannedMove {
-            ore_claims: Vec::new(),
-            records_version: building.records_version,
-            sources: Vec::new(),
-            target: 0,
-            grounds: Vec::new(),
-            downsize: Some(removal_order(def, building, &self.earned.figures)),
-        }))
+        Ok(Some(downsize_move(def, building, &self.earned.figures)))
     }
+}
+
+fn downsize_move(
+    def: &BuildingType,
+    building: &BuildingState,
+    figures: &[RecordFigure],
+) -> crate::PlannedMove {
+    crate::PlannedMove {
+        ore_claims: Vec::new(),
+        records_version: building.records_version,
+        sources: Vec::new(),
+        target: 0,
+        grounds: Vec::new(),
+        downsize: Some(removal_order(def, building, figures)),
+    }
+}
+
+/// The downsize of a craft workshop whose counted year lost (CK-655). Its working levels share one method and are not valued
+/// apart, so the highest-numbered goes first.
+pub(crate) fn workshop_plan(def: &BuildingType, building: &BuildingState) -> crate::PlannedMove {
+    let figures = building
+        .level_records
+        .iter()
+        .filter(|record| !record.paused)
+        .map(|record| RecordFigure {
+            number: record.number,
+            size: def.methods[record.method as usize].size_units,
+            earnings: BigInt::from(0),
+            made: BTreeMap::new(),
+            used: BTreeMap::new(),
+        })
+        .collect::<Vec<_>>();
+    downsize_move(def, building, &figures)
 }
 
 /// `U`: a year of CK-499 §2.2's monthly upkeep for all the building's units, each material class at its cheapest member per class

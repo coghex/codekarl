@@ -464,6 +464,7 @@ fn drawing_uses_the_pop_account_before_owner_stock_and_communal_account() {
         paid_history: vec![0; WAGE_HISTORY_MONTHS],
         paid_years: vec![0; WAGE_HISTORY_MONTHS],
         labour_days: BTreeMap::new(),
+        earnings: workshop_earnings::WorkshopEarnings::default(),
     };
     let farm = BuildingState {
         form: BuildingForm::WattleClay,
@@ -527,6 +528,7 @@ fn drawing_uses_the_pop_account_before_owner_stock_and_communal_account() {
         paid_history: vec![0; WAGE_HISTORY_MONTHS],
         paid_years: vec![0; WAGE_HISTORY_MONTHS],
         labour_days: BTreeMap::new(),
+        earnings: workshop_earnings::WorkshopEarnings::default(),
     };
     let mut place = PlaceState {
         month_food_reference: None,

@@ -110,6 +110,7 @@ fn overflow_moves_from_building_through_alms_then_source_accounts() {
         paid_history: vec![0; WAGE_HISTORY_MONTHS],
         paid_years: vec![0; WAGE_HISTORY_MONTHS],
         labour_days: BTreeMap::new(),
+        earnings: workshop_earnings::WorkshopEarnings::default(),
     };
     let storehouse = BuildingState {
         form: BuildingForm::WattleClay,
@@ -155,6 +156,7 @@ fn overflow_moves_from_building_through_alms_then_source_accounts() {
         paid_history: vec![0; WAGE_HISTORY_MONTHS],
         paid_years: vec![0; WAGE_HISTORY_MONTHS],
         labour_days: BTreeMap::new(),
+        earnings: workshop_earnings::WorkshopEarnings::default(),
     };
     let mut buildings = vec![farm, storehouse];
     let mut ledger = PlaceProductionLedger::new("fort", 1, 3);
@@ -334,6 +336,7 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
         paid_history: vec![0; WAGE_HISTORY_MONTHS],
         paid_years: vec![0; WAGE_HISTORY_MONTHS],
         labour_days: BTreeMap::new(),
+        earnings: workshop_earnings::WorkshopEarnings::default(),
     };
     let storehouse = BuildingState {
         form: BuildingForm::WattleClay,
@@ -379,6 +382,7 @@ fn overflow_route_order_and_alms_full_store_with_account_room() {
         paid_history: vec![0; WAGE_HISTORY_MONTHS],
         paid_years: vec![0; WAGE_HISTORY_MONTHS],
         labour_days: BTreeMap::new(),
+        earnings: workshop_earnings::WorkshopEarnings::default(),
     };
     // The account takes first, followed by the giver's workplace, the church and alms.
     let mut route_rules = rules.clone();

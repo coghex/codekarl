@@ -24,6 +24,7 @@ use crate::{
 #[cfg(test)]
 mod tests;
 
+mod fair_payment;
 mod group_dispatch_and_finishing;
 mod group_market;
 mod opening_and_dispatch;

@@ -79,6 +79,7 @@ fn neighbour_herd_sale_pays_its_building_and_delivers_the_head() {
     let mut buyer = place(&rules, 1);
     buyer.id = "b".into();
     set_price(&rules, &mut seller, "cattle", 24);
+    set_price(&rules, &mut seller, "oats", 12); // one oat is worth a head
     set_price(&rules, &mut buyer, "oats", 1);
     settle_the_rest(&rules, &mut seller, &["oats"]);
     settle_the_rest(&rules, &mut buyer, &["oats"]);

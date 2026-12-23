@@ -3,7 +3,7 @@
 use super::{
     BTreeMap, BuildingForm, Canonical, CanonicalError, Employment, PlannedMove, Reader,
     WAGE_HISTORY_MONTHS, bigint, building_condition, daily_rounding, encode_length, ore_claims,
-    population, spoilage, upkeep,
+    population, spoilage, upkeep, workshop_earnings,
 };
 
 /// Completed paydays at which a level is mature: it earns its seasonal goods in full.
@@ -278,6 +278,8 @@ pub struct BuildingState {
     pub paid_years: Vec<u16>,
     /// Harvest-labour worker-days served this month by job id (CK-475 §4.3); cleared at payday.
     pub labour_days: BTreeMap<String, u64>,
+    /// What a craft workshop really earned, by quarter (CK-655); empty for every other building.
+    pub earnings: workshop_earnings::WorkshopEarnings,
 }
 
 /// Saved identity of a pop-owned storage building.

@@ -599,6 +599,13 @@ pub(super) fn draw_and_burn_with_locks(
                     crate::daily_production::DrawSource::Ordinary,
                 )
                 .ok_or_else(|| missing_data("fuel.draw".into(), "invalid building stock"))?;
+                crate::workshop_earnings::taken_home(
+                    rules,
+                    &mut place.buildings[building_index],
+                    index,
+                    moved,
+                    prices[index],
+                )?;
                 if is_storehouse {
                     allowances[pop_index][index] -= moved;
                 }

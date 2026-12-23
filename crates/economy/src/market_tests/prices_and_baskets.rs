@@ -254,13 +254,13 @@ fn price_ladder_second_price_settlement() {
 
 #[test]
 fn quotes_at_sellers_valuation_example() {
-    // One unit asking 75. A is willing to pay 150 but its goods are worth 90 to the seller;
-    // B is willing to pay 125 and its goods, 10 each to the seller, are worth 120.
-    // A quotes 90, B 120: B wins, pays A's 90, in 9 of its units.
+    // One unit asking 75. A is willing to pay 150 but its goods are worth 82.5 to the seller, a
+    // fair payment at 75; B is willing to pay 125 and its goods, 10 each to the seller, are worth
+    // 120. A quotes 82.5, B 120: B wins, pays A's 82.5, in 9 of its units.
     let mut r = clean_market_rules();
     let grain = good(&r, "oats");
     let salt = good(&r, "white_fish"); // B's good: seller values at 10_000 each, wants 12
-    let honey = good(&r, "honey"); // A's good: seller values at 90_000 each, wants 1
+    let honey = good(&r, "honey"); // A's good: seller values at 82_500 each, wants 1
     r.goods[grain].base_price = 1500;
     r.goods[salt].base_price = 50;
     r.goods[honey].base_price = 500;
@@ -284,7 +284,7 @@ fn quotes_at_sellers_valuation_example() {
     //   Holds 3 grain (S=1, T=2 -> ask = 75_000), holds 8 salt (W=12, T=20 -> willing = D * 1.3; set D_salt so willing = 10_000? Wait: easier!)
     //   If seller holds 0 salt (W=T -> willing = 1.5 D), set D_salt = 6_667? No, 10_000 isn't 1.5*int!
     //   Make W=12, T=24 (holds 12) -> willing = D * (1000 + 250)/1000 = 1.25 * D! Set D_salt = 8_000 -> willing = 10_000 EXACT!!
-    //   And for honey: W=1, T=1 (holds 0) -> willing = 1.5 * D! Set D_honey = 60_000 -> willing = 90_000 EXACT!!
+    //   And for honey: W=1, T=1 (holds 0) -> willing = 1.5 * D! Set D_honey = 55_000 -> willing = 82_500 EXACT!!
     //   Let's check seller targets: T_grain=2 (365_000), T_salt=24 (876_000), T_honey=1 (365_000).
     //   Better: adjust kcal so shares are exact thousandths!
     //   With 10 adults (3_650_000 kcal):
@@ -328,11 +328,11 @@ fn quotes_at_sellers_valuation_example() {
 
     set_price(&r, &mut p, "oats", 100);
     set_price(&r, &mut p, "white_fish", 8); // seller willing = 8_000 * 1.25 = 10_000
-    set_price(&r, &mut p, "honey", 60); // seller willing = 60_000 * 1.5 = 90_000
+    set_price(&r, &mut p, "honey", 55); // seller willing = 55_000 * 1.5 = 82_500
     p.pops[0].stock[grain] = 3; // S=1, T=2 -> ask = 75_000
     p.pops[0].stock[salt] = 12; // T=24, W=12 -> willing = 10_000
-    p.pops[0].stock[honey] = 0; // T=1, W=1 -> willing = 90_000
-    p.pops[1].stock[grain] = 0; // A: W=1, willing 150_000; seller only wants 1 honey -> B_A = 90_000
+    p.pops[0].stock[honey] = 0; // T=1, W=1 -> willing = 82_500
+    p.pops[1].stock[grain] = 0; // A: W=1, willing 150_000; seller only wants 1 honey -> B_A = 82_500
     p.pops[1].stock[honey] = 4; // budget 4*500 >= 1500 funds grain want; only 1 honey valued by seller
     p.pops[2].stock[grain] = 1; // B: W=1, willing 125_000; seller only wants 12 salt -> B_B = 120_000
     p.pops[2].stock[salt] = 40; // budget 40*50 >= 1500 funds grain want; only 12 salt valued by seller
@@ -343,10 +343,10 @@ fn quotes_at_sellers_valuation_example() {
     assert_eq!(
         fills[0].buyer,
         ParticipantKind::Pop(2),
-        "B outquotes A (120 > 90)"
+        "B outquotes A (120 > 82.5)"
     );
     assert_eq!(fills[0].quantity, 1);
-    assert_eq!(fills[0].price_milli, 90_000, "B pays A's quote of 90");
+    assert_eq!(fills[0].price_milli, 82_500, "B pays A's quote of 82.5");
     assert_eq!(
         fills[0].payment,
         vec![(salt, 9)],
@@ -513,7 +513,7 @@ fn infeasible_runner_up_dropped_before_setting_price() {
         p.pops[idx].stock.fill(0);
     }
     set_price(&r, &mut p, "oats", 100);
-    set_price(&r, &mut p, "wool", 100);
+    set_price(&r, &mut p, "wool", 67); // worth 100_500: 5 pay for all 10 grain
     // Seller: T_grain=10, holds 20 (S=10 -> ask=50_000), wants 20 wool via job.
     p.pops[0].stock[grain] = 20;
     let mut need = vec![0_u64; r.goods.len()];
@@ -678,7 +678,7 @@ fn hardwood_for_funded_cart_job_beside_heat_order_in_tier_order() {
         p.pops[0].stock[wood] = 0;
         p.pops[0].stock[good(&r, "peat")] = 0;
         set_price(&r, &mut p, "oats", 100);
-        set_price(&r, &mut p, "hardwood", 100);
+        set_price(&r, &mut p, "hardwood", 95);
         p.pops[0].consumption.status_pm = 0;
         p.pops[1].consumption.status_pm = 100;
         // Seller (pop 0): large spare oats (ask 50_000), needs 1 load survival heat (1000 heat) + 1 cart job wood.
@@ -706,7 +706,7 @@ fn hardwood_for_funded_cart_job_beside_heat_order_in_tier_order() {
         });
         // Buyer (pop 1): wants `buyer_wants` oats (at ask 50_000, seller willing for wood ~112_500:
         // 1 unit wood covers 2 oats, 2 units wood covers 4 oats!).
-        // Set price of oats = 200 (ask 100_000) and wood = 100 (willing ~110_000) so:
+        // Set price of oats = 200 (ask 100_000) and wood = 95 (willing ~107_000, a fair payment) so:
         // 1 oat costs 100_000 -> 1 wood; 3 oats cost 300_000 -> needs 3 wood, but seller ONLY wants 2 wood
         // (1 heat + 1 job), so q=3 is capped to q=2 (cost 200_000 -> 2 wood)!
         set_price(&r, &mut p, "oats", 200);
@@ -749,7 +749,7 @@ fn hardwood_for_funded_cart_job_beside_heat_order_in_tier_order() {
 fn two_buyers_different_baskets_one_partly_used_earlier_and_requoted_lower() {
     // Round 1: Pop 4 posts barley (tier 0 for B & X), Pop 0 (Buyer A) posts 12 salt (Sale #1),
     // Pop 1 (Seller S) posts 1 grain (Sale #2). B and X satisfy tier-0 barley in Round 1.
-    // Round 2: A quotes 120_000 (12 salt @ 10_000) and B quotes 100_000 (1 honey @ 100_000) on
+    // Round 2: A quotes 120_000 (12 salt @ 10_000) and B quotes 82_500 (1 honey @ 82_500) on
     // Sale #2; X bids on Sale #1 (4 salt). Sale #1 settles first, cutting A to 8 salt; Sale #2
     // re-quotes A down to 80_000, so B wins at A's lowered quote of 80_000.
     let mut r = clean_market_rules();
@@ -807,7 +807,7 @@ fn two_buyers_different_baskets_one_partly_used_earlier_and_requoted_lower() {
     // Pop 1 (Buyer A, labourer, 1 adult, Place B): 12 salt (Sale #1 @ Place B, D_salt=100 -> ask=50_000!), wants 1 grain (tier 0) + 10 wool via job.
     // Pop 2 (Seller S, peasant, 10 adults, Place C - neighbour of Place B): D_salt=8 at Place C so Seller S's willing for salt = 10_000 < 50_000
     //   (thus Seller S never bids on Buyer A's salt, while Buyer A bids on Seller S's grain quoting 12*10_000 = 120_000!).
-    // Pop 3 (Buyer B, clergy, 4 adults, Place B): holds 1 grain (tier 1), 0 barley (tier 0), 1 honey (worth 100_000 to S), 5 wool.
+    // Pop 3 (Buyer B, clergy, 4 adults, Place B): holds 1 grain (tier 1), 0 barley (tier 0), 1 honey (worth 82_500 to S), 5 wool.
     // Pop 4 (Salt-Buyer X, noble, 4 adults, Place B): holds 4 salt (tier 1, willing 125_000 >= 50_000), 0 barley (tier 0), 10 wool.
     let mut pb = place_n(&r, 4);
     pb.id = "b".into();
@@ -838,13 +838,13 @@ fn two_buyers_different_baskets_one_partly_used_earlier_and_requoted_lower() {
     set_price(&r, &mut pb, "oats", 100);
     set_price(&r, &mut pb, "white_fish", 100);
     set_price(&r, &mut pb, "honey", 80);
-    set_price(&r, &mut pb, "barley", 10);
-    set_price(&r, &mut pb, "wool", 50);
+    set_price(&r, &mut pb, "barley", 100); // 2 barley at 50_000 are one wool
+    set_price(&r, &mut pb, "wool", 67);
     set_price(&r, &mut pb, "herbs", 1);
-    // Place C prices: D_salt = 8 (S willing = 10_000), D_honey = 80 (S willing = 100_000), D_oats = 100 (S ask = 75_000).
+    // Place C prices: D_salt = 8 (S willing = 10_000), D_honey = 66 (S willing = 82_500), D_oats = 100 (S ask = 75_000).
     set_price(&r, &mut pc, "oats", 100);
     set_price(&r, &mut pc, "white_fish", 8);
-    set_price(&r, &mut pc, "honey", 80);
+    set_price(&r, &mut pc, "honey", 66);
     set_price(&r, &mut pc, "barley", 10);
     set_price(&r, &mut pc, "wool", 10);
     set_price(&r, &mut pc, "herbs", 1);
@@ -877,7 +877,7 @@ fn two_buyers_different_baskets_one_partly_used_earlier_and_requoted_lower() {
     pb.pops[1].stock[salt] = 12;
     push_job(&mut pb, 2, 1, wool, 100);
 
-    // Seller S (pc.pops[0]): 3 grain (T=2, S=1 -> ask 75_000), 12 salt (W=12 -> 10_000), 1 honey (W=1 -> 100_000),
+    // Seller S (pc.pops[0]): 3 grain (T=2, S=1 -> ask 75_000), 12 salt (W=12 -> 10_000), 1 honey (W=1 -> 82_500),
     //   plus 1 herbs (base_price 1000 funds both salt & honey wants, day_price 1 so grain posts first).
     pc.pops[0].stock[grain] = 3;
     pc.pops[0].stock[salt] = 12;
@@ -885,7 +885,7 @@ fn two_buyers_different_baskets_one_partly_used_earlier_and_requoted_lower() {
     pc.pops[0].stock[herbs] = 1;
 
     // Buyer B (pb.pops[2]): holds 1 grain (tier 1 want=1, willing 125_000), 0 barley (tier 0 want=2),
-    //   1 honey (worth 100_000 to S -> quote 100_000), 100 wool (pays Pop 0 for barley in Round 1 and funds budget).
+    //   1 honey (worth 82_500 to S -> quote 82_500), 100 wool (pays Pop 0 for barley in Round 1 and funds budget).
     pb.pops[2].stock[grain] = 1;
     pb.pops[2].stock[honey] = 1;
     pb.pops[2].stock[wool] = 100;
@@ -927,7 +927,7 @@ fn two_buyers_different_baskets_one_partly_used_earlier_and_requoted_lower() {
         .find(|f| f.seller_place == 1 && f.seller == ParticipantKind::Pop(0) && f.good == grain)
         .unwrap_or_else(|| panic!("grain sale settled in Round 2; fills={fills:?}"));
     assert_eq!(grain_fill.round, 2);
-    // In Round 2: A quoted 120_000 (12 salt * 10_000), B quoted 100_000 (1 honey).
+    // In Round 2: A quoted 120_000 (12 salt * 10_000), B quoted 82_500 (1 honey).
     // Sale #1 settled first in Round 2: X bought 4 salt from A -> A left with 8 salt -> re-quoted DOWN to 80_000!
     // So B wins Sale #2 at A's re-quote of 80_000!
     assert_eq!(

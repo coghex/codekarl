@@ -96,6 +96,7 @@ fn housing_fill_splits_non_divisible_overflow_and_preserves_totals() {
         paid_history: vec![0; WAGE_HISTORY_MONTHS],
         paid_years: vec![0; WAGE_HISTORY_MONTHS],
         labour_days: BTreeMap::new(),
+        earnings: workshop_earnings::WorkshopEarnings::default(),
     };
     let place = PlaceState {
         month_food_reference: None,
@@ -192,6 +193,7 @@ fn housing_test_place(
             paid_history: vec![0; WAGE_HISTORY_MONTHS],
             paid_years: vec![0; WAGE_HISTORY_MONTHS],
             labour_days: BTreeMap::new(),
+            earnings: workshop_earnings::WorkshopEarnings::default(),
         })
         .collect::<Vec<_>>();
     let pops = populations

@@ -169,6 +169,7 @@ pub(super) fn finish_recipe_output(
             .checked_add(containers[good])
             .ok_or_else(fail)?;
     }
+    crate::workshop_earnings::materials(rules, building, &ledger.recipe_inputs_opened, prices)?;
     let mut milk_output = vec![0_u64; rules.goods.len()];
     for (method, levels) in milk_nominal.iter().enumerate() {
         let mut totals = BTreeMap::<usize, crate::switching::Fraction>::new();

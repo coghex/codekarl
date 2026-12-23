@@ -151,6 +151,7 @@ fn building_state(rules: &Rules, kind: &str, levels: u32, pops: usize) -> Buildi
         paid_history: vec![0; WAGE_HISTORY_MONTHS],
         paid_years: vec![0; WAGE_HISTORY_MONTHS],
         labour_days: std::collections::BTreeMap::new(),
+        earnings: workshop_earnings::WorkshopEarnings::default(),
     }
 }
 

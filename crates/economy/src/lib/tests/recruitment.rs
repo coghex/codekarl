@@ -179,6 +179,7 @@ pub(super) fn monastery_movement_fixture() -> (Rules, PlaceState) {
         paid_history: vec![0; WAGE_HISTORY_MONTHS],
         paid_years: vec![0; WAGE_HISTORY_MONTHS],
         labour_days: BTreeMap::new(),
+        earnings: workshop_earnings::WorkshopEarnings::default(),
     };
     let place = PlaceState {
         month_food_reference: None,

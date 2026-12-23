@@ -3,7 +3,7 @@
 use super::{
     BTreeMap, BuildingState, BuildingType, DataError, PendingOverflow, PlaceState, PopState, Rules,
     bigint, building_job_pools, contracts, daily_production, food_credit, missing_data,
-    settle_claim_class_traced, staffed_job_days, wages, working_method_levels,
+    settle_claim_class_traced, staffed_job_days, wages, working_method_levels, workshop_earnings,
 };
 
 pub(super) const WAGE_HISTORY_MONTHS: usize = 12;
@@ -84,6 +84,7 @@ pub(super) fn pay_committed_wages_with_locks(
     let mut arrears = vec![0; pops.len()];
     let mut current = vec![0; pops.len()];
     let mut owner_wages = vec![0; pops.len()];
+    let mut hired = 0_u64;
     for (index, employment) in building.employment.iter().enumerate() {
         let slot = u32::try_from(index)
             .map_err(|_| missing_data("wages.claim".into(), "pop slot exceeds u32"))?;
@@ -120,8 +121,13 @@ pub(super) fn pay_committed_wages_with_locks(
                 .unwrap_or(0)
                 .checked_add(earned)
                 .ok_or_else(|| missing_data("wages.claim".into(), "claim overflow"))?;
+            // The whole month's claim is a cost now; what stays unpaid is not charged again as arrears.
+            hired = hired
+                .checked_add(current[index])
+                .ok_or_else(|| missing_data("wages.claim".into(), "claim overflow"))?;
         }
     }
+    workshop_earnings::wages(building, hired)?;
     let mut output_lots = food_credit::output_lots(rules, recipe_rates, output, recipe_output)?;
     let mut output = output.to_vec();
     let mut overflow = Vec::new();

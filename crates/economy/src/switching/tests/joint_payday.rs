@@ -210,8 +210,8 @@ fn ck480_eight_place_payday_reference() {
                 // CK-518 r27 §4.2 adds two goods to saved state and ledgers.
                 // CK-538: the food system in whole numbers on one body a pop.
                 // CK-640 adds `current_made` to each building's state; the ledgers are unchanged.
-                (7_597_811_830_300_861_766, 13_235_702_184_344_904_426),
-                (12_779_626_535_660_344_889, 2_887_743_497_551_149_987)
+                (8_501_445_963_550_663_510, 13_235_702_184_344_904_426),
+                (4_038_832_356_464_690_373, 2_887_743_497_551_149_987)
             ]
         );
     }

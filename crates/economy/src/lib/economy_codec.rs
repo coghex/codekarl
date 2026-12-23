@@ -7,12 +7,13 @@ use super::{
     clothing, cold, conditions, contracts, deaths, decode_counters, decode_employment,
     decode_level_records, decode_place_counters, decode_pop_consumption, disease, encode_counters,
     encode_employment, encode_length, encode_level_records, encode_place_counters,
-    encode_pop_consumption, good_market, population, security, supply, weight,
+    encode_pop_consumption, good_market, is_craft_workshop, population, security, supply, weight,
+    workshop_earnings::WorkshopEarnings,
 };
 
-// CK-653 adds each place's market report and each trader's rotation. The explicit marker
+// CK-655 adds each craft workshop's quarterly earnings. The explicit marker
 // prevents an older economy from being interpreted as the new field layout.
-const ECONOMY_STATE_SCHEMA_CK653: u32 = 0x434b_3635;
+const ECONOMY_STATE_SCHEMA_CK655: u32 = 0x434b_3636;
 
 impl Canonical for EconomyState {
     #[expect(
@@ -26,7 +27,7 @@ impl Canonical for EconomyState {
                 tag: 1,
             });
         }
-        ECONOMY_STATE_SCHEMA_CK653.encode(out)?;
+        ECONOMY_STATE_SCHEMA_CK655.encode(out)?;
         encode_length(self.places.len(), out)?;
         for place in &self.places {
             place.id.encode(out)?;
@@ -121,6 +122,9 @@ impl Canonical for EconomyState {
                 building.paid_history.encode(out)?;
                 building.paid_years.encode(out)?;
                 building.labour_days.encode(out)?;
+                if is_craft_workshop(&building.kind) {
+                    building.earnings.encode(out)?;
+                }
             }
             place.market.encode(out)?;
             place.supply_year.encode(out)?;
@@ -148,7 +152,7 @@ impl Canonical for EconomyState {
         reason = "The decoder follows the canonical economy field order."
     )]
     fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
-        if u32::decode(input)? != ECONOMY_STATE_SCHEMA_CK653 {
+        if u32::decode(input)? != ECONOMY_STATE_SCHEMA_CK655 {
             return Err(CanonicalError::BadTag {
                 ty: "economy schema",
                 tag: 0,
@@ -222,6 +226,7 @@ impl Canonical for EconomyState {
                 let producing = bool::decode(input)?;
                 let capacity = u32::decode(input)?;
                 let is_storage = storage.is_some();
+                let workshop = is_craft_workshop(&kind);
                 let mut building = BuildingState {
                     form,
                     condition,
@@ -278,6 +283,11 @@ impl Canonical for EconomyState {
                     paid_history: Vec::<u64>::decode(input)?,
                     paid_years: Vec::<u16>::decode(input)?,
                     labour_days: BTreeMap::decode(input)?,
+                    earnings: if workshop {
+                        WorkshopEarnings::decode(input)?
+                    } else {
+                        WorkshopEarnings::default()
+                    },
                 };
                 if producing == building.storehouse_accounts.is_some() {
                     return Err(CanonicalError::BadTag {

@@ -99,6 +99,7 @@ pub mod upkeep;
 pub mod wages;
 mod water;
 pub mod weight;
+pub mod workshop_earnings;
 pub use choose::{
     ConcurrentJourney, FirstLooks, Journey, LookEvent, LookObserver, LookReport, LookTrace, Modes,
     Paces, Party, Way, Ways, fastest_paces,

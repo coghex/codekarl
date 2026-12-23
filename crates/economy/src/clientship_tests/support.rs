@@ -168,6 +168,7 @@ pub(super) fn make_building(
         paid_history: vec![0; 12],
         paid_years: vec![0; 12],
         labour_days: BTreeMap::new(),
+        earnings: crate::workshop_earnings::WorkshopEarnings::default(),
     }
 }
 

@@ -211,7 +211,8 @@ pub(crate) struct CreditLot {
     /// Spoilage remainder carried by this lot, in millionths of a whole unit.
     pub(crate) spoilage_age: u128,
     /// An owner's wage from its building's saved make, still being routed.
-    pub(crate) owner_move: bool,
+    /// Holds the good's price that day (CK-655).
+    pub(crate) owner_move: Option<u64>,
     /// A daily output lot becomes make only if its source building retains it.
     pub(crate) own_make: bool,
 }
@@ -224,7 +225,7 @@ impl CreditLot {
                 per_unit: 0,
                 extra: 0,
                 spoilage_age: 0,
-                owner_move: false,
+                owner_move: None,
                 own_make: false,
             });
         }
@@ -233,7 +234,7 @@ impl CreditLot {
             per_unit: kcal / units,
             extra: kcal % units,
             spoilage_age: 0,
-            owner_move: false,
+            owner_move: None,
             own_make: false,
         })
     }
@@ -309,7 +310,7 @@ pub(crate) fn output_lots(
                 per_unit: rules.goods[good].kcal,
                 extra: 0,
                 spoilage_age: 0,
-                owner_move: false,
+                owner_move: None,
                 own_make: false,
             });
         }

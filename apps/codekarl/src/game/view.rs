@@ -2822,6 +2822,7 @@ pub(crate) mod tests {
                     paid_history: vec![0; 12],
                     paid_years: vec![0; 12],
                     labour_days: BTreeMap::new(),
+                    earnings: ck_economy::workshop_earnings::WorkshopEarnings::default(),
                 },
                 BuildingState {
                     form: ck_economy::BuildingForm::WattleClay,
@@ -2864,6 +2865,7 @@ pub(crate) mod tests {
                     paid_history: vec![0; 12],
                     paid_years: vec![0; 12],
                     labour_days: BTreeMap::new(),
+                    earnings: ck_economy::workshop_earnings::WorkshopEarnings::default(),
                 },
             ],
             prices_milli: rules

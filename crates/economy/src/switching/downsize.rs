@@ -27,6 +27,7 @@ pub(super) use standing_and_decision::plans_downsize;
 #[cfg(test)]
 pub(super) use standing_and_decision::removal_order;
 pub(super) use standing_and_decision::structural_upkeep;
+pub(super) use standing_and_decision::workshop_plan;
 
 #[cfg(test)]
 use valuation::class_price;

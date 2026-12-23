@@ -182,7 +182,7 @@ pub fn route_daily_raw(
             per_unit: rules.goods[good].kcal,
             extra: 0,
             spoilage_age: 0,
-            owner_move: false,
+            owner_move: None,
             own_make: true,
         };
         settle_overflow_credited(

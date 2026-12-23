@@ -649,6 +649,7 @@ pub fn fishery(rules: &Rules, place: &mut PlaceState) {
         records_version: 0,
         planned_move: None,
         labour_days: BTreeMap::new(),
+        earnings: crate::workshop_earnings::WorkshopEarnings::default(),
     });
     for pop in &mut place.pops {
         pop.employment.push(Employment::default());

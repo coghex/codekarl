@@ -10,7 +10,7 @@ use super::{
     place_hiring, place_hour, population, reconcile_intervening_stock, record_degree_hours,
     record_trial_contacts, rehydrate_market_prices, replay_ordered_production, security, spoilage,
     status, swap, switching, total_herds, total_stored_goods, trade, update_daily_prices_at,
-    upkeep, working_method_levels,
+    upkeep, working_method_levels, workshop_earnings,
 };
 
 use super::daily_consumption::{ConsumptionError, run_noon_consumption_in_transaction};
@@ -431,6 +431,7 @@ fn run_daily_economy_attempt(
                 quality,
                 joint.map_or(0, |input| input.seed),
             )?;
+            workshop_earnings::close_quarters(place, date);
             Ok(Some((month, local_book)))
         })
         .collect();
@@ -690,6 +691,9 @@ fn run_daily_economy_attempt(
                             output_value_milli: &output_value,
                         },
                     )?;
+                    for worn in [&prepared.opened, &allocation.opened] {
+                        workshop_earnings::materials(rules, building, worn, &day_prices[index])?;
+                    }
                     for ((total, &other), &tool) in opened
                         .iter_mut()
                         .zip(&prepared.opened)

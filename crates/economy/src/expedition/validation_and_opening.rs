@@ -846,13 +846,14 @@ impl crate::EconomyState {
         }
         let (need_goods, need_animals) = job_needs(rules, &plan)
             .ok_or_else(|| missing_data(entry(), "the plan's amounts overflow"))?;
-        for vehicle in &mut state.trade.vehicles {
+        // The goods leave their stores, and what that earns a workshop is recorded, or the order changes nothing.
+        let mut staged = state.clone();
+        for vehicle in &mut staged.trade.vehicles {
             if plan.vehicles.contains(&vehicle.number) {
                 vehicle.free = false;
             }
         }
-        let reserved = plan.vehicles.clone();
-        state.trade.jobs.push(Job {
+        staged.trade.jobs.push(Job {
             number,
             pop: trade::convert(pop),
             kind: JobKind::Trade {
@@ -867,23 +868,15 @@ impl crate::EconomyState {
             hands: None,
             given_up: None,
         });
-        let index = state.trade.jobs.len() - 1;
-        let prices = state.prices_milli.clone();
-        if let Err(error) = trade::fill_job_with_locks(rules, state, &prices, index, &locks) {
-            state.trade.jobs.pop();
-            for vehicle in &mut state.trade.vehicles {
-                if reserved.contains(&vehicle.number) {
-                    vehicle.free = true;
-                }
-            }
-            return Err(error);
-        }
+        let index = staged.trade.jobs.len() - 1;
+        trade::fill_job_with_locks(rules, &mut staged, &state.prices_milli, index, &locks)?;
         self.supper.interval_flow(
-            &state.id,
+            &staged.id,
             "new job goods collected",
-            &state.trade.jobs[index].stock,
+            &staged.trade.jobs[index].stock,
             false,
         )?;
+        *state = staged;
         self.trade.jobs = number;
         Ok(number)
     }

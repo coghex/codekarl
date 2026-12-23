@@ -320,6 +320,7 @@ fn a_jobs_swap_receipt_is_not_capped_by_its_traders_store_whichever_pop_starts_t
     for starter in [THIRD, CLERGY] {
         let (rules, mut state) = hides_for_a_job(starter);
         let hides = good(&rules, "hides");
+        state.places[0].prices_milli[hides] = 2_200; // one oat is a fair payment for one hide
         assert_eq!(state.places[0].trade.jobs[0].lack(hides), 4);
         swap::run_daily_swaps(&rules, &mut state).unwrap();
         let place = &state.places[0];
