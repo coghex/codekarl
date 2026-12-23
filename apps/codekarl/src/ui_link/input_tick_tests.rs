@@ -22,7 +22,7 @@ use crate::frame_api::FrameRegistration;
 use crate::game::controls::{Control, SimControls};
 use crate::game::core::Message;
 use crate::game::slot::SimSlot;
-use crate::testing::{Extras, Gate, Harness, WINDOW, frame_extension};
+use crate::testing::{Extras, Gate, Harness, VM_WAIT, WINDOW, frame_extension};
 
 fn action(name: &str, held: bool, pressed: bool, released: bool) -> ActionSnapshot {
     ActionSnapshot {
@@ -124,7 +124,7 @@ pub(super) fn update(sequence: u64) -> UiEvent {
 
 /// The next answer, within a bound.
 pub(super) fn answer(link: &mut CodekarlUi) -> UiAnswer {
-    let give_up = Instant::now() + Duration::from_secs(10);
+    let give_up = Instant::now() + VM_WAIT;
     loop {
         if let Some(answer) = link.take_answer() {
             return answer;

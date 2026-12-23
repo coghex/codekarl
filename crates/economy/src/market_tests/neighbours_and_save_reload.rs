@@ -82,7 +82,7 @@ fn neighbour_pop_bids_next_door_and_two_hops_away_refused() {
 
 #[test]
 fn hungry_pop_bids_only_for_food_and_tiers_precede_gaps() {
-    // 1. Hungry pop (< 60 days food) ignores open non-food sale (herbs) even when no food is sold.
+    // 1. Hungry pop (< 20 days food) ignores open non-food sale (herbs) even when no food is sold.
     {
         let mut r = clean_market_rules();
         let herbs = good(&r, "herbs");
@@ -90,7 +90,7 @@ fn hungry_pop_bids_only_for_food_and_tiers_precede_gaps() {
         small(&mut p, 10);
         settle_the_rest(&r, &mut p, &[]);
         for id in ["oats", "barley", "white_fish", "honey"] {
-            p.pops[1].stock[good(&r, id)] = 0; // < 60 days food -> hungry!
+            p.pops[1].stock[good(&r, id)] = 0; // < 20 days food -> hungry!
         }
         p.pops[1].stock[herbs] = 0; // wants herbs
         p.pops[1].stock[good(&r, "wool")] = 1000; // surplus wool to pay with

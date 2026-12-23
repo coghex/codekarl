@@ -248,7 +248,7 @@ tooltip.define("pop_food", function(args)
     end
     lines[#lines + 1] = {
       term(food.good), " ", number(food.units), unit == "" and "" or " " .. unit,
-      ", ", number((food.share_pm or 0) // 10), "% of meals",
+      ", ", number((food.share_pm or 0) // 10), "% of food held",
     }
   end
   return lines
@@ -407,8 +407,8 @@ tooltip.define("storage", function(args)
   local place = place_view(args.place)
   if place == nil then return nil end
   local lines = {
-    {term("pop", "pops"), " ", limited_number(place.storage_used_l,
-      place.storage_used_l > place.storage_capacity_l), " / ", number(place.storage_capacity_l), " L"},
+    {term("pop", "pops"), " ", limited_number(place.pop_storage_used_l,
+      place.pop_storage_used_l > place.pop_storage_capacity_l), " / ", number(place.pop_storage_capacity_l), " L"},
   }
   for _, building in ipairs(place.buildings) do
     if (building.store_capacity_l or 0) > 0 then

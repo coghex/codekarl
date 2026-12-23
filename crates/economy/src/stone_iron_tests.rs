@@ -16,7 +16,7 @@ fn stone_iron_goods_and_workshops_have_the_authored_properties() {
             100_000,
             40_000,
             true,
-            12,
+            19,
             500,
         ),
         (
@@ -26,11 +26,11 @@ fn stone_iron_goods_and_workshops_have_the_authored_properties() {
             50_000,
             50_000,
             false,
-            6,
+            22,
             500,
         ),
-        ("charcoal", "fuel", "sack", 10_000, 40_000, true, 15, 1_000),
-        ("wrought_iron", "metals", "bar", 1_000, 200, false, 90, 200),
+        ("charcoal", "fuel", "sack", 10_000, 40_000, true, 21, 1_000),
+        ("wrought_iron", "metals", "bar", 1_000, 200, false, 261, 200),
         (
             "iron_tools",
             "metal_goods",
@@ -38,7 +38,7 @@ fn stone_iron_goods_and_workshops_have_the_authored_properties() {
             1_000,
             1_000,
             false,
-            130,
+            353,
             500,
         ),
     ] {
@@ -150,7 +150,7 @@ fn stock_recipes_have_exact_coefficients_and_the_wright_uses_roundwood() {
             RecipeInput::Class("freestone".into()),
             1200,
             1,
-            1000,
+            333,
             "cut_stone",
             0,
         ),
@@ -206,6 +206,76 @@ fn stock_recipes_have_exact_coefficients_and_the_wright_uses_roundwood() {
         assert_eq!(recipe.outputs_milli[product], 1000);
         assert_eq!(recipe.extra_inputs.len(), extras);
     }
+}
+
+/// What an amount of a recipe's material costs at base prices, in millionths rounded up; for a class, as its dearest member.
+fn dearest_material_cost(
+    rules: &Rules,
+    input: &RecipeInput,
+    numerator: u64,
+    denominator: u64,
+) -> u128 {
+    rules
+        .goods
+        .iter()
+        .filter_map(|good| {
+            // A class amount is in thousandths, as a good's supply is. A good's own amount is in whole units.
+            let supplied = match input {
+                RecipeInput::Class(class) => good.category_supplied(class, 1),
+                RecipeInput::Good(id) => u128::from(*id == good.id),
+                other => panic!("a craft workshop has no input {other:?}"),
+            };
+            (supplied > 0).then(|| {
+                (u128::from(numerator) * u128::from(good.base_price) * 1_000_000)
+                    .div_ceil(u128::from(denominator) * supplied)
+            })
+        })
+        .max()
+        .expect("some good supplies the recipe")
+}
+
+#[test]
+fn no_craft_workshop_makes_goods_worth_less_than_its_materials() {
+    let rules =
+        Rules::load(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/economy.toml"))
+            .unwrap();
+    let mut workshops = 0;
+    for building in rules.buildings.iter().filter(|b| is_craft_workshop(&b.id)) {
+        workshops += 1;
+        for recipe in building.methods.iter().flat_map(|method| &method.recipes) {
+            let materials = dearest_material_cost(
+                &rules,
+                &recipe.input,
+                recipe.input_units,
+                recipe.input_denominator,
+            ) + recipe
+                .extra_inputs
+                .iter()
+                .map(|extra| {
+                    dearest_material_cost(
+                        &rules,
+                        &extra.input,
+                        extra.quantity.numerator,
+                        extra.quantity.denominator,
+                    )
+                })
+                .sum::<u128>();
+            let made: u128 = recipe
+                .outputs_milli
+                .iter()
+                .map(|(id, milli)| {
+                    let good = rules.goods.iter().find(|good| good.id == *id).unwrap();
+                    u128::from(*milli) * u128::from(good.base_price) * 1_000
+                })
+                .sum();
+            assert!(
+                made > materials,
+                "{}: makes {made} from {materials}, in millionths",
+                building.id
+            );
+        }
+    }
+    assert_eq!(workshops, 6);
 }
 
 #[test]

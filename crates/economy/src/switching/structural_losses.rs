@@ -111,7 +111,7 @@ pub(super) fn settle_lost_units(
             rules,
             prices,
             &mut staged.pops,
-            building,
+            &mut staged.buildings,
             &mut staged.trade,
             def,
             building_index,
@@ -128,7 +128,7 @@ pub(super) fn settle_lost_units(
             rules,
             prices,
             &mut staged.pops,
-            building,
+            &mut staged.buildings,
             def,
             building_index,
             date.month,
@@ -138,6 +138,7 @@ pub(super) fn settle_lost_units(
             &staged.waters,
         )?;
     }
+    let building = &mut staged.buildings[building_index];
     let (_, gone, founders, dead) =
         switching_heads_for(rules, building, def, &building.method_levels, false, None)?;
     let mut output = vec![0_u64; rules.goods.len()];
@@ -246,7 +247,7 @@ pub fn release_ruin_employment(
     seed: u64,
 ) -> Result<(), DataError> {
     let fail = || missing_data("building.ruin".into(), "invalid ruin workers");
-    let building = place.buildings.get_mut(building_index).ok_or_else(fail)?;
+    let building = place.buildings.get(building_index).ok_or_else(fail)?;
     let definition = definition(rules, building)?;
     if crate::building_condition::standing_units(definition, building).map_err(|_| fail())? != 0 {
         return Err(fail());
@@ -262,7 +263,7 @@ pub fn release_ruin_employment(
             rules,
             prices,
             &mut place.pops,
-            building,
+            &mut place.buildings,
             &mut place.trade,
             definition,
             building_index,
@@ -279,7 +280,7 @@ pub fn release_ruin_employment(
             rules,
             prices,
             &mut place.pops,
-            building,
+            &mut place.buildings,
             definition,
             building_index,
             date.month,

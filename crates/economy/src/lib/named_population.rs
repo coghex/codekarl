@@ -1,20 +1,16 @@
 //! Named character births, deaths, moves and their undo records.
 
 use super::{
-    BTreeMap, DataError, EconomyState, PlaceState, PopGenetics, PopState, Rules, births,
-    building_condition, contracts, deaths, food_energy, missing_data, place_deaths, population,
-    population_transfer, security, select_provisional_release, transfer_wage_claims, weight,
+    BTreeMap, BuildingState, DataError, EconomyState, PlaceState, PopGenetics, PopState, Rules,
+    births, building_condition, contracts, deaths, food_energy, missing_data, place_deaths,
+    population, population_transfer, resolve_place_ownership, security, select_provisional_release,
+    transfer_wage_claims, weight,
 };
 
 /// What a removed character head took from a pop, so that it can be put back if the death it belongs to does not commit (CK-364).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HeadUndo {
     staged: Option<StagedHead>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct MaintenanceUndo {
-    buildings: Vec<building_condition::StructuralCondition>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,8 +29,9 @@ struct StagedHead {
     lapsed_work: place_deaths::LapsedWork,
     /// A hold created for this death, removed again if the staged death is undone.
     estate: Option<u64>,
-    /// Maintenance state before an extinction death, for rollback.
-    maintenance: Option<MaintenanceUndo>,
+    /// The place's buildings before their owners were settled, whole so that no field is missed; kept only when the removal emptied
+    /// the pop.
+    buildings: Option<Vec<BuildingState>>,
     /// Whether the removal was counted as a pending death (a death), not a move between pops (CK-366).
     counted: bool,
 }
@@ -438,17 +435,10 @@ impl EconomyState {
             None
         };
         let staged_maintenance = if let Some((id, book)) = &estate {
-            let undo = MaintenanceUndo {
-                buildings: place_state
-                    .buildings
-                    .iter()
-                    .map(|b| b.condition.clone())
-                    .collect(),
-            };
             let mut staged = place_state.clone();
             building_condition::apply_estate_capture(&mut staged, book, *id)
                 .map_err(|problem| missing_data("contracts.estate".into(), problem))?;
-            Some((staged, undo))
+            Some(staged)
         } else {
             None
         };
@@ -556,26 +546,30 @@ impl EconomyState {
         }
         pop.pending_deaths = pending;
         let empty = pop.workers == 0 && pop.dependents == 0;
+        let buildings = empty.then(|| place_state.buildings.clone());
         let mut lapsed_work = place_deaths::LapsedWork::default();
         let forgotten_owner = crate::ForgottenOwner::clear(place_state, slot);
         if empty && death {
             lapsed_work = place_deaths::LapsedWork::clear(place_state, slot);
         }
-        let maintenance = if let Some((staged, undo)) = staged_maintenance {
+        if let Some(staged) = staged_maintenance {
             for (building, staged_building) in
                 place_state.buildings.iter_mut().zip(staged.buildings)
             {
                 building.condition.repair_reserve = staged_building.condition.repair_reserve;
             }
-            Some(undo)
+        }
+        // After the reserves, which an abandoned building gives up. A move settles the owners once the head has arrived.
+        let settled = if empty && death {
+            resolve_place_ownership(place_state)
         } else {
-            None
+            Ok(())
         };
         let estate_id = estate.as_ref().map(|(id, _)| *id);
         if let Some((_, book)) = estate {
             self.contracts = book;
         }
-        Ok(HeadUndo {
+        let undo = HeadUndo {
             staged: Some(StagedHead {
                 place: place.to_owned(),
                 slot,
@@ -585,11 +579,16 @@ impl EconomyState {
                 forgotten_owner,
                 lapsed_work,
                 estate: estate_id,
-                maintenance,
+                buildings,
                 counted: death && named.is_none(),
                 named_death: None,
             }),
-        })
+        };
+        if let Err(error) = settled {
+            self.restore_character_head(&undo);
+            return Err(error);
+        }
+        Ok(undo)
     }
 
     /// Put back what [`remove_character_head`](Self::remove_character_head) took: the head, the released position and the pending
@@ -608,13 +607,8 @@ impl EconomyState {
         else {
             return;
         };
-        if let Some(maintenance) = &staged.maintenance {
-            for (building, before) in place.buildings.iter_mut().zip(&maintenance.buildings) {
-                building
-                    .condition
-                    .repair_reserve
-                    .clone_from(&before.repair_reserve);
-            }
+        if let Some(buildings) = &staged.buildings {
+            place.buildings.clone_from(buildings);
         }
         if let Some((building, id, sex)) = &staged.release
             && let Some(job) = place.buildings[*building].employment.get_mut(staged.slot)
@@ -963,6 +957,13 @@ impl EconomyState {
             1,
             source_size,
         ) {
+            self.restore_character_move(&undo);
+            return Err(error);
+        }
+        // Only now: the head may have joined an owner, and its claims may have followed it to a building it inherits.
+        if source_size == 1
+            && let Err(error) = resolve_place_ownership(source_place)
+        {
             self.restore_character_move(&undo);
             return Err(error);
         }

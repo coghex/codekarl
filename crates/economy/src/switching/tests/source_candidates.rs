@@ -200,7 +200,7 @@ fn switching_with_a_paused_level_keeps_fixed_tick_carry() {
     replace_levels(
         &rules,
         &mut place.pops,
-        building,
+        &mut place.buildings,
         def,
         0,
         &[0],
@@ -216,6 +216,7 @@ fn switching_with_a_paused_level_keeps_fixed_tick_carry() {
         None,
     )
     .unwrap();
+    let building = &place.buildings[0];
     assert!(building.level_records.iter().any(|record| record.paused));
     assert_eq!(building.production_carries[0][oats], 10_000);
 }

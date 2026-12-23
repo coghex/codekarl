@@ -80,7 +80,8 @@ pub enum CausePool<'a> {
 
 /// Remove a person at home, optionally fixing the cause's condition membership.
 /// Employment and all condition memberships are settled with the person, and a pop's last
-/// death ends what it is owed for work and every building's record of it as an owner.
+/// death ends what it is owed for work and every building's record of it as an owner, and
+/// settles who owns the place's buildings.
 /// The caller records the cause and counters after this operation succeeds.
 ///
 /// # Errors
@@ -181,7 +182,8 @@ pub(crate) fn remove_from_job_with_estates(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "The person, optional cause and optional job define the event."
+    clippy::too_many_lines,
+    reason = "The person, optional cause and optional job define the event, and all it settles is one staged step."
 )]
 fn remove_inner(
     rules: &Rules,
@@ -288,6 +290,7 @@ fn remove_inner(
     if last_person {
         LapsedWork::clear(&mut next, pop_index);
         crate::ForgottenOwner::clear(&mut next, pop_index);
+        crate::resolve_place_ownership(&mut next)?;
     }
     *place = next;
     if let (Some(book), Some(staged)) = (book, staged_book) {

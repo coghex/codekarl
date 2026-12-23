@@ -116,6 +116,7 @@ fn apply_local_deferred(
     }
     // Another hire can fill the emptied slot before the ledger is settled (CK-675).
     crate::ForgottenOwner::clear(next, request.source_pop);
+    next_ledger.note_emptied(place_index, &next.pops[request.source_pop]);
     assign_destination(rules, next, request, &selected)?;
     for primary in request.primaries {
         next_ledger.note(
@@ -195,6 +196,7 @@ pub fn move_local(
     if refilled {
         crate::security::sample_new_pop(rules, &mut next, request.destination_pop)?;
     }
+    crate::resolve_emptied_pop(&mut next, request.source_pop)?;
     *place = next;
     Ok(moved)
 }
@@ -517,6 +519,10 @@ fn apply_remote_deferred(
     }
     // Another hire can fill the emptied slot before the ledger is settled (CK-675).
     crate::ForgottenOwner::clear(&mut next.places[request.source_place], request.source_pop);
+    next_ledger.note_emptied(
+        request.source_place,
+        &next.places[request.source_place].pops[request.source_pop],
+    );
     assign_destination(
         rules,
         &mut next.places[request.destination_place],
@@ -649,6 +655,7 @@ pub fn move_remote(
             destination_pop,
         )?;
     }
+    crate::resolve_emptied_pop(&mut next.places[request.source_place], request.source_pop)?;
     *economy = next;
     Ok((moved, destination_pop))
 }

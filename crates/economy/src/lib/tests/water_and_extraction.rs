@@ -61,11 +61,11 @@ fn material_goods_and_extraction_methods_match_the_authored_contract() {
         .find(|building| building.id == "farm")
         .unwrap();
     for (id, resource, cells, product, yearly) in [
-        ("clay_digging", "clay", 2, "clay", 2000),
-        ("stone_gathering", "fieldstone", 4, "stone", 2000),
-        ("quarrying", "quality_stone", 2, "quarry_stone", 600),
-        ("limestone_quarrying", "limestone", 2, "limestone", 1500),
-        ("bog_ore_digging", "iron_ore", 4, "bog_ore", 300),
+        ("clay_digging", "clay", 2, "clay", 36_500),
+        ("stone_gathering", "fieldstone", 4, "stone", 36_500),
+        ("quarrying", "quality_stone", 2, "quarry_stone", 18_250),
+        ("limestone_quarrying", "limestone", 2, "limestone", 29_200),
+        ("bog_ore_digging", "iron_ore", 4, "bog_ore", 10_950),
     ] {
         let method = farm.methods.iter().find(|method| method.id == id).unwrap();
         assert_eq!(
@@ -107,11 +107,11 @@ fn material_goods_and_extraction_methods_match_the_authored_contract() {
 fn material_goods_have_their_authored_units_weights_and_prices() {
     let rules = shipped_rules();
     for (id, unit, weight, volume, price, limit) in [
-        ("clay", "load", 100_000, 70_000, 1, 2000),
-        ("stone", "load", 100_000, 50_000, 1, 2000),
-        ("quarry_stone", "block", 100_000, 40_000, 4, 1000),
-        ("limestone", "load", 100_000, 40_000, 2, 1000),
-        ("bog_ore", "load", 50_000, 30_000, 3, 500),
+        ("clay", "load", 100_000, 70_000, 3, 2000),
+        ("stone", "load", 100_000, 50_000, 3, 2000),
+        ("quarry_stone", "block", 100_000, 40_000, 6, 1000),
+        ("limestone", "load", 100_000, 40_000, 4, 1000),
+        ("bog_ore", "load", 50_000, 30_000, 11, 500),
         ("shells", "basket", 20_000, 25_000, 1, 500),
     ] {
         let good = rules.goods.iter().find(|good| good.id == id).unwrap();
@@ -161,7 +161,7 @@ fn bog_ore_and_brushwood_pay_for_the_month_worked() {
     let digging = &farm.methods[method];
     assert_eq!(
         digging.annual_output["bog_ore"] * u64::from(rules.seasons["bog_ore"][4]) / 1000,
-        60
+        2_190
     );
     assert_eq!(
         digging.annual_output["brushwood"] * u64::from(rules.seasons["bog_ore"][4]) / 1000,

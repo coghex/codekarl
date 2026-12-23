@@ -517,3 +517,307 @@ fn a_slot_filled_again_in_one_hiring_owns_nothing_of_the_old_pop() {
     assert_eq!(state.places[0].pops[0].workers, 1);
     assert_first_pop_owns_nothing(&saved(&rules, &state).places[0]);
 }
+
+/// Buildings of [`indebted_monastery`]; its storehouse comes after them.
+const FARM: usize = 0;
+const MONASTERY: usize = 1;
+
+const MAN: population::PersonCell = population::PersonCell {
+    sex: population::Sex::Man,
+    stage: population::Stage::Adult,
+    childhood_mark: false,
+};
+
+/// A place with a farm worked by peasants (pop 0) and a monastery that is behind on the wages of its five labourers (pop 2). Pop 1,
+/// with `men` and `elders`, owns the monastery and works nowhere: as its clergy, or as its heir if it is of another kind.
+fn indebted_monastery(kind: &str, men: u64, elders: u64) -> (Rules, EconomyState) {
+    let mut rules = shipped_rules();
+    flatten_pasture(&mut rules);
+    let mut state = shipped_production_fixture(&rules);
+    state.next_pop_serial = 100;
+    let place = &mut state.places[0];
+    // Two peasants have no work, and the farm has two free places.
+    let staff = &mut place.buildings[FARM].employment[0];
+    staff.workers = 8;
+    staff.jobs.insert("peasant_labour".into(), 8);
+    place.pops[0].employment[FARM] = staff.clone();
+    place.pops[1].kind = kind.into();
+    place.pops[1].workers = men;
+    place.pops[1].dependents = elders;
+    for (id, pop) in (1..).zip(&mut place.pops) {
+        pop.id = id;
+        pop.consumption.pantry_kcal = vec![0; rules.goods.len()];
+        pop.consumption.ticking_carries = vec![0; rules.goods.len()];
+    }
+    for building in &mut place.buildings {
+        let kind = rules
+            .buildings
+            .iter()
+            .find(|item| item.id == building.kind)
+            .unwrap();
+        if !kind.methods.is_empty() {
+            building.wage_offers = building_job_pools(kind, &vec![1; kind.methods.len()])
+                .unwrap()
+                .into_iter()
+                .map(|pool| (pool.job.id, 0))
+                .collect();
+        }
+    }
+    let monastery = &mut place.buildings[MONASTERY];
+    monastery.heir = (kind != "clergy").then_some(1);
+    monastery.wage_arrears = BTreeMap::from([(2, 4_000)]);
+    monastery.wage_current = BTreeMap::from([(2, 3_000)]);
+    prepare_test_people(place);
+    saved(&rules, &state);
+    (rules, state)
+}
+
+/// The state loads as it stands, and the labourers own the monastery, which owes them nothing.
+fn assert_labourers_inherited(rules: &Rules, state: &EconomyState) {
+    let loaded = saved(rules, state);
+    let monastery = &loaded.places[0].buildings[MONASTERY];
+    assert_eq!(monastery.heir, Some(2));
+    assert!(!monastery.abandoned);
+    assert!(monastery.wage_arrears.is_empty());
+    assert!(monastery.wage_current.is_empty());
+}
+
+/// A place like the first, for people to leave to.
+fn add_away_place(state: &mut EconomyState) {
+    let mut away = state.places[0].clone();
+    away.id = "away".into();
+    for (id, pop) in (11..).zip(&mut away.pops) {
+        pop.id = id;
+    }
+    state.places.push(away);
+}
+
+/// One man without work, and whoever goes with him unless he goes alone, moves to a pop of the first place and works on its farm.
+fn to_farm(
+    source_pop: usize,
+    destination_pop: usize,
+    alone: bool,
+) -> place_movement::LocalMove<'static> {
+    static NOBODY: std::sync::LazyLock<population::Population> =
+        std::sync::LazyLock::new(population::Population::default);
+    place_movement::LocalMove {
+        source_pop,
+        destination_pop,
+        destination_building: FARM,
+        destination_job: "peasant_labour",
+        named: &NOBODY,
+        primaries: &[place_movement::Primary {
+            sex: population::Sex::Man,
+            employment: population::EmploymentChoice::Unemployed,
+        }],
+        alone,
+    }
+}
+
+/// [`to_farm`] from pop 1 of the first place to the peasants of the second.
+fn to_farm_away(alone: bool) -> place_movement::RemoteMove<'static> {
+    let place_movement::LocalMove {
+        source_pop,
+        destination_building,
+        destination_job,
+        named,
+        primaries,
+        ..
+    } = to_farm(1, 0, alone);
+    place_movement::RemoteMove {
+        source_place: 0,
+        source_pop,
+        destination_place: 1,
+        destination_kind: "peasant",
+        destination_building,
+        destination_job,
+        named,
+        primaries,
+        alone,
+        degree_hours: 0,
+    }
+}
+
+#[test]
+fn emptied_pop_of_monks_leaves_the_monastery_to_its_unpaid_labourers() {
+    let (rules, mut state) = indebted_monastery("clergy", 1, 0);
+    unnamed_death(&rules, &mut state, 1);
+    assert_labourers_inherited(&rules, &state);
+}
+
+#[test]
+fn emptied_pop_after_a_named_death_settles_owners_and_undo_restores_the_buildings() {
+    let (rules, mut state) = indebted_monastery("clergy", 1, 0);
+    let before = state.clone();
+    let undo = state
+        .remove_character_head_named("fixture", 1, MAN, "age")
+        .unwrap();
+    assert_labourers_inherited(&rules, &state);
+    state.restore_character_head(&undo);
+    assert_eq!(state.places[0].buildings, before.places[0].buildings);
+    assert_eq!(state, before);
+}
+
+#[test]
+fn emptied_pop_after_a_named_move_settles_owners_and_undo_restores_the_buildings() {
+    let (rules, mut state) = indebted_monastery("clergy", 1, 0);
+    let before = state.clone();
+    let undo = state
+        .move_character_head_named(("fixture", 1), ("fixture", 0), MAN)
+        .unwrap();
+    assert_eq!(state.places[0].pops[1].workers, 0);
+    assert_labourers_inherited(&rules, &state);
+    state.restore_character_move(&undo);
+    assert_eq!(state.places[0].buildings, before.places[0].buildings);
+    assert_eq!(state, before);
+}
+
+/// The step that takes the last monk is refused at the storehouse, whose owner type is unknown once its heir, the monk, is gone, and
+/// leaves the state as it was. With a known owner type it succeeds and the labourers inherit the monastery, so the refusal came after
+/// that change. The monk is owed for work on the farm and the monastery holds a repair reserve, so both have to be put back.
+fn assert_late_refusal_rolls_back(
+    step: impl Fn(&Rules, &mut EconomyState) -> Result<(), DataError>,
+) {
+    let (rules, mut state) = indebted_monastery("clergy", 1, 0);
+    for id in [1, 2] {
+        state
+            .contracts
+            .credit
+            .insert(id, contracts::Credit::new(500).unwrap());
+    }
+    let place = &mut state.places[0];
+    place.buildings[FARM].wage_arrears.insert(1, 42);
+    place.buildings[FARM].wage_current.insert(1, 7);
+    place.trade.worked_days_millionths = BTreeMap::from([
+        ((0, 1, "peasant_labour".to_owned()), 12_000_000),
+        ((1, 2, "fishers".to_owned()), 3_000_000),
+    ]);
+    place.buildings[MONASTERY].stock[0] = 4;
+    place.buildings[MONASTERY].condition.repair_reserve = BTreeMap::from([(
+        building_condition::RepairSource::Building,
+        BTreeMap::from([(
+            0,
+            building_condition::RepairReserveLot::new(3400, 0, 4).unwrap(),
+        )]),
+    )]);
+    let storehouse = MONASTERY + 1;
+    place.buildings[storehouse].heir = Some(1);
+    place.buildings[storehouse].storage = Some(StorageIdentity {
+        owner_type: "nobody".into(),
+    });
+    let before = state.clone();
+    assert_eq!(
+        step(&rules, &mut state).unwrap_err(),
+        missing_data("ownership.storage".into(), "unknown storage owner type")
+    );
+    assert_eq!(state, before);
+    state.places[0].buildings[storehouse].storage = Some(StorageIdentity {
+        owner_type: "peasant".into(),
+    });
+    step(&rules, &mut state).unwrap();
+    let monastery = &state.places[0].buildings[MONASTERY];
+    assert_eq!(monastery.heir, Some(2));
+    assert!(monastery.wage_arrears.is_empty());
+}
+
+#[test]
+fn emptied_pop_after_a_named_death_is_restored_when_a_later_building_is_refused() {
+    assert_late_refusal_rolls_back(|_, state| {
+        state
+            .remove_character_head_named("fixture", 1, MAN, "age")
+            .map(drop)
+    });
+}
+
+#[test]
+fn emptied_pop_after_a_named_move_is_restored_when_a_later_building_is_refused() {
+    assert_late_refusal_rolls_back(|rules, state| {
+        state
+            .move_character_head_named_with_rules(("fixture", 1), ("fixture", 0), MAN, rules)
+            .map(drop)
+    });
+}
+
+/// The last monk leaves at once; the old man he keeps follows at the settlement, which is what empties the pop.
+#[test]
+fn emptied_pop_after_a_monthly_move_leaves_the_monastery_to_its_unpaid_labourers() {
+    let (rules, mut state) = indebted_monastery("clergy", 1, 1);
+    let mut ledger = place_movement::StagedLedger::snapshot_world(&rules, &state).unwrap();
+    let request = to_farm(1, 0, false);
+    place_movement::move_local_primary_deferred(
+        &rules,
+        &mut state.places[0],
+        0,
+        &request,
+        &mut ledger,
+    )
+    .unwrap();
+    assert_eq!(state.places[0].pops[1].dependents, 1);
+    let named = [vec![population::Population::default(); 3]];
+    ledger.settle(&rules, &mut state, &named).unwrap();
+    assert_eq!(state.places[0].pops[1].dependents, 0);
+    assert_labourers_inherited(&rules, &state);
+}
+
+/// The monastery's heir is one man, who leaves for either place, and a peasant takes his slot before the settlement. When a second man
+/// stays behind the slot is never empty and the monastery is left as it was, with a recipe culture that working out its owners would
+/// change.
+#[test]
+fn emptied_pop_refilled_in_the_same_month_leaves_the_monastery_to_its_unpaid_labourers() {
+    for (men, remote) in [(1, false), (1, true), (2, false)] {
+        let (rules, mut state) = indebted_monastery("peasant", men, 0);
+        add_away_place(&mut state);
+        state.places[0].buildings[MONASTERY].recipe_state.culture = Some("other".into());
+        let before = state.clone();
+        let mut ledger = place_movement::StagedLedger::snapshot_world(&rules, &state).unwrap();
+        if remote {
+            place_movement::move_remote_primary_deferred(
+                &rules,
+                &mut state,
+                &to_farm_away(true),
+                &mut ledger,
+            )
+            .unwrap();
+        } else {
+            place_movement::move_local_primary_deferred(
+                &rules,
+                &mut state.places[0],
+                0,
+                &to_farm(1, 0, true),
+                &mut ledger,
+            )
+            .unwrap();
+        }
+        assert_eq!(state.places[0].pops[1].workers, men - 1);
+        place_movement::move_local_primary_deferred(
+            &rules,
+            &mut state.places[0],
+            0,
+            &to_farm(0, 1, true),
+            &mut ledger,
+        )
+        .unwrap();
+        let named = [(); 2].map(|()| vec![population::Population::default(); 3]);
+        ledger.settle(&rules, &mut state, &named).unwrap();
+        assert_eq!(state.places[0].pops[1].workers, men);
+        if men == 1 {
+            assert_labourers_inherited(&rules, &state);
+        } else {
+            assert_eq!(
+                state.places[0].buildings[MONASTERY],
+                before.places[0].buildings[MONASTERY]
+            );
+        }
+    }
+}
+
+#[test]
+fn emptied_pop_after_a_group_move_leaves_the_monastery_to_its_unpaid_labourers() {
+    let (rules, mut state) = indebted_monastery("clergy", 1, 1);
+    add_away_place(&mut state);
+    let mut remote = state.clone();
+    place_movement::move_local(&rules, &mut state.places[0], &to_farm(1, 0, false)).unwrap();
+    assert_labourers_inherited(&rules, &state);
+    place_movement::move_remote(&rules, &mut remote, &to_farm_away(false)).unwrap();
+    assert_labourers_inherited(&rules, &remote);
+}

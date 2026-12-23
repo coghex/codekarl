@@ -30,6 +30,7 @@ mod group_market;
 mod opening_and_dispatch;
 mod own_supply;
 mod prices_and_days;
+mod repair_orders;
 
 use group_dispatch_and_finishing::GroupInput;
 use group_dispatch_and_finishing::GroupOutcome;
@@ -59,3 +60,4 @@ pub(crate) use prices_and_days::PlacePool;
 use prices_and_days::Sale;
 pub(crate) use prices_and_days::asking_price;
 pub(crate) use prices_and_days::willing_price;
+pub(crate) use repair_orders::extra_demand;

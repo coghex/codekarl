@@ -171,7 +171,7 @@ fn fill_places_traced(
                         rules,
                         prices,
                         &mut place.pops,
-                        &mut place.buildings[building_index],
+                        &mut place.buildings,
                         definition,
                         building_index,
                         placement.month,

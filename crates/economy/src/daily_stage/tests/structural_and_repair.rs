@@ -446,8 +446,8 @@ fn ck499_live_payday_commits_repair_before_the_morning() {
         .unwrap();
     assert_eq!(payday.left["repair materials and tools"][good], 1);
     // The 1,200 repair is followed by this fixture's partially unmet
-    // structural upkeep (r27 §§3.7 and 4.2), which removes 2,365 units.
-    assert_eq!(state.places[0].buildings[0].condition.value, 58_835);
+    // structural upkeep (r27 §§3.7 and 4.2), which removes 2,366 units.
+    assert_eq!(state.places[0].buildings[0].condition.value, 58_834);
     assert!(daily.reconciles(true));
 }
 

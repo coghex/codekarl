@@ -80,6 +80,9 @@ pub(super) fn run_group_market(
         input.local_adj,
     );
     group.run()?;
+    if !opening {
+        group.run_repair_step()?;
+    }
 
     let flows = group
         .days

@@ -154,7 +154,7 @@ fn stone_gathering_look_counts_stone_and_brushwood_at_full_staffing() {
     .unwrap();
     assert_eq!(
         quantities[crate::tests::good_at(&rules, "stone")],
-        Fraction::integer(2000)
+        Fraction::integer(36_500)
     );
     assert_eq!(
         quantities[crate::tests::good_at(&rules, "brushwood")],

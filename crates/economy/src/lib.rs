@@ -606,8 +606,10 @@ use ownership_shares::is_craft_workshop;
 pub use ownership_shares::is_farm_like;
 use ownership_shares::opening_recipe_culture;
 use ownership_shares::record_workshop_owners;
+use ownership_shares::resolve_emptied_pop;
 pub use ownership_shares::resolve_owner_shares;
 use ownership_shares::resolve_owner_shares_for;
+use ownership_shares::resolve_place_ownership;
 use ownership_shares::storage_keeper_pool;
 #[cfg(test)]
 use ownership_shares::update_recipe_culture;

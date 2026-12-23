@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use ck_lua::{CallOutcome, ConfigValue, Extension, HostFunction, VmOwner, VmSettings};
+use ck_lua::{CallOutcome, ConfigValue, Extension, HostFunction, VmError, VmOwner, VmSettings};
 use ck_window::{LoopSettings, Notifier, Requests};
 
 use crate::render_api;
@@ -34,6 +34,17 @@ pub(crate) fn assert_step_succeeds(
             .collect::<Vec<_>>()
             .join("\n")
     );
+}
+
+/// How long the UI test rigs wait for a VM to be ready, to start or to answer. Much of a test's own Lua runs inside such a wait, so it only
+/// stops a hung VM from hanging the run; it is no measure of speed (CK-693).
+pub(crate) const VM_WAIT: Duration = Duration::from_secs(120);
+
+/// Waits until `vm` is ready and starts it, both within one bound.
+pub(crate) fn start_vm(vm: &mut VmOwner, within: Duration) -> Result<(), VmError> {
+    let give_up = Instant::now() + within;
+    vm.wait_ready(within)?;
+    vm.start(give_up.saturating_duration_since(Instant::now()))
 }
 
 /// A scratch directory for scripts: a new, empty folder this process created, removed on drop.
@@ -327,8 +338,7 @@ impl Harness {
             }
         }));
         let mut owner = VmOwner::spawn(settings).expect("the UI VM spawns");
-        owner.wait_ready(Duration::from_secs(5)).expect("ready");
-        owner.start(Duration::from_secs(5)).expect("started");
+        start_vm(&mut owner, VM_WAIT).expect("started");
         let vm: UiVm = Rc::new(RefCell::new(owner));
         let slot = UiSlot::default();
         *slot.borrow_mut() = Some(Rc::clone(&vm));
@@ -456,10 +466,9 @@ pub(crate) fn run_in_ui(extensions: &[Extension], body: &str) -> Vec<Option<Conf
     settings.extensions = extensions.to_vec();
     settings.call_limit = 4;
     let mut vm = VmOwner::spawn(settings).expect("the VM spawns");
-    vm.wait_ready(Duration::from_secs(5)).expect("ready");
-    vm.start(Duration::from_secs(5)).expect("started");
+    start_vm(&mut vm, VM_WAIT).expect("started");
     vm.post(window_api::OPENED, Vec::new()).expect("posted");
-    let give_up = Instant::now() + Duration::from_secs(5);
+    let give_up = Instant::now() + VM_WAIT;
     let result = loop {
         if let Some(result) = vm.take_result() {
             break result;
@@ -778,6 +787,21 @@ impl HeadlessDriver {
 
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_vm_that_hangs_still_ends_its_wait() {
+        let dir = Dir::new();
+        let entry = dir.0.join("main.lua");
+        fs::write(&entry, "while true do end\n").expect("a script");
+        let settings = VmSettings::new("hung", entry, ConfigValue::Table(BTreeMap::new()));
+        let mut vm = VmOwner::spawn(settings).expect("the VM spawns");
+        assert!(matches!(
+            start_vm(&mut vm, Duration::from_millis(200)),
+            Err(VmError::Deadline { .. })
+        ));
+        vm.cancel();
+        assert!(vm.wait_finished(VM_WAIT), "a cancelled VM leaves its loop");
+    }
 
     /// CK-643: a folder an earlier process left under this process's id kept its settings, and a test started from them.
     #[test]

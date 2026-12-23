@@ -169,6 +169,56 @@ pub(super) fn ranked_transfer_fixture() -> (Rules, PlaceState, BuildingType) {
     (rules, place, def)
 }
 
+/// Add a one-level lumber camp of the nobles, abandoned with none of them left. It keeps a repair plan, owes a peasant and a
+/// labourer, and offers `below` the peasants' minimum wage. Returns its index.
+pub(super) fn add_abandoned_camp(rules: &Rules, place: &mut PlaceState, below: u64) -> usize {
+    use crate::swap_tests::PEASANT;
+    let slot = crate::swap_tests::add_building(rules, place, "lumber_camp", 1);
+    let pop = &place.pops[PEASANT];
+    let minimum =
+        crate::wages::pop_minimum_wage(rules, &place.prices_milli, pop, &pop.kind).unwrap();
+    let camp = &mut place.buildings[slot];
+    camp.owner_type = Some("noble".into());
+    camp.units = 5;
+    camp.method_levels[0] = 1;
+    crate::tests::sync_levels(rules, camp);
+    camp.level_records[0].paydays = 0;
+    camp.wage_offers.insert("fellers".into(), minimum - below);
+    camp.wage_arrears = BTreeMap::from([(0, 500), (2, 300)]);
+    camp.wage_current = BTreeMap::from([(0, 40)]);
+    camp.condition.repair_intent = Some(crate::building_condition::RepairIntent {
+        target: 120_000,
+        remaining_materials: BTreeMap::new(),
+        plan: None,
+    });
+    camp.abandoned = true;
+    slot
+}
+
+/// A two-level storehouse after an abandoned camp and a farm that the peasants own, with `keepers` labourers (none or one) keeping
+/// it: the peasants own it too. Returns its index.
+pub(super) fn storehouse_after_a_peasant_farm(keepers: u64) -> (Rules, PlaceState, usize) {
+    use crate::{population::Sex, swap_tests::PEASANT};
+    const LABOURER: usize = 2;
+    let rules = crate::fixtures::shipped();
+    let mut place = crate::fixtures::place(&rules, 3);
+    assert_eq!(add_abandoned_camp(&rules, &mut place, 1), 0);
+    let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 1);
+    crate::swap_tests::own(&mut place, farm, PEASANT, 1);
+    let store = crate::swap_tests::add_building(&rules, &mut place, "storehouse", 2);
+    let building = &mut place.buildings[store];
+    building.method_levels = vec![1, 1, 0];
+    if keepers > 0 {
+        assert!(building.employment[LABOURER].add_sex_job("keepers", Sex::Man, keepers));
+    }
+    place.pops[LABOURER].employment[store] = building.employment[LABOURER].clone();
+    assert_eq!(
+        crate::resolve_owner_shares(&mut place.clone(), store).unwrap(),
+        [1000, 0, 0]
+    );
+    (rules, place, store)
+}
+
 pub(super) fn capacity_review_fixture() -> (Rules, PlaceState, LandCounts, Vec<u64>) {
     let (mut rules, mut place) = fixture(100, "oats");
     for good in &mut rules.goods {

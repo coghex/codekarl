@@ -1,0 +1,315 @@
+//! The last step of a noon: households pay for repairs from their stores (CK-659).
+
+use super::{
+    Basket, Bid, DataError, Destination, GroupMarket, ParticipantKind, Route, SellerValuation,
+    SourceDebit, TradePlan, willing_price,
+};
+use crate::market::repair_orders::{Purse, RepairOrder, repair_orders};
+use std::cmp::Reverse;
+
+/// One building's order in the step. What it lacks goes down with every delivery.
+pub(super) struct StepOrder {
+    buyer: usize,
+    order: RepairOrder,
+}
+
+/// Units of a good that a trade brought into a building of a place.
+pub(super) struct Delivery {
+    pub(super) local_place: usize,
+    pub(super) building: usize,
+    pub(super) good: usize,
+    pub(super) units: u64,
+}
+
+impl GroupMarket<'_> {
+    /// Sells what the ordinary market left to households that can pay for repairs, until a round makes no trade.
+    pub(in crate::market) fn run_repair_step(&mut self) -> Result<(), DataError> {
+        self.repairs = self.step_orders()?;
+        let mut buyers = self
+            .repairs
+            .iter()
+            .map(|item| item.buyer)
+            .collect::<Vec<_>>();
+        buyers.sort_unstable();
+        buyers.dedup();
+        let mut round = self.trace.last().map_or(0, |fill| fill.round);
+        loop {
+            round += 1;
+            for &buyer in &buyers {
+                self.place_repair_bid(buyer)?;
+            }
+            if self.settle_round(round)? == 0 {
+                return Ok(());
+            }
+        }
+    }
+
+    /// The orders for goods still on sale where the payer may buy. No new sale opens in the step, so no other order can be filled.
+    fn step_orders(&self) -> Result<Vec<StepOrder>, DataError> {
+        let mut found = Vec::new();
+        for (lp, place) in self.places.iter().enumerate() {
+            let mut on_sale = vec![false; self.rules.goods.len()];
+            for sale in self.sales.iter().filter(|sale| sale.amount > 0) {
+                if sale.local_place == lp || self.local_adj[lp][sale.local_place] {
+                    on_sale[sale.good] = true;
+                }
+            }
+            if !on_sale.contains(&true) {
+                continue;
+            }
+            let day = &self.days[lp];
+            let orders = repair_orders(self.rules, place, &day.estate_locks, &day.parts, |good| {
+                on_sale[good]
+            })?;
+            for order in orders {
+                let buyer = self.participants.iter().position(|part| {
+                    part.local_place == lp
+                        && matches!(part.kind, ParticipantKind::Pop(pop) if pop == order.payer)
+                });
+                let buyer = buyer.expect("every household takes part in the market");
+                found.push(StepOrder { buyer, order });
+            }
+        }
+        Ok(found)
+    }
+
+    /// Bids for the buyer's order with the largest missing value that some open sale can fill.
+    fn place_repair_bid(&mut self, buyer: usize) -> Result<(), DataError> {
+        // The orders of one place are in building and good order, so a stable sort settles the ties.
+        let mut mine = (0..self.repairs.len())
+            .filter(|&index| {
+                self.repairs[index].buyer == buyer && self.repairs[index].order.units > 0
+            })
+            .collect::<Vec<_>>();
+        mine.sort_by_key(|&index| {
+            let order = &self.repairs[index].order;
+            Reverse(u128::from(order.units).saturating_mul(self.day_price(buyer, order.good)))
+        });
+        for index in mine {
+            let order = self.repairs[index].order;
+            let mut bid = Bid {
+                buyer,
+                quote: 0,
+                want: order.units.into(),
+                repair: Some(index),
+            };
+            let willing = self.bid_willing_price(&bid, order.good);
+            if let Some((sale, quote)) = self.best_sale(&bid, order.good, willing)? {
+                bid.quote = quote;
+                self.sales[sale].bids.push(bid);
+                return Ok(());
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn repair_willing_price(&self, index: usize) -> u128 {
+        let StepOrder { buyer, order } = &self.repairs[index];
+        willing_price(
+            self.day_price(*buyer, order.good),
+            self.participant_target(*buyer, order.good),
+            order.units.into(),
+        )
+    }
+
+    /// What the seller makes of the goods the payer may give now, or of nothing if the payer is short of food, fuel or clothing.
+    pub(super) fn repair_valuation(
+        &self,
+        index: usize,
+        seller: usize,
+    ) -> Result<SellerValuation, DataError> {
+        let StepOrder { buyer, order } = &self.repairs[index];
+        let lp = self.participants[*buyer].local_place;
+        let day = &self.days[lp];
+        let purse = Purse::new(
+            self.rules,
+            &self.places[lp],
+            &day.estate_locks,
+            &day.parts,
+            order.payer,
+            order.floors,
+        )?;
+        let offered = purse
+            .iter()
+            .flat_map(|purse| purse.all.iter().copied().enumerate())
+            .filter(|&(good, units)| good != order.good && units > 0)
+            .collect();
+        let mut valuation = self.value_surpluses(*buyer, seller, order.good, offered)?;
+        valuation.purse = purse;
+        Ok(valuation)
+    }
+
+    /// The most the bid's building takes at `price`, paid from the payer's list.
+    pub(super) fn repair_quantity(
+        &self,
+        sale_idx: usize,
+        index: usize,
+        price: u128,
+        check_pool: bool,
+        valuation: &SellerValuation,
+    ) -> Result<Option<TradePlan>, DataError> {
+        let Some(purse) = &valuation.purse else {
+            return Ok(None);
+        };
+        let sale = &self.sales[sale_idx];
+        let spare = self.participant_surplus(sale.seller, sale.good)?;
+        let most = u128::from(self.repairs[index].order.units)
+            .min(sale.amount)
+            .min(spare);
+        self.search_quantity(sale_idx, price, most, check_pool, valuation, |q, basket| {
+            self.plan_repair_trade(sale_idx, index, price, q, check_pool, basket, purse)
+        })
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "A trade names its sale, order, price, amount, capacity check, payment and the payer's list."
+    )]
+    fn plan_repair_trade(
+        &self,
+        sale_idx: usize,
+        index: usize,
+        price: u128,
+        q: u64,
+        check_pool: bool,
+        basket: &Basket,
+        purse: &Purse,
+    ) -> Result<Option<TradePlan>, DataError> {
+        let StepOrder { buyer, order } = &self.repairs[index];
+        let lp = self.participants[*buyer].local_place;
+        let Some(size) = self.pool_share(sale_idx, q, basket, check_pool) else {
+            return Ok(None);
+        };
+        let mut debits = Vec::with_capacity(basket.len());
+        for &(good, units) in basket {
+            let Some(debit) =
+                self.plan_household_debit(lp, order.payer, good, units, purse.own[good])?
+            else {
+                return Ok(None);
+            };
+            debits.push(debit);
+        }
+        if self.input_room(lp, order.building, order.good, basket, &debits)? < u128::from(q) {
+            return Ok(None);
+        }
+        let rows = self.days[lp]
+            .book
+            .funded
+            .as_ref()
+            .and_then(|rows| rows.get(order.payer))
+            .cloned()
+            .unwrap_or_default();
+        let destination = Destination::BuildingInput {
+            building: order.building,
+            good: order.good,
+        };
+        let route = Route {
+            rows: rows.clone(),
+            deliveries: vec![(destination, q.into())],
+            units: q.into(),
+        };
+        let receipt = (Some(rows), vec![(None, q, route)]);
+        let repair = Some(index);
+        self.complete_plan(
+            sale_idx, *buyer, price, q, size, basket, debits, receipt, repair,
+        )
+    }
+
+    /// Takes the payment for an order in the step out of the seller's place and brings the `q` units bought into the order's
+    /// building, so that both sides of the trade count on the same free room.
+    pub(super) fn settle_repair_first(
+        &self,
+        index: usize,
+        q: u64,
+        basket: &[(usize, u64)],
+        debits: &[SourceDebit],
+        used_ml: &mut [u128],
+        stocks: &mut [Vec<u64>],
+    ) {
+        let order = &self.repairs[index].order;
+        let volume = |good: usize, units: u64| {
+            let item = &self.rules.goods[good];
+            let each = if item.stacked_outside {
+                0
+            } else {
+                item.volume_ml
+            };
+            u128::from(units).saturating_mul(each.into())
+        };
+        for (&(good, _), debit) in basket.iter().zip(debits) {
+            // Animals are not in a building's stock.
+            if self.live[good].is_some() {
+                continue;
+            }
+            for &(source, units) in &debit.sources {
+                if let Some(building) = source.checked_sub(1) {
+                    used_ml[building] = used_ml[building].saturating_sub(volume(good, units));
+                    stocks[building][good] = stocks[building][good].saturating_sub(units);
+                }
+            }
+        }
+        let (building, good) = (order.building, order.good);
+        used_ml[building] = used_ml[building].saturating_add(volume(good, q));
+        stocks[building][good] = stocks[building][good].saturating_add(q);
+    }
+
+    /// What a trade is about to bring into buildings as inputs: the goods bought, and the goods paid to a resident seller.
+    pub(super) fn building_deliveries(&self, plan: &TradePlan) -> Vec<Delivery> {
+        let sale = &self.sales[plan.sale_idx];
+        let bought = (self.participants[plan.buyer].local_place, sale.good);
+        let paid = plan.payments.iter().map(|leg| (sale.local_place, leg.good));
+        let routes = std::iter::once(&plan.buyer_deliveries)
+            .chain(plan.payments.iter().map(|leg| &leg.seller_deliveries));
+        let mut found = Vec::new();
+        for ((local_place, good), legs) in std::iter::once(bought).chain(paid).zip(routes) {
+            for (destination, units) in legs.iter().flat_map(|(_, _, route)| &route.deliveries) {
+                if let Destination::BuildingInput { building, .. } = *destination {
+                    found.push(Delivery {
+                        local_place,
+                        building,
+                        good,
+                        units: u64::try_from(*units).unwrap_or(u64::MAX),
+                    });
+                }
+            }
+        }
+        found
+    }
+
+    /// Counts goods that reached a building towards its order in the step, and an order's goods towards the ordinary orders for
+    /// the same building and good, so that no unit is asked for twice.
+    pub(super) fn count_deliveries(&mut self, repair: Option<usize>, deliveries: &[Delivery]) {
+        for delivery in deliveries {
+            for item in &mut self.repairs {
+                let order = &mut item.order;
+                if self.participants[item.buyer].local_place == delivery.local_place
+                    && (order.building, order.good) == (delivery.building, delivery.good)
+                {
+                    order.units = order.units.saturating_sub(delivery.units);
+                }
+            }
+        }
+        let Some(index) = repair else {
+            return;
+        };
+        let StepOrder { buyer, order } = &self.repairs[index];
+        let lp = self.participants[*buyer].local_place;
+        let bought = deliveries.iter().filter(|delivery| {
+            (delivery.local_place, delivery.building, delivery.good)
+                == (lp, order.building, order.good)
+        });
+        let mut left = bought
+            .map(|delivery| u128::from(delivery.units))
+            .sum::<u128>();
+        let wanted = Destination::BuildingInput {
+            building: order.building,
+            good: order.good,
+        };
+        let rows = self.days[lp].book.funded.iter_mut().flatten().flatten();
+        for row in rows.filter(|row| row.destination == wanted) {
+            let filled = row.funded.min(left);
+            row.funded -= filled;
+            left -= filled;
+        }
+    }
+}

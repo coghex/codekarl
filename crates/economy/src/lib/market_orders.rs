@@ -3,7 +3,7 @@
 use super::{
     BTreeMap, BuildingState, Canonical, CanonicalError, DataError, PlaceState, PopState, Reader,
     Rules, budget, clothing, contracts, culture_goods, fuel, live_comfort_targets_cultured,
-    live_food_targets, live_food_targets_cultured, live_species, missing_data, status,
+    live_food_targets, live_food_targets_cultured, live_species, market, missing_data, status,
     storehouse_physical_stock_checked, tier_target_units,
 };
 
@@ -319,6 +319,7 @@ pub(super) fn daily_market_orders_with_pop_orders(
     let budget::OrdersWithParts {
         funded,
         building_parts,
+        budgets,
         ..
     } = budget::orders_with_views_and_parts(
         rules,
@@ -433,6 +434,19 @@ pub(super) fn daily_market_orders_with_pop_orders(
                     .ok_or_else(|| missing_data("market.sell".to_owned(), "sell order overflow"))?;
             }
         }
+    }
+    let extra = market::extra_demand(
+        rules,
+        place,
+        locks.unwrap_or(&empty_locks),
+        &building_parts,
+        &funded,
+        &budgets,
+    )?;
+    for (total, units) in orders.buy_units.iter_mut().zip(extra) {
+        *total = total
+            .checked_add(units)
+            .ok_or_else(|| missing_data("market.buy".into(), "buy overflow"))?;
     }
     Ok((orders, pop_orders))
 }

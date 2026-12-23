@@ -760,8 +760,8 @@ fn multi_source_settlement_matches_the_look_and_releases_net_excess() {
         .iter()
         .find(|item| item.id == "farm")
         .unwrap();
-    let mut exact = farm.clone();
-    test_offers(def, &mut exact);
+    let mut exact = vec![farm.clone()];
+    test_offers(def, &mut exact[0]);
     test_offers(def, &mut place.buildings[0]);
     let mut pops = place.pops.clone();
     replace_levels(
@@ -783,6 +783,7 @@ fn multi_source_settlement_matches_the_look_and_releases_net_excess() {
         None,
     )
     .unwrap();
+    let exact = exact.remove(0);
     let expected_herds =
         switching_heads_for(&rules, &exact, def, &exact.method_levels, false, None)
             .unwrap()

@@ -22,7 +22,7 @@ local function rowan(workers, births)
   return {
     id = "rowan", workers = workers, dependents = 40, food_days = 215,
     footprint_m2 = 4200, prepared_m2 = 24200, max_buildable_m2 = 25000,
-    storage_used_l = 5400, storage_capacity_l = 86400, overflow_lost = 0,
+    storage_used_l = 5400, storage_capacity_l = 86400, pop_storage_used_l = 5399, pop_storage_capacity_l = 46900, overflow_lost = 0,
     land = {usable = {pasture = 8}, land = {pasture = 8, bog = 4}, sea = 2},
     last_month = {closed = false, produced = {}, used_by_pops = {}, lost = {}},
     basic_housing_capacity = 100, basic_housing_occupants = 80,

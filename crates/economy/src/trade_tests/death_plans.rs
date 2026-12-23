@@ -89,11 +89,12 @@ fn death_removes_the_fixed_infected_person_and_all_other_memberships() {
     saved.contracts = book.clone();
     let loaded = EconomyState::from_bytes(&saved.to_bytes().unwrap()).unwrap();
     assert!(loaded.contracts.estates.contains_key(&pop_id));
-    assert_eq!(
-        last.buildings[building].condition.repair_reserve
-            [&building_condition::RepairSource::Building][&u32::try_from(oats).unwrap()]
-            .reserved_milli,
-        0
+    assert!(last.buildings[building].abandoned);
+    assert!(
+        !last.buildings[building]
+            .condition
+            .repair_reserve
+            .contains_key(&building_condition::RepairSource::Building)
     );
     assert_eq!(last.buildings[building].stock[oats], 4);
     assert_eq!(

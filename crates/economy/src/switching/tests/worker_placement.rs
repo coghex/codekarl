@@ -8,13 +8,14 @@ fn released_sex_jobs_use_the_frozen_recipe_forecast_for_ranking() {
     let (rules, mut place, def) = ranked_transfer_fixture();
     place.pops[0].workers = 1;
     let prices = place.prices_milli.clone();
-    let mut fresh = place.buildings[0].clone();
+    let mut fresh = place.buildings.clone();
     let mut frozen = fresh.clone();
     offer_released(
         &rules,
         &prices,
         &place.pops,
         &mut fresh,
+        0,
         &def,
         1,
         31,
@@ -34,6 +35,7 @@ fn released_sex_jobs_use_the_frozen_recipe_forecast_for_ranking() {
         &prices,
         &place.pops,
         &mut frozen,
+        0,
         &def,
         1,
         31,
@@ -43,8 +45,8 @@ fn released_sex_jobs_use_the_frozen_recipe_forecast_for_ranking() {
         &place.waters,
     )
     .unwrap();
-    assert_eq!(fresh.employment[0].jobs.get("high"), Some(&1));
-    assert_eq!(frozen.employment[0].jobs.get("middle"), Some(&1));
+    assert_eq!(fresh[0].employment[0].jobs.get("high"), Some(&1));
+    assert_eq!(frozen[0].employment[0].jobs.get("middle"), Some(&1));
 }
 
 #[test]
@@ -68,7 +70,7 @@ fn placement_moves_the_lowest_ranked_source_first() {
         &rules,
         &place.prices_milli,
         &mut place.pops,
-        &mut place.buildings[0],
+        &mut place.buildings,
         &def,
         0,
         1,
@@ -104,7 +106,7 @@ fn placement_keeps_held_workers_and_respects_the_destination_sex_limit() {
         &rules,
         &place.prices_milli,
         &mut place.pops,
-        &mut place.buildings[0],
+        &mut place.buildings,
         &def,
         0,
         1,
@@ -144,7 +146,7 @@ fn switch_settlement_keeps_sex_rosters_and_offers_released_workers_places() {
         &rules,
         &place.prices_milli,
         &mut place.pops,
-        &mut place.buildings[0],
+        &mut place.buildings,
         &mut place.trade,
         &def,
         0,
@@ -239,7 +241,7 @@ fn switch_settlement_flags_the_newest_held_place_before_a_home_worker() {
         &rules,
         &place.prices_milli,
         &mut place.pops,
-        &mut place.buildings[0],
+        &mut place.buildings,
         &mut place.trade,
         &def,
         0,
@@ -311,6 +313,103 @@ fn flagged_returns_try_ranked_jobs_with_the_returning_sex() {
     assert_eq!(entry.sex_jobs["high"].women, 1);
     assert_eq!(entry.workers, 2);
     assert_eq!(entry, &place.pops[0].employment[0]);
+}
+
+/// The row of one of the peasants' men who comes back after his place in `job` was released.
+fn released_man(building: usize, job: &str) -> crate::away::AwayRow {
+    crate::away::AwayRow {
+        building: Some(u32::try_from(building).unwrap()),
+        job: Some(job.into()),
+        sex: crate::population::Sex::Man,
+        count: 1,
+        flagged: 1,
+        disease: BTreeMap::new(),
+        conditions: BTreeMap::new(),
+        plague: [1, 0, 0, 0],
+    }
+}
+
+/// An abandoned camp's place before and after a peasant whose place there was released comes back to an offer `below` their minimum.
+fn return_to_an_abandoned_camp(below: u64) -> (Rules, PlaceState, PlaceState) {
+    use crate::swap_tests::PEASANT;
+    let rules = crate::fixtures::shipped();
+    let mut place = crate::fixtures::place(&rules, 3);
+    let camp = add_abandoned_camp(&rules, &mut place, below);
+    let before = place.clone();
+    let rows = [released_man(camp, "fellers")];
+    offer_flagged_returns(&rules, &mut place, PEASANT, &rows, 1, 1000, 0).unwrap();
+    (rules, before, place)
+}
+
+#[test]
+fn a_worker_who_returns_to_an_abandoned_building_takes_it_up_again() {
+    let (rules, _, place) = return_to_an_abandoned_camp(0);
+    let camp = &place.buildings[0];
+    assert_eq!(camp.employment[0].sex_jobs["fellers"].men, 1);
+    assert_eq!(camp.employment[0], place.pops[0].employment[0]);
+    assert!(!camp.abandoned, "the worker's pop takes the camp up");
+    assert_eq!(camp.heir, Some(0));
+    // The new owner's own claims lapse, as a hire's do; the labourer is still owed.
+    assert_eq!(camp.wage_arrears, BTreeMap::from([(2, 300)]));
+    assert!(camp.wage_current.is_empty());
+    let mut state = crate::fixtures::world(vec![place]);
+    crate::validate_wage_state(&rules, &state).unwrap();
+    crate::validate_level_records(&rules, &BTreeMap::new(), &state).unwrap();
+    crate::run_closing_payday(
+        &rules,
+        &mut state,
+        Date {
+            year: 768,
+            month: 2,
+            day: 1,
+            hour: 12,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        state.places[0].buildings[0].level_records[0].paydays, 1,
+        "payday counts the camp"
+    );
+}
+
+#[test]
+fn a_worker_who_returns_to_an_abandoned_building_and_takes_no_job_leaves_it_so() {
+    let (_, before, after) = return_to_an_abandoned_camp(1);
+    assert!(after.buildings[0].abandoned);
+    assert_eq!(after, before);
+}
+
+#[test]
+fn a_keeper_who_returns_to_a_storehouse_leaves_it_to_its_owners() {
+    use crate::swap_tests::PEASANT;
+    let after = [0, 1].map(|keepers| {
+        let (rules, mut place, store) = storehouse_after_a_peasant_farm(keepers);
+        let rows = [released_man(store, "keepers")];
+        offer_flagged_returns(&rules, &mut place, PEASANT, &rows, 1, 1000, 0).unwrap();
+        let building = &place.buildings[store];
+        let (abandoned, heir) = (building.abandoned, building.heir);
+        let owners = crate::resolve_owner_shares(&mut place, store).unwrap();
+        (keepers, abandoned, heir, owners)
+    });
+    assert_eq!(
+        after,
+        [0, 1].map(|keepers| (keepers, false, None, vec![1000, 0, 0]))
+    );
+}
+
+#[test]
+fn returns_to_a_storehouse_and_a_refusing_camp_change_only_the_storehouse() {
+    use crate::swap_tests::PEASANT;
+    for keepers in [0, 1] {
+        let (rules, mut place, store) = storehouse_after_a_peasant_farm(keepers);
+        let mut expected = place.clone();
+        let mut whole = place.clone();
+        crate::resolve_owner_shares(&mut whole, store).unwrap();
+        expected.buildings[store] = whole.buildings[store].clone();
+        let rows = [released_man(0, "fellers"), released_man(store, "keepers")];
+        offer_flagged_returns(&rules, &mut place, PEASANT, &rows, 1, 1000, 0).unwrap();
+        assert_eq!(place, expected);
+    }
 }
 
 #[test]

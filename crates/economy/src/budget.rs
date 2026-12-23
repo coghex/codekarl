@@ -412,6 +412,32 @@ pub(crate) fn building_plan(
     Ok(Some(plan))
 }
 
+/// How many of `units` a building with this store `capacity` in millilitres can take.
+pub(crate) fn building_room(
+    rules: &Rules,
+    building: &crate::BuildingState,
+    capacity: u128,
+    good: usize,
+    units: u64,
+) -> Result<u64, DataError> {
+    if building.storehouse_accounts.is_some() {
+        let mut preview = building.clone();
+        return units
+            .checked_sub(crate::receive_building(rules, &mut preview, good, units)?)
+            .ok_or_else(overflow);
+    }
+    let cap = crate::building_good_cap(rules, building, good)?;
+    crate::room_by_cap_and_volume(
+        rules,
+        &building.stock,
+        good,
+        cap.saturating_sub(crate::workshop_store::held_units(building, good)),
+        capacity.saturating_sub(crate::workshop_store::held_ml(rules, building)),
+        None,
+        units,
+    )
+}
+
 fn add_building_inputs(
     rules: &Rules,
     place: &PlaceState,
@@ -454,24 +480,7 @@ fn add_building_inputs(
             .enumerate()
             .filter(|(_, units)| *units > 0)
         {
-            let room = if building.storehouse_accounts.is_some() {
-                let mut preview = building.clone();
-                units
-                    .checked_sub(crate::receive_building(rules, &mut preview, good, units)?)
-                    .ok_or_else(overflow)?
-            } else {
-                let cap = crate::building_good_cap(rules, building, good)?;
-                let held = crate::workshop_store::held_ml(rules, building);
-                crate::room_by_cap_and_volume(
-                    rules,
-                    &building.stock,
-                    good,
-                    cap.saturating_sub(crate::workshop_store::held_units(building, good)),
-                    capacity.saturating_sub(held),
-                    None,
-                    units,
-                )?
-            };
+            let room = building_room(rules, building, capacity, good, units)?;
             push_good(
                 &mut rows[payer],
                 2,
@@ -515,6 +524,8 @@ pub(super) struct OrdersWithParts {
     pub(super) food_by_pop: FoodTargets,
     pub(super) herds: Vec<Vec<Vec<u64>>>,
     pub(super) building_parts: swap::BuildingParts,
+    /// Each pop's budget for the day, in thousandths of base prices.
+    pub(super) budgets: Vec<u128>,
 }
 
 #[cfg(test)]
@@ -779,7 +790,7 @@ pub(super) fn orders_with_views_and_parts(
         food_by_pop.push(food_targets);
     }
     add_building_inputs(rules, place, supply, prices, &budgets, &mut result)?;
-    for (rows, budget) in result.iter_mut().zip(budgets) {
+    for (rows, &budget) in result.iter_mut().zip(&budgets) {
         fund(rows, budget)?;
     }
     Ok(OrdersWithParts {
@@ -787,6 +798,7 @@ pub(super) fn orders_with_views_and_parts(
         food_by_pop,
         herds,
         building_parts,
+        budgets,
     })
 }
 

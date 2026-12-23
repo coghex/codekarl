@@ -76,6 +76,9 @@ use herd_switches::switching_heads;
 use herd_switches::switching_heads_for;
 
 use job_ranking::ranked_jobs;
+use job_ranking::ranking_owners;
+use job_ranking::resolve_alone;
+use job_ranking::resolve_alone_in_place;
 #[cfg(test)]
 use job_ranking::trim_and_rank_jobs;
 use job_ranking::trim_and_rank_jobs_for_days;

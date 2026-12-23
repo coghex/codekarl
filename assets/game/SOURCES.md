@@ -183,3 +183,20 @@ not derived from any data file), a slot kind other than `fosterling`, `hostage` 
 kills, and a skill, pop type or key the engine does not have. It also reads the mother tongue of every culture from the registry (CK-356)
 and requires the `latin` language. `connections.toml`'s `[orientation] clergy` factors, which slice 6 validated and did not keep, are kept
 now: they weight the orientation of a character generated in a clergy pop.
+
+## Digging rates (CK-670)
+
+What one worker delivers to the place in a day, in the `annual_output` of five farm methods in `economy.toml` (kg a day ÷ kg a unit × 10 places × 365
+days). The owner approved the rates and the prices that follow from them.
+
+| Method | A worker a day | What the sources time |
+|---|---:|---|
+| `clay_digging` | 1,000 kg | Digging a cubic metre of compact soil: 1.5 to 2.2 hours with metal tools, 2.7 to 8.9 with wood, bone or stone. Turner, table 9.2 |
+| `stone_gathering` | 1,000 kg | 7,200 kg of rubble in eight hours at one spot, in Abrams's experiment. Boswinkel, chapter 7 |
+| `limestone_quarrying` | 800 kg | Breaking limestone from the rock: 0.057 to 0.09 cubic metre an hour. Boswinkel, table 7.1 |
+| `quarrying` | 500 kg | Cutting regular blocks: 0.03 to 0.048 cubic metre an hour. Boswinkel, table 7.1 |
+| `bog_ore_digging` | 150 kg | No source found |
+
+- **Sources:** [Turner 2018](https://hdl.handle.net/1887/72429) and [Boswinkel 2021](https://hdl.handle.net/1887/3135054). They are experiments and
+  builders' records for hand tools; none is Irish or from 768.
+- **The designer's estimates:** the allowance for carrying in every rate, and the whole rate for bog ore.

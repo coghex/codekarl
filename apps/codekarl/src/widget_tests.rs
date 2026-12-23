@@ -2710,7 +2710,7 @@ local closed_empty = {id = "closed_empty", workers = 0, dependents = 0, pops = {
   last_month = {closed = true, produced = {}, used_by_pops = {}, lost = {}}}
 local breakdown = {
   id = "breakdown", workers = 120, dependents = 80, food_days = 6,
-  storage_used_l = 200, storage_capacity_l = 500, overflow_lost = 52,
+  storage_used_l = 200, storage_capacity_l = 500, pop_storage_used_l = 170, pop_storage_capacity_l = 350, overflow_lost = 52,
   land = {usable = {pasture = 4}, land = {pasture = 4, bog = 2}, sea = 1},
   last_month = {closed = true, produced = {}, used_by_pops = {}, lost = {
     {good = "cow_milk", units = 12}, {good = "oats", units = 40},
@@ -2838,7 +2838,7 @@ assert(tooltip.content("pop_size", {place = "not_in_view", pop = 1}) == nil, "mi
 local pop_food_tip = joined("pop_food", {place = "breakdown", pop = 1})
 assert(pop_food_tip:find("^No food coverage recorded yet%.\n2%.0 |")
   and pop_food_tip:find("1.0 |", 1, true)
-  and pop_food_tip:find("\noats 300 bushels, 65%% of meals\nbarley 100 bushels, 34%% of meals\nwhite_fish 2 pound dried, 0%% of meals$"),
+  and pop_food_tip:find("\noats 300 bushels, 65%% of food held\nbarley 100 bushels, 34%% of food held\nwhite_fish 2 pound dried, 0%% of food held$"),
   "pop_food: [" .. pop_food_tip .. "]")
 expect("jobs", joined("jobs", {place = "breakdown", pop = 1}), "employed 60\nunemployed 0\nsubsistence farm peasant labour 60")
 expect("pop_housing", joined("pop_housing", {place = "breakdown", pop = 1}), "basic 80\nmakeshift 20")
@@ -2855,7 +2855,10 @@ assert(place_food_tip:find("^No food coverage recorded yet%.\n2%.0 |")
 expect("housing", joined("housing", {place = "breakdown"}), "basic 260 of 300\nmakeshift 40 of 60")
 expect("crowding", joined("crowding", {place = "breakdown"}), "people 200\nroom 360\ncrowding 75%")
 expect("building_land", joined("building_land", {place = "breakdown"}), "in use 100 m²\nprepared 400 m²\nbuildable 300 m²")
-expect("storage", joined("storage", {place = "breakdown"}), "pops 200 / 500 L\nsubsistence farm 20 / 100 L\nbrewery 10 / 50 L")
+expect("storage", joined("storage", {place = "breakdown"}), "pops 170 / 350 L\nsubsistence farm 20 / 100 L\nbrewery 10 / 50 L")
+-- The pops are over their own room while the place as a whole is not.
+breakdown.storage_used_l, breakdown.pop_storage_used_l = 390, 360
+assert(has_span(tooltip.content("storage", {place = "breakdown"})[1], "360", "over_limit", true), "pops over their own room")
 expect("overflow", joined("overflow", {place = "breakdown"}), "oats 40\ncow milk 12")
 assert(joined("overflow", {place = "closed_empty"}) == "nothing lost")
 expect("staff", joined("staff", {place = "breakdown", building = 1}), "filled 7\nopen 2\nsteward 1 of 1\nfield hands 6 of 8")

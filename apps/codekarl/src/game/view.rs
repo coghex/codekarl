@@ -583,8 +583,12 @@ pub(crate) struct PlaceView {
     pub(crate) food_year: Vec<(u16, u8, u64)>,
     pub(crate) food_status_thresholds_pm: [u16; 9],
     pub(crate) food_summary: PlaceFoodSummaryView,
+    /// The pops' stock and every building's store together.
     pub(crate) storage_used_ml: u64,
     pub(crate) storage_capacity_ml: u64,
+    /// The pops' own part of the two totals above.
+    pub(crate) pop_storage_used_ml: u64,
+    pub(crate) pop_storage_capacity_ml: u64,
     pub(crate) prices: Vec<PriceView>,
     pub(crate) land: LandView,
     pub(crate) last_month: LastMonthView,
@@ -1961,12 +1965,9 @@ fn demographic_view(
     let diseases = disease_views(rules, place, index);
     let clothing_held = ck_economy::clothing::holding_with_accounts(rules, place, index).ok();
     let clothing_days = clothing_held
-        .zip(pop.workers.checked_add(pop.dependents))
-        .and_then(|(held, people)| {
-            (people > 0)
-                .then(|| u64::try_from((held / (u128::from(people) * 10)).min(365)).ok())
-                .flatten()
-        });
+        .zip(ck_economy::clothing::daily_need(&pop.cells))
+        .and_then(|(held, need)| held.checked_div(u128::from(need)))
+        .and_then(|days| u64::try_from(days.min(365)).ok());
     DemographyView {
         cells: pop.cells.clone(),
         weights: [cell_weight_millionths(rules, pop); 10],
@@ -2509,12 +2510,12 @@ fn place_view(
     let buildings_used = buildings.iter().fold(0_u64, |sum, building| {
         sum.saturating_add(building.store_used_ml)
     });
-    let capacity = buildings.iter().fold(
-        workers
-            .saturating_add(dependents)
-            .saturating_mul(POP_STORE_ML_PER_PERSON),
-        |sum, building| sum.saturating_add(building.store_capacity_ml),
-    );
+    let pops_capacity = workers
+        .saturating_add(dependents)
+        .saturating_mul(POP_STORE_ML_PER_PERSON);
+    let capacity = buildings.iter().fold(pops_capacity, |sum, building| {
+        sum.saturating_add(building.store_capacity_ml)
+    });
     let has_pop_orders = place
         .pops
         .iter()
@@ -2601,6 +2602,8 @@ fn place_view(
         food_summary,
         storage_used_ml: pops_used.saturating_add(buildings_used),
         storage_capacity_ml: capacity,
+        pop_storage_used_ml: pops_used,
+        pop_storage_capacity_ml: pops_capacity,
         prices,
         land: land_view,
         last_month,
@@ -3948,6 +3951,11 @@ pub(crate) mod tests {
             place.storage_capacity_ml,
             120 * 720_000 + 30 * 100_000 + 36_000_000
         );
+        // The pops' own share of it: neither the farm's and the storehouse's goods nor their room.
+        assert_eq!(
+            (place.pop_storage_used_ml, place.pop_storage_capacity_ml),
+            (volume("oats", 1_000) + volume("ale", 10), 120 * 720_000)
+        );
         assert_eq!(place.overflow_lost, 0);
         assert_eq!(place.footprint_m2, 6_200);
         assert_eq!(place.prepared_m2, 24_200);
@@ -5236,6 +5244,32 @@ pub(crate) mod tests {
                 "{millimetres} mm over and {gap_units} units over: {view:?}"
             );
         }
+    }
+
+    #[test]
+    fn demographic_view_counts_clothing_days_against_the_need_by_age() {
+        let rules = shipped_rules();
+        let mut place = fixture(&rules);
+        // The fixture stores no clothing goods, so the opened balance is the whole holding.
+        let mut days = |[infants, children, adults]: [u64; 3], held: u64| {
+            let pop = &mut place.pops[0];
+            pop.cells = ck_economy::population::Population::default();
+            pop.cells.women.infants = infants;
+            pop.cells.men.children = children;
+            pop.cells.women.adults = adults;
+            pop.workers = pop.cells.workers();
+            pop.dependents = pop.cells.dependents();
+            pop.clothing_state.balance_tenths = held;
+            let view = demographic_view(&rules, &place, 0, None);
+            assert_eq!(view.clothing_tenths, held);
+            view.clothing_days
+        };
+        // 10 infants, 30 children and 60 adults need 30 + 180 + 600 tenths a day.
+        let year = 810 * 365;
+        assert_eq!(days([10, 30, 60], year), Some(365));
+        assert_eq!(days([10, 30, 60], year - 1), Some(364));
+        assert_eq!(days([0, 0, 100], year), Some(295));
+        assert_eq!(days([0, 0, 0], year), None);
     }
 
     #[test]

@@ -431,6 +431,9 @@ fn two_herd_communal_receipt_splits_two_oats_across_both_farms() {
     let cattle = good(&r, "cattle");
     r.goods[oats].base_price = 10;
     r.goods[cattle].base_price = 20;
+    // The farms want iron tools from the budget that buys the cattle or the oats.
+    let iron = good(&r, "iron_tools");
+    r.goods[iron].base_price = 130;
     let mut p = place(&r, 3);
     small(&mut p, 10);
     settle_the_rest(&r, &mut p, &["oats"]);
@@ -448,7 +451,6 @@ fn two_herd_communal_receipt_splits_two_oats_across_both_farms() {
     let buyer_farm_0 = cattle_farm(&r, &mut p, 8, &[(CLERGY, 1)]);
     let buyer_farm_1 = cattle_farm(&r, &mut p, 8, &[(CLERGY, 1)]);
     let _seller_farm = cattle_farm(&r, &mut p, 4, &[(THIRD, 1)]);
-    let iron = good(&r, "iron_tools");
     for building in &mut p.buildings {
         building.stock[iron] = 1;
     }
@@ -507,6 +509,9 @@ fn two_herd_seller_receipt_finds_two_head_fill_through_bid_screening() {
     let cattle = good(&r, "cattle");
     r.goods[oats].base_price = 1;
     r.goods[cattle].base_price = 1;
+    // The farms want iron tools from the budget that buys the cattle or the oats.
+    let iron = good(&r, "iron_tools");
+    r.goods[iron].base_price = 130;
     let mut p = place(&r, 3);
     small(&mut p, 10);
     settle_the_rest(&r, &mut p, &["oats"]);
@@ -525,7 +530,6 @@ fn two_herd_seller_receipt_finds_two_head_fill_through_bid_screening() {
     let seller_farm_1 = cattle_farm(&r, &mut p, 9, &[(CLERGY, 1)]);
     // Buyer (THIRD): 1 farm with 4 heads (wants 3 cattle).
     let buyer_farm = cattle_farm(&r, &mut p, 4, &[(THIRD, 1)]);
-    let iron = good(&r, "iron_tools");
     for building in &mut p.buildings {
         building.stock[iron] = 1;
     }

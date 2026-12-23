@@ -311,7 +311,7 @@ fn labour_attendance_output_zero_wages_save_reload_death_switch_and_exclusions()
         &rules,
         &prices,
         &mut place.pops,
-        &mut place.buildings[0],
+        &mut place.buildings,
         &mut place.trade,
         def,
         0,

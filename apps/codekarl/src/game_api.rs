@@ -2357,6 +2357,14 @@ pub(crate) fn place_table(place: &PlaceView) -> ConfigValue {
             "storage_capacity_l",
             integer(place.storage_capacity_ml / 1000),
         ),
+        (
+            "pop_storage_used_l",
+            integer(place.pop_storage_used_ml / 1000),
+        ),
+        (
+            "pop_storage_capacity_l",
+            integer(place.pop_storage_capacity_ml / 1000),
+        ),
         ("overflow_lost", integer(place.overflow_lost)),
         (
             "land",
@@ -4045,6 +4053,8 @@ mod tests {
                 "makeshift_housing_occupants",
                 "max_buildable_m2",
                 "overflow_lost",
+                "pop_storage_capacity_l",
+                "pop_storage_used_l",
                 "pops",
                 "prepared_m2",
                 "prices",
@@ -4194,6 +4204,8 @@ mod tests {
             },
             storage_used_ml: 5_400_999,
             storage_capacity_ml: 86_400_000,
+            pop_storage_used_ml: 5_200_999,
+            pop_storage_capacity_ml: 64_800_000,
             prices: vec![
                 crate::game::view::PriceView {
                     category_path: Vec::new(),
@@ -4373,6 +4385,11 @@ mod tests {
         };
         assert_eq!(fields["storage_used_l"], ConfigValue::Integer(5_400));
         assert_eq!(fields["storage_capacity_l"], ConfigValue::Integer(86_400));
+        assert_eq!(fields["pop_storage_used_l"], ConfigValue::Integer(5_200));
+        assert_eq!(
+            fields["pop_storage_capacity_l"],
+            ConfigValue::Integer(64_800)
+        );
         assert_eq!(fields["footprint_m2"], ConfigValue::Integer(4_200));
         assert_eq!(fields["prepared_m2"], ConfigValue::Integer(24_200));
         assert_eq!(fields["max_buildable_m2"], ConfigValue::Integer(25_000));

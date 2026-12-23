@@ -537,9 +537,8 @@ mod tests {
         gameplay.attach_vm(Arc::clone(&vm));
         {
             let mut owner = vm.lock().unwrap_or_else(PoisonError::into_inner);
-            owner.wait_ready(BOUND).expect("the script loads");
-            owner.request_start().expect("request startup");
-            owner.await_started(BOUND).expect("startup completes");
+            crate::testing::start_vm(&mut owner, crate::testing::VM_WAIT)
+                .expect("startup completes");
         }
         (gameplay, vm, draws, dir)
     }

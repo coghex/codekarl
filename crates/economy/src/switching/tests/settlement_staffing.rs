@@ -178,7 +178,7 @@ fn replacing_multiple_levels_rebuilds_one_final_pool_and_renumbers() {
     replace_levels(
         &rules,
         &mut place.pops,
-        &mut place.buildings[0],
+        &mut place.buildings,
         def,
         0,
         &[0, 1],

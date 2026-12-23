@@ -1796,7 +1796,7 @@ mod tests {
 
     /// The next answer, within a bound.
     fn answer(link: &mut CodekarlUi) -> UiAnswer {
-        let give_up = Instant::now() + Duration::from_secs(10);
+        let give_up = Instant::now() + crate::testing::VM_WAIT;
         loop {
             if let Some(answer) = link.take_answer() {
                 return answer;

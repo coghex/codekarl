@@ -289,9 +289,9 @@ fn dressing_smelting_and_smithing_run_at_their_exact_daily_rates() {
         (
             "masons_yard",
             4,
-            vec![("quarry_stone", 144)],
+            vec![("quarry_stone", 432)],
             "cut_stone",
-            120,
+            360,
         ),
         (
             "bloomery",
@@ -564,7 +564,8 @@ fn noon_smithy_fixture() -> (Rules, PlaceState) {
     fixtures::set_price(&rules, &mut place, "oats", 15);
     fixtures::spare(&rules, &mut place, 1, "apples", 40);
     fixtures::spare(&rules, &mut place, 0, "oats", 10_000);
-    fixtures::want(&rules, &mut place, 1, "oats", 12);
+    // Four sacks of charcoal pay for sixteen loads of oats.
+    fixtures::want(&rules, &mut place, 1, "oats", 16);
     place.pops[1].stock[charcoal] = 4;
     place.buildings[0].stock[iron] = 990;
     place.buildings[0].stock[tools] = 1;
