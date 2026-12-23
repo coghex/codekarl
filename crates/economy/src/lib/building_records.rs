@@ -110,7 +110,7 @@ impl Canonical for WorkInHand {
 }
 
 /// Saved inputs, output fractions and herd state for recipe production.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct RecipeState {
     /// Cumulative input rounding by pooled method and physical good for the current month.
     pub monthly_inputs: BTreeMap<u32, BTreeMap<u32, daily_rounding::MonthlyRound>>,
@@ -146,6 +146,57 @@ pub struct RecipeState {
     pub fleece: BTreeMap<String, u64>,
     /// Culture saved from the opening or the last owner.
     pub culture: Option<String>,
+    /// Room a workshop holds for the main goods of the morning's plan, in whole units by good, until they are delivered
+    /// (CK-657). It lives within one day and is not saved.
+    pub(crate) held_room: BTreeMap<u32, u64>,
+}
+
+// Held room is no part of the saved state, so it shows only while a day holds some.
+impl std::fmt::Debug for RecipeState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            monthly_inputs,
+            monthly_outputs,
+            monthly_containers,
+            pantry_milli,
+            pantry_spoilage,
+            stock_spoilage,
+            communal_spoilage,
+            fee_spoilage,
+            account_spoilage,
+            pantry_fractions,
+            output_milli,
+            output_fractions,
+            spoiled_milli,
+            spoiled_fractions,
+            work_in_hand,
+            fleece,
+            culture,
+            held_room,
+        } = self;
+        let mut out = f.debug_struct("RecipeState");
+        out.field("monthly_inputs", monthly_inputs)
+            .field("monthly_outputs", monthly_outputs)
+            .field("monthly_containers", monthly_containers)
+            .field("pantry_milli", pantry_milli)
+            .field("pantry_spoilage", pantry_spoilage)
+            .field("stock_spoilage", stock_spoilage)
+            .field("communal_spoilage", communal_spoilage)
+            .field("fee_spoilage", fee_spoilage)
+            .field("account_spoilage", account_spoilage)
+            .field("pantry_fractions", pantry_fractions)
+            .field("output_milli", output_milli)
+            .field("output_fractions", output_fractions)
+            .field("spoiled_milli", spoiled_milli)
+            .field("spoiled_fractions", spoiled_fractions)
+            .field("work_in_hand", work_in_hand)
+            .field("fleece", fleece)
+            .field("culture", culture);
+        if !held_room.is_empty() {
+            out.field("held_room", held_room);
+        }
+        out.finish()
+    }
 }
 
 impl Canonical for RecipeState {
@@ -188,6 +239,7 @@ impl Canonical for RecipeState {
             work_in_hand: BTreeMap::decode(input)?,
             fleece: BTreeMap::decode(input)?,
             culture: Option::<String>::decode(input)?,
+            held_room: BTreeMap::new(),
         })
     }
 }
@@ -212,7 +264,8 @@ pub struct BuildingState {
     pub records_version: u64,
     /// A decision waiting for the next month's payday.
     pub planned_move: Option<PlannedMove>,
-    /// Owner shares retained by an unstaffed farm after its last working level pauses.
+    /// Owner shares retained by an unstaffed farm after its last working level pauses, and by a craft workshop from the last
+    /// morning that it had workers (CK-657). A workshop keeps the record while people work there, but then they own it.
     pub paused_owners: BTreeMap<u32, u64>,
     /// Saved inheriting pop slot.
     pub heir: Option<u32>,

@@ -444,12 +444,13 @@ fn add_building_inputs(
                     .ok_or_else(overflow)?
             } else {
                 let cap = crate::building_good_cap(rules, building, good)?;
+                let held = crate::workshop_store::held_ml(rules, building);
                 crate::room_by_cap_and_volume(
                     rules,
                     &building.stock,
                     good,
-                    cap,
-                    capacity,
+                    cap.saturating_sub(crate::workshop_store::held_units(building, good)),
+                    capacity.saturating_sub(held),
                     None,
                     units,
                 )?

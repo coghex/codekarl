@@ -148,7 +148,18 @@ impl RecipeDay<'_> {
             self.rules.goods.len(),
         );
         let work_per_batch = Q::from_unsigned(recipe.work_milli.into(), 1000);
-        let batches = &self.production.work[b][mi] / &work_per_batch;
+        let mut batches = &self.production.work[b][mi] / &work_per_batch;
+        // A workshop stops when its own store is full of its main good, as it does in the game (CK-657).
+        let main = crate::is_craft_workshop(&self.withdrawal.place.buildings[b].kind)
+            .then(|| crate::workshop_store::main_good(self.rules, recipe))
+            .flatten();
+        if let Some((good, milli)) = main {
+            let room = self
+                .receipts
+                .source_room(self.rules, self.withdrawal.place, b, good)?;
+            let left = Q::from(room) - &self.production.carry[b][mi][good];
+            batches = batches.min(left.max(Q::ZERO) / Q::from_unsigned(milli.into(), 1000));
+        }
         let Some(problem) = Problem::new(self.rules, &inputs, &free, &reserved)? else {
             return Ok(Assignment::zero(
                 self.rules.goods.len(),
@@ -159,15 +170,17 @@ impl RecipeDay<'_> {
         if assignment.batches.is_zero() {
             return Ok(assignment);
         }
-        if crate::is_craft_workshop(&self.withdrawal.place.buildings[b].kind) {
-            let selected = self.select_craft((b, mi), recipe, &inputs, &problem, assignment)?;
-            self.production.work[b][mi] -= &selected.batches * work_per_batch;
-            return Ok(selected);
-        }
         self.withdrawal
             .commit(self.pantries, b, mi, &inputs, &assignment)?;
         let output = outputs(self.rules, recipe, &inputs, &assignment)?;
-        for (g, accrued) in output.into_iter().enumerate().filter(|(_, q)| !q.is_zero()) {
+        // The main good goes in first, so no other output takes the room that its batches were counted for.
+        let mut made = output
+            .into_iter()
+            .enumerate()
+            .filter(|(_, q)| !q.is_zero())
+            .collect::<Vec<_>>();
+        made.sort_by_key(|(g, _)| main.is_none_or(|(good, _)| good != *g));
+        for (g, accrued) in made {
             let ledger = &mut *self.withdrawal.ledger;
             let units = accrue_output(&mut self.production.carry[b][mi][g], ledger, g, accrued)?;
             if units > 0 {
@@ -183,7 +196,7 @@ impl RecipeDay<'_> {
 }
 
 /// Emit a whole amount from the shared historical carry and count it once.
-pub(super) fn accrue_output(
+fn accrue_output(
     carry: &mut Q,
     ledger: &mut PlaceLedger,
     good: usize,
@@ -198,7 +211,7 @@ pub(super) fn accrue_output(
     Ok(units)
 }
 
-pub(super) fn outputs(
+fn outputs(
     rules: &Rules,
     recipe: &Recipe,
     inputs: &Inputs,

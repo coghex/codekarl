@@ -18,7 +18,7 @@ pub(super) struct Receipts {
     pub(super) caps: Rc<CapTable>,
 }
 
-// Trial equality describes the books. Filling a shared cap table changes no receipt.
+// Equality describes the books. Filling a shared cap table changes no receipt.
 impl PartialEq for Receipts {
     fn eq(&self, other: &Self) -> bool {
         self.today_own_make == other.today_own_make
@@ -182,8 +182,20 @@ impl Receipts {
         )
     }
 
+    /// Room in the source's own store, with today's receipts already booked.
+    pub(super) fn source_room(
+        &self,
+        rules: &Rules,
+        place: &PlaceState,
+        source: usize,
+        good: usize,
+    ) -> Result<u64, DataError> {
+        self.source_received(rules, place, source, good, u64::MAX)
+    }
+
     /// Room in the source and its eligible downstream receivers, measured on
     /// the same post-withdrawal snapshot with today's receipts already booked.
+    #[cfg(test)]
     pub(super) fn operational_room(
         &self,
         rules: &Rules,

@@ -1876,9 +1876,18 @@ fn body_view(rules: &Rules, pop: &PopState) -> BodyView {
                 .unwrap_or(0)
         }
     };
-    let strength = |i: usize| if i / 2 < 2 { 0 } else { body.strength_milli() };
     let strength_base_milli = [false, true]
         .map(|woman| ck_economy::body::genetic_strength_milli(rules, &pop.genetics, woman));
+    // The one strength saved is the man's: a woman's is her own baseline plus the pop's gap, which heavy work reads for both.
+    let gap_milli = ck_economy::body::strength_gap_units(rules, &pop.genetics, body)
+        .div_euclid(ck_economy::weight::STRENGTH_UNITS);
+    let women_milli =
+        ck_economy::genetics::clamp_attribute(2, strength_base_milli[1].saturating_add(gap_milli));
+    let strength = |i: usize| match (i / 2, i % 2) {
+        (0 | 1, _) => 0,
+        (_, 0) => body.strength_milli(),
+        _ => women_milli,
+    };
     let height_base_mm =
         [false, true].map(|woman| ck_economy::body::genetic_height_mm(rules, &pop.genetics, woman));
     let obese_pm = [Sex::Man, Sex::Woman]
@@ -1892,9 +1901,11 @@ fn body_view(rules: &Rules, pop: &PopState) -> BodyView {
         .max()
         .unwrap_or(0);
     let obese = obese_pm > 0;
+    // 100 thousandths of a centimetre are a millimetre, rounded as the inherited height is.
+    let tall_mm = ck_economy::genetics::round_div(i128::from(rules.body.tall_milli_cm), 100);
     let tall_and_strong = [0, 1].into_iter().any(|sex| {
         let cell = 4 + sex;
-        height(cell) >= height_base_mm[sex] + rules.body.tall_milli_cm / 10
+        i128::from(height(cell)) >= i128::from(height_base_mm[sex]) + tall_mm
             && strength(cell) >= strength_base_milli[sex] + rules.body.strong_milli
     });
     let offset = pop
@@ -5157,6 +5168,74 @@ pub(crate) mod tests {
         let pop = &mut place.pops[0];
         pop.cell_weights.grams = (baseline * 137 + 99) / 100;
         assert_eq!(body_view(&rules, &place.pops[0]).obese_pm, 1370);
+    }
+
+    /// A pop of one man and one woman of 170 and 158 cm and strengths 10 and 8 by inheritance, with the man `gap_units` from his.
+    fn health_body_pop(
+        rules: &Rules,
+        childhood: ck_economy::body::ChildhoodRecord,
+        gap_units: i64,
+    ) -> PopState {
+        let mut pop = fixture(rules).pops.remove(0);
+        pop.cells.men.adults = 1;
+        pop.cells.women.adults = 1;
+        pop.genetics.mean[..3].copy_from_slice(&[170_000, 70_000, 10_000]);
+        pop.cell_weights =
+            ck_economy::weight::CellWeights::at_genetics(rules, &pop.genetics).unwrap();
+        pop.cell_weights.childhood = childhood;
+        pop.cell_weights.strength_units += gap_units;
+        pop
+    }
+
+    /// B12: a pop saves only the man's strength, so the women's is their own baseline plus his gap.
+    #[test]
+    fn health_body_shows_the_women_the_pops_gap_from_their_own_baseline() {
+        use ck_economy::{body::ChildhoodRecord, weight::STRENGTH_UNITS};
+        let rules = shipped_rules();
+        let shown = |gap_milli: i64| {
+            let pop = health_body_pop(
+                &rules,
+                ChildhoodRecord::default(),
+                gap_milli * STRENGTH_UNITS,
+            );
+            let view = body_view(&rules, &pop);
+            assert_eq!(view.strength_base_milli, [10_000, 8_000]);
+            view.strength_milli
+        };
+        let cells = |man: i64, woman: i64| [0, 0, 0, 0, man, woman, man, woman, man, woman];
+        assert_eq!(shown(0), cells(10_000, 8_000), "at the baseline");
+        assert_eq!(shown(1_500), cells(11_500, 9_500), "raised");
+        assert_eq!(shown(-3_000), cells(7_000, 5_000), "lowered");
+        assert_eq!(shown(-8_000), cells(2_000, 1_000), "held to the scale");
+    }
+
+    /// B13: tall is 1 cm (10 mm) over the inherited height, and strong is a point over the sex's own baseline.
+    #[test]
+    fn health_body_is_tall_and_strong_from_both_thresholds() {
+        use ck_economy::{body::ChildhoodRecord, weight::STRENGTH_UNITS};
+        let rules = shipped_rules();
+        let strong = rules.body.strong_milli * STRENGTH_UNITS;
+        // Food and protein parts whose height offsets are 1,000 and 900 thousandths of a centimetre.
+        let (tall, short) = (
+            ChildhoodRecord::seeded(900, 170),
+            ChildhoodRecord::seeded(930, 120),
+        );
+        for (childhood, gap_units, millimetres, expected) in [
+            (tall, strong, 10, true),
+            (short, strong, 9, false),
+            (tall, strong - 1, 10, false),
+        ] {
+            let view = body_view(&rules, &health_body_pop(&rules, childhood, gap_units));
+            assert_eq!(view.height_base_mm, [1_700, 1_580]);
+            assert_eq!(
+                [view.height_mm[4], view.height_mm[5]],
+                [1_700 + millimetres, 1_580 + millimetres]
+            );
+            assert_eq!(
+                view.tall_and_strong, expected,
+                "{millimetres} mm over and {gap_units} units over: {view:?}"
+            );
+        }
     }
 
     #[test]

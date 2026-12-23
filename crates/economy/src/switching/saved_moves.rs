@@ -372,7 +372,8 @@ pub(crate) fn run_place_switches_with_estates(
                 Some(order),
             )?;
             if place.buildings[building_index].units < units {
-                place.buildings[building_index].earnings = WorkshopEarnings::default();
+                let building = &mut place.buildings[building_index];
+                building.earnings = WorkshopEarnings::begin(rules, building)?;
             }
             if let (Some(reach), Some(holders)) = (&land.ore_reach, ore_holders.as_deref_mut())
                 && !holders.refresh_place(reach.place, place)

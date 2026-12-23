@@ -418,7 +418,7 @@ pub fn run_opening(
         place.last_market_orders = None;
         // The opening's market comes before the game: no workshop starts with earnings (CK-655).
         for building in &mut place.buildings {
-            building.earnings = crate::workshop_earnings::WorkshopEarnings::default();
+            building.earnings = crate::workshop_earnings::WorkshopEarnings::begin(rules, building)?;
         }
     }
     Ok(report)

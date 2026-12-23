@@ -100,6 +100,12 @@ impl MonthlyRound {
         )))
     }
 
+    /// The part of a milliunit left over, which an amount rounded down has not posted yet.
+    pub(crate) fn unposted(&self) -> Option<crate::switching::Fraction> {
+        self.as_fraction()?
+            .sub(&crate::switching::Fraction::integer(u128::from(self.whole)))
+    }
+
     /// The exact milliunits already debited beyond this month's exact use.
     pub(crate) fn prepaid(&self) -> Option<crate::switching::Fraction> {
         let exact = self.as_fraction()?;

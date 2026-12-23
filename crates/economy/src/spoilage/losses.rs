@@ -269,19 +269,22 @@ pub(crate) fn spoil_place(
         if job.stock.len() != rules.goods.len() || !ages.valid_for(&job.stock) {
             return Err(fail());
         }
-        for (index, good) in rules.goods.iter().enumerate() {
-            let key = u32::try_from(index).map_err(|_| fail())?;
-            let (loss, age) =
-                daily_loss(job.stock[index], ages.get(key), good.spoil_ppm).ok_or_else(fail)?;
-            job.stock[index] -= loss;
-            ages.set(key, age);
-            if loss != 0 {
-                result.travelling.push(SpoilageEntry {
-                    holding: SpoilageHolding::Job(job.number),
-                    good: key,
-                    amount: loss,
-                    fraction: None,
-                });
+        // Materials being worked into a vehicle do not spoil: a started build must keep all it needs.
+        if job.hands.is_none() {
+            for (index, good) in rules.goods.iter().enumerate() {
+                let key = u32::try_from(index).map_err(|_| fail())?;
+                let (loss, age) =
+                    daily_loss(job.stock[index], ages.get(key), good.spoil_ppm).ok_or_else(fail)?;
+                job.stock[index] -= loss;
+                ages.set(key, age);
+                if loss != 0 {
+                    result.travelling.push(SpoilageEntry {
+                        holding: SpoilageHolding::Job(job.number),
+                        good: key,
+                        amount: loss,
+                        fraction: None,
+                    });
+                }
             }
         }
         if !ages.is_empty() {

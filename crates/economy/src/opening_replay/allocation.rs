@@ -88,13 +88,6 @@ impl Assignment {
     }
 }
 
-/// A maximal interval on which the canonical allocation is affine.
-pub(super) struct Segment {
-    pub(super) start: Assignment,
-    pub(super) end: Assignment,
-    slope: Vec<Q>,
-}
-
 /// The constraints and ordered objectives are fixed; only the work bound varies.
 pub(super) struct Problem {
     goods: usize,
@@ -162,45 +155,6 @@ impl Problem {
             result.physical[member.requirement][member.good] = values[i + 1].clone();
         }
         result
-    }
-
-    /// Solve at each breakpoint approached from the right. A basis remains
-    /// optimal as long as its affine basic values remain nonnegative, since
-    /// reduced objective coefficients are independent of the work bound.
-    pub(super) fn segments(&self, upper: &Q) -> Result<Vec<Segment>, DataError> {
-        let mut segments: Vec<Segment> = Vec::new();
-        let mut start = Q::ZERO;
-        while start < *upper {
-            let tableau = self.solve(&start)?;
-            let values = tableau.values(tableau.rhs);
-            let slope = tableau.values(tableau.rhs + 1);
-            let length = tableau.feasible_span(upper - &start);
-            if length <= Q::ZERO || values[0] != start || slope[0] != Q::ONE {
-                return Err(error("invalid affine recipe allocation interval"));
-            }
-            let end = &start + &length;
-            let end_values = values
-                .iter()
-                .zip(&slope)
-                .map(|(value, change)| value + change * &length)
-                .collect::<Vec<_>>();
-            let end_assignment = self.assignment(&end_values);
-            if let Some(last) = segments.last_mut()
-                && last.slope == slope
-            {
-                // A slack basis can change without changing any physical slope.
-                // Adjacent identical slopes form one maximal affine segment.
-                last.end = end_assignment;
-            } else {
-                segments.push(Segment {
-                    start: self.assignment(&values),
-                    end: end_assignment,
-                    slope,
-                });
-            }
-            start = end;
-        }
-        Ok(segments)
     }
 }
 
@@ -343,18 +297,6 @@ impl Tableau {
             }
         }
         values
-    }
-
-    fn feasible_span(&self, bound: Q) -> Q {
-        self.rows[..self.basis.len()]
-            .iter()
-            .fold(bound, |length, row| {
-                if row[self.rhs + 1].is_negative() {
-                    length.min(&row[self.rhs] / -&row[self.rhs + 1])
-                } else {
-                    length
-                }
-            })
     }
 
     fn pivot(&mut self, row: usize, column: usize) {

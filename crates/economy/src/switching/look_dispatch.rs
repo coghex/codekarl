@@ -297,10 +297,13 @@ pub(crate) fn plan_place_switches(
             continue;
         }
         let free = free_capacity(def, building)?;
+        let crowded = crate::workshop_store::crowded(rules, building)?;
         let can_open = def
             .methods
             .iter()
-            .any(|method| method.size_units > 0 && u64::from(method.size_units) <= free);
+            .any(|method| method.size_units > 0 && u64::from(method.size_units) <= free)
+            // A workshop whose store is filling up opens no new level (CK-657).
+            && !crowded;
         // A building with nothing to change can still be downsized (CK-541 §3.3: a full single-method workshop has only `E`).
         let can_look = can_open || (def.methods.len() >= 2 && !building.level_records.is_empty());
         let downsizable = building.units > 0;
@@ -386,6 +389,9 @@ pub(crate) fn plan_place_switches(
                 grounds: vec![entry.ground.clone()],
             };
             let selected = entry.plan.as_ref().unwrap_or(&fallback);
+            if crowded && selected.grounds.len() > selected.sources.len() {
+                continue;
+            }
             let sources = selected
                 .sources
                 .iter()

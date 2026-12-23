@@ -192,7 +192,7 @@ pub fn good_cap(
     if matches!(building.kind.as_str(), "barn" | "granary")
         || !matches!(
             building.kind.as_str(),
-            "farm" | "wright" | "monastery" | "nunnery" | "demesne"
+            "farm" | "monastery" | "nunnery" | "demesne"
         )
     {
         return crate::building_good_cap(rules, building, good_index);
@@ -202,7 +202,7 @@ pub fn good_cap(
         .iter()
         .find(|item| item.id == building.kind)
         .ok_or_else(fail)?;
-    let days = if matches!(building.kind.as_str(), "farm" | "wright") {
+    let days = if building.kind == "farm" {
         60_u128
     } else {
         730

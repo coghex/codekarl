@@ -1266,7 +1266,7 @@ impl<'a> GroupMarket<'a> {
     }
 
     /// Computes a building's store room for `good` given its stock of `good` and remaining free
-    /// volume (after outgoing goods have left).
+    /// volume (after outgoing goods have left). Room held for the building's own work is not free.
     fn building_store_room_from(
         &self,
         building: &crate::BuildingState,
@@ -1279,7 +1279,9 @@ impl<'a> GroupMarket<'a> {
             return Ok(u128::from(cap.saturating_sub(stock_of_good)));
         }
         let cap = building_good_cap(self.rules, building, good)?;
-        let by_limit = u128::from(cap.saturating_sub(stock_of_good));
+        let held = crate::workshop_store::held_units(building, good);
+        let by_limit = u128::from(cap.saturating_sub(stock_of_good).saturating_sub(held));
+        let free_ml = free_ml.saturating_sub(crate::workshop_store::held_ml(self.rules, building));
         if self.rules.goods[good].stacked_outside {
             return Ok(by_limit);
         }

@@ -31,6 +31,8 @@ struct StagedHead {
     cleared_heirs: Vec<usize>,
     /// Opening owners cleared by the removal, restored if it is undone.
     cleared_openers: Vec<usize>,
+    /// Workshop records of last owners that lost this pop, restored if the removal is undone.
+    cleared_records: Vec<(usize, BTreeMap<u32, u64>)>,
     /// Wage claims and worked days cleared by an extinction death, restored if the death is undone.
     lapsed_work: place_deaths::LapsedWork,
     /// A hold created for this death, removed again if the staged death is undone.
@@ -560,6 +562,7 @@ impl EconomyState {
         let empty = pop.workers == 0 && pop.dependents == 0;
         let mut cleared_heirs = Vec::new();
         let mut cleared_openers = Vec::new();
+        let mut cleared_records = Vec::new();
         let mut lapsed_work = place_deaths::LapsedWork::default();
         if empty {
             for (index, building) in place_state.buildings.iter_mut().enumerate() {
@@ -574,6 +577,9 @@ impl EconomyState {
                 {
                     building.opening_owner = None;
                     cleared_openers.push(index);
+                }
+                if let Some(record) = crate::forget_recorded_owner(building, slot) {
+                    cleared_records.push((index, record));
                 }
             }
             if death {
@@ -603,6 +609,7 @@ impl EconomyState {
                 release,
                 cleared_heirs,
                 cleared_openers,
+                cleared_records,
                 lapsed_work,
                 estate: estate_id,
                 maintenance,
@@ -658,6 +665,11 @@ impl EconomyState {
         for index in &staged.cleared_openers {
             if let Some(building) = place.buildings.get_mut(*index) {
                 building.opening_owner = u32::try_from(staged.slot).ok();
+            }
+        }
+        for (index, record) in &staged.cleared_records {
+            if let Some(building) = place.buildings.get_mut(*index) {
+                building.paused_owners.clone_from(record);
             }
         }
         staged.lapsed_work.restore(place, staged.slot);

@@ -61,6 +61,7 @@ pub(crate) use input_allocation::mixed_inputs;
 pub(crate) use input_allocation::split_fraction;
 use input_allocation::zero;
 
+pub(crate) use monthly_projection::MonthlyRecipeProjection;
 pub(crate) use monthly_projection::clear_primed_milk;
 #[cfg(test)]
 pub(crate) use monthly_projection::monthly_butcher_values;
@@ -68,11 +69,14 @@ pub(crate) use monthly_projection::monthly_butcher_values;
 pub(crate) use monthly_projection::monthly_goods_values;
 #[cfg(test)]
 pub(crate) use monthly_projection::monthly_milk_values;
+pub(crate) use monthly_projection::monthly_projection_with_tools;
+#[cfg(test)]
 pub(crate) use monthly_projection::monthly_recipe_projection;
 pub(crate) use monthly_projection::monthly_recipe_values;
 #[cfg(test)]
 pub(crate) use monthly_projection::monthly_shearing_values;
 pub(crate) use monthly_projection::prime_forecast_milk;
+pub(crate) use monthly_projection::workshop_staffing;
 
 #[cfg(test)]
 pub(crate) use pooled_settlement::settle_all_exact;

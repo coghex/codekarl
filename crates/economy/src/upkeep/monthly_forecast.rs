@@ -44,6 +44,11 @@ pub(crate) fn protect_forecast_reserves(
         let remaining = physical.checked_sub(survival[index]).ok_or_else(fail)?;
         let held = lot.map_or(0, |lot| lot.earmarked_units.min(remaining));
         let excluded = survival[index].checked_add(held).ok_or_else(fail)?;
+        if excluded > 0 && crate::is_craft_workshop(&building.kind) {
+            // It stays in the store, so it still takes room there (CK-657).
+            let room = building.recipe_state.held_room.entry(key).or_default();
+            *room = room.checked_add(excluded).ok_or_else(fail)?;
+        }
         building.stock[index] = building.stock[index]
             .checked_sub(excluded)
             .ok_or_else(fail)?;
@@ -72,7 +77,21 @@ pub(crate) fn protect_forecast_reserves(
 /// One month's projected output factors and physically opened input costs.
 pub(crate) struct ForecastMonthUpkeep {
     pub(crate) factors: Vec<ExactRatio>,
+    /// The part of each factor that the level's tools make.
+    pub(crate) tools: Vec<ExactRatio>,
     pub(crate) costs: Vec<ExactRatio>,
+}
+
+impl ForecastMonthUpkeep {
+    /// Leave the tools out of the factors, when the work has been slowed to them already (CK-657).
+    pub(crate) fn without_tools(&mut self) {
+        for (factor, tool) in self.factors.iter_mut().zip(&self.tools) {
+            // A level without any tool factor does no work, so its factor reduces nothing.
+            if *tool != ExactRatio::ZERO {
+                *factor = &*factor / tool;
+            }
+        }
+    }
 }
 
 // Forecasts cannot consume the goods and pantry fractions reserved for repair.
@@ -296,5 +315,13 @@ fn apply_month_upkeep(
         .zip(&tool_alloc.levels)
         .map(|((cordage, container), tool)| cordage.min(container) * &tool.factor * &condition)
         .collect();
-    Ok(ForecastMonthUpkeep { factors, costs })
+    Ok(ForecastMonthUpkeep {
+        factors,
+        tools: tool_alloc
+            .levels
+            .into_iter()
+            .map(|tool| tool.factor)
+            .collect(),
+        costs,
+    })
 }

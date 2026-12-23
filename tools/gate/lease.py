@@ -224,21 +224,41 @@ def _inherit(pass_fds: Sequence[int], inherit: bool) -> tuple[int, ...]:
     return tuple(dict.fromkeys([*pass_fds, *(descriptors() if inherit else ())]))
 
 
+def processes() -> list[tuple[int, int, str]]:
+    """(pid, process group, state) of every process, from `ps`.
+
+    RuntimeError unless every row can be read and this process is among them: anything less does not
+    show that some other process is absent."""
+    listing = subprocess.run(
+        ["ps", "-axo", "pid=,pgid=,stat="], capture_output=True, text=True, check=False
+    )
+    rows: list[tuple[int, int, str]] = []
+    for line in listing.stdout.splitlines():
+        match line.split():
+            case []:
+                pass
+            case [pid, group, state] if pid.isdecimal() and group.isdecimal():
+                rows.append((int(pid), int(group), state))
+            case _:
+                raise RuntimeError(f"cannot read this row of ps: {line!r}")
+    if listing.returncode or os.getpid() not in [pid for pid, _, _ in rows]:
+        raise RuntimeError(f"ps gave no complete list of processes (status {listing.returncode})")
+    return rows
+
+
 def group_alive(group: int) -> bool:
-    """True while any non-zombie process is in the group (a zombie-only group answers EPERM)."""
+    """True while any non-zombie process is in the group (a zombie-only group answers EPERM), and
+    when `ps` cannot say: no answer does not prove that the group ended."""
     try:
         os.killpg(group, 0)
     except ProcessLookupError:
         return False
     except PermissionError:
-        rows = subprocess.run(
-            ["ps", "-axo", "pgid=,stat="], capture_output=True, text=True, check=False
-        ).stdout.splitlines()
-        return any(
-            fields[0] == str(group) and not fields[1].startswith("Z")
-            for fields in (row.split() for row in rows)
-            if len(fields) == 2  # noqa: PLR2004  # a ps row has two fields: pgid, state
-        )
+        try:
+            rows = processes()
+        except (OSError, RuntimeError):
+            return True
+        return any(member == group and not state.startswith("Z") for _, member, state in rows)
     return True
 
 
@@ -264,6 +284,8 @@ class Interrupted(Exception):  # internal marker: a cause was recorded while a c
 # later signal can change which cause decides.
 _causes: list[str] = []
 _depth = 0  # spawn helper calls in flight (main thread)
+_scope: int | None = None  # how many causes existed when the open `recording` block began
+_unended: set[int] = set()  # children started here whose end was never confirmed
 Handler = Callable[[int, FrameType | None], object] | int | signal.Handlers | None
 _previous: dict[int, Handler] = {}
 
@@ -327,6 +349,33 @@ def _raise(cause: str) -> None:
     if cause == "terminated":
         raise SystemExit(128 + signal.SIGTERM)
     raise KeyboardInterrupt
+
+
+@contextlib.contextmanager
+def recording() -> Iterator[None]:
+    """Only record SIGINT and SIGTERM in this block, as `run` does, and raise the first at its end.
+
+    For work around a `run` that a signal must not cut short, such as making and removing a folder.
+    A `run` inside the block acts on a cause recorded since the block began: it starts nothing."""
+    global _scope  # noqa: PLW0603  # read by every `run` inside the block
+    outer = _scope
+    mark = len(_causes) if outer is None else outer
+    _scope = mark
+    _install()
+    try:
+        yield
+    finally:
+        _scope = outer
+        cause = _first_cause(mark)
+        _leave()
+        cause = cause or _first_cause(mark)
+        if cause is not None:
+            _raise(cause)  # deliberately replaces whatever else is in flight
+
+
+def unended() -> frozenset[int]:
+    """The children of `run` in this process whose group is not known to have ended."""
+    return frozenset(_unended)
 
 
 def _signal_group(process: subprocess.Popen[AnyStr], signum: int, group: bool) -> None:
@@ -449,7 +498,7 @@ def _execute(  # noqa: PLR0913  # the whole contract of one spawn
     owns_group: bool,
 ) -> subprocess.CompletedProcess[AnyStr]:
     """Start the child with `spawn` and run it to completion under the cleanup contract of `run`."""
-    mark = len(_causes)
+    mark = len(_causes) if _scope is None else _scope
     _install()
     process: subprocess.Popen[AnyStr] | None = None
     result: tuple[AnyStr | None, AnyStr | None] = (None, None)
@@ -458,12 +507,14 @@ def _execute(  # noqa: PLR0913  # the whole contract of one spawn
         if len(_causes) == mark:  # a cause recorded before the spawn starts nothing
             try:
                 process = spawn()
+                _unended.add(process.pid)
                 result = _wait(process, input, timeout, mark)
             except BaseException as error:  # re-raised below, after the cleanup
                 failure = error
         if process is not None:
             try:
                 end_group(process, group=owns_group)
+                _unended.discard(process.pid)
             except RuntimeError as survivor:
                 survivor.__cause__ = failure
                 failure = survivor

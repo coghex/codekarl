@@ -4,7 +4,6 @@ mod allocation;
 mod calendar;
 mod caps;
 mod consumption;
-mod craft;
 mod herd;
 mod losses;
 mod pantry;

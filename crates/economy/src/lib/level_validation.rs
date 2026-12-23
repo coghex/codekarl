@@ -164,7 +164,8 @@ pub fn validate_level_records(
                     .try_fold(0_u64, |sum, share| sum.checked_add(*share));
                 if !is_farm_like(&building.kind)
                     || building.abandoned
-                    || building.employment.iter().any(|entry| entry.workers > 0)
+                    || (!is_craft_workshop(&building.kind)
+                        && building.employment.iter().any(|entry| entry.workers > 0))
                     || shares != Some(1000)
                     || building.paused_owners.iter().any(|(slot, share)| {
                         *share == 0

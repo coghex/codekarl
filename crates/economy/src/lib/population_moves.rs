@@ -334,6 +334,7 @@ pub(super) fn transfer_pop(
             {
                 building.opening_owner = None;
             }
+            crate::forget_recorded_owner(building, source_pop_index);
         }
     }
 

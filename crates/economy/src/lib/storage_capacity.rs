@@ -2,7 +2,7 @@
 
 use super::{
     BuildingState, DataError, RecipeInput, Rules, StorehouseAccounts, building_condition,
-    building_job_pools, is_farm_like, largest_remainder, missing_data, supply,
+    building_job_pools, is_farm_like, largest_remainder, missing_data, supply, workshop_store,
 };
 
 // Split a receipt by weight, repeatedly redistributing shares that do not fit.
@@ -106,7 +106,7 @@ pub(super) fn standing_places(rules: &Rules, building: &BuildingState) -> Result
         .ok_or_else(|| missing_data("storage.capacity".into(), "standing places overflow"))
 }
 
-/// Volume capacity of a farm, religious house or demesne store, in millilitres, from all standing levels.
+/// Volume capacity of a farm, workshop, religious house or demesne store, in millilitres, from all standing levels.
 ///
 /// # Errors
 /// Returns an error for an invalid building definition or overflowing capacity.
@@ -121,6 +121,8 @@ pub fn store_capacity_ml(rules: &Rules, building: &BuildingState) -> Result<u128
     };
     standing_places(rules, building)?
         .checked_mul(per_place)
+        .zip(Some(workshop_store::made_room_ml(rules, building)?))
+        .and_then(|(places, made)| places.checked_add(made))
         .ok_or_else(|| missing_data("storage.capacity".to_owned(), "building capacity overflow"))
 }
 
@@ -309,7 +311,9 @@ pub(super) fn building_good_cap_with_caps(
         / (450 * 1000);
     let mut cap = u64::try_from(cap)
         .map_err(|_| missing_data("storage.cap".to_owned(), "building good cap exceeds u64"))?;
-    cap = cap.max(target_cap);
+    cap = cap
+        .max(target_cap)
+        .max(workshop_store::made_room(rules, building, good_index)?);
     Ok(cap)
 }
 

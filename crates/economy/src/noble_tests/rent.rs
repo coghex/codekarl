@@ -111,6 +111,44 @@ fn rent_moves_the_paid_goods_spoilage_age() {
 }
 
 #[test]
+fn comfort_set_aside_stays_within_the_holding_when_rent_takes_the_fuel() {
+    let rules = rent_rules();
+    let wood = good(&rules, "hardwood");
+    let labourers = Tenant::new("labourer", "a", 2)
+        .with_stock(&[("hardwood", 90)])
+        .job(0, 0, 2);
+    // Two people owe 3 value units and the 90 loads are worth 0.9, so the rent takes the whole store.
+    let mut place = place_of(
+        &rules,
+        &[("demesne", 1)],
+        vec![labourers],
+        &[("oats", 1300), ("hardwood", 10)],
+    );
+    place.dh_months = vec![60_000; 12];
+    place.pops[0].consumption.hearth_milli = 700;
+    fuel::assign_comfort_with_locks(&rules, &mut place, &contracts::PlaceEstateLocks::default())
+        .unwrap();
+    assert!(place.pops[0].consumption.comfort_milli > 700);
+    let mut state = EconomyState {
+        places: vec![place],
+        ..EconomyState::default()
+    };
+    validate_fuel_state(&rules, &state).unwrap();
+
+    let ledger = pay_rent(&rules, &mut state.places[0], 0, 30);
+
+    let place = &state.places[0];
+    assert_eq!(paid_and_short(&place.pops[0]), (900, 2_100));
+    assert_eq!(place.pops[0].stock[wood], 0);
+    assert_eq!(place.buildings[0].stock[wood], 90);
+    assert_eq!((ledger.lost[wood], ledger.stock_after[wood]), (0, 90));
+    validate_fuel_state(&rules, &state).unwrap();
+    let pop = &place.pops[0];
+    let holding = fuel::fuel_holding(&rules, &pop.stock, pop.consumption.hearth_milli).unwrap();
+    assert!(u128::from(pop.consumption.comfort_milli) <= holding);
+}
+
+#[test]
 fn peasants_in_a_farm_and_nobles_in_their_own_demesne_pay_nothing() {
     let mut rules = rent_rules();
     rules.housing_milli_per_unit.insert("farm".to_owned(), 3200);

@@ -244,6 +244,7 @@ fn ck519_shared_morning_ranks_slaughter_milk_and_stock_work() {
         herd_preview: no_surplus.preview,
         slaughtered: no_surplus.slaughtered,
         has_herd: true,
+        workshop: None,
     };
     let rates = recipe_credit_rates(&rules, definition).unwrap();
     let morning_ledger = morning

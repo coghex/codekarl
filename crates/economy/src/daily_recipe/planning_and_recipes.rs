@@ -11,10 +11,6 @@ use super::{
 ///
 /// # Errors
 /// Returns an error for invalid state or a method mixing herd and stock recipes.
-#[expect(
-    clippy::too_many_lines,
-    reason = "The full operation is kept together to preserve its ordered accounting."
-)]
 pub fn plan_morning(
     rules: &Rules,
     definition: &crate::BuildingType,
@@ -23,6 +19,32 @@ pub fn plan_morning(
     month: u8,
     estate: &[crate::daily_production::HoldSplit],
     work_days: &[Fraction],
+) -> Result<MorningPlan, DataError> {
+    let planned = std::collections::BTreeMap::new();
+    plan_after(
+        rules, definition, building, prices, month, estate, work_days, &planned,
+    )
+}
+
+/// Plan as [`plan_morning`] does, for a craft workshop whose store must also take the main goods already `planned` today,
+/// in thousandths by good (CK-657).
+///
+/// # Errors
+/// Returns an error for invalid state or a method mixing herd and stock recipes.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "The full operation is kept together to preserve its ordered accounting."
+)]
+pub(crate) fn plan_after(
+    rules: &Rules,
+    definition: &crate::BuildingType,
+    building: &crate::BuildingState,
+    prices: &[u64],
+    month: u8,
+    estate: &[crate::daily_production::HoldSplit],
+    work_days: &[Fraction],
+    planned: &std::collections::BTreeMap<u32, u64>,
 ) -> Result<MorningPlan, DataError> {
     let fail = || missing_data("production.recipe".into(), "invalid morning recipe plan");
     if !(1..=12).contains(&month)
@@ -69,6 +91,7 @@ pub fn plan_morning(
         .clone_from(&building.recipe_state.monthly_inputs);
     let mut totals = vec![0_u64; rules.goods.len()];
     let mut remaining_work = work_days.to_vec();
+    let mut planned_milli = planned.clone();
     let mut recipes = Vec::new();
     let zero = Fraction::integer(0);
     for (method_index, method) in definition.methods.iter().enumerate() {
@@ -94,13 +117,19 @@ pub fn plan_morning(
             }) {
                 continue;
             }
+            let mut work_limit = remaining_work[method_index].clone();
+            if let Some(room) =
+                crate::workshop_store::work_for_room(rules, building, item, &planned_milli)?
+            {
+                work_limit = work_limit.min(&room);
+            }
             let (inputs, selected) = plan_recipe_prepaid(
                 rules,
                 prices,
                 method,
                 item,
                 &available,
-                &remaining_work[method_index],
+                &work_limit,
                 &rounding,
                 u32::try_from(method_index).map_err(|_| fail())?,
             )?;
@@ -120,6 +149,14 @@ pub fn plan_morning(
                 .mul(&Fraction::ratio(u128::from(item.work_milli), 1000));
             remaining_work[method_index] =
                 remaining_work[method_index].sub(&work).ok_or_else(fail)?;
+            if crate::is_craft_workshop(&building.kind) {
+                crate::workshop_store::add_planned(
+                    rules,
+                    item,
+                    &selected.batches,
+                    &mut planned_milli,
+                )?;
+            }
             recipes.push(MorningRecipe {
                 method: method_index,
                 recipe: recipe_index,
@@ -133,6 +170,7 @@ pub fn plan_morning(
         reservation,
         recipes,
         remaining_work,
+        planned_milli,
     })
 }
 

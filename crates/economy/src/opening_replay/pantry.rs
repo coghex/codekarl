@@ -158,7 +158,7 @@ impl Pantries {
     }
 }
 
-pub(super) fn donors(place: &PlaceState, building: usize) -> impl Iterator<Item = usize> + '_ {
+fn donors(place: &PlaceState, building: usize) -> impl Iterator<Item = usize> + '_ {
     std::iter::once(building).chain(place.buildings.iter().enumerate().filter_map(
         move |(index, state)| {
             (index != building

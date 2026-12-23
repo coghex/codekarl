@@ -39,6 +39,7 @@ fn record(quarters: [i64; 4], filled: u8, running: i64, full: bool) -> WorkshopE
         quarters,
         filled,
         full,
+        store: 0,
     }
 }
 
@@ -107,7 +108,7 @@ fn a_workshop_shrinks_only_after_four_counted_quarters_that_lost() {
     let index = wright(&rules, &mut place, 2);
     let mut step = |before: WorkshopEarnings, date: Date| {
         place.buildings[index].earnings = before;
-        close_quarters(&mut place, date);
+        close_quarters(&rules, &mut place, date).unwrap();
         place.buildings[index].earnings
     };
     let january = on(769, 1, 1);
@@ -128,8 +129,11 @@ fn a_workshop_shrinks_only_after_four_counted_quarters_that_lost() {
     assert_eq!(step(other, on(769, 1, 2)), other);
 
     // A real 1 April: the downsize empties the record before that day's upkeep, which the step then throws away.
+    // The beams in its store are counted anew, not as a gain (CK-657).
+    let beams = good(&rules, "hewn_timber_hard");
     let losing = record([-1, 0, 0, 0], 4, 50, true);
     place.buildings[index].earnings = losing;
+    place.buildings[index].stock[beams] = 100;
     let mut state = world(&rules, place);
     look_through_the_quarter(&rules, &mut state);
     let plan = state.places[0].buildings[index].planned_move.as_ref();
@@ -138,7 +142,12 @@ fn a_workshop_shrinks_only_after_four_counted_quarters_that_lost() {
     daily(&rules, &mut april, on(770, 4, 1)).unwrap();
     let wright = &april.places[0].buildings[index];
     assert_eq!((wright.units, wright.level_records.len()), (5, 1));
-    assert_eq!(wright.earnings, record([0; 4], 0, 0, true));
+    assert!(wright.stock[beams] > 0);
+    let begun = WorkshopEarnings {
+        store: wright.stock[beams],
+        ..record([0; 4], 0, 0, true)
+    };
+    assert_eq!(wright.earnings, begun);
 
     // A plan dropped because the records changed leaves the record alone, but for the day's upkeep.
     let mut dropped = state;
@@ -520,15 +529,15 @@ fn paydays_and_overflow() {
             building.earnings.running,
         )
     };
-    // An owner's 20 faggots: four fit at home and count; the rest, given out, do not.
-    assert_eq!(payday(brushwood, 2, 0, 100, false), (4, 0, 80, 4_000));
+    // An owner's 20 faggots: four fit at home and count; the rest stay in the wright's own room and do not (CK-657).
+    assert_eq!(payday(brushwood, 2, 0, 100, false), (4, 0, 96, 4_000));
     // With a storehouse, what reaches the owner's account there counts too.
     let (home, account, left, earned) = payday(oats, 2, 0, 100, true);
     assert_eq!((home, left), (4, 80));
     assert!(account > 0);
     assert_eq!(earned, i64::try_from((home + account) * 1_000).unwrap());
     // No household uses beams.
-    assert_eq!(payday(timber, 2, 0, 100, false), (4, 0, 80, 0));
+    assert_eq!(payday(timber, 2, 0, 100, false), (4, 0, 96, 0));
     // Hired workers earned 20,000. All 12 beams that settle it count, though only four fit; the 8,000 owed is still a cost.
     assert_eq!(payday(timber, 0, 2, 12, false).3, 12_000 - 20_000);
 
@@ -668,7 +677,10 @@ fn a_noon_that_fails_and_is_repeated() {
     spare(&rules, &mut place, 1, "oats", 60);
     want(&rules, &mut place, 0, "oats", 50);
     place.buildings[index].stock[timber] = 200;
-    place.buildings[index].earnings = record([0; 4], 0, 5, true);
+    place.buildings[index].earnings = WorkshopEarnings {
+        store: 200,
+        ..record([0; 4], 0, 5, true)
+    };
     let mut control = world(&rules, place);
     control.supper.last_completed = Some(
         ck_sim::GameTime::from_date(Date {
