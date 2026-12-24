@@ -5,6 +5,7 @@ use super::{
     Look, LookCache, LookInputs, Looker, Party, PlaceState, Rules, Shape, Trip, Ways, Worked,
     missing_data, trade,
 };
+use crate::swap::HouseholdMarket;
 
 /// What happens in a look, for whoever watches: the evidence's harness and the cases. The economy keeps no counters of its own; it
 /// reports each of these as it happens to the observer it is given (`()` watches nothing), so what looking cost is the harness's to
@@ -546,6 +547,34 @@ pub(super) struct DestinationOutcome {
     pub(super) worked: Result<Option<Worked>, DataError>,
 }
 
+/// The households of a destination that sell to this trader: those that want a good it has to spare. A seller takes payment only in
+/// goods it wants, so the others' goods are not to be had (CK-716).
+pub(super) fn sellers_to<'a>(
+    input: &LookInputs<'_>,
+    households: &'a [HouseholdMarket],
+) -> Vec<&'a HouseholdMarket> {
+    households
+        .iter()
+        .filter(|household| {
+            input
+                .cargo_goods
+                .iter()
+                .any(|&good| household.want[good] > 0)
+        })
+        .collect()
+}
+
+/// What these sellers offer of the goods the trader wants, by good.
+pub(super) fn offer_of(input: &LookInputs<'_>, sellers: &[&HouseholdMarket]) -> Vec<u128> {
+    let mut offer = vec![0_u128; input.rules.goods.len()];
+    for want in input.wants {
+        offer[want.good] = sellers.iter().fold(0, |sum, seller| {
+            sum.saturating_add(seller.surplus[want.good])
+        });
+    }
+    offer
+}
+
 pub(super) fn work_destination(
     input: &LookInputs<'_>,
     destination: usize,
@@ -574,14 +603,15 @@ pub(super) fn work_destination(
             }
         }
     };
-    let (dest_want, dest_spare) = entry.snapshot.place_totals();
+    let sellers = sellers_to(input, entry.snapshot.households());
+    let offer = offer_of(input, &sellers);
     let mut evaluation = Evaluation {
         input: *input,
         journey,
         observer: &mut outcome.events,
         destination,
-        dest_want,
-        dest_spare,
+        sellers: &sellers,
+        offer: &offer,
         spoken,
         orders: entry.snapshot.funded_orders(),
         food_parties: BTreeMap::new(),

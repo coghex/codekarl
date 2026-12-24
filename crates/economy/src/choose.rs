@@ -69,6 +69,8 @@ pub(crate) use look_search::LookTaste;
 use look_search::Looker;
 use look_search::Want;
 use look_search::Worked;
+#[cfg(test)]
+use look_search::cargo_goods;
 pub(crate) use look_search::look_taste;
 use look_search::price;
 #[cfg(test)]

@@ -1,8 +1,8 @@
 //! The last step of a noon: households pay for repairs from their stores (CK-659).
 
 use super::{
-    Basket, Bid, DataError, Destination, GroupMarket, ParticipantKind, Route, SellerValuation,
-    SourceDebit, TradePlan, willing_price,
+    Agreed, Basket, Bid, DataError, Destination, GroupMarket, ParticipantKind, Route,
+    SellerValuation, SourceDebit, Terms, TradePlan, willing_price,
 };
 use crate::market::repair_orders::{Purse, RepairOrder, repair_orders};
 use std::cmp::Reverse;
@@ -139,12 +139,12 @@ impl GroupMarket<'_> {
         Ok(valuation)
     }
 
-    /// The most the bid's building takes at `price`, paid from the payer's list.
+    /// The most the bid's building takes on these `terms`, paid from the payer's list.
     pub(super) fn repair_quantity(
         &self,
         sale_idx: usize,
         index: usize,
-        price: u128,
+        terms: Terms,
         check_pool: bool,
         valuation: &SellerValuation,
     ) -> Result<Option<TradePlan>, DataError> {
@@ -156,9 +156,16 @@ impl GroupMarket<'_> {
         let most = u128::from(self.repairs[index].order.units)
             .min(sale.amount)
             .min(spare);
-        self.search_quantity(sale_idx, price, most, check_pool, valuation, |q, basket| {
-            self.plan_repair_trade(sale_idx, index, price, q, check_pool, basket, purse)
-        })
+        self.search_quantity(
+            sale_idx,
+            terms,
+            most,
+            check_pool,
+            valuation,
+            |q, basket, agreed| {
+                self.plan_repair_trade(sale_idx, index, agreed, q, check_pool, basket, purse)
+            },
+        )
     }
 
     #[expect(
@@ -169,7 +176,7 @@ impl GroupMarket<'_> {
         &self,
         sale_idx: usize,
         index: usize,
-        price: u128,
+        agreed: Agreed,
         q: u64,
         check_pool: bool,
         basket: &Basket,
@@ -211,7 +218,7 @@ impl GroupMarket<'_> {
         let receipt = (Some(rows), vec![(None, q, route)]);
         let repair = Some(index);
         self.complete_plan(
-            sale_idx, *buyer, price, q, size, basket, debits, receipt, repair,
+            sale_idx, *buyer, agreed, q, size, basket, debits, receipt, repair,
         )
     }
 

@@ -179,10 +179,27 @@ pub(crate) fn income(
     units: u64,
     price_milli: u64,
 ) -> Result<(), DataError> {
-    if units == 0 || !keeps_record(building) || !is_product(rules, &building.kind, good) {
+    sold(
+        rules,
+        building,
+        good,
+        u128::from(units) * u128::from(price_milli),
+    )
+}
+
+/// A product that left for pay worth `worth_milli` in all.
+pub(crate) fn sold(
+    rules: &Rules,
+    building: &mut BuildingState,
+    good: usize,
+    worth_milli: u128,
+) -> Result<(), DataError> {
+    if worth_milli == 0 || !keeps_record(building) || !is_product(rules, &building.kind, good) {
         return Ok(());
     }
-    building.earnings.add(value(units, price_milli)?)
+    building
+        .earnings
+        .add(i128::try_from(worth_milli).map_err(|_| overflow())?)
 }
 
 /// Units of a product an owner's household took home. Goods no household uses are not income.

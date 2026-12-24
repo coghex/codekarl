@@ -149,6 +149,27 @@ fn ck659_a_household_pays_for_repairs_only_above_its_needs() {
     assert!(purse(&rules, &market, PEASANT).is_some());
 }
 
+/// One measure of dear oats is worth more than five beams cost and less than the peasants bid for them (CK-720).
+#[test]
+fn ck720_a_repair_order_pays_up_to_its_own_bid() {
+    let mut rules = plain_rules();
+    let (beam, oats) = (good(&rules, BEAM), good(&rules, "oats"));
+    for (food, buys) in [(40, true), (15, false)] {
+        let mut place = beams_for_sale(&mut rules, food, 60, 60);
+        set_price(&rules, &mut place, "oats", 120);
+        let mut market = group(&rules, &place);
+        market.run().unwrap();
+        assert!(market.trace.is_empty(), "today's budget pays for nothing");
+        market.run_repair_step().unwrap();
+        assert_eq!(market.places[0].buildings[0].stock[beam] > 0, buys);
+        if let Some(fill) = market.trace.first() {
+            assert_eq!((fill.quantity, &fill.payment), (5, &vec![(oats, 1)]));
+            let cost = fill.price_milli * 5;
+            assert!((fill.value_milli - cost) * 10 > fill.value_milli);
+        }
+    }
+}
+
 /// Monks whose monastery lacks straw for repairs and barley for brewing, and labourers who sell both for oats.
 /// The peasants are short of food, so they do not bid for straw.
 fn straw_and_barley(rules: &mut Rules) -> PlaceState {
