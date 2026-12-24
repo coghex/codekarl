@@ -69,9 +69,10 @@ the map's `terrain.toml`):
   - **What counts as yield (Firm, owner 2026-11-09, rulings on CK-231 F3):** "herd is not food; herd can become food", so herds stay
     out of the yield calculation, with one refinement: **dairy counts, meat does not.**
     - **Counted:** each method's food output at the place's land suitability, at full staffing and coverage, plus dairy at
-      `cattle × 72 lb a year` (§3.14) × dairy's hunger value. **Farming methods also take the place's farmland quality** (§3.24),
-      `⌊annual × suitability × quality ÷ (1000 × 550)⌋` units per good, floored once, as production does (owner, 2026-11-10,
-      `owner-direction-yield-fertility-r1.md`; CK-254). Sea methods and dairy take no quality factor, and a place with no land data
+      `cattle × 72 lb a year` (§3.14) × dairy's hunger value. **Farming methods also take the quality of each level's own ground** (§3.24):
+      suitability × quality is summed over the working levels, then `⌊annual × sum ÷ (1000 × 550)⌋` units per good, floored once, as
+      production does (owner, 2026-11-10, `owner-direction-yield-fertility-r1.md`; CK-254, CK-706). A paused level counts for nothing.
+      Sea methods and dairy take no quality factor, and a place with no land data
       counts at the reference quality. Dairy does not scale with land suitability, and a method's own dairy
       output is not counted a second time.
     - **Not counted:** beef, pork and mutton, and the herds' non-food goods.
@@ -241,9 +242,12 @@ fields cut. The engine's load report is the authority.
   - the demesne has first claim, followed by the monastery and the subsistence farm;
   - fishing and coastal levels need sea, not fields, and are limited by footprint (§3.23).
 - **Farmland quality and yield:**
-  - `quality‰ = ⌊Σ fertility ÷ cells with fertility > 0⌋` per place, derived at load;
-  - farming output is multiplied by `quality ÷ 550` inside the exact production `portion`, so an average place yields what the earlier
-    tuning gave;
+  - `quality‰ = ⌊Σ fertility ÷ cells with fertility > 0⌋`, derived at load for each kind of ground a place has (CK-706). It is a figure
+    of the map: levels that take room do not change it. The same figure for the whole place is kept for display;
+  - a farming level's output is multiplied by `quality ÷ 550` of its own ground, so a level on ground of 550 yields what the earlier
+    tuning gave. The levels of a method are added up before the one rounding;
+  - a ground without a count takes the place's average, a place without land data counts at 550, and a place without fertile cells yields 0;
+  - a new field goes to the ground with room where suitability × quality is highest. Herds choose their ground as before;
   - the per-crop suitability (§3.21) is unchanged: it says which crops suit the ground, and fertility says how good the ground is;
   - fishing, wood focus and turf cutting are unaffected by farmland quality; the latter two use forest and bog suitability.
 - **Glaciers:** fertility 0 and building land 0 (`b_ice = 0`, §3.23).

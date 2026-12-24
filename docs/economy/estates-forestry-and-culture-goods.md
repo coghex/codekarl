@@ -34,11 +34,15 @@ Sources: `small-gaps-r3.md` §3, `rent-r1.md`, `p1-noble-economy-r1.toml`, `p1-n
     housing fill (§3.8), which houses a short pop last in the spare step. Workers keep their workers-first place.
   - **Counters:** two monthly pop counters, rent paid (what left the tenants) and rent short (due minus paid, residue included), in
     thousandths of a value unit, roll with the others on the 1st. No UI shows them yet.
-- **The 768 start:** 33 places with a noble house (`[nobles.<place>]` in the scenario's `economy.toml`): one noble pop of the given culture,
-  religion and heads (20, 40 or 80 by the seat's size), and a demesne of one level to 20 nobles. The demesne claims land before the monastery and subsistence farm. The available land limits its opening levels, and the startup report lists any cut. The labourers are added on the levels *left*: the smallest household whose workers reach ten a level, merged into the
-  place's labourer pop (at Armagh, the monastery's), exactly ten a level employed in the demesne (the demesne is filled before the other
-  buildings so a shared pop's positions elsewhere cannot take them). At the 768 start nothing is cut: 1,180 nobles, 950 labourer heads
-  added, 590 of them in demesne jobs.
+- **The 768 start:** 34 places with a noble house (`[nobles.<place>]` in the scenario's `economy.toml`): one noble pop of the given culture,
+  religion and heads (20, 40 or 80 by the seat's size), and a demesne of one level to 20 nobles. The demesne claims land before the monastery and subsistence farm. The available land limits its opening levels, and the startup report lists any cut. The labourers are added on the levels *left*, and the
+  demesne is filled before the other buildings, so that positions elsewhere cannot take the people of a shared pop.
+- **The size of the labourer household (CK-704).** Counted are the demesne's places that a labourer may hold, without the manager's.
+  - **At a seat with no monastery or nunnery beside it** the household has the fewest workers with which the opening's own hiring leaves none
+    of those places empty, and never fewer workers than places. Some jobs need men, so a household can have more workers than places; then
+    some women start without work. If the limits on men and women make a place impossible to fill, the start fails with an error that names it.
+  - **At a seat that shares its place with one** (Armagh, Clogher, Downpatrick, Ferns and Raphoe) the number is found the same way, with
+    that house and its labourers left out. The household joins the house's labourers.
 - **Out of scope:** clientship and loans; demesne expansion and noble-owned farms; houses splitting noble pops (characters); seats and
   tags; any rent UI beyond the counters.
 
@@ -117,7 +121,8 @@ fodder), so they are made, stored to their room and the rest overflows by the ex
   order, each up to its own nominal output, the need falling by what each good supplies of the tools class, and each good's withheld
   amount is used and valued once in the forecasts and in the month's settlement. The nominal output follows the ordinary production
   of that good: the same season table (oats, barley and peas/beans share the `grain` table, as in production) and, on a method that
-  works usable land, the place's fertility against the reference, so a tools-class grain is withheld by the amount the level makes
+  works usable land, the quality of the level's own ground against the reference
+  (CK-706), so a tools-class grain is withheld by the amount the level makes
   that month and no more. A level of a material method (clay, stone, ore; none is made since CK-680, §3.16) settles the month a payday closes, as its ordinary production does
   (April on 1 May), so a payday withholds the closing month's share and a forecast keeps its own month; a bog-ore level's nominal
   output carries the claim's carrying factor (CK-524) as its ordinary yield does. A water method's catch is not a forestry output
