@@ -4,7 +4,7 @@ use super::{
     BTreeMap, DataError, EconomyState, ExpeditionVehicle, Hours, Journey, JourneyQuery, LookEvent,
     LookInputs, LookObserver, Mode, Paces, Party, Plan, Rules, Shape, Way, Worked, assign_leg,
     carrier_bound, expected_market_days, fit_shares, forecast, missing_data, pace_of, pack_return,
-    price, share_weight, species_of, ticks_of, trade, whole, worth,
+    price, room_for_more, share_weight, species_of, ticks_of, trade, whole, worth,
 };
 
 /// The working of the plans at one destination.
@@ -51,6 +51,16 @@ pub(super) struct FoodParty {
     burn: u64,
 }
 
+/// Whether a food that spoils can feed the way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FoodCount {
+    /// The first count that packs and still feeds every supper after spoiling.
+    Feeds(u64),
+    /// No count does both, so another food must be tried.
+    None,
+}
+
+/// The count of a food that spoils which feeds the way; `None` is an error in the data, not a food that failed.
 pub(super) fn perishable_count(
     good: &crate::Good,
     counts: std::ops::RangeInclusive<u64>,
@@ -58,17 +68,18 @@ pub(super) fn perishable_count(
     home: u64,
     burn: u64,
     mut packs: impl FnMut(u64) -> Option<bool>,
-) -> Option<u64> {
+) -> Option<FoodCount> {
     // The first-fit packer and the carried spoilage remainders can both make
     // larger counts fail where smaller ones succeed.
     for count in counts {
-        if packs(count)?
-            && crate::food_expedition::fresh_supplies_feed(good, count, left, home, burn)?
+        // Feeding is asked first: it is arithmetic, where a packing is worked carrier by carrier.
+        if crate::food_expedition::fresh_supplies_feed(good, count, left, home, burn)?
+            && packs(count)?
         {
-            return Some(count);
+            return Some(FoodCount::Feeds(count));
         }
     }
-    None
+    Some(FoodCount::None)
 }
 
 /// What an exchange gives a trader: what it receives and what it loads for home.
@@ -87,6 +98,8 @@ type ProjectedWork = (
 /// The supplies dispatched, the cargo fitted to the legs with them aboard, and the trip timed with both.
 pub(super) struct Settled {
     pub(super) supplies: Vec<u64>,
+    /// The wanted goods as far as they fit the way back with these supplies aboard.
+    pub(super) fitted: Vec<u64>,
     pub(super) cargo: Vec<u64>,
     pub(super) timing: Timing,
 }
@@ -330,7 +343,7 @@ impl Evaluation<'_, '_, '_> {
     }
 
     /// The supplies a timing needs: food for the people for every supper the trip eats at, and what its vehicles wear (T23, T25). The
-    /// food is the one that costs least for its hunger at home prices.
+    /// food is the one that costs least for its hunger at home prices among those that the carriers can take on every leg (CK-683).
     pub(super) fn supplies_for(
         &mut self,
         timing: &Timing,
@@ -344,22 +357,6 @@ impl Evaluation<'_, '_, '_> {
         let rules = self.rules();
         let place = &self.input.state.places[self.input.home];
         let mut supplies = vec![0_u64; rules.goods.len()];
-        let mut food = None;
-        if need_kcal > 0 {
-            let good = rules
-                .goods
-                .iter()
-                .enumerate()
-                .filter(|(i, good)| good.kcal > 0 && price(place, *i) > 0)
-                .min_by(|(a, left), (b, right)| {
-                    (price(place, *a) * u128::from(right.kcal))
-                        .cmp(&(price(place, *b) * u128::from(left.kcal)))
-                })
-                .map(|(i, _)| i)?;
-            supplies[good] =
-                u64::try_from(need_kcal.div_ceil(u128::from(rules.goods[good].kcal))).ok()?;
-            food = Some((good, supplies[good]));
-        }
         let unit = whole(rules.expedition.wear_hours);
         for vehicle in vehicles {
             let kind = &rules.vehicles[vehicle.kind as usize];
@@ -374,35 +371,56 @@ impl Evaluation<'_, '_, '_> {
             let good = trade::good_index(rules, &kind.wear.good).ok()?;
             supplies[good] = supplies[good].checked_add(units.checked_mul(kind.wear.units)?)?;
         }
-        if let Some((good, lower)) = food.filter(|&(good, _)| rules.goods[good].spoil_ppm > 0) {
-            let modes: Vec<_> = shape
-                .modes_for(Way::Out)
-                .into_iter()
-                .chain(shape.modes_for(Way::Back))
-                .collect();
+        if need_kcal == 0 {
+            return Some(supplies);
+        }
+        let mut foods: Vec<usize> = (0..rules.goods.len())
+            .filter(|&good| rules.goods[good].kcal > 0 && price(place, good) > 0)
+            .collect();
+        foods.sort_by(|&a, &b| {
+            (price(place, a) * u128::from(rules.goods[b].kcal))
+                .cmp(&(price(place, b) * u128::from(rules.goods[a].kcal)))
+        });
+        let modes: Vec<_> = shape
+            .modes_for(Way::Out)
+            .into_iter()
+            .chain(shape.modes_for(Way::Back))
+            .collect();
+        let empty = vec![0; rules.goods.len()];
+        for good in foods {
+            let food = &rules.goods[good];
+            let lower = u64::try_from(need_kcal.div_ceil(u128::from(food.kcal))).ok()?;
+            let worn = supplies[good];
+            // What the carriers can hold of it beside the other supplies: no larger count fits.
             let upper = modes
                 .iter()
-                .map(|mode| carrier_bound(rules, vehicles, people, good, *mode))
+                .map(|mode| {
+                    room_for_more(rules, vehicles, people, &empty, &supplies, *mode, good)
+                        .min(carrier_bound(rules, vehicles, people, good, *mode))
+                })
                 .min()
                 .unwrap_or(0);
-            let other = supplies[good].checked_sub(lower)?;
-            let empty = vec![0; rules.goods.len()];
-            let count = perishable_count(
-                &rules.goods[good],
-                lower..=upper,
-                self.input.now,
-                timing.home_tick,
-                burn,
-                |count| {
-                    supplies[good] = count.checked_add(other)?;
-                    Some(modes.iter().all(|mode| {
-                        assign_leg(rules, vehicles, people, &empty, &supplies, *mode).is_some()
-                    }))
-                },
-            )?;
-            supplies[good] = count.checked_add(other)?;
+            let mut fits = |count: u64| {
+                supplies[good] = count.checked_add(worn)?;
+                Some(modes.iter().all(|mode| {
+                    assign_leg(rules, vehicles, people, &empty, &supplies, *mode).is_some()
+                }))
+            };
+            let count = if food.spoil_ppm > 0 {
+                let (now, home) = (self.input.now, timing.home_tick);
+                perishable_count(food, lower..=upper, now, home, burn, fits)?
+            } else if lower <= upper && fits(lower)? {
+                FoodCount::Feeds(lower)
+            } else {
+                FoodCount::None
+            };
+            if let FoodCount::Feeds(count) = count {
+                supplies[good] = count.checked_add(worn)?;
+                return Some(supplies);
+            }
+            supplies[good] = worn;
         }
-        Some(supplies)
+        None
     }
 
     /// The supplies by a fixed point (11d.2 rule 4): the supplies for the bare trip, then again with those aboard, until what is needed
@@ -420,7 +438,8 @@ impl Evaluation<'_, '_, '_> {
         let goods = self.rules().goods.len();
         let mut aboard = vec![0_u64; goods];
         for _ in 0..9 {
-            let cargo = self.cargo(shape, vehicles, people, wanted, &aboard);
+            let fitted = self.fit_load(shape, vehicles, people, wanted, &aboard);
+            let cargo = self.cargo(shape, vehicles, people, wanted, &fitted, &aboard);
             let load = self.fit_load(shape, vehicles, people, back, &aboard);
             let Some(timing) = self.timing(
                 shape,
@@ -438,7 +457,8 @@ impl Evaluation<'_, '_, '_> {
             };
             if need.iter().zip(&aboard).all(|(need, have)| need <= have) {
                 // Settled: the quantity dispatched is the one needed, and every check uses it.
-                let cargo = self.cargo(shape, vehicles, people, wanted, &need);
+                let fitted = self.fit_load(shape, vehicles, people, wanted, &need);
+                let cargo = self.cargo(shape, vehicles, people, wanted, &fitted, &need);
                 let load = self.fit_load(shape, vehicles, people, back, &need);
                 let Some(timing) =
                     self.timing(shape, vehicles, people, &cargo, (&load, market_days), &need)?
@@ -462,6 +482,7 @@ impl Evaluation<'_, '_, '_> {
                 if stable {
                     return Ok(Some(Settled {
                         supplies: need,
+                        fitted,
                         cargo,
                         timing,
                     }));
@@ -528,7 +549,6 @@ impl Evaluation<'_, '_, '_> {
             let groups = party.groups.clone();
             let planning_food = party.roster.clone();
             let planned_food_kcal = u128::from(party.burn) * u128::from(suppers);
-            let fitted = self.fit_load(shape, &vehicles, people, &wanted, &settled.supplies);
             let plan = Plan {
                 market_days: 1,
                 back_load: None,
@@ -540,7 +560,7 @@ impl Evaluation<'_, '_, '_> {
                 vehicles: shape.held().filter_map(|held| held.number).collect(),
                 people: groups,
                 cargo: settled.cargo.clone(),
-                wanted: fitted,
+                wanted: settled.fitted.clone(),
                 supplies: settled.supplies.clone(),
                 arrival: Some(settled.timing.out.arrival),
             };
@@ -842,7 +862,15 @@ impl Evaluation<'_, '_, '_> {
                 }
             })
             .collect();
-        let mut fitted = fit_shares(&weights, &only_wanted, |good| price(other, good), &fits);
+        let room = |load: &[u64], good: usize| {
+            modes
+                .iter()
+                .map(|mode| room_for_more(rules, vehicles, people, load, supplies, *mode, good))
+                .min()
+                .unwrap_or(0)
+        };
+        let unit_price = |good| price(other, good);
+        let mut fitted = fit_shares(&weights, &only_wanted, unit_price, &room, &fits);
         // What else comes back (unsold cargo) takes what room is left, good by good.
         for good in 0..fitted.len() {
             if weights.iter().any(|(wanted, _)| *wanted == good) || capped[good] == 0 {
@@ -911,13 +939,15 @@ impl Evaluation<'_, '_, '_> {
     }
 
     /// The cargo out for a load: the trader's spare goods the destination wants that are not wanted back, the goods worth most for
-    /// their bulk first, as much of each as the legs carry with the supplies aboard, until the worth of what is wanted is covered.
+    /// their bulk first, as much of each as the legs carry with the supplies aboard, until the worth of the wanted goods that fit the way
+    /// back is covered (CK-683). A wanted good that gets no room there still does not go out.
     fn cargo(
         &self,
         shape: &Shape,
         vehicles: &[ExpeditionVehicle],
         people: u64,
         wanted: &[u64],
+        fitted: &[u64],
         supplies: &[u64],
     ) -> Vec<u64> {
         let rules = self.rules();
@@ -926,7 +956,7 @@ impl Evaluation<'_, '_, '_> {
         let goods = rules.goods.len();
         let mut cargo = vec![0_u64; goods];
         let cap = {
-            let covered = worth(other, wanted);
+            let covered = worth(other, fitted);
             let loss = i128::from(rules.swap_loss_limit_pm);
             let most_price = (0..goods).map(|good| price(other, good)).max().unwrap_or(0);
             covered

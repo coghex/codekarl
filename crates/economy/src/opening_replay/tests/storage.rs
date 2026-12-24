@@ -37,7 +37,7 @@ fn daily_receipts_follow_all_five_hops_and_only_own_make_is_retained() {
     assert_eq!(receipts.route(&rules, &place, 0, g, 100).unwrap(), 35);
     assert_eq!(receipts.today_own_make[0][g], 10);
     assert_eq!(place, before);
-    let mut make = vec![vec![0; rules.goods.len()]; place.buildings.len()];
+    let mut make = MonthMake::new(&rules, &place);
     receipts.commit(&rules, &mut place, &mut make).unwrap();
     assert_eq!(place.buildings[0].stock[g], source_cap);
     assert_eq!(place.buildings[1].stock[g], downstream_cap);
@@ -51,8 +51,13 @@ fn daily_receipts_follow_all_five_hops_and_only_own_make_is_retained() {
         house_cap
     );
     assert_eq!(
-        make.iter().map(|m| m[g]).collect::<Vec<_>>(),
+        make.kept.iter().map(|m| m[g]).collect::<Vec<_>>(),
         vec![10, 0, 0]
+    );
+    // All 100 were made there, the 35 lost included.
+    assert_eq!(
+        make.made.iter().map(|m| m[g]).collect::<Vec<_>>(),
+        vec![100, 0, 0]
     );
 }
 
@@ -190,7 +195,7 @@ fn keeper_shortage_outside_stacking_and_communal_target_exception() {
     assert!(building_target_cap(&rules, &place.buildings[house], wood).unwrap() > 0);
     let mut receipts = Receipts::new(&rules, &place);
     assert_eq!(receipts.route(&rules, &place, source, wood, 1).unwrap(), 0);
-    let mut make = vec![vec![0; rules.goods.len()]; place.buildings.len()];
+    let mut make = MonthMake::new(&rules, &place);
     receipts.commit(&rules, &mut place, &mut make).unwrap();
     assert_eq!(
         place.buildings[house]

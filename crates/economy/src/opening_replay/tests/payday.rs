@@ -51,15 +51,11 @@ fn fixture(rules: &Rules, kind: &str, method: usize, count: usize) -> PlaceState
     place
 }
 
-fn make_rows(rules: &Rules, place: &PlaceState) -> Vec<Vec<u64>> {
-    vec![vec![0; rules.goods.len()]; place.buildings.len()]
-}
-
 fn pay(
     rules: &Rules,
     place: &mut PlaceState,
     payday: &mut Payday,
-    make: &mut [Vec<u64>],
+    make: &mut MonthMake,
 ) -> PlaceLedger {
     let mut ledger = PlaceLedger::new(rules, place).unwrap();
     let receipts = Receipts::new(rules, place);
@@ -73,7 +69,7 @@ fn pay(
             &receipts,
         )
         .unwrap();
-    assert!(make.iter().flatten().all(|&n| n == 0));
+    assert_eq!(*make, MonthMake::new(rules, place));
     ledger.finish(rules, place).unwrap();
     ledger
 }
@@ -85,8 +81,7 @@ fn make_and_pay(
     g: usize,
     amount: u64,
 ) -> PlaceLedger {
-    let mut make = make_rows(rules, place);
-    make[0][g] = amount;
+    let mut make = made_and_kept(rules, place, &[(0, g, amount)]);
     place.buildings[0].stock[g] += amount;
     pay(rules, place, payday, &mut make)
 }
@@ -101,8 +96,7 @@ fn worker_carry_survives_twelve_months() {
     let mut paid = Vec::new();
     for month in 1..=12 {
         let before = place.pops[0].stock[g];
-        let mut make = make_rows(&rules, &place);
-        make[0][g] = 1;
+        let mut make = made_and_kept(&rules, &place, &[(0, g, 1)]);
         place.buildings[0].stock[g] += 1;
         let mut ledger = PlaceLedger::new(&rules, &place).unwrap();
         let receipts = Receipts::new(&rules, &place);
@@ -160,8 +154,7 @@ fn protection_precedes_shares_and_paid_ages_are_proportional() {
     let stock = stock_rows(&place).unwrap();
     let protection = compute_protection(&rules, &place, &stock, 769, None).unwrap();
     assert_eq!(protection.free[&Holding::Building(0)][g], 5);
-    let mut make = make_rows(&rules, &place);
-    make[0][g] = 8;
+    let mut make = made_and_kept(&rules, &place, &[(0, g, 8)]);
     pay(&rules, &mut place, &mut payday, &mut make);
     assert_eq!(
         (
@@ -205,8 +198,7 @@ fn replacement_receipts_are_never_paid_as_make() {
     let source = add_building(&rules, &mut place, "farm", 0);
     let mut payday = Payday::new(&rules, &place);
     place.buildings[0].stock[g] = 10;
-    let mut make = make_rows(&rules, &place);
-    make[0][g] = 10;
+    let mut make = made_and_kept(&rules, &place, &[(0, g, 10)]);
     let mut ledger = PlaceLedger::new(&rules, &place).unwrap();
     // A neutral building spoilage multiplier makes the ten made units expire.
     def_mut(&mut rules, "farm")
@@ -216,19 +208,19 @@ fn replacement_receipts_are_never_paid_as_make() {
     losses::spoil(
         &rules,
         &mut place,
-        &mut make,
+        &mut make.kept,
         &mut ledger,
         &mut Pantries::default(),
     )
     .unwrap();
     assert_eq!(place.buildings[0].stock[g], 0);
-    assert_eq!(make[0][g], 0);
+    assert_eq!(make.kept[0][g], 0);
     ledger.finish(&rules, &place).unwrap();
     let mut receipts = Receipts::new(&rules, &place);
     assert_eq!(receipts.route(&rules, &place, source, g, 10).unwrap(), 0);
     receipts.commit(&rules, &mut place, &mut make).unwrap();
     assert_eq!(place.buildings[0].stock[g], 10);
-    assert_eq!(make[0][g], 0);
+    assert_eq!(make.kept[0][g], 0);
     pay(&rules, &mut place, &mut payday, &mut make);
     assert_eq!(place.buildings[0].stock[g], 10);
     assert!(place.pops.iter().all(|pop| pop.stock[g] == 0));
@@ -320,7 +312,7 @@ fn owners_receive_household_goods_by_share_and_other_goods_stay_old() {
         [4, 0, 0]
     );
     assert_eq!(place.buildings[0].stock[material], 6);
-    let mut make = make_rows(&rules, &place);
+    let mut make = MonthMake::new(&rules, &place);
     pay(&rules, &mut place, &mut payday, &mut make);
     assert_eq!(place.buildings[0].stock[material], 6);
 
@@ -361,7 +353,7 @@ fn zero_weight_owners_keep_an_eligible_good_as_old_stock() {
     let mut payday = Payday::new(&rules, &place);
     make_and_pay(&rules, &mut place, &mut payday, g, 10);
     assert_eq!(place.buildings[0].stock[g], 10);
-    let mut make = make_rows(&rules, &place);
+    let mut make = MonthMake::new(&rules, &place);
     pay(&rules, &mut place, &mut payday, &mut make);
     assert_eq!(place.buildings[0].stock[g], 10);
     assert!(place.pops.iter().all(|p| p.stock[g] == 0));
@@ -413,9 +405,7 @@ fn stale_heir_is_read_only_for_payer_and_other_pops_overflow() {
     staffed(&mut place, other, 0, "peasant_labour", 1);
     place.buildings[0].stock[oats] = 5;
     place.buildings[other].stock[barley] = 3;
-    let mut make = make_rows(&rules, &place);
-    make[0][oats] = 5;
-    make[other][barley] = 3;
+    let mut make = made_and_kept(&rules, &place, &[(0, oats, 5), (other, barley, 3)]);
     let before = place.clone();
     let mut payday = Payday::new(&rules, &place);
     pay(&rules, &mut place, &mut payday, &mut make);
@@ -429,4 +419,6 @@ fn stale_heir_is_read_only_for_payer_and_other_pops_overflow() {
     holding_only_changes(&before, &place);
 }
 
+mod food;
+mod made;
 mod routes;

@@ -220,9 +220,11 @@ fn panel(view: &crate::game::expedition_panel::PanelView, now: u64) -> ConfigVal
         let day = arrival - arrival % 24;
         day.saturating_add(if arrival % 24 < 12 { 12 } else { 36 })
     };
-    let arrival = view
-        .arrived
-        .unwrap_or_else(|| now.saturating_add(view.remaining));
+    // The clock's own hour is still to run, so it is the first of the remaining hours, unless the trip left in it and moves from the next.
+    let way_ends = now
+        .saturating_add(u64::from(view.left == now))
+        .saturating_add(view.remaining.saturating_sub(1));
+    let arrival = view.arrived.unwrap_or(way_ends);
     let trade = trade_hour(arrival);
     let start = if view.phase == "homeward" {
         trade
@@ -331,7 +333,7 @@ fn panel(view: &crate::game::expedition_panel::PanelView, now: u64) -> ConfigVal
         (
             "arrives_text",
             string(&date(if view.phase == "homeward" {
-                now.saturating_add(view.remaining)
+                way_ends
             } else {
                 arrival
             })),
@@ -431,4 +433,72 @@ pub(crate) fn function(slot: Arc<SimSlot>, map: Option<SharedController>) -> Hos
             ("tick".into(), integer(u128::from(snapshot.tick.hours()))),
         ]))])
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_panel_forecasts_the_hour_the_simulation_stamps_and_the_noon_that_trades() {
+        let at = |hour| {
+            ck_sim::GameTime::from_date(ck_sim::Date {
+                year: 768,
+                month: 3,
+                day: 10,
+                hour,
+            })
+            .unwrap()
+            .hours()
+        };
+        let view = |phase, left, arrived, remaining| crate::game::expedition_panel::PanelView {
+            home: "home".into(),
+            destination: "dest".into(),
+            trader: "peasants".into(),
+            trader_slot: 0,
+            phase,
+            pace_pm: 1000,
+            limiter: "walkers".into(),
+            water: false,
+            people: Vec::new(),
+            drovers: 0,
+            walkers: 0,
+            vehicles: Vec::new(),
+            cargo: Vec::new(),
+            supplies: Vec::new(),
+            wanted: Vec::new(),
+            load_g: 0,
+            load_ml: 0,
+            capacity_g: 0,
+            capacity_ml: 0,
+            left,
+            arrived,
+            remaining,
+            food_kcal: 0,
+        };
+        let texts = |view, now| {
+            let ConfigValue::Table(table) = panel(&view, now) else {
+                panic!("the panel is a table");
+            };
+            ["arrives_text", "trades_text"].map(|key| match &table[key] {
+                ConfigValue::String(text) => text.clone(),
+                other => panic!("{key}: {other:?}"),
+            })
+        };
+        // The last leaves in the clock's own hour (an opening trip), so it moves from the next.
+        assert_eq!(
+            [
+                texts(view("outbound", at(5), None, 4), at(8)),
+                texts(view("outbound", at(5), None, 5), at(8)),
+                texts(view("homeward", at(5), Some(at(11)), 4), at(13)),
+                texts(view("outbound", at(8), None, 4), at(8)),
+            ],
+            [
+                ["0768-03-10 11:00", "0768-03-10 12:00"],
+                ["0768-03-10 12:00", "0768-03-11 12:00"],
+                ["0768-03-10 16:00", "0768-03-10 12:00"],
+                ["0768-03-10 12:00", "0768-03-11 12:00"],
+            ]
+        );
+    }
 }

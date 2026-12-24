@@ -78,7 +78,7 @@ fn fuel_ages_and_make_retire_old_stock_first() {
         .stock_spoilage
         .set(key, 400_000);
     let mut case = Case::new(&rules, place);
-    case.make[b][g] = 3;
+    case.make = made_and_kept(&rules, &case.place, &[(b, g, 3)]);
     for (remaining, age, make) in [(3, 300_000, 3), (2, 200_000, 2)] {
         let (mut draw, history) = case.draw(&rules);
         burn(
@@ -95,7 +95,7 @@ fn fuel_ages_and_make_retire_old_stock_first() {
             draw.place.buildings[b].recipe_state.stock_spoilage.get(key),
             age
         );
-        assert_eq!(draw.make[b][g], make);
+        assert_eq!((draw.make.kept[b][g], draw.make.made[b][g]), (make, 3));
     }
     case.finish(&rules);
 }

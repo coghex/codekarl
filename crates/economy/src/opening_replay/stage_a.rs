@@ -178,6 +178,7 @@ fn finish_place(
     let end = replay_place_inner(rules, place, input.land, start)?;
     let mut ledger = end.ledger;
     persist_balances(rules, place, &end.households)?;
+    end.food_pay.write(place)?;
     validate_holdings(rules, place)?;
     ledger.finish_checkpoint(rules, place)?;
     let household = recipes::household_need(rules, place, end.degree_hours, |index| {

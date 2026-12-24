@@ -4,8 +4,10 @@ mod allocation;
 mod calendar;
 mod caps;
 mod consumption;
+mod food_pay;
 mod herd;
 mod losses;
+mod make;
 mod pantry;
 mod payday;
 mod production;
@@ -19,6 +21,8 @@ mod surplus;
 use crate::{DataError, Date, LandCounts, PlaceState, Rules, missing_data};
 use ck_sim::{Canonical, exact_ratio::ExactRatio as Ratio};
 use consumption::Households;
+use food_pay::FoodPay;
+use make::MonthMake;
 use pantry::{Pantries, Withdrawal};
 use payday::Payday;
 use production::Production;
@@ -34,7 +38,7 @@ use recipes::RecipeDay;
 pub use stage_a::{StageAInput, replay_world};
 
 /// Version of the historical opening rules.
-pub const OPENING_STOCKS_RULE_VERSION: u32 = 1;
+pub const OPENING_STOCKS_RULE_VERSION: u32 = 3;
 
 /// Historical provenance in scenario place order.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -338,6 +342,7 @@ pub fn replay_place(
 struct ReplayEnd {
     ledger: PlaceLedger,
     households: Households,
+    food_pay: FoodPay,
     date: Date,
     degree_hours: u64,
 }
@@ -351,7 +356,7 @@ fn replay_place_inner(
     let window = calendar::window(start)?;
     let mut ledger = PlaceLedger::new(rules, place)?;
     let mut production = Production::new(rules, place, window[0])?;
-    let mut monthly_make = vec![vec![0; rules.goods.len()]; place.buildings.len()];
+    let mut monthly_make = MonthMake::new(rules, place);
     let mut payday = Payday::new(rules, place);
     let climate = climate_degree_hours(place, start, &window)?;
     let date = *window
@@ -365,10 +370,16 @@ fn replay_place_inner(
     let caps = std::rc::Rc::new(caps::CapTable::default());
     for (day, degree_hours) in window.into_iter().zip(climate) {
         // 1. Advance old physical holdings before any new units can arrive.
-        losses::spoil(rules, place, &mut monthly_make, &mut ledger, &mut pantries)?;
+        losses::spoil(
+            rules,
+            place,
+            &mut monthly_make.kept,
+            &mut ledger,
+            &mut pantries,
+        )?;
         households.spoil_food(rules, &mut ledger)?;
         let mut receipts = Receipts::with_food_and_caps(rules, place, &households, caps.clone());
-        // 2. Close the previous month's fleece, pay from retained make, then clear the make.
+        // 2. Close the previous month's fleece, pay the share of what was made from what is kept, then clear both.
         if day.day == 1 {
             production.advance_month(rules, day)?;
             payday.pay(rules, place, day, &mut monthly_make, &mut ledger, &receipts)?;
@@ -420,6 +431,7 @@ fn replay_place_inner(
     Ok(ReplayEnd {
         ledger,
         households,
+        food_pay: payday.food,
         date,
         degree_hours,
     })

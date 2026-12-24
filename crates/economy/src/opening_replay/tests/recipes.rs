@@ -71,7 +71,7 @@ pub(super) struct Case {
     pub(super) receipts: Receipts,
     pub(super) ledger: PlaceLedger,
     pub(super) protection: Protection,
-    pub(super) make: Vec<Vec<u64>>,
+    pub(super) make: MonthMake,
 }
 impl Case {
     pub(super) fn new(rules: &Rules, place: PlaceState) -> Self {
@@ -83,7 +83,7 @@ impl Case {
             production: Production::new(rules, &place, date(769, 1, 2, 12)).unwrap(),
             receipts: Receipts::new(rules, &place),
             ledger: PlaceLedger::new(rules, &place).unwrap(),
-            make: vec![vec![0; rules.goods.len()]; place.buildings.len()],
+            make: MonthMake::new(rules, &place),
             pantries: Pantries::default(),
             protection,
             place,
@@ -485,14 +485,14 @@ fn same_day_receipts_do_not_become_recipe_inputs_or_monthly_make() {
     );
     case.ledger.gross_raw[barley] = 1;
     case.ledger.gross_produced[barley] = 1;
-    case.make[0][barley] = 1;
+    case.make = made_and_kept(&rules, &case.place, &[(0, barley, 1)]);
     case.setup_work(0, mi, &recipe, Q::from(2));
     assert_eq!(case.execute(&rules, mi, &recipe).batches, Q::ONE);
     assert_eq!(case.place.buildings[0].stock[barley], 0);
-    assert_eq!(case.make[0][barley], 0);
+    assert_eq!(case.make.kept[0][barley], 0);
     case.commit(&rules);
     assert_eq!(case.place.buildings[0].stock[barley], 1);
-    assert_eq!(case.make[0][barley], 0);
+    assert_eq!(case.make.kept[0][barley], 0);
     case.finish(&rules);
 }
 

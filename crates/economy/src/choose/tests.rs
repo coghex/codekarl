@@ -2,6 +2,7 @@
 
 use super::*;
 
+mod ck683_look_tests;
 mod eight_markets;
 mod journey_forecasts;
 mod look_cache_and_errors;

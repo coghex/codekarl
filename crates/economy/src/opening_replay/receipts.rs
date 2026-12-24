@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use super::{Households, add, add_stock, caps::CapTable};
+use super::{Households, add, add_stock, caps::CapTable, make::MonthMake};
 use crate::{
     BuildingState, DataError, PlaceState, ReceiptCaps, Rules, alms_order, receive_pop,
     stock_receipts::{ProjectedStock, storehouse_stock_with_communal},
@@ -12,6 +12,8 @@ use crate::{
 #[derive(Clone, Debug)]
 pub(super) struct Receipts {
     pub(super) today_own_make: Vec<Vec<u64>>,
+    /// Everything made today, whether its building keeps it or it goes on.
+    pub(super) today_made: Vec<Vec<u64>>,
     building_other: Vec<Vec<u64>>,
     pub(super) pop_other: Vec<Vec<u64>>,
     historical_food: Vec<Vec<u64>>,
@@ -22,6 +24,7 @@ pub(super) struct Receipts {
 impl PartialEq for Receipts {
     fn eq(&self, other: &Self) -> bool {
         self.today_own_make == other.today_own_make
+            && self.today_made == other.today_made
             && self.building_other == other.building_other
             && self.pop_other == other.pop_other
             && self.historical_food == other.historical_food
@@ -40,6 +43,7 @@ impl Receipts {
         let empty = vec![0; rules.goods.len()];
         Self {
             today_own_make: vec![empty.clone(); place.buildings.len()],
+            today_made: vec![empty.clone(); place.buildings.len()],
             building_other: vec![empty.clone(); place.buildings.len()],
             pop_other: vec![empty.clone(); place.pops.len()],
             historical_food: vec![empty; place.pops.len()],
@@ -275,6 +279,7 @@ impl Receipts {
         good: usize,
         amount: u64,
     ) -> Result<u64, DataError> {
+        add(&mut self.today_made[source][good], amount)?;
         let mut remaining = self.route_operational(rules, place, source, good, amount)?;
         if remaining > 0 {
             for index in self.historical_alms_order(rules, place)? {
@@ -314,7 +319,7 @@ impl Receipts {
         self,
         rules: &Rules,
         place: &mut PlaceState,
-        monthly_make: &mut [Vec<u64>],
+        monthly_make: &mut MonthMake,
     ) -> Result<(), DataError> {
         // Prepare every holding before committing any of them, so a failed
         // checked addition cannot leave a partially committed day's receipts.
@@ -331,10 +336,7 @@ impl Receipts {
                 Ok(stock)
             })
             .collect::<Result<Vec<_>, DataError>>()?;
-        let mut next_make = monthly_make.to_vec();
-        for (make, own) in next_make.iter_mut().zip(&self.today_own_make) {
-            add_stock(make, own)?;
-        }
+        monthly_make.commit(&self.today_own_make, &self.today_made)?;
         for (building, projected) in place.buildings.iter_mut().zip(buildings) {
             building.stock = projected.stock;
             building.storehouse_accounts = projected.storehouse_accounts;
@@ -342,7 +344,6 @@ impl Receipts {
         for (pop, stock) in place.pops.iter_mut().zip(pops) {
             pop.stock = stock;
         }
-        monthly_make.clone_from_slice(&next_make);
         Ok(())
     }
 }

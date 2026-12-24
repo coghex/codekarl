@@ -302,6 +302,31 @@ impl FoodHistory {
         }
     }
 
+    /// Add the food of up to twelve past paydays, the last one first and each under its own month (CK-685).
+    ///
+    /// The last stands in the month in progress and, since nothing else can fill it, also as this month last year. The one before it
+    /// stands eleven months ahead, and so on. Refuses overflow, or more than a year of paydays, without mutation.
+    pub(crate) fn add_past_paydays(&mut self, latest_first: &[u64]) -> bool {
+        let mut next = self.clone();
+        if latest_first.len() > next.months.len() {
+            return false;
+        }
+        for (back, &kcal) in latest_first.iter().enumerate() {
+            let slot = &mut next.months[(usize::from(self.current) + 12 - back) % 12];
+            let Some(total) = slot.checked_add(kcal) else {
+                return false;
+            };
+            *slot = total;
+        }
+        let last = latest_first.first().copied().unwrap_or(0);
+        let Some(prior) = next.prior_current.checked_add(last) else {
+            return false;
+        };
+        next.prior_current = prior;
+        *self = next;
+        true
+    }
+
     /// The same calendar months of the preceding year, starting with this month.
     #[must_use]
     pub fn forecast_months(&self) -> [u64; 12] {

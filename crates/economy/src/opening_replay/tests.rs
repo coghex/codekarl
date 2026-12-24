@@ -31,6 +31,16 @@ fn date(year: u16, month: u8, day: u8, hour: u8) -> Date {
     }
 }
 
+/// A month in which each building made these units and still keeps them.
+fn made_and_kept(rules: &Rules, place: &PlaceState, units: &[(usize, usize, u64)]) -> MonthMake {
+    let mut make = MonthMake::new(rules, place);
+    for &(building, good, amount) in units {
+        make.kept[building][good] = amount;
+        make.made[building][good] = amount;
+    }
+    make
+}
+
 fn land(fertility: u16) -> LandCounts {
     LandCounts {
         fertile_cells: 1,

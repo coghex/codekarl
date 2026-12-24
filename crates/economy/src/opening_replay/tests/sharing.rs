@@ -38,9 +38,9 @@ fn sharing_place(rules: &Rules, rooms: [u64; 3], middle: &[(&str, u32)]) -> Plac
 }
 
 fn commit(rules: &Rules, receipts: Receipts, place: &mut PlaceState) {
-    let mut make = vec![vec![0; rules.goods.len()]; place.buildings.len()];
+    let mut make = MonthMake::new(rules, place);
     receipts.commit(rules, place, &mut make).unwrap();
-    assert!(make.iter().flatten().all(|&units| units == 0));
+    assert!(make.kept.iter().flatten().all(|&units| units == 0));
 }
 
 #[test]

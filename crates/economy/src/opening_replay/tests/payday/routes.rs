@@ -1,9 +1,9 @@
 use super::*;
 
-struct RouteFixture {
-    rules: Rules,
-    place: PlaceState,
-    good: usize,
+pub(super) struct RouteFixture {
+    pub(super) rules: Rules,
+    pub(super) place: PlaceState,
+    pub(super) good: usize,
     house: usize,
     owned: usize,
     granary: usize,
@@ -46,7 +46,7 @@ fn one_person_pops(place: &mut PlaceState) {
     }
 }
 
-fn six_hops(room: [u64; 6]) -> RouteFixture {
+pub(super) fn six_hops(room: [u64; 6]) -> RouteFixture {
     let rules = route_rules();
     let g = good(&rules, "oats");
     let filler = good(&rules, "barley");
@@ -106,8 +106,7 @@ fn aged_pay_moves_through_all_six_hops_excluding_payer() {
         .or_default()
         .set(key, 30_000);
     let before = place.clone();
-    let mut make = make_rows(&rules, &place);
-    make[0][g] = 12;
+    let mut make = made_and_kept(&rules, &place, &[(0, g, 12)]);
     let mut payday = Payday::new(&rules, &place);
     let ledger = pay(&rules, &mut place, &mut payday, &mut make);
     assert_eq!(place.pops[0].stock[g], 2);

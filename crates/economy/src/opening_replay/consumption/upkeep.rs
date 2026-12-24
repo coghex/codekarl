@@ -137,7 +137,9 @@ impl Plan {
         *balance += &self.daily;
         for (g, supply) in &self.members {
             while *balance >= *supply && held(&draw.place.buildings[b], *g) > 0 {
+                let kept = draw.make.kept[b][*g];
                 draw.withdraw(source, *g, 1)?;
+                draw.make.used(b, *g, kept)?;
                 add(&mut draw.ledger.upkeep_opened[*g], 1)?;
                 *balance -= supply;
             }

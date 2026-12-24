@@ -191,12 +191,12 @@ fn salt_draw_uses_first_owned_building_and_retires_its_make() {
         place.buildings[b].stock[g] = 1;
     }
     let mut case = Case::new(&rules, place);
-    case.make[0][g] = 1;
+    case.make = made_and_kept(&rules, &case.place, &[(0, g, 1)]);
     let (mut draw, history) = case.draw(&rules);
     salt(&mut draw, 0, &mut history.pops[0]).unwrap();
     assert_eq!(case.history.pops[0].salt, 975);
     assert_eq!(case.place.buildings[0].stock[g], 0);
-    assert_eq!(case.make[0][g], 0);
+    assert_eq!((case.make.kept[0][g], case.make.made[0][g]), (0, 1));
     assert_eq!(case.place.buildings[1].stock[g], 1);
     case.finish(&rules);
 }

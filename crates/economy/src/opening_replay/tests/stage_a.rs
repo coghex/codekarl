@@ -395,6 +395,7 @@ fn whole_checkpoint_preserves_replay_holdings_and_structural_live_fields() {
     let mut expected = local.clone();
     let end = replay_place_inner(&rules, &mut expected, &land, start).unwrap();
     persist_balances(&rules, &mut expected, &end.households).unwrap();
+    end.food_pay.write(&mut expected).unwrap();
     let mut state = crate::EconomyState {
         places: vec![local],
         ..crate::EconomyState::default()
@@ -418,9 +419,16 @@ fn whole_checkpoint_preserves_replay_holdings_and_structural_live_fields() {
     assert_eq!(ledgers[0].end_stock, end.ledger.end_stock);
     let replayed = &mut state.places[0];
     whole_window::clear_holdings(replayed);
-    for pop in &mut replayed.pops {
+    for (pop, before) in replayed.pops.iter_mut().zip(&structural.pops) {
         pop.consumption.hearth_milli = 0;
         pop.clothing_state.balance_tenths = 0;
+        // The year's pay is added to these two records (CK-685).
+        pop.consumption
+            .food_history
+            .clone_from(&before.consumption.food_history);
+        pop.consumption
+            .food_out_history
+            .clone_from(&before.consumption.food_out_history);
     }
     assert_eq!(*replayed, structural);
 }
