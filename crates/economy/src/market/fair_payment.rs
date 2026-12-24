@@ -15,13 +15,22 @@ pub(super) struct PayGood {
     pub(super) most: u128,
 }
 
+/// What one unit of a sale costs, and the most its buyer bids for one.
+#[derive(Clone, Copy)]
+pub(super) struct Terms {
+    pub(super) price: u128,
+    pub(super) bid: u128,
+}
+
 /// Units of each good that pay for one amount.
 pub(super) type Basket = Vec<(usize, u64)>;
 
 enum Payment {
-    Fair(Basket),
-    /// Nothing fits. Holds the largest worth in whole units that stayed under the price.
-    None(u128),
+    /// The basket is worth the price of the amount to within a tenth.
+    WithinTenth(Basket),
+    /// The basket and its worth, which only the bid makes fair, or nothing that fits. Then the largest worth in whole units
+    /// that stayed under the price.
+    Beyond(Option<(Basket, u128)>, u128),
     OutOfTries,
 }
 
@@ -75,13 +84,25 @@ fn topped_up(
     (under, paid)
 }
 
-fn payment(goods: &[PayGood], cost: u128, tries: &mut u32) -> Payment {
+fn basket_of(goods: &[PayGood], units: &[u128]) -> Option<Basket> {
+    units
+        .iter()
+        .zip(goods)
+        .filter(|&(&units, _)| units > 0)
+        .map(|(&units, item)| Some((item.good, u64::try_from(units).ok()?)))
+        .collect()
+}
+
+/// The first payment within a tenth of `cost`, or else the least that is worth no more than `most`, what the buyer bids for the
+/// amount (CK-720).
+fn payment(goods: &[PayGood], cost: u128, most: u128, tries: &mut u32) -> Payment {
     let kinds = if goods.len() < 2 {
         2
     } else {
         2 + goods.len().min(3)
     };
     let mut most_under = 0;
+    let mut by_bid: Option<(Basket, u128)> = None;
     for kind in 0..kinds {
         if *tries == TRIES {
             return Payment::OutOfTries;
@@ -95,60 +116,65 @@ fn payment(goods: &[PayGood], cost: u128, tries: &mut u32) -> Payment {
             found
         };
         let Some((units, paid)) = found else { continue };
-        if !is_fair(paid, cost) {
+        let fair = is_fair(paid, cost);
+        let by_bid_only =
+            (cost..=most).contains(&paid) && by_bid.as_ref().is_none_or(|&(_, least)| paid < least);
+        if !(fair || by_bid_only) {
             continue;
         }
-        let basket: Option<Basket> = units
-            .iter()
-            .zip(goods)
-            .filter(|&(&units, _)| units > 0)
-            .map(|(&units, item)| Some((item.good, u64::try_from(units).ok()?)))
-            .collect();
-        if let Some(basket) = basket {
-            return Payment::Fair(basket);
+        let Some(basket) = basket_of(goods, &units) else {
+            continue;
+        };
+        if fair {
+            return Payment::WithinTenth(basket);
         }
+        by_bid = Some((basket, paid));
     }
-    Payment::None(most_under)
+    Payment::Beyond(by_bid, most_under)
 }
 
 /// Finds an amount from `start` down that has a fair payment and passes `check`, and returns what
-/// `check` made of the largest one found. A few possible trades are missed, by design.
+/// `check` made of the largest one found. `check` gets the amount, its payment and what the deal is
+/// worth. A few possible trades are missed, by design.
 pub(super) fn search<T>(
     goods: &[PayGood],
-    price: u128,
+    Terms { price, bid }: Terms,
     start: u64,
     first_pass_only: bool,
-    mut check: impl FnMut(u64, &Basket) -> Result<Option<T>, DataError>,
+    mut check: impl FnMut(u64, &Basket, u128) -> Result<Option<T>, DataError>,
 ) -> Result<Option<T>, DataError> {
     let (mut passed, mut failed, mut amount) = (0, start, start);
     let mut tries = 0;
     let mut best = None;
     while amount > 0 {
+        let units = u128::from(amount);
+        let cost = units.checked_mul(price);
+        let (offer, under) = match cost {
+            None => (None, None),
+            Some(cost) => match payment(goods, cost, units.saturating_mul(bid), &mut tries) {
+                Payment::OutOfTries => break,
+                Payment::WithinTenth(basket) => (Some((basket, cost)), None),
+                Payment::Beyond(offer, under) => (offer, Some(under)),
+            },
+        };
+        let plan = match offer {
+            Some((basket, value)) => check(amount, &basket, value)?,
+            None => None,
+        };
         let mut jump = None;
-        match u128::from(amount)
-            .checked_mul(price)
-            .map(|cost| payment(goods, cost, &mut tries))
-        {
-            Some(Payment::OutOfTries) => break,
-            Some(Payment::Fair(basket)) => {
-                if let Some(plan) = check(amount, &basket)? {
-                    best = Some(plan);
-                    if first_pass_only || amount == start {
-                        break;
-                    }
-                    passed = amount;
-                } else {
-                    failed = amount;
-                }
+        if plan.is_some() {
+            best = plan;
+            if first_pass_only || amount == start {
+                break;
             }
-            Some(Payment::None(under)) => {
-                failed = amount;
-                jump = under
-                    .checked_div(price)
-                    .and_then(|units| u64::try_from(units).ok())
-                    .filter(|&units| passed < units && units < failed);
-            }
-            None => failed = amount,
+            passed = amount;
+        } else {
+            failed = amount;
+            // Also after a refused payment that only the bid made fair, so that no smaller deal within a tenth is missed.
+            jump = under
+                .and_then(|under| under.checked_div(price))
+                .and_then(|units| u64::try_from(units).ok())
+                .filter(|&units| passed < units && units < failed);
         }
         if failed - passed < 2 {
             break;

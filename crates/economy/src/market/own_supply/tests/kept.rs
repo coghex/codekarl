@@ -244,3 +244,21 @@ fn wood_tools_and_ore_are_offered_as_before() {
     assert!(loads(&rules, &place, PEASANT, wood, 10) == 10);
     assert!(orders(&rules, &place, pile)[&wood] > 0);
 }
+
+#[test]
+fn ck716_a_look_counts_no_kept_sacks_on_offer() {
+    let shops = shops(1);
+    let (rules, coal) = (&shops.rules, shops.coal);
+    let seen = |place: &PlaceState| {
+        let snapshot =
+            crate::swap::PlaceMarketSnapshot::new(rules, place, None, &PlaceEstateLocks::default())
+                .unwrap();
+        snapshot.households()[PEASANT].surplus[coal]
+    };
+    assert_eq!(seen(&shops.place), 0);
+    let mut alone = crate::fixtures::place(rules, 1);
+    settle_the_rest(rules, &mut alone, &[]);
+    let pile = full_shop(rules, &mut alone, "charcoal_pile", Some(PEASANT));
+    alone.buildings[pile].stock[coal] = 784;
+    assert_eq!(seen(&alone), 784);
+}

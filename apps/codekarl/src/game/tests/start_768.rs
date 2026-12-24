@@ -3855,6 +3855,7 @@ fn ck467_accepted_seed_768_reference() {
         // where pay without room goes and who works for the monasteries, all before the start. The archive and the logs are unchanged.
         // CK-717 changes what workers expect to earn in food, CK-708 how many cows a fief is and CK-718 what a contract saves; CK-712 changes what
         // the workshops offer on the first day. The archive and the logs are unchanged.
+        // CK-703 and CK-716 change which trips set out, and CK-720 which payments a deal takes; they move the economy after the first noon only.
         let expected = if day == 0 {
             (
                 3_681_331,
@@ -3869,7 +3870,7 @@ fn ck467_accepted_seed_768_reference() {
                 0xc7ba_fc9b_5cf2_da1d,
                 2_110_198,
                 0xf4e6_df8b_30c0_abfa,
-                0xbc50_9b30_ad98_d46c,
+                0x0942_fde2_0419_6344,
             )
         };
         actuals.push((

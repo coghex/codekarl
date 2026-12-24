@@ -534,6 +534,20 @@ impl Book {
         Ok(())
     }
 
+    /// The target a pop's own price of a good is reckoned with: its heat target in loads of a fuel, its clothing target in pieces of a
+    /// clothing good, and its target of any other.
+    pub(crate) fn price_target(&self, rules: &Rules, pop: usize, good: usize) -> u128 {
+        let item = &rules.goods[good];
+        let fuel_supply = item.category_supplied("fuel", 1);
+        if fuel_supply > 0 {
+            self.fuel_target_heat[pop].div_ceil(fuel_supply)
+        } else if item.clothing_person_days > 0 {
+            self.clothing_target_tenths[pop].div_ceil(u128::from(item.clothing_person_days) * 10)
+        } else {
+            self.target[pop][good]
+        }
+    }
+
     pub(crate) fn raw_position(&self, pop: usize, good: usize) -> Position {
         let lack = self.lack[pop][good];
         if let Some(position) = self.fuel[pop][good] {
@@ -771,6 +785,15 @@ pub(crate) fn place_totals_with_taste(
     )
 }
 
+/// One household's side of its market at the hour of a look, by good in rules order (CK-716).
+#[derive(Clone)]
+pub(crate) struct HouseholdMarket {
+    /// What it wants to buy.
+    pub(crate) want: Vec<u128>,
+    /// What the market lets it sell: its spare, its share of its buildings' included, less its own want of the good.
+    pub(crate) surplus: Vec<u128>,
+}
+
 /// Cached resident-only (`visitors = 0`) market snapshot for one place within a look pass (CK-532).
 /// Never passed to live exchanges with visiting traders (which construct `BuildingParts` with
 /// `visits.len()` visitor rows).
@@ -779,6 +802,7 @@ pub(crate) struct PlaceMarketSnapshot {
     parts: BuildingParts,
     want: Vec<u128>,
     spare: Vec<u128>,
+    households: Vec<HouseholdMarket>,
 }
 
 impl PlaceMarketSnapshot {
@@ -810,18 +834,34 @@ impl PlaceMarketSnapshot {
         )?;
         let goods = rules.goods.len();
         let (mut want, mut spare) = (vec![0_u128; goods], vec![0_u128; goods]);
+        let mut households = Vec::with_capacity(place.pops.len());
         for pop in 0..place.pops.len() {
+            let mut household = HouseholdMarket {
+                want: vec![0; goods],
+                surplus: vec![0; goods],
+            };
             for good in 0..goods {
-                want[good] = want[good].saturating_add(book.position(pop, good).want);
-                spare[good] = spare[good].saturating_add(parts.total(&book, pop, good));
+                let wanted = book.position(pop, good).want;
+                let offered = parts.total(&book, pop, good);
+                want[good] = want[good].saturating_add(wanted);
+                spare[good] = spare[good].saturating_add(offered);
+                household.want[good] = wanted;
+                household.surplus[good] = offered.saturating_sub(wanted);
             }
+            households.push(household);
         }
         Ok(Self {
             book,
             parts,
             want,
             spare,
+            households,
         })
+    }
+
+    /// Each household's side of the market, in the order of the pops.
+    pub(crate) fn households(&self) -> &[HouseholdMarket] {
+        &self.households
     }
 
     pub(crate) fn place_totals(&self) -> (&[u128], &[u128]) {
@@ -858,6 +898,9 @@ impl PlaceMarketSnapshot {
         TraderView {
             deficit,
             target,
+            price_target: (0..goods)
+                .map(|good| self.book.price_target(rules, pop, good))
+                .collect(),
             spare,
             hungry: self.book.hungry[pop],
         }
@@ -893,6 +936,8 @@ pub(crate) struct TraderView {
     pub(crate) deficit: Vec<u128>,
     /// The target, by good.
     pub(crate) target: Vec<u128>,
+    /// The target its own prices are reckoned with in the market, by good ([`Book::price_target`]).
+    pub(crate) price_target: Vec<u128>,
     /// What it could offer, by good.
     pub(crate) spare: Vec<u128>,
     /// Whether it holds less than [`FOOD_DAYS_KEPT`] days of food.

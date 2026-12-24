@@ -4,8 +4,9 @@ use super::{
     BTreeMap, DataError, EconomyState, ExpeditionVehicle, Hours, Journey, JourneyQuery, LookEvent,
     LookInputs, LookObserver, Mode, Paces, Party, Plan, Rules, Shape, Way, Worked, assign_leg,
     carrier_bound, expected_market_days, fit_shares, forecast, missing_data, pace_of, pack_return,
-    price, room_for_more, share_weight, species_of, ticks_of, trade, whole, worth,
+    price, room_for_more, share_weight, ticks_of, trade, whole, worth,
 };
+use crate::swap::HouseholdMarket;
 
 /// The working of the plans at one destination.
 pub(super) struct Evaluation<'a, 'b, 'q> {
@@ -13,8 +14,10 @@ pub(super) struct Evaluation<'a, 'b, 'q> {
     pub(super) journey: &'b mut JourneyQuery<'q>,
     pub(super) observer: &'b mut dyn LookObserver,
     pub(super) destination: usize,
-    pub(super) dest_want: &'a [u128],
-    pub(super) dest_spare: &'a [u128],
+    /// The households there that sell to this trader.
+    pub(super) sellers: &'a [&'a HouseholdMarket],
+    /// What they offer of the goods it wants, by good.
+    pub(super) offer: &'a [u128],
     pub(super) spoken: &'a [u64],
     pub(super) orders: &'a crate::budget::FundedOrders,
     pub(super) food_parties: BTreeMap<(u64, u64), Option<FoodParty>>,
@@ -512,7 +515,7 @@ impl Evaluation<'_, '_, '_> {
         let mut tier: Option<u8> = None;
         for want in self.input.wants {
             let available =
-                self.dest_spare[want.good].saturating_sub(u128::from(self.spoken[want.good]));
+                self.offer[want.good].saturating_sub(u128::from(self.spoken[want.good]));
             if available == 0 || tier.is_some_and(|tier| want.tier != tier) {
                 continue;
             }
@@ -750,8 +753,10 @@ impl Evaluation<'_, '_, '_> {
             .zip(&unsold_arrival)
             .map(|(&cargo, &returned)| cargo.saturating_sub(returned))
             .collect::<Vec<_>>();
-        let gain = worth(home, &projected_received)
-            .saturating_sub(worth(home, &given))
+        let gain = self
+            .input
+            .worth_received(&projected_received)
+            .saturating_sub(self.input.worth_given(&given))
             .saturating_sub(cost);
         let worked = Worked {
             plan,
@@ -938,7 +943,7 @@ impl Evaluation<'_, '_, '_> {
         Ok(None)
     }
 
-    /// The cargo out for a load: the trader's spare goods the destination wants that are not wanted back, the goods worth most for
+    /// The cargo out for a load: the trader's spare goods that the sellers of that load want and that are not wanted back, the goods worth most for
     /// their bulk first, as much of each as the legs carry with the supplies aboard, until the worth of the wanted goods that fit the way
     /// back is covered (CK-683). Each is taken to the first whole unit past that worth, and nothing goes on top of it (CK-702). A wanted good that gets no room there still does not go out.
     fn cargo(
@@ -963,13 +968,27 @@ impl Evaluation<'_, '_, '_> {
                 .checked_div(1000 - loss)
                 .unwrap_or(covered)
         };
-        let mut order: Vec<usize> = (0..goods)
-            .filter(|good| {
-                wanted[*good] == 0
-                    && species_of(rules, *good).is_none()
-                    && self.input.view.spare[*good] > 0
-                    && self.dest_want[*good] > 0
+        // Only the sellers of what comes back take the cargo as payment.
+        let paid: Vec<_> = self
+            .sellers
+            .iter()
+            .filter(|seller| {
+                fitted
+                    .iter()
+                    .zip(&seller.surplus)
+                    .any(|(units, surplus)| *units > 0 && *surplus > 0)
             })
+            .collect();
+        let taken = |good: usize| {
+            paid.iter()
+                .fold(0_u128, |sum, seller| sum.saturating_add(seller.want[good]))
+        };
+        let mut order: Vec<usize> = self
+            .input
+            .cargo_goods
+            .iter()
+            .copied()
+            .filter(|&good| wanted[good] == 0 && taken(good) > 0)
             .collect();
         order.sort_by(|a, b| {
             let bulk = |good: usize| u128::from(rules.goods[good].volume_ml.max(1));
@@ -989,8 +1008,10 @@ impl Evaluation<'_, '_, '_> {
             } else {
                 u128::try_from((cap - value) / unit_price + 1).unwrap_or(u128::MAX)
             };
-            let most = self.input.view.spare[good]
-                .min(self.dest_want[good])
+            let most = self
+                .input
+                .cargo_spare(good)
+                .min(taken(good))
                 .min(by_value)
                 .min(u128::from(crate::expedition::MOST_UNITS));
             let fits = |units: u128| {
@@ -1334,7 +1355,7 @@ impl Evaluation<'_, '_, '_> {
                 .iter()
                 .enumerate()
                 .filter(|(good, amount)| {
-                    **amount > 0 && self.dest_spare[*good] > u128::from(self.spoken[*good])
+                    **amount > 0 && self.offer[*good] > u128::from(self.spoken[*good])
                 })
                 .map(|(good, _)| {
                     let deficit = self
@@ -1348,7 +1369,7 @@ impl Evaluation<'_, '_, '_> {
         );
         let received = forecast::purchases(
             &plan.wanted,
-            self.dest_spare,
+            self.offer,
             self.spoken,
             &weights,
             &allocated,

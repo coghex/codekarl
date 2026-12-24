@@ -2,7 +2,7 @@
 
 use super::*;
 
-struct NoWays;
+pub(super) struct NoWays;
 
 impl Ways for NoWays {
     fn neighbours(&self, _: &str, _: &str) -> bool {
@@ -122,6 +122,10 @@ fn chooser_forecast_packs_purchases_before_unsold_cargo() {
     let mut journey = |home: &str, other: &str, party: &Party, modes, way| {
         looker.ways.journey(home, other, party, modes, way)
     };
+    let market = swap::HouseholdMarket {
+        want: dest_want,
+        surplus: dest_spare,
+    };
     let mut evaluation = Evaluation {
         input: LookInputs {
             rules: looker.rules,
@@ -133,14 +137,15 @@ fn chooser_forecast_packs_purchases_before_unsold_cargo() {
             limit: 48,
             view: &view,
             wants: &wants,
+            cargo_goods: &cargo_goods(looker.rules, &view),
             available: None,
             home_snapshot: &home.snapshot,
         },
         journey: &mut journey,
         observer: looker.observer,
         destination: 1,
-        dest_want: &dest_want,
-        dest_spare: &dest_spare,
+        sellers: &[&market],
+        offer: &market.surplus,
         spoken: &spoken,
         orders: destination.snapshot.funded_orders(),
         food_parties: BTreeMap::new(),
@@ -353,6 +358,10 @@ fn ck518_chooser_forecasts_outbound_spoilage() {
     let mut journey = |home: &str, other: &str, party: &Party, modes, way| {
         looker.ways.journey(home, other, party, modes, way)
     };
+    let market = swap::HouseholdMarket {
+        want: dest_want,
+        surplus: dest_spare,
+    };
     let mut evaluation = Evaluation {
         input: LookInputs {
             rules: looker.rules,
@@ -364,14 +373,15 @@ fn ck518_chooser_forecasts_outbound_spoilage() {
             limit: 48,
             view: &view,
             wants: &wants,
+            cargo_goods: &cargo_goods(looker.rules, &view),
             available: None,
             home_snapshot: &home.snapshot,
         },
         journey: &mut journey,
         observer: looker.observer,
         destination: 1,
-        dest_want: &dest_want,
-        dest_spare: &dest_spare,
+        sellers: &[&market],
+        offer: &market.surplus,
         spoken: &spoken,
         orders: destination.snapshot.funded_orders(),
         food_parties: BTreeMap::new(),
@@ -590,6 +600,10 @@ fn ck462_direct_forecast_uses_the_saved_day_presence_for_trial_demand() {
         let mut journey = |home: &str, other: &str, party: &Party, modes, way| {
             looker.ways.journey(home, other, party, modes, way)
         };
+        let market = swap::HouseholdMarket {
+            want: dest_want,
+            surplus: dest_spare,
+        };
         let evaluation = Evaluation {
             input: LookInputs {
                 rules: looker.rules,
@@ -601,14 +615,15 @@ fn ck462_direct_forecast_uses_the_saved_day_presence_for_trial_demand() {
                 limit: 48,
                 view: &view,
                 wants: &wants,
+                cargo_goods: &cargo_goods(looker.rules, &view),
                 available: None,
                 home_snapshot: &home.snapshot,
             },
             journey: &mut journey,
             observer: looker.observer,
             destination: 1,
-            dest_want: &dest_want,
-            dest_spare: &dest_spare,
+            sellers: &[&market],
+            offer: &market.surplus,
             spoken: &spoken,
             orders: destination.snapshot.funded_orders(),
             food_parties: BTreeMap::new(),

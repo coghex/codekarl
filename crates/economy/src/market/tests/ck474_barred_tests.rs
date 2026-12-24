@@ -1,6 +1,7 @@
 //! Tests for barred bids, unsold food on returning caravans, and opening requotes.
 
 use super::*;
+use crate::market::fair_payment::Terms;
 
 fn sweep_snapshot(group: &GroupMarket<'_>) -> String {
     format!(
@@ -203,8 +204,12 @@ fn ck474_successful_trade_sweep_records_a_pending_caravan_sale() {
             bids: Vec::new(),
         });
         let valuation = group.seller_valuation(buyer, seller, fish).unwrap();
+        let terms = Terms {
+            price: ask,
+            bid: ask,
+        };
         let plan = group
-            .find_best_quantity(1, buyer, ask, None, true, &valuation)
+            .find_best_quantity(1, buyer, terms, None, true, &valuation)
             .unwrap()
             .expect("resident trade fits the opening pool");
         group.commit_trade(0, plan).unwrap();

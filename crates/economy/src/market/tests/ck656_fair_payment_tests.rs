@@ -1,7 +1,7 @@
 //! Fair payments: the bounded search, and one noon with a visiting merchant.
 
 use super::*;
-use crate::market::fair_payment::{Basket, PayGood, search};
+use crate::market::fair_payment::{Basket, PayGood, Terms, search};
 
 type Check = fn(u64, &Basket) -> bool;
 
@@ -95,7 +95,12 @@ fn search_finds_a_fair_payment_or_buys_nothing() {
             .enumerate()
             .map(|(good, &(worth, most))| PayGood { good, worth, most })
             .collect();
-        let found = search(&goods, *price, *start, false, |q, basket| {
+        // A bid at the price leaves only the tenth.
+        let terms = Terms {
+            price: *price,
+            bid: *price,
+        };
+        let found = search(&goods, terms, *start, false, |q, basket, _| {
             Ok(check(q, basket).then(|| (q, basket.clone())))
         });
         assert_eq!(&found.unwrap(), expected, "{name}");
@@ -107,10 +112,16 @@ fn search_finds_a_fair_payment_or_buys_nothing() {
         worth: 10,
         most: u128::from(u64::MAX),
     }];
-    let found = search(&goods, 10, u64::MAX, false, |_, _| {
-        tested += 1;
-        Ok(None::<()>)
-    });
+    let found = search(
+        &goods,
+        Terms { price: 10, bid: 10 },
+        u64::MAX,
+        false,
+        |_, _, _| {
+            tested += 1;
+            Ok(None::<()>)
+        },
+    );
     assert_eq!((found.unwrap(), tested), (None, 24));
 }
 
@@ -133,7 +144,7 @@ fn a_noon_refuses_unfair_payments_and_goes_on() {
     let mut place = state.places[1].clone();
     // A buyer who holds none of what it wants values it at one and a half times these: the seller
     // counts barley at 100 and oats at 51.
-    for (good, price) in [(barley, 67), (oats, 34), (fish, 134), (herbs, 70)] {
+    for (good, price) in [(barley, 67), (oats, 34), (fish, 60), (herbs, 70)] {
         place.prices_milli[good] = price;
     }
     let wants = |good, units: u128| Want {
@@ -192,7 +203,7 @@ fn a_noon_refuses_unfair_payments_and_goes_on() {
         bids: Vec::new(),
     };
 
-    // The merchant's one bushel is worth 100: too much for the fish at 40, fair for herbs at 95.
+    // The merchant's one bushel is worth 100: too much for the fish at 40, which it values at 90, and fair for herbs at 95.
     let mut group = market([(fish, 1), (herbs, 1)]);
     group.sales = vec![sale(&group, 0, fish, 40, 1), sale(&group, 1, herbs, 95, 1)];
     let buyer = merchant(&group);
@@ -202,7 +213,7 @@ fn a_noon_refuses_unfair_payments_and_goes_on() {
     assert_eq!((group.trace[0].good, group.trace[0].quantity), (herbs, 1));
     assert_eq!(group.trace[0].payment, vec![(barley, 1)]);
 
-    // The merchant could pay 50 for two fish, but the second bid of 60 sets the price.
+    // The merchant could pay 50 for two fish, but the second bid of 60 sets the price, and one fish is worth 90 to it.
     let mut group = market([(fish, 2), (herbs, 0)]);
     let buyer = merchant(&group);
     let next = find(&group, ParticipantKind::Pop(THIRD));

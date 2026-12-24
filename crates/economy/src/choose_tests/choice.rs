@@ -39,11 +39,13 @@ fn a_trip_that_pays_is_made_a_job_and_the_trader_has_looked() {
 #[test]
 fn a_trip_that_does_not_gain_is_refused_and_the_look_is_still_recorded() {
     let rules = rules();
-    // The destination has fish to spare but home values fish no more than the destination does: what is brought is worth what is given
-    // up, and the trip costs its supplies.
+    // The destination has fish to spare but asks four times what fish costs at home: even at the most that home would pay, one and a
+    // half times its price, what is brought is worth less than what is given up.
     let mut home = home_place(&rules, "home", 40, 40);
     set_price(&rules, &mut home, "white_fish", 1);
-    let mut state = world(vec![home, dest_place(&rules, "dest", 100, 100)]);
+    let mut dest = dest_place(&rules, "dest", 100, 100);
+    set_price(&rules, &mut dest, "white_fish", 4);
+    let mut state = world(vec![home, dest]);
     let mut ways = Table::default().both("home", "dest", vec![fixed(6)], vec![fixed(6)]);
     let report = look(&rules, &mut state, &mut ways, at(10, 2));
     assert_eq!(report.trades + report.builds, 0, "{report:?}");

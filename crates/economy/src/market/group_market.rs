@@ -1,6 +1,6 @@
 //! Independent `GroupMarket` clearing engine (one intact `impl`) and pop fuel heat targets.
 
-use super::fair_payment::{Basket, PayGood, search};
+use super::fair_payment::{Basket, PayGood, Terms, search};
 use super::repair_orders::Purse;
 use super::{
     BTreeMap, Bid, DataError, Destination, Exchange, MarketFill, Participant, ParticipantKind,
@@ -51,12 +51,19 @@ type AnyReceiptPlan = (Option<Vec<Want>>, Vec<(Option<usize>, u64, Route)>);
 
 type SellerReceiptPlan = (Vec<Want>, Vec<Vec<(Option<usize>, u64, Route)>>);
 
+/// What a deal settles at: the price of a unit, and what the whole deal is worth (CK-720).
+#[derive(Clone, Copy)]
+struct Agreed {
+    price: u128,
+    value: u128,
+}
+
 /// Complete verified trade plan produced by rule 18's feasibility check and executed by `commit_trade`.
 pub(super) struct TradePlan {
     sale_idx: usize,
     buyer: usize,
     quantity: u64,
-    price: u128,
+    agreed: Agreed,
     pool_volume_ml: u128,
     pool_weight_g: u128,
     seller_debit: SourceDebit,
@@ -107,7 +114,7 @@ impl<'a> GroupMarket<'a> {
         &mut self,
         sale_idx: usize,
         bid: &Bid,
-        price: u128,
+        terms: Terms,
         valuation: &SellerValuation,
     ) -> Result<(), DataError> {
         #[cfg(test)]
@@ -121,7 +128,7 @@ impl<'a> GroupMarket<'a> {
         let lp = self.sales[sale_idx].local_place;
         let remaining = self.days[lp].pool;
         self.days[lp].pool = PlacePool::for_place(self.rules, &self.places[lp]);
-        let feasible = self.bid_quantity(sale_idx, bid, price, true, valuation);
+        let feasible = self.bid_quantity(sale_idx, bid, terms, true, valuation);
         self.days[lp].pool = remaining;
         if feasible?.is_some() {
             self.mark_visit(seller, true);
@@ -143,8 +150,13 @@ impl<'a> GroupMarket<'a> {
                 continue;
             }
             let valuation = self.bid_valuation(&bid, seller, good)?;
-            if willing.min(valuation.total_worth).min(bid.quote) >= ask {
-                self.record_barred_bid(sale_idx, &bid, ask, &valuation)?;
+            let quote = willing.min(valuation.total_worth).min(bid.quote);
+            if quote >= ask {
+                let terms = Terms {
+                    price: ask,
+                    bid: quote,
+                };
+                self.record_barred_bid(sale_idx, &bid, terms, &valuation)?;
             }
         }
         Ok(())
@@ -231,18 +243,9 @@ impl<'a> GroupMarket<'a> {
     fn participant_target(&self, part: usize, good: usize) -> u128 {
         let p = self.participants[part];
         match p.kind {
-            ParticipantKind::Pop(pop) => {
-                let item = &self.rules.goods[good];
-                let fuel_supply = item.category_supplied("fuel", 1);
-                if fuel_supply > 0 {
-                    self.days[p.local_place].book.fuel_target_heat[pop].div_ceil(fuel_supply)
-                } else if item.clothing_person_days > 0 {
-                    let cloth_supply = u128::from(item.clothing_person_days) * 10;
-                    self.days[p.local_place].book.clothing_target_tenths[pop].div_ceil(cloth_supply)
-                } else {
-                    self.days[p.local_place].book.target[pop][good]
-                }
-            }
+            ParticipantKind::Pop(pop) => self.days[p.local_place]
+                .book
+                .price_target(self.rules, pop, good),
             ParticipantKind::Caravan { visit_index, .. } => u128::from(
                 self.days[p.local_place].visitors[visit_index]
                     .expedition
@@ -617,8 +620,12 @@ impl<'a> GroupMarket<'a> {
                 continue;
             }
             // Rule 15b: some positive quantity must be feasible at `ask` ignoring the pool.
+            let terms = Terms {
+                price: ask,
+                bid: quote,
+            };
             if self
-                .bid_quantity(sale_idx, bid, ask, false, &valuation)?
+                .bid_quantity(sale_idx, bid, terms, false, &valuation)?
                 .is_some()
             {
                 best = Some((ask, sale_idx, quote));
@@ -650,16 +657,16 @@ impl<'a> GroupMarket<'a> {
         &self,
         sale_idx: usize,
         bid: &Bid,
-        price: u128,
+        terms: Terms,
         check_pool: bool,
         valuation: &SellerValuation,
     ) -> Result<Option<TradePlan>, DataError> {
         match bid.repair {
-            Some(order) => self.repair_quantity(sale_idx, order, price, check_pool, valuation),
+            Some(order) => self.repair_quantity(sale_idx, order, terms, check_pool, valuation),
             None => self.find_best_quantity(
                 sale_idx,
                 bid.buyer,
-                price,
+                terms,
                 Some(bid.want),
                 check_pool,
                 valuation,
@@ -699,8 +706,12 @@ impl<'a> GroupMarket<'a> {
                         continue;
                     }
                     // Drop if no positive quantity is feasible at `ask` ignoring the pool.
+                    let terms = Terms {
+                        price: ask,
+                        bid: requote,
+                    };
                     if self
-                        .bid_quantity(sale_idx, &bid, ask, false, &valuation)?
+                        .bid_quantity(sale_idx, &bid, terms, false, &valuation)?
                         .is_none()
                     {
                         continue;
@@ -728,17 +739,18 @@ impl<'a> GroupMarket<'a> {
 
                 // Winner is live_bids[0]; keep the remaining live bids for the next iteration.
                 let mut iter = live_bids.into_iter();
-                let (winner_bid, _, winner_val) = iter.next().expect("live_bids is non-empty");
+                let (winner_bid, quote, winner_val) = iter.next().expect("live_bids is non-empty");
+                let terms = Terms { price, bid: quote };
                 self.sales[sale_idx].bids = iter.map(|(b, _, _)| b).collect();
 
                 // Rule 18: greatest feasible quantity including the pool.
                 if let Some(plan) =
-                    self.bid_quantity(sale_idx, &winner_bid, price, true, &winner_val)?
+                    self.bid_quantity(sale_idx, &winner_bid, terms, true, &winner_val)?
                 {
                     self.commit_trade(round, plan)?;
                     trades += 1;
                 } else {
-                    self.record_barred_bid(sale_idx, &winner_bid, price, &winner_val)?;
+                    self.record_barred_bid(sale_idx, &winner_bid, terms, &winner_val)?;
                     // Rule 3: if the seller's place pool can no longer fit any trade on this sale,
                     // close it so later rounds do not trap neighbour buyers on an exhausted place.
                     let sale_place = self.sales[sale_idx].local_place;
@@ -915,14 +927,14 @@ impl<'a> GroupMarket<'a> {
         })
     }
 
-    /// Finds how much the buyer takes at `price`: starts at a simple upper limit and searches down
+    /// Finds how much the buyer takes on these `terms`: starts at a simple upper limit and searches down
     /// for an amount with a fair payment that passes every rule 18 check (CK-656). Without the pool
     /// this only screens a bid, so the first amount that passes is enough.
     pub(super) fn find_best_quantity(
         &self,
         sale_idx: usize,
         buyer: usize,
-        price: u128,
+        terms: Terms,
         bid_want_cap: Option<u128>,
         check_pool: bool,
         valuation: &SellerValuation,
@@ -937,7 +949,7 @@ impl<'a> GroupMarket<'a> {
         }
         let seller_avail = sale.amount.min(self.participant_surplus(seller, good)?);
         let mut cap = buyer_want.min(seller_avail);
-        if cap == 0 || valuation.total_worth < price {
+        if cap == 0 || valuation.total_worth < terms.price {
             return Ok(None);
         }
 
@@ -955,21 +967,27 @@ impl<'a> GroupMarket<'a> {
                 cap = cap.min(max_room);
             }
         }
-        self.search_quantity(sale_idx, price, cap, check_pool, valuation, |q, basket| {
-            self.plan_trade(sale_idx, buyer, price, q, check_pool, basket)
-        })
+        self.search_quantity(
+            sale_idx,
+            terms,
+            cap,
+            check_pool,
+            valuation,
+            |q, basket, agreed| self.plan_trade(sale_idx, buyer, agreed, q, check_pool, basket),
+        )
     }
 
     /// The search from `cap` down, as far as the payment and the pool reach.
     fn search_quantity(
         &self,
         sale_idx: usize,
-        price: u128,
+        terms: Terms,
         mut cap: u128,
         check_pool: bool,
         valuation: &SellerValuation,
-        check: impl FnMut(u64, &Basket) -> Result<Option<TradePlan>, DataError>,
+        mut check: impl FnMut(u64, &Basket, Agreed) -> Result<Option<TradePlan>, DataError>,
     ) -> Result<Option<TradePlan>, DataError> {
+        let price = terms.price;
         let (good, lp) = (self.sales[sale_idx].good, self.sales[sale_idx].local_place);
         if price > 0 {
             cap = cap.min(valuation.total_worth / price);
@@ -1017,7 +1035,13 @@ impl<'a> GroupMarket<'a> {
         let Ok(start) = u64::try_from(cap) else {
             return Ok(None);
         };
-        search(&valuation.goods, price, start, !check_pool, check)
+        search(
+            &valuation.goods,
+            terms,
+            start,
+            !check_pool,
+            |q, basket, value| check(q, basket, Agreed { price, value }),
+        )
     }
 
     /// Exact safe upper bound on how many units of `good` a resident buyer could possibly receive,
@@ -1106,7 +1130,7 @@ impl<'a> GroupMarket<'a> {
         &self,
         sale_idx: usize,
         buyer: usize,
-        price: u128,
+        agreed: Agreed,
         q: u64,
         check_pool: bool,
         basket: &Basket,
@@ -1141,7 +1165,7 @@ impl<'a> GroupMarket<'a> {
         self.complete_plan(
             sale_idx,
             buyer,
-            price,
+            agreed,
             q,
             size,
             basket,
@@ -1160,7 +1184,7 @@ impl<'a> GroupMarket<'a> {
         &self,
         sale_idx: usize,
         buyer: usize,
-        price: u128,
+        agreed: Agreed,
         q: u64,
         (pool_volume_ml, pool_weight_g): (u128, u128),
         basket: &Basket,
@@ -1234,7 +1258,7 @@ impl<'a> GroupMarket<'a> {
             sale_idx,
             buyer,
             quantity: q,
-            price,
+            agreed,
             pool_volume_ml,
             pool_weight_g,
             seller_debit,
@@ -2082,23 +2106,27 @@ impl<'a> GroupMarket<'a> {
             buyer: self.participants[buyer].kind,
             good,
             quantity: q,
-            price_milli: plan.price,
+            price_milli: plan.agreed.price,
+            value_milli: plan.agreed.value,
             payment: payment_trace,
         });
 
         Ok(())
     }
 
-    /// Credits each workshop that supplies either side of a committed trade with its share of the agreed price (CK-655).
+    /// Credits each workshop that supplies either side of a committed trade with its share of what the deal is worth (CK-655, CK-720).
     fn credit_workshops(&mut self, plan: &TradePlan) -> Result<(), DataError> {
         let sale = &self.sales[plan.sale_idx];
         let (good, seller, seller_lp) = (sale.good, sale.seller, sale.local_place);
-        let price = u64::try_from(plan.price)
-            .map_err(|_| missing_data("market.cost".into(), "trade price overflow"))?;
+        let value = plan.agreed.value;
         if matches!(self.participants[seller].kind, ParticipantKind::Pop(_)) {
             for &(source, units) in plan.seller_debit.sources.iter().filter(|item| item.0 > 0) {
                 let building = &mut self.places[seller_lp].buildings[source - 1];
-                crate::workshop_earnings::income(self.rules, building, good, units, price)?;
+                let share = value
+                    .checked_mul(units.into())
+                    .ok_or_else(|| missing_data("market.cost".into(), "trade cost overflow"))?
+                    / u128::from(plan.quantity);
+                crate::workshop_earnings::sold(self.rules, building, good, share)?;
             }
         }
         let payer = self.participants[plan.buyer];
@@ -2115,13 +2143,10 @@ impl<'a> GroupMarket<'a> {
                     });
                 }
             }
-            let agreed = u128::from(plan.quantity)
-                .checked_mul(plan.price)
-                .ok_or_else(|| missing_data("market.cost".into(), "trade cost overflow"))?;
             crate::workshop_earnings::payment(
                 self.rules,
                 &mut self.places[payer.local_place].buildings,
-                agreed,
+                value,
                 &parts,
             )?;
         }

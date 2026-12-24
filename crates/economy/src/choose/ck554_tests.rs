@@ -266,6 +266,10 @@ fn outgoing_age_matches_the_original_draw_from_each_stock_source() {
         let home = CachedPlace::build(&rules, &state, 0).unwrap();
         let view = home.snapshot.trader_view(&rules, &state.places[0], CLERGY);
         let (dest_want, dest_spare) = home.snapshot.place_totals();
+        let market = swap::HouseholdMarket {
+            want: dest_want.to_vec(),
+            surplus: dest_spare.to_vec(),
+        };
         let mut evaluation = Evaluation {
             input: LookInputs {
                 rules: &rules,
@@ -277,14 +281,15 @@ fn outgoing_age_matches_the_original_draw_from_each_stock_source() {
                 limit: 168,
                 view: &view,
                 wants: &[],
+                cargo_goods: &cargo_goods(&rules, &view),
                 available: None,
                 home_snapshot: &home.snapshot,
             },
             journey: &mut |_, _, _, _, _| Ok(None),
             observer: &mut (),
             destination: 0,
-            dest_want,
-            dest_spare,
+            sellers: &[&market],
+            offer: &market.surplus,
             spoken: &vec![0; rules.goods.len()],
             orders: home.snapshot.funded_orders(),
             food_parties: BTreeMap::new(),

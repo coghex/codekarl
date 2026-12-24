@@ -89,6 +89,8 @@ pub(crate) struct MarketFill {
     pub(crate) good: usize,
     pub(crate) quantity: u64,
     pub(crate) price_milli: u128,
+    /// What the whole deal is worth: the price of its units, or what was paid where only the bid makes the payment fair (CK-720).
+    pub(crate) value_milli: u128,
     pub(crate) payment: Vec<(usize, u64)>,
 }
 

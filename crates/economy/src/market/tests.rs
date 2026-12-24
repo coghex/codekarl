@@ -9,3 +9,4 @@ mod ck656_fair_payment_tests;
 mod ck659_repair_tests;
 mod ck678_second_sharing_tests;
 mod ck696_table_salt_tests;
+mod ck720_whole_unit_tests;

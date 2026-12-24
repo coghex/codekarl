@@ -7,7 +7,7 @@ use crate::fixtures::{
     settle_the_rest, spare, want, world,
 };
 
-const ON_FOOT: Shape = Shape {
+pub(super) const ON_FOOT: Shape = Shape {
     land: None,
     boat: None,
     crew: Crew::Foot(1),
@@ -15,7 +15,7 @@ const ON_FOOT: Shape = Shape {
     out_only: None,
     back_only: None,
 };
-const WITH_CART: Shape = Shape {
+pub(super) const WITH_CART: Shape = Shape {
     land: Some(Held {
         kind: 0,
         number: Some(1),
@@ -25,7 +25,7 @@ const WITH_CART: Shape = Shape {
 };
 
 /// Hands `run` the peasant's look from the first place to the second. Each way asked for takes the hours that `hours` gives next.
-fn look<R>(
+pub(super) fn look<R>(
     rules: &Rules,
     state: &EconomyState,
     wants: &[Want],
@@ -33,19 +33,20 @@ fn look<R>(
     run: impl FnOnce(&mut Evaluation<'_, '_, '_>) -> R,
 ) -> R {
     let (dest_want, _) = swap::place_totals(rules, &state.places[1]).unwrap();
-    look_with(rules, state, wants, &dest_want, hours, run)
+    let view = swap::trader_view(rules, &state.places[0], PEASANT).unwrap();
+    look_with(rules, state, &view, wants, &dest_want, hours, run)
 }
 
-/// The same with the destination wanting `dest_want`.
-fn look_with<R>(
+/// The same with the trader seeing itself as `view` and the destination wanting `dest_want`.
+pub(super) fn look_with<R>(
     rules: &Rules,
     state: &EconomyState,
+    view: &swap::TraderView,
     wants: &[Want],
     dest_want: &[u128],
     hours: &mut dyn FnMut() -> u64,
     run: impl FnOnce(&mut Evaluation<'_, '_, '_>) -> R,
 ) -> R {
-    let view = swap::trader_view(rules, &state.places[0], PEASANT).unwrap();
     let (_, dest_spare) = swap::place_totals(rules, &state.places[1]).unwrap();
     let home = CachedPlace::build(rules, state, 0).unwrap();
     let destination = CachedPlace::build(rules, state, 1).unwrap();
@@ -64,6 +65,10 @@ fn look_with<R>(
             arrival: [0, 0],
         }))
     };
+    let market = swap::HouseholdMarket {
+        want: dest_want.to_vec(),
+        surplus: dest_spare,
+    };
     let mut evaluation = Evaluation {
         input: LookInputs {
             rules,
@@ -73,16 +78,17 @@ fn look_with<R>(
             home: 0,
             pop: PEASANT,
             limit: 100,
-            view: &view,
+            view,
             wants,
+            cargo_goods: &cargo_goods(rules, view),
             available: None,
             home_snapshot: &home.snapshot,
         },
         journey: &mut journey,
         observer: &mut (),
         destination: 1,
-        dest_want,
-        dest_spare: &dest_spare,
+        sellers: &[&market],
+        offer: &market.surplus,
         spoken: &vec![0; rules.goods.len()],
         orders: destination.snapshot.funded_orders(),
         food_parties: BTreeMap::new(),
@@ -92,7 +98,7 @@ fn look_with<R>(
 }
 
 /// A cart that carries 30, barley that weighs 1 and casks of fish that weigh 10: three casks come home.
-fn cask_trade(casks: u64) -> (Rules, EconomyState, Vec<Want>) {
+pub(super) fn cask_trade(casks: u64) -> (Rules, EconomyState, Vec<Want>) {
     let mut rules = rules_with(&["hand_cart"]);
     for item in &mut rules.goods {
         item.weight_g = 1;
@@ -127,7 +133,7 @@ fn cask_trade(casks: u64) -> (Rules, EconomyState, Vec<Want>) {
 }
 
 /// What `casks` at 2 take out in barley at 1: their worth, the allowance for the loss in the swap and the unit that rounds up.
-fn barley_for(rules: &Rules, casks: u64) -> u64 {
+pub(super) fn barley_for(rules: &Rules, casks: u64) -> u64 {
     let loss = i128::from(rules.swap_loss_limit_pm);
     let cap = i128::from(casks) * 2000 * 1000 / (1000 - loss);
     u64::try_from(cap / 1000 + 1).unwrap()
@@ -138,7 +144,9 @@ fn plan_for(casks: u64) -> (u64, u64, i128) {
     best_plan(&cask_trade(casks))
 }
 
-fn best_plan((rules, state, wants): &(Rules, EconomyState, Vec<Want>)) -> (u64, u64, i128) {
+pub(super) fn best_plan(
+    (rules, state, wants): &(Rules, EconomyState, Vec<Want>),
+) -> (u64, u64, i128) {
     let parties = BTreeMap::from([(WITH_CART.party(rules), vec!["dest".to_owned()])]);
     let worked = look(rules, state, wants, &mut || 2, |evaluation| {
         evaluation.cheapest(&[WITH_CART], &parties)
@@ -155,8 +163,9 @@ fn ck683_the_cargo_covers_only_what_comes_home() {
     assert_eq!((some.0, some.1), (2, barley_for(&rules, 2)));
     let full = plan_for(3);
     assert_eq!((full.0, full.1), (3, barley_for(&rules, 3)));
-    // Seventeen more that do not fit change nothing.
-    assert_eq!(plan_for(20), full);
+    // Seventeen more that do not fit change nothing in the load, though each cask is worth more to a trader who lacks more.
+    let more = plan_for(20);
+    assert_eq!((more.0, more.1), (full.0, full.1));
 }
 
 #[test]
@@ -187,10 +196,12 @@ fn ck683_a_wanted_good_without_room_does_not_go_out() {
     let nothing = vec![0; rules.goods.len()];
     let mut dest_want = swap::place_totals(&rules, &state.places[1]).unwrap().0;
     dest_want[hides] = 2;
+    let view = swap::trader_view(&rules, &state.places[0], PEASANT).unwrap();
     let out = |wanted: &[u64]| {
         look_with(
             &rules,
             &state,
+            &view,
             &wants,
             &dest_want,
             &mut || 2,

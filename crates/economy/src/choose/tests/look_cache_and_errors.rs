@@ -133,6 +133,10 @@ fn ck539_aged_home_stock_and_retiming_use_the_fresh_count() {
         let mut journey = |home: &str, other: &str, party: &Party, modes, way| {
             looker.ways.journey(home, other, party, modes, way)
         };
+        let market = swap::HouseholdMarket {
+            want: dest_want,
+            surplus: dest_spare,
+        };
         let mut evaluation = Evaluation {
             input: LookInputs {
                 rules: looker.rules,
@@ -144,14 +148,15 @@ fn ck539_aged_home_stock_and_retiming_use_the_fresh_count() {
                 limit: 100,
                 view: &view,
                 wants: &[],
+                cargo_goods: &cargo_goods(looker.rules, &view),
                 available: None,
                 home_snapshot: &home.snapshot,
             },
             journey: &mut journey,
             observer: looker.observer,
             destination: 1,
-            dest_want: &dest_want,
-            dest_spare: &dest_spare,
+            sellers: &[&market],
+            offer: &market.surplus,
             spoken: &empty,
             orders: destination.snapshot.funded_orders(),
             food_parties: BTreeMap::new(),

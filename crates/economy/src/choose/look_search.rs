@@ -3,7 +3,7 @@
 use super::{
     BTreeMap, BigInt, Crew, DataError, EconomyState, Held, Hours, JourneyQuery, LookCache,
     LookObserver, Mode, Paces, Party, PlaceState, Plan, Rules, Shape, Trip, Way, Ways,
-    choose_markets, fastest_paces, gather_destinations, missing_data, swap, trade,
+    choose_markets, fastest_paces, gather_destinations, missing_data, species_of, swap, trade,
     work_destination,
 };
 use rayon::prelude::*;
@@ -275,11 +275,17 @@ pub(super) fn price(place: &PlaceState, good: usize) -> u128 {
 }
 
 pub(super) fn worth(place: &PlaceState, amounts: &[u64]) -> i128 {
+    worth_at(amounts, |good| price(place, good))
+}
+
+/// The worth of these amounts at a price for each good.
+fn worth_at(amounts: &[u64], price: impl Fn(usize) -> u128) -> i128 {
     amounts
         .iter()
         .enumerate()
+        .filter(|(_, units)| **units > 0)
         .map(|(good, units)| {
-            i128::try_from(u128::from(*units) * price(place, good)).unwrap_or(i128::MAX)
+            i128::try_from(u128::from(*units).saturating_mul(price(good))).unwrap_or(i128::MAX)
         })
         .fold(0_i128, i128::saturating_add)
 }
@@ -299,7 +305,10 @@ impl Looker<'_> {
                 continue;
             }
             let coming = expected.map_or(0, |row| u128::from(row[good]));
-            let deficit = view.deficit[good].saturating_sub(coming);
+            // A good is wanted or spare, never both: the trader's own share of what its buildings offer comes off the want.
+            let deficit = view.deficit[good]
+                .saturating_sub(coming)
+                .saturating_sub(view.spare[good]);
             if deficit == 0 {
                 continue;
             }
@@ -517,6 +526,7 @@ impl Looker<'_> {
             limit,
             view: &view,
             wants: &wants,
+            cargo_goods: &cargo_goods(rules, &view),
             available: available.as_ref(),
             home_snapshot: &self.cache.places[home]
                 .as_ref()
@@ -811,11 +821,51 @@ pub(super) struct LookInputs<'a> {
     pub(super) limit: u64,
     pub(super) view: &'a swap::TraderView,
     pub(super) wants: &'a [Want],
+    /// The goods the trader has to spare for a cargo ([`cargo_goods`]).
+    pub(super) cargo_goods: &'a [usize],
     pub(super) available: Option<&'a Available>,
     pub(super) home_snapshot: &'a swap::PlaceMarketSnapshot,
 }
 
+/// The goods a trader has to spare for a cargo, in rules order. A live animal is no cargo.
+pub(super) fn cargo_goods(rules: &Rules, view: &swap::TraderView) -> Vec<usize> {
+    (0..rules.goods.len())
+        .filter(|&good| view.spare[good] > view.deficit[good] && species_of(rules, good).is_none())
+        .collect()
+}
+
 impl LookInputs<'_> {
+    /// What the trader can spare of a good for a cargo: what it could offer, less what it lacks of the good itself.
+    pub(super) fn cargo_spare(&self, good: usize) -> u128 {
+        self.view.spare[good].saturating_sub(self.view.deficit[good])
+    }
+
+    /// The worth of what a trip brings home, each good at the trader's willing price for it as in the market (CK-703). A good that is
+    /// not among its wants is worth nothing to it.
+    pub(super) fn worth_received(&self, amounts: &[u64]) -> i128 {
+        let home = &self.state.places[self.home];
+        worth_at(amounts, |good| {
+            let want = self.wants.iter().find(|want| want.good == good);
+            crate::market::willing_price(
+                price(home, good),
+                self.view.price_target[good],
+                want.map_or(0, |want| want.deficit),
+            )
+        })
+    }
+
+    /// The worth of what a trip gives away, each good at the trader's asking price for it as in the market (CK-703).
+    pub(super) fn worth_given(&self, amounts: &[u64]) -> i128 {
+        let home = &self.state.places[self.home];
+        worth_at(amounts, |good| {
+            crate::market::asking_price(
+                price(home, good),
+                self.view.price_target[good],
+                self.cargo_spare(good),
+            )
+        })
+    }
+
     /// The trips a year of a plan (r5 3.5, the yearly test): the fewer of what time allows and what the need left unmet allows, so a second
     /// vehicle is judged on what the trips already under way leave unmet.
     pub(super) fn trips_a_year(&self, worked: &Worked) -> u64 {
@@ -837,7 +887,10 @@ impl LookInputs<'_> {
                     .iter()
                     .find(|want| want.good == good)
                     .map_or(0, |want| want.deficit);
-                let at_home = home_offers[good].saturating_sub(others_want[good]);
+                // The trader's own share of the offers is off its want already (`wants`).
+                let at_home = home_offers[good]
+                    .saturating_sub(self.view.spare[good])
+                    .saturating_sub(others_want[good]);
                 (deficit.saturating_sub(at_home), *brings)
             })
             .collect();
