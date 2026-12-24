@@ -3845,13 +3845,15 @@ fn ck467_accepted_seed_768_reference() {
         // both change the opening's economy and the first noon after it. The archive and the logs are unchanged.
         // CK-678 gives the money set aside for goods nobody sells to other wishes, and CK-696 adds a wish for table salt; both move the
         // economy after the first noon only.
+        // CK-680, CK-687, CK-681, CK-684, CK-686 and CK-700 change what is dug, what a workshop holds of materials, what fuel stays with its
+        // maker and who is paid, in the year before the start and after it. The archive and the logs are unchanged.
         let expected = if day == 0 {
             (
                 3_681_331,
                 0xc7ba_fc9b_5cf2_da1d,
                 2_109_934,
                 0x0545_8b69_31e6_73b1,
-                0x29b9_7f48_897f_0516,
+                0x0cbc_20ef_d8c4_980e,
             )
         } else {
             (
@@ -3859,7 +3861,7 @@ fn ck467_accepted_seed_768_reference() {
                 0xc7ba_fc9b_5cf2_da1d,
                 2_110_198,
                 0xf4e6_df8b_30c0_abfa,
-                0xe595_dec9_4b56_01d5,
+                0x0a59_bc0d_d878_467b,
             )
         };
         actuals.push((

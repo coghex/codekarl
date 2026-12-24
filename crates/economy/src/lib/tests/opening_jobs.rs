@@ -341,6 +341,7 @@ fn starting_state_fills_jobs_without_monthly_limits() {
                     form: BuildingForm::WattleClay,
                     condition: building_condition::StructuralCondition::default(),
                     monthly_make: BTreeMap::new(),
+                    digging: Digging::default(),
                     storage: None,
                     hire_carries: BTreeMap::from([(
                         "peasant_labour".into(),
@@ -415,6 +416,7 @@ fn starting_state_fills_jobs_without_monthly_limits() {
                     form: BuildingForm::WattleClay,
                     condition: building_condition::StructuralCondition::default(),
                     monthly_make: BTreeMap::new(),
+                    digging: Digging::default(),
                     storage: None,
                     hire_carries: BTreeMap::from([(
                         "keepers".into(),
@@ -474,6 +476,7 @@ fn starting_state_fills_jobs_without_monthly_limits() {
             prepared_m2: 22_200,
             development_pm: 1000,
             trade: PlaceTrade::default(),
+            dug_ground: Vec::new(),
             security: security::PlaceRecord {
                 violence: security::ViolenceRecord::for_month(1, 10),
                 snapshot_people: Some(20),
@@ -654,6 +657,7 @@ fn monastery_start_fills_manager_and_ordinary_jobs_from_their_eligible_pops() {
             recruit_range_m: Some(100_000),
             market_capacity_ml_per_unit: 0,
             market_capacity_g_per_unit: 0,
+            digs: false,
             methods: vec![rules.buildings[0].methods[0].clone()],
         },
     );

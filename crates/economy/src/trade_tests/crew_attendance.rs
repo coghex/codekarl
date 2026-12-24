@@ -188,6 +188,8 @@ fn a_worker_away_keeps_the_job_when_home_workers_quit_for_low_pay() {
     state.places[0].buildings[farm]
         .wage_offers
         .insert("peasant_labour".into(), 0);
+    // Another household has inherited the farm: an owner's workers would stay (CK-700).
+    state.places[0].buildings[farm].heir = Some(u32::try_from(CLERGY).unwrap());
     fill_monthly_hiring(&rules, &mut state.places[0]).unwrap();
     let employment = &state.places[0].buildings[farm].employment[PEASANT];
     assert_eq!(employment.workers, 1);

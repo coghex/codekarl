@@ -164,6 +164,7 @@ fn a_balanced_market_holds_base_price() {
         counters: CounterBuckets::default(),
         trade: PlaceTrade::default(),
         security: security::PlaceRecord::default(),
+        dug_ground: Vec::new(),
     };
     let mut state = EconomyState {
         supper: SupperState::default(),

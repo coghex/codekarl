@@ -294,6 +294,7 @@ fn canonical_economy_round_trip_is_byte_stable() {
                     form: BuildingForm::WattleClay,
                     condition: building_condition::StructuralCondition::default(),
                     monthly_make: BTreeMap::new(),
+                    digging: Digging::default(),
                     storage: None,
                     hire_carries: BTreeMap::new(),
                     records_version: 0,
@@ -359,6 +360,7 @@ fn canonical_economy_round_trip_is_byte_stable() {
                     form: BuildingForm::WattleClay,
                     condition: building_condition::StructuralCondition::default(),
                     monthly_make: BTreeMap::new(),
+                    digging: Digging::default(),
                     storage: None,
                     hire_carries: BTreeMap::new(),
                     records_version: 0,
@@ -407,6 +409,7 @@ fn canonical_economy_round_trip_is_byte_stable() {
             development_pm: 875,
             trade: PlaceTrade::default(),
             security: security::PlaceRecord::default(),
+            dug_ground: Vec::new(),
         }],
         trade: TradeCounters::default(),
     };

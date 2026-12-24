@@ -50,6 +50,7 @@ fn good(id: &str, hunger: u32, niceties: u32, base_price: u64, fuel: bool) -> Go
         weight_g: 1,
         volume_ml: 1,
         stacked_outside: false,
+        stack_spoil_ppm: None,
         clothing_person_days: 0,
         hunger_centi: hunger,
         necessities_centi: 0,
@@ -90,6 +91,7 @@ fn method(id: &str, resource: &str, serves: &str, outputs: &[(&str, u64)]) -> Me
         recipes: Vec::new(),
         input_quality_pm: BTreeMap::new(),
         gear_annual_milli: BTreeMap::new(),
+        dug_by_the_day: None,
         containers_per_output: BTreeMap::new(),
         id: id.to_owned(),
         size_units: 5,
@@ -170,6 +172,7 @@ fn building(id: &str, mut methods: Vec<Method>) -> BuildingType {
         recruit_range_m: Some(30_000),
         market_capacity_ml_per_unit: 0,
         market_capacity_g_per_unit: 0,
+        digs: false,
         // These fixtures keep cattle but produce the listed goods directly.
         herds: if id == "storehouse" {
             BTreeMap::new()

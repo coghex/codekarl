@@ -1,8 +1,8 @@
 //! Daily place and travelling spoilage and reconciliation of claims.
 
 use super::{
-    PlaceLoss, StoreHolding, daily_loss, effective_rate, forecast_survivors, multiplier,
-    spoil_pantry, spoil_pop, stock_loss_order,
+    PlaceLoss, StoreHolding, daily_loss, daily_loss_with_stack, effective_rate, forecast_survivors,
+    multiplier, spoil_pantry, spoil_pop, stock_loss_order,
 };
 
 /// Apply a place's spoilage pass and reconcile its estate and repair claims.
@@ -145,7 +145,9 @@ pub(crate) fn spoil_place(
             } else {
                 building.recipe_state.stock_spoilage.get(key)
             };
-            let (loss, new_age) = daily_loss(physical, age, rate).ok_or_else(fail)?;
+            let stack = crate::open_stack(rules, building, index, &crate::LiveCaps)?;
+            let (loss, new_age) =
+                daily_loss_with_stack(physical, stack, age, rate).ok_or_else(fail)?;
             if building.storehouse_accounts.is_some() {
                 building.recipe_state.communal_spoilage.set(key, new_age);
             } else {

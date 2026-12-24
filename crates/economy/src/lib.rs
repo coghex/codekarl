@@ -45,6 +45,7 @@ pub mod daily_stage;
 pub mod deaths;
 pub mod diet_classes;
 pub mod diet_rows;
+mod digging;
 pub mod disease;
 pub mod disease_data;
 pub mod events;
@@ -466,6 +467,7 @@ use housing_fill::allocate_people;
 use housing_fill::give;
 pub use housing_fill::housing_fill;
 
+pub use digging::{Digging, DugGood, DugGround};
 pub use land_limits::LandCounts;
 pub use land_limits::building_footprint;
 pub use land_limits::can_build;
@@ -613,7 +615,7 @@ use ownership_shares::resolve_place_ownership;
 use ownership_shares::storage_keeper_pool;
 #[cfg(test)]
 use ownership_shares::update_recipe_culture;
-pub(crate) use ownership_shares::{contract_owner_shares, owner_shares_readonly};
+pub(crate) use ownership_shares::{building_owners, contract_owner_shares, owner_shares_readonly};
 
 use payday_credits::PendingOverflow;
 use payday_credits::record_food_kcal;
@@ -766,6 +768,7 @@ use storage_capacity::building_good_cap;
 use storage_capacity::building_good_cap_with_caps;
 use storage_capacity::building_target_cap;
 use storage_capacity::empty_storehouse_accounts;
+use storage_capacity::open_stack;
 pub use storage_capacity::receipt_capacity_ml;
 use storage_capacity::room_by_cap_and_volume;
 use storage_capacity::split_with_caps;

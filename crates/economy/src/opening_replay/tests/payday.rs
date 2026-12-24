@@ -211,6 +211,7 @@ fn replacement_receipts_are_never_paid_as_make() {
         &mut make.kept,
         &mut ledger,
         &mut Pantries::default(),
+        &caps::CapTable::default(),
     )
     .unwrap();
     assert_eq!(place.buildings[0].stock[g], 0);
@@ -422,3 +423,43 @@ fn stale_heir_is_read_only_for_payer_and_other_pops_overflow() {
 mod food;
 mod made;
 mod routes;
+mod stacks;
+
+#[test]
+fn a_camps_hired_feller_gets_a_share_of_the_wood_beyond_what_is_set_aside() {
+    for share in [0, 400] {
+        let mut rules = shipped();
+        def_mut(&mut rules, "lumber_camp").labour_share_pm = share;
+        let wood = good(&rules, "hardwood");
+        let mut place = fixture(&rules, "lumber_camp", 0, 2);
+        staffed(&mut place, 0, 1, "fellers", 1);
+        // What the camp sets aside for its own upkeep out of the month's 1,000.
+        let mut full = place.clone();
+        full.buildings[0].stock[wood] = 1000;
+        let stock = stock_rows(&full).unwrap();
+        let free = compute_protection(&rules, &full, &stock, 769, None)
+            .unwrap()
+            .free;
+        let beyond = free[&Holding::Building(0)][wood];
+        assert!((1..1000).contains(&beyond), "beyond {beyond}");
+        let mut payday = Payday::new(&rules, &place);
+        make_and_pay(&rules, &mut place, &mut payday, wood, 1000);
+        let hired = beyond * u64::from(share) / 1000;
+        assert_eq!(place.pops[0].stock[wood], hired, "share {share}");
+        assert_eq!(place.pops[1].stock[wood], 0, "the owner's feller");
+        assert_eq!(place.buildings[0].stock[wood], 1000 - hired);
+    }
+}
+
+#[test]
+fn a_workshop_worked_by_its_owners_pays_nothing() {
+    let rules = shipped();
+    let iron = good(&rules, "wrought_iron");
+    let mut place = fixture(&rules, "bloomery", 0, 1);
+    let mut payday = Payday::new(&rules, &place);
+    make_and_pay(&rules, &mut place, &mut payday, iron, 100);
+    assert_eq!(
+        (place.pops[0].stock[iron], place.buildings[0].stock[iron]),
+        (0, 100)
+    );
+}

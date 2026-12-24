@@ -38,7 +38,7 @@ pub use condition_value::structural_tool_reference_price;
 
 pub use repair_economics::RepairEconomics;
 pub use repair_economics::has_filled_producer;
-use repair_economics::producer_pool_indices;
+pub(crate) use repair_economics::producer_pool_indices;
 pub use repair_economics::producer_workday_price;
 pub use repair_economics::refresh_repair_intent;
 pub use repair_economics::repair_economics;

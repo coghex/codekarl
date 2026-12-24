@@ -1591,14 +1591,14 @@ impl CoreParts {
             })),
             initial,
         )
-        .with_expeditions(move |state: &GameState| {
+        .with_expeditions(move |state: &GameState, now| {
             expedition_rules.as_deref().map_or_else(Vec::new, |rules| {
-                super::expedition_map::build(&state.economy, rules)
+                super::expedition_map::build(&state.economy, rules, now)
             })
         })
-        .with_pop_trade(move |state: &GameState| {
+        .with_pop_trade(move |state: &GameState, now| {
             trade_panel_rules.as_deref().map_or_else(Vec::new, |rules| {
-                super::trade_panel::build(&state.economy, rules)
+                super::trade_panel::build(&state.economy, rules, now)
             })
         })
         .with_state_validation(move |state: &mut GameState, date| {
@@ -7682,7 +7682,7 @@ pub(super) mod stretch_save_tests {
         assert_eq!(
             hashes::rules_hash(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"))
                 .unwrap(),
-            "d796429a070f0d53"
+            "bbb22037524c7a1c"
         );
         let mut save = source.simulation.save(source.identity.meta(42));
         let weather = source.weather.as_ref().unwrap();
@@ -9730,7 +9730,7 @@ mod switch_replay_tests {
         economy
             .order_trade(&rules, 0, 0, plan, start_hour.hours())
             .unwrap();
-        let gathering = crate::game::trade_panel::build(&economy, &rules);
+        let gathering = crate::game::trade_panel::build(&economy, &rules, start_hour.hours());
         let pop = gathering
             .iter()
             .find(|p| p.place == economy.places[0].id && p.pop == 0)
@@ -9746,7 +9746,7 @@ mod switch_replay_tests {
         building
             .order_build(&rules, 0, 0, "hand_cart", start_hour.hours())
             .unwrap();
-        let views = crate::game::trade_panel::build(&building, &rules);
+        let views = crate::game::trade_panel::build(&building, &rules, start_hour.hours());
         let pop = views
             .iter()
             .find(|p| p.place == building.places[0].id && p.pop == 0)
@@ -9830,6 +9830,7 @@ mod switch_replay_tests {
                     0,
                     expedition,
                     &rules,
+                    unbroken.time().hours(),
                 )
                 .expect("a live expedition has a panel assignment");
                 assert_eq!(panel.destination, "elsewhere");
@@ -9839,7 +9840,11 @@ mod switch_replay_tests {
                 if expedition.phase == ck_economy::Phase::Waiting {
                     assert_eq!(panel.remaining, 0);
                 }
-                let views = crate::game::trade_panel::build(&unbroken.state().economy, &rules);
+                let views = crate::game::trade_panel::build(
+                    &unbroken.state().economy,
+                    &rules,
+                    unbroken.time().hours(),
+                );
                 let pop = views
                     .iter()
                     .find(|p| p.place == panel.home && p.pop == 0)

@@ -509,16 +509,20 @@ fn run_daily_economy_attempt(
                 trade::count_days_away(place);
                 let mut repair_days = vec![None; place.buildings.len()];
                 for (building_index, slot) in repair_days.iter_mut().enumerate() {
-                    if place.buildings[building_index]
+                    let building = &mut place.buildings[building_index];
+                    let repairs = building
                         .condition
                         .repair_intent
                         .as_ref()
-                        .and_then(|intent| intent.plan.as_ref())
-                        .is_none()
-                    {
+                        .is_some_and(|intent| intent.plan.is_some());
+                    let digs = !rules.dug_goods.is_empty()
+                        && rules
+                            .buildings
+                            .iter()
+                            .any(|kind| kind.digs && kind.id == building.kind);
+                    if !repairs && !digs {
                         continue;
                     }
-                    let building = &mut place.buildings[building_index];
                     let definition = rules
                         .buildings
                         .iter()
@@ -541,9 +545,24 @@ fn run_daily_economy_attempt(
                     let days = days_in_month(date.year, date.month).map_err(|_| {
                         missing_data("building.repair_work".into(), "invalid month")
                     })?;
-                    *slot = Some(building_condition::take_daily_repair_work(
+                    let producers =
+                        building_condition::producer_pool_indices(definition, &active, &pools);
+                    if digs {
+                        building.digging.start_morning(
+                            producers.iter().map(|&pool| staffed[pool]).sum(),
+                            rules.digging_limit_pm.into(),
+                            date.day == 1,
+                        );
+                    }
+                    if !repairs && building.digging.owed == 0 {
+                        continue;
+                    }
+                    let mut left = building_condition::take_daily_repair_work(
                         definition, building, &pools, &staffed, days,
-                    )?);
+                    )?;
+                    if building.digging.repay(&producers, &mut left) || repairs {
+                        *slot = Some(left);
+                    }
                 }
                 let has_repair = repair_days.iter().any(Option::is_some);
                 let mut plans = if has_repair {
@@ -836,6 +855,8 @@ fn run_daily_economy_attempt(
         partial_segments[index].push(result?);
     }
     // The exchange uses moved prices; fuel uses the price as the day began.
+    let dig_day = (!rules.dug_goods.is_empty())
+        .then(|| crate::market::DigDay::new(rules, &next.places, date, land_by_place));
     for (index, exchange) in swap::run_noon_exchange_traced(
         rules,
         &mut next,
@@ -843,10 +864,19 @@ fn run_daily_economy_attempt(
         trade_by_place,
         now,
         Some(&noon_locks),
+        dig_day.as_ref(),
     )?
     .into_iter()
     .enumerate()
     {
+        if let Some(dug) = exchange.entered.get(crate::market::DUG) {
+            ledger.places[index].add_dug(dug)?;
+            for (total, units) in ledger.produced.iter_mut().zip(dug) {
+                *total = total
+                    .checked_add(*units)
+                    .ok_or_else(|| missing_data("ledger.produced".into(), "production overflow"))?;
+            }
+        }
         let waiting = partial_segments[index]
             .pop()
             .ok_or_else(|| missing_data("ledger.market".into(), "waiting boundary missing"))?;

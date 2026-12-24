@@ -107,6 +107,47 @@ fn the_daily_route_counts_what_goes_on() {
     );
 }
 
+/// CK-681's own route of a workshop's main good counts it as the daily route does.
+#[test]
+fn a_main_good_counts_as_made_too() {
+    let mut case = Demesne::new();
+    let g = case.oats;
+    let mut receipts = Receipts::new(&case.rules, &case.place);
+    let room = receipts
+        .source_room(&case.rules, &case.place, 0, g)
+        .unwrap();
+    let left = receipts
+        .route_main_good(&case.rules, &case.place, 0, g, room * 2)
+        .unwrap();
+    assert_eq!(left, room);
+    receipts
+        .commit(&case.rules, &mut case.place, &mut case.make)
+        .unwrap();
+    assert_eq!(
+        (case.make.kept[0][g], case.make.made[0][g]),
+        (room, room * 2)
+    );
+    // 40% of twice the room, out of what was kept.
+    let share = room * 4 / 5;
+    assert_eq!(case.pay(g), (share, room - share));
+}
+
+/// CK-686: the cutters are owed a share of stacked turf as of turf thrown away, and are paid no more of it.
+#[test]
+fn stacked_turf_is_owed_for_and_adds_nothing_to_what_is_paid() {
+    for stacked in [700, 0] {
+        let mut case = Demesne::new();
+        let peat = good(&case.rules, "peat");
+        case.rules.goods[peat].volume_ml = 1;
+        case.rules.goods[peat].pop_limit_milli = 1_000_000_000;
+        case.make(peat, 1000, 300);
+        case.place.buildings[0].stock[peat] += stacked;
+        assert_eq!(case.pay(peat), (300, 0), "stacked {stacked}");
+        assert_eq!(case.owed(peat), ExactRatio::from(100_u64));
+        assert_eq!(case.place.buildings[0].stock[peat], stacked);
+    }
+}
+
 #[test]
 fn what_the_owners_take_first_does_not_lower_the_share() {
     let mut case = Demesne::new();
@@ -181,6 +222,7 @@ fn spoiling_is_the_owners_loss() {
         &mut case.make.kept,
         &mut ledger,
         &mut Pantries::default(),
+        &caps::CapTable::default(),
     )
     .unwrap();
     assert_eq!(case.place.buildings[0].stock[g], 800);

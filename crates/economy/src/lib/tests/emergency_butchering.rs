@@ -30,6 +30,7 @@ fn emergency_butchering_respects_and_can_waive_the_breeding_floor() {
             weight_g: 1,
             volume_ml: 1,
             stacked_outside: false,
+            stack_spoil_ppm: None,
             clothing_person_days: 0,
             hunger_centi: hunger,
             necessities_centi: 0,
@@ -102,6 +103,7 @@ fn emergency_butchering_respects_and_can_waive_the_breeding_floor() {
             form: BuildingForm::WattleClay,
             condition: building_condition::StructuralCondition::default(),
             monthly_make: BTreeMap::new(),
+            digging: Digging::default(),
             storage: None,
             hire_carries: BTreeMap::new(),
             records_version: 0,
@@ -185,6 +187,7 @@ fn emergency_butchering_respects_and_can_waive_the_breeding_floor() {
             counters: CounterBuckets::default(),
             trade: PlaceTrade::default(),
             security: security::PlaceRecord::default(),
+            dug_ground: Vec::new(),
         }
     };
     let protected = make(400);
@@ -453,6 +456,7 @@ fn emergency_butchering_skips_owned_buildings_without_herds() {
         form: BuildingForm::WattleClay,
         condition: building_condition::StructuralCondition::default(),
         monthly_make: BTreeMap::new(),
+        digging: Digging::default(),
         storage: None,
         hire_carries: BTreeMap::new(),
         records_version: 0,
@@ -536,6 +540,7 @@ fn emergency_butchering_skips_owned_buildings_without_herds() {
         counters: CounterBuckets::default(),
         trade: PlaceTrade::default(),
         security: security::PlaceRecord::default(),
+        dug_ground: Vec::new(),
     };
     let mut ledger = DailyConsumptionLedger {
         butchered: vec![0],

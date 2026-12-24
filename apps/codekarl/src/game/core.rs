@@ -131,8 +131,9 @@ type FailureProbe<S> = Box<dyn FnMut(&S) -> Option<String> + Send>;
 /// How the core builds the immutable economy view of a state (design §6).
 pub(crate) type ViewBuilder<S> = Box<dyn Fn(&S, Date) -> EconomyView + Send>;
 pub(crate) type WeatherBuilder<S> = Box<dyn Fn(&S, Date) -> super::slot::HourlyWeather + Send>;
-type ExpeditionBuilder<S> = Box<dyn Fn(&S) -> Vec<super::expedition_map::ExpeditionMap> + Send>;
-type TradeBuilder<S> = Box<dyn Fn(&S) -> Vec<super::trade_panel::PopTrade> + Send>;
+type ExpeditionBuilder<S> =
+    Box<dyn Fn(&S, u64) -> Vec<super::expedition_map::ExpeditionMap> + Send>;
+type TradeBuilder<S> = Box<dyn Fn(&S, u64) -> Vec<super::trade_panel::PopTrade> + Send>;
 pub(super) type HistoryBuilder<S> = Box<dyn Fn(&S, u16, u8) -> super::history::MonthRecord + Send>;
 
 type ExternalStorage<S> = (
@@ -448,7 +449,7 @@ where
     /// Adds the inexpensive hourly expedition readback to snapshots.
     pub(crate) fn with_expeditions(
         mut self,
-        build: impl Fn(&S) -> Vec<super::expedition_map::ExpeditionMap> + Send + 'static,
+        build: impl Fn(&S, u64) -> Vec<super::expedition_map::ExpeditionMap> + Send + 'static,
     ) -> Self {
         self.expeditions = Some(Box::new(build));
         self.publish_if_changed();
@@ -457,7 +458,7 @@ where
 
     pub(crate) fn with_pop_trade(
         mut self,
-        build: impl Fn(&S) -> Vec<super::trade_panel::PopTrade> + Send + 'static,
+        build: impl Fn(&S, u64) -> Vec<super::trade_panel::PopTrade> + Send + 'static,
     ) -> Self {
         self.pop_trade = Some(Box::new(build));
         self.publish_if_changed();
@@ -547,13 +548,13 @@ where
                 self.expeditions
                     .as_ref()
                     .filter(|_| self.layers.expeditions)
-                    .map_or_else(Vec::new, |build| build(self.simulation.state())),
+                    .map_or_else(Vec::new, |build| {
+                        build(self.simulation.state(), self.simulation.time().hours())
+                    }),
             ),
-            pop_trade: Arc::new(
-                self.pop_trade
-                    .as_ref()
-                    .map_or_else(Vec::new, |build| build(self.simulation.state())),
-            ),
+            pop_trade: Arc::new(self.pop_trade.as_ref().map_or_else(Vec::new, |build| {
+                build(self.simulation.state(), self.simulation.time().hours())
+            })),
             weather: self
                 .weather
                 .as_ref()

@@ -1,9 +1,9 @@
 //! Independent market group execution, visitor packing, and unsold cargo handling.
 
 use super::{
-    BTreeMap, DataError, Exchange, GroupMarket, MarketFill, MarketStockFlow, PlaceDay,
-    PlaceEstateLocks, PlaceState, Rules, TasteSnapshot, Visit, capacity_bound, max_fitting,
-    missing_data,
+    BTreeMap, DataError, DigDay, Exchange, GroupMarket, MarketFill, MarketStockFlow, PlaceDay,
+    PlaceDigging, PlaceEstateLocks, PlaceState, Rules, TasteSnapshot, Visit, capacity_bound,
+    max_fitting, missing_data,
 };
 
 pub(super) struct GroupInput {
@@ -21,6 +21,8 @@ pub(super) struct GroupOutcome {
     pub(super) places: Vec<PlaceState>,
     pub(super) days: Vec<Option<PlaceDay>>,
     pub(super) flows: Vec<MarketStockFlow>,
+    /// Units dug at each place, by good.
+    pub(super) dug: Vec<Vec<u64>>,
     pub(super) trace: Vec<MarketFill>,
 }
 
@@ -29,6 +31,7 @@ pub(super) fn run_group_market(
     rules: &Rules,
     cultures: &BTreeMap<String, Vec<crate::culture_goods::CultureGood>>,
     mut input: GroupInput,
+    dig_day: Option<&DigDay>,
     opening: bool,
 ) -> Result<GroupOutcome, DataError> {
     let local_count = input.places.len();
@@ -38,10 +41,12 @@ pub(super) fn run_group_market(
             places: input.places,
             days: (0..local_count).map(|_| None).collect(),
             flows: vec![MarketStockFlow::new(rules.goods.len()); local_count],
+            dug: vec![vec![0; rules.goods.len()]; local_count],
             trace: Vec::new(),
         });
     }
     let mut days = Vec::with_capacity(local_count);
+    let mut digging = Vec::new();
     for lp in 0..local_count {
         let taste = (!cultures.is_empty()).then(|| TasteSnapshot {
             cultures,
@@ -58,6 +63,17 @@ pub(super) fn run_group_market(
                 &input.locks[lp],
             )?)
         };
+        if let Some(dig_day) = dig_day {
+            let mut here =
+                PlaceDigging::new(rules, &input.places[lp], dig_day, input.place_indices[lp]);
+            here.dig_for_own_buildings(
+                rules,
+                &mut input.places[lp],
+                &input.opening_prices[lp],
+                &input.locks[lp],
+            )?;
+            digging.push(here);
+        }
         let day = PlaceDay::new_with_locks(
             rules,
             &input.places[lp],
@@ -79,6 +95,8 @@ pub(super) fn run_group_market(
         days,
         input.local_adj,
     );
+    // What is dug to order is on offer, so the money set aside for it stays where it is.
+    group.dig_for_paying_orders(&mut digging)?;
     group.share_out_again()?;
     group.run()?;
     if !opening {
@@ -94,6 +112,11 @@ pub(super) fn run_group_market(
         })
         .collect();
 
+    let mut dug = digging
+        .iter()
+        .map(|place| place.made(rules))
+        .collect::<Vec<_>>();
+    dug.resize(local_count, vec![0; rules.goods.len()]);
     let group_places = group.places;
     let group_days = group.days;
     let group_trace = group.trace;
@@ -103,6 +126,7 @@ pub(super) fn run_group_market(
         places: group_places,
         days: group_days.into_iter().map(Some).collect(),
         flows,
+        dug,
         trace: group_trace,
     })
 }

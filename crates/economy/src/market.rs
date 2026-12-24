@@ -24,6 +24,7 @@ use crate::{
 #[cfg(test)]
 mod tests;
 
+mod digging;
 mod fair_payment;
 mod group_dispatch_and_finishing;
 mod group_market;
@@ -32,6 +33,8 @@ mod own_supply;
 mod prices_and_days;
 mod repair_orders;
 
+pub(crate) use digging::DigDay;
+use digging::PlaceDigging;
 use group_dispatch_and_finishing::GroupInput;
 use group_dispatch_and_finishing::GroupOutcome;
 #[cfg(test)]
@@ -45,7 +48,10 @@ use group_dispatch_and_finishing::run_group_market;
 
 use group_market::GroupMarket;
 pub(crate) use group_market::pop_fuel_target_heat;
+pub(crate) use opening_and_dispatch::DUG;
 
+pub(crate) use opening_and_dispatch::run_noon_market;
+#[cfg(test)]
 pub(crate) use opening_and_dispatch::run_noon_market_traced;
 pub(crate) use opening_and_dispatch::run_opening_market;
 #[cfg(test)]

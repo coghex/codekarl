@@ -350,6 +350,18 @@ impl ProductionLedger {
 }
 
 impl PlaceProductionLedger {
+    /// Books units dug to order at noon as made here, so that they are no unexplained change of stock since the morning.
+    pub(crate) fn add_dug(&mut self, dug: &[u64]) -> Result<(), DataError> {
+        for totals in [&mut self.produced, &mut self.stock_after] {
+            for (total, units) in totals.iter_mut().zip(dug) {
+                *total = total
+                    .checked_add(*units)
+                    .ok_or_else(|| missing_data("ledger.produced".into(), "production overflow"))?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn new(place_id: &str, good_count: usize, species_count: usize) -> Self {
         Self {
             place_id: place_id.to_owned(),

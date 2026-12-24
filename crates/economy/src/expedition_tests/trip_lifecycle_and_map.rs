@@ -488,6 +488,31 @@ fn a_moving_trip_ends_its_way_in_the_last_of_its_remaining_hours_counted_from_th
 }
 
 #[test]
+fn the_hours_behind_a_trip_going_home_are_the_hours_it_has_moved() {
+    let mut rules = herd_rules();
+    let mut state = two_places(&mut rules);
+    let mut plan = first_noon_plan(&rules, 6, 5);
+    // A way of more than one leg that does not end on the hour.
+    plan.back = vec![fixed_leg(Mode::Land, 1), road(3000, (1, 3))];
+    let left = hours(at(10, 5));
+    state.order_trade(&rules, 0, PEASANT, plan, left).unwrap();
+    let (mut behind, mut paces) = (Vec::new(), Vec::new());
+    for hour in left..left + 24 {
+        tick(&rules, &mut state, date_of(hour));
+        let Some(trip) = state.places[0].trade.expeditions.first() else {
+            break;
+        };
+        if trip.phase == Phase::Homeward {
+            behind.push(trip.hours_behind(&rules).unwrap());
+            paces.push(trip.pace_pm);
+        }
+    }
+    // It turns for home at noon and moves in that same hour, so its first homeward clock has one hour behind it.
+    assert_eq!(behind, (1..=behind.len() as u64).collect::<Vec<_>>());
+    assert!(behind.len() > 2 && paces.iter().all(|pace| *pace == paces[0]));
+}
+
+#[test]
 fn a_game_saved_at_any_hour_of_the_trip_and_loaded_goes_on_as_the_unbroken_game_would() {
     // Both arrival hours (a way out of 6 hours arrives at 11:00 and one of 7 at 12:00), saved at every hour of the trip, before the
     // first noon, between its noons and after the trade.

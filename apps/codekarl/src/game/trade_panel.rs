@@ -17,7 +17,7 @@ pub(crate) struct PopTrade {
     pub jobs: Vec<JobView>,
 }
 
-pub(crate) fn build(state: &EconomyState, rules: &Rules) -> Vec<PopTrade> {
+pub(crate) fn build(state: &EconomyState, rules: &Rules, now: u64) -> Vec<PopTrade> {
     let mut views = Vec::new();
     for (home, place) in state.places.iter().enumerate() {
         for (index, _) in place.pops.iter().enumerate() {
@@ -79,7 +79,7 @@ pub(crate) fn build(state: &EconomyState, rules: &Rules) -> Vec<PopTrade> {
                 });
             }
             for trip in place.trade.expeditions.iter().filter(|t| t.trader == pop) {
-                if let Some(panel) = expedition_panel::build(state, home, trip, rules) {
+                if let Some(panel) = expedition_panel::build(state, home, trip, rules, now) {
                     for vehicle in panel.vehicles {
                         if let Some(existing) =
                             vehicles.iter_mut().find(|v| v.number == vehicle.number)

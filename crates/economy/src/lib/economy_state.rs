@@ -51,6 +51,8 @@ pub struct PlaceState {
     pub trade: PlaceTrade,
     /// Saved per-place homicide record and latest security snapshot headcount (CK-471).
     pub security: security::PlaceRecord,
+    /// Units dug from the place's own ground in a year, in the order of the rules' dug goods; empty until something is dug (CK-680).
+    pub dug_ground: Vec<crate::DugGround>,
 }
 
 // The trace digest uses this stable representation; derived memoization is not state.
@@ -84,6 +86,7 @@ impl fmt::Debug for PlaceState {
             .field("counters", &self.counters)
             .field("trade", &self.trade)
             .field("security", &self.security)
+            .field("dug_ground", &self.dug_ground)
             .finish()
     }
 }

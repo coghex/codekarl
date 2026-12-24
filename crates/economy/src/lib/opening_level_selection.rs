@@ -203,7 +203,7 @@ pub(super) fn level_candidates(
 ) -> Result<Vec<Candidate>, DataError> {
     let mut candidates = Vec::new();
     for (index, method) in building.methods.iter().enumerate() {
-        if !water_access(land, &method.id) {
+        if method.dug_by_the_day.is_some() || !water_access(land, &method.id) {
             continue;
         }
         if method.herding.as_ref().is_some_and(|species| {

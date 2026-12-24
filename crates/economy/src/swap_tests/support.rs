@@ -60,6 +60,7 @@ pub(crate) fn building_state(rules: &Rules, kind: &str, levels: u32, pops: usize
         form: BuildingForm::WattleClay,
         condition: building_condition::StructuralCondition::default(),
         monthly_make: BTreeMap::new(),
+        digging: Digging::default(),
         storage: None,
         hire_carries: BTreeMap::new(),
         records_version: 0,

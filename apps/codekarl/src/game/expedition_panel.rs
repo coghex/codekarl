@@ -43,6 +43,7 @@ pub(crate) struct VehicleView {
     pub expedition: Option<u64>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(Default))]
 pub(crate) struct PanelView {
     pub home: String,
     pub destination: String,
@@ -64,8 +65,12 @@ pub(crate) struct PanelView {
     pub capacity_g: u128,
     pub capacity_ml: u128,
     pub left: u64,
+    /// It left in the noon's daily step, so it moved in the hour it left in.
+    pub daily: bool,
     pub arrived: Option<u64>,
     pub remaining: u64,
+    /// The hours of the way home behind it, 0 before it turns for home.
+    pub behind: u64,
     pub food_kcal: u128,
 }
 
@@ -128,6 +133,7 @@ pub(crate) fn build(
     home: usize,
     trip: &Expedition,
     rules: &Rules,
+    now: u64,
 ) -> Option<PanelView> {
     let place = state.places.get(home)?;
     let destination = state.places.get(trip.plan.destination as usize)?;
@@ -292,9 +298,15 @@ pub(crate) fn build(
         capacity_g,
         capacity_ml,
         left: trip.left,
+        daily: trip.daily,
         arrived: trip.arrived,
-        remaining: u64::try_from(trip.remaining_hours(rules)?.ceil().to_integer())
-            .unwrap_or(u64::MAX),
+        // The clock's own hour is still to run; a trip that left in it moves from the next.
+        remaining: trip.remaining_steps(rules, now + u64::from(trip.left == now))?,
+        behind: if trip.phase == Phase::Homeward {
+            trip.hours_behind(rules)?
+        } else {
+            0
+        },
         food_kcal: rules.goods.iter().zip(&trip.supplies).enumerate().fold(
             0_u128,
             |sum, (index, (good, units))| {

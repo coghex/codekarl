@@ -253,6 +253,8 @@ pub struct BuildingState {
     pub condition: building_condition::StructuralCondition,
     /// The current month's surviving make by good index (CK-519 §8.1).
     pub monthly_make: BTreeMap<u32, u64>,
+    /// What the building may still dig by the day, and the days it owes for it (CK-680).
+    pub digging: crate::Digging,
     /// Original ownership type and build method for a barn or granary.
     pub storage: Option<StorageIdentity>,
     /// The owner type a lumber camp was placed with (CK-498): `peasant`, `noble` or `religious`. Its owners are the place's pops of

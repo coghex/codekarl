@@ -3,11 +3,13 @@
 use std::{
     cell::{RefCell, RefMut},
     collections::{BTreeMap, btree_map::Entry},
+    rc::Rc,
 };
 
 use crate::{
     BuildingForm, BuildingState, DataError, LevelRecord, ReceiptCaps, Rules,
     building_condition::RepairIntent, building_target_cap, daily_capacity,
+    supply::reserve::YearlyNeeds,
 };
 use ck_sim::exact_ratio::ExactRatio;
 
@@ -24,6 +26,8 @@ pub(super) struct BuildingCaps {
     repair_intent: Option<RepairIntent>,
     pub(super) target: BTreeMap<usize, u64>,
     pub(super) own_make: BTreeMap<usize, u64>,
+    /// A craft workshop's needs for the year, which do not depend on what it holds (CK-684).
+    needs: Option<Rc<YearlyNeeds>>,
 }
 
 impl BuildingCaps {
@@ -40,6 +44,7 @@ impl BuildingCaps {
             repair_intent: building.condition.repair_intent.clone(),
             target: BTreeMap::new(),
             own_make: BTreeMap::new(),
+            needs: None,
         }
     }
 
@@ -82,6 +87,27 @@ impl CapTable {
 pub(super) struct BuildingCapSource<'a> {
     table: &'a CapTable,
     index: usize,
+}
+
+impl BuildingCapSource<'_> {
+    /// The needs of a craft workshop for the year of this table.
+    pub(super) fn needs(
+        &self,
+        rules: &Rules,
+        building: &BuildingState,
+        year: u16,
+        prices: &[u64],
+    ) -> Result<Rc<YearlyNeeds>, DataError> {
+        let mut entry = self.table.entry(self.index, building);
+        if let Some(needs) = &entry.needs {
+            return Ok(needs.clone());
+        }
+        let needs = Rc::new(YearlyNeeds::with_a_year_of_ore(
+            rules, building, year, prices,
+        )?);
+        entry.needs = Some(needs.clone());
+        Ok(needs)
+    }
 }
 
 fn cached(

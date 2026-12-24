@@ -197,6 +197,8 @@ fn workers_quit_below_minimum_without_a_leave_allowance() {
         },
     );
     place.pops[1].employment[1] = place.buildings[1].employment[1].clone();
+    // The first household owns the farm: an owner's workers would stay (CK-700).
+    place.buildings[1].heir = Some(0);
     fill_monthly_hiring(&rules, place).unwrap();
     assert_eq!(place.buildings[1].employment[1].workers, 0);
     assert_eq!(place.pops[1].employment[1].workers, 0);
@@ -733,6 +735,7 @@ fn wage_comparison_excludes_equal_sources_and_orders_below_posted_by_wage_per_he
         form: BuildingForm::WattleClay,
         condition: building_condition::StructuralCondition::default(),
         monthly_make: BTreeMap::new(),
+        digging: Digging::default(),
         storage: None,
         hire_carries: BTreeMap::new(),
         records_version: 0,
@@ -841,6 +844,7 @@ fn wage_comparison_excludes_equal_sources_and_orders_below_posted_by_wage_per_he
         counters: CounterBuckets::default(),
         trade: PlaceTrade::default(),
         security: security::PlaceRecord::default(),
+        dug_ground: Vec::new(),
     };
     assert_eq!(pop_wage_per_head(&rules, &place, 0).unwrap(), 100);
     assert_eq!(pop_wage_per_head(&rules, &place, 1).unwrap(), 90);
@@ -849,4 +853,37 @@ fn wage_comparison_excludes_equal_sources_and_orders_below_posted_by_wage_per_he
     assert!(source_can_fill(&place.pops[1], "labourer", 100, 90));
     let order = source_order(&rules, &place, "labourer", 100, &[10, 10, 10]).unwrap();
     assert_eq!(order, [2, 1]);
+}
+
+#[test]
+fn owners_stay_in_their_building_and_hired_workers_leave_for_low_pay() {
+    use crate::swap_tests::{PEASANT, add_building};
+    const NOBLE: usize = 1;
+    const LABOURER: usize = 2;
+    let rules = fixtures::shipped();
+    let mut place = fixtures::place(&rules, 3);
+    place.pops[NOBLE].kind = "noble".into();
+    let mut staff = |kind: &str, levels: u32, job: &str, pop: usize, workers: u64| {
+        let slot = add_building(&rules, &mut place, kind, levels);
+        let building = &mut place.buildings[slot];
+        building.method_levels[0] = levels;
+        sync_levels(&rules, building);
+        assert!(building.employment[pop].add_sex_job(job, population::Sex::Man, workers));
+        place.pops[pop].employment[slot] = building.employment[pop].clone();
+        slot
+    };
+    let smithy = staff("smithy", 2, "smiths", PEASANT, 4);
+    let inherited = staff("farm", 1, "peasant_labour", PEASANT, 3);
+    let demesne = staff("demesne", 1, "field_hands", LABOURER, 2);
+    place.buildings[inherited].heir = Some(u32::try_from(LABOURER).unwrap());
+    // No building offers anything, and the peasants have hundreds of people without work.
+    fill_local_hiring(&rules, &mut place).unwrap();
+    let working = [smithy, inherited, demesne].map(|slot| {
+        place.buildings[slot]
+            .employment
+            .iter()
+            .map(|entry| entry.workers)
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(working, [vec![4, 0, 0], vec![0, 0, 0], vec![0, 0, 0]]);
 }

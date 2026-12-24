@@ -26,6 +26,7 @@ fn pop_spoilage_matches_all_five_worked_rows() {
                 &mut make,
                 &mut ledger,
                 &mut Pantries::default(),
+                &caps::CapTable::default(),
             )
             .unwrap();
         }
@@ -71,6 +72,7 @@ fn granary_oats_and_storehouse_account_ages_are_independent() {
         &mut make,
         &mut ledger,
         &mut Pantries::default(),
+        &caps::CapTable::default(),
     )
     .unwrap();
     assert_eq!(
@@ -111,6 +113,7 @@ fn spoilage_debits_old_stock_before_this_months_make() {
         &mut make,
         &mut ledger,
         &mut Pantries::default(),
+        &caps::CapTable::default(),
     )
     .unwrap();
     assert_eq!(ledger.physical_loss[g], 7);

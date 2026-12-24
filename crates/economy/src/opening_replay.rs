@@ -4,6 +4,7 @@ mod allocation;
 mod calendar;
 mod caps;
 mod consumption;
+mod digging;
 mod food_pay;
 mod herd;
 mod losses;
@@ -21,6 +22,7 @@ mod surplus;
 use crate::{DataError, Date, LandCounts, PlaceState, Rules, missing_data};
 use ck_sim::{Canonical, exact_ratio::ExactRatio as Ratio};
 use consumption::Households;
+use digging::DiggingYear;
 use food_pay::FoodPay;
 use make::MonthMake;
 use pantry::{Pantries, Withdrawal};
@@ -38,7 +40,7 @@ use recipes::RecipeDay;
 pub use stage_a::{StageAInput, replay_world};
 
 /// Version of the historical opening rules.
-pub const OPENING_STOCKS_RULE_VERSION: u32 = 3;
+pub const OPENING_STOCKS_RULE_VERSION: u32 = 7;
 
 /// Historical provenance in scenario place order.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -358,6 +360,7 @@ fn replay_place_inner(
     let mut production = Production::new(rules, place, window[0])?;
     let mut monthly_make = MonthMake::new(rules, place);
     let mut payday = Payday::new(rules, place);
+    let mut digging = DiggingYear::new(rules, place)?;
     let climate = climate_degree_hours(place, start, &window)?;
     let date = *window
         .last()
@@ -376,6 +379,7 @@ fn replay_place_inner(
             &mut monthly_make.kept,
             &mut ledger,
             &mut pantries,
+            &caps,
         )?;
         households.spoil_food(rules, &mut ledger)?;
         let mut receipts = Receipts::with_food_and_caps(rules, place, &households, caps.clone());
@@ -384,7 +388,8 @@ fn replay_place_inner(
             production.advance_month(rules, day)?;
             payday.pay(rules, place, day, &mut monthly_make, &mut ledger, &receipts)?;
         }
-        // 3. Produce and route in building and good order.
+        // 3. Dig to order, then produce and route in building and good order.
+        production.work_left = digging.day(rules, place, land, day, &mut receipts, &mut ledger)?;
         for (b, building) in place.buildings.iter().enumerate() {
             let output = production.day(rules, building, land, b, day)?;
             for (g, amount) in output
@@ -394,7 +399,7 @@ fn replay_place_inner(
             {
                 add(&mut ledger.gross_produced[g], amount)?;
                 add(&mut ledger.gross_raw[g], amount)?;
-                let dropped = receipts.route(rules, place, b, g, amount)?;
+                let dropped = receipts.route_output(rules, place, b, g, amount)?;
                 add(&mut ledger.overflow_loss[g], dropped)?;
             }
         }
@@ -428,6 +433,7 @@ fn replay_place_inner(
     ledger.pantry_remaining_milli = pantries.remaining(rules.goods.len());
     ledger.food_pantry_remaining_kcal = households.remaining_food(rules.goods.len())?;
     ledger.finish(rules, place)?;
+    digging.hand_over(place);
     Ok(ReplayEnd {
         ledger,
         households,

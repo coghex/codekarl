@@ -87,6 +87,7 @@ pub(crate) fn settle_sex_jobs(
             "invalid sex roster, held place or arithmetic",
         )
     };
+    let owners = crate::building_owners(pops, buildings, building_index)?;
     let building = &mut buildings[building_index];
     if building.employment.len() != pops.len()
         || building
@@ -211,6 +212,7 @@ pub(crate) fn settle_sex_jobs(
         ),
         quality,
         released,
+        &owners,
         forecast,
         waters,
     )?;
@@ -221,6 +223,8 @@ pub(crate) fn settle_sex_jobs(
     Ok(())
 }
 
+/// Offer freed workers the building's open jobs, best first. `owners` holds the households that owned the building before the
+/// workers were freed: theirs take a place whatever it pays (CK-700).
 #[expect(
     clippy::too_many_arguments,
     reason = "Returns and switches share the dated building context."
@@ -236,6 +240,7 @@ pub(super) fn offer_released(
     month_days: u64,
     quality: u16,
     released: Vec<(usize, crate::population::Sex)>,
+    owners: &[bool],
     forecast: Option<&[ExactRatio]>,
     waters: &crate::PlaceWaters,
 ) -> Result<(), DataError> {
@@ -246,12 +251,12 @@ pub(super) fn offer_released(
             "invalid sex roster or arithmetic",
         )
     };
-    let owners = ranking_owners(pops, buildings, building_index)?;
+    let ranked_by = ranking_owners(pops, buildings, building_index)?;
     let building = &mut buildings[building_index];
     let pools = building_job_pools(definition, &crate::working_method_levels(building)?)?;
     let order = ranked_jobs(
-        rules, pops, prices, building, definition, &owners, month, month_days, quality, forecast,
-        waters,
+        rules, pops, prices, building, definition, &ranked_by, month, month_days, quality,
+        forecast, waters,
     )?;
     for (pop, sex) in released {
         for id in &order {
@@ -265,7 +270,7 @@ pub(super) fn offer_released(
             let minimum =
                 crate::wages::pop_minimum_wage(rules, prices, &pops[pop], &pops[pop].kind)
                     .ok_or_else(failure)?;
-            if building.wage_offers.get(id).copied().unwrap_or(0) < minimum {
+            if !owners[pop] && building.wage_offers.get(id).copied().unwrap_or(0) < minimum {
                 continue;
             }
             let mut total = 0_u64;
@@ -314,6 +319,15 @@ pub(crate) fn offer_flagged_returns(
             "invalid returning worker or building",
         )
     };
+    // Who owns is read before the first of them is offered a place, which could make his household an owner.
+    let mut owners = BTreeMap::new();
+    for row in rows.iter().filter(|row| row.flagged > 0) {
+        let index = usize::try_from(row.building.ok_or_else(failure)?).map_err(|_| failure())?;
+        owners.insert(
+            index,
+            crate::building_owners(&place.pops, &place.buildings, index)?,
+        );
+    }
     for row in rows {
         if row.flagged == 0 {
             continue;
@@ -351,6 +365,7 @@ pub(crate) fn offer_flagged_returns(
                 ),
                 quality,
                 vec![(pop_index, row.sex)],
+                &owners[&building_index],
                 None,
                 &place.waters,
             )?;

@@ -46,7 +46,7 @@ pub(crate) fn run_daily_swaps_at_prices(
     state: &mut EconomyState,
     prices: &[Vec<u64>],
 ) -> Result<(), DataError> {
-    run_noon_exchange_traced(rules, state, prices, &BTreeMap::new(), 0, None).map(|_| ())
+    run_noon_exchange_traced(rules, state, prices, &BTreeMap::new(), 0, None, None).map(|_| ())
 }
 
 /// Runs the noon market with the given neighbour table.
@@ -57,7 +57,7 @@ pub(crate) fn run_neighbour_swaps_at_prices(
     prices: &[Vec<u64>],
     neighbours: &BTreeMap<String, Vec<crate::NearbyPlace>>,
 ) -> Result<(), DataError> {
-    run_noon_exchange_traced(rules, state, prices, neighbours, 0, None).map(|_| ())
+    run_noon_exchange_traced(rules, state, prices, neighbours, 0, None, None).map(|_| ())
 }
 
 /// The noon market at every place, with expeditions arrived by 11:00 taking part at their destination.
@@ -82,7 +82,7 @@ pub(crate) fn run_noon_exchange_with_locks(
     now: u64,
     reservations: Option<&[crate::contracts::PlaceEstateLocks]>,
 ) -> Result<(), DataError> {
-    run_noon_exchange_traced(rules, state, prices, neighbours, now, reservations).map(|_| ())
+    run_noon_exchange_traced(rules, state, prices, neighbours, now, reservations, None).map(|_| ())
 }
 
 pub(crate) fn run_noon_exchange_traced(
@@ -92,8 +92,9 @@ pub(crate) fn run_noon_exchange_traced(
     neighbours: &BTreeMap<String, Vec<crate::NearbyPlace>>,
     now: u64,
     reservations: Option<&[crate::contracts::PlaceEstateLocks]>,
+    dig_day: Option<&crate::market::DigDay>,
 ) -> Result<Vec<crate::daily_ledger::Segment>, DataError> {
-    crate::market::run_noon_market_traced(rules, state, prices, neighbours, now, reservations)
+    crate::market::run_noon_market(rules, state, prices, neighbours, now, reservations, dig_day)
         .map(|outcome| outcome.segments)
 }
 

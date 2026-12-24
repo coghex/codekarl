@@ -455,6 +455,9 @@ fn released_workers_skip_a_job_below_their_minimum() {
         BTreeMap::from([("field_hands".into(), 5), ("fishermen".into(), 5)]);
     building.employment[0].workers = 10;
     building.wage_offers.insert("field_hands".into(), 0);
+    // Another household owns it: an owner's workers would take the job (CK-700).
+    building.heir = Some(1);
+    place.pops[1].dependents = 1;
     trim_jobs(
         &rules,
         &place.prices_milli,

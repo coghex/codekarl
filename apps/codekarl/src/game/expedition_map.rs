@@ -83,7 +83,7 @@ fn one(trip: &Expedition, rules: &Rules) -> Option<ExpeditionMap> {
     })
 }
 
-pub(crate) fn build(state: &EconomyState, rules: &Rules) -> Vec<ExpeditionMap> {
+pub(crate) fn build(state: &EconomyState, rules: &Rules, now: u64) -> Vec<ExpeditionMap> {
     let mut trips: Vec<_> = state
         .places
         .iter()
@@ -91,7 +91,7 @@ pub(crate) fn build(state: &EconomyState, rules: &Rules) -> Vec<ExpeditionMap> {
         .flat_map(|(home, place)| {
             place.trade.expeditions.iter().filter_map(move |trip| {
                 let mut view = one(trip, rules)?;
-                view.panel = super::expedition_panel::build(state, home, trip, rules);
+                view.panel = super::expedition_panel::build(state, home, trip, rules, now);
                 Some(view)
             })
         })

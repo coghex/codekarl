@@ -80,8 +80,12 @@ pub(super) fn fill_monthly_hiring(
     rules: &Rules,
     place: &mut PlaceState,
 ) -> Result<Vec<Vec<JobBudget>>, DataError> {
-    // Workers leave immediately when their own job no longer meets their minimum.
-    for building_index in 0..place.buildings.len() {
+    // An owner's workers stay whatever their building offers (CK-700). Who owns is read before anybody leaves.
+    let owners = (0..place.buildings.len())
+        .map(|index| super::building_owners(&place.pops, &place.buildings, index))
+        .collect::<Result<Vec<_>, _>>()?;
+    // Other workers leave immediately when their own job no longer meets their minimum.
+    for (building_index, owners) in owners.iter().enumerate() {
         let building = &place.buildings[building_index];
         let definition = rules
             .buildings
@@ -101,13 +105,13 @@ pub(super) fn fill_monthly_hiring(
                 .get(&pool.job.id)
                 .copied()
                 .unwrap_or(0);
-            for pop in 0..place.pops.len() {
+            for (pop, &owner) in owners.iter().enumerate() {
                 let count = place.buildings[building_index].employment[pop]
                     .jobs
                     .get(&pool.job.id)
                     .copied()
                     .unwrap_or(0);
-                if count == 0 {
+                if count == 0 || owner {
                     continue;
                 }
                 let minimum = wages::pop_minimum_wage(

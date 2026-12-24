@@ -14,6 +14,7 @@ pub(super) fn trim_jobs(
     definition: &BuildingType,
     building_index: usize,
 ) -> Result<(), DataError> {
+    let owned = crate::building_owners(pops, std::slice::from_ref(building), 0)?;
     let pools = building_job_pools(definition, &building.method_levels)?;
     if building.employment.len() != pops.len() {
         return Err(missing_data(
@@ -66,14 +67,15 @@ pub(super) fn trim_jobs(
         let eligible = released
             .iter()
             .zip(pops.iter())
-            .map(|(&count, pop)| {
+            .zip(&owned)
+            .map(|((&count, pop), &owner)| {
                 let minimum = crate::wages::pop_minimum_wage(rules, prices, pop, &pop.kind)
                     .ok_or_else(|| {
                         missing_data("wages.minimum".into(), "minimum wage cannot be computed")
                     })?;
                 let offer = building.wage_offers.get(&pool.job.id).copied().unwrap_or(0);
                 Ok(
-                    if pool.job.pop_types.contains(&pop.kind) && offer >= minimum {
+                    if pool.job.pop_types.contains(&pop.kind) && (owner || offer >= minimum) {
                         count
                     } else {
                         0
@@ -317,6 +319,8 @@ pub(super) fn trim_and_rank_jobs_for_days(
     forecast: Option<&[ExactRatio]>,
     waters: &crate::PlaceWaters,
 ) -> Result<(), DataError> {
+    // Read before anybody is freed: a freed worker of a household that owned the building takes a job whatever it pays (CK-700).
+    let owned = crate::building_owners(pops, buildings, building_index)?;
     let building = &mut buildings[building_index];
     let mut pools = building_job_pools(definition, &crate::working_method_levels(building)?)?;
     if building.employment.len() != pops.len() {
@@ -389,14 +393,15 @@ pub(super) fn trim_and_rank_jobs_for_days(
         let eligible = released
             .iter()
             .zip(pops.iter())
-            .map(|(&count, pop)| {
+            .zip(&owned)
+            .map(|((&count, pop), &owner)| {
                 let minimum = crate::wages::pop_minimum_wage(rules, prices, pop, &pop.kind)
                     .ok_or_else(|| {
                         missing_data("wages.minimum".into(), "minimum wage cannot be computed")
                     })?;
                 let offer = building.wage_offers.get(&pool.job.id).copied().unwrap_or(0);
                 Ok(
-                    if pool.job.pop_types.contains(&pop.kind) && offer >= minimum {
+                    if pool.job.pop_types.contains(&pop.kind) && (owner || offer >= minimum) {
                         count
                     } else {
                         0

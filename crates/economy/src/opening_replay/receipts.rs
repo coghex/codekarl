@@ -4,9 +4,11 @@ use std::rc::Rc;
 
 use super::{Households, add, add_stock, caps::CapTable, make::MonthMake};
 use crate::{
-    BuildingState, DataError, PlaceState, ReceiptCaps, Rules, alms_order, receive_pop,
+    BuildingState, DataError, PlaceState, ReceiptCaps, Rules, alms_order, is_craft_workshop,
+    receive_pop,
     stock_receipts::{ProjectedStock, storehouse_stock_with_communal},
     storehouse_physical_stock_checked,
+    supply::reserve::{workshop_lacks, workshop_month},
 };
 
 #[derive(Clone, Debug)]
@@ -15,6 +17,8 @@ pub(super) struct Receipts {
     /// Everything made today, whether its building keeps it or it goes on.
     pub(super) today_made: Vec<Vec<u64>>,
     building_other: Vec<Vec<u64>>,
+    /// Own make that nobody had room for, stacked at its maker. It never joins the month's make (CK-686).
+    stacked: Vec<Vec<u64>>,
     pub(super) pop_other: Vec<Vec<u64>>,
     historical_food: Vec<Vec<u64>>,
     pub(super) caps: Rc<CapTable>,
@@ -26,6 +30,7 @@ impl PartialEq for Receipts {
         self.today_own_make == other.today_own_make
             && self.today_made == other.today_made
             && self.building_other == other.building_other
+            && self.stacked == other.stacked
             && self.pop_other == other.pop_other
             && self.historical_food == other.historical_food
     }
@@ -45,6 +50,7 @@ impl Receipts {
             today_own_make: vec![empty.clone(); place.buildings.len()],
             today_made: vec![empty.clone(); place.buildings.len()],
             building_other: vec![empty.clone(); place.buildings.len()],
+            stacked: vec![empty.clone(); place.buildings.len()],
             pop_other: vec![empty.clone(); place.pops.len()],
             historical_food: vec![empty; place.pops.len()],
             caps,
@@ -81,6 +87,7 @@ impl Receipts {
         } else {
             add_stock(&mut building.stock, &self.today_own_make[index])?;
             add_stock(&mut building.stock, &self.building_other[index])?;
+            add_stock(&mut building.stock, &self.stacked[index])?;
         }
         // The live receipt helper marks its own make on this projection only.
         building.monthly_make.clear();
@@ -106,6 +113,7 @@ impl Receipts {
             let mut stock = building.stock.clone();
             add_stock(&mut stock, &self.today_own_make[index])?;
             add_stock(&mut stock, &self.building_other[index])?;
+            add_stock(&mut stock, &self.stacked[index])?;
             Ok(ProjectedStock {
                 stock,
                 communal: None,
@@ -175,15 +183,25 @@ impl Receipts {
         if target == 0 {
             return Ok(0);
         }
+        let building = &place.buildings[index];
         let projected = self.projected_stock(rules, place, index)?;
-        let offer = offered.min(target.saturating_sub(projected.stock[good]));
-        projected.building_accepts(
-            rules,
-            &place.buildings[index],
-            good,
-            offer,
-            &self.caps.at(index),
-        )
+        let lacking = if is_craft_workshop(&building.kind) {
+            // A craft workshop is filled to a month of its work and a year of its other needs (CK-684).
+            let prices = rules
+                .goods
+                .iter()
+                .map(|item| item.base_price)
+                .collect::<Vec<_>>();
+            let needs = self
+                .caps
+                .at(index)
+                .needs(rules, building, place.supply_year, &prices)?;
+            workshop_lacks(rules, building, &needs, &prices, &projected.stock)?.room(good)?
+        } else {
+            target.saturating_sub(projected.stock[good])
+        };
+        let offer = offered.min(lacking);
+        projected.building_accepts(rules, building, good, offer, &self.caps.at(index))
     }
 
     /// Room in the source's own store, with today's receipts already booked.
@@ -221,6 +239,43 @@ impl Receipts {
         Ok(room)
     }
 
+    /// What a building still wants of a dug good: its year's target less what it holds with today's receipts, as far as it has room.
+    pub(super) fn order_room(
+        &self,
+        rules: &Rules,
+        place: &PlaceState,
+        index: usize,
+        good: usize,
+    ) -> Result<u64, DataError> {
+        let building = &place.buildings[index];
+        if building.abandoned
+            || building.storehouse_accounts.is_some()
+            || building.storage.is_some()
+        {
+            return Ok(0);
+        }
+        let caps = self.caps.at(index);
+        let mut held = building.stock[good];
+        add(&mut held, self.today_own_make[index][good])?;
+        add(&mut held, self.building_other[index][good])?;
+        let lacks = caps.target(rules, building, good)?.saturating_sub(held);
+        if lacks == 0 {
+            return Ok(0);
+        }
+        self.projected_stock(rules, place, index)?
+            .building_accepts(rules, building, good, lacks, &caps)
+    }
+
+    /// Book units dug for a building, which it has room for.
+    pub(super) fn receive_dug(
+        &mut self,
+        index: usize,
+        good: usize,
+        units: u64,
+    ) -> Result<(), DataError> {
+        add(&mut self.building_other[index][good], units)
+    }
+
     /// The first two hops of the daily route, updating the receipts before
     /// another output can compete for the same room. Return the undelivered part.
     pub(super) fn route_operational(
@@ -231,23 +286,105 @@ impl Receipts {
         good: usize,
         amount: u64,
     ) -> Result<u64, DataError> {
-        let accepted = self.source_received(rules, place, source, good, amount)?;
-        add(&mut self.today_own_make[source][good], accepted)?;
-        let mut remaining = amount - accepted;
+        let remaining = self.keep_own_make(rules, place, source, good, amount)?;
         if remaining == 0 {
             return Ok(0);
         }
 
         // Measure each receiver on the same snapshot, including today's receipts.
         let mut rooms = Vec::new();
-        let mut total = 0_u128;
         for index in 0..place.buildings.len() {
             let room = self.downstream_received(rules, place, source, index, good, u64::MAX)?;
             if room > 0 {
                 rooms.push((index, room));
-                total += u128::from(room);
             }
         }
+        self.share_out(good, rooms, remaining)
+    }
+
+    /// Put into the source's own store what it takes, and return the rest.
+    fn keep_own_make(
+        &mut self,
+        rules: &Rules,
+        place: &PlaceState,
+        source: usize,
+        good: usize,
+        amount: u64,
+    ) -> Result<u64, DataError> {
+        let accepted = self.source_received(rules, place, source, good, amount)?;
+        add(&mut self.today_own_make[source][good], accepted)?;
+        Ok(amount - accepted)
+    }
+
+    /// What each craft workshop beside `source` still takes of `good` for its month of work, with today's receipts booked.
+    pub(super) fn month_rooms(
+        &self,
+        rules: &Rules,
+        place: &PlaceState,
+        source: usize,
+        good: usize,
+    ) -> Result<Vec<(usize, u64)>, DataError> {
+        let prices = rules
+            .goods
+            .iter()
+            .map(|item| item.base_price)
+            .collect::<Vec<_>>();
+        let mut rooms = Vec::new();
+        for (index, building) in place.buildings.iter().enumerate() {
+            let caps = self.caps.at(index);
+            if index == source
+                || building.abandoned
+                || !is_craft_workshop(&building.kind)
+                || caps.target(rules, building, good)? == 0
+            {
+                continue;
+            }
+            let projected = self.projected_stock(rules, place, index)?;
+            let lacks = workshop_month(
+                rules,
+                building,
+                place.supply_year,
+                &prices,
+                &projected.stock,
+            )?
+            .room(good)?;
+            let room = projected.building_accepts(rules, building, good, lacks, &caps)?;
+            if room > 0 {
+                rooms.push((index, room));
+            }
+        }
+        Ok(rooms)
+    }
+
+    /// A workshop's main good fills its own store first, then the months of the workshops beside it. It goes nowhere else.
+    pub(super) fn route_main_good(
+        &mut self,
+        rules: &Rules,
+        place: &PlaceState,
+        source: usize,
+        good: usize,
+        amount: u64,
+    ) -> Result<u64, DataError> {
+        add(&mut self.today_made[source][good], amount)?;
+        let remaining = self.keep_own_make(rules, place, source, good, amount)?;
+        if remaining == 0 {
+            return Ok(0);
+        }
+        let rooms = self.month_rooms(rules, place, source, good)?;
+        self.share_out(good, rooms, remaining)
+    }
+
+    /// Share `remaining` among the receivers, each up to its room, and return what none of them takes.
+    fn share_out(
+        &mut self,
+        good: usize,
+        mut rooms: Vec<(usize, u64)>,
+        mut remaining: u64,
+    ) -> Result<u64, DataError> {
+        let total = rooms
+            .iter()
+            .map(|&(_, room)| u128::from(room))
+            .sum::<u128>();
         if u128::from(remaining) >= total {
             for (index, room) in rooms {
                 add(&mut self.building_other[index][good], room)?;
@@ -313,6 +450,27 @@ impl Receipts {
             remaining -= accepted;
         }
         Ok(remaining)
+    }
+
+    /// Route the day's own output of a building and return what is lost. Wood and turf that nobody has room for stay stacked at
+    /// their maker (CK-686).
+    pub(super) fn route_output(
+        &mut self,
+        rules: &Rules,
+        place: &PlaceState,
+        source: usize,
+        good: usize,
+        amount: u64,
+    ) -> Result<u64, DataError> {
+        let left = self.route(rules, place, source, good, amount)?;
+        if left == 0
+            || rules.goods[good].stack_spoil_ppm.is_none()
+            || place.buildings[source].storehouse_accounts.is_some()
+        {
+            return Ok(left);
+        }
+        add(&mut self.stacked[source][good], left)?;
+        Ok(0)
     }
 
     pub(super) fn commit(

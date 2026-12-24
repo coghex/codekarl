@@ -596,6 +596,7 @@ fn roomless_herds_die_without_automatic_products_or_slaughter() {
             weight_g: 1,
             volume_ml: 1,
             stacked_outside: false,
+            stack_spoil_ppm: None,
             clothing_person_days: 0,
             hunger_centi: 0,
             necessities_centi: 0,

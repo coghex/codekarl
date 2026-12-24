@@ -125,6 +125,7 @@ pub(super) fn make_building(
         form: crate::BuildingForm::WattleClay,
         condition: crate::building_condition::StructuralCondition::default(),
         monthly_make: BTreeMap::new(),
+        digging: crate::Digging::default(),
         storage: None,
         owner_type: None,
         hire_carries: BTreeMap::new(),

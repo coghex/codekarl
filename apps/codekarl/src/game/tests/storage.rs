@@ -564,6 +564,7 @@ fn same_build_saves_and_digests_ignore_derived_daily_market_orders() {
             counters: ck_economy::CounterBuckets::default(),
             trade: ck_economy::PlaceTrade::default(),
             security: ck_economy::security::PlaceRecord::default(),
+            dug_ground: Vec::new(),
         }],
         trade: ck_economy::TradeCounters::default(),
     };
@@ -1317,6 +1318,7 @@ fn character_archive_logs_and_live_state_survive_streamed_save() {
         counters: ck_economy::CounterBuckets::default(),
         trade: ck_economy::PlaceTrade::default(),
         security: ck_economy::security::PlaceRecord::default(),
+        dug_ground: Vec::new(),
     });
     let pop = PopLocator {
         place: "p".into(),

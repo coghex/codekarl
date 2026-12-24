@@ -135,6 +135,7 @@ impl Rules {
             });
         }
         rules.validate(&file)?;
+        rules.dug_goods = crate::digging::dug_goods(&rules, &file)?;
         Ok(rules)
     }
 
@@ -364,6 +365,12 @@ impl Rules {
                 "invalid cold exposure curve".to_owned(),
             ));
         }
+        if self.digging_limit_pm > 1000 {
+            return Err(refuse(
+                "digging_limit_pm".to_owned(),
+                "must be at most 1000".to_owned(),
+            ));
+        }
         if self.method_switch_margin_pm > 1000 {
             return Err(refuse(
                 "method_switch_margin_pm".to_owned(),
@@ -497,6 +504,15 @@ impl Rules {
                 return Err(refuse(
                     format!("goods.{}.spoil_ppm", good.id),
                     "must be at most 1000000".to_owned(),
+                ));
+            }
+            if good
+                .stack_spoil_ppm
+                .is_some_and(|rate| rate > 1_000_000 || rate < good.spoil_ppm)
+            {
+                return Err(refuse(
+                    format!("goods.{}.stack_spoil_ppm", good.id),
+                    "must be at least spoil_ppm and at most 1000000".to_owned(),
                 ));
             }
             if good.learn_pm == 0 {

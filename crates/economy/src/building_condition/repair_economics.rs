@@ -271,7 +271,7 @@ pub fn refresh_repair_intent(
     Ok(false)
 }
 
-pub(super) fn producer_pool_indices(
+pub(crate) fn producer_pool_indices(
     definition: &crate::BuildingType,
     active: &[u32],
     pools: &[crate::JobPool],

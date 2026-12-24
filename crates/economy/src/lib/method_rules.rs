@@ -152,6 +152,10 @@ pub struct Method {
     pub size_units: u32,
     /// Maximum levels allowed by the resource this method consumes.
     pub resource: String,
+    /// The good of its annual output that buildings dig by the day, only to order, with this method's figures (CK-680). The game makes
+    /// no new level of such a method.
+    #[serde(default)]
+    pub dug_by_the_day: Option<String>,
     /// Terrain cells required for a forest or bog level.
     #[serde(default)]
     pub cells_per_level: Option<u32>,

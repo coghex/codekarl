@@ -115,6 +115,7 @@ fn economy(broken: bool) -> EconomyState {
                 counters: CounterBuckets::default(),
                 trade: PlaceTrade::default(),
                 security: ck_economy::security::PlaceRecord::default(),
+                dug_ground: Vec::new(),
             }]
         } else {
             Vec::new()

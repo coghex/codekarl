@@ -2791,6 +2791,7 @@ pub(crate) mod tests {
                     form: ck_economy::BuildingForm::WattleClay,
                     condition: ck_economy::building_condition::StructuralCondition::default(),
                     monthly_make: BTreeMap::new(),
+                    digging: ck_economy::Digging::default(),
                     storage: None,
                     hire_carries: BTreeMap::new(),
                     records_version: 0,
@@ -2842,6 +2843,7 @@ pub(crate) mod tests {
                     form: ck_economy::BuildingForm::WattleClay,
                     condition: ck_economy::building_condition::StructuralCondition::default(),
                     monthly_make: BTreeMap::new(),
+                    digging: ck_economy::Digging::default(),
                     storage: None,
                     hire_carries: BTreeMap::new(),
                     records_version: 0,
@@ -2898,6 +2900,7 @@ pub(crate) mod tests {
             last_market_orders: None,
             trade: PlaceTrade::default(),
             security: ck_economy::security::PlaceRecord::default(),
+            dug_ground: Vec::new(),
         }
     }
 

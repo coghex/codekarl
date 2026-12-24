@@ -442,6 +442,7 @@ fn first_of_month_rollover_uses_the_price_updated_by_that_days_market() {
         counters: CounterBuckets::for_place(1),
         trade: PlaceTrade::default(),
         security: security::PlaceRecord::default(),
+        dug_ground: Vec::new(),
     };
     place.counters.current.produced[0] = 12;
     let mut state = EconomyState {

@@ -1,10 +1,14 @@
 //! Market entry points, visit staging, and connected component grouping.
 
 use super::{
-    BTreeMap, DataError, EconomyState, GroupInput, GroupOutcome, IntoParallelIterator, MarketFill,
-    MarketStockFlow, NearbyPlace, ParallelIterator, PlaceDay, PlaceEstateLocks, PlaceState, Rules,
-    VecDeque, Visit, finish_place_visitors_with_mode, missing_data, run_group_market,
+    BTreeMap, DataError, DigDay, EconomyState, GroupInput, GroupOutcome, IntoParallelIterator,
+    MarketFill, MarketStockFlow, NearbyPlace, ParallelIterator, PlaceDay, PlaceEstateLocks,
+    PlaceState, Rules, VecDeque, Visit, finish_place_visitors_with_mode, missing_data,
+    run_group_market,
 };
+
+/// The entry of a market segment for the units dug by the day, which are the place's own make. It is there only if any were dug.
+pub(crate) const DUG: &str = "dug to order";
 
 /// Result of running the noon market across all groups.
 pub(crate) struct NoonMarketOutcome {
@@ -24,6 +28,29 @@ pub(crate) struct NoonMarketOutcome {
 /// 2. Run connected-component group markets in parallel via Rayon.
 /// 3. Hand off caravans sequentially in group order then arrival order, returning each once to its
 ///    home list, and reconcile each place's daily ledger segment.
+pub(crate) fn run_noon_market(
+    rules: &Rules,
+    state: &mut EconomyState,
+    prices: &[Vec<u64>],
+    neighbours: &BTreeMap<String, Vec<NearbyPlace>>,
+    now: u64,
+    reservations: Option<&[PlaceEstateLocks]>,
+    dig_day: Option<&DigDay>,
+) -> Result<NoonMarketOutcome, DataError> {
+    run_market(
+        rules,
+        state,
+        prices,
+        neighbours,
+        now,
+        reservations,
+        dig_day,
+        false,
+    )
+}
+
+/// The noon market of a day on which nobody digs.
+#[cfg(test)]
 pub(crate) fn run_noon_market_traced(
     rules: &Rules,
     state: &mut EconomyState,
@@ -32,7 +59,7 @@ pub(crate) fn run_noon_market_traced(
     now: u64,
     reservations: Option<&[PlaceEstateLocks]>,
 ) -> Result<NoonMarketOutcome, DataError> {
-    run_market(rules, state, prices, neighbours, now, reservations, false)
+    run_noon_market(rules, state, prices, neighbours, now, reservations, None)
 }
 
 /// Run the single synthetic opening market, always departing after its exchange.
@@ -43,10 +70,11 @@ pub(crate) fn run_opening_market(
     neighbours: &BTreeMap<String, Vec<NearbyPlace>>,
     now: u64,
 ) -> Result<NoonMarketOutcome, DataError> {
-    run_market(rules, state, prices, neighbours, now, None, true)
+    run_market(rules, state, prices, neighbours, now, None, None, true)
 }
 
 #[expect(
+    clippy::too_many_arguments,
     clippy::too_many_lines,
     reason = "The three ordered phases share staging, parallel group assembly, and ledger reconciliation."
 )]
@@ -57,6 +85,7 @@ fn run_market(
     neighbours: &BTreeMap<String, Vec<NearbyPlace>>,
     now: u64,
     reservations: Option<&[PlaceEstateLocks]>,
+    dig_day: Option<&DigDay>,
     opening: bool,
 ) -> Result<NoonMarketOutcome, DataError> {
     let place_count = state.places.len();
@@ -156,7 +185,7 @@ fn run_market(
     // order always reports the first failing group regardless of thread scheduling.
     let group_results: Vec<Result<GroupOutcome, DataError>> = group_inputs
         .into_par_iter()
-        .map(|input| run_group_market(rules, &cultures, input, opening))
+        .map(|input| run_group_market(rules, &cultures, input, dig_day, opening))
         .collect();
 
     let mut outcomes = Vec::with_capacity(group_results.len());
@@ -167,11 +196,15 @@ fn run_market(
     // Reassemble places and flows in global place order before Phase 3 hand-off.
     let mut restored_places: Vec<Option<PlaceState>> = vec![None; place_count];
     let mut flows = vec![MarketStockFlow::new(goods_count); place_count];
+    let mut dug = vec![vec![0; goods_count]; place_count];
     let mut all_trace = Vec::new();
     let mut handoff_bundles: Vec<(usize, PlaceDay)> = Vec::new();
 
     for outcome in outcomes {
         all_trace.extend(outcome.trace);
+        for (&global, made) in outcome.place_indices.iter().zip(outcome.dug) {
+            dug[global] = made;
+        }
         for ((global, place), (day, flow)) in outcome
             .place_indices
             .into_iter()
@@ -215,10 +248,15 @@ fn run_market(
     // Build and verify daily ledger segments.
     let mut segments = Vec::with_capacity(place_count);
     for (index, place) in state.places.iter().enumerate() {
+        let mut entered =
+            BTreeMap::from([("exchange receipts".into(), flows[index].entered.clone())]);
+        if dug[index].iter().any(|&units| units > 0) {
+            entered.insert(DUG.into(), std::mem::take(&mut dug[index]));
+        }
         let segment = crate::daily_ledger::Segment {
             phase: crate::daily_ledger::Phase::Market,
             opening: opening_stock[index].clone(),
-            entered: BTreeMap::from([("exchange receipts".into(), flows[index].entered.clone())]),
+            entered,
             left: BTreeMap::from([("exchange payments".into(), flows[index].left.clone())]),
             closing: crate::total_stored_goods(rules, place)?,
         };
