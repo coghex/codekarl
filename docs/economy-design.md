@@ -86,7 +86,7 @@ with sources, and **Open** what is still to decide.
   1. wages go into the pops' stores;
   2. overflow goes into the building's store;
   3. when the building is full, the overflow goes to the pops: owner pops first, then the other workers;
-  4. what still does not fit is lost. Production keeps going; it is capped at what can be held.
+  4. what still does not fit is lost, except wood and turf, which stay stacked at the building that made them (CK-686, §3.15). Production keeps going; it is capped at what can be held.
 
 **Buildings, land and fishing (owner, 2026-11-08, answering review r7)**
 - **Fish** is added (with seabirds).
@@ -541,6 +541,12 @@ monks die").
 **Hiring, each month in the employment phase, always at a rate (Firm):**
 - a building fills at most `max(1, ⌊open × hire_pm / 1000⌋)` open positions of each kind, with `hire_pm = 100` (data);
 - a source pop gives up at most `⌊workers × leave_pm / 1000⌋` people a month, with `leave_pm = 50` (data);
+- **who leaves (CK-700):** a worker who is offered less than their household's least pay leaves the building, unless the household holds a share of it: owners
+  do not ask a wage of themselves. Shares are read before anybody leaves. When a pause or a switch frees an owner's workers, they take an open place in the same building
+  whatever it offers. With no open place they go. Joining from outside still needs the least pay, and an owner's workers still go to another building that
+  offers over a fifth more;
+- **the offer (CK-700):** every building with work now offers at least 40% of its expected profit per worker (`labour_share_pm = 400`), never more than that
+  profit. The wright, mason's yard, lime kiln, charcoal pile, lumber camp, bloomery and smithy had no such share before;
 - **the order:**
   1. owners, as coverage needs;
   2. then workers of each kind, from that kind's own pops at the place;
@@ -645,13 +651,13 @@ monks die").
      in the first step is not tried twice. A storehouse receives into its communal account;
   3. as alms into other pops' stores: labourers in pop order, then other pops under 60 days of food, fewest whole days first and ties
      in pop order. Food in an account counts in that ordering, but alms go into the store only. The giver is skipped;
-  4. whatever remains is lost. A pop's lost units count for that pop and for the place, including its per-good loss.
+  4. whatever remains is lost. (A building's own wood and turf is stacked instead, CK-686, §3.15.) A pop's lost units count for that pop and for the place, including its per-good loss.
 
   A building step divides by largest remainder, ties in building order. When a building fills, its unaccepted share is divided again
   among the buildings in that step with room. Wages, fee wages, each head's butchering yields, and the daily look below use this rule.
 - **Production payday** first fills all workers' stores for every building and good. It then handles extras in building order, good
   order, overhead before worker extras, and worker pop order. Each worker's account is tried when that worker's extra is handled.
-  A building's own overhead or rent uses its separate, unchanged route: its stockpile, alms, communal account, then loss; it does
+  A building's own overhead or rent uses its separate, unchanged route: its stockpile, alms, communal account, then loss (wood and turf: its own stack, CK-686); it does
   not pass through church buildings. At fee payday, one good's stores are filled and its extras handled before the next good.
 - **Daily surplus look:** after all drawing and eating, before monthly births, deaths, hiring, movement and fees, each pop in order
   sheds each good above its per-good limit in goods order. If its store remains over volume, it sheds the least valuable good per unit

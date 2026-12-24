@@ -95,7 +95,7 @@ fodder), so they are made, stored to their room and the rest overflows by the ex
   (`BuildingState.owner_type`). Its owners are the place's pops of that type, by their people, as CK-481's storage. With none left, the
   pop with the most fellers employed inherits it; with none employed either it is abandoned and keeps its stock, and hires as usual
   (CK-481's keeper pool does not apply: fellers come by the ordinary hiring). Owner pops' own fellers cost them no wages; a religious
-  camp's labourer fellers are paid by the monks.
+  camp's labourer fellers are paid by the monks. A camp offers at least 40% of the expected profit per worker as pay, like a farm (CK-700).
 - **Authored as data.** A place's override gains `lumber_camps = [{ levels, owner_type }]`, at most one per owner type, and `farm_units`,
   the farm's capacity in units, replacing the farm levels times five when present: the farm is written in units because its methods cost
   1, 2 or 5 each, and a remainder below 5 is held exactly. The 768 start moves the woodcutting the accepted opening placed on its farms
@@ -118,7 +118,7 @@ fodder), so they are made, stored to their room and the rest overflows by the ex
   amount is used and valued once in the forecasts and in the month's settlement. The nominal output follows the ordinary production
   of that good: the same season table (oats, barley and peas/beans share the `grain` table, as in production) and, on a method that
   works usable land, the place's fertility against the reference, so a tools-class grain is withheld by the amount the level makes
-  that month and no more. A material method (clay, stone, ore) settles the month a payday closes, as its ordinary production does
+  that month and no more. A level of a material method (clay, stone, ore; none is made since CK-680, §3.16) settles the month a payday closes, as its ordinary production does
   (April on 1 May), so a payday withholds the closing month's share and a forecast keeps its own month; a bog-ore level's nominal
   output carries the claim's carrying factor (CK-524) as its ordinary yield does. A water method's catch is not a forestry output
   (CK-498 r8: the catch is CK-453's seeded draw for each day and has no nominal output before upkeep), so such a level meets its
@@ -132,7 +132,7 @@ fodder), so they are made, stored to their room and the rest overflows by the ex
   `woodcutting`/`fellers` row has the wood row `wood_focus` had (men 2 and 4 per thousand, women half), and `wood_focus` has none.
 - CK-588 supersedes the terrain fuel grant and its matched-grant parity test. The recorded capacity values remain a historical
   witness and the per-place 95% full-staffing fuel-capacity gate is retained. Opening fuel is now determined by replayed output,
-  needs, storage and imports.
+  needs, storage, stacks at the maker (CK-686, §3.15) and imports.
 - **Not run.** Year-scale tests are owner-only: the change moves the shipped daily trace, the yearly digest and the soak CSV (woodcutting
   changes building and job), and they are left as they are.
 
