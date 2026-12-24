@@ -282,6 +282,11 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
     3.6 x 10^11 millionths of a degree an hour or more than 256 components, so that no product of the arithmetic overflows or saturates), and the
     strengths are placeholders to be checked against a primary table. Real coasts, currents and shallow-water components, a moon and the
     boats' use of the tide are out of scope.
+    **The hours the expedition panel shows (CK-711).** Where a tidal stretch is still ahead, the hours left are found by walking the coming hours with their real tides, at the
+    present load and pace, for at most 30 days (720 steps); beyond that, and with no tidal stretch ahead, they are the hours planning counts. So a party waiting at a
+    shut strand shows the same arrival hour until it arrives, as long as its pace holds. On the way out, the hours travelled are those since the trip's first hour of travel. On the way home
+    they are reckoned from the part of the way already behind it, not from the day it arrived, however long it stayed to trade. The total is the
+    hours travelled and the hours left together. Planning still counts the worst wait.
     **Movement plays the real tide.** A party about to enter a tidal stretch, from either end (on the way in and on the way out), waits
     where it stands while the stretch is shut and enters in the first hour it is open. It enters during a tick only if the stretch is
     open in that tick's hour and the party still has some of that tick's travel left when it stands at the stretch (a stretch of no
@@ -414,9 +419,10 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
     is possible only if the year pays for it (below).
   - **A plan worked.** The wanted goods are the first tier the destination can give, each as much as is wanted and can be had there
     (what other plans have spoken for there taken out, item 9). The cargo out is the trader's spare goods the destination wants, worth
-    most for their bulk first, as much as the legs carry with the supplies aboard and no more than pays for what is wanted. The supplies
+    most for their bulk first, as much as the legs carry with the supplies aboard and no more than pays for the wanted goods that fit the way back (CK-683). The supplies
     are found by a fixed point (11d.2 rule 4): the supplies for the bare trip, then the trip's duration with those aboard and the
-    supplies that needs (food for every noon it eats at, the cheapest food for its hunger at home prices, and each vehicle's wear), until
+    supplies that needs (food for every noon it eats at, the food that costs least for its hunger at home prices among those its carriers can take on every leg (CK-683), and each
+    vehicle's wear), until
     what is needed is no more than what is aboard, at most eight times; the quantity dispatched is that last one and every check uses it:
     both ways' itineraries (the usual route of the plan's kind of travel, never searched again for a load: each leg is timed at the pace the load gives on its own mode, and a load that cannot be carried on a mode the route has a leg of leaves the plan without a way, never moved to the route of another kind), the arrival hour and
     the noon cut-off (arriving at 12:00 waits for the next day's noon), the round-trip limit (the clipped way out, the wait, the clipped way
@@ -453,7 +459,21 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
     **The shipped game has looks on.** Starting stock comes from the unified opening rule (CK-588). Structural construction
     leaves non-herd holdings empty, then historical replay produces and distributes the previous year's goods using the starting
     people, buildings, land, and climate. All goods may open at zero. The scenario has no authored stock tables and no unconditional
-    fuel or annual upkeep grants.
+    fuel or annual upkeep grants. The rules of that replayed year:
+    - **Last summer's digging (CK-681).** Farms, demesnes, monasteries and nunneries dig clay, stone and ore in the replayed year by the limits of play (§3.16),
+      so a bloomery can start with ore although a game starts in October. There is no money in that year: a building's order is its room up to a
+      year's target. The days dug come off the digging building's work the same day. What is left of the allowance, and what was dug from each
+      place's ground that year, pass on to the game.
+    - **A month of local materials (CK-681).** A craft workshop goes on working while another workshop at its place lacks a month (30 days of full work)
+      of its main good. What its own store cannot take goes to those workshops. So bloomeries and smithies beside a charcoal pile start with
+      charcoal, and smithies beside a bloomery with iron bars.
+    - **Materials from other buildings (CK-684).** From the output of the place's other buildings, a craft workshop takes materials for a month of work and
+      not for a year; its upkeep, tools, containers and rope still count for a year, and so does ore. A wright that lacks 750 loads of wood for a month's work and 1
+      for a year's upkeep takes 751.
+    - **Wood and turf nobody has room for** stay stacked at the building that made them (CK-686, §3.15).
+    - **Pay (CK-700).** Workers of households without a share in the building get 40% of what a workshop or lumber camp made in the month, as at farms.
+      In the shipped start that changes only the fellers' pay: every household that works in a workshop there holds a share of it.
+    - `OPENING_STOCKS_RULE_VERSION` is 7 with these rules.
     1. **Historical imports.** With looks on, the opening imports goods demanded by households and buildings from reachable places.
        The replay handoff records each place's gross production and unreserved export surplus, which bound the estimated imports.
        Import quantities also depend on distance, the seeded share, survival in transit and receipt room. Cold coverage and fuel

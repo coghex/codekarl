@@ -6,7 +6,13 @@ Extracted verbatim from [docs/economy-design.md](../economy-design.md) (§3.15�
 
 - **Every good has a unit, a weight and a cargo volume** (§3.12), stored as integers in grams and millilitres. Stores count units.
   Hunger and tier values are the food value of one unit; they are not the unit of storage.
-- **Fuel stacks outside:** hardwood and peat use no indoor pop or building store volume, but their per-person limits (30 and 40 loads) still apply. Their cargo volumes remain 100 and 150 L for transport. Hardwood supplies wood and fuel; peat supplies 0.7 fuel per load.
+- **Fuel stacks outside:** hardwood and peat use no indoor pop or building store volume, but their per-person limits (45 and 60 loads) still apply. Their cargo volumes remain 100 and 150 L for transport. Hardwood supplies wood and fuel; peat supplies 0.7 fuel per load.
+  - **What does not fit stays with its maker (CK-686).** Wood or turf that a building made itself and nobody has room for stays in that
+    building's stock, above its limit, where other goods would be lost. This stack is the building's ordinary stock: it serves the building, and its
+    owners may sell it. It counts as made, but it adds nothing to what a payday may pay out. It is not saved apart: in a building that has a level making the
+    good, whatever it holds above its limit is the stack. A building that does not make the good has none.
+  - **A stack spoils faster:** each day 1,100 of a million loads of wood and 1,900 of turf (`stack_spoil_ppm`, placeholders), against 28 and
+    55 under the limit. A stack left alone for a year loses a third of its wood or half of its turf.
 - **Capacities are volumes:**
   - a pop's store, 720 L per person;
   - a farm's store, 100 L per employee;
@@ -35,7 +41,7 @@ Extracted verbatim from [docs/economy-design.md](../economy-design.md) (§3.15�
   - **What a refusal does:**
     - **drawing and movement** only shrink to what fits, or are skipped. They never destroy goods: what cannot be received stays where
       it was;
-    - **pop surplus** from wages, butchering, fees or the daily look passes through §3.6 and only the remainder is lost. A swap is
+    - **pop surplus** from wages, butchering, fees or the daily look passes through §3.6 and only the remainder is lost (wood and turf stay with the building that made them, CK-686). A swap is
       sized to what the receiving store can hold and passes nothing on.
 - **Weight** has no use in M9. It is there for carts, merchants and ships later.
 
@@ -47,6 +53,39 @@ Extracted verbatim from [docs/economy-design.md](../economy-design.md) (§3.15�
 cheapest fuel per unit at the day's opening prices, rounded up to whole loads. Spare whole loads are offered dearest per fuel unit
 first only when their removal leaves the target covered. A building retains 60 days for its owner people using the same spare rule.
 **Fuel in the noon market (CK-411, CK-473):** a pop's fuel shortfall and surplus are counted against its funded fuel orders (CK-445) in whole loads, with each load's heat and value spent in tier order so alternative fuels share one heat order and a payment basket counts only loads the seller's remaining orders can take. A hungry pop (under 20 days of food, CK-677) bids only on food. Fuel stacked outside still counts its volume and weight against the seller's place's market pool. The ordinary price orders above remain unchanged.
+
+**Money for goods nobody sells (CK-678):** a household's money is first shared over all its wishes, and prices are made from that list. Then, before the noon
+market, wishes for goods that no seller in the group of places offers are set aside, and their money goes to the household's other wishes in the usual order of steps.
+The orders shown and the prices stay those of the first list.
+
+**Table salt (CK-696):** a household that is not short of food wishes to hold a year of table salt, 1/40 lb a person a day, after its needs and together with its comforts.
+A household under 20 days of food has no such wish and may give away all the salt it holds.
+
+**A hired hand's pay (CK-699):** one good pays the wage. A household short of food takes food; otherwise the food it lacks comes first, then its other lacks, then any food,
+each by the worth of what is lacking. If a trip cannot pay all its hired households so, they are paid by the greatest count of units lacked, as before.
+
+**Owners supply their own buildings (CK-658, CK-687):** each noon before the market opens, owners move goods without payment from one of their buildings, or from
+home, to another of their buildings at the place that wants them. A craft workshop takes only what it needs for repairs and for a month (30 days of full work) of its
+materials, also from its owner's other workshops. Dug goods are the exception: they are kept by the year.
+- **A short supply is shared.** What an owner's workshop has of a material is first divided among that owner's other workshops that use it, in proportion to
+  what each can still take. A charcoal pile with 7 sacks, beside a bloomery that lacks 6 and a smithy that lacks 3, gives them 5 and 2.
+- Goods that are not a workshop's materials, such as tools, are supplied up to the whole want.
+
+**Digging to order (CK-680):** clay, stone, quarry stone, limestone and bog ore are dug by the day and only to order. No building gets a level for them, at the opening
+or later; the five methods stay in the rules as the figures for digging (`dug_by_the_day`).
+- **Who digs:** farms, demesnes, monasteries and nunneries (`digs`). Each may spend one day in fifty of its own work on it (`digging_limit_pm = 20`). At most a part
+  of a day carries over into the next month. In one noon a building digs no more than that morning's worker-days, less the days it still owes.
+- **How much:** a worker digs 10 units of clay or stone a day, 5 of quarry stone, 8 of limestone or 3 of ore. Clay and ore are dug from May to September, the
+  others all year. A place's own ground also limits what it may dig of each good in a year.
+- **For the owners' own buildings,** after owners have supplied them: the building digs for itself if it can, then the place's digging buildings with the same owners in
+  the same shares. The goods go straight into the building that wants them, and nothing is paid.
+- **For a paying order,** once the day's budgets are fixed and before the market opens: only for what a household's budget pays for that day, and only while nobody it can
+  buy from offers that good. The buildings in which the buyer holds a share dig first, then the others at the place and its direct neighbours, the one with the
+  most days left first. The goods belong to the digging building's owners, who sell them in the market. What is not sold stays there, and no more is dug for that
+  order while it is on offer.
+- **The days come off the work.** The next morning, after repairs, the days dug are taken from all the building's work alike. Wages do not change. What is dug counts as
+  made, but not towards wages.
+- The second sharing of money (CK-678, above) comes after the digging, so money for ore is not passed on just before somebody digs it.
 
 **Every day at noon, as steps 1 and 2 of the economy's daily system (§3.9),** before any output is registered:
 1. **orders** are computed, and **prices** move.
