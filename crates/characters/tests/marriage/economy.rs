@@ -203,6 +203,35 @@ fn a_source_that_cannot_write_the_pops_refuses_a_marriage_between_two_pops_but_n
 }
 
 #[test]
+fn a_ledger_with_rules_ends_the_waiting_jobs_of_a_pop_whose_last_character_dies() {
+    let rules = ck_economy::fixtures::shipped();
+    let mut home = ck_economy::fixtures::place(&rules, 1);
+    let man = ck_economy::population::PersonCell {
+        sex: ck_economy::population::Sex::Man,
+        stage: ck_economy::population::Stage::Adult,
+        childhood_mark: false,
+    };
+    home.pops[0].cells = ck_economy::population::Population::default();
+    assert!(home.pops[0].cells.add_person(man));
+    home.pops[0].workers = 1;
+    home.pops[0].dependents = 0;
+    home.pops[0].stock.fill(100);
+    let stock = home.pops[0].stock.clone();
+    let locator = locator(&home.id);
+    let mut state = ck_economy::fixtures::world(vec![home]);
+    state.order_build(&rules, 0, 0, "hand_cart", 0).unwrap();
+    assert_ne!(state.places[0].pops[0].stock, stock, "the job holds goods");
+    ck_economy::validate_trade_state_at(&rules, &state, 0).unwrap();
+    Ledger::new(&mut state)
+        .with_economy_rules(&rules)
+        .remove_head_person(&locator, false, man, "age")
+        .unwrap();
+    assert!(state.places[0].trade.jobs.is_empty());
+    assert_eq!(state.places[0].pops[0].stock, stock);
+    ck_economy::validate_trade_state_at(&rules, &state, 0).unwrap();
+}
+
+#[test]
 fn the_ledger_knows_the_distances_of_the_nearby_places_it_was_given() {
     let nearby: BTreeMap<String, Vec<NearbyPlace>> = BTreeMap::from([(
         "a".to_owned(),

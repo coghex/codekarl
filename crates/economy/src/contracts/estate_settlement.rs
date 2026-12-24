@@ -342,6 +342,89 @@ pub(super) fn settle_held_contracts_owned<'a>(
     Ok(staged)
 }
 
+/// The living peasant and labourer pops of a place, in alms order.
+fn alms_receivers(
+    rules: &crate::Rules,
+    place: &crate::PlaceState,
+) -> Result<Vec<usize>, &'static str> {
+    let storehouse = place
+        .buildings
+        .iter()
+        .find(|building| building.storehouse_accounts.is_some());
+    let mut order = crate::alms_order(rules, &place.pops, storehouse)
+        .map_err(|_| "estate alms order invalid")?;
+    order.retain(|&index| {
+        let pop = &place.pops[index];
+        matches!(pop.kind.as_str(), "peasant" | "labourer")
+            && (pop.workers > 0 || pop.dependents > 0)
+    });
+    Ok(order)
+}
+
+/// Pass a released estate's free vehicles to the largest living owner of the place's first owned church, else to the first pop that
+/// alms reach. With neither they stay with the dead pop's slot, as does a vehicle that the plan of a job it still holds names: a
+/// saved plan's vehicles are its trader's.
+fn release_vehicles(
+    rules: &crate::Rules,
+    place: &mut crate::PlaceState,
+    dead: usize,
+) -> Result<(), &'static str> {
+    let slot = u32::try_from(dead).map_err(|_| "estate pop invalid")?;
+    let mut passed: std::collections::BTreeSet<_> = place
+        .trade
+        .vehicles
+        .iter()
+        .filter(|vehicle| vehicle.pop == slot && vehicle.free)
+        .map(|vehicle| vehicle.number)
+        .collect();
+    for job in place.trade.jobs.iter().filter(|job| job.pop == slot) {
+        if let crate::trade::JobKind::Trade { plan } = &job.kind {
+            passed.retain(|number| !plan.vehicles.contains(number));
+        }
+    }
+    if passed.is_empty() {
+        return Ok(());
+    }
+    // Reading the owners settles the buildings' records, so it is done on a copy.
+    let mut buildings = place.buildings.clone();
+    let mut receiver = None;
+    for index in 0..buildings.len() {
+        if !is_church(rules, &buildings[index]) {
+            continue;
+        }
+        let shares = crate::resolve_owner_shares_for(&place.pops, &mut buildings, index)
+            .map_err(|_| "estate church owners invalid")?;
+        receiver = (0..shares.len())
+            .filter(|&pop| {
+                shares[pop] > 0 && (place.pops[pop].workers > 0 || place.pops[pop].dependents > 0)
+            })
+            .max_by_key(|&pop| (shares[pop], std::cmp::Reverse(pop)));
+        if receiver.is_some() {
+            break;
+        }
+    }
+    if receiver.is_none() {
+        receiver = alms_receivers(rules, place)?.first().copied();
+    }
+    let Some(receiver) = receiver else {
+        return Ok(());
+    };
+    let receiver = u32::try_from(receiver).map_err(|_| "estate pop invalid")?;
+    for vehicle in &mut place.trade.vehicles {
+        if passed.contains(&vehicle.number) {
+            vehicle.pop = receiver;
+        }
+    }
+    Ok(())
+}
+
+fn is_church(rules: &crate::Rules, building: &crate::BuildingState) -> bool {
+    rules
+        .buildings
+        .iter()
+        .any(|kind| kind.id == building.kind && kind.church)
+}
+
 fn estate_alms(
     rules: &crate::Rules,
     place: &mut crate::PlaceState,
@@ -352,11 +435,7 @@ fn estate_alms(
     let mut weights = Vec::new();
     let mut caps = Vec::new();
     for (index, building) in place.buildings.iter().enumerate() {
-        if !rules
-            .buildings
-            .iter()
-            .any(|kind| kind.id == building.kind && kind.church)
-        {
+        if !is_church(rules, building) {
             continue;
         }
         let mut copy = building.clone();
@@ -381,24 +460,9 @@ fn estate_alms(
         .map_err(|_| "estate church receipt failed")?;
         remaining -= share - left;
     }
-    let storehouse = place
-        .buildings
-        .iter()
-        .position(|building| building.storehouse_accounts.is_some());
-    let order = crate::alms_order(
-        rules,
-        &place.pops,
-        storehouse.and_then(|index| place.buildings.get(index)),
-    )
-    .map_err(|_| "estate alms order invalid")?;
-    for index in order {
+    for index in alms_receivers(rules, place)? {
         if remaining == 0 {
             break;
-        }
-        if !matches!(place.pops[index].kind.as_str(), "peasant" | "labourer")
-            || (place.pops[index].workers == 0 && place.pops[index].dependents == 0)
-        {
-            continue;
         }
         remaining = crate::receive_pop(rules, &mut place.pops[index], good, remaining)
             .map_err(|_| "estate alms receipt failed")?;
@@ -530,6 +594,8 @@ fn release_estates(
             .iter()
             .position(|pop| pop.id == hold.pop)
             .ok_or("estate pop missing")?;
+        // Before the goods go out, so that the vehicles follow the same alms order as the first of them.
+        release_vehicles(rules, place, pop)?;
         // Released building locks become old stock; their physical goods stay in place.
         for (&building, goods) in &hold.building_made {
             for (&good, &amount) in goods {
