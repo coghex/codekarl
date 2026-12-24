@@ -316,7 +316,8 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
   - **The hour.** Each trade hour, after builds complete and before jobs start, expeditions move one hour, arrive and unload (11c.1).
     One that arrives by 11:00 takes part in that noon's exchange and starts back in the same noon; one arriving in the noon hour waits
     for the next. At home it unloads in the hour it arrives: receipt, then the general overflow rule, live animals by 11b.1 rule 1 (an
-    animal nobody can take stays on offer in a held job, slaughtered after the set time), its people home and its vehicles free.
+    animal nobody can take stays on offer in a held job, joins its holder's herd in the first hour one has room (CK-719), and is
+    slaughtered after the set time), its people home and its vehicles free.
   - **The exchange.** A waiting expedition is a row in the day's book: what it carries to trade is its spare, what it is to bring home its
     want. It is a claimant in the scarcity shares like any pop, with the wealth of its pop at home and aboard at this place's prices; it
     starts its swaps first, in the order it arrived, at the place's prices, spending no capacity; in a pop's turn, for each want, the other pops are tried first and then the waiting
@@ -483,9 +484,10 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
     - **Pay with no room (CK-709).** Pay that fits neither the worker's home nor their storehouse account goes to buildings the household owns
       or, if it owns none, works at. The building that paid it takes part like the others, as far as it has room. What comes back does not
       count as made, so no new pay is due on it.
-    - **Food pay to expect (CK-685).** A household that works for pay starts the game with the food pay of the replayed year in its record of food coming in,
-      counted where it landed, month by month. The owners of the buildings that paid have it in their record of food paid out.
-    - `OPENING_STOCKS_RULE_VERSION` is 12 with these rules.
+    - **Food pay to expect (CK-685, CK-717).** A household that works for pay starts the game with all the food its work earned in the replayed
+      year in its record of food coming in, wherever that food went, a twelfth in each month. The owners of the buildings that paid have the
+      same in their record of food paid out. Pay that came back (CK-709) is nobody's income.
+    - `OPENING_STOCKS_RULE_VERSION` is 13 with these rules.
     1. **Historical imports.** With looks on, the opening imports goods demanded by households and buildings from reachable places.
        The replay handoff records each place's gross production and unreserved export surplus, which bound the estimated imports.
        Import quantities also depend on distance, the seeded share, survival in transit and receipt room. Cold coverage and fuel

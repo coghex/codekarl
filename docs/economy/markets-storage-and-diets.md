@@ -70,6 +70,11 @@ materials, also from its owner's other workshops. Dug goods are the exception: t
 - **A short supply is shared.** What an owner's workshop has of a material is first divided among that owner's other workshops that use it, in proportion to
   what each can still take. A charcoal pile with 7 sacks, beside a bloomery that lacks 6 and a smithy that lacks 3, gives them 5 and 2.
 - Goods that are not a workshop's materials, such as tools, are supplied up to the whole want.
+- **What a household keeps for its own workshops (CK-712).** What its craft workshops hold of a material that another of its craft workshops at
+  the place still wants for a year of full work is not on offer: not in the exchange, not to visiting traders, not in the price, and not
+  for the household's own trade jobs. Today that is charcoal for a bloomery or smithy and iron bars for a smithy. A paused workshop still counts.
+  Each unit is kept once, for one workshop; what is left over is on offer. The workshop's own order falls by what is kept for it, so
+  such goods neither lower nor raise the price. Dug goods and wood are never kept.
 
 **Digging to order (CK-680):** clay, stone, quarry stone, limestone and bog ore are dug by the day and only to order. No building gets a level for them, at the opening
 or later; the five methods stay in the rules as the figures for digging (`dug_by_the_day`).
