@@ -129,6 +129,7 @@ pub(crate) fn pop_position(
         &place.pops[pop_index],
         good_index,
         targets[good_index],
+        short_of_food(rules, place, place, pop_index)?,
     )?;
     Ok(Position {
         spare: holding.saturating_sub(target),
@@ -167,6 +168,31 @@ pub(crate) fn wide_shares(total: u128, weights: &[u64]) -> Result<Vec<u128>, &'s
     Ok(shares)
 }
 
+/// Whether a pop of `place` has less than [`FOOD_DAYS_KEPT`] days of food: what its store and its account hold in the market's
+/// `supply` view, and its opened food.
+pub(crate) fn short_of_food(
+    rules: &Rules,
+    place: &PlaceState,
+    supply: &PlaceState,
+    pop: usize,
+) -> Result<bool, DataError> {
+    let overflow = || missing_data("swap.food".into(), "food total overflow");
+    let opened = &place.pops[pop].consumption.pantry_kcal;
+    let mut food = opened.iter().map(|&kcal| u128::from(kcal)).sum::<u128>();
+    for (index, good) in rules.goods.iter().enumerate() {
+        if good.kcal > 0 {
+            food = pop_market_holding(supply, pop, index)?
+                .checked_mul(u128::from(good.kcal))
+                .and_then(|value| food.checked_add(value))
+                .ok_or_else(overflow)?;
+        }
+    }
+    let burn = crate::food_energy::household_burn(rules, place, pop)
+        .ok_or_else(|| missing_data("swap.food".into(), "invalid cohort"))?
+        .total;
+    Ok(burn > 0 && food < u128::from(burn) * FOOD_DAYS_KEPT)
+}
+
 /// What every pop of the place holds and aims at for the day's exchange. Targets do not change in it; monastery follow the swaps, a
 /// pop's holding being its store and its account together, which a swap moves goods into and out of but never between.
 pub(crate) struct Book {
@@ -180,6 +206,8 @@ pub(crate) struct Book {
     fuel: Vec<Vec<Option<Position>>>,
     fuel_prices: Vec<u64>,
     pub(crate) funded: Option<Vec<Vec<crate::budget::Want>>>,
+    /// What each pop could set aside for its wishes, at base prices, when the day's list was made.
+    pub(crate) budgets: Vec<u128>,
     fuel_data: Vec<(u128, u64)>,
     clothing_data: Vec<(u128, u64)>,
     /// Per-pop combined fuel target heat (survival + comfort), for market pricing (CK-473 rules 8–10).
@@ -290,7 +318,7 @@ impl Book {
             food_by_pop,
             herds: wants,
             building_parts,
-            ..
+            budgets,
         } = crate::budget::orders_with_views_and_parts(
             rules,
             place,
@@ -309,6 +337,7 @@ impl Book {
             fuel: Vec::new(),
             fuel_prices: opening.to_vec(),
             funded: Some(funded),
+            budgets,
             fuel_data: rules
                 .goods
                 .iter()
@@ -331,6 +360,7 @@ impl Book {
         let (job_goods, job_animals) = trade::lacks(rules, place);
         for (pop_index, pop) in place.pops.iter().enumerate() {
             let food_targets = &food_by_pop[pop_index];
+            let hungry = short_of_food(rules, place, supply, pop_index)?;
             let comfort_targets = if let Some(snapshot) = taste {
                 let culture = snapshot
                     .cultures
@@ -341,14 +371,13 @@ impl Book {
                     pop,
                     culture,
                     snapshot.present,
+                    hungry,
                 )?)
             } else {
                 None
             };
             let mut target = Vec::with_capacity(rules.goods.len());
             let mut holding = Vec::with_capacity(rules.goods.len());
-            // What it has to eat: the store, the account and the opened food.
-            let mut food = 0_u128;
             for (good_index, good) in rules.goods.iter().enumerate() {
                 let held = pop_market_holding(supply, pop_index, good_index)?;
                 if good.category_supplied("fuel", 1) > 0 {
@@ -369,33 +398,22 @@ impl Book {
                     target.push(if let Some(comfort) = &comfort_targets {
                         food_targets[good_index].max(comfort[good_index])
                     } else {
-                        pop_target_from_food(rules, pop, good_index, food_targets[good_index])?
+                        pop_target_from_food(
+                            rules,
+                            pop,
+                            good_index,
+                            food_targets[good_index],
+                            hungry,
+                        )?
                     });
                     holding.push(held);
                 }
-                food = held
-                    .checked_mul(u128::from(good.kcal))
-                    .and_then(|value| food.checked_add(value))
-                    .ok_or_else(|| missing_data("swap.food".to_owned(), "food value overflow"))?;
             }
             book.lack[pop_index] = job_goods[pop_index]
                 .iter()
                 .map(|lack| u128::from(*lack))
                 .collect();
-            food = food
-                .checked_add(
-                    pop.consumption
-                        .pantry_kcal
-                        .iter()
-                        .map(|&v| u128::from(v))
-                        .sum(),
-                )
-                .ok_or_else(|| missing_data("swap.food".into(), "food total overflow"))?;
-            let burn = crate::food_energy::household_burn(rules, place, pop_index)
-                .ok_or_else(|| missing_data("swap.food".into(), "invalid cohort"))?
-                .total;
-            book.hungry
-                .push(burn > 0 && food < u128::from(burn) * FOOD_DAYS_KEPT);
+            book.hungry.push(hungry);
             book.target.push(target);
             book.holding.push(holding);
             book.fuel_target_heat

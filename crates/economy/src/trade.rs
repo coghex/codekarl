@@ -485,7 +485,7 @@ pub(crate) use wages::pay_from;
 pub(crate) use wages::pay_from_with_locks;
 pub(crate) use wages::pop_wage;
 pub(crate) use wages::record_hired_wage;
-pub(crate) use wages::wage_goods_with_locks;
+pub(crate) use wages::{WageOrder, wage_goods_in, wage_goods_with_locks};
 
 pub(crate) use hands::free_hand_count;
 pub(crate) use hands::held_job_counts;

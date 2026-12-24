@@ -5,7 +5,8 @@ use super::{
     food_target_components, missing_data, spoilage,
 };
 
-/// Comfort wants for a cultural profile, taking the larger whole-unit want across tiers.
+/// Comfort wants for a cultural profile, taking the larger whole-unit want across tiers, and a year of table salt for a pop that is
+/// not short of food.
 ///
 /// # Errors
 /// Rejects missing profiles, inconsistent cultural data, and arithmetic overflow.
@@ -14,6 +15,7 @@ pub fn live_comfort_targets_cultured(
     pop: &PopState,
     culture: &[culture_goods::CultureGood],
     present: &[bool],
+    short_of_food: bool,
 ) -> Result<Vec<u128>, DataError> {
     use ck_sim::exact_ratio::ExactRatio;
     use num_bigint::BigInt;
@@ -83,6 +85,11 @@ pub fn live_comfort_targets_cultured(
             let units = u128::try_from((bounded / BigInt::from(value)).ceil().to_integer())
                 .map_err(|_| fail())?;
             result[index] = result[index].max(units);
+        }
+    }
+    if !short_of_food {
+        for (target, good) in result.iter_mut().zip(&rules.goods) {
+            *target = (*target).max(crate::food_energy::table_salt_for_a_year(good, people));
         }
     }
     Ok(result)

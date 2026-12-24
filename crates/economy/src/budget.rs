@@ -37,7 +37,10 @@ pub(super) struct Want {
     pub(super) destination: Destination,
 }
 
-fn fund(rows: &mut [Want], mut remaining: u128) -> Result<(), DataError> {
+/// Food, fuel and clothing are the first steps of the day's list. Herds, trips and comforts come after them.
+const NEED_TIERS: usize = 2;
+
+pub(super) fn fund(rows: &mut [Want], mut remaining: u128) -> Result<(), DataError> {
     for tier in 0..6 {
         let value = rows
             .iter()
@@ -63,6 +66,45 @@ fn fund(rows: &mut [Want], mut remaining: u128) -> Result<(), DataError> {
                     .ok_or_else(|| missing_data("market.budget".into(), "funding overflow"))?;
             }
             break;
+        }
+    }
+    Ok(())
+}
+
+/// Shares out the budget again among the wishes that somebody can fill (CK-678). A wish that nobody can fill keeps what `fund` gave
+/// it, and what later steps get is only what all needs, also those nobody can fill, leave over.
+pub(super) fn fund_again(
+    rows: &mut [Want],
+    budget: u128,
+    on_offer: impl Fn(Destination) -> bool,
+) -> Result<(), DataError> {
+    let offered: Vec<bool> = rows.iter().map(|row| on_offer(row.destination)).collect();
+    if !offered.contains(&false) {
+        return Ok(());
+    }
+    let needs = rows
+        .iter()
+        .filter(|row| row.tier < NEED_TIERS)
+        .try_fold(0_u128, |sum, row| sum.checked_add(row.value))
+        .ok_or_else(overflow)?;
+    for (tiers, share) in [
+        (0..NEED_TIERS, budget),
+        (NEED_TIERS..usize::MAX, budget.saturating_sub(needs)),
+    ] {
+        let chosen: Vec<usize> = (0..rows.len())
+            .filter(|&index| offered[index] && tiers.contains(&rows[index].tier))
+            .collect();
+        let mut wishes: Vec<Want> = chosen
+            .iter()
+            .map(|&index| Want {
+                funded: 0,
+                funded_value: 0,
+                ..rows[index]
+            })
+            .collect();
+        fund(&mut wishes, share)?;
+        for (index, wish) in chosen.into_iter().zip(wishes) {
+            rows[index] = wish;
         }
     }
     Ok(())
@@ -299,8 +341,7 @@ fn surplus_value_with_targets(
     pop_index: usize,
     prices: &[u64],
     parts: &[u128],
-    food_targets: &[u128],
-    comfort_targets: Option<&[u128]>,
+    targets: &[u128],
 ) -> Result<u128, DataError> {
     let pop = &place.pops[pop_index];
     let target_heat = fuel::fuel_year_target(rules, place, pop)?;
@@ -338,12 +379,11 @@ fn surplus_value_with_targets(
             )?;
         } else if live[good].is_none() {
             let held = pop_market_holding(place, pop_index, good)?;
-            let target = if let Some(comfort) = comfort_targets {
-                food_targets[good].max(comfort[good])
-            } else {
-                pop_target_from_food(rules, pop, good, food_targets[good])?
-            };
-            add_value(&mut value, held.saturating_sub(target), item.base_price)?;
+            add_value(
+                &mut value,
+                held.saturating_sub(targets[good]),
+                item.base_price,
+            )?;
         }
     }
     Ok(value)
@@ -357,8 +397,10 @@ fn surplus_value(
     prices: &[u64],
     parts: &[u128],
 ) -> Result<u128, DataError> {
-    let targets = live_food_targets(rules, place, pop_index)?;
-    surplus_value_with_targets(rules, place, pop_index, prices, parts, &targets, None)
+    let targets = (0..rules.goods.len())
+        .map(|good| crate::live_pop_target_units(rules, place, pop_index, good))
+        .collect::<Result<Vec<_>, _>>()?;
+    surplus_value_with_targets(rules, place, pop_index, prices, parts, &targets)
 }
 
 type FoodTargets = Vec<Vec<u128>>;
@@ -598,6 +640,7 @@ pub(super) fn orders_with_views_and_parts(
     let mut budgets = Vec::with_capacity(place.pops.len());
     for (pop_index, pop) in place.pops.iter().enumerate() {
         let supply_pop = supply.pops.get(pop_index).ok_or_else(overflow)?;
+        let short_of_food = swap::short_of_food(rules, place, supply, pop_index)?;
         let (food_targets, comfort_targets) = if let Some(snapshot) = taste {
             let culture = snapshot.cultures.get(&pop.culture).ok_or_else(overflow)?;
             (
@@ -613,6 +656,7 @@ pub(super) fn orders_with_views_and_parts(
                     pop,
                     culture,
                     snapshot.present,
+                    short_of_food,
                 )?),
             )
         } else {
@@ -621,14 +665,21 @@ pub(super) fn orders_with_views_and_parts(
         let heat_target = fuel::fuel_year_target(rules, place, pop)?;
         let heat = fuel::fuel_holding(rules, &supply_pop.stock, pop.consumption.hearth_milli)?
             .saturating_sub(u128::from(pop.consumption.comfort_milli));
+        let targets = food_targets
+            .iter()
+            .enumerate()
+            .map(|(good, &food)| match &comfort_targets {
+                Some(comfort) => Ok(food.max(comfort[good])),
+                None => pop_target_from_food(rules, pop, good, food, short_of_food),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         let budget = surplus_value_with_targets(
             rules,
             supply,
             pop_index,
             prices,
             &parts[pop_index],
-            &food_targets,
-            comfort_targets.as_deref(),
+            &targets,
         )?;
         let mut rows = Vec::new();
         for (g, good) in rules.goods.iter().enumerate() {
@@ -640,11 +691,7 @@ pub(super) fn orders_with_views_and_parts(
             }
             let held = pop_market_holding(supply, pop_index, g)?;
             let necessity = food_targets[g];
-            let target = if let Some(comfort) = &comfort_targets {
-                necessity.max(comfort[g])
-            } else {
-                pop_target_from_food(rules, pop, g, necessity)?
-            };
+            let target = targets[g];
             let near_n = mul_div_floor(necessity, u128::from(rules.food_near_pm), 1000)
                 .ok_or_else(overflow)?
                 .saturating_sub(held);

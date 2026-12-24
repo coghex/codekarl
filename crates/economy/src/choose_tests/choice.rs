@@ -24,9 +24,11 @@ fn a_trip_that_pays_is_made_a_job_and_the_trader_has_looked() {
     // The peasant's look is recorded, with nothing pending.
     let look = state.places[0].trade.looks[&u32::try_from(PEASANT).unwrap()];
     assert_eq!((look.last, look.rest), (hours(date), None));
+    // The monks go the other way for barley.
+    assert_eq!(report.trades, 2);
     assert_eq!(
-        ways.frozen, 2,
-        "only the way chosen, out and back, has its geometry frozen"
+        ways.frozen, 4,
+        "only the way each of the two chose, out and back, has its geometry frozen"
     );
     let _ = (
         THIRD,

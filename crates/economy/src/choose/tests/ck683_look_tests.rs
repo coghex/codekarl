@@ -1,4 +1,4 @@
-//! What a trader takes out and what it eats on the way (CK-683).
+//! What a trader takes out and what it eats on the way (CK-683, CK-702).
 
 use super::*;
 use crate::expedition::Delays;
@@ -106,7 +106,6 @@ fn cask_trade(casks: u64) -> (Rules, EconomyState, Vec<Want>) {
     rules.goods[bulky].volume_ml = 10;
     let mut home = home_place(&rules, "home", 20, 60);
     let mut dest = dest_place(&rules, "dest", 40_000, 60);
-    // One dear good would raise what the cargo may be worth above what the cart holds.
     for (place, casks) in [(&mut home, 40), (&mut dest, 2)] {
         place.prices_milli.fill(1000);
         set_price(&rules, place, "white_fish", casks);
@@ -127,36 +126,47 @@ fn cask_trade(casks: u64) -> (Rules, EconomyState, Vec<Want>) {
     (rules, state, wants)
 }
 
-/// What `casks` at 2 take out in barley at 1: its worth, the allowance for the loss in the swap, one unit of the dearest good
-/// and the unit that rounds up.
-fn barley_for(rules: &Rules, state: &EconomyState, casks: u64) -> u64 {
+/// What `casks` at 2 take out in barley at 1: their worth, the allowance for the loss in the swap and the unit that rounds up.
+fn barley_for(rules: &Rules, casks: u64) -> u64 {
     let loss = i128::from(rules.swap_loss_limit_pm);
-    let dearest = state.places[1].prices_milli.iter().max().unwrap();
-    let cap = i128::from(casks) * 2000 * 1000 / (1000 - loss) + i128::from(*dearest);
+    let cap = i128::from(casks) * 2000 * 1000 / (1000 - loss);
     u64::try_from(cap / 1000 + 1).unwrap()
 }
 
 /// The best plan of the cart for its wants: the casks it goes for, the barley it takes out, and what it gains.
 fn plan_for(casks: u64) -> (u64, u64, i128) {
-    let (rules, state, wants) = cask_trade(casks);
-    let parties = BTreeMap::from([(WITH_CART.party(&rules), vec!["dest".to_owned()])]);
-    let worked = look(&rules, &state, &wants, &mut || 2, |evaluation| {
+    best_plan(&cask_trade(casks))
+}
+
+fn best_plan((rules, state, wants): &(Rules, EconomyState, Vec<Want>)) -> (u64, u64, i128) {
+    let parties = BTreeMap::from([(WITH_CART.party(rules), vec!["dest".to_owned()])]);
+    let worked = look(rules, state, wants, &mut || 2, |evaluation| {
         evaluation.cheapest(&[WITH_CART], &parties)
     });
     let Worked { plan, gain, .. } = worked.unwrap().unwrap();
-    let barley = plan.cargo[good(&rules, "barley")];
+    let barley = plan.cargo[good(rules, "barley")];
     (plan.wanted[wants[0].good], barley, gain)
 }
 
 #[test]
 fn ck683_the_cargo_covers_only_what_comes_home() {
-    let (rules, state, _) = cask_trade(20);
+    let (rules, _, _) = cask_trade(20);
     let some = plan_for(2);
-    assert_eq!((some.0, some.1), (2, barley_for(&rules, &state, 2)));
+    assert_eq!((some.0, some.1), (2, barley_for(&rules, 2)));
     let full = plan_for(3);
-    assert_eq!((full.0, full.1), (3, barley_for(&rules, &state, 3)));
+    assert_eq!((full.0, full.1), (3, barley_for(&rules, 3)));
     // Seventeen more that do not fit change nothing.
     assert_eq!(plan_for(20), full);
+}
+
+#[test]
+fn ck702_a_dear_good_does_not_raise_the_cargo() {
+    let mut trade = cask_trade(20);
+    set_price(&trade.0, &mut trade.1.places[1], "hides", 6000);
+    let (casks, barley, _) = best_plan(&trade);
+    assert_eq!((casks, barley), (3, barley_for(&trade.0, 3)));
+    // The cart holds much more of the barley that the trader has to spare.
+    assert!(barley < trade.0.vehicles[0].carries_g);
 }
 
 #[test]
@@ -197,7 +207,7 @@ fn ck683_a_wanted_good_without_room_does_not_go_out() {
     wanted[hides] = 1;
     let cargo = out(&wanted);
     assert_eq!(cargo[hides], 0);
-    assert_eq!(cargo[good(&rules, "barley")], barley_for(&rules, &state, 3));
+    assert_eq!(cargo[good(&rules, "barley")], barley_for(&rules, 3));
 }
 
 /// What the walker eats at a supper.

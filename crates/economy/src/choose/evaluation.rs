@@ -940,7 +940,7 @@ impl Evaluation<'_, '_, '_> {
 
     /// The cargo out for a load: the trader's spare goods the destination wants that are not wanted back, the goods worth most for
     /// their bulk first, as much of each as the legs carry with the supplies aboard, until the worth of the wanted goods that fit the way
-    /// back is covered (CK-683). A wanted good that gets no room there still does not go out.
+    /// back is covered (CK-683). Each is taken to the first whole unit past that worth, and nothing goes on top of it (CK-702). A wanted good that gets no room there still does not go out.
     fn cargo(
         &self,
         shape: &Shape,
@@ -958,12 +958,10 @@ impl Evaluation<'_, '_, '_> {
         let cap = {
             let covered = worth(other, fitted);
             let loss = i128::from(rules.swap_loss_limit_pm);
-            let most_price = (0..goods).map(|good| price(other, good)).max().unwrap_or(0);
             covered
                 .saturating_mul(1000)
                 .checked_div(1000 - loss)
                 .unwrap_or(covered)
-                .saturating_add(i128::try_from(most_price).unwrap_or(0))
         };
         let mut order: Vec<usize> = (0..goods)
             .filter(|good| {

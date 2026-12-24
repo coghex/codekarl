@@ -299,6 +299,10 @@ fn ck518_curer_buys_fresh_fish_after_spoilage_and_processes_it() {
     }
     place.pops[noble].stock[fish] = 20_000;
     place.pops[peasant].stock[oats] = target(&rules, place, peasant, "oats");
+    // Nor do the households, who are no longer short of food, want the farm's salt (CK-696).
+    for pop in 0..place.pops.len() {
+        place.pops[pop].stock[salt] = target(&rules, place, pop, "sea_salt");
+    }
     spare(&rules, place, peasant, "beeswax", 1_000);
     want(&rules, place, noble, "beeswax", 4);
     // Make white fish the selected fresh-fish class member at this market.
@@ -621,22 +625,25 @@ fn a_day_with_no_swap_keeps_the_expected_stocks_and_prices() {
 // The day's non-zero stocks and prices for this fixture. CK-518 r27 §§1, 4.1
 // and 5 change spoilage, fresh-food values and targets; the fuel reserve is unchanged. CK-538 works the day's food
 // in whole numbers on one body a pop, so what the households burn and eat moves in its last digits.
-const ACCEPTED_PEASANTS: [(&str, u64); 6] = [
+// CK-696: each thousand people begin with a year of table salt, 9,125 pounds, and use 25 in the day.
+const ACCEPTED_PEASANTS: [(&str, u64); 7] = [
     ("oats", 4961),
     ("barley", 1486),
     ("white_fish", 443),
     ("honey", 72824),
     ("herbs", 11987),
     ("hardwood", 7280),
+    ("sea_salt", 9100),
 ];
 
-const ACCEPTED_CLERGYS: [(&str, u64); 6] = [
+const ACCEPTED_CLERGYS: [(&str, u64); 7] = [
     ("oats", 5131),
     ("barley", 1540),
     ("white_fish", 459),
     ("honey", 75437),
     ("herbs", 11982),
     ("hardwood", 7280),
+    ("sea_salt", 9100),
 ];
 
 const ACCEPTED_PRICES: [(&str, u64); 23] = [

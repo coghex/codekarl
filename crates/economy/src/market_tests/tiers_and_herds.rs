@@ -438,12 +438,12 @@ fn two_herd_communal_receipt_splits_two_oats_across_both_farms() {
     small(&mut p, 10);
     settle_the_rest(&r, &mut p, &["oats"]);
     set_price(&r, &mut p, "cattle", 10);
-    set_price(&r, &mut p, "oats", 10);
+    set_price(&r, &mut p, "oats", 11);
     p.pops[THIRD].consumption.status_pm = 0;
     p.pops[CLERGY].consumption.status_pm = 100;
     spare(&r, &mut p, THIRD, "oats", 100);
-    // CLERGY wants 3 oats at THIRD's ask of 5_000. A head is worth 5_333 to THIRD, so the two
-    // spare heads, 1 from each farm, pay for 2.
+    // CLERGY wants 3 oats at THIRD's ask of 5_500. A head is worth 6_000 to THIRD, which can pay for all three it lacks because
+    // nobody sells the tools it wants (CK-678), so the two spare heads, 1 from each farm, pay for 2.
     set_price(&r, &mut p, "cattle", 4);
     want(&r, &mut p, CLERGY, "oats", 3);
     capacity(&mut r, &mut p, THIRD, 100_000_000);

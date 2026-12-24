@@ -10,6 +10,7 @@ use super::{
 };
 
 mod repair_step;
+mod second_sharing;
 #[cfg(test)]
 mod turn_demand_tests;
 
