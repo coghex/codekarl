@@ -1,52 +1,14 @@
-//! The food that changes hands at the replayed year's paydays, kept until the year ends (CK-685).
+//! The food of the workers' pay in the replayed year, kept until the year ends (CK-685, CK-717).
 
-use super::{add, error};
+use super::error;
 use crate::{DataError, PlaceState, food_energy::FoodHistory, largest_remainder};
 
-/// One payday's food, in kcal by household.
-struct Month {
-    /// What the workers' pay brought to whoever it landed with.
-    received: Vec<u64>,
-    /// What the paying buildings' owners gave.
-    paid: Vec<u64>,
-}
-
-/// Every payday of the replayed year, the first one first.
-#[derive(Default)]
+/// The year's food by household, in kcal.
 pub(super) struct FoodPay {
-    paydays: Vec<Month>,
-}
-
-/// The units of one good that a payment can add to.
-pub(super) struct Holdings {
-    pops: Vec<u64>,
-    /// The paid household's own account at the storehouse.
-    account: u64,
-    /// Each building's stock, or a storehouse's common stock.
-    shared: Vec<u64>,
-}
-
-impl Holdings {
-    pub(super) fn of(place: &PlaceState, giver: usize, good: usize) -> Self {
-        let accounts = |b: &crate::BuildingState| {
-            b.storehouse_accounts
-                .as_ref()
-                .map_or(0, |accounts| accounts.pops[giver][good])
-        };
-        Self {
-            pops: place.pops.iter().map(|pop| pop.stock[good]).collect(),
-            account: place.buildings.iter().map(accounts).sum(),
-            shared: place
-                .buildings
-                .iter()
-                .map(|b| {
-                    b.storehouse_accounts
-                        .as_ref()
-                        .map_or(b.stock[good], |accounts| accounts.communal[good])
-                })
-                .collect(),
-        }
-    }
+    /// What each household's work earned, wherever it then went.
+    earned: Vec<u128>,
+    /// What the paying buildings' owners gave.
+    paid: Vec<u128>,
 }
 
 fn kcal(units: u64, each: u64) -> Result<u64, DataError> {
@@ -55,89 +17,55 @@ fn kcal(units: u64, each: u64) -> Result<u64, DataError> {
         .ok_or_else(|| error("historical food pay overflow"))
 }
 
-/// The exact split play uses. Where nobody owns, nobody is charged or credited.
-fn share(row: &mut [u64], owners: &[u64], amount: u64) -> Result<(), DataError> {
-    if amount == 0 || owners.iter().all(|&weight| weight == 0) {
-        return Ok(());
-    }
-    for (total, part) in row
-        .iter_mut()
-        .zip(largest_remainder(amount, owners).map_err(error)?)
-    {
-        add(total, part)?;
-    }
+fn grow(total: &mut u128, food: u64) -> Result<(), DataError> {
+    *total = total
+        .checked_add(u128::from(food))
+        .ok_or_else(|| error("historical food pay overflow"))?;
     Ok(())
 }
 
 impl FoodPay {
-    pub(super) fn open_payday(&mut self, households: usize) {
-        self.paydays.push(Month {
-            received: vec![0; households],
+    pub(super) fn new(households: usize) -> Self {
+        Self {
+            earned: vec![0; households],
             paid: vec![0; households],
-        });
-    }
-
-    /// The owners of the paying building give this food, wherever it then goes.
-    pub(super) fn gave(&mut self, owners: &[u64], units: u64, each: u64) -> Result<(), DataError> {
-        let month = self
-            .paydays
-            .last_mut()
-            .ok_or_else(|| error("no historical payday"))?;
-        share(&mut month.paid, owners, kcal(units, each)?)
-    }
-
-    /// Count one household's pay for whoever it landed with: its own store and account for itself, other stores for their
-    /// households, and a building's stock for its owners. What was lost is nobody's.
-    pub(super) fn landed(
-        &mut self,
-        giver: usize,
-        owners: &[Vec<u64>],
-        before: &Holdings,
-        after: &Holdings,
-        each: u64,
-    ) -> Result<(), DataError> {
-        let month = self
-            .paydays
-            .last_mut()
-            .ok_or_else(|| error("no historical payday"))?;
-        let gained = |new: u64, old: u64| {
-            new.checked_sub(old)
-                .ok_or_else(|| error("a historical payment took stock"))
-        };
-        add(
-            &mut month.received[giver],
-            kcal(gained(after.account, before.account)?, each)?,
-        )?;
-        for (total, (&new, &old)) in month
-            .received
-            .iter_mut()
-            .zip(after.pops.iter().zip(&before.pops))
-        {
-            add(total, kcal(gained(new, old)?, each)?)?;
         }
-        for (owners, (&new, &old)) in owners.iter().zip(after.shared.iter().zip(&before.shared)) {
-            share(&mut month.received, owners, kcal(gained(new, old)?, each)?)?;
+    }
+
+    /// The owners of the paying building give this food, by the exact split play uses. Where nobody owns, nobody is charged.
+    pub(super) fn gave(&mut self, owners: &[u64], units: u64, each: u64) -> Result<(), DataError> {
+        let food = kcal(units, each)?;
+        if owners.iter().all(|&weight| weight == 0) {
+            return Ok(());
+        }
+        let parts = largest_remainder(food, owners).map_err(error)?;
+        for (total, part) in self.paid.iter_mut().zip(parts) {
+            grow(total, part)?;
         }
         Ok(())
     }
 
-    /// Add the year's paydays to what each household starts by expecting.
+    /// A household's work earned this food, whether or not its home has room for it.
+    pub(super) fn earned(&mut self, pop: usize, units: u64, each: u64) -> Result<(), DataError> {
+        grow(&mut self.earned[pop], kcal(units, each)?)
+    }
+
+    /// Add the year to what each household starts by expecting, a twelfth in each month.
     pub(super) fn write(&self, place: &mut PlaceState) -> Result<(), DataError> {
-        let write = |history: &mut FoodHistory, row: &dyn Fn(&Month) -> u64| {
-            let latest_first = self.paydays.iter().rev().map(row).collect::<Vec<_>>();
-            if history.add_past_paydays(&latest_first) {
+        let write = |history: &mut FoodHistory, year: u128| {
+            if history.add_past_year(year) {
                 Ok(())
             } else {
                 Err(error("historical food pay does not fit a year"))
             }
         };
-        for (index, pop) in place.pops.iter_mut().enumerate() {
-            write(&mut pop.consumption.food_history, &|month| {
-                month.received[index]
-            })?;
-            write(&mut pop.consumption.food_out_history, &|month| {
-                month.paid[index]
-            })?;
+        for (pop, (&earned, &paid)) in place
+            .pops
+            .iter_mut()
+            .zip(self.earned.iter().zip(&self.paid))
+        {
+            write(&mut pop.consumption.food_history, earned)?;
+            write(&mut pop.consumption.food_out_history, paid)?;
         }
         Ok(())
     }

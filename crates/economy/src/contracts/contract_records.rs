@@ -209,6 +209,8 @@ impl Canonical for TermItem {
 pub struct Direction {
     /// Value actually paid after creation, in billionths of a price unit.
     pub given_value: u128,
+    /// Value the payer has given in other food that no named unit has been counted for yet (CK-718), in the unit of `given_value`.
+    pub value_ahead: u128,
     /// Payer's side, zero or one; the other side receives.
     pub payer: u8,
     /// Whole-unit initial payment in its declared order.
@@ -228,6 +230,7 @@ pub struct Direction {
 impl Canonical for Direction {
     fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
         self.given_value.encode(out)?;
+        self.value_ahead.encode(out)?;
         self.payer.encode(out)?;
         self.initial.encode(out)?;
         self.final_payment.encode(out)?;
@@ -239,6 +242,7 @@ impl Canonical for Direction {
 
     fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
         let given_value = u128::decode(input)?;
+        let value_ahead = u128::decode(input)?;
         let payer = u8::decode(input)?;
         if payer > 1 {
             return Err(CanonicalError::BadTag {
@@ -248,6 +252,7 @@ impl Canonical for Direction {
         }
         Ok(Self {
             given_value,
+            value_ahead,
             payer,
             initial: OrderedBundle::decode(input)?,
             final_payment: OrderedBundle::decode(input)?,

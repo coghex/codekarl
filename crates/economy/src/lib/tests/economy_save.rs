@@ -300,6 +300,7 @@ fn canonical_economy_round_trip_is_byte_stable() {
                     records_version: 0,
                     planned_move: None,
                     paused_owners: BTreeMap::new(),
+                    resumed: false,
                     heir: None,
                     opening_owner: None,
                     owner_type: None,
@@ -366,6 +367,7 @@ fn canonical_economy_round_trip_is_byte_stable() {
                     records_version: 0,
                     planned_move: None,
                     paused_owners: BTreeMap::new(),
+                    resumed: false,
                     heir: None,
                     opening_owner: None,
                     owner_type: None,
@@ -564,9 +566,9 @@ fn ck499_economy_schema_refuses_pre_condition_state_bytes() {
             .unwrap(),
         bytes
     );
-    // The CK-640 layout has no market reports and no rotation: its marker is refused.
+    // The CK-680 layout has no value ahead in a contract's directions: its marker is refused.
     let mut previous = Vec::new();
-    0x434b_3634_u32.encode(&mut previous).unwrap();
+    0x434b_3830_u32.encode(&mut previous).unwrap();
     previous.extend_from_slice(&bytes[size_of::<u32>()..]);
     assert!(matches!(
         EconomyState::from_bytes(&previous),

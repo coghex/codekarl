@@ -57,7 +57,7 @@ pub fn commit_hire(
     clippy::too_many_lines,
     reason = "The commit updates the selected source and shared budgets."
 )]
-fn commit_hire_inner(
+pub(super) fn commit_hire_inner(
     rules: &Rules,
     next: &mut crate::EconomyState,
     next_ledger: &mut crate::place_movement::StagedLedger,

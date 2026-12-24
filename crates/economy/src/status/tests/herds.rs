@@ -311,6 +311,7 @@ fn estate_settlement_rebuilds_the_reserve_after_full_or_partial_collection() {
             .unwrap(),
             directions: vec![Direction {
                 given_value: 0,
+                value_ahead: 0,
                 payer: 0,
                 initial: OrderedBundle::default(),
                 term: OrderedBundle::default(),

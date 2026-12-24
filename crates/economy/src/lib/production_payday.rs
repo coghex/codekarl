@@ -4,7 +4,7 @@ use super::{
     BTreeMap, BuildingState, BuildingType, DataError, Date, EconomyState, LandCounts,
     MATURE_PAYDAYS, Method, PendingOverflow, PlaceProductionLedger, ProductionLedger, Rules,
     WAGE_HISTORY_MONTHS, add_counter_units, building_job_pools, contracts, daily_recipe,
-    days_in_month, food_credit, herd, herd_maximums, herd_rooms, herding_care,
+    daily_sequence, days_in_month, food_credit, herd, herd_maximums, herd_rooms, herding_care,
     liquidate_insolvent_with_locks, manager_factor, missing_data, ore_claims,
     pay_committed_wages_with_locks, place_hour, pool_staffing, prepare_place_counters,
     resolve_owner_shares, roll_counter_month, roll_counter_month_preserving_demography,
@@ -25,7 +25,9 @@ pub fn run_closing_payday(
     state: &mut EconomyState,
     date: Date,
 ) -> Result<ProductionLedger, DataError> {
-    monthly_production(rules, state, date, &BTreeMap::new(), None, 0)
+    let ledger = monthly_production(rules, state, date, &BTreeMap::new(), None, 0)?;
+    daily_sequence::forget_resumes(&mut state.places);
+    Ok(ledger)
 }
 
 /// The goods a method's annual output makes that supply the `tools` class (CK-454, CK-498), in the rules' good order: its levels meet

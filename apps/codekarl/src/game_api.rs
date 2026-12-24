@@ -1503,6 +1503,7 @@ fn contract_table(contract: &crate::game::view::PopContractView) -> ConfigValue 
     table([
         ("number", integer(contract.number)),
         ("kind", text(&contract.kind)),
+        ("fief_end", text(contract.fief_end.name())),
         ("icon", text(&contract.icon)),
         (
             "culture",

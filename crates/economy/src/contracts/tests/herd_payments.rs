@@ -59,6 +59,7 @@ fn forced_creditor_closeout_can_collect_heads_below_status_reserve() {
         schedule: Schedule::new(date(768, 1, 1), Period::Monthly, Some(12)).unwrap(),
         directions: vec![Direction {
             given_value: 0,
+            value_ahead: 0,
             payer: 1,
             initial: OrderedBundle::default(),
             term: OrderedBundle::default(),

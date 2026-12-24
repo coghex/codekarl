@@ -232,6 +232,17 @@ pub(crate) fn take(
     let ownership = (0..place.buildings.len())
         .map(|index| resolve_owner_shares(place, index))
         .collect::<Result<Vec<_>, _>>()?;
+    let wanted = |good: usize| goods[good] > got[good];
+    let kept = kept_from_job(
+        rules,
+        place,
+        locked_view.as_ref().unwrap_or(&*place),
+        prices,
+        pop,
+        wanted,
+        &sells,
+        &ownership,
+    )?;
     for b in 0..place.buildings.len() {
         let weights = &ownership[b];
         if weights.get(pop).is_none_or(|owners| *owners == 0) {
@@ -260,7 +271,8 @@ pub(crate) fn take(
                 continue;
             }
             let share = wide_shares(sells[b][good], weights)
-                .map_err(|problem| missing_data("trade.take".to_owned(), problem))?[pop];
+                .map_err(|problem| missing_data("trade.take".to_owned(), problem))?[pop]
+                - kept.get(&(b, good)).copied().unwrap_or(0);
             let moved = u64::try_from(share).unwrap_or(u64::MAX).min(wanted);
             if moved == 0 {
                 continue;
@@ -331,6 +343,45 @@ pub(crate) fn take(
         fleece,
         drawn,
     })
+}
+
+/// What a household's workshops keep for one another of the goods its job still lacks, by building and good (CK-712).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The reckoning takes the loading's own view, prices, offers and shares."
+)]
+fn kept_from_job(
+    rules: &Rules,
+    place: &PlaceState,
+    view: &PlaceState,
+    prices: &[u64],
+    pop: usize,
+    wanted: impl Fn(usize) -> bool,
+    sells: &[Vec<u128>],
+    ownership: &[Vec<u64>],
+) -> Result<BTreeMap<(usize, usize), u128>, DataError> {
+    let part = |building: usize, good: usize| {
+        if ownership[building].get(pop).is_none_or(|share| *share == 0) {
+            return Ok(0);
+        }
+        wide_shares(sells[building][good], &ownership[building])
+            .map(|shares| shares[pop])
+            .map_err(|problem| missing_data("trade.take".into(), problem))
+    };
+    let mut parts = BTreeMap::new();
+    for (building, state) in place.buildings.iter().enumerate() {
+        if crate::is_craft_workshop(&state.kind) {
+            for good in (0..rules.goods.len()).filter(|&good| wanted(good)) {
+                parts.insert((building, good), part(building, good)?);
+            }
+        }
+    }
+    let part = |building, good| parts.get(&(building, good)).copied().unwrap_or(0);
+    let claims =
+        crate::own_workshops::Claims::standing(rules, place, view, prices, |building, good| {
+            part(building, good) > 0
+        })?;
+    Ok(claims.kept_by(pop, part))
 }
 
 /// Makes a job take, from its trader, what it lacks and the trader holds.

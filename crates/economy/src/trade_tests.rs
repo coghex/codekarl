@@ -30,6 +30,7 @@ mod job_animals;
 mod monthly_hiring;
 mod movement_recruitment;
 mod noon_hiring;
+mod owners_back;
 mod population_accounting;
 mod quitter_selection;
 mod save_validation;

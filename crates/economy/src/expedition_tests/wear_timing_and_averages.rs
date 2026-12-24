@@ -528,7 +528,7 @@ fn ck480_waiting_and_away_daily_reference() {
         // CK-538: the food system in whole numbers on one body a pop changes the state's last digits.
         // CK-696: the fixture's households, settled at their wishes, hold and order table salt.
         // CK-680 adds two saved fields for digging.
-        assert_eq!(hash(&format!("{candidate:?}")), 10_903_398_924_081_955_738);
+        assert_eq!(hash(&format!("{candidate:?}")), 11_701_147_738_560_927_732);
         assert_eq!(hash(&format!("{ledger:?}")), 6_623_952_459_188_798_414);
     }
 }

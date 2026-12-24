@@ -269,6 +269,9 @@ pub struct BuildingState {
     /// Owner shares retained by an unstaffed farm after its last working level pauses, and by a craft workshop from the last
     /// morning that it had workers (CK-657). A workshop keeps the record while people work there, but then they own it.
     pub paused_owners: BTreeMap<u32, u64>,
+    /// Whether a paused level went back to work this noon, so that the month's hiring takes the owners' people first (CK-713).
+    /// It is not saved, and none outlives the noon.
+    pub resumed: bool,
     /// Saved inheriting pop slot.
     pub heir: Option<u32>,
     /// The pop slot that owns an authored workshop (a wright's) nobody was hired to at the opening, until its first hire clears it for

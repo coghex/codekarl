@@ -99,6 +99,7 @@ effects = ["protection"]
 protection = { protected_side = "client", amount_pm = 150 }
 fief_species = "cattle"
 fief_heads_per_person_pm = 500
+fief_returned = true
 render_shares = [
     { good = "beef", share_pm = 300 },
     { good = "pork", share_pm = 200 },
@@ -132,6 +133,7 @@ effects = ["protection", "winter_hospitality", "harvest_labour"]
 protection = { protected_side = "client", amount_pm = 250 }
 fief_species = "cattle"
 fief_heads_per_person_pm = 1000
+fief_returned = false
 render_shares = [
     { good = "beef", share_pm = 300 },
     { good = "pork", share_pm = 200 },

@@ -347,6 +347,23 @@ fn push_lack(
     Ok(())
 }
 
+/// Every good that one of the `recipes` purposes takes, containers left out.
+pub(super) fn materials(
+    rules: &Rules,
+    prices: &[u64],
+    recipes: &[Purpose],
+) -> Result<BTreeSet<usize>, DataError> {
+    let mut materials = BTreeSet::new();
+    for purpose in recipes
+        .iter()
+        .filter(|purpose| !is_container(&purpose.input))
+    {
+        let members = group::members(rules, prices, &purpose.input)?;
+        materials.extend(members.into_iter().map(|(good, _)| good));
+    }
+    Ok(materials)
+}
+
 /// Walk the recipe purposes at thirty days. Returns the month, and the stock and opened goods it leaves.
 fn walk_month(
     rules: &Rules,
@@ -361,15 +378,7 @@ fn walk_month(
     let mut free = stock.to_vec();
     let mut pantry = vec![ExactRatio::ZERO; stock.len()];
     let mut lacks = Vec::new();
-    let mut materials = BTreeSet::new();
-    for purpose in needs
-        .recipes
-        .iter()
-        .filter(|purpose| !is_container(&purpose.input))
-    {
-        let members = group::members(rules, prices, &purpose.input)?;
-        materials.extend(members.into_iter().map(|(good, _)| good));
-    }
+    let materials = materials(rules, prices, &needs.recipes)?;
     for (_, _, _, purposes) in scaled_recipes(
         rules,
         definition(rules, building)?,

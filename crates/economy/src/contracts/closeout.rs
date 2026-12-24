@@ -202,6 +202,7 @@ pub fn successor_loan(
         schedule: Schedule::new(today, Period::Monthly, Some(duration))?,
         directions: vec![Direction {
             given_value: 0,
+            value_ahead: 0,
             payer: 1,
             initial: OrderedBundle::default(),
             final_payment: OrderedBundle::default(),
@@ -475,6 +476,60 @@ pub struct ClosedDirection {
     pub outcome: DebtResolution,
 }
 
+/// What a close-out does with the fief its payer owes as the final payment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FiefClaim {
+    /// The whole final payment is owed: a forced end, an estate, or a term served that gives the fief back.
+    Owed,
+    /// The fief is neither owed nor counted as paid: the term is served and it stays with the client.
+    Kept,
+    /// This many heads stay where they are for a new contract, and count as given back.
+    Carried(u64),
+}
+
+/// Take from a named principal what `fief` does not ask for, and return the value of the heads carried.
+fn relieve_fief<H: SettlementHost>(
+    host: &H,
+    payer: u64,
+    principal: OrderedBundle<PrincipalPart>,
+    fief: FiefClaim,
+) -> Result<(OrderedBundle<PrincipalPart>, u128), &'static str> {
+    let carried = match fief {
+        FiefClaim::Owed => return Ok((principal, 0)),
+        FiefClaim::Kept => None,
+        FiefClaim::Carried(heads) => Some(heads),
+    };
+    let mut value = 0_u128;
+    let mut left = Vec::new();
+    for item in principal.iter() {
+        let mut part = item.value;
+        if matches!(item.resource, Resource::Herd(_)) {
+            let Some(heads) = carried else {
+                continue;
+            };
+            part.millionths = part
+                .millionths
+                .checked_sub(u128::from(heads) * 1_000_000)
+                .ok_or("carried fief exceeds the fief owed")?;
+            value = u128::from(heads)
+                .checked_mul(host.unit_value(payer, item.resource)?)
+                .and_then(|heads| heads.checked_add(value))
+                .ok_or("contract value overflow")?;
+            if part.millionths == 0 {
+                continue;
+            }
+        }
+        left.push(BundleItem {
+            resource: item.resource,
+            value: part,
+        });
+    }
+    Ok((
+        OrderedBundle::new(left).ok_or("duplicate final resource")?,
+        value,
+    ))
+}
+
 fn direction_claim(
     direction: &Direction,
 ) -> Result<(OrderedBundle<u64>, OrderedBundle<PrincipalPart>), &'static str> {
@@ -549,10 +604,35 @@ pub fn close_direction<H: CloseoutHost>(
     direction: &Direction,
     loan_maturity: bool,
 ) -> Result<ClosedDirection, &'static str> {
+    close_direction_with_fief(
+        host,
+        payer,
+        receiver,
+        direction,
+        loan_maturity,
+        FiefClaim::Owed,
+    )
+}
+
+/// Settle one direction atomically, asking for its fief as `fief` says.
+/// Heads carried are part of the claim and of what was paid for it.
+pub(super) fn close_direction_with_fief<H: CloseoutHost>(
+    host: &mut H,
+    payer: u64,
+    receiver: u64,
+    direction: &Direction,
+    loan_maturity: bool,
+    fief: FiefClaim,
+) -> Result<ClosedDirection, &'static str> {
     use std::collections::BTreeSet;
     let (arrears, principal) = direction_claim(direction)?;
+    let (principal, carried_value) = relieve_fief(host, payer, principal, fief)?;
     let mut next = host.clone();
-    let named = pay_named_closeout(&mut next, payer, receiver, &arrears, &principal)?;
+    let mut named = pay_named_closeout(&mut next, payer, receiver, &arrears, &principal)?;
+    named.due_value = named
+        .due_value
+        .checked_add(carried_value)
+        .ok_or("contract value overflow")?;
     let paid = pay_substitutes(&mut next, payer, receiver, &named)?;
     let remainder = paid
         .arrears_left

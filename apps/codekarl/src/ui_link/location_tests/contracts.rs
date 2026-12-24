@@ -388,6 +388,40 @@ assert(cli_flat:find("if he moves out of his lord's range, or a merge leaves him
 assert(cli_flat:find("1 March 765 - 1 March 772", 1, true), "end date is last due date: " .. cli_body)
 assert(cli_flat:find("credit 50", 1, true) and not cli_flat:find("credit 85", 1, true),
   "clientship footer shows client credit (50), not lord credit (85): " .. cli_body)
+
+-- What becomes of the fief at the end (CK-710): the base client keeps it, the free client's may stay under a new contract.
+local function flat_doc(c) return (doc_texts_and_rects(c):gsub("%s+", " ")) end
+local function free_contract(place)
+  for _, c in ipairs(place.pops[__NOBLE_IDX__ + 1].contracts) do if c.kind == "free_clientship" then return c end end
+end
+local function fief(c)
+  for _, dir in ipairs(c.directions) do if #dir.final_payment > 0 then return docs.bundle_text(dir.final_payment) end end
+end
+local lord_line = "if he moves out of his client's range: he forfeits the contract and what he gave"
+local settled = "each due is settled by whoever owes it, and what cannot be paid becomes a loan or is written off"
+local base_fief = fief(cashel_client)
+assert(cashel_client.fief_end == "kept" and base_fief:find("^%d+ cattle$"), "base: " .. tostring(cashel_client.fief_end) .. " " .. base_fief)
+assert(cli_flat:find("at the end keeps " .. base_fief .. ", not owed back", 1, true), "base end line: " .. cli_flat)
+assert(cli_flat:find("than he may have: " .. base_fief .. " are owed back, " .. settled, 1, true), "base fails line: " .. cli_flat)
+
+local free = free_contract(ailech_1)
+local free_fief, free_doc = fief(free), flat_doc(free)
+assert(free.fief_end == "given_back" and free_fief:find("^%d+ cattle$"), "free: " .. tostring(free.fief_end))
+assert(free_doc:find("at the end " .. free_fief .. ", less those kept under a new contract", 1, true), "free end line: " .. free_doc)
+assert(not free_doc:find("they stay", 1, true) and not free_doc:find("keeps", 1, true), "free promises nothing: " .. free_doc)
+assert(free_doc:find(free_fief .. " are owed back, " .. settled, 1, true), "free fails line: " .. free_doc)
+assert(free_doc:find(lord_line, 1, true), "the lord's line stays: " .. free_doc)
+
+local one = free_contract(window.actual_place("ailech", 3))
+local one_doc = flat_doc(one)
+assert(one_doc:find("at the end 1 cow, unless kept under a new contract", 1, true), "one head: " .. one_doc)
+assert(one_doc:find("1 cow is owed back, " .. settled, 1, true), "one head fails line: " .. one_doc)
+
+assert(armagh_loan.fief_end == "no_fief" and debt1.fief_end == "no_fief", "a loan and a debt have no fief")
+for _, other in ipairs({flat_doc(armagh_loan), flat_doc(debt1)}) do
+  assert(not other:find("owed back", 1, true) and not other:find("new contract", 1, true) and not other:find("at the end", 1, true),
+    "no word of a fief: " .. other)
+end
 note("r7_real_contracts_ok")
 "#;
 
@@ -440,6 +474,20 @@ fn keeper_debt_and_armagh_loan_and_custom_icons_match_r7_spec_through_reload() {
     );
 
     let restored = ck_economy::EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
+    let mut one_head = state.clone();
+    for direction in one_head
+        .contracts
+        .records
+        .values_mut()
+        .filter(|record| record.kind == "free_clientship" && record.parties[0] == noble_id)
+        .flat_map(|record| &mut record.directions)
+    {
+        direction
+            .initial
+            .iter_mut()
+            .chain(direction.final_payment.iter_mut())
+            .for_each(|item| item.value = 1);
+    }
     let place_ids = vec![
         "ailech".to_owned(),
         "cashel".to_owned(),
@@ -448,7 +496,11 @@ fn keeper_debt_and_armagh_loan_and_custom_icons_match_r7_spec_through_reload() {
     let today = d(768, 10, 10);
     let actual_place = actual_place_fn(
         &rules,
-        &[(1, &state, today), (2, &restored, today)],
+        &[
+            (1, &state, today),
+            (2, &restored, today),
+            (3, &one_head, today),
+        ],
         &place_ids,
     );
     let (_, armagh_peasant_idx, _) = find_pop(&state, "armagh", "peasant");
@@ -511,6 +563,7 @@ fn insert_tiny_principal_contract(
             schedule: Schedule::new(start, Period::Monthly, Some(12)).unwrap(),
             directions: vec![Direction {
                 given_value: 0,
+                value_ahead: 0,
                 payer: 1,
                 initial: OrderedBundle::default(),
                 final_payment: OrderedBundle::default(),
@@ -576,6 +629,7 @@ fn build_timeline_fixture(
         schedule: Schedule::new(nov9, Period::Monthly, Some(12)).unwrap(),
         directions: vec![Direction {
             given_value: 0,
+            value_ahead: 0,
             payer: 1,
             initial: OrderedBundle::default(),
             final_payment: OrderedBundle::default(),

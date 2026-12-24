@@ -371,6 +371,7 @@ fn a_trip_and_an_estate() {
             .unwrap(),
         directions: vec![contracts::Direction {
             given_value: 0,
+            value_ahead: 0,
             payer: 0,
             initial: contracts::OrderedBundle::default(),
             term: contracts::OrderedBundle::default(),

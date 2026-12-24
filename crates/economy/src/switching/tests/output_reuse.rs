@@ -345,6 +345,6 @@ fn ck620_mixed_capacity_look_matches_accepted_order_and_after() {
     assert_eq!(one, eight);
     assert_eq!(
         ck_sim::fnv1a(format!("{one:?}").as_bytes()),
-        0xd8be_23c7_7ab5_8c17
+        0x6ce9_7f24_e09f_558d
     );
 }

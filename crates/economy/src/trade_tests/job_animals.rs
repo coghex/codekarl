@@ -198,3 +198,124 @@ fn an_animal_on_offer_is_sold_in_the_exchange_like_a_herds() {
         "paid for into the seller's store"
     );
 }
+
+/// The held job of animals that found no room when they arrived at `since`, as a contract or an expedition makes it.
+fn held_on_arrival(rules: &Rules, species: usize, heads: u64, fleece: u64, since: u64) -> Job {
+    let mut animals = vec![0; rules.herd_species.len()];
+    animals[species] = heads;
+    let name = rules.herd_species[species].animal.clone();
+    Job {
+        number: 1,
+        pop: u32::try_from(THIRD).unwrap(),
+        kind: JobKind::Held {
+            origin: animals.clone(),
+        },
+        made: since,
+        need_goods: vec![0; rules.goods.len()],
+        need_animals: vec![0; rules.herd_species.len()],
+        stock: vec![0; rules.goods.len()],
+        animals,
+        fleece: (fleece > 0).then_some((name, fleece)).into_iter().collect(),
+        hands: None,
+        given_up: Some(since),
+    }
+}
+
+/// A place whose trader has a full herd of ten cattle and five more on offer since `since`.
+fn five_held_beside_a_full_herd(rules: &Rules, since: u64) -> (EconomyState, usize) {
+    let mut place = place(rules, 3);
+    let farm = cattle_farm(rules, &mut place, 10, &[(THIRD, 1)]);
+    place
+        .trade
+        .jobs
+        .push(held_on_arrival(rules, 0, 5, 0, since));
+    let mut state = state_of(place);
+    state.trade.jobs = 1;
+    (state, farm)
+}
+
+#[test]
+fn held_cattle_join_their_holders_herd_when_it_gets_room() {
+    let rules = herd_rules();
+    let since = hours(at(2, 0));
+    let date = |hour: u64| GameTime::from_hours(hour).date().unwrap();
+    let (mut state, farm) = five_held_beside_a_full_herd(&rules, since);
+    run_trade_hour(&rules, &mut state, date(since + 1)).unwrap();
+    assert_eq!(state.places[0].trade.offered(THIRD, 0), 5, "no room");
+    state.places[0].buildings[farm].herds[0] = 7;
+    run_trade_hour(&rules, &mut state, date(since + 2)).unwrap();
+    assert_eq!(head(&state.places[0], farm), 10, "three joined the herd");
+    assert_eq!(
+        state.places[0].trade.offered(THIRD, 0),
+        2,
+        "two stay on offer"
+    );
+    // Their time runs from the hour they were first held.
+    let slaughter = since + rules.held_animal_hours;
+    run_trade_hour(&rules, &mut state, date(slaughter - 1)).unwrap();
+    assert_eq!(state.places[0].trade.offered(THIRD, 0), 2);
+    run_trade_hour(&rules, &mut state, date(slaughter)).unwrap();
+    let place = &state.places[0];
+    assert!(place.trade.jobs.is_empty());
+    assert_eq!(head(place, farm), 10);
+    assert_eq!(place.pops[THIRD].stock[good(&rules, "beef")], 440);
+}
+
+#[test]
+fn held_cattle_join_a_herd_with_room_in_the_hour_their_time_runs_out() {
+    let rules = herd_rules();
+    let since = hours(at(2, 0));
+    let date = |hour: u64| GameTime::from_hours(hour).date().unwrap();
+    let (mut state, farm) = five_held_beside_a_full_herd(&rules, since);
+    state.places[0].buildings[farm].herds[0] = 5;
+    run_trade_hour(&rules, &mut state, date(since + rules.held_animal_hours)).unwrap();
+    let place = &state.places[0];
+    assert_eq!(head(place, farm), 10);
+    assert!(place.trade.jobs.is_empty());
+    assert_eq!(
+        place.pops[THIRD].stock[good(&rules, "beef")],
+        0,
+        "none killed"
+    );
+}
+
+#[test]
+fn held_sheep_take_their_share_of_the_fleece_into_the_herd() {
+    let mut rules = herd_rules();
+    let sheep = rules
+        .herd_species
+        .iter()
+        .position(|species| species.animal == "sheep")
+        .unwrap();
+    let mut place = place(&rules, 3);
+    let farm = cattle_farm(&rules, &mut place, 0, &[(THIRD, 1)]);
+    // The farm's one level keeps sheep and not cattle.
+    let definition = rules
+        .buildings
+        .iter_mut()
+        .find(|building| building.id == "farm")
+        .unwrap();
+    definition
+        .herds
+        .insert("sheep".to_owned(), HerdCapacity { maximum: 10 });
+    for method in &mut definition.methods {
+        if method.herding.is_some() {
+            method.herding = Some("sheep".to_owned());
+        }
+    }
+    place.buildings[farm].herds[sheep] = 7;
+    let since = hours(at(2, 0));
+    place
+        .trade
+        .jobs
+        .push(held_on_arrival(&rules, sheep, 5, 60_000, since));
+    let mut state = state_of(place);
+    state.trade.jobs = 1;
+    let next = GameTime::from_hours(since + 1).date().unwrap();
+    run_trade_hour(&rules, &mut state, next).unwrap();
+    let place = &state.places[0];
+    assert_eq!(place.buildings[farm].herds[sheep], 10);
+    assert_eq!(place.buildings[farm].recipe_state.fleece["sheep"], 36_000);
+    assert_eq!(place.trade.jobs[0].animals[sheep], 2);
+    assert_eq!(place.trade.jobs[0].fleece["sheep"], 24_000);
+}

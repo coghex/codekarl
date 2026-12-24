@@ -13,8 +13,8 @@ mod tests;
 
 /// Moves the goods owners have in one of their buildings, or at home, to what another of their buildings in the place wants.
 ///
-/// Returns each owner's part of the buildings' spare goods, less what it sent. The market goes on with the same record, so a part
-/// is never divided again that noon and goods that arrived here are in nobody's part.
+/// Returns each owner's part of the buildings' spare goods, less what it sent and what its workshops keep for one another. The market
+/// goes on with the same record, so a part is never divided again that noon and goods that arrived here are in nobody's part.
 pub(super) fn supply_own_buildings(
     rules: &Rules,
     place: &mut PlaceState,
@@ -24,7 +24,7 @@ pub(super) fn supply_own_buildings(
     let mut supply = OwnSupply::new(rules, place, prices, locks)?;
     supply.share_materials(place)?;
     supply.walk(place)?;
-    Ok(supply.parts)
+    supply.keep_for_workshops()
 }
 
 /// One noon's own supply, with one running count for each receiving building.
@@ -58,7 +58,7 @@ impl<'a> OwnSupply<'a> {
                 .supply_view(place, rules)
                 .ok_or_else(|| missing_data("supply.own".into(), "invalid estate locks"))?
         };
-        let parts = BuildingParts::new_with_status(rules, place, &view, prices, 0, locks)?;
+        let parts = BuildingParts::whole(rules, place, &view, prices, 0, locks)?;
         let plans = (0..place.buildings.len())
             .map(|index| crate::budget::building_plan(rules, place, &mut view, index, prices))
             .collect::<Result<Vec<_>, _>>()?;
@@ -196,6 +196,20 @@ impl<'a> OwnSupply<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Holds back what the workshops still want of one another, from the parts and the counts as the deliveries left them (CK-712).
+    fn keep_for_workshops(self) -> Result<BuildingParts, DataError> {
+        let mut parts = self.parts;
+        let claims = crate::own_workshops::Claims::new(
+            self.rules,
+            &self.view,
+            self.prices,
+            |building, good| parts.has(building, good),
+            |receiver| Ok(self.plans[receiver].as_ref().map(|plan| plan.wants.clone())),
+        )?;
+        parts.cover = claims.keep(&mut parts.spare);
+        Ok(parts)
     }
 
     /// The most a building may take of a good from one source.

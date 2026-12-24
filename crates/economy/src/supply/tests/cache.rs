@@ -243,6 +243,7 @@ fn changing_one_levels_ore_factor_recomputes_its_cached_targets() {
             .as_ref()
             .unwrap()
             .targets
+            .purposes
             .iter()
             .find(|purpose| matches!(&purpose.input, Input::Class { id, .. } if id == "tools"))
             .unwrap()
@@ -259,6 +260,7 @@ fn changing_one_levels_ore_factor_recomputes_its_cached_targets() {
         .as_ref()
         .unwrap()
         .targets
+        .purposes
         .iter()
         .find(|purpose| matches!(&purpose.input, Input::Class { id, .. } if id == "tools"))
         .unwrap()

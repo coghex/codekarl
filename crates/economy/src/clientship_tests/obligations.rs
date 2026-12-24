@@ -2,7 +2,7 @@
 
 use super::*;
 
-fn clientship_world(
+pub(super) fn clientship_world(
     rules: &Rules,
     client_culture: &str,
     lord_culture: &str,
@@ -220,7 +220,7 @@ fn acceptance_spare_cattle_minimum_credit_and_client_herd_room() {
     let max = crate::herd_maximums(&rules, &probe.places[0].buildings[0]).unwrap()[cattle].unwrap();
     let line = crate::herd_standard_level(&rules, max);
 
-    // Free clientship for 10 people needs 5 cows. Exact spare = line + 5 accepts; line + 4 declines.
+    // Free clientship for 10 people needs 5 cows. A spare of line + 5 gives all five, line + 4 a fief of four (CK-708).
     let mut exact = clientship_world(&rules, "mumu", "mumu", 10, line + 5, 500);
     contracts::run_noon_stage(&rules, &mut exact, today, &BTreeMap::new(), now).unwrap();
     assert_eq!(exact.contracts.records.len(), 1);
@@ -229,8 +229,11 @@ fn acceptance_spare_cattle_minimum_credit_and_client_herd_room() {
 
     let mut short = clientship_world(&rules, "mumu", "mumu", 10, line + 4, 500);
     contracts::run_noon_stage(&rules, &mut short, today, &BTreeMap::new(), now).unwrap();
-    assert!(short.contracts.records.is_empty());
-    assert_eq!(short.places[0].buildings[0].herds[cattle], line + 4);
+    let part = short.contracts.records.values().next().unwrap();
+    let herd = Resource::Herd(u32::try_from(cattle).unwrap());
+    assert_eq!(part.directions[1].final_payment[&herd], 4);
+    assert_eq!(short.places[0].buildings[0].herds[cattle], line);
+    assert_eq!(short.places[0].buildings[1].herds[cattle], 4);
 
     // Client below minimum credit (190 < 200) is declined.
     let mut poor_credit = clientship_world(&rules, "mumu", "mumu", 10, line + 20, 190);
@@ -607,6 +610,7 @@ fn breaking_client_cannot_break_and_range_moves_forfeit_vs_close_out() {
                 directions: vec![
                     Direction {
                         given_value: 0,
+                        value_ahead: 0,
                         payer: 0,
                         initial: fief.clone(),
                         final_payment: OrderedBundle::default(),
@@ -617,6 +621,7 @@ fn breaking_client_cannot_break_and_range_moves_forfeit_vs_close_out() {
                     },
                     Direction {
                         given_value: 0,
+                        value_ahead: 0,
                         payer: 1,
                         initial: OrderedBundle::default(),
                         final_payment: fief,

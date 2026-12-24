@@ -11,9 +11,9 @@ use super::{
     workshop_earnings::WorkshopEarnings,
 };
 
-// CK-680 adds what each building may still dig by the day and what each place has dug from its ground. The explicit marker prevents an
-// older economy from being interpreted as the new field layout.
-const ECONOMY_STATE_SCHEMA_CK680: u32 = 0x434b_3830;
+// CK-718 adds the value given ahead to each direction of a contract. The explicit marker prevents an older economy from being
+// interpreted as the new field layout.
+const ECONOMY_STATE_SCHEMA_CK718: u32 = 0x434b_3138;
 
 impl Canonical for EconomyState {
     #[expect(
@@ -27,7 +27,7 @@ impl Canonical for EconomyState {
                 tag: 1,
             });
         }
-        ECONOMY_STATE_SCHEMA_CK680.encode(out)?;
+        ECONOMY_STATE_SCHEMA_CK718.encode(out)?;
         encode_length(self.places.len(), out)?;
         for place in &self.places {
             place.id.encode(out)?;
@@ -154,7 +154,7 @@ impl Canonical for EconomyState {
         reason = "The decoder follows the canonical economy field order."
     )]
     fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
-        if u32::decode(input)? != ECONOMY_STATE_SCHEMA_CK680 {
+        if u32::decode(input)? != ECONOMY_STATE_SCHEMA_CK718 {
             return Err(CanonicalError::BadTag {
                 ty: "economy schema",
                 tag: 0,
@@ -237,6 +237,7 @@ impl Canonical for EconomyState {
                     records_version,
                     planned_move,
                     paused_owners,
+                    resumed: false,
                     heir,
                     opening_owner,
                     abandoned,

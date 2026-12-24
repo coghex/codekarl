@@ -44,6 +44,7 @@ fn one_record_preserves_both_parties_terms_and_arrears() {
     assert_eq!(carry.accrue(10_000_000, 10, false), Some(0));
     let direction = Direction {
         given_value: 0,
+        value_ahead: 0,
         payer: 1,
         initial: OrderedBundle::default(),
         final_payment: BTreeMap::from([(oats, 10)]).into(),
@@ -172,6 +173,7 @@ fn initial_transfer_uses_the_declared_bundle_order() {
         schedule: Schedule::new(date(768, 3, 1), Period::Monthly, Some(1)).unwrap(),
         directions: vec![Direction {
             given_value: 0,
+            value_ahead: 0,
             payer: 0,
             initial: OrderedBundle::new(
                 order
@@ -236,6 +238,7 @@ fn term_payments_follow_declared_order_after_reload() {
         schedule: Schedule::new(date(768, 3, 1), Period::Monthly, Some(1)).unwrap(),
         directions: vec![Direction {
             given_value: 0,
+            value_ahead: 0,
             payer: 0,
             initial: OrderedBundle::default(),
             final_payment: OrderedBundle::default(),
@@ -284,6 +287,7 @@ fn closeout_and_successor_keep_the_declared_named_order() {
     let order = [Resource::Good(5), Resource::Good(1)];
     let direction = Direction {
         given_value: 0,
+        value_ahead: 0,
         payer: 0,
         initial: OrderedBundle::default(),
         final_payment: OrderedBundle::new(

@@ -591,6 +591,32 @@ impl PlaceAssetStage {
         .map(|(units, _)| units)
     }
 
+    /// How many units of a good [`Self::draw_good`] could take from a pop's store, its owned buildings and its accounts.
+    pub(super) fn drawable_good(
+        &self,
+        place: &crate::PlaceState,
+        pop: usize,
+        good: usize,
+        locks: &std::collections::BTreeMap<(u32, Resource), u64>,
+    ) -> Option<u64> {
+        let resource = Resource::Good(u32::try_from(good).ok()?);
+        let mut total = *place.pops.get(pop)?.stock.get(good)?;
+        for (index, building) in place.buildings.iter().enumerate() {
+            let units = if let Some(accounts) = &building.storehouse_accounts {
+                *accounts.pops.get(pop)?.get(good)?
+            } else if *self.shares.get(index)?.get(pop)? > 0 {
+                let slot = u32::try_from(index).ok()?;
+                let locked = locks.get(&(slot, resource)).copied().unwrap_or(0);
+                let unlocked = building.stock.get(good)?.checked_sub(locked)?;
+                unlocked.min(self.remaining_allowance(pop, index, resource)?)
+            } else {
+                0
+            };
+            total = total.checked_add(units)?;
+        }
+        Some(total)
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "Each stock source and its age move atomically. "

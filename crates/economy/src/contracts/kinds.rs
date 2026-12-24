@@ -207,6 +207,10 @@ pub struct ContractKind {
     /// Fief heads per client person in per-mille (`500` = half a cow, `1000` = one cow; CK-475).
     #[serde(default)]
     pub fief_heads_per_person_pm: Option<u32>,
+    /// Whether the client gives the fief back when the full term is served (CK-708). Every kind with a
+    /// fief says it, and no other kind does. Ends before the term do not read it.
+    #[serde(default)]
+    pub fief_returned: Option<bool>,
     /// Ordered render bundle goods and their per-mille shares of fief value (CK-475).
     #[serde(default)]
     pub render_shares: Vec<RenderShare>,
@@ -338,6 +342,12 @@ impl ContractKind {
             if total != 1000 {
                 return Some(("render_shares", "render shares must sum to 1000"));
             }
+        }
+        if self.fief_species.is_some() != self.fief_returned.is_some() {
+            return Some((
+                "fief_returned",
+                "a kind with a fief, and no other, says whether it is given back at the term",
+            ));
         }
         if !(0..=1000).contains(&self.minimum_credit_pm) {
             return Some(("minimum_credit_pm", "credit must be within 0..=1000"));

@@ -486,6 +486,7 @@ fn add_building_inputs(
     supply: &PlaceState,
     prices: &[u64],
     budgets: &[u128],
+    cover: &crate::own_workshops::Cover,
     rows: &mut [Vec<Want>],
 ) -> Result<(), DataError> {
     if budgets.len() != place.pops.len()
@@ -523,10 +524,12 @@ fn add_building_inputs(
             .filter(|(_, units)| *units > 0)
         {
             let room = building_room(rules, building, capacity, good, units)?;
+            // What the owners keep for it elsewhere is no order of the market's (CK-712).
+            let covered = cover.get(&(index, good)).copied().unwrap_or(0);
             push_good(
                 &mut rows[payer],
                 2,
-                u128::from(room),
+                u128::from(room).saturating_sub(covered),
                 good,
                 Destination::BuildingInput {
                     building: index,
@@ -836,7 +839,15 @@ pub(super) fn orders_with_views_and_parts(
         budgets.push(budget);
         food_by_pop.push(food_targets);
     }
-    add_building_inputs(rules, place, supply, prices, &budgets, &mut result)?;
+    add_building_inputs(
+        rules,
+        place,
+        supply,
+        prices,
+        &budgets,
+        &building_parts.cover,
+        &mut result,
+    )?;
     for (rows, &budget) in result.iter_mut().zip(&budgets) {
         fund(rows, budget)?;
     }

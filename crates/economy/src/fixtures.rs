@@ -617,6 +617,7 @@ pub fn fishery(rules: &Rules, place: &mut PlaceState) {
         digging: crate::Digging::default(),
         storage: None,
         paused_owners: BTreeMap::new(),
+        resumed: false,
         heir: None,
         opening_owner: None,
         owner_type: None,

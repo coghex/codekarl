@@ -29,7 +29,16 @@ fn ck499_paused_building_orders_structural_materials() {
         .map(|good| good.base_price * 1000)
         .collect::<Vec<_>>();
     let mut rows = vec![Vec::new()];
-    add_building_inputs(&rules, &place, &place, &prices, &[1_000_000], &mut rows).unwrap();
+    add_building_inputs(
+        &rules,
+        &place,
+        &place,
+        &prices,
+        &[1_000_000],
+        &BTreeMap::new(),
+        &mut rows,
+    )
+    .unwrap();
     assert!(rows[0].iter().any(|row| row.units > 0
         && row.destination
             == Destination::BuildingInput {
@@ -103,6 +112,7 @@ fn building_salt_shortfall_funds_one_of_two_units() {
         &place,
         &place.prices_milli,
         &[15_000],
+        &BTreeMap::new(),
         &mut rows,
     )
     .unwrap();

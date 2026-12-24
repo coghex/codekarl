@@ -115,7 +115,7 @@ fn ck625_atomic_two_months_keep_opened_tool_and_protected_stock() {
         }
         assert_eq!(
             snapshot(&building, &result.factors, &result.costs),
-            [10_503_704_369_015_686_935, 16_455_196_846_150_792_793][month]
+            [11_715_282_004_166_633_117, 13_190_577_351_220_309_695][month]
         );
     }
 }
@@ -149,7 +149,7 @@ fn ck625_disposable_two_months_match_atomic_complete_state() {
     let f = fixture();
     let mut atomic = f.building.clone();
     let mut direct = f.building.clone();
-    for expected in [10_503_704_369_015_686_935, 16_455_196_846_150_792_793] {
+    for expected in [11_715_282_004_166_633_117, 13_190_577_351_220_309_695] {
         let staged =
             forecast_month_upkeep(&f.rules, &f.prices, &mut atomic, &f.needs, &f.gross).unwrap();
         let owned =

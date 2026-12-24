@@ -12,6 +12,7 @@ mod initial_transfers;
 mod keeper_debt;
 mod loan_schedule;
 mod offer_matching;
+mod other_food;
 mod saved_contracts;
 mod settlement_transactions;
 mod stock_payments;

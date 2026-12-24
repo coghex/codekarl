@@ -3853,13 +3853,15 @@ fn ck467_accepted_seed_768_reference() {
         // maker and who is paid, in the year before the start and after it. The archive and the logs are unchanged.
         // CK-706, CK-704, CK-701, CK-709 and CK-707 change what a field yields, the labourers of the seats, which levels a hungry place gets,
         // where pay without room goes and who works for the monasteries, all before the start. The archive and the logs are unchanged.
+        // CK-717 changes what workers expect to earn in food, CK-708 how many cows a fief is and CK-718 what a contract saves; CK-712 changes what
+        // the workshops offer on the first day. The archive and the logs are unchanged.
         let expected = if day == 0 {
             (
                 3_681_331,
                 0xc7ba_fc9b_5cf2_da1d,
                 2_109_934,
                 0x0545_8b69_31e6_73b1,
-                0x9b09_8c67_4b92_ed98,
+                0xfe02_4e1c_1a68_7507,
             )
         } else {
             (
@@ -3867,7 +3869,7 @@ fn ck467_accepted_seed_768_reference() {
                 0xc7ba_fc9b_5cf2_da1d,
                 2_110_198,
                 0xf4e6_df8b_30c0_abfa,
-                0x93a8_ab43_4fa3_fbb7,
+                0xbc50_9b30_ad98_d46c,
             )
         };
         actuals.push((

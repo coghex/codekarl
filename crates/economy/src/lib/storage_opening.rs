@@ -148,6 +148,7 @@ pub(super) fn opening_storage(
         records_version: 0,
         planned_move: None,
         paused_owners: BTreeMap::new(),
+        resumed: false,
         heir: None,
         opening_owner: None,
         owner_type: None,

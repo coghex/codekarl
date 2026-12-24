@@ -56,6 +56,7 @@ fn initial_payment_is_all_or_nothing_and_obeys_minimum_credit() {
         schedule: Schedule::new(date(768, 10, 1), Period::Monthly, Some(12)).unwrap(),
         directions: vec![Direction {
             given_value: 0,
+            value_ahead: 0,
             payer: 0,
             initial: OrderedBundle::new(vec![BundleItem {
                 resource: Resource::Good(0),
@@ -109,6 +110,7 @@ fn initial_payment_is_all_or_nothing_and_obeys_minimum_credit() {
         schedule: Schedule::new(date(768, 10, 1), Period::Monthly, Some(12)).unwrap(),
         directions: vec![Direction {
             given_value: 0,
+            value_ahead: 0,
             payer: 0,
             initial: OrderedBundle::new(vec![BundleItem {
                 resource: Resource::Good(0),
@@ -292,6 +294,7 @@ fn ck517_initial_food_transfer_records_both_legs_and_refusal_records_neither() {
         schedule: Schedule::new(date(768, 10, 1), Period::Monthly, Some(2)).unwrap(),
         directions: vec![Direction {
             given_value: 0,
+            value_ahead: 0,
             payer: 0,
             initial: OrderedBundle::new(vec![BundleItem {
                 resource: Resource::Good(u32::try_from(oats).unwrap()),

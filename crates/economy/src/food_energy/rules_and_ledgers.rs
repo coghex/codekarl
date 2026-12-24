@@ -302,27 +302,29 @@ impl FoodHistory {
         }
     }
 
-    /// Add the food of up to twelve past paydays, the last one first and each under its own month (CK-685).
+    /// Add the food of the past year, a twelfth to each month (CK-717).
     ///
-    /// The last stands in the month in progress and, since nothing else can fill it, also as this month last year. The one before it
-    /// stands eleven months ahead, and so on. Refuses overflow, or more than a year of paydays, without mutation.
-    pub(crate) fn add_past_paydays(&mut self, latest_first: &[u64]) -> bool {
-        let mut next = self.clone();
-        if latest_first.len() > next.months.len() {
-            return false;
-        }
-        for (back, &kcal) in latest_first.iter().enumerate() {
-            let slot = &mut next.months[(usize::from(self.current) + 12 - back) % 12];
-            let Some(total) = slot.checked_add(kcal) else {
-                return false;
-            };
-            *slot = total;
-        }
-        let last = latest_first.first().copied().unwrap_or(0);
-        let Some(prior) = next.prior_current.checked_add(last) else {
+    /// What twelve does not divide goes one kcal each to the month in progress and those after it. This month last year grows as the
+    /// month in progress does. Refuses overflow without mutation.
+    pub(crate) fn add_past_year(&mut self, kcal: u128) -> bool {
+        let grown = || {
+            let each = u64::try_from(kcal / 12).ok()?;
+            let left = usize::try_from(kcal % 12).ok()?;
+            let mut next = self.clone();
+            for offset in 0..12 {
+                let slot = &mut next.months[(usize::from(self.current) + offset) % 12];
+                *slot = slot
+                    .checked_add(each)?
+                    .checked_add(u64::from(offset < left))?;
+            }
+            let now = usize::from(self.current);
+            let grew = next.months[now] - self.months[now];
+            next.prior_current = next.prior_current.checked_add(grew)?;
+            Some(next)
+        };
+        let Some(next) = grown() else {
             return false;
         };
-        next.prior_current = prior;
         *self = next;
         true
     }

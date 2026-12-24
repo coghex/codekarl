@@ -102,6 +102,7 @@ fn two_due_contracts_share_one_coowned_building_allowance() {
             schedule: Schedule::new(date(768, 1, 1), Period::Monthly, Some(2)).unwrap(),
             directions: vec![Direction {
                 given_value: 0,
+                value_ahead: 0,
                 payer: 0,
                 initial: OrderedBundle::default(),
                 final_payment: OrderedBundle::default(),

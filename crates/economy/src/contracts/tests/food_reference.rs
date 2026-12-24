@@ -89,6 +89,7 @@ fn due_payment_value_survives_reload_and_uses_month_reference_at_completion() {
         schedule: Schedule::new(date(768, 10, 1), Period::Monthly, Some(1)).unwrap(),
         directions: vec![Direction {
             given_value: 0,
+            value_ahead: 0,
             payer: 0,
             initial: OrderedBundle::default(),
             final_payment: OrderedBundle::default(),
@@ -151,6 +152,7 @@ fn saved_month_food_reference_survives_market_exit_reload_and_reentry() {
             schedule: Schedule::new(date(768, 11, 19), Period::Days(1), Some(1)).unwrap(),
             directions: vec![Direction {
                 given_value: 0,
+                value_ahead: 0,
                 payer: 0,
                 initial: OrderedBundle::default(),
                 final_payment: OrderedBundle::default(),

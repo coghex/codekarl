@@ -1,4 +1,4 @@
-//! Workers start a new game counting on the food of their pay, and those who pay them counting it out (CK-685).
+//! Workers start a new game counting on all the food their work earned, and those who pay them counting it out (CK-717).
 
 use super::routes::six_hops;
 use super::*;
@@ -9,7 +9,14 @@ fn histories(place: &PlaceState, p: usize) -> (&FoodHistory, &FoodHistory) {
     (&consumption.food_history, &consumption.food_out_history)
 }
 
-/// Run the paydays of the year before `start`. The farm makes `made` of the payday's month and keeps it all.
+/// A record with this much food of the year before in it.
+fn with_year(kcal: u64) -> FoodHistory {
+    let mut history = FoodHistory::default();
+    assert!(history.add_past_year(u128::from(kcal)));
+    history
+}
+
+/// Run the paydays of the year before `start` and write the records. The farm makes `made` of the payday's month.
 fn year_of_pay(
     rules: &Rules,
     place: &mut PlaceState,
@@ -23,91 +30,95 @@ fn year_of_pay(
             make_and_pay(rules, place, &mut payday, g, made(day.month));
         }
     }
+    let stock = stock_rows(place).unwrap();
     payday.food.write(place).unwrap();
+    assert_eq!(stock_rows(place).unwrap(), stock);
 }
 
-/// A labourer at a farm that two peasant households own, three quarters and one quarter (shares are whole thousandths). 40% of the make is the labourer's.
-fn worker_and_two_payers() -> (Rules, PlaceState, usize) {
+/// Give the second household this many workers at the farm, at the job the first has there.
+fn second_worker(place: &mut PlaceState, workers: u64) {
+    let job = place.buildings[0].employment[0].jobs.keys().next();
+    let job = job.unwrap().clone();
+    staffed(place, 0, 1, &job, workers);
+}
+
+/// Two labourer households, with one and two workers, at a farm that two peasant households own, three quarters and one quarter. 40% of
+/// the make is the labourers'.
+fn two_workers_and_two_payers() -> (Rules, PlaceState, usize) {
     let mut rules = shipped();
     def_mut(&mut rules, "farm").labour_share_pm = 400;
     let g = good(&rules, "oats");
     rules.goods[g].pop_limit_milli = 1_000_000_000;
-    let mut place = fixture(&rules, "farm", 0, 3);
-    for (pop, kind) in place
-        .pops
-        .iter_mut()
-        .zip(["labourer", "peasant", "peasant"])
-    {
+    let mut place = fixture(&rules, "farm", 0, 4);
+    second_worker(&mut place, 2);
+    let kinds = ["labourer", "labourer", "peasant", "peasant"];
+    for (pop, kind) in place.pops.iter_mut().zip(kinds) {
         pop.kind = kind.into();
     }
-    place.pops[1].workers = 2400;
-    place.pops[1].dependents = 600;
-    place.pops[2].workers = 800;
-    place.pops[2].dependents = 200;
+    place.pops[2].workers = 2400;
+    place.pops[2].dependents = 600;
+    place.pops[3].workers = 800;
+    place.pops[3].dependents = 200;
     place.buildings[0].heir = None;
     place.buildings[0].owner_type = Some("peasant".into());
     (rules, place, g)
 }
 
 #[test]
-fn pay_stands_under_its_month_for_the_worker_and_for_both_payers() {
-    let (rules, mut place, g) = worker_and_two_payers();
+fn a_years_pay_stands_evenly_for_each_worker_and_each_payer() {
+    let (rules, mut place, g) = two_workers_and_two_payers();
     // The start's own forecast stays, and the pay is added to it.
-    place.pops[1].consumption.food_history = FoodHistory::seeded(1200);
+    place.pops[2].consumption.food_history = FoodHistory::seeded(1200);
     let kcal = rules.goods[g].kcal;
-    year_of_pay(&rules, &mut place, g, date(768, 10, 9, 0), |month| {
-        150 * u64::from(month)
+    // 40 units of pay at every payday but October's, which has 80. One worker household has a third of the weight.
+    let start = date(768, 10, 9, 0);
+    year_of_pay(&rules, &mut place, g, start, |month| {
+        if month == 10 { 200 } else { 100 }
     });
-    // From October, the month in progress, to September; 60 units for each month's number.
-    let pay = [10_u64, 11, 12, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(|month| 60 * month * kcal);
-    let (received, paid) = histories(&place, 0);
-    assert_eq!(received.forecast_months(), pay);
-    assert_eq!(received.current_month_kcal(), pay[0]);
-    assert_eq!(received.expected_kcal(), u128::from(78 * 60 * kcal));
-    assert_eq!(*paid, FoodHistory::default());
-    for (payer, quarters) in [(1, 3), (2, 1)] {
-        let (_, paid) = histories(&place, payer);
-        assert_eq!(paid.forecast_months(), pay.map(|food| food * quarters / 4));
-        assert_eq!(paid.current_month_kcal(), pay[0] * quarters / 4);
+    let (first, second) = (11 * 13 + 27, 11 * 27 + 53);
+    assert_eq!(first + second, 11 * 40 + 80);
+    for (worker, units) in [(0, first), (1, second)] {
+        let expected = (&with_year(units * kcal), &FoodHistory::default());
+        assert_eq!(histories(&place, worker), expected);
     }
-    assert_eq!(*histories(&place, 1).0, FoodHistory::seeded(1200));
-    assert_eq!(*histories(&place, 2).0, FoodHistory::default());
+    for (payer, quarters) in [(2, 3), (3, 1)] {
+        let year = (first + second) * kcal * quarters / 4;
+        assert_eq!(*histories(&place, payer).1, with_year(year));
+    }
+    assert_eq!(*histories(&place, 2).0, FoodHistory::seeded(1200));
+    assert_eq!(*histories(&place, 3).0, FoodHistory::default());
 }
 
 #[test]
-fn pay_counts_where_it_lands() {
-    // Room for the pay of 10 in the worker's own store and account, a building of the second household, and the third's store.
-    for (own, account, church, other, expected) in
-        [(1, 9, 0, 0, [10, 0, 0]), (1, 4, 1, 2, [5, 1, 2])]
-    {
+fn pay_counts_for_the_worker_wherever_it_lands() {
+    // Room for 1 of the pay of 10 at home; then also for 2 in the third household's store.
+    for other in [0, 2] {
         for each in [1000, 0] {
-            let mut case = six_hops([own, account, 0, 0, church, other]);
+            let mut case = six_hops([1, 0, 0, 0, 0, other]);
             case.rules.goods[case.good].kcal = each;
             let mut payday = Payday::new(&case.rules, &case.place);
-            let ledger = make_and_pay(&case.rules, &mut case.place, &mut payday, case.good, 10);
-            assert_eq!(
-                ledger.overflow_loss[case.good],
-                10 - expected.iter().sum::<u64>()
-            );
+            make_and_pay(&case.rules, &mut case.place, &mut payday, case.good, 10);
+            assert_eq!(case.place.pops[0].stock[case.good], 1);
+            assert_eq!(case.place.pops[2].stock[case.good], other);
             payday.food.write(&mut case.place).unwrap();
-            for (p, units) in expected.into_iter().enumerate() {
-                let (received, paid) = histories(&case.place, p);
-                assert_eq!(received.current_month_kcal(), units * each, "household {p}");
-                // The second household owns the farm that pays: all 10 count, the lost ones too.
-                assert_eq!(paid.current_month_kcal(), u64::from(p == 1) * 10 * each);
-            }
+            let (ten, none) = (with_year(10 * each), FoodHistory::default());
+            // The second household owns the farm that pays.
+            assert_eq!(histories(&case.place, 0), (&ten, &none));
+            assert_eq!(histories(&case.place, 1), (&none, &ten));
+            assert_eq!(histories(&case.place, 2), (&none, &none));
         }
     }
 }
 
 #[test]
 fn working_ones_own_farm_writes_nothing() {
-    let (rules, mut place, g) = worker_and_two_payers();
+    let (rules, mut place, g) = two_workers_and_two_payers();
+    second_worker(&mut place, 0);
     place.buildings[0].owner_type = None;
     place.buildings[0].heir = Some(0);
     year_of_pay(&rules, &mut place, g, date(768, 10, 9, 0), |_| 100);
     assert_eq!(place.pops[0].stock[g], 1200);
-    for p in 0..3 {
+    for p in 0..4 {
         assert_eq!(
             histories(&place, p),
             (&FoodHistory::default(), &FoodHistory::default())
@@ -115,24 +126,40 @@ fn working_ones_own_farm_writes_nothing() {
     }
 }
 
+/// 13 kcal: two in the month in progress and one in each other. The first payday in play is November's on whichever day the game started.
 #[test]
-fn the_months_line_up_with_the_last_payday_made() {
+fn thirteen_kcal_leave_the_record_month_by_month() {
     for start in [date(768, 10, 9, 0), date(768, 11, 1, 0)] {
-        let (rules, mut place, g) = worker_and_two_payers();
-        let kcal = rules.goods[g].kcal;
-        year_of_pay(&rules, &mut place, g, start, |month| match month {
-            10 => 500,
-            11 => 1000,
-            12 => 1500,
-            _ => 0,
+        let (mut rules, mut place, g) = two_workers_and_two_payers();
+        rules.goods[g].kcal = 1;
+        second_worker(&mut place, 0);
+        place.buildings[0].owner_type = None;
+        place.buildings[0].heir = Some(3);
+        // 40% of 33 units made in one month, rounded down, are the labourer's.
+        year_of_pay(&rules, &mut place, g, start, |month| {
+            if month == 6 { 33 } else { 0 }
         });
-        let mut food = histories(&place, 0).0.clone();
-        let months = |food: &FoodHistory| food.forecast_months()[..3].to_vec();
-        assert_eq!(months(&food), [200, 400, 600].map(|units| units * kcal));
-        assert_eq!(food.expected_kcal(), u128::from(1200 * kcal));
-        // The first payday in play is November's, on whichever day the game started. It clears its own month only.
-        food.advance_month();
-        assert_eq!(months(&food), [400 * kcal, 600 * kcal, 0]);
-        assert_eq!(food.expected_kcal(), u128::from(800 * kcal));
+        let sides = [histories(&place, 0).0, histories(&place, 3).1];
+        for mut food in sides.map(Clone::clone) {
+            let last_year = |food: &FoodHistory| food.forecast_months()[0];
+            assert_eq!(food.current_month_kcal(), 2);
+            assert_eq!(food.forecast_months(), [2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
+            assert_eq!(food.expected_kcal(), 13);
+            food.advance_month();
+            assert_eq!((food.expected_kcal(), last_year(&food)), (12, 1));
+            for _ in 1..12 {
+                food.advance_month();
+            }
+            assert_eq!((food.expected_kcal(), last_year(&food)), (0, 2));
+        }
     }
+}
+
+#[test]
+fn a_year_that_does_not_fit_writes_nothing() {
+    let mut history = FoodHistory::seeded(1200);
+    assert!(history.add_past_year(7));
+    let before = history.clone();
+    assert!(!history.add_past_year(u128::from(u64::MAX) * 12));
+    assert_eq!(history, before);
 }

@@ -56,6 +56,7 @@ pub(super) fn clientship_kind(
         }),
         fief_species: None,
         fief_heads_per_person_pm: None,
+        fief_returned: None,
         render_shares: Vec::new(),
     }
 }

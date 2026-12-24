@@ -29,6 +29,7 @@ fn ck517_sole_owner_estate_collection_and_release_after_reload() {
         schedule: Schedule::new(date(768, 1, 1), Period::Monthly, Some(12)).unwrap(),
         directions: vec![Direction {
             given_value: 0,
+            value_ahead: 0,
             payer: 0,
             initial: OrderedBundle::default(),
             term: OrderedBundle::default(),
@@ -82,6 +83,10 @@ fn ck517_sole_owner_estate_collection_and_release_after_reload() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The witness follows one locked store from the saved estate to its settlement."
+)]
 fn saved_estate_settles_its_locked_building_stock_at_noon() {
     let rules = crate::fixtures::rules();
     let oats = crate::fixtures::good(&rules, "oats");
@@ -114,6 +119,7 @@ fn saved_estate_settles_its_locked_building_stock_at_noon() {
         schedule: Schedule::new(date(768, 1, 1), Period::Monthly, Some(12)).unwrap(),
         directions: vec![Direction {
             given_value: 0,
+            value_ahead: 0,
             payer: 0,
             initial: OrderedBundle::default(),
             term: OrderedBundle::default(),
@@ -215,6 +221,7 @@ fn lender_death_does_not_collect_from_the_borrower_or_change_credit() {
         schedule: Schedule::new(date(768, 1, 1), Period::Monthly, Some(12)).unwrap(),
         directions: vec![Direction {
             given_value: 0,
+            value_ahead: 0,
             payer: 1,
             initial: OrderedBundle::default(),
             term: OrderedBundle::default(),
@@ -273,6 +280,7 @@ fn two_deceased_coowners_settle_distinct_shares_after_reload() {
             schedule: Schedule::new(date(768, 1, 1), Period::Monthly, Some(12)).unwrap(),
             directions: vec![Direction {
                 given_value: 0,
+                value_ahead: 0,
                 payer: 0,
                 initial: OrderedBundle::default(),
                 term: OrderedBundle::default(),
@@ -481,6 +489,7 @@ fn estate_payment_debits_the_comfort_set_aside_for_personal_fuel() {
             schedule: Schedule::new(date(768, 1, 1), Period::Monthly, Some(12)).unwrap(),
             directions: vec![Direction {
                 given_value: 0,
+                value_ahead: 0,
                 payer: 0,
                 initial: OrderedBundle::default(),
                 term: OrderedBundle::default(),
@@ -896,6 +905,7 @@ fn estate_stage_dissolves_two_dead_sides_without_moving_either_hold() {
     let resource = Resource::Good(u32::try_from(oats).unwrap());
     let direction = |payer| Direction {
         given_value: 0,
+        value_ahead: 0,
         payer,
         initial: OrderedBundle::default(),
         final_payment: BTreeMap::from([(resource, 10)]).into(),

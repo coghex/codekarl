@@ -4,6 +4,8 @@ use super::*;
 use crate::fixtures::{PEASANT, THIRD, good, settle_the_rest, world};
 use crate::swap_tests::add_building;
 
+mod kept;
+
 const DATE: ck_sim::Date = ck_sim::Date {
     year: 768,
     month: 10,

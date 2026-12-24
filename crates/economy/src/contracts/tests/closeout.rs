@@ -320,6 +320,7 @@ fn forced_end_uses_the_charged_sides_consequence() {
         schedule: Schedule::new(date(768, 1, 1), Period::Monthly, Some(12)).unwrap(),
         directions: vec![Direction {
             given_value: 0,
+            value_ahead: 0,
             payer: 1,
             initial: OrderedBundle::default(),
             term: OrderedBundle::default(),
@@ -518,6 +519,7 @@ fn close_direction_transfers_substitutes_then_books_the_exact_remainder() {
     let mut wallet = Wallet(BTreeMap::from([(Resource::Good(2), 3)]));
     let direction = Direction {
         given_value: 0,
+        value_ahead: 0,
         payer: 0,
         initial: OrderedBundle::default(),
         term: OrderedBundle::default(),
@@ -599,6 +601,7 @@ fn closing_credits_each_direction_and_excludes_initial_only_payment() {
     ]));
     let direction = |payer, final_payment| Direction {
         given_value: 0,
+        value_ahead: 0,
         payer,
         initial: OrderedBundle::default(),
         term: OrderedBundle::default(),

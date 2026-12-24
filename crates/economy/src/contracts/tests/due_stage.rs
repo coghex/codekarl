@@ -34,6 +34,7 @@ fn older_due_contract_takes_stock_first_and_the_newer_records_arrears() {
         schedule: Schedule::new(date(768, 10, 1), Period::Monthly, Some(2)).unwrap(),
         directions: vec![Direction {
             given_value: 0,
+            value_ahead: 0,
             payer: 0,
             initial: OrderedBundle::default(),
             final_payment: OrderedBundle::default(),
@@ -119,6 +120,7 @@ fn live_world_due_transfer_admits_a_good_without_changing_culture_ledgers() {
         schedule: Schedule::new(date(768, 10, 1), Period::Monthly, Some(2)).unwrap(),
         directions: vec![Direction {
             given_value: 0,
+            value_ahead: 0,
             payer: 0,
             initial: OrderedBundle::default(),
             final_payment: OrderedBundle::default(),
@@ -233,6 +235,7 @@ fn noon_day_loop_runs_due_contracts_once() {
             schedule: Schedule::new(date(768, 1, 2), Period::Days(31), Some(2)).unwrap(),
             directions: vec![Direction {
                 given_value: 0,
+                value_ahead: 0,
                 payer: 0,
                 initial: OrderedBundle::default(),
                 final_payment: OrderedBundle::default(),
@@ -297,6 +300,7 @@ fn due_receipt_overflow_never_becomes_arrears() {
         schedule: Schedule::new(date(768, 10, 1), Period::Monthly, Some(2)).unwrap(),
         directions: vec![Direction {
             given_value: 0,
+            value_ahead: 0,
             payer: 0,
             initial: OrderedBundle::default(),
             final_payment: OrderedBundle::default(),

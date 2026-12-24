@@ -3,12 +3,12 @@
 use super::{
     BTreeMap, DataError, Date, EconomyState, IndexedParallelIterator, IntoParallelIterator,
     IntoParallelRefIterator, IntoParallelRefMutIterator, JointDailyInputs, LandCounts, NearbyPlace,
-    OrderedProduction, ParallelIterator, PlaceProductionLedger, ProductionLedger, Rules, body,
-    building_condition, building_job_pools, clientship, condition_start, contracts, culture_goods,
-    culture_populations, daily_ledger, daily_production, daily_recipe, daily_stage, days_in_month,
-    diet_rows, fuel, good_market, missing_data, monthly_production, ore_claims, place_demography,
-    place_hiring, place_hour, population, reconcile_intervening_stock, record_degree_hours,
-    record_trial_contacts, record_workshop_owners, rehydrate_market_prices,
+    OrderedProduction, ParallelIterator, PlaceProductionLedger, PlaceState, ProductionLedger,
+    Rules, body, building_condition, building_job_pools, clientship, condition_start, contracts,
+    culture_goods, culture_populations, daily_ledger, daily_production, daily_recipe, daily_stage,
+    days_in_month, diet_rows, fuel, good_market, missing_data, monthly_production, ore_claims,
+    place_demography, place_hiring, place_hour, population, reconcile_intervening_stock,
+    record_degree_hours, record_trial_contacts, record_workshop_owners, rehydrate_market_prices,
     replay_ordered_production, security, spoilage, status, swap, switching, total_herds,
     total_stored_goods, trade, update_daily_prices_at, upkeep, working_method_levels,
     workshop_earnings,
@@ -108,7 +108,15 @@ fn refresh_reports_at_close(
 }
 
 /// Install the whole successful attempt before releasing its displaced originals.
-fn commit_daily_state(state: &mut EconomyState, next: EconomyState) {
+/// No mark of a resumed building outlives its noon, whether or not the month's hiring read it (CK-713).
+pub(super) fn forget_resumes(places: &mut [PlaceState]) {
+    for building in places.iter_mut().flat_map(|place| &mut place.buildings) {
+        building.resumed = false;
+    }
+}
+
+fn commit_daily_state(state: &mut EconomyState, mut next: EconomyState) {
+    forget_resumes(&mut next.places);
     let displaced = std::mem::replace(state, next);
     if displaced.places.len() <= 1 {
         drop(displaced);

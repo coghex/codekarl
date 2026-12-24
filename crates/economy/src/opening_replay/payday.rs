@@ -3,11 +3,8 @@
 //! The workers are owed their share of all the month's make (CK-689) and are paid it from what the building still keeps.
 
 use super::{
-    Holding, PlaceLedger, Receipts, add, compute_protection, error,
-    food_pay::{FoodPay, Holdings},
-    make::MonthMake,
-    stock_rows,
-    surplus::Lot,
+    Holding, PlaceLedger, Receipts, add, compute_protection, error, food_pay::FoodPay,
+    make::MonthMake, stock_rows, surplus::Lot,
 };
 use crate::{
     BuildingState, BuildingType, DataError, Date, Good, PlaceState, Rules, building_job_pools,
@@ -26,7 +23,7 @@ impl Payday {
     pub(super) fn new(rules: &Rules, place: &PlaceState) -> Self {
         Self {
             carry: vec![vec![ExactRatio::ZERO; rules.goods.len()]; place.buildings.len()],
-            food: FoodPay::default(),
+            food: FoodPay::new(place.pops.len()),
         }
     }
 
@@ -39,7 +36,6 @@ impl Payday {
         ledger: &mut PlaceLedger,
         receipts: &Receipts,
     ) -> Result<(), DataError> {
-        self.food.open_payday(place.pops.len());
         let stock = stock_rows(place)?;
         let protection = compute_protection(rules, place, &stock, day.year, None)?;
         let owners = (0..place.buildings.len())
@@ -224,14 +220,12 @@ impl Payment<'_> {
                 self.good,
                 units,
             )?;
-            let before = food.is_some().then(|| Holdings::of(place, pop, self.good));
+            if let Some(food) = &mut food {
+                food.earned(pop, units, kcal)?;
+            }
             lot.receive_pop(self.rules, &mut place.pops[pop])?;
             let dropped = lot.route(self.rules, place, self.owners, pop, self.receipts)?;
             add(&mut ledger.overflow_loss[self.good], dropped)?;
-            if let (Some(food), Some(before)) = (&mut food, before) {
-                let after = Holdings::of(place, pop, self.good);
-                food.landed(pop, self.owners, &before, &after, kcal)?;
-            }
         }
         Ok(())
     }
