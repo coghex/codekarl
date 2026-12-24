@@ -237,6 +237,10 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
   of the building whose herd gave it, and a swap whose payment that building cannot store is not made. The opening's two thirds
   (`herd_start_share`) is the opening only, not a keep level. A job's want for an animal, holding it and giving up are the next
   part (CK-431).
+- **A trader pop that dies out (CK-723).** When a pop's last person dies, its trade jobs that have not started are given up and end. Their
+  goods join its estate, and their animals go back to its own herds as far as there is room; any head left is slaughtered, and its meat and
+  hides join the estate. Its vehicles pass on when the estate is released: to the living pop with the largest share
+  in a church building of the place, otherwise to the first living peasant or labourer pop in the order of alms.
 - **Expeditions** (CK-432, trade part C; spec `trade4-spec-r4`, section 7): a trade job (a plan's vehicles, cargo, animals and supplies)
   starts when its goods are gathered, its people are at home and willing and every leg of both ways assigns; its stockpile then
   becomes an expedition, saved in its home place's trade state. The plan is given (part D, below, chooses it).
@@ -482,6 +486,9 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
       seat beside one, are offered to adults without work in the place's peasant households. A manager's place is not offered. The jobs' aims
       and limits for women and men hold. Those hired leave with their part of the family and join the labourers of their culture and religion,
       or start such a household. Named people do not move, nobody leaves a job for this, and nobody comes from another place.
+    - **Managers' places (CK-722).** In the same turn, before the peasants are asked and at every place, every empty manager's place is offered
+      once more to grown people without a name and without work who may hold it, in the job's order of kinds. If a demesne then still has empty
+      stewards' posts, its labourer household gets that many more workers, who take them.
     - **What a month's pay is reckoned on (CK-689).** The workers' share is taken of what the building made in the month, not of what is left on
       payday. What the building's own work and upkeep used of it is taken off first. What cannot be paid waits for a later payday of that
       year; what is still owed when the game starts is dropped.
