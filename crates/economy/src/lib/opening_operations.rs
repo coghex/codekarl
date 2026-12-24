@@ -95,7 +95,7 @@ pub fn complete_stage_a(
         })
         .collect::<Vec<_>>();
     let mut next = state.clone();
-    fill_house_places(rules, locations, start, people, &mut next)?;
+    fill_house_places(rules, data, locations, start, people, &mut next)?;
     let mut result = replay_world(rules, &mut next, start, &inputs)?;
     result.0.staffing = opening_staffing_report(rules, &next)?;
     for (place, location) in next.places.iter_mut().zip(locations) {

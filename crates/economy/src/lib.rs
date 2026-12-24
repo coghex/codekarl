@@ -583,7 +583,6 @@ use opening_level_selection::{keeps_sheep, kept_levels};
 
 use opening_population::EstateHousehold;
 use opening_population::culture_populations;
-#[cfg(test)]
 use opening_population::labourer_household_heads;
 use opening_population::make_pop;
 #[cfg(test)]

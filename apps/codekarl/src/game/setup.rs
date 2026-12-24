@@ -7796,12 +7796,9 @@ pub(super) mod stretch_save_tests {
         assert_eq!((start.month, start.day, start.hour), (10, 9, 0));
         let (original, _) = crate::testing::shared_shipped_economy(game.scenario.start_seed);
         for (built, installed) in original.places.iter().zip(&game.state.economy.places) {
-            let is_house = |kind: &str| matches!(kind, "monastery" | "nunnery");
-            let has_house = built.buildings.iter().any(|b| is_house(&b.kind));
             for (built, installed) in built.buildings.iter().zip(&installed.buildings) {
-                // Only the game has named people, who are not hired, so the hands a house or a seat beside one gets last may differ
-                // (CK-707).
-                if is_house(&built.kind) || has_house && built.kind == "demesne" {
+                // Only the game has named people, who are not hired, so the hands a house or a seat gets last may differ (CK-707, CK-722).
+                if matches!(built.kind.as_str(), "monastery" | "nunnery" | "demesne") {
                     continue;
                 }
                 for (built, installed) in built.level_records.iter().zip(&installed.level_records) {

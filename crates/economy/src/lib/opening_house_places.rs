@@ -1,9 +1,10 @@
-//! Peasants without work take the empty labourers' places of a monastery or nunnery, once, just before the replayed year (CK-707).
+//! The opening's last turn of hiring, once, just before the replayed year. Every empty manager's place is offered again (CK-722), then
+//! peasants without work take the empty labourers' places of a monastery or nunnery (CK-707).
 
 use super::{
-    BTreeMap, BuildingState, DataError, Date, EconomyState, OpeningTurn, PlaceState, PopState,
-    Rules, SexCounts, StartLocation, allocate_pop_id, building_job_pools, first_payday_for_start,
-    make_pop, missing_data,
+    BTreeMap, BuildingState, DataError, Date, EconomyState, JobPool, OpeningTurn, PlaceState,
+    PopState, Rules, ScenarioEconomy, SexCounts, StartLocation, allocate_pop_id,
+    building_job_pools, first_payday_for_start, labourer_household_heads, make_pop, missing_data,
     opening_employment::{call_next, opening_space},
     opening_output_for_records,
     population::{PersonCell, Population, Sex, Stage},
@@ -49,7 +50,7 @@ const STAGES: [Stage; 5] = [
     Stage::Elder,
 ];
 
-/// A peasant household of the place: its anonymous people, and whom it gives.
+/// A household of the place: its anonymous people, who of them has no work, and whom it gives.
 struct Giver {
     slot: usize,
     home: Population,
@@ -131,6 +132,177 @@ const fn of_mut(counts: &mut SexCounts, sex: Sex) -> &mut u64 {
     }
 }
 
+/// The jobs of a building's levels.
+fn job_pools(rules: &Rules, building: &BuildingState) -> Result<Vec<JobPool>, DataError> {
+    let def = rules
+        .buildings
+        .iter()
+        .find(|def| def.id == building.kind)
+        .ok_or_else(|| missing_data("employment".into(), "building missing"))?;
+    if def.methods.is_empty() {
+        building_job_pools(def, &[building.levels])
+    } else {
+        building_job_pools(def, &building.method_levels)
+    }
+}
+
+/// The offer of a job's places, with the building's saved carry.
+fn turn_for(index: usize, building: &BuildingState, pool: JobPool) -> OpeningTurn {
+    OpeningTurn {
+        building: index,
+        carry: building
+            .hire_carries
+            .get(&pool.job.id)
+            .cloned()
+            .unwrap_or_default(),
+        job: pool.job,
+        places: pool.places,
+    }
+}
+
+/// How many places of a job nobody holds.
+fn empty_places(building: &BuildingState, turn: &OpeningTurn) -> u64 {
+    let held = building
+        .employment
+        .iter()
+        .map(|entry| entry.jobs.get(&turn.job.id).copied().unwrap_or(0))
+        .sum();
+    turn.places.saturating_sub(held)
+}
+
+/// Give a household's people a job, in both records of employment.
+fn employ(
+    place: &mut PlaceState,
+    slot: usize,
+    (building, job): (usize, &str),
+    hired: &SexCounts,
+) -> Result<(), DataError> {
+    let row = &mut place.buildings[building].employment[slot];
+    for sex in [Sex::Woman, Sex::Man] {
+        let count = of(hired, sex);
+        if count > 0 && !row.add_sex_job(job, sex, count) {
+            return Err(missing_data("employment.jobs".into(), "worker overflow"));
+        }
+    }
+    place.pops[slot].employment[building] = row.clone();
+    place.buildings[building].abandoned = false;
+    Ok(())
+}
+
+/// The managers' places of all buildings that nobody holds (CK-722).
+fn empty_managers(
+    rules: &Rules,
+    buildings: &[BuildingState],
+) -> Result<Vec<OpeningTurn>, DataError> {
+    let mut turns = Vec::new();
+    for (index, building) in buildings.iter().enumerate() {
+        turns.extend(
+            job_pools(rules, building)?
+                .into_iter()
+                .filter(|pool| pool.job.manager)
+                .map(|pool| turn_for(index, building, pool))
+                .filter(|turn| empty_places(building, turn) > 0),
+        );
+    }
+    Ok(turns)
+}
+
+/// Offer each empty manager's place to the anonymous grown people without work, where they live. The kinds of household that may hold
+/// it are asked one after the other, so that a noble goes before a labourer of the sex the job calls. Names the buildings that hired.
+fn hire_managers(
+    rules: &Rules,
+    place: &mut PlaceState,
+    named: &[Population],
+) -> Result<BTreeSet<usize>, DataError> {
+    let turns = empty_managers(rules, &place.buildings)?;
+    let mut hired = BTreeSet::new();
+    if turns.is_empty() {
+        return Ok(hired);
+    }
+    let mut homes = (0..place.pops.len())
+        .map(|slot| Giver::new(place, slot, named.get(slot)))
+        .collect::<Result<Vec<_>, _>>()?;
+    for mut turn in turns {
+        for kind in turn.job.pop_types.clone() {
+            while empty_places(&place.buildings[turn.building], &turn) > 0 {
+                let asked = |home: &&mut Giver| place.pops[home.slot].kind == kind;
+                let raw = [Sex::Woman, Sex::Man].map(|sex| {
+                    homes
+                        .iter_mut()
+                        .filter(asked)
+                        .map(|home| u128::from(of(&home.free, sex)))
+                        .sum()
+                });
+                let space = [Sex::Woman, Sex::Man]
+                    .map(|sex| opening_space(&place.buildings[turn.building], &turn, sex));
+                // The second pass of the opening's hiring takes whom the first would, and the other sex where the called one is lacking.
+                let Some(sex) = call_next(&mut turn, 1, raw, space) else {
+                    break;
+                };
+                let home = homes
+                    .iter_mut()
+                    .filter(asked)
+                    .find(|home| of(&home.free, sex) > 0)
+                    .expect("a called sex has somebody without work");
+                *of_mut(&mut home.free, sex) -= 1;
+                let mut one = SexCounts::default();
+                *of_mut(&mut one, sex) = 1;
+                employ(place, home.slot, (turn.building, &turn.job.id), &one)?;
+                place.buildings[turn.building]
+                    .hire_carries
+                    .insert(turn.job.id.clone(), turn.carry.clone());
+                hired.insert(turn.building);
+            }
+        }
+    }
+    Ok(hired)
+}
+
+/// Reckon the labourer household of the place's demesne once with a worker more for every manager's place that is still empty and that a
+/// labourer may hold. It is the household the opening gave the demesne (CK-704), of the culture and religion `estate` names, whether or
+/// not its people still have work there. Tells whether it grew.
+fn grow_for_managers(
+    rules: &Rules,
+    place: &mut PlaceState,
+    named: &[Population],
+    estate: Option<(&str, &str)>,
+) -> Result<bool, DataError> {
+    let more: u64 = empty_managers(rules, &place.buildings)?
+        .iter()
+        .filter(|turn| turn.job.pop_types.iter().any(|kind| kind == "labourer"))
+        .map(|turn| (&place.buildings[turn.building], turn))
+        .filter(|(building, _)| building.kind == "demesne")
+        .map(|(building, turn)| empty_places(building, turn))
+        .sum();
+    let household = place.pops.iter().position(|pop| {
+        pop.kind == "labourer" && estate == Some((pop.culture.as_str(), pop.religion.as_str()))
+    });
+    let Some(slot) = household.filter(|_| more > 0) else {
+        return Ok(false);
+    };
+    let refuse =
+        |problem: &str| missing_data(format!("places.{}.pops.{slot}.labourer", place.id), problem);
+    let pop = &place.pops[slot];
+    if pop.condition_states.is_some() {
+        return Err(refuse("a household cannot grow once conditions are sown"));
+    }
+    let workers = pop
+        .workers
+        .checked_add(more)
+        .ok_or_else(|| refuse("worker overflow"))?;
+    // Nobody is taken away where the household has more dependents than that.
+    let dependents = (labourer_household_heads(rules, workers)? - workers).max(pop.dependents);
+    let nobody = Population::default();
+    let named = named.get(slot).unwrap_or(&nobody);
+    let cells = Population::opening_with_named(workers, dependents, false, named)
+        .ok_or_else(|| refuse("population overflow"))?;
+    let pop = &mut place.pops[slot];
+    pop.workers = cells.workers();
+    pop.dependents = cells.dependents();
+    pop.cells = cells;
+    Ok(true)
+}
+
 /// The labourers' places offered: those of the place's monastery and nunnery, and of a noble seat beside one. A manager's place is not
 /// a labourer's. The seats come first, and within a building the jobs that may hold the fewest women (CK-704).
 fn offered(rules: &Rules, buildings: &[BuildingState]) -> Result<Vec<OpeningTurn>, DataError> {
@@ -148,28 +320,16 @@ fn offered(rules: &Rules, buildings: &[BuildingState]) -> Result<Vec<OpeningTurn
     for (index, building) in of_kind(|kind| kind == "demesne")
         .chain(of_kind(|kind| matches!(kind, "monastery" | "nunnery")))
     {
-        let def = rules
-            .buildings
-            .iter()
-            .find(|def| def.id == building.kind)
-            .ok_or_else(|| missing_data("employment".into(), "building missing"))?;
-        let mut pools = building_job_pools(def, &building.method_levels)?;
+        let mut pools = job_pools(rules, building)?;
         pools.retain(|pool| {
             !pool.job.manager && pool.job.pop_types.iter().any(|kind| kind == "labourer")
         });
         pools.sort_by_key(|pool| pool.job.sex_max.as_ref().map_or(1000, |max| max.women));
-        for pool in pools {
-            turns.push(OpeningTurn {
-                building: index,
-                carry: building
-                    .hire_carries
-                    .get(&pool.job.id)
-                    .cloned()
-                    .unwrap_or_default(),
-                job: pool.job,
-                places: pool.places,
-            });
-        }
+        turns.extend(
+            pools
+                .into_iter()
+                .map(|pool| turn_for(index, building, pool)),
+        );
     }
     Ok(turns)
 }
@@ -183,12 +343,8 @@ fn choose(place: &mut PlaceState, mut turns: Vec<OpeningTurn>, givers: &mut [Giv
                 continue;
             }
             let building = &place.buildings[turn.building];
-            let filled: u64 = building
-                .employment
-                .iter()
-                .map(|entry| entry.jobs.get(&turn.job.id).copied().unwrap_or(0))
-                .sum();
-            while turn.places > filled + taken.women + taken.men {
+            let empty = empty_places(building, turn);
+            while empty > taken.women + taken.men {
                 let raw = [Sex::Woman, Sex::Man].map(|sex| {
                     givers
                         .iter()
@@ -325,15 +481,7 @@ fn settle(
     place.pops[giver.slot] = from;
     place.pops[slot] = to;
     for ((building, job), hired) in &giver.hired {
-        let row = &mut place.buildings[*building].employment[slot];
-        for sex in [Sex::Woman, Sex::Man] {
-            let count = of(hired, sex);
-            if count > 0 && !row.add_sex_job(job, sex, count) {
-                return Err(missing_data("employment.jobs".into(), "worker overflow"));
-            }
-        }
-        place.pops[slot].employment[*building] = row.clone();
-        place.buildings[*building].abandoned = false;
+        employ(place, slot, (*building, job), hired)?;
     }
     Ok(())
 }
@@ -382,30 +530,47 @@ fn reckon_owners_food(
     seed_owners_food(rules, &mut place.pops, &mut place.buildings, forecasts)
 }
 
-/// The one more turn of hiring. All the hired are chosen first; then each family goes once; then what the opening reckoned from the
-/// hands is reckoned again from the final ones.
+/// The one more turn of hiring. In a start with named people the empty managers' places come first (CK-722): without one the opening's
+/// own hiring has filled them. Of the peasants all the hired are chosen first; then each family goes once. Then what the opening
+/// reckoned from the hands is reckoned again from the final ones.
 pub(super) fn fill_house_places(
     rules: &Rules,
+    data: &ScenarioEconomy,
     locations: &[StartLocation],
     start: Date,
     people: &OpeningPeople<'_>,
     state: &mut EconomyState,
 ) -> Result<(), DataError> {
     let first_payday = first_payday_for_start(start);
+    let some_named = people
+        .named
+        .values()
+        .flatten()
+        .any(|named| *named != Population::default());
     for (index, location) in locations.iter().enumerate().take(state.places.len()) {
         let place = &mut state.places[index];
+        let named = people.named.get(&place.id).map_or(&[][..], Vec::as_slice);
+        let shares = food_shares(place)?;
+        let mut changed = BTreeSet::new();
+        if some_named {
+            changed.extend(hire_managers(rules, place, named)?);
+            let estate = data
+                .places
+                .get(&place.id)
+                .and_then(|of| of.culture.as_deref().zip(of.religion.as_deref()));
+            if grow_for_managers(rules, place, named, estate)? {
+                changed.extend(hire_managers(rules, place, named)?);
+            }
+        }
         let turns = offered(rules, &place.buildings)?;
-        if turns.is_empty() {
+        if turns.is_empty() && changed.is_empty() {
             continue;
         }
-        let named = people.named.get(&place.id).map_or(&[][..], Vec::as_slice);
         let mut givers = (0..place.pops.len())
             .filter(|&slot| place.pops[slot].kind == "peasant")
             .map(|slot| Giver::new(place, slot, named.get(slot)))
             .collect::<Result<Vec<_>, _>>()?;
         choose(place, turns, &mut givers);
-        let shares = food_shares(place)?;
-        let mut changed = BTreeSet::new();
         for giver in givers.iter().filter(|giver| !giver.hired.is_empty()) {
             changed.extend(giver.hired.keys().map(|(building, _)| *building));
             settle(rules, state, index, giver, people.seed)?;
