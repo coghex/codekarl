@@ -1,5 +1,5 @@
 //! Common household withdrawal order, age movement and old-stock-first make.
-use super::super::{Holding, PlaceLedger, add};
+use super::super::{Holding, PlaceLedger, add, make::MonthMake};
 use super::{error, people};
 use crate::{
     DataError, PlaceState, Rules, building_supply_protection, debit_storehouse, largest_remainder,
@@ -19,7 +19,7 @@ pub(in crate::opening_replay) enum Order {
 pub(in crate::opening_replay) struct DayDraw<'a> {
     pub(in crate::opening_replay) rules: &'a Rules,
     pub(in crate::opening_replay) place: &'a mut PlaceState,
-    pub(in crate::opening_replay) make: &'a mut [Vec<u64>],
+    pub(in crate::opening_replay) make: &'a mut MonthMake,
     pub(in crate::opening_replay) ledger: &'a mut PlaceLedger,
     pub(in crate::opening_replay) consumed: Vec<Vec<u64>>,
     pub(in crate::opening_replay) prices: Vec<u64>,
@@ -35,7 +35,7 @@ impl<'a> DayDraw<'a> {
     pub(in crate::opening_replay) fn new(
         rules: &'a Rules,
         place: &'a mut PlaceState,
-        make: &'a mut [Vec<u64>],
+        make: &'a mut MonthMake,
         ledger: &'a mut PlaceLedger,
     ) -> Result<Self, DataError> {
         let goods = rules.goods.len();
@@ -194,7 +194,7 @@ impl<'a> DayDraw<'a> {
                     key,
                     units,
                 )?;
-                self.make[b][g] = self.make[b][g].min(building.stock[g]);
+                self.make.kept[b][g] = self.make.kept[b][g].min(building.stock[g]);
                 self.dirty = true;
                 Ok(age)
             }
@@ -212,7 +212,7 @@ impl<'a> DayDraw<'a> {
                     units,
                 )?;
                 debit_storehouse(building, None, g, units)?;
-                self.make[b][g] = self.make[b][g].min(stock);
+                self.make.kept[b][g] = self.make.kept[b][g].min(stock);
                 Ok(age)
             }
             Holding::PopAccount { building, pop } => {

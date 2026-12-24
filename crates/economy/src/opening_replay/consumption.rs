@@ -94,7 +94,7 @@ impl Households {
         &mut self,
         rules: &Rules,
         place: &mut PlaceState,
-        monthly_make: &mut [Vec<u64>],
+        monthly_make: &mut super::make::MonthMake,
         ledger: &mut PlaceLedger,
         day: Date,
         degree_hours: u64,

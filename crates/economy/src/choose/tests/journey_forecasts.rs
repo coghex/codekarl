@@ -180,7 +180,7 @@ fn ck539_counts_fresh_food_with_separate_opened_and_unopened_ages() {
             perishable_count(&fish, lower..=60, 12, 18 + (days - 1) * 24, burn, |_| Some(
                 true
             )),
-            Some(units)
+            Some(FoodCount::Feeds(units))
         );
         assert_eq!(
             perishable_count(
@@ -191,7 +191,7 @@ fn ck539_counts_fresh_food_with_separate_opened_and_unopened_ages() {
                 burn,
                 |_| Some(true)
             ),
-            None
+            Some(FoodCount::None)
         );
     }
     fish.spoil_ppm = 700_000;
@@ -263,11 +263,11 @@ fn ck539_passes_over_food_that_feeds_but_does_not_pack() {
     assert_eq!(packs(2), Some(false));
     assert_eq!(
         perishable_count(&rules.goods[oats], 2..=3, 12, 42, 370, &mut packs),
-        Some(3)
+        Some(FoodCount::Feeds(3))
     );
     assert_eq!(
         perishable_count(&rules.goods[oats], 2..=2, 12, 42, 370, packs),
-        None
+        Some(FoodCount::None)
     );
 }
 

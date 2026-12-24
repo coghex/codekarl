@@ -20,8 +20,8 @@ mod forecast;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::expedition::{
-    ExpeditionVehicle, Hours, Leg, Mode, Phase, Plan, assign_leg, pace_of, species_of, ticks_of,
-    whole,
+    ExpeditionVehicle, Hours, Leg, Mode, Phase, Plan, assign_leg, pace_of, room_for_more,
+    species_of, ticks_of, whole,
 };
 use crate::swap;
 use crate::trade::{self, Look, Trip};
@@ -42,7 +42,7 @@ use evaluation::Evaluation;
 #[cfg(test)]
 use evaluation::Timing;
 #[cfg(test)]
-use evaluation::perishable_count;
+use evaluation::{FoodCount, perishable_count};
 
 pub use journeys::ConcurrentJourney;
 use journeys::Crew;

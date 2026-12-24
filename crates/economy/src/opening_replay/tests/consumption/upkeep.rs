@@ -109,9 +109,10 @@ fn year_zero_recordless_storage_upkeep_retires_stock_and_age_but_not_personal_ac
             .set(key, 250_000);
     }
     let mut case = Case::new(&rules, place);
-    for row in &mut case.make {
-        row[g] = 5;
-    }
+    let made = (0..case.place.buildings.len())
+        .map(|b| (b, g, 5))
+        .collect::<Vec<_>>();
+    case.make = made_and_kept(&rules, &case.place, &made);
     let (mut draw, history) = case.draw(&rules);
     for building in &draw.place.buildings {
         assert!(building.level_records.is_empty());
@@ -138,7 +139,9 @@ fn year_zero_recordless_storage_upkeep_retires_stock_and_age_but_not_personal_ac
         assert_eq!(b.recipe_state.stock_spoilage.get(key), 200_000);
     }
     assert_eq!(draw.ledger.upkeep_opened[g], 3);
-    assert!(draw.make.iter().all(|row| row[g] == 4));
+    // A building's own upkeep is not what it made for others (CK-689).
+    assert!(draw.make.kept.iter().all(|row| row[g] == 4));
+    assert!(draw.make.made.iter().all(|row| row[g] == 4));
     case.finish(&rules);
 }
 

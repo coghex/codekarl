@@ -3841,13 +3841,15 @@ fn ck467_accepted_seed_768_reference() {
         // CK-667 seeds the owners of a demesne and of a monastery with their own building's food history; the archive and the logs are unchanged.
         // CK-670 sets new base prices and digging rates; every place's saved record holds a price for each good. The archive and the logs are unchanged.
         // CK-659 has owners buy repairs from their stores after the noon market, which moves the economy after the first noon only.
+        // CK-689 pays a share of what the work made in the year before the start, and CK-685 starts the two food records with that pay;
+        // both change the opening's economy and the first noon after it. The archive and the logs are unchanged.
         let expected = if day == 0 {
             (
                 3_681_331,
                 0xc7ba_fc9b_5cf2_da1d,
                 2_109_934,
                 0x0545_8b69_31e6_73b1,
-                0xd578_96bd_b9ad_1dfa,
+                0x29b9_7f48_897f_0516,
             )
         } else {
             (
@@ -3855,7 +3857,7 @@ fn ck467_accepted_seed_768_reference() {
                 0xc7ba_fc9b_5cf2_da1d,
                 2_110_198,
                 0xf4e6_df8b_30c0_abfa,
-                0xfef6_1bfa_cea7_487a,
+                0xced1_9432_191f_a5a3,
             )
         };
         actuals.push((

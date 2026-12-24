@@ -441,6 +441,53 @@ fn one_that_arrives_at_12_waits_for_the_next_noon() {
 }
 
 #[test]
+fn a_moving_trip_ends_its_way_in_the_last_of_its_remaining_hours_counted_from_the_clock() {
+    // A start in an hour's own step, one in a noon's daily step, a way with a part of an hour, and an opening trip that left at the clock.
+    for (hour, out, opening) in [
+        (5, fixed_leg(Mode::Land, 6), false),
+        (12, fixed_leg(Mode::Land, 6), false),
+        (5, road(6000, (1, 3)), false),
+        (8, fixed_leg(Mode::Land, 4), true),
+    ] {
+        let mut rules = herd_rules();
+        let mut state = two_places(&mut rules);
+        let mut plan = first_noon_plan(&rules, 6, 5);
+        plan.out = vec![out];
+        let mut clock = hours(at(10, hour));
+        let made = clock - u64::from(opening);
+        state.order_trade(&rules, 0, PEASANT, plan, made).unwrap();
+        if opening {
+            let place = &mut state.places[0];
+            trade::start_ready(&rules, place, &mut state.trade, made, false).unwrap();
+            place.trade.expeditions[0].left = clock;
+        }
+        let (mut outbound, mut homeward, mut arrived) = (Vec::new(), Vec::new(), None);
+        loop {
+            if let Some(trip) = state.places[0].trade.expeditions.first() {
+                let remaining = trip.remaining_hours(&rules).unwrap().ceil().to_integer();
+                // A trip that left in the clock's own hour moves from the next.
+                let last =
+                    clock + u64::try_from(remaining).unwrap() - u64::from(trip.left != clock);
+                match trip.phase {
+                    Phase::Outbound => outbound.push(last),
+                    Phase::Waiting => arrived = trip.arrived,
+                    Phase::Homeward => homeward.push(last),
+                }
+            }
+            tick(&rules, &mut state, date_of(clock));
+            if state.places[0].trade.expeditions.is_empty() {
+                break;
+            }
+            clock += 1;
+        }
+        let arrived = arrived.unwrap();
+        assert_eq!(outbound, vec![arrived; outbound.len()], "out from {hour}");
+        assert_eq!(homeward, vec![clock; homeward.len()], "home from {hour}");
+        assert!(outbound.len() > 2 && homeward.len() > 2);
+    }
+}
+
+#[test]
 fn a_game_saved_at_any_hour_of_the_trip_and_loaded_goes_on_as_the_unbroken_game_would() {
     // Both arrival hours (a way out of 6 hours arrives at 11:00 and one of 7 at 12:00), saved at every hour of the trip, before the
     // first noon, between its noons and after the trade.

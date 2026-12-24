@@ -4,6 +4,7 @@ use super::{
     Holding, PlaceLedger, Protection, add,
     allocation::{Assignment, Inputs},
     error,
+    make::MonthMake,
 };
 use crate::{BuildingState, DataError, PlaceState, spoilage};
 use ck_sim::exact_ratio::ExactRatio as Q;
@@ -178,7 +179,7 @@ fn whole_to_open(need: &Q) -> Result<u64, DataError> {
 /// The mutable books that every physical opening must update together.
 pub(super) struct Withdrawal<'a> {
     pub(super) place: &'a mut PlaceState,
-    pub(super) monthly_make: &'a mut [Vec<u64>],
+    pub(super) monthly_make: &'a mut MonthMake,
     pub(super) protection: &'a mut Protection,
     pub(super) ledger: &'a mut PlaceLedger,
 }
@@ -198,12 +199,17 @@ impl Withdrawal<'_> {
             }
             if let Some(row) = self.protection.free.get_mut(&Holding::Building(source)) {
                 let taken = units.min(row[good]);
+                let kept = self.monthly_make.kept[source][good];
                 bucket.open(
                     &mut self.place.buildings[source],
                     good,
-                    &mut self.monthly_make[source][good],
+                    &mut self.monthly_make.kept[source][good],
                     taken,
                 )?;
+                // What another workplace takes stands in for a sale: the makers are paid for it.
+                if source == building {
+                    self.monthly_make.used(source, good, kept)?;
+                }
                 row[good] -= taken;
                 units -= taken;
                 add(&mut self.ledger.recipe_opened[good], taken)?;
@@ -227,12 +233,14 @@ impl Withdrawal<'_> {
             return Ok(0);
         };
         let taken = want.min(row[good]);
+        let kept = self.monthly_make.kept[building][good];
         bucket.open(
             &mut self.place.buildings[building],
             good,
-            &mut self.monthly_make[building][good],
+            &mut self.monthly_make.kept[building][good],
             taken,
         )?;
+        self.monthly_make.used(building, good, kept)?;
         row[good] -= taken;
         add(&mut self.ledger.recipe_opened[good], taken)?;
         Ok(taken)

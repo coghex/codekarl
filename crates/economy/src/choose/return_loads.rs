@@ -167,10 +167,13 @@ pub(crate) fn share_weight(deficit: u128, target: u128) -> u128 {
 /// taken), and a unit refused now can fit after another good has grown. So a refusal retires a good only from the unit steps; after
 /// them every good is tried at every size up to its limit, the largest that fits is taken, and the steps go on from there, until a pass
 /// takes nothing. The load that is left is one to which no good can add any number of units.
+///
+/// `room` says how many more units of a good the carriers' summed room could take. No larger number can fit, so the sweep starts there.
 pub(crate) fn fit_shares(
     weights: &[(usize, u128)],
     limits: &[u64],
     unit_price: impl Fn(usize) -> u128,
+    room: &impl Fn(&[u64], usize) -> u64,
     fits: &impl Fn(&[u64]) -> bool,
 ) -> Vec<u64> {
     let mut load = vec![0_u64; limits.len()];
@@ -211,7 +214,8 @@ pub(crate) fn fit_shares(
         let mut grew = false;
         for (good, _) in order {
             let held = load[good];
-            for more in (1..=limits[good].saturating_sub(held)).rev() {
+            let most = limits[good].saturating_sub(held).min(room(&load, good));
+            for more in (1..=most).rev() {
                 load[good] = held + more;
                 if fits(&load) {
                     grew = true;

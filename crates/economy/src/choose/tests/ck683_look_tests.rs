@@ -1,0 +1,335 @@
+//! What a trader takes out and what it eats on the way (CK-683).
+
+use super::*;
+use crate::expedition::Delays;
+use crate::fixtures::{
+    CLERGY, PEASANT, dest_place, good, home_place, rules_with, seed_planning_cells, set_price,
+    settle_the_rest, spare, want, world,
+};
+
+const ON_FOOT: Shape = Shape {
+    land: None,
+    boat: None,
+    crew: Crew::Foot(1),
+    boat_only: false,
+    out_only: None,
+    back_only: None,
+};
+const WITH_CART: Shape = Shape {
+    land: Some(Held {
+        kind: 0,
+        number: Some(1),
+    }),
+    crew: Crew::Full,
+    ..ON_FOOT
+};
+
+/// Hands `run` the peasant's look from the first place to the second. Each way asked for takes the hours that `hours` gives next.
+fn look<R>(
+    rules: &Rules,
+    state: &EconomyState,
+    wants: &[Want],
+    hours: &mut dyn FnMut() -> u64,
+    run: impl FnOnce(&mut Evaluation<'_, '_, '_>) -> R,
+) -> R {
+    let (dest_want, _) = swap::place_totals(rules, &state.places[1]).unwrap();
+    look_with(rules, state, wants, &dest_want, hours, run)
+}
+
+/// The same with the destination wanting `dest_want`.
+fn look_with<R>(
+    rules: &Rules,
+    state: &EconomyState,
+    wants: &[Want],
+    dest_want: &[u128],
+    hours: &mut dyn FnMut() -> u64,
+    run: impl FnOnce(&mut Evaluation<'_, '_, '_>) -> R,
+) -> R {
+    let view = swap::trader_view(rules, &state.places[0], PEASANT).unwrap();
+    let (_, dest_spare) = swap::place_totals(rules, &state.places[1]).unwrap();
+    let home = CachedPlace::build(rules, state, 0).unwrap();
+    let destination = CachedPlace::build(rules, state, 1).unwrap();
+    let mut journey = |_: &str, _: &str, _: &Party, _: Modes, _: Way| {
+        Ok(Some(Journey {
+            legs: vec![Leg {
+                tide: None,
+                mode: Mode::Land,
+                terms: Vec::new(),
+                fixed: whole(hours()),
+                delays: Delays::Along,
+                key: [0; 4],
+                along: Vec::new(),
+                path: Vec::new(),
+            }],
+            arrival: [0, 0],
+        }))
+    };
+    let mut evaluation = Evaluation {
+        input: LookInputs {
+            rules,
+            state,
+            now: 0,
+            opening: false,
+            home: 0,
+            pop: PEASANT,
+            limit: 100,
+            view: &view,
+            wants,
+            available: None,
+            home_snapshot: &home.snapshot,
+        },
+        journey: &mut journey,
+        observer: &mut (),
+        destination: 1,
+        dest_want,
+        dest_spare: &dest_spare,
+        spoken: &vec![0; rules.goods.len()],
+        orders: destination.snapshot.funded_orders(),
+        food_parties: BTreeMap::new(),
+        outbound_ages: BTreeMap::new(),
+    };
+    run(&mut evaluation)
+}
+
+/// A cart that carries 30, barley that weighs 1 and casks of fish that weigh 10: three casks come home.
+fn cask_trade(casks: u64) -> (Rules, EconomyState, Vec<Want>) {
+    let mut rules = rules_with(&["hand_cart"]);
+    for item in &mut rules.goods {
+        item.weight_g = 1;
+        item.volume_ml = 1;
+        item.spoil_ppm = 0;
+    }
+    rules.vehicles[0].carries_g = 30;
+    rules.vehicles[0].carries_ml = 30;
+    let bulky = good(&rules, "white_fish");
+    rules.goods[bulky].weight_g = 10;
+    rules.goods[bulky].volume_ml = 10;
+    let mut home = home_place(&rules, "home", 20, 60);
+    let mut dest = dest_place(&rules, "dest", 40_000, 60);
+    // One dear good would raise what the cargo may be worth above what the cart holds.
+    for (place, casks) in [(&mut home, 40), (&mut dest, 2)] {
+        place.prices_milli.fill(1000);
+        set_price(&rules, place, "white_fish", casks);
+        settle_the_rest(&rules, place, &[]);
+    }
+    want(&rules, &mut home, PEASANT, "white_fish", 20);
+    spare(&rules, &mut home, PEASANT, "barley", 60);
+    // The monks may order barley only up to what their spare fish is worth.
+    spare(&rules, &mut dest, CLERGY, "white_fish", 40_000);
+    want(&rules, &mut dest, CLERGY, "barley", 60);
+    let state = world(vec![home, dest]);
+    let wants = vec![Want {
+        good: bulky,
+        deficit: casks.into(),
+        tier: 0,
+        share_pm: 1000,
+    }];
+    (rules, state, wants)
+}
+
+/// What `casks` at 2 take out in barley at 1: its worth, the allowance for the loss in the swap, one unit of the dearest good
+/// and the unit that rounds up.
+fn barley_for(rules: &Rules, state: &EconomyState, casks: u64) -> u64 {
+    let loss = i128::from(rules.swap_loss_limit_pm);
+    let dearest = state.places[1].prices_milli.iter().max().unwrap();
+    let cap = i128::from(casks) * 2000 * 1000 / (1000 - loss) + i128::from(*dearest);
+    u64::try_from(cap / 1000 + 1).unwrap()
+}
+
+/// The best plan of the cart for its wants: the casks it goes for, the barley it takes out, and what it gains.
+fn plan_for(casks: u64) -> (u64, u64, i128) {
+    let (rules, state, wants) = cask_trade(casks);
+    let parties = BTreeMap::from([(WITH_CART.party(&rules), vec!["dest".to_owned()])]);
+    let worked = look(&rules, &state, &wants, &mut || 2, |evaluation| {
+        evaluation.cheapest(&[WITH_CART], &parties)
+    });
+    let Worked { plan, gain, .. } = worked.unwrap().unwrap();
+    let barley = plan.cargo[good(&rules, "barley")];
+    (plan.wanted[wants[0].good], barley, gain)
+}
+
+#[test]
+fn ck683_the_cargo_covers_only_what_comes_home() {
+    let (rules, state, _) = cask_trade(20);
+    let some = plan_for(2);
+    assert_eq!((some.0, some.1), (2, barley_for(&rules, &state, 2)));
+    let full = plan_for(3);
+    assert_eq!((full.0, full.1), (3, barley_for(&rules, &state, 3)));
+    // Seventeen more that do not fit change nothing.
+    assert_eq!(plan_for(20), full);
+}
+
+#[test]
+fn ck683_a_wanted_good_without_room_does_not_go_out() {
+    let (mut rules, mut state, mut wants) = cask_trade(20);
+    let (bulky, hides) = (wants[0].good, good(&rules, "hides"));
+    // A hide fits the empty cart and not beside a cask, and the casks are wanted more.
+    rules.goods[hides].weight_g = 25;
+    set_price(&rules, &mut state.places[0], "hides", 50);
+    spare(&rules, &mut state.places[0], PEASANT, "hides", 2);
+    wants[0].deficit = 1_000_000_000_000;
+    wants.push(Want {
+        good: hides,
+        deficit: 1,
+        tier: 0,
+        share_pm: 1,
+    });
+    let nothing = vec![0; rules.goods.len()];
+    let mut dest_want = swap::place_totals(&rules, &state.places[1]).unwrap().0;
+    dest_want[hides] = 2;
+    let out = |wanted: &[u64]| {
+        look_with(
+            &rules,
+            &state,
+            &wants,
+            &dest_want,
+            &mut || 2,
+            |evaluation| {
+                let vehicles = WITH_CART.vehicles();
+                let settled = evaluation.settle(&WITH_CART, &vehicles, 1, wanted, &nothing, 1);
+                settled.unwrap().unwrap().cargo
+            },
+        )
+    };
+    let mut wanted = nothing.clone();
+    wanted[bulky] = 20;
+    assert_eq!(out(&wanted)[hides], 1);
+    wanted[hides] = 1;
+    let cargo = out(&wanted);
+    assert_eq!(cargo[hides], 0);
+    assert_eq!(cargo[good(&rules, "barley")], barley_for(&rules, &state, 3));
+}
+
+/// What the walker eats at a supper.
+const SUPPER: u64 = 3411;
+
+/// A walker who eats one unit of any food at a supper. Peas cost least, then the fish that spoils, then oats, where a case allows them.
+fn walker(peas_weigh: u32, fish: bool, pack: u32) -> (Rules, EconomyState) {
+    let mut rules = rules_with(&["hand_cart"]);
+    rules.food_energy.basal_pm = 1000;
+    rules.food_energy.basal[1] = [[0, 3411]; 2];
+    rules.food_energy.expedition_met = 1;
+    rules.expedition.pack_g = pack.into();
+    rules.expedition.pack_ml = pack.into();
+    let home = home_place(&rules, "home", 8, 8);
+    let dest = dest_place(&rules, "dest", 30, 50);
+    let mut state = world(vec![home, dest]);
+    seed_planning_cells(&mut state);
+    for item in &mut rules.goods {
+        item.kcal = 0;
+        item.spoil_ppm = 0;
+        item.weight_g = 1;
+        item.volume_ml = 1;
+    }
+    for (id, cost) in [("peas_beans", 1), ("white_fish", 2), ("oats", 3)] {
+        if id != "white_fish" || fish {
+            let food = good(&rules, id);
+            rules.goods[food].kcal = SUPPER;
+        }
+        set_price(&rules, &mut state.places[0], id, cost);
+    }
+    let (peas, fresh) = (good(&rules, "peas_beans"), good(&rules, "white_fish"));
+    rules.goods[peas].weight_g = peas_weigh.into();
+    rules.goods[fresh].spoil_ppm = 300_000;
+    (rules, state)
+}
+
+/// The supplies of a trip of the walker with `suppers` suppers, by the goods it takes.
+fn food_for(rules: &Rules, state: &EconomyState, suppers: u64) -> Option<Vec<(String, u64)>> {
+    let nothing = vec![0; rules.goods.len()];
+    look(rules, state, &[], &mut || 2, |evaluation| {
+        let timing = evaluation
+            .timing(
+                &ON_FOOT,
+                &[],
+                1,
+                &nothing,
+                (&nothing, suppers + 1),
+                &nothing,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(evaluation.meal_suppers(&timing), suppers);
+        evaluation.supplies_for(&timing, &ON_FOOT, &[], 1)
+    })
+    .map(|supplies| {
+        let taken = supplies.iter().zip(&rules.goods);
+        taken
+            .filter(|(units, _)| **units > 0)
+            .map(|(units, item)| (item.id.clone(), *units))
+            .collect()
+    })
+}
+
+#[test]
+fn ck683_the_walker_takes_the_cheapest_food_that_the_pack_holds() {
+    // Peas that are too heavy, and oats that fit.
+    let (rules, state) = walker(81, false, 80);
+    assert_eq!(food_for(&rules, &state, 1), Some(vec![("oats".into(), 1)]));
+    // Peas that fit are taken as before.
+    let (rules, state) = walker(40, false, 80);
+    let peas = ("peas_beans".to_owned(), 2);
+    assert_eq!(food_for(&rules, &state, 2), Some(vec![peas]));
+    // Nothing fits.
+    let (rules, state) = walker(81, false, 4);
+    assert_eq!(food_for(&rules, &state, 5), None);
+}
+
+#[test]
+fn ck683_fish_is_taken_only_if_enough_of_it_lasts_and_fits() {
+    let fed = |rules: &Rules, units| {
+        let fish = &rules.goods[good(rules, "white_fish")];
+        crate::food_expedition::fresh_supplies_feed(fish, units, 0, 5 * 24 + 13, SUPPER).unwrap()
+    };
+    let (rules, state) = walker(81, true, 80);
+    let needed = (5..80).find(|&units| fed(&rules, units)).unwrap();
+    assert!(needed > 5);
+    // More than the plain count, and the pack holds it.
+    let fish = ("white_fish".to_owned(), needed);
+    assert_eq!(food_for(&rules, &state, 5), Some(vec![fish]));
+    // The plain count of five fits, but it spoils before the last supper, and enough to last does not fit.
+    let (rules, state) = walker(81, true, u32::try_from(needed - 1).unwrap());
+    assert_eq!(food_for(&rules, &state, 5), Some(vec![("oats".into(), 5)]));
+}
+
+#[test]
+fn ck683_a_trip_without_a_supper_takes_only_what_the_cart_wears() {
+    let (mut rules, state) = walker(1, false, 80);
+    rules.expedition.wear_hours = 1;
+    let nothing = vec![0; rules.goods.len()];
+    let supplies = look(&rules, &state, &[], &mut || 2, |evaluation| {
+        let vehicles = WITH_CART.vehicles();
+        let timing = evaluation
+            .timing(&WITH_CART, &vehicles, 1, &nothing, (&nothing, 1), &nothing)
+            .unwrap()
+            .unwrap();
+        assert_eq!(evaluation.meal_suppers(&timing), 0);
+        evaluation.supplies_for(&timing, &WITH_CART, &vehicles, 1)
+    });
+    let mut worn = nothing;
+    worn[good(&rules, "hardwood")] = 4;
+    assert_eq!(supplies, Some(worn));
+}
+
+#[test]
+fn ck683_the_food_is_chosen_again_when_the_trip_gets_longer() {
+    // Two days of peas fit the pack and three do not. The first timing has two suppers, the later ones three.
+    let (rules, state) = walker(40, false, 80);
+    let nothing = vec![0; rules.goods.len()];
+    let mut asked = 0;
+    let mut hours = || {
+        asked += 1;
+        if asked <= 2 { 2 } else { 20 }
+    };
+    let (supplies, suppers) = look(&rules, &state, &[], &mut hours, |evaluation| {
+        let settled = evaluation
+            .settle(&ON_FOOT, &[], 1, &nothing, &nothing, 2)
+            .unwrap()
+            .unwrap();
+        (settled.supplies, evaluation.meal_suppers(&settled.timing))
+    });
+    let mut oats = nothing;
+    oats[good(&rules, "oats")] = suppers;
+    assert!(suppers > 2);
+    assert_eq!(supplies, oats);
+}

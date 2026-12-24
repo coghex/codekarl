@@ -308,6 +308,11 @@ fn when_the_pack_binds_the_return_load_is_shared_among_the_wanted_goods_in_the_r
     );
 }
 
+/// No bound on the sizes the sweep tries.
+fn any_room(_: &[u64], _: usize) -> u64 {
+    u64::MAX
+}
+
 #[test]
 fn a_fitting_load_is_not_skipped_when_whole_units_move_value_to_a_lighter_good() {
     // Two goods of equal weight in the split, prices 1,000 and 2,000, 14 and 13 to be had, masses 10 and 1, room for 21. Worth 2,000
@@ -316,14 +321,26 @@ fn a_fitting_load_is_not_skipped_when_whole_units_move_value_to_a_lighter_good()
     let price = |good: usize| [1000_u128, 2000][good];
     let mass = |units: &[u64]| 10 * units[0] + units[1];
     let fits = |units: &[u64]| mass(units) <= 21;
-    let fitted = fit_shares(&[(0, 1_000_000), (1, 1_000_000)], &[14, 13], price, &fits);
+    let fitted = fit_shares(
+        &[(0, 1_000_000), (1, 1_000_000)],
+        &[14, 13],
+        price,
+        &any_room,
+        &fits,
+    );
     assert_eq!(fitted, [2, 1]);
     // The second case of review 4: prices 1,000 and 3,000, 41 and 99 to be had, masses 3 and 1, room for 12. The budget of 6,000 splits to
     // (3, 1) at mass 10; a search that stepped over that interval returned (4, 0). The load that grows by the smaller share of its weight
     // keeps both goods, reaches that split and then uses the room that is left: (3, 3), to which nothing can be added.
     let price = |good: usize| [1000_u128, 3000][good];
     let fits = |units: &[u64]| 3 * units[0] + units[1] <= 12;
-    let fitted = fit_shares(&[(0, 1_000_000), (1, 1_000_000)], &[41, 99], price, &fits);
+    let fitted = fit_shares(
+        &[(0, 1_000_000), (1, 1_000_000)],
+        &[41, 99],
+        price,
+        &any_room,
+        &fits,
+    );
     assert_eq!(fitted, [3, 3]);
     assert!(!fits(&[4, 3]) && !fits(&[3, 4]), "nothing can be added");
     // Review 5: four identical packs, first-fit. Goods 0 to 2 at their limits of 3, 3 and 7, good 3 at its limit of 1 (three more aboard as
@@ -335,14 +352,17 @@ fn a_fitting_load_is_not_skipped_when_whole_units_move_value_to_a_lighter_good()
     };
     let weights = [(0, 1_u128), (1, 1), (2, 1), (3, 3)];
     assert_eq!(
-        fit_shares(&weights, &[3, 3, 7, 1], price, &packing),
+        fit_shares(&weights, &[3, 3, 7, 1], price, &any_room, &packing),
         [3, 3, 5, 1]
     );
     // A load that fits whole is taken whole, and the share of an unequal split is kept where it fits.
     let price = |good: usize| [1000_u128, 2000][good];
     let mass = |units: &[u64]| 10 * units[0] + units[1];
     let fits = |units: &[u64]| mass(units) <= 21;
-    assert_eq!(fit_shares(&[(0, 1), (1, 1)], &[1, 1], price, &fits), [1, 1]);
+    assert_eq!(
+        fit_shares(&[(0, 1), (1, 1)], &[1, 1], price, &any_room, &fits),
+        [1, 1]
+    );
 }
 
 #[test]
@@ -454,6 +474,7 @@ fn four_identical_foot_packs_with_the_real_packer_take_the_load_a_refused_unit_d
         &[(0, 1), (1, 1), (2, 1), (3, 3)],
         &[3, 3, 7, 1],
         price,
+        &any_room,
         &packing,
     );
     assert_eq!(fitted, [3, 3, 5, 1]);

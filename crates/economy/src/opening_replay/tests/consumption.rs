@@ -53,14 +53,14 @@ fn pop_type_mut<'a>(rules: &'a mut Rules, kind: &str) -> &'a mut crate::PopType 
 struct Case {
     place: PlaceState,
     history: Households,
-    make: Vec<Vec<u64>>,
+    make: MonthMake,
     ledger: PlaceLedger,
 }
 impl Case {
     fn new(rules: &Rules, place: PlaceState) -> Self {
         Self {
             history: Households::new(rules, &place),
-            make: vec![vec![0; rules.goods.len()]; place.buildings.len()],
+            make: MonthMake::new(rules, &place),
             ledger: PlaceLedger::new(rules, &place).unwrap(),
             place,
         }

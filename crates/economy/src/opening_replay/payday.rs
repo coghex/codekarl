@@ -1,7 +1,13 @@
 //! Monthly historical distribution of the retained make after operational protection.
+//!
+//! The workers are owed their share of all the month's make (CK-689) and are paid it from what the building still keeps.
 
 use super::{
-    Holding, PlaceLedger, Receipts, add, compute_protection, error, stock_rows, surplus::Lot,
+    Holding, PlaceLedger, Receipts, add, compute_protection, error,
+    food_pay::{FoodPay, Holdings},
+    make::MonthMake,
+    stock_rows,
+    surplus::Lot,
 };
 use crate::{
     BuildingState, BuildingType, DataError, Date, Good, PlaceState, Rules, building_job_pools,
@@ -10,13 +16,17 @@ use crate::{
 use ck_sim::exact_ratio::ExactRatio;
 
 pub(super) struct Payday {
+    /// What the workers are still owed, by building and good: fractions, and what the building could not pay.
     pub(super) carry: Vec<Vec<ExactRatio>>,
+    /// The food of the workers' pay, for the records each household starts with.
+    pub(super) food: FoodPay,
 }
 
 impl Payday {
     pub(super) fn new(rules: &Rules, place: &PlaceState) -> Self {
         Self {
             carry: vec![vec![ExactRatio::ZERO; rules.goods.len()]; place.buildings.len()],
+            food: FoodPay::default(),
         }
     }
 
@@ -25,18 +35,24 @@ impl Payday {
         rules: &Rules,
         place: &mut PlaceState,
         day: Date,
-        monthly_make: &mut [Vec<u64>],
+        monthly_make: &mut MonthMake,
         ledger: &mut PlaceLedger,
         receipts: &Receipts,
     ) -> Result<(), DataError> {
+        self.food.open_payday(place.pops.len());
         let stock = stock_rows(place)?;
         let protection = compute_protection(rules, place, &stock, day.year, None)?;
         let owners = (0..place.buildings.len())
             .map(|b| owner_shares_readonly(place, b).map(|(shares, _)| shares))
             .collect::<Result<Vec<_>, _>>()?;
-        for (b, make) in monthly_make.iter_mut().enumerate() {
+        for (b, (kept, made)) in monthly_make
+            .kept
+            .iter_mut()
+            .zip(&monthly_make.made)
+            .enumerate()
+        {
             let building = &place.buildings[b];
-            if building.abandoned || make.iter().all(|&units| units == 0) {
+            if building.abandoned || made.iter().all(|&units| units == 0) {
                 continue;
             }
             let def = rules
@@ -50,8 +66,8 @@ impl Payday {
             } else {
                 Holding::Building(b)
             };
-            for (g, retained) in make.iter_mut().enumerate() {
-                if *retained == 0 {
+            for (g, (retained, &made)) in kept.iter_mut().zip(made).enumerate() {
+                if made == 0 {
                     continue;
                 }
                 let building = &place.buildings[b];
@@ -63,8 +79,10 @@ impl Payday {
                     .checked_sub(*retained)
                     .ok_or_else(|| error("retained make exceeds stock"))?;
                 let protected = stock[&holding][g] - protection.free[&holding][g];
-                let distributable = retained.saturating_sub(protected.saturating_sub(old));
+                let withheld = protected.saturating_sub(old);
+                let distributable = retained.saturating_sub(withheld);
                 let worker_total = worker_share(
+                    made.saturating_sub(withheld),
                     distributable,
                     def.labour_share_pm,
                     &workers,
@@ -77,7 +95,14 @@ impl Payday {
                     payer: b,
                     good: g,
                 };
-                payment.split(place, retained, worker_total, &workers, ledger)?;
+                payment.split(
+                    place,
+                    retained,
+                    worker_total,
+                    &workers,
+                    ledger,
+                    Some(&mut self.food),
+                )?;
                 let owner_total = distributable - worker_total;
                 if matches!(
                     def.id.as_str(),
@@ -85,13 +110,11 @@ impl Payday {
                 ) && household_good(rules, &rules.goods[g])
                     && owners[b].iter().any(|&weight| weight > 0)
                 {
-                    payment.split(place, retained, owner_total, &owners[b], ledger)?;
+                    payment.split(place, retained, owner_total, &owners[b], ledger, None)?;
                 }
             }
         }
-        for make in monthly_make {
-            make.fill(0);
-        }
+        monthly_make.clear();
         Ok(())
     }
 }
@@ -130,7 +153,9 @@ fn worker_weights(
         .collect()
 }
 
+/// Add the share of what was `made` to what is owed, and pay as much of it as is `distributable`.
 fn worker_share(
+    made: u64,
     distributable: u64,
     labour_pm: u16,
     workers: &[u64],
@@ -139,8 +164,7 @@ fn worker_share(
     if labour_pm == 0 || workers.iter().all(|&weight| weight == 0) {
         return Ok(0);
     }
-    *carry +=
-        ExactRatio::from(distributable) * ExactRatio::from_signed(i128::from(labour_pm), 1000);
+    *carry += ExactRatio::from(made) * ExactRatio::from_signed(i128::from(labour_pm), 1000);
     let paid = u64::try_from(
         carry
             .floor()
@@ -177,9 +201,15 @@ impl Payment<'_> {
         total: u64,
         weights: &[u64],
         ledger: &mut PlaceLedger,
+        food: Option<&mut FoodPay>,
     ) -> Result<(), DataError> {
         if total == 0 {
             return Ok(());
+        }
+        let kcal = self.rules.goods[self.good].kcal;
+        let mut food = food.filter(|_| kcal > 0);
+        if let Some(food) = &mut food {
+            food.gave(&self.owners[self.payer], total, kcal)?;
         }
         let shares = largest_remainder(total, weights).map_err(error)?;
         for (pop, units) in shares
@@ -194,6 +224,7 @@ impl Payment<'_> {
                 self.good,
                 units,
             )?;
+            let before = food.is_some().then(|| Holdings::of(place, pop, self.good));
             lot.receive_pop(self.rules, &mut place.pops[pop])?;
             let dropped = lot.route(
                 self.rules,
@@ -204,6 +235,10 @@ impl Payment<'_> {
                 self.receipts,
             )?;
             add(&mut ledger.overflow_loss[self.good], dropped)?;
+            if let (Some(food), Some(before)) = (&mut food, before) {
+                let after = Holdings::of(place, pop, self.good);
+                food.landed(pop, self.owners, &before, &after, kcal)?;
+            }
         }
         Ok(())
     }
