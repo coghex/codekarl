@@ -3,7 +3,7 @@
 use super::{
     BuildingState, BuildingType, DataError, Date, Fraction, LandCounts, LevelRecord, Method,
     MoveLook, MovePlan, PlaceState, Rules, SignedFraction, Usage, cells_of, definition,
-    free_capacity, make_move, mean_fertility, missing_data, settle_lost_units,
+    free_capacity, make_move, missing_data, settle_lost_units,
 };
 use crate::workshop_earnings::WorkshopEarnings;
 
@@ -337,6 +337,7 @@ pub(crate) fn run_place_switches_with_estates(
     mut book: Option<&mut crate::contracts::ContractBook>,
     mut ore_holders: Option<&mut crate::ore_claims::OreHolders>,
 ) -> Result<(), DataError> {
+    let quality = crate::FarmlandQuality::of(land)?;
     for building_index in 0..place.buildings.len() {
         let mut land_snapshot = land.clone();
         if let (Some(reach), Some(holders)) = (&mut land_snapshot.ore_reach, ore_holders.as_deref())
@@ -365,7 +366,7 @@ pub(crate) fn run_place_switches_with_estates(
                 building_index,
                 date,
                 prices,
-                mean_fertility(land)?,
+                &quality,
                 ledger,
                 seed,
                 held,
@@ -440,7 +441,7 @@ pub(crate) fn run_place_switches_with_estates(
             date.year,
             date.month,
             prices,
-            mean_fertility(land)?,
+            &quality,
             ledger,
             seed,
         )?;

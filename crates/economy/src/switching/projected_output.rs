@@ -23,7 +23,7 @@ pub(super) fn output(
     ground: Option<&str>,
     paydays: u8,
     month: u8,
-    quality: u16,
+    quality: &crate::FarmlandQuality,
     full: bool,
     candidate: Option<&BuildingState>,
     ore_factor_pm: Option<u16>,
@@ -116,7 +116,7 @@ pub(super) fn output(
             method_suitability_pm(rules, def, method, good, ground)
         };
         let (q, reference) = if method.resource == "usable_land" && !fixed {
-            (quality, rules.fertility_reference_pm)
+            (quality.on(ground), rules.fertility_reference_pm)
         } else {
             (1, 1)
         };

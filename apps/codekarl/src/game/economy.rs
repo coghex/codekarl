@@ -1209,13 +1209,19 @@ mod tests {
                             .sum::<u64>()
                 })
                 .sum();
-            assert_eq!(
-                added,
-                household_heads(jobs),
-                "{id}: the smallest household with {jobs} workers"
+            // CK-704: the smallest household that leaves none of these places empty, so never fewer workers than places. A
+            // monastery beside the seat is left out of that count and may take some of the workers.
+            assert!(
+                added >= household_heads(jobs),
+                "{id}: {added} heads for {jobs} places"
             );
             heads_added += added;
             let vacancies = demesne_vacancies(&report, id, demesne_index);
+            let religious = place
+                .buildings
+                .iter()
+                .any(|building| ["monastery", "nunnery"].contains(&building.kind.as_str()));
+            assert!(religious || vacancies == 0, "{id}: {vacancies} empty");
             assert_eq!(
                 demesne.employment[labourer_index].workers + vacancies,
                 jobs,

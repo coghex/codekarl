@@ -120,10 +120,24 @@ fn milking_shares_monthly_work_by_output_value_and_keeps_the_herd() {
         day: 1,
         hour: 12,
     };
-    let with_milk =
-        switching::business_value_at(&rules, place, &place.buildings[0], 0, 1000, date).unwrap();
-    let without_milk =
-        switching::business_value_at(&rules, place, &no_culture, 0, 1000, date).unwrap();
+    let with_milk = switching::business_value_at(
+        &rules,
+        place,
+        &place.buildings[0],
+        0,
+        &FarmlandQuality::uniform(1000),
+        date,
+    )
+    .unwrap();
+    let without_milk = switching::business_value_at(
+        &rules,
+        place,
+        &no_culture,
+        0,
+        &FarmlandQuality::uniform(1000),
+        date,
+    )
+    .unwrap();
     assert!(with_milk > without_milk);
 }
 

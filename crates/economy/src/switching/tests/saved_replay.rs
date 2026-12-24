@@ -318,7 +318,7 @@ fn replay() -> Vec<(u16, u8, usize, u32, u32, u32)> {
                     }
                 }
             }
-            validate_level_records(&rules, &BTreeMap::new(), &state).unwrap();
+            validate_level_records(&rules, &state).unwrap();
             let saved = state.to_bytes().unwrap();
             let loaded = EconomyState::from_bytes(&saved).unwrap();
             assert_eq!(loaded.to_bytes().unwrap(), saved);

@@ -231,6 +231,7 @@ fn ck519_raw_levels_sum_before_the_single_tick_floor() {
             0,
             "oats",
             false,
+            None,
             &[800, 1000]
         ),
         Some(1000 * 12 * 1800)
@@ -244,6 +245,7 @@ fn ck519_raw_levels_sum_before_the_single_tick_floor() {
             0,
             "oats",
             false,
+            None,
             &[800, 1000]
         ),
         Some(1000 * 12 * 1000)
@@ -321,7 +323,7 @@ fn ck519_daily_raw_accrues_a_month_from_the_saved_attendance() {
             oats,
             31,
             false,
-            rules.fertility_reference_pm,
+            &crate::FarmlandQuality::uniform(rules.fertility_reference_pm),
             date,
             &today,
             &[1000],
@@ -391,7 +393,7 @@ fn ck519_raw_month_matches_after_midmonth_world_reload() {
             oats,
             31,
             false,
-            seasonal_rules.fertility_reference_pm,
+            &crate::FarmlandQuality::uniform(seasonal_rules.fertility_reference_pm),
             ck_sim::Date {
                 year: 768,
                 month,
@@ -425,7 +427,7 @@ fn ck519_raw_month_matches_after_midmonth_world_reload() {
                 oats,
                 31,
                 false,
-                rules.fertility_reference_pm,
+                &crate::FarmlandQuality::uniform(rules.fertility_reference_pm),
                 date,
                 &today,
                 &[1000],
@@ -488,7 +490,7 @@ fn ck519_one_of_thirteen_places_keeps_the_yield_denominator() {
             oats,
             1,
             false,
-            rules.fertility_reference_pm,
+            &crate::FarmlandQuality::uniform(rules.fertility_reference_pm),
             ck_sim::Date {
                 year: 768,
                 month: 3,
@@ -522,7 +524,7 @@ fn ck519_one_of_thirteen_places_keeps_the_yield_denominator() {
         oats,
         1,
         false,
-        rules.fertility_reference_pm,
+        &crate::FarmlandQuality::uniform(rules.fertility_reference_pm),
         ck_sim::Date {
             year: 768,
             month: 4,
@@ -593,7 +595,7 @@ fn ck519_daily_bog_output_preserves_ck524_carry_factor() {
                 good,
                 annual,
                 fixed,
-                rules.fertility_reference_pm,
+                &crate::FarmlandQuality::uniform(rules.fertility_reference_pm),
                 ck_sim::Date {
                     year: 768,
                     month: 7,
@@ -636,7 +638,7 @@ fn ck519_daily_bog_output_preserves_ck524_carry_factor() {
             good,
             annual,
             fixed,
-            rules.fertility_reference_pm,
+            &crate::FarmlandQuality::uniform(rules.fertility_reference_pm),
             ck_sim::Date {
                 year: 768,
                 month: 7,

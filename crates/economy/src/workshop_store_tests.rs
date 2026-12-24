@@ -83,7 +83,7 @@ impl Day {
             waters: &crate::PlaceWaters::default(),
             seed: 42,
             date,
-            quality_pm: rules.fertility_reference_pm,
+            quality_pm: &crate::FarmlandQuality::uniform(rules.fertility_reference_pm),
             prices: &prices,
             today: &today,
             crews: &crews,
@@ -476,7 +476,7 @@ fn a_pop_that_dies_out_leaves_the_record_at_once() {
         .unwrap();
         assert_eq!(state.places[0].pops[pop].workers, 0);
         let loaded = EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
-        validate_level_records(&rules, &BTreeMap::new(), &loaded).unwrap();
+        validate_level_records(&rules, &loaded).unwrap();
         loaded.places[0].buildings[0].paused_owners.clone()
     };
     // The other owner's three people still work there.

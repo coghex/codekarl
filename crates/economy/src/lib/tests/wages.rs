@@ -464,13 +464,27 @@ fn wage_offers_share_one_building_profit_across_levels() {
     record.method = 1;
     building.level_records.push(record);
     let quality = rules.fertility_reference_pm;
-    switching::commit_wage_offers(&rules, &mut state.places[0], None, 1, quality).unwrap();
+    switching::commit_wage_offers(
+        &rules,
+        &mut state.places[0],
+        None,
+        1,
+        &FarmlandQuality::uniform(quality),
+    )
+    .unwrap();
     assert_eq!(
         state.places[0].buildings[1].wage_offers["peasant_labour"],
         13_333
     );
     state.places[0].buildings[1].level_records[1].paused = true;
-    switching::commit_wage_offers(&rules, &mut state.places[0], None, 1, quality).unwrap();
+    switching::commit_wage_offers(
+        &rules,
+        &mut state.places[0],
+        None,
+        1,
+        &FarmlandQuality::uniform(quality),
+    )
+    .unwrap();
     assert_eq!(
         state.places[0].buildings[1].wage_offers["peasant_labour"],
         20_000
@@ -492,12 +506,26 @@ fn committed_offers_use_last_rival_and_cap_at_profit() {
     for pop in &mut place.pops {
         pop.employment.push(Employment::default());
     }
-    switching::commit_wage_offers(&rules, place, None, 1, rules.fertility_reference_pm).unwrap();
+    switching::commit_wage_offers(
+        &rules,
+        place,
+        None,
+        1,
+        &FarmlandQuality::uniform(rules.fertility_reference_pm),
+    )
+    .unwrap();
     assert_eq!(place.buildings[1].wage_offers["peasant_labour"], 8_000);
     place.buildings[2]
         .wage_offers
         .insert("peasant_labour".into(), 12_000);
-    switching::commit_wage_offers(&rules, place, None, 1, rules.fertility_reference_pm).unwrap();
+    switching::commit_wage_offers(
+        &rules,
+        place,
+        None,
+        1,
+        &FarmlandQuality::uniform(rules.fertility_reference_pm),
+    )
+    .unwrap();
     assert_eq!(place.buildings[1].wage_offers["peasant_labour"], 10_000);
 }
 
@@ -514,10 +542,24 @@ fn committed_offer_uses_household_minimum_as_a_floor() {
     place.pops[0].consumption.food_part_pm = 1000;
     place.pops[1].consumption.necessities_pm = 1000;
     place.pops[1].consumption.food_part_pm = 1000;
-    switching::commit_wage_offers(&rules, place, None, 1, rules.fertility_reference_pm).unwrap();
+    switching::commit_wage_offers(
+        &rules,
+        place,
+        None,
+        1,
+        &FarmlandQuality::uniform(rules.fertility_reference_pm),
+    )
+    .unwrap();
     assert_eq!(place.buildings[1].wage_offers["peasant_labour"], 4_000);
     rules.pop_types[0].min_wage_pm = 250;
-    switching::commit_wage_offers(&rules, place, None, 1, rules.fertility_reference_pm).unwrap();
+    switching::commit_wage_offers(
+        &rules,
+        place,
+        None,
+        1,
+        &FarmlandQuality::uniform(rules.fertility_reference_pm),
+    )
+    .unwrap();
     // The kcal reference basket makes this household's minimum 6,000.
     assert_eq!(place.buildings[1].wage_offers["peasant_labour"], 6_000);
 }
@@ -546,7 +588,7 @@ fn no_working_level_prices_the_best_available_method() {
         &mut state.places[0],
         Some(&LandCounts::default()),
         1,
-        rules.fertility_reference_pm,
+        &FarmlandQuality::uniform(rules.fertility_reference_pm),
     )
     .unwrap();
     assert_eq!(
@@ -565,7 +607,14 @@ fn zero_ground_building_commits_zero_for_every_job() {
     farm.method_levels.fill(0);
     farm.level_records.clear();
     farm.herds.fill(0);
-    switching::commit_wage_offers(&rules, place, Some(&LandCounts::default()), 1, 0).unwrap();
+    switching::commit_wage_offers(
+        &rules,
+        place,
+        Some(&LandCounts::default()),
+        1,
+        &FarmlandQuality::uniform(0),
+    )
+    .unwrap();
     assert_eq!(
         place.buildings[1].wage_offers,
         BTreeMap::from([("peasant_labour".into(), 0)])

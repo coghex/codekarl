@@ -2145,7 +2145,7 @@ fn building_capacity_ml(rules: &Rules, building: &BuildingState) -> u64 {
 fn projected_yield(
     rules: &Rules,
     building: &BuildingState,
-    mean_fertility_pm: u16,
+    quality: &ck_economy::FarmlandQuality,
     date: Date,
 ) -> u64 {
     let Some(definition) = rules
@@ -2176,25 +2176,24 @@ fn projected_yield(
             else {
                 continue;
             };
-            let suitability = building
-                .method_suitability
-                .get(index)
-                .and_then(|row| row.get(good_index))
-                .copied()
-                .unwrap_or(0);
-            let (fertility, fertility_reference) = if method.resource == "usable_land" {
+            // A farming level yields by its own ground, so its levels are summed one by one and floored once.
+            let (weighted, scale) = if method.resource == "usable_land" {
                 (
-                    u128::from(mean_fertility_pm),
+                    ck_economy::farmed_suitability(
+                        rules, definition, building, index, good_id, quality,
+                    ),
                     u128::from(rules.fertility_reference_pm),
                 )
             } else {
-                (
-                    u128::from(rules.fertility_reference_pm),
-                    u128::from(rules.fertility_reference_pm),
-                )
+                let suitability = building
+                    .method_suitability
+                    .get(index)
+                    .and_then(|row| row.get(good_index))
+                    .copied()
+                    .unwrap_or(0);
+                (u128::from(suitability), 1)
             };
-            let units = u128::from(*annual) * u128::from(suitability) * fertility
-                / (1000 * fertility_reference);
+            let units = u128::from(*annual) * weighted / (1000 * scale);
             total = total.saturating_add(units * u128::from(good.kcal));
         }
     }
@@ -2433,9 +2432,9 @@ fn place_view(
     named: Option<&[ck_economy::population::Population]>,
 ) -> PlaceView {
     let date = moment.date;
-    let mean_fertility_pm = land
-        .and_then(|land| ck_economy::mean_fertility(land).ok())
-        .unwrap_or(rules.fertility_reference_pm);
+    let quality = land
+        .and_then(|land| ck_economy::FarmlandQuality::of(land).ok())
+        .unwrap_or_else(|| ck_economy::FarmlandQuality::uniform(rules.fertility_reference_pm));
     let shelter = land
         .and_then(|land| ck_economy::natural_shelter(rules, land).ok())
         .unwrap_or_default();
@@ -2609,7 +2608,7 @@ fn place_view(
         last_month,
         overflow_lost: place.counters.last.losses,
         projected_yield: place.buildings.iter().fold(0_u64, |sum, building| {
-            sum.saturating_add(projected_yield(rules, building, mean_fertility_pm, date))
+            sum.saturating_add(projected_yield(rules, building, &quality, date))
         }),
         has_economy: !place.pops.is_empty() || !place.buildings.is_empty(),
         footprint_m2: ck_economy::building_footprint(rules, &place.buildings).unwrap_or_default(),
@@ -4344,6 +4343,40 @@ pub(crate) mod tests {
     }
 
     /// The fixture place's projected yield with `change` applied to its farm.
+    /// A mature field of the farm's first method.
+    fn field(number: u32, ground: &str, paused: bool) -> ck_economy::LevelRecord {
+        ck_economy::LevelRecord {
+            ore_claim: None,
+            ore_factor_pm: 1000,
+            number,
+            method: 0,
+            ground: Some(ground.to_owned()),
+            paydays: 13,
+            unpaid_work: BTreeMap::new(),
+            upkeep_year: BTreeMap::new(),
+            unpaid_month: BTreeMap::new(),
+            shear_month: ck_economy::upkeep::ShearMonth::default(),
+            last_switch: None,
+            byproduct_carries: BTreeMap::new(),
+            paydays_at_pause: None,
+            paused_month: None,
+            paused,
+        }
+    }
+
+    /// The farm's first method grows these amounts of each good a year, at this suitability on this ground.
+    fn grow(rules: &mut Rules, ground: &str, crops: &[(&str, u64, u16)]) {
+        let farm = rules.buildings.iter_mut().find(|item| item.id == "farm");
+        farm.expect("the farm rule exists").methods[0].annual_output = crops
+            .iter()
+            .map(|(good, annual, _)| ((*good).to_owned(), *annual))
+            .collect();
+        let table = rules.suitability.get_mut(ground).expect("a known ground");
+        for (good, _, suitability) in crops {
+            table.insert((*good).to_owned(), *suitability);
+        }
+    }
+
     fn yield_with(rules: &Rules, change: impl Fn(&mut BuildingState)) -> u64 {
         let mut place = fixture(rules);
         change(&mut place.buildings[0]);
@@ -4402,16 +4435,16 @@ pub(crate) mod tests {
     #[test]
     fn crop_yield_saturates_for_large_authored_amounts() {
         let mut rules = shipped_rules();
-        let farm = rules
-            .buildings
-            .iter_mut()
-            .find(|item| item.id == "farm")
-            .unwrap();
-        farm.methods[0].annual_output = BTreeMap::from([("oats".into(), u64::MAX / 1000)]);
+        grow(&mut rules, "pasture", &[("oats", u64::MAX / 1000, 1000)]);
         let mut place = fixture(&rules);
-        place.buildings[0].method_suitability[0][index_of(&rules, "oats")] = 1000;
+        place.buildings[0].level_records = vec![field(0, "pasture", false)];
         assert_eq!(
-            projected_yield(&rules, &place.buildings[0], 550, test_date()),
+            projected_yield(
+                &rules,
+                &place.buildings[0],
+                &ck_economy::FarmlandQuality::uniform(550),
+                test_date()
+            ),
             u64::MAX
         );
     }
@@ -4469,15 +4502,19 @@ pub(crate) mod tests {
 
     #[test]
     fn a_places_projected_yield_is_its_crops_and_fish_a_year_at_the_lands_suitability() {
-        let rules = shipped_rules();
+        let mut rules = shipped_rules();
+        grow(
+            &mut rules,
+            "pasture",
+            &[("oats", 900, 1000), ("barley", 150, 250)],
+        );
         let hunger = |good: &str| rules.goods[index_of(&rules, good)].kcal;
         // Herds produce no milk without a milking method.
         let dairy_only = 0;
         assert_eq!(yield_with(&rules, |_| {}), dairy_only);
-        // Two levels of oats at full suitability and one of barley at half.
+        // Two fields of oats at full suitability, with barley at a quarter.
         let crops = |farm: &mut BuildingState| {
-            farm.method_suitability[0][index_of(&rules, "oats")] = 2_000;
-            farm.method_suitability[0][index_of(&rules, "barley")] = 500;
+            farm.level_records = vec![field(0, "pasture", false), field(1, "pasture", false)];
         };
         let expected = 900 * 2_000 / 1_000 * hunger("oats") + 150 * 500 / 1_000 * hunger("barley");
         assert!(expected > 0);
@@ -4496,18 +4533,13 @@ pub(crate) mod tests {
         let mut rules = shipped_rules();
         rules.fertility_reference_pm = 550;
         let oats_hunger = rules.goods[index_of(&rules, "oats")].kcal;
-        let farm_rule = rules
-            .buildings
-            .iter_mut()
-            .find(|building| building.id == "farm")
-            .expect("the farm rule exists");
-        farm_rule.methods[0].annual_output = BTreeMap::from([("oats".to_owned(), 1_000)]);
+        grow(&mut rules, "pasture", &[("oats", 1_000, 1_000)]);
 
         let mut place = fixture(&rules);
         place.buildings[0].levels = 1;
         place.buildings[0].method_levels = vec![1, 0];
+        place.buildings[0].level_records = vec![field(0, "pasture", false)];
         place.buildings[0].herds = vec![0, 0, 0];
-        place.buildings[0].method_suitability[0][index_of(&rules, "oats")] = 1_000;
         assert_eq!(
             yield_with_fertility(&rules, place.clone(), Some(825)),
             1_500 * oats_hunger
@@ -4528,14 +4560,7 @@ pub(crate) mod tests {
         );
 
         // The annual × suitability × quality expression is floored once, rather than before quality is applied.
-        rules
-            .buildings
-            .iter_mut()
-            .find(|building| building.id == "farm")
-            .expect("the farm rule exists")
-            .methods[0]
-            .annual_output = BTreeMap::from([("oats".to_owned(), 1)]);
-        place.buildings[0].method_suitability[0][index_of(&rules, "oats")] = 999;
+        grow(&mut rules, "pasture", &[("oats", 1, 999)]);
         assert_eq!(
             yield_with_fertility(&rules, place.clone(), Some(825)),
             oats_hunger,
@@ -4543,14 +4568,7 @@ pub(crate) mod tests {
         );
 
         // Sea output keeps its suitability-only rule; cow_milk stays tied to the herd at either quality.
-        rules
-            .buildings
-            .iter_mut()
-            .find(|building| building.id == "farm")
-            .expect("the farm rule exists")
-            .methods[0]
-            .annual_output = BTreeMap::from([("oats".to_owned(), 1_000)]);
-        place.buildings[0].method_suitability[0][index_of(&rules, "oats")] = 1_000;
+        grow(&mut rules, "pasture", &[("oats", 1_000, 1_000)]);
         let farm_rule = rules
             .buildings
             .iter_mut()
@@ -4573,20 +4591,51 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn each_field_yields_by_its_own_ground_and_a_paused_one_nothing() {
+        let mut rules = shipped_rules();
+        rules.fertility_reference_pm = 550;
+        let mut place = fixture(&rules);
+        place.buildings[0].level_records = vec![
+            field(0, "pasture", false),
+            field(1, "bog", false),
+            field(2, "pasture", true),
+        ];
+        let land = LandCounts {
+            land_cells: BTreeMap::from([("pasture".to_owned(), 10), ("bog".to_owned(), 20)]),
+            fertility_pm: BTreeMap::from([
+                ("pasture".to_owned(), 6_000),
+                ("bog".to_owned(), 6_000),
+            ]),
+            fertile_cells: 30,
+            fertile_cells_by_terrain: BTreeMap::from([
+                ("pasture".to_owned(), 10),
+                ("bog".to_owned(), 20),
+            ]),
+            ..Default::default()
+        };
+        let quality = ck_economy::FarmlandQuality::of(&land).unwrap();
+        // The amount × (0.7 × 600 + 0.5 × 300) / 550, floored once: five units make 3.8 + 1.3 = 5.1.
+        for (annual, units) in [(5_500, 5_700), (5, 5)] {
+            grow(&mut rules, "pasture", &[("oats", annual, 700)]);
+            grow(&mut rules, "bog", &[("oats", annual, 500)]);
+            let kcal = rules.goods[index_of(&rules, "oats")].kcal;
+            assert_eq!(
+                projected_yield(&rules, &place.buildings[0], &quality, test_date()),
+                units * kcal
+            );
+        }
+    }
+
+    #[test]
     fn fertility_changes_the_relative_yield_map_colours() {
         let mut rules = shipped_rules();
-        let farm_rule = rules
-            .buildings
-            .iter_mut()
-            .find(|building| building.id == "farm")
-            .expect("the farm rule exists");
-        farm_rule.methods[0].annual_output = BTreeMap::from([("oats".to_owned(), 1_000)]);
+        grow(&mut rules, "pasture", &[("oats", 1_000, 1_000)]);
         let mut rich = fixture(&rules);
         rich.id = "rich".to_owned();
         rich.buildings[0].levels = 1;
         rich.buildings[0].method_levels = vec![1, 0];
         rich.buildings[0].herds = vec![0, 0, 0];
-        rich.buildings[0].method_suitability[0][index_of(&rules, "oats")] = 1_000;
+        rich.buildings[0].level_records = vec![field(0, "pasture", false)];
         let mut poor = rich.clone();
         poor.id = "poor".to_owned();
         let land = BTreeMap::from([

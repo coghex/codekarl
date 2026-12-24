@@ -167,13 +167,25 @@ fn a_loss_pauses_the_workshop_and_keeps_its_owners_while_no_hardwood_does_not_pa
     let hardwood = good_at(&rules, "hardwood");
     // No hardwood: the level is not paused.
     let (mut state, workshop) = workshop_place(&rules, 0);
-    switching::monthly_pause(&rules, &mut state.places[0], 5, 1000).unwrap();
+    switching::monthly_pause(
+        &rules,
+        &mut state.places[0],
+        5,
+        &FarmlandQuality::uniform(1000),
+    )
+    .unwrap();
     assert!(!state.places[0].buildings[workshop].level_records[0].paused);
     assert!(state.places[0].buildings[workshop].paused_owners.is_empty());
     // Hardwood at a price above the output's value: paused, and the shares kept.
     let (mut state, workshop) = workshop_place(&rules, 750);
     state.places[0].prices_milli[hardwood] = 100_000;
-    switching::monthly_pause(&rules, &mut state.places[0], 5, 1000).unwrap();
+    switching::monthly_pause(
+        &rules,
+        &mut state.places[0],
+        5,
+        &FarmlandQuality::uniform(1000),
+    )
+    .unwrap();
     let building = &state.places[0].buildings[workshop];
     assert!(
         building.level_records[0].paused,
@@ -197,11 +209,11 @@ fn a_loss_pauses_the_workshop_and_keeps_its_owners_while_no_hardwood_does_not_pa
         loaded.places[0].buildings[workshop].paused_owners,
         BTreeMap::from([(0, 750), (2, 250)])
     );
-    validate_level_records(&rules, &BTreeMap::new(), &loaded).unwrap();
+    validate_level_records(&rules, &loaded).unwrap();
     // The price falls and the level resumes, with its owners kept until a new hire.
     let place = &mut state.places[0];
     place.prices_milli[hardwood] = 10_000;
-    switching::monthly_pause(&rules, place, 5, 1000).unwrap();
+    switching::monthly_pause(&rules, place, 5, &FarmlandQuality::uniform(1000)).unwrap();
     let building = &state.places[0].buildings[workshop];
     assert!(
         !building.level_records[0].paused,
@@ -248,7 +260,7 @@ fn an_unstaffed_workshops_opening_owner_survives_a_reload_and_the_first_hire_cle
     let mut loaded = EconomyState::decode(&mut Reader::new(&bytes)).unwrap();
     rehydrate_market_prices(&rules, &mut loaded).unwrap();
     assert_eq!(loaded.places[0].buildings[workshop].opening_owner, Some(0));
-    validate_level_records(&rules, &BTreeMap::new(), &loaded).unwrap();
+    validate_level_records(&rules, &loaded).unwrap();
     // The first hires: three of the peasant pop and one of the labourer pop.
     let place = &mut state.places[0];
     assign_job(place, workshop, 0, "wrights", 3).unwrap();
@@ -328,7 +340,13 @@ fn a_stocked_workshop_paused_before_its_first_hire_keeps_its_opening_owner_and_r
     state.places[0].prices_milli[hardwood] = 100_000;
     let place = &mut state.places[0];
     assign_opening_owners(&place.pops, &mut place.buildings);
-    switching::monthly_pause(&rules, &mut state.places[0], 5, 1000).unwrap();
+    switching::monthly_pause(
+        &rules,
+        &mut state.places[0],
+        5,
+        &FarmlandQuality::uniform(1000),
+    )
+    .unwrap();
     let place = &mut state.places[0];
     let building = &place.buildings[workshop];
     assert!(
@@ -352,11 +370,11 @@ fn a_stocked_workshop_paused_before_its_first_hire_keeps_its_opening_owner_and_r
             .paused_owners
             .is_empty()
     );
-    validate_level_records(&rules, &BTreeMap::new(), &loaded).unwrap();
+    validate_level_records(&rules, &loaded).unwrap();
     // The price falls and the level resumes, still owned by the opening owner, and a reload of that loads too.
     let place = &mut state.places[0];
     place.prices_milli[hardwood] = 10_000;
-    switching::monthly_pause(&rules, place, 5, 1000).unwrap();
+    switching::monthly_pause(&rules, place, 5, &FarmlandQuality::uniform(1000)).unwrap();
     let building = &state.places[0].buildings[workshop];
     assert!(!building.level_records[0].paused, "it resumes when it pays");
     assert_eq!(building.opening_owner, Some(0));
@@ -365,7 +383,7 @@ fn a_stocked_workshop_paused_before_its_first_hire_keeps_its_opening_owner_and_r
     state.encode(&mut bytes).unwrap();
     let mut loaded = EconomyState::decode(&mut Reader::new(&bytes)).unwrap();
     rehydrate_market_prices(&rules, &mut loaded).unwrap();
-    validate_level_records(&rules, &BTreeMap::new(), &loaded).unwrap();
+    validate_level_records(&rules, &loaded).unwrap();
     // The first hire clears it for good: the wrights' pops own the shop.
     let place = &mut state.places[0];
     assign_job(place, workshop, 0, "wrights", 3).unwrap();

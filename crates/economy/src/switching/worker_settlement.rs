@@ -76,7 +76,7 @@ pub(crate) fn settle_sex_jobs(
     when: ck_sim::GameTime,
     seed: u64,
     month: u8,
-    quality: u16,
+    quality: &crate::FarmlandQuality,
     forecast: Option<&[ExactRatio]>,
     waters: &crate::PlaceWaters,
 ) -> Result<(), DataError> {
@@ -238,7 +238,7 @@ pub(super) fn offer_released(
     definition: &BuildingType,
     month: u8,
     month_days: u64,
-    quality: u16,
+    quality: &crate::FarmlandQuality,
     released: Vec<(usize, crate::population::Sex)>,
     owners: &[bool],
     forecast: Option<&[ExactRatio]>,
@@ -310,7 +310,7 @@ pub(crate) fn offer_flagged_returns(
     pop_index: usize,
     rows: &[crate::away::AwayRow],
     month: u8,
-    quality: u16,
+    quality: &crate::FarmlandQuality,
     now: u64,
 ) -> Result<(), DataError> {
     let failure = || {
@@ -500,7 +500,7 @@ pub(crate) fn place_internal(
     def: &BuildingType,
     building_index: usize,
     month: u8,
-    quality: u16,
+    quality: &crate::FarmlandQuality,
     held: &[BTreeMap<String, crate::SexCounts>],
 ) -> Result<(), DataError> {
     let days = ck_sim::days_in_month(1, month)
@@ -533,7 +533,7 @@ pub(crate) fn place_internal_for_days(
     building_index: usize,
     month: u8,
     month_days: u64,
-    quality: u16,
+    quality: &crate::FarmlandQuality,
     held: &[BTreeMap<String, crate::SexCounts>],
     waters: &crate::PlaceWaters,
 ) -> Result<(), DataError> {

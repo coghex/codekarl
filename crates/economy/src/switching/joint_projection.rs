@@ -24,7 +24,7 @@ pub(super) struct JointProjection {
 
 pub(super) struct LookUpkeep<'a> {
     pub(super) place: &'a PlaceState,
-    pub(super) quality: u16,
+    pub(super) quality: &'a crate::FarmlandQuality,
     pub(super) reserved: &'a [u64],
 }
 
@@ -125,7 +125,7 @@ pub(crate) fn look_month_output(
     staffed: &[ExactRatio],
     manager: u64,
     month: u8,
-    quality: u16,
+    quality: &crate::FarmlandQuality,
     count: u8,
 ) -> Result<Vec<Fraction>, DataError> {
     let mut values = vec![Fraction::integer(0); rules.goods.len()];
@@ -182,7 +182,10 @@ pub(crate) fn look_month_output(
             method_suitability_pm(rules, def, method, good, record.ground.as_deref())
         };
         let (q, reference) = if method.resource == "usable_land" && !fixed {
-            (quality, rules.fertility_reference_pm)
+            (
+                quality.on(record.ground.as_deref()),
+                rules.fertility_reference_pm,
+            )
         } else {
             (1, 1)
         };

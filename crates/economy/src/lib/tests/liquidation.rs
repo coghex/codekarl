@@ -54,7 +54,7 @@ fn insolvent_building_awards_stock_and_releases_workers() {
         &rules,
         &mut held_place,
         1,
-        rules.fertility_reference_pm,
+        &FarmlandQuality::uniform(rules.fertility_reference_pm),
         &mut held_ledger,
         Date {
             year: 1,
@@ -80,7 +80,14 @@ fn insolvent_building_awards_stock_and_releases_workers() {
     );
     let mut ledger =
         PlaceProductionLedger::new(&place.id, rules.goods.len(), rules.herd_species.len());
-    liquidate_insolvent(&rules, place, 1, rules.fertility_reference_pm, &mut ledger).unwrap();
+    liquidate_insolvent(
+        &rules,
+        place,
+        1,
+        &FarmlandQuality::uniform(rules.fertility_reference_pm),
+        &mut ledger,
+    )
+    .unwrap();
     assert!(place.buildings[1].abandoned);
     assert!(place.buildings[1].heir.is_none());
     assert_eq!(place.buildings[1].stock[0], 0);
@@ -128,7 +135,7 @@ fn business_value_counts_herd_heads_at_base_prices_without_automatic_products() 
         place,
         &place.buildings[1],
         1,
-        rules.fertility_reference_pm,
+        &FarmlandQuality::uniform(rules.fertility_reference_pm),
     )
     .unwrap();
     let mut without_herd = place.buildings[1].clone();
@@ -138,7 +145,7 @@ fn business_value_counts_herd_heads_at_base_prices_without_automatic_products() 
         place,
         &without_herd,
         1,
-        rules.fertility_reference_pm,
+        &FarmlandQuality::uniform(rules.fertility_reference_pm),
     )
     .unwrap();
     assert_eq!(value - empty_value, 12 * 2_400_000);
@@ -205,7 +212,14 @@ fn liquidation_places_a_head_in_a_creditors_herd_and_butchers_the_other() {
         .unwrap();
     let mut ledger =
         PlaceProductionLedger::new(&place.id, rules.goods.len(), rules.herd_species.len());
-    liquidate_insolvent(&rules, place, 1, rules.fertility_reference_pm, &mut ledger).unwrap();
+    liquidate_insolvent(
+        &rules,
+        place,
+        1,
+        &FarmlandQuality::uniform(rules.fertility_reference_pm),
+        &mut ledger,
+    )
+    .unwrap();
     assert_eq!(place.buildings[2].herds[0], 1);
     assert_eq!(ledger.herd_slaughter[0], 1);
     assert_eq!(
@@ -243,7 +257,14 @@ fn liquidation_overflow_cannot_return_to_debtor_or_former_owner() {
     building.wage_arrears.insert(0, 10_000);
     let mut ledger =
         PlaceProductionLedger::new(&place.id, rules.goods.len(), rules.herd_species.len());
-    liquidate_insolvent(&rules, place, 0, rules.fertility_reference_pm, &mut ledger).unwrap();
+    liquidate_insolvent(
+        &rules,
+        place,
+        0,
+        &FarmlandQuality::uniform(rules.fertility_reference_pm),
+        &mut ledger,
+    )
+    .unwrap();
     assert_eq!(place.buildings[0].stock[0], 0);
     assert_eq!(place.pops[1].stock, old_owner_stock);
     assert_eq!(ledger.lost[0], 5);
@@ -276,7 +297,14 @@ fn butchered_liquidation_overflow_cannot_reach_former_owner() {
     debtor.wage_arrears.insert(0, u64::MAX);
     let mut ledger =
         PlaceProductionLedger::new(&place.id, rules.goods.len(), rules.herd_species.len());
-    liquidate_insolvent(&rules, place, 0, rules.fertility_reference_pm, &mut ledger).unwrap();
+    liquidate_insolvent(
+        &rules,
+        place,
+        0,
+        &FarmlandQuality::uniform(rules.fertility_reference_pm),
+        &mut ledger,
+    )
+    .unwrap();
     assert_eq!(ledger.herd_slaughter[0], 1);
     assert_eq!(place.pops[1].stock, owner_stock);
     assert!(ledger.lost[beef] > 0);
@@ -314,13 +342,20 @@ fn liquidate_and_read_held_places(rules: &Rules, state: &mut EconomyState, debto
             rules,
             place,
             building,
-            rules.fertility_reference_pm,
+            &FarmlandQuality::uniform(rules.fertility_reference_pm),
             &mut ledger,
         )
         .unwrap();
         assert_eq!(place.buildings[building].abandoned, building == debtor);
     }
-    switching::commit_wage_offers(rules, place, None, 3, rules.fertility_reference_pm).unwrap();
+    switching::commit_wage_offers(
+        rules,
+        place,
+        None,
+        3,
+        &FarmlandQuality::uniform(rules.fertility_reference_pm),
+    )
+    .unwrap();
     // The dead farm offers a peasant enough, so a worker who came back with a claim on it would be hired there again.
     let pop = &place.pops[PEASANT];
     let minimum = wages::pop_minimum_wage(rules, &place.prices_milli, pop, &pop.kind).unwrap();
@@ -333,7 +368,7 @@ fn liquidate_and_read_held_places(rules: &Rules, state: &mut EconomyState, debto
     // The trip's destination has no wage offers in this fixture, so the building checks load the home place alone.
     let home = fixtures::world(vec![state.places[0].clone()]);
     validate_wage_state(rules, &home).unwrap();
-    validate_level_records(rules, &BTreeMap::new(), &home).unwrap();
+    validate_level_records(rules, &home).unwrap();
 }
 
 /// The peasants' adults are all at home, and nobody works in the liquidated building.

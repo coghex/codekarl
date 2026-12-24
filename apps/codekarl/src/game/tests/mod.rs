@@ -30,6 +30,7 @@ mod character_view;
 pub(crate) mod core_behaviour;
 mod gameplay_runtime;
 mod life_cycle;
+mod monastery_places;
 mod opening_stocks;
 mod ore_claims;
 mod owner;

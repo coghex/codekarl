@@ -70,8 +70,7 @@ pub fn derive_level_sums(
 
 /// Check every producing building's level records and production carries in a loaded economy before it is installed.
 ///
-/// `quality_by_place` is the mean fertility of each place, as the monthly step reads it (a farming method's carry
-/// denominator depends on it).
+/// A production carry is counted in fixed ticks, so its limit does not depend on the quality of the ground.
 ///
 /// # Errors
 /// Returns a message naming the place, the building and the level (or the method and good of a carry) at fault, when:
@@ -83,11 +82,7 @@ pub fn derive_level_sums(
     clippy::too_many_lines,
     reason = "Save validation checks every related level and carry invariant together."
 )]
-pub fn validate_level_records(
-    rules: &Rules,
-    quality_by_place: &BTreeMap<String, u16>,
-    state: &EconomyState,
-) -> Result<(), String> {
+pub fn validate_level_records(rules: &Rules, state: &EconomyState) -> Result<(), String> {
     for place in &state.places {
         if !place.dug_ground.is_empty() && place.dug_ground.len() != rules.dug_goods.len() {
             return Err(format!(
@@ -95,10 +90,6 @@ pub fn validate_level_records(
                 place.id
             ));
         }
-        let quality_pm = quality_by_place
-            .get(&place.id)
-            .copied()
-            .unwrap_or(rules.fertility_reference_pm);
         for (building_index, building) in place.buildings.iter().enumerate() {
             let Some(definition) = rules.buildings.iter().find(|item| item.id == building.kind)
             else {
@@ -211,7 +202,7 @@ pub fn validate_level_records(
                 continue;
             }
             check_level_records(rules, definition, building, &name)?;
-            check_production_carries(rules, definition, building, quality_pm, &name)?;
+            check_production_carries(rules, definition, building, &name)?;
         }
     }
     Ok(())

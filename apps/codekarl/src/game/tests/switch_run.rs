@@ -93,7 +93,7 @@ struct Shipped {
     rules: Rules,
     state: EconomyState,
     land_by_place: BTreeMap<String, LandCounts>,
-    quality: BTreeMap<String, u16>,
+    quality: BTreeMap<String, ck_economy::FarmlandQuality>,
     shelter: BTreeMap<String, u64>,
     nearby: BTreeMap<String, Vec<ck_economy::NearbyPlace>>,
     scenario: ck_map::Scenario,
@@ -110,7 +110,7 @@ fn shipped_setup() -> Shipped {
     let mut shelter = BTreeMap::new();
     for (index, land) in lands.into_iter().enumerate() {
         let id = scenario.locations[index].id.clone();
-        quality.insert(id.clone(), ck_economy::mean_fertility(&land).unwrap());
+        quality.insert(id.clone(), ck_economy::FarmlandQuality::of(&land).unwrap());
         shelter.insert(
             id.clone(),
             ck_economy::natural_shelter(&rules, &land).unwrap(),

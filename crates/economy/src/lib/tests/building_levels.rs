@@ -28,7 +28,7 @@ fn resource_free_levels_have_no_ground_or_herd_room_or_breeding_floor() {
     farm.herds.fill(0);
     farm.herds[0] = 8;
     assert_eq!(herd_maximums(&rules, farm).unwrap()[0], Some(0));
-    validate_level_records(&rules, &BTreeMap::new(), &state).unwrap();
+    validate_level_records(&rules, &state).unwrap();
     let mut bytes = Vec::new();
     state.encode(&mut bytes).unwrap();
     let mut reader = Reader::new(&bytes);
@@ -41,7 +41,7 @@ fn resource_free_levels_have_no_ground_or_herd_room_or_breeding_floor() {
     let mut bad = restored.clone();
     bad.places[0].buildings[0].level_records[1].ground = Some("pasture".into());
     assert!(
-        validate_level_records(&rules, &BTreeMap::new(), &bad)
+        validate_level_records(&rules, &bad)
             .unwrap_err()
             .contains("does not fit")
     );
@@ -105,9 +105,9 @@ fn capacity_units_round_trip_and_refuse_overuse() {
     reader.finish().unwrap();
     assert_eq!(loaded.to_bytes().unwrap(), bytes);
     assert_eq!(loaded.places[0].buildings[0].units, 7);
-    validate_level_records(&rules, &BTreeMap::new(), &loaded).unwrap();
+    validate_level_records(&rules, &loaded).unwrap();
     state.places[0].buildings[0].units = 4;
-    let error = validate_level_records(&rules, &BTreeMap::new(), &state).unwrap_err();
+    let error = validate_level_records(&rules, &state).unwrap_err();
     assert!(
         error.contains("building farm") && error.contains("exceeds 4 units"),
         "{error}"
@@ -119,7 +119,7 @@ fn saved_unpaid_accounts_must_match_the_levels_method_and_herd() {
     let rules = level_rules();
     let mut state = shipped_production_fixture(&rules);
     farm_with(&rules, &mut state, vec![level(0, 0, Some("pasture"), 13)]);
-    validate_level_records(&rules, &BTreeMap::new(), &state).unwrap();
+    validate_level_records(&rules, &state).unwrap();
     let good = state.places[0].buildings[0].level_records[0]
         .unpaid_work
         .keys()
@@ -129,7 +129,7 @@ fn saved_unpaid_accounts_must_match_the_levels_method_and_herd() {
     state.places[0].buildings[0].level_records[0]
         .unpaid_work
         .remove(&good);
-    let error = validate_level_records(&rules, &BTreeMap::new(), &state).unwrap_err();
+    let error = validate_level_records(&rules, &state).unwrap_err();
     assert!(
         error.contains(&format!("building farm level 0 good {good}: missing")),
         "{error}"
@@ -140,7 +140,7 @@ fn saved_unpaid_accounts_must_match_the_levels_method_and_herd() {
     state.places[0].buildings[0].level_records[0]
         .unpaid_work
         .insert("not_a_product".into(), bigint::Big::default());
-    let error = validate_level_records(&rules, &BTreeMap::new(), &state).unwrap_err();
+    let error = validate_level_records(&rules, &state).unwrap_err();
     assert!(
         error.contains("building farm level 0 good not_a_product: unexpected"),
         "{error}"
@@ -160,12 +160,12 @@ fn each_fault_of_a_saved_level_record_is_refused_naming_the_building_and_the_lev
         level(5, 1, None, 13),
     ];
     farm_with(&rules, &mut state, records);
-    validate_level_records(&rules, &BTreeMap::new(), &state)
+    validate_level_records(&rules, &state)
         .expect("land levels on forest and bog ground are good records");
     let refused = |change: &dyn Fn(&mut BuildingState), needle: &str| {
         let mut bad = state.clone();
         change(&mut bad.places[0].buildings[0]);
-        let error = validate_level_records(&rules, &BTreeMap::new(), &bad).unwrap_err();
+        let error = validate_level_records(&rules, &bad).unwrap_err();
         assert!(error.contains("place fixture building farm"), "{error}");
         assert!(error.contains(needle), "{error}");
     };

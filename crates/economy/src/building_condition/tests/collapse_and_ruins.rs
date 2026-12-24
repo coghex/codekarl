@@ -229,7 +229,7 @@ fn ck518_removed_storehouse_writes_off_unpaid_fees() {
         &mut book,
         date,
         &prices,
-        rules.fertility_reference_pm,
+        &crate::FarmlandQuality::uniform(rules.fertility_reference_pm),
         1,
     )
     .unwrap();
@@ -356,7 +356,7 @@ fn ck499_expired_ruin_waits_for_away_hands_then_reindexes_and_records_pantry() {
         &mut book,
         date,
         &prices,
-        rules.fertility_reference_pm,
+        &crate::FarmlandQuality::uniform(rules.fertility_reference_pm),
         1,
     )
     .unwrap();
@@ -369,7 +369,7 @@ fn ck499_expired_ruin_waits_for_away_hands_then_reindexes_and_records_pantry() {
         &mut book,
         date,
         &prices,
-        rules.fertility_reference_pm,
+        &crate::FarmlandQuality::uniform(rules.fertility_reference_pm),
         1,
     )
     .unwrap();

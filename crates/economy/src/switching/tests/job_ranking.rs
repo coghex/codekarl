@@ -34,7 +34,7 @@ fn placement_passes_over_a_worker_whose_minimum_exceeds_the_offer() {
         &def,
         0,
         1,
-        1000,
+        &crate::FarmlandQuality::uniform(1000),
         &[],
     )
     .unwrap();
@@ -61,7 +61,7 @@ fn manager_rank_precedes_a_more_profitable_job() {
             &place.buildings[0].level_records[method],
             &[1000, 0, 0],
             1,
-            1000,
+            &crate::FarmlandQuality::uniform(1000),
             &place.waters,
         )
         .unwrap()
@@ -75,7 +75,7 @@ fn manager_rank_precedes_a_more_profitable_job() {
         &def,
         0,
         1,
-        1000,
+        &crate::FarmlandQuality::uniform(1000),
         &[],
     )
     .unwrap();
@@ -107,7 +107,7 @@ fn released_workers_fill_higher_ranked_jobs_before_lower_ones() {
         &def,
         0,
         1,
-        1000,
+        &crate::FarmlandQuality::uniform(1000),
     )
     .unwrap();
     assert_eq!(place.buildings[0].employment[0].jobs.get("high"), Some(&1));
@@ -171,7 +171,7 @@ fn released_worker_skips_unaffordable_high_rank_for_the_next_job() {
         &def,
         0,
         1,
-        1000,
+        &crate::FarmlandQuality::uniform(1000),
     )
     .unwrap();
     assert_eq!(
@@ -217,7 +217,7 @@ fn released_farm_owner_can_take_a_new_job_without_abandonment() {
         &def,
         0,
         1,
-        1000,
+        &crate::FarmlandQuality::uniform(1000),
     )
     .unwrap();
     assert_eq!(
@@ -290,7 +290,7 @@ fn placement_freezes_mixed_owner_ranking_without_a_move_back() {
                 record,
                 &[0, 1000, 0],
                 1,
-                1000,
+                &crate::FarmlandQuality::uniform(1000),
                 &place.waters,
             )
             .unwrap()
@@ -305,7 +305,7 @@ fn placement_freezes_mixed_owner_ranking_without_a_move_back() {
         &def,
         0,
         1,
-        1000,
+        &crate::FarmlandQuality::uniform(1000),
         &[],
     )
     .unwrap();
@@ -394,7 +394,7 @@ fn placement_skips_a_blocked_manager_and_promotes_to_fillable_job() {
         &def,
         0,
         1,
-        1000,
+        &crate::FarmlandQuality::uniform(1000),
         &[],
     )
     .unwrap();

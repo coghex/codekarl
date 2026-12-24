@@ -465,7 +465,7 @@ fn prepare_inner(
                 })?;
         }
         if let Some(rules) = economy_rules.as_deref() {
-            ck_economy::validate_level_records(rules, &quality_by_place, &save.state.economy)
+            ck_economy::validate_level_records(rules, &save.state.economy)
                 .map_err(|error| format!("save {}: {error}", path.display()))?;
             ck_economy::validate_water_access(rules, &land_for_switching, &save.state.economy)
                 .map_err(|error| format!("save {}: {error}", path.display()))?;
@@ -528,7 +528,15 @@ fn prepare_inner(
             } else {
                 (ck_economy::EconomyState::default(), Vec::new())
             };
-        for line in load_report {
+        // The reports that depend on the hands are logged once the opening has its final ones (CK-707).
+        let hands = match economy_rules.as_deref() {
+            Some(rules) if inputs.is_some() => {
+                ck_economy::opening_staffing_report(rules, &economy_state)
+                    .map_err(|error| error.to_string())?
+            }
+            _ => Vec::new(),
+        };
+        for line in load_report.iter().filter(|line| !hands.contains(line)) {
             log(Level::Info, format!("economy start: {line}"));
         }
         let cache_dir = if snapshot.is_some()
@@ -578,7 +586,7 @@ fn prepare_inner(
                 let storage = super::character_storage::Storage::empty(storage_parent)
                     .map_err(|e| e.to_string())?;
                 let mut economy_state = economy_state;
-                let characters = new_game_characters(
+                let (characters, named) = new_game_characters(
                     directory,
                     &scenario,
                     economy_rules.as_deref(),
@@ -596,6 +604,10 @@ fn prepare_inner(
                         data,
                         starts,
                         start,
+                        &ck_economy::OpeningPeople {
+                            seed: scenario.start_seed,
+                            named: &named,
+                        },
                         &mut economy_state,
                     )
                     .map_err(|error| error.to_string())?;
@@ -643,6 +655,9 @@ fn prepare_inner(
                 (state, storage, opening_handoff)
             }
         };
+        for line in opening_handoff.iter().flat_map(|handoff| &handoff.staffing) {
+            log(Level::Info, format!("economy start: {line}"));
+        }
         // The cached people part is the character opening; disease and cold use the current rules and seeded weather.
         // Initialize them after loading or building people, before hashing or generating the prepared trade opening.
         let degree_hours = if let Some(rules) = economy_rules.as_deref() {
@@ -1362,16 +1377,11 @@ impl ViewWiring {
         let rules = self.rules.clone();
         let weather = self.weather.clone();
         let lands = self.land_by_place.clone();
-        let quality = self
-            .land_by_place
-            .iter()
-            .filter_map(|(id, land)| Some((id.clone(), ck_economy::mean_fertility(land).ok()?)))
-            .collect::<BTreeMap<_, _>>();
         move |state, date| {
             validate_weather_list(weather.as_deref(), &state.lows)?;
             match rules.as_deref() {
                 Some(rules) => {
-                    ck_economy::validate_level_records(rules, &quality, &state.economy)?;
+                    ck_economy::validate_level_records(rules, &state.economy)?;
                     ck_economy::validate_water_access(rules, &lands, &state.economy)?;
                     ck_economy::ore_claims::validate_saved_claims(rules, &lands, &state.economy)?;
                     ck_economy::validate_switch_years(&state.economy, date.year, date.month)
@@ -1678,7 +1688,7 @@ pub(crate) struct Connected {
 struct SchedulerInputs {
     runtime: Option<Arc<Gameplay>>,
     rules: Option<Arc<Rules>>,
-    quality_by_place: BTreeMap<String, u16>,
+    quality_by_place: BTreeMap<String, ck_economy::FarmlandQuality>,
     land_by_place: BTreeMap<String, ck_economy::LandCounts>,
     shelter_by_place: BTreeMap<String, u64>,
     nearby_by_place: BTreeMap<String, Vec<ck_economy::NearbyPlace>>,
@@ -1700,7 +1710,7 @@ impl SchedulerInputs {
             .map(|(id, land)| {
                 (
                     id.clone(),
-                    ck_economy::mean_fertility(land).expect("validated map fertility"),
+                    ck_economy::FarmlandQuality::of(land).expect("validated map fertility"),
                 )
             })
             .collect::<BTreeMap<_, _>>();
@@ -1852,7 +1862,7 @@ const UNRECOVERABLE_SYSTEMS: &[&str] = &["economy.daily", "economy.supper", "dem
 fn register_joint_demography(
     scheduler: &mut Scheduler<GameState>,
     rules: Arc<Rules>,
-    quality: BTreeMap<String, u16>,
+    quality: BTreeMap<String, ck_economy::FarmlandQuality>,
     land: BTreeMap<String, ck_economy::LandCounts>,
     shelter: BTreeMap<String, u64>,
     recruitment: BTreeMap<String, Vec<ck_economy::NearbyPlace>>,
@@ -1994,7 +2004,7 @@ fn register_joint_demography(
 fn gameplay_scheduler_with_rules(
     gameplay: Option<&Arc<Gameplay>>,
     rules: Option<Arc<Rules>>,
-    quality_by_place: BTreeMap<String, u16>,
+    quality_by_place: BTreeMap<String, ck_economy::FarmlandQuality>,
     land_by_place: BTreeMap<String, ck_economy::LandCounts>,
     shelter_by_place: BTreeMap<String, u64>,
     nearby_by_place: BTreeMap<String, Vec<ck_economy::NearbyPlace>>,
@@ -2282,7 +2292,7 @@ pub(crate) fn register_trade_hourly(
     scheduler: &mut Scheduler<GameState>,
     rules: Arc<Rules>,
     routes: Option<Arc<super::trade_ways::TradeRoutes>>,
-    quality: BTreeMap<String, u16>,
+    quality: BTreeMap<String, ck_economy::FarmlandQuality>,
     phases: &Phases,
 ) {
     // The traders' looks (CK-433, part D) run after the hour's jobs when the rules have them on and the game has a network to look at;
@@ -2372,7 +2382,7 @@ pub(crate) fn register_economy_callback(scheduler: &mut Scheduler<GameState>, ru
     reason = "Each table keeps the name the economy's daily step gives its argument."
 )]
 pub(crate) struct DayTables {
-    pub(crate) quality_by_place: BTreeMap<String, u16>,
+    pub(crate) quality_by_place: BTreeMap<String, ck_economy::FarmlandQuality>,
     pub(crate) land_by_place: BTreeMap<String, ck_economy::LandCounts>,
     pub(crate) shelter_by_place: BTreeMap<String, u64>,
     pub(crate) nearby_by_place: BTreeMap<String, Vec<ck_economy::NearbyPlace>>,
@@ -2395,7 +2405,7 @@ impl DayTables {
             {
                 quality_by_place.insert(
                     by_id(index),
-                    ck_economy::mean_fertility(&land).map_err(|error| error.to_string())?,
+                    ck_economy::FarmlandQuality::of(&land).map_err(|error| error.to_string())?,
                 );
                 shelter_by_place.insert(
                     by_id(index),
@@ -2432,7 +2442,7 @@ pub(crate) fn degree_hours_for(
 
 /// What one day of the economy reads besides the rules and the state.
 pub(crate) struct DayInputs<'a> {
-    pub(crate) quality_by_place: &'a BTreeMap<String, u16>,
+    pub(crate) quality_by_place: &'a BTreeMap<String, ck_economy::FarmlandQuality>,
     pub(crate) shelter_by_place: &'a BTreeMap<String, u64>,
     pub(crate) nearby_by_place: &'a BTreeMap<String, Vec<ck_economy::NearbyPlace>>,
     pub(crate) land_by_place: &'a BTreeMap<String, ck_economy::LandCounts>,
@@ -2476,7 +2486,7 @@ pub(crate) fn run_economy_day(
 fn register_economy_callback_with_context(
     scheduler: &mut Scheduler<GameState>,
     rules: Arc<Rules>,
-    quality_by_place: BTreeMap<String, u16>,
+    quality_by_place: BTreeMap<String, ck_economy::FarmlandQuality>,
     land_by_place: BTreeMap<String, ck_economy::LandCounts>,
     shelter_by_place: BTreeMap<String, u64>,
     nearby_by_place: BTreeMap<String, Vec<ck_economy::NearbyPlace>>,
@@ -3227,14 +3237,15 @@ pub(super) fn new_game_characters(
     seed: u64,
     start: GameTime,
     log: &mut dyn FnMut(Level, String),
-) -> Result<ck_characters::CharacterStore, String> {
+) -> Result<(ck_characters::CharacterStore, ck_economy::NamedPeople), String> {
     let figures = hashes::figure_files(directory).map_err(|error| format!("[game] {error}"))?;
     let Some([research, load, houses]) = figures else {
         let characters = ck_characters::CharacterStore::default();
-        if let Some(rules) = rules {
-            initialize_character_cells(rules, economy, &characters, start, log)?;
-        }
-        return Ok(characters);
+        let named = match rules {
+            Some(rules) => initialize_character_cells(rules, economy, &characters, start, log)?,
+            None => ck_economy::NamedPeople::new(),
+        };
+        return Ok((characters, named));
     };
     let rules = rules.ok_or_else(|| {
         format!(
@@ -3279,18 +3290,21 @@ pub(super) fn new_game_characters(
     for line in report.lines() {
         log(Level::Info, line);
     }
-    initialize_character_cells(rules, economy, &characters, start, log)?;
+    let people = initialize_character_cells(rules, economy, &characters, start, log)?;
     characters.mark_opening_population_cells(start);
-    Ok(characters)
+    Ok((characters, people))
 }
 
+/// Split every household into its cells of age and sex with its named people in them, and release the staff that cannot be anonymous.
+/// Returns the named people by place and slot.
 pub(crate) fn initialize_character_cells(
     rules: &Rules,
     economy: &mut ck_economy::EconomyState,
     characters: &ck_characters::CharacterStore,
     start: GameTime,
     log: &mut dyn FnMut(Level, String),
-) -> Result<(), String> {
+) -> Result<ck_economy::NamedPeople, String> {
+    let mut named = ck_economy::NamedPeople::new();
     let character_cells = characters
         .population_census(start)
         .map_err(|error| format!("[game] character cell: {error}"))?;
@@ -3330,6 +3344,10 @@ pub(crate) fn initialize_character_cells(
             pop.dependents = pop.cells.dependents();
             ck_economy::reconcile_named_staff(rules, place, slot, people)
                 .map_err(|error| format!("[game] opening staff: {error}"))?;
+            named
+                .entry(place.id.clone())
+                .or_default()
+                .push(people.clone());
         }
     }
     economy
@@ -3340,7 +3358,7 @@ pub(crate) fn initialize_character_cells(
         .map_err(|error| format!("[game] opening date: {error}"))?;
     ck_economy::security::sample_world(rules, economy, (date.year, date.month), &BTreeMap::new())
         .map_err(|error| format!("[game] opening security: {error}"))?;
-    Ok(())
+    Ok(named)
 }
 
 /// The house names of the scenario (`houses.toml`, CK-375), for a new game and a loaded one alike: a scenario that ships no figures has none.
@@ -6954,7 +6972,7 @@ pub(super) mod stretch_save_tests {
             hour: scenario.start.hour,
         })
         .unwrap();
-        let characters = new_game_characters(
+        let (characters, _) = new_game_characters(
             &dir.0,
             &scenario,
             Some(&rules),
@@ -7778,7 +7796,14 @@ pub(super) mod stretch_save_tests {
         assert_eq!((start.month, start.day, start.hour), (10, 9, 0));
         let (original, _) = crate::testing::shared_shipped_economy(game.scenario.start_seed);
         for (built, installed) in original.places.iter().zip(&game.state.economy.places) {
+            let is_house = |kind: &str| matches!(kind, "monastery" | "nunnery");
+            let has_house = built.buildings.iter().any(|b| is_house(&b.kind));
             for (built, installed) in built.buildings.iter().zip(&installed.buildings) {
+                // Only the game has named people, who are not hired, so the hands a house or a seat beside one gets last may differ
+                // (CK-707).
+                if is_house(&built.kind) || has_house && built.kind == "demesne" {
+                    continue;
+                }
                 for (built, installed) in built.level_records.iter().zip(&installed.level_records) {
                     assert_eq!(built.unpaid_work, installed.unpaid_work);
                 }
@@ -9201,7 +9226,7 @@ mod switch_replay_tests {
         let land = BTreeMap::from([("fort".to_owned(), land())]);
         let quality = BTreeMap::from([(
             "fort".to_owned(),
-            ck_economy::mean_fertility(&land["fort"]).unwrap(),
+            ck_economy::FarmlandQuality::of(&land["fort"]).unwrap(),
         )]);
         let shelter = BTreeMap::from([(
             "fort".to_owned(),
@@ -9255,11 +9280,7 @@ mod switch_replay_tests {
 
     /// The load checks of both load paths, on a state and the date of its tick.
     fn level_checks(rules: &Rules, state: &GameState, date: Date) -> Result<(), String> {
-        let quality = BTreeMap::from([(
-            "fort".to_owned(),
-            ck_economy::mean_fertility(&land()).unwrap(),
-        )]);
-        ck_economy::validate_level_records(rules, &quality, &state.economy)?;
+        ck_economy::validate_level_records(rules, &state.economy)?;
         ck_economy::validate_switch_years(&state.economy, date.year, date.month)
     }
 

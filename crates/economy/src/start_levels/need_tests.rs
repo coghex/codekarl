@@ -510,44 +510,38 @@ fn the_herds_and_shearers_are_those_of_levels_shared_evenly() {
         herd_farm(2, &["bees", "beekeeping", "cattle_herding"]).0,
         [plain("bees"), plain("bees")]
     );
-    // Shared evenly, six units are bees, a herd with its butcher and milker, bees and a second herd. The
-    // herds stay as they are although the bees are far better for each worker.
+    // Shared evenly, six units are bees, a herd with its milker, bees, a second herd and bees. The herds stay as
+    // they are although the bees are far better for each worker. Cattle bring no butcher (CK-704).
     assert_eq!(
         herd_farm(6, &["bees", "cattle_herding", "butchering", "milking"]).0,
         [
             grazing("cattle_herding"),
-            plain("butchering"),
             plain("milking"),
             grazing("cattle_herding"),
             plain("bees"),
             plain("bees"),
+            plain("bees"),
         ]
     );
-    // Shared evenly, nine units are a field, a beekeeper and a flock with its butcher and milker, and the
-    // beekeeper gives way to a shearer. The shearer stays although a field takes all that is left.
+    // Shared evenly, eight units are a field, a beekeeper and a flock with its milker, and the beekeeper gives way
+    // to a shearer. The shearer stays although a field takes all that is left.
     let flock = ["sheep_herding", "butchering", "milking", "shearing"];
-    let (levels, unshorn) = herd_farm(9, &[&["field", "beekeeping"][..], &flock].concat());
+    let (levels, unshorn) = herd_farm(8, &[&["field", "beekeeping"][..], &flock].concat());
     assert_eq!(
         levels,
         [
             grazing("sheep_herding"),
-            plain("butchering"),
             plain("milking"),
             plain("shearing"),
             grazing("field"),
         ]
     );
     assert!(unshorn.is_empty());
-    // With eight units and no one-unit food the flock has no shearer, today or now, and the report says so.
-    let (levels, unshorn) = herd_farm(8, &[&["field"][..], &flock].concat());
+    // With seven units and no one-unit food the flock has no shearer, today or now, and the report says so.
+    let (levels, unshorn) = herd_farm(7, &[&["field"][..], &flock].concat());
     assert_eq!(
         levels,
-        [
-            grazing("sheep_herding"),
-            plain("butchering"),
-            plain("milking"),
-            grazing("field"),
-        ]
+        [grazing("sheep_herding"), plain("milking"), grazing("field"),]
     );
     assert_eq!(unshorn, ["fort farm: sheep without shearers: no unit left"]);
 }
@@ -580,7 +574,7 @@ fn monastery_of(units: u32, small: u64) -> Vec<String> {
     let site = Site {
         rules: &rules,
         building: &monastery,
-        quality_pm: 1000,
+        quality_pm: &crate::FarmlandQuality::uniform(1000),
         culture: Some("connachta"),
         calendar: (768, 9),
     };
@@ -656,7 +650,7 @@ fn clonards_first_fisher_and_first_garden_have_the_specs_scores() {
         monastery,
         &land,
         0,
-        1000,
+        &crate::FarmlandQuality::uniform(1000),
         &vec![0; monastery.methods.len()],
         Some(&crate::land_claims::LandBudget::new(&land)),
         50,

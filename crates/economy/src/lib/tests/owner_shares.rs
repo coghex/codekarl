@@ -160,7 +160,7 @@ fn saved_paused_owners_require_live_unstaffed_farm_and_valid_shares() {
         pop.employment[0] = Employment::default();
     }
     place.buildings[0].paused_owners = BTreeMap::from([(0, 1000)]);
-    validate_level_records(&rules, &BTreeMap::new(), &state).unwrap();
+    validate_level_records(&rules, &state).unwrap();
     state.places[0].buildings[0].employment[0].workers = 1;
     state.places[0].buildings[0].employment[0]
         .jobs
@@ -168,7 +168,7 @@ fn saved_paused_owners_require_live_unstaffed_farm_and_valid_shares() {
     state.places[0].pops[0].employment[0] = state.places[0].buildings[0].employment[0].clone();
     let loaded = EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
     assert!(
-        validate_level_records(&rules, &BTreeMap::new(), &loaded)
+        validate_level_records(&rules, &loaded)
             .unwrap_err()
             .contains("paused owner")
     );
@@ -176,7 +176,7 @@ fn saved_paused_owners_require_live_unstaffed_farm_and_valid_shares() {
     state.places[0].pops[0].employment[0] = Employment::default();
     state.places[0].buildings[0].paused_owners.insert(1, 1);
     assert!(
-        validate_level_records(&rules, &BTreeMap::new(), &state)
+        validate_level_records(&rules, &state)
             .unwrap_err()
             .contains("paused owner shares")
     );
@@ -184,7 +184,7 @@ fn saved_paused_owners_require_live_unstaffed_farm_and_valid_shares() {
     state.places[0].pops[0].workers = 0;
     state.places[0].pops[0].dependents = 0;
     assert!(
-        validate_level_records(&rules, &BTreeMap::new(), &state)
+        validate_level_records(&rules, &state)
             .unwrap_err()
             .contains("paused owner shares")
     );
@@ -241,7 +241,7 @@ fn typed_jobs_inheritance_abandonment_and_surplus_herds_replay_after_save() {
     place.buildings[1].heir = Some(0);
     place.buildings[1].wage_history.fill(480);
     place.buildings[2].abandoned = true;
-    validate_level_records(&rules, &BTreeMap::new(), &uninterrupted).unwrap();
+    validate_level_records(&rules, &uninterrupted).unwrap();
     rehydrate_market_prices(&rules, &mut uninterrupted).unwrap();
     let mut restored = EconomyState::from_bytes(&uninterrupted.to_bytes().unwrap()).unwrap();
     rehydrate_market_prices(&rules, &mut restored).unwrap();
@@ -359,7 +359,7 @@ fn owned_place(rules: &Rules, people: &[u64], owners: &[u64]) -> PlaceState {
 /// The state after a save and a load, which must be valid as it stands: nobody has worked out the owners again.
 fn saved(rules: &Rules, state: &EconomyState) -> EconomyState {
     let loaded = EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
-    validate_level_records(rules, &BTreeMap::new(), &loaded).unwrap();
+    validate_level_records(rules, &loaded).unwrap();
     validate_wage_state(rules, &loaded).unwrap();
     loaded
 }

@@ -265,13 +265,43 @@ fn complete_stage_a_refuses_dirty_or_mismatched_inputs_and_late_contract_error()
     let before = state.clone();
     let mut reversed = starts.clone();
     reversed.reverse();
-    assert!(complete_stage_a(&rules, &data, &reversed, start, &mut state).is_err());
+    assert!(
+        complete_stage_a(
+            &rules,
+            &data,
+            &reversed,
+            start,
+            &OpeningPeople::unnamed(4),
+            &mut state
+        )
+        .is_err()
+    );
     assert_eq!(state, before);
-    assert!(complete_stage_a(&rules, &data, &starts[..1], start, &mut state).is_err());
+    assert!(
+        complete_stage_a(
+            &rules,
+            &data,
+            &starts[..1],
+            start,
+            &OpeningPeople::unnamed(4),
+            &mut state
+        )
+        .is_err()
+    );
     assert_eq!(state, before);
     state.places[1].pops[0].stock[good(&rules, "oats")] = 1;
     let dirty = state.clone();
-    assert!(complete_stage_a(&rules, &data, &starts, start, &mut state).is_err());
+    assert!(
+        complete_stage_a(
+            &rules,
+            &data,
+            &starts,
+            start,
+            &OpeningPeople::unnamed(4),
+            &mut state
+        )
+        .is_err()
+    );
     assert_eq!(state, dirty);
     state = before.clone();
     data.opening_contracts.push(OpeningContract {
@@ -286,7 +316,15 @@ fn complete_stage_a_refuses_dirty_or_mismatched_inputs_and_late_contract_error()
     let (still_structural, _) =
         build_structural_state(&rules, &data, &starts, start, 4, &climate).unwrap();
     assert_eq!(still_structural, before);
-    let error = complete_stage_a(&rules, &data, &starts, start, &mut state).unwrap_err();
+    let error = complete_stage_a(
+        &rules,
+        &data,
+        &starts,
+        start,
+        &OpeningPeople::unnamed(4),
+        &mut state,
+    )
+    .unwrap_err();
     assert!(
         error.problem.contains("opening place") && error.problem.contains("missing"),
         "{error}"

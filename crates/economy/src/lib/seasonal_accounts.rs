@@ -23,7 +23,7 @@ pub(super) fn seed_unpaid_work(
     rules: &Rules,
     pops: &[PopState],
     buildings: &mut [BuildingState],
-    quality: u16,
+    quality: &crate::FarmlandQuality,
     start_month: u8,
 ) -> Result<(), DataError> {
     for building in buildings {
@@ -70,7 +70,10 @@ pub(super) fn seed_unpaid_work(
                     record.ground.as_deref(),
                 );
                 let (q, reference) = if method.resource == "usable_land" {
-                    (quality, rules.fertility_reference_pm)
+                    (
+                        quality.on(record.ground.as_deref()),
+                        rules.fertility_reference_pm,
+                    )
                 } else {
                     (1, 1)
                 };
@@ -179,6 +182,34 @@ fn accrue_unpaid_work_with_factor(
         };
         *account = account.sub(&debit).unwrap_or_default();
     }
+}
+
+/// What the working levels of a farming method add up to for a good: each its suitability times the quality of its own ground.
+///
+/// The building's saved sums hold suitability alone, where the ground is already lost.
+#[must_use]
+pub fn farmed_suitability(
+    rules: &Rules,
+    definition: &BuildingType,
+    building: &BuildingState,
+    method_index: usize,
+    good_id: &str,
+    quality: &crate::FarmlandQuality,
+) -> u128 {
+    let Some(method) = definition.methods.get(method_index) else {
+        return 0;
+    };
+    building
+        .level_records
+        .iter()
+        .filter(|record| !record.paused && record.method as usize == method_index)
+        .map(|record| {
+            let ground = record.ground.as_deref();
+            u128::from(method_suitability_pm(
+                rules, definition, method, good_id, ground,
+            )) * u128::from(quality.on(ground))
+        })
+        .sum()
 }
 
 pub(super) fn method_suitability_pm(

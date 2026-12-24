@@ -78,7 +78,7 @@ pub struct FillPlacement<'a> {
     /// Frozen prices by place order.
     pub prices: &'a [Vec<u64>],
     /// Place fertility quality.
-    pub quality: &'a std::collections::BTreeMap<String, u16>,
+    pub quality: &'a std::collections::BTreeMap<String, crate::FarmlandQuality>,
 }
 
 /// Inputs for the place-wide monthly hiring and movement phase, after housing and rent.
@@ -144,11 +144,8 @@ fn fill_places_traced(
             crate::fill_monthly_hiring(rules, place)?;
             if let Some(placement) = &input.placement {
                 let prices = placement.prices.get(place_index).ok_or_else(fail)?;
-                let quality = placement
-                    .quality
-                    .get(&place.id)
-                    .copied()
-                    .unwrap_or(rules.fertility_reference_pm);
+                let scale = crate::FarmlandQuality::uniform(rules.fertility_reference_pm);
+                let quality = placement.quality.get(&place.id).unwrap_or(&scale);
                 for building_index in 0..place.buildings.len() {
                     let definition = rules
                         .buildings
@@ -366,7 +363,7 @@ pub struct MonthlyInputs<'a> {
     /// Committed prices by place order.
     pub prices: &'a [Vec<u64>],
     /// Place fertility quality.
-    pub quality: &'a std::collections::BTreeMap<String, u16>,
+    pub quality: &'a std::collections::BTreeMap<String, crate::FarmlandQuality>,
     /// Destination full-day heating degree-hours.
     pub degree_hours: &'a std::collections::BTreeMap<String, u64>,
 }

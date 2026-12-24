@@ -43,7 +43,7 @@ pub(super) fn wanted_base(
     place: &PlaceState,
     jobs: &BTreeMap<String, u64>,
     month: u8,
-    quality: u16,
+    quality: &crate::FarmlandQuality,
     year: u16,
     prices: &[u64],
 ) -> Result<WantedBase, DataError> {
@@ -169,7 +169,7 @@ pub(super) fn own_output(
     def: &BuildingType,
     record: &LevelRecord,
     month: u8,
-    quality: u16,
+    quality: &crate::FarmlandQuality,
 ) -> Result<Vec<Fraction>, DataError> {
     let mut own = if record.paused {
         vec![Fraction::integer(0); rules.goods.len()]
@@ -210,7 +210,7 @@ pub(super) fn wanted(
     excluded: usize,
     level: u32,
     month: u8,
-    quality: u16,
+    quality: &crate::FarmlandQuality,
 ) -> Result<Wanted, DataError> {
     let base = wanted_base(rules, place, jobs, month, quality, 1, &place.prices_milli)?;
     let mut own = vec![Fraction::integer(0); rules.goods.len()];

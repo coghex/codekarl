@@ -32,7 +32,7 @@ fn look_projection_charges_one_tool_opening_across_months() {
     let reserved = vec![0; rules.goods.len()];
     let context = LookUpkeep {
         place: &place,
-        quality: 1000,
+        quality: &crate::FarmlandQuality::uniform(1000),
         reserved: &reserved,
     };
     let stock = joint_projection_with_upkeep(
@@ -94,7 +94,7 @@ fn december_upkeep_loss_uses_decembers_growing_level_maturity() {
     let reserved = vec![0; rules.goods.len()];
     let context = LookUpkeep {
         place: &place,
-        quality: 1000,
+        quality: &crate::FarmlandQuality::uniform(1000),
         reserved: &reserved,
     };
     let projection = joint_projection_with_upkeep(
@@ -149,7 +149,7 @@ fn the_look_charges_an_upkeep_shortage_to_the_brushwood_and_the_straw() {
     let project = |place: &PlaceState| {
         let context = LookUpkeep {
             place,
-            quality: 1000,
+            quality: &crate::FarmlandQuality::uniform(1000),
             reserved: &reserved,
         };
         joint_projection_with_upkeep(
@@ -234,7 +234,7 @@ fn the_look_values_a_tool_short_winter_shore_level_below_its_nominal_driftwood()
         &staffed,
         1000,
         1,
-        1000,
+        &crate::FarmlandQuality::uniform(1000),
         13,
     )
     .unwrap();
@@ -246,7 +246,7 @@ fn the_look_values_a_tool_short_winter_shore_level_below_its_nominal_driftwood()
     let reserved = vec![0; rules.goods.len()];
     let context = LookUpkeep {
         place: &place,
-        quality: 1000,
+        quality: &crate::FarmlandQuality::uniform(1000),
         reserved: &reserved,
     };
     let projection = joint_projection_with_upkeep(
@@ -304,7 +304,7 @@ fn january_look_starts_a_new_upkeep_schedule() {
     let reserved = vec![0; rules.goods.len()];
     let context = LookUpkeep {
         place: &place,
-        quality: 1000,
+        quality: &crate::FarmlandQuality::uniform(1000),
         reserved: &reserved,
     };
     let evaluate = |building: &BuildingState| {
@@ -361,8 +361,24 @@ fn business_forecast_charges_a_new_tool_once_across_months() {
         day: 1,
         hour: 12,
     };
-    let from_stock = business_value_at(&rules, &place, &place.buildings[0], 0, 1000, date).unwrap();
-    let from_pantry = business_value_at(&rules, &place, &opened, 0, 1000, date).unwrap();
+    let from_stock = business_value_at(
+        &rules,
+        &place,
+        &place.buildings[0],
+        0,
+        &crate::FarmlandQuality::uniform(1000),
+        date,
+    )
+    .unwrap();
+    let from_pantry = business_value_at(
+        &rules,
+        &place,
+        &opened,
+        0,
+        &crate::FarmlandQuality::uniform(1000),
+        date,
+    )
+    .unwrap();
     assert_eq!(
         from_pantry - from_stock,
         rules.goods[iron].base_price * 1000
@@ -418,8 +434,15 @@ fn ck499_business_value_charges_structural_upkeep_and_one_repair_reserve() {
     )
     .unwrap();
     let (no_reserve_value, reserve_value) = {
-        let initial =
-            business_value_at(&rules, &place, &place.buildings[0], 0, 1000, date).unwrap();
+        let initial = business_value_at(
+            &rules,
+            &place,
+            &place.buildings[0],
+            0,
+            &crate::FarmlandQuality::uniform(1000),
+            date,
+        )
+        .unwrap();
         let mut bare = rules.clone();
         let cost = bare
             .building_costs
@@ -443,8 +466,15 @@ fn ck499_business_value_charges_structural_upkeep_and_one_repair_reserve() {
             &prices,
         )
         .unwrap();
-        let bare_value =
-            business_value_at(&bare, &place, &place.buildings[0], 0, 1000, date).unwrap();
+        let bare_value = business_value_at(
+            &bare,
+            &place,
+            &place.buildings[0],
+            0,
+            &crate::FarmlandQuality::uniform(1000),
+            date,
+        )
+        .unwrap();
         let expected = u64::try_from((&normal_cost - bare_cost).to_integer()).unwrap();
         assert!(expected > 0);
         assert!(bare_value.abs_diff(initial + expected) <= 1);
@@ -454,7 +484,15 @@ fn ck499_business_value_charges_structural_upkeep_and_one_repair_reserve() {
             plan: None,
         });
         assert_eq!(
-            business_value_at(&rules, &place, &place.buildings[0], 0, 1000, date).unwrap(),
+            business_value_at(
+                &rules,
+                &place,
+                &place.buildings[0],
+                0,
+                &crate::FarmlandQuality::uniform(1000),
+                date
+            )
+            .unwrap(),
             initial
         );
         let building = &mut place.buildings[0];
@@ -481,8 +519,15 @@ fn ck499_business_value_charges_structural_upkeep_and_one_repair_reserve() {
                 u32::try_from(straw).unwrap(),
                 RepairReserveLot::new(1500, 0, 2).unwrap(),
             );
-        let charged =
-            business_value_at(&rules, &place, &place.buildings[0], 0, 1000, date).unwrap();
+        let charged = business_value_at(
+            &rules,
+            &place,
+            &place.buildings[0],
+            0,
+            &crate::FarmlandQuality::uniform(1000),
+            date,
+        )
+        .unwrap();
         (initial, charged)
     };
     let repair = R::new(BigInt::from(prices[straw]) * 3, 2.into());
@@ -506,8 +551,15 @@ fn ck499_business_value_charges_structural_upkeep_and_one_repair_reserve() {
             candidate.buildings[0].condition.repair_reserve.clear();
         }
         candidate.buildings[0].wage_arrears.insert(1, debt);
-        let live_value =
-            business_value_at(&rules, &candidate, &candidate.buildings[0], 0, 1000, date).unwrap();
+        let live_value = business_value_at(
+            &rules,
+            &candidate,
+            &candidate.buildings[0],
+            0,
+            &crate::FarmlandQuality::uniform(1000),
+            date,
+        )
+        .unwrap();
         assert_eq!(
             live_value < debt,
             expected_abandoned,
@@ -527,7 +579,7 @@ fn ck499_business_value_charges_structural_upkeep_and_one_repair_reserve() {
             &rules,
             &mut candidate,
             0,
-            1000,
+            &crate::FarmlandQuality::uniform(1000),
             &mut ledger,
             date,
             &locks,
@@ -560,8 +612,26 @@ fn monthly_forecast_charges_an_opened_tool_once_at_its_price() {
         .recipe_state
         .pantry_milli
         .insert("iron_tools".into(), 1000);
-    let from_stock = monthly_forecast_values(&rules, &unopened, 0, def, 1, 31, 1000).unwrap();
-    let from_pantry = monthly_forecast_values(&rules, &open, 0, def, 1, 31, 1000).unwrap();
+    let from_stock = monthly_forecast_values(
+        &rules,
+        &unopened,
+        0,
+        def,
+        1,
+        31,
+        &crate::FarmlandQuality::uniform(1000),
+    )
+    .unwrap();
+    let from_pantry = monthly_forecast_values(
+        &rules,
+        &open,
+        0,
+        def,
+        1,
+        31,
+        &crate::FarmlandQuality::uniform(1000),
+    )
+    .unwrap();
     assert_eq!(
         from_pantry[0].clone() - &from_stock[0],
         ExactRatio::from(unopened.prices_milli[iron])

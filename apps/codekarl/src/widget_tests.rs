@@ -4224,6 +4224,63 @@ window.record("functional contract passed")
 }
 
 #[test]
+fn a_text_tab_has_its_full_label_as_a_tooltip_only_while_it_shows_a_shorter_one() {
+    let readout = Readout::script(
+        r#"
+local tooltip = require("lib.tooltip")
+local tips = {}
+local label, detach = tooltip.label, tooltip.detach
+tooltip.label = function(key, words) tips[key] = words; return label(key, words) end
+tooltip.detach = function(key) tips[key] = nil; return detach(key) end
+local window_api = require("lib.window")
+local tabs = require("lib.tabs")
+local items = {
+  {key = "one", label = "a long first label", short = "first", tiny = "f"},
+  {key = "own", label = "another long label", short = "other", tiny = "o", label_tooltip = false},
+  {key = "same", label = "same", tiny = "s"},
+  {key = "icon", icon = "location", tooltip = "places"},
+}
+local function check(row, tier, one, same, step)
+  local got = {row.tier, tips[row.buttons[1].key], tips[row.buttons[2].key], tips[row.buttons[3].key], tips[row.buttons[4].key]}
+  local wanted = {tier, one, nil, same, "places"}
+  for index = 1, 5 do
+    if got[index] ~= wanted[index] then
+      window.record(step .. " " .. index .. ": got " .. tostring(got[index]) .. ", wanted " .. tostring(wanted[index]))
+    end
+  end
+end
+local w = window_api.new{title = "", content_width = 800, content_height = 120}
+local title = tabs.new{window = w, items = items}
+local body = tabs.new{window = w, items = items, body = {x = 0, y = 0, width = 800}}
+local full = "a long first label"
+local tiny = tabs.reserved(items)
+local short = tabs.reserved{{label = "first"}, {label = "other"}, {label = "same"}, {icon = "location"}}
+check(title, 1, nil, nil, "title full")
+w:set_content_size(tiny, 120)
+check(title, 3, full, "same", "title tiny")
+w:set_content_size(800, 120)
+check(title, 1, nil, nil, "title full again")
+body:place_in_body(0, 0, short)
+check(body, 2, full, nil, "body short")
+body:set_labels("one", "a new first label", "first")
+check(body, 2, "a new first label", nil, "body relabelled short")
+body:set_labels("one", "first")
+check(body, 2, nil, nil, "body relabelled whole")
+body:place_in_body(0, 0, 800)
+body:set_labels("one", full, "first")
+check(body, 1, nil, nil, "body relabelled full")
+window.record("tabs checked")
+"#,
+    );
+    let records: Vec<String> = readout
+        .entries()
+        .into_iter()
+        .filter(|entry| entry.starts_with("record ") && entry != "record mark")
+        .collect();
+    assert_eq!(records, ["record tabs checked"]);
+}
+
+#[test]
 fn pointer_dispatch_classifies_a_press_before_its_widget_retires() {
     let readout = Readout::script(
         r#"

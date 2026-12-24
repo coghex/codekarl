@@ -93,7 +93,7 @@ fn resource_free_method_uses_no_ground_or_cells() {
         &rules.buildings[0],
         &land(0, 0),
         0,
-        1000,
+        &FarmlandQuality::uniform(1000),
         &[0],
         None,
         5,

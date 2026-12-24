@@ -41,7 +41,16 @@ fn ore_capacity_uses_local_then_free_outside_cells() {
     };
     let usage = Usage::new(&rules, &place).unwrap();
     assert_eq!(
-        capacity_grounds(&rules, def, &land, &usage, &[], target, 1),
+        capacity_grounds(
+            &rules,
+            def,
+            &land,
+            &crate::FarmlandQuality::of(&land).unwrap(),
+            &usage,
+            &[],
+            target,
+            1
+        ),
         vec![None]
     );
     let claim = planned_ore_claims(&land, &usage, &[], 1).unwrap();
@@ -81,7 +90,19 @@ fn ore_capacity_uses_local_then_free_outside_cells() {
         &grid.nearby(site).unwrap()
     ));
     land.ore_reach.as_mut().unwrap().holders = Arc::new(holders);
-    assert!(capacity_grounds(&rules, def, &land, &usage, &[], target, 1).is_empty());
+    assert!(
+        capacity_grounds(
+            &rules,
+            def,
+            &land,
+            &crate::FarmlandQuality::of(&land).unwrap(),
+            &usage,
+            &[],
+            target,
+            1
+        )
+        .is_empty()
+    );
     assert!(!saved_grounds_fit(&rules, &place, &land, def, &[], target, &[None], &saved).unwrap());
 }
 
@@ -508,7 +529,7 @@ fn annual_ore_look_values_source_with_its_carry_factor() {
             None,
             13,
             1,
-            1000,
+            &crate::FarmlandQuality::uniform(1000),
             true,
             None,
             Some(factor),
@@ -547,7 +568,16 @@ fn carried_ore_look_scales_both_monthly_outputs() {
         .map(|pool| ExactRatio::from(pool.places))
         .collect();
     let made = look_month_output(
-        &rules, &place, def, &record, &pools, &staffed, 1000, 5, 1000, 13,
+        &rules,
+        &place,
+        def,
+        &record,
+        &pools,
+        &staffed,
+        1000,
+        5,
+        &crate::FarmlandQuality::uniform(1000),
+        13,
     )
     .unwrap();
     assert_eq!(
@@ -561,7 +591,16 @@ fn carried_ore_look_scales_both_monthly_outputs() {
     let mut annual = vec![Fraction::integer(0); rules.goods.len()];
     for month in 1..=12 {
         let projected = look_month_output(
-            &rules, &place, def, &record, &pools, &staffed, 1000, month, 1000, 13,
+            &rules,
+            &place,
+            def,
+            &record,
+            &pools,
+            &staffed,
+            1000,
+            month,
+            &crate::FarmlandQuality::uniform(1000),
+            13,
         )
         .unwrap();
         add_quantities(&mut annual, &projected);

@@ -48,7 +48,7 @@ pub(crate) fn commit_wage_offers(
     place: &mut PlaceState,
     land: Option<&LandCounts>,
     month: u8,
-    quality: u16,
+    quality: &crate::FarmlandQuality,
 ) -> Result<(), DataError> {
     let days = ck_sim::days_in_month(1, month)
         .map_err(|error| missing_data("wages.month".into(), &error.to_string()))?;
@@ -65,7 +65,7 @@ pub(crate) fn commit_wage_offers_for_days(
     land: Option<&LandCounts>,
     month: u8,
     month_days: u64,
-    quality: u16,
+    quality: &crate::FarmlandQuality,
 ) -> Result<Vec<Vec<ExactRatio>>, DataError> {
     if !(1..=12).contains(&month) {
         return Err(missing_data(
@@ -216,7 +216,16 @@ pub(crate) fn commit_wage_offers_for_days(
                     .collect::<Vec<_>>();
                 if let (Some(land), Some(usage)) = (land, usage.as_ref()) {
                     if free >= u64::from(method.size_units) {
-                        grounds.extend(capacity_grounds(rules, def, land, usage, &[], method, 1));
+                        grounds.extend(capacity_grounds(
+                            rules,
+                            def,
+                            land,
+                            quality,
+                            usage,
+                            &[],
+                            method,
+                            1,
+                        ));
                     }
                     for source in &building.level_records {
                         let source_method = &def.methods[source.method as usize];
@@ -227,6 +236,7 @@ pub(crate) fn commit_wage_offers_for_days(
                                 rules,
                                 def,
                                 land,
+                                quality,
                                 usage,
                                 &[source],
                                 method,
@@ -375,7 +385,7 @@ pub(crate) fn business_value(
     place: &PlaceState,
     building: &BuildingState,
     building_index: usize,
-    quality: u16,
+    quality: &crate::FarmlandQuality,
 ) -> Result<u64, DataError> {
     business_value_at(
         rules,
@@ -401,7 +411,7 @@ pub(crate) fn business_value_at(
     place: &PlaceState,
     building: &BuildingState,
     building_index: usize,
-    quality: u16,
+    quality: &crate::FarmlandQuality,
     date: Date,
 ) -> Result<u64, DataError> {
     let def = definition(rules, building)?;

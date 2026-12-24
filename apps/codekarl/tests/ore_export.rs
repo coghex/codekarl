@@ -269,7 +269,7 @@ fn economy_with_held_claim(
     building.method_suitability = suitability;
     building.herd_grazing_sums = grazing;
     let economy = ck_economy::fixtures::world(vec![place]);
-    ck_economy::validate_level_records(rules, &BTreeMap::new(), &economy).unwrap();
+    ck_economy::validate_level_records(rules, &economy).unwrap();
     economy
 }
 

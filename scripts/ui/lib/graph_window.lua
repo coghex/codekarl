@@ -15,6 +15,7 @@ local list = require("lib.list")
 local chart = require("lib.graph_chart")
 local export = require("lib.graph_export")
 local place_names = require("lib.place_names")
+local fold = require("lib.find_model").fold
 local resize_corner = require("lib.resize_corner")
 
 local P = ui.P
@@ -289,8 +290,6 @@ end
 -- Columns
 -- ---------------------------------------------------------------------------------------------------------------------------------------
 
-local function lower(text) return text:lower() end
-
 function Instance:tags()
   local result = {}
   for _, tag in ipairs(env.subjects ~= nil and env.subjects.tags or {"global"}) do result[#result + 1] = tag end
@@ -303,7 +302,7 @@ function Instance:place_rows()
   local ids = env.subjects ~= nil and env.subjects.places[self.tag] or {}
   for _, id in ipairs(ids) do rows[#rows + 1] = {id = id, name = place_names.name_of(id)} end
   table.sort(rows, function(a, b)
-    if lower(a.name) ~= lower(b.name) then return lower(a.name) < lower(b.name) end
+    if fold(a.name) ~= fold(b.name) then return fold(a.name) < fold(b.name) end
     return a.id < b.id
   end)
   return rows

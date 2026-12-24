@@ -6,6 +6,10 @@ use super::RawYield;
 /// Bog ore additionally includes its saved carrying factor; its caller divides by 1000.
 /// Fixed by-products ignore ground suitability, as in the accepted monthly model.
 #[must_use]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The pooled sum keeps every per-level factor before its one rounding."
+)]
 pub fn weighted_suitability(
     rules: &crate::Rules,
     definition: &crate::BuildingType,
@@ -13,6 +17,7 @@ pub fn weighted_suitability(
     method_index: usize,
     good: &str,
     fixed: bool,
+    quality: Option<&crate::FarmlandQuality>,
     upkeep_pm: &[u16],
 ) -> Option<u128> {
     if upkeep_pm.len() != building.level_records.len() {
@@ -45,7 +50,10 @@ pub fn weighted_suitability(
                     u128::from(record.ore_factor_pm)
                 } else {
                     1
-                })?;
+                })?
+                .checked_mul(quality.map_or(1, |quality| {
+                    u128::from(quality.on(record.ground.as_deref()))
+                }))?;
             sum.checked_add(value)
         })
 }
@@ -53,6 +61,10 @@ pub fn weighted_suitability(
 /// Sum active-level suitability and maturity with exact, unrounded factors.
 /// The result uses the same 1,000 scale as [`weighted_suitability`].
 #[must_use]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The pooled sum keeps every per-level factor before its one rounding."
+)]
 pub fn weighted_suitability_exact(
     rules: &crate::Rules,
     definition: &crate::BuildingType,
@@ -60,6 +72,7 @@ pub fn weighted_suitability_exact(
     method_index: usize,
     good: &str,
     fixed: bool,
+    quality: Option<&crate::FarmlandQuality>,
     factors: &[crate::switching::Fraction],
 ) -> Option<ck_sim::exact_ratio::ExactRatio> {
     use ck_sim::exact_ratio::ExactRatio as R;
@@ -88,6 +101,9 @@ pub fn weighted_suitability_exact(
         let weighted = num_bigint::BigInt::from(suitability)
             * num_bigint::BigInt::from(record.paydays.saturating_sub(1))
             * num_bigint::BigInt::from(ore)
+            * num_bigint::BigInt::from(
+                quality.map_or(1, |quality| quality.on(record.ground.as_deref())),
+            )
             * 1000;
         sum += R::from_integer(weighted) * factor.to_exact_ratio();
     }
@@ -113,7 +129,7 @@ pub fn accrue_raw_good(
     good_index: usize,
     annual: u64,
     fixed: bool,
-    quality_pm: u16,
+    quality_pm: &crate::FarmlandQuality,
     date: ck_sim::Date,
     today: &std::collections::BTreeMap<(u32, u32, String), u64>,
     upkeep_pm: &[u16],
@@ -155,7 +171,7 @@ pub(crate) fn accrue_raw_pooled(
     good_index: usize,
     annual: u64,
     fixed: bool,
-    quality_pm: u16,
+    quality_pm: &crate::FarmlandQuality,
     date: ck_sim::Date,
     crew: (&[crate::JobPool], &[u64], u64),
     upkeep_pm: &[u16],
@@ -178,6 +194,11 @@ pub(crate) fn accrue_raw_pooled(
     if places == 0 {
         return Ok(0);
     }
+    let (quality, reference) = if method.resource == "usable_land" && !fixed {
+        (Some(quality_pm), u64::from(rules.fertility_reference_pm))
+    } else {
+        (None, 1)
+    };
     let weighted = weighted_suitability(
         rules,
         definition,
@@ -185,6 +206,7 @@ pub(crate) fn accrue_raw_pooled(
         method_index,
         &good.id,
         fixed,
+        quality,
         upkeep_pm,
     )
     .ok_or_else(fail)?;
@@ -199,14 +221,6 @@ pub(crate) fn accrue_raw_pooled(
         })
         .ok_or_else(fail)?;
     let month_days = ck_sim::days_in_month(date.year, date.month).map_err(|_| fail())?;
-    let (quality, reference) = if method.resource == "usable_land" && !fixed {
-        (
-            u64::from(quality_pm),
-            u64::from(rules.fertility_reference_pm),
-        )
-    } else {
-        (1, 1)
-    };
     let yield_today = RawYield {
         annual,
         season_pm: season,
@@ -219,7 +233,8 @@ pub(crate) fn accrue_raw_pooled(
         filled,
         places,
         manager_pm: u16::try_from(manager).map_err(|_| fail())?,
-        quality,
+        // Each level's own quality is in the weighted sum, so the sum is floored once.
+        quality: 1,
         quality_reference: reference,
         month_days,
     };
@@ -270,7 +285,7 @@ pub fn accrue_raw_pooled_exact(
     good_index: usize,
     annual: u64,
     fixed: bool,
-    quality_pm: u16,
+    quality_pm: &crate::FarmlandQuality,
     date: ck_sim::Date,
     crew: (&[crate::JobPool], &[u64], u64),
     upkeep_factors: &[crate::switching::Fraction],
@@ -293,6 +308,11 @@ pub fn accrue_raw_pooled_exact(
     if places == 0 {
         return Ok(0);
     }
+    let (quality, reference) = if method.resource == "usable_land" && !fixed {
+        (Some(quality_pm), u64::from(rules.fertility_reference_pm))
+    } else {
+        (None, 1)
+    };
     let weighted = weighted_suitability_exact(
         rules,
         definition,
@@ -300,6 +320,7 @@ pub fn accrue_raw_pooled_exact(
         method_index,
         &good.id,
         fixed,
+        quality,
         upkeep_factors,
     )
     .ok_or_else(fail)?;
@@ -314,14 +335,6 @@ pub fn accrue_raw_pooled_exact(
         })
         .ok_or_else(fail)?;
     let month_days = ck_sim::days_in_month(date.year, date.month).map_err(|_| fail())?;
-    let (quality, reference) = if method.resource == "usable_land" && !fixed {
-        (
-            u64::from(quality_pm),
-            u64::from(rules.fertility_reference_pm),
-        )
-    } else {
-        (1, 1)
-    };
     let yield_today = RawYield {
         annual,
         season_pm: season,
@@ -334,7 +347,8 @@ pub fn accrue_raw_pooled_exact(
         filled,
         places,
         manager_pm: u16::try_from(manager).map_err(|_| fail())?,
-        quality,
+        // Each level's own quality is in the weighted sum, so the sum is floored once.
+        quality: 1,
         quality_reference: reference,
         month_days,
     };

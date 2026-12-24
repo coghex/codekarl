@@ -51,7 +51,7 @@ pub(super) fn replace_levels(
     year: u16,
     month: u8,
     prices: &[u64],
-    quality: u16,
+    quality: &crate::FarmlandQuality,
     settlement: Option<SettlementContext<'_>>,
     waters: &crate::PlaceWaters,
     forecast_place: Option<PlaceState>,
@@ -204,7 +204,7 @@ pub(super) fn candidate_for_move(
     year: u16,
     month: u8,
     prices: &[u64],
-    quality: u16,
+    quality: &crate::FarmlandQuality,
     when: ck_sim::GameTime,
     seed: u64,
 ) -> Result<BuildingState, DataError> {
@@ -262,7 +262,7 @@ pub(super) fn make_move(
     year: u16,
     month: u8,
     prices: &[u64],
-    quality: u16,
+    quality: &crate::FarmlandQuality,
     ledger: &mut crate::PlaceProductionLedger,
     seed: u64,
 ) -> Result<(), DataError> {

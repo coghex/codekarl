@@ -79,7 +79,7 @@ fn a_non_growing_move_is_mature_and_drops_old_accounts() {
     );
     // What the level had worked for and not been paid is gone, and nothing was paid for it.
     assert_eq!(held(&state, oats), held(&baseline, oats));
-    validate_level_records(&rules, &BTreeMap::new(), &state).unwrap();
+    validate_level_records(&rules, &state).unwrap();
     // No wood is made in April–October; check the season as data and the boundary days through the live driver.
     assert!(
         rules.seasons["hardwood"][3..10]

@@ -23,7 +23,7 @@ fn ck499_structural_month_applies_unmet_upkeep_and_reconciles() {
         &mut book,
         date,
         &prices,
-        rules.fertility_reference_pm,
+        &crate::FarmlandQuality::uniform(rules.fertility_reference_pm),
         1,
     )
     .unwrap();
@@ -67,7 +67,7 @@ fn ck499_structural_month_removes_expired_empty_ruin_and_records_fractional_loss
         &mut book,
         date,
         &prices,
-        rules.fertility_reference_pm,
+        &crate::FarmlandQuality::uniform(rules.fertility_reference_pm),
         1,
     )
     .unwrap();

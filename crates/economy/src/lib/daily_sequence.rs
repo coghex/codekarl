@@ -28,7 +28,7 @@ pub(super) fn run_daily_economy_impl(
     rules: &Rules,
     state: &mut EconomyState,
     date: Date,
-    quality_by_place: &BTreeMap<String, u16>,
+    quality_by_place: &BTreeMap<String, crate::FarmlandQuality>,
     shelter_by_place: &BTreeMap<String, u64>,
     nearby_by_place: &BTreeMap<String, Vec<NearbyPlace>>,
     _floors: &BTreeMap<(String, usize), u64>,
@@ -128,7 +128,7 @@ fn run_daily_economy_attempt(
     rules: &Rules,
     state: &mut EconomyState,
     date: Date,
-    quality_by_place: &BTreeMap<String, u16>,
+    quality_by_place: &BTreeMap<String, crate::FarmlandQuality>,
     shelter_by_place: &BTreeMap<String, u64>,
     nearby_by_place: &BTreeMap<String, Vec<NearbyPlace>>,
     land_by_place: &BTreeMap<String, LandCounts>,
@@ -138,6 +138,8 @@ fn run_daily_economy_attempt(
     joint: Option<&JointDailyInputs<'_>>,
     parallel_consumption: bool,
 ) -> Result<ProductionLedger, ConsumptionError> {
+    // A place without a figure of its own counts as average ground.
+    let scale = crate::FarmlandQuality::uniform(rules.fertility_reference_pm);
     if let Some(input) = joint {
         for place in &state.places {
             if input
@@ -423,10 +425,7 @@ fn run_daily_economy_attempt(
                 .as_ref()
                 .ok_or_else(|| missing_data("building.month".into(), "missing estate snapshot"))?
                 .clone();
-            let quality = quality_by_place
-                .get(&place.id)
-                .copied()
-                .unwrap_or(rules.fertility_reference_pm);
+            let quality = quality_by_place.get(&place.id).unwrap_or(&scale);
             let month = daily_stage::structural_month(
                 rules,
                 place,
@@ -641,10 +640,7 @@ fn run_daily_economy_attempt(
                         place: &place.id,
                         building_index,
                         date,
-                        quality_pm: quality_by_place
-                            .get(&place.id)
-                            .copied()
-                            .unwrap_or(rules.fertility_reference_pm),
+                        quality_pm: quality_by_place.get(&place.id).unwrap_or(&scale),
                         prices: &day_prices[index],
                         today: &today,
                         scales: &scales,
@@ -743,10 +739,7 @@ fn run_daily_economy_attempt(
                     waters: &waters,
                     seed: water_seed,
                     date,
-                    quality_pm: quality_by_place
-                        .get(&place.id)
-                        .copied()
-                        .unwrap_or(rules.fertility_reference_pm),
+                    quality_pm: quality_by_place.get(&place.id).unwrap_or(&scale),
                     prices: &day_prices[index],
                     today: &today,
                     crews: &crews,

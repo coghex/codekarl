@@ -200,7 +200,10 @@ parent_stack.items[2].on_click(); require('lib.pointer').dispatch({})",
 window_objects.pop:close()
 assert(not window_objects.Cards.closed, 'location remains open')
 assert(parent_stack:scroll_position() == before_scroll, 'scroll restored')
-note_kinds('after_close')",
+note_kinds('after_close')
+local pops = VIEWS[1].cards.pops
+for index, food in ipairs({900, false, 5, false, false}) do pops[index].food_energy = {sustainability_pm = food} end
+panel_bar:choose(3); note_kinds('by_food'); panel_bar:choose(3); note_kinds('by_least_food')",
     ]);
     rig.opened();
     click_tab(&mut rig, "pops");
@@ -220,6 +223,15 @@ note_kinds('after_close')",
     assert_eq!(
         pnote(&rig, "by_people "),
         pnote(&rig, "after_close ").replace("after_close ", "by_people ")
+    );
+    // The pops without a food figure come last in both directions.
+    assert_eq!(
+        pnote(&rig, "by_food "),
+        "by_food peasant@1,peasant@3,clergy@2,noble@4,clergy@5"
+    );
+    assert_eq!(
+        pnote(&rig, "by_least_food "),
+        "by_least_food peasant@3,peasant@1,clergy@2,noble@4,clergy@5"
     );
 }
 

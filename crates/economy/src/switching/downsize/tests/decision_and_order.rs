@@ -26,7 +26,7 @@ fn settle(rules: &Rules, place: &mut PlaceState, farm: usize, order: &[u32]) {
         farm,
         date(),
         &prices,
-        rules.fertility_reference_pm,
+        &crate::FarmlandQuality::uniform(rules.fertility_reference_pm),
         &mut ledger,
         42,
         &mut book,
@@ -203,7 +203,7 @@ fn a_plan_that_a_change_would_rescue_is_judged_on_one_demand_snapshot() {
             prices: &prices,
             want: &want,
             month: 1,
-            quality,
+            quality: &crate::FarmlandQuality::uniform(quality),
             owners: &owners,
         };
         total_of(&frame, state)

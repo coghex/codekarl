@@ -98,8 +98,16 @@ fn paused_growing_level_freezes_through_payday_then_reopens_at_first_payday() {
         .wage_offers
         .values_mut()
         .for_each(|offer| *offer = 0);
-    switching::monthly_pause_seeded(&rules, &mut state.places[0], january, 1000, 0, None, None)
-        .unwrap();
+    switching::monthly_pause_seeded(
+        &rules,
+        &mut state.places[0],
+        january,
+        &FarmlandQuality::uniform(1000),
+        0,
+        None,
+        None,
+    )
+    .unwrap();
     assert!(!state.places[0].buildings[0].level_records[1].paused);
     assert_eq!(state.places[0].buildings[0].level_records[1].paydays, 4);
     run_closing_payday(
@@ -328,7 +336,7 @@ fn a_started_building_keeps_a_record_for_each_level_in_order_and_all_are_mature(
         derive_level_sums(&rules, definition, &farm.level_records).unwrap();
     assert_eq!(suitability, farm.method_suitability);
     assert_eq!(grazing, farm.herd_grazing_sums);
-    validate_level_records(&rules, &BTreeMap::new(), &state).unwrap();
+    validate_level_records(&rules, &state).unwrap();
 }
 
 #[test]
@@ -494,14 +502,14 @@ fn a_building_without_levels_has_no_carries_and_the_step_passes_it() {
     farm.herd_birth_carries.clear();
     farm.herd_death_carries.clear();
     farm.herd_grazing_sums.clear();
-    validate_level_records(&rules, &BTreeMap::new(), &state).unwrap();
+    validate_level_records(&rules, &state).unwrap();
     run_closing_payday(&rules, &mut state, SEPTEMBER_DAY).unwrap();
     assert!(state.places[0].buildings[0].production_carries.is_empty());
     // A fixed-tick carry survives when all places leave the method (CK-519 §5.1).
     let farm = &mut state.places[0].buildings[0];
     farm.production_carries = vec![vec![0; rules.goods.len()]; 4];
     farm.production_carries[0][good_at(&rules, "oats")] = 1;
-    validate_level_records(&rules, &BTreeMap::new(), &state).unwrap();
+    validate_level_records(&rules, &state).unwrap();
     let loaded = EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
     assert_eq!(
         loaded.places[0].buildings[0].production_carries[0][good_at(&rules, "oats")],

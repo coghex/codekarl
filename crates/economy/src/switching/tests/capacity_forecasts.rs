@@ -63,8 +63,20 @@ fn ck499_structural_charges_stay_out_of_pause_and_capacity_decisions() {
     );
     let mut ordinary_pause = place.clone();
     let mut costly_pause = place;
-    monthly_pause(&rules, &mut ordinary_pause, 5, 1000).unwrap();
-    monthly_pause(&costly, &mut costly_pause, 5, 1000).unwrap();
+    monthly_pause(
+        &rules,
+        &mut ordinary_pause,
+        5,
+        &crate::FarmlandQuality::uniform(1000),
+    )
+    .unwrap();
+    monthly_pause(
+        &costly,
+        &mut costly_pause,
+        5,
+        &crate::FarmlandQuality::uniform(1000),
+    )
+    .unwrap();
     assert!(!ordinary_pause.buildings[0].level_records[0].paused);
     assert_eq!(
         ordinary_pause.buildings[0].level_records[0].paused,
@@ -178,13 +190,19 @@ fn ck499_positive_three_stays_working_despite_five_in_structural_upkeep() {
         &place.buildings[0].level_records[0],
         &owners,
         1,
-        1000,
+        &crate::FarmlandQuality::uniform(1000),
         &place.waters,
     )
     .unwrap();
     assert!(profit.positive());
     assert_eq!(profit.magnitude, Fraction::integer(3));
-    monthly_pause(&rules, &mut place, 1, 1000).unwrap();
+    monthly_pause(
+        &rules,
+        &mut place,
+        1,
+        &crate::FarmlandQuality::uniform(1000),
+    )
+    .unwrap();
     assert!(!place.buildings[0].level_records[0].paused);
 }
 
@@ -220,7 +238,7 @@ fn the_decision_readers_value_a_methods_byproducts_with_its_output() {
         Some("pasture"),
         13,
         1,
-        1000,
+        &crate::FarmlandQuality::uniform(1000),
         true,
         None,
         None,
@@ -323,7 +341,7 @@ fn the_wage_pause_and_business_readers_value_a_methods_byproducts() {
             &def.methods[0],
             Some("pasture"),
             month,
-            1000,
+            &crate::FarmlandQuality::uniform(1000),
             &place.waters,
             None,
         )
@@ -359,7 +377,7 @@ fn the_wage_pause_and_business_readers_value_a_methods_byproducts() {
             &building.level_records[0],
             &[1000, 0, 0],
             1,
-            1000,
+            &crate::FarmlandQuality::uniform(1000),
             &place.waters,
         )
         .unwrap()
@@ -375,15 +393,31 @@ fn the_wage_pause_and_business_readers_value_a_methods_byproducts() {
         hour: 12,
     };
     let building = &place.buildings[0];
-    let with = business_value_at(&rules, &place, building, 0, 1000, date).unwrap();
-    let without = business_value_at(&bare, &place, building, 0, 1000, date).unwrap();
+    let with = business_value_at(
+        &rules,
+        &place,
+        building,
+        0,
+        &crate::FarmlandQuality::uniform(1000),
+        date,
+    )
+    .unwrap();
+    let without = business_value_at(
+        &bare,
+        &place,
+        building,
+        0,
+        &crate::FarmlandQuality::uniform(1000),
+        date,
+    )
+    .unwrap();
     let def = rules.buildings.iter().find(|def| def.id == "farm").unwrap();
     let units = method_units(
         &rules,
         def,
         &def.methods[0],
         Some("pasture"),
-        1000,
+        &crate::FarmlandQuality::uniform(1000),
         &place.waters,
         Span::Year,
     )

@@ -11,7 +11,7 @@ pub(crate) fn monthly_pause(
     rules: &Rules,
     place: &mut PlaceState,
     month: u8,
-    quality: u16,
+    quality: &crate::FarmlandQuality,
 ) -> Result<(), DataError> {
     monthly_pause_seeded(
         rules,
@@ -37,7 +37,7 @@ pub(crate) fn monthly_pause_seeded(
     rules: &Rules,
     place: &mut PlaceState,
     date: Date,
-    quality: u16,
+    quality: &crate::FarmlandQuality,
     seed: u64,
     forecasts: Option<&[Vec<ExactRatio>]>,
     land: Option<&LandCounts>,

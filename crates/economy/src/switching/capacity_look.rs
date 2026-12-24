@@ -172,7 +172,7 @@ pub(super) fn look_capacity(
         owned = PlaceLookContext::new(rules, place, land, jobs, month, year, prices)?;
         &owned
     };
-    let quality = context.quality;
+    let quality = &context.quality;
     let base = &context.base;
     let usage = &context.usage;
     let old_herd_made = herd_output(rules, place, building, def, &building.herds, None)?;
@@ -304,6 +304,7 @@ pub(super) fn look_capacity(
                     rules,
                     def,
                     land,
+                    quality,
                     usage,
                     &sources,
                     target,

@@ -40,7 +40,7 @@ use recipes::RecipeDay;
 pub use stage_a::{StageAInput, replay_world};
 
 /// Version of the historical opening rules.
-pub const OPENING_STOCKS_RULE_VERSION: u32 = 7;
+pub const OPENING_STOCKS_RULE_VERSION: u32 = 12;
 
 /// Historical provenance in scenario place order.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,6 +49,8 @@ pub struct StageAHandoff {
     pub rule_version: u32,
     /// Per-place gross production and surplus, in scenario order.
     pub places: Vec<StageAPlace>,
+    /// The jobs with empty places and the shearing levels without a shearer, from the opening's final hands (CK-707).
+    pub staffing: Vec<String>,
 }
 
 /// Historical production and export provenance for one place.
@@ -76,6 +78,7 @@ impl StageAHandoff {
                     export_surplus: vec![0; ledger.gross_produced.len()],
                 })
                 .collect(),
+            staffing: Vec::new(),
         }
     }
 }
@@ -112,13 +115,15 @@ impl StageAHandoff {
 impl Canonical for StageAHandoff {
     fn encode(&self, out: &mut Vec<u8>) -> Result<(), ck_sim::CanonicalError> {
         self.rule_version.encode(out)?;
-        self.places.encode(out)
+        self.places.encode(out)?;
+        self.staffing.encode(out)
     }
 
     fn decode(input: &mut ck_sim::Reader<'_>) -> Result<Self, ck_sim::CanonicalError> {
         Ok(Self {
             rule_version: u32::decode(input)?,
             places: Vec::decode(input)?,
+            staffing: Vec::decode(input)?,
         })
     }
 }

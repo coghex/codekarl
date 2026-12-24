@@ -71,7 +71,7 @@ pub(crate) struct Frame<'a> {
     pub want: &'a Wanted,
     /// The look's first forecast month, where the normal year starts.
     pub month: u8,
-    pub quality: u16,
+    pub quality: &'a crate::FarmlandQuality,
     /// The owners' shares (CK-450 §2.2), for the paid share of each job.
     pub owners: &'a [u64],
 }
@@ -87,7 +87,7 @@ pub(super) fn demand_snapshot(
     base: &WantedBase,
     building_index: usize,
     month: u8,
-    quality: u16,
+    quality: &crate::FarmlandQuality,
     _prices: &[u64],
 ) -> Result<Wanted, DataError> {
     let building = &place.buildings[building_index];
@@ -146,7 +146,7 @@ impl Standing {
         base: &WantedBase,
         building_index: usize,
         month: u8,
-        quality: u16,
+        quality: &crate::FarmlandQuality,
         prices: &[u64],
     ) -> Result<Self, DataError> {
         // Ownership is resolved on a copy: planning changes no state.
@@ -194,7 +194,7 @@ impl Standing {
         &self,
         rules: &Rules,
         place: &PlaceState,
-        quality: u16,
+        quality: &crate::FarmlandQuality,
         prices: &[u64],
         afters: &[crate::switching::AfterState],
     ) -> Result<Option<BigInt>, DataError> {
@@ -226,7 +226,7 @@ impl Standing {
         &self,
         rules: &Rules,
         place: &PlaceState,
-        quality: u16,
+        quality: &crate::FarmlandQuality,
         prices: &[u64],
         afters: &[crate::switching::AfterState],
     ) -> Result<Vec<Earnings>, DataError> {
@@ -261,7 +261,7 @@ impl Standing {
         rules: &Rules,
         place: &PlaceState,
         building_index: usize,
-        quality: u16,
+        quality: &crate::FarmlandQuality,
         prices: &[u64],
         afters: &[crate::switching::AfterState],
     ) -> Result<Option<crate::PlannedMove>, DataError> {

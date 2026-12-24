@@ -397,7 +397,8 @@ fn the_filed_fifteen_unit_farm_decides_from_its_own_earnings() {
     let total = |price: u64| {
         let mut prices = base.clone();
         prices[oats] = price;
-        let frame = framed(&rules, &place, &prices, &want, &[1000, 1000]);
+        let quality = crate::FarmlandQuality::uniform(rules.fertility_reference_pm);
+        let frame = framed(&rules, &place, &prices, &want, &quality, &[1000, 1000]);
         let building = &place.buildings[farm];
         earnings(&frame, building, &building.herds).unwrap()
     };
@@ -478,7 +479,7 @@ fn a_full_wright_whose_forecast_loses_plans_no_downsize_without_a_record() {
             &context.base,
             wright,
             12,
-            context.quality,
+            &context.quality,
             &prices,
         );
         let mut looked = place.clone();

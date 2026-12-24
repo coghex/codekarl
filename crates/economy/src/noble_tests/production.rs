@@ -176,7 +176,9 @@ fn an_employed_demesne_keeps_its_overhead_in_the_monastery_sized_store() {
         Ok(places * 1_170_000)
     );
 
+    // An empty store has no ages; the replay leaves aged pay here (CK-709).
     place.buildings[demesne_index].stock.fill(0);
+    place.buildings[demesne_index].recipe_state.stock_spoilage = spoilage::Ages::default();
     let before = place.buildings[demesne_index].stock[oats];
     tests::prepare_test_people(&mut state.places[0]);
     rehydrate_market_prices(&rules, &mut state).unwrap();

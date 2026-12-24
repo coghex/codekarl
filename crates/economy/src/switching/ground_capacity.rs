@@ -2,8 +2,7 @@
 
 use super::{
     BTreeMap, BuildingState, BuildingType, DataError, LandCounts, LevelRecord, Method, PlaceState,
-    Rules, WantedBase, choose_terrain, definition, mean_fertility, missing_data,
-    planned_ore_claims, wanted_base,
+    Rules, WantedBase, choose_terrain, definition, missing_data, planned_ore_claims, wanted_base,
 };
 
 /// What the place's levels use, counted once for a look: the field room each ground gives up to usable-land levels (in
@@ -67,7 +66,7 @@ impl Usage {
 
 /// A read-only place snapshot shared only until a switch changes that place.
 pub(super) struct PlaceLookContext {
-    pub(super) quality: u16,
+    pub(super) quality: crate::FarmlandQuality,
     pub(super) base: WantedBase,
     pub(super) usage: Usage,
     pub(super) eligibility: Option<(u16, u8)>,
@@ -85,13 +84,13 @@ impl PlaceLookContext {
         year: Option<u16>,
         prices: &[u64],
     ) -> Result<Self, DataError> {
-        let quality = mean_fertility(land)?;
+        let quality = crate::FarmlandQuality::of(land)?;
         let base = wanted_base(
             rules,
             place,
             jobs,
             month,
-            quality,
+            &quality,
             year.unwrap_or(1).max(1),
             prices,
         )?;
@@ -111,10 +110,15 @@ impl PlaceLookContext {
     clippy::too_many_lines,
     reason = "Ground selection shares one budget across the terrain types"
 )]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The room left and the quality of the whole ground are separate figures."
+)]
 pub(super) fn capacity_grounds(
     rules: &Rules,
     def: &BuildingType,
     land: &LandCounts,
+    quality: &crate::FarmlandQuality,
     usage: &Usage,
     sources: &[&LevelRecord],
     target: &Method,
@@ -245,7 +249,7 @@ pub(super) fn capacity_grounds(
                         *fertility = 0;
                     }
                 }
-                let Some(ground) = choose_terrain(rules, target, &available, cost) else {
+                let Some(ground) = choose_terrain(rules, target, &available, cost, quality) else {
                     break;
                 };
                 *usage.by_ground.entry(ground.clone()).or_default() += cost;
@@ -278,6 +282,7 @@ pub(super) fn capacity_grounds(
                     target,
                     &available,
                     u64::from(def.land_per_level) * 1000,
+                    quality,
                 ) else {
                     break;
                 };
@@ -317,12 +322,14 @@ pub(super) fn free_capacity(
 
 #[expect(
     clippy::option_option,
-    reason = "Outer none means no room; inner none means a valid sea method."
+    clippy::too_many_arguments,
+    reason = "Outer none means no room, inner none a valid sea method; room and quality are separate figures."
 )]
 pub(super) fn target_ground(
     rules: &Rules,
     place: &PlaceState,
     land: &LandCounts,
+    quality: &crate::FarmlandQuality,
     usage: &Usage,
     building_index: usize,
     level: &LevelRecord,
@@ -336,7 +343,7 @@ pub(super) fn target_ground(
     }
     if crate::land_claims::MATERIALS.contains(&method.resource.as_str()) {
         return Ok(
-            capacity_grounds(rules, def, land, usage, &[level], method, 1)
+            capacity_grounds(rules, def, land, quality, usage, &[level], method, 1)
                 .into_iter()
                 .next(),
         );
@@ -355,7 +362,7 @@ pub(super) fn target_ground(
         .any(|method| method.herding.is_some())
     {
         return Ok(
-            capacity_grounds(rules, def, land, usage, &[level], method, 1)
+            capacity_grounds(rules, def, land, quality, usage, &[level], method, 1)
                 .into_iter()
                 .next(),
         );
@@ -388,6 +395,7 @@ pub(super) fn target_ground(
         method,
         &remaining,
         u64::from(def.land_per_level) * 1000,
+        quality,
     )
     .map(Some))
 }

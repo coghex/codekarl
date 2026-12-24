@@ -62,23 +62,45 @@ pub(super) fn start_data(
     }
 }
 
+fn fort(land: LandCounts) -> [StartLocation; 1] {
+    [StartLocation {
+        id: "fort".to_owned(),
+        kind: "ringfort".to_owned(),
+        size: 1,
+        latitude_e4: 530_000,
+        land,
+    }]
+}
+
 pub(super) fn start(
     rules: &Rules,
     data: &ScenarioEconomy,
     land: LandCounts,
 ) -> Result<(EconomyState, Vec<String>), DataError> {
-    let (mut state, report) = starting_state(
-        rules,
-        data,
-        &[StartLocation {
-            id: "fort".to_owned(),
-            kind: "ringfort".to_owned(),
-            size: 1,
-            latitude_e4: 530_000,
-            land,
-        }],
-        9,
-    )?;
+    let (mut state, report) = starting_state(rules, data, &fort(land), 9)?;
+    give_food(rules, &mut state);
+    Ok((state, report))
+}
+
+/// The same start as the builder leaves it, before peasants take a monastery's empty places (CK-707) and the replayed year.
+pub(super) fn built(
+    rules: &Rules,
+    data: &ScenarioEconomy,
+    land: LandCounts,
+) -> Result<(EconomyState, Vec<String>), DataError> {
+    let first = Date {
+        year: 1,
+        month: 9,
+        day: 1,
+        hour: 0,
+    };
+    let (mut state, report) =
+        build_structural_state(rules, data, &fort(land), first, 0, &BTreeMap::new())?;
+    give_food(rules, &mut state);
+    Ok((state, report))
+}
+
+fn give_food(rules: &Rules, state: &mut EconomyState) {
     let oats = good(rules, "oats");
     let milk = good(rules, "cow_milk");
     for place in &mut state.places {
@@ -96,7 +118,6 @@ pub(super) fn start(
             }
         }
     }
-    Ok((state, report))
 }
 
 pub(super) fn building_index(place: &PlaceState, kind: &str) -> usize {
@@ -107,6 +128,7 @@ pub(super) fn building_index(place: &PlaceState, kind: &str) -> usize {
         .unwrap()
 }
 
+mod household;
 mod housing;
 mod opening;
 mod production;
@@ -115,6 +137,6 @@ mod shipped_data;
 mod support;
 
 use support::{
-    Tenant, building, good, house, kind_index, ordinary_positions, paid_and_short, pay_rent,
-    place_of, rent_rules, rules, rules_with_small_housing,
+    Tenant, building, building_state, good, house, kind_index, ordinary_positions, paid_and_short,
+    pay_rent, place_of, rent_rules, rules, rules_with_small_housing,
 };

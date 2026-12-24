@@ -245,8 +245,15 @@ fn the_owned_curing_group_survives_the_deferred_opening_and_first_noon() {
     building.recipe_state.fleece.clear();
     crate::tests::sync_levels(&rules, building);
     crate::fill_starting_employment(&rules, &mut place.pops, &mut place.buildings);
-    let (handoff, _) =
-        crate::complete_stage_a(&rules, &scenario_data, &starts, date, &mut state).unwrap();
+    let (handoff, _) = crate::complete_stage_a(
+        &rules,
+        &scenario_data,
+        &starts,
+        date,
+        &crate::OpeningPeople::unnamed(42),
+        &mut state,
+    )
+    .unwrap();
     let place = &state.places[0];
     let building = &place.buildings[farm];
     assert_eq!(building.method_levels[curing_index], 1);

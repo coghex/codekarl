@@ -13,6 +13,8 @@ mod capacity_forecasts;
 mod capacity_switches;
 #[path = "collapse_storage.rs"]
 mod collapse_storage;
+#[path = "field_ground.rs"]
+mod field_ground;
 #[path = "fraction_carries.rs"]
 mod fraction_carries;
 #[path = "fraction_support.rs"]

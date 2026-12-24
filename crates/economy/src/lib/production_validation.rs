@@ -355,7 +355,6 @@ pub(super) fn check_production_carries(
     rules: &Rules,
     definition: &BuildingType,
     building: &BuildingState,
-    _quality_pm: u16,
     name: &str,
 ) -> Result<(), String> {
     for (method, goods) in &building.recipe_state.monthly_inputs {

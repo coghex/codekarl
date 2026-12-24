@@ -224,7 +224,7 @@ fn assert_november_ordinary_maturity() {
                 record.ground.as_deref(),
                 1,
                 month,
-                1000,
+                &crate::FarmlandQuality::uniform(1000),
                 full,
                 None,
                 None,
@@ -453,7 +453,16 @@ fn joint_projection_opens_a_stored_input_once_over_the_year() {
         joint_projection(&rules, building, def, &pools, &staff, 1000, 768, 1, &prices).unwrap();
     assert_eq!(result.output[product], Fraction::integer(1));
     assert_eq!(result.debit, Fraction::integer(90));
-    let mut base = wanted_base(&rules, &place, &BTreeMap::new(), 1, 1000, 768, &prices).unwrap();
+    let mut base = wanted_base(
+        &rules,
+        &place,
+        &BTreeMap::new(),
+        1,
+        &crate::FarmlandQuality::uniform(1000),
+        768,
+        &prices,
+    )
+    .unwrap();
     assert_eq!(base.produced[product], Fraction::integer(1));
     base.goods[product] = Fraction::integer(1);
     let others = wanted_without(
@@ -582,7 +591,7 @@ fn joint_projection_accumulates_mature_loss_when_ramped_output_is_zero() {
         .collect::<Vec<_>>();
     let context = LookUpkeep {
         place: &place,
-        quality: 1000,
+        quality: &crate::FarmlandQuality::uniform(1000),
         reserved: &vec![0; rules.goods.len()],
     };
     let projected = joint_projection_with_upkeep(

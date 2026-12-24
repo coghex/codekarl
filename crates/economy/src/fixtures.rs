@@ -782,7 +782,7 @@ pub fn opening_forestry_estimate_milli(
                     &exact,
                     manager,
                     month,
-                    rules.fertility_reference_pm,
+                    &crate::FarmlandQuality::uniform(rules.fertility_reference_pm),
                     13,
                 )?;
                 for good in crate::tools_goods(rules, method) {
@@ -818,6 +818,7 @@ pub fn no_imports(rules: &Rules, state: &mut EconomyState) -> crate::opening_rep
                 export_surplus: vec![0; rules.goods.len()],
             })
             .collect(),
+        staffing: Vec::new(),
     }
 }
 

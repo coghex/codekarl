@@ -3,7 +3,9 @@
 use super::{
     BTreeMap, DataError, Date, EconomyState, PlaceState, Rules, ScenarioEconomy, StartLocation,
     clientship, culture_goods, culture_populations, days_in_month, fuel, good_market,
-    initialize_cold_coverage, mean_fertility, missing_data, security, status, switching,
+    initialize_cold_coverage, missing_data,
+    opening_house_places::{OpeningPeople, fill_house_places, opening_staffing_report},
+    security, status, switching,
 };
 use crate::opening_replay::{PlaceLedger, StageAHandoff, StageAInput, replay_world};
 
@@ -23,7 +25,7 @@ pub(super) fn finish_wages(
             days_in_month(start_year, start_month)
                 .map_err(|error| missing_data("wages.month".into(), &error.to_string()))?,
         ),
-        mean_fertility(&location.land)?,
+        &crate::FarmlandQuality::of(&location.land)?,
     )?;
     Ok(())
 }
@@ -70,7 +72,9 @@ pub(super) fn finish_world(
     Ok(())
 }
 
-/// Replay the local opening year and finish the startup state in scenario order.
+/// Fill a monastery's empty places from the peasants without work (CK-707), replay the local opening year and finish the startup state,
+/// in scenario order. The handoff carries the staffing reports of the final hands. `people` holds the scenario's seed and the
+/// named people.
 ///
 /// # Errors
 /// Rejects wrong or dirty structural inputs, replay failures and finalizer errors
@@ -80,6 +84,7 @@ pub fn complete_stage_a(
     data: &ScenarioEconomy,
     locations: &[StartLocation],
     start: Date,
+    people: &OpeningPeople<'_>,
     state: &mut EconomyState,
 ) -> Result<(StageAHandoff, Vec<PlaceLedger>), DataError> {
     let inputs = locations
@@ -90,7 +95,9 @@ pub fn complete_stage_a(
         })
         .collect::<Vec<_>>();
     let mut next = state.clone();
-    let result = replay_world(rules, &mut next, start, &inputs)?;
+    fill_house_places(rules, locations, start, people, &mut next)?;
+    let mut result = replay_world(rules, &mut next, start, &inputs)?;
+    result.0.staffing = opening_staffing_report(rules, &next)?;
     for (place, location) in next.places.iter_mut().zip(locations) {
         finish_wages(rules, place, location, start.year, start.month)?;
     }

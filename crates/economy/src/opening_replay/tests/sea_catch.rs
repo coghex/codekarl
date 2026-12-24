@@ -156,7 +156,15 @@ fn replay_checks_waters_once_and_stage_a_refusal_is_atomic() {
             ..LandCounts::default()
         },
     }];
-    let error = complete_stage_a(&rules, &data, &starts, day, &mut state).unwrap_err();
+    let error = complete_stage_a(
+        &rules,
+        &data,
+        &starts,
+        day,
+        &crate::OpeningPeople::unnamed(0),
+        &mut state,
+    )
+    .unwrap_err();
     assert!(
         error.problem.contains("sea-fixture") && error.problem.contains("water"),
         "{error}"

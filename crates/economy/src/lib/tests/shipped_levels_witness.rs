@@ -307,7 +307,7 @@ fn the_witness_start_has_valid_mixed_levels_and_partial_staffing() {
         .map(|employment| employment.workers)
         .sum();
     assert!(filled > 0 && filled < pools.iter().map(|pool| pool.places).sum());
-    validate_level_records(&rules, &BTreeMap::new(), &state).unwrap();
+    validate_level_records(&rules, &state).unwrap();
 }
 
 #[test]

@@ -475,7 +475,14 @@ fn storage_keeper_offer_uses_highest_eligible_household_minimum() {
         method: "timber_wattle".into(),
     };
     place.buildings = vec![opening_storage(&rules, &place.pops, &row, "test", 0).unwrap()];
-    switching::commit_wage_offers(&rules, place, None, 1, rules.fertility_reference_pm).unwrap();
+    switching::commit_wage_offers(
+        &rules,
+        place,
+        None,
+        1,
+        &FarmlandQuality::uniform(rules.fertility_reference_pm),
+    )
+    .unwrap();
     assert_eq!(
         place.buildings[0].wage_offers.get("keepers"),
         Some(&expected)
@@ -485,7 +492,14 @@ fn storage_keeper_offer_uses_highest_eligible_household_minimum() {
         pop.workers = 0;
         pop.dependents = 0;
     }
-    switching::commit_wage_offers(&rules, place, None, 1, rules.fertility_reference_pm).unwrap();
+    switching::commit_wage_offers(
+        &rules,
+        place,
+        None,
+        1,
+        &FarmlandQuality::uniform(rules.fertility_reference_pm),
+    )
+    .unwrap();
     assert_eq!(place.buildings[0].wage_offers.get("keepers"), Some(&0));
     let mut restored = EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
     validate_wage_state(&rules, &restored).unwrap();

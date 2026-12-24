@@ -235,7 +235,7 @@ fn carried_bog_ore_scales_every_output_with_fractional_carry() {
         )
         .unwrap();
         let building = &day.places[0].buildings[0];
-        check_production_carries(&rules, def, building, 1000, "fixture").unwrap();
+        check_production_carries(&rules, def, building, "fixture").unwrap();
         [ore, brushwood].map(|good| {
             u128::from(ledger.produced[good]) * daily_production::TICKS_PER_UNIT
                 + building.production_carries[method][good]

@@ -121,7 +121,7 @@ pub(super) fn ranked_jobs(
     owners: &[u64],
     month: u8,
     month_days: u64,
-    quality: u16,
+    quality: &crate::FarmlandQuality,
     forecast: Option<&[ExactRatio]>,
     waters: &crate::PlaceWaters,
 ) -> Result<Vec<String>, DataError> {
@@ -205,7 +205,7 @@ pub(super) fn trim_and_rank_jobs(
     definition: &BuildingType,
     building_index: usize,
     month: u8,
-    quality: u16,
+    quality: &crate::FarmlandQuality,
 ) -> Result<(), DataError> {
     let days = ck_sim::days_in_month(1, month)
         .map_err(|error| missing_data("employment.month".into(), &error.to_string()))?;
@@ -315,7 +315,7 @@ pub(super) fn trim_and_rank_jobs_for_days(
     building_index: usize,
     month: u8,
     month_days: u64,
-    quality: u16,
+    quality: &crate::FarmlandQuality,
     forecast: Option<&[ExactRatio]>,
     waters: &crate::PlaceWaters,
 ) -> Result<(), DataError> {

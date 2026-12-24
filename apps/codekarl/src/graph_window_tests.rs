@@ -347,6 +347,9 @@ run(function()
     assert(csv.table(state, 'price:oats', function(k) return k end) == 'from,to,"a,b"\n0770-01,0770-02,1.500\n', step)
     state.columns[1].values = {1.5}
   end
+  state.columns[1].values = {0.954}
+  assert(csv.table(state, 'food_year', function(k) return k end) == 'from,to,"a,b"\n0770-01,0770-02,0.954\n',
+    csv.table(state, 'food_year', function(k) return k end))
 end)
 "#);
 }
@@ -766,6 +769,16 @@ run(function()
   assert(#one.lists == 3, 'three columns')
   -- Armagh sorts before Cong, under `global`.
   assert(one.lists[1].selected_row == 1 and one.lists[2].selected_row == 3 and one.lists[3].selected_row == 1, 'the place and people are marked')
+  -- A letter with a fada sorts as the plain one.
+  game.places = function() return {{id = 'cong', name = 'Cong'}, {id = 'ath', name = 'Áth Eine'}, {id = 'armagh', name = 'Armagh'},
+    {id = 'birr', name = 'birr'}} end
+  local subjects = game.history_subjects()
+  subjects.places.global = {'cong', 'ath', 'armagh', 'birr'}
+  game.history_subjects = function() return subjects end
+  graph.refresh{history_revision = 6, world = 0}
+  local names = {}
+  for _, row in ipairs(one:place_rows()) do names[#names + 1] = row.name end
+  assert(table.concat(names, ',') == 'Armagh,Áth Eine,birr,Cong', table.concat(names, ','))
 end)
 ");
 }

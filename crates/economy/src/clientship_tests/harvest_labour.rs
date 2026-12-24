@@ -163,7 +163,7 @@ fn labour_attendance_output_zero_wages_save_reload_death_switch_and_exclusions()
             waters: &state.places[0].waters.clone(),
             seed: 0,
             date: d,
-            quality_pm: rules.fertility_reference_pm,
+            quality_pm: &crate::FarmlandQuality::uniform(rules.fertility_reference_pm),
             prices: &prices,
             today: &today_l,
             crews: &crate::daily_production::PresentCrews::new(),
@@ -178,7 +178,7 @@ fn labour_attendance_output_zero_wages_save_reload_death_switch_and_exclusions()
             waters: &baseline.places[0].waters.clone(),
             seed: 0,
             date: d,
-            quality_pm: rules.fertility_reference_pm,
+            quality_pm: &crate::FarmlandQuality::uniform(rules.fertility_reference_pm),
             prices: &prices,
             today: &today_b,
             crews: &crate::daily_production::PresentCrews::new(),
@@ -319,7 +319,7 @@ fn labour_attendance_output_zero_wages_save_reload_death_switch_and_exclusions()
         when_day7,
         7,
         9,
-        rules.fertility_reference_pm,
+        &crate::FarmlandQuality::uniform(rules.fertility_reference_pm),
         None,
         &waters_snap,
     )
@@ -481,7 +481,10 @@ fn harvest_labour_preserves_ordinary_monthly_intake_budget_while_counting_agains
         let prices = vec![state.places[0].prices_milli.clone()];
         let named = BTreeMap::from([("seat".to_owned(), vec![Population::default(); 3])]);
         let nearby = BTreeMap::new();
-        let quality = BTreeMap::from([("seat".to_owned(), rules.fertility_reference_pm)]);
+        let quality = BTreeMap::from([(
+            "seat".to_owned(),
+            crate::FarmlandQuality::uniform(rules.fertility_reference_pm),
+        )]);
         let degree_hours = BTreeMap::new();
         let input = crate::place_hiring::FillInputs {
             named: &named,

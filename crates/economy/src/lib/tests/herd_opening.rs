@@ -103,7 +103,7 @@ fn herding_candidates_require_fertility_even_on_forest() {
         &rules.buildings[0],
         &land,
         0,
-        550,
+        &FarmlandQuality::uniform(550),
         &vec![0; rules.buildings[0].methods.len()],
         Some(&budget),
         1,
@@ -126,7 +126,7 @@ fn herding_candidates_require_fertility_even_on_forest() {
         &rules.buildings[0],
         &fertile,
         0,
-        550,
+        &FarmlandQuality::uniform(550),
         &vec![0; rules.buildings[0].methods.len()],
         Some(&budget),
         1,
@@ -148,7 +148,7 @@ fn herding_candidates_require_fertility_even_on_forest() {
         &rules.buildings[0],
         &fertile,
         0,
-        550,
+        &FarmlandQuality::uniform(550),
         &vec![0; rules.buildings[0].methods.len()],
         Some(&budget),
         1,
@@ -416,4 +416,84 @@ fn seeded_fleece_and_first_payday_do_not_count_december_twice() {
         state.places[0].buildings[0].recipe_state.fleece["sheep"],
         50_000
     );
+}
+
+/// The processors that would come with each herding level of a demesne of `ulaid` people with room for `units_left`
+/// more units, when it holds `held` already.
+fn herd_companions(held: &[&str], units_left: u32) -> BTreeMap<String, Vec<String>> {
+    let rules = shipped_rules();
+    let demesne = rules
+        .buildings
+        .iter()
+        .find(|building| building.id == "demesne")
+        .unwrap();
+    let ground = ["pasture", "forest"];
+    let land = LandCounts {
+        land_cells: ground.map(|id| (id.to_owned(), 100)).into(),
+        fertility_pm: ground.map(|id| (id.to_owned(), 100_000)).into(),
+        fertile_cells: 200,
+        fertile_cells_by_terrain: ground.map(|id| (id.to_owned(), 100)).into(),
+        ..Default::default()
+    };
+    let mut assigned = vec![0; demesne.methods.len()];
+    let records = held
+        .iter()
+        .zip(0..)
+        .map(|(id, number)| {
+            let method = demesne.methods.iter().position(|m| m.id == *id).unwrap();
+            assigned[method] += 1;
+            let ground = demesne.methods[method].herding.is_some();
+            opening_level_selection::opening_level(
+                number,
+                method,
+                ground.then(|| "pasture".to_owned()),
+                BTreeMap::new(),
+            )
+            .unwrap()
+        })
+        .collect::<Vec<_>>();
+    level_candidates(
+        &rules,
+        demesne,
+        &land,
+        0,
+        &FarmlandQuality::uniform(1000),
+        &assigned,
+        Some(&land_claims::LandBudget::new(&land)),
+        units_left,
+        &records,
+        Some("ulaid"),
+        (768, 10),
+        None,
+    )
+    .unwrap()
+    .into_iter()
+    .filter(|candidate| demesne.methods[candidate.index].herding.is_some())
+    .map(|candidate| {
+        let id = |method: &usize| demesne.methods[*method].id.clone();
+        let companions = candidate.accompanies.iter().map(id).collect();
+        (id(&candidate.index), companions)
+    })
+    .collect()
+}
+
+#[test]
+fn a_butcher_comes_only_with_a_herd_worth_butchering() {
+    // By the opening's own projection a cow or a sheep is worth no more dead than alive, and a pig is.
+    let companions = herd_companions(&[], 5);
+    assert_eq!(companions["cattle_herding"], ["milking"]);
+    assert_eq!(companions["pig_keeping"], ["butchering"]);
+}
+
+#[test]
+fn a_butcher_left_out_beside_cattle_comes_with_a_later_pig_herd() {
+    let companions = herd_companions(&["cattle_herding", "milking"], 5);
+    assert!(companions["cattle_herding"].is_empty());
+    assert_eq!(companions["pig_keeping"], ["butchering"]);
+}
+
+#[test]
+fn milking_takes_the_one_unit_an_idle_butcher_would_have_had() {
+    let companions = herd_companions(&[], 2);
+    assert_eq!(companions["cattle_herding"], ["milking"]);
 }

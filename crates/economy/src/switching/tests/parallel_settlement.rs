@@ -44,7 +44,7 @@ fn settle(
         768,
         5,
         &place.prices_milli,
-        1000,
+        &crate::FarmlandQuality::uniform(1000),
         when,
         42,
     )

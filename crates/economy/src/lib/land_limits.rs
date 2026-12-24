@@ -34,6 +34,59 @@ pub struct LandCounts {
     pub marine_island: bool,
 }
 
+/// The fertility of a place's farm land: the mean of each kind of ground, and of all of them together.
+///
+/// These are figures of the map. They are made from the map's counts, never from a copy with the room of other levels taken off.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FarmlandQuality {
+    mean_pm: u16,
+    by_ground: BTreeMap<String, u16>,
+}
+
+impl FarmlandQuality {
+    /// The figures of a place's land, each floored once in per-mille.
+    ///
+    /// # Errors
+    /// Refuses when a fertility sum exceeds `u64` or a mean exceeds `u16`.
+    pub fn of(land: &LandCounts) -> Result<Self, DataError> {
+        let mut by_ground = BTreeMap::new();
+        for (ground, &cells) in &land.fertile_cells_by_terrain {
+            if cells > 0 {
+                let total = land.fertility_pm.get(ground).copied().unwrap_or(0);
+                by_ground.insert(ground.clone(), mean_pm(total, cells)?);
+            }
+        }
+        Ok(Self {
+            mean_pm: mean_fertility(land)?,
+            by_ground,
+        })
+    }
+
+    /// The same figure on every ground, for a place without land data.
+    #[must_use]
+    pub const fn uniform(mean_pm: u16) -> Self {
+        Self {
+            mean_pm,
+            by_ground: BTreeMap::new(),
+        }
+    }
+
+    /// The quality of a level's own ground, in per-mille. A level without a ground, and a ground whose fertile cells are not
+    /// counted, take the place's mean.
+    #[must_use]
+    pub fn on(&self, ground: Option<&str>) -> u16 {
+        ground
+            .and_then(|ground| self.by_ground.get(ground))
+            .copied()
+            .unwrap_or(self.mean_pm)
+    }
+}
+
+fn mean_pm(total: u64, cells: u32) -> Result<u16, DataError> {
+    u16::try_from(total / u64::from(cells))
+        .map_err(|_| missing_data("map fertility".to_owned(), "mean fertility exceeds u16"))
+}
+
 /// Whether a water method may exist at this place. Water is never allocated.
 #[must_use]
 pub fn water_access(land: &LandCounts, method: &str) -> bool {
@@ -124,8 +177,7 @@ pub fn mean_fertility(land: &LandCounts) -> Result<u16, DataError> {
         .values()
         .try_fold(0_u64, |sum, value| sum.checked_add(*value))
         .ok_or_else(|| missing_data("map fertility".to_owned(), "fertility sum overflow"))?;
-    u16::try_from(total / u64::from(land.fertile_cells))
-        .map_err(|_| missing_data("map fertility".to_owned(), "mean fertility exceeds u16"))
+    mean_pm(total, land.fertile_cells)
 }
 
 /// Derive maximum buildable area from the current map and development.
@@ -218,11 +270,15 @@ pub fn can_build(
     Ok(proposed <= cap)
 }
 
+/// The kind of ground with room for a level where it yields most, or for a herd grazes best.
+///
+/// `land` holds the room that is left and `quality` the map's figures, which the room taken does not change.
 pub(super) fn choose_terrain(
     rules: &Rules,
     method: &Method,
     land: &LandCounts,
     fertility_needed: u64,
+    quality: &FarmlandQuality,
 ) -> Option<String> {
     let mut best: Option<(u128, usize, String)> = None;
     for (index, terrain) in rules.terrain_order.iter().enumerate() {
@@ -258,6 +314,11 @@ pub(super) fn choose_terrain(
                         });
                     sum + u128::from(*share) * u128::from(good_suit)
                 })
+                * if method.resource == "usable_land" {
+                    u128::from(quality.on(Some(terrain)))
+                } else {
+                    1
+                }
         };
         if best
             .as_ref()

@@ -19,7 +19,7 @@ pub(super) fn monthly_level_value(
     method: &Method,
     ground: Option<&str>,
     month: u8,
-    quality: u16,
+    quality: &crate::FarmlandQuality,
     waters: &crate::PlaceWaters,
     crew: Option<&CrewFactors>,
 ) -> Result<Fraction, DataError> {
@@ -114,7 +114,7 @@ pub(super) fn method_units(
     def: &BuildingType,
     method: &Method,
     ground: Option<&str>,
-    quality: u16,
+    quality: &crate::FarmlandQuality,
     waters: &crate::PlaceWaters,
     span: Span,
 ) -> Result<Vec<Fraction>, DataError> {
@@ -153,7 +153,7 @@ pub(super) fn method_units(
         } else if method.resource == "usable_land" {
             (
                 method_suitability_pm(rules, def, method, good, ground),
-                quality,
+                quality.on(ground),
                 rules.fertility_reference_pm,
             )
         } else {
@@ -211,7 +211,7 @@ pub(crate) fn normal_forecast_value(
     method: &Method,
     ground: Option<&str>,
     month: u8,
-    quality: u16,
+    quality: &crate::FarmlandQuality,
     waters: &crate::PlaceWaters,
 ) -> Result<ExactRatio, DataError> {
     Ok(as_rational(&monthly_level_value(
@@ -336,7 +336,7 @@ pub(super) fn prime_forecast_raw_cached(
     definition: &BuildingType,
     source: &mut BuildingState,
     month: u8,
-    quality: u16,
+    quality: &crate::FarmlandQuality,
     pools: &[crate::JobPool],
     staffed: &[ExactRatio],
     manager: u64,
@@ -377,7 +377,7 @@ pub(super) fn prime_forecast_raw(
     definition: &BuildingType,
     source: &mut BuildingState,
     month: u8,
-    quality: u16,
+    quality: &crate::FarmlandQuality,
     staffing: Option<(&[crate::JobPool], &[ExactRatio], u64)>,
 ) -> Result<(), DataError> {
     let needed = needed_raw_goods(rules, definition, source);
@@ -421,7 +421,7 @@ pub(super) fn monthly_forecast_values(
     def: &BuildingType,
     month: u8,
     month_days: u64,
-    quality: u16,
+    quality: &crate::FarmlandQuality,
 ) -> Result<Vec<ExactRatio>, DataError> {
     let reserves = crate::no_building_fuel_reserves(rules, place, &place.prices_milli);
     monthly_forecast_values_with_reserve(
@@ -447,7 +447,7 @@ pub(super) fn monthly_forecast_values_with_reserve(
     def: &BuildingType,
     month: u8,
     month_days: u64,
-    quality: u16,
+    quality: &crate::FarmlandQuality,
     reserved: &[u64],
 ) -> Result<Vec<ExactRatio>, DataError> {
     let prices = &place.prices_milli;
@@ -518,7 +518,7 @@ fn projected_upkeep(
     def: &BuildingType,
     month: u8,
     month_days: u64,
-    quality: u16,
+    quality: &crate::FarmlandQuality,
     projection: &mut crate::recipe::MonthlyRecipeProjection,
 ) -> Result<(Vec<ExactRatio>, crate::upkeep::ForecastMonthUpkeep), DataError> {
     use num_bigint::BigInt;
@@ -602,7 +602,7 @@ pub(super) fn monthly_level_profit(
     record: &LevelRecord,
     owners: &[u64],
     month: u8,
-    quality: u16,
+    quality: &crate::FarmlandQuality,
     waters: &crate::PlaceWaters,
 ) -> Result<SignedFraction, DataError> {
     let method = def

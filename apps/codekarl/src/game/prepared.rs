@@ -307,25 +307,8 @@ pub(super) fn load_part(
         let mut checksum = [0; 32];
         file.read_exact(&mut checksum)
             .map_err(|error| format!("missing handoff: {error}"))?;
-        // Its canonical size is fixed by the state, except for the place identifiers.
-        let expected = ck_economy::opening_replay::StageAHandoff {
-            rule_version: ck_economy::opening_replay::OPENING_STOCKS_RULE_VERSION,
-            places: save
-                .state
-                .economy
-                .places
-                .iter()
-                .map(|place| ck_economy::opening_replay::StageAPlace {
-                    place_id: place.id.clone(),
-                    gross_produced: vec![0; rules.goods.len()],
-                    export_surplus: vec![0; rules.goods.len()],
-                })
-                .collect(),
-        }
-        .to_bytes()
-        .map_err(|error| error.to_string())?;
-        let mut bytes = vec![0; expected.len()];
-        file.read_exact(&mut bytes)
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)
             .map_err(|error| format!("damaged handoff: {error}"))?;
         if Sha256::digest(&bytes).as_slice() != checksum {
             return Err("damaged handoff checksum".into());

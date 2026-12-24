@@ -306,14 +306,7 @@ fn a_pause_and_a_resume_keep_each_levels_straw_carry_as_it_was() {
             .iter()
             .find(|item| item.id == building.kind)
             .unwrap();
-        check_production_carries(
-            &rules,
-            definition,
-            building,
-            rules.fertility_reference_pm,
-            "monastery",
-        )
-        .unwrap();
+        check_production_carries(&rules, definition, building, "monastery").unwrap();
     };
     let carries = |state: &EconomyState| {
         (0..2)

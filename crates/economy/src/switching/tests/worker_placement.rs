@@ -19,7 +19,7 @@ fn released_sex_jobs_use_the_frozen_recipe_forecast_for_ranking() {
         &def,
         1,
         31,
-        1000,
+        &crate::FarmlandQuality::uniform(1000),
         vec![(0, Sex::Man)],
         &[true, false],
         None,
@@ -40,7 +40,7 @@ fn released_sex_jobs_use_the_frozen_recipe_forecast_for_ranking() {
         &def,
         1,
         31,
-        1000,
+        &crate::FarmlandQuality::uniform(1000),
         vec![(0, Sex::Man)],
         &[true, false],
         Some(&forecast),
@@ -76,7 +76,7 @@ fn placement_moves_the_lowest_ranked_source_first() {
         &def,
         0,
         1,
-        1000,
+        &crate::FarmlandQuality::uniform(1000),
         &[],
     )
     .unwrap();
@@ -112,7 +112,7 @@ fn placement_keeps_held_workers_and_respects_the_destination_sex_limit() {
         &def,
         0,
         1,
-        1000,
+        &crate::FarmlandQuality::uniform(1000),
         &held,
     )
     .unwrap();
@@ -156,7 +156,7 @@ fn switch_settlement_keeps_sex_rosters_and_offers_released_workers_places() {
         when,
         42,
         1,
-        1000,
+        &crate::FarmlandQuality::uniform(1000),
         None,
         &place.waters,
     )
@@ -251,7 +251,7 @@ fn switch_settlement_flags_the_newest_held_place_before_a_home_worker() {
         when,
         42,
         1,
-        1000,
+        &crate::FarmlandQuality::uniform(1000),
         None,
         &place.waters,
     )
@@ -299,7 +299,7 @@ fn flagged_returns_try_ranked_jobs_with_the_returning_sex() {
         0,
         &[row(Sex::Man, 1), row(Sex::Woman, 1), row(Sex::Man, 0)],
         1,
-        1000,
+        &crate::FarmlandQuality::uniform(1000),
         ck_sim::GameTime::from_date(Date {
             year: 768,
             month: 1,
@@ -339,7 +339,16 @@ fn return_to_an_abandoned_camp(below: u64) -> (Rules, PlaceState, PlaceState) {
     let camp = add_abandoned_camp(&rules, &mut place, below);
     let before = place.clone();
     let rows = [released_man(camp, "fellers")];
-    offer_flagged_returns(&rules, &mut place, PEASANT, &rows, 1, 1000, 0).unwrap();
+    offer_flagged_returns(
+        &rules,
+        &mut place,
+        PEASANT,
+        &rows,
+        1,
+        &crate::FarmlandQuality::uniform(1000),
+        0,
+    )
+    .unwrap();
     (rules, before, place)
 }
 
@@ -356,7 +365,7 @@ fn a_worker_who_returns_to_an_abandoned_building_takes_it_up_again() {
     assert!(camp.wage_current.is_empty());
     let mut state = crate::fixtures::world(vec![place]);
     crate::validate_wage_state(&rules, &state).unwrap();
-    crate::validate_level_records(&rules, &BTreeMap::new(), &state).unwrap();
+    crate::validate_level_records(&rules, &state).unwrap();
     crate::run_closing_payday(
         &rules,
         &mut state,
@@ -387,7 +396,16 @@ fn a_keeper_who_returns_to_a_storehouse_leaves_it_to_its_owners() {
     let after = [0, 1].map(|keepers| {
         let (rules, mut place, store) = storehouse_after_a_peasant_farm(keepers);
         let rows = [released_man(store, "keepers")];
-        offer_flagged_returns(&rules, &mut place, PEASANT, &rows, 1, 1000, 0).unwrap();
+        offer_flagged_returns(
+            &rules,
+            &mut place,
+            PEASANT,
+            &rows,
+            1,
+            &crate::FarmlandQuality::uniform(1000),
+            0,
+        )
+        .unwrap();
         let building = &place.buildings[store];
         let (abandoned, heir) = (building.abandoned, building.heir);
         let owners = crate::resolve_owner_shares(&mut place, store).unwrap();
@@ -409,7 +427,16 @@ fn returns_to_a_storehouse_and_a_refusing_camp_change_only_the_storehouse() {
         crate::resolve_owner_shares(&mut whole, store).unwrap();
         expected.buildings[store] = whole.buildings[store].clone();
         let rows = [released_man(0, "fellers"), released_man(store, "keepers")];
-        offer_flagged_returns(&rules, &mut place, PEASANT, &rows, 1, 1000, 0).unwrap();
+        offer_flagged_returns(
+            &rules,
+            &mut place,
+            PEASANT,
+            &rows,
+            1,
+            &crate::FarmlandQuality::uniform(1000),
+            0,
+        )
+        .unwrap();
         assert_eq!(place, expected);
     }
 }
@@ -477,8 +504,13 @@ fn completed_build_offers_its_flagged_hands_another_job() {
         places: vec![place],
         trade: crate::TradeCounters::default(),
     };
-    crate::run_trade_hour_with_quality(&rules, &mut state, date, &BTreeMap::from([(id, 1000)]))
-        .unwrap();
+    crate::run_trade_hour_with_quality(
+        &rules,
+        &mut state,
+        date,
+        &BTreeMap::from([(id, crate::FarmlandQuality::uniform(1000))]),
+    )
+    .unwrap();
     let place = &state.places[0];
     assert_eq!(place.buildings[0].employment[0].sex_jobs["high"].women, 1);
     assert_eq!(
@@ -532,7 +564,7 @@ fn after_a_pause(heir: Option<u32>, by_sex: bool) -> [u64; 2] {
             when,
             42,
             1,
-            1000,
+            &crate::FarmlandQuality::uniform(1000),
             None,
             &place.waters,
         )
@@ -549,7 +581,7 @@ fn after_a_pause(heir: Option<u32>, by_sex: bool) -> [u64; 2] {
             &def,
             0,
             1,
-            1000,
+            &crate::FarmlandQuality::uniform(1000),
         )
         .unwrap();
     }
@@ -586,7 +618,16 @@ fn a_worker_home_from_a_trip_is_asked_nothing_only_where_his_household_owns() {
         place.buildings[camp].heir = heir;
         // The second row must be judged as the first was, not by a household that the first made an owner.
         let rows = [released_man(camp, "fellers"), released_man(camp, "fellers")];
-        offer_flagged_returns(&rules, &mut place, PEASANT, &rows, 1, 1000, 0).unwrap();
+        offer_flagged_returns(
+            &rules,
+            &mut place,
+            PEASANT,
+            &rows,
+            1,
+            &crate::FarmlandQuality::uniform(1000),
+            0,
+        )
+        .unwrap();
         assert_eq!(
             place.buildings[camp].employment[PEASANT].workers,
             2 * taken,

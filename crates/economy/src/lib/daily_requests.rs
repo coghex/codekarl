@@ -50,7 +50,7 @@ pub fn run_daily_economy_with_quality(
     rules: &Rules,
     state: &mut EconomyState,
     date: Date,
-    quality_by_place: &BTreeMap<String, u16>,
+    quality_by_place: &BTreeMap<String, crate::FarmlandQuality>,
 ) -> Result<ProductionLedger, DataError> {
     run_daily_economy_with_context(
         rules,
@@ -70,7 +70,7 @@ pub fn run_daily_economy_with_context(
     rules: &Rules,
     state: &mut EconomyState,
     date: Date,
-    quality_by_place: &BTreeMap<String, u16>,
+    quality_by_place: &BTreeMap<String, crate::FarmlandQuality>,
     shelter_by_place: &BTreeMap<String, u64>,
     nearby_by_place: &BTreeMap<String, Vec<NearbyPlace>>,
 ) -> Result<ProductionLedger, DataError> {
@@ -92,7 +92,7 @@ pub fn run_daily_economy_with_floors(
     rules: &Rules,
     state: &mut EconomyState,
     date: Date,
-    quality_by_place: &BTreeMap<String, u16>,
+    quality_by_place: &BTreeMap<String, crate::FarmlandQuality>,
     shelter_by_place: &BTreeMap<String, u64>,
     nearby_by_place: &BTreeMap<String, Vec<NearbyPlace>>,
     floors: &BTreeMap<(String, usize), u64>,
@@ -121,7 +121,7 @@ pub fn run_daily_economy_with_land(
     rules: &Rules,
     state: &mut EconomyState,
     date: Date,
-    quality_by_place: &BTreeMap<String, u16>,
+    quality_by_place: &BTreeMap<String, crate::FarmlandQuality>,
     shelter_by_place: &BTreeMap<String, u64>,
     nearby_by_place: &BTreeMap<String, Vec<NearbyPlace>>,
     floors: &BTreeMap<(String, usize), u64>,
@@ -151,7 +151,7 @@ pub fn run_daily_economy_with_trade_neighbours(
     rules: &Rules,
     state: &mut EconomyState,
     date: Date,
-    quality_by_place: &BTreeMap<String, u16>,
+    quality_by_place: &BTreeMap<String, crate::FarmlandQuality>,
     shelter_by_place: &BTreeMap<String, u64>,
     nearby_by_place: &BTreeMap<String, Vec<NearbyPlace>>,
     floors: &BTreeMap<(String, usize), u64>,
@@ -215,7 +215,7 @@ pub fn run_daily_economy_with_degree_hours(
     rules: &Rules,
     state: &mut EconomyState,
     date: Date,
-    quality_by_place: &BTreeMap<String, u16>,
+    quality_by_place: &BTreeMap<String, crate::FarmlandQuality>,
     shelter_by_place: &BTreeMap<String, u64>,
     nearby_by_place: &BTreeMap<String, Vec<NearbyPlace>>,
     floors: &BTreeMap<(String, usize), u64>,
@@ -273,7 +273,7 @@ pub fn run_daily_economy_with_climate(
     rules: &Rules,
     state: &mut EconomyState,
     date: Date,
-    quality_by_place: &BTreeMap<String, u16>,
+    quality_by_place: &BTreeMap<String, crate::FarmlandQuality>,
     shelter_by_place: &BTreeMap<String, u64>,
     nearby_by_place: &BTreeMap<String, Vec<NearbyPlace>>,
     floors: &BTreeMap<(String, usize), u64>,
@@ -321,7 +321,7 @@ pub struct JointDailyInputs<'a> {
     /// Named census by place and pop.
     pub named: &'a BTreeMap<String, Vec<population::Population>>,
     /// Map-derived farmland quality.
-    pub quality: &'a BTreeMap<String, u16>,
+    pub quality: &'a BTreeMap<String, crate::FarmlandQuality>,
     /// Natural shelter by place.
     pub shelter: &'a BTreeMap<String, u64>,
     /// Recruitment neighbours.

@@ -160,22 +160,24 @@ impl Lot {
         Ok(())
     }
 
-    /// Ownership is the read-only snapshot shared by all payments this month.
+    /// Ownership is the read-only snapshot shared by all payments this month. The building that paid takes part like any other: the lot
+    /// is out of its store by now, and what comes back is a receipt and not make (CK-709).
     pub(super) fn route(
         mut self,
         rules: &Rules,
         place: &mut PlaceState,
         owners: &[Vec<u64>],
-        payer: usize,
         giver: usize,
         receipts: &Receipts,
     ) -> Result<u64, DataError> {
         if self.remaining == 0 {
             return Ok(0);
         }
-        if let Some(index) = place.buildings.iter().enumerate().find_map(|(index, b)| {
-            (index != payer && b.storehouse_accounts.is_some()).then_some(index)
-        }) {
+        if let Some(index) = place
+            .buildings
+            .iter()
+            .position(|b| b.storehouse_accounts.is_some())
+        {
             self.receive_account(
                 rules,
                 &mut place.buildings[index],
@@ -191,7 +193,7 @@ impl Lot {
                 .iter()
                 .enumerate()
                 .filter_map(|(index, building)| {
-                    if index == payer || building.storage.is_some() {
+                    if building.storage.is_some() {
                         return None;
                     }
                     let weight = if owns {
@@ -217,7 +219,7 @@ impl Lot {
                 .iter()
                 .enumerate()
                 .filter_map(|(index, b)| {
-                    (index != payer && b.storage.is_some() && owners[index][giver] > 0).then_some((
+                    (b.storage.is_some() && owners[index][giver] > 0).then_some((
                         b.kind != "granary",
                         std::cmp::Reverse(owners[index][giver]),
                         index,
@@ -243,8 +245,7 @@ impl Lot {
                 .iter()
                 .enumerate()
                 .filter_map(|(index, b)| {
-                    (index != payer
-                        && !tried[index]
+                    (!tried[index]
                         && b.storage.is_none()
                         && b.levels > 0
                         && rules

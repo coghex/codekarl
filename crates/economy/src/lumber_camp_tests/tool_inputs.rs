@@ -120,8 +120,10 @@ fn payday_on(
         hour: 12,
     };
     let place = state.places[0].id.clone();
-    let qualities =
-        BTreeMap::from([(place, quality.unwrap_or(daily_rules.fertility_reference_pm))]);
+    let qualities = BTreeMap::from([(
+        place,
+        FarmlandQuality::uniform(quality.unwrap_or(daily_rules.fertility_reference_pm)),
+    )]);
     let ledger =
         run_daily_economy_with_quality(&daily_rules, &mut state, date, &qualities).unwrap();
     let drawn = ledger
@@ -405,7 +407,10 @@ fn ore_payday(
         hour: 12,
     };
     let place = state.places[0].id.clone();
-    let qualities = BTreeMap::from([(place, daily_rules.fertility_reference_pm)]);
+    let qualities = BTreeMap::from([(
+        place,
+        FarmlandQuality::uniform(daily_rules.fertility_reference_pm),
+    )]);
     let ledger =
         run_daily_economy_with_quality(&daily_rules, &mut state, date, &qualities).unwrap();
     let drawn = ledger

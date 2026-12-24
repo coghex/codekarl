@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 mod calendar_production;
 mod consumption;
 mod craft;
+mod field_ground;
 mod herd;
 mod last_summer;
 mod local_materials;

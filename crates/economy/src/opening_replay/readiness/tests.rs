@@ -33,6 +33,7 @@ fn handoff(rules: &Rules, state: &EconomyState) -> StageAHandoff {
                 export_surplus: vec![0; rules.goods.len()],
             })
             .collect(),
+        staffing: Vec::new(),
     }
 }
 
@@ -46,6 +47,7 @@ fn handoff_canonical_and_layout_validation() {
     let state = world(vec![a, b]);
     let mut valid = handoff(&rules, &state);
     valid.places[1].gross_produced[good(&rules, "oats")] = 555;
+    valid.staffing = vec!["b: monastery/herders 1 of 2 places filled".into()];
     let bytes = valid.to_bytes().unwrap();
     assert_eq!(valid.to_bytes().unwrap(), bytes);
     assert_eq!(StageAHandoff::from_bytes(&bytes).unwrap(), valid);

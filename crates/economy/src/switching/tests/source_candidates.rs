@@ -210,7 +210,7 @@ fn switching_with_a_paused_level_keeps_fixed_tick_carry() {
         768,
         5,
         &prices,
-        1000,
+        &crate::FarmlandQuality::uniform(1000),
         None,
         &place.waters,
         None,

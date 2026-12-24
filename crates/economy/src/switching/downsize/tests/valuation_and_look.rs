@@ -16,7 +16,7 @@ fn wages_are_charged_by_paid_share_and_decide_the_sign() {
             prices: &prices,
             want: &want,
             month: 1,
-            quality: rules.fertility_reference_pm,
+            quality: &crate::FarmlandQuality::uniform(rules.fertility_reference_pm),
             owners,
         };
         earnings(&frame, building, &building.herds).unwrap().figures[0]
@@ -81,7 +81,7 @@ fn herd_increase_is_shared_by_grazing_room_and_the_poorer_ground_earns_less() {
         prices: &prices,
         want: &want,
         month: 1,
-        quality: rules.fertility_reference_pm,
+        quality: &crate::FarmlandQuality::uniform(rules.fertility_reference_pm),
         owners: &[1000, 1000],
     };
     let building = &place.buildings[farm];
@@ -151,7 +151,8 @@ fn a_developing_level_earns_its_developing_yield() {
     let prices = prices(&rules);
     let owners = [1000, 1000];
     let mature = {
-        let frame = framed(&rules, &place, &prices, &want, &owners);
+        let quality = crate::FarmlandQuality::uniform(rules.fertility_reference_pm);
+        let frame = framed(&rules, &place, &prices, &want, &quality, &owners);
         earnings(&frame, &place.buildings[farm], &[])
             .unwrap()
             .figures[0]
@@ -160,7 +161,8 @@ fn a_developing_level_earns_its_developing_yield() {
     };
     place.buildings[farm].level_records[0].paydays = 0;
     let young = {
-        let frame = framed(&rules, &place, &prices, &want, &owners);
+        let quality = crate::FarmlandQuality::uniform(rules.fertility_reference_pm);
+        let frame = framed(&rules, &place, &prices, &want, &quality, &owners);
         earnings(&frame, &place.buildings[farm], &[])
             .unwrap()
             .figures[0]
@@ -177,7 +179,8 @@ fn tools_follow_the_places_staffed_not_the_places_offered() {
     let prices = prices(&rules);
     let owners = [1000, 1000];
     let figure = |place: &PlaceState| {
-        let frame = framed(&rules, place, &prices, &want, &owners);
+        let quality = crate::FarmlandQuality::uniform(rules.fertility_reference_pm);
+        let frame = framed(&rules, place, &prices, &want, &quality, &owners);
         earnings(&frame, &place.buildings[farm], &[])
             .unwrap()
             .figures[0]
@@ -243,7 +246,8 @@ fn a_cheese_level_takes_the_milk_of_its_own_farm_and_buys_its_salt() {
         prices
     };
     let figures = |prices: &[u64]| {
-        let frame = framed(&rules, &place, prices, &want, &owners);
+        let quality = crate::FarmlandQuality::uniform(rules.fertility_reference_pm);
+        let frame = framed(&rules, &place, prices, &want, &quality, &owners);
         let building = &place.buildings[farm];
         earnings(&frame, building, &building.herds).unwrap().figures
     };
@@ -320,7 +324,8 @@ fn two_changes_together_would_pay_but_no_single_one_does_so_the_building_is_down
     let want = ample(&rules);
     let owners = [1000, 1000];
     let sum = |state: &BuildingState| {
-        let frame = framed(&rules, &place, &prices, &want, &owners);
+        let quality = crate::FarmlandQuality::uniform(rules.fertility_reference_pm);
+        let frame = framed(&rules, &place, &prices, &want, &quality, &owners);
         earnings(&frame, state, &state.herds)
             .unwrap()
             .figures
@@ -425,7 +430,8 @@ fn crew_gear_follows_the_staffed_share_of_the_crew() {
         place.buildings[farm].employment[0]
             .jobs
             .insert("peasant_labour".into(), staffed);
-        let frame = framed(&rules, place, &prices, &want, &owners);
+        let quality = crate::FarmlandQuality::uniform(rules.fertility_reference_pm);
+        let frame = framed(&rules, place, &prices, &want, &quality, &owners);
         earnings(&frame, &place.buildings[farm], &[])
             .unwrap()
             .figures[0]
@@ -481,7 +487,8 @@ fn each_method_spends_only_its_own_work() {
         prices
     };
     let figures = |prices: &[u64]| {
-        let frame = framed(&rules, &place, prices, &want, &owners);
+        let quality = crate::FarmlandQuality::uniform(rules.fertility_reference_pm);
+        let frame = framed(&rules, &place, prices, &want, &quality, &owners);
         let building = &place.buildings[farm];
         earnings(&frame, building, &building.herds).unwrap().figures
     };
@@ -593,7 +600,7 @@ fn the_scheduled_look_downsizes_the_cattle_farm_that_only_two_changes_together_w
             &context.base,
             farm,
             12,
-            context.quality,
+            &context.quality,
             &prices,
         )
         .unwrap();
@@ -615,7 +622,7 @@ fn the_scheduled_look_downsizes_the_cattle_farm_that_only_two_changes_together_w
         )
         .unwrap();
         let plan = standing
-            .plan(&rules, &place, farm, context.quality, &prices, &look.after)
+            .plan(&rules, &place, farm, &context.quality, &prices, &look.after)
             .unwrap();
         // The state the two changes would leave, valued on the same snapshot.
         let mut together = place.buildings[farm].clone();
@@ -637,7 +644,7 @@ fn the_scheduled_look_downsizes_the_cattle_farm_that_only_two_changes_together_w
             prices: &prices,
             want: &standing.want,
             month: 12,
-            quality: context.quality,
+            quality: &context.quality,
             owners: &standing.owners,
         };
         let both = earnings(&frame, &together, &together.herds).unwrap().total;
@@ -670,7 +677,8 @@ fn straw_follows_the_grain_of_a_developing_level() {
     let want = ample(&rules);
     let owners = [1000, 1000];
     let figure = |place: &PlaceState| {
-        let frame = framed(&rules, place, &prices, &want, &owners);
+        let quality = crate::FarmlandQuality::uniform(rules.fertility_reference_pm);
+        let frame = framed(&rules, place, &prices, &want, &quality, &owners);
         earnings(&frame, &place.buildings[farm], &[])
             .unwrap()
             .figures[0]
@@ -704,7 +712,8 @@ fn a_huge_committed_offer_neither_wraps_nor_panics() {
     let want = ample(&rules);
     let prices = prices(&rules);
     let figure = |owners: &[u64]| {
-        let frame = framed(&rules, &place, &prices, &want, owners);
+        let quality = crate::FarmlandQuality::uniform(rules.fertility_reference_pm);
+        let frame = framed(&rules, &place, &prices, &want, &quality, owners);
         earnings(&frame, &place.buildings[farm], &[])
             .unwrap()
             .figures[0]

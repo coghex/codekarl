@@ -25,7 +25,7 @@ fn at(year: u16, month: u8, day: u8, hour: u8) -> GameTime {
     GameTime::from_date(date(year, month, day, hour)).unwrap()
 }
 
-fn assets() -> PathBuf {
+pub(super) fn assets() -> PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets")
 }
 
@@ -77,7 +77,7 @@ fn pop_of<'a>(state: &'a EconomyState, pop: &PopLocator) -> &'a ck_economy::PopS
         .pops[pop.slot as usize]
 }
 
-fn character(id: u64, born: GameTime, pop: &PopLocator, sex: Sex) -> Character {
+pub(super) fn character(id: u64, born: GameTime, pop: &PopLocator, sex: Sex) -> Character {
     let mut genetics = GeneticRecord::default();
     genetics.value[9..13].copy_from_slice(&[5000; 4]);
     for stat in 0..9 {
@@ -108,7 +108,7 @@ fn character(id: u64, born: GameTime, pop: &PopLocator, sex: Sex) -> Character {
     }
 }
 
-fn store_of(characters: Vec<Character>) -> CharacterStore {
+pub(super) fn store_of(characters: Vec<Character>) -> CharacterStore {
     let next = characters.iter().map(|c| c.id).max().unwrap_or(0) + 1;
     let live: BTreeMap<u64, Character> = characters.into_iter().map(|c| (c.id, c)).collect();
     let mut bytes = Vec::new();
