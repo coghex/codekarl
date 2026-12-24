@@ -72,6 +72,7 @@ pub use estate_locks::PlaceEstateLocks;
 pub use estate_settlement::EstateAssets;
 pub use estate_settlement::release_settled_estates;
 pub use estate_settlement::release_settled_estates_in_world;
+pub(crate) use estate_settlement::release_vehicles;
 pub use estate_settlement::settle_held_contracts;
 pub use estate_settlement::settle_held_contracts_in_world;
 

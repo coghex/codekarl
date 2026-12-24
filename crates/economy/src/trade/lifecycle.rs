@@ -393,7 +393,7 @@ fn return_goods(
     Ok(returned)
 }
 
-/// Ends the jobs of a pop whose last person is dying that have not started, before its estate is captured: they are given up, the
+/// Ends the jobs of a pop that have not started, when its last person dies (before its estate is captured) or leaves: they are given up, the
 /// animals no herd takes are slaughtered at once, and all their goods join the pop's store. Returns the goods that joined it, or none
 /// if there was no such job. An error can leave the place half changed, so the caller passes a staged one.
 pub(crate) fn end_unstarted_jobs(

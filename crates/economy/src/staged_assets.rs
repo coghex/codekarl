@@ -69,6 +69,17 @@ impl Snapshot {
             claims,
         })
     }
+
+    /// The snapshot without its goods, in store and on account, for a caller that settles those itself.
+    pub(crate) fn without_goods(mut self) -> Self {
+        self.pop.stock.fill(0);
+        self.remaining.stock.fill(0);
+        let accounts = self.accounts.iter_mut().chain(&mut self.accounts_remaining);
+        for account in accounts.flatten() {
+            account.fill(0);
+        }
+        self
+    }
 }
 
 fn share(amount: u64, remaining: u64, count: u64, size: u64, held: u64, last: bool) -> Option<u64> {

@@ -320,6 +320,13 @@ fn cargo_item(
     })
 }
 
+/// The grams and millilitres one unit of a good takes up as cargo; none for an animal no trip can load.
+pub(crate) fn unit_load(rules: &Rules, good: usize) -> Option<(u128, u128)> {
+    let definition = rules.goods.get(good)?;
+    let unit = cargo_item(rules, good, definition, species_of(rules, good), 1)?;
+    Some((unit.weight_g, unit.space_ml))
+}
+
 /// The carriers, riding vehicles, packed goods and driven stock of a leg.
 fn leg_load<'a>(
     rules: &'a Rules,

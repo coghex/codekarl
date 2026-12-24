@@ -2,8 +2,8 @@
 
 use super::{
     BTreeMap, BuildingState, DataError, EconomyState, PlaceState, PopGenetics, PopState, Rules,
-    SupperState, births, building_condition, contracts, deaths, food_energy, missing_data,
-    place_deaths, population, population_transfer, resolve_place_ownership, security,
+    births, building_condition, contracts, deaths, food_energy, last_person_assets::AssetUndo,
+    missing_data, place_deaths, population, population_transfer, resolve_place_ownership, security,
     select_provisional_release, trade, transfer_wage_claims, weight,
 };
 
@@ -34,8 +34,8 @@ struct StagedHead {
     buildings: Option<Vec<BuildingState>>,
     /// Whether the removal was counted as a pending death (a death), not a move between pops (CK-366).
     counted: bool,
-    /// The place and the supper ledger before the death, whole; kept only when the death ended unstarted trade jobs.
-    before_jobs: Option<Box<(PlaceState, SupperState)>>,
+    /// The places and the supper ledger before, whole; kept only when a death ended unstarted trade jobs or a last person moved assets.
+    before_assets: Option<AssetUndo>,
 }
 
 /// What a head moved between two pops took from them, so that the move can be put back (CK-366): the source's head and released
@@ -403,17 +403,17 @@ impl EconomyState {
         cause: &str,
         rules: &Rules,
     ) -> Result<HeadUndo, DataError> {
-        let before_jobs = self.end_jobs_before_last_death(rules, place, slot)?;
+        let before = self.end_jobs_of_last_person(rules, place, slot)?;
         match self.remove_character_head_named(place, slot, person, cause) {
             Ok(mut undo) => {
                 if let Some(staged) = &mut undo.staged {
-                    staged.before_jobs = before_jobs;
+                    staged.before_assets = before;
                 }
                 Ok(undo)
             }
             Err(error) => {
-                if let Some(before) = &before_jobs {
-                    self.restore_before_jobs(before);
+                if let Some(before) = &before {
+                    self.restore_assets(before);
                 }
                 Err(error)
             }
@@ -422,12 +422,12 @@ impl EconomyState {
 
     /// End the unstarted trade jobs of a pop with one person left. Returns the place and the supper ledger as they were, or none if
     /// nothing changed.
-    fn end_jobs_before_last_death(
+    pub(super) fn end_jobs_of_last_person(
         &mut self,
         rules: &Rules,
         place: &str,
         slot: usize,
-    ) -> Result<Option<Box<(PlaceState, SupperState)>>, DataError> {
+    ) -> Result<Option<AssetUndo>, DataError> {
         let Some(state) = self.places.iter_mut().find(|state| state.id == place) else {
             return Ok(None);
         };
@@ -446,16 +446,18 @@ impl EconomyState {
         let mut supper = self.supper.clone();
         supper.interval_flow(place, "given-up job goods returned", &joined, true)?;
         Ok(Some(Box::new((
-            std::mem::replace(state, next),
+            vec![std::mem::replace(state, next)],
             std::mem::replace(&mut self.supper, supper),
         ))))
     }
 
-    fn restore_before_jobs(&mut self, (place, supper): &(PlaceState, SupperState)) {
-        if let Some(state) = self.places.iter_mut().find(|state| state.id == place.id) {
-            state.clone_from(place);
+    fn restore_assets(&mut self, before: &AssetUndo) {
+        for place in &before.0 {
+            if let Some(state) = self.places.iter_mut().find(|state| state.id == place.id) {
+                state.clone_from(place);
+            }
         }
-        self.supper.clone_from(supper);
+        self.supper.clone_from(&before.1);
     }
 
     /// Take the head of a character from a pop by the cohort rule of [`remove_character_head`](Self::remove_character_head),
@@ -652,7 +654,7 @@ impl EconomyState {
                 buildings,
                 counted: death && named.is_none(),
                 named_death: None,
-                before_jobs: None,
+                before_assets: None,
             }),
         };
         if let Err(error) = settled {
@@ -734,8 +736,8 @@ impl EconomyState {
         if let Some(id) = staged.estate {
             self.contracts.cancel_estate(id);
         }
-        if let Some(before) = &staged.before_jobs {
-            self.restore_before_jobs(before);
+        if let Some(before) = &staged.before_assets {
+            self.restore_assets(before);
         }
     }
 
@@ -744,7 +746,8 @@ impl EconomyState {
     /// a worker if the pop has one, else a dependent; an employed worker's position is released at once) but is **not** counted as a
     /// death, and arrives in the destination in the same cohort (a worker arrives unemployed). The destination's genetic state
     /// blends with one head of the source's (the people-weighted rule of [`PopGenetics::blend`]); wage claims follow the head
-    /// within the debtor's place and are written off across places. Nothing changes on an error.
+    /// within the debtor's place and are written off across places. With rules, a pop's last person takes a load of its goods along
+    /// (`lib/last_person_assets.rs`). Nothing changes on an error.
     ///
     /// # Errors
     /// A missing place or pop slot, the same pop on both sides, a source with no head to take, a head count that overflows or a
@@ -926,7 +929,8 @@ impl EconomyState {
             .blend(size, &source.genetics, 1)
             .map_err(|error| missing_data("marriage.genetics".to_owned(), &error.to_string()))?;
         // The head joins the pop's body and stores as any arrival does, among the people at home (CK-538 rule 11).
-        let settled = if let Some(rules) = security_rules.or(provisional.map(|(rules, _)| rules)) {
+        let rules = security_rules.or(provisional.map(|(rules, _)| rules));
+        let settled = if let Some(rules) = rules {
             let place = self
                 .places
                 .iter()
@@ -963,7 +967,18 @@ impl EconomyState {
                 "destination cell overflow or invalid mark",
             ));
         }
-        let head = self.take_character_head(from.0, from.1, minor, false, provisional, named)?;
+        let (snapshot, before_assets) = match rules.filter(|_| source_size == 1) {
+            Some(rules) => self.prepare_last_person(rules, from, to)?.unzip(),
+            None => (None, None),
+        };
+        let taken = self.take_character_head(from.0, from.1, minor, false, provisional, named);
+        if let (Err(_), Some(before)) = (&taken, &before_assets) {
+            self.restore_assets(before);
+        }
+        let mut head = taken?;
+        if let Some(staged) = &mut head.staged {
+            staged.before_assets = before_assets;
+        }
         let worker = head.staged.as_ref().is_some_and(|staged| staged.worker);
         let previous_contracts = contract_move.as_ref().map(|_| self.contracts.clone());
         let previous_security = if size == 0 && security_rules.is_some() {
@@ -1037,6 +1052,12 @@ impl EconomyState {
         // Only now: the head may have joined an owner, and its claims may have followed it to a building it inherits.
         if source_size == 1
             && let Err(error) = resolve_place_ownership(source_place)
+        {
+            self.restore_character_move(&undo);
+            return Err(error);
+        }
+        if let (Some(rules), Some(snapshot)) = (rules, snapshot)
+            && let Err(error) = self.carry_last_person_assets(rules, from, to, snapshot)
         {
             self.restore_character_move(&undo);
             return Err(error);

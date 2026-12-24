@@ -60,6 +60,8 @@ mod housing;
 mod inland_diet;
 #[path = "tests/job_attendance.rs"]
 mod job_attendance;
+#[path = "tests/last_person_assets.rs"]
+mod last_person_assets;
 #[path = "tests/level_look.rs"]
 mod level_look;
 #[path = "tests/level_paydays.rs"]

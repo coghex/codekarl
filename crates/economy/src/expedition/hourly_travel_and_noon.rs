@@ -208,7 +208,7 @@ fn wear(
 }
 
 /// Records units lost because nothing at the place could take them, on the place's and the pop's counters.
-fn record_loss(
+pub(crate) fn record_loss(
     rules: &Rules,
     place: &mut PlaceState,
     pop: usize,
@@ -237,6 +237,42 @@ fn record_loss(
         .checked_add(units)
         .ok_or_else(|| missing_data("counters.losses".to_owned(), "pop loss counter overflow"))?;
     Ok(())
+}
+
+/// Brings units of a good from outside a pop to its store and, beyond its room, on by the overflow route with the pop as giver. Returns
+/// the units that nothing took, recorded as lost.
+pub(crate) fn receive_goods(
+    rules: &Rules,
+    place: &mut PlaceState,
+    pop: usize,
+    good: usize,
+    units: u64,
+    age: &mut crate::spoilage::Ages,
+) -> Result<u64, DataError> {
+    let key = u32::try_from(good)
+        .map_err(|_| missing_data("trade.unload".into(), "good index overflow"))?;
+    let held = place.pops[pop].stock[good];
+    let mut left = crate::receive_pop(rules, &mut place.pops[pop], good, units)?;
+    age.transfer(
+        &mut place.pops[pop].consumption.stock_spoilage,
+        key,
+        units,
+        units - left,
+        held,
+        1,
+    )
+    .ok_or_else(|| missing_data("trade.unload".into(), "invalid returning stock age"))?;
+    left = crate::route_pop_surplus_aged(
+        rules,
+        &mut place.pops,
+        &mut place.buildings,
+        pop,
+        good,
+        left,
+        age,
+    )?;
+    record_loss(rules, place, pop, good, left)?;
+    Ok(left)
 }
 
 /// Unloads an expedition that has come home, in the hour it arrives (r134): what it brings goes to its trader's store and accounts by
@@ -340,27 +376,7 @@ pub(super) fn unload(
                 1,
             )
             .ok_or_else(|| missing_data("trade.unload".into(), "invalid supply age"))?;
-        let held = place.pops[trader].stock[good];
-        let mut left = crate::receive_pop(rules, &mut place.pops[trader], good, units)?;
-        age.transfer(
-            &mut place.pops[trader].consumption.stock_spoilage,
-            key,
-            units,
-            units - left,
-            held,
-            1,
-        )
-        .ok_or_else(|| missing_data("trade.unload".into(), "invalid returning stock age"))?;
-        left = crate::route_pop_surplus_aged(
-            rules,
-            &mut place.pops,
-            &mut place.buildings,
-            trader,
-            good,
-            left,
-            &mut age,
-        )?;
-        record_loss(rules, place, trader, good, left)?;
+        let left = receive_goods(rules, place, trader, good, units, &mut age)?;
         received[good] = units;
         lost[good] = left;
         if left < units {

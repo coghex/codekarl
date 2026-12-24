@@ -1,0 +1,203 @@
+//! What a pop's last person takes along at a marriage, and where the rest goes.
+
+use super::*;
+
+const MAN: population::PersonCell = population::PersonCell {
+    sex: population::Sex::Man,
+    stage: population::Stage::Adult,
+    childhood_mark: false,
+};
+
+fn people(pop: &mut PopState, men: u64) {
+    pop.cells = population::Population::default();
+    pop.cells.men.adults = men;
+    pop.workers = men;
+    pop.dependents = 0;
+}
+
+/// At 14:00, a count to supper is pending. In `old` a man alone holds more goods than he can carry, in his store and on account, a
+/// hand cart job that waits with two loads of wood, a hand cart and an ox cart. The clergy of `old` own its church. Two men are his
+/// next pop, in `old` (slot 2) or in `new` (slot 0); neither they nor the clergy are hungry enough for alms.
+fn one_man_household() -> (Rules, EconomyState) {
+    let mut rules = fixtures::rules();
+    let good = |id: &str| fixtures::good(&rules, id);
+    let (butter, wine, ale, seaweed, oats, wood) = (
+        good("butter"),
+        good("wine"),
+        good("ale"),
+        good("seaweed"),
+        good("oats"),
+        good("hardwood"),
+    );
+    rules.goods[wine].pop_limit_milli = 10_000;
+    let mut old = fixtures::place(&rules, 3);
+    old.id = "old".into();
+    old.pops[2].kind = "peasant".into();
+    let mut new = fixtures::place(&rules, 1);
+    new.id = "new".into();
+    let church = swap_tests::add_building(&rules, &mut old, "monastery", 1);
+    swap_tests::own(&mut old, church, 1, 1);
+    old.buildings[church].herds = vec![0; rules.herd_species.len()];
+    let house = swap_tests::storehouse(&rules, &mut old);
+    swap_tests::storehouse(&rules, &mut new);
+    for (index, pop) in old.pops.iter_mut().chain(&mut new.pops).enumerate() {
+        pop.id = ck_sim::pop_id(u64::try_from(index + 1).unwrap());
+        people(pop, 2);
+        pop.stock[oats] = 10;
+        pop.consumption.last_food_burn = 1;
+        pop.clothing_state.balance_tenths = 7;
+    }
+    let mover = &mut old.pops[0];
+    people(mover, 1);
+    for (good, units) in [
+        (butter, 200),
+        (wine, 30),
+        (ale, 5),
+        (seaweed, 10),
+        (oats, 30),
+        (wood, 5),
+    ] {
+        mover.stock[good] = units;
+    }
+    let key = |good: usize| u32::try_from(good).unwrap();
+    mover.consumption.stock_spoilage.set(key(butter), 2_000_000);
+    mover.consumption.pantry_kcal[oats] = 900;
+    mover.consumption.pantry_spoilage.set(key(oats), 300);
+    mover.consumption.salt_pantry_milli = 70;
+    mover.consumption.necessities_centi = 50;
+    mover.consumption.comfort_milli = 400;
+    swap_tests::account(&mut old, house, 0, wine, 50);
+    swap_tests::account(&mut old, house, 0, ale, 15);
+    old.buildings[house]
+        .recipe_state
+        .account_spoilage
+        .entry(0)
+        .or_default()
+        .set(key(wine), 5_000_000);
+    for (number, id) in [(1, "hand_cart"), (2, "ox_cart")] {
+        let kind = rules.vehicles.iter().position(|kind| kind.id == id);
+        old.trade.vehicles.push(Vehicle {
+            number,
+            kind: u32::try_from(kind.unwrap()).unwrap(),
+            pop: 0,
+            free: true,
+            materials: None,
+        });
+    }
+    let mut state = fixtures::world(vec![old, new]);
+    state.next_pop_serial = 5;
+    initialize_supper(&rules, &mut state, 14).unwrap();
+    state
+        .order_build(&rules, 0, 0, "hand_cart", 14)
+        .expect("job");
+    assert_eq!(state.places[0].trade.jobs[0].stock[wood], 2);
+    assert_loads(&rules, &state);
+    (rules, state)
+}
+
+/// The trade state and the count to supper of every place are valid, also once saved and loaded.
+fn assert_loads(rules: &Rules, state: &EconomyState) {
+    let loaded = EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
+    for state in [state, &loaded] {
+        validate_trade_state_at(rules, state, 14).unwrap();
+        validate_supper_state_at(rules, state, 14).unwrap();
+    }
+}
+
+fn units(rules: &Rules, goods: &[(&str, u64)]) -> Vec<u64> {
+    let mut units = vec![0; rules.goods.len()];
+    for &(id, count) in goods {
+        units[fixtures::good(rules, id)] = count;
+    }
+    units
+}
+
+/// Moves the man to the pop `to` and checks what holds wherever it is. Of his goods he takes 525 kg, dearest for their weight first:
+/// all the butter and wine, 14 of 20 ale (no 15th fits) and, lighter, 5 of 10 seaweed. The oats and wood are heavier than what is
+/// left. Three people keep 30 wine, so the other 50 go on, to their account.
+fn move_with_assets(rules: &Rules, before: &EconomyState, to: (&str, usize)) -> EconomyState {
+    let mut state = before.clone();
+    let undo = state
+        .move_character_head_named_with_rules(("old", 0), to, MAN, rules)
+        .unwrap();
+    assert_loads(rules, &state);
+    let (old, slot) = (&state.places[0], to.1);
+    let place = usize::from(to.0 != "old");
+    let (home, pop) = (&state.places[place], &state.places[place].pops[slot]);
+    assert!(old.trade.jobs.is_empty());
+    let mut expected = units(
+        rules,
+        &[("butter", 200), ("wine", 30), ("ale", 14), ("seaweed", 5)],
+    );
+    expected[fixtures::good(rules, "oats")] = 10;
+    assert_eq!(pop.stock, expected);
+    let accounts = |place: &PlaceState| {
+        let house = place.buildings.iter().find(|b| b.kind == "storehouse");
+        house.unwrap().storehouse_accounts.clone().unwrap().pops
+    };
+    assert_eq!(accounts(home)[slot], units(rules, &[("wine", 50)]));
+    let key = |id: &str| u32::try_from(fixtures::good(rules, id)).unwrap();
+    assert_eq!(pop.consumption.stock_spoilage.get(key("butter")), 2_000_000);
+    assert_eq!(pop.consumption.pantry_kcal, units(rules, &[("oats", 900)]));
+    assert_eq!(pop.consumption.pantry_spoilage.get(key("oats")), 300);
+    assert_eq!(pop.consumption.salt_pantry_milli, 70);
+    assert_eq!(pop.consumption.necessities_centi, 50);
+    assert_eq!(pop.clothing_state.balance_tenths, 14);
+    // The comfort set aside is backed by fuel, and he left his behind.
+    assert_eq!(pop.consumption.comfort_milli, 0);
+    let ox_cart = home.trade.vehicles.iter().find(|v| v.number == 2).unwrap();
+    assert_eq!((ox_cart.pop as usize, ox_cart.free), (slot, true));
+
+    let emptied = &old.pops[0];
+    assert!(emptied.stock.iter().all(|units| *units == 0));
+    assert!(emptied.consumption.stock_spoilage.is_empty());
+    assert!(
+        emptied
+            .consumption
+            .pantry_kcal
+            .iter()
+            .all(|kcal| *kcal == 0)
+    );
+    assert_eq!(emptied.clothing_state.balance_tenths, 0);
+    assert!(accounts(old)[0].iter().all(|units| *units == 0));
+    let hand_cart = old.trade.vehicles.iter().find(|v| v.number == 1).unwrap();
+    assert_eq!(hand_cart.pop, 1, "the church's owner");
+    let total = |state: &EconomyState| {
+        let mut total = units(rules, &[]);
+        for place in &state.places {
+            let jobs = place.trade.jobs.iter().map(|job| &job.stock);
+            let stored = total_stored_goods(rules, place).unwrap();
+            for held in jobs.chain([&stored, &place.counters.current.lost]) {
+                total.iter_mut().zip(held).for_each(|(sum, n)| *sum += n);
+            }
+        }
+        total
+    };
+    assert_eq!(total(&state), total(before));
+
+    let mut undone = state.clone();
+    undone.restore_character_move(&undo);
+    assert_eq!(&undone, before);
+    state
+}
+
+#[test]
+fn a_last_person_moving_within_a_place_takes_a_cartload_and_the_rest_passes_on() {
+    let (rules, before) = one_man_household();
+    let state = move_with_assets(&rules, &before, ("old", 2));
+    assert_eq!(state.places[1], before.places[1]);
+    assert_eq!(state.places[0].trade.vehicles.len(), 2);
+}
+
+#[test]
+fn a_last_person_moving_away_before_supper_takes_goods_pantry_and_cart_to_the_new_place() {
+    let (rules, before) = one_man_household();
+    let state = move_with_assets(&rules, &before, ("new", 0));
+    assert_eq!(state.places[0].trade.vehicles.len(), 1);
+    let left = &state.supper.pending.as_ref().unwrap().places["old"].left;
+    let taken = units(
+        &rules,
+        &[("butter", 200), ("wine", 80), ("ale", 14), ("seaweed", 5)],
+    );
+    assert!(left.values().any(|goods| *goods == taken));
+}

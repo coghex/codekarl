@@ -51,6 +51,7 @@ use cargo_and_pace::first_fit;
 pub(crate) use cargo_and_pace::pace_of;
 pub(crate) use cargo_and_pace::room_for_more;
 pub(crate) use cargo_and_pace::species_of;
+pub(crate) use cargo_and_pace::unit_load;
 use cargo_and_pace::vehicle_pace;
 
 pub(crate) use dispatch_and_returns::MOST_UNITS;
@@ -75,6 +76,8 @@ pub(crate) use hourly_travel_and_noon::feed_one;
 use hourly_travel_and_noon::gate_open;
 use hourly_travel_and_noon::last_noon_before;
 pub(crate) use hourly_travel_and_noon::last_supper_before;
+pub(crate) use hourly_travel_and_noon::receive_goods;
+pub(crate) use hourly_travel_and_noon::record_loss;
 pub(crate) use hourly_travel_and_noon::step;
 pub(crate) use hourly_travel_and_noon::supper_count;
 use hourly_travel_and_noon::unload;
