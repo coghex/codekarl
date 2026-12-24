@@ -195,6 +195,12 @@ pub struct Rules {
     /// Extra margin a method switch must earn, in per-mille of staying value.
     #[serde(default = "default_method_switch_margin_pm")]
     pub method_switch_margin_pm: u16,
+    /// Share of a digging building's work that may go into digging by the day, in per-mille.
+    #[serde(default)]
+    pub digging_limit_pm: u16,
+    /// The goods dug by the day, derived at load from the methods that name them, in the order of goods.
+    #[serde(skip)]
+    pub dug_goods: Vec<crate::DugGood>,
     /// Near-term share of the 240-day food target, in per-mille.
     #[serde(default = "default_near_pm")]
     pub food_near_pm: u16,

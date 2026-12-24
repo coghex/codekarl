@@ -100,6 +100,9 @@ pub(super) fn look_in_year_with_context(
         base,
     )?;
     for (target_index, target) in def.methods.iter().enumerate() {
+        if target.dug_by_the_day.is_some() {
+            continue;
+        }
         for level in &ordered_levels {
             if target_index == level.method as usize {
                 continue;

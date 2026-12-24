@@ -424,6 +424,7 @@ fn drawing_uses_the_pop_account_before_owner_stock_and_communal_account() {
         form: BuildingForm::WattleClay,
         condition: building_condition::StructuralCondition::default(),
         monthly_make: BTreeMap::new(),
+        digging: Digging::default(),
         storage: None,
         hire_carries: BTreeMap::new(),
         records_version: 0,
@@ -470,6 +471,7 @@ fn drawing_uses_the_pop_account_before_owner_stock_and_communal_account() {
         form: BuildingForm::WattleClay,
         condition: building_condition::StructuralCondition::default(),
         monthly_make: BTreeMap::new(),
+        digging: Digging::default(),
         storage: None,
         hire_carries: BTreeMap::new(),
         records_version: 0,
@@ -552,6 +554,7 @@ fn drawing_uses_the_pop_account_before_owner_stock_and_communal_account() {
         counters: CounterBuckets::default(),
         trade: PlaceTrade::default(),
         security: security::PlaceRecord::default(),
+        dug_ground: Vec::new(),
     };
     let (owners, mut allowances) = daily_ownership(&mut place, goods).unwrap();
     food_energy::draw_kcal(&rules, &mut place, 0, &owners, &mut allowances, 60 * 2400).unwrap();

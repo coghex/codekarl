@@ -226,17 +226,13 @@ fn panel(view: &crate::game::expedition_panel::PanelView, now: u64) -> ConfigVal
         .saturating_add(view.remaining.saturating_sub(1));
     let arrival = view.arrived.unwrap_or(way_ends);
     let trade = trade_hour(arrival);
-    let start = if view.phase == "homeward" {
-        trade
-    } else {
-        view.left
+    // The first hour it is on its way: the hour it left in for a start in the noon's daily step, the next for any other.
+    let first = view.left.saturating_add(u64::from(!view.daily));
+    let travelled = match view.phase {
+        "homeward" => view.behind,
+        "waiting" => arrival.saturating_add(1).saturating_sub(first),
+        _ => now.saturating_sub(first),
     };
-    let elapsed = (if view.phase == "waiting" {
-        arrival
-    } else {
-        now
-    })
-    .saturating_sub(start);
     let date = |hour: u64| {
         ck_sim::GameTime::from_hours(hour).date().ok().map_or_else(
             || "—".to_owned(),
@@ -325,10 +321,10 @@ fn panel(view: &crate::game::expedition_panel::PanelView, now: u64) -> ConfigVal
         ("left", integer(u128::from(view.left))),
         ("remaining", integer(u128::from(view.remaining))),
         ("food_kcal", integer(view.food_kcal)),
-        ("travelled", integer(u128::from(elapsed))),
+        ("travelled", integer(u128::from(travelled))),
         (
             "total",
-            integer(u128::from(elapsed.saturating_add(view.remaining))),
+            integer(u128::from(travelled.saturating_add(view.remaining))),
         ),
         (
             "arrives_text",
@@ -472,8 +468,10 @@ mod tests {
             capacity_g: 0,
             capacity_ml: 0,
             left,
+            daily: false,
             arrived,
             remaining,
+            behind: 0,
             food_kcal: 0,
         };
         let texts = |view, now| {
@@ -499,6 +497,43 @@ mod tests {
                 ["0768-03-10 16:00", "0768-03-10 12:00"],
                 ["0768-03-10 12:00", "0768-03-11 12:00"],
             ]
+        );
+    }
+
+    #[test]
+    fn the_panel_counts_the_hours_on_the_way_and_the_same_total_from_the_first_clock_to_the_last() {
+        let hours = |phase, (left, daily), arrived, (behind, remaining), now| {
+            let view = crate::game::expedition_panel::PanelView {
+                phase,
+                left,
+                daily,
+                arrived,
+                remaining,
+                behind,
+                ..Default::default()
+            };
+            let ConfigValue::Table(table) = panel(&view, now) else {
+                panic!("the panel is a table");
+            };
+            ["travelled", "total"].map(|key| match table[key] {
+                ConfigValue::Integer(hours) => hours,
+                ref other => panic!("{key}: {other:?}"),
+            })
+        };
+        assert_eq!(
+            [
+                // Left in the step of 05:00 with 6 hours to go: it moves from 06:00.
+                hours("outbound", (5, false), None, (0, 6), 6),
+                hours("outbound", (5, false), None, (0, 1), 11),
+                hours("waiting", (5, false), Some(11), (0, 0), 12),
+                // Left in the noon's daily step with 6 hours to go: it moves in that same hour.
+                hours("outbound", (12, true), None, (0, 5), 13),
+                hours("outbound", (12, true), None, (0, 1), 17),
+                hours("waiting", (12, true), Some(17), (0, 0), 18),
+                // One hour into the 5 home, two noons after the first it could have traded at.
+                hours("homeward", (5, false), Some(11), (1, 4), 61),
+            ],
+            [[0, 6], [5, 6], [6, 6], [1, 6], [5, 6], [6, 6], [1, 5]]
         );
     }
 }

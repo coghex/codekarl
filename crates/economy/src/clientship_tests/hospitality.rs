@@ -548,7 +548,8 @@ fn ck612_hospitality_without_personal_ticking_goods_matches_accepted_state() {
     let mut state = cross_place_hospitality(&rules);
     consumption_with_segments(&rules, &mut state, date(768, 12, 2));
     let digest = ck_sim::fnv1a(&state.to_bytes().unwrap());
-    assert_eq!(digest, 0x465b_66ea_35ab_7798);
+    // CK-680 saves what a building has dug and may dig.
+    assert_eq!(digest, 0xdc34_2767_3c9e_8bb7);
 }
 
 #[test]

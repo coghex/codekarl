@@ -10,7 +10,7 @@ use super::*;
 fn winter_material_move_keeps_its_owner_and_claim_until_reopening() {
     let (mut rules, mut state, mut land) = march();
     let authored = level_rules();
-    let clay = authored
+    let mut clay = authored
         .buildings
         .iter()
         .find(|def| def.id == "farm")
@@ -25,6 +25,8 @@ fn winter_material_move_keeps_its_owner_and_claim_until_reopening() {
         .iter_mut()
         .find(|def| def.id == "farm")
         .unwrap();
+    // The game digs clay by the day (CK-680); the move of a whole level is kept for levels made by hand.
+    clay.dug_by_the_day = None;
     def.methods[2] = clay;
     land.material_pm.insert("clay".into(), 2000);
     let place = &mut state.places[0];

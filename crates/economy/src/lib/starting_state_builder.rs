@@ -631,6 +631,7 @@ pub(super) fn starting_state_with_payday(
                 form: BuildingForm::WattleClay,
                 condition: building_condition::StructuralCondition::default(),
                 monthly_make: BTreeMap::new(),
+                digging: crate::Digging::default(),
                 storage: None,
                 hire_carries: BTreeMap::new(),
                 records_version: 0,
@@ -765,6 +766,7 @@ pub(super) fn starting_state_with_payday(
                 form: BuildingForm::WattleClay,
                 condition: building_condition::StructuralCondition::default(),
                 monthly_make: BTreeMap::new(),
+                digging: crate::Digging::default(),
                 storage: None,
                 hire_carries: BTreeMap::new(),
                 records_version: 0,
@@ -956,6 +958,7 @@ pub(super) fn starting_state_with_payday(
             counters: CounterBuckets::for_place(rules.goods.len()),
             trade: PlaceTrade::default(),
             security: security::PlaceRecord::for_month(start_year, start_month),
+            dug_ground: Vec::new(),
         });
     }
     Ok((state, report))

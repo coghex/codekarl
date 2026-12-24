@@ -49,6 +49,11 @@ pub struct Good {
     /// Daily fraction of stock that spoils, in millionths.
     #[serde(default)]
     pub spoil_ppm: u32,
+    /// Daily fraction lost of what stands stacked at its maker, above the limit of its store, in millionths (CK-686).
+    ///
+    /// A good with this number stays with its maker when nobody has room for it.
+    #[serde(default)]
+    pub stack_spoil_ppm: Option<u32>,
     /// Open-vocabulary category keys shared by presentation and category queries.
     #[serde(default)]
     pub tags: Vec<String>,

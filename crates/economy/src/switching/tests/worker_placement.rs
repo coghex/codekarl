@@ -21,6 +21,7 @@ fn released_sex_jobs_use_the_frozen_recipe_forecast_for_ranking() {
         31,
         1000,
         vec![(0, Sex::Man)],
+        &[true, false],
         None,
         &place.waters,
     )
@@ -41,6 +42,7 @@ fn released_sex_jobs_use_the_frozen_recipe_forecast_for_ranking() {
         31,
         1000,
         vec![(0, Sex::Man)],
+        &[true, false],
         Some(&forecast),
         &place.waters,
     )
@@ -484,4 +486,111 @@ fn completed_build_offers_its_flagged_hands_another_job() {
         place.buildings[0].employment[0]
     );
     assert!(place.trade.jobs.is_empty());
+}
+
+/// Two peasant households on a farm whose jobs offer nothing. The first has 3 workers on a level that has just paused; the second
+/// has 1 on a method with 3 open places. Returns who works at that method once the 3 are freed, by person and sex or in counts.
+fn after_a_pause(heir: Option<u32>, by_sex: bool) -> [u64; 2] {
+    use crate::population::Sex;
+    let (rules, mut place, mut def) = ranked_transfer_fixture();
+    def.methods[1].jobs[0].places = 4;
+    def.methods[2].jobs[0].places = 3;
+    place.pops[0].workers = 3;
+    for pop in &mut place.pops {
+        pop.consumption.necessities_pm = 1000;
+        pop.consumption.food_part_pm = 1000;
+    }
+    let farm = &mut place.buildings[0];
+    farm.heir = heir;
+    farm.wage_offers.values_mut().for_each(|offer| *offer = 0);
+    farm.level_records.remove(0);
+    farm.method_levels[0] = 0;
+    farm.levels = 2;
+    farm.level_records[1].paused = true;
+    assert!(farm.employment[0].add_sex_job("low", Sex::Man, 3));
+    assert!(farm.employment[1].add_sex_job("middle", Sex::Man, 1));
+    for (pop, entry) in place.pops.iter_mut().zip(&farm.employment) {
+        pop.employment[0] = entry.clone();
+    }
+    if by_sex {
+        let when = ck_sim::GameTime::from_date(Date {
+            year: 768,
+            month: 1,
+            day: 1,
+            hour: 12,
+        })
+        .unwrap();
+        settle_sex_jobs(
+            &rules,
+            &place.prices_milli,
+            &mut place.pops,
+            &mut place.buildings,
+            &mut place.trade,
+            &def,
+            0,
+            &place.id,
+            when,
+            42,
+            1,
+            1000,
+            None,
+            &place.waters,
+        )
+        .unwrap();
+    } else {
+        for entry in &mut place.buildings[0].employment {
+            entry.sex_jobs.clear();
+        }
+        trim_and_rank_jobs(
+            &rules,
+            &place.prices_milli,
+            &mut place.pops,
+            &mut place.buildings,
+            &def,
+            0,
+            1,
+            1000,
+        )
+        .unwrap();
+    }
+    [0, 1].map(|pop| {
+        let entry = &place.buildings[0].employment[pop];
+        assert_eq!(entry, &place.pops[pop].employment[0]);
+        assert_eq!(
+            entry.workers,
+            entry.jobs.get("middle").copied().unwrap_or(0)
+        );
+        entry.workers
+    })
+}
+
+#[test]
+fn freed_owners_take_an_open_place_whatever_it_pays_and_hired_workers_do_not() {
+    for by_sex in [true, false] {
+        // Both households own the farm by their work, though the first no longer works there when it is offered a place.
+        assert_eq!(after_a_pause(None, by_sex), [3, 1], "by sex: {by_sex}");
+        // The second household has inherited it, so the first is hired.
+        assert_eq!(after_a_pause(Some(1), by_sex), [0, 1], "by sex: {by_sex}");
+    }
+}
+
+#[test]
+fn a_worker_home_from_a_trip_is_asked_nothing_only_where_his_household_owns() {
+    use crate::swap_tests::PEASANT;
+    // The camp of the nobles offers 1 less than the peasants' least pay.
+    for (heir, abandoned, taken) in [(None, true, 0), (Some(2), false, 0), (Some(0), false, 1)] {
+        let rules = crate::fixtures::shipped();
+        let mut place = crate::fixtures::place(&rules, 3);
+        let camp = add_abandoned_camp(&rules, &mut place, 1);
+        place.buildings[camp].abandoned = abandoned;
+        place.buildings[camp].heir = heir;
+        // The second row must be judged as the first was, not by a household that the first made an owner.
+        let rows = [released_man(camp, "fellers"), released_man(camp, "fellers")];
+        offer_flagged_returns(&rules, &mut place, PEASANT, &rows, 1, 1000, 0).unwrap();
+        assert_eq!(
+            place.buildings[camp].employment[PEASANT].workers,
+            2 * taken,
+            "heir {heir:?}"
+        );
+    }
 }

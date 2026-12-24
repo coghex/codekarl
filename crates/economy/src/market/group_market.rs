@@ -75,13 +75,13 @@ pub(super) struct TradePlan {
 pub(super) struct GroupMarket<'a> {
     #[cfg(test)]
     pub(super) suppress_barred_record: bool,
-    rules: &'a Rules,
+    pub(super) rules: &'a Rules,
     live: Vec<Option<usize>>,
     group_first_place: usize,
     global_places: &'a [usize],
     pub(super) places: Vec<PlaceState>,
     pub(super) days: Vec<PlaceDay>,
-    local_adj: Vec<Vec<bool>>,
+    pub(super) local_adj: Vec<Vec<bool>>,
     pub(super) participants: Vec<Participant>,
     pub(super) sales: Vec<Sale>,
     posted_goods: Vec<Vec<bool>>,

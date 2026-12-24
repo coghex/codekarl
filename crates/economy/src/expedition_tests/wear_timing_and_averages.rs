@@ -527,7 +527,8 @@ fn ck480_waiting_and_away_daily_reference() {
         // CK-518 r27 §§4.1–4.2 change the fresh-food prices and add two goods.
         // CK-538: the food system in whole numbers on one body a pop changes the state's last digits.
         // CK-696: the fixture's households, settled at their wishes, hold and order table salt.
-        assert_eq!(hash(&format!("{candidate:?}")), 318_972_689_832_782_177);
+        // CK-680 adds two saved fields for digging.
+        assert_eq!(hash(&format!("{candidate:?}")), 10_903_398_924_081_955_738);
         assert_eq!(hash(&format!("{ledger:?}")), 6_623_952_459_188_798_414);
     }
 }

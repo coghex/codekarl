@@ -64,6 +64,7 @@ fn place(id: &str, pop: PopState) -> PlaceState {
         counters: CounterBuckets::default(),
         trade: PlaceTrade::default(),
         security: ck_economy::security::PlaceRecord::default(),
+        dug_ground: Vec::new(),
     }
 }
 

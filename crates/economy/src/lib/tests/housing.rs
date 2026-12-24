@@ -43,6 +43,7 @@ fn housing_fill_splits_non_divisible_overflow_and_preserves_totals() {
         form: BuildingForm::WattleClay,
         condition: building_condition::StructuralCondition::default(),
         monthly_make: BTreeMap::new(),
+        digging: Digging::default(),
         storage: None,
         hire_carries: BTreeMap::new(),
         records_version: 0,
@@ -120,6 +121,7 @@ fn housing_fill_splits_non_divisible_overflow_and_preserves_totals() {
         counters: CounterBuckets::default(),
         trade: PlaceTrade::default(),
         security: security::PlaceRecord::default(),
+        dug_ground: Vec::new(),
     };
     let fill = housing_fill(&rules, &place, 3).unwrap();
     assert_eq!((fill.basic_capacity, fill.makeshift_capacity), (17, 3));
@@ -153,6 +155,7 @@ fn housing_test_place(
             form: BuildingForm::WattleClay,
             condition: building_condition::StructuralCondition::default(),
             monthly_make: BTreeMap::new(),
+            digging: Digging::default(),
             storage: None,
             hire_carries: BTreeMap::new(),
             records_version: 0,
@@ -252,6 +255,7 @@ fn housing_test_place(
         counters: CounterBuckets::default(),
         trade: PlaceTrade::default(),
         security: security::PlaceRecord::default(),
+        dug_ground: Vec::new(),
     }
 }
 

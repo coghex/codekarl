@@ -299,6 +299,30 @@ pub(super) fn settle_overflow_credited(
                     record_shared_food_kcal(pops, buildings, index, kcal)?;
                 }
             }
+            if remaining > 0 && lot.own_make && rules.goods[good_index].stack_spoil_ppm.is_some() {
+                // Nobody has room. It stays stacked at its maker, above the limit and outside the month's make (CK-686).
+                let source = &mut buildings[source_building];
+                if source.storehouse_accounts.is_none() {
+                    let before = source.stock[good_index];
+                    source.stock[good_index] = before.checked_add(remaining).ok_or_else(|| {
+                        missing_data("storage.stack".into(), "stacked stock overflow")
+                    })?;
+                    age.transfer(
+                        &mut source.recipe_state.stock_spoilage,
+                        key,
+                        remaining,
+                        remaining,
+                        before,
+                        1,
+                    )
+                    .ok_or_else(|| missing_data("spoilage.route".into(), "invalid stack age"))?;
+                    if record_food {
+                        let kcal = take_food_credit(&mut lot, remaining)?;
+                        record_shared_food_kcal(pops, buildings, source_building, kcal)?;
+                    }
+                    remaining = 0;
+                }
+            }
         }
         if remaining > 0 {
             place_counters.current.losses = place_counters

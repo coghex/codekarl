@@ -59,7 +59,8 @@ fn neighbour_exchange_uses_each_sellers_price_and_does_not_cross_a_chain() {
         ),
     ]);
     let segments =
-        swap::run_noon_exchange_traced(&rules, &mut state, &opening, &adjacent, 0, None).unwrap();
+        swap::run_noon_exchange_traced(&rules, &mut state, &opening, &adjacent, 0, None, None)
+            .unwrap();
     assert!(segments.iter().all(daily_ledger::Segment::reconciles));
     assert_eq!(segments[0].left["exchange payments"][oats], 10);
     assert_eq!(segments[0].entered["exchange receipts"][barley], 20);
@@ -118,7 +119,8 @@ fn neighbour_herd_sale_pays_its_building_and_delivers_the_head() {
         }],
     )]);
     let segments =
-        swap::run_noon_exchange_traced(&rules, &mut state, &opening, &adjacent, 0, None).unwrap();
+        swap::run_noon_exchange_traced(&rules, &mut state, &opening, &adjacent, 0, None, None)
+            .unwrap();
     assert!(segments.iter().all(daily_ledger::Segment::reconciles));
     assert_eq!(head(&state.places[0], source), 7);
     assert_eq!(head(&state.places[1], destination), 7);

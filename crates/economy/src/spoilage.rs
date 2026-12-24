@@ -218,15 +218,26 @@ pub(crate) fn validate_modifiers(
 
 /// Apply one day's loss, including age carried into a zero-rate holding.
 pub(crate) fn daily_loss(stock: u64, remainder: u128, rate: u32) -> Option<(u64, u128)> {
-    if rate > 1_000_000 || (stock == 0 && remainder != 0) {
+    daily_loss_with_stack(stock, (0, 0), remainder, rate)
+}
+
+/// Apply one day's loss to a holding of which `open` units stand stacked outside and spoil at `open_rate` (CK-686).
+pub(crate) fn daily_loss_with_stack(
+    stock: u64,
+    (open, open_rate): (u64, u32),
+    remainder: u128,
+    rate: u32,
+) -> Option<(u64, u128)> {
+    if rate.max(open_rate) > 1_000_000 || (stock == 0 && remainder != 0) {
         return None;
     }
     let bound = (u128::from(stock) + 1).checked_mul(SCALE)?;
     if remainder > bound {
         return None;
     }
-    let total = u128::from(stock)
+    let total = u128::from(stock.checked_sub(open)?)
         .checked_mul(u128::from(rate))?
+        .checked_add(u128::from(open).checked_mul(u128::from(open_rate))?)?
         .checked_add(remainder)?;
     let loss = u64::try_from((total / SCALE).min(u128::from(stock))).ok()?;
     Some((loss, if loss == stock { 0 } else { total % SCALE }))

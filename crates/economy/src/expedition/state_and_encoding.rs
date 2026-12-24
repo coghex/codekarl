@@ -3,8 +3,8 @@
 use super::{
     Assigned, BTreeMap, Canonical, CanonicalError, DataError, Delays, ExactRatio, Expedition,
     ExpeditionVehicle, Group, Hours, Leg, Limiter, Mode, Phase, Plan, Reader, Rules, Speed, Term,
-    assign_after_losses, assign_leg, assign_market_load, decode_ratio, encode_length, encode_ratio,
-    missing_data, pace_of, vehicle_pace, whole,
+    advance, assign_after_losses, assign_leg, assign_market_load, decode_ratio, encode_length,
+    encode_ratio, gate_open, missing_data, pace_of, vehicle_pace, whole,
 };
 
 impl Canonical for Mode {
@@ -396,6 +396,9 @@ impl Canonical for Expedition {
     }
 }
 
+/// The most hours a forecast walks, 30 days: a plan may be as long as the calendar, and each snapshot forecasts every trip.
+const MOST_FORECAST_STEPS: u64 = 720;
+
 impl Expedition {
     /// Remaining travel time on the current way at the present load and supply state.
     /// Future consumption may change the pace, so this is a forecast rather than a promise.
@@ -413,11 +416,7 @@ impl Expedition {
             .enumerate()
             .skip(start)
             .try_fold(whole(0), |sum, (index, leg)| {
-                let pace = if index == start {
-                    self.pace_pm
-                } else {
-                    self.reckon(rules, leg.mode)?.0
-                };
+                let pace = self.forecast_pace(rules, index)?;
                 Some(
                     sum + if index == start {
                         leg.hours_left(&self.done, pace)
@@ -427,6 +426,82 @@ impl Expedition {
                 )
             })
     }
+
+    /// The pace a forecast reckons leg `index` of the way at: the pace held on the current leg, the one its load gives now on any other.
+    fn forecast_pace(&self, rules: &Rules, index: usize) -> Option<u32> {
+        if index == self.leg as usize {
+            return Some(self.pace_pm);
+        }
+        Some(self.reckon(rules, self.way().get(index)?.mode)?.0)
+    }
+
+    /// How many hourly steps still end its way, the first of them the step of the hour `first`, at the paces of [`Self::remaining_hours`].
+    ///
+    /// They are those hours rounded up, unless a tidal leg is still to be entered. Planning counts such a leg at the worst wait the tide
+    /// can give, so the coming hours are then walked by the rule of the hourly step, each with its own tide: for as many steps as
+    /// planning counts and a day more for each such leg, and never more than 720 (30 days). A trip not at its end by then is
+    /// given the hours planning counts.
+    #[must_use]
+    pub fn remaining_steps(&self, rules: &Rules, first: u64) -> Option<u64> {
+        let planned =
+            u64::try_from(self.remaining_hours(rules)?.ceil().to_integer()).unwrap_or(u64::MAX);
+        let legs = self.way();
+        let start = self.leg as usize;
+        let mut done = self.done.clone();
+        let gates = (start..legs.len())
+            .filter(|&index| legs[index].tide.is_some() && (index > start || done == whole(0)))
+            .count();
+        if gates == 0 {
+            return Some(planned);
+        }
+        let paces = (start..legs.len())
+            .map(|index| self.forecast_pace(rules, index))
+            .collect::<Option<Vec<_>>>()?;
+        let most = planned
+            .saturating_add(24 * gates as u64)
+            .min(MOST_FORECAST_STEPS);
+        let mut leg = start;
+        let ended = (0..most).find(|step| {
+            advance(
+                legs,
+                &mut leg,
+                &mut done,
+                whole(1),
+                |index| paces[index - start],
+                |_, _| {},
+                |gated| gate_open(rules, gated, first.saturating_add(*step)),
+            )
+        });
+        Some(ended.map_or(planned, |step| step + 1))
+    }
+
+    /// How many hours of its way are behind it, at the paces of [`Self::remaining_hours`]: the whole way's less those ahead, each rounded
+    /// up, and neither with the wait of a tidal leg.
+    #[must_use]
+    pub fn hours_behind(&self, rules: &Rules) -> Option<u64> {
+        let current = self.leg as usize;
+        let (mut way, mut ahead) = (whole(0), whole(0));
+        for (index, leg) in self.way().iter().enumerate() {
+            let pace = self.forecast_pace(rules, index)?;
+            // A tidal leg without its wait is what is left of it once it is entered.
+            let entered = if leg.tide.is_some() {
+                leg.entry()
+            } else {
+                whole(0)
+            };
+            way += leg.hours_left(&entered, pace);
+            if index >= current {
+                let done = if index == current {
+                    self.done.clone().max(entered)
+                } else {
+                    entered
+                };
+                ahead += leg.hours_left(&done, pace);
+            }
+        }
+        u64::try_from((way.ceil() - ahead.ceil()).to_integer()).ok()
+    }
+
     pub(super) fn packed_cargo(&self) -> &[u64] {
         if self.phase == Phase::Homeward {
             &self.homeward_load

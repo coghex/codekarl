@@ -11,9 +11,16 @@ fn ck519_local_exchange_records_both_actual_sides() {
     let fish = good(&rules, "white_fish");
     let opening = vec![place.prices_milli.clone()];
     let mut state = fixtures::world(vec![place]);
-    let segments =
-        swap::run_noon_exchange_traced(&rules, &mut state, &opening, &BTreeMap::new(), 0, None)
-            .unwrap();
+    let segments = swap::run_noon_exchange_traced(
+        &rules,
+        &mut state,
+        &opening,
+        &BTreeMap::new(),
+        0,
+        None,
+        None,
+    )
+    .unwrap();
     assert_eq!(segments[0].left["exchange payments"][oats], 6);
     assert_eq!(segments[0].entered["exchange receipts"][oats], 6);
     assert_eq!(segments[0].left["exchange payments"][fish], 21);

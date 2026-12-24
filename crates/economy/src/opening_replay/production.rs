@@ -13,6 +13,8 @@ use ck_sim::exact_ratio::ExactRatio;
 pub(super) struct Production {
     pub(super) carry: Vec<Vec<Vec<ExactRatio>>>,
     pub(super) work: Vec<Vec<ExactRatio>>,
+    /// The share of its work that digging leaves each building today (CK-681).
+    pub(super) work_left: Vec<ExactRatio>,
     pub(super) herds: Vec<HerdState>,
     first_day: Date,
     waters: PlaceWaters,
@@ -41,6 +43,7 @@ impl Production {
                 .iter()
                 .map(|b| vec![ExactRatio::ZERO; b.method_levels.len()])
                 .collect(),
+            work_left: vec![ExactRatio::ONE; place.buildings.len()],
             herds: place
                 .buildings
                 .iter()
@@ -90,6 +93,13 @@ impl Production {
         let manager_pm = crate::manager_factor(def, building, &away, 1)?;
         let manager = ratio(manager_pm, 1000);
         self.work[index] = work_budgets(def, building, &pools, &staffed, manager_pm)?;
+        let share = &self.work_left[index];
+        let dug = *share != ExactRatio::ONE;
+        if dug {
+            for work in &mut self.work[index] {
+                *work = &*work * share;
+            }
+        }
         for (mi, method) in def.methods.iter().enumerate() {
             if working[mi] == 0 {
                 continue;
@@ -110,6 +120,11 @@ impl Production {
                 waters: &self.waters,
             };
             let mut total = factors.outputs(land, &records)?;
+            if dug {
+                for accrued in &mut total {
+                    *accrued = &*accrued * share;
+                }
+            }
             if !method.recipes.is_empty() {
                 let context = HerdMethod {
                     rules,

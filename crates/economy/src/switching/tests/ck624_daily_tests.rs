@@ -114,10 +114,7 @@ fn ck624_joint_daily_active_contract_late_error_retry_and_thread_parity() {
         )
     });
     assert_eq!(one, eight);
-    assert_eq!(
-        one,
-        (17_408_175_954_804_857_270, 10_130_068_185_266_083_372)
-    );
+    assert_eq!(one, (6_785_926_171_136_460_996, 10_130_068_185_266_083_372));
 }
 
 #[test]
@@ -145,6 +142,6 @@ fn ck624_non_joint_daily_active_contract_matches_accepted() {
             digest(&format!("{state:?}")),
             digest(&format!("{actual:?}"))
         ),
-        (5_387_464_517_747_370_956, 10_130_068_185_266_083_372)
+        (17_676_564_524_105_174_434, 10_130_068_185_266_083_372)
     );
 }

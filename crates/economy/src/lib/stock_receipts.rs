@@ -146,6 +146,15 @@ fn stock_with_held_room<'a>(
     Ok(occupied)
 }
 
+/// The units of a good that an ordinary building's store would take now from outside, as `receive_building` takes them.
+pub(super) fn receipt_room(
+    rules: &Rules,
+    building: &BuildingState,
+    good: usize,
+) -> Result<u64, DataError> {
+    ordinary_building_accepts(rules, building, &building.stock, good, u64::MAX, &LiveCaps)
+}
+
 /// The units of its own `good` that an ordinary building's store would take now.
 pub(super) fn own_make_room(
     rules: &Rules,

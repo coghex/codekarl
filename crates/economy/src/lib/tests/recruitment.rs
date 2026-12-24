@@ -88,6 +88,7 @@ pub(super) fn monastery_movement_fixture() -> (Rules, PlaceState) {
         recruit_range_m: Some(100_000),
         market_capacity_ml_per_unit: 0,
         market_capacity_g_per_unit: 0,
+        digs: false,
         methods: Vec::new(),
     });
     let pop = |kind: &str, workers: u64, job: Employment| PopState {
@@ -128,6 +129,7 @@ pub(super) fn monastery_movement_fixture() -> (Rules, PlaceState) {
         form: BuildingForm::WattleClay,
         condition: building_condition::StructuralCondition::default(),
         monthly_make: BTreeMap::new(),
+        digging: Digging::default(),
         storage: None,
         hire_carries: BTreeMap::new(),
         records_version: 0,
@@ -225,6 +227,7 @@ pub(super) fn monastery_movement_fixture() -> (Rules, PlaceState) {
         counters: CounterBuckets::default(),
         trade: PlaceTrade::default(),
         security: security::PlaceRecord::default(),
+        dug_ground: Vec::new(),
     };
     (rules, place)
 }
@@ -450,6 +453,7 @@ fn one_source_leave_budget_is_shared_across_two_destinations() {
         counters: CounterBuckets::default(),
         trade: PlaceTrade::default(),
         security: security::PlaceRecord::default(),
+        dug_ground: Vec::new(),
     };
     let mut places = vec![
         empty_destination("first"),

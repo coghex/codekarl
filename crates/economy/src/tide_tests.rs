@@ -175,6 +175,48 @@ fn a_party_reaching_the_strand_in_an_open_hour_with_travel_left_crosses_in_that_
 }
 
 #[test]
+fn the_forecast_names_at_every_clock_the_hour_the_way_over_a_strand_then_ends_in() {
+    let tide = tide(0);
+    for shut in [true, false] {
+        let left = find(|hour| open(&tide, hour + 3) != shut && open(&tide, hour + 4) != shut);
+        let (rules, mut state) = world(0);
+        let plan = out_plan(&rules, strand(5));
+        state.order_trade(&rules, 0, PEASANT, plan, left).unwrap();
+        tick(&rules, &mut state, date_of(left));
+        let (mut clock, mut ends) = (left + 1, Vec::new());
+        while trip_expedition(&state).phase == Phase::Outbound {
+            let trip = trip_expedition(&state);
+            let steps = trip.remaining_steps(&rules, clock).unwrap();
+            ends.push(clock + steps - 1 - left);
+            tick(&rules, &mut state, date_of(clock));
+            clock += 1;
+        }
+        let arrived = trip_expedition(&state).arrived.unwrap() - left;
+        assert_eq!(
+            arrived > 4,
+            shut,
+            "it stood at the strand only when it was shut"
+        );
+        assert_eq!(ends, vec![arrived; ends.len()], "shut on arrival: {shut}");
+    }
+}
+
+#[test]
+fn a_way_longer_than_the_forecast_walks_is_given_the_hours_planning_counts() {
+    let tide = tide(0);
+    // The strand is open when it is reached, so the way would really end sooner than planned.
+    let left = find(|hour| open(&tide, hour + 1001));
+    let (rules, mut state) = world(0);
+    let mut plan = out_plan(&rules, strand(5));
+    plan.out[0] = walk(1000);
+    state.order_trade(&rules, 0, PEASANT, plan, left).unwrap();
+    tick(&rules, &mut state, date_of(left));
+    let trip = trip_expedition(&state);
+    assert_eq!(trip.remaining_hours(&rules), Some(ratio(1006, 1)));
+    assert_eq!(trip.remaining_steps(&rules, left + 1), Some(1006));
+}
+
+#[test]
 fn a_party_that_reaches_a_strand_of_no_length_at_the_end_of_an_open_tick_does_not_cross_on_that_hours_tide()
  {
     let tide = tide(0);

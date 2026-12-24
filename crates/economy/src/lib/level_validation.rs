@@ -89,6 +89,12 @@ pub fn validate_level_records(
     state: &EconomyState,
 ) -> Result<(), String> {
     for place in &state.places {
+        if !place.dug_ground.is_empty() && place.dug_ground.len() != rules.dug_goods.len() {
+            return Err(format!(
+                "place {}: count of dug ground does not match the rules",
+                place.id
+            ));
+        }
         let quality_pm = quality_by_place
             .get(&place.id)
             .copied()

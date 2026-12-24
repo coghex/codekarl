@@ -39,6 +39,9 @@ pub struct BuildingType {
     /// Whether this building receives local surplus as a church building.
     #[serde(default)]
     pub church: bool,
+    /// Whether this building digs by the day for its owners and for paying orders (CK-680).
+    #[serde(default)]
+    pub digs: bool,
     /// Calendar window in which this building considers a method change.
     #[serde(default)]
     pub look: LookCadence,

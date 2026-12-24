@@ -38,6 +38,8 @@ mod fuel_balances;
 mod fuel_comfort;
 #[path = "tests/fuel_opening.rs"]
 mod fuel_opening;
+#[path = "tests/fuel_stacks.rs"]
+mod fuel_stacks;
 #[path = "tests/fuel_storage.rs"]
 mod fuel_storage;
 #[path = "tests/herd_opening.rs"]

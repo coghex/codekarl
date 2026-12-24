@@ -221,6 +221,9 @@ pub(super) fn look_capacity(
     let mut source_cache = BTreeMap::new();
     let mut enumerate = || -> Result<(), DataError> {
         for (target_index, target) in def.methods.iter().enumerate() {
+            if target.dug_by_the_day.is_some() {
+                continue;
+            }
             let target_size = u64::from(target.size_units);
             if target_size == 0 {
                 return Err(missing_data("switch.capacity".into(), "zero target size"));

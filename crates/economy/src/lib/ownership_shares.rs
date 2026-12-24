@@ -532,6 +532,17 @@ pub(crate) fn owner_shares_readonly(
     checked_readonly_shares(place, building_index, OwnershipRead::Existing)
 }
 
+/// Which households own a building, by [`owner_shares_readonly`]: those with a share above 0. A step that takes workers out of a
+/// building reads this before it does, because shares follow who works there (CK-700).
+pub(crate) fn building_owners(
+    pops: &[PopState],
+    buildings: &[BuildingState],
+    building_index: usize,
+) -> Result<Vec<bool>, DataError> {
+    owner_shares_readonly_for(pops, buildings, building_index, OwnershipRead::Existing)
+        .map(|(shares, _)| shares.into_iter().map(|share| share > 0).collect())
+}
+
 /// Raw opening shares for a contract asset snapshot. Includes the saved ruin
 /// owners and never feeds estate-adjusted weights into later storehouse reads.
 pub(crate) fn contract_owner_shares(

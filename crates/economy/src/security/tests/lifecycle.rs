@@ -40,6 +40,7 @@ fn open_farm_building(rules: &Rules) -> crate::BuildingState {
         employment: vec![crate::Employment::default()],
         stock: vec![0; rules.goods.len()],
         monthly_make: BTreeMap::new(),
+        digging: crate::Digging::default(),
         storehouse_accounts: None,
         production_carries: Vec::new(),
         method_suitability: Vec::new(),

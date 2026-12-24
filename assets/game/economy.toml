@@ -17,6 +17,8 @@ fuel_heat_base_tenths = 140
 comfort_heat_pm = 500
 price_k_pm = 500
 method_switch_margin_pm = 200
+# Buildings that work the land may give one day in fifty to digging ore, clay and stone to order.
+digging_limit_pm = 20
 swap_loss_limit_pm = 100
 religions = ["christianity", "irish_paganism", "norse_paganism", "anglo_saxon_paganism"]
 terrain_order = ["pasture", "forest", "bog", "marsh", "mountain"]
@@ -968,6 +970,7 @@ pop_limit_milli=0
 [[goods]]
 id="hardwood"
 spoil_ppm=28
+stack_spoil_ppm=1100
 category = "fuel"
 tags=["wood", "fuel", "roundwood", "container"]
 supplies={wood=1000, fuel=1000, container=1000}
@@ -983,6 +986,7 @@ pop_limit_milli=45000
 [[goods]]
 id="peat"
 spoil_ppm=55
+stack_spoil_ppm=1900
 category = "fuel"
 tags=["fuel"]
 supplies={fuel=700}
@@ -1398,6 +1402,7 @@ noble=[1000,700,300]   # start content, at their expectations
 
 [[buildings]]
 id="farm"
+digs=true
 look="winter"
 labour_share_pm=400
 herds={ cattle={maximum=25}, pigs={maximum=60}, sheep={maximum=150} }
@@ -1440,6 +1445,7 @@ score_share_pm={ peat=1000 }
 byproducts={ brushwood=35 }
 [[buildings.methods]]
 id="clay_digging"
+dug_by_the_day="clay"
 size_units=5
 grows=false
 resource="clay"
@@ -1452,6 +1458,7 @@ annual_output={ clay=36500, brushwood=35 }
 score_share_pm={ clay=1000 }
 [[buildings.methods]]
 id="stone_gathering"
+dug_by_the_day="stone"
 size_units=5
 grows=false
 resource="fieldstone"
@@ -1464,6 +1471,7 @@ annual_output={ stone=36500, brushwood=35 }
 score_share_pm={ stone=1000 }
 [[buildings.methods]]
 id="quarrying"
+dug_by_the_day="quarry_stone"
 size_units=5
 grows=false
 resource="quality_stone"
@@ -1476,6 +1484,7 @@ annual_output={ quarry_stone=18250, brushwood=35 }
 score_share_pm={ quarry_stone=1000 }
 [[buildings.methods]]
 id="limestone_quarrying"
+dug_by_the_day="limestone"
 size_units=5
 grows=false
 resource="limestone"
@@ -1488,6 +1497,7 @@ annual_output={ limestone=29200, brushwood=35 }
 score_share_pm={ limestone=1000 }
 [[buildings.methods]]
 id="bog_ore_digging"
+dug_by_the_day="bog_ore"
 size_units=5
 grows=false
 resource="iron_ore"
@@ -1669,6 +1679,7 @@ containers_per_output={salted_meat={numerator=1,denominator=1000}}
 recipes=[{input={kind="class",id="fresh_meat"}, input_units=1500, work_milli=20, outputs_milli={salted_meat=1000}, extra_inputs=[{input={kind="class",id="salt"}, quantity={numerator=200,denominator=1}}]}]
 [[buildings]]
 id="monastery"
+digs=true
 look="none"
 labour_share_pm=400
 church=true
@@ -1881,6 +1892,7 @@ containers_per_output={salted_meat={numerator=1,denominator=1000}}
 recipes=[{input={kind="class",id="fresh_meat"}, input_units=1500, work_milli=20, outputs_milli={salted_meat=1000}, extra_inputs=[{input={kind="class",id="salt"}, quantity={numerator=200,denominator=1}}]}]
 [[buildings]]
 id="nunnery"
+digs=true
 labour_share_pm=400
 church=true
 herds={ cattle={maximum=25}, pigs={maximum=60}, sheep={maximum=150} }
@@ -2015,6 +2027,7 @@ containers_per_output={salted_meat={numerator=1,denominator=1000}}
 recipes=[{input={kind="class",id="fresh_meat"}, input_units=1500, work_milli=20, outputs_milli={salted_meat=1000}, extra_inputs=[{input={kind="class",id="salt"}, quantity={numerator=200,denominator=1}}]}]
 [[buildings]]
 id="demesne"
+digs=true
 look="winter"
 labour_share_pm=400
 herds={ cattle={maximum=25}, pigs={maximum=60}, sheep={maximum=150}, horses={maximum=20} }
@@ -2228,6 +2241,7 @@ recipes=[{input={kind="class",id="fresh_meat"}, input_units=1500, work_milli=20,
 [[buildings]]
 id="wright"
 land_per_level=0
+labour_share_pm=400
 penalty_pm=0
 recruit_range_m=30000
 [[buildings.methods]]
@@ -2241,6 +2255,7 @@ recipes=[{input={kind="class",id="roundwood"}, input_units=2500, work_milli=400,
 [[buildings]]
 id="masons_yard"
 land_per_level=0
+labour_share_pm=400
 penalty_pm=0
 recruit_range_m=30000
 [[buildings.methods]]
@@ -2254,6 +2269,7 @@ recipes=[{input={kind="class",id="freestone"}, input_units=1200, work_milli=333,
 [[buildings]]
 id="lime_kiln"
 land_per_level=0
+labour_share_pm=400
 penalty_pm=0
 recruit_range_m=30000
 [[buildings.methods]]
@@ -2267,6 +2283,7 @@ recipes=[{input={kind="class",id="lime_source"}, input_units=2000, work_milli=20
 [[buildings]]
 id="charcoal_pile"
 land_per_level=0
+labour_share_pm=400
 penalty_pm=0
 recruit_range_m=30000
 [[buildings.methods]]
@@ -2280,6 +2297,7 @@ recipes=[{input={kind="class",id="roundwood"}, input_units=1330, work_milli=250,
 [[buildings]]
 id="lumber_camp"
 land_per_level=0
+labour_share_pm=400
 penalty_pm=0
 recruit_range_m=30000
 [[buildings.methods]]
@@ -2296,6 +2314,7 @@ byproducts={ brushwood=3000 }
 [[buildings]]
 id="bloomery"
 land_per_level=0
+labour_share_pm=400
 penalty_pm=0
 recruit_range_m=30000
 [[buildings.methods]]
@@ -2309,6 +2328,7 @@ recipes=[{input={kind="class",id="iron_ore"}, input_units=300, work_milli=4000, 
 [[buildings]]
 id="smithy"
 land_per_level=0
+labour_share_pm=400
 penalty_pm=0
 recruit_range_m=30000
 [[buildings.methods]]

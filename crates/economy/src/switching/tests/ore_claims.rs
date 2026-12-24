@@ -393,7 +393,15 @@ fn contested_multi_level_move_reserves_no_partial_claim() {
 fn ore_look_replans_the_far_cell_after_the_near_claim_is_taken() {
     use crate::ore_claims::{OreGrid, OreHolder, OreHolders, OreReach, OreSite};
     use std::sync::Arc;
-    let (rules, mut place) = fixture(300, "oats");
+    let (mut rules, mut place) = fixture(300, "oats");
+    // The game digs ore by the day (CK-680); the look's claims are kept for levels made by hand.
+    for method in rules
+        .buildings
+        .iter_mut()
+        .flat_map(|item| &mut item.methods)
+    {
+        method.dug_by_the_day = None;
+    }
     place.buildings.truncate(1);
     place.pops[0].workers = 50;
     let def = definition(&rules, &place.buildings[0]).unwrap();

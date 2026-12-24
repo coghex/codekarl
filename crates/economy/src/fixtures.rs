@@ -391,6 +391,7 @@ pub fn place(rules: &Rules, pops: usize) -> PlaceState {
         counters: CounterBuckets::for_place(goods),
         trade: PlaceTrade::default(),
         security: crate::security::PlaceRecord::default(),
+        dug_ground: Vec::new(),
     }
 }
 
@@ -613,6 +614,7 @@ pub fn fishery(rules: &Rules, place: &mut PlaceState) {
         form: crate::BuildingForm::WattleClay,
         condition: crate::building_condition::StructuralCondition::default(),
         monthly_make: BTreeMap::new(),
+        digging: crate::Digging::default(),
         storage: None,
         paused_owners: BTreeMap::new(),
         heir: None,

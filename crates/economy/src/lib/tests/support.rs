@@ -83,6 +83,7 @@ pub(crate) fn tiny_rules() -> Rules {
             weight_g: 1,
             volume_ml: 1,
             stacked_outside: false,
+            stack_spoil_ppm: None,
             clothing_person_days: 0,
             hunger_centi: 100,
             necessities_centi: 0,
@@ -163,6 +164,7 @@ pub(crate) fn tiny_rules() -> Rules {
                 recruit_range_m: Some(30_000),
                 market_capacity_ml_per_unit: 0,
                 market_capacity_g_per_unit: 0,
+                digs: false,
                 methods: vec![Method {
                     grows: false,
                     jobs: vec![ProductionJob {
@@ -183,6 +185,7 @@ pub(crate) fn tiny_rules() -> Rules {
                     recipes: Vec::new(),
                     input_quality_pm: BTreeMap::new(),
                     gear_annual_milli: BTreeMap::new(),
+                    dug_by_the_day: None,
                     containers_per_output: BTreeMap::new(),
                     id: "mixed".to_owned(),
                     size_units: 5,
@@ -222,6 +225,7 @@ pub(crate) fn tiny_rules() -> Rules {
                 recruit_range_m: Some(0),
                 market_capacity_ml_per_unit: 0,
                 market_capacity_g_per_unit: 0,
+                digs: false,
                 methods: Vec::new(),
             },
         ],
@@ -256,6 +260,8 @@ pub(crate) fn tiny_rules() -> Rules {
         )]),
         grazing: BTreeMap::from([("pasture".to_owned(), BTreeMap::new())]),
         method_switch_margin_pm: 200,
+        digging_limit_pm: 0,
+        dug_goods: Vec::new(),
         food_near_pm: 125,
         comfort_near_pm: 125,
         fuel_near_pm: 125,
@@ -391,6 +397,7 @@ pub(super) fn daily_accounting_fixture() -> (Rules, EconomyState) {
             weight_g: 1,
             volume_ml: 1,
             stacked_outside: false,
+            stack_spoil_ppm: None,
             clothing_person_days: 0,
             hunger_centi: hunger,
             necessities_centi: necessities,
@@ -470,6 +477,7 @@ pub(super) fn daily_accounting_fixture() -> (Rules, EconomyState) {
         form: BuildingForm::WattleClay,
         condition: building_condition::StructuralCondition::default(),
         monthly_make: BTreeMap::new(),
+        digging: Digging::default(),
         storage: None,
         hire_carries: BTreeMap::new(),
         records_version: 0,
@@ -516,6 +524,7 @@ pub(super) fn daily_accounting_fixture() -> (Rules, EconomyState) {
         form: BuildingForm::WattleClay,
         condition: building_condition::StructuralCondition::default(),
         monthly_make: BTreeMap::new(),
+        digging: Digging::default(),
         storage: None,
         hire_carries: BTreeMap::new(),
         records_version: 0,
@@ -611,6 +620,7 @@ pub(super) fn daily_accounting_fixture() -> (Rules, EconomyState) {
             counters: CounterBuckets::for_place(rules.goods.len()),
             trade: PlaceTrade::default(),
             security: security::PlaceRecord::default(),
+            dug_ground: Vec::new(),
         }],
         trade: TradeCounters::default(),
     };
@@ -766,6 +776,7 @@ pub(super) fn reserve_test_building(workers: u64, food_stock: u64) -> BuildingSt
         form: BuildingForm::WattleClay,
         condition: building_condition::StructuralCondition::default(),
         monthly_make: BTreeMap::new(),
+        digging: Digging::default(),
         storage: None,
         hire_carries: BTreeMap::new(),
         records_version: 0,
@@ -839,6 +850,7 @@ pub(super) fn reserve_test_place(pop: PopState, buildings: Vec<BuildingState>) -
         counters: CounterBuckets::default(),
         trade: PlaceTrade::default(),
         security: security::PlaceRecord::default(),
+        dug_ground: Vec::new(),
     }
 }
 

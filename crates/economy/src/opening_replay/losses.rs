@@ -1,8 +1,8 @@
 //! Daily holding-specific spoilage, keeping retained make within physical stock.
 
-use super::{PlaceLedger, add, error, pantry::Pantries};
+use super::{PlaceLedger, add, caps::CapTable, error, pantry::Pantries};
 use crate::{
-    DataError, PlaceState, Rules,
+    DataError, PlaceState, Rules, open_stack,
     spoilage::{self, Ages},
     storehouse_physical_stock_checked,
 };
@@ -12,6 +12,7 @@ fn spoil_holding(
     stock: &mut [u64],
     ages: &mut Ages,
     rates: &[u32],
+    stacks: &[(u64, u32)],
     losses: &mut [u64],
 ) -> Result<(), DataError> {
     for (g, (units, &rate)) in stock.iter_mut().zip(rates).enumerate() {
@@ -19,8 +20,13 @@ fn spoil_holding(
             continue;
         }
         let id = u32::try_from(g).map_err(|_| error("good index exceeds u32"))?;
-        let (lost, age) = spoilage::daily_loss(*units, ages.get(id), rate)
-            .ok_or_else(|| error("invalid spoilage holding or rate"))?;
+        let (lost, age) = spoilage::daily_loss_with_stack(
+            *units,
+            stacks.get(g).copied().unwrap_or_default(),
+            ages.get(id),
+            rate,
+        )
+        .ok_or_else(|| error("invalid spoilage holding or rate"))?;
         add(&mut losses[g], lost)?;
         *units -= lost;
         ages.set(id, age);
@@ -34,6 +40,7 @@ pub(super) fn spoil(
     monthly_make: &mut [Vec<u64>],
     ledger: &mut PlaceLedger,
     pantries: &mut Pantries,
+    caps: &CapTable,
 ) -> Result<(), DataError> {
     let rates = rules.goods.iter().map(|g| g.spoil_ppm).collect::<Vec<_>>();
     for pop in &mut place.pops {
@@ -42,6 +49,7 @@ pub(super) fn spoil(
             &mut pop.stock,
             &mut pop.consumption.stock_spoilage,
             &rates,
+            &[],
             &mut ledger.physical_loss,
         )?;
     }
@@ -62,12 +70,15 @@ pub(super) fn spoil(
             })
             .collect::<Result<Vec<_>, _>>()?;
         pantries.spoil_building(b, &rates, &mut ledger.pantry_spoiled_milli)?;
+        let stacks = (0..rules.goods.len())
+            .map(|g| open_stack(rules, building, g, &caps.at(b)))
+            .collect::<Result<Vec<_>, _>>()?;
         let recipe = &mut building.recipe_state;
         let retained_stock = if let Some(accounts) = &mut building.storehouse_accounts {
             for (p, stock) in accounts.pops.iter_mut().enumerate() {
                 let key = u32::try_from(p).map_err(|_| error("pop index exceeds u32"))?;
                 let ages = recipe.account_spoilage.entry(key).or_default();
-                spoil_holding(rules, stock, ages, &rates, &mut ledger.physical_loss)?;
+                spoil_holding(rules, stock, ages, &rates, &[], &mut ledger.physical_loss)?;
                 if ages.is_empty() {
                     recipe.account_spoilage.remove(&key);
                 }
@@ -77,6 +88,7 @@ pub(super) fn spoil(
                 &mut accounts.communal,
                 &mut recipe.communal_spoilage,
                 &rates,
+                &[],
                 &mut ledger.physical_loss,
             )?;
             building.stock = storehouse_physical_stock_checked(rules, accounts)?;
@@ -87,6 +99,7 @@ pub(super) fn spoil(
                 &mut building.stock,
                 &mut recipe.stock_spoilage,
                 &rates,
+                &stacks,
                 &mut ledger.physical_loss,
             )?;
             &building.stock

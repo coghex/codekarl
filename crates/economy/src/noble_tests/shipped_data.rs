@@ -221,3 +221,18 @@ fn the_shipped_768_start_data_holds_34_noble_houses() {
         ("northern_ui_neill", 80, 4)
     );
 }
+
+#[test]
+fn every_building_with_a_method_has_a_pay_share() {
+    for building in rules()
+        .buildings
+        .iter()
+        .filter(|kind| !kind.methods.is_empty())
+    {
+        assert!(
+            (1..500).contains(&building.labour_share_pm),
+            "{}",
+            building.id
+        );
+    }
+}

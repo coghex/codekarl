@@ -317,6 +317,40 @@ pub(super) fn building_good_cap_with_caps(
     Ok(cap)
 }
 
+/// What `building` holds stacked in the open of a good it makes, with the daily rate of its loss (CK-686).
+///
+/// It is the part above the building's limit of the day, read from the stock whenever it is needed. A good without a rate of its
+/// own has no stack, nor has a building without a standing level that makes the good.
+pub(super) fn open_stack(
+    rules: &Rules,
+    building: &BuildingState,
+    good_index: usize,
+    caps: &impl ReceiptCaps,
+) -> Result<(u64, u32), DataError> {
+    let good = &rules.goods[good_index];
+    let held = building.stock[good_index];
+    let Some(rate) = good.stack_spoil_ppm else {
+        return Ok((0, 0));
+    };
+    if held == 0 || building.storehouse_accounts.is_some() {
+        return Ok((0, 0));
+    }
+    let makes = rules
+        .buildings
+        .iter()
+        .find(|definition| definition.id == building.kind)
+        .ok_or_else(|| missing_data("storage.building".into(), "building definition missing"))?
+        .methods
+        .iter()
+        .zip(&building.method_levels)
+        .any(|(method, &levels)| levels > 0 && method.annual_output.contains_key(&good.id));
+    if !makes {
+        return Ok((0, 0));
+    }
+    let limit = building_good_cap_with_caps(rules, building, good_index, caps)?;
+    Ok((held.saturating_sub(limit), rate))
+}
+
 pub(super) fn storehouse_group_levels(
     building: &BuildingState,
     group: usize,

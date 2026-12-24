@@ -415,8 +415,7 @@ fn expected_locked_funded_orders() -> crate::budget::FundedOrders {
 #[test]
 fn live_exchange_with_buildings_and_visitor_preserves_visitor_rows() {
     let rules = crate::fixtures::rules();
-    let oats = crate::fixtures::good(&rules, "oats");
-    let barley = crate::fixtures::good(&rules, "barley");
+    let [oats, barley] = ["oats", "barley"].map(|id| crate::fixtures::good(&rules, id));
     let mut place = crate::fixtures::place(&rules, 2);
     place.pops[0].id = 101;
     place.pops[1].id = 102;
@@ -503,6 +502,7 @@ fn live_exchange_with_buildings_and_visitor_preserves_visitor_rows() {
         &BTreeMap::new(),
         1,
         Some(&[locks, home_locks]),
+        None,
     )
     .unwrap();
     let place = &state.places[0];

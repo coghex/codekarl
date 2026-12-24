@@ -149,7 +149,8 @@ impl RecipeDay<'_> {
         );
         let work_per_batch = Q::from_unsigned(recipe.work_milli.into(), 1000);
         let mut batches = &self.production.work[b][mi] / &work_per_batch;
-        // A workshop stops when its own store is full of its main good, as it does in the game (CK-657).
+        // A workshop stops when its own store is full of its main good, as it does in the game (CK-657), and the workshops beside it
+        // have their month of it (CK-681).
         let main = crate::is_craft_workshop(&self.withdrawal.place.buildings[b].kind)
             .then(|| crate::workshop_store::main_good(self.rules, recipe))
             .flatten();
@@ -157,8 +158,17 @@ impl RecipeDay<'_> {
             let room = self
                 .receipts
                 .source_room(self.rules, self.withdrawal.place, b, good)?;
-            let left = Q::from(room) - &self.production.carry[b][mi][good];
-            batches = batches.min(left.max(Q::ZERO) / Q::from_unsigned(milli.into(), 1000));
+            let per_batch = Q::from_unsigned(milli.into(), 1000);
+            let mut left = Q::from(room) - &self.production.carry[b][mi][good];
+            if &batches * &per_batch > left {
+                for (_, room) in
+                    self.receipts
+                        .month_rooms(self.rules, self.withdrawal.place, b, good)?
+                {
+                    left += Q::from(room);
+                }
+            }
+            batches = batches.min(left.max(Q::ZERO) / per_batch);
         }
         let Some(problem) = Problem::new(self.rules, &inputs, &free, &reserved)? else {
             return Ok(Assignment::zero(
@@ -184,9 +194,13 @@ impl RecipeDay<'_> {
             let ledger = &mut *self.withdrawal.ledger;
             let units = accrue_output(&mut self.production.carry[b][mi][g], ledger, g, accrued)?;
             if units > 0 {
-                let dropped =
+                let place = &*self.withdrawal.place;
+                let dropped = if main.is_some_and(|(good, _)| good == g) {
                     self.receipts
-                        .route(self.rules, self.withdrawal.place, b, g, units)?;
+                        .route_main_good(self.rules, place, b, g, units)?
+                } else {
+                    self.receipts.route_output(self.rules, place, b, g, units)?
+                };
                 add(&mut ledger.overflow_loss[g], dropped)?;
             }
         }

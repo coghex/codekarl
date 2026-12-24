@@ -141,6 +141,7 @@ fn luxury_dominant_comfort_want_uses_the_larger_tier_target() {
         counters: CounterBuckets::default(),
         trade: PlaceTrade::default(),
         security: security::PlaceRecord::default(),
+        dug_ground: Vec::new(),
     };
     assert_eq!(tier_target_units(&rules, "clergy", 10, mead, 1), Ok(22));
     assert_eq!(tier_target_units(&rules, "clergy", 10, mead, 2), Ok(86));
@@ -230,6 +231,7 @@ fn comfort_goods_use_the_same_target_for_pop_buys_and_sells() {
             counters: CounterBuckets::default(),
             trade: PlaceTrade::default(),
             security: security::PlaceRecord::default(),
+            dug_ground: Vec::new(),
         };
         place.pops[0].cells.men.adults = 10;
         let oats_target = live_food_target_units(&rules, &place, 0, oats).unwrap();
@@ -345,6 +347,7 @@ fn pop_comfort_orders_subtract_pop_storehouse_accounts_once() {
         form: BuildingForm::WattleClay,
         condition: building_condition::StructuralCondition::default(),
         monthly_make: BTreeMap::new(),
+        digging: Digging::default(),
         storage: None,
         hire_carries: BTreeMap::new(),
         records_version: 0,
@@ -397,6 +400,7 @@ fn pop_comfort_orders_subtract_pop_storehouse_accounts_once() {
         form: BuildingForm::WattleClay,
         condition: building_condition::StructuralCondition::default(),
         monthly_make: BTreeMap::new(),
+        digging: Digging::default(),
         storage: None,
         hire_carries: BTreeMap::new(),
         records_version: 0,
@@ -489,6 +493,7 @@ fn pop_comfort_orders_subtract_pop_storehouse_accounts_once() {
         counters: CounterBuckets::default(),
         trade: PlaceTrade::default(),
         security: security::PlaceRecord::default(),
+        dug_ground: Vec::new(),
     };
     assert_account_order_targets(&rules, &place);
 }

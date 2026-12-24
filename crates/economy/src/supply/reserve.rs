@@ -5,6 +5,8 @@
 //! own (recipe groups in method order, then the upkeep, structural and repair purposes), so a month of an alternative that
 //! would run for a year is reserved as the month it is, not as a share of the year.
 
+use std::collections::BTreeSet;
+
 use super::{
     Assignment, DataError, ExactRatio, Input, Purpose, Rules, annual_targets_parts, assign, group,
     missing_data,
@@ -137,7 +139,7 @@ pub(crate) fn thirty_day_reserve(
         rules,
         definition,
         building,
-        year,
+        &group::groups(rules, definition, building, year, prices)?,
         prices,
         scale,
         &recipes,
@@ -166,6 +168,8 @@ pub(crate) fn thirty_day_reserve(
 pub(crate) struct WorkshopMonth {
     /// Units of its stock that belong to the month, by good, the cheapest of a class first.
     pub kept: Vec<u64>,
+    /// Every good that a recipe of its standing levels takes, whether or not the month lacks it.
+    pub materials: BTreeSet<usize>,
     /// What the month still lacks of each material.
     lacks: Vec<Lack>,
 }
@@ -180,17 +184,7 @@ struct Lack {
 impl WorkshopMonth {
     /// The most units of `good` the month still takes. A material that several goods serve is one lack for all of them.
     pub(crate) fn room(&self, good: usize) -> Result<u64, DataError> {
-        let mut units = 0_u64;
-        for lack in &self.lacks {
-            for (_, effective) in lack.members.iter().filter(|(index, _)| *index == good) {
-                let more = u64::try_from((&lack.left / effective).ceil().to_integer())
-                    .map_err(|_| error("month overflow"))?;
-                units = units
-                    .checked_add(more)
-                    .ok_or_else(|| error("month overflow"))?;
-            }
-        }
-        Ok(units)
+        units_lacking(&self.lacks, good)
     }
 
     /// Count `units` of `good` that arrived towards what the month lacks.
@@ -206,6 +200,102 @@ impl WorkshopMonth {
     }
 }
 
+/// The most units of `good` that `lacks` still take.
+fn units_lacking(lacks: &[Lack], good: usize) -> Result<u64, DataError> {
+    let mut units = 0_u64;
+    for lack in lacks {
+        for (_, effective) in lack.members.iter().filter(|(index, _)| *index == good) {
+            let more = u64::try_from((&lack.left / effective).ceil().to_integer())
+                .map_err(|_| error("lack overflow"))?;
+            units = units
+                .checked_add(more)
+                .ok_or_else(|| error("lack overflow"))?;
+        }
+    }
+    Ok(units)
+}
+
+/// What a craft workshop still takes in the year replayed before the start, from one walk over its stock (CK-684).
+#[derive(Clone, Debug)]
+pub(crate) struct WorkshopLacks {
+    /// What its month of work still lacks. Iron ore is counted for the year.
+    pub month: WorkshopMonth,
+    /// What its other purposes still lack for the year: upkeep, tools, containers and rope.
+    other: Vec<Lack>,
+}
+
+impl WorkshopLacks {
+    /// The most units of `good` that both parts together still take.
+    pub(crate) fn room(&self, good: usize) -> Result<u64, DataError> {
+        self.month
+            .room(good)?
+            .checked_add(units_lacking(&self.other, good)?)
+            .ok_or_else(|| error("lack overflow"))
+    }
+}
+
+/// What a craft workshop needs in a year, whatever it holds: the part of the month's walk that a caller may keep.
+#[derive(Debug)]
+pub(crate) struct YearlyNeeds {
+    recipes: Vec<Purpose>,
+    groups: Vec<group::Group>,
+    upkeep: Vec<Purpose>,
+    /// Thirty days as a part of the year.
+    scale: ExactRatio,
+}
+
+impl YearlyNeeds {
+    fn new(
+        rules: &Rules,
+        building: &crate::BuildingState,
+        year: u16,
+        prices: &[u64],
+    ) -> Result<Self, DataError> {
+        let definition = definition(rules, building)?;
+        let year = year.max(1);
+        let (recipes, upkeep) = annual_targets_parts(rules, definition, building, year, prices)?;
+        let days = if ck_sim::is_leap_year(year) { 366 } else { 365 };
+        Ok(Self {
+            recipes,
+            groups: group::groups(rules, definition, building, year, prices)?,
+            upkeep,
+            scale: ExactRatio::from_signed(30, days),
+        })
+    }
+
+    /// The needs in the year replayed before the start, where iron ore is counted for the whole year (CK-684).
+    ///
+    /// # Errors
+    /// Returns an error for invalid rules, records or prices.
+    pub(crate) fn with_a_year_of_ore(
+        rules: &Rules,
+        building: &crate::BuildingState,
+        year: u16,
+        prices: &[u64],
+    ) -> Result<Self, DataError> {
+        let mut needs = Self::new(rules, building, year, prices)?;
+        // The walk scales every target to the month, so ore is raised by as much first. The bloomery has one recipe; a method
+        // with several would be walked as a group, which reads its own targets.
+        for purpose in &mut needs.recipes {
+            if matches!(&purpose.input, Input::Class { id, .. } if id == "iron_ore") {
+                purpose.target = &purpose.target / &needs.scale;
+            }
+        }
+        Ok(needs)
+    }
+}
+
+fn definition<'a>(
+    rules: &'a Rules,
+    building: &crate::BuildingState,
+) -> Result<&'a crate::BuildingType, DataError> {
+    rules
+        .buildings
+        .iter()
+        .find(|item| item.id == building.kind)
+        .ok_or_else(|| error("unknown building"))
+}
+
 /// Thirty days of full work by all the standing levels of `building`, set against `stock`.
 ///
 /// # Errors
@@ -217,39 +307,82 @@ pub(crate) fn workshop_month(
     prices: &[u64],
     stock: &[u64],
 ) -> Result<WorkshopMonth, DataError> {
+    let needs = YearlyNeeds::new(rules, building, year, prices)?;
+    Ok(walk_month(rules, building, &needs, prices, stock)?.0)
+}
+
+/// Thirty days of full work and then a year of the other purposes of `building`, set against `stock` in one walk.
+///
+/// # Errors
+/// Returns an error for invalid rules, records, prices or dimensions.
+pub(crate) fn workshop_lacks(
+    rules: &Rules,
+    building: &crate::BuildingState,
+    needs: &YearlyNeeds,
+    prices: &[u64],
+    stock: &[u64],
+) -> Result<WorkshopLacks, DataError> {
+    let (month, mut free, mut pantry) = walk_month(rules, building, needs, prices, stock)?;
+    let assigned = assign(rules, prices, &mut free, &mut pantry, &needs.upkeep)?;
+    let mut other = Vec::new();
+    for (purpose, assignment) in needs.upkeep.iter().zip(assigned) {
+        push_lack(rules, prices, purpose, assignment, &mut other)?;
+    }
+    Ok(WorkshopLacks { month, other })
+}
+
+fn push_lack(
+    rules: &Rules,
+    prices: &[u64],
+    purpose: &Purpose,
+    assignment: Assignment,
+    lacks: &mut Vec<Lack>,
+) -> Result<(), DataError> {
+    if assignment.shortfall > ExactRatio::ZERO {
+        lacks.push(Lack {
+            members: group::members(rules, prices, &purpose.input)?,
+            left: assignment.shortfall,
+        });
+    }
+    Ok(())
+}
+
+/// Walk the recipe purposes at thirty days. Returns the month, and the stock and opened goods it leaves.
+fn walk_month(
+    rules: &Rules,
+    building: &crate::BuildingState,
+    needs: &YearlyNeeds,
+    prices: &[u64],
+    stock: &[u64],
+) -> Result<(WorkshopMonth, Vec<u64>, Vec<ExactRatio>), DataError> {
     if stock.len() != rules.goods.len() {
         return Err(error("stock dimensions differ"));
     }
-    let definition = rules
-        .buildings
-        .iter()
-        .find(|item| item.id == building.kind)
-        .ok_or_else(|| error("unknown building"))?;
-    let year = year.max(1);
-    let (recipes, _) = annual_targets_parts(rules, definition, building, year, prices)?;
-    let days = if ck_sim::is_leap_year(year) { 366 } else { 365 };
-    let scale = ExactRatio::from_signed(30, days);
     let mut free = stock.to_vec();
     let mut pantry = vec![ExactRatio::ZERO; stock.len()];
     let mut lacks = Vec::new();
+    let mut materials = BTreeSet::new();
+    for purpose in needs
+        .recipes
+        .iter()
+        .filter(|purpose| !is_container(&purpose.input))
+    {
+        let members = group::members(rules, prices, &purpose.input)?;
+        materials.extend(members.into_iter().map(|(good, _)| good));
+    }
     for (_, _, _, purposes) in scaled_recipes(
         rules,
-        definition,
+        definition(rules, building)?,
         building,
-        year,
+        &needs.groups,
         prices,
-        &scale,
-        &recipes,
+        &needs.scale,
+        &needs.recipes,
         &mut free,
         &mut pantry,
     )? {
         for (purpose, assignment) in purposes {
-            if assignment.shortfall > ExactRatio::ZERO {
-                lacks.push(Lack {
-                    members: group::members(rules, prices, &purpose.input)?,
-                    left: assignment.shortfall,
-                });
-            }
+            push_lack(rules, prices, &purpose, assignment, &mut lacks)?;
         }
     }
     let kept = stock
@@ -257,7 +390,12 @@ pub(crate) fn workshop_month(
         .zip(&free)
         .map(|(held, left)| held - left)
         .collect();
-    Ok(WorkshopMonth { kept, lacks })
+    let month = WorkshopMonth {
+        kept,
+        materials,
+        lacks,
+    };
+    Ok((month, free, pantry))
 }
 
 /// One method's scaled recipes: the method, the stock before and after it, and what each purpose was given.
@@ -272,14 +410,13 @@ fn scaled_recipes(
     rules: &Rules,
     definition: &crate::BuildingType,
     building: &crate::BuildingState,
-    year: u16,
+    groups: &[group::Group],
     prices: &[u64],
     scale: &ExactRatio,
     recipes: &[Purpose],
     free: &mut [u64],
     pantry: &mut [ExactRatio],
 ) -> Result<Vec<ScaledMethod>, DataError> {
-    let groups = group::groups(rules, definition, building, year, prices)?;
     let mut walked = Vec::new();
     for range in method_ranges(rules, definition, building, recipes.len())? {
         let before = free.to_vec();

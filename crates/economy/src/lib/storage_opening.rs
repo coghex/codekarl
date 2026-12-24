@@ -140,6 +140,7 @@ pub(super) fn opening_storage(
             .ok_or_else(|| missing_data(entry.clone(), "unknown storage build method"))?,
         condition: building_condition::StructuralCondition::default(),
         monthly_make: BTreeMap::new(),
+        digging: crate::Digging::default(),
         storage: Some(StorageIdentity {
             owner_type: authored.owner_type.clone(),
         }),

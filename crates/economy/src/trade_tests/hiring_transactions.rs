@@ -244,13 +244,13 @@ fn ck617_ordered_hiring_matches_accepted_transaction() {
     }
     // The complete pre-settlement state (including carry and private ledger)
     // and the complete settled state/flows are pinned to the accepted build.
-    assert_eq!(f.economy_digest(), 0x140c_e237_c917_bbde);
+    assert_eq!(f.economy_digest(), 0x7eb6_5352_c190_4b66);
     assert_eq!(f.ledger_digest(), 0x0b49_7db3_cf53_5767);
     let movement = f
         .ledger
         .settle_with_movement(&f.rules, &mut f.economy, &f.named)
         .unwrap();
-    assert_eq!(f.economy_digest(), 0xfed4_8361_b98a_cbee);
+    assert_eq!(f.economy_digest(), 0xf4f6_c701_ffc8_8b6e);
     assert_eq!(f.ledger_digest(), 0xed65_1cf7_9348_a794);
     let flows = f.ledger.stock_flows();
     assert_eq!(
@@ -518,7 +518,7 @@ fn ck619_second_pair_salt_failure_rolls_back_entire_settlement() {
         ck_sim::fnv1a(
             format!("{clean:?}\n{movement:?}\n{:?}", clean_ledger.stock_flows()).as_bytes()
         ),
-        0xc042_ba3d_eeec_ebd8
+        0x9ee7_43d9_f9ca_bfd0
     );
 
     let salt = f.economy.places[1].pops[0].consumption.salt_pantry_milli;

@@ -11,6 +11,8 @@ mod calendar_production;
 mod consumption;
 mod craft;
 mod herd;
+mod last_summer;
+mod local_materials;
 mod payday;
 mod protection;
 mod recipes;
@@ -21,6 +23,7 @@ mod spoilage;
 mod stage_a;
 mod storage;
 mod whole_window;
+mod workshop_month;
 
 fn date(year: u16, month: u8, day: u8, hour: u8) -> Date {
     Date {

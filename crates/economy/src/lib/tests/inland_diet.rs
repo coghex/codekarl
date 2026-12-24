@@ -43,6 +43,7 @@ fn inland_place(
         counters: CounterBuckets::default(),
         trade: PlaceTrade::default(),
         security: security::PlaceRecord::default(),
+        dug_ground: Vec::new(),
     }
 }
 
@@ -140,6 +141,7 @@ fn two_places_that_differ_only_in_their_sea_cells_give_the_same_orders_and_baske
         weight_g: 1,
         volume_ml: 1,
         stacked_outside: false,
+        stack_spoil_ppm: None,
         clothing_person_days: 0,
         hunger_centi: 100,
         necessities_centi: 0,
@@ -338,6 +340,7 @@ fn fish_demand_opens_no_sea_level_at_a_place_with_no_sea_cell() {
         weight_g: 1,
         volume_ml: 1,
         stacked_outside: false,
+        stack_spoil_ppm: None,
         clothing_person_days: 0,
         hunger_centi: 100,
         necessities_centi: 0,
@@ -362,6 +365,7 @@ fn fish_demand_opens_no_sea_level_at_a_place_with_no_sea_cell() {
         recipes: Vec::new(),
         input_quality_pm: BTreeMap::new(),
         gear_annual_milli: BTreeMap::new(),
+        dug_by_the_day: None,
         containers_per_output: BTreeMap::new(),
         id: "coastal".to_owned(),
         size_units: 5,
