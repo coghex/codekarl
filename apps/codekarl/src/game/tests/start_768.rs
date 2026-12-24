@@ -1996,10 +1996,12 @@ fn a_new_game_of_the_768_scenario_starts_with_its_real_figures_and_families() {
                 .ok()
         })
         .sum();
+    // At seven seats nobody was free for the steward's post, two at Rathcroghan: eight workers join, and six dependents (CK-722).
+    let stewards_and_families = 14;
     assert_eq!(
         heads(&state.economy),
-        heads(&before) + raised_total + stage_raises,
-        "heads conserved but for the reported character floor additions"
+        heads(&before) + raised_total + stage_raises + stewards_and_families,
+        "heads conserved but for the reported character floor additions and the new stewards"
     );
     state
         .characters
@@ -2789,19 +2791,19 @@ fn the_safety_net_report_reconciles_each_pop_with_its_head_moves_and_the_rest_of
                         .buildings,
                 )
                 .any(|(after, before)| after.employment != before.employment);
-        let final_people: u64 = place_after
+        // The last turn of hiring may bring a seat its steward (CK-722), so the people are counted after it.
+        let finished = economy
+            .places
+            .iter()
+            .find(|place| place.id == place_after.id)
+            .unwrap();
+        let final_people: u64 = finished
             .pops
             .iter()
             .map(|pop| pop.workers + pop.dependents)
             .sum();
         assert_eq!(
-            economy
-                .places
-                .iter()
-                .find(|place| place.id == place_after.id)
-                .unwrap()
-                .security
-                .snapshot_people,
+            finished.security.snapshot_people,
             Some(final_people),
             "{} opening security snapshot must match finalized headcount",
             place_after.id
@@ -3856,13 +3858,14 @@ fn ck467_accepted_seed_768_reference() {
         // CK-717 changes what workers expect to earn in food, CK-708 how many cows a fief is and CK-718 what a contract saves; CK-712 changes what
         // the workshops offer on the first day. The archive and the logs are unchanged.
         // CK-703 and CK-716 change which trips set out, and CK-720 which payments a deal takes; they move the economy after the first noon only.
+        // CK-722 gives each seat its steward from the start, which changes the opening's economy. The archive and the logs are unchanged.
         let expected = if day == 0 {
             (
                 3_681_331,
                 0xc7ba_fc9b_5cf2_da1d,
                 2_109_934,
                 0x0545_8b69_31e6_73b1,
-                0xfe02_4e1c_1a68_7507,
+                0x9270_33ca_c435_a4c7,
             )
         } else {
             (
@@ -3870,7 +3873,7 @@ fn ck467_accepted_seed_768_reference() {
                 0xc7ba_fc9b_5cf2_da1d,
                 2_110_198,
                 0xf4e6_df8b_30c0_abfa,
-                0x0942_fde2_0419_6344,
+                0x81ec_9be6_a914_6825,
             )
         };
         actuals.push((

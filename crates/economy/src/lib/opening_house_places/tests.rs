@@ -101,20 +101,29 @@ impl Fort {
 
     /// Give a building one level each of the named methods and nothing else.
     fn methods(&mut self, kind: &str, methods: &[&str]) {
+        let levels: Vec<_> = methods.iter().map(|&method| (method, 1)).collect();
+        self.levels(kind, &levels);
+    }
+
+    /// Give a building these levels of the named methods and nothing else.
+    fn levels(&mut self, kind: &str, levels: &[(&str, u32)]) {
         let index = self.building(kind);
         let def = self.rules.buildings.iter().find(|b| b.id == kind).unwrap();
         let building = &mut self.state.places[0].buildings[index];
         building.method_levels = def
             .methods
             .iter()
-            .map(|method| u32::from(methods.contains(&method.id.as_str())))
+            .map(|method| {
+                let level = levels.iter().find(|(id, _)| *id == method.id);
+                level.map_or(0, |(_, count)| *count)
+            })
             .collect();
-        building.levels = u32::try_from(methods.len()).unwrap();
+        building.levels = building.method_levels.iter().sum();
         building.units = def
             .methods
             .iter()
-            .filter(|method| methods.contains(&method.id.as_str()))
-            .map(|method| method.size_units)
+            .zip(&building.method_levels)
+            .map(|(method, &count)| method.size_units * count)
             .sum();
         building.herds.fill(0);
         building.recipe_state.fleece.clear();
@@ -143,7 +152,15 @@ impl Fort {
 
     fn turn(&mut self) {
         let people = OpeningPeople::unnamed(4);
-        fill_house_places(&self.rules, &self.starts, START, &people, &mut self.state).unwrap();
+        fill_house_places(
+            &self.rules,
+            &self.data,
+            &self.starts,
+            START,
+            &people,
+            &mut self.state,
+        )
+        .unwrap();
     }
 
     /// The people of the place in each cell.
@@ -622,7 +639,183 @@ fn nothing_changes_without_peasants_to_spare_or_without_a_monastery() {
     assert_eq!(fort.state, before);
 }
 
+/// A seat without a monastery whose demesne has these levels. Of the nobles two women and two men are grown and named.
+fn seat(levels: &[(&str, u32)], labourers: Population) -> (Fort, NamedPeople) {
+    let mut fort = Fort::new(shipped(), Some(noble()), |defaults| {
+        defaults.monastery_levels = 0;
+        defaults.clergy = 0;
+    });
+    fort.levels("demesne", levels);
+    fort.people("noble", adults(2, 2));
+    fort.people("labourer", labourers);
+    let mut named = vec![Population::default(); fort.place().pops.len()];
+    named[fort.slot("noble")] = adults(2, 2);
+    (fort, BTreeMap::from([("fort".to_owned(), named)]))
+}
+
+/// The turn with these named people, after which `stewards` more women and men of a kind are stewards and every other post is held as
+/// before.
+fn stewards_after(fort: &mut Fort, named: &NamedPeople, kind: &str, women: u64, men: u64) {
+    let before = fort.state.clone();
+    let people = OpeningPeople { seed: 4, named };
+    fill_house_places(
+        &fort.rules,
+        &fort.data,
+        &fort.starts,
+        START,
+        &people,
+        &mut fort.state,
+    )
+    .unwrap();
+    let after = std::mem::replace(&mut fort.state, before);
+    fort.staff("demesne", "steward", kind, women, men);
+    let (expected, place) = (fort.place(), &after.places[0]);
+    assert_eq!(place.pops.len(), expected.pops.len());
+    for (pop, expected) in place.pops.iter().zip(&expected.pops) {
+        assert_eq!(pop.employment, expected.employment);
+        assert_eq!(pop.id, expected.id);
+    }
+    for (building, expected) in place.buildings.iter().zip(&expected.buildings) {
+        assert_eq!(building.employment, expected.employment);
+    }
+    fort.state = after;
+    assert!(!fort.vacancies().iter().any(|line| line.contains("steward")));
+}
+
+#[test]
+fn a_labourer_without_work_takes_the_stewards_place() {
+    let (mut fort, named) = seat(&[("demesne_farming", 1)], adults(1, 4));
+    fort.staff("demesne", "field_hands", "labourer", 0, 4);
+    let heads = fort.heads();
+    let demesne = fort.building("demesne");
+    let quality = crate::FarmlandQuality::of(&fort.starts[0].land).unwrap();
+    let seeded = |fort: &Fort| {
+        let mut fresh = fort.place().buildings[demesne].clone();
+        sync_levels(&fort.rules, &mut fresh);
+        let first_payday = first_payday_for_start(START);
+        let pops = &fort.place().pops;
+        seed_unpaid_work(
+            &fort.rules,
+            pops,
+            std::slice::from_mut(&mut fresh),
+            &quality,
+            first_payday,
+        )
+        .unwrap();
+        fresh.level_records
+    };
+    let before = seeded(&fort);
+    fort.state.places[0].buildings[demesne].level_records = before.clone();
+    stewards_after(&mut fort, &named, "labourer", 1, 0);
+    assert_eq!(fort.cells("labourer"), &adults(1, 4));
+    assert_eq!(fort.heads(), heads);
+    // A steward alone changes what the fields will give, so their work is reckoned again.
+    let after = &fort.place().buildings[demesne].level_records;
+    assert_ne!(*after, before);
+    assert_eq!(*after, seeded(&fort));
+}
+
+#[test]
+fn a_labourer_household_at_work_gets_one_worker_more() {
+    let levels = [
+        ("demesne_farming", 1),
+        ("cattle_herding", 2),
+        ("milking", 1),
+    ];
+    // Five men and four women, all at work, and five who are not grown up or able, one of them a named boy.
+    let mut boy = Population::default();
+    boy.men.children = 1;
+    let cells = |workers, dependents| {
+        Population::opening_with_named(workers, dependents, false, &boy).unwrap()
+    };
+    let (mut fort, mut named) = seat(&levels, cells(9, 5));
+    let slot = fort.slot("labourer");
+    named.get_mut("fort").unwrap()[slot] = boy.clone();
+    fort.staff("demesne", "field_hands", "labourer", 0, 4);
+    fort.staff("demesne", "herder", "labourer", 2, 1);
+    fort.staff("demesne", "milkers", "labourer", 2, 0);
+    stewards_after(&mut fort, &named, "labourer", 1, 0);
+    assert_eq!(labourer_household_heads(&fort.rules, 10).unwrap(), 16);
+    assert_eq!(fort.cells("labourer"), &cells(10, 6));
+    let pop = &fort.place().pops[slot];
+    assert_eq!((pop.workers, pop.dependents), (10, 6));
+}
+
+#[test]
+fn a_household_grows_by_a_worker_for_each_empty_stewards_place() {
+    let levels = [
+        ("demesne_farming", 2),
+        ("cattle_herding", 4),
+        ("milking", 4),
+    ];
+    let (mut fort, named) = seat(&levels, Population::opening(24, 15, false));
+    fort.staff("demesne", "field_hands", "labourer", 0, 8);
+    fort.staff("demesne", "herder", "labourer", 4, 4);
+    fort.staff("demesne", "milkers", "labourer", 8, 0);
+    stewards_after(&mut fort, &named, "labourer", 1, 1);
+    let pop = &fort.place().pops[fort.slot("labourer")];
+    assert_eq!((pop.workers, pop.dependents), (26, 16));
+    assert_eq!(pop.cells, Population::opening(26, 16, false));
+}
+
+#[test]
+fn a_household_whose_named_people_lost_all_work_there_still_grows() {
+    // Every grown labourer has a name, so none of them is at work any more.
+    let named_labourers = adults(3, 4);
+    let cells =
+        |workers| Population::opening_with_named(workers, 4, false, &named_labourers).unwrap();
+    let (mut fort, mut named) = seat(&[("demesne_farming", 1)], cells(7));
+    let slot = fort.slot("labourer");
+    named.get_mut("fort").unwrap()[slot] = named_labourers.clone();
+    // The one person without a name is a man.
+    stewards_after(&mut fort, &named, "labourer", 0, 1);
+    assert_eq!(labourer_household_heads(&fort.rules, 8).unwrap(), 12);
+    assert_eq!(fort.cells("labourer"), &cells(8));
+    let pop = &fort.place().pops[slot];
+    assert_eq!((pop.workers, pop.dependents), (8, 4));
+    assert!(pop.cells.without(&named_labourers).is_some());
+    let vacancies = fort.vacancies();
+    assert!(
+        vacancies
+            .iter()
+            .any(|line| line.contains("field_hands: 4 vacancies"))
+    );
+}
+
+#[test]
+fn a_noble_without_a_name_goes_before_a_labourer() {
+    // The free labourer is a woman, and then a man, whom the job would call before the noblewoman if all were asked at once.
+    for labourers in [adults(1, 4), adults(0, 5)] {
+        let (mut fort, named) = seat(&[("demesne_farming", 1)], labourers.clone());
+        fort.people("noble", adults(3, 2));
+        fort.staff("demesne", "field_hands", "labourer", 0, 4);
+        stewards_after(&mut fort, &named, "noble", 1, 0);
+        assert_eq!(fort.cells("labourer"), &labourers);
+    }
+}
+
+#[test]
+fn a_start_whose_list_names_nobody_offers_no_stewards_place() {
+    let (mut fort, mut named) = seat(&[("demesne_farming", 1)], adults(1, 4));
+    named.get_mut("fort").unwrap().fill(Population::default());
+    let before = fort.state.clone();
+    let people = OpeningPeople {
+        seed: 4,
+        named: &named,
+    };
+    fill_house_places(
+        &fort.rules,
+        &fort.data,
+        &fort.starts,
+        START,
+        &people,
+        &mut fort.state,
+    )
+    .unwrap();
+    assert_eq!(fort.state, before);
+}
+
 #[test]
 fn the_opening_rules_have_a_new_version() {
-    assert_eq!(OPENING_STOCKS_RULE_VERSION, 13);
+    assert_eq!(OPENING_STOCKS_RULE_VERSION, 14);
 }
