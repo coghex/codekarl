@@ -4,7 +4,10 @@ use super::{
     CloseoutHost, ContractBook, ContractKind, Date, FoodReference, GameTime, Resource, WorldAssets,
     contract_price_milli,
     estate_settlement::{release_settled_estates_in_transaction, settle_held_contracts_owned},
+    term_end::TermRules,
 };
+
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Asset and price operations used by a contract stage; the book runs them on a clone and commits together.
 pub trait SettlementHost: Clone {
@@ -24,6 +27,13 @@ pub trait SettlementHost: Clone {
     /// # Errors
     /// Refuses an invalid resource, place or price.
     fn unit_value(&self, payer: u64, resource: Resource) -> Result<u128, &'static str>;
+    /// The food a payment may draw from the payer, in the rules' order: never a live animal. A host without food has none.
+    ///
+    /// # Errors
+    /// Refuses malformed assets.
+    fn foods(&self, _payer: u64) -> Result<Vec<(Resource, u64)>, &'static str> {
+        Ok(Vec::new())
+    }
 }
 
 /// Additional capacity check used before an initial payment is committed.
@@ -90,6 +100,11 @@ impl SettlementHost for WorldAssets<'_> {
             }
             Resource::Herd(index) => {
                 let species = usize::try_from(index).map_err(|_| "invalid contract herd")?;
+                let requested = if self.heads_aside(payer, resource) > 0 {
+                    requested.min(self.available(payer, resource)?)
+                } else {
+                    requested
+                };
                 let taken = self.stages[source]
                     .draw_herd(
                         self.rules,
@@ -129,6 +144,24 @@ impl SettlementHost for WorldAssets<'_> {
         )
         .checked_mul(1_000_000)
         .ok_or("contract price overflow")
+    }
+
+    fn foods(&self, payer: u64) -> Result<Vec<(Resource, u64)>, &'static str> {
+        let (place, pop) = self.location(payer).ok_or("contract payer missing")?;
+        let mut foods = Vec::new();
+        for (good, rule) in self.rules.goods.iter().enumerate() {
+            if !rule.tags.iter().any(|tag| tag == "food") {
+                continue;
+            }
+            let units = self.stages[place]
+                .drawable_good(&self.state.places[place], pop, good, &self.locks[place])
+                .ok_or("contract food check failed")?;
+            if units > 0 {
+                let index = u32::try_from(good).map_err(|_| "invalid contract good")?;
+                foods.push((Resource::Good(index), units));
+            }
+        }
+        Ok(foods)
     }
 }
 
@@ -221,40 +254,53 @@ impl CloseoutHost for WorldAssets<'_> {
                     u64::MAX,
                     &self.locks[place],
                 )
-                .map(|taken| taken.heads),
+                .map(|taken| {
+                    taken
+                        .heads
+                        .saturating_sub(self.heads_aside(payer, resource))
+                }),
         }
         .ok_or("contract availability check failed")
     }
 }
 
 /// Run the existing-contract portion of one noon stage against a single opening snapshot.
-/// New matching follows this operation using the same `world` and `book`.
+/// New matching follows this operation using the same `world` and `book`. Returns the clients whose
+/// clientship ended at its term today: they do not seek a lord in the matching that follows.
 ///
 /// # Errors
 /// Rejects invalid records, assets, dates or arithmetic without changing the stage or book.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "A term's end reads the kinds, the ranges and the loan's terms."
+)]
 pub fn settle_existing_in_world(
     world: &mut WorldAssets<'_>,
     book: &mut ContractBook,
     today: Date,
     forced: &[(u64, u8)],
     kinds: &[ContractKind],
+    nearby: &BTreeMap<String, Vec<crate::NearbyPlace>>,
     loan_rate_pm: u16,
     loan_duration: u32,
-) -> Result<(), &'static str> {
+) -> Result<BTreeSet<u64>, &'static str> {
     let staged = world.clone();
     let mut next = book.clone();
-    let staged = settle_existing_owned(
+    let (staged, ended) = settle_existing_owned(
         staged,
         &mut next,
         today,
         forced,
-        kinds,
-        loan_rate_pm,
-        loan_duration,
+        TermRules {
+            kinds,
+            nearby,
+            loan_rate_pm,
+            loan_duration,
+        },
     )?;
     *world = staged;
     *book = next;
-    Ok(())
+    Ok(ended)
 }
 
 fn settle_existing_owned<'a>(
@@ -262,10 +308,8 @@ fn settle_existing_owned<'a>(
     next: &mut ContractBook,
     today: Date,
     forced: &[(u64, u8)],
-    kinds: &[ContractKind],
-    loan_rate_pm: u16,
-    loan_duration: u32,
-) -> Result<WorldAssets<'a>, &'static str> {
+    rules: TermRules<'_>,
+) -> Result<(WorldAssets<'a>, BTreeSet<u64>), &'static str> {
     next.begin_year(today.year)?;
     let mut staged = settle_held_contracts_owned(staged, next)?;
     // A death takes precedence over a previously queued forced end.
@@ -278,17 +322,18 @@ fn settle_existing_owned<'a>(
         &mut staged,
         today,
         &remaining,
-        kinds,
-        loan_rate_pm,
-        loan_duration,
+        rules.kinds,
+        rules.loan_rate_pm,
+        rules.loan_duration,
     )?;
     release_settled_estates_in_transaction(&mut staged, next)?;
     let closing = next.pay_due_in_transaction(&mut staged, today)?;
-    next.close_records_in_transaction(&mut staged, today, &closing, loan_rate_pm, loan_duration)?;
-    Ok(staged)
+    let ended = next.close_served_in_transaction(&mut staged, today, &closing, rules)?;
+    Ok((staged, ended))
 }
 
-/// Resolve saved move checks and run existing contracts, clearing checks only on success.
+/// Resolve saved move checks and run existing contracts, clearing checks only on success. Returns the
+/// clients whose clientship ended at its term today.
 ///
 /// # Errors
 /// Rejects missing range data or any failed settlement without changing the stage or book.
@@ -297,25 +342,24 @@ pub fn settle_pending_in_world(
     book: &mut ContractBook,
     today: Date,
     kinds: &[ContractKind],
-    nearby: &std::collections::BTreeMap<String, Vec<crate::NearbyPlace>>,
+    nearby: &BTreeMap<String, Vec<crate::NearbyPlace>>,
     loan_rate_pm: u16,
     loan_duration: u32,
-) -> Result<(), &'static str> {
-    let forced = book.pending_forced_ends(kinds, nearby)?;
+) -> Result<BTreeSet<u64>, &'static str> {
     let staged = world.clone();
     let mut next = book.clone();
-    let staged = settle_pending_checked(
+    let (staged, ended) = settle_pending_owned(
         staged,
         &mut next,
         today,
-        &forced,
         kinds,
+        nearby,
         loan_rate_pm,
         loan_duration,
     )?;
     *world = staged;
     *book = next;
-    Ok(())
+    Ok(ended)
 }
 
 /// Resolve pending checks and settle an already-private noon world.
@@ -325,43 +369,26 @@ pub(super) fn settle_pending_owned<'a>(
     book: &mut ContractBook,
     today: Date,
     kinds: &[ContractKind],
-    nearby: &std::collections::BTreeMap<String, Vec<crate::NearbyPlace>>,
+    nearby: &BTreeMap<String, Vec<crate::NearbyPlace>>,
     loan_rate_pm: u16,
     loan_duration: u32,
-) -> Result<WorldAssets<'a>, &'static str> {
+) -> Result<(WorldAssets<'a>, BTreeSet<u64>), &'static str> {
     let forced = book.pending_forced_ends(kinds, nearby)?;
-    settle_pending_checked(
+    let settled = settle_existing_owned(
         world,
         book,
         today,
         &forced,
-        kinds,
-        loan_rate_pm,
-        loan_duration,
-    )
-}
-
-fn settle_pending_checked<'a>(
-    world: WorldAssets<'a>,
-    book: &mut ContractBook,
-    today: Date,
-    forced: &[(u64, u8)],
-    kinds: &[ContractKind],
-    loan_rate_pm: u16,
-    loan_duration: u32,
-) -> Result<WorldAssets<'a>, &'static str> {
-    let staged = settle_existing_owned(
-        world,
-        book,
-        today,
-        forced,
-        kinds,
-        loan_rate_pm,
-        loan_duration,
+        TermRules {
+            kinds,
+            nearby,
+            loan_rate_pm,
+            loan_duration,
+        },
     )?;
     book.range_checks.clear();
     book.merged_pops.clear();
-    Ok(staged)
+    Ok(settled)
 }
 
 /// Execute only the due-payment part of the daily stage on an economy state.
@@ -397,6 +424,7 @@ pub fn run_due_and_close_stage(
     rules: &crate::Rules,
     state: &mut crate::EconomyState,
     today: Date,
+    nearby: &BTreeMap<String, Vec<crate::NearbyPlace>>,
 ) -> Result<(), crate::DataError> {
     let fail = |problem: &str| crate::missing_data("contracts.stage".into(), problem);
     let loan = rules
@@ -420,9 +448,21 @@ pub fn run_due_and_close_stage(
     book.begin_year(today.year).map_err(fail)?;
     let mut assets = WorldAssets::new(rules, state, &book, now)
         .ok_or_else(|| fail("invalid ownership or estate snapshot"))?;
-    let closing = book.pay_due(&mut assets, today).map_err(fail)?;
-    book.close_records(&mut assets, today, &closing, loan_rate_pm, loan_duration)
+    let closing = book
+        .pay_due_in_transaction(&mut assets, today)
         .map_err(fail)?;
+    book.close_served_in_transaction(
+        &mut assets,
+        today,
+        &closing,
+        TermRules {
+            kinds: &rules.contract_kinds,
+            nearby,
+            loan_rate_pm,
+            loan_duration,
+        },
+    )
+    .map_err(fail)?;
     assets.state.contracts = book;
     *state = assets.state;
     Ok(())

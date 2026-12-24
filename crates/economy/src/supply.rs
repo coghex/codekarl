@@ -1,6 +1,6 @@
 //! Ordered annual assignment of building stock to input purposes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ck_sim::exact_ratio::ExactRatio;
 
@@ -80,17 +80,21 @@ struct PlanKey {
 #[derive(Debug)]
 struct CachedBuilding {
     key: TargetsKey,
-    targets: Vec<Purpose>,
+    targets: BuildingTargets,
+    plan: Option<(PlanKey, StockPlan)>,
+    /// Made when a workshop is first asked for them.
+    materials: Option<std::sync::Arc<BTreeSet<usize>>>,
+}
+
+/// A building's purposes for the year: those of its recipes first, then its upkeep.
+#[derive(Debug)]
+struct BuildingTargets {
+    purposes: Vec<Purpose>,
     groups: Vec<group::Group>,
     recipe_count: usize,
-    plan: Option<(PlanKey, StockPlan)>,
 }
 
 /// Look up the same planner result for the exact building view at this read.
-#[expect(
-    clippy::too_many_lines,
-    reason = "The cached plan keeps keying and invalidation together with its cold path."
-)]
 pub(crate) fn cached_plan(
     rules: &Rules,
     place: &crate::PlaceState,
@@ -99,31 +103,6 @@ pub(crate) fn cached_plan(
     missing_entry: &str,
 ) -> Result<StockPlan, DataError> {
     let building = &place.buildings[index];
-    let key = TargetsKey {
-        kind: building.kind.clone(),
-        form: building.form,
-        units: building.units,
-        storage_levels: building.levels,
-        levels: building
-            .level_records
-            .iter()
-            .map(|level| level.method)
-            .collect(),
-        ore_factors: building
-            .level_records
-            .iter()
-            .map(|level| level.ore_factor_pm)
-            .collect(),
-        year: place.supply_year,
-        prices: prices.to_vec(),
-        repair_intent: building.condition.repair_intent.clone(),
-    };
-    let view = PlanKey {
-        stock: building.stock.clone(),
-        pantry: building.recipe_state.pantry_milli.clone(),
-        fractions: building.recipe_state.pantry_fractions.clone(),
-        repair_reserve: building.condition.repair_reserve.clone(),
-    };
     let mut cache = place
         .supply_cache
         .0
@@ -131,77 +110,160 @@ pub(crate) fn cached_plan(
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     #[cfg(test)]
     if cache.disabled {
-        let definition = rules
-            .buildings
-            .iter()
-            .find(|item| item.id == building.kind)
-            .ok_or_else(|| missing_data(missing_entry.into(), "unknown building"))?;
-        let (mut targets, upkeep) =
-            annual_targets_parts(rules, definition, building, place.supply_year, prices)?;
-        let recipe_count = targets.len();
-        targets.extend(upkeep);
-        let groups = group::groups(rules, definition, building, place.supply_year, prices)?;
-        return grouped_plan(rules, building, prices, &targets, &groups, recipe_count);
+        let cold = building_targets(rules, place, index, prices, missing_entry)?;
+        return cold.plan(rules, building, prices);
     }
-    if cache
-        .rules
-        .as_ref()
-        .is_none_or(|previous| !std::sync::Arc::ptr_eq(previous, &rules.supply_rules_identity.0))
-    {
-        cache.buildings.clear();
-        cache.rules = Some(std::sync::Arc::clone(&rules.supply_rules_identity.0));
-    }
-    if cache.buildings.len() <= index {
-        cache.buildings.resize_with(index + 1, || None);
-    }
-    if cache.buildings[index]
-        .as_ref()
-        .is_none_or(|entry| entry.key != key)
-    {
-        let definition = rules
-            .buildings
-            .iter()
-            .find(|item| item.id == building.kind)
-            .ok_or_else(|| missing_data(missing_entry.into(), "unknown building"))?;
-        let (mut targets, upkeep) =
-            annual_targets_parts(rules, definition, building, place.supply_year, prices)?;
-        let recipe_count = targets.len();
-        targets.extend(upkeep);
-        let groups = group::groups(rules, definition, building, place.supply_year, prices)?;
-        cache.buildings[index] = Some(CachedBuilding {
-            key,
-            targets,
-            groups,
-            recipe_count,
-            plan: None,
-        });
-        #[cfg(test)]
-        {
-            cache.target_computations += 1;
-        }
-    }
-    let entry = cache.buildings[index]
-        .as_mut()
-        .expect("entry installed above");
+    let entry = cache.building(rules, place, index, prices, missing_entry)?;
+    let view = PlanKey {
+        stock: building.stock.clone(),
+        pantry: building.recipe_state.pantry_milli.clone(),
+        fractions: building.recipe_state.pantry_fractions.clone(),
+        repair_reserve: building.condition.repair_reserve.clone(),
+    };
     if let Some((cached_view, plan)) = &entry.plan
         && *cached_view == view
     {
         return Ok(plan.clone());
     }
-    let plan = grouped_plan(
-        rules,
-        building,
-        prices,
-        &entry.targets,
-        &entry.groups,
-        entry.recipe_count,
-    )?;
+    let plan = entry.targets.plan(rules, building, prices)?;
     entry.plan = Some((view, plan.clone()));
     #[cfg(test)]
     {
         cache.plan_computations += 1;
     }
     Ok(plan)
+}
+
+/// Every good that a recipe of the building's standing levels takes, containers left out (CK-687).
+pub(crate) fn workshop_materials(
+    rules: &Rules,
+    place: &crate::PlaceState,
+    index: usize,
+    prices: &[u64],
+) -> Result<std::sync::Arc<BTreeSet<usize>>, DataError> {
+    let mut cache = place
+        .supply_cache
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    #[cfg(test)]
+    if cache.disabled {
+        let cold = building_targets(rules, place, index, prices, "supply.materials")?;
+        return cold.materials(rules, prices).map(std::sync::Arc::new);
+    }
+    let entry = cache.building(rules, place, index, prices, "supply.materials")?;
+    if let Some(materials) = &entry.materials {
+        return Ok(std::sync::Arc::clone(materials));
+    }
+    let materials = std::sync::Arc::new(entry.targets.materials(rules, prices)?);
+    entry.materials = Some(std::sync::Arc::clone(&materials));
+    Ok(materials)
+}
+
+impl CacheState {
+    /// The building's entry, made anew if anything its year of work depends on has changed.
+    fn building(
+        &mut self,
+        rules: &Rules,
+        place: &crate::PlaceState,
+        index: usize,
+        prices: &[u64],
+        missing_entry: &str,
+    ) -> Result<&mut CachedBuilding, DataError> {
+        let building = &place.buildings[index];
+        let key = TargetsKey {
+            kind: building.kind.clone(),
+            form: building.form,
+            units: building.units,
+            storage_levels: building.levels,
+            levels: building
+                .level_records
+                .iter()
+                .map(|level| level.method)
+                .collect(),
+            ore_factors: building
+                .level_records
+                .iter()
+                .map(|level| level.ore_factor_pm)
+                .collect(),
+            year: place.supply_year,
+            prices: prices.to_vec(),
+            repair_intent: building.condition.repair_intent.clone(),
+        };
+        if self.rules.as_ref().is_none_or(|previous| {
+            !std::sync::Arc::ptr_eq(previous, &rules.supply_rules_identity.0)
+        }) {
+            self.buildings.clear();
+            self.rules = Some(std::sync::Arc::clone(&rules.supply_rules_identity.0));
+        }
+        if self.buildings.len() <= index {
+            self.buildings.resize_with(index + 1, || None);
+        }
+        if self.buildings[index]
+            .as_ref()
+            .is_none_or(|entry| entry.key != key)
+        {
+            self.buildings[index] = Some(CachedBuilding {
+                key,
+                targets: building_targets(rules, place, index, prices, missing_entry)?,
+                plan: None,
+                materials: None,
+            });
+            #[cfg(test)]
+            {
+                self.target_computations += 1;
+            }
+        }
+        Ok(self.buildings[index]
+            .as_mut()
+            .expect("entry installed above"))
+    }
+}
+
+fn building_targets(
+    rules: &Rules,
+    place: &crate::PlaceState,
+    index: usize,
+    prices: &[u64],
+    missing_entry: &str,
+) -> Result<BuildingTargets, DataError> {
+    let building = &place.buildings[index];
+    let definition = rules
+        .buildings
+        .iter()
+        .find(|item| item.id == building.kind)
+        .ok_or_else(|| missing_data(missing_entry.into(), "unknown building"))?;
+    let (mut purposes, upkeep) =
+        annual_targets_parts(rules, definition, building, place.supply_year, prices)?;
+    let recipe_count = purposes.len();
+    purposes.extend(upkeep);
+    Ok(BuildingTargets {
+        purposes,
+        groups: group::groups(rules, definition, building, place.supply_year, prices)?,
+        recipe_count,
+    })
+}
+
+impl BuildingTargets {
+    fn plan(
+        &self,
+        rules: &Rules,
+        building: &crate::BuildingState,
+        prices: &[u64],
+    ) -> Result<StockPlan, DataError> {
+        grouped_plan(
+            rules,
+            building,
+            prices,
+            &self.purposes,
+            &self.groups,
+            self.recipe_count,
+        )
+    }
+
+    fn materials(&self, rules: &Rules, prices: &[u64]) -> Result<BTreeSet<usize>, DataError> {
+        reserve::materials(rules, prices, &self.purposes[..self.recipe_count])
+    }
 }
 
 /// A purpose targets a direct good or an input class.

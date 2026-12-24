@@ -117,22 +117,14 @@ fn pay_without_room_goes_back_to_the_building_that_paid_it() {
     );
     holding_only_changes(&before, &town.place);
 
-    // The owners gave a hundred and got ninety-eight back.
+    // The worker earned a hundred and the owners gave them; the ninety-eight that came back are nobody's income (CK-717).
     let kcal = town.rules.goods[town.oats].kcal;
     town.payday.food.write(&mut town.place).unwrap();
-    for (pop, received, paid) in [(0, 2, 0), (1, 98, 100), (2, 0, 0)] {
-        let month = |food: &FoodHistory| food.current_month_kcal();
+    for (pop, earned, paid) in [(0, 100, 0), (1, 0, 100), (2, 0, 0)] {
+        let year = |food: &FoodHistory| food.expected_kcal();
         let food = &town.place.pops[pop].consumption;
-        assert_eq!(
-            month(&food.food_history),
-            received * kcal,
-            "household {pop}"
-        );
-        assert_eq!(
-            month(&food.food_out_history),
-            paid * kcal,
-            "household {pop}"
-        );
+        assert_eq!(year(&food.food_history), u128::from(earned * kcal));
+        assert_eq!(year(&food.food_out_history), u128::from(paid * kcal));
     }
 }
 

@@ -126,7 +126,21 @@ local function side_items(c, side_idx, field)
   return out
 end
 
-local function consequence_text(party, other_party)
+local function single(items)
+  return #items == 1 and items[1].exact_one == true
+end
+
+-- What the client's half says of the fief at the end of the full term (CK-710).
+local function fief_end_text(c, items)
+  local amount = contract_document.bundle_text(items)
+  if c.fief_end == "kept" then return "keeps " .. amount .. ", not owed back" end
+  if c.fief_end == "given_back" then
+    return amount .. (single(items) and ", unless kept under a new contract" or ", less those kept under a new contract")
+  end
+  return amount
+end
+
+local function consequence_text(party, other_party, fief)
   local forced = party.forced_end
   if type(forced) ~= "table" or #(forced.triggers or {}) == 0 then return nil end
   local clauses = {}
@@ -142,6 +156,9 @@ local function consequence_text(party, other_party)
   local body = forced.kind == "forfeit"
     and "he forfeits the contract and what he gave"
     or "each due is settled by whoever owes it, and what cannot be paid becomes a loan or is written off"
+  if #fief > 0 then
+    body = contract_document.bundle_text(fief) .. (single(fief) and " is" or " are") .. " owed back, " .. body
+  end
   return "if " .. table.concat(clauses, ", or ") .. ": " .. body
 end
 
@@ -291,12 +308,13 @@ local function build_half_sections(c, side_idx, col_w)
   end
   local final_items = side_items(c, side_idx, "final_payment")
   if #final_items > 0 then
-    push_section("at the end", {contract_document.bundle_text(final_items)})
+    push_section("at the end", {fief_end_text(c, final_items)})
   end
   if type(other.protection_pm) == "number" and other.protection_pm > 0 and gives_effects then
     push_section("throughout", {"protection: +" .. (other.protection_pm / 10) .. " security"})
   end
-  local fails = consequence_text(party, other)
+  local has_fief = c.fief_end == "kept" or c.fief_end == "given_back"
+  local fails = consequence_text(party, other, has_fief and final_items or {})
   if fails ~= nil then
     push_section("if he fails", {fails})
   end

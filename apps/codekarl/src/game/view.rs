@@ -241,8 +241,39 @@ pub(crate) struct KeeperDebtView {
     pub(crate) given_value_billionths: u128,
 }
 
+/// What becomes of a kind's fief when the full term is served.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FiefEndView {
+    /// The client gives it back, but for what a new contract keeps on the farm.
+    GivenBack,
+    /// It is the client's for good.
+    Kept,
+    /// The kind has no fief.
+    NoFief,
+}
+
+impl FiefEndView {
+    fn of(kind: &ck_economy::contracts::ContractKind) -> Self {
+        match kind.fief_returned {
+            Some(true) => Self::GivenBack,
+            Some(false) => Self::Kept,
+            None => Self::NoFief,
+        }
+    }
+
+    /// The name the screens read.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::GivenBack => "given_back",
+            Self::Kept => "kept",
+            Self::NoFief => "no_fief",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PopContractView {
+    pub(crate) fief_end: FiefEndView,
     pub(crate) number: u64,
     pub(crate) kind: String,
     pub(crate) icon: String,
@@ -1406,6 +1437,7 @@ fn one_pop_contract_view(
         .copied()
         .unwrap_or(0);
     Some(PopContractView {
+        fief_end: FiefEndView::of(kind_def),
         number: contract.number,
         kind: contract.kind.clone(),
         icon: kind_def.icon_name().to_owned(),
@@ -2796,6 +2828,7 @@ pub(crate) mod tests {
                     records_version: 0,
                     planned_move: None,
                     paused_owners: std::collections::BTreeMap::new(),
+                    resumed: false,
                     heir: None,
                     opening_owner: None,
                     owner_type: None,
@@ -2848,6 +2881,7 @@ pub(crate) mod tests {
                     records_version: 0,
                     planned_move: None,
                     paused_owners: std::collections::BTreeMap::new(),
+                    resumed: false,
                     heir: None,
                     opening_owner: None,
                     owner_type: None,

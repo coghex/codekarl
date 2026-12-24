@@ -362,6 +362,7 @@ fn matching_uses_live_stage_assets_and_kind_sides() {
         schedule: Schedule::new(date(768, 1, 1), Period::Monthly, Some(2)).unwrap(),
         directions: vec![Direction {
             given_value: 0,
+            value_ahead: 0,
             payer: 0,
             initial: std::collections::BTreeMap::from([(resource, 10)]).into(),
             term: OrderedBundle::default(),

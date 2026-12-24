@@ -405,6 +405,7 @@ fn ck499_fractional_repair_backing_survives_estate_collection_and_reload() {
         schedule: Schedule::new(start, Period::Monthly, Some(12)).unwrap(),
         directions: vec![Direction {
             given_value: 0,
+            value_ahead: 0,
             payer: 0,
             initial: OrderedBundle::default(),
             term: OrderedBundle::default(),

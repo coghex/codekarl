@@ -301,6 +301,16 @@ fn give_up(rules: &Rules, place: &mut PlaceState, index: usize, now: u64) -> Res
             }
         }
     }
+    place_held_animals(rules, place, index)
+}
+
+/// Offers what a given-up job holds of animals to its trader as an arriving head is (11b.1 rule 1), each with its share of the fleece.
+/// What finds no place stays with the job (CK-719).
+fn place_held_animals(
+    rules: &Rules,
+    place: &mut PlaceState,
+    index: usize,
+) -> Result<(), DataError> {
     for species in 0..rules.herd_species.len() {
         let head = std::mem::take(&mut place.trade.jobs[index].animals[species]);
         if head == 0 {
@@ -594,6 +604,10 @@ fn hour_of_place(
         }
     }
     for index in 0..place.trade.jobs.len() {
+        // A herd of the trader's may have got room since the last hour, so its animals try again before their time runs out (CK-719).
+        if place.trade.jobs[index].given_up.is_some() {
+            place_held_animals(rules, place, index)?;
+        }
         slaughter(rules, place, index, now)?;
         if place.trade.jobs[index].given_up.is_some() {
             settle_given_up(rules, place, index, interval)?;

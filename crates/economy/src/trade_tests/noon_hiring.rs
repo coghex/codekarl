@@ -86,6 +86,7 @@ fn noon_contract_payment_precedes_waiting_build_wages() {
                 .unwrap(),
             directions: vec![contracts::Direction {
                 given_value: 0,
+                value_ahead: 0,
                 payer: 0,
                 initial: contracts::OrderedBundle::default(),
                 final_payment: contracts::OrderedBundle::default(),

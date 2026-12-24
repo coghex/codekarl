@@ -10,8 +10,8 @@ use crate::{
     ScenarioEconomy, SexCounts,
     contracts::{
         BundleItem, Contract, ContractBook, ContractKind, Direction, MatchTiming, OrderedBundle,
-        Period, PlaceEstateLocks, PrincipalPart, Resource, Schedule, TermCarry, TermItem,
-        WorldAssets,
+        Period, PlaceAssetStage, PlaceEstateLocks, PrincipalPart, Resource, Schedule, TermCarry,
+        TermItem, WorldAssets,
     },
     food_energy, missing_data,
     population::{Population, Sex},
@@ -121,6 +121,21 @@ pub fn fief_heads(kind: &ContractKind, client_people: u64) -> Option<u64> {
     u64::try_from(numerator / 1000).ok()
 }
 
+/// Whether the pop is a peasant household with people.
+pub(crate) fn may_be_client(pop: &PopState) -> bool {
+    pop.kind == "peasant" && (pop.workers > 0 || pop.dependents > 0)
+}
+
+/// Whether the pop is a noble or clergy household with people.
+pub(crate) fn may_be_lord(pop: &PopState) -> bool {
+    matches!(pop.kind.as_str(), "noble" | "clergy") && (pop.workers > 0 || pop.dependents > 0)
+}
+
+/// Index of the animal a kind's fief is counted in.
+pub(crate) fn fief_species(rules: &Rules, kind: &ContractKind) -> Option<usize> {
+    species_index_and_good(rules, kind.fief_species.as_deref()?).map(|(species, _)| species)
+}
+
 fn species_index_and_good(rules: &Rules, species_name: &str) -> Option<(usize, usize)> {
     let species = rules
         .herd_species
@@ -202,7 +217,7 @@ pub fn build_render_bundle(
     OrderedBundle::new(items)
 }
 
-fn build_clientship_contract(
+pub(crate) fn build_clientship_contract(
     rules: &Rules,
     client_place: &PlaceState,
     kind: &ContractKind,
@@ -238,6 +253,7 @@ fn build_clientship_contract(
         directions: vec![
             Direction {
                 given_value: 0,
+                value_ahead: 0,
                 payer: 0,
                 initial: fief_bundle.clone(),
                 final_payment: OrderedBundle::default(),
@@ -248,6 +264,7 @@ fn build_clientship_contract(
             },
             Direction {
                 given_value: 0,
+                value_ahead: 0,
                 payer: 1,
                 initial: OrderedBundle::default(),
                 final_payment: fief_bundle,
@@ -260,7 +277,7 @@ fn build_clientship_contract(
     })
 }
 
-fn within_range(
+pub(crate) fn within_range(
     from_place: &str,
     to_place: &str,
     range_m: Option<u64>,
@@ -281,6 +298,9 @@ fn within_range(
 
 /// Run clientship seeking and matching against the active contract stage snapshot (CK-475 §3).
 ///
+/// A lord gives as many heads as r198's size, his spare and the client's room allow, whichever is least.
+/// The households in `waiting` had a clientship end at its term today and seek again next month (CK-708).
+///
 /// # Errors
 /// Refuses inconsistent authored kinds, limits, credit or asset operations without partial commits.
 #[expect(
@@ -293,6 +313,7 @@ pub(crate) fn match_in_world(
     today: Date,
     nearby: &BTreeMap<String, Vec<NearbyPlace>>,
     kinds: &[ContractKind],
+    waiting: &BTreeSet<u64>,
 ) -> Result<(), &'static str> {
     let clientship_kinds: Vec<&ContractKind> = kinds
         .iter()
@@ -310,26 +331,24 @@ pub(crate) fn match_in_world(
     let rules = world.rules();
     let mut staged = world.clone();
     let mut next = book.clone();
-    let seekers: Vec<(usize, usize, u64)> =
-        staged
-            .state
-            .places
-            .iter()
-            .enumerate()
-            .flat_map(|(place_index, place)| {
-                place
-                    .pops
-                    .iter()
-                    .enumerate()
-                    .filter_map(move |(pop_index, pop)| {
-                        (pop.kind == "peasant" && (pop.workers > 0 || pop.dependents > 0))
-                            .then_some((place_index, pop_index, pop.id))
-                    })
-            })
-            .collect();
+    let seekers: Vec<(usize, usize, u64)> = staged
+        .state
+        .places
+        .iter()
+        .enumerate()
+        .flat_map(|(place_index, place)| {
+            place
+                .pops
+                .iter()
+                .enumerate()
+                .filter_map(move |(pop_index, pop)| {
+                    may_be_client(pop).then_some((place_index, pop_index, pop.id))
+                })
+        })
+        .collect();
 
     for (seeker_place_index, seeker_pop_index, seeker_id) in seekers {
-        if staged.is_estate(seeker_id) {
+        if staged.is_estate(seeker_id) || waiting.contains(&seeker_id) {
             continue;
         }
         let Some((gap_pm, seeker_culture, seeker_people, seeker_place_id)) = ({
@@ -403,31 +422,16 @@ pub(crate) fn match_in_world(
             {
                 continue;
             }
-            let Some(heads) = fief_heads(kind, seeker_people).filter(|&heads| heads > 0) else {
+            let Some(size) = fief_heads(kind, seeker_people).filter(|&size| size > 0) else {
                 continue;
             };
-            let Some((species, _)) =
-                species_index_and_good(rules, kind.fief_species.as_deref().unwrap_or(""))
-            else {
-                return Err("invalid clientship fief species");
-            };
-            if !staged
-                .can_receive_herd(seeker_id, species, heads)
-                .ok_or("client herd capacity check failed")?
-            {
+            let species = fief_species(rules, kind).ok_or("invalid clientship fief species")?;
+            let room = staged
+                .herd_room(seeker_id, species, size)
+                .ok_or("client herd capacity check failed")?;
+            if room == 0 {
                 continue;
             }
-            let Some(template) = build_clientship_contract(
-                rules,
-                &staged.state.places[seeker_place_index],
-                kind,
-                [0, seeker_id],
-                heads,
-                today,
-                true,
-            ) else {
-                continue;
-            };
 
             let mut lords = Vec::new();
             for (lord_place_index, place) in staged.state.places.iter().enumerate() {
@@ -437,11 +441,7 @@ pub(crate) fn match_in_world(
                     continue;
                 };
                 for (lord_pop_index, pop) in place.pops.iter().enumerate() {
-                    if pop.id == seeker_id
-                        || staged.is_estate(pop.id)
-                        || !matches!(pop.kind.as_str(), "noble" | "clergy")
-                        || (pop.workers == 0 && pop.dependents == 0)
-                    {
+                    if pop.id == seeker_id || staged.is_estate(pop.id) || !may_be_lord(pop) {
                         continue;
                     }
                     lords.push((distance_m, lord_place_index, lord_pop_index, pop.id));
@@ -475,11 +475,23 @@ pub(crate) fn match_in_world(
                     .iter()
                     .try_fold(0_u64, |sum, &cap| sum.checked_add(cap))
                     .ok_or("lord fief spare overflow")?;
-                if total_spare < heads {
+                let heads = room.min(total_spare);
+                if heads == 0 {
                     continue;
                 }
-                let mut contract = template.clone();
-                contract.parties[offering] = lord_id;
+                let mut parties = [seeker_id; 2];
+                parties[offering] = lord_id;
+                let Some(mut contract) = build_clientship_contract(
+                    rules,
+                    &staged.state.places[seeker_place_index],
+                    kind,
+                    parties,
+                    heads,
+                    today,
+                    true,
+                ) else {
+                    continue;
+                };
                 contract.start = staged.now();
                 let mut trial_world = staged.clone();
                 let mut trial_book = next.clone();
@@ -609,11 +621,13 @@ fn replay_opening_history(
     Ok(())
 }
 
-/// Record all scenario opening contracts after status and before security, replaying history without
-/// moving stock (CK-475 §5).
+/// Record the opening contracts after status and before security, replaying history without moving
+/// stock (CK-475 §5): the scenario's entries first, then one clientship for every other peasant
+/// household that keeps cattle beside a lord (CK-708). A fief is the cattle the household keeps.
 ///
 /// # Errors
-/// Refuses any missing place, lord, client, contract kind, good or invalid date, naming the entry.
+/// Refuses any missing place, lord, client, contract kind, good or invalid date, a client named by two
+/// clientships and a named client without cattle, naming the entry.
 #[expect(
     clippy::too_many_lines,
     reason = "Opening validation resolves seats, parties, terms and history replay together."
@@ -624,6 +638,7 @@ pub(crate) fn record_opening_contracts(
     state: &mut EconomyState,
     start: Date,
 ) -> Result<(), DataError> {
+    let mut clients = BTreeMap::<u64, String>::new();
     for (index, entry) in data.opening_contracts.iter().enumerate() {
         let label = format!("opening_contracts[{index}] ({})", entry.place);
         let fail = |problem: String| missing_data(label.clone(), &problem);
@@ -648,7 +663,7 @@ pub(crate) fn record_opening_contracts(
                 ))
             })?;
         // Where a place has more than one matching client pop, the largest is chosen (ties in pop order).
-        let client = place
+        let (client_slot, client) = place
             .pops
             .iter()
             .enumerate()
@@ -658,7 +673,6 @@ pub(crate) fn record_opening_contracts(
                 let b_people = b.workers.saturating_add(b.dependents);
                 a_people.cmp(&b_people).then_with(|| b_idx.cmp(a_idx))
             })
-            .map(|(_, pop)| pop)
             .ok_or_else(|| {
                 fail(format!(
                     "client `{}` is missing at `{}`",
@@ -681,13 +695,21 @@ pub(crate) fn record_opening_contracts(
         }
 
         let mut contract = if kind.seeking_rule == "clientship" {
-            let client_people = client
-                .workers
-                .checked_add(client.dependents)
-                .ok_or_else(|| fail("client population overflow".into()))?;
-            let heads = fief_heads(kind, client_people)
-                .filter(|&h| h > 0)
+            if let Some(first) = clients.insert(client.id, label.clone()) {
+                return Err(fail(format!("names the same client household as {first}")));
+            }
+            let ownership = PlaceAssetStage::snapshot(place)
+                .ok_or_else(|| fail("invalid ownership of the client's herds".into()))?;
+            let heads = opening_fiefs::kept_fief(rules, place, &ownership, client_slot, kind)
                 .ok_or_else(|| fail("invalid clientship fief size".into()))?;
+            if heads == 0 {
+                return Err(fail(format!(
+                    "client `{}` keeps no `{}` at `{}`",
+                    entry.client,
+                    kind.fief_species.as_deref().unwrap_or(""),
+                    entry.place
+                )));
+            }
             build_clientship_contract(rules, place, kind, [lord.id, client.id], heads, made, false)
                 .ok_or_else(|| fail("cannot price clientship render bundle at opening".into()))?
         } else if kind.id == "loan" {
@@ -741,6 +763,7 @@ pub(crate) fn record_opening_contracts(
                 schedule,
                 directions: vec![Direction {
                     given_value: 0,
+                    value_ahead: 0,
                     payer: 1,
                     initial: OrderedBundle::default(),
                     final_payment: OrderedBundle::default(),
@@ -764,7 +787,7 @@ pub(crate) fn record_opening_contracts(
             .insert(contract)
             .ok_or_else(|| fail("failed to insert opening contract".into()))?;
     }
-    Ok(())
+    opening_fiefs::record_kept_fiefs(rules, state, start, &clients)
 }
 
 /// Sum labour workers of `pop` across every building and job at `place` (excluding away hands).
@@ -822,6 +845,7 @@ pub(crate) fn employment_labour_valid(entry: &Employment) -> bool {
 
 mod hospitality;
 mod labour;
+mod opening_fiefs;
 pub(crate) use hospitality::feed_hospitality_lord;
 pub use hospitality::{hospitality_clients, hospitality_groups, is_hospitality_day};
 pub use labour::is_harvest_labour_month;

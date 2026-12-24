@@ -12,6 +12,7 @@ struct Fixture {
 fn term(resource: Resource, payer: u8, units: u64) -> Direction {
     Direction {
         given_value: 0,
+        value_ahead: 0,
         payer,
         initial: OrderedBundle::default(),
         final_payment: OrderedBundle::default(),
@@ -184,7 +185,7 @@ fn ck618_noon_claims_share_one_opening_allowance() {
     );
     assert_eq!(
         f.digest(&segments, stages.as_deref()),
-        0xa0be_d31e_0bfc_bcb0
+        0x3da6_645a_d822_2e64
     );
     let mut stages = stages.unwrap();
     let mut payer = f.state.places[0].clone();
@@ -211,7 +212,7 @@ fn ck618_empty_fast_path_and_estate_release_keep_stage_distinction() {
     assert_eq!(format!("{:?}", empty.state), before);
     assert_eq!(
         empty.digest(&segments, stages.as_deref()),
-        0x517c_ebd9_1bfc_594f
+        0xf55c_76f9_eae7_f34d
     );
     let mut estate = Fixture::new();
     estate.state.contracts.records.clear();
@@ -222,7 +223,7 @@ fn ck618_empty_fast_path_and_estate_release_keep_stage_distinction() {
     assert_eq!(estate.stock(), (12, 0, 0));
     assert_eq!(
         estate.digest(&segments, stages.as_deref()),
-        0x5a04_9896_3c81_641e
+        0xfdfe_ec56_0382_750c
     );
     let mut held = Fixture::new();
     held.state.contracts.records.clear();
@@ -242,7 +243,7 @@ fn ck618_empty_fast_path_and_estate_release_keep_stage_distinction() {
     assert_eq!(held.stock(), (6, 6, 0));
     assert_eq!(
         held.digest(&segments, stages.as_deref()),
-        0x9c8a_0132_5e24_d80c
+        0x90c3_7d67_a15b_116e
     );
 }
 
@@ -294,7 +295,7 @@ fn ck618_forced_close_after_saved_rebinding_precedes_due_payment() {
     assert!(f.state.contracts.merged_pops.is_empty());
     assert_eq!(
         f.digest(&segments, stages.as_deref()),
-        0x9983_57c6_440d_6211
+        0x42f5_403c_f840_6fa3
     );
 }
 

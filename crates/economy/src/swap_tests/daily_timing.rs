@@ -74,6 +74,7 @@ fn noon_exchange_goods_can_pay_a_contract_due_the_same_day() {
                 .unwrap(),
             directions: vec![contracts::Direction {
                 given_value: 0,
+                value_ahead: 0,
                 payer: 0,
                 initial: contracts::OrderedBundle::default(),
                 final_payment: contracts::OrderedBundle::default(),

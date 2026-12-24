@@ -238,6 +238,7 @@ fn ck499_estate_displaces_repair_backing_before_both_order_books() {
         schedule: Schedule::new(date(768, 1, 1), Period::Monthly, Some(12)).unwrap(),
         directions: vec![Direction {
             given_value: 0,
+            value_ahead: 0,
             payer: 0,
             initial: OrderedBundle::default(),
             term: OrderedBundle::default(),

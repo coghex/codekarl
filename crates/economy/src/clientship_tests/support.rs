@@ -132,6 +132,7 @@ pub(super) fn make_building(
         records_version: 0,
         planned_move: None,
         paused_owners: BTreeMap::new(),
+        resumed: false,
         heir: None,
         opening_owner: None,
         abandoned: false,

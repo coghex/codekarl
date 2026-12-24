@@ -66,6 +66,7 @@ mod opening;
 mod opening_recipes;
 pub mod opening_replay;
 pub mod ore_claims;
+mod own_workshops;
 pub mod peoples;
 pub mod personality;
 pub mod place_accidents;

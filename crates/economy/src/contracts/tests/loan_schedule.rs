@@ -218,6 +218,7 @@ fn delayed_fractional_instalment_falls_short_on_the_actual_due_day() {
         schedule: Schedule::new(date(768, 3, 1), Period::Monthly, Some(12)).unwrap(),
         directions: vec![Direction {
             given_value: 0,
+            value_ahead: 0,
             payer: 1,
             initial: OrderedBundle::default(),
             final_payment: OrderedBundle::default(),

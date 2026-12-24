@@ -108,6 +108,7 @@ fn zero_per_mille_shortfall_still_prevents_clean_year_credit_after_arrears_clear
         schedule: Schedule::new(date(768, 10, 1), Period::Monthly, Some(2)).unwrap(),
         directions: vec![Direction {
             given_value: 0,
+            value_ahead: 0,
             payer: 0,
             initial: OrderedBundle::default(),
             final_payment: OrderedBundle::default(),
@@ -293,6 +294,7 @@ fn january_stage_awards_the_previous_year_before_new_due_payments() {
             schedule: Schedule::new(date(768, 12, 1), Period::Monthly, Some(2)).unwrap(),
             directions: vec![Direction {
                 given_value: 0,
+                value_ahead: 0,
                 payer: 0,
                 initial: OrderedBundle::default(),
                 final_payment: OrderedBundle::default(),
@@ -311,7 +313,7 @@ fn january_stage_awards_the_previous_year_before_new_due_payments() {
             }],
         })
         .unwrap();
-    run_due_and_close_stage(&rules, &mut state, date(769, 1, 1)).unwrap();
+    run_due_and_close_stage(&rules, &mut state, date(769, 1, 1), &BTreeMap::new()).unwrap();
     assert_eq!(state.contracts.credit[&11].value(), 505);
     assert_eq!(
         state.contracts.years[&11],

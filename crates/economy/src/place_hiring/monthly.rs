@@ -69,6 +69,18 @@ fn place_jobs(rules: &Rules, place: &PlaceState) -> Result<Vec<PlaceJob>, DataEr
     Ok(jobs)
 }
 
+/// A job's places that nobody holds, harvest labour not counted as holding one.
+pub(super) fn open_places(
+    building: &crate::BuildingState,
+    pool: &crate::JobPool,
+) -> Result<u64, DataError> {
+    let held = building.employment.iter().try_fold(0_u64, |sum, entry| {
+        let all = entry.jobs.get(&pool.job.id).copied().unwrap_or(0);
+        sum.checked_add(all.checked_sub(entry.labour_total(&pool.job.id))?)
+    });
+    Ok(pool.places.saturating_sub(held.ok_or_else(fail)?))
+}
+
 /// Inputs for internal owner placement before job turns.
 pub struct FillPlacement<'a> {
     /// Calendar month.
@@ -225,6 +237,14 @@ fn fill_places_traced(
         crate::clientship::hire_harvest_labour(rules, &mut next, &named)?;
     }
     for destination in 0..next.places.len() {
+        super::owners_back::fill_resumed(
+            rules,
+            &mut next,
+            &mut ledger,
+            &mut named,
+            &mut leave,
+            destination,
+        )?;
         let jobs = place_jobs(rules, &next.places[destination])?;
         let mut per_job = std::collections::BTreeMap::<(usize, String), u64>::new();
         for pass in 1..=2 {
@@ -236,17 +256,8 @@ fn fill_places_traced(
                 if !per_job.contains_key(&key) {
                     // Harvest labour workers do not consume the job's monthly ordinary intake budget (CK-475 §4.3);
                     // live job and sex capacities still count them inside `run_turn_inner`.
-                    let ordinary_occupied = next.places[destination].buildings[row.building]
-                        .employment
-                        .iter()
-                        .try_fold(0_u64, |n, entry| {
-                            let total = entry.jobs.get(&row.pool.job.id).copied().unwrap_or(0);
-                            let labour = entry.labour_total(&row.pool.job.id);
-                            let ordinary = total.checked_sub(labour)?;
-                            n.checked_add(ordinary)
-                        })
-                        .ok_or_else(fail)?;
-                    let open = row.pool.places.saturating_sub(ordinary_occupied);
+                    let open =
+                        open_places(&next.places[destination].buildings[row.building], &row.pool)?;
                     per_job.insert(key.clone(), crate::hiring_cap(open, rules.hire_pm)?);
                 }
                 let budget = *per_job.get(&key).ok_or_else(fail)?;
@@ -288,17 +299,7 @@ fn fill_places_traced(
             }
         }
         for row in jobs.iter().filter(|row| row.special > 0) {
-            let ordinary_occupied = next.places[destination].buildings[row.building]
-                .employment
-                .iter()
-                .try_fold(0_u64, |n, entry| {
-                    let total = entry.jobs.get(&row.pool.job.id).copied().unwrap_or(0);
-                    let labour = entry.labour_total(&row.pool.job.id);
-                    let ordinary = total.checked_sub(labour)?;
-                    n.checked_add(ordinary)
-                })
-                .ok_or_else(fail)?;
-            let open = row.pool.places.saturating_sub(ordinary_occupied);
+            let open = open_places(&next.places[destination].buildings[row.building], &row.pool)?;
             let budget = if next.places[destination].buildings[row.building]
                 .storage
                 .is_some()

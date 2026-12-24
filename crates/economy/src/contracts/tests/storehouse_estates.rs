@@ -264,6 +264,7 @@ fn ck517_storehouse_estate_settlement_keeps_living_private_account() {
         schedule: Schedule::new(date(768, 1, 1), Period::Monthly, Some(12)).unwrap(),
         directions: vec![Direction {
             given_value: 0,
+            value_ahead: 0,
             payer: 0,
             initial: OrderedBundle::default(),
             term: OrderedBundle::default(),
@@ -351,6 +352,7 @@ fn estate_closeout_collects_communal_lock_without_taking_another_account() {
     let resource = Resource::Good(u32::try_from(oats).unwrap());
     let direction = Direction {
         given_value: 0,
+        value_ahead: 0,
         payer: 0,
         initial: OrderedBundle::default(),
         final_payment: BTreeMap::from([(resource, 10)]).into(),
@@ -402,6 +404,7 @@ fn held_borrower_contract_collects_only_its_estate_and_ends_without_credit_chang
         schedule: Schedule::new(date(768, 1, 1), Period::Monthly, Some(12)).unwrap(),
         directions: vec![Direction {
             given_value: 0,
+            value_ahead: 0,
             payer: 0,
             initial: OrderedBundle::default(),
             final_payment: BTreeMap::from([(resource, 10)]).into(),
@@ -423,6 +426,7 @@ fn held_borrower_contract_collects_only_its_estate_and_ends_without_credit_chang
         date(768, 2, 1),
         &[],
         &[],
+        &BTreeMap::new(),
         10,
         12,
     )

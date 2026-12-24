@@ -1,6 +1,8 @@
 //! Pop security: protection, local strength, retinue and violence (CK-471).
 
-use crate::{DataError, EconomyState, NearbyPlace, PlaceState, Rules, missing_data};
+use crate::{
+    DataError, EconomyState, NearbyPlace, PlaceState, Rules, contracts::ContractBook, missing_data,
+};
 use ck_sim::{Canonical, CanonicalError, Reader};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -431,6 +433,86 @@ fn place_headcount(place: &PlaceState) -> Option<u64> {
     })
 }
 
+impl BestProtection {
+    /// The modifiers of this contract: its protection, and its protector's strength when there is any.
+    fn modifiers(&self) -> impl Iterator<Item = Modifier> {
+        let strength =
+            self.strength
+                .filter(|&(_, amount_pm)| amount_pm > 0)
+                .map(|(status_pm, amount_pm)| Modifier {
+                    source: ModifierSource::ProtectorStrength {
+                        contract: self.contract,
+                        protector: self.protector,
+                        status_pm,
+                    },
+                    amount_pm,
+                });
+        std::iter::once(Modifier {
+            source: ModifierSource::Protection {
+                contract: self.contract,
+                kind: self.kind.clone(),
+                protector: self.protector,
+            },
+            amount_pm: self.protection_pm,
+        })
+        .chain(strength)
+    }
+}
+
+/// People and sampled status of every pop, for the choice of a protector.
+fn protectors(state: &EconomyState) -> Option<BTreeMap<u64, (u64, Option<u16>)>> {
+    state
+        .places
+        .iter()
+        .flat_map(|place| &place.pops)
+        .map(|pop| {
+            let status_pm = pop
+                .consumption
+                .status
+                .as_ref()
+                .map(|sample| sample.status_pm);
+            Some((
+                pop.id,
+                (pop.workers.checked_add(pop.dependents)?, status_pm),
+            ))
+        })
+        .collect()
+}
+
+/// Whether `pop` would want a lord if contract `number` were not there (CK-708).
+///
+/// The two modifiers that name the contract leave the pop's saved sample, the best other protection in
+/// `book` takes their place, and the sum is capped once. A sample that does not name the contract is
+/// read as it stands, and a pop without a sample wants none. Nothing saved changes.
+pub(crate) fn wants_lord_without(
+    rules: &Rules,
+    state: &EconomyState,
+    book: &ContractBook,
+    pop: &crate::PopState,
+    number: u64,
+) -> Option<bool> {
+    let Some(saved) = pop.consumption.security.as_ref() else {
+        return Some(false);
+    };
+    let (own, mut modifiers): (Vec<Modifier>, Vec<Modifier>) =
+        saved.modifiers.iter().cloned().partition(|modifier| {
+            matches!(
+                modifier.source,
+                ModifierSource::Protection { contract, .. }
+                    | ModifierSource::ProtectorStrength { contract, .. } if contract == number
+            )
+        });
+    if own.is_empty() {
+        return Some(saved.security_pm < saved.wanted_pm);
+    }
+    let best = best_protections(rules, book, &BTreeSet::from([number]), &protectors(state)?);
+    if let Some(other) = best.get(&pop.id) {
+        modifiers.extend(other.modifiers());
+    }
+    let without = Snapshot::from_modifiers(saved.wanted_pm, modifiers);
+    Some(without.security_pm < without.wanted_pm)
+}
+
 fn build_snapshot(
     rules: &Rules,
     pop: &crate::PopState,
@@ -442,26 +524,7 @@ fn build_snapshot(
     let retinue_pm = resolve_retinue(rules, &pop.culture, &pop.kind)?;
     let mut modifiers = Vec::new();
     if let Some(chosen) = protection {
-        modifiers.push(Modifier {
-            source: ModifierSource::Protection {
-                contract: chosen.contract,
-                kind: chosen.kind.clone(),
-                protector: chosen.protector,
-            },
-            amount_pm: chosen.protection_pm,
-        });
-        if let Some((status_pm, amount_pm)) = chosen.strength
-            && amount_pm > 0
-        {
-            modifiers.push(Modifier {
-                source: ModifierSource::ProtectorStrength {
-                    contract: chosen.contract,
-                    protector: chosen.protector,
-                    status_pm,
-                },
-                amount_pm,
-            });
-        }
+        modifiers.extend(chosen.modifiers());
     }
     if place_people > HOME_STRENGTH_PEOPLE {
         modifiers.push(Modifier {
@@ -487,7 +550,7 @@ fn build_snapshot(
 
 fn best_protections(
     rules: &Rules,
-    state: &EconomyState,
+    book: &ContractBook,
     pending_ends: &BTreeSet<u64>,
     pop_info: &BTreeMap<u64, (u64, Option<u16>)>,
 ) -> BTreeMap<u64, BestProtection> {
@@ -501,10 +564,10 @@ fn best_protections(
         .collect();
 
     let mut best = BTreeMap::<u64, BestProtection>::new();
-    for (&number, record) in &state.contracts.records {
+    for (&number, record) in &book.records {
         if pending_ends.contains(&number)
-            || state.contracts.estates.contains_key(&record.parties[0])
-            || state.contracts.estates.contains_key(&record.parties[1])
+            || book.estates.contains_key(&record.parties[0])
+            || book.estates.contains_key(&record.parties[1])
         {
             continue;
         }
@@ -564,34 +627,18 @@ pub fn sample_world(
         .map(|(number, _)| number)
         .collect();
 
-    let mut pop_info = BTreeMap::<u64, (u64, Option<u16>)>::new();
     let mut place_people = Vec::with_capacity(state.places.len());
     for place in &state.places {
-        let mut total = 0_u64;
-        for pop in &place.pops {
-            let heads = pop.workers.checked_add(pop.dependents).ok_or_else(|| {
-                fail(
-                    format!("places.{}.security", place.id),
-                    "population overflow",
-                )
-            })?;
-            total = total.checked_add(heads).ok_or_else(|| {
-                fail(
-                    format!("places.{}.security", place.id),
-                    "population overflow",
-                )
-            })?;
-            let status_pm = pop
-                .consumption
-                .status
-                .as_ref()
-                .map(|sample| sample.status_pm);
-            pop_info.insert(pop.id, (heads, status_pm));
-        }
-        place_people.push(total);
+        place_people.push(place_headcount(place).ok_or_else(|| {
+            fail(
+                format!("places.{}.security", place.id),
+                "population overflow",
+            )
+        })?);
     }
-
-    let best = best_protections(rules, state, &pending_ends, &pop_info);
+    let pop_info =
+        protectors(state).ok_or_else(|| fail("places.security".into(), "population overflow"))?;
+    let best = best_protections(rules, &state.contracts, &pending_ends, &pop_info);
 
     for (place, people) in state.places.iter_mut().zip(place_people) {
         place.security.violence.prepare_month(date.0, date.1);

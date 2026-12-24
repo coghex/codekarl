@@ -280,6 +280,7 @@ fn run_stage<'a>(
     }
     let fail = |problem: &str| crate::missing_data("contracts.stage".into(), problem);
     let mut next = book.clone();
+    let mut ended = std::collections::BTreeSet::new();
     let mut world = WorldAssets::from_state(rules, state, &next, now)
         .ok_or_else(|| fail("invalid contract world"))?;
     if next.records.is_empty() {
@@ -302,7 +303,7 @@ fn run_stage<'a>(
             .and_then(|n| u32::try_from(n).ok())
             .filter(|n| *n > 0)
             .ok_or_else(|| fail("loan duration invalid"))?;
-        world = settle_pending_owned(
+        (world, ended) = settle_pending_owned(
             world,
             &mut next,
             today,
@@ -315,8 +316,15 @@ fn run_stage<'a>(
     }
     crate::clientship::release_ended_contract_labour(&mut world.state, &next)
         .map_err(|_| fail("failed to release ended contract labour"))?;
-    crate::clientship::match_in_world(&mut world, &mut next, today, nearby, &rules.contract_kinds)
-        .map_err(fail)?;
+    crate::clientship::match_in_world(
+        &mut world,
+        &mut next,
+        today,
+        nearby,
+        &rules.contract_kinds,
+        &ended,
+    )
+    .map_err(fail)?;
     let non_clientship: Vec<_> = rules
         .contract_kinds
         .iter()

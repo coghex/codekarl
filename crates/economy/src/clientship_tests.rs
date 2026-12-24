@@ -22,7 +22,10 @@ mod harvest_labour;
 mod hospitality;
 mod obligations;
 mod opening;
+mod opening_fiefs;
+mod part_fiefs;
 mod support;
+mod term_end;
 
 use support::{
     add_base_clientship, add_building, date, good_index, init_disease_and_conditions,

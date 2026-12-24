@@ -549,7 +549,7 @@ fn ck612_hospitality_without_personal_ticking_goods_matches_accepted_state() {
     consumption_with_segments(&rules, &mut state, date(768, 12, 2));
     let digest = ck_sim::fnv1a(&state.to_bytes().unwrap());
     // CK-680 saves what a building has dug and may dig.
-    assert_eq!(digest, 0xdc34_2767_3c9e_8bb7);
+    assert_eq!(digest, 0x9631_d1c7_c466_e0a2);
 }
 
 #[test]
@@ -809,6 +809,7 @@ fn december_first_render_and_hospitality_share_one_daily_building_allowance() {
                 directions: vec![
                     Direction {
                         given_value: 0,
+                        value_ahead: 0,
                         payer: 0,
                         initial: OrderedBundle::default(),
                         final_payment: OrderedBundle::default(),
@@ -819,6 +820,7 @@ fn december_first_render_and_hospitality_share_one_daily_building_allowance() {
                     },
                     Direction {
                         given_value: 0,
+                        value_ahead: 0,
                         payer: 1,
                         initial: OrderedBundle::default(),
                         final_payment: OrderedBundle::default(),

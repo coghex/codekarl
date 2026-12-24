@@ -658,6 +658,8 @@ impl FundedClasses {
 /// Building shares are fixed at the start of the exchange and only decrease.
 pub(crate) struct BuildingParts {
     pub(crate) spare: Vec<Vec<Vec<u128>>>,
+    /// What the owners' workshops keep for one another. It is out of `spare` and comes off the receiving workshop's order.
+    pub(crate) cover: crate::own_workshops::Cover,
 }
 
 impl BuildingParts {
@@ -679,7 +681,33 @@ impl BuildingParts {
         )
     }
 
+    /// What each household can offer from its buildings, less what its workshops keep for one another (CK-712).
     pub(super) fn new_with_status(
+        rules: &Rules,
+        physical: &PlaceState,
+        place: &PlaceState,
+        opening: &[u64],
+        visitors: usize,
+        locks: &crate::contracts::PlaceEstateLocks,
+    ) -> Result<Self, DataError> {
+        let mut parts = Self::whole(rules, physical, place, opening, visitors, locks)?;
+        let claims = crate::own_workshops::Claims::standing(
+            rules,
+            physical,
+            place,
+            opening,
+            |building, good| parts.has(building, good),
+        )?;
+        parts.cover = claims.keep(&mut parts.spare);
+        Ok(parts)
+    }
+
+    pub(crate) fn has(&self, building: usize, good: usize) -> bool {
+        self.spare[building].iter().any(|row| row[good] > 0)
+    }
+
+    /// Each household's part of all the buildings can spare. Own supply divides it before anything is kept.
+    pub(crate) fn whole(
         rules: &Rules,
         physical: &PlaceState,
         place: &PlaceState,
@@ -704,7 +732,10 @@ impl BuildingParts {
                 }
             }
         }
-        Ok(Self { spare })
+        Ok(Self {
+            spare,
+            cover: crate::own_workshops::Cover::new(),
+        })
     }
 
     fn total(&self, book: &Book, pop: usize, good: usize) -> u128 {

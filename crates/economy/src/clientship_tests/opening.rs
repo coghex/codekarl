@@ -2,16 +2,19 @@
 
 use super::*;
 
+pub(super) fn shipped_scenario() -> ScenarioEconomy {
+    let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+    ScenarioEconomy::load(assets.join("scenarios/ireland-768/economy.toml")).unwrap()
+}
+
 #[test]
 #[expect(
     clippy::too_many_lines,
     reason = "Verifies all four opening Ireland-768 contracts, Armagh carry replay and refusal paths."
 )]
 fn opening_ireland_768_contracts_armagh_carry_and_missing_party_refusal() {
-    let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
-    let rules = Rules::load(assets.join("game/economy.toml")).unwrap();
-    let scenario =
-        ScenarioEconomy::load(assets.join("scenarios/ireland-768/economy.toml")).unwrap();
+    let rules = fixtures::shipped();
+    let scenario = shipped_scenario();
     assert_eq!(scenario.opening_contracts.len(), 4);
 
     let land = crate::LandCounts {
@@ -62,7 +65,20 @@ fn opening_ireland_768_contracts_armagh_carry_and_missing_party_refusal() {
     };
     let (mut state, _) =
         crate::starting_state_at(&rules, &test_scenario, &locations, start).unwrap();
-    assert_eq!(state.contracts.records.len(), 4);
+    // The four named contracts, then one for the other household at Clonmacnoise and for Armagh's (CK-708).
+    assert_eq!(state.contracts.records.len(), 6);
+    for record in state.contracts.records.values() {
+        let client = record.parties[1];
+        assert_eq!(
+            state
+                .contracts
+                .for_pop(client)
+                .filter(|other| other.kind != "loan")
+                .count(),
+            1,
+            "one clientship for a household"
+        );
+    }
 
     let by_place = |place_id: &str| {
         let place = state.places.iter().find(|p| p.id == place_id).unwrap();
@@ -144,7 +160,8 @@ fn opening_ireland_768_contracts_armagh_carry_and_missing_party_refusal() {
     armagh_place.pops[client_slot].stock[oats] = 100;
     let lord_oats_before = armagh_place.pops[lord_slot].stock[oats];
 
-    contracts::run_due_and_close_stage(&rules, &mut state, date(768, 11, 1)).unwrap();
+    contracts::run_due_and_close_stage(&rules, &mut state, date(768, 11, 1), &BTreeMap::new())
+        .unwrap();
     let after_nov = state.contracts.records[&armagh.number].clone();
     assert_eq!(
         after_nov.directions[0].term[&oats_res]
@@ -158,7 +175,8 @@ fn opening_ireland_768_contracts_armagh_carry_and_missing_party_refusal() {
         "nothing paid on 1 November"
     );
 
-    contracts::run_due_and_close_stage(&rules, &mut state, date(768, 12, 1)).unwrap();
+    contracts::run_due_and_close_stage(&rules, &mut state, date(768, 12, 1), &BTreeMap::new())
+        .unwrap();
     let after_dec = state.contracts.records[&armagh.number].clone();
     assert_eq!(
         after_dec.directions[0].term[&oats_res]

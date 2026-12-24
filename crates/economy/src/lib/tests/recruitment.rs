@@ -135,6 +135,7 @@ pub(super) fn monastery_movement_fixture() -> (Rules, PlaceState) {
         records_version: 0,
         planned_move: None,
         paused_owners: BTreeMap::new(),
+        resumed: false,
         heir: None,
         opening_owner: None,
         owner_type: None,

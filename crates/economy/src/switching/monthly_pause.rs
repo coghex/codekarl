@@ -165,6 +165,7 @@ pub(crate) fn monthly_pause_seeded(
                     *account = Big::default();
                 }
             } else {
+                building.resumed = true;
                 record.paydays = if def.methods[record.method as usize].grows {
                     match (record.paydays_at_pause.take(), record.paused_month.take()) {
                         (Some(saved), Some((year, month))) => {

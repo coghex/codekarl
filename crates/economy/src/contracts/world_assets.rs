@@ -22,7 +22,17 @@ pub struct WorldAssets<'a> {
     pub(super) made_locks: Vec<std::collections::BTreeMap<(u32, u32), u64>>,
     pub(super) estates: std::collections::BTreeSet<u64>,
     pub(super) stock_flows: Vec<ContractStockFlow>,
+    /// Heads one pop keeps for a renewed contract while its old one is settled.
+    pub(super) set_aside: Option<HeadsAside>,
     now: u64,
+}
+
+/// A count of one pop's live animals that neither a claim nor a substitute may draw.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct HeadsAside {
+    pub(super) pop: u64,
+    pub(super) resource: Resource,
+    pub(super) heads: u64,
 }
 
 impl<'a> WorldAssets<'a> {
@@ -97,6 +107,7 @@ impl<'a> WorldAssets<'a> {
                 };
                 place_count
             ],
+            set_aside: None,
             now,
         })
     }
@@ -212,9 +223,21 @@ impl<'a> WorldAssets<'a> {
         Some(receipt.unplaced == 0)
     }
 
+    /// Heads of `resource` set aside for `pop`.
+    pub(super) fn heads_aside(&self, pop: u64, resource: Resource) -> u64 {
+        self.set_aside
+            .filter(|aside| aside.pop == pop && aside.resource == resource)
+            .map_or(0, |aside| aside.heads)
+    }
+
     /// Check whether owned herds can receive the entire initial animal payment.
     #[must_use]
     pub fn can_receive_herd(&self, pop: u64, species: usize, heads: u64) -> Option<bool> {
+        Some(self.herd_room(pop, species, heads)? == heads)
+    }
+
+    /// How many of `heads` offered the pop's own herds place.
+    pub(crate) fn herd_room(&self, pop: u64, species: usize, heads: u64) -> Option<u64> {
         let (place, slot) = self.location(pop)?;
         let mut copy = self.state.places[place].clone();
         let receipt = self.stages[place].receive_herd(
@@ -224,7 +247,7 @@ impl<'a> WorldAssets<'a> {
             species,
             HerdTransfer { heads, fleece: 0 },
         )?;
-        Some(receipt.unplaced.heads == 0)
+        heads.checked_sub(receipt.unplaced.heads)
     }
 
     fn record_loss(&mut self, place: usize, pop: usize, good: usize, units: u64) -> Option<()> {

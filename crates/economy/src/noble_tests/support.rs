@@ -120,6 +120,7 @@ pub(super) fn building_state(rules: &Rules, kind: &str, levels: u32, pops: usize
         records_version: 0,
         planned_move: None,
         paused_owners: std::collections::BTreeMap::new(),
+        resumed: false,
         heir: None,
         opening_owner: None,
         owner_type: None,

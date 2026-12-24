@@ -790,6 +790,7 @@ fn wage_comparison_excludes_equal_sources_and_orders_below_posted_by_wage_per_he
         records_version: 0,
         planned_move: None,
         paused_owners: BTreeMap::new(),
+        resumed: false,
         heir: None,
         opening_owner: None,
         owner_type: None,

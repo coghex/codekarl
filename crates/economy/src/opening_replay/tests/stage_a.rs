@@ -422,7 +422,7 @@ fn whole_checkpoint_preserves_replay_holdings_and_structural_live_fields() {
     for (pop, before) in replayed.pops.iter_mut().zip(&structural.pops) {
         pop.consumption.hearth_milli = 0;
         pop.clothing_state.balance_tenths = 0;
-        // The year's pay is added to these two records (CK-685).
+        // The year's pay is added to these two records (CK-685, CK-717).
         pop.consumption
             .food_history
             .clone_from(&before.consumption.food_history);

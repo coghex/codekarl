@@ -624,5 +624,5 @@ fn nothing_changes_without_peasants_to_spare_or_without_a_monastery() {
 
 #[test]
 fn the_opening_rules_have_a_new_version() {
-    assert_eq!(OPENING_STOCKS_RULE_VERSION, 12);
+    assert_eq!(OPENING_STOCKS_RULE_VERSION, 13);
 }
