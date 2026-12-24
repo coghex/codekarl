@@ -28,6 +28,8 @@ pub(crate) struct SupperPlace {
     pub(crate) noon_close: Vec<u64>,
     pub(crate) noon_pantry: Vec<u128>,
     pub(crate) pantry_returned: Vec<u128>,
+    /// Opened kcal that left with people who moved to another place.
+    pub(crate) pantry_left: Vec<u128>,
     pub(crate) entered: BTreeMap<String, Vec<u64>>,
     pub(crate) left: BTreeMap<String, Vec<u64>>,
 }
@@ -120,6 +122,7 @@ impl Canonical for SupperPlace {
         self.noon_close.encode(out)?;
         self.noon_pantry.encode(out)?;
         self.pantry_returned.encode(out)?;
+        self.pantry_left.encode(out)?;
         self.entered.encode(out)?;
         self.left.encode(out)
     }
@@ -131,6 +134,7 @@ impl Canonical for SupperPlace {
             noon_close: Vec::decode(input)?,
             noon_pantry: Vec::decode(input)?,
             pantry_returned: Vec::decode(input)?,
+            pantry_left: Vec::decode(input)?,
             entered: BTreeMap::decode(input)?,
             left: BTreeMap::decode(input)?,
         })
@@ -162,17 +166,31 @@ impl SupperState {
     }
 
     pub(crate) fn returning_pantry(&mut self, place: &str, kcal: &[u64]) -> Result<(), DataError> {
+        self.pantry_flow(place, kcal, |row| &mut row.pantry_returned)
+    }
+
+    /// Records opened food that left the place with its people.
+    pub(crate) fn leaving_pantry(&mut self, place: &str, kcal: &[u64]) -> Result<(), DataError> {
+        self.pantry_flow(place, kcal, |row| &mut row.pantry_left)
+    }
+
+    fn pantry_flow(
+        &mut self,
+        place: &str,
+        kcal: &[u64],
+        flow: fn(&mut SupperPlace) -> &mut Vec<u128>,
+    ) -> Result<(), DataError> {
         let Some(pending) = self.pending.as_mut() else {
             return Ok(());
         };
         if kcal.is_empty() {
             return Ok(());
         }
-        let row = pending.places.get_mut(place).ok_or_else(fail)?;
-        if kcal.len() != row.pantry_returned.len() {
+        let totals = flow(pending.places.get_mut(place).ok_or_else(fail)?);
+        if kcal.len() != totals.len() {
             return Err(fail());
         }
-        for (total, amount) in row.pantry_returned.iter_mut().zip(kcal) {
+        for (total, amount) in totals.iter_mut().zip(kcal) {
             *total = total.checked_add(u128::from(*amount)).ok_or_else(fail)?;
         }
         Ok(())
@@ -235,12 +253,11 @@ fn pantry_interval(
     let closing_kcal = household_pantries(rules, place)?;
     if saved.noon_pantry.len() != closing_kcal.len()
         || saved.pantry_returned.len() != closing_kcal.len()
-        || saved
-            .noon_pantry
-            .iter()
-            .zip(&saved.pantry_returned)
-            .zip(&closing_kcal)
-            .any(|((&opening, &returned), &closing)| opening.checked_add(returned) != Some(closing))
+        || saved.pantry_left.len() != closing_kcal.len()
+        || (0..closing_kcal.len()).any(|good| {
+            let entered = saved.noon_pantry[good].checked_add(saved.pantry_returned[good]);
+            entered.is_none() || entered != closing_kcal[good].checked_add(saved.pantry_left[good])
+        })
     {
         return Err(fail());
     }
@@ -256,8 +273,16 @@ fn known_flow(reason: &str, entering: bool) -> bool {
         (entering, reason),
         (
             true,
-            "expedition supplies and cargo returned" | "given-up job goods returned"
-        ) | (false, "new job goods collected" | "return overflow lost")
+            "expedition supplies and cargo returned"
+                | "given-up job goods returned"
+                | "goods brought from another place"
+        ) | (
+            false,
+            "new job goods collected"
+                | "return overflow lost"
+                | "goods taken to another place"
+                | "moved goods lost"
+        )
     )
 }
 
@@ -299,6 +324,7 @@ pub fn initialize_supper(
                 noon_close: total_stored_goods(rules, place)?,
                 noon_pantry: household_pantries(rules, place)?,
                 pantry_returned: vec![0; rules.goods.len()],
+                pantry_left: vec![0; rules.goods.len()],
                 entered: BTreeMap::new(),
                 left: BTreeMap::new(),
             };

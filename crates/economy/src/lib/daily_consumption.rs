@@ -602,6 +602,7 @@ fn consume_in_transaction(
                     noon_close: Vec::new(),
                     noon_pantry: Vec::new(),
                     pantry_returned: vec![0; good_count],
+                    pantry_left: vec![0; good_count],
                     entered: BTreeMap::new(),
                     left: BTreeMap::new(),
                 },

@@ -72,9 +72,9 @@ pub struct PantryMeal {
 pub struct PantryInterval {
     /// Household pantry kcal after the last noon transaction.
     pub opening_kcal: Vec<u128>,
-    /// Opened kcal actually received from returning expeditions.
+    /// Opened kcal actually received from returning expeditions, and from people who moved in.
     pub returned_kcal: Vec<u128>,
-    /// Household pantry kcal at the start of supper.
+    /// Household pantry kcal at the start of supper: the two above, less what left with people who moved to another place.
     pub closing_kcal: Vec<u128>,
 }
 

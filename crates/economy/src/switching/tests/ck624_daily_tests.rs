@@ -115,7 +115,11 @@ fn ck624_joint_daily_active_contract_late_error_retry_and_thread_parity() {
         )
     });
     assert_eq!(one, eight);
-    assert_eq!(one, (9_797_686_489_341_960_953, 10_130_068_185_266_083_372));
+    // B18 adds `pantry_left` to each place of the pending supper; the ledger is unchanged.
+    assert_eq!(
+        one,
+        (15_890_286_386_780_331_513, 10_130_068_185_266_083_372)
+    );
 }
 
 #[test]
@@ -143,6 +147,7 @@ fn ck624_non_joint_daily_active_contract_matches_accepted() {
             digest(&format!("{state:?}")),
             digest(&format!("{actual:?}"))
         ),
-        (11_476_458_252_359_882_125, 10_130_068_185_266_083_372)
+        // B18 adds `pantry_left` to each place of the pending supper; the ledger is unchanged.
+        (17_712_783_910_668_553_869, 10_130_068_185_266_083_372)
     );
 }

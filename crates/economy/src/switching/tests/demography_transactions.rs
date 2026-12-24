@@ -226,7 +226,8 @@ fn ck621_linked_world_and_daily_plans_match_accepted() {
             0x8f16_e629_0dee_c867,
             0x154f_4e4e_d37b_00bc,
             0x0d7e_0925_6169_7188,
-            0xd3b4_8fc4_472a_16e8,
+            // B18 adds `pantry_left` to each place of the pending supper; the ledger is unchanged.
+            0x73b8_b3ed_7cf5_c8fc,
             0x44d3_e3c3_b3f1_b254
         ]
     );

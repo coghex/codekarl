@@ -225,6 +225,8 @@ mod household_validation;
 mod housing_fill;
 #[path = "lib/land_limits.rs"]
 mod land_limits;
+#[path = "lib/last_person_assets.rs"]
+mod last_person_assets;
 #[path = "lib/level_validation.rs"]
 mod level_validation;
 #[path = "lib/liquidation_payday.rs"]
@@ -599,6 +601,7 @@ use overflow_routes::needs_draw_order;
 use overflow_routes::receive_storehouse_at;
 pub use overflow_routes::route_daily_raw;
 pub use overflow_routes::route_daily_recipe;
+use overflow_routes::route_past_account;
 use overflow_routes::route_pop_surplus;
 use overflow_routes::route_pop_surplus_aged;
 use overflow_routes::route_pop_surplus_excluding;

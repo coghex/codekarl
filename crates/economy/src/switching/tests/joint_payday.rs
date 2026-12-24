@@ -211,8 +211,9 @@ fn ck480_eight_place_payday_reference() {
                 // CK-538: the food system in whole numbers on one body a pop.
                 // CK-640 adds `current_made` to each building's state; the ledgers are unchanged.
                 // CK-680 adds `digging` to each building and `dug_ground` to each place; the ledgers are unchanged.
-                (3_078_079_962_701_283_958, 13_235_702_184_344_904_426),
-                (9_858_282_580_482_568_845, 2_887_743_497_551_149_987)
+                // B18 adds `pantry_left` to each place of the pending supper; the ledgers are unchanged.
+                (14_787_148_050_103_478_782, 13_235_702_184_344_904_426),
+                (7_035_301_997_040_061_781, 2_887_743_497_551_149_987)
             ]
         );
     }

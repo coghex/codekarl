@@ -155,6 +155,7 @@ fn pending_noon(rules: &Rules, state: &mut EconomyState, date: Date) {
                         noon_close: Vec::new(),
                         noon_pantry: Vec::new(),
                         pantry_returned: vec![0; rules.goods.len()],
+                        pantry_left: vec![0; rules.goods.len()],
                         entered: BTreeMap::new(),
                         left: BTreeMap::new(),
                     },

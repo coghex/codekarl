@@ -279,10 +279,6 @@ pub(super) fn needs_draw_order(buildings: &[BuildingState]) -> Vec<usize> {
     clippy::too_many_arguments,
     reason = "Liquidation carries its excluded debtor and owners through every surplus route."
 )]
-#[expect(
-    clippy::too_many_lines,
-    reason = "The full surplus route keeps ownership and overflow ordering together."
-)]
 pub(super) fn route_pop_surplus_excluding(
     rules: &Rules,
     pops: &mut [PopState],
@@ -297,9 +293,7 @@ pub(super) fn route_pop_surplus_excluding(
     if remaining == 0 {
         return Ok(0);
     }
-    let storehouse = buildings.iter().enumerate().find_map(|(i, b)| {
-        (Some(i) != excluded_building && b.storehouse_accounts.is_some()).then_some(i)
-    });
+    let storehouse = storehouse_index(buildings, excluded_building);
     let key = u32::try_from(good)
         .map_err(|_| missing_data("spoilage.route".into(), "good index overflow"))?;
     if let Some(index) = storehouse {
@@ -330,6 +324,50 @@ pub(super) fn route_pop_surplus_excluding(
             }
         }
     }
+    route_past_account(
+        rules,
+        pops,
+        buildings,
+        giver,
+        good,
+        remaining,
+        excluded_building,
+        excluded_pops,
+        age,
+    )
+}
+
+fn storehouse_index(buildings: &[BuildingState], excluded: Option<usize>) -> Option<usize> {
+    buildings
+        .iter()
+        .enumerate()
+        .find_map(|(i, b)| (Some(i) != excluded && b.storehouse_accounts.is_some()).then_some(i))
+}
+
+/// The surplus route after the giver's own account. Nothing comes back to a giver with nobody left: it owns and works in no building,
+/// and alms pass it by.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Liquidation carries its excluded debtor and owners through every surplus route."
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "The surplus route keeps ownership and overflow ordering together."
+)]
+pub(super) fn route_past_account(
+    rules: &Rules,
+    pops: &mut [PopState],
+    buildings: &mut [BuildingState],
+    giver: usize,
+    good: usize,
+    mut remaining: u64,
+    excluded_building: Option<usize>,
+    excluded_pops: &[usize],
+    mut age: Option<&mut spoilage::Ages>,
+) -> Result<u64, DataError> {
+    let storehouse = storehouse_index(buildings, excluded_building);
+    let key = u32::try_from(good)
+        .map_err(|_| missing_data("spoilage.route".into(), "good index overflow"))?;
     let mut owner_shares = Vec::with_capacity(buildings.len());
     for index in 0..buildings.len() {
         owner_shares.push(resolve_owner_shares_for(pops, buildings, index)?);
