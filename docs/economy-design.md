@@ -418,7 +418,9 @@ monastery, both, or neither. The kind-and-size tables of §3.12–3.13 are autho
   - **The herds and shearers are fixed first (CK-660).** The place is placed once on a copy by the rule of CK-404 (for every need the
     method with the fewest units, everything counted whole, the shearers after all the picks). Of that copy only each building's herding
     levels are kept, with their ground and the butchering and milking placed with them, and its shearing level if it has one. They are
-    placed first, building by building, and herding is no choice after that. A building with sheep and no kept shearer still gets one
+    placed first, building by building, and herding is no choice after that. A butchering level is placed beside a herd level only if
+    the building then makes more of a good that butchering makes (CK-704).
+    A building with sheep and no kept shearer still gets one
     after the division if a unit is free or a one-unit food level can be given up.
   - **Each method serves one need** (`serves`, `food` by default or `fuel`) and can be chosen only for that need. A fuel method is
     never chosen for what else it makes.
@@ -444,6 +446,11 @@ monastery, both, or neither. The kind-and-size tables of §3.12–3.13 are autho
     orders; it also comes to its orders when no food level it can place adds anything. When its part gives no level it works for the
     place's whole need and whole orders, and only then comes the year more of (3). The part only says when to stop: what a level
     adds is still measured by the place's whole need. The last food building's part is the whole.
+  - **Where people are still hungry (CK-701).** Above, fresh food counts only up to what the diets give it in a month. Hungry people eat
+    more of it than that. So a building chooses by what hungry people eat when three things hold: its own part of the calories is not met,
+    no field with room adds anything by the count above, and what the place's people would eat in a year is less than the building's part
+    of one year. Then the fresh food past its usual count is counted too, in each month up to that month's part of the year's hunger and
+    never past the month's need. Fuel keeps its turn: if it is the less covered need, it goes first. The extra food is counted for this choice only.
   - **The order:** places in file order; within a place, the kept levels, then the demesne, the monastery and the subsistence farm; levels one
     at a time.
 - **The result (CK-406)** keeps each producing level in placement order, with its method, ground and completed paydays on that method.
@@ -469,9 +476,9 @@ monastery, both, or neither. The kind-and-size tables of §3.12–3.13 are autho
   partial first month it uses the starting prices. Wage offers are those in force. A price change since the start of the
   month therefore does not reprice the forecast.
 - **Staffing per method (exact):** there is no integer `staffed_m`. Let `weighted_g` be the sum, over the method's levels, of each
-  level's own suitability for the good times its payday count less one. Each month's output is the quotient of
-  `annual_g × weighted_g × season_pm_g[month] × staffed × cov × quality + carry_g` over
-  `12 × levels × workers_per_level × 10⁹ × reference`, using the reduced quality/reference ratio for usable land and 1/1 otherwise.
+  level's own suitability for the good times its payday count less one, and on usable land times the quality of its own ground (§3.24,
+  CK-706). Each month's output is the quotient of `annual_g × weighted_g × season_pm_g[month] × staffed × cov + carry_g` over
+  `12 × levels × workers_per_level × 10⁹ × reference`, with the reference 550 on usable land and 1 otherwise.
   The remainder is the exact carry, held and saved in `u128`; its unit is twelve times finer than before CK-406, so it can pass 64
   bits. The product is worked in 128 bits when it fits and exactly in arbitrary size when it does not (a legal payday of the old units
   may), so no payday is refused that the old units paid. A zero-position building has no denominator and a zero or absent carry.
@@ -551,6 +558,8 @@ monks die").
   1. owners, as coverage needs;
   2. then workers of each kind, from that kind's own pops at the place;
   3. then **movement** (below).
+- **at the start (CK-704)** the places are filled at once. Within a building managers come first, and then the jobs that may hold the
+  fewest women, so that the men are not all taken by jobs that women could do. Hiring in play is not changed by this.
 
 **Movement between pops (Firm, r17).** An open position draws people from other pops when they are paid less than its posted wage:
 - **labourer positions** draw from **peasants** at the place (the vision's "labourers are hired from the peasant population");

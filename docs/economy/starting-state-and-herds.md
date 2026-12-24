@@ -473,7 +473,19 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
     - **Wood and turf nobody has room for** stay stacked at the building that made them (CK-686, §3.15).
     - **Pay (CK-700).** Workers of households without a share in the building get 40% of what a workshop or lumber camp made in the month, as at farms.
       In the shipped start that changes only the fellers' pay: every household that works in a workshop there holds a share of it.
-    - `OPENING_STOCKS_RULE_VERSION` is 7 with these rules.
+    - **Monastery labourers (CK-707).** Just before the replayed year, the empty labourers' places of monasteries and nunneries, and of a noble
+      seat beside one, are offered to adults without work in the place's peasant households. A manager's place is not offered. The jobs' aims
+      and limits for women and men hold. Those hired leave with their part of the family and join the labourers of their culture and religion,
+      or start such a household. Named people do not move, nobody leaves a job for this, and nobody comes from another place.
+    - **What a month's pay is reckoned on (CK-689).** The workers' share is taken of what the building made in the month, not of what is left on
+      payday. What the building's own work and upkeep used of it is taken off first. What cannot be paid waits for a later payday of that
+      year; what is still owed when the game starts is dropped.
+    - **Pay with no room (CK-709).** Pay that fits neither the worker's home nor their storehouse account goes to buildings the household owns
+      or, if it owns none, works at. The building that paid it takes part like the others, as far as it has room. What comes back does not
+      count as made, so no new pay is due on it.
+    - **Food pay to expect (CK-685).** A household that works for pay starts the game with the food pay of the replayed year in its record of food coming in,
+      counted where it landed, month by month. The owners of the buildings that paid have it in their record of food paid out.
+    - `OPENING_STOCKS_RULE_VERSION` is 12 with these rules.
     1. **Historical imports.** With looks on, the opening imports goods demanded by households and buildings from reachable places.
        The replay handoff records each place's gross production and unreserved export surplus, which bound the estimated imports.
        Import quantities also depend on distance, the seeded share, survival in transit and receipt room. Cold coverage and fuel
