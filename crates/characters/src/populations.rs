@@ -632,11 +632,15 @@ impl Populations for Ledger<'_> {
         cause: &str,
     ) -> Result<HeadUndo, Error> {
         if self.raised.borrow().is_none() {
-            return self
-                .economy
-                .borrow_mut()
-                .remove_character_head_named(&locator.place, locator.slot as usize, person, cause)
-                .map_err(|_| Error::MissingPop);
+            let mut economy = self.economy.borrow_mut();
+            let (place, slot) = (locator.place.as_str(), locator.slot as usize);
+            // With the economy's rules a pop's last death ends its waiting trade jobs into its estate.
+            let result = if let Some(rules) = self.economy_rules {
+                economy.remove_character_head_named_with_rules(place, slot, person, cause, rules)
+            } else {
+                economy.remove_character_head_named(place, slot, person, cause)
+            };
+            return result.map_err(|_| Error::MissingPop);
         }
         let rules = self.economy_rules.ok_or(Error::Lifecycle)?;
         self.economy

@@ -93,6 +93,7 @@ pub fn apply(
     };
     let mut staged = Vec::with_capacity(economy.places.len());
     let mut contracts = economy.contracts.clone();
+    let mut supper = None;
     for (place, preparation) in economy.places.iter().zip(prepared) {
         match preparation? {
             Prepared::Quiet(pops) => staged.push(Staged::Quiet(pops)),
@@ -120,6 +121,11 @@ pub fn apply(
                     temperature,
                     Some(&mut contracts),
                 )?;
+                if let Some(joined) = estate_job_goods(rules, place, &next)? {
+                    supper
+                        .get_or_insert_with(|| economy.supper.clone())
+                        .interval_flow(&place.id, "given-up job goods returned", &joined, true)?;
+                }
                 staged.push(Staged::Events(Box::new(next)));
             }
         }
@@ -138,7 +144,40 @@ pub fn apply(
         }
     }
     economy.contracts = contracts;
+    if let Some(supper) = supper {
+        economy.supper = supper;
+    }
     Ok(())
+}
+
+/// The goods that joined the place's stores this hour from the unstarted trade jobs of pops that died out, or none if no such job
+/// ended. Job goods are outside the stored total and nothing else in the hour changes it.
+fn estate_job_goods(
+    rules: &Rules,
+    before: &crate::PlaceState,
+    after: &crate::PlaceState,
+) -> Result<Option<Vec<u64>>, DataError> {
+    let ended = before.trade.jobs.iter().any(|job| {
+        after
+            .pops
+            .get(job.pop as usize)
+            .is_some_and(|pop| pop.workers == 0 && pop.dependents == 0)
+            && !after
+                .trade
+                .jobs
+                .iter()
+                .any(|kept| kept.number == job.number)
+    });
+    if !ended {
+        return Ok(None);
+    }
+    crate::total_stored_goods(rules, after)?
+        .into_iter()
+        .zip(crate::total_stored_goods(rules, before)?)
+        .map(|(now, was)| now.checked_sub(was))
+        .collect::<Option<Vec<_>>>()
+        .map(Some)
+        .ok_or_else(|| missing_data("demography.hour".into(), "stored goods fell in a death"))
 }
 
 enum Prepared<'a> {

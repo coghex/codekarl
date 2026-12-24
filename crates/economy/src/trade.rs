@@ -492,6 +492,7 @@ pub(crate) use hands::held_job_counts;
 pub(crate) use hands::plan_reserve_hands;
 pub(crate) use hands::reserve_hands;
 
+pub(crate) use lifecycle::end_unstarted_jobs;
 pub(crate) use lifecycle::give_vehicle;
 pub use lifecycle::run_trade_hour;
 pub use lifecycle::run_trade_hour_with_looks;

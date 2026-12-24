@@ -205,11 +205,12 @@ fn remove_inner(
         None
     };
     if let Some(book) = &mut staged_book {
+        crate::trade::end_unstarted_jobs(rules, &mut next, pop_index)?;
         book.capture_estate(&next, pop_index).map_err(|_| fail())?;
     }
     let home = next
         .trade
-        .anonymous_at_home(pop_index, &pop.cells, named)
+        .anonymous_at_home(pop_index, &next.pops[pop_index].cells, named)
         .ok_or_else(fail)?;
     if home.cell_count(sex, stage) == 0 {
         return Err(fail());

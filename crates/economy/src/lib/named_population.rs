@@ -2,9 +2,9 @@
 
 use super::{
     BTreeMap, BuildingState, DataError, EconomyState, PlaceState, PopGenetics, PopState, Rules,
-    births, building_condition, contracts, deaths, food_energy, missing_data, place_deaths,
-    population, population_transfer, resolve_place_ownership, security, select_provisional_release,
-    transfer_wage_claims, weight,
+    SupperState, births, building_condition, contracts, deaths, food_energy, missing_data,
+    place_deaths, population, population_transfer, resolve_place_ownership, security,
+    select_provisional_release, trade, transfer_wage_claims, weight,
 };
 
 /// What a removed character head took from a pop, so that it can be put back if the death it belongs to does not commit (CK-364).
@@ -34,6 +34,8 @@ struct StagedHead {
     buildings: Option<Vec<BuildingState>>,
     /// Whether the removal was counted as a pending death (a death), not a move between pops (CK-366).
     counted: bool,
+    /// The place and the supper ledger before the death, whole; kept only when the death ended unstarted trade jobs.
+    before_jobs: Option<Box<(PlaceState, SupperState)>>,
 }
 
 /// What a head moved between two pops took from them, so that the move can be put back (CK-366): the source's head and released
@@ -388,6 +390,74 @@ impl EconomyState {
         Ok(undo)
     }
 
+    /// [`remove_character_head_named`](Self::remove_character_head_named), with the pop's unstarted trade jobs ended into its estate
+    /// when its last person dies.
+    ///
+    /// # Errors
+    /// Refuses what the removal without rules refuses, and malformed trade jobs or stores. Nothing changes on an error.
+    pub fn remove_character_head_named_with_rules(
+        &mut self,
+        place: &str,
+        slot: usize,
+        person: population::PersonCell,
+        cause: &str,
+        rules: &Rules,
+    ) -> Result<HeadUndo, DataError> {
+        let before_jobs = self.end_jobs_before_last_death(rules, place, slot)?;
+        match self.remove_character_head_named(place, slot, person, cause) {
+            Ok(mut undo) => {
+                if let Some(staged) = &mut undo.staged {
+                    staged.before_jobs = before_jobs;
+                }
+                Ok(undo)
+            }
+            Err(error) => {
+                if let Some(before) = &before_jobs {
+                    self.restore_before_jobs(before);
+                }
+                Err(error)
+            }
+        }
+    }
+
+    /// End the unstarted trade jobs of a pop with one person left. Returns the place and the supper ledger as they were, or none if
+    /// nothing changed.
+    fn end_jobs_before_last_death(
+        &mut self,
+        rules: &Rules,
+        place: &str,
+        slot: usize,
+    ) -> Result<Option<Box<(PlaceState, SupperState)>>, DataError> {
+        let Some(state) = self.places.iter_mut().find(|state| state.id == place) else {
+            return Ok(None);
+        };
+        let last_person = state
+            .pops
+            .get(slot)
+            .is_some_and(|pop| pop.workers.checked_add(pop.dependents) == Some(1));
+        let mut jobs = state.trade.jobs.iter();
+        if !last_person || !jobs.any(|job| job.pop as usize == slot && job.hands.is_none()) {
+            return Ok(None);
+        }
+        let mut next = state.clone();
+        let Some(joined) = trade::end_unstarted_jobs(rules, &mut next, slot)? else {
+            return Ok(None);
+        };
+        let mut supper = self.supper.clone();
+        supper.interval_flow(place, "given-up job goods returned", &joined, true)?;
+        Ok(Some(Box::new((
+            std::mem::replace(state, next),
+            std::mem::replace(&mut self.supper, supper),
+        ))))
+    }
+
+    fn restore_before_jobs(&mut self, (place, supper): &(PlaceState, SupperState)) {
+        if let Some(state) = self.places.iter_mut().find(|state| state.id == place.id) {
+            state.clone_from(place);
+        }
+        self.supper.clone_from(supper);
+    }
+
     /// Take the head of a character from a pop by the cohort rule of [`remove_character_head`](Self::remove_character_head),
     /// counting it as a pending death only when `death` is set (a move between pops is not a death).
     #[expect(
@@ -582,6 +652,7 @@ impl EconomyState {
                 buildings,
                 counted: death && named.is_none(),
                 named_death: None,
+                before_jobs: None,
             }),
         };
         if let Err(error) = settled {
@@ -662,6 +733,9 @@ impl EconomyState {
         }
         if let Some(id) = staged.estate {
             self.contracts.cancel_estate(id);
+        }
+        if let Some(before) = &staged.before_jobs {
+            self.restore_before_jobs(before);
         }
     }
 
