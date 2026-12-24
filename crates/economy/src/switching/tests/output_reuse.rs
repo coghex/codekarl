@@ -62,7 +62,16 @@ fn ck620_exact_raw_rows_preserve_price_indices() {
     let mut paused = place.buildings[0].level_records[0].clone();
     paused.paused = true;
     let paused = look_month_output(
-        &rules, &place, def, &paused, &pools, &staffed, 1000, 12, 1000, 13,
+        &rules,
+        &place,
+        def,
+        &paused,
+        &pools,
+        &staffed,
+        1000,
+        12,
+        &crate::FarmlandQuality::uniform(1000),
+        13,
     )
     .unwrap();
     assert!(paused.iter().all(|amount| amount.numerator.is_zero()));
@@ -107,7 +116,7 @@ fn projected(rules: &Rules, place: &PlaceState) -> Result<JointProjection, DataE
     let reserved = vec![0; rules.goods.len()];
     let context = LookUpkeep {
         place,
-        quality: 1000,
+        quality: &crate::FarmlandQuality::uniform(1000),
         reserved: &reserved,
     };
     joint_projection_with_upkeep(
@@ -208,7 +217,7 @@ fn ck620_mixed_maturity_matches_accepted_projection() {
                 &staffed,
                 1000,
                 12,
-                1000,
+                &crate::FarmlandQuality::uniform(1000),
                 record.paydays.saturating_add(1).min(13),
             )
             .unwrap();
@@ -256,7 +265,7 @@ fn ck620_missing_season_at_zero_count_precedes_later_error() {
         &staffed,
         1000,
         12,
-        1000,
+        &crate::FarmlandQuality::uniform(1000),
         1,
     )
     .unwrap();

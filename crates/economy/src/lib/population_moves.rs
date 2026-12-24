@@ -55,8 +55,7 @@ pub(super) fn ensure_pop_with_estates(
     {
         return Ok(index);
     }
-    let index = place.pops.len();
-    place.pops.push(PopState {
+    let pop = PopState {
         delivery_plan: births::DeliveryPlan::default(),
         leave_carry: 0,
         ageing: population::Ageing::default(),
@@ -76,7 +75,7 @@ pub(super) fn ensure_pop_with_estates(
         literacy_pm: 0,
         workers: 0,
         dependents: 0,
-        employment: vec![Employment::default(); place.buildings.len()],
+        employment: Vec::new(),
         stock: vec![0; place.prices_milli.len()],
         consumption: PopConsumption {
             pantry_kcal: vec![0; place.prices_milli.len()],
@@ -89,20 +88,27 @@ pub(super) fn ensure_pop_with_estates(
         genetics: PopGenetics::default(),
         pending_births: 0,
         pending_deaths: 0,
-    });
+    };
+    Ok(append_pop(place, pop))
+}
+
+/// Add a household at the end of the place's, with its rows in every record of employment and in every storehouse's accounts.
+pub(super) fn append_pop(place: &mut PlaceState, mut pop: PopState) -> usize {
+    let goods = place.prices_milli.len();
+    pop.employment = vec![Employment::default(); place.buildings.len()];
+    let index = place.pops.len();
+    place.pops.push(pop);
     for building in &mut place.buildings {
         building.employment.push(Employment::default());
         if let Some(accounts) = &mut building.storehouse_accounts {
-            accounts.pops.push(vec![0; place.prices_milli.len()]);
+            accounts.pops.push(vec![0; goods]);
             // The last fee carry belongs to the communal account. Insert the new pop's
             // carry immediately before it so the account and fee vectors stay aligned.
             let pop_carry_index = accounts.pops.len() - 1;
-            building
-                .fee_carries
-                .insert(pop_carry_index, vec![0; place.prices_milli.len()]);
+            building.fee_carries.insert(pop_carry_index, vec![0; goods]);
         }
     }
-    Ok(index)
+    index
 }
 
 pub(super) fn scaled_share(amount: u64, movers: u64, source_size: u64) -> Result<u64, DataError> {

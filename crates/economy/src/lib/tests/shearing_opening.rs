@@ -327,8 +327,16 @@ fn shearing_still_pauses_off_season_and_reopens_mature() {
         day: 1,
         hour: 12,
     };
-    switching::monthly_pause_seeded(&rules, &mut state.places[0], date, 1000, 0, None, None)
-        .unwrap();
+    switching::monthly_pause_seeded(
+        &rules,
+        &mut state.places[0],
+        date,
+        &FarmlandQuality::uniform(1000),
+        0,
+        None,
+        None,
+    )
+    .unwrap();
     let record = state.places[0].buildings[0]
         .level_records
         .iter()
@@ -342,8 +350,16 @@ fn shearing_still_pauses_off_season_and_reopens_mature() {
         day: 1,
         hour: 12,
     };
-    switching::monthly_pause_seeded(&rules, &mut state.places[0], june, 1000, 0, None, None)
-        .unwrap();
+    switching::monthly_pause_seeded(
+        &rules,
+        &mut state.places[0],
+        june,
+        &FarmlandQuality::uniform(1000),
+        0,
+        None,
+        None,
+    )
+    .unwrap();
     let record = state.places[0].buildings[0]
         .level_records
         .iter()
@@ -437,7 +453,7 @@ fn shearing_trades_the_least_hunger_and_last_equal_pick() {
         &assignment.level_records,
         None,
         (768, 10),
-        550,
+        &FarmlandQuality::uniform(550),
     )
     .unwrap();
     trade_food_for_opening_shearing(
@@ -446,7 +462,7 @@ fn shearing_trades_the_least_hunger_and_last_equal_pick() {
         &mut assignment,
         &mut LandCounts::default(),
         None,
-        550,
+        &FarmlandQuality::uniform(550),
     )
     .unwrap();
     assert_eq!(assignment.level_records, records[..3]);
@@ -456,7 +472,7 @@ fn shearing_trades_the_least_hunger_and_last_equal_pick() {
         &assignment.level_records,
         None,
         (768, 10),
-        550,
+        &FarmlandQuality::uniform(550),
     )
     .unwrap();
     assert_eq!(before["salmon"], 2);
@@ -669,7 +685,7 @@ fn shearing_trade_releases_the_removed_food_levels_land_and_output() {
         &mut assignment,
         &mut land,
         Some(&mut budget),
-        550,
+        &FarmlandQuality::uniform(550),
     )
     .unwrap();
     assert_eq!(land.fertility_pm["pasture"], 2000);
@@ -682,7 +698,7 @@ fn shearing_trade_releases_the_removed_food_levels_land_and_output() {
             &assignment.level_records,
             None,
             (768, 10),
-            550
+            &FarmlandQuality::uniform(550)
         )
         .unwrap()
         .contains_key("honey")

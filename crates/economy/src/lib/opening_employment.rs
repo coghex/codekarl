@@ -57,7 +57,11 @@ fn opening_occupied(building: &BuildingState, job: &str, sex: population::Sex) -
         .sum()
 }
 
-fn opening_space(building: &BuildingState, turn: &OpeningTurn, sex: population::Sex) -> u64 {
+pub(super) fn opening_space(
+    building: &BuildingState,
+    turn: &OpeningTurn,
+    sex: population::Sex,
+) -> u64 {
     let max = turn.job.sex_max.as_ref().map_or(1000, |shares| match sex {
         population::Sex::Woman => shares.women,
         population::Sex::Man => shares.men,
@@ -243,10 +247,48 @@ pub(super) fn select_provisional_release(
     Ok(None)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "The two passes share one stable order and preserve each job's target carry."
-)]
+/// Whom a job takes next in a pass of the opening's hiring, or nobody; the job's carry follows. `raw` counts the women and the men who
+/// may take it and have no work, `space` how many more of each it may hold.
+pub(super) fn call_next(
+    turn: &mut OpeningTurn,
+    pass: usize,
+    raw: [u128; 2],
+    space: [u64; 2],
+) -> Option<population::Sex> {
+    use population::Sex;
+    let free = |sex| {
+        let index = usize::from(sex == Sex::Man);
+        raw[index].min(u128::from(space[index]))
+    };
+    let (share, may_swap) = if let Some(target) = &turn.job.sex_target {
+        (target.women, pass == 1)
+    } else {
+        let total = raw[0] + raw[1];
+        if total == 0 {
+            return None;
+        }
+        (
+            u16::try_from(raw[0] * 1000 / total).expect("share at most 1000"),
+            true,
+        )
+    };
+    let called = turn.carry.called(share).expect("validated share");
+    let other = if called == Sex::Woman {
+        Sex::Man
+    } else {
+        Sex::Woman
+    };
+    let selected = if free(called) > 0 {
+        called
+    } else if may_swap && free(other) > 0 {
+        other
+    } else {
+        return None;
+    };
+    turn.carry.hired(share, selected);
+    Some(selected)
+}
+
 pub(super) fn fill_starting_employment(
     rules: &Rules,
     pops: &mut [PopState],
@@ -283,7 +325,13 @@ pub(super) fn fill_starting_employment(
         } else {
             state.method_levels.clone()
         };
-        for pool in building_job_pools(def, &levels).expect("validated job pools") {
+        let mut pools = building_job_pools(def, &levels).expect("validated job pools");
+        // After the managers, the jobs women may hold least come first, so that men are not hired away from them (CK-704).
+        pools.sort_by_key(|pool| {
+            let women = pool.job.sex_max.as_ref().map_or(1000, |most| most.women);
+            (!pool.job.manager, women)
+        });
+        for pool in pools {
             turns.push(OpeningTurn {
                 building,
                 job: pool.job,
@@ -308,77 +356,29 @@ pub(super) fn fill_starting_employment(
                 if open == 0 {
                     break;
                 }
-                let raw_free = |sex| {
+                let raw = [Sex::Woman, Sex::Man].map(|sex| {
                     eligible
                         .iter()
                         .map(|&i| match sex {
                             Sex::Woman => u128::from(available[i].women),
                             Sex::Man => u128::from(available[i].men),
                         })
-                        .sum::<u128>()
+                        .sum()
+                });
+                let space = [Sex::Woman, Sex::Man]
+                    .map(|sex| opening_space(&buildings[turn.building], turn, sex));
+                let Some(selected) = call_next(turn, pass, raw, space) else {
+                    break;
                 };
-                let free = |sex| {
-                    raw_free(sex).min(u128::from(opening_space(
-                        &buildings[turn.building],
-                        turn,
-                        sex,
-                    )))
-                };
-                if let Some(target) = &turn.job.sex_target {
-                    let called = turn.carry.called(target.women).expect("validated target");
-                    let other = if called == Sex::Woman {
-                        Sex::Man
-                    } else {
-                        Sex::Woman
-                    };
-                    let selected = if free(called) > 0 {
-                        called
-                    } else if pass == 1 && free(other) > 0 {
-                        other
-                    } else {
-                        break;
-                    };
-                    opening_assign(
-                        pops,
-                        buildings,
-                        &mut available,
-                        turn,
-                        &eligible,
-                        selected,
-                        1,
-                    );
-                    turn.carry.hired(target.women, selected);
-                } else {
-                    let women = raw_free(Sex::Woman);
-                    let total = women + raw_free(Sex::Man);
-                    if total == 0 {
-                        break;
-                    }
-                    let share = u16::try_from(women * 1000 / total).expect("share at most 1000");
-                    let called = turn.carry.called(share).expect("valid share");
-                    let other = if called == Sex::Woman {
-                        Sex::Man
-                    } else {
-                        Sex::Woman
-                    };
-                    let selected = if free(called) > 0 {
-                        called
-                    } else if free(other) > 0 {
-                        other
-                    } else {
-                        break;
-                    };
-                    opening_assign(
-                        pops,
-                        buildings,
-                        &mut available,
-                        turn,
-                        &eligible,
-                        selected,
-                        1,
-                    );
-                    turn.carry.hired(share, selected);
-                }
+                opening_assign(
+                    pops,
+                    buildings,
+                    &mut available,
+                    turn,
+                    &eligible,
+                    selected,
+                    1,
+                );
             }
         }
     }

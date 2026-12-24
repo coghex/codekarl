@@ -44,7 +44,7 @@ pub(super) fn source_evaluation(
     def: &BuildingType,
     sources: &[&LevelRecord],
     month: u8,
-    quality: u16,
+    quality: &crate::FarmlandQuality,
     prices: &[u64],
     base: &WantedBase,
     old_herd_made: &[Fraction],
@@ -203,7 +203,7 @@ pub(super) fn candidate_parts(
     grounds: &[Option<String>],
     levels: &[u32],
     month: u8,
-    quality: u16,
+    quality: &crate::FarmlandQuality,
 ) -> Result<CandidateParts, DataError> {
     let mut mature = vec![Fraction::integer(0); rules.goods.len()];
     let mut ramped = mature.clone();
@@ -279,7 +279,7 @@ pub(super) fn single_sources<'a>(
     def: &BuildingType,
     eligible: &[&'a LevelRecord],
     month: u8,
-    quality: u16,
+    quality: &crate::FarmlandQuality,
     prices: &[u64],
     base: &WantedBase,
 ) -> Result<Vec<&'a LevelRecord>, DataError> {

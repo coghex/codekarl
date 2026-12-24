@@ -281,10 +281,10 @@ fn payday_combines_daily_current_made_with_july_shearing_and_rolls_abandoned_bui
     let mut shipped = shipped_rules();
     flatten_pasture(&mut shipped);
     let mut clean = shipped_production_fixture(&shipped);
-    validate_level_records(&shipped, &BTreeMap::new(), &clean)
+    validate_level_records(&shipped, &clean)
         .expect("clean state must pass level validation before corruption");
     clean.places[0].buildings[0].current_made = vec![1];
-    let err = validate_level_records(&shipped, &BTreeMap::new(), &clean).unwrap_err();
+    let err = validate_level_records(&shipped, &clean).unwrap_err();
     assert!(
         err.contains("current month output does not match goods"),
         "unexpected error: {err}"
@@ -311,7 +311,7 @@ fn forestry_cannot_use_todays_hardwood_as_tools() {
         &mut land,
         &mut 0,
         &mut StartDemand::fixture(&rules, 0, 100_000_000),
-        1000,
+        &FarmlandQuality::uniform(1000),
         None,
         (768, 1),
     )
@@ -537,7 +537,7 @@ fn daily_farm_output_scales_by_fertility_without_changing_the_reference_carry() 
         .unwrap();
         state.places[0].buildings[0].stock[1] = 20;
         let qualities = quality_pm
-            .map(|quality| BTreeMap::from([("farm".to_owned(), quality)]))
+            .map(|quality| BTreeMap::from([("farm".to_owned(), FarmlandQuality::uniform(quality))]))
             .unwrap_or_default();
         let ledger = run_daily_economy_with_quality(
             &rules,
@@ -605,7 +605,7 @@ fn zero_fertility_suppresses_farm_output_but_keeps_fishing_unchanged() {
         &rules,
         &mut barren,
         date,
-        &BTreeMap::from([("fixture".to_owned(), 0)]),
+        &BTreeMap::from([("fixture".to_owned(), FarmlandQuality::uniform(0))]),
     )
     .unwrap();
     let good_index = |id: &str| rules.goods.iter().position(|good| good.id == id).unwrap();
@@ -645,7 +645,7 @@ fn ordinary_output_estimates_use_crop_suitability_without_herd_credit() {
             "beef",
             1100,
             Some("pasture"),
-            550
+            &FarmlandQuality::uniform(550)
         ),
         Ok(1100)
     );
@@ -657,7 +657,7 @@ fn ordinary_output_estimates_use_crop_suitability_without_herd_credit() {
             "food",
             300,
             Some("pasture"),
-            550
+            &FarmlandQuality::uniform(550)
         ),
         Ok(300)
     );
@@ -669,7 +669,7 @@ fn ordinary_output_estimates_use_crop_suitability_without_herd_credit() {
             "food",
             300,
             Some("pasture"),
-            275
+            &FarmlandQuality::uniform(275)
         ),
         Ok(150)
     );
@@ -681,7 +681,7 @@ fn ordinary_output_estimates_use_crop_suitability_without_herd_credit() {
             "food",
             300,
             Some("pasture"),
-            275
+            &FarmlandQuality::uniform(275)
         )
         .unwrap()
             < starting_method_output(
@@ -691,7 +691,7 @@ fn ordinary_output_estimates_use_crop_suitability_without_herd_credit() {
                 "food",
                 300,
                 Some("pasture"),
-                550
+                &FarmlandQuality::uniform(550)
             )
             .unwrap()
     );
@@ -863,7 +863,7 @@ fn nunnery_split_keeps_linen_on_nuns_and_offers_no_water_method() {
         nunnery,
         &land,
         5,
-        550,
+        &FarmlandQuality::uniform(550),
         &vec![0; nunnery.methods.len()],
         None,
         5,
@@ -884,7 +884,7 @@ fn nunnery_split_keeps_linen_on_nuns_and_offers_no_water_method() {
     let site = Site {
         rules: &rules,
         building: nunnery,
-        quality_pm: 550,
+        quality_pm: &FarmlandQuality::uniform(550),
         culture: None,
         calendar: (768, 10),
     };

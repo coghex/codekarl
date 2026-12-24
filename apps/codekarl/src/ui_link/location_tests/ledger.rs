@@ -1009,19 +1009,23 @@ fn ticking_ringfort_shows_the_header_and_the_ten_ringforts_in_file_order_and_the
 
 #[test]
 fn the_people_sort_puts_the_most_first_and_the_places_without_people_last_in_both_directions() {
-    // Every shipped place has people, so two of them get views with no pops (no people cell, no value to sort by).
+    // Every shipped place has people, so two of them get views with no pops (no people cell, no value to sort by). Only two
+    // others have a food figure.
     let ringforts = shipped_places_of("ringfort");
     let extra = format!(
         r#"
 local real_actual_place = window.actual_place
 EMPTY = {{["{}"] = true, ["{}"] = true}}
+FOOD = {{["{}"] = 5, ["{}"] = 900}}
 window.actual_place = function(id, revision)
   local view = real_actual_place(id, revision)
   if EMPTY[id] then view.pops = {{}} end
+  view.sustainability_pm = FOOD[id] or false
   return view
 end
+function announce_food(name) note(name .. " " .. last_shown[1].place.id .. "," .. last_shown[2].place.id) end
 "#,
-        ringforts[0].0, ringforts[4].0
+        ringforts[0].0, ringforts[4].0, ringforts[1].0, ringforts[2].0
     );
     let mut rig = shipped_ledger_rig_with(
         "location",
@@ -1032,6 +1036,7 @@ end
             "check_people_order(true) announce_picker()",
             "check_people_order(false) announce_picker()",
             "announce_bar()",
+            "bar_object:choose(3) announce_food('food_most') bar_object:choose(3) announce_food('food_least')",
         ],
     );
     rig.opened();
@@ -1056,6 +1061,17 @@ end
     click_pick(&mut rig, "default");
     rig.opened();
     assert_eq!(note_with(&rig, "shown_ids "), initial);
+    // The places without a food figure come after the ones with one, in both directions.
+    rig.opened();
+    let (low, high) = (&ringforts[1].0, &ringforts[2].0);
+    assert_eq!(
+        note_with(&rig, "food_most "),
+        format!("food_most {high},{low}")
+    );
+    assert_eq!(
+        note_with(&rig, "food_least "),
+        format!("food_least {low},{high}")
+    );
 }
 
 #[test]

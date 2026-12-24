@@ -22,6 +22,7 @@ fn test_look(
 
 #[test]
 fn stocked_population_orders_leave_nine_hundred_after_other_levels() {
+    let quality = crate::FarmlandQuality::uniform(1000);
     let (mut rules, mut place) = fixture(3100, "oats");
     for building in &mut place.buildings {
         crate::tests::stock_fixture_upkeep(&rules, building);
@@ -35,7 +36,7 @@ fn stocked_population_orders_leave_nine_hundred_after_other_levels() {
         .insert("peasant".into(), BTreeMap::from([("oats".into(), 1000)]));
     place.pops[0].workers = 4000;
     place.pops[0].stock[oats] = 1_000_000;
-    let want = wanted(&rules, &place, &BTreeMap::new(), 0, 0, 3, 1000).unwrap();
+    let want = wanted(&rules, &place, &BTreeMap::new(), 0, 0, 3, &quality).unwrap();
     assert_eq!(want.goods[oats], Fraction::integer(900));
     let farm = rules.buildings.iter_mut().find(|b| b.id == "farm").unwrap();
     farm.herds.clear();
@@ -72,6 +73,7 @@ fn stocked_population_orders_leave_nine_hundred_after_other_levels() {
 
 #[test]
 fn other_wood_fills_the_job_before_heat_and_unwanted_turf_is_worth_nothing() {
+    let quality = crate::FarmlandQuality::uniform(1000);
     let (mut rules, mut place) = fixture(1, "hardwood");
     for building in &mut place.buildings {
         crate::tests::stock_fixture_upkeep(&rules, building);
@@ -97,7 +99,7 @@ fn other_wood_fills_the_job_before_heat_and_unwanted_turf_is_worth_nothing() {
         .unwrap()
         .fuel_need_milli_day = 1000;
     let jobs = BTreeMap::from([("hardwood".into(), 1)]);
-    let want = wanted(&rules, &place, &jobs, 0, 0, 3, 1000).unwrap();
+    let want = wanted(&rules, &place, &jobs, 0, 0, 3, &quality).unwrap();
     let wood = crate::tests::good_at(&rules, "hardwood");
     assert_eq!(want.jobs[wood], Fraction::integer(0));
     assert_eq!(want.heat, Fraction::integer(73_000));
@@ -116,7 +118,7 @@ fn other_wood_fills_the_job_before_heat_and_unwanted_turf_is_worth_nothing() {
         .methods[0]
         .byproducts
         .insert("hardwood".into(), 73_000);
-    let one_heat = wanted(&rules, &place, &jobs, 0, 0, 3, 1000).unwrap();
+    let one_heat = wanted(&rules, &place, &jobs, 0, 0, 3, &quality).unwrap();
     assert_eq!(one_heat.heat, Fraction::integer(1));
     assert_eq!(
         value(&rules, &offered, &one_heat, &vec![1; rules.goods.len()]),
@@ -130,7 +132,7 @@ fn other_wood_fills_the_job_before_heat_and_unwanted_turf_is_worth_nothing() {
         .methods[0]
         .byproducts
         .insert("hardwood".into(), 67_001);
-    let six_thousand = wanted(&rules, &place, &jobs, 0, 0, 3, 1000).unwrap();
+    let six_thousand = wanted(&rules, &place, &jobs, 0, 0, 3, &quality).unwrap();
     assert_eq!(six_thousand.heat, Fraction::integer(6000));
     rules
         .buildings
@@ -140,7 +142,7 @@ fn other_wood_fills_the_job_before_heat_and_unwanted_turf_is_worth_nothing() {
         .methods[0]
         .byproducts
         .insert("hardwood".into(), 73_001);
-    let want = wanted(&rules, &place, &jobs, 0, 0, 3, 1000).unwrap();
+    let want = wanted(&rules, &place, &jobs, 0, 0, 3, &quality).unwrap();
     assert_eq!(want.heat, Fraction::integer(0));
     assert_eq!(
         value(&rules, &offered, &want, &vec![999; rules.goods.len()]),
@@ -156,7 +158,7 @@ fn other_wood_fills_the_job_before_heat_and_unwanted_turf_is_worth_nothing() {
         .methods[0]
         .byproducts
         .insert("hardwood".into(), 0);
-    let only_job = wanted(&rules, &place, &jobs, 0, 0, 3, 1000).unwrap();
+    let only_job = wanted(&rules, &place, &jobs, 0, 0, 3, &quality).unwrap();
     assert_eq!(only_job.heat, Fraction::integer(0));
     assert_eq!(only_job.jobs[wood], Fraction::integer(1));
     let mut wood_output = vec![Fraction::integer(0); rules.goods.len()];
@@ -169,6 +171,7 @@ fn other_wood_fills_the_job_before_heat_and_unwanted_turf_is_worth_nothing() {
 
 #[test]
 fn two_paydays_are_added_before_the_demand_cap() {
+    let quality = crate::FarmlandQuality::uniform(1000);
     let (mut rules, place) = fixture(16, "oats");
     rules
         .seasons
@@ -185,7 +188,7 @@ fn two_paydays_are_added_before_the_demand_cap() {
         record.ground.as_deref(),
         13,
         12,
-        1000,
+        &quality,
         true,
         None,
         None,

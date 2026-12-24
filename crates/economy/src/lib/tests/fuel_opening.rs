@@ -40,7 +40,7 @@ fn fuel_methods_respect_terrain_room_without_using_fields() {
         &mut land,
         &mut 0,
         &mut StartDemand::fixture(&rules, 0, 100_000_000),
-        1000,
+        &FarmlandQuality::uniform(1000),
     )
     .unwrap();
     assert_eq!(result.method_levels[..4], [0, 0, 2, 2]);
@@ -58,7 +58,7 @@ fn fuel_methods_respect_terrain_room_without_using_fields() {
         &mut short,
         &mut 0,
         &mut StartDemand::fixture(&rules, 0, 100_000_000),
-        550,
+        &FarmlandQuality::uniform(550),
     )
     .unwrap();
     assert!(result.method_levels.iter().all(|count| *count == 0));
@@ -111,7 +111,7 @@ fn opening_fuel_levels_follow_need_and_terrain_room() {
         farm,
         &land,
         0,
-        550,
+        &FarmlandQuality::uniform(550),
         &[0; 4],
         None,
         5,
@@ -146,7 +146,7 @@ fn opening_fuel_levels_follow_need_and_terrain_room() {
             &mut land.clone(),
             &mut 0,
             &mut StartDemand::fixture(&rules, 124_759_331, 24_820_000),
-            550,
+            &FarmlandQuality::uniform(550),
         )
         .unwrap();
         assert_eq!(result.method_levels[..4], expected);
@@ -163,7 +163,7 @@ fn opening_fuel_levels_follow_need_and_terrain_room() {
             &mut land.clone(),
             &mut 0,
             &mut StartDemand::fixture(&rules, food, fuel),
-            550,
+            &FarmlandQuality::uniform(550),
         )
         .unwrap();
         assert_eq!(result.method_levels[..4], expected);
@@ -178,7 +178,7 @@ fn opening_fuel_levels_follow_need_and_terrain_room() {
         &mut limited,
         &mut 0,
         &mut StartDemand::fixture(&rules, 124_759_331, 0),
-        550,
+        &FarmlandQuality::uniform(550),
     )
     .unwrap();
     assert_eq!(result.method_levels[..4], [2, 0, 0, 0]);
@@ -213,7 +213,7 @@ fn fuel_start_balances_demand_and_shares_available_methods() {
             &mut land(forest, bog),
             &mut 0,
             &mut demand,
-            550,
+            &FarmlandQuality::uniform(550),
         )
         .unwrap();
         assert_eq!(result.method_levels.iter().sum::<u32>(), 26);
@@ -231,7 +231,7 @@ fn fuel_start_balances_demand_and_shares_available_methods() {
             &mut land(8, 4),
             &mut 0,
             &mut StartDemand::fixture(&rules, 18_250_000, 3_650_000),
-            550,
+            &FarmlandQuality::uniform(550),
         )
         .unwrap();
         assert_eq!(result.method_levels.iter().sum::<u32>(), levels);

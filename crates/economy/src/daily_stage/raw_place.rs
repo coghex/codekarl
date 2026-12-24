@@ -19,7 +19,7 @@ pub struct RawBuildingDay<'a> {
     /// Today's date.
     pub date: ck_sim::Date,
     /// Current fertility quality, in per-mille.
-    pub quality_pm: u16,
+    pub quality_pm: &'a crate::FarmlandQuality,
     /// Start-of-day prices used for input ranking.
     pub prices: &'a [u64],
     /// Morning effective days by building, pop and job.
@@ -69,7 +69,7 @@ pub struct RawPlaceDay<'a> {
     /// Today's date and fertility quality.
     pub date: ck_sim::Date,
     /// Current fertility in per-mille.
-    pub quality_pm: u16,
+    pub quality_pm: &'a crate::FarmlandQuality,
     /// Prices at the day's opening.
     pub prices: &'a [u64],
     /// Start-of-day effective attendance.

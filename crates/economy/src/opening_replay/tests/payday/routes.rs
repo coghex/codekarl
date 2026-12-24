@@ -10,7 +10,7 @@ pub(super) struct RouteFixture {
     church: usize,
 }
 
-fn route_rules() -> Rules {
+pub(super) fn route_rules() -> Rules {
     let mut rules = shipped();
     def_mut(&mut rules, "farm").labour_share_pm = 1000;
     for id in ["oats", "barley"] {
@@ -23,7 +23,7 @@ fn route_rules() -> Rules {
     rules
 }
 
-fn storage_building(rules: &Rules, place: &mut PlaceState, kind: &str) -> usize {
+pub(super) fn storage_building(rules: &Rules, place: &mut PlaceState, kind: &str) -> usize {
     let index = add_building(rules, place, kind, 1);
     let building = &mut place.buildings[index];
     building.storage = Some(StorageIdentity {
@@ -33,13 +33,13 @@ fn storage_building(rules: &Rules, place: &mut PlaceState, kind: &str) -> usize 
     index
 }
 
-fn building_room(rules: &Rules, place: &mut PlaceState, b: usize, room: u64) {
+pub(super) fn building_room(rules: &Rules, place: &mut PlaceState, b: usize, room: u64) {
     let filler = good(rules, "barley");
     let capacity = u64::try_from(receipt_capacity_ml(rules, &place.buildings[b]).unwrap()).unwrap();
     place.buildings[b].stock[filler] = capacity - room;
 }
 
-fn one_person_pops(place: &mut PlaceState) {
+pub(super) fn one_person_pops(place: &mut PlaceState) {
     for pop in &mut place.pops {
         pop.workers = 1;
         pop.dependents = 0;
@@ -83,7 +83,7 @@ pub(super) fn six_hops(room: [u64; 6]) -> RouteFixture {
 }
 
 #[test]
-fn aged_pay_moves_through_all_six_hops_excluding_payer() {
+fn aged_pay_moves_through_all_six_hops() {
     let RouteFixture {
         rules,
         mut place,
@@ -133,7 +133,7 @@ fn aged_pay_moves_through_all_six_hops_excluding_payer() {
 }
 
 #[test]
-fn every_hop_full_drops_all_surplus_with_no_return_to_payer() {
+fn every_hop_full_drops_all_surplus() {
     let RouteFixture {
         rules,
         mut place,
@@ -159,15 +159,17 @@ fn workers_without_ownership_route_to_employers_before_alms() {
     let employer = working_building(&rules, &mut place, "farm", 0, 1);
     place.buildings[employer].heir = Some(1);
     staffed(&mut place, employer, 0, "peasant_labour", 1);
-    building_room(&rules, &mut place, employer, 3);
+    building_room(&rules, &mut place, employer, 2);
+    // The farm that pays is an employer too, with room for one once the four are out of it (CK-709).
+    building_room(&rules, &mut place, 0, 1);
     assert!(
         (0..place.buildings.len())
             .all(|b| crate::owner_shares_readonly(&place, b).unwrap().0[0] == 0)
     );
     let mut payday = Payday::new(&rules, &place);
     make_and_pay(&rules, &mut place, &mut payday, g, 4);
-    assert_eq!(place.buildings[employer].stock[g], 3);
-    assert_eq!(place.buildings[0].stock[g], 0);
+    assert_eq!(place.buildings[employer].stock[g], 2);
+    assert_eq!(place.buildings[0].stock[g], 1);
     assert_eq!(place.pops[1].stock[g], 1);
 }
 
@@ -244,6 +246,7 @@ fn payday_alms_use_the_historical_burn_and_pantry() {
     place.buildings[0].heir = Some(1);
     one_person_pops(&mut place);
     place.pops[0].stock[filler] = 720_000;
+    building_room(&rules, &mut place, 0, 0);
     place.pops[1].kind = "peasant".into();
     place.pops[2].kind = "peasant".into();
     place.pops[1].consumption.pantry_kcal[g] = 1_000_000;

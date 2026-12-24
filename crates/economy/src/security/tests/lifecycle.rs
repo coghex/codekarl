@@ -245,7 +245,10 @@ fn new_pop_created_after_snapshot_gets_place_modifiers_before_drift_and_survives
         .iter()
         .map(|p| p.prices_milli.clone())
         .collect();
-    let quality = BTreeMap::from([("src".to_owned(), 550), ("dst".to_owned(), 550)]);
+    let quality = BTreeMap::from([
+        ("src".to_owned(), crate::FarmlandQuality::uniform(550)),
+        ("dst".to_owned(), crate::FarmlandQuality::uniform(550)),
+    ]);
     let shelter = BTreeMap::from([("src".to_owned(), 0), ("dst".to_owned(), 0)]);
     let degree_hours = BTreeMap::from([("src".to_owned(), 0), ("dst".to_owned(), 0)]);
     let nearby = BTreeMap::new();
@@ -356,7 +359,7 @@ fn monthly_phase_creates_new_pop_and_drifts_satisfaction_with_its_security() {
     prod.intake_pm.push(vec![0; state.places[0].pops.len()]);
     let named = BTreeMap::from([("fort".to_owned(), vec![Population::default()])]);
     let prices = vec![state.places[0].prices_milli.clone()];
-    let quality = BTreeMap::from([("fort".to_owned(), 550)]);
+    let quality = BTreeMap::from([("fort".to_owned(), crate::FarmlandQuality::uniform(550))]);
     let shelter = BTreeMap::from([("fort".to_owned(), 0)]);
     let degree_hours = BTreeMap::from([("fort".to_owned(), 0)]);
     let nearby = BTreeMap::new();

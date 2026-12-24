@@ -149,7 +149,18 @@ fn stone_gathering_look_counts_stone_and_brushwood_at_full_staffing() {
         .find(|method| method.id == "stone_gathering")
         .unwrap();
     let quantities = output(
-        &rules, &place, building, def, method, None, 13, 1, 1000, true, None, None,
+        &rules,
+        &place,
+        building,
+        def,
+        method,
+        None,
+        13,
+        1,
+        &crate::FarmlandQuality::uniform(1000),
+        true,
+        None,
+        None,
     )
     .unwrap();
     assert_eq!(
@@ -203,7 +214,18 @@ fn shore_gathering_forecasts_a_full_year_of_shells_for_each_house() {
             .insert(job.to_owned(), pool.places);
         building.employment[pop].workers = pool.places;
         let forecast = output(
-            &rules, &place, &building, def, method, None, 13, 1, 1000, true, None, None,
+            &rules,
+            &place,
+            &building,
+            def,
+            method,
+            None,
+            13,
+            1,
+            &crate::FarmlandQuality::uniform(1000),
+            true,
+            None,
+            None,
         )
         .unwrap();
         assert_eq!(

@@ -147,8 +147,14 @@ pub fn starting_state_for_opening(
     ),
     DataError,
 > {
-    let (mut state, report) = build_structural_state(rules, data, locations, start, seed, climate)?;
-    let (handoff, _) = super::complete_stage_a(rules, data, locations, start, &mut state)?;
+    let (mut state, mut report) =
+        build_structural_state(rules, data, locations, start, seed, climate)?;
+    let before = super::opening_staffing_report(rules, &state)?;
+    let people = super::OpeningPeople::unnamed(seed);
+    let (handoff, _) = super::complete_stage_a(rules, data, locations, start, &people, &mut state)?;
+    // The reports of the final hands take the place of the structural ones.
+    report.retain(|line| !before.contains(line));
+    report.extend(handoff.staffing.iter().cloned());
     Ok((state, report, handoff))
 }
 

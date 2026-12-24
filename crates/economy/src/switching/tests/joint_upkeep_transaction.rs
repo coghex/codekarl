@@ -40,7 +40,7 @@ fn ck625_joint_forecast_late_upkeep_failure_preserves_source_and_retries() {
     let reserved = vec![0; rules.goods.len()];
     let context = LookUpkeep {
         place: &place,
-        quality: 1000,
+        quality: &crate::FarmlandQuality::uniform(1000),
         reserved: &reserved,
     };
     let run = |building: &BuildingState| {

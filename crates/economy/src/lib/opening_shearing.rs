@@ -49,7 +49,7 @@ pub(super) fn opening_output_for_records(
     records: &[LevelRecord],
     culture: Option<&str>,
     calendar: (u16, u8),
-    quality_pm: u16,
+    quality_pm: &crate::FarmlandQuality,
 ) -> Result<BTreeMap<String, u64>, DataError> {
     let mut output = BTreeMap::<String, u64>::new();
     for record in records {
@@ -185,7 +185,7 @@ pub(super) fn trade_food_for_opening_shearing(
     assignment: &mut BuildingAssignment,
     land: &mut LandCounts,
     budget: Option<&mut land_claims::LandBudget>,
-    quality_pm: u16,
+    quality_pm: &crate::FarmlandQuality,
 ) -> Result<(), DataError> {
     let Some(shearing) = building
         .methods
@@ -356,7 +356,7 @@ pub(super) fn starting_method_output(
     good_id: &str,
     base_output: u64,
     terrain: Option<&str>,
-    quality_pm: u16,
+    quality_pm: &crate::FarmlandQuality,
 ) -> Result<u128, DataError> {
     let suitability = method_suitability_pm(rules, building, method, good_id, terrain);
     let mut numerator = u128::from(base_output)
@@ -370,7 +370,7 @@ pub(super) fn starting_method_output(
     let mut denominator = 1000_u128;
     if method.resource == "usable_land" {
         numerator = numerator
-            .checked_mul(u128::from(quality_pm))
+            .checked_mul(u128::from(quality_pm.on(terrain)))
             .ok_or_else(|| {
                 missing_data(
                     format!("buildings.methods.{}.annual_output.{good_id}", method.id),

@@ -105,7 +105,7 @@ fn ck626_repeated_levels_keep_individual_upkeep_and_projection() {
             &staffed,
             1000,
             12,
-            1000,
+            &crate::FarmlandQuality::uniform(1000),
             count,
         )
         .unwrap()
@@ -116,7 +116,7 @@ fn ck626_repeated_levels_keep_individual_upkeep_and_projection() {
     let reserved = vec![0; rules.goods.len()];
     let context = LookUpkeep {
         place: &place,
-        quality: 1000,
+        quality: &crate::FarmlandQuality::uniform(1000),
         reserved: &reserved,
     };
     let projected = joint_projection_with_upkeep(
@@ -164,7 +164,16 @@ fn ck626_month_rows_hit_only_on_exact_inputs_and_start_fresh() {
     let prices = &place.prices_milli[..place.prices_milli.len() - 1];
     let output = |record: &LevelRecord, count, month| {
         look_month_output(
-            &rules, &place, &def, record, &pools, &staffed, 1000, month, 1000, count,
+            &rules,
+            &place,
+            &def,
+            record,
+            &pools,
+            &staffed,
+            1000,
+            month,
+            &crate::FarmlandQuality::uniform(1000),
+            count,
         )
     };
     let base = building.level_records[0].clone();
@@ -255,7 +264,16 @@ fn ck626_month_rows_preserve_first_error_after_hit() {
     second.method = 2;
     let evaluate = |record: &LevelRecord| {
         look_month_output(
-            &rules, &place, &def, record, &pools, &staffed, 1000, 12, 1000, 3,
+            &rules,
+            &place,
+            &def,
+            record,
+            &pools,
+            &staffed,
+            1000,
+            12,
+            &crate::FarmlandQuality::uniform(1000),
+            3,
         )
     };
     let ordered = [&base, &base, &first, &second];

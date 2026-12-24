@@ -210,7 +210,17 @@ fn material_placement_floors_the_decoded_cell_total() {
             ..Default::default()
         };
         assert_eq!(
-            capacity_grounds(&rules, &def, &land, &usage, &[], &def.methods[0], 2).len(),
+            capacity_grounds(
+                &rules,
+                &def,
+                &land,
+                &crate::FarmlandQuality::of(&land).unwrap(),
+                &usage,
+                &[],
+                &def.methods[0],
+                2
+            )
+            .len(),
             expected
         );
     }
@@ -237,15 +247,45 @@ fn material_capacity_releases_source_and_keeps_layers_independent() {
         cells: BTreeMap::new(),
         materials: BTreeMap::from([("clay".into(), 4000)]),
     };
-    assert!(capacity_grounds(&rules, &def, &land, &usage, &[], &def.methods[0], 1).is_empty());
+    assert!(
+        capacity_grounds(
+            &rules,
+            &def,
+            &land,
+            &crate::FarmlandQuality::of(&land).unwrap(),
+            &usage,
+            &[],
+            &def.methods[0],
+            1
+        )
+        .is_empty()
+    );
     assert_eq!(
-        capacity_grounds(&rules, &def, &land, &usage, &[&source], &def.methods[0], 2),
+        capacity_grounds(
+            &rules,
+            &def,
+            &land,
+            &crate::FarmlandQuality::of(&land).unwrap(),
+            &usage,
+            &[&source],
+            &def.methods[0],
+            2
+        ),
         vec![None]
     );
     let mut quarry = def.methods[0].clone();
     quarry.resource = "quality_stone".into();
     assert_eq!(
-        capacity_grounds(&rules, &def, &land, &usage, &[], &quarry, 1),
+        capacity_grounds(
+            &rules,
+            &def,
+            &land,
+            &crate::FarmlandQuality::of(&land).unwrap(),
+            &usage,
+            &[],
+            &quarry,
+            1
+        ),
         vec![None]
     );
 }
@@ -277,6 +317,7 @@ fn capacity_ground_selection_releases_sources_then_reserves_each_target() {
         &rules,
         def,
         &land,
+        &crate::FarmlandQuality::of(&land).unwrap(),
         &usage,
         &[&one, &two],
         &def.methods[0],
@@ -315,7 +356,7 @@ fn material_look_counts_the_full_five_month_season_once() {
             None,
             13,
             month,
-            1000,
+            &crate::FarmlandQuality::uniform(1000),
             true,
             None,
             None,

@@ -126,7 +126,7 @@ fn a_camp_level_is_credited_exactly_what_a_picked_wood_level_was() {
         farm,
         &forest(4),
         0,
-        1000,
+        &FarmlandQuality::uniform(1000),
         &vec![0; farm.methods.len()],
         None,
         5,
@@ -168,7 +168,16 @@ fn a_fuel_need_the_camp_meets_opens_no_turf_and_without_the_camp_it_does() {
     };
     let provided_food = {
         let mut trial = StartDemand::fixture(&rules, 1_000_000_000_000_000, 0);
-        assign_building_levels(&rules, farm, 26, &mut land(), &mut 0, &mut trial, 550).unwrap();
+        assign_building_levels(
+            &rules,
+            farm,
+            26,
+            &mut land(),
+            &mut 0,
+            &mut trial,
+            &FarmlandQuality::uniform(550),
+        )
+        .unwrap();
         trial.provided_need().0
     };
     let food_need = provided_food * 100 / 95;
@@ -178,8 +187,16 @@ fn a_fuel_need_the_camp_meets_opens_no_turf_and_without_the_camp_it_does() {
         if camp {
             place(&rules, &mut land, 1, &mut demand, None).unwrap();
         }
-        let result =
-            assign_building_levels(&rules, farm, 26, &mut land, &mut 0, &mut demand, 550).unwrap();
+        let result = assign_building_levels(
+            &rules,
+            farm,
+            26,
+            &mut land,
+            &mut 0,
+            &mut demand,
+            &FarmlandQuality::uniform(550),
+        )
+        .unwrap();
         result.method_levels[turf]
     };
     assert_eq!(turf_levels(true), 0, "the camp meets the need");
@@ -215,8 +232,16 @@ fn a_fuel_need_just_above_the_camps_credit_opens_exactly_one_turf_level_at_the_f
         let mut demand = StartDemand::fixture_ordering(&rules, 0, fuel, 1_000_000_000_000_000);
         place(&rules, &mut land, 1, &mut demand, None).unwrap();
         assert_eq!(demand.provided_need().1, 12_000_000);
-        let result =
-            assign_building_levels(&rules, farm, 26, &mut land, &mut 0, &mut demand, 550).unwrap();
+        let result = assign_building_levels(
+            &rules,
+            farm,
+            26,
+            &mut land,
+            &mut 0,
+            &mut demand,
+            &FarmlandQuality::uniform(550),
+        )
+        .unwrap();
         (result.method_levels[turf], demand.target_need().1)
     };
     assert_eq!(run(12_000_000), (0, 12_000_000), "met exactly: no turf");

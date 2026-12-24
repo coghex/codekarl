@@ -164,7 +164,7 @@ fn ck459_a_standing_strong_crew_raises_the_standing_forecast_and_the_wage_offer(
                 &def.methods[turf],
                 Some("bog"),
                 month,
-                1000,
+                &crate::FarmlandQuality::uniform(1000),
                 &strong.waters,
                 None,
             )
@@ -189,7 +189,7 @@ fn ck459_a_standing_strong_crew_raises_the_standing_forecast_and_the_wage_offer(
             Some("bog"),
             1,
             month,
-            1000,
+            &crate::FarmlandQuality::uniform(1000),
             false,
             None,
             None,
@@ -207,13 +207,29 @@ fn ck459_a_standing_strong_crew_raises_the_standing_forecast_and_the_wage_offer(
     // The standing wage offer follows the crew's strength.
     let offer = |place: &PlaceState| {
         let mut place = place.clone();
-        commit_wage_offers_for_days(&rules, &mut place, None, month, 30, 1000).unwrap();
+        commit_wage_offers_for_days(
+            &rules,
+            &mut place,
+            None,
+            month,
+            30,
+            &crate::FarmlandQuality::uniform(1000),
+        )
+        .unwrap();
         place.buildings[farm].wage_offers["peasant_labour"]
     };
     // The pause decision's level profit follows the standing crew too, committed offers held fixed.
     let profit = |place: &PlaceState| {
         let mut place = place.clone();
-        commit_wage_offers_for_days(&rules, &mut place, None, month, 30, 1000).unwrap();
+        commit_wage_offers_for_days(
+            &rules,
+            &mut place,
+            None,
+            month,
+            30,
+            &crate::FarmlandQuality::uniform(1000),
+        )
+        .unwrap();
         let committed = place.buildings[farm].clone();
         monthly_level_profit(
             &rules,
@@ -224,7 +240,7 @@ fn ck459_a_standing_strong_crew_raises_the_standing_forecast_and_the_wage_offer(
             &committed.level_records[0],
             &[1000],
             month,
-            1000,
+            &crate::FarmlandQuality::uniform(1000),
             &place.waters,
         )
         .unwrap()
@@ -233,7 +249,17 @@ fn ck459_a_standing_strong_crew_raises_the_standing_forecast_and_the_wage_offer(
     // This farm holds no tools, so its level is short of them: the loss is a share of the gross, and a strong crew's gross is a
     // tenth larger, so its recipe value must fall below the neutral crew's (it was equal when the loss used the unscaled gross).
     let shortage = |place: &PlaceState| {
-        monthly_forecast_values(&rules, place, farm, def, month, 30, 1000).unwrap()[0].clone()
+        monthly_forecast_values(
+            &rules,
+            place,
+            farm,
+            def,
+            month,
+            30,
+            &crate::FarmlandQuality::uniform(1000),
+        )
+        .unwrap()[0]
+            .clone()
     };
     let (strong_shortage, plain_shortage) = (shortage(&strong), shortage(&plain));
     assert!(strong_shortage < plain_shortage);
@@ -296,7 +322,7 @@ fn look_month_output_follows_exact_projected_staffing() {
             staff,
             1000,
             1,
-            1000,
+            &crate::FarmlandQuality::uniform(1000),
             13,
         )
         .unwrap()
@@ -365,7 +391,16 @@ fn ck459_the_look_primes_raw_inputs_from_its_own_crew_and_active_levels() {
                   month: u8,
                   staffing: Option<(&[crate::JobPool], &[ExactRatio], u64)>| {
         let mut source = building.clone();
-        prime_forecast_raw(&rules, &place, def, &mut source, month, 1000, staffing).unwrap();
+        prime_forecast_raw(
+            &rules,
+            &place,
+            def,
+            &mut source,
+            month,
+            &crate::FarmlandQuality::uniform(1000),
+            staffing,
+        )
+        .unwrap();
         source.stock[barley]
     };
     let month = (1..=12_u8)
@@ -401,7 +436,7 @@ fn ck459_the_look_primes_raw_inputs_from_its_own_crew_and_active_levels() {
         &standing,
         vacant,
         month,
-        1000,
+        &crate::FarmlandQuality::uniform(1000),
         record.paydays.saturating_add(1).min(13),
     )
     .unwrap()[barley]
@@ -424,7 +459,7 @@ fn ck459_the_look_primes_raw_inputs_from_its_own_crew_and_active_levels() {
     let reserved = vec![0; rules.goods.len()];
     let context = LookUpkeep {
         place: &place,
-        quality: 1000,
+        quality: &crate::FarmlandQuality::uniform(1000),
         reserved: &reserved,
     };
     let made = current_joint_projection(
@@ -560,7 +595,7 @@ fn ck459_a_standing_strong_smith_raises_the_standing_recipe_forecasts() {
     let standing = |place: &PlaceState, shop: usize| {
         let context = LookUpkeep {
             place,
-            quality: 1000,
+            quality: &crate::FarmlandQuality::uniform(1000),
             reserved: &reserved,
         };
         current_joint_projection(
@@ -591,7 +626,17 @@ fn ck459_a_standing_strong_smith_raises_the_standing_recipe_forecasts() {
     );
     // The offer's recipe values (a full pool): two strong smiths against two neutral ones.
     let values = |place: &PlaceState| {
-        monthly_forecast_values(&rules, place, shop, def, 4, 30, 1000).unwrap()[0].clone()
+        monthly_forecast_values(
+            &rules,
+            place,
+            shop,
+            def,
+            4,
+            30,
+            &crate::FarmlandQuality::uniform(1000),
+        )
+        .unwrap()[0]
+            .clone()
     };
     assert!(
         values(&strong) > values(&plain),
@@ -612,7 +657,7 @@ fn ck459_a_standing_strong_smith_raises_the_standing_recipe_forecasts() {
             .unwrap();
     let context = LookUpkeep {
         place: &strong,
-        quality: 1000,
+        quality: &crate::FarmlandQuality::uniform(1000),
         reserved: &reserved,
     };
     let project = |staffed: &[ExactRatio], nominal_staffed: Option<&[ExactRatio]>| {
@@ -706,11 +751,19 @@ fn ck657_a_full_store_stops_the_month_but_not_the_year() {
             day: 1,
             hour: 12,
         };
-        let business = business_value_at(&rules, &place, building, shop, 1000, date).unwrap();
+        let business = business_value_at(
+            &rules,
+            &place,
+            building,
+            shop,
+            &crate::FarmlandQuality::uniform(1000),
+            date,
+        )
+        .unwrap();
         let reserved = vec![0; rules.goods.len()];
         let context = LookUpkeep {
             place: &place,
-            quality: 1000,
+            quality: &crate::FarmlandQuality::uniform(1000),
             reserved: &reserved,
         };
         let look =
@@ -718,7 +771,16 @@ fn ck657_a_full_store_stops_the_month_but_not_the_year() {
                 .unwrap()
                 .output[beams]
                 .clone();
-        let month = monthly_forecast_values(&rules, &place, shop, def, 4, 30, 1000).unwrap();
+        let month = monthly_forecast_values(
+            &rules,
+            &place,
+            shop,
+            def,
+            4,
+            30,
+            &crate::FarmlandQuality::uniform(1000),
+        )
+        .unwrap();
         (business, look, month[0].clone())
     };
     let worth = |beams: u64| ExactRatio::from(beams * 1000);

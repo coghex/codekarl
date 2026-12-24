@@ -71,6 +71,7 @@ pub(super) fn framed<'a>(
     place: &'a PlaceState,
     prices: &'a [u64],
     want: &'a Wanted,
+    quality: &'a crate::FarmlandQuality,
     owners: &'a [u64],
 ) -> Frame<'a> {
     Frame {
@@ -79,7 +80,7 @@ pub(super) fn framed<'a>(
         prices,
         want,
         month: 1,
-        quality: rules.fertility_reference_pm,
+        quality,
         owners,
     }
 }
@@ -184,7 +185,8 @@ pub(super) fn figures_full(
     prices: &[u64],
     want: &Wanted,
 ) -> Vec<RecordFigure> {
-    let frame = framed(rules, place, prices, want, &[1000, 1000]);
+    let quality = crate::FarmlandQuality::uniform(rules.fertility_reference_pm);
+    let frame = framed(rules, place, prices, want, &quality, &[1000, 1000]);
     let building = &place.buildings[farm];
     earnings(&frame, building, &building.herds).unwrap().figures
 }

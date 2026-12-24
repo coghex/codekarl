@@ -107,7 +107,14 @@ fn opening_accounts_cover_the_twelve_months_before_the_first_payday() {
             .get_mut("oats")
             .unwrap()
             .clone_from(&bigint::Big::default());
-        seed_unpaid_work(&rules, &place.pops, &mut place.buildings, 1000, month).unwrap();
+        seed_unpaid_work(
+            &rules,
+            &place.pops,
+            &mut place.buildings,
+            &FarmlandQuality::uniform(1000),
+            month,
+        )
+        .unwrap();
         assert_eq!(
             place.buildings[0].level_records[0].unpaid_work["oats"].to_u128(),
             Some(expected * 144_000)
@@ -123,7 +130,14 @@ fn opening_accounts_cover_the_twelve_months_before_the_first_payday() {
     farm_with(&rules, &mut state, vec![level(0, 1, None, 13)]);
     let place = &mut state.places[0];
     for month in [1, 5] {
-        seed_unpaid_work(&rules, &place.pops, &mut place.buildings, 1000, month).unwrap();
+        seed_unpaid_work(
+            &rules,
+            &place.pops,
+            &mut place.buildings,
+            &FarmlandQuality::uniform(1000),
+            month,
+        )
+        .unwrap();
         assert!(place.buildings[0].level_records[0].unpaid_work.is_empty());
     }
 }

@@ -8,7 +8,7 @@ fn accepted_run(
     rules: &Rules,
     state: &mut EconomyState,
     date: Date,
-    quality: Option<&BTreeMap<String, u16>>,
+    quality: Option<&BTreeMap<String, crate::FarmlandQuality>>,
 ) -> Result<Vec<(usize, u32)>, DataError> {
     if state
         .places
@@ -43,8 +43,7 @@ fn accepted_run(
             now,
             quality
                 .and_then(|q| q.get(&original.id))
-                .copied()
-                .unwrap_or(1000),
+                .unwrap_or(&crate::FarmlandQuality::uniform(1000)),
             &locks,
             &mut interval,
         )? {
@@ -172,7 +171,7 @@ fn pending_noon(rules: &Rules, state: &mut EconomyState, date: Date) {
 #[test]
 fn ck632_sparse_hour_and_noon_match_ordered_serial_control() {
     let (rules, initial) = sparse_world();
-    let quality = BTreeMap::from([("build-only".into(), 825)]);
+    let quality = BTreeMap::from([("build-only".into(), crate::FarmlandQuality::uniform(825))]);
     for threads in [1, 8] {
         rayon::ThreadPoolBuilder::new()
             .num_threads(threads)
@@ -308,7 +307,7 @@ fn ck632_later_vehicle_exhaustion_wins_and_rolls_back() {
         &mut counters,
         date,
         hours(date),
-        1000,
+        &crate::FarmlandQuality::uniform(1000),
         &locks,
         &mut source.supper.clone(),
     )

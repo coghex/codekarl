@@ -59,7 +59,7 @@ pub(super) fn test_make_move(
         year,
         month,
         &prices,
-        quality,
+        &crate::FarmlandQuality::uniform(quality),
         ledger,
         0,
     )

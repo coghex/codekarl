@@ -11,13 +11,8 @@ fn a_noble_house_starts_with_its_pop_a_demesne_and_labourers_on_the_demesne_leve
     let rules = rules();
     let data = start_data(Some(house("dal_riatan", 40, 2)), 0, 0, 0);
     let (state, report) = start(&rules, &data, pasture(40, 600)).unwrap();
-    assert_eq!(
-        report,
-        [
-            "fort demesne: sheep without shearers: no unit left",
-            "fort: building 0 (demesne) job butcher: 2 vacancies"
-        ]
-    );
+    // No butcher takes a unit with nothing to butcher, so the sheep have their shearers (CK-704).
+    assert_eq!(report, Vec::<String>::new());
     let place = &state.places[0];
 
     let nobles = &place.pops[kind_index(place, "noble")];
@@ -72,7 +67,7 @@ fn a_noble_house_starts_with_its_pop_a_demesne_and_labourers_on_the_demesne_leve
         }
     );
     assert_eq!(
-        demesne.employment[kind_index(place, "labourer")].workers + 2,
+        demesne.employment[kind_index(place, "labourer")].workers,
         workers
     );
     assert_eq!(
@@ -148,8 +143,8 @@ fn the_demesne_takes_land_before_the_monastery_and_the_farm() {
             "fort demesne: cut units 10 -> 6 (no method has enough land or sea)",
             "fort monastery: brewing companion not placed: no unit left",
             "fort farm: cut units 20 -> 0 (no method has enough land or sea)",
+            // Peasants without work take the monastery's five field hands' places (CK-707).
             "fort: building 0 (monastery) job prior: 1 vacancies",
-            "fort: building 0 (monastery) job field_hands: 5 vacancies",
         ]
     );
     assert_eq!(
@@ -195,7 +190,7 @@ fn each_estate_forecast_seeds_the_food_history_of_its_own_buildings_owner() {
             Some("ulaid"),
             // The payday of 1 September settles August.
             (1, 8),
-            mean_fertility(&land).unwrap(),
+            &FarmlandQuality::uniform(mean_fertility(&land).unwrap()),
         )
         .unwrap()
         .iter()
@@ -273,27 +268,23 @@ fn a_demesne_cut_to_the_land_adds_fewer_labourers_and_reports_the_cut() {
     let (state, report) = start(&rules, &data, pasture(9, 500)).unwrap();
     assert_eq!(
         report,
-        [
-            "fort demesne: cut units 15 -> 6 (no method has enough land or sea)",
-            "fort: building 0 (demesne) job field_hands: 1 vacancies",
-            "fort: building 0 (demesne) job herder: 1 vacancies"
-        ]
+        ["fort demesne: cut units 15 -> 6 (no method has enough land or sea)"]
     );
     let place = &state.places[0];
     let demesne = &place.buildings[building_index(place, "demesne")];
     assert_eq!(demesne.units, 6);
-    let workers = ordinary_positions(&rules, demesne);
+    let places = ordinary_positions(&rules, demesne);
     let labourers = &place.pops[kind_index(place, "labourer")];
     assert_eq!(
-        labourers.workers + labourers.dependents,
-        labourer_household_heads(&rules, workers).unwrap(),
-        "the household follows the levels that fit"
+        (places, labourers.workers),
+        (6, 9),
+        "four field hands and one herder must be men, and a household of nine is the smallest with five"
     );
     assert_eq!(
         place.buildings[building_index(place, "demesne")].employment[kind_index(place, "labourer")]
-            .workers
-            + 2,
-        workers
+            .workers,
+        places,
+        "the household fills the levels that fit"
     );
     assert_eq!(
         place.pops[kind_index(place, "noble")].workers
@@ -517,14 +508,13 @@ fn the_start_household_joins_the_places_existing_labourer_pop_as_one_cohort() {
     let rules = rules();
     // 20 labourers already live here: 12 workers and 8 dependents. They are not the demesne's.
     let data = start_data(Some(house("ulaid", 40, 2)), 20, 1, 0);
-    let (state, report) = start(&rules, &data, pasture(40, 600)).unwrap();
+    let (state, report) = built(&rules, &data, pasture(40, 600)).unwrap();
     assert_eq!(
         report,
         [
-            "fort demesne: sheep without shearers: no unit left",
             "fort monastery: brewing companion not placed: no unit left",
             "fort: building 0 (monastery) job prior: 1 vacancies",
-            "fort: building 0 (monastery) job field_hands: 4 vacancies"
+            "fort: building 0 (monastery) job field_hands: 2 vacancies"
         ]
     );
     let place = &state.places[0];
@@ -557,8 +547,8 @@ fn the_start_household_joins_the_places_existing_labourer_pop_as_one_cohort() {
         "exactly the demesne's positions"
     );
     assert_eq!(
-        monastery.employment[index].workers, 1,
-        "the monastery' eligible labourer positions"
+        monastery.employment[index].workers, 3,
+        "the men the demesne leaves for the monastery's field"
     );
 }
 

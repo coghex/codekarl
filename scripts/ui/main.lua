@@ -852,7 +852,7 @@ if game ~= nil then
         end
         if place_view ~= nil and #place_view.pops > 0 then
           row.sort.people = place_view.workers + place_view.dependents
-          row.sort.food = type(place_view.sustainability_pm) == "number" and place_view.sustainability_pm or 0
+          row.sort.food = type(place_view.sustainability_pm) == "number" and place_view.sustainability_pm or nil
         end
         local place_id = place.id
         row.tooltip = function(_, _, cell)

@@ -178,7 +178,14 @@ fn terrain_score_beats_palette_order_and_ties_keep_palette_order() {
         ..Default::default()
     };
     assert_eq!(
-        choose_terrain(&rules, method, &land, 2000).as_deref(),
+        choose_terrain(
+            &rules,
+            method,
+            &land,
+            2000,
+            &FarmlandQuality::of(&land).unwrap()
+        )
+        .as_deref(),
         Some("forest")
     );
 
@@ -193,7 +200,14 @@ fn terrain_score_beats_palette_order_and_ties_keep_palette_order() {
         .unwrap()
         .insert("crops".to_owned(), 100);
     assert_eq!(
-        choose_terrain(&rules, method, &land, 2000).as_deref(),
+        choose_terrain(
+            &rules,
+            method,
+            &land,
+            2000,
+            &FarmlandQuality::of(&land).unwrap()
+        )
+        .as_deref(),
         Some("pasture")
     );
 }
@@ -218,7 +232,7 @@ fn field_room_refuses_1999_and_consumes_exactly_2000_fertility() {
         &mut just_short,
         &mut remaining_sea,
         &mut StartDemand::new(&rules, &[]).unwrap(),
-        550,
+        &FarmlandQuality::uniform(550),
     )
     .unwrap();
     assert_eq!(refused.method_levels, [0]);
@@ -239,7 +253,7 @@ fn field_room_refuses_1999_and_consumes_exactly_2000_fertility() {
         &mut exact_room,
         &mut remaining_sea,
         &mut StartDemand::new(&rules, &[]).unwrap(),
-        550,
+        &FarmlandQuality::uniform(550),
     )
     .unwrap();
     assert_eq!(accepted.method_levels, [1]);
@@ -406,7 +420,7 @@ fn close_startup_methods_share_the_levels_by_need() {
         &mut land,
         &mut 0,
         &mut demand,
-        550,
+        &FarmlandQuality::uniform(550),
     )
     .unwrap();
     // Both methods serve food with the same hands, and a level of oats gives the more of it (CK-660): it has all six levels.

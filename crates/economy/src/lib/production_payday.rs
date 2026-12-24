@@ -53,7 +53,7 @@ pub(super) fn monthly_production(
     rules: &Rules,
     state: &mut EconomyState,
     date: Date,
-    quality_by_place: &BTreeMap<String, u16>,
+    quality_by_place: &BTreeMap<String, crate::FarmlandQuality>,
     switch_inputs: Option<SwitchInputs<'_>>,
     seed: u64,
 ) -> Result<ProductionLedger, DataError> {
@@ -571,10 +571,8 @@ pub(super) fn monthly_production(
         }
         let locks = contracts::PlaceEstateLocks::snapshot(place, &next.contracts)
             .ok_or_else(|| missing_data("production.estate".into(), "invalid estate locks"))?;
-        let quality_pm = quality_by_place
-            .get(&place.id)
-            .copied()
-            .unwrap_or(rules.fertility_reference_pm);
+        let scale = crate::FarmlandQuality::uniform(rules.fertility_reference_pm);
+        let quality_pm = quality_by_place.get(&place.id).unwrap_or(&scale);
         for building_index in 0..place.buildings.len() {
             liquidate_insolvent_with_locks(
                 rules,

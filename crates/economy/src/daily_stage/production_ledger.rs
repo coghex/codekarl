@@ -24,7 +24,7 @@ pub fn structural_month(
     book: &mut crate::contracts::ContractBook,
     date: ck_sim::Date,
     prices: &[u64],
-    quality: u16,
+    quality: &crate::FarmlandQuality,
     seed: u64,
 ) -> Result<StructuralMonth, DataError> {
     let fail = || crate::missing_data("building.month".into(), "invalid structural transition");

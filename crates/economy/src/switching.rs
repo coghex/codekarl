@@ -11,8 +11,8 @@ use super::{
 };
 use super::{
     add_counter_units, building_job_pools, choose_terrain, derive_level_sums, give, herd_supplies,
-    manager_factor, mean_fertility, method_suitability_pm, missing_data, pool_staffing,
-    seasonal_accounts, settle_overflow,
+    manager_factor, method_suitability_pm, missing_data, pool_staffing, seasonal_accounts,
+    settle_overflow,
 };
 use std::collections::BTreeMap;
 

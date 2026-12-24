@@ -289,7 +289,7 @@ pub(crate) fn yearly_recipe_value(
 
 pub(crate) struct BusinessUpkeep<'a> {
     pub reserved: &'a [u64],
-    pub quality: u16,
+    pub quality: &'a crate::FarmlandQuality,
     pub waters: &'a crate::PlaceWaters,
 }
 

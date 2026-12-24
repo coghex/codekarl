@@ -42,7 +42,7 @@ fn ck519_material_byproduct_uses_the_material_season() {
         good,
         35,
         false,
-        rules.fertility_reference_pm,
+        &crate::FarmlandQuality::uniform(rules.fertility_reference_pm),
         ck_sim::Date {
             year: 768,
             month: 3,

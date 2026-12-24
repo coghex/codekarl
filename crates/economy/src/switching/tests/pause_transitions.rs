@@ -19,7 +19,7 @@ fn paused_source_contributes_only_the_live_herd_to_its_own_output() {
         def,
         &building.level_records[0],
         1,
-        1000,
+        &crate::FarmlandQuality::uniform(1000),
     )
     .unwrap();
     let herd = herd_output(&rules, &place, building, def, &building.herds, None).unwrap();
@@ -38,7 +38,14 @@ fn fully_paused_level_prices_its_occupied_ground_without_spare_land() {
     building.herds.fill(0);
     building.level_records[0].paused = true;
     building.employment.fill(crate::Employment::default());
-    commit_wage_offers(&rules, &mut place, Some(&LandCounts::default()), 1, 1000).unwrap();
+    commit_wage_offers(
+        &rules,
+        &mut place,
+        Some(&LandCounts::default()),
+        1,
+        &crate::FarmlandQuality::uniform(1000),
+    )
+    .unwrap();
     assert!(place.buildings[0].wage_offers["peasant_labour"] > 0);
 }
 
@@ -90,12 +97,18 @@ fn material_level_closes_outside_its_season_even_at_zero_profit() {
         &place.buildings[0].level_records[0],
         &owners,
         10,
-        1000,
+        &crate::FarmlandQuality::uniform(1000),
         &place.waters,
     )
     .unwrap();
     assert_eq!(profit.magnitude.numerator, Big::default());
-    monthly_pause(&rules, &mut place, 10, 1000).unwrap();
+    monthly_pause(
+        &rules,
+        &mut place,
+        10,
+        &crate::FarmlandQuality::uniform(1000),
+    )
+    .unwrap();
     assert!(place.buildings[0].level_records[0].paused);
     assert_eq!(place.buildings[0].employment[0].workers, 0);
     assert_eq!(place.buildings[0].paused_owners.get(&0), Some(&1000));
@@ -103,7 +116,13 @@ fn material_level_closes_outside_its_season_even_at_zero_profit() {
     assert_eq!(usage.materials["clay"], 2000);
     let oats = crate::tests::good_at(&rules, "oats");
     place.prices_milli[oats] = 1000;
-    monthly_pause(&rules, &mut place, 5, 1000).unwrap();
+    monthly_pause(
+        &rules,
+        &mut place,
+        5,
+        &crate::FarmlandQuality::uniform(1000),
+    )
+    .unwrap();
     assert!(!place.buildings[0].level_records[0].paused);
     assert_eq!(place.buildings[0].paused_owners.get(&0), Some(&1000));
     assert_eq!(Usage::new(&rules, &place).unwrap().materials["clay"], 2000);
@@ -148,7 +167,13 @@ fn zero_monthly_profit_keeps_the_previous_pause_state() {
     building.employment[0].jobs.insert(job, 1);
     building.employment[0].workers = 1;
     place.pops[0].employment[0] = building.employment[0].clone();
-    monthly_pause(&rules, &mut place, 1, 1000).unwrap();
+    monthly_pause(
+        &rules,
+        &mut place,
+        1,
+        &crate::FarmlandQuality::uniform(1000),
+    )
+    .unwrap();
     assert!(!place.buildings[0].level_records[0].paused);
     place.buildings[0].level_records[0].paused = true;
     place.buildings[0]
@@ -156,7 +181,13 @@ fn zero_monthly_profit_keeps_the_previous_pause_state() {
         .fill(crate::Employment::default());
     place.pops[0].employment[0] = crate::Employment::default();
     place.buildings[0].paused_owners = BTreeMap::from([(1, 1000)]);
-    monthly_pause(&rules, &mut place, 1, 1000).unwrap();
+    monthly_pause(
+        &rules,
+        &mut place,
+        1,
+        &crate::FarmlandQuality::uniform(1000),
+    )
+    .unwrap();
     assert!(place.buildings[0].level_records[0].paused);
 }
 
@@ -176,10 +207,31 @@ fn one_sea_cell_allows_several_sea_levels_but_no_pond_level() {
     };
     let usage = Usage::new(&rules, &place).unwrap();
     assert_eq!(
-        capacity_grounds(&rules, farm, &land, &usage, &[], sea, 2),
+        capacity_grounds(
+            &rules,
+            farm,
+            &land,
+            &crate::FarmlandQuality::of(&land).unwrap(),
+            &usage,
+            &[],
+            sea,
+            2
+        ),
         vec![None, None]
     );
-    assert!(capacity_grounds(&rules, farm, &land, &usage, &[], pond, 1).is_empty());
+    assert!(
+        capacity_grounds(
+            &rules,
+            farm,
+            &land,
+            &crate::FarmlandQuality::of(&land).unwrap(),
+            &usage,
+            &[],
+            pond,
+            1
+        )
+        .is_empty()
+    );
 }
 
 #[test]
@@ -190,12 +242,32 @@ fn fishing_offer_uses_unconditional_local_catch_expectations() {
     let prices = vec![1; rules.goods.len()];
     let mut waters = place.waters.clone();
     waters.rough_pm[6] = 100;
-    let forecast =
-        monthly_level_value(&rules, farm, &prices, sea, None, 7, 1000, &waters, None).unwrap();
+    let forecast = monthly_level_value(
+        &rules,
+        farm,
+        &prices,
+        sea,
+        None,
+        7,
+        &crate::FarmlandQuality::uniform(1000),
+        &waters,
+        None,
+    )
+    .unwrap();
     assert_eq!(forecast, Fraction::ratio(180_777, 25));
     waters.abundance_pm = 1500;
-    let abundant =
-        monthly_level_value(&rules, farm, &prices, sea, None, 7, 1000, &waters, None).unwrap();
+    let abundant = monthly_level_value(
+        &rules,
+        farm,
+        &prices,
+        sea,
+        None,
+        7,
+        &crate::FarmlandQuality::uniform(1000),
+        &waters,
+        None,
+    )
+    .unwrap();
     assert_eq!(abundant, Fraction::ratio(392_499, 50));
 }
 
@@ -241,7 +313,7 @@ fn a_paused_sea_level_cannot_reopen_after_losing_access() {
             day: 1,
             hour: 12,
         },
-        1000,
+        &crate::FarmlandQuality::uniform(1000),
         0,
         None,
         Some(&no_sea),
@@ -261,7 +333,7 @@ fn a_paused_sea_level_cannot_reopen_after_losing_access() {
             day: 1,
             hour: 12,
         },
-        1000,
+        &crate::FarmlandQuality::uniform(1000),
         0,
         None,
         Some(&sea_land),
@@ -310,7 +382,13 @@ fn pause_and_reopening_keep_fixed_tick_carry_of_the_working_level() {
     building.employment[0].jobs.insert(job, 2);
     building.employment[0].workers = 2;
     place.pops[0].employment[0] = building.employment[0].clone();
-    monthly_pause(&rules, &mut place, 1, 1000).unwrap();
+    monthly_pause(
+        &rules,
+        &mut place,
+        1,
+        &crate::FarmlandQuality::uniform(1000),
+    )
+    .unwrap();
     assert!(place.buildings[0].level_records[0].paused);
     assert!(!place.buildings[0].level_records[1].paused);
     assert_eq!(place.buildings[0].production_carries[1][oats], 10_000);
@@ -318,7 +396,13 @@ fn pause_and_reopening_keep_fixed_tick_carry_of_the_working_level() {
         .wage_offers
         .values_mut()
         .for_each(|offer| *offer = 0);
-    monthly_pause(&rules, &mut place, 1, 1000).unwrap();
+    monthly_pause(
+        &rules,
+        &mut place,
+        1,
+        &crate::FarmlandQuality::uniform(1000),
+    )
+    .unwrap();
     assert!(!place.buildings[0].level_records[0].paused);
     assert_eq!(place.buildings[0].production_carries[1][oats], 10_000);
 }
@@ -352,7 +436,13 @@ fn monthly_pause_and_reopening_keep_farm_owner_until_new_hire() {
         .next()
         .unwrap() = Big::new(42);
     place.pops[0].employment[0] = place.buildings[0].employment[0].clone();
-    monthly_pause(&rules, &mut place, 1, 1000).unwrap();
+    monthly_pause(
+        &rules,
+        &mut place,
+        1,
+        &crate::FarmlandQuality::uniform(1000),
+    )
+    .unwrap();
     assert!(place.buildings[0].level_records[0].paused);
     assert_eq!(
         place.buildings[0].paused_owners,
@@ -369,7 +459,13 @@ fn monthly_pause_and_reopening_keep_farm_owner_until_new_hire() {
         .wage_offers
         .values_mut()
         .for_each(|offer| *offer = 0);
-    monthly_pause(&rules, &mut place, 1, 1000).unwrap();
+    monthly_pause(
+        &rules,
+        &mut place,
+        1,
+        &crate::FarmlandQuality::uniform(1000),
+    )
+    .unwrap();
     assert!(!place.buildings[0].level_records[0].paused);
     assert_eq!(place.buildings[0].level_records[0].paydays, 13);
     assert_eq!(
@@ -416,7 +512,16 @@ fn growing_field_restores_saved_maturity_only_for_a_pause_shorter_than_a_year() 
             day: 1,
             hour: 12,
         };
-        monthly_pause_seeded(&rules, &mut place, pause_date, 1000, 0, None, None).unwrap();
+        monthly_pause_seeded(
+            &rules,
+            &mut place,
+            pause_date,
+            &crate::FarmlandQuality::uniform(1000),
+            0,
+            None,
+            None,
+        )
+        .unwrap();
         let record = &place.buildings[0].level_records[0];
         assert!(record.paused);
         assert_eq!(record.paydays_at_pause, Some(saved));
@@ -451,7 +556,16 @@ fn growing_field_restores_saved_maturity_only_for_a_pause_shorter_than_a_year() 
             day: 1,
             hour: 12,
         };
-        monthly_pause_seeded(&rules, &mut place, date, 1000, 0, None, None).unwrap();
+        monthly_pause_seeded(
+            &rules,
+            &mut place,
+            date,
+            &crate::FarmlandQuality::uniform(1000),
+            0,
+            None,
+            None,
+        )
+        .unwrap();
         let record = &place.buildings[0].level_records[0];
         assert!(!record.paused);
         assert_eq!(record.paydays, expected);
@@ -500,7 +614,16 @@ fn marginal_crop_reopens_before_harvest_at_its_previous_maturity() {
         day: 1,
         hour: 12,
     };
-    monthly_pause_seeded(&rules, &mut place, may, 1000, 0, None, None).unwrap();
+    monthly_pause_seeded(
+        &rules,
+        &mut place,
+        may,
+        &crate::FarmlandQuality::uniform(1000),
+        0,
+        None,
+        None,
+    )
+    .unwrap();
     assert!(place.buildings[0].level_records[0].paused);
     assert_eq!(
         place.buildings[0].level_records[0].unpaid_work["oats"],
@@ -513,7 +636,16 @@ fn marginal_crop_reopens_before_harvest_at_its_previous_maturity() {
         day: 1,
         hour: 12,
     };
-    monthly_pause_seeded(&rules, &mut place, august, 1000, 0, None, None).unwrap();
+    monthly_pause_seeded(
+        &rules,
+        &mut place,
+        august,
+        &crate::FarmlandQuality::uniform(1000),
+        0,
+        None,
+        None,
+    )
+    .unwrap();
     assert!(!place.buildings[0].level_records[0].paused);
     assert_eq!(place.buildings[0].level_records[0].paydays, 13);
     place.buildings[0].employment[0].jobs.insert(job, 1);

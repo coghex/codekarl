@@ -307,7 +307,7 @@ fn switch_sea_levels_to_cattle(
         YEAR,
         3,
         &prices,
-        1000,
+        &crate::FarmlandQuality::uniform(1000),
         &mut first,
         0,
     )
@@ -332,7 +332,7 @@ fn switch_sea_levels_to_cattle(
         YEAR + 1,
         3,
         &prices,
-        1000,
+        &crate::FarmlandQuality::uniform(1000),
         &mut second,
         0,
     )

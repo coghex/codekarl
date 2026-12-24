@@ -46,7 +46,7 @@ fn place(
         land,
         &mut 0,
         demand,
-        1000,
+        &FarmlandQuality::uniform(1000),
         budget,
         (768, 10),
     )

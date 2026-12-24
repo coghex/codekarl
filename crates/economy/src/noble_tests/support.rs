@@ -103,7 +103,7 @@ impl Tenant {
     }
 }
 
-fn building_state(rules: &Rules, kind: &str, levels: u32, pops: usize) -> BuildingState {
+pub(super) fn building_state(rules: &Rules, kind: &str, levels: u32, pops: usize) -> BuildingState {
     let goods = rules.goods.len();
     let methods = building(rules, kind).methods.len();
     let mut method_levels = vec![0; methods];

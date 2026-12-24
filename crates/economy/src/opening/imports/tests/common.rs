@@ -143,6 +143,7 @@ pub(super) fn handoff(
     StageAHandoff {
         rule_version: OPENING_STOCKS_RULE_VERSION,
         places,
+        staffing: Vec::new(),
     }
 }
 

@@ -70,7 +70,7 @@ pub(super) fn look_in_year_with_context(
         owned = PlaceLookContext::new(rules, place, land, jobs, month, year, prices)?;
         &owned
     };
-    let quality = context.quality;
+    let quality = &context.quality;
     let base = &context.base;
     let usage = &context.usage;
     let old_herd_made = herd_output(rules, place, building, def, &building.herds, None)?;
@@ -111,6 +111,7 @@ pub(super) fn look_in_year_with_context(
                 rules,
                 place,
                 land,
+                quality,
                 usage,
                 building_index,
                 level,

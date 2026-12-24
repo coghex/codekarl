@@ -123,7 +123,7 @@ fn opening_drink_companions_debit_inputs_and_rebuild_after_shearing_trade() {
         def,
         &land,
         0,
-        550,
+        &FarmlandQuality::uniform(550),
         &counts,
         Some(&budget),
         6,
@@ -140,7 +140,7 @@ fn opening_drink_companions_debit_inputs_and_rebuild_after_shearing_trade() {
         def,
         &land,
         0,
-        550,
+        &FarmlandQuality::uniform(550),
         &counts,
         Some(&budget),
         5,
@@ -171,7 +171,7 @@ fn opening_drink_companions_debit_inputs_and_rebuild_after_shearing_trade() {
         def,
         &land,
         0,
-        550,
+        &FarmlandQuality::uniform(550),
         &counts,
         Some(&budget),
         2,
@@ -197,7 +197,15 @@ fn opening_drink_companions_debit_inputs_and_rebuild_after_shearing_trade() {
         record(3, mead, None),
         record(4, sheep, Some("pasture")),
     ];
-    let full = opening_output_for_records(&rules, def, &records, None, (768, 10), 550).unwrap();
+    let full = opening_output_for_records(
+        &rules,
+        def,
+        &records,
+        None,
+        (768, 10),
+        &FarmlandQuality::uniform(550),
+    )
+    .unwrap();
     assert_eq!(
         (
             full.get("barley"),
@@ -227,12 +235,18 @@ fn opening_drink_companions_debit_inputs_and_rebuild_after_shearing_trade() {
         &mut assignment,
         &mut LandCounts::default(),
         None,
-        550,
+        &FarmlandQuality::uniform(550),
     )
     .unwrap();
-    let after =
-        opening_output_for_records(&rules, def, &assignment.level_records, None, (768, 10), 550)
-            .unwrap();
+    let after = opening_output_for_records(
+        &rules,
+        def,
+        &assignment.level_records,
+        None,
+        (768, 10),
+        &FarmlandQuality::uniform(550),
+    )
+    .unwrap();
     assert_eq!(after["ale"], 240);
     assert!(!after.contains_key("honey"));
     assert!(!after.contains_key("mead"));

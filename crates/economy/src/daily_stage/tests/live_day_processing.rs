@@ -176,7 +176,7 @@ fn ck519_same_step_raw_output_can_feed_a_recipe_without_double_credit() {
             day: 1,
             hour: 0,
         },
-        quality_pm: rules.fertility_reference_pm,
+        quality_pm: &crate::FarmlandQuality::uniform(rules.fertility_reference_pm),
         prices: &prices,
         today: &today,
         crews: &daily_production::PresentCrews::new(),

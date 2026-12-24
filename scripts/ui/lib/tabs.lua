@@ -127,7 +127,7 @@ function tabs:place_in_title(window)
     for index, item in ipairs(self.items) do
       if item.labels ~= nil then self.buttons[index]:set_text(item.labels[tier]) end
       if item.labels ~= nil and item.label_tooltip then
-        self.buttons[index]:set_tooltip(item.labels[tier] == item.labels[1] and nil or item.labels[1])
+        self.buttons[index]:set_tooltip(item.labels[tier] ~= item.labels[1] and item.labels[1] or nil)
       end
     end
   end
@@ -161,7 +161,7 @@ function tabs:place_in_body(x, y, width)
     for index, item in ipairs(self.items) do
       if item.labels ~= nil then self.buttons[index]:set_text(item.labels[tier]) end
       if item.labels ~= nil and item.label_tooltip then
-        self.buttons[index]:set_tooltip(item.labels[tier] == item.labels[1] and nil or item.labels[1])
+        self.buttons[index]:set_tooltip(item.labels[tier] ~= item.labels[1] and item.labels[1] or nil)
       end
     end
   end
@@ -203,7 +203,7 @@ function tabs:set_labels(key, full, short, tiny)
   item.labels = {full, short, tiny}
   self.buttons[index]:set_text(item.labels[self.tier])
   if item.label_tooltip then
-    self.buttons[index]:set_tooltip(self.tier == 1 and nil or full)
+    self.buttons[index]:set_tooltip(item.labels[self.tier] ~= full and full or nil)
   end
   if self.body ~= nil then
     self:place_in_body(self.body.x, self.body.y, self.body.width)

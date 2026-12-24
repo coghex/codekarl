@@ -111,7 +111,7 @@ fn ck499_raw_yield_uses_exact_level_factors_before_tick_floor() {
         oats,
         310,
         false,
-        1000,
+        &crate::FarmlandQuality::uniform(1000),
         date,
         (&pools, &staffed, 1000),
         &[800],
@@ -128,7 +128,7 @@ fn ck499_raw_yield_uses_exact_level_factors_before_tick_floor() {
         oats,
         310,
         false,
-        1000,
+        &crate::FarmlandQuality::uniform(1000),
         date,
         (&pools, &staffed, 1000),
         &[crate::switching::Fraction::ratio(4, 5)],
@@ -151,7 +151,7 @@ fn ck499_raw_yield_uses_exact_level_factors_before_tick_floor() {
         oats,
         310,
         false,
-        1000,
+        &crate::FarmlandQuality::uniform(1000),
         date,
         (&pools, &staffed, 1000),
         &[crate::switching::Fraction::ratio(1, 1)],
@@ -193,6 +193,7 @@ fn ck499_weighted_raw_suitability_keeps_exact_tool_factors() {
         method,
         "oats",
         false,
+        None,
         &[1000],
     )
     .unwrap();
@@ -203,6 +204,7 @@ fn ck499_weighted_raw_suitability_keeps_exact_tool_factors() {
         method,
         "oats",
         false,
+        None,
         &[crate::switching::Fraction::ratio(2, 3)],
     )
     .unwrap();
@@ -214,6 +216,7 @@ fn ck499_weighted_raw_suitability_keeps_exact_tool_factors() {
         method,
         "oats",
         false,
+        None,
         &[666],
     )
     .unwrap();

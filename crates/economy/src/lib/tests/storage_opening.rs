@@ -154,11 +154,11 @@ fn loaded_storage_validates_its_owner_type_and_construction_method() {
     };
     place.buildings = vec![opening_storage(&rules, &place.pops, &row, "fixture", 0).unwrap()];
     let mut decoded = EconomyState::from_bytes(&state.to_bytes().unwrap()).unwrap();
-    validate_level_records(&rules, &BTreeMap::new(), &decoded).unwrap();
+    validate_level_records(&rules, &decoded).unwrap();
     decoded.places[0].buildings[0].form = BuildingForm::Masonry;
-    validate_level_records(&rules, &BTreeMap::new(), &decoded).unwrap();
+    validate_level_records(&rules, &decoded).unwrap();
     decoded.places[0].buildings[0].storage = None;
-    assert!(validate_level_records(&rules, &BTreeMap::new(), &decoded).is_err());
+    assert!(validate_level_records(&rules, &decoded).is_err());
 }
 
 #[test]

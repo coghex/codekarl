@@ -43,7 +43,7 @@ fn ireland_stage_a_before_imports() {
     let scratch = Dir::new();
     let storage = Storage::empty(&scratch.0).unwrap();
     let clock = Instant::now();
-    let _characters = new_game_characters(
+    let (_characters, named) = new_game_characters(
         &directory,
         &scenario,
         Some(&rules),
@@ -67,7 +67,18 @@ fn ireland_stage_a_before_imports() {
         .map(|building| building.herds.get(pigs).copied().unwrap_or(0))
         .sum();
     let clock = Instant::now();
-    let (handoff, ledgers) = complete_stage_a(&rules, &data, &starts, start, &mut economy).unwrap();
+    let (handoff, ledgers) = complete_stage_a(
+        &rules,
+        &data,
+        &starts,
+        start,
+        &ck_economy::OpeningPeople {
+            seed,
+            named: &named,
+        },
+        &mut economy,
+    )
+    .unwrap();
     let op1_seconds = clock.elapsed().as_secs_f64();
     handoff.validate_for_state(&rules, &economy).unwrap();
     assert_eq!(ledgers.len(), starts.len());

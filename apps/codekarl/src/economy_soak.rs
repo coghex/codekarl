@@ -110,7 +110,7 @@ pub(super) fn run(arguments: impl IntoIterator<Item = String>) -> Result<String,
         .map(|(index, land)| {
             Ok((
                 map.locations[index].id.clone(),
-                ck_economy::mean_fertility(&land).map_err(|error| error.to_string())?,
+                ck_economy::FarmlandQuality::of(&land).map_err(|error| error.to_string())?,
             ))
         })
         .collect::<Result<BTreeMap<_, _>, String>>()?;
@@ -210,7 +210,7 @@ fn simulate(
     date: Date,
     seed: u64,
     years: u16,
-    quality_by_place: &BTreeMap<String, u16>,
+    quality_by_place: &BTreeMap<String, ck_economy::FarmlandQuality>,
     shelter_by_place: &BTreeMap<String, u64>,
     nearby_by_place: &BTreeMap<String, Vec<ck_economy::NearbyPlace>>,
     trade_by_place: &BTreeMap<String, Vec<ck_economy::NearbyPlace>>,
@@ -249,7 +249,7 @@ fn simulate_with_supply(
     mut date: Date,
     seed: u64,
     years: u16,
-    quality_by_place: &BTreeMap<String, u16>,
+    quality_by_place: &BTreeMap<String, ck_economy::FarmlandQuality>,
     shelter_by_place: &BTreeMap<String, u64>,
     nearby_by_place: &BTreeMap<String, Vec<ck_economy::NearbyPlace>>,
     trade_by_place: &BTreeMap<String, Vec<ck_economy::NearbyPlace>>,
@@ -423,16 +423,17 @@ fn initialize_soak(
     finish_no_trade(rules, state, &degree_hours)
 }
 
-fn initialize_people(
+/// Give a measuring run's households their cells, conditions and disease; the run has no named people.
+pub(crate) fn initialize_people(
     rules: &Rules,
     state: &mut EconomyState,
     date: Date,
     seed: u64,
     scenario: Option<&ck_map::Scenario>,
-) -> Result<(), String> {
+) -> Result<ck_economy::NamedPeople, String> {
     let opening = ck_sim::GameTime::from_date(date).map_err(|error| error.to_string())?;
     let characters = ck_characters::CharacterStore::default();
-    crate::game::setup::initialize_character_cells(
+    let named = crate::game::setup::initialize_character_cells(
         rules,
         state,
         &characters,
@@ -458,7 +459,7 @@ fn initialize_people(
             opening,
         )?;
     }
-    Ok(())
+    Ok(named)
 }
 
 fn finalize_soak_date(
@@ -504,9 +505,14 @@ fn scenario_stage_a(
     let (mut state, _) =
         ck_economy::build_structural_state(rules, &data, &starts, start, map.start_seed, &climate)
             .map_err(|error| error.to_string())?;
-    initialize_people(rules, &mut state, first_date, seed, Some(map))?;
-    let (handoff, _) = ck_economy::complete_stage_a(rules, &data, &starts, start, &mut state)
-        .map_err(|error| error.to_string())?;
+    let named = initialize_people(rules, &mut state, first_date, seed, Some(map))?;
+    let people = ck_economy::OpeningPeople {
+        seed: map.start_seed,
+        named: &named,
+    };
+    let (handoff, _) =
+        ck_economy::complete_stage_a(rules, &data, &starts, start, &people, &mut state)
+            .map_err(|error| error.to_string())?;
     Ok((state, handoff))
 }
 
@@ -2249,7 +2255,7 @@ mod tests {
             .map(|(index, land)| {
                 (
                     map.locations[index].id.clone(),
-                    ck_economy::mean_fertility(land).unwrap(),
+                    ck_economy::FarmlandQuality::of(land).unwrap(),
                 )
             })
             .collect::<BTreeMap<_, _>>();
@@ -2428,6 +2434,7 @@ mod tests {
     #[test]
     #[ignore = "year-scale: steps ten soak years; it runs only in the methods.year group, and only when the owner asks for it"]
     fn ten_year_soak_reports_the_surviving_herds() {
+        let uniform = ck_economy::FarmlandQuality::uniform;
         let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
         let mut rules = Rules::load(assets.join("game/economy.toml")).unwrap();
         rules.herd_opening.keep_pm = 1000;
@@ -2497,7 +2504,7 @@ mod tests {
             },
             768,
             10,
-            &BTreeMap::from([("herd_fixture".to_owned(), 1000)]),
+            &BTreeMap::from([("herd_fixture".to_owned(), uniform(1000))]),
             &BTreeMap::from([("herd_fixture".to_owned(), 1_000_000)]),
             &BTreeMap::new(),
             &BTreeMap::new(),

@@ -138,7 +138,7 @@ fn nunnery_opening_assigns_methods_with_the_normal_allocator() {
         &mut land,
         &mut 0,
         &mut StartDemand::fixture(&rules, 1_825_000, 0),
-        550,
+        &FarmlandQuality::uniform(550),
     )
     .unwrap();
     assert!(allocation.used_units > 0);

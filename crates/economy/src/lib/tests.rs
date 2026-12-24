@@ -30,6 +30,8 @@ mod dairy_spoilage;
 mod economy_save;
 #[path = "tests/emergency_butchering.rs"]
 mod emergency_butchering;
+#[path = "tests/field_ground.rs"]
+pub(crate) mod field_ground;
 #[path = "tests/food_receipts.rs"]
 mod food_receipts;
 #[path = "tests/fuel_balances.rs"]

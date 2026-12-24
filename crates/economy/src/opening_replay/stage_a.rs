@@ -66,6 +66,7 @@ pub fn replay_world(
         StageAHandoff {
             rule_version: OPENING_STOCKS_RULE_VERSION,
             places,
+            staffing: Vec::new(),
         },
         ledgers,
     ))

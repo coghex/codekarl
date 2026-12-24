@@ -188,7 +188,7 @@ fn replacing_multiple_levels_rebuilds_one_final_pool_and_renumbers() {
         768,
         5,
         &place.prices_milli,
-        1000,
+        &crate::FarmlandQuality::uniform(1000),
         None,
         &place.waters,
         None,

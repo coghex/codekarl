@@ -69,6 +69,7 @@ fn a_building_that_earns_its_upkeep_keeps_its_ordinary_move() {
 
 #[test]
 fn an_opening_the_look_built_rescues_the_building_on_the_same_demand_snapshot() {
+    let unscaled = crate::FarmlandQuality::uniform(1000);
     let (mut rules, mut state, land) = winter_march(|rules| {
         let def = rules
             .buildings
@@ -103,7 +104,7 @@ fn an_opening_the_look_built_rescues_the_building_on_the_same_demand_snapshot() 
             &context.base,
             0,
             forecast.1,
-            context.quality,
+            &context.quality,
             &prices,
         )
         .unwrap();
@@ -122,7 +123,7 @@ fn an_opening_the_look_built_rescues_the_building_on_the_same_demand_snapshot() 
             def,
             &def.methods[0],
             Some("pasture"),
-            context.quality,
+            &context.quality,
             &state.places[0].waters,
             Span::Year,
         )
@@ -153,7 +154,7 @@ fn an_opening_the_look_built_rescues_the_building_on_the_same_demand_snapshot() 
         if standing.loses() {
             plan_place_switches(&rules, &mut place, &land, decision_day(), 0).unwrap();
             let alone = standing
-                .plan(&rules, &place, 0, 1000, &prices, &[])
+                .plan(&rules, &place, 0, &unscaled, &prices, &[])
                 .unwrap();
             // Without the look's candidates the building would be downsized; with them it is not.
             let kept = place.buildings[0]

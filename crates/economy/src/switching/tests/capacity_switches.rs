@@ -35,7 +35,7 @@ fn paused_source_switch_scores_zero_in_single_and_capacity_looks() {
         Some("pasture"),
         13,
         5,
-        1000,
+        &crate::FarmlandQuality::uniform(1000),
         true,
         None,
         None,
@@ -51,7 +51,7 @@ fn paused_source_switch_scores_zero_in_single_and_capacity_looks() {
             &def,
             &place.buildings[0].level_records[0],
             5,
-            1000
+            &crate::FarmlandQuality::uniform(1000)
         )
         .unwrap()[oats],
         Fraction::integer(0)
@@ -373,14 +373,7 @@ fn switch_keeps_fixed_tick_carries_both_directions_across_save() {
     let bytes = state.to_bytes().unwrap();
     let mut state = crate::EconomyState::from_bytes(&bytes).unwrap();
     let building = &mut state.places[0].buildings[0];
-    crate::check_production_carries(
-        &rules,
-        def,
-        building,
-        rules.fertility_reference_pm,
-        "fixture",
-    )
-    .unwrap();
+    crate::check_production_carries(&rules, def, building, "fixture").unwrap();
     let mut mixed = vec![0; def.methods.len()];
     mixed[0] = 1;
     mixed[1] = 1;
@@ -390,12 +383,5 @@ fn switch_keeps_fixed_tick_carries_both_directions_across_save() {
     assert_eq!(building.production_carries[0][oats], 25_000_000_000);
     let bytes = state.to_bytes().unwrap();
     let state = crate::EconomyState::from_bytes(&bytes).unwrap();
-    crate::check_production_carries(
-        &rules,
-        def,
-        &state.places[0].buildings[0],
-        rules.fertility_reference_pm,
-        "fixture",
-    )
-    .unwrap();
+    crate::check_production_carries(&rules, def, &state.places[0].buildings[0], "fixture").unwrap();
 }

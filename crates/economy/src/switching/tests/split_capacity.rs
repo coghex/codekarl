@@ -403,7 +403,7 @@ fn a_five_unit_level_splits_into_five_resource_free_levels() {
         .position(|good| good.id == "oats")
         .unwrap();
     assert!(daily.produced[oats] > 0);
-    crate::validate_level_records(&rules, &BTreeMap::new(), &state).unwrap();
+    crate::validate_level_records(&rules, &state).unwrap();
     let mut bytes = Vec::new();
     state.encode(&mut bytes).unwrap();
     let mut reader = ck_sim::Reader::new(&bytes);
@@ -777,7 +777,7 @@ fn multi_source_settlement_matches_the_look_and_releases_net_excess() {
         768,
         5,
         &place.prices_milli,
-        1000,
+        &crate::FarmlandQuality::uniform(1000),
         None,
         &place.waters,
         None,

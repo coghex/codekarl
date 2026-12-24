@@ -103,7 +103,7 @@ pub(super) fn liquidate_insolvent(
     rules: &Rules,
     place: &mut PlaceState,
     debtor: usize,
-    quality: u16,
+    quality: &crate::FarmlandQuality,
     ledger: &mut PlaceProductionLedger,
 ) -> Result<(), DataError> {
     liquidate_insolvent_with_locks(
@@ -130,7 +130,7 @@ pub(super) fn liquidate_insolvent_with_locks(
     rules: &Rules,
     place: &mut PlaceState,
     debtor: usize,
-    quality: u16,
+    quality: &crate::FarmlandQuality,
     ledger: &mut PlaceProductionLedger,
     date: Date,
     locks: &contracts::PlaceEstateLocks,

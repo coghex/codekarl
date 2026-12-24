@@ -132,7 +132,7 @@ pub(super) fn place_camp(
     land: &mut LandCounts,
     remaining_sea: &mut u32,
     demand: &mut StartDemand,
-    quality_pm: u16,
+    quality_pm: &crate::FarmlandQuality,
     mut budget: Option<&mut land_claims::LandBudget>,
     calendar: (u16, u8),
 ) -> Result<BuildingAssignment, DataError> {

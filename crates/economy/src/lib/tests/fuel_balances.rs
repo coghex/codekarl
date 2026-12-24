@@ -220,7 +220,7 @@ fn fuel_output_and_estimates_ignore_field_quality() {
                 good,
                 method.annual_output[good],
                 Some(terrain),
-                0
+                &FarmlandQuality::uniform(0)
             )
             .unwrap(),
             starting_method_output(
@@ -230,7 +230,7 @@ fn fuel_output_and_estimates_ignore_field_quality() {
                 good,
                 method.annual_output[good],
                 Some(terrain),
-                1000
+                &FarmlandQuality::uniform(1000)
             )
             .unwrap()
         );
@@ -248,7 +248,7 @@ fn fuel_output_and_estimates_ignore_field_quality() {
                 &mut land,
                 &mut 0,
                 &mut StartDemand::fixture(&rules, 0, 100_000_000),
-                quality,
+                &FarmlandQuality::uniform(quality),
             )
             .unwrap();
             assert_eq!(assignment.method_levels[method_index], 1);
@@ -276,7 +276,7 @@ fn fuel_output_and_estimates_ignore_field_quality() {
                         day: 15,
                         hour: 12,
                     },
-                    &BTreeMap::from([("fixture".to_owned(), quality)]),
+                    &BTreeMap::from([("fixture".to_owned(), FarmlandQuality::uniform(quality))]),
                 )
                 .unwrap();
                 let index = good_at(&rules, good);

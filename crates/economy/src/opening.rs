@@ -290,7 +290,7 @@ fn play_opening_market(
                     &trip,
                     hour,
                     month,
-                    1000,
+                    &crate::FarmlandQuality::uniform(1000),
                     &locks,
                     &mut BTreeMap::new(),
                 )?;

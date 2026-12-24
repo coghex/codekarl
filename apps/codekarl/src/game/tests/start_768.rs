@@ -1602,8 +1602,7 @@ fn shipped_start_keeps_a_mature_record_for_every_level_and_they_add_up() {
         assert_eq!(counts, building.method_levels, "{}", building.kind);
     }
     assert!(records > 0);
-    ck_economy::validate_level_records(&rules, &std::collections::BTreeMap::new(), &economy)
-        .unwrap();
+    ck_economy::validate_level_records(&rules, &economy).unwrap();
 }
 
 #[test]
@@ -2630,7 +2629,7 @@ fn the_safety_net_report_reconciles_each_pop_with_its_head_moves_and_the_rest_of
     );
     let before_stage_reconciliation = economy.clone();
     let mut stage_raises = std::collections::BTreeMap::new();
-    crate::game::setup::initialize_character_cells(
+    let people = crate::game::setup::initialize_character_cells(
         &rules,
         &mut economy,
         &characters,
@@ -2666,6 +2665,19 @@ fn the_safety_net_report_reconciles_each_pop_with_its_head_moves_and_the_rest_of
         &std::collections::BTreeMap::new(),
     )
     .unwrap();
+    ck_economy::complete_stage_a(
+        &rules,
+        &scenario_data,
+        &starts,
+        start.date().unwrap(),
+        &ck_economy::OpeningPeople {
+            seed: scenario.start_seed,
+            named: &people,
+        },
+        &mut economy,
+    )
+    .unwrap();
+    // As in the game, disease is sown on the people as the opening has settled them (CK-707).
     crate::game::setup::seed_disease_opening(
         &rules,
         &scenario,
@@ -2673,14 +2685,6 @@ fn the_safety_net_report_reconciles_each_pop_with_its_head_moves_and_the_rest_of
         &characters,
         scenario.start_seed,
         start,
-    )
-    .unwrap();
-    ck_economy::complete_stage_a(
-        &rules,
-        &scenario_data,
-        &starts,
-        start.date().unwrap(),
-        &mut economy,
     )
     .unwrap();
     let weather = crate::game::setup::WeatherData::load(&assets(), &scenario).unwrap();
@@ -3847,13 +3851,15 @@ fn ck467_accepted_seed_768_reference() {
         // economy after the first noon only.
         // CK-680, CK-687, CK-681, CK-684, CK-686 and CK-700 change what is dug, what a workshop holds of materials, what fuel stays with its
         // maker and who is paid, in the year before the start and after it. The archive and the logs are unchanged.
+        // CK-706, CK-704, CK-701, CK-709 and CK-707 change what a field yields, the labourers of the seats, which levels a hungry place gets,
+        // where pay without room goes and who works for the monasteries, all before the start. The archive and the logs are unchanged.
         let expected = if day == 0 {
             (
                 3_681_331,
                 0xc7ba_fc9b_5cf2_da1d,
                 2_109_934,
                 0x0545_8b69_31e6_73b1,
-                0x0cbc_20ef_d8c4_980e,
+                0x9b09_8c67_4b92_ed98,
             )
         } else {
             (
@@ -3861,7 +3867,7 @@ fn ck467_accepted_seed_768_reference() {
                 0xc7ba_fc9b_5cf2_da1d,
                 2_110_198,
                 0xf4e6_df8b_30c0_abfa,
-                0x0a59_bc0d_d878_467b,
+                0x93a8_ab43_4fa3_fbb7,
             )
         };
         actuals.push((

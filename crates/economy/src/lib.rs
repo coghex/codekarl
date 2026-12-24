@@ -246,6 +246,8 @@ mod named_population;
 mod opening_buildings;
 #[path = "lib/opening_employment.rs"]
 mod opening_employment;
+#[path = "lib/opening_house_places.rs"]
+mod opening_house_places;
 #[path = "lib/opening_level_selection.rs"]
 mod opening_level_selection;
 #[path = "lib/opening_operations.rs"]
@@ -473,10 +475,10 @@ pub use land_limits::building_footprint;
 pub use land_limits::can_build;
 use land_limits::choose_terrain;
 pub use land_limits::max_buildable_m2;
-pub use land_limits::mean_fertility;
 pub use land_limits::natural_shelter;
 pub use land_limits::validate_water_access;
 pub use land_limits::water_access;
+pub use land_limits::{FarmlandQuality, mean_fertility};
 
 pub use level_validation::derive_level_sums;
 pub use level_validation::validate_level_records;
@@ -578,9 +580,12 @@ use opening_level_selection::level_candidates;
 use opening_level_selection::{BuildingAssignment, Ground, KeptLevels, Opening, Placing};
 use opening_level_selection::{keeps_sheep, kept_levels};
 
+use opening_population::EstateHousehold;
 use opening_population::culture_populations;
+#[cfg(test)]
 use opening_population::labourer_household_heads;
 use opening_population::make_pop;
+#[cfg(test)]
 use opening_population::merge_into_cohort;
 
 use opening_shearing::opening_output_for_records;
@@ -713,6 +718,7 @@ use scenario_rules::unique_ids;
 
 #[cfg(test)]
 use seasonal_accounts::accrue_unpaid_work;
+pub use seasonal_accounts::farmed_suitability;
 use seasonal_accounts::method_suitability_pm;
 use seasonal_accounts::production_season;
 use seasonal_accounts::seasonal_accounts;
@@ -728,10 +734,11 @@ use staffed_production::pool_staffing;
 pub use staffed_production::staffed_job_days;
 pub use staffed_production::working_method_levels;
 
+use opening_house_places::place_staffing_report;
+pub use opening_house_places::{NamedPeople, OpeningPeople, opening_staffing_report};
 pub use opening_operations::{complete_stage_a, finalize_opening_cold};
 pub use start_requests::StartFuelClimate;
 pub use start_requests::StartLocation;
-#[cfg(test)]
 use start_requests::first_payday_for_start;
 use start_requests::opening_fleece_for_payday;
 pub use start_requests::starting_state;

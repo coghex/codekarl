@@ -226,14 +226,7 @@ impl Payment<'_> {
             )?;
             let before = food.is_some().then(|| Holdings::of(place, pop, self.good));
             lot.receive_pop(self.rules, &mut place.pops[pop])?;
-            let dropped = lot.route(
-                self.rules,
-                place,
-                self.owners,
-                self.payer,
-                pop,
-                self.receipts,
-            )?;
+            let dropped = lot.route(self.rules, place, self.owners, pop, self.receipts)?;
             add(&mut ledger.overflow_loss[self.good], dropped)?;
             if let (Some(food), Some(before)) = (&mut food, before) {
                 let after = Holdings::of(place, pop, self.good);

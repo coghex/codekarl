@@ -131,7 +131,7 @@ pub fn remove_expired_ruins(
     book: &mut crate::contracts::ContractBook,
     date: ck_sim::Date,
     prices: &[u64],
-    quality: u16,
+    quality: &crate::FarmlandQuality,
     seed: u64,
 ) -> Result<(), crate::DataError> {
     let fail = || crate::missing_data("building.ruin".into(), "invalid ruins removal");

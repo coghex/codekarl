@@ -218,7 +218,7 @@ fn exact_three_days_of_smithing_do_not_lose_prepaid_rounding() {
                 waters: &waters,
                 seed: 42,
                 date,
-                quality_pm: rules.fertility_reference_pm,
+                quality_pm: &crate::FarmlandQuality::uniform(rules.fertility_reference_pm),
                 prices: &prices,
                 today: &today,
                 crews: &daily_production::PresentCrews::new(),

@@ -131,7 +131,7 @@ fn fifteen_decision(
         &context.base,
         0,
         12,
-        context.quality,
+        &context.quality,
         &prices,
     )
     .unwrap();
@@ -151,7 +151,7 @@ fn fifteen_decision(
     .unwrap();
     // The move the look's own scoring chose: its target, the source records and the number of levels it makes.
     let after_values = standing
-        .after_values(&rules, &place, context.quality, &prices, &look.after)
+        .after_values(&rules, &place, &context.quality, &prices, &look.after)
         .unwrap();
     assert_eq!(after_values.len(), look.moves.len());
     let answer = look.answer.map(|index| {
@@ -165,7 +165,7 @@ fn fifteen_decision(
         )
     });
     let best = standing
-        .best_after(&rules, &place, context.quality, &prices, &look.after)
+        .best_after(&rules, &place, &context.quality, &prices, &look.after)
         .unwrap();
     let mut scheduled = state.places[0].clone();
     plan_place_switches(&rules, &mut scheduled, &land, decision_day(), 0).unwrap();

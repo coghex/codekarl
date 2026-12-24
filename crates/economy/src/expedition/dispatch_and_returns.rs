@@ -393,7 +393,7 @@ pub(crate) fn move_expeditions(
     counters: &mut TradeCounters,
     now: u64,
     month: u8,
-    quality: u16,
+    quality: &crate::FarmlandQuality,
     locks: &crate::contracts::PlaceEstateLocks,
     interval: &mut crate::SupperState,
 ) -> Result<BTreeMap<(u32, u32), u64>, DataError> {
@@ -445,7 +445,7 @@ pub(crate) fn complete_return(
     expedition: &Expedition,
     now: u64,
     month: u8,
-    quality: u16,
+    quality: &crate::FarmlandQuality,
     locks: &crate::contracts::PlaceEstateLocks,
     released: &mut BTreeMap<(u32, u32), u64>,
 ) -> Result<(Vec<u64>, Vec<u64>), DataError> {

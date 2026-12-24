@@ -126,7 +126,7 @@ impl PrimingFixture {
             def,
             source,
             month,
-            1000,
+            &crate::FarmlandQuality::uniform(1000),
             Some((&self.pools, &self.staffed, 1000)),
         )
     }
@@ -145,7 +145,7 @@ impl PrimingFixture {
             def,
             source,
             month,
-            1000,
+            &crate::FarmlandQuality::uniform(1000),
             &self.pools,
             &self.staffed,
             1000,
@@ -165,7 +165,7 @@ impl PrimingFixture {
             &self.staffed,
             1000,
             month,
-            1000,
+            &crate::FarmlandQuality::uniform(1000),
             count,
         )
         .unwrap()

@@ -502,7 +502,7 @@ fn sheep_only_farm_makes_dairy_as_an_ordinary_crop() {
             "cow_milk",
             860,
             Some("pasture"),
-            550
+            &FarmlandQuality::uniform(550)
         )
         .unwrap(),
         602
@@ -549,7 +549,7 @@ fn sheep_only_farm_makes_dairy_as_an_ordinary_crop() {
             "cow_milk",
             860,
             Some("pasture"),
-            550
+            &FarmlandQuality::uniform(550)
         )
         .unwrap(),
         602
@@ -802,7 +802,7 @@ fn a_legacy_species_product_does_not_change_crop_or_sea_estimates() {
             "cow_milk",
             860,
             Some("pasture"),
-            550
+            &FarmlandQuality::uniform(550)
         )
         .unwrap(),
         starting_method_output(
@@ -812,14 +812,23 @@ fn a_legacy_species_product_does_not_change_crop_or_sea_estimates() {
             "cow_milk",
             860,
             Some("pasture"),
-            550
+            &FarmlandQuality::uniform(550)
         )
         .unwrap()
     );
     let mut sea_method = farm.methods[0].clone();
     sea_method.resource = "sea".into();
     assert_eq!(
-        starting_method_output(&rules, farm, &sea_method, "cow_milk", 860, None, 550).unwrap(),
+        starting_method_output(
+            &rules,
+            farm,
+            &sea_method,
+            "cow_milk",
+            860,
+            None,
+            &FarmlandQuality::uniform(550)
+        )
+        .unwrap(),
         starting_method_output(
             &without_product,
             &without_product.buildings[0],
@@ -827,7 +836,7 @@ fn a_legacy_species_product_does_not_change_crop_or_sea_estimates() {
             "cow_milk",
             860,
             None,
-            550
+            &FarmlandQuality::uniform(550)
         )
         .unwrap()
     );

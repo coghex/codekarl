@@ -28,7 +28,7 @@ pub(super) struct BuildingAssignment {
 pub(super) struct Site<'a> {
     pub(super) rules: &'a Rules,
     pub(super) building: &'a BuildingType,
-    pub(super) quality_pm: u16,
+    pub(super) quality_pm: &'a crate::FarmlandQuality,
     pub(super) culture: Option<&'a str>,
     pub(super) calendar: (u16, u8),
 }
@@ -71,7 +71,7 @@ pub(super) struct Placing {
 }
 
 /// A mature level of `method` as the opening records it.
-fn opening_level(
+pub(super) fn opening_level(
     number: usize,
     method: usize,
     ground: Option<String>,
@@ -104,7 +104,7 @@ fn direct_output(
     building: &BuildingType,
     method: &Method,
     terrain: Option<&str>,
-    quality_pm: u16,
+    quality_pm: &crate::FarmlandQuality,
 ) -> Result<LevelOutput, DataError> {
     let mut output = Vec::with_capacity(method.annual_output.len());
     for (good_id, base_output) in &method.annual_output {
@@ -130,6 +130,46 @@ fn direct_output(
         output.push((good_index, units));
     }
     Ok(output)
+}
+
+/// Whether `processor` beside the new herd level `herd` makes more of any good its recipes give, by the building's own
+/// projection of the levels already recorded and that herd (CK-704).
+fn processor_has_work(
+    rules: &Rules,
+    building: &BuildingType,
+    records: &[LevelRecord],
+    culture: &str,
+    calendar: (u16, u8),
+    herd: &HerdLevel,
+    processor: usize,
+) -> Result<bool, DataError> {
+    let mut levels = records.to_vec();
+    levels.push(opening_level(
+        levels.len(),
+        herd.method,
+        herd.ground.clone(),
+        BTreeMap::new(),
+    )?);
+    let without =
+        opening_recipes::project(rules, building, &levels, culture, calendar.0, calendar.1)?;
+    levels.push(opening_level(
+        levels.len(),
+        processor,
+        None,
+        BTreeMap::new(),
+    )?);
+    let with = opening_recipes::project(rules, building, &levels, culture, calendar.0, calendar.1)?;
+    let made = |good: &str| {
+        building.methods[processor]
+            .recipes
+            .iter()
+            .any(|recipe| recipe.outputs_milli.contains_key(good))
+    };
+    Ok(rules
+        .goods
+        .iter()
+        .zip(without.iter().zip(&with))
+        .any(|(good, (without, with))| with > without && made(&good.id)))
 }
 
 /// Add to `output` and `removed` what a herding level and its processors change in the building's
@@ -192,7 +232,7 @@ pub(super) fn level_candidates(
     building: &BuildingType,
     land: &LandCounts,
     remaining_sea: u32,
-    quality_pm: u16,
+    quality_pm: &crate::FarmlandQuality,
     assigned: &[u32],
     budget: Option<&land_claims::LandBudget>,
     units_left: u32,
@@ -276,6 +316,7 @@ pub(super) fn level_candidates(
                 method,
                 &available,
                 u64::from(building.land_per_level) * 1000,
+                quality_pm,
             ) else {
                 continue;
             };
@@ -289,6 +330,11 @@ pub(super) fn level_candidates(
         let mut accompanies = Vec::new();
         if let (Some(species), Some(culture)) = (&method.herding, culture) {
             let mut room = units_left - method.size_units;
+            let mut level = HerdLevel {
+                method: index,
+                ground: terrain.clone(),
+                companions: Vec::new(),
+            };
             for (id, needed) in [
                 ("butchering", rules.peoples.eats(culture, species)),
                 ("milking", rules.peoples.milks(culture, species)),
@@ -302,16 +348,17 @@ pub(super) fn level_candidates(
                     .position(|candidate| candidate.id == id)
                     && assigned[processor] == 0
                     && building.methods[processor].size_units <= room
+                    // A butcher with nothing worth butchering takes no unit; a later herd may bring one (CK-704).
+                    && (id != "butchering"
+                        || processor_has_work(
+                            rules, building, records, culture, calendar, &level, processor,
+                        )?)
                 {
                     room -= building.methods[processor].size_units;
-                    accompanies.push(processor);
+                    level.companions.push(processor);
                 }
             }
-            let level = HerdLevel {
-                method: index,
-                ground: terrain.clone(),
-                companions: accompanies.clone(),
-            };
+            accompanies.clone_from(&level.companions);
             add_herd_products(
                 rules,
                 building,
@@ -395,7 +442,7 @@ pub(super) fn assign_building_levels(
     land: &mut LandCounts,
     remaining_sea: &mut u32,
     demand: &mut StartDemand,
-    quality_pm: u16,
+    quality_pm: &crate::FarmlandQuality,
 ) -> Result<BuildingAssignment, DataError> {
     let capacity_units = wanted
         .checked_mul(5)
@@ -431,7 +478,11 @@ pub(super) struct Opening<'a> {
 }
 
 impl Opening<'_> {
-    pub(super) fn site<'a>(&'a self, rules: &'a Rules, quality_pm: u16) -> Site<'a> {
+    pub(super) fn site<'a>(
+        &'a self,
+        rules: &'a Rules,
+        quality_pm: &'a crate::FarmlandQuality,
+    ) -> Site<'a> {
         Site {
             rules,
             building: self.building,
@@ -482,7 +533,7 @@ pub(super) fn kept_levels(
     openings: &[Opening],
     ground: &Ground,
     demand: &StartDemand,
-    quality_pm: u16,
+    quality_pm: &crate::FarmlandQuality,
     herds: impl Fn(&Opening, &BuildingAssignment) -> Result<Vec<u64>, DataError>,
 ) -> Result<Vec<KeptLevels>, DataError> {
     let mut land = ground.land.clone();

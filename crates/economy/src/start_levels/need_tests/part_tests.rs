@@ -5,6 +5,8 @@ use std::collections::BTreeSet;
 use super::*;
 use crate::opening_level_selection::Opening;
 
+mod hungry_tests;
+
 /// Food that ten people need 1,000 units of in a year, and ale, which is only ever ordered. The farm has a one-unit
 /// method for one worker for each `(good, units a year)`.
 fn food_and_ale(methods: &[(&str, u64)]) -> Rules {
@@ -39,11 +41,15 @@ fn filled(rules: &Rules, units: u32, demand: &mut StartDemand) -> Vec<String> {
     let site = Site {
         rules,
         building: farm,
-        quality_pm: 1000,
+        quality_pm: &crate::FarmlandQuality::uniform(1000),
         culture: None,
         calendar: (768, 9),
     };
-    let mut land = LandCounts::default();
+    let mut land = LandCounts {
+        land_cells: BTreeMap::from([("pasture".to_owned(), 10)]),
+        fertility_pm: BTreeMap::from([("pasture".to_owned(), 10_000)]),
+        ..LandCounts::default()
+    };
     let mut budget = crate::land_claims::LandBudget::new(&land);
     let mut ground = Ground {
         land: &mut land,
@@ -154,7 +160,8 @@ fn the_share_is_by_the_units_left_after_the_herds() {
         budget: Some(&mut budget),
     };
     let [first, second] = [opening(Some(2)), opening(None)].map(|opening| {
-        let site = opening.site(&rules, 1000);
+        let quality = crate::FarmlandQuality::uniform(1000);
+        let site = opening.site(&rules, &quality);
         let placing = Placing::new(&site, 4, &mut ground, opening.reserved_horse).unwrap();
         placing.free_units(&opening)
     });
@@ -168,15 +175,15 @@ fn the_share_is_by_the_units_left_after_the_herds() {
     assert_eq!(food(&demand).part(0), 48_666);
 }
 
-/// A farm that can only catch 50 fish a level, at a place whose room for fish another catch has filled, and half of
-/// the order of 200 is its own.
+/// A farm that can only catch 50 fish a level, at a place where another catch gives everybody all they eat in the only
+/// month with fish, so that not even hungry people eat more (CK-701). Half of the order of 200 is the farm's own.
 fn full_room() -> (Rules, StartDemand) {
     let mut rules = fish_rules();
     rules.goods[1].vitamin_d_ug = 0;
     let other = rules.buildings[0].methods[1].clone();
     making(&mut rules, &[("poor", 50)]);
     let mut demand = ten_ordering(&rules, &[0, 0, 200]);
-    demand.provide_by_month(&rules, &other, &vec![(1, 744)], &Vec::new());
+    demand.provide_by_month(&rules, &other, &vec![(1, 7440)], &Vec::new());
     demand.begin_building(&rules, 5, 10);
     let level = candidate(0, &[(2, 50)]);
     assert_eq!(demand.score(&rules, &rules.buildings[0], &level), 0);

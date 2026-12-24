@@ -180,7 +180,7 @@ fn shipped_one_place_replay_balances_is_deterministic_and_changes_only_holdings(
             .any(|id| ledger.gross_produced[good(&rules, id)] > 0)
     );
     let handoff = StageAHandoff::from_ledgers(std::slice::from_ref(&ledger));
-    assert_eq!(handoff.rule_version, 7);
+    assert_eq!(handoff.rule_version, OPENING_STOCKS_RULE_VERSION);
     assert_eq!(handoff.places[0].place_id, before.id);
     assert_eq!(handoff.places[0].gross_produced, ledger.gross_produced);
     assert_eq!(handoff.places[0].export_surplus, vec![0; rules.goods.len()]);

@@ -22,7 +22,7 @@ function export.table(answer, graph, name_of)
     for _, key in ipairs(answer.series) do header[#header + 1] = field(name_of(key) .. ' count') end
   end
   local rows = {table.concat(header, ',')}
-  local places = (graph == 'made' or graph == 'used' or graph:match('^price:')) and 3 or 1
+  local places = (graph == 'made' or graph == 'used' or graph == 'food_year' or graph:match('^price:')) and 3 or 1
   local scale = graph:match('^price:') and 0.001 or 1
   for _, column in ipairs(answer.columns) do
     local row = {date(column.from), date(column.to)}

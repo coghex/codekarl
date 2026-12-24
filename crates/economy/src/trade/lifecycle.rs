@@ -184,7 +184,7 @@ type Completed = (BTreeMap<(u32, u32), u64>, Vec<u32>);
 fn complete_builds(
     rules: &Rules,
     month: u8,
-    quality: u16,
+    quality: &crate::FarmlandQuality,
     place: &mut PlaceState,
     counters: &mut TradeCounters,
     now: u64,
@@ -415,7 +415,7 @@ pub fn run_trade_hour_with_quality(
     rules: &Rules,
     state: &mut EconomyState,
     date: Date,
-    quality: &BTreeMap<String, u16>,
+    quality: &BTreeMap<String, crate::FarmlandQuality>,
 ) -> Result<(), DataError> {
     run_hour(rules, state, date, Some(quality)).map(|_| ())
 }
@@ -448,7 +448,7 @@ pub fn run_trade_hour_with_looks_and_quality(
     date: Date,
     ways: &mut dyn crate::choose::Ways,
     observer: &mut dyn crate::choose::LookObserver,
-    quality: Option<&BTreeMap<String, u16>>,
+    quality: Option<&BTreeMap<String, crate::FarmlandQuality>>,
 ) -> Result<(), DataError> {
     let built = run_hour(rules, state, date, quality)?;
     if !rules.expedition.looks {
@@ -468,7 +468,7 @@ fn run_hour(
     rules: &Rules,
     state: &mut EconomyState,
     date: Date,
-    quality: Option<&BTreeMap<String, u16>>,
+    quality: Option<&BTreeMap<String, crate::FarmlandQuality>>,
 ) -> Result<Vec<(usize, u32)>, DataError> {
     if state
         .places
@@ -504,6 +504,7 @@ fn run_hour(
         active.into_par_iter().map(clone_place).collect()
     };
 
+    let unscaled = crate::FarmlandQuality::uniform(1000);
     let mut built = Vec::new();
     for (index, place) in &mut worked {
         let original = &state.places[*index];
@@ -517,8 +518,7 @@ fn run_hour(
             now,
             quality
                 .and_then(|q| q.get(&original.id))
-                .copied()
-                .unwrap_or(1000),
+                .unwrap_or(&unscaled),
             &locks,
             &mut interval,
         )? {
@@ -550,7 +550,7 @@ fn hour_of_place(
     counters: &mut TradeCounters,
     date: Date,
     now: u64,
-    quality: u16,
+    quality: &crate::FarmlandQuality,
     locks: &crate::contracts::PlaceEstateLocks,
     interval: &mut crate::SupperState,
 ) -> Result<Vec<u32>, DataError> {

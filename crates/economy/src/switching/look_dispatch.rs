@@ -338,7 +338,7 @@ pub(crate) fn plan_place_switches(
                 &context.base,
                 building_index,
                 forecast_month,
-                context.quality,
+                &context.quality,
                 &prices,
             )?)
         } else {
@@ -371,7 +371,7 @@ pub(crate) fn plan_place_switches(
         if let Some(standing) = &standing
             && judging
         {
-            let quality = shared.as_ref().expect("just initialized").quality;
+            let quality = &shared.as_ref().expect("just initialized").quality;
             let afters = result.as_ref().map_or(&[][..], |look| &look.after[..]);
             if let Some(plan) =
                 standing.plan(rules, place, building_index, quality, &prices, afters)?

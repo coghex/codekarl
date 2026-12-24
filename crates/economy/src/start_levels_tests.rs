@@ -536,7 +536,7 @@ fn place_levels(
                 &mut land_counts,
                 &mut remaining_sea,
                 &mut demand,
-                quality,
+                &FarmlandQuality::uniform(quality),
             )
             .unwrap()
             .method_levels,

@@ -201,11 +201,9 @@ fn ck519_fixed_carry_is_valid_even_with_no_working_places() {
         record.paused = true;
     }
     building.production_carries[0][oats] = crate::daily_production::TICKS_PER_UNIT - 1;
-    crate::check_production_carries(&rules, definition, building, 1000, "fixture").unwrap();
+    crate::check_production_carries(&rules, definition, building, "fixture").unwrap();
     building.production_carries[0][oats] += 1;
-    assert!(
-        crate::check_production_carries(&rules, definition, building, 1000, "fixture").is_err()
-    );
+    assert!(crate::check_production_carries(&rules, definition, building, "fixture").is_err());
 }
 
 #[test]

@@ -35,7 +35,8 @@ fn a_pooled_purchase_is_rounded_once_and_both_parts_add_to_the_whole() {
             prices[index] = 1001;
         }
     }
-    let frame = framed(&rules, &place, &prices, &want, &owners);
+    let quality = crate::FarmlandQuality::uniform(rules.fertility_reference_pm);
+    let frame = framed(&rules, &place, &prices, &want, &quality, &owners);
     let figures = earnings(&frame, &place.buildings[farm], &[])
         .unwrap()
         .figures;
@@ -66,7 +67,8 @@ fn equal_ranked_recipes_use_data_order_for_the_home_and_the_purchase() {
     let want = ample(&rules);
     let owners = [1000, 1000];
     let prices = priced(&rules, &[("cow_milk", 1000), ("sheep_milk", 3000)]);
-    let frame = framed(&rules, &place, &prices, &want, &owners);
+    let quality = crate::FarmlandQuality::uniform(rules.fertility_reference_pm);
+    let frame = framed(&rules, &place, &prices, &want, &quality, &owners);
     let figures = earnings(&frame, &place.buildings[farm], &[])
         .unwrap()
         .figures;
@@ -81,7 +83,8 @@ fn figures_of(
     prices: &[u64],
     want: &Wanted,
 ) -> Vec<BigInt> {
-    let frame = framed(rules, place, prices, want, &[1000, 1000]);
+    let quality = crate::FarmlandQuality::uniform(rules.fertility_reference_pm);
+    let frame = framed(rules, place, prices, want, &quality, &[1000, 1000]);
     let building = &place.buildings[farm];
     earnings(&frame, building, &building.herds)
         .unwrap()
@@ -512,7 +515,7 @@ fn the_live_opening_is_valued_on_the_snapshot_of_fixed_place_wants() {
             &context.base,
             farm,
             12,
-            context.quality,
+            &context.quality,
             &prices,
         )
         .unwrap();
@@ -541,7 +544,7 @@ fn the_live_opening_is_valued_on_the_snapshot_of_fixed_place_wants() {
                 prices: &prices,
                 want: &standing.want,
                 month: 12,
-                quality: context.quality,
+                quality: &context.quality,
                 owners: &standing.owners,
             };
             let opened = look
@@ -562,7 +565,7 @@ fn the_live_opening_is_valued_on_the_snapshot_of_fixed_place_wants() {
                     BigInt::from(140) * BigInt::from(price)
                 );
                 let plan = standing
-                    .plan(&rules, &place, farm, context.quality, &prices, &look.after)
+                    .plan(&rules, &place, farm, &context.quality, &prices, &look.after)
                     .unwrap();
                 assert!(
                     plan.is_none(),

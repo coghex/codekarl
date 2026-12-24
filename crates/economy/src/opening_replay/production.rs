@@ -164,16 +164,16 @@ impl MethodFactors<'_> {
         land: &LandCounts,
         records: &[&LevelRecord],
     ) -> Result<Vec<ExactRatio>, DataError> {
-        let fertility = if self.method.resource == "usable_land" {
+        let (quality, reference) = if self.method.resource == "usable_land" {
             if self.rules.fertility_reference_pm == 0 {
                 return Err(error("zero reference fertility"));
             }
-            ratio(
-                u64::from(crate::mean_fertility(land)?),
+            (
+                Some(crate::FarmlandQuality::of(land)?),
                 u64::from(self.rules.fertility_reference_pm),
             )
         } else {
-            ExactRatio::from(1_u64)
+            (None, 1)
         };
         let mut raw = vec![ExactRatio::ZERO; self.rules.goods.len()];
         for (g, good) in self.rules.goods.iter().enumerate() {
@@ -181,6 +181,7 @@ impl MethodFactors<'_> {
                 continue;
             }
             if let Some(&base) = self.method.annual_output.get(&good.id) {
+                // Each level brings its suitability times the quality of its own ground.
                 let suit: u64 = records
                     .iter()
                     .map(|r| {
@@ -190,14 +191,15 @@ impl MethodFactors<'_> {
                             self.method,
                             &good.id,
                             r.ground.as_deref(),
-                        ))
+                        )) * quality
+                            .as_ref()
+                            .map_or(1, |quality| u64::from(quality.on(r.ground.as_deref())))
                     })
                     .sum();
                 let (numerator, denominator) =
                     crate::water::annual_mean(&self.method.id, &good.id, base, self.waters);
                 raw[g] = ExactRatio::from_unsigned(numerator, denominator)
-                    * ratio(suit, 1000)
-                    * &fertility
+                    * ExactRatio::from_unsigned(u128::from(suit), 1000 * u128::from(reference))
                     * self.daily(&good.id)?;
             }
         }

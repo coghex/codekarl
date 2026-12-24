@@ -31,7 +31,16 @@ fn ck519_forecast_makes_own_raw_input_available_to_its_recipe() {
     let oats = crate::fixtures::good(&rules, "oats");
     place.buildings[0].stock.fill(0);
     let mut source = place.buildings[0].clone();
-    prime_forecast_raw(&rules, &place, definition, &mut source, 1, 1000, None).unwrap();
+    prime_forecast_raw(
+        &rules,
+        &place,
+        definition,
+        &mut source,
+        1,
+        &crate::FarmlandQuality::uniform(1000),
+        None,
+    )
+    .unwrap();
     assert!(source.stock[oats] > 0);
     assert_eq!(place.buildings[0].stock[oats], 0);
     let projected = crate::recipe::monthly_recipe_projection(
@@ -58,7 +67,7 @@ fn ck519_forecast_makes_own_raw_input_available_to_its_recipe() {
     let reserved = vec![0; rules.goods.len()];
     let look = LookUpkeep {
         place: &place,
-        quality: 1000,
+        quality: &crate::FarmlandQuality::uniform(1000),
         reserved: &reserved,
     };
     let annual = joint_projection_with_upkeep(
@@ -169,7 +178,7 @@ fn switch_forecast_and_commit_share_the_seeded_sex_settlement() {
         768,
         5,
         &prices,
-        1000,
+        &crate::FarmlandQuality::uniform(1000),
         when,
         42,
     )
@@ -197,7 +206,7 @@ fn switch_forecast_and_commit_share_the_seeded_sex_settlement() {
         768,
         5,
         &prices,
-        1000,
+        &crate::FarmlandQuality::uniform(1000),
         Some(SettlementContext {
             trade: &mut actual.trade,
             place: &actual.id,

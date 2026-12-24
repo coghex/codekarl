@@ -608,7 +608,7 @@ impl RawBuildingDay<'_> {
                             };
                         let (quality, reference) = if method.resource == "usable_land" {
                             (
-                                u64::from(self.quality_pm),
+                                u64::from(self.quality_pm.on(record.ground.as_deref())),
                                 u64::from(self.rules.fertility_reference_pm),
                             )
                         } else {
@@ -779,13 +779,11 @@ impl RawBuildingDay<'_> {
                 if balance == 0 {
                     continue;
                 }
-                let (quality, reference) = if method.resource == "usable_land" {
-                    (
-                        u64::from(self.quality_pm),
-                        u64::from(self.rules.fertility_reference_pm),
-                    )
+                let farmed = method.resource == "usable_land";
+                let reference = if farmed {
+                    self.rules.fertility_reference_pm
                 } else {
-                    (1, 1)
+                    1
                 };
                 let denominator = u128::from(places)
                     .checked_mul(1_000_000_000)
@@ -803,6 +801,11 @@ impl RawBuildingDay<'_> {
                         good,
                         record.ground.as_deref(),
                     );
+                    let quality = if farmed {
+                        self.quality_pm.on(record.ground.as_deref())
+                    } else {
+                        1
+                    };
                     let daily = [
                         u128::from(annual),
                         u128::from(suitability),
@@ -929,7 +932,7 @@ impl RawBuildingDay<'_> {
                     * ore;
                 let (quality, reference) = if method.resource == "usable_land" {
                     (
-                        u64::from(self.quality_pm),
+                        u64::from(self.quality_pm.on(record.ground.as_deref())),
                         u64::from(self.rules.fertility_reference_pm),
                     )
                 } else {

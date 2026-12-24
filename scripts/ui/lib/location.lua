@@ -1800,7 +1800,7 @@ local function bar_rows(key, place)
   for index, item in ipairs(key == "pops" and place.pops or place.buildings) do
     local row = {item = item, index = index}
     if key == "pops" then
-      row.sort = {type = item.kind, people = item.workers + item.dependents, food = (item.food_energy or {}).sustainability_pm or 0, mood = item.satisfaction}
+      row.sort = {type = item.kind, people = item.workers + item.dependents, food = (item.food_energy or {}).sustainability_pm or nil, mood = item.satisfaction}
       row.filter = {type = item.kind}
     else
       local highest = item.has_methods and 0 or item.wage
