@@ -241,6 +241,12 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
   goods join its estate, and their animals go back to its own herds as far as there is room; any head left is slaughtered, and its meat and
   hides join the estate. Its vehicles pass on when the estate is released: to the living pop with the largest share
   in a church building of the place, otherwise to the first living peasant or labourer pop in the order of alms.
+- **A last person who marries out (CK-725).** When a pop's last person marries into another pop, its trade jobs that have not started
+  end as at a death. The person takes along at most one person's pack and the load of one vehicle that one person can crew (the largest),
+  dearest goods for their weight first by the old place's prices, and the pantry and salt whole. What the new home cannot take follows the
+  overflow route there. What is left behind follows the overflow route at the old place, and the other free vehicles pass on as a dead
+  pop's do. A started job and its vehicle stay as they are. Pantry food that leaves a place between noon and supper is counted in
+  `SupperPlace::pantry_left`.
 - **Expeditions** (CK-432, trade part C; spec `trade4-spec-r4`, section 7): a trade job (a plan's vehicles, cargo, animals and supplies)
   starts when its goods are gathered, its people are at home and willing and every leg of both ways assigns; its stockpile then
   becomes an expedition, saved in its home place's trade state. The plan is given (part D, below, chooses it).
