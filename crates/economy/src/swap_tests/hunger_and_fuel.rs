@@ -89,6 +89,8 @@ fn a_hungry_pop_that_a_first_swap_takes_past_twenty_days_still_leaves_its_comfor
     spare(&rules, &mut place, THIRD, "white_fish", 30);
     spare(&rules, &mut place, THIRD, "herbs", 20);
     want(&rules, &mut place, THIRD, "beeswax", 50);
+    // The hungry pop has no salt to give for herbs (CK-696).
+    place.pops[CLERGY].stock[good(&rules, "sea_salt")] = 0;
     capacity(&mut rules, &mut place, CLERGY, 10_000_000);
     let before_fish = place.pops[CLERGY].stock[fish];
     exchange(&rules, &mut place);

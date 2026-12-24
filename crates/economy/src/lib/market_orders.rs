@@ -4,7 +4,7 @@ use super::{
     BTreeMap, BuildingState, Canonical, CanonicalError, DataError, PlaceState, PopState, Reader,
     Rules, budget, clothing, contracts, culture_goods, fuel, live_comfort_targets_cultured,
     live_food_targets, live_food_targets_cultured, live_species, market, missing_data, status,
-    storehouse_physical_stock_checked, tier_target_units,
+    storehouse_physical_stock_checked, swap, tier_target_units,
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -144,11 +144,14 @@ pub(super) fn live_food_target_units(
         .ok_or_else(|| missing_data("market.good".into(), "unknown good"))
 }
 
+/// What a pop wishes to hold of a good: the largest of its `food` target, its comforts and, unless it is short of food, a year of
+/// table salt.
 pub(super) fn pop_target_from_food(
     rules: &Rules,
     pop: &PopState,
     good_index: usize,
     food: u128,
+    short_of_food: bool,
 ) -> Result<u128, DataError> {
     let people = pop
         .workers
@@ -156,7 +159,12 @@ pub(super) fn pop_target_from_food(
         .ok_or_else(|| missing_data("market.pop.size".into(), "population overflow"))?;
     let comfort = tier_target_units(rules, &pop.kind, people, good_index, 1)?
         .max(tier_target_units(rules, &pop.kind, people, good_index, 2)?);
-    Ok(food.max(comfort))
+    let salt = if short_of_food {
+        0
+    } else {
+        crate::food_energy::table_salt_for_a_year(&rules.goods[good_index], people)
+    };
+    Ok(food.max(comfort).max(salt))
 }
 
 pub(super) fn live_pop_target_units(
@@ -166,7 +174,14 @@ pub(super) fn live_pop_target_units(
     good_index: usize,
 ) -> Result<u128, DataError> {
     let food = live_food_target_units(rules, place, pop_index, good_index)?;
-    pop_target_from_food(rules, &place.pops[pop_index], good_index, food)
+    let short_of_food = swap::short_of_food(rules, place, place, pop_index)?;
+    pop_target_from_food(
+        rules,
+        &place.pops[pop_index],
+        good_index,
+        food,
+        short_of_food,
+    )
 }
 
 /// Cultural tastes and actual goods present at one price or exchange snapshot.
@@ -234,6 +249,7 @@ pub(super) fn daily_market_orders_with_pop_orders(
             .pops
             .get(pop_index)
             .ok_or_else(|| missing_data("market.supply".into(), "population missing"))?;
+        let short_of_food = swap::short_of_food(rules, place, supply, pop_index)?;
         let (food_targets, comfort_targets) = if let Some(snapshot) = taste {
             let culture = snapshot
                 .cultures
@@ -246,6 +262,7 @@ pub(super) fn daily_market_orders_with_pop_orders(
                     pop,
                     culture,
                     snapshot.present,
+                    short_of_food,
                 )?),
             )
         } else {
@@ -300,7 +317,13 @@ pub(super) fn daily_market_orders_with_pop_orders(
             let target = if let Some(comfort) = &comfort_targets {
                 food_targets[good_index].max(comfort[good_index])
             } else {
-                pop_target_from_food(rules, pop, good_index, food_targets[good_index])?
+                pop_target_from_food(
+                    rules,
+                    pop,
+                    good_index,
+                    food_targets[good_index],
+                    short_of_food,
+                )?
             };
             // A pop offers whatever it holds above its target, with or without a hunger value (CK-391): the
             // exchange swaps the same spare, so the price step and the exchange see the same offers.

@@ -166,7 +166,8 @@ fn a_look_builds_the_vehicle_a_trip_needs_when_the_year_pays_and_looks_again_whe
     let mut ways = Table::default().both("home", "dest", vec![fixed(6)], vec![fixed(6)]);
     let made = hours(at(10, 2));
     let report = step(&rules, &mut state, &mut ways, made);
-    assert_eq!(report.builds, 1, "{report:?}");
+    // The monks at dest want a cart too, to fetch barley.
+    assert_eq!(report.builds, 2, "{report:?}");
     let job = &state.places[0].trade.jobs[0];
     let JobKind::Build { trip, .. } = &job.kind else {
         panic!("a build");
@@ -183,12 +184,12 @@ fn a_look_builds_the_vehicle_a_trip_needs_when_the_year_pays_and_looks_again_whe
         .get_mut(&peasant())
         .unwrap()
         .rest = Some(made + 100);
-    // Four hours later the vehicle is done and its trader looks at once, deciding afresh.
+    // Four hours later both vehicles are done and their traders look at once, deciding afresh.
     let mut report = LookReport::default();
     for hour in made + 1..=made + 4 {
         report = step(&rules, &mut state, &mut ways, hour);
     }
-    assert_eq!(report.by_build, 1, "{report:?}");
+    assert_eq!(report.by_build, 2, "{report:?}");
     assert_eq!(state.places[0].trade.vehicles.len(), 1);
     assert_eq!(
         state.places[0].trade.looks[&peasant()],

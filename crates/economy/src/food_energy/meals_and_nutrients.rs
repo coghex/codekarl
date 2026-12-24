@@ -64,6 +64,22 @@ pub struct NoonMeal {
     pub cells: Vec<Option<CellEnergy>>,
 }
 
+/// The sea salt a person's meals use in a day, in thousandths of a pound: 1/40 of a pound.
+const SALT_MILLI_A_DAY: u64 = 25;
+
+/// The good a household salts its meals with, if the rules have it.
+fn is_table_salt(good: &crate::Good) -> bool {
+    good.id == "sea_salt"
+}
+
+/// The pounds of `good` that so many people use in a year to salt their meals, rounded up: 0 for any good but table salt.
+pub(crate) fn table_salt_for_a_year(good: &crate::Good, people: u64) -> u128 {
+    if !is_table_salt(good) {
+        return 0;
+    }
+    (u128::from(people) * u128::from(SALT_MILLI_A_DAY) * 365).div_ceil(1000)
+}
+
 /// Draw up to 1/40 pound per person from the household's held salt.
 /// The returned amount is in thousandths of a pound.
 pub(crate) fn use_household_salt(
@@ -72,11 +88,11 @@ pub(crate) fn use_household_salt(
     people: u64,
     ledger: &mut crate::DailyConsumptionLedger,
 ) -> Option<u64> {
-    let Some(index) = rules.goods.iter().position(|good| good.id == "sea_salt") else {
+    let Some(index) = rules.goods.iter().position(is_table_salt) else {
         return Some(0);
     };
     let stock = pop.stock.get_mut(index)?;
-    let need = people.checked_mul(25)?;
+    let need = people.checked_mul(SALT_MILLI_A_DAY)?;
     let pantry = &mut pop.consumption.salt_pantry_milli;
     let shortage = need.saturating_sub(*pantry);
     let opened = shortage.div_ceil(1000).min(*stock);

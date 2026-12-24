@@ -270,12 +270,21 @@ fn place_market_snapshot_matches_accepted_base_with_locks_and_taste() {
             (23, 72985),
             (24, 12000),
             (33, 7300),
-            (34, 10429)
+            (34, 10429),
+            // A year of table salt for a thousand people (CK-696).
+            (40, 9125)
         ]
     );
     assert_eq!(
         nonzero_u128(&tv0.target),
-        vec![(0, 4962), (1, 1490), (10, 1492), (23, 72985), (24, 12000)]
+        vec![
+            (0, 4962),
+            (1, 1490),
+            (10, 1492),
+            (23, 72985),
+            (24, 12000),
+            (40, 9125)
+        ]
     );
     assert_eq!(nonzero_u128(&tv0.spare), exp_spare);
     assert!(!tv0.hungry);
@@ -337,6 +346,8 @@ fn expected_locked_funded_orders() -> crate::budget::FundedOrders {
             row(1, 66_928, 8_031_360_000, 0, 0, Destination::Household(23)),
             row(4, 1500, 150_000_000, 0, 0, Destination::Household(24)),
             row(5, 10_500, 1_050_000_000, 0, 0, Destination::Household(24)),
+            row(4, 1140, 17_100_000, 0, 0, Destination::Household(40)),
+            row(5, 7985, 119_775_000, 0, 0, Destination::Household(40)),
             row(0, 605_900, 5_193_429, 47_901, 410_580, Destination::Fuel),
             row(1, 6_694_100, 57_378_000, 0, 0, Destination::Fuel),
             row(

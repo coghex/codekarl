@@ -406,7 +406,7 @@ fn ck518_perishable_comfort_target_uses_keep_days() {
         &culture_goods::Defaults::default(),
     );
     let targets =
-        live_comfort_targets_cultured(&rules, pop, &culture, &vec![false; rules.goods.len()])
+        live_comfort_targets_cultured(&rules, pop, &culture, &vec![false; rules.goods.len()], true)
             .unwrap();
     let luxury = tier_target_units(&rules, &pop.kind, people, good, 2).unwrap();
     assert_eq!(targets[good], short.max(luxury));
@@ -424,7 +424,7 @@ fn ck462_cultural_comfort_targets_keep_opening_parity() {
         &culture_goods::Defaults::default(),
     );
     let targets =
-        live_comfort_targets_cultured(&rules, pop, &culture, &vec![false; rules.goods.len()])
+        live_comfort_targets_cultured(&rules, pop, &culture, &vec![false; rules.goods.len()], true)
             .unwrap();
     let people = pop.workers + pop.dependents;
     for (index, target) in targets.into_iter().enumerate() {
@@ -501,7 +501,7 @@ fn ck462_a_trial_in_two_comfort_tiers_uses_the_larger_unit_want() {
     let mut present = vec![false; rules.goods.len()];
     present[herbs] = true;
     let targets =
-        live_comfort_targets_cultured(&rules, &place.pops[0], &culture, &present).unwrap();
+        live_comfort_targets_cultured(&rules, &place.pops[0], &culture, &present, true).unwrap();
     assert_eq!(targets[herbs], 20);
     assert_eq!(
         targets[herbs] - pop_market_holding(&place, 0, herbs).unwrap(),

@@ -82,6 +82,7 @@ fn fixture(goods: usize) -> Book {
         fuel: vec![vec![None; goods]; 3],
         fuel_prices: vec![0; goods],
         funded: None,
+        budgets: Vec::new(),
         fuel_data: vec![
             (0, 5),
             (3, 1),

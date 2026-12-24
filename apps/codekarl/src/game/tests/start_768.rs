@@ -3843,6 +3843,8 @@ fn ck467_accepted_seed_768_reference() {
         // CK-659 has owners buy repairs from their stores after the noon market, which moves the economy after the first noon only.
         // CK-689 pays a share of what the work made in the year before the start, and CK-685 starts the two food records with that pay;
         // both change the opening's economy and the first noon after it. The archive and the logs are unchanged.
+        // CK-678 gives the money set aside for goods nobody sells to other wishes, and CK-696 adds a wish for table salt; both move the
+        // economy after the first noon only.
         let expected = if day == 0 {
             (
                 3_681_331,
@@ -3857,7 +3859,7 @@ fn ck467_accepted_seed_768_reference() {
                 0xc7ba_fc9b_5cf2_da1d,
                 2_110_198,
                 0xf4e6_df8b_30c0_abfa,
-                0xced1_9432_191f_a5a3,
+                0xe595_dec9_4b56_01d5,
             )
         };
         actuals.push((

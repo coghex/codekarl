@@ -139,10 +139,34 @@ pub(crate) fn hand_buildings(
         .collect()
 }
 
-/// What the trader pays a hired pop and in what goods: the fewest whole units of one good worth at least the wage, from the goods the
-/// hired pop has buy orders for, the biggest deficit first, then any food, in the first of which the trader holds enough and the hired
-/// pop's store takes all of it (r5 3.4). `None` when nothing can pay it.
+/// The order in which goods are tried for a hired pop's wage. Both try the same goods.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WageOrder {
+    /// Any food first for a pop that is short of food, then what it lacks of its food, then what else it lacks, each by the worth of
+    /// the lack, then any other food (CK-699).
+    NeedsFirst,
+    /// What it lacks by units, then any other food.
+    UnitsFirst,
+}
+
+/// What the trader pays a hired pop and in what goods, the pop's needs first.
 pub(crate) fn wage_goods_with_locks(
+    rules: &Rules,
+    place: &PlaceState,
+    payer: usize,
+    hired: usize,
+    wage_milli: u128,
+    locks: &crate::contracts::PlaceEstateLocks,
+) -> Result<Option<(usize, u64)>, DataError> {
+    let order = WageOrder::NeedsFirst;
+    wage_goods_in(order, rules, place, payer, hired, wage_milli, locks)
+}
+
+/// What the trader pays a hired pop and in what goods: the fewest whole units of one good worth at least the wage, from the goods the
+/// hired pop lacks and every other food, in the first of which, by the order given, the trader holds enough and the hired pop's store
+/// takes all of it (r5 3.4). `None` when nothing can pay it.
+pub(crate) fn wage_goods_in(
+    order: WageOrder,
     rules: &Rules,
     place: &PlaceState,
     payer: usize,
@@ -161,35 +185,32 @@ pub(crate) fn wage_goods_with_locks(
     };
     let supply = view.as_ref().unwrap_or(place);
     let food_targets = crate::live_food_targets(rules, supply, hired)?;
+    let hungry = crate::swap::short_of_food(rules, place, supply, hired)?;
+    // Each good with its rank and the size of its lack: the least rank first, then the greatest lack, then the goods' order.
     let mut candidates = Vec::new();
     for (good, item) in rules.goods.iter().enumerate() {
-        if rules
-            .herd_species
-            .iter()
-            .any(|species| species.animal == item.id)
-        {
-            continue;
+        let (mut lack, mut food_lack) = (0, 0);
+        let animal = |species: &crate::HerdSpecies| species.animal == item.id;
+        if !rules.herd_species.iter().any(animal) {
+            let held = pop_market_holding(place, hired, good)?;
+            let target = food_targets[good];
+            lack = crate::pop_target_from_food(rules, &place.pops[hired], good, target, hungry)?
+                .saturating_sub(held);
+            food_lack = target.saturating_sub(held);
         }
-        let deficit =
-            crate::pop_target_from_food(rules, &place.pops[hired], good, food_targets[good])?
-                .saturating_sub(pop_market_holding(place, hired, good)?);
-        candidates.push((deficit, good));
+        let worth = |units: u128| units.saturating_mul(u128::from(place.prices_milli[good]));
+        let place_in_order = match order {
+            WageOrder::NeedsFirst if hungry && item.kcal > 0 => (0, worth(lack)),
+            WageOrder::NeedsFirst if food_lack > 0 => (1, worth(food_lack)),
+            WageOrder::NeedsFirst if lack > 0 => (2, worth(lack)),
+            WageOrder::UnitsFirst if lack > 0 => (2, lack),
+            _ if item.kcal > 0 => (3, 0),
+            _ => continue,
+        };
+        candidates.push((place_in_order, good));
     }
-    // The biggest deficit first, the goods' order between equals; then any food that is not already listed.
-    let mut order: Vec<usize> = {
-        let mut wanted: Vec<_> = candidates
-            .iter()
-            .filter(|(deficit, _)| *deficit > 0)
-            .collect();
-        wanted.sort_by(|(a, left), (b, right)| b.cmp(a).then(left.cmp(right)));
-        wanted.into_iter().map(|(_, good)| *good).collect()
-    };
-    for (good, item) in rules.goods.iter().enumerate() {
-        if item.kcal > 0 && !order.contains(&good) {
-            order.push(good);
-        }
-    }
-    for good in order {
+    candidates.sort_by_key(|&((rank, size), good)| (rank, std::cmp::Reverse(size), good));
+    for (_, good) in candidates {
         let price = u128::from(place.prices_milli[good]);
         if price == 0 {
             continue;

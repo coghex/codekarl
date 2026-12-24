@@ -67,6 +67,7 @@ pub use meals_and_nutrients::shortage;
 pub(crate) use meals_and_nutrients::shortage_fraction;
 pub use meals_and_nutrients::sun_millionths;
 pub use meals_and_nutrients::surplus_niceties_pm;
+pub(crate) use meals_and_nutrients::table_salt_for_a_year;
 pub(crate) use meals_and_nutrients::use_household_salt;
 pub use meals_and_nutrients::vulnerability;
 pub(crate) use meals_and_nutrients::{

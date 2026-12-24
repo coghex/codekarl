@@ -526,8 +526,9 @@ fn ck480_waiting_and_away_daily_reference() {
         // CK-474 adds return estimates and receipts; CK-499 adds condition and ruin accounting.
         // CK-518 r27 §§4.1–4.2 change the fresh-food prices and add two goods.
         // CK-538: the food system in whole numbers on one body a pop changes the state's last digits.
-        assert_eq!(hash(&format!("{candidate:?}")), 14_524_909_097_168_240_857);
-        assert_eq!(hash(&format!("{ledger:?}")), 9_881_687_014_679_756_093);
+        // CK-696: the fixture's households, settled at their wishes, hold and order table salt.
+        assert_eq!(hash(&format!("{candidate:?}")), 318_972_689_832_782_177);
+        assert_eq!(hash(&format!("{ledger:?}")), 6_623_952_459_188_798_414);
     }
 }
 

@@ -79,6 +79,7 @@ pub(super) fn run_group_market(
         days,
         input.local_adj,
     );
+    group.share_out_again()?;
     group.run()?;
     if !opening {
         group.run_repair_step()?;

@@ -86,6 +86,77 @@ fn plan_assigns(rules: &Rules, vehicles: &[ExpeditionVehicle], people: u64, plan
     })
 }
 
+/// Pays the hired households of a trip in turn and holds everyone who goes, on a copy of the place. `None` if too few are at home or
+/// one of them cannot be paid.
+fn hire_people(
+    rules: &Rules,
+    place: &PlaceState,
+    trader: usize,
+    plan: &Plan,
+    days: u128,
+    order: trade::WageOrder,
+    locks: &crate::contracts::PlaceEstateLocks,
+) -> Result<Option<(PlaceState, Vec<Group>)>, DataError> {
+    let mut work = place.clone();
+    let mut groups = Vec::with_capacity(plan.people.len());
+    for (pop, count) in &plan.people {
+        let pop = *pop as usize;
+        let home = trade::free_hand_count(&work, pop)?;
+        if home < *count {
+            return Ok(None);
+        }
+        let mut paid = Vec::new();
+        if pop != trader {
+            let wage = u128::from(*count)
+                .saturating_mul(u128::from(trade::pop_wage(rules, &work, pop)))
+                .saturating_mul(days)
+                / 30
+                + 1;
+            let Some((good, units)) =
+                trade::wage_goods_in(order, rules, &work, trader, pop, wage, locks)?
+            else {
+                return Ok(None);
+            };
+            let mut wage_age =
+                trade::pay_from_with_locks(rules, &mut work, trader, good, units, locks)?;
+            let before = work.pops[pop].stock[good];
+            if crate::receive_pop(rules, &mut work.pops[pop], good, units)? != 0 {
+                return Err(missing_data(
+                    "trade.wage".to_owned(),
+                    "a wage the store accepted no longer fits",
+                ));
+            }
+            let key = u32::try_from(good)
+                .map_err(|_| missing_data("trade.spoilage".into(), "good index overflow"))?;
+            wage_age
+                .transfer(
+                    &mut work.pops[pop].consumption.stock_spoilage,
+                    key,
+                    units,
+                    units,
+                    before,
+                    1,
+                )
+                .ok_or_else(|| missing_data("trade.spoilage".into(), "invalid wage receipt age"))?;
+            paid.push((trade::convert(good), units));
+        }
+        let (by_building, rows) = trade::reserve_hands(rules, &mut work, pop, *count)?;
+        for &(good, units) in &paid {
+            let good = usize::try_from(good)
+                .map_err(|_| missing_data("trade.wage".into(), "good index overflow"))?;
+            trade::record_hired_wage(rules, &mut work, trader, pop, good, units)?;
+        }
+        groups.push(Group {
+            pop: trade::convert(pop),
+            count: *count,
+            by_building,
+            rows,
+            paid,
+        });
+    }
+    Ok(Some((work, groups)))
+}
+
 /// Starts a trade job whose goods are gathered if its people are at home and willing and its legs assign: hired pops are paid in goods,
 /// the people are held, and the job's stockpile becomes an expedition (r5 3.4, 3.6; 11c.2 rule 7). Returns whether it started; a job
 /// that cannot start keeps gathering and is given up in time.
@@ -146,63 +217,20 @@ pub(crate) fn start_trade(
         return Ok(false);
     };
     let days = u128::from(days);
-    let mut work = place.clone();
-    let mut groups = Vec::with_capacity(plan.people.len());
-    for (pop, count) in &plan.people {
-        let pop = *pop as usize;
-        let home = trade::free_hand_count(&work, pop)?;
-        if home < *count {
-            return Ok(false);
-        }
-        let mut paid = Vec::new();
-        if pop != trader {
-            let wage = u128::from(*count)
-                .saturating_mul(u128::from(trade::pop_wage(rules, &work, pop)))
-                .saturating_mul(days)
-                / 30
-                + 1;
-            let Some((good, units)) =
-                trade::wage_goods_with_locks(rules, &work, trader, pop, wage, locks)?
-            else {
-                return Ok(false);
-            };
-            let mut wage_age =
-                trade::pay_from_with_locks(rules, &mut work, trader, good, units, locks)?;
-            let before = work.pops[pop].stock[good];
-            if crate::receive_pop(rules, &mut work.pops[pop], good, units)? != 0 {
-                return Err(missing_data(
-                    "trade.wage".to_owned(),
-                    "a wage the store accepted no longer fits",
-                ));
-            }
-            let key = u32::try_from(good)
-                .map_err(|_| missing_data("trade.spoilage".into(), "good index overflow"))?;
-            wage_age
-                .transfer(
-                    &mut work.pops[pop].consumption.stock_spoilage,
-                    key,
-                    units,
-                    units,
-                    before,
-                    1,
-                )
-                .ok_or_else(|| missing_data("trade.spoilage".into(), "invalid wage receipt age"))?;
-            paid.push((trade::convert(good), units));
-        }
-        let (by_building, rows) = trade::reserve_hands(rules, &mut work, pop, *count)?;
-        for &(good, units) in &paid {
-            let good = usize::try_from(good)
-                .map_err(|_| missing_data("trade.wage".into(), "good index overflow"))?;
-            trade::record_hired_wage(rules, &mut work, trader, pop, good, units)?;
-        }
-        groups.push(Group {
-            pop: trade::convert(pop),
-            count: *count,
-            by_building,
-            rows,
-            paid,
-        });
+    let hire = |order| hire_people(rules, place, trader, &plan, days, order, locks);
+    let mut hired = hire(trade::WageOrder::NeedsFirst)?;
+    // Needs first can use up what a second household would have taken, and one alone can be paid in either order. Then all are paid
+    // in the other, so that no trip stays for it (CK-699).
+    let households = plan
+        .people
+        .iter()
+        .filter(|(pop, _)| *pop as usize != trader);
+    if hired.is_none() && households.count() > 1 {
+        hired = hire(trade::WageOrder::UnitsFirst)?;
     }
+    let Some((mut work, groups)) = hired else {
+        return Ok(false);
+    };
     let mut food =
         crate::food_expedition::dispatched_roster(rules, &work, &groups).ok_or_else(|| {
             missing_data(
