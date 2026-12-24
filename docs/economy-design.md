@@ -552,6 +552,10 @@ monks die").
   do not ask a wage of themselves. Shares are read before anybody leaves. When a pause or a switch frees an owner's workers, they take an open place in the same building
   whatever it offers. With no open place they go. Joining from outside still needs the least pay, and an owner's workers still go to another building that
   offers over a fifth more;
+- **when a paused level works again (CK-713):** at the noon of the 1st on which it resumes, the building's open places first go to its owners'
+  people who have no work at home, before anybody else is hired. They are not asked their least pay, and the limit of `hire_pm` does not hold
+  for them. Several owners divide the places by their shares; what one cannot fill goes to the others. Nobody is taken from another job or
+  another place. They work from the 2nd. Places still open are filled by the ordinary hiring;
 - **the offer (CK-700):** every building with work now offers at least 40% of its expected profit per worker (`labour_share_pm = 400`), never more than that
   profit. The wright, mason's yard, lime kiln, charcoal pile, lumber camp, bloomery and smithy had no such share before;
 - **the order:**
