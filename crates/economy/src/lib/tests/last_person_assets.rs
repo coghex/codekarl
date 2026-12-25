@@ -112,6 +112,38 @@ fn units(rules: &Rules, goods: &[(&str, u64)]) -> Vec<u64> {
     units
 }
 
+/// The goods of every place, in store, in its jobs and counted as lost.
+fn all_goods(rules: &Rules, state: &EconomyState) -> Vec<u64> {
+    let mut total = units(rules, &[]);
+    for place in &state.places {
+        let jobs = place.trade.jobs.iter().map(|job| &job.stock);
+        let stored = total_stored_goods(rules, place).unwrap();
+        for held in jobs.chain([&stored, &place.counters.current.lost]) {
+            total.iter_mut().zip(held).for_each(|(sum, n)| *sum += n);
+        }
+    }
+    total
+}
+
+/// The man's slot in `old` holds no goods, opened food, jobs or vehicles, and the clergy, who own the church, have his hand cart.
+fn assert_left_nothing(old: &PlaceState) {
+    let emptied = &old.pops[0];
+    let accounts = old
+        .buildings
+        .iter()
+        .filter_map(|b| b.storehouse_accounts.as_ref());
+    let pantry = &emptied.consumption.pantry_kcal;
+    for held in accounts.map(|a| &a.pops[0]).chain([&emptied.stock, pantry]) {
+        assert!(held.iter().all(|units| *units == 0));
+    }
+    assert!(emptied.consumption.stock_spoilage.is_empty());
+    assert_eq!(emptied.clothing_state.balance_tenths, 0);
+    assert!(old.trade.jobs.is_empty());
+    assert!(old.trade.vehicles.iter().all(|vehicle| vehicle.pop != 0));
+    let hand_cart = old.trade.vehicles.iter().find(|v| v.number == 1).unwrap();
+    assert_eq!(hand_cart.pop, 1, "the church's owner");
+}
+
 /// Moves the man to the pop `to` and checks what holds wherever it is. Of his goods he takes 525 kg, dearest for their weight first:
 /// all the butter and wine, 14 of 20 ale (no 15th fits) and, lighter, 5 of 10 seaweed. The oats and wood are heavier than what is
 /// left. Three people keep 30 wine, so the other 50 go on, to their account.
@@ -124,7 +156,6 @@ fn move_with_assets(rules: &Rules, before: &EconomyState, to: (&str, usize)) -> 
     let (old, slot) = (&state.places[0], to.1);
     let place = usize::from(to.0 != "old");
     let (home, pop) = (&state.places[place], &state.places[place].pops[slot]);
-    assert!(old.trade.jobs.is_empty());
     let mut expected = units(
         rules,
         &[("butter", 200), ("wine", 30), ("ale", 14), ("seaweed", 5)],
@@ -148,32 +179,8 @@ fn move_with_assets(rules: &Rules, before: &EconomyState, to: (&str, usize)) -> 
     let ox_cart = home.trade.vehicles.iter().find(|v| v.number == 2).unwrap();
     assert_eq!((ox_cart.pop as usize, ox_cart.free), (slot, true));
 
-    let emptied = &old.pops[0];
-    assert!(emptied.stock.iter().all(|units| *units == 0));
-    assert!(emptied.consumption.stock_spoilage.is_empty());
-    assert!(
-        emptied
-            .consumption
-            .pantry_kcal
-            .iter()
-            .all(|kcal| *kcal == 0)
-    );
-    assert_eq!(emptied.clothing_state.balance_tenths, 0);
-    assert!(accounts(old)[0].iter().all(|units| *units == 0));
-    let hand_cart = old.trade.vehicles.iter().find(|v| v.number == 1).unwrap();
-    assert_eq!(hand_cart.pop, 1, "the church's owner");
-    let total = |state: &EconomyState| {
-        let mut total = units(rules, &[]);
-        for place in &state.places {
-            let jobs = place.trade.jobs.iter().map(|job| &job.stock);
-            let stored = total_stored_goods(rules, place).unwrap();
-            for held in jobs.chain([&stored, &place.counters.current.lost]) {
-                total.iter_mut().zip(held).for_each(|(sum, n)| *sum += n);
-            }
-        }
-        total
-    };
-    assert_eq!(total(&state), total(before));
+    assert_left_nothing(old);
+    assert_eq!(all_goods(rules, &state), all_goods(rules, before));
 
     let mut undone = state.clone();
     undone.restore_character_move(&undo);
@@ -200,4 +207,106 @@ fn a_last_person_moving_away_before_supper_takes_goods_pantry_and_cart_to_the_ne
         &[("butter", 200), ("wine", 80), ("ale", 14), ("seaweed", 5)],
     );
     assert!(left.values().any(|goods| *goods == taken));
+}
+
+/// The household above with 100 million more seaweed than the man can take or `old` has room for, and one field hand wanted in `new`
+/// (place 0), where the clergy cannot be one. `old` is place 1.
+fn one_man_wanted_elsewhere() -> (Rules, EconomyState) {
+    let (mut rules, mut state) = one_man_household();
+    (rules.hire_pm, rules.leave_pm) = (1000, 1000);
+    let methods = |rules: &mut Rules, kind: &str| {
+        let kind = rules.buildings.iter_mut().find(|b| b.id == kind);
+        std::mem::take(&mut kind.unwrap().methods)
+    };
+    let mut demesne = methods(&mut rules, "demesne");
+    demesne.truncate(1);
+    demesne[0].jobs.retain(|job| job.id == "field_hands");
+    demesne[0].jobs[0].places = 1;
+    let mut monastery = methods(&mut rules, "monastery");
+    monastery.retain(|method| method.id == "monastic_garden");
+    for (kind, methods) in [("demesne", demesne), ("monastery", monastery)] {
+        let kind = rules.buildings.iter_mut().find(|b| b.id == kind);
+        kind.unwrap().methods = methods;
+    }
+    state.places[0].pops[0].stock[fixtures::good(&rules, "seaweed")] += 100_000_000;
+    let church = &mut state.places[0].buildings[0];
+    church.method_levels = vec![1];
+    church.wage_offers.insert("monks".into(), 0);
+    state.places[1].pops[0].kind = "clergy".into();
+    let field = swap_tests::add_building(&rules, &mut state.places[1], "demesne", 1);
+    let field = &mut state.places[1].buildings[field];
+    field.method_levels = vec![1];
+    field.wage_offers.insert("field_hands".into(), 100_000);
+    for place in &mut state.places {
+        prepare_test_people(place);
+        let house = place.buildings.iter_mut().find(|b| b.kind == "storehouse");
+        house.unwrap().fee_carries = vec![units(&rules, &[]); place.pops.len() + 1];
+    }
+    state.places.swap(0, 1);
+    state.supper = SupperState::default();
+    initialize_supper(&rules, &mut state, 14).unwrap();
+    assert_loads(&rules, &state);
+    (rules, state)
+}
+
+/// The man becomes a field hand in `new`, and what he could not take leaves his slot: no unit is missing, and what `old` had no room for
+/// is counted as lost. The month checks its report against every place's stored goods itself, before anything here looks at the result.
+#[test]
+fn a_pop_emptied_by_the_monthly_hiring_leaves_nothing_in_its_slot() {
+    let (rules, before) = one_man_wanted_elsewhere();
+    let mut state = before.clone();
+    let (goods, species) = (rules.goods.len(), rules.herd_species.len());
+    let mut production = ProductionLedger::new(goods, species);
+    let mut named = BTreeMap::new();
+    for place in &state.places {
+        let ledger = PlaceProductionLedger::new(&place.id, goods, species);
+        production.places.push(ledger);
+        production.intake_pm.push(vec![1000; place.pops.len()]);
+        let nobody = vec![population::Population::default(); place.pops.len()];
+        named.insert(place.id.clone(), nobody);
+    }
+    let old = NearbyPlace {
+        id: "old".into(),
+        distance_m: 1,
+    };
+    let input = place_hiring::MonthlyInputs {
+        date: Date {
+            year: 768,
+            month: 3,
+            day: 1,
+            hour: 12,
+        },
+        named: &named,
+        shelter: &BTreeMap::new(),
+        nearby: &BTreeMap::from([("new".into(), vec![old])]),
+        prices: &before
+            .places
+            .iter()
+            .map(|place| place.prices_milli.clone())
+            .collect::<Vec<_>>(),
+        quality: &BTreeMap::new(),
+        degree_hours: &BTreeMap::new(),
+    };
+    let segments =
+        place_hiring::monthly_phase_traced(&rules, &mut state, &mut production, &input).unwrap();
+    let (new, old) = (&state.places[0], &state.places[1]);
+    assert_eq!((new.pops[1].workers, old.pops[0].workers), (1, 0));
+    assert_left_nothing(old);
+    assert_eq!(all_goods(&rules, &state), all_goods(&rules, &before));
+    let seaweed = fixtures::good(&rules, "seaweed");
+    let (taken, lost) = (
+        new.pops[1].stock[seaweed],
+        old.counters.current.lost[seaweed],
+    );
+    assert!(taken > 0 && lost > 0);
+    let (arrived, departed) = (
+        &segments[1].entered["household goods arrived"],
+        &segments[1].left["household goods departed"],
+    );
+    assert_eq!(*arrived, units(&rules, &[("hardwood", 2)]), "the job's");
+    assert_eq!(departed[seaweed], taken + lost);
+    // The month reports nothing to the count for supper, which noon takes only now, after it.
+    assert_eq!(state.supper, before.supper);
+    state.supper.finish_noon(&rules, &state.places).unwrap();
+    assert_loads(&rules, &state);
 }

@@ -131,6 +131,8 @@ impl std::fmt::Debug for StagedLedger {
 }
 
 impl StagedLedger {
+    /// The goods that entered each place's stores in the last settlement, and those that left them: carried by movers to and from
+    /// other places, returned by the ended jobs of an emptied pop, and lost when nothing took what it left.
     pub(crate) fn stock_flows(&self) -> &[(Vec<u64>, Vec<u64>)] {
         &self.stock_flows
     }
@@ -761,6 +763,21 @@ impl StagedLedger {
         // Only now: an heir is chosen from who works in a building after every arrival of the step.
         for place in emptied_places {
             crate::resolve_place_ownership(&mut next.places[place])?;
+        }
+        // What the last movers of a pop could not take passes on once every arrival is in and the owners are settled.
+        let left_by = self.pairs.keys().map(|&(_, _, place, pop)| (place, pop));
+        for (place, pop) in left_by.collect::<BTreeSet<_>>() {
+            let source = next.places.get_mut(place).ok_or_else(fail)?;
+            let [returned, lost] =
+                crate::last_person_assets::pass_on_after_move(rules, source, pop)?;
+            let (entered, left) = stock_flows.get_mut(place).ok_or_else(fail)?;
+            for (total, units) in entered
+                .iter_mut()
+                .chain(left)
+                .zip(returned.iter().chain(&lost))
+            {
+                *total = total.checked_add(*units).ok_or_else(fail)?;
+            }
         }
         *economy = next;
         #[cfg(feature = "test-fixtures")]
