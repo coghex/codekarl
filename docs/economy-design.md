@@ -596,7 +596,9 @@ monks die").
   - **account rights (Firm, r18):** the movers' share of the source's storehouse account, `⌊account_g × movers / size⌋`, is withdrawn
     as goods and moves with them;
   - **destination caps:** everything moved is limited by the destination store's volume and per-good caps. What does not fit **stays
-    with the source**, and is never lost;
+    with the source**. If the source still has nobody at the end of the monthly settlement, its trade jobs that have not started end, and
+    everything still there passes on: free vehicles as at an estate's release, and goods in store and on account by the overflow route.
+    Only what nothing at the place can take is lost, and it is counted in the place's losses (CK-726);
   - **one commit (E3):** each move commits the source and destination places together, or neither. On a checked-arithmetic refusal,
     both are left as they were, and the per-place rollback rule extends to the pair.
 - **the cost:** a few multiplications per pop a month (hot path, Firm).
