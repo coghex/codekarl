@@ -72,5 +72,6 @@ fn ck625_joint_forecast_late_upkeep_failure_preserves_source_and_retries() {
     let control = run(&clean).unwrap();
     assert_eq!(projection_digest(&actual), projection_digest(&control));
     assert_eq!(source, clean);
-    assert_eq!(projection_digest(&actual), 10_854_052_788_837_506_856);
+    // CK-724 adds a good, tallow, to every list kept by good.
+    assert_eq!(projection_digest(&actual), 15_323_622_151_564_969_004);
 }

@@ -1996,8 +1996,10 @@ fn a_new_game_of_the_768_scenario_starts_with_its_real_figures_and_families() {
                 .ok()
         })
         .sum();
-    // At seven seats nobody was free for the steward's post, two at Rathcroghan: eight workers join, and six dependents (CK-722).
-    let stewards_and_families = 14;
+    // At six seats nobody was free for a steward's post: a worker and a dependent join at each of Rathcroghan, Uisneach, Lyons Hill,
+    // Rathangan, Lagore and Locha Léin (CK-722). With the cattle and the butchers of CK-715 and CK-724 Rathcroghan has one worker free
+    // for its two posts, and Gowran's demesne tills no fields and so has no steward's post: twelve people for fourteen.
+    let stewards_and_families = 12;
     assert_eq!(
         heads(&state.economy),
         heads(&before) + raised_total + stage_raises + stewards_and_families,
@@ -3859,13 +3861,14 @@ fn ck467_accepted_seed_768_reference() {
         // the workshops offer on the first day. The archive and the logs are unchanged.
         // CK-703 and CK-716 change which trips set out, and CK-720 which payments a deal takes; they move the economy after the first noon only.
         // CK-722 gives each seat its steward from the start, which changes the opening's economy. The archive and the logs are unchanged.
+        // So do the opening's cattle (CK-715), a base client's render of 1% (CK-721) and the good tallow (CK-724), here together.
         let expected = if day == 0 {
             (
                 3_681_331,
                 0xc7ba_fc9b_5cf2_da1d,
                 2_109_934,
                 0x0545_8b69_31e6_73b1,
-                0x9270_33ca_c435_a4c7,
+                0xa1c4_a701_f15b_cb9e,
             )
         } else {
             (
@@ -3873,7 +3876,7 @@ fn ck467_accepted_seed_768_reference() {
                 0xc7ba_fc9b_5cf2_da1d,
                 2_110_198,
                 0xf4e6_df8b_30c0_abfa,
-                0x81ec_9be6_a914_6825,
+                0x88b2_ed8a_5096_0cb3,
             )
         };
         actuals.push((

@@ -99,7 +99,8 @@ fn ck624_public_matching_late_policy_failure_rolls_back_and_retries() {
     assert_eq!(world.state.places[0].pops[0].stock[f.oats], 0);
     assert_eq!(world.state.places[1].pops[0].stock[f.oats], 10);
     let digest = ck_sim::fnv1a(format!("{}\n{book:?}", world_snapshot(&world)).as_bytes());
-    assert_eq!(digest, 9_903_619_460_889_082_129);
+    // CK-724 adds a good, tallow, to every list kept by good.
+    assert_eq!(digest, 11_857_100_053_237_905_510);
 }
 
 #[test]
@@ -138,9 +139,10 @@ fn ck624_owned_stage_keeps_accepted_pins_and_stage_distinction() {
     let empty_nearby = BTreeMap::new();
     let (f, segments, stages) = run(Fixture::new(), &empty_nearby);
     assert_eq!(f.stock(), (6, 5, 1));
+    // CK-724 adds a good, tallow, to every list kept by good.
     assert_eq!(
         f.digest(&segments, stages.as_deref()),
-        0x3da6_645a_d822_2e64
+        0x9cda_05e0_dde2_e7bb
     );
     assert_eq!(
         f.state.contracts.records[&2].directions[0].term[&f.resource()].arrears,
@@ -161,7 +163,7 @@ fn ck624_owned_stage_keeps_accepted_pins_and_stage_distinction() {
     assert_eq!(format!("{:?}", empty.state), before);
     assert_eq!(
         empty.digest(&segments, stages.as_deref()),
-        0xf55c_76f9_eae7_f34d
+        0x3d88_69b0_70fe_743b
     );
 
     let mut estate = Fixture::new();
@@ -173,7 +175,7 @@ fn ck624_owned_stage_keeps_accepted_pins_and_stage_distinction() {
     assert_eq!(estate.stock(), (12, 0, 0));
     assert_eq!(
         estate.digest(&segments, stages.as_deref()),
-        0xfdfe_ec56_0382_750c
+        0x511c_f081_81c5_e36e
     );
 
     let mut forced = Fixture::new();
@@ -213,7 +215,7 @@ fn ck624_owned_stage_keeps_accepted_pins_and_stage_distinction() {
     assert!(!forced.state.contracts.records.contains_key(&number));
     assert_eq!(
         forced.digest(&segments, stages.as_deref()),
-        0x42f5_403c_f840_6fa3
+        0x0ad5_48db_e21f_804a
     );
 }
 

@@ -17,7 +17,7 @@ use super::{
 };
 
 /// The yearly count of days the opening's needs and orders are worked for.
-const YEAR_DAYS: u128 = 365;
+pub(super) const YEAR_DAYS: u128 = 365;
 
 const FOOD: usize = 0;
 const FUEL: usize = 1;
@@ -27,10 +27,10 @@ const NUTRIENTS: usize = 6;
 const VITAMIN_D: usize = 4;
 
 /// The days of each month of the opening's 365-day year.
-const MONTH_DAYS: [u16; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+pub(super) const MONTH_DAYS: [u16; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
 /// A food that keeps fewer days than this is fresh.
-const KEEPS_DAYS: u16 = 30;
+pub(super) const KEEPS_DAYS: u16 = 30;
 
 /// One level's yearly output as the start works it out, by good index, in whole units.
 pub(super) type LevelOutput = Vec<(usize, u128)>;
@@ -159,6 +159,18 @@ fn nutrients_of(good: &Good) -> [u64; NUTRIENTS] {
         good.vitamin_d_ug,
         good.calcium_mg,
     ]
+}
+
+/// The part of a year's `units` that arrives in each month: by the season of that name, else evenly by the days.
+pub(super) fn by_month(rules: &Rules, season: &str, units: u128) -> [u128; 12] {
+    let season = rules.seasons.get(season);
+    std::array::from_fn(|month| {
+        let (part, whole) = match season {
+            Some(shares) => (u128::from(shares[month]), 1000),
+            None => (u128::from(MONTH_DAYS[month]), YEAR_DAYS),
+        };
+        units.saturating_mul(part) / whole
+    })
 }
 
 /// The calories and nutrients of `units` of a good.
@@ -324,13 +336,9 @@ impl Nourishment {
             };
             let fresh = self.fresh.iter().position(|(good, _)| good == good_index);
             if let Some(fresh) = fresh {
-                let season = rules.seasons.get(production_season(method, &good.id));
-                for (month, total) in food.fresh[fresh].iter_mut().enumerate() {
-                    let (part, whole) = match season {
-                        Some(shares) => (u128::from(shares[month]), 1000),
-                        None => (u128::from(MONTH_DAYS[month]), YEAR_DAYS),
-                    };
-                    apply(total, units.saturating_mul(part) / whole);
+                let months = by_month(rules, production_season(method, &good.id), *units);
+                for (total, units) in food.fresh[fresh].iter_mut().zip(months) {
+                    apply(total, units);
                 }
             } else {
                 apply(&mut food.kept[*good_index], *units);

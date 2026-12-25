@@ -606,6 +606,10 @@ text = "The fleece of {sheep}, {shearing|shorn} in June and used to make {clothi
 title = "beeswax"
 text = "Wax made by bees and used for candles."
 
+[term.tallow]
+title = "tallow"
+text = "The hard fat of butchered {cattle} and {sheep}, burned for light, and for heat where there is no other fuel."
+
 [term.hides]
 title = "hides"
 text = "Dried animal skins used for {clothing} and stretched over the wooden frames of {currach|currachs}."

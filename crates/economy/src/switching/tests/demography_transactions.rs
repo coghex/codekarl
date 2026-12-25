@@ -220,15 +220,16 @@ fn ck621_linked_world_and_daily_plans_match_accepted() {
     });
     assert_eq!(one, eight);
     // Accepted disease plans, disease world, demography world, daily world and ledger.
+    // CK-724 adds a good, tallow, to every list kept by good.
     assert_eq!(
         one,
         [
             0x8f16_e629_0dee_c867,
-            0x154f_4e4e_d37b_00bc,
-            0x0d7e_0925_6169_7188,
+            0x30c8_c8a4_dd16_b26a,
+            0xdc1b_d27b_6814_a2ba,
             // B18 adds `pantry_left` to each place of the pending supper; the ledger is unchanged.
-            0x73b8_b3ed_7cf5_c8fc,
-            0x44d3_e3c3_b3f1_b254
+            0x3e61_1ff6_d0d6_1b47,
+            0x87d6_5155_6642_a890
         ]
     );
 }

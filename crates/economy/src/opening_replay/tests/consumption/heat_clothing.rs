@@ -284,3 +284,53 @@ fn next_day_reservation_offsets_use_historical_hearth_and_clothing() {
     assert_eq!(case.place.pops[0].consumption.hearth_milli, 0);
     case.finish(&rules);
 }
+
+#[test]
+fn ck724_the_year_before_burns_tallow_after_the_wood_beside_it() {
+    let rules = shipped();
+    let (wood, tallow) = (good(&rules, "hardwood"), good(&rules, "tallow"));
+    let ranking = fuel_ranking(&rules);
+    assert_eq!(ranking.last().map(|&(g, _)| g), Some(tallow));
+    for (logs, opened, hearth) in [(1, (1, 0), 980), (0, (0, 1), 2)] {
+        let mut place = fixture(&rules, 1);
+        place.pops[0].stock[wood] = logs;
+        place.pops[0].stock[tallow] = 5;
+        place.dh_months.fill(0);
+        let mut case = Case::new(&rules, place);
+        let (mut draw, history) = case.draw(&rules);
+        burn(&mut draw, 0, &mut history.pops[0], 0, 365, &ranking).unwrap();
+        assert_eq!(
+            (
+                draw.ledger.household_opened[wood],
+                draw.ledger.household_opened[tallow]
+            ),
+            opened
+        );
+        assert_eq!(history.pops[0].hearth, hearth);
+        case.finish(&rules);
+    }
+}
+
+#[test]
+fn ck724_the_year_before_burns_no_tallow_while_a_building_of_the_home_has_wood() {
+    let mut rules = shipped();
+    pop_type_mut(&mut rules, "peasant").fuel_need_milli_day = 2000;
+    let (wood, tallow) = (good(&rules, "hardwood"), good(&rules, "tallow"));
+    let ranking = fuel_ranking(&rules);
+    // The tallow is in the home and the wood in its farm; a neighbour's wood is out of reach. Two logs are the day's heat,
+    // one is half of it, and 46 pounds of tallow give the other half.
+    for (logs, opened) in [(2, (2, 0)), (1, (1, 46)), (0, (0, 91))] {
+        let mut place = fixture(&rules, 2);
+        place.pops[0].stock[tallow] = 100;
+        place.pops[1].stock[wood] = 5;
+        place.dh_months.fill(0);
+        let farm = owned(&rules, &mut place, "farm", 0);
+        place.buildings[farm].stock[wood] = logs;
+        let mut case = Case::new(&rules, place);
+        let (mut draw, history) = case.draw(&rules);
+        burn(&mut draw, 0, &mut history.pops[0], 0, 365, &ranking).unwrap();
+        let household = &draw.ledger.household_opened;
+        assert_eq!((household[wood], household[tallow]), opened);
+        case.finish(&rules);
+    }
+}

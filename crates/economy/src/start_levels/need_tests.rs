@@ -510,17 +510,19 @@ fn the_herds_and_shearers_are_those_of_levels_shared_evenly() {
         herd_farm(2, &["bees", "beekeeping", "cattle_herding"]).0,
         [plain("bees"), plain("bees")]
     );
-    // Shared evenly, six units are bees, a herd with its milker, bees, a second herd and bees. The herds stay as
-    // they are although the bees are far better for each worker. Cattle bring no butcher (CK-704).
+    // Shared evenly, six units are bees, a herd with its milker, bees, a second herd and bees. The herds stay
+    // although the bees are far better for each worker. Cattle bring no butcher (CK-704). The place is short of food
+    // and of dairy, and of the honey only what people may hold counts: each herd has its milker, and a third herd
+    // takes the last units (CK-715).
     assert_eq!(
         herd_farm(6, &["bees", "cattle_herding", "butchering", "milking"]).0,
         [
             grazing("cattle_herding"),
             plain("milking"),
             grazing("cattle_herding"),
-            plain("bees"),
-            plain("bees"),
-            plain("bees"),
+            plain("milking"),
+            grazing("cattle_herding"),
+            plain("milking"),
         ]
     );
     // Shared evenly, eight units are a field, a beekeeper and a flock with its milker, and the beekeeper gives way

@@ -120,6 +120,8 @@ mod storage_receipts;
 mod storehouse_fees;
 #[path = "tests/support.rs"]
 mod support;
+#[path = "tests/tallow.rs"]
+mod tallow;
 #[path = "tests/validation.rs"]
 mod validation;
 #[path = "tests/wages.rs"]

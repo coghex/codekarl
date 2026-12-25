@@ -2,17 +2,18 @@
 
 use super::{
     BTreeMap, BuildingAssignment, BuildingForm, BuildingState, CounterBuckets, DataError,
-    EconomyState, Employment, EstateHousehold, Ground, KeptLevels, Opening, PlaceState, PlaceTrade,
-    PlaceWaters, Placing, PopState, RecipeState, Rules, ScenarioEconomy, StartDemand,
+    EconomyState, Employment, EstateHousehold, Ground, KeptLevels, Opening, PlaceNeed, PlaceState,
+    PlaceTrade, PlaceWaters, PopState, RecipeState, Rules, ScenarioEconomy, StartDemand,
     StartFuelClimate, StartLocation, WAGE_HISTORY_MONTHS, allocate_pop_id, assign_opening_owners,
     building_condition, building_footprint, camp_building, contracts, craft_workshop,
-    culture_goods, derive_level_sums, empty_storehouse_accounts, fill_starting_employment,
-    food_energy, good_market, herd_draw, horse_keep_chance, keeps_sheep, kept_levels, land_claims,
-    largest_remainder, make_pop, max_buildable_m2, missing_data, opening_fleece_for_payday,
-    opening_herds, opening_output_for_records, opening_recipe_culture, opening_storage,
-    owned_horse_grazing, place_camp, place_opening_shearing, place_staffing_report,
-    resolve_owner_shares_for, security, seed_unpaid_work, storehouse_kinds,
-    storehouse_physical_stock, supply, trade_food_for_opening_shearing, wright_workshop,
+    culture_goods, derive_level_sums, divide_place, empty_storehouse_accounts,
+    fill_starting_employment, food_energy, good_market, herd_draw, horse_keep_chance, keeps_sheep,
+    kept_levels, land_claims, largest_remainder, make_pop, max_buildable_m2, missing_data,
+    opening_fleece_for_payday, opening_herds, opening_output_for_records, opening_recipe_culture,
+    opening_storage, owned_horse_grazing, place_camp, place_opening_shearing,
+    place_staffing_report, resolve_owner_shares_for, security, seed_unpaid_work, storehouse_kinds,
+    storehouse_physical_stock, supply, trade_food_for_opening_shearing, with_dairy_herds,
+    wright_workshop,
 };
 
 #[expect(
@@ -444,42 +445,32 @@ pub(super) fn starting_state_with_payday(
             )
         };
         let kept = if uses_herding_methods {
-            kept_levels(rules, &openings, &ground, &demand, &quality_pm, herds_of)?
+            let kept = kept_levels(rules, &openings, &ground, &demand, &quality_pm, herds_of)?;
+            let need = PlaceNeed::of(rules, &pops, noble.map_or(0, |noble| noble.people));
+            with_dairy_herds(
+                rules,
+                &openings,
+                &ground,
+                &demand,
+                &quality_pm,
+                &need,
+                &herds_of,
+                kept,
+            )?
         } else {
             vec![KeptLevels::default(); openings.len()]
         };
-        let mut placings = Vec::with_capacity(openings.len());
-        for (opening, kept) in openings.iter().zip(kept) {
-            let site = opening.site(rules, &quality_pm);
-            let mut placing =
-                Placing::new(&site, opening.units, &mut ground, opening.reserved_horse)?;
-            placing.place_kept(&site, kept, &mut ground, &mut demand)?;
-            placings.push(placing);
-        }
-        let mut units_left = openings
-            .iter()
-            .zip(&placings)
-            .map(|(opening, placing)| placing.free_units(opening))
-            .sum::<u64>();
+        let placings = divide_place(
+            rules,
+            &openings,
+            kept,
+            &mut ground,
+            &mut demand,
+            &quality_pm,
+        )?;
         let mut pending_openings = Vec::with_capacity(openings.len());
-        for ((slot, opening), mut placing) in slots.into_iter().zip(openings).zip(placings) {
+        for ((slot, opening), placing) in slots.into_iter().zip(openings).zip(placings) {
             let site = opening.site(rules, &quality_pm);
-            let free = placing.free_units(&opening);
-            demand.begin_building(rules, free, units_left);
-            units_left -= free;
-            let herding = opening
-                .building
-                .methods
-                .iter()
-                .filter_map(|method| method.herding.clone())
-                .collect();
-            placing.fill(
-                &site,
-                opening.units,
-                &mut ground,
-                &mut demand,
-                Some(&herding),
-            )?;
             let assignment = placing.finish(&site)?;
             let herds = herds_of(&opening, &assignment)?;
             pending_openings.push((

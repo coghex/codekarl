@@ -10,10 +10,6 @@ fn zero() -> ExactRatio {
 }
 
 /// Project a 70%-of-room herd through one year's milk and growth processing.
-#[expect(
-    clippy::too_many_lines,
-    reason = "The projection follows each opening month in settlement order"
-)]
 pub(crate) fn project(
     rules: &Rules,
     definition: &BuildingType,
@@ -21,6 +17,23 @@ pub(crate) fn project(
     culture: &str,
     start_year: u16,
     start_month: u8,
+) -> Result<Vec<ExactRatio>, DataError> {
+    let start = (start_year, start_month);
+    project_herds(rules, definition, records, None, culture, start)
+}
+
+/// As `project`, with the `given` herds, the heads of each kind of animal, in place of 70% of their room.
+#[expect(
+    clippy::too_many_lines,
+    reason = "The projection follows each opening month in settlement order"
+)]
+pub(crate) fn project_herds(
+    rules: &Rules,
+    definition: &BuildingType,
+    records: &[LevelRecord],
+    given: Option<&[u64]>,
+    culture: &str,
+    (start_year, start_month): (u16, u8),
 ) -> Result<Vec<ExactRatio>, DataError> {
     let mut heads = vec![zero(); rules.herd_species.len()];
     let mut counts = vec![0_u64; definition.methods.len()];
@@ -55,6 +68,9 @@ pub(crate) fn project(
             BigInt::from(capacity) * BigInt::from(grazing) * 7,
             10_000.into(),
         );
+    }
+    if let Some(given) = given {
+        heads = given.iter().copied().map(ExactRatio::from).collect();
     }
     let mut growth = vec![zero(); heads.len()];
     for (index, species) in rules.herd_species.iter().enumerate() {

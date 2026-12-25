@@ -5,10 +5,16 @@ use std::collections::BTreeSet;
 use super::{
     BTreeMap, BuildingType, Candidate, DataError, FOOD_NEED, LandCounts, LevelOutput, LevelRecord,
     MATURE_PAYDAYS, Method, Rules, StartDemand, bigint, choose_terrain, derive_level_sums,
-    land_claims, missing_data, opening_output_for_records, opening_recipes, place_opening_shearing,
-    seasonal_accounts, starting_method_output, trade_food_for_opening_shearing, upkeep,
-    water_access,
+    land_claims, missing_data, opening_output_for_records, opening_output_of_herds,
+    opening_recipes, place_opening_shearing, seasonal_accounts, starting_method_output,
+    trade_food_for_opening_shearing, upkeep, water_access,
 };
+
+#[path = "opening_level_selection/dairy_herds.rs"]
+mod dairy_herds;
+#[path = "opening_level_selection/months_food.rs"]
+mod months_food;
+pub(super) use dairy_herds::{PlaceNeed, with_dairy_herds};
 
 pub(super) struct BuildingAssignment {
     pub(super) method_levels: Vec<u32>,
@@ -221,6 +227,69 @@ fn add_herd_products(
     Ok(())
 }
 
+/// What a butcher adds in a year to a building's herd products, and what it takes from them, by the building's own
+/// projection of the levels already recorded.
+fn butcher_products(
+    rules: &Rules,
+    building: &BuildingType,
+    records: &[LevelRecord],
+    culture: &str,
+    calendar: (u16, u8),
+    butcher: usize,
+) -> Result<(LevelOutput, LevelOutput), DataError> {
+    let before =
+        opening_recipes::project(rules, building, records, culture, calendar.0, calendar.1)?;
+    let mut levels = records.to_vec();
+    levels.push(opening_level(levels.len(), butcher, None, BTreeMap::new())?);
+    let after =
+        opening_recipes::project(rules, building, &levels, culture, calendar.0, calendar.1)?;
+    let (mut output, mut removed) = (LevelOutput::new(), LevelOutput::new());
+    for (good, (old, new)) in before.into_iter().zip(after).enumerate() {
+        let (change, amount) = if new >= old {
+            (&mut output, new - old)
+        } else {
+            (&mut removed, old - new)
+        };
+        let amount = u128::try_from(amount.to_integer())
+            .map_err(|_| missing_data("projection".into(), "output overflow"))?;
+        if amount != 0 {
+            change.push((good, amount));
+        }
+    }
+    Ok((output, removed))
+}
+
+/// The ground of one more herd of `species`: the best grazing with room for it.
+fn herd_ground(
+    rules: &Rules,
+    method: &Method,
+    species: &str,
+    budget: &land_claims::LandBudget,
+) -> Option<String> {
+    rules
+        .terrain_order
+        .iter()
+        .enumerate()
+        .filter_map(|(index, terrain)| {
+            if !method.herding_terrain.contains(terrain)
+                || !budget.terrains.get(terrain).is_some_and(|claim| {
+                    claim.can_herd(u64::from(method.herding_land_size.unwrap_or(0)) * 1000)
+                })
+            {
+                return None;
+            }
+            let grazing = rules
+                .grazing
+                .get(terrain)
+                .and_then(|values| values.get(species))
+                .copied()
+                .unwrap_or(0);
+            (grazing > 0).then_some((grazing, std::cmp::Reverse(index), terrain.clone()))
+        })
+        .max()
+        .map(|(_, _, terrain)| terrain)
+}
+
 /// The methods of `building` that have room for one more level, each with what that level makes.
 #[expect(
     clippy::too_many_arguments,
@@ -254,32 +323,36 @@ pub(super) fn level_candidates(
         if method.size_units > units_left || (budget.is_none() && method.size_units != 5) {
             continue;
         }
-        if budget.is_some() && !method.recipes.is_empty() {
+        if budget.is_some() && (!method.recipes.is_empty() || method.id == "butchering") {
+            // Once the herds stand, a building without a butcher may take one for the food it makes of them (CK-724).
+            let herds_stand = excluded_species.is_some_and(|excluded| {
+                building
+                    .methods
+                    .iter()
+                    .filter_map(|method| method.herding.as_ref())
+                    .all(|species| excluded.contains(species))
+            });
+            if method.id == "butchering"
+                && herds_stand
+                && assigned[index] == 0
+                && let Some(culture) = culture
+            {
+                let (output, removed) =
+                    butcher_products(rules, building, records, culture, calendar, index)?;
+                if !output.is_empty() {
+                    candidates.push(Candidate {
+                        index,
+                        terrain: None,
+                        output,
+                        removed,
+                        accompanies: Vec::new(),
+                    });
+                }
+            }
             continue;
         }
         let terrain = if let (Some(species), Some(budget)) = (&method.herding, budget) {
-            rules
-                .terrain_order
-                .iter()
-                .enumerate()
-                .filter_map(|(index, terrain)| {
-                    if !method.herding_terrain.contains(terrain)
-                        || !budget.terrains.get(terrain).is_some_and(|claim| {
-                            claim.can_herd(u64::from(method.herding_land_size.unwrap_or(0)) * 1000)
-                        })
-                    {
-                        return None;
-                    }
-                    let grazing = rules
-                        .grazing
-                        .get(terrain)
-                        .and_then(|values| values.get(species))
-                        .copied()
-                        .unwrap_or(0);
-                    (grazing > 0).then_some((grazing, std::cmp::Reverse(index), terrain.clone()))
-                })
-                .max()
-                .map(|(_, _, terrain)| terrain)
+            herd_ground(rules, method, species, budget)
         } else if method.resource == "none" {
             None
         } else if method.resource == "sea" {
@@ -336,7 +409,11 @@ pub(super) fn level_candidates(
                 companions: Vec::new(),
             };
             for (id, needed) in [
-                ("butchering", rules.peoples.eats(culture, species)),
+                (
+                    "butchering",
+                    rules.peoples.eats(culture, species)
+                        && !gives_milk_or_wool(rules, Some(culture), species),
+                ),
                 ("milking", rules.peoples.milks(culture, species)),
             ] {
                 if !needed {
@@ -525,6 +602,54 @@ pub(super) fn keeps_sheep(rules: &Rules, herds: &[u64]) -> bool {
         .is_some_and(|index| herds[index] > 0)
 }
 
+/// Whether people of `culture` milk an animal or it is shorn. Such an animal is kept for its milk and wool, so its meat
+/// is no reason to choose a herd of it (CK-724).
+fn gives_milk_or_wool(rules: &Rules, culture: Option<&str>, animal: &str) -> bool {
+    culture.is_some_and(|culture| rules.peoples.milks(culture, animal))
+        || rules
+            .herd_species
+            .iter()
+            .any(|species| species.animal == animal && !species.shearing_months.is_empty())
+}
+
+/// The buildings of `openings` as the start reads them while it chooses herds: only an animal that gives neither milk
+/// nor wool is butchered.
+fn buildings_for_choosing(rules: &Rules, openings: &[Opening]) -> Vec<BuildingType> {
+    openings
+        .iter()
+        .map(|opening| {
+            let mut building = opening.building.clone();
+            for method in &mut building.methods {
+                method.recipes.retain(|recipe| {
+                    !matches!(&recipe.input, crate::RecipeInput::Butcher(animal)
+                        if gives_milk_or_wool(rules, opening.culture.as_deref(), animal))
+                });
+            }
+            building
+        })
+        .collect()
+}
+
+/// The `openings` with these `buildings` in place of their own.
+fn openings_with<'a>(
+    openings: &'a [Opening<'a>],
+    buildings: &'a [BuildingType],
+) -> Vec<Opening<'a>> {
+    openings
+        .iter()
+        .zip(buildings)
+        .map(|(opening, building)| Opening {
+            kind: opening.kind,
+            units: opening.units,
+            building,
+            culture: opening.culture.clone(),
+            calendar: opening.calendar,
+            reserved_horse: opening.reserved_horse,
+            excluded_species: opening.excluded_species.clone(),
+        })
+        .collect()
+}
+
 /// The herding and shearing levels of each opening of a place, as the rule that shares every need's
 /// levels evenly gives them. The whole place is placed by it on copies of its land and counts, and
 /// nothing else of that placing is kept (CK-660). `herds` gives the heads a placed building opens with.
@@ -536,6 +661,8 @@ pub(super) fn kept_levels(
     quality_pm: &crate::FarmlandQuality,
     herds: impl Fn(&Opening, &BuildingAssignment) -> Result<Vec<u64>, DataError>,
 ) -> Result<Vec<KeptLevels>, DataError> {
+    let choosing = buildings_for_choosing(rules, openings);
+    let openings = openings_with(openings, &choosing);
     let mut land = ground.land.clone();
     let mut budget = budget_copy(ground);
     let mut ground = Ground {
@@ -545,7 +672,7 @@ pub(super) fn kept_levels(
     };
     let mut demand = demand.shared_evenly(rules);
     let mut placed = Vec::with_capacity(openings.len());
-    for opening in openings {
+    for opening in &openings {
         let site = opening.site(rules, quality_pm);
         let mut placing = Placing::new(&site, opening.units, &mut ground, opening.reserved_horse)?;
         placing.fill(
@@ -584,6 +711,43 @@ pub(super) fn kept_levels(
             })
         })
         .collect()
+}
+
+/// Divide a place's units: the kept levels of every building first, then each building's other units in order.
+pub(super) fn divide_place(
+    rules: &Rules,
+    openings: &[Opening],
+    kept: Vec<KeptLevels>,
+    ground: &mut Ground,
+    demand: &mut StartDemand,
+    quality_pm: &crate::FarmlandQuality,
+) -> Result<Vec<Placing>, DataError> {
+    let mut placings = Vec::with_capacity(openings.len());
+    for (opening, kept) in openings.iter().zip(kept) {
+        let site = opening.site(rules, quality_pm);
+        let mut placing = Placing::new(&site, opening.units, ground, opening.reserved_horse)?;
+        placing.place_kept(&site, kept, ground, demand)?;
+        placings.push(placing);
+    }
+    let mut units_left = openings
+        .iter()
+        .zip(&placings)
+        .map(|(opening, placing)| placing.free_units(opening))
+        .sum::<u64>();
+    for (opening, placing) in openings.iter().zip(&mut placings) {
+        let site = opening.site(rules, quality_pm);
+        let free = placing.free_units(opening);
+        demand.begin_building(rules, free, units_left);
+        units_left -= free;
+        let herding = opening
+            .building
+            .methods
+            .iter()
+            .filter_map(|method| method.herding.clone())
+            .collect();
+        placing.fill(&site, opening.units, ground, demand, Some(&herding))?;
+    }
+    Ok(placings)
 }
 
 fn shearing_method(building: &BuildingType) -> Option<usize> {

@@ -295,7 +295,7 @@ pub(super) fn install_fixture_herds(rules: &mut Rules) {
         }
     }
     for id in [
-        "cattle", "pigs", "sheep", "beef", "pork", "mutton", "cow_milk", "wool", "hides",
+        "cattle", "pigs", "sheep", "beef", "pork", "mutton", "cow_milk", "wool", "hides", "tallow",
     ] {
         if !rules.goods.iter().any(|good| good.id == id) {
             rules.goods.push(

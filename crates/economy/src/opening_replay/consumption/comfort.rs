@@ -57,7 +57,7 @@ pub(in crate::opening_replay) fn consume(
         .ok_or_else(|| error("unknown historical pop type"))?;
     for (g, good) in rules.goods.iter().enumerate() {
         let comfort = rate(rules, kind, good, people);
-        let ticking = matches!(good.id.as_str(), "herbs" | "beeswax");
+        let ticking = rules.ticking_rates_million.contains_key(&good.id);
         let tick = if ticking && draw.place.pops[pop].stock[g] > 0 {
             let rate = rules
                 .ticking_rates_million

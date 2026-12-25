@@ -183,9 +183,10 @@ fn ck618_noon_claims_share_one_opening_allowance() {
         f.state.contracts.records[&2].directions[0].term[&f.resource()].arrears,
         4
     );
+    // CK-724 adds a good, tallow, to every list kept by good.
     assert_eq!(
         f.digest(&segments, stages.as_deref()),
-        0x3da6_645a_d822_2e64
+        0x9cda_05e0_dde2_e7bb
     );
     let mut stages = stages.unwrap();
     let mut payer = f.state.places[0].clone();
@@ -210,9 +211,10 @@ fn ck618_empty_fast_path_and_estate_release_keep_stage_distinction() {
     let (segments, stages) = empty.noon().unwrap();
     assert!(stages.is_none());
     assert_eq!(format!("{:?}", empty.state), before);
+    // CK-724 adds a good, tallow, to every list kept by good.
     assert_eq!(
         empty.digest(&segments, stages.as_deref()),
-        0xf55c_76f9_eae7_f34d
+        0x3d88_69b0_70fe_743b
     );
     let mut estate = Fixture::new();
     estate.state.contracts.records.clear();
@@ -223,7 +225,7 @@ fn ck618_empty_fast_path_and_estate_release_keep_stage_distinction() {
     assert_eq!(estate.stock(), (12, 0, 0));
     assert_eq!(
         estate.digest(&segments, stages.as_deref()),
-        0xfdfe_ec56_0382_750c
+        0x511c_f081_81c5_e36e
     );
     let mut held = Fixture::new();
     held.state.contracts.records.clear();
@@ -243,7 +245,7 @@ fn ck618_empty_fast_path_and_estate_release_keep_stage_distinction() {
     assert_eq!(held.stock(), (6, 6, 0));
     assert_eq!(
         held.digest(&segments, stages.as_deref()),
-        0x90c3_7d67_a15b_116e
+        0x51de_208d_41f5_6488
     );
 }
 
@@ -293,9 +295,10 @@ fn ck618_forced_close_after_saved_rebinding_precedes_due_payment() {
     assert!(!f.state.contracts.records.contains_key(&number));
     assert!(f.state.contracts.range_checks.is_empty());
     assert!(f.state.contracts.merged_pops.is_empty());
+    // CK-724 adds a good, tallow, to every list kept by good.
     assert_eq!(
         f.digest(&segments, stages.as_deref()),
-        0x42f5_403c_f840_6fa3
+        0x0ad5_48db_e21f_804a
     );
 }
 
