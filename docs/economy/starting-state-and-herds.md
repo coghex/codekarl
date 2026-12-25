@@ -33,6 +33,7 @@ Extracted verbatim from [docs/economy-design.md](../economy-design.md) (§3.12�
 | herbs | pound (dried) | 0.45 kg | 2 L | – | – | 10 | 5 | 100 |
 | wool | pound (fleece) | 0.45 kg | 3 L | – | – | – | – | 40 |
 | beeswax | pound | 0.45 kg | 0.5 L | – | – | 5 | – | 150 |
+| tallow (CK-724) | pound | 0.45 kg | 0.5 L | – | – | 1 | – | 30 |
 | hides | hide (dried) | 10 kg | 30 L | – | – | – | – | 200 |
 | linen | pound of cloth | 0.45 kg | 2 L | – | – | – | – | 120 |
 | hemp | pound of fibre | 0.45 kg | 4 L | – | – | – | – | 30 |
@@ -183,7 +184,7 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
 | maximum per herding level (CK-608) | 25 | 60 | 150 | 20 |
 | births, ‰ of the herd per year | 500 | 1,500 | 800 | 300 |
 | deaths, ‰ of the herd per year | 80 | 100 | 80 | 60 |
-| slaughter yield per head | 220 lb beef, 1 hide | 88 lb pork | 33 lb mutton | 1 hide |
+| slaughter yield per head | 220 lb beef, 1 hide, 12 lb tallow | 88 lb pork | 33 lb mutton, 2 lb tallow | 1 hide |
 | herd products | dairy 72 lb per head per year, by season | – | wool 1.5 lb per head per year, in June | – |
 
 - **Opening:** cattle are kept wherever there is capacity; pigs and sheep each have a 750‰ chance. Horses are kept only at demesnes:
@@ -237,6 +238,22 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
   of the building whose herd gave it, and a swap whose payment that building cannot store is not made. The opening's two thirds
   (`herd_start_share`) is the opening only, not a keep level. A job's want for an animal, holding it and giving up are the next
   part (CK-431).
+- **Tallow (CK-724).** A butchered cow gives 12 pounds of tallow and a sheep 2, beside meat and hide,
+  so that a butchered animal is worth more than a living one (owner, 2026-12-24). A household burns a
+  little of the tallow it holds each day for light, as with beeswax, and it counts toward niceties.
+  A butchered sheep also gives the wool grown since its flock was last shorn: none just after
+  shearing, about half a fleece half a year on.
+  Tallow is also a fuel, with the heat of 2.4 times its weight in wood: at the rules' prices the
+  hearth burns it last. There is no separate order for light; as a fuel it is ordered and sold like any
+  other. It does not spoil. Horn and bone wait for the crafts that use them, and soap
+  boilers come later.
+- **Cattle at the start, up to the dairy share (CK-715).** Each cattle herd a building keeps at the start gets
+  its milkers, where the place's food allows. Then the place takes more herds, each with its milkers, one at a time,
+  while its milk is under the dairy its people's diets ask for. Each building first takes its part by its free
+  units; what still lacks goes to the building with the most. A herd or its milkers are kept only if the place then
+  makes at least the food it needs, or is short by less than before. That test counts everyone, nobles and
+  their labourers too: fresh food only in the month it comes, kept food only as far as people may hold it, and the herds
+  the start really draws.
 - **A trader pop that dies out (CK-723).** When a pop's last person dies, its trade jobs that have not started are given up and end. Their
   goods join its estate, and their animals go back to its own herds as far as there is room; any head left is slaughtered, and its meat and
   hides join the estate. Its vehicles pass on when the estate is released: to the living pop with the largest share
