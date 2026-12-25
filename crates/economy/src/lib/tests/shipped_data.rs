@@ -108,8 +108,8 @@ fn shipped_economy_and_ireland_start_data_are_strictly_valid() {
             && place.religion.as_deref() == Some("christianity")
             && place.clergy_religion.as_deref() == Some("christianity")
     }));
-    // CK-518 r27 §4.2 adds cured fish and salted meat.
-    assert_eq!(rules.goods.len(), 57);
+    // CK-518 r27 §4.2 adds cured fish and salted meat, CK-724 tallow.
+    assert_eq!(rules.goods.len(), 58);
     assert_eq!(rules.pop_types.len(), 4);
     assert_eq!(
         rules.curves.keys().map(String::as_str).collect::<Vec<_>>(),
@@ -388,6 +388,7 @@ fn shipped_goods_have_the_owner_approved_tags() {
         ("bog_ore", &["iron_ore"][..]),
         ("shells", &["lime_source"][..]),
         ("iron_tools", &["tools"][..]),
+        ("tallow", &["fuel"][..]),
     ]);
     for good in &rules.goods {
         let expected_tags = expected.get(good.id.as_str()).copied().unwrap_or_default();

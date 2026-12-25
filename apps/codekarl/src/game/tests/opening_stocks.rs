@@ -83,12 +83,7 @@ fn ireland_stage_a_before_imports() {
     handoff.validate_for_state(&rules, &economy).unwrap();
     assert_eq!(ledgers.len(), starts.len());
 
-    for id in ["beef", "wine", "cut_stone"] {
-        let g = rules.goods.iter().position(|good| good.id == id).unwrap();
-        for place in &handoff.places {
-            assert_eq!(place.gross_produced[g], 0, "{} made {id}", place.place_id);
-        }
-    }
+    assert_what_the_year_made(&rules, &handoff);
 
     let readiness = readiness_report(&rules, &economy, &handoff).unwrap();
     let mut report = format!(
@@ -117,6 +112,24 @@ fn ireland_stage_a_before_imports() {
     append_stock_table(&mut report, &rules, &economy, &handoff);
     writeln!(report, "\n{readiness:#?}").unwrap();
     println!("{report}");
+}
+
+/// With tallow a butchered cow is worth more than a living one, so the year before butchers the growth of its herds (CK-724).
+fn assert_what_the_year_made(rules: &Rules, handoff: &StageAHandoff) {
+    let made = |id: &str| {
+        let g = rules.goods.iter().position(|good| good.id == id).unwrap();
+        handoff
+            .places
+            .iter()
+            .find(|place| place.gross_produced[g] > 0)
+            .map(|place| place.place_id.clone())
+    };
+    for id in ["beef", "hides", "tallow"] {
+        assert!(made(id).is_some(), "no place made {id}");
+    }
+    for id in ["wine", "cut_stone"] {
+        assert_eq!(made(id), None, "a place made {id}");
+    }
 }
 
 fn append_stock_table(

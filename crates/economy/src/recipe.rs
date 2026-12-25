@@ -26,6 +26,7 @@ mod yearly_projection;
 
 pub(crate) use batch_settlement::ForecastTrace;
 use batch_settlement::OutputAttribution;
+use batch_settlement::carcass_value;
 use batch_settlement::credit_recipe_amount;
 use batch_settlement::priced_outputs;
 use batch_settlement::settle_batch_method;

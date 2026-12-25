@@ -214,19 +214,17 @@ fn finish_pop_consumption(
     actual_intake_pm: u16,
     energy: Option<EnergyNeeds>,
 ) -> Result<u16, DataError> {
-    // Ticking rates are required by name for herbs and beeswax (owner ruling, clothing r1 excludes wool).
-    for id in ["herbs", "beeswax"] {
-        let Some(index) = rules.goods.iter().position(|good| good.id == id) else {
+    // The table alone says which goods are burned a little each day; wool, linen and hides have no row (owner ruling, clothing r1).
+    for (id, rates) in &rules.ticking_rates_million {
+        let Some(index) = rules.goods.iter().position(|good| good.id == *id) else {
             continue;
         };
         let good = &rules.goods[index];
         if place.pops[pop_index].stock[index] == 0 {
             continue;
         }
-        let rate = rules
-            .ticking_rates_million
-            .get(id)
-            .and_then(|rates| rates.get(&place.pops[pop_index].kind))
+        let rate = rates
+            .get(&place.pops[pop_index].kind)
             .copied()
             .ok_or_else(|| {
                 missing_data(
@@ -276,6 +274,8 @@ fn finish_pop_consumption(
             .ok_or_else(|| missing_data("ticking.spoilage".into(), "invalid spoilage age"))?;
         pop.consumption.stock_spoilage.set(key, age - removed);
         pop.stock[index] -= used;
+        // Light from a good that is also a fuel leaves the comfort set-aside no greater than the fuel still held (CK-724).
+        crate::fuel::debit_comfort_first(rules, pop, index, used);
         credit_benefits(pop, good, used)?;
         for (tier, value) in [
             good.necessities_centi,

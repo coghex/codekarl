@@ -219,6 +219,10 @@ fn dearest_material_cost(
         .goods
         .iter()
         .filter_map(|good| {
+            // Tallow is light first and by far the dearest heat: work burns it only where it has no other fuel (CK-724).
+            if good.id == "tallow" {
+                return None;
+            }
             // A class amount is in thousandths, as a good's supply is. A good's own amount is in whole units.
             let supplied = match input {
                 RecipeInput::Class(class) => good.category_supplied(class, 1),

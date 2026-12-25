@@ -303,18 +303,23 @@ fn render_bundle_exact_value_carry_and_missing_good_redistribution() {
         140_000_000
     );
 
-    // At 2% a month (20 pm): 210*0.02=4.2 beef, 70*0.02=1.4 pork, 70*0.02=1.4 barley, 140*0.02=2.8 milk
-    // Total value/month = 4.2*1 + 1.4*2 + 1.4*3 + 2.8*1 = 4.2 + 2.8 + 4.2 + 2.8 = 14.0!
-    // Over 5 months exact whole units (zero carry left): 21 beef, 7 pork, 7 barley, 14 cow_milk -> value 70 = 5 * 14!
+    // At 1% a month (10 pm): 210*0.01=2.1 beef, 70*0.01=0.7 pork, 70*0.01=0.7 barley, 140*0.01=1.4 milk
+    // Total value/month = 2.1*1 + 0.7*2 + 0.7*3 + 1.4*1 = 2.1 + 1.4 + 2.1 + 1.4 = 7.0!
+    // Over 10 months exact whole units (zero carry left): 21 beef, 7 pork, 7 barley, 14 cow_milk -> value 70 = 10 * 7!
+    let rate_pm = u16::try_from(base_kind.rate_pm).unwrap();
+    assert_eq!(rate_pm, 10, "a base client pays 1% of the fief a month");
     let mut carries = bundle.clone();
     let mut totals = [0_u64; 4];
     let goods = [beef, pork, barley, cow_milk];
-    for _ in 0..5 {
+    for _ in 0..10 {
         for (slot, &g) in goods.iter().enumerate() {
             let item = carries
                 .get_mut(Resource::Good(u32::try_from(g).unwrap()))
                 .unwrap();
-            totals[slot] += item.carry.accrue(item.base_millionths, 20, false).unwrap();
+            totals[slot] += item
+                .carry
+                .accrue(item.base_millionths, rate_pm, false)
+                .unwrap();
         }
     }
     assert_eq!(totals, [21, 7, 7, 14]);

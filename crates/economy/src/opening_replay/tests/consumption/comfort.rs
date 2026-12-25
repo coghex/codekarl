@@ -115,3 +115,22 @@ fn positive_comfort_and_ticking_use_maximum_not_sum() {
     assert_eq!(draw.ledger.household_opened[herbs], 0);
     case.finish(&rules);
 }
+
+#[test]
+fn ck724_the_year_before_burns_tallow_for_light_from_the_households_own_stock() {
+    let rules = shipped();
+    let mut place = fixture(&rules, 1);
+    people(&mut place, 0, 375, 0);
+    let tallow = good(&rules, "tallow");
+    place.pops[0].stock[tallow] = 3;
+    let farm = owned(&rules, &mut place, "farm", 0);
+    place.buildings[farm].stock[tallow] = 5;
+    let mut case = Case::new(&rules, place);
+    let (mut draw, hist) = case.draw(&rules);
+    consume(&mut draw, 0, &mut hist.pops[0]).unwrap();
+    assert_eq!(hist.pops[0].comfort[tallow], q(1, 2));
+    assert_eq!(draw.ledger.household_opened[tallow], 1);
+    assert_eq!(draw.place.pops[0].stock[tallow], 2);
+    assert_eq!(draw.place.buildings[farm].stock[tallow], 5);
+    case.finish(&rules);
+}

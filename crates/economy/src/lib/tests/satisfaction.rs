@@ -248,6 +248,10 @@ fn monthly_satisfaction_drift_runs_on_day_one_only() {
 )]
 fn missing_ticking_rate_is_refused_by_good_name() {
     let mut rules = tiny_rules();
+    // A good without a row is not burned (CK-724); a row without the household's kind is refused.
+    rules
+        .ticking_rates_million
+        .insert("herbs".to_owned(), BTreeMap::new());
     rules.goods.push(Good {
         spoil_ppm: 0,
         category: "grain".to_owned(),

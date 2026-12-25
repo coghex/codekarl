@@ -633,8 +633,8 @@ note('after_all ' .. #panel_shown)",
         pnote(&rig, "pbar_filter_rect "),
         format!("pbar_filter_rect {} {} 26 30", width - 58, height - 34)
     );
-    // CK-588's replayed stocks change the visible market rows on this shipped start. CK-681 adds clay, dug in the summer before.
-    assert_eq!(pnote(&rig, "goods "), "goods 42");
+    // CK-588's replayed stocks change the visible market rows on this shipped start. CK-681 adds clay, dug in the summer before, CK-724 tallow.
+    assert_eq!(pnote(&rig, "goods "), "goods 43");
     assert_eq!(
         pnote(&rig, "untagged "),
         "untagged herbs,beeswax,wrought iron"
@@ -654,18 +654,18 @@ note('after_all ' .. #panel_shown)",
     ppick_click(&mut rig, "herd");
     rig.opened();
     assert_eq!(pnote(&rig, "herd_order "), "herd_order cattle,pigs,sheep");
-    assert_eq!(pnote(&rig, "pcount "), "pcount 3 of 42");
+    assert_eq!(pnote(&rig, "pcount "), "pcount 3 of 43");
     assert_eq!(pnote(&rig, "figures_same "), "figures_same true");
     rig.opened();
     assert_eq!(pnote(&rig, "untagged_in_filters "), "untagged_in_filters 0");
-    assert_eq!(pnote(&rig, "after_all "), "after_all 42");
+    assert_eq!(pnote(&rig, "after_all "), "after_all 43");
     assert_eq!(
         pnote(&rig, "fabric_order "),
         "fabric_order hemp,hides,linen"
     );
     assert_eq!(
         pnote(&rig, "fuel_order "),
-        "fuel_order brushwood,peat,raw hardwood"
+        "fuel_order brushwood,peat,raw hardwood,tallow"
     );
     assert_eq!(
         pnote(&rig, "wood_order "),

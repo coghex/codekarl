@@ -128,7 +128,7 @@ forced_end = ["forfeit", "close_out"]
 tradable_sides = [false, false]
 duration_periods = 84
 allow_open_ended = false
-rate_pm = 20
+rate_pm = 10
 effects = ["protection", "winter_hospitality", "harvest_labour"]
 protection = { protected_side = "client", amount_pm = 250 }
 fief_species = "cattle"
@@ -148,7 +148,7 @@ carcass_units=6
 births_pm_year=500
 deaths_pm_year=80
 emergency_order=2
-yields=[{good="beef", units=220}, {good="hides", units=1}]
+yields=[{good="beef", units=220}, {good="hides", units=1}, {good="tallow", units=12}]
 
 [[herd_species]]
 animal="pigs"
@@ -167,7 +167,7 @@ shearing_months=[6]
 births_pm_year=800
 deaths_pm_year=80
 emergency_order=1
-yields=[{good="mutton", units=34}]
+yields=[{good="mutton", units=34}, {good="tallow", units=2}]
 
 [[herd_species]]
 animal="horses"
@@ -371,7 +371,7 @@ full = {noble={cattle=[8,1], horses=[1,1], land=[1,8]}, peasant={cattle=[2,1], h
 sources = ["Welsh laws"]
 
 [culture_goods.isles]
-known = ["oats", "barley", "peas_beans", "vegetables", "apples", "cow_milk", "sheep_milk", "butter", "buttermilk", "cow_cheese", "sheep_cheese", "sea_salt", "beef", "pork", "mutton", "white_fish", "oily_fish", "salmon", "eels", "freshwater_fish", "shellfish", "seaweed", "bird_game", "seabird_eggs", "feathers", "ale", "mead", "wine", "honey", "herbs", "wool", "beeswax", "hides", "linen", "hemp", "cattle", "pigs", "sheep", "hardwood", "peat", "horses", "straw", "brushwood", "hewn_timber_hard", "cured_fish", "salted_meat", "clay", "stone", "quarry_stone", "limestone", "bog_ore", "shells", "cut_stone", "lime", "charcoal", "wrought_iron", "iron_tools"]
+known = ["oats", "barley", "peas_beans", "vegetables", "apples", "cow_milk", "sheep_milk", "butter", "buttermilk", "cow_cheese", "sheep_cheese", "sea_salt", "beef", "pork", "mutton", "white_fish", "oily_fish", "salmon", "eels", "freshwater_fish", "shellfish", "seaweed", "bird_game", "seabird_eggs", "feathers", "ale", "mead", "wine", "honey", "herbs", "wool", "beeswax", "tallow", "hides", "linen", "hemp", "cattle", "pigs", "sheep", "hardwood", "peat", "horses", "straw", "brushwood", "hewn_timber_hard", "cured_fish", "salted_meat", "clay", "stone", "quarry_stone", "limestone", "bog_ore", "shells", "cut_stone", "lime", "charcoal", "wrought_iron", "iron_tools"]
 # The isles knew wine from the 450s (CK-463): its arrival shows that year, not the prehistoric mark.
 arrival = { wine = 450 }
 
@@ -889,6 +889,19 @@ niceties_centi=500
 luxuries_centi=0
 base_price=150
 pop_limit_milli=2000
+[[goods]]
+id="tallow"     # cattle and sheep fat: burned for light, and a fuel (CK-724)
+category = "hides_wax"
+tags=["fuel"]
+supplies={ fuel=22 }
+unit="pound"
+weight_g=450
+volume_ml=500
+necessities_centi=0
+niceties_centi=100
+luxuries_centi=0
+base_price=30
+pop_limit_milli=5000
 [[goods]]
 id="hides"
 spoil_ppm=335
@@ -1547,7 +1560,7 @@ resource="none"
 suitability="none"
 producer="peasant_labour"
 jobs=[{ id="peasant_labour", activity=3, places=2, pop_types=["peasant"], wage_weight_pm=1000, manager=false }]
-recipes=[{input={kind="butcher",id="cattle"}, work_milli=2000, outputs_milli={beef=220000,hides=1000}}, {input={kind="butcher",id="pigs"}, work_milli=800, outputs_milli={pork=117333}}, {input={kind="butcher",id="sheep"}, work_milli=300, outputs_milli={mutton=34320}}]
+recipes=[{input={kind="butcher",id="cattle"}, work_milli=2000, outputs_milli={beef=220000,hides=1000,tallow=12000}}, {input={kind="butcher",id="pigs"}, work_milli=800, outputs_milli={pork=117333}}, {input={kind="butcher",id="sheep"}, work_milli=300, outputs_milli={mutton=34320,tallow=2000}}]
 [[buildings.methods]]
 id="milking"
 size_units=1
@@ -1760,7 +1773,7 @@ resource="none"
 suitability="none"
 producer="butcher"
 jobs=[{ id="butcher", activity=4, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
-recipes=[{input={kind="butcher",id="cattle"}, work_milli=2000, outputs_milli={beef=220000,hides=1000}}, {input={kind="butcher",id="pigs"}, work_milli=800, outputs_milli={pork=117333}}, {input={kind="butcher",id="sheep"}, work_milli=300, outputs_milli={mutton=34320}}]
+recipes=[{input={kind="butcher",id="cattle"}, work_milli=2000, outputs_milli={beef=220000,hides=1000,tallow=12000}}, {input={kind="butcher",id="pigs"}, work_milli=800, outputs_milli={pork=117333}}, {input={kind="butcher",id="sheep"}, work_milli=300, outputs_milli={mutton=34320,tallow=2000}}]
 [[buildings.methods]]
 id="milking"
 size_units=1
@@ -1952,7 +1965,7 @@ resource="none"
 suitability="none"
 producer="butcher"
 jobs=[{ id="butcher", activity=4, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
-recipes=[{input={kind="butcher",id="cattle"}, work_milli=2000, outputs_milli={beef=220000,hides=1000}}, {input={kind="butcher",id="pigs"}, work_milli=800, outputs_milli={pork=117333}}, {input={kind="butcher",id="sheep"}, work_milli=300, outputs_milli={mutton=34320}}]
+recipes=[{input={kind="butcher",id="cattle"}, work_milli=2000, outputs_milli={beef=220000,hides=1000,tallow=12000}}, {input={kind="butcher",id="pigs"}, work_milli=800, outputs_milli={pork=117333}}, {input={kind="butcher",id="sheep"}, work_milli=300, outputs_milli={mutton=34320,tallow=2000}}]
 [[buildings.methods]]
 id="milking"
 size_units=1
@@ -2108,7 +2121,7 @@ resource="none"
 suitability="none"
 producer="butcher"
 jobs=[{ id="butcher", activity=4, sex_target={ women=0, men=1000 }, sex_max={ women=100, men=1000 }, places=2, pop_types=["labourer"], wage_weight_pm=1000, manager=false }]
-recipes=[{input={kind="butcher",id="cattle"}, work_milli=2000, outputs_milli={beef=220000,hides=1000}}, {input={kind="butcher",id="pigs"}, work_milli=800, outputs_milli={pork=117333}}, {input={kind="butcher",id="sheep"}, work_milli=300, outputs_milli={mutton=34320}}]
+recipes=[{input={kind="butcher",id="cattle"}, work_milli=2000, outputs_milli={beef=220000,hides=1000,tallow=12000}}, {input={kind="butcher",id="pigs"}, work_milli=800, outputs_milli={pork=117333}}, {input={kind="butcher",id="sheep"}, work_milli=300, outputs_milli={mutton=34320,tallow=2000}}]
 [[buildings.methods]]
 id="milking"
 size_units=1
@@ -2419,6 +2432,11 @@ clergy=4000
 labourer=500
 noble=2000     # candles for the hall: between labourers (500) and monks (4000)
 peasant=250
+[ticking_rates_million.tallow]
+clergy=8000
+labourer=4000
+noble=8000
+peasant=4000
 [diet_profiles.peasant]
 oats=400
 barley=150

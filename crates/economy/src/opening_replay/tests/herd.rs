@@ -396,8 +396,10 @@ fn shipped_slaughter_prices_and_culture_gate() {
         production.herds[0].offtake[s] = ratio(1, 1);
     }
     let output = step(&rules, &place, &mut production, day);
-    assert_eq!(output[good(&rules, "pork")], 117);
-    assert_eq!(output[good(&rules, "beef")], 0);
+    assert_eq!(output[good(&rules, "beef")], 220);
+    assert_eq!(output[good(&rules, "hides")], 1);
+    assert_eq!(output[good(&rules, "tallow")], 12);
+    assert_eq!(output[good(&rules, "pork")], 0);
     assert_eq!(output[good(&rules, "mutton")], 0);
     for animal in ["cattle", "pigs", "sheep"] {
         let s = species(&rules, animal);
@@ -408,7 +410,7 @@ fn shipped_slaughter_prices_and_culture_gate() {
         );
         assert_eq!(
             production.herds[0].offtake[s],
-            ExactRatio::from(u64::from(animal != "pigs")) + accrued
+            ExactRatio::from(u64::from(animal != "cattle")) + accrued
         );
     }
     let culture = rules

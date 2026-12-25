@@ -2,10 +2,10 @@
 
 use super::{
     BTreeMap, BigInt, BuildingState, BuildingType, DataError, ExactRatio, ForecastTrace, JobPool,
-    OutputAttribution, RecipeInput, Rules, WorkInHand, credit_output, credit_recipe_amount,
-    exact_carcass_output, exact_carcass_work, fraction_value, herd_standard_level,
-    method_uses_input, missing_data, priced_outputs, settle_batch_method, spend_carcass_exact,
-    split_fraction, zero,
+    OutputAttribution, RecipeInput, Rules, WorkInHand, carcass_value, credit_output,
+    credit_recipe_amount, exact_carcass_output, exact_carcass_work, fraction_value,
+    herd_standard_level, method_uses_input, missing_data, priced_outputs, settle_batch_method,
+    spend_carcass_exact, split_fraction, zero,
 };
 
 /// Settle each method's recipes against one work budget and shared input ledgers.
@@ -242,22 +242,7 @@ pub(crate) fn settle_all_exact_combined(
         if let Some(mut work) = building.recipe_state.work_in_hand.remove(&method.id) {
             let total_work = exact_carcass_work(&work)? / BigInt::from(1000);
             let total_value = if trace.is_some() {
-                let mut value = zero();
-                for id in work
-                    .outputs_milli
-                    .keys()
-                    .chain(work.output_fractions.keys())
-                    .collect::<std::collections::BTreeSet<_>>()
-                {
-                    let index = rules
-                        .goods
-                        .iter()
-                        .position(|good| &good.id == id)
-                        .ok_or_else(|| missing_data("recipe.forecast".into(), "unknown output"))?;
-                    value += exact_carcass_output(&work, id)? * BigInt::from(prices[index])
-                        / BigInt::from(1000);
-                }
-                value
+                carcass_value(rules, prices, &work)?
             } else {
                 zero()
             };
@@ -571,12 +556,14 @@ pub(crate) fn settle_all_exact_combined(
                                 |surplus| surplus[index] > 0,
                             )
                         {
+                            let mut taken = 0;
                             if let Some(surplus) = business_surplus.as_deref_mut() {
                                 surplus[index] -= 1;
                             } else {
                                 let heads = building.herds[index];
                                 if let Some(total) = building.recipe_state.fleece.get_mut(name) {
-                                    *total -= crate::herd::fleece_share(*total, heads, 1)?;
+                                    taken = crate::herd::fleece_share(*total, heads, 1)?;
+                                    *total -= taken;
                                 }
                                 building.herds[index] -= 1;
                                 head_months[index] = head_months[index]
@@ -592,6 +579,12 @@ pub(crate) fn settle_all_exact_combined(
                                 work_milli: recipe.work_milli,
                                 outputs_milli: recipe.outputs_milli.clone(),
                                 ..WorkInHand::default()
+                            };
+                            crate::daily_recipe::add_fleece(definition, &mut in_hand, taken)?;
+                            let value = if taken == 0 {
+                                value.clone()
+                            } else {
+                                carcass_value(rules, prices, &in_hand)?
                             };
                             let prior = output_attribution.as_ref().map(|_| made.clone());
                             let spent = spend_carcass_exact(&mut in_hand, &mut capacity, made)?;
@@ -613,7 +606,7 @@ pub(crate) fn settle_all_exact_combined(
                                 let last = trace.consume(
                                     method_index,
                                     &spent,
-                                    &(value * &fraction),
+                                    &(&value * &fraction),
                                     &(&price * &fraction),
                                 )?;
                                 if (in_hand.work_milli > 0 || in_hand.work_fraction.is_some())

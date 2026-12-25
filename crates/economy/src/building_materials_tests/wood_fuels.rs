@@ -188,7 +188,7 @@ fn a_woodcutting_level_makes_3000_faggots_in_the_cutting_months_and_a_farm_level
 }
 
 /// Brushwood is a fuel like the others (CK-495 section 1.2): the cheapest per unit of fuel at base prices (8 for a thousand units, against
-/// peat's 8.57 and hardwood's 10), counted and spared by the accepted fuel rules, and no part of the `wood` category a vehicle's inputs
+/// peat's 8.57, hardwood's 10 and tallow's 1,364), counted and spared by the accepted fuel rules, and no part of the `wood` category a vehicle's inputs
 /// read. A pop whose fuel is held in hardwood alone may hold no brushwood: nothing asks it to.
 #[test]
 fn brushwood_is_burnt_and_spared_with_the_other_fuels_and_builds_no_cart() {
@@ -198,14 +198,15 @@ fn brushwood_is_burnt_and_spared_with_the_other_fuels_and_builds_no_cart() {
         .iter()
         .map(|good| good.base_price * 1000)
         .collect();
-    let (brushwood, peat, hardwood) = (
+    let (brushwood, peat, hardwood, tallow) = (
         good_at(&rules, "brushwood"),
         good_at(&rules, "peat"),
         good_at(&rules, "hardwood"),
+        good_at(&rules, "tallow"),
     );
     assert_eq!(
         fuel::fuel_ranking(&rules, &prices, false).unwrap(),
-        [brushwood, peat, hardwood],
+        [brushwood, peat, hardwood, tallow],
         "the cheapest fuel per unit of heat first"
     );
     let mut stock = vec![0; rules.goods.len()];

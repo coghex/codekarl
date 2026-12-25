@@ -576,11 +576,14 @@ pub use opening_employment::reconcile_named_staff;
 use opening_employment::select_provisional_release;
 
 #[cfg(test)]
+use opening_level_selection::Placing;
+#[cfg(test)]
 use opening_level_selection::Site;
 #[cfg(test)]
 use opening_level_selection::assign_building_levels;
 use opening_level_selection::level_candidates;
-use opening_level_selection::{BuildingAssignment, Ground, KeptLevels, Opening, Placing};
+use opening_level_selection::{BuildingAssignment, Ground, KeptLevels, Opening};
+use opening_level_selection::{PlaceNeed, divide_place, with_dairy_herds};
 use opening_level_selection::{keeps_sheep, kept_levels};
 
 use opening_population::EstateHousehold;
@@ -590,11 +593,11 @@ use opening_population::make_pop;
 #[cfg(test)]
 use opening_population::merge_into_cohort;
 
-use opening_shearing::opening_output_for_records;
 use opening_shearing::place_opening_shearing;
 use opening_shearing::report_unstaffed_shearers;
 use opening_shearing::starting_method_output;
 use opening_shearing::trade_food_for_opening_shearing;
+use opening_shearing::{opening_output_for_records, opening_output_of_herds};
 
 use overflow_routes::alms_order;
 use overflow_routes::needs_draw_order;

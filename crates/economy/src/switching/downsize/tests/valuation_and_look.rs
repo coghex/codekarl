@@ -579,7 +579,13 @@ fn the_scheduled_look_downsizes_the_cattle_farm_that_only_two_changes_together_w
     let mut found = None;
     for k in 1..=2_000_u64 {
         let mut prices = base.clone();
-        for (id, price) in [("cattle", 100), ("cow_milk", 6), ("beef", 4), ("hides", 20)] {
+        for (id, price) in [
+            ("cattle", 100),
+            ("cow_milk", 6),
+            ("beef", 4),
+            ("hides", 20),
+            ("tallow", 1),
+        ] {
             prices[named(id)] = price * k;
         }
         place.month_opening_prices_milli.clone_from(&prices);

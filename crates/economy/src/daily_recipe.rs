@@ -13,6 +13,7 @@ mod rates_milk_and_shear;
 mod rounding_and_work;
 
 pub use carcass_and_slaughter::SlaughterPass;
+pub(crate) use carcass_and_slaughter::add_fleece;
 pub use carcass_and_slaughter::commit_carcass;
 pub use carcass_and_slaughter::slaughter_pass;
 pub use carcass_and_slaughter::spend_in_hand;

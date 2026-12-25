@@ -141,12 +141,12 @@ fn ck477_iteration_prices_recompute_funding_and_fuel_spare_on_frozen_stock() {
 #[test]
 fn ck477_price_cap_keeps_the_240th_real_price_step() {
     // This fixed stock-and-price fixture has price-dependent funded orders that are still moving at the cap.
-    // CK-518 adds two goods, so sample 83 retains that property under the new random stream.
+    // Each new good moves the random stream; with CK-724's tallow sample 14 has that property.
     let mut rules = rules_with(&["ox_cart"]);
     rules.price_k_pm = 10_000;
     let mut random = 0x1234_5678_u64;
     let mut selected = None;
-    for sample in 0..=83 {
+    for sample in 0..=14 {
         let mut state = world(vec![home_place(&rules, "home", 40, 40)]);
         for pop in &mut state.places[0].pops {
             for stock in &mut pop.stock {
@@ -162,7 +162,7 @@ fn ck477_price_cap_keeps_the_240th_real_price_step() {
                 .wrapping_add(1);
             *price = 1 + random % (good.base_price * 5000);
         }
-        if sample == 83 {
+        if sample == 14 {
             selected = Some(state);
         }
     }

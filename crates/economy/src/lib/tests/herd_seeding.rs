@@ -357,6 +357,10 @@ fn shipped_herd_species_values_are_literal() {
                     HerdYield {
                         good: "hides".into(),
                         units: 1
+                    },
+                    HerdYield {
+                        good: "tallow".into(),
+                        units: 12
                     }
                 ],
                 products: Vec::new()
@@ -383,10 +387,16 @@ fn shipped_herd_species_values_are_literal() {
                 births_pm_year: 800,
                 deaths_pm_year: 80,
                 emergency_order: 1,
-                yields: vec![HerdYield {
-                    good: "mutton".into(),
-                    units: 34
-                }],
+                yields: vec![
+                    HerdYield {
+                        good: "mutton".into(),
+                        units: 34
+                    },
+                    HerdYield {
+                        good: "tallow".into(),
+                        units: 2
+                    }
+                ],
                 products: Vec::new()
             },
             HerdSpecies {

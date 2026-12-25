@@ -11,6 +11,12 @@ fn price_per(rules: &Rules, g: usize, supply: u128) -> Q {
     Q::from_unsigned(u128::from(rules.goods[g].base_price), supply)
 }
 
+/// Whether homes also burn a good daily for light.
+fn burned_for_light(rules: &Rules, g: usize) -> bool {
+    rules.ticking_rates_million.contains_key(&rules.goods[g].id)
+}
+
+/// The fuels in the order a home burns them for heat: what is also burned for light comes last (CK-724).
 pub(in crate::opening_replay) fn fuel_ranking(rules: &Rules) -> Vec<(usize, u128)> {
     let mut ranking = rules
         .goods
@@ -22,9 +28,9 @@ pub(in crate::opening_replay) fn fuel_ranking(rules: &Rules) -> Vec<(usize, u128
         })
         .collect::<Vec<_>>();
     ranking.sort_by(|&(a, sa), &(b, sb)| {
-        rules.goods[b]
-            .spoil_ppm
-            .cmp(&rules.goods[a].spoil_ppm)
+        burned_for_light(rules, a)
+            .cmp(&burned_for_light(rules, b))
+            .then_with(|| rules.goods[b].spoil_ppm.cmp(&rules.goods[a].spoil_ppm))
             .then_with(|| price_per(rules, a, sa).cmp(&price_per(rules, b, sb)))
             .then_with(|| a.cmp(&b))
     });
@@ -49,6 +55,21 @@ pub(in crate::opening_replay) fn clothing_ranking(rules: &Rules) -> Vec<(usize, 
     ranking
 }
 
+/// Open fuel for a home's hearth up to `target`. A fuel that is also burned for light is taken only when neither the
+/// home nor its buildings have another (CK-724).
+fn open_fuel(
+    draw: &mut DayDraw<'_>,
+    pop: usize,
+    ranking: &[(usize, u128)],
+    hearth: &mut u128,
+    target: u128,
+) -> Result<(), DataError> {
+    let (fuels, light) =
+        ranking.split_at(ranking.partition_point(|&(g, _)| !burned_for_light(draw.rules, g)));
+    draw.open_into(pop, Order::Fuel, fuels, hearth, target)?;
+    draw.open_into(pop, Order::Fuel, light, hearth, target)
+}
+
 pub(in crate::opening_replay) fn burn(
     draw: &mut DayDraw<'_>,
     pop: usize,
@@ -60,11 +81,11 @@ pub(in crate::opening_replay) fn burn(
     let survival = fuel::fuel_daily_need_at(draw.rules, &draw.place.pops[pop], degree_hours)?;
     let comfort = fuel::comfort_target(draw.rules, draw.place, &draw.place.pops[pop])?
         / u128::from(year_days);
-    draw.open_into(pop, Order::Fuel, ranking, &mut history.hearth, survival)?;
+    open_fuel(draw, pop, ranking, &mut history.hearth, survival)?;
     let used = history.hearth.min(survival);
     history.hearth -= used;
     if used == survival {
-        draw.open_into(pop, Order::Fuel, ranking, &mut history.hearth, comfort)?;
+        open_fuel(draw, pop, ranking, &mut history.hearth, comfort)?;
         history.hearth = history.hearth.saturating_sub(comfort);
     }
     Ok(())

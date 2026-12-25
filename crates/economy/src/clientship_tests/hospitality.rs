@@ -549,7 +549,8 @@ fn ck612_hospitality_without_personal_ticking_goods_matches_accepted_state() {
     consumption_with_segments(&rules, &mut state, date(768, 12, 2));
     let digest = ck_sim::fnv1a(&state.to_bytes().unwrap());
     // CK-680 saves what a building has dug and may dig.
-    assert_eq!(digest, 0x9631_d1c7_c466_e0a2);
+    // CK-724 adds a good, tallow, to every list kept by good.
+    assert_eq!(digest, 0x110a_ba36_2129_28f4);
 }
 
 #[test]

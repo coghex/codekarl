@@ -56,6 +56,50 @@ pub fn spend_in_hand(
     Some((spent.div(&Fraction::integer(1000)), made))
 }
 
+/// Add to a new carcass the wool its animal takes from the flock (CK-724): what the building's shearing recipe for the animal gives
+/// for a full year's fleece, times the fleece taken. Without a fleece or such a recipe nothing is added.
+///
+/// # Errors
+/// Returns an error for an invalid saved quantity.
+pub(crate) fn add_fleece(
+    definition: &crate::BuildingType,
+    work: &mut crate::WorkInHand,
+    taken: u64,
+) -> Result<(), DataError> {
+    if taken == 0 {
+        return Ok(());
+    }
+    let shearing = definition
+        .methods
+        .iter()
+        .flat_map(|method| &method.recipes)
+        .find(|recipe| {
+            matches!(&recipe.input, crate::RecipeInput::Shear(animal) if *animal == work.species)
+        });
+    let Some(shearing) = shearing else {
+        return Ok(());
+    };
+    let fail = || missing_data("production.slaughter".into(), "invalid carcass fleece");
+    for (id, amount) in &shearing.outputs_milli {
+        let held = saved_quantity(
+            work.outputs_milli.get(id).copied().unwrap_or(0),
+            work.output_fractions.get(id),
+        )
+        .ok_or_else(fail)?;
+        let wool = Fraction::ratio(u128::from(*amount) * u128::from(taken), 12_000);
+        let (whole, fraction) = split_saved(&held.add(&wool)).ok_or_else(fail)?;
+        if whole > 0 {
+            work.outputs_milli.insert(id.clone(), whole);
+        }
+        if let Some(fraction) = fraction {
+            work.output_fractions.insert(id.clone(), fraction);
+        } else {
+            work.output_fractions.remove(id);
+        }
+    }
+    Ok(())
+}
+
 /// Commit one eligible live head to a butcher method's in-hand carcass.
 /// A zero-work day must not call this: callers commit only with work available.
 /// Returns false when the herd, culture, season or per-head economics forbid it.
@@ -164,23 +208,24 @@ pub fn commit_carcass(
     {
         return Ok(false);
     }
-    let fleece = building
+    let taken = building
         .recipe_state
         .fleece
         .get(animal)
-        .copied()
-        .map(|total| crate::herd::fleece_share(total, heads, 1).map(|taken| total - taken))
-        .transpose()?;
+        .map(|&total| crate::herd::fleece_share(total, heads, 1))
+        .transpose()?
+        .unwrap_or(0);
     let remaining = heads.checked_sub(1).ok_or_else(fail)?;
-    let work = crate::WorkInHand {
+    let mut work = crate::WorkInHand {
         species: animal.clone(),
         work_milli: recipe.work_milli,
         outputs_milli: recipe.outputs_milli.clone(),
         ..Default::default()
     };
+    add_fleece(definition, &mut work, taken)?;
     building.herds[species] = remaining;
-    if let Some(fleece) = fleece {
-        building.recipe_state.fleece.insert(animal.clone(), fleece);
+    if let Some(fleece) = building.recipe_state.fleece.get_mut(animal) {
+        *fleece -= taken;
     }
     building
         .recipe_state

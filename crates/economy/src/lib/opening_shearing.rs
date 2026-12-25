@@ -51,6 +51,21 @@ pub(super) fn opening_output_for_records(
     calendar: (u16, u8),
     quality_pm: &crate::FarmlandQuality,
 ) -> Result<BTreeMap<String, u64>, DataError> {
+    opening_output_of_herds(
+        rules, building, records, None, culture, calendar, quality_pm,
+    )
+}
+
+/// As `opening_output_for_records`, with the given `herds`, the heads of each kind of animal, where some are given.
+pub(super) fn opening_output_of_herds(
+    rules: &Rules,
+    building: &BuildingType,
+    records: &[LevelRecord],
+    herds: Option<&[u64]>,
+    culture: Option<&str>,
+    calendar: (u16, u8),
+    quality_pm: &crate::FarmlandQuality,
+) -> Result<BTreeMap<String, u64>, DataError> {
     let mut output = BTreeMap::<String, u64>::new();
     for record in records {
         let method = &building.methods[record.method as usize];
@@ -74,7 +89,7 @@ pub(super) fn opening_output_for_records(
     }
     if let Some(culture) = culture {
         for (good, amount) in
-            opening_recipes::project(rules, building, records, culture, calendar.0, calendar.1)?
+            opening_recipes::project_herds(rules, building, records, herds, culture, calendar)?
                 .into_iter()
                 .enumerate()
         {

@@ -2,8 +2,8 @@
 
 use super::{
     BTreeMap, BigInt, BuildingState, BuildingType, DataError, ExactRatio, RecipeInput, Rules,
-    WorkInHand, fraction_value, herd_standard_level, missing_data, spend_carcass_exact,
-    split_fraction, zero,
+    WorkInHand, exact_carcass_output, fraction_value, herd_standard_level, missing_data,
+    spend_carcass_exact, split_fraction, zero,
 };
 
 pub(super) fn credit_recipe_amount(
@@ -36,6 +36,29 @@ pub(super) fn priced_outputs(
         value += BigInt::from(*amount) * BigInt::from(prices[index]);
     }
     Ok(ExactRatio::new(value, 1000.into()))
+}
+
+/// What a carcass still has to give, at the given prices.
+pub(super) fn carcass_value(
+    rules: &Rules,
+    prices: &[u64],
+    work: &WorkInHand,
+) -> Result<ExactRatio, DataError> {
+    let mut value = zero();
+    for id in work
+        .outputs_milli
+        .keys()
+        .chain(work.output_fractions.keys())
+        .collect::<std::collections::BTreeSet<_>>()
+    {
+        let index = rules
+            .goods
+            .iter()
+            .position(|good| &good.id == id)
+            .ok_or_else(|| missing_data("recipe.forecast".into(), "unknown output"))?;
+        value += exact_carcass_output(work, id)? * BigInt::from(prices[index]) / BigInt::from(1000);
+    }
+    Ok(value)
 }
 
 pub(crate) struct ForecastTrace {
@@ -468,12 +491,14 @@ pub(super) fn settle_batch_method(
                         |surplus| surplus[species] > 0,
                     )
                 {
+                    let mut taken = 0;
                     if let Some(surplus) = business_surplus.as_deref_mut() {
                         surplus[species] -= 1;
                     } else {
                         let heads = building.herds[species];
                         if let Some(total) = building.recipe_state.fleece.get_mut(animal) {
-                            *total -= crate::herd::fleece_share(*total, heads, 1)?;
+                            taken = crate::herd::fleece_share(*total, heads, 1)?;
+                            *total -= taken;
                         }
                         building.herds[species] -= 1;
                         head_months[species] = head_months[species]
@@ -488,6 +513,16 @@ pub(super) fn settle_batch_method(
                         work_milli: item.work_milli,
                         outputs_milli: item.outputs_milli.clone(),
                         ..WorkInHand::default()
+                    };
+                    if let Some(definition) =
+                        rules.buildings.iter().find(|kind| kind.id == building.kind)
+                    {
+                        crate::daily_recipe::add_fleece(definition, &mut carcass, taken)?;
+                    }
+                    let output_value = if taken == 0 {
+                        output_value.clone()
+                    } else {
+                        carcass_value(rules, prices, &carcass)?
                     };
                     let before = made.clone();
                     let spent = spend_carcass_exact(&mut carcass, capacity, made)?;
