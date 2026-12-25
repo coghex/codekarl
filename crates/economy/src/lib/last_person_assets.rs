@@ -2,7 +2,7 @@
 
 use super::{
     BuildingState, DataError, EconomyState, PlaceState, Rules, SupperState, contracts,
-    debit_storehouse, expedition, missing_data, route_past_account, spoilage, staged_assets,
+    debit_storehouse, expedition, missing_data, route_past_account, spoilage, staged_assets, trade,
 };
 
 /// A pop's place and slot.
@@ -13,7 +13,7 @@ pub(super) type AssetUndo = Box<(Vec<PlaceState>, SupperState)>;
 
 fn fail() -> DataError {
     missing_data(
-        "marriage.assets".into(),
+        "last_person.assets".into(),
         "holdings do not match the rules, or do not fit",
     )
 }
@@ -301,6 +301,24 @@ fn draw(
     if drawn == units { Ok(age) } else { Err(fail()) }
 }
 
+/// After a step moved people out of a pop and settled its place's owners: if nobody is left in the pop, its unstarted trade jobs end and
+/// what the movers could not take passes on. Returns the units of each good that ended jobs put in the place's stores and those that
+/// nothing took, for the step's own account of its stock. An error can leave the place half changed, so the caller passes a staged one.
+pub(super) fn pass_on_after_move(
+    rules: &Rules,
+    place: &mut PlaceState,
+    slot: usize,
+) -> Result<[Vec<u64>; 2], DataError> {
+    let pop = place.pops.get(slot).ok_or_else(fail)?;
+    if pop.workers > 0 || pop.dependents > 0 || holds_nothing(place, slot) {
+        return Ok([vec![0; rules.goods.len()], vec![0; rules.goods.len()]]);
+    }
+    check_lengths(rules, place, slot)?;
+    let returned = trade::end_unstarted_jobs(rules, place, slot)?;
+    let lost = pass_on_left_assets(rules, place, slot)?;
+    Ok([returned.unwrap_or_else(|| vec![0; lost.len()]), lost])
+}
+
 /// Passes on what a pop with nobody left still holds at its place: its free vehicles as a dead pop's at the release of its estate, then
 /// its goods, in store and on account, by the overflow route. Returns the units of each good that nothing took, which the place's
 /// counters record as lost. An error can leave the place half changed.
@@ -310,7 +328,7 @@ pub(super) fn pass_on_left_assets(
     slot: usize,
 ) -> Result<Vec<u64>, DataError> {
     contracts::release_vehicles(rules, place, slot)
-        .map_err(|problem| missing_data("marriage.vehicles".into(), problem))?;
+        .map_err(|problem| missing_data("last_person.vehicles".into(), problem))?;
     let mut lost = vec![0; rules.goods.len()];
     for (good, lost) in lost.iter_mut().enumerate() {
         let units = held(place, slot, good)?;
