@@ -567,6 +567,12 @@ monks die").
   another place. They work from the 2nd. Places still open are filled by the ordinary hiring;
 - **the offer (CK-700):** every building with work now offers at least 40% of its expected profit per worker (`labour_share_pm = 400`), never more than that
   profit. The wright, mason's yard, lime kiln, charcoal pile, lumber camp, bloomery and smithy had no such share before;
+- **the pay check on the 1st (CK-748):** a level goes on when what it brings home in the month pays its bill for tools and the wages
+  of its hired workers, and pauses when it does not; at exactly nothing it stays as it was. A level that cuts beyond the place's land
+  brings home its distance factor's part of the month, after what the lack of tools takes off it: (value − loss) × factor − bill −
+  wages. The bill and the wages are never less for the distance. The rank of a building's jobs reads the same value. The offer does
+  not: it stays on the full month. So a camp of hired fellers stops when it brings home less than about two fifths of a month at the
+  place itself, or sooner where wages are high; owners who cut for themselves take no wage and go on at any distance;
 - **the order:**
   1. owners, as coverage needs;
   2. then workers of each kind, from that kind's own pops at the place. Where a kind has several households there, each person comes
