@@ -100,6 +100,8 @@ fodder), so they are made, stored to their room and the rest overflows by the ex
   pop with the most fellers employed inherits it; with none employed either it is abandoned and keeps its stock, and hires as usual
   (CK-481's keeper pool does not apply: fellers come by the ordinary hiring). Owner pops' own fellers cost them no wages; a religious
   camp's labourer fellers are paid by the monks. A camp offers at least 40% of the expected profit per worker as pay, like a farm (CK-700).
+  The offer is reckoned on wood cut at the place itself. A camp that cuts farther out pays the same wage for less wood, and pauses
+  when that wood does not pay it (CK-748).
 - **Authored as data.** A place's override gains `lumber_camps = [{ levels, owner_type }]`, at most one per owner type, and `farm_units`,
   the farm's capacity in units, replacing the farm levels times five when present: the farm is written in units because its methods cost
   1, 2 or 5 each, and a remainder below 5 is held exactly. The 768 start moves the woodcutting the accepted opening placed on its farms

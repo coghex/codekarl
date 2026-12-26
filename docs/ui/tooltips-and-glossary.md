@@ -549,13 +549,16 @@ Lengths below are in UI pixels (`ui.P` units each, §3.3) unless they say units.
     | Class | Its lines |
     |---|---|
     | `pop_food` | one line per food the pop holds: the good, its units and unit, and its share as `P% of food held` |
-    | `jobs` | `employed N`; `unemployed N` |
+    | `jobs` | `employed N`; `unemployed N`; then `characters N` (the pop's named able adults) and `away N` (its workers held for a started trade job, the building of a vehicle among them, or for an expedition), each only when above 0 (CK-751) |
     | `pop_housing` | basic and makeshift, the pop's people in each |
     | `pop_crowding` | the pop's crowding in % (`—` when it has none); housing, its housed people |
     | `staff` | `filled N`; `open N` |
     | `store` | `used N L of N L` |
     | `wage` | the twelve months, newest first, then `average W` |
     | `herd` | the species, `N of N`: head of maximum |
+
+    The pop row's tooltip and the text lines name the same figures as `jobs`, in the same order. The four add up to the pop's workers.
+    The jobs bar on the pop card shows the employed out of the employed and unemployed, which are the unnamed adults at home (CK-751).
 
   - **The wage lines:** a month is `<Mon> <year>: W per head (N paid)`. `<Mon>` is the month's three-letter English name, `W` the
     wage with one decimal, and `(N paid)` shows only when the paid heads are known. A month no payday has written has no year and
