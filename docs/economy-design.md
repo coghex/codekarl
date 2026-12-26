@@ -569,10 +569,14 @@ monks die").
   profit. The wright, mason's yard, lime kiln, charcoal pile, lumber camp, bloomery and smithy had no such share before;
 - **the order:**
   1. owners, as coverage needs;
-  2. then workers of each kind, from that kind's own pops at the place;
+  2. then workers of each kind, from that kind's own pops at the place. Where a kind has several households there, each person comes
+     from the one with the largest part of its grown people of that sex without work, and of equals from the earlier in the list
+     (CK-745). Named characters do not count;
   3. then **movement** (below).
 - **at the start (CK-704)** the places are filled at once. Within a building managers come first, and then the jobs that may hold the
-  fewest women, so that the men are not all taken by jobs that women could do. Hiring in play is not changed by this.
+  fewest women, so that the men are not all taken by jobs that women could do. Between households of one
+  kind the start chooses as play does (CK-745), also for managers' places and for the peasants who fill an estate's empty places. Its
+  first hiring counts named characters among a household's grown people. Hiring in play is not changed by this.
 
 **Movement between pops (Firm, r17).** An open position draws people from other pops when they are paid less than its posted wage:
 - **labourer positions** draw from **peasants** at the place (the vision's "labourers are hired from the peasant population");
@@ -694,6 +698,14 @@ monks die").
   2. if it has owners at a building, that building's stockpile and the building's communal account.
 
   Labourers draw only from their own account.
+- **A store with several owners is taken by shares (CK-744).** Where more than one household of the place owns a building, each may
+  take of a good, on its turn, at most what is there for it × its share ÷ the shares of the owner households whose turn has not come
+  yet, itself included, to the nearest whole unit. This holds for food, fuel, light and clothing, for animals killed in hunger, and in
+  the year before the start. What it takes in one turn counts together, also when tallow is taken once to burn and once for light.
+  Nothing of this is saved. Who comes later may take what an earlier household did not want, so the order of the households still
+  matters where one wants less than its share. Of a single unit the larger owner gets it. A lord fed by his clients counts as one
+  whose turn has not come. Payments, wages, trade and a building's own upkeep do not follow this rule, and the common store's
+  accounts are as before.
 
 ### 3.7 Eating and needs, daily at noon
 
