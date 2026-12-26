@@ -431,6 +431,9 @@ bar:choose(1)
 eq(names(bar:view(rows)), "an N\u{E1}s,Ard Macha,\u{C1}th Cliath,Eamhain")
 bar:choose(1)
 eq(names(bar:view(rows)), "Eamhain,\u{C1}th Cliath,Ard Macha,an N\u{E1}s", "descending is the same order reversed")
+bar.direction = "ascending"
+local english = {row("Zell", "x", 1), row("\u{DE}ored", "x", 1), row("Tilbury", "x", 1), row("\u{C6}thelred", "x", 1), row("Alhmund", "x", 1)}
+eq(names(bar:view(english)), "\u{C6}thelred,Alhmund,\u{DE}ored,Tilbury,Zell", "ash sorts as ae and thorn as th")
 "#],
     );
     rig.opened();

@@ -47,6 +47,15 @@ pub(crate) fn small(place: &mut PlaceState, people: u64) {
     }
 }
 
+/// Everybody of one pop of the place is gone.
+pub(crate) fn leave_nobody(place: &mut PlaceState, pop: usize) {
+    let pop = &mut place.pops[pop];
+    pop.workers = 0;
+    pop.dependents = 0;
+    pop.cells = population::Population::default();
+    pop.disease_state = disease::DiseaseStates::default();
+}
+
 pub(crate) fn building_state(rules: &Rules, kind: &str, levels: u32, pops: usize) -> BuildingState {
     let goods = rules.goods.len();
     let methods = rules

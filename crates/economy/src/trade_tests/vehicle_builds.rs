@@ -492,6 +492,35 @@ fn hired_hands_are_paid_in_goods_when_the_job_starts_and_eat_at_supper() {
 }
 
 #[test]
+fn a_vehicle_finished_for_a_pop_with_nobody_left_passes_to_the_churchs_owner() {
+    let rules = herd_rules();
+    let mut place = place(&rules, 3);
+    settle_the_rest(&rules, &mut place, &["hardwood"]);
+    only_workers(&mut place, CLERGY, 5);
+    spare(&rules, &mut place, PEASANT, "oats", 5);
+    place.pops[CLERGY].stock[good(&rules, "oats")] = 0;
+    place.pops[PEASANT].stock[wood(&rules)] = 2;
+    let church = add_building(&rules, &mut place, "monastery", 1);
+    own(&mut place, church, CLERGY, 1);
+    tests::prepare_test_people(&mut place);
+    let mut state = state_of(place);
+    state
+        .order_build(&rules, 0, PEASANT, "hand_cart", hours(at(10, 5)))
+        .unwrap();
+    run_trade_hour(&rules, &mut state, at(10, 5)).unwrap();
+    let hands = state.places[0].trade.jobs[0].hands.as_ref().unwrap();
+    assert_eq!(hands.pop as usize, CLERGY, "hired");
+    leave_nobody(&mut state.places[0], PEASANT);
+    run_trade_hour(&rules, &mut state, at(10, 9)).unwrap();
+    let trade = &state.places[0].trade;
+    assert!(trade.jobs.is_empty());
+    assert_eq!(trade.held(CLERGY), 0, "the hands are released");
+    let vehicles: Vec<_> = trade.vehicles.iter().map(|v| (v.pop, v.free)).collect();
+    assert_eq!(vehicles, [(u32::try_from(CLERGY).unwrap(), true)]);
+    validate_trade_state(&rules, &state).unwrap();
+}
+
+#[test]
 fn ck517_hired_wage_history_overflow_leaves_build_start_uncommitted() {
     let rules = herd_rules();
     let mut place = place(&rules, 3);

@@ -22,7 +22,7 @@ pub struct ColdRules {
 impl Default for ColdRules {
     fn default() -> Self {
         Self {
-            rate_pm_year: [250, 50, 20, 50, 200],
+            rate_pm_year: [250, 50, 20, 200, 200],
             exposure: vec![
                 [-1000, 3_000_000],
                 [-600, 300_000],
@@ -715,6 +715,26 @@ mod tests {
     }
 
     #[test]
+    fn the_infirm_die_of_cold_at_the_elders_rate() {
+        let rules = ColdRules::default();
+        let mut cold = ColdState {
+            cover_pm: 1000,
+            ..ColdState::default()
+        };
+        let pressure = cold.hour(&rules, 50, 1000).unwrap();
+        for (stage, hours) in [
+            (Stage::Disabled, 2_190),
+            (Stage::Elder, 2_190),
+            (Stage::Adult, 21_900),
+        ] {
+            assert_eq!(
+                expected_deaths(&rules, 1000, stage, &pressure, 1000),
+                Some(ExactRatio::from_signed(1, hours))
+            );
+        }
+    }
+
+    #[test]
     fn ck457_clothing_shortfall_multiplies_cold_deaths() {
         let rules = ColdRules::default();
         let pressure = ExactRatio::ONE;
@@ -740,6 +760,7 @@ mod tests {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/economy.toml");
         let mut rules = crate::Rules::load(path).unwrap();
         assert_eq!(rules.cold, ColdRules::default());
+        assert_eq!(rules.cold.rate_pm_year, [250, 50, 20, 200, 200]);
         rules.cold.exposure[1][0] = rules.cold.exposure[0][0];
         assert!(rules.validate("test").is_err());
     }

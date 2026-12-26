@@ -3,8 +3,9 @@
 use super::{
     BTreeMap, DataError, Expedition, ExpeditionVehicle, Hours, Job, JobKind, Leg, Mode, Phase,
     PlaceState, Rules, TradeCounters, advance, assign_after_losses, assign_market_load,
-    missing_data, pace_of, species_of, trade, whole,
+    missing_data, pace_of, slaughter_yield, species_of, trade, whole,
 };
+use crate::last_person_assets::nobody_left;
 
 #[cfg(test)]
 use super::{count_people, ratio};
@@ -239,8 +240,8 @@ pub(crate) fn record_loss(
     Ok(())
 }
 
-/// Brings units of a good from outside a pop to its store and, beyond its room, on by the overflow route with the pop as giver. Returns
-/// the units that nothing took, recorded as lost.
+/// Brings units of a good from outside a pop to its store and, beyond its room, on by the overflow route with the pop as giver, past
+/// its own account when nobody is left in it. Returns the units that nothing took, recorded as lost.
 pub(crate) fn receive_goods(
     rules: &Rules,
     place: &mut PlaceState,
@@ -262,22 +263,38 @@ pub(crate) fn receive_goods(
         1,
     )
     .ok_or_else(|| missing_data("trade.unload".into(), "invalid returning stock age"))?;
-    left = crate::route_pop_surplus_aged(
-        rules,
-        &mut place.pops,
-        &mut place.buildings,
-        pop,
-        good,
-        left,
-        age,
-    )?;
+    left = if nobody_left(&place.pops[pop]) {
+        crate::route_past_account(
+            rules,
+            &mut place.pops,
+            &mut place.buildings,
+            pop,
+            good,
+            left,
+            None,
+            &[],
+            Some(age),
+        )?
+    } else {
+        crate::route_pop_surplus_aged(
+            rules,
+            &mut place.pops,
+            &mut place.buildings,
+            pop,
+            good,
+            left,
+            age,
+        )?
+    };
     record_loss(rules, place, pop, good, left)?;
     Ok(left)
 }
 
 /// Unloads an expedition that has come home, in the hour it arrives (r134): what it brings goes to its trader's store and accounts by
 /// the ordinary rules of receipt and, beyond them, the general overflow rule (CK-403); a live animal goes where an arriving head goes
-/// (11b.1 rule 1); its people are home and its vehicles free, and it is gone.
+/// (11b.1 rule 1); its people are home and its vehicles free, and it is gone. For a trader pop with nobody left, the animals that find no
+/// place are slaughtered at once, their yield received as the goods are, and the vehicles pass on as an estate's do.
+/// Returns the units received and lost, by good, the yield among them.
 #[expect(
     clippy::too_many_lines,
     reason = "All return holdings and their spoilage ages must move together. "
@@ -293,6 +310,7 @@ pub(super) fn unload(
     let mut received = vec![0; rules.goods.len()];
     let mut lost = vec![0; rules.goods.len()];
     let trader = expedition.trader as usize;
+    let nobody = nobody_left(&place.pops[trader]);
     let consumption = &mut place.pops[trader].consumption;
     let pantry = &mut consumption.pantry_kcal;
     if pantry.is_empty() {
@@ -383,6 +401,23 @@ pub(super) fn unload(
             mark_unloaded_market(rules, place, good)?;
         }
     }
+    if nobody {
+        let slaughtered = std::mem::replace(&mut held, vec![0; rules.herd_species.len()]);
+        let overflow = || missing_data("trade.slaughter".to_owned(), "yield overflow");
+        for good in 0..rules.goods.len() {
+            let units = slaughter_yield(rules, &slaughtered, good).ok_or_else(overflow)?;
+            if units == 0 {
+                continue;
+            }
+            let mut age = crate::spoilage::Ages::default();
+            let left = receive_goods(rules, place, trader, good, units, &mut age)?;
+            received[good] = received[good].checked_add(units).ok_or_else(overflow)?;
+            lost[good] = lost[good].checked_add(left).ok_or_else(overflow)?;
+            if left < units {
+                mark_unloaded_market(rules, place, good)?;
+            }
+        }
+    }
     let held_on_offer = held.clone();
     // A head no job wanted and no herd had room for stays with the trader on offer at the place, slaughtered after the set time.
     if held.iter().any(|head| *head > 0) {
@@ -417,6 +452,11 @@ pub(super) fn unload(
         {
             home.free = true;
         }
+    }
+    if nobody {
+        crate::contracts::release_vehicles(rules, place, trader)
+            .map_err(|problem| missing_data("trade.unload".to_owned(), problem))?;
+        return Ok((received, lost));
     }
     // Its trader looks again after the rest (r158): one pending look, at the earlier of this one and any already pending (11b.4 rule 16).
     let rest = now.saturating_add(rules.expedition.rest_hours);

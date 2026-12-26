@@ -5,6 +5,7 @@ use super::{
     Look, LookCache, LookInputs, Looker, Party, PlaceState, Rules, Shape, Trip, Ways, Worked,
     missing_data, trade,
 };
+use crate::last_person_assets::nobody_left;
 use crate::swap::HouseholdMarket;
 
 /// What happens in a look, for whoever watches: the evidence's harness and the cases. The economy keeps no counters of its own; it
@@ -234,8 +235,8 @@ fn trace_changes(observer: &mut dyn LookObserver, before: &[String], place: &Pla
 }
 
 /// The hour's looks, in the order of places and then of pops (11b.2 rule 4 step 6): each trader that is due looks once, its last look
-/// is set to this hour and any pending rest look is cleared, and a job or a build is made if the look finds a trip worth it. `built`
-/// are the `(place, pop)` of the builds that completed this hour.
+/// is set to this hour and any pending rest look is cleared, and a job or a build is made if the look finds a trip worth it. A pop with
+/// nobody left is never due. `built` are the `(place, pop)` of the builds that completed this hour.
 ///
 /// # Errors
 /// A malformed state or a way the network cannot give. Each look is whole; those made before the error stand.
@@ -272,6 +273,9 @@ pub(super) fn run_looks_with_cache(
     let built: BTreeSet<(usize, u32)> = built.iter().copied().collect();
     for place in 0..state.places.len() {
         for pop in 0..state.places[place].pops.len() {
+            if nobody_left(&state.places[place].pops[pop]) {
+                continue;
+            }
             let due = due_of(
                 rules,
                 &state.places[place],
@@ -372,7 +376,7 @@ pub struct FirstLooks {
 }
 
 /// The opening's first looks (CK-434, part F, 11c.5 rule 19): every trader of `order` looks once, in that order, at hour `now` (the hour
-/// before the first tick): the chooser runs as part D has it with each plan's vehicles either the trader's own and free or new and free,
+/// before the first tick); a pop with nobody left is passed over. The chooser runs as part D has it with each plan's vehicles either the trader's own and free or new and free,
 /// ranked by what a year of the trip costs (a new vehicle's price once), a vehicle of its own before one given on a tie. A plan chosen
 /// that lacks a vehicle is given it, already built; the job it makes starts at once if it can. Trip histories are placed after all
 /// looks, so no later look observes an earlier trip's history. Every look sets the trader's last look to `stamp`, the first tick.
@@ -408,6 +412,9 @@ pub(super) fn run_first_looks_with_cache(
 ) -> Result<FirstLooks, DataError> {
     let mut report = FirstLooks::default();
     for &(place, pop) in order {
+        if nobody_left(&state.places[place].pops[pop]) {
+            continue;
+        }
         let slot = trade::convert(pop);
         observer.observe(LookEvent::Look {
             first: true,

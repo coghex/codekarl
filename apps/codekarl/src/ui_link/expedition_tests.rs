@@ -242,9 +242,9 @@ closed = 0
 panel = Panel.new{view={width=800,height=600},top=function() return 0 end,on_close=function() closed=closed+1 end,
   on_go=function() end,on_follow=function() end}
 data = {home='home', destination='away', trader='peasant', phase='outbound', pace_pm=800, limiter='ox_cart', water=false,
- people={{pop=0,kind='peasant',count=1,own=true,roles={{role='crew of ox_cart',amount=1}},paid={}}},
+ people={{pop=0,kind='peasant',count=2,own=true,roles={{role='crew of ox_cart',amount=2}},paid={}}},
  drovers=0,walkers=0,vehicles={{number='7',kind='ox_cart',owner='peasant',materials={{id='hardwood',amount=4}},
- crew=1,full_crew=2,crew_fewest=1,build_hours=8,build_hands=2,land_pace_pm=800,water_profile=false,wear='1 hardwood per 30 days',load_g=0,load_ml=0,
+ crew=2,full_crew=4,crew_fewest=2,build_hours=8,build_hands=2,land_pace_pm=800,water_profile=false,wear='1 hardwood per 30 days',load_g=0,load_ml=0,
  capacity_g=500000,capacity_ml=1500000,carrier=false}},cargo={},supplies={},wanted={},load_g=0,load_ml=0,
  capacity_g=500000,capacity_ml=1500000,travelled=1,total=5,arrives_text='date',trades_text='date',food_kcal=2,now=1,left=0}
 panel:open('1','1',data)
@@ -252,6 +252,13 @@ panel:open('1','1',data)
         &[r"
 panel.tab='vehicles'; panel:refresh(data); panel.stack.items[1].on_click(); pointer_lib.dispatch({})
 expect(panel:is_vehicle()); eq(closed, 0)
+local function shows(text)
+  for _, line in ipairs(lines) do if not line.test_dead and line_text(line) == text then return true end end
+  return false
+end
+expect(shows('2 to 4'), 'the crew line gives the fewest and the full crew')
+data.vehicles[1].full_crew = 2; panel:refresh(data)
+expect(shows('2'), 'a crew of one size is one number')
 panel:close(); expect(panel:is_open()); eq(panel.mode, 'expedition'); eq(panel.tab, 'vehicles'); eq(closed, 0)
 panel:open_vehicle('7'); panel:trip_ended(); expect(panel:is_vehicle()); expect(panel.ended)
 panel:close(); expect(not panel:is_open()); eq(closed, 1)

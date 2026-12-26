@@ -24,8 +24,8 @@ mod support;
 
 use daily_timing::{fort, on};
 pub(crate) use support::{
-    account, add_building, building_state, capacity, cattle_farm, exchange, head, own, small,
-    stock, storehouse,
+    account, add_building, building_state, capacity, cattle_farm, exchange, head, leave_nobody,
+    own, small, stock, storehouse,
 };
 use support::{
     at_its_limit, example_a, fill_grain_room_to, goods_everywhere, hunger_rules, position, total,

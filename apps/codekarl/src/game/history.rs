@@ -742,12 +742,14 @@ impl Recorder {
         &self,
         revision: u64,
         horizon: Option<(u16, u8)>,
+        start: ck_map::ScenarioStart,
     ) -> super::history_view::View {
         super::history_view::View {
             revision,
             saves: self.saves.clone(),
             campaign: self.index.campaign,
             origin: self.index.origin,
+            start,
             years: self.index.years.clone(),
             pending: self
                 .pending

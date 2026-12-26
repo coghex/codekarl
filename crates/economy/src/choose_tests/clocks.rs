@@ -68,6 +68,57 @@ fn a_trader_looks_again_after_720_hours_and_a_pending_rest_look_after_it_clears(
 }
 
 #[test]
+fn a_pop_with_nobody_left_is_not_looked_at_and_keeps_its_look_record() {
+    let rules = rules();
+    let mut state = world(vec![
+        home_place(&rules, "home", 40, 40),
+        dest_place(&rules, "dest", 100, 100),
+    ]);
+    let now = hours(at(12, 6));
+    let due = Look {
+        last: now - 720,
+        rest: Some(now),
+        rotation: None,
+    };
+    // In one place the emptied slot has never looked, in the other its timer and its rest are due.
+    for place in &mut state.places {
+        leave_nobody(place, PEASANT);
+    }
+    state.places[1].trade.looks.insert(peasant(), due);
+    let mut ways = Table::default().both("home", "dest", vec![fixed(6)], vec![fixed(6)]);
+    let report = look(&rules, &mut state, &mut ways, at(12, 6));
+    assert_eq!(state.places[0].trade.looks.get(&peasant()), None);
+    assert_eq!(state.places[1].trade.looks[&peasant()], due);
+    assert_eq!((report.looks, report.by_first), (4, 4), "the living pops'");
+    for place in &state.places {
+        assert!(place.trade.jobs.iter().all(|job| job.pop != peasant()));
+    }
+    // The opening's first looks pass the emptied slots over too, whatever the order holds.
+    for place in &mut state.places {
+        place.trade.looks.clear();
+    }
+    let order: Vec<(usize, usize)> = (0..2)
+        .flat_map(|place| [PEASANT, THIRD, CLERGY].map(|pop| (place, pop)))
+        .collect();
+    let mut seen = LookReport::default();
+    let opened = choose::run_first_looks(
+        &rules,
+        &mut state,
+        now,
+        now + 1,
+        &order,
+        &mut ways,
+        &mut seen,
+    )
+    .unwrap();
+    assert_eq!((seen.looks, opened.order.len()), (4, 4), "at the opening");
+    assert!(opened.idle.iter().all(|&(_, slot)| slot != peasant()));
+    for place in &state.places {
+        assert_eq!(place.trade.looks.get(&peasant()), None);
+    }
+}
+
+#[test]
 fn an_early_timer_look_clears_the_rest_look_and_coincident_triggers_make_one_look() {
     let rules = rules_with(&["hand_cart"]);
     let mut state = quiet_world(&rules);

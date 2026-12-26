@@ -32,6 +32,31 @@ assert(#rows == 200 and more == 5 and rows[1].id == 1 and rows[200].id == 200)
 }
 
 #[test]
+fn search_folds_ash_thorn_and_eth_to_their_plain_spelling() {
+    let mut rig = rig(
+        "",
+        &[r#"
+local find = require("lib.find_model")
+local entries = {
+  {kind="location", id="meeting", name="Geþyncðo"},
+  {kind="character", id=1, name="Æthelred"},
+}
+for _, query in ipairs({"aethel", "æthel", "ÆTHEL"}) do
+  local rows = find.search(entries, query)
+  assert(#rows == 1 and rows[1].id == 1, query)
+end
+for _, query in ipairs({"geth", "geþyncð", "GEÞYNCÐ"}) do
+  local rows = find.search(entries, query)
+  assert(#rows == 1 and rows[1].id == "meeting", query)
+end
+local rows = find.search(entries, "th")
+assert(#rows == 2 and rows[1].id == 1 and rows[2].id == "meeting", "sorted by the folded text")
+"#],
+    );
+    rig.opened();
+}
+
+#[test]
 fn search_matches_both_names_whichever_is_shown_and_labels_only_an_other_name_match() {
     let mut rig = rig(
         "",

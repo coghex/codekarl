@@ -1,7 +1,7 @@
 //! What a pop's last person takes along when they join another pop, and where what the pop leaves behind goes.
 
 use super::{
-    BuildingState, DataError, EconomyState, PlaceState, Rules, SupperState, contracts,
+    BuildingState, DataError, EconomyState, PlaceState, PopState, Rules, SupperState, contracts,
     debit_storehouse, expedition, missing_data, route_past_account, spoilage, staged_assets, trade,
 };
 
@@ -112,6 +112,11 @@ impl EconomyState {
             .position(|place| place.id == id)
             .ok_or_else(|| missing_data(format!("places.{id}"), "no such place"))
     }
+}
+
+/// Whether nobody is left in a pop.
+pub(super) fn nobody_left(pop: &PopState) -> bool {
+    pop.workers == 0 && pop.dependents == 0
 }
 
 /// Whether a pop has no goods, opened food, balances, trade jobs or vehicles, as every pop when a new game marries its characters.
@@ -310,7 +315,7 @@ pub(super) fn pass_on_after_move(
     slot: usize,
 ) -> Result<[Vec<u64>; 2], DataError> {
     let pop = place.pops.get(slot).ok_or_else(fail)?;
-    if pop.workers > 0 || pop.dependents > 0 || holds_nothing(place, slot) {
+    if !nobody_left(pop) || holds_nothing(place, slot) {
         return Ok([vec![0; rules.goods.len()], vec![0; rules.goods.len()]]);
     }
     check_lengths(rules, place, slot)?;

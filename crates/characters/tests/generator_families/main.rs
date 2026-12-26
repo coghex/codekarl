@@ -8,7 +8,7 @@ mod support;
 
 use ck_characters::{
     CharacterStore, Error, EventError, Office, Populations, Sex, UNKNOWN,
-    generator::{Birth, GenerateRequest, SlotRequest},
+    generator::{Birth, GenerateRequest, SlotAges, SlotRequest},
 };
 
 use ck_economy::LifeCycle;
