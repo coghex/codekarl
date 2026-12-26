@@ -62,6 +62,7 @@ mod herd;
 pub mod keeper_debt;
 mod land_claims;
 pub mod lifecycle;
+mod manure;
 pub(crate) mod market;
 mod opening;
 mod opening_recipes;
@@ -250,6 +251,8 @@ mod named_population;
 mod opening_buildings;
 #[path = "lib/opening_employment.rs"]
 mod opening_employment;
+#[path = "lib/opening_free_ground.rs"]
+mod opening_free_ground;
 #[path = "lib/opening_house_places.rs"]
 mod opening_house_places;
 #[path = "lib/opening_level_selection.rs"]
@@ -431,9 +434,9 @@ pub(crate) use herd_capacity::herd_standard_level;
 pub use herd_capacity::herd_supplies;
 use herd_capacity::herd_wants_with_status;
 use herd_capacity::herding_care;
-use herd_capacity::herding_care_exact;
 use herd_capacity::herding_soft_maximums_exact;
 pub(crate) use herd_capacity::live_species;
+use herd_capacity::{active_herd_rooms, herding_care_exact};
 
 pub use herd_opening::HerdOpening;
 #[cfg(test)]
@@ -575,6 +578,10 @@ pub use opening_buildings::wright_workshop;
 use opening_employment::fill_starting_employment;
 pub use opening_employment::reconcile_named_staff;
 use opening_employment::select_provisional_release;
+
+use opening_free_ground::{
+    CampsByNeed, CutLevel, FreeGround, across_the_water, camp_owner, carried,
+};
 
 #[cfg(test)]
 use opening_level_selection::Placing;

@@ -1,19 +1,19 @@
 //! Assembly of the starting economy and its authored placements.
 
 use super::{
-    BTreeMap, BuildingAssignment, BuildingForm, BuildingState, CounterBuckets, DataError,
-    EconomyState, Employment, EstateHousehold, Ground, KeptLevels, Opening, PlaceNeed, PlaceState,
-    PlaceTrade, PlaceWaters, PopState, RecipeState, Rules, ScenarioEconomy, StartDemand,
-    StartFuelClimate, StartLocation, WAGE_HISTORY_MONTHS, allocate_pop_id, assign_opening_owners,
-    building_condition, building_footprint, camp_building, contracts, craft_workshop,
-    culture_goods, derive_level_sums, divide_place, empty_storehouse_accounts,
-    fill_starting_employment, food_energy, good_market, herd_draw, horse_keep_chance, keeps_sheep,
-    kept_levels, land_claims, largest_remainder, make_pop, max_buildable_m2, missing_data,
-    opening_fleece_for_payday, opening_herds, opening_output_for_records, opening_recipe_culture,
-    opening_storage, owned_horse_grazing, place_camp, place_opening_shearing,
-    place_staffing_report, resolve_owner_shares_for, security, seed_unpaid_work, storehouse_kinds,
-    storehouse_physical_stock, supply, trade_food_for_opening_shearing, with_dairy_herds,
-    wright_workshop,
+    BTreeMap, BuildingAssignment, BuildingForm, BuildingState, CampsByNeed, CounterBuckets,
+    DataError, EconomyState, Employment, EstateHousehold, FreeGround, Ground, KeptLevels, Opening,
+    PlaceNeed, PlaceState, PlaceTrade, PlaceWaters, PopState, RecipeState, Rules, ScenarioEconomy,
+    StartDemand, StartFuelClimate, StartLocation, WAGE_HISTORY_MONTHS, across_the_water,
+    allocate_pop_id, assign_opening_owners, building_condition, building_footprint, camp_building,
+    camp_owner, contracts, craft_workshop, culture_goods, derive_level_sums, divide_place,
+    empty_storehouse_accounts, fill_starting_employment, food_energy, good_market, herd_draw,
+    horse_keep_chance, keeps_sheep, kept_levels, land_claims, largest_remainder, make_pop,
+    max_buildable_m2, missing_data, opening_fleece_for_payday, opening_herds,
+    opening_output_for_records, opening_recipe_culture, opening_storage, owned_horse_grazing,
+    place_camp, place_opening_shearing, place_staffing_report, resolve_owner_shares_for, security,
+    seed_unpaid_work, storehouse_kinds, storehouse_physical_stock, supply,
+    trade_food_for_opening_shearing, with_dairy_herds, wright_workshop,
 };
 
 #[expect(
@@ -86,6 +86,8 @@ pub(super) fn starting_state_with_payday(
     };
     state.waters.seed = seed;
     let mut report = Vec::new();
+    // The free cells of the places before, in the scenario's order (CK-735).
+    let mut held = std::collections::BTreeSet::new();
     for location in locations {
         let (defaults, override_) = data.resolve(&location.kind, location.size, &location.id)?;
         if override_.pagan_share_pm.unwrap_or(0) > 1000 {
@@ -317,15 +319,20 @@ pub(super) fn starting_state_with_payday(
                 shares_budget.then_some(&mut land_budget),
                 calendar,
             )?;
-            for (good, quantity) in &assignment.output {
-                let current = production.entry(good.clone()).or_default();
-                *current = (*current).checked_add(*quantity).ok_or_else(|| DataError {
-                    file: "projection".to_owned(),
-                    entry: good.clone(),
-                    problem: "annual supply overflow".to_owned(),
-                })?;
-            }
             camp_buildings.push((assignment, authored.owner_type.clone()));
+        }
+        // What wood the place could still fetch, reckoned before its buildings are filled (CK-735). It holds nothing.
+        let by_need = CampsByNeed {
+            rules,
+            quality_pm: &quality_pm,
+            calendar: (start_year, start_month),
+        };
+        let camp_owner = camp_owner(&pops, noble.map_or(0, |noble| noble.people))
+            .filter(|_| !across_the_water(&location.land));
+        let mut free = FreeGround::of(rules, &location.land, &held);
+        if shares_budget && camp_owner.is_some() {
+            free.wood_in_reach =
+                by_need.wood_in_reach(&free, &land_budget, demand.fuel_lacking())?;
         }
         // Preserve accepted estate priority while deferring final placement until all picks finish.
         let (mut demesne, mut monastery, mut farm) = (None, None, None);
@@ -427,6 +434,7 @@ pub(super) fn starting_state_with_payday(
             land: &mut land,
             sea: remaining_sea,
             budget: shares_budget.then_some(&mut land_budget),
+            free: shares_budget.then_some(free),
         };
         let herds_of = |opening: &Opening, assignment: &BuildingAssignment| {
             opening_herds(
@@ -468,6 +476,7 @@ pub(super) fn starting_state_with_payday(
             &mut demand,
             &quality_pm,
         )?;
+        let mut free = ground.free.take().unwrap_or_default();
         let mut pending_openings = Vec::with_capacity(openings.len());
         for ((slot, opening), placing) in slots.into_iter().zip(openings).zip(placings) {
             let site = opening.site(rules, &quality_pm);
@@ -668,6 +677,35 @@ pub(super) fn starting_state_with_payday(
             *slot = Some((opened, forecast));
             let _ = (assignment.used_land, assignment.used_sea);
         }
+        // The place's buildings have their levels: the year's fuel still unmet is cut in camps by need (CK-735).
+        if shares_budget && let Some(owner) = camp_owner {
+            let standing = camp_buildings
+                .iter()
+                .position(|(_, listed)| listed == owner)
+                .unwrap_or(camp_buildings.len());
+            let mut later = camp_buildings.split_off(standing).into_iter();
+            let camp = later.next().map(|(camp, _)| camp);
+            if let Some(camp) = by_need.place(camp, &mut free, &mut land_budget, &mut demand)? {
+                camp_buildings.push((camp, owner.to_owned()));
+            }
+            camp_buildings.extend(later);
+        }
+        if demand.fuel_lacking() > 0 && !free.left().is_empty() {
+            report.push(format!(
+                "{} fuel: {} thousandths of a unit short of the year's need, with free {} in reach",
+                location.id,
+                demand.fuel_lacking(),
+                free.left().join(" and ")
+            ));
+        }
+        for (good, quantity) in camp_buildings.iter().flat_map(|(camp, _)| &camp.output) {
+            let current = production.entry(good.clone()).or_default();
+            *current = (*current).checked_add(*quantity).ok_or_else(|| DataError {
+                file: "projection".to_owned(),
+                entry: good.clone(),
+                problem: "annual supply overflow".to_owned(),
+            })?;
+        }
         // Estates are chosen in one order and stored in another, so each forecast keeps its building's index.
         let mut food_forecasts = Vec::<(usize, BTreeMap<String, u64>)>::new();
         for (building, forecast) in [monastery, demesne, farm].into_iter().flatten() {
@@ -696,6 +734,13 @@ pub(super) fn starting_state_with_payday(
         for (assignment, owner_type) in camp_buildings {
             buildings.push(camp_building(rules, pops.len(), assignment, &owner_type)?);
         }
+        held.extend(
+            buildings
+                .iter()
+                .flat_map(|building| &building.level_records)
+                .filter_map(|record| record.ore_claim.as_ref())
+                .flat_map(|claim| claim.cells.iter().copied()),
+        );
         let mut estate = None;
         if let Some(noble) = noble {
             // The new pops are added after every level is assigned, so the estimates that chose

@@ -148,7 +148,18 @@ pub(super) fn output(
         .mul(&factor);
     }
     add_weight_byproducts(rules, method, &mut values)?;
-    if method.id == "bog_ore_digging" {
+    // The candidate's new levels average the factors of the claims the look planned for them.
+    let carried = candidate.map_or_else(
+        || ore_factor_pm.is_some_and(|factor| factor != 1000),
+        |exact| {
+            building
+                .level_records
+                .iter()
+                .chain(&exact.level_records)
+                .any(|record| record.ore_factor_pm != 1000)
+        },
+    );
+    if carried {
         let factor = if let Some(exact) = candidate {
             let index = def
                 .methods

@@ -118,9 +118,45 @@ pub(super) fn fuel_loads(heat: u128, value: u128, supply: u128, base: u64) -> u1
     (heat / supply).min(value / (1000 * u128::from(base)))
 }
 
+/// What a unit of a good supplies to the wishes that are for a class of goods.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Supplies {
+    /// Heat against the cold.
+    pub(super) fuel: u128,
+    /// Heat of an extra fire.
+    pub(super) comfort: u128,
+    /// Clothing, in tenths of person-days.
+    pub(super) clothing: u128,
+}
+
+impl Supplies {
+    pub(super) fn of(good: &crate::Good) -> Self {
+        Self {
+            fuel: good.category_supplied("fuel", 1),
+            comfort: fuel::comfort_heat(good, 1),
+            clothing: u128::from(good.clothing_person_days) * 10,
+        }
+    }
+
+    /// What it supplies to a wish, none if the wish is for one good only.
+    fn to(self, destination: Destination) -> u128 {
+        match destination {
+            Destination::Fuel => self.fuel,
+            Destination::ComfortFuel => self.comfort,
+            Destination::Clothing => self.clothing,
+            Destination::Household(_)
+            | Destination::Herd { .. }
+            | Destination::BuildingInput { .. }
+            | Destination::Job { .. } => 0,
+        }
+    }
+}
+
+/// The cheapest fuel, and its loads, for an amount of heat against the cold or, as `destination` says, of an extra fire.
 pub(super) fn price_fuel_order(
     rules: &Rules,
     prices: &[u64],
+    destination: Destination,
     heat: u128,
     value: u128,
 ) -> Result<Option<(usize, u128)>, DataError> {
@@ -129,7 +165,7 @@ pub(super) fn price_fuel_order(
         let loads = fuel_loads(
             heat,
             value,
-            definition.category_supplied("fuel", 1),
+            Supplies::of(definition).to(destination),
             definition.base_price,
         );
         if loads > 0 {
@@ -189,7 +225,7 @@ pub(super) struct Route {
 pub(super) fn route<F>(
     rows: &[Want],
     good: usize,
-    supply: (u128, u128),
+    supplies: Supplies,
     base: u64,
     limit: u128,
     household_room: u128,
@@ -227,11 +263,7 @@ where
                     Destination::Clothing => 2,
                     _ => unreachable!(),
                 };
-                let supply = if destination == Destination::Clothing {
-                    supply.1
-                } else {
-                    supply.0
-                };
+                let supply = supplies.to(destination);
                 if fuel_done[fuel_kind] || supply == 0 {
                     continue;
                 }
@@ -404,6 +436,22 @@ fn surplus_value(
         .map(|good| crate::live_pop_target_units(rules, place, pop_index, good))
         .collect::<Result<Vec<_>, _>>()?;
     surplus_value_with_targets(rules, place, pop_index, prices, parts, &targets)
+}
+
+/// The fuel with the cheapest heat at base prices for a wish for heat, and the heat of a unit.
+fn heat_reference(rules: &Rules, destination: Destination) -> Option<(usize, u128)> {
+    rules
+        .goods
+        .iter()
+        .enumerate()
+        .filter_map(|(i, good)| {
+            let supply = Supplies::of(good).to(destination);
+            (supply > 0).then_some((i, supply))
+        })
+        .min_by(|(a, sa), (b, sb)| {
+            (u128::from(rules.goods[*a].base_price) * *sb)
+                .cmp(&(u128::from(rules.goods[*b].base_price) * *sa))
+        })
 }
 
 type FoodTargets = Vec<Vec<u128>>;
@@ -620,18 +668,8 @@ pub(super) fn orders_with_views_and_parts(
             }
         }
     }
-    let reference = rules
-        .goods
-        .iter()
-        .enumerate()
-        .filter_map(|(i, good)| {
-            let supply = good.category_supplied("fuel", 1);
-            (supply > 0).then_some((i, supply))
-        })
-        .min_by(|(a, sa), (b, sb)| {
-            (u128::from(rules.goods[*a].base_price) * *sb)
-                .cmp(&(u128::from(rules.goods[*b].base_price) * *sa))
-        });
+    let reference = heat_reference(rules, Destination::Fuel);
+    let comfort_reference = heat_reference(rules, Destination::ComfortFuel);
     let clothing_reference = rules
         .goods
         .iter()
@@ -783,6 +821,8 @@ pub(super) fn orders_with_views_and_parts(
                     destination: Destination::Fuel,
                 });
             }
+        }
+        if let Some((reference_good, supply)) = comfort_reference {
             let comfort_target = fuel::comfort_target(rules, place, pop)?;
             let held = u128::from(pop.consumption.comfort_milli);
             let near = mul_div_floor(comfort_target, u128::from(rules.fuel_near_pm), 1000)

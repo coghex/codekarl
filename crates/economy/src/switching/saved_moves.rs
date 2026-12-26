@@ -2,8 +2,9 @@
 
 use super::{
     BuildingState, BuildingType, DataError, Date, Fraction, LandCounts, LevelRecord, Method,
-    MoveLook, MovePlan, PlaceState, Rules, SignedFraction, Usage, cells_of, definition,
-    free_capacity, make_move, missing_data, settle_lost_units,
+    MoveLook, MovePlan, PlaceState, Rules, SignedFraction, Usage, cells_of, cutting_reach,
+    definition, free_capacity, joint_budget, make_move, missing_data, own_cells, own_ground_fits,
+    saved_cuts, settle_lost_units,
 };
 use crate::workshop_earnings::WorkshopEarnings;
 
@@ -56,7 +57,7 @@ pub(super) fn release_saved_sources(
             }
         } else if ["forest", "bog"].contains(&method.resource.as_str()) {
             let used = usage.cells.entry(method.resource.clone()).or_default();
-            *used = used.saturating_sub(cells_of(method));
+            *used = used.saturating_sub(own_cells(method, source));
         } else if crate::land_claims::MATERIALS.contains(&method.resource.as_str()) {
             let used = usage.materials.entry(method.resource.clone()).or_default();
             if method.id == "bog_ore_digging" {
@@ -128,10 +129,6 @@ fn saved_ore_claims_fit(
     clippy::too_many_arguments,
     reason = "Settlement checks the exact saved claims against the current place and its sources."
 )]
-#[expect(
-    clippy::too_many_lines,
-    reason = "Each resource kind must update the same released usage before the next destination."
-)]
 pub(super) fn saved_grounds_fit(
     rules: &Rules,
     place: &PlaceState,
@@ -153,13 +150,9 @@ pub(super) fn saved_grounds_fit(
         ));
     }
     if !ore_claims.is_empty() {
-        return Ok(false);
+        return Ok(saved_cuts(rules, land, &usage, sources, target, grounds, ore_claims).is_some());
     }
-    let joint = rules
-        .buildings
-        .iter()
-        .flat_map(|building| &building.methods)
-        .any(|method| method.herding.is_some());
+    let joint = joint_budget(rules);
     for ground in grounds {
         if crate::land_claims::MATERIALS.contains(&target.resource.as_str()) {
             if ground.is_some() {
@@ -219,23 +212,8 @@ pub(super) fn saved_grounds_fit(
             if ground.as_deref() != Some(target.resource.as_str()) {
                 return Ok(false);
             }
-            let used = usage.cells.get(&target.resource).copied().unwrap_or(0);
-            let claim = crate::land_claims::TerrainClaims {
-                cells: u64::from(land.land_cells.get(&target.resource).copied().unwrap_or(0)),
-                fertility: land
-                    .fertility_pm
-                    .get(&target.resource)
-                    .copied()
-                    .unwrap_or(0),
-                used_fertility: usage.by_ground.get(&target.resource).copied().unwrap_or(0),
-                extraction_cells: used,
-            };
             let cost = cells_of(target);
-            if if joint {
-                !claim.can_extract(cost)
-            } else {
-                used.saturating_add(cost) > claim.cells
-            } {
+            if !own_ground_fits(joint, land, &usage, &target.resource, cost) {
                 return Ok(false);
             }
             *usage.cells.entry(target.resource.clone()).or_default() += cost;
@@ -263,13 +241,31 @@ pub(crate) fn run_place_switches(
     run_place_switches_with_estates(rules, place, land, date, prices, ledger, seed, None, None)
 }
 
+/// Rebuild the claims of a move that [`saved_grounds_fit`] has found good.
 fn restore_saved_ore_claims(
+    rules: &Rules,
     land: &LandCounts,
+    target: &Method,
     claims: &[crate::ore_claims::SavedOreClaim],
 ) -> Result<Vec<crate::ore_claims::OreClaim>, DataError> {
     let Some(reach) = &land.ore_reach else {
         return Ok(Vec::new());
     };
+    if let Some((place, ground, reach)) = cutting_reach(rules, land, target) {
+        return claims
+            .iter()
+            .map(|claim| {
+                crate::ore_claims::free_ground::check_cut(
+                    claim,
+                    cells_of(target),
+                    place,
+                    ground,
+                    reach,
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|rule| missing_data("switch.ore_claim".into(), rule));
+    }
     let eligible = reach
         .grid
         .nearby(reach.site)
@@ -339,15 +335,15 @@ pub(crate) fn run_place_switches_with_estates(
 ) -> Result<(), DataError> {
     let quality = crate::FarmlandQuality::of(land)?;
     for building_index in 0..place.buildings.len() {
+        let Some(plan) = place.buildings[building_index].planned_move.take() else {
+            continue;
+        };
         let mut land_snapshot = land.clone();
         if let (Some(reach), Some(holders)) = (&mut land_snapshot.ore_reach, ore_holders.as_deref())
         {
             reach.holders = std::sync::Arc::new(holders.clone());
         }
         let land = &land_snapshot;
-        let Some(plan) = place.buildings[building_index].planned_move.take() else {
-            continue;
-        };
         let building = &place.buildings[building_index];
         if let Some(order) = &plan.downsize {
             // CK-541 §3.6: recheck, then lose five units (or all of them) in the order the look saved.
@@ -414,7 +410,7 @@ pub(crate) fn run_place_switches_with_estates(
         )? {
             continue;
         }
-        let ore_claims = restore_saved_ore_claims(land, &plan.ore_claims)?;
+        let ore_claims = restore_saved_ore_claims(rules, land, target, &plan.ore_claims)?;
         let zero = Fraction::integer(0);
         let entry = MoveLook {
             level: plan.sources.first().map_or(0, |source| source.number),

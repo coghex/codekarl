@@ -83,6 +83,10 @@ pub(crate) fn target_cap_bounded(
                 .goods
                 .get(index)
                 .ok_or_else(|| missing_data("supply.cap".into(), "unknown good"))?;
+            // Manure loses its half a day short of a year. The limits of the other fuels stay as they are without it (CK-739).
+            if item.id == crate::manure::MANURE {
+                continue;
+            }
             let multiplier = crate::spoilage::multiplier(&definition.spoil_pm, item)
                 .map_err(|problem| missing_data("supply.cap".into(), &problem))?;
             let rate = crate::spoilage::effective_rate(

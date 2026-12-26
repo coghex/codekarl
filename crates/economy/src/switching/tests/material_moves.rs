@@ -200,6 +200,7 @@ fn material_placement_floors_the_decoded_cell_total() {
     def.methods[0].resource = "clay".into();
     def.methods[0].cells_per_level = Some(2);
     let usage = Usage {
+        free: std::sync::Arc::default(),
         by_ground: BTreeMap::new(),
         cells: BTreeMap::new(),
         materials: BTreeMap::new(),
@@ -243,6 +244,7 @@ fn material_capacity_releases_source_and_keeps_layers_independent() {
         ..Default::default()
     };
     let usage = Usage {
+        free: std::sync::Arc::default(),
         by_ground: BTreeMap::new(),
         cells: BTreeMap::new(),
         materials: BTreeMap::from([("clay".into(), 4000)]),
@@ -309,6 +311,7 @@ fn capacity_ground_selection_releases_sources_then_reserves_each_target() {
         ..Default::default()
     };
     let usage = Usage {
+        free: std::sync::Arc::default(),
         by_ground: BTreeMap::from([("pasture".into(), 4_000)]),
         cells: BTreeMap::new(),
         materials: BTreeMap::new(),

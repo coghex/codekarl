@@ -3,11 +3,11 @@
 use std::collections::BTreeSet;
 
 use super::{
-    BTreeMap, BuildingType, Candidate, DataError, FOOD_NEED, LandCounts, LevelOutput, LevelRecord,
-    MATURE_PAYDAYS, Method, Rules, StartDemand, bigint, choose_terrain, derive_level_sums,
-    land_claims, missing_data, opening_output_for_records, opening_output_of_herds,
-    opening_recipes, place_opening_shearing, seasonal_accounts, starting_method_output,
-    trade_food_for_opening_shearing, upkeep, water_access,
+    BTreeMap, BuildingType, Candidate, DataError, FOOD_NEED, FreeGround, LandCounts, LevelOutput,
+    LevelRecord, MATURE_PAYDAYS, Method, Rules, StartDemand, bigint, carried, choose_terrain,
+    derive_level_sums, land_claims, missing_data, opening_output_for_records,
+    opening_output_of_herds, opening_recipes, place_opening_shearing, seasonal_accounts,
+    starting_method_output, trade_food_for_opening_shearing, upkeep, water_access,
 };
 
 #[path = "opening_level_selection/dairy_herds.rs"]
@@ -44,6 +44,8 @@ pub(super) struct Ground<'a> {
     pub(super) land: &'a mut LandCounts,
     pub(super) sea: u32,
     pub(super) budget: Option<&'a mut land_claims::LandBudget>,
+    /// The forest and bog beyond the place's land; without it nothing is cut there.
+    pub(super) free: Option<FreeGround>,
 }
 
 /// A copy of a place's land budget, for a trial.
@@ -105,7 +107,7 @@ pub(super) fn opening_level(
 }
 
 /// What one level of `method` makes directly on `terrain` in a year.
-fn direct_output(
+pub(super) fn direct_output(
     rules: &Rules,
     building: &BuildingType,
     method: &Method,
@@ -346,6 +348,7 @@ pub(super) fn level_candidates(
                         output,
                         removed,
                         accompanies: Vec::new(),
+                        cut: None,
                     });
                 }
             }
@@ -504,9 +507,52 @@ pub(super) fn level_candidates(
             output,
             removed,
             accompanies,
+            cut: None,
         });
     }
     Ok(candidates)
+}
+
+/// The levels of wood or turf that would take free cells: for each method with no candidate on the place's own ground.
+fn candidates_beyond(
+    site: &Site,
+    candidates: &mut Vec<Candidate>,
+    budget: Option<&land_claims::LandBudget>,
+    free: &FreeGround,
+    units_left: u32,
+) -> Result<(), DataError> {
+    let Some(budget) = budget else {
+        return Ok(());
+    };
+    for (index, method) in site.building.methods.iter().enumerate() {
+        if method.size_units > units_left
+            || candidates.iter().any(|candidate| candidate.index == index)
+        {
+            continue;
+        }
+        let Some(cut) = free.level(site.rules, method, budget) else {
+            continue;
+        };
+        let mut output = direct_output(
+            site.rules,
+            site.building,
+            method,
+            Some(&method.resource),
+            site.quality_pm,
+        )?;
+        for (_, units) in &mut output {
+            *units = carried(*units, cut.factor_pm);
+        }
+        candidates.push(Candidate {
+            index,
+            terrain: Some(method.resource.clone()),
+            output,
+            removed: Vec::new(),
+            accompanies: Vec::new(),
+            cut: Some(cut),
+        });
+    }
+    Ok(())
 }
 
 /// Give each of a building's `wanted` levels a method, one at a time, by the place's needs and then
@@ -535,6 +581,7 @@ pub(super) fn assign_building_levels(
         land,
         sea: *remaining_sea,
         budget: None,
+        free: None,
     };
     let mut placing = Placing::new(&site, capacity_units, &mut ground, None)?;
     placing.fill(&site, capacity_units, &mut ground, demand, None)?;
@@ -669,6 +716,7 @@ pub(super) fn kept_levels(
         land: &mut land,
         sea: ground.sea,
         budget: budget.as_mut(),
+        free: ground.free.clone(),
     };
     let mut demand = demand.shared_evenly(rules);
     let mut placed = Vec::with_capacity(openings.len());
@@ -872,6 +920,7 @@ impl Placing {
                     output,
                     removed,
                     accompanies: level.companions,
+                    cut: None,
                 },
                 ground,
             )?;
@@ -885,6 +934,7 @@ impl Placing {
                     output: Vec::new(),
                     removed: Vec::new(),
                     accompanies: Vec::new(),
+                    cut: None,
                 },
                 ground,
             )?;
@@ -908,8 +958,16 @@ impl Placing {
     ) -> Result<(), DataError> {
         let (rules, building) = (site.rules, site.building);
         while self.used_units < unit_capacity {
-            let (candidates, shares) =
+            let (mut candidates, shares) =
                 self.candidates(site, unit_capacity, ground, excluded_species)?;
+            // Free bog is cut only for the year's fuel that wood in reach leaves unmet, under a raise too (CK-735).
+            if let Some(free) = &ground.free
+                && demand.fuel_lacking() > free.wood_in_reach
+            {
+                let units_left = unit_capacity - self.used_units;
+                let budget = ground.budget.as_deref();
+                candidates_beyond(site, &mut candidates, budget, free, units_left)?;
+            }
             let mut chosen = demand.choose(rules, building, &candidates, &shares);
             // Its own part gives no level: the building goes on to the whole place (CK-669).
             if chosen.is_none() && demand.go_to_whole() {
@@ -1043,6 +1101,7 @@ impl Placing {
             land: &mut land,
             sea: ground.sea,
             budget: budget.as_mut(),
+            free: None,
         };
         let capacity = self.used_units + units(&candidates[larger]);
         let mut trial = self.clone();
@@ -1078,6 +1137,7 @@ impl Placing {
             output: level_output,
             removed,
             accompanies,
+            cut,
         } = candidate;
         let method = &building.methods[index];
         self.used_units = self
@@ -1085,12 +1145,22 @@ impl Placing {
             .checked_add(method.size_units)
             .ok_or_else(|| missing_data("projection".into(), "capacity overflow"))?;
         self.assigned[index] += 1;
-        self.level_records.push(opening_level(
+        let mut record = opening_level(
             self.level_records.len(),
             index,
             terrain.clone(),
             seasonal_accounts(rules, building, method),
-        )?);
+        )?;
+        let mut own_cells = u64::from(method.cells_per_level.unwrap_or(0));
+        if let Some(cut) = cut {
+            if let (Some(free), Some(claim)) = (&mut ground.free, &cut.claim) {
+                free.hold(claim);
+            }
+            own_cells = cut.own_cells;
+            record.ore_claim = cut.claim;
+            record.ore_factor_pm = cut.factor_pm;
+        }
+        self.level_records.push(record);
         for (good, units) in removed {
             let amount = u64::try_from(units)
                 .map_err(|_| missing_data("projection".into(), "output overflow"))?;
@@ -1121,11 +1191,8 @@ impl Placing {
                     terrain.as_deref().expect("crop has terrain"),
                     u64::from(building.land_per_level) * 1000,
                 )?;
-            } else if ["forest", "bog"].contains(&method.resource.as_str()) {
-                budget.claim_extraction(
-                    &method.resource,
-                    u64::from(method.cells_per_level.unwrap_or(0)),
-                )?;
+            } else if ["forest", "bog"].contains(&method.resource.as_str()) && own_cells > 0 {
+                budget.claim_extraction(&method.resource, own_cells)?;
             }
         }
         if method.resource == "sea" {

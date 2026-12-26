@@ -235,6 +235,7 @@ fn rules_with(buildings: Vec<BuildingType>, fuel_need_milli_day: u64) -> Rules {
         carcass_units: 6,
         shearing_months: Vec::new(),
         animal: "cattle".to_owned(),
+        manure_bundles_year: None,
         births_pm_year: 0,
         deaths_pm_year: 0,
         emergency_order: 1,

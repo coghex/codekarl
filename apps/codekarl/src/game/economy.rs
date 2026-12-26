@@ -28,34 +28,44 @@ pub(crate) fn land_counts(
         &mut counts,
     )?;
     add_water_access(scenario, terrain_order, &mut counts)?;
-    add_ore_reach(scenario, &mut counts)?;
+    add_outside_reach(scenario, terrain_order, &mut counts)?;
     Ok(counts)
 }
 
-fn add_ore_reach(scenario: &Scenario, counts: &mut [LandCounts]) -> Result<(), String> {
+/// Give each place the map beyond its own land: the ore there, and the forest and bog it may cut.
+fn add_outside_reach(
+    scenario: &Scenario,
+    terrain_order: &[String],
+    counts: &mut [LandCounts],
+) -> Result<(), String> {
     use ck_economy::ore_claims::{OreGrid, OreReach, OreSite};
     use std::sync::Arc;
 
-    let Some(ore) = scenario.map.data.materials.get("iron_ore") else {
-        return Ok(());
-    };
     let data = &scenario.map.data;
+    let ore = data
+        .materials
+        .get("iron_ore")
+        .cloned()
+        .unwrap_or_else(|| vec![0; data.cells.len()]);
     if ore.len() != data.cells.len()
         || scenario.catchment_owners.len() != data.cells.len()
         || counts.len() != scenario.locations.len()
     {
         return Err("ore map dimensions do not match scenario".into());
     }
+    let cut = super::free_ground::cut_map(scenario, terrain_order)?;
+    let pieces = super::free_ground::cutting_pieces(scenario, &cut.pieces);
     let grid = Arc::new(OreGrid {
         width: data.crop.width,
         height: data.crop.height,
-        ore_pm: ore.clone(),
+        ore_pm: ore,
         unowned_land: data
             .cells
             .iter()
             .zip(&scenario.catchment_owners)
             .map(|(cell, owner)| owner.is_none() && matches!(cell, Surface::Land { .. }))
             .collect(),
+        cut,
     });
     for (index, location) in scenario.locations.iter().enumerate() {
         if location.abandoned {
@@ -80,6 +90,7 @@ fn add_ore_reach(scenario: &Scenario, counts: &mut [LandCounts]) -> Result<(), S
                 row_scale: ck_map::ground_scale_for_row(i64::from(location.cell.y)),
                 catchment_metres,
             },
+            piece: pieces[index],
             place: index,
             holders: Arc::new(ck_economy::ore_claims::OreHolders::default()),
         });

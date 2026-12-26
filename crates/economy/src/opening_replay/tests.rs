@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    BuildingState, Employment,
+    BuildingState, Employment, LevelRecord,
     fixtures::{good, place, shipped},
     swap_tests::{add_building, building_state, storehouse},
     tests::sync_levels,
@@ -14,6 +14,7 @@ mod field_ground;
 mod herd;
 mod last_summer;
 mod local_materials;
+mod manure;
 mod payday;
 mod protection;
 mod recipes;
@@ -88,6 +89,58 @@ fn empty_fixture(rules: &Rules, building: BuildingState) -> PlaceState {
     place.pops[0].employment = vec![building.employment[0].clone()];
     place.buildings.push(building);
     place
+}
+
+#[test]
+fn the_year_before_counts_each_level_at_its_carrying_factor_once() {
+    let rules = shipped();
+    // From the start of a year that is not a leap year, so the window holds the whole of it.
+    let made = |kind: &str, factors: &[u16], goods: [&str; 2]| {
+        let mut building = if kind == "farm" {
+            farm(&rules, &[("turf_cutting", 1)], "bog")
+        } else {
+            local_materials::staffed(&rules, kind, Some("forest"))
+        };
+        let record = building.level_records[0].clone();
+        let method = record.method as usize;
+        building.method_levels[method] = u32::try_from(factors.len()).unwrap();
+        building.level_records = factors
+            .iter()
+            .zip(0..)
+            .map(|(&factor, number)| LevelRecord {
+                number,
+                ore_factor_pm: factor,
+                ..record.clone()
+            })
+            .collect();
+        let def = rules.buildings.iter().find(|b| b.id == kind).unwrap();
+        let jobs = crate::building_job_pools(def, &building.method_levels)
+            .unwrap()
+            .iter()
+            .map(|pool| (pool.job.id.clone(), pool.places))
+            .collect::<BTreeMap<_, _>>();
+        building.employment[0].workers = jobs.values().sum();
+        building.employment[0].jobs = jobs;
+        let land = LandCounts::default();
+        let total = raw_window(&rules, building, &land, date(770, 1, 1, 0));
+        goods.map(|id| total[good(&rules, id)])
+    };
+    // The last fraction of a unit may still be carried when the year ends.
+    let near = |made: [u64; 2], whole: [u64; 2]| {
+        assert!(
+            made.iter()
+                .zip(whole)
+                .all(|(made, whole)| (whole.saturating_sub(1)..=whole).contains(made)),
+            "{made:?} of {whole:?}"
+        );
+    };
+    let wood = |factors: &[u16]| made("lumber_camp", factors, ["hardwood", "brushwood"]);
+    near(wood(&[1000]), [12_000, 3_000]);
+    near(wood(&[500]), [6_000, 1_500]);
+    near(wood(&[1000, 500]), [18_000, 4_500]);
+    let turf = |factors: &[u16]| made("farm", factors, ["peat", "peat"]);
+    near(turf(&[1000]), [16_000, 16_000]);
+    near(turf(&[833]), [13_328, 13_328]);
 }
 
 fn raw_window(rules: &Rules, building: BuildingState, land: &LandCounts, start: Date) -> Vec<u64> {

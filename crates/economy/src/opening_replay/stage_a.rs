@@ -113,6 +113,7 @@ fn validate_structural_place(rules: &Rules, place: &PlaceState) -> Result<(), Da
             || building.current_made.iter().any(|&units| units != 0)
             || !building.wage_arrears.is_empty()
             || !building.wage_current.is_empty()
+            || !recipe.drying.is_empty()
         {
             return Err(error("Stage A needs clean structural building holdings"));
         }

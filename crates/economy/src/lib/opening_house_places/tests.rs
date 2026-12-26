@@ -817,5 +817,5 @@ fn a_start_whose_list_names_nobody_offers_no_stewards_place() {
 
 #[test]
 fn the_opening_rules_have_a_new_version() {
-    assert_eq!(OPENING_STOCKS_RULE_VERSION, 19);
+    assert_eq!(OPENING_STOCKS_RULE_VERSION, 21);
 }

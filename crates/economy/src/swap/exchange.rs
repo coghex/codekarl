@@ -242,7 +242,7 @@ impl Exchange<'_> {
                         && to_building.is_none()
                     {
                         let heat =
-                            self.rules.goods[good].category_supplied("fuel", u128::from(amount));
+                            crate::fuel::comfort_heat(&self.rules.goods[good], u128::from(amount));
                         let heat = u64::try_from(heat).map_err(|_| {
                             missing_data("swap.route".into(), "comfort receipt overflow")
                         })?;

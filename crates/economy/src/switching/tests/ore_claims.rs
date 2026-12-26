@@ -12,16 +12,14 @@ fn ore_capacity_uses_local_then_free_outside_cells() {
         .iter()
         .find(|item| item.id == "farm")
         .unwrap();
-    let target = def
-        .methods
-        .iter()
-        .find(|item| item.id == "bog_ore_digging")
-        .unwrap();
+    let digs = |item: &&Method| item.id == "bog_ore_digging";
+    let target = def.methods.iter().find(digs).unwrap();
     let grid = Arc::new(OreGrid {
         width: 2,
         height: 1,
         ore_pm: vec![0, 1000],
         unowned_land: vec![false, true],
+        cut: crate::ore_claims::free_ground::CutMap::default(),
     });
     let site = OreSite {
         x: 0,
@@ -32,6 +30,7 @@ fn ore_capacity_uses_local_then_free_outside_cells() {
     let mut land = LandCounts {
         material_pm: BTreeMap::from([("iron_ore".into(), 3000)]),
         ore_reach: Some(OreReach {
+            piece: None,
             grid: Arc::clone(&grid),
             site,
             place: 0,
@@ -150,6 +149,7 @@ fn contested_saved_moves_apply_only_the_first_claim() {
         height: 1,
         ore_pm: vec![0, 1000],
         unowned_land: vec![false, true],
+        cut: crate::ore_claims::free_ground::CutMap::default(),
     });
     let site = OreSite {
         x: 0,
@@ -162,6 +162,7 @@ fn contested_saved_moves_apply_only_the_first_claim() {
         land_cells: BTreeMap::from([("pasture".into(), 10)]),
         fertility_pm: BTreeMap::from([("pasture".into(), 10_000)]),
         ore_reach: Some(OreReach {
+            piece: None,
             grid: Arc::clone(&grid),
             site,
             place,
@@ -336,6 +337,7 @@ fn contested_multi_level_move_reserves_no_partial_claim() {
         height: 1,
         ore_pm: vec![0, 1000, 1000],
         unowned_land: vec![false, true, true],
+        cut: crate::ore_claims::free_ground::CutMap::default(),
     });
     let site = OreSite {
         x: 0,
@@ -361,6 +363,7 @@ fn contested_multi_level_move_reserves_no_partial_claim() {
     let land = LandCounts {
         material_pm: BTreeMap::from([("iron_ore".into(), 6000)]),
         ore_reach: Some(OreReach {
+            piece: None,
             grid,
             site,
             place: 0,
@@ -437,6 +440,7 @@ fn ore_look_replans_the_far_cell_after_the_near_claim_is_taken() {
         height: 1,
         ore_pm: vec![0, 1000, 0, 0, 0, 1000],
         unowned_land: vec![false, true, true, true, true, true],
+        cut: crate::ore_claims::free_ground::CutMap::default(),
     });
     let site = OreSite {
         x: 0,
@@ -449,6 +453,7 @@ fn ore_look_replans_the_far_cell_after_the_near_claim_is_taken() {
         land_cells: BTreeMap::from([("pasture".into(), 10)]),
         fertility_pm: BTreeMap::from([("pasture".into(), 10_000)]),
         ore_reach: Some(OreReach {
+            piece: None,
             grid: Arc::clone(&grid),
             site,
             place: 0,

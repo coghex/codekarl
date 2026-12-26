@@ -338,6 +338,9 @@ fn two_alternative_fuels_in_one_basket_take_one_load_and_spend_order_for_next_tr
     r.goods[oats].base_price = 100;
     r.goods[wood].base_price = 100;
     r.goods[peat].base_price = 100;
+    // Manure's heat costs as much as hardwood's, as in the shipped rules.
+    let manure = good(&r, "manure");
+    r.goods[manure].base_price = 10;
     for kind in &mut r.pop_types {
         kind.fuel_need_milli_day = 2;
     }

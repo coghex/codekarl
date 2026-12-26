@@ -618,7 +618,7 @@ mod tests {
     }
 
     #[test]
-    fn salt_boiling_converts_hardwood_and_peat_by_their_heat() {
+    fn salt_boiling_converts_wood_peat_and_manure_by_their_heat() {
         let (rules, prices) = fixture();
         let method = rules
             .buildings
@@ -629,7 +629,11 @@ mod tests {
             .iter()
             .find(|method| method.id == "salt_boiling")
             .unwrap();
-        for (id, expected) in [("hardwood", q(2000, 127)), ("peat", q(1400, 127))] {
+        for (id, expected) in [
+            ("hardwood", q(2000, 127)),
+            ("peat", q(1400, 127)),
+            ("manure", q(200, 127)),
+        ] {
             let good = rules.goods.iter().position(|good| good.id == id).unwrap();
             let mut stock = vec![0; rules.goods.len()];
             stock[good] = 1000;

@@ -82,6 +82,7 @@ fn candidate(index: usize, output: &[(usize, u128)]) -> Candidate {
         output: output.to_vec(),
         removed: Vec::new(),
         accompanies: Vec::new(),
+        cut: None,
     }
 }
 
@@ -586,6 +587,7 @@ fn monastery_of(units: u32, small: u64) -> Vec<String> {
         land: &mut land,
         sea: 0,
         budget: Some(&mut budget),
+        free: None,
     };
     let mut placing = Placing::new(&site, units, &mut ground, None).unwrap();
     placing

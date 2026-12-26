@@ -56,6 +56,9 @@ pub struct HerdSpecies {
     /// Recurring products in authored order.
     #[serde(default)]
     pub products: Vec<HerdProduct>,
+    /// Dry bundles of manure that herders gather from one live head in a year (CK-739).
+    #[serde(default)]
+    pub manure_bundles_year: Option<u64>,
 }
 
 /// Capacity per farming level.
@@ -97,6 +100,22 @@ pub(crate) fn herd_standard_level(rules: &Rules, maximum: u64) -> u64 {
 /// # Errors
 /// Returns an error for invalid records or capacity overflow.
 pub fn herd_rooms(rules: &Rules, building: &BuildingState) -> Result<Vec<Option<u64>>, DataError> {
+    rooms_of_levels(rules, building, |_| true)
+}
+
+/// Herd room by species of the levels that are not paused.
+pub(super) fn active_herd_rooms(
+    rules: &Rules,
+    building: &BuildingState,
+) -> Result<Vec<Option<u64>>, DataError> {
+    rooms_of_levels(rules, building, |record| !record.paused)
+}
+
+fn rooms_of_levels(
+    rules: &Rules,
+    building: &BuildingState,
+    counts: impl Fn(&crate::LevelRecord) -> bool,
+) -> Result<Vec<Option<u64>>, DataError> {
     let definition = rules
         .buildings
         .iter()
@@ -115,7 +134,11 @@ pub fn herd_rooms(rules: &Rules, building: &BuildingState) -> Result<Vec<Option<
                 return Ok(None);
             };
             let mut room_milli = 0_u128;
-            for record in &building.level_records {
+            for record in building
+                .level_records
+                .iter()
+                .filter(|record| counts(record))
+            {
                 let method = definition
                     .methods
                     .get(record.method as usize)

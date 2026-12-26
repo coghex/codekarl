@@ -7,6 +7,7 @@ use super::{
 use crate::{
     BuildingState, BuildingType, DataError, Date, LandCounts, LevelRecord, Method, PlaceState,
     PlaceWaters, Rules,
+    manure::{self, Drying},
 };
 use ck_sim::exact_ratio::ExactRatio;
 
@@ -16,6 +17,10 @@ pub(super) struct Production {
     /// The share of its work that digging leaves each building today (CK-681).
     pub(super) work_left: Vec<ExactRatio>,
     pub(super) herds: Vec<HerdState>,
+    /// Manure drying at each building, handed over to play at the end (CK-739).
+    drying: Vec<Drying>,
+    /// What each building's herds give in a year where digging takes no work; staffing and levels stand all year.
+    undug_manure: Vec<Option<u64>>,
     first_day: Date,
     waters: PlaceWaters,
 }
@@ -49,6 +54,8 @@ impl Production {
                 .iter()
                 .map(|b| HerdState::new(rules, b, first_day))
                 .collect::<Result<_, _>>()?,
+            drying: vec![Drying::default(); place.buildings.len()],
+            undug_manure: vec![None; place.buildings.len()],
             first_day,
             waters: place.waters.clone(),
         })
@@ -65,6 +72,64 @@ impl Production {
     }
 
     pub(super) fn day(
+        &mut self,
+        rules: &Rules,
+        building: &BuildingState,
+        land: &LandCounts,
+        index: usize,
+        date: Date,
+    ) -> Result<Vec<u64>, DataError> {
+        let mut output = self.day_without_manure(rules, building, land, index, date)?;
+        if let Some(good) = manure::good(rules) {
+            let yearly = self.yearly_manure(rules, building, index)?;
+            let gathered = manure::day_parts(yearly, calendar::year_days(date.year))?;
+            add(&mut output[good], self.drying[index].advance(gathered)?)?;
+        }
+        Ok(output)
+    }
+
+    /// The year's manure at the care that today's work gives, in thousandths of a bundle.
+    fn yearly_manure(
+        &mut self,
+        rules: &Rules,
+        building: &BuildingState,
+        index: usize,
+    ) -> Result<u64, DataError> {
+        if !manure::may_gather(rules, building) {
+            return Ok(0);
+        }
+        let share = &self.work_left[index];
+        let dug = *share != ExactRatio::ONE;
+        if !dug && let Some(yearly) = self.undug_manure[index] {
+            return Ok(yearly);
+        }
+        let def = rules
+            .buildings
+            .iter()
+            .find(|def| def.id == building.kind)
+            .ok_or_else(|| error("unknown building definition"))?;
+        let pools = crate::building_job_pools(def, &crate::working_method_levels(building)?)?;
+        let away = vec![0; building.employment.len()];
+        let staffed = crate::pool_staffing(&pools, &building.employment, &away, 1)?
+            .into_iter()
+            .map(|days| ExactRatio::from(days) * share)
+            .collect::<Vec<_>>();
+        let manager_pm = crate::manager_factor(def, building, &away, 1)?;
+        let yearly = manure::yearly_milli(rules, def, building, &pools, &staffed, 1, manager_pm)?;
+        if !dug {
+            self.undug_manure[index] = Some(yearly);
+        }
+        Ok(yearly)
+    }
+
+    /// The manure still drying goes on drying in play.
+    pub(super) fn hand_over(self, place: &mut PlaceState) {
+        for (building, drying) in place.buildings.iter_mut().zip(self.drying) {
+            building.recipe_state.drying = drying;
+        }
+    }
+
+    fn day_without_manure(
         &mut self,
         rules: &Rules,
         building: &BuildingState,
@@ -181,11 +246,11 @@ impl MethodFactors<'_> {
                 continue;
             }
             if let Some(&base) = self.method.annual_output.get(&good.id) {
-                // Each level brings its suitability times the quality of its own ground.
-                let suit: u64 = records
+                // Each level brings its suitability times the quality of its own ground and its carrying factor.
+                let suit: u128 = records
                     .iter()
                     .map(|r| {
-                        u64::from(crate::method_suitability_pm(
+                        u128::from(crate::method_suitability_pm(
                             self.rules,
                             self.def,
                             self.method,
@@ -193,13 +258,14 @@ impl MethodFactors<'_> {
                             r.ground.as_deref(),
                         )) * quality
                             .as_ref()
-                            .map_or(1, |quality| u64::from(quality.on(r.ground.as_deref())))
+                            .map_or(1, |quality| u128::from(quality.on(r.ground.as_deref())))
+                            * u128::from(r.ore_factor_pm)
                     })
                     .sum();
                 let (numerator, denominator) =
                     crate::water::annual_mean(&self.method.id, &good.id, base, self.waters);
                 raw[g] = ExactRatio::from_unsigned(numerator, denominator)
-                    * ExactRatio::from_unsigned(u128::from(suit), 1000 * u128::from(reference))
+                    * ExactRatio::from_unsigned(suit, 1_000_000 * u128::from(reference))
                     * self.daily(&good.id)?;
             }
         }
@@ -210,9 +276,9 @@ impl MethodFactors<'_> {
             }
             if let Some(&base) = self.method.byproducts.get(&good.id) {
                 total[g] += ExactRatio::from(base)
-                    * ExactRatio::from(
-                        u64::try_from(records.len())
-                            .map_err(|_| error("working level count exceeds u64"))?,
+                    * ExactRatio::from_unsigned(
+                        records.iter().map(|r| u128::from(r.ore_factor_pm)).sum(),
+                        1000,
                     )
                     * self.daily(&good.id)?;
             }

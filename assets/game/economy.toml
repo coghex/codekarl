@@ -143,6 +143,7 @@ render_shares = [
 
 [[herd_species]]
 animal="cattle"
+manure_bundles_year=9
 head_per_herder=40
 carcass_units=6
 births_pm_year=500
@@ -152,6 +153,7 @@ yields=[{good="beef", units=220}, {good="hides", units=1}, {good="tallow", units
 
 [[herd_species]]
 animal="pigs"
+manure_bundles_year=2
 head_per_herder=60
 carcass_units=3
 births_pm_year=1500
@@ -161,6 +163,7 @@ yields=[{good="pork", units=117}]
 
 [[herd_species]]
 animal="sheep"
+manure_bundles_year=1
 head_per_herder=150
 carcass_units=2
 shearing_months=[6]
@@ -171,6 +174,7 @@ yields=[{good="mutton", units=34}, {good="tallow", units=2}]
 
 [[herd_species]]
 animal="horses"
+manure_bundles_year=13
 head_per_herder=10
 carcass_units=6
 births_pm_year=300
@@ -342,6 +346,12 @@ tall_milli_cm = 1000
 strong_milli = 1000
 stunted_milli_cm = -3000
 
+# How far beyond the edge of its own land a place may cut unowned forest and bog, and the distance at which a cell
+# yields half (owner, BA and BI of 2026-12-25). Ore keeps its own figures in the code.
+[outside_ground]
+forest = { limit_m = 10000, half_m = 10000 }
+bog = { limit_m = 10000, half_m = 10000 }
+
 [goods_foundation]
 trial_pm = 100
 drift_pm = 100
@@ -371,7 +381,7 @@ full = {noble={cattle=[8,1], horses=[1,1], land=[1,8]}, peasant={cattle=[2,1], h
 sources = ["Welsh laws"]
 
 [culture_goods.isles]
-known = ["oats", "barley", "peas_beans", "vegetables", "apples", "cow_milk", "sheep_milk", "butter", "buttermilk", "cow_cheese", "sheep_cheese", "sea_salt", "beef", "pork", "mutton", "white_fish", "oily_fish", "salmon", "eels", "freshwater_fish", "shellfish", "seaweed", "bird_game", "seabird_eggs", "feathers", "ale", "mead", "wine", "honey", "herbs", "wool", "beeswax", "tallow", "hides", "linen", "hemp", "cattle", "pigs", "sheep", "hardwood", "peat", "horses", "straw", "brushwood", "hewn_timber_hard", "cured_fish", "salted_meat", "clay", "stone", "quarry_stone", "limestone", "bog_ore", "shells", "cut_stone", "lime", "charcoal", "wrought_iron", "iron_tools"]
+known = ["oats", "barley", "peas_beans", "vegetables", "apples", "cow_milk", "sheep_milk", "butter", "buttermilk", "cow_cheese", "sheep_cheese", "sea_salt", "beef", "pork", "mutton", "white_fish", "oily_fish", "salmon", "eels", "freshwater_fish", "shellfish", "seaweed", "bird_game", "seabird_eggs", "feathers", "ale", "mead", "wine", "honey", "herbs", "wool", "beeswax", "tallow", "hides", "linen", "hemp", "cattle", "pigs", "sheep", "hardwood", "peat", "horses", "straw", "brushwood", "hewn_timber_hard", "cured_fish", "salted_meat", "clay", "stone", "quarry_stone", "limestone", "bog_ore", "shells", "cut_stone", "lime", "charcoal", "wrought_iron", "iron_tools", "manure"]
 # The isles knew wine from the 450s (CK-463): its arrival shows that year, not the prehistoric mark.
 arrival = { wine = 450 }
 
@@ -1361,6 +1371,22 @@ niceties_centi=35
 luxuries_centi=0
 base_price=15
 pop_limit_milli=30000
+
+[[goods]]
+id="manure"     # dung that herders gather and dry for two weeks: a fuel, with no extra comfort (CK-739)
+spoil_ppm=1900
+category = "fuel"
+tags=["fuel"]
+supplies={fuel=100}
+unit="bundle"
+weight_g=10000
+volume_ml=40000
+stacked_outside=true
+necessities_centi=0
+niceties_centi=0
+luxuries_centi=0
+base_price=1
+pop_limit_milli=20000
 
 [[pop_types]]
 fuel_need_milli_day=20

@@ -153,6 +153,12 @@ impl Rules {
             entry,
             problem,
         };
+        if let Some(ground) = self.outside_ground.empty_entry() {
+            return Err(refuse(
+                format!("outside_ground.{ground}"),
+                "limit and half must be positive".into(),
+            ));
+        }
         for (class, values) in &self.building_class_values {
             for (good, &value) in values {
                 if class.is_empty() || value == 0 || !self.goods.iter().any(|item| item.id == *good)
@@ -1500,6 +1506,7 @@ impl Rules {
             "herd_species",
             self.herd_species.iter().map(|s| s.animal.as_str()),
         )?;
+        crate::manure::validate(self).map_err(|(entry, problem)| refuse(entry, problem))?;
         if self.butcher_units_per_month == 0 {
             return Err(refuse(
                 "butcher_units_per_month".to_owned(),

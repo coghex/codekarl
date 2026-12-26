@@ -92,6 +92,7 @@ pub(crate) fn with_dairy_herds(
         land: &mut land,
         sea: ground.sea,
         budget: budget.as_mut(),
+        free: None,
     };
     let mut herds = Herds::begin(&place, kept, refused, last, &mut own)?;
     let free = openings
@@ -210,6 +211,7 @@ impl Place<'_> {
             land: &mut land,
             sea: self.ground.sea,
             budget: budget.as_mut(),
+            free: self.ground.free.clone(),
         };
         let placings = divide_place(
             self.rules,
@@ -325,6 +327,7 @@ impl Herds {
             land: &mut land,
             sea: own.sea,
             budget: budget.as_mut(),
+            free: None,
         };
         with.place(
             &site,
@@ -334,6 +337,7 @@ impl Herds {
                 output: Vec::new(),
                 removed: Vec::new(),
                 accompanies: level.companions.clone(),
+                cut: None,
             },
             &mut ground,
         )?;

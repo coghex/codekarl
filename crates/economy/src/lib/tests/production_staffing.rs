@@ -892,6 +892,7 @@ fn nunnery_split_keeps_linen_on_nuns_and_offers_no_water_method() {
         land: &mut opening_land,
         sea: 5,
         budget: Some(&mut budget),
+        free: None,
     };
     let mut placing = Placing::new(&site, 3, &mut ground, None).unwrap();
     placing

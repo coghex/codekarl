@@ -300,6 +300,7 @@ fn save_with_held_cell(scratch: &Scratch, path: &std::path::Path) -> usize {
             .zip(&scenario.catchment_owners)
             .map(|(cell, owner)| owner.is_none() && matches!(cell, ck_map::Surface::Land { .. }))
             .collect(),
+        cut: ck_economy::ore_claims::free_ground::CutMap::default(),
     });
     let site = OreSite {
         x: u32::try_from(location.cell.x - map.crop.origin.x).unwrap(),
@@ -320,6 +321,7 @@ fn save_with_held_cell(scratch: &Scratch, path: &std::path::Path) -> usize {
     let land = ck_economy::LandCounts {
         material_pm: BTreeMap::from([("iron_ore".into(), local)]),
         ore_reach: Some(OreReach {
+            piece: None,
             grid,
             site,
             place: 0,

@@ -1,16 +1,22 @@
-//! Exact outside-ore eligibility, ordering and carrying costs.
+//! Exact outside-ore eligibility, ordering and carrying costs, and the one index of cells held beyond places' land.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use ck_sim::{Canonical, CanonicalError, Reader};
 
+pub mod free_ground;
+
+/// The method that takes ore, with its own limit, weights and claims that may run over.
+pub(crate) const ORE_METHOD: &str = "bog_ore_digging";
+
 const CELL_METRES: u128 = 839;
 const SCALE: u128 = 1 << 16;
 const OUTSIDE_LIMIT_METRES: u128 = 5_000;
-const MINIMUM_ORE_PM: u16 = 447;
+/// The least ore of a cell, in thousandths, that a place may take beyond its land.
+pub const MINIMUM_ORE_PM: u16 = 447;
 const CLAIM_PM: u64 = 4_000;
-const CARRY_HALF_DISTANCE_METRES: u64 = 2_000;
+const CARRY_HALF_DISTANCE_METRES: u32 = 2_000;
 
 /// An eligible, unowned ore cell and its distance beyond the place's range.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,10 +38,11 @@ pub struct OreClaim {
     pub cells: Vec<OutsideCell>,
 }
 
-/// The part of a claim saved with a level or a destination in a pending move.
+/// The part of a claim saved with a level or a destination in a pending move: of ore, or of the forest or bog a level
+/// cuts beyond its place's land.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SavedOreClaim {
-    /// Locally owned ore assigned to the level.
+    /// Locally owned ore, or own cells in thousandths, assigned to the level.
     pub local_pm: u64,
     /// Outside cell indices in ascending order.
     pub cells: Vec<u32>,
@@ -107,11 +114,11 @@ pub struct OreHolder {
 /// Sparse holders and local use reconstructed from the standing level records.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OreHolders {
-    /// Only cells currently held are stored.
+    /// Only cells currently held are stored, for ore, wood and turf alike.
     pub cells: BTreeMap<u32, OreHolder>,
-    /// Local value used by each place's standing levels.
+    /// Local ore used by each place's standing levels. Own forest and bog are counted in the place's land budget.
     pub local_used: BTreeMap<usize, u64>,
-    /// Local claim assigned to each standing level, including zero-local claims.
+    /// Local ore claim assigned to each standing level, including zero-local claims.
     pub local_by_holder: BTreeMap<OreHolder, u64>,
 }
 
@@ -130,27 +137,13 @@ pub(crate) fn standing_holders(
         };
         for (building, state) in place.buildings.iter().enumerate() {
             for record in &state.level_records {
-                let Some(claim) = &record.ore_claim else {
-                    continue;
-                };
                 let holder = OreHolder {
                     place: reach.place,
                     building,
                     level: record.number,
                 };
-                if holders
-                    .local_by_holder
-                    .insert(holder, claim.local_pm)
-                    .is_some()
-                {
+                if !holders.hold_record(holder, record) {
                     return None;
-                }
-                let local = holders.local_used.entry(reach.place).or_default();
-                *local = local.checked_add(claim.local_pm)?;
-                for cell in &claim.cells {
-                    if holders.cells.insert(*cell, holder).is_some() {
-                        return None;
-                    }
                 }
             }
         }
@@ -159,6 +152,37 @@ pub(crate) fn standing_holders(
 }
 
 impl OreHolders {
+    /// Hold what a standing level's record claims. Returns false when a cell or the level is held already.
+    fn hold_record(&mut self, holder: OreHolder, record: &crate::LevelRecord) -> bool {
+        let Some(claim) = &record.ore_claim else {
+            return true;
+        };
+        // A level that cuts wood or turf names its ground, and an ore level has none.
+        if record.ground.is_none() {
+            if self
+                .local_by_holder
+                .insert(holder, claim.local_pm)
+                .is_some()
+            {
+                return false;
+            }
+            let used = self.local_used.entry(holder.place).or_default();
+            let Some(sum) = used.checked_add(claim.local_pm) else {
+                return false;
+            };
+            *used = sum;
+        }
+        self.hold_cells(holder, &claim.cells)
+    }
+
+    /// Hold cells for one level. Returns false when one of them is held already.
+    #[must_use]
+    pub fn hold_cells(&mut self, holder: OreHolder, cells: &[u32]) -> bool {
+        cells
+            .iter()
+            .all(|cell| self.cells.insert(*cell, holder).is_none())
+    }
+
     /// Atomically reserve a complete, eligible claim against earlier holders and local use.
     #[must_use]
     pub fn reserve(
@@ -220,30 +244,13 @@ impl OreHolders {
         next.local_used.remove(&place_index);
         for (building_index, building) in place.buildings.iter().enumerate() {
             for record in &building.level_records {
-                let Some(claim) = &record.ore_claim else {
-                    continue;
-                };
                 let holder = OreHolder {
                     place: place_index,
                     building: building_index,
                     level: record.number,
                 };
-                if next
-                    .local_by_holder
-                    .insert(holder, claim.local_pm)
-                    .is_some()
-                {
+                if !next.hold_record(holder, record) {
                     return false;
-                }
-                let used = next.local_used.entry(place_index).or_default();
-                let Some(sum) = used.checked_add(claim.local_pm) else {
-                    return false;
-                };
-                *used = sum;
-                for cell in &claim.cells {
-                    if next.cells.insert(*cell, holder).is_some() {
-                        return false;
-                    }
                 }
             }
         }
@@ -285,26 +292,30 @@ impl OreHolders {
     }
 }
 
-/// The immutable ore grid shared by places; eligibility excludes all owned and water cells.
+/// The immutable map of ore, forest and bog shared by places; eligibility excludes all owned and water cells.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OreGrid {
     /// Width of the row-major map.
     pub width: u32,
     /// Height of the row-major map.
     pub height: u32,
-    /// Decoded ore values by map cell.
+    /// Decoded ore values by map cell; all nothing on a map without an ore layer.
     pub ore_pm: Vec<u16>,
     /// True only for land outside every place's catchment.
     pub unowned_land: Vec<bool>,
+    /// The forest and bog that may be cut beyond places' land, and the pieces of land.
+    pub cut: free_ground::CutMap,
 }
 
-/// The immutable ore map and place geometry supplied by the map adapter.
+/// The immutable map and place geometry supplied by the map adapter, for all that a place takes beyond its land.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OreReach {
     /// Shared map data, held once rather than copied for every place.
     pub grid: std::sync::Arc<OreGrid>,
     /// This place's position and range.
     pub site: OreSite,
+    /// The piece of land this place may cut wood and turf on; none when the water lies between, or on a map without them.
+    pub piece: Option<u32>,
     /// Scenario-order place index.
     pub place: usize,
     /// Snapshot of standing holders for this look; pending plans do not reserve cells.
@@ -329,18 +340,43 @@ impl OreGrid {
     /// Returns `None` for malformed grid dimensions or a place outside the grid.
     #[must_use]
     pub fn nearby(&self, site: OreSite) -> Option<Vec<OutsideCell>> {
+        if self.ore_pm.len() != self.unowned_land.len() {
+            return None;
+        }
+        let mut candidates = Vec::new();
+        self.scan(site, OUTSIDE_LIMIT_METRES, |index, x, y| {
+            candidates.extend(outside_cell(
+                index,
+                x - i64::from(site.x),
+                y - i64::from(site.y),
+                site.row_scale,
+                site.catchment_metres,
+                self.ore_pm[index],
+                self.unowned_land[index],
+            ));
+        })?;
+        Some(candidates)
+    }
+
+    /// Visit each cell of the bounding box of a place's range and a limit beyond it, row by row: its index, column and row.
+    /// Returns `None` for malformed grid dimensions or a place outside the grid.
+    fn scan(
+        &self,
+        site: OreSite,
+        limit_metres: u128,
+        mut visit: impl FnMut(usize, i64, i64),
+    ) -> Option<()> {
         let width = usize::try_from(self.width).ok()?;
         let height = usize::try_from(self.height).ok()?;
         let count = width.checked_mul(height)?;
-        if self.ore_pm.len() != count
-            || self.unowned_land.len() != count
+        if self.unowned_land.len() != count
             || site.x >= self.width
             || site.y >= self.height
             || site.row_scale == 0
         {
             return None;
         }
-        let radius = u128::from(site.catchment_metres) + OUTSIDE_LIMIT_METRES;
+        let radius = u128::from(site.catchment_metres) + limit_metres;
         let scale = u128::from(site.row_scale) * CELL_METRES;
         let extent = (radius * SCALE).div_ceil(scale);
         let extent = u32::try_from(extent).unwrap_or(u32::MAX);
@@ -348,29 +384,16 @@ impl OreGrid {
         let y0 = site.y.saturating_sub(extent);
         let x1 = site.x.saturating_add(extent).min(self.width - 1);
         let y1 = site.y.saturating_add(extent).min(self.height - 1);
-        let mut candidates = Vec::new();
         for y in y0..=y1 {
             for x in x0..=x1 {
                 let index = usize::try_from(y)
                     .ok()?
                     .checked_mul(width)?
                     .checked_add(usize::try_from(x).ok()?)?;
-                let dx = i64::from(x) - i64::from(site.x);
-                let dy = i64::from(y) - i64::from(site.y);
-                if let Some(cell) = outside_cell(
-                    index,
-                    dx,
-                    dy,
-                    site.row_scale,
-                    site.catchment_metres,
-                    self.ore_pm[index],
-                    self.unowned_land[index],
-                ) {
-                    candidates.push(cell);
-                }
+                visit(index, i64::from(x), i64::from(y));
             }
         }
-        Some(candidates)
+        Some(())
     }
 }
 
@@ -388,23 +411,33 @@ pub fn outside_cell(
     if !unowned_land || ore_pm < MINIMUM_ORE_PM {
         return None;
     }
+    Some(OutsideCell {
+        index,
+        ore_pm,
+        carry_metres: distance_beyond(dx, dy, row_scale, catchment_metres, OUTSIDE_LIMIT_METRES)?,
+    })
+}
+
+/// Whole metres beyond the edge of a place's land, or `None` past the exact squared limit.
+fn distance_beyond(
+    dx: i64,
+    dy: i64,
+    row_scale: u32,
+    catchment_metres: u32,
+    limit_metres: u128,
+) -> Option<u32> {
     let x = u128::from(dx.unsigned_abs()) * CELL_METRES;
     let y = u128::from(dy.unsigned_abs()) * CELL_METRES;
     let squared = x
         .checked_mul(x)?
         .checked_add(y.checked_mul(y)?)?
         .checked_mul(u128::from(row_scale).pow(2))?;
-    let radius = u128::from(catchment_metres) + OUTSIDE_LIMIT_METRES;
+    let radius = u128::from(catchment_metres) + limit_metres;
     if squared > radius.pow(2) * SCALE.pow(2) {
         return None;
     }
     let metres = squared.isqrt() / SCALE;
-    let carry_metres = metres.saturating_sub(u128::from(catchment_metres));
-    Some(OutsideCell {
-        index,
-        ore_pm,
-        carry_metres: u32::try_from(carry_metres).ok()?,
-    })
+    u32::try_from(metres.saturating_sub(u128::from(catchment_metres))).ok()
 }
 
 /// Choose the first complete claim; cells held by any level cannot be chosen again.
@@ -440,10 +473,14 @@ pub fn choose_claim(
     Some(OreClaim { local_pm, cells })
 }
 
-/// Rebuild the sparse holder map and reject malformed standing and pending ore claims on load.
+/// Rebuild the sparse holder map and reject malformed standing and pending claims of ore, wood and turf on load.
 ///
 /// # Errors
-/// Identifies the place, building and failed ore-claim rule.
+/// Identifies the place, building and failed claim rule.
+#[expect(
+    clippy::too_many_lines,
+    reason = "Every level and plan is checked against the one index of held cells, in the order of the levels."
+)]
 pub fn validate_saved_claims(
     rules: &crate::Rules,
     land_by_place: &BTreeMap<String, crate::LandCounts>,
@@ -466,6 +503,7 @@ pub fn validate_saved_claims(
         let holder_place = land
             .and_then(|item| item.ore_reach.as_ref())
             .map_or(place_index, |reach| reach.place);
+        let mut cuts = false;
         for (building_index, building) in place.buildings.iter().enumerate() {
             let Some(definition) = rules.buildings.iter().find(|item| item.id == building.kind)
             else {
@@ -479,13 +517,15 @@ pub fn validate_saved_claims(
                 let Some(method) = definition.methods.get(record.method as usize) else {
                     continue;
                 };
-                if method.id != "bog_ore_digging" {
-                    if record.ore_claim.is_some() {
-                        return Err(format!("{name}: ore claim on another method"));
-                    }
-                    if record.ore_factor_pm != 1000 {
-                        return Err(format!("{name}: non-ore carry factor is not 1000"));
-                    }
+                if method.id != ORE_METHOD {
+                    let holder = OreHolder {
+                        place: holder_place,
+                        building: building_index,
+                        level: record.number,
+                    };
+                    hold_standing_cut(rules, land, method, record, holder, &mut holders)
+                        .map_err(|reason| format!("{name}: {reason}"))?;
+                    cuts |= cuts_wood_or_turf(method);
                     continue;
                 }
                 let claim = record
@@ -523,10 +563,9 @@ pub fn validate_saved_claims(
                 let Some(target) = definition.methods.get(plan.target as usize) else {
                     continue;
                 };
-                if target.id != "bog_ore_digging" {
-                    if !plan.ore_claims.is_empty() {
-                        return Err(format!("{name}: ore claims on another method"));
-                    }
+                if target.id != ORE_METHOD {
+                    check_pending_cuts(rules, land, target, plan)
+                        .map_err(|reason| format!("{name}: {reason}"))?;
                     continue;
                 }
                 if plan.ore_claims.len() != plan.grounds.len() {
@@ -542,8 +581,103 @@ pub fn validate_saved_claims(
                 }
             }
         }
+        if let Some(land) = land
+            && cuts
+            && let Some((terrain, buildings)) =
+                crate::switching::overdrawn_ground(rules, place, land)
+                    .map_err(|error| format!("place {}: {error}", place.id))?
+        {
+            return Err(format!(
+                "place {} building {}: the levels' own cells exceed the place's {terrain}",
+                place.id,
+                buildings.join(", ")
+            ));
+        }
     }
     Ok(holders)
+}
+
+/// Check a standing level of any method but ore and hold the free cells it claims.
+fn hold_standing_cut(
+    rules: &crate::Rules,
+    land: Option<&crate::LandCounts>,
+    method: &crate::Method,
+    record: &crate::LevelRecord,
+    holder: OreHolder,
+    holders: &mut OreHolders,
+) -> Result<(), &'static str> {
+    let Some(claim) = &record.ore_claim else {
+        return if record.ore_factor_pm == 1000 {
+            Ok(())
+        } else {
+            Err("carry factor of a level without a claim is not 1000")
+        };
+    };
+    let (ground, reach) = rules
+        .outside_ground
+        .reach_of(method)
+        .ok_or("claim on another method")?;
+    let place = land
+        .and_then(|land| land.ore_reach.as_ref())
+        .ok_or("outside cell is not free ground for the place")?;
+    if claim.cells.is_empty() {
+        return Err("claim takes no free cell");
+    }
+    if record.ground.as_deref() != Some(method.resource.as_str()) {
+        return Err("claim on a level of another ground");
+    }
+    let need = u64::from(method.cells_per_level.unwrap_or(0));
+    let placed = free_ground::check_cut(claim, need, place, ground, reach)?;
+    if record.ore_factor_pm != placed.factor_pm(reach.half_m) {
+        return Err("carry factor does not match claim");
+    }
+    if holders.hold_cells(holder, &claim.cells) {
+        Ok(())
+    } else {
+        Err("outside cell has two holders")
+    }
+}
+
+/// Whether the levels of a method cut wood or turf on whole cells of forest or bog.
+fn cuts_wood_or_turf(method: &crate::Method) -> bool {
+    free_ground::CutGround::named(&method.resource).is_some() && method.cells_per_level.is_some()
+}
+
+/// Check the destinations and entries of a pending move into any method but ore.
+fn check_pending_cuts(
+    rules: &crate::Rules,
+    land: Option<&crate::LandCounts>,
+    target: &crate::Method,
+    plan: &crate::PlannedMove,
+) -> Result<(), &'static str> {
+    if cuts_wood_or_turf(target)
+        && plan
+            .grounds
+            .iter()
+            .any(|ground| ground.as_deref() != Some(target.resource.as_str()))
+    {
+        return Err("destination on another ground than the method cuts");
+    }
+    if plan.ore_claims.is_empty() {
+        return Ok(());
+    }
+    let (ground, reach) = rules
+        .outside_ground
+        .reach_of(target)
+        .ok_or("claims on another method")?;
+    let place = land
+        .and_then(|land| land.ore_reach.as_ref())
+        .ok_or("outside cell is not free ground for the place")?;
+    let need = u64::from(target.cells_per_level.unwrap_or(0));
+    free_ground::check_cut_plan(
+        &plan.ore_claims,
+        plan.grounds.len(),
+        need,
+        place,
+        ground,
+        reach,
+    )
+    .map(|_| ())
 }
 
 fn validate_one_claim(
@@ -605,15 +739,21 @@ impl OreClaim {
         })
     }
 
-    /// The exact whole-per-mille weighted carrying factor of this complete claim.
+    /// The exact whole-per-mille weighted carrying factor of this complete ore claim.
     #[must_use]
     pub fn carry_factor_pm(&self) -> u16 {
+        self.factor_pm(CARRY_HALF_DISTANCE_METRES)
+    }
+
+    /// The exact whole-per-mille weighted factor of this claim, where a cell yields half at `half_metres` beyond the edge.
+    #[must_use]
+    pub fn factor_pm(&self, half_metres: u32) -> u16 {
+        let half = u64::from(half_metres);
         let mut weight = u128::from(self.local_pm) * 1_000;
         let mut amount = u128::from(self.local_pm);
         for cell in &self.cells {
             let value = u128::from(cell.ore_pm);
-            let factor = 1_000 * CARRY_HALF_DISTANCE_METRES
-                / (CARRY_HALF_DISTANCE_METRES + u64::from(cell.carry_metres));
+            let factor = 1_000 * half / (half + u64::from(cell.carry_metres));
             weight += value * u128::from(factor);
             amount += value;
         }

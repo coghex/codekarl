@@ -407,9 +407,13 @@ pub(super) fn daily_market_orders_with_pop_orders(
                 }
             }
         }
-        if let Some((good, loads)) =
-            budget::price_fuel_order(rules, &place.prices_milli, heat, fuel_value)?
-        {
+        if let Some((good, loads)) = budget::price_fuel_order(
+            rules,
+            &place.prices_milli,
+            budget::Destination::Fuel,
+            heat,
+            fuel_value,
+        )? {
             pop_orders[pop].buy_orders[good] = pop_orders[pop].buy_orders[good]
                 .checked_add(loads)
                 .ok_or_else(|| missing_data("fuel.buy".into(), "buy overflow"))?;
@@ -417,9 +421,13 @@ pub(super) fn daily_market_orders_with_pop_orders(
                 .checked_add(loads)
                 .ok_or_else(|| missing_data("fuel.buy".into(), "buy overflow"))?;
         }
-        if let Some((good, loads)) =
-            budget::price_fuel_order(rules, &place.prices_milli, comfort_heat, comfort_value)?
-        {
+        if let Some((good, loads)) = budget::price_fuel_order(
+            rules,
+            &place.prices_milli,
+            budget::Destination::ComfortFuel,
+            comfort_heat,
+            comfort_value,
+        )? {
             pop_orders[pop].buy_orders[good] = pop_orders[pop].buy_orders[good]
                 .checked_add(loads)
                 .ok_or_else(|| missing_data("fuel.buy".into(), "buy overflow"))?;

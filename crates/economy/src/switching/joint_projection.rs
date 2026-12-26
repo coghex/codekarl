@@ -216,7 +216,7 @@ pub(crate) fn look_month_output(
         .mul(&Fraction::integer(u128::from(manager)));
     }
     add_weight_byproducts(rules, method, &mut values)?;
-    if method.id == "bog_ore_digging" {
+    if record.ore_factor_pm != 1000 {
         let carry = Fraction::ratio(u128::from(record.ore_factor_pm), 1000);
         for value in &mut values {
             *value = value.mul(&carry);

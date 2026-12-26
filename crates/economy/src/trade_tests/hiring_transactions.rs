@@ -245,18 +245,18 @@ fn ck617_ordered_hiring_matches_accepted_transaction() {
     // The complete pre-settlement state (including carry and private ledger)
     // and the complete settled state/flows are pinned to the accepted build.
     // CK-724 adds a good, tallow, to every list kept by good.
-    assert_eq!(f.economy_digest(), 0x7886_850b_0e87_aac0);
-    assert_eq!(f.ledger_digest(), 0x3928_c06e_0c50_7ce7);
+    assert_eq!(f.economy_digest(), 0x8a66_e93b_9d75_b5c4);
+    assert_eq!(f.ledger_digest(), 0x2831_51f6_c51a_425f);
     let movement = f
         .ledger
         .settle_with_movement(&f.rules, &mut f.economy, &f.named)
         .unwrap();
-    assert_eq!(f.economy_digest(), 0xa9db_a09f_c1ae_da9a);
-    assert_eq!(f.ledger_digest(), 0x0bf5_18f1_b972_b9e4);
+    assert_eq!(f.economy_digest(), 0xd4d5_f816_a0a1_6d3a);
+    assert_eq!(f.ledger_digest(), 0x753e_46fd_fd08_9d74);
     let flows = f.ledger.stock_flows();
     assert_eq!(
         ck_sim::fnv1a(format!("{movement:?}\n{flows:?}").as_bytes()),
-        0x20b3_07f5_44ee_0fca
+        0xed35_ccdc_76c2_5896
     );
     assert_eq!(movement, vec![vec![0, 4], vec![3]]);
     let oats = good(&f.rules, "oats");
@@ -520,7 +520,7 @@ fn ck619_second_pair_salt_failure_rolls_back_entire_settlement() {
         ck_sim::fnv1a(
             format!("{clean:?}\n{movement:?}\n{:?}", clean_ledger.stock_flows()).as_bytes()
         ),
-        0x2cb6_ac80_b462_4846
+        0x72ab_004a_a43a_d702
     );
 
     let salt = f.economy.places[1].pops[0].consumption.salt_pantry_milli;

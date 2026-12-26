@@ -19,6 +19,8 @@ mod field_ground;
 mod fraction_carries;
 #[path = "fraction_support.rs"]
 mod fraction_support;
+#[path = "free_ground.rs"]
+mod free_ground;
 #[path = "fuel_and_wood.rs"]
 mod fuel_and_wood;
 #[path = "herd_capacity.rs"]

@@ -1,6 +1,6 @@
 //! Direct destination-price forecast for the trade look.
 
-use crate::budget::{self, Destination, Want};
+use crate::budget::{self, Destination, Supplies, Want};
 
 /// Cargo order is fixed before rows are spent, and is shared by funding and payment.
 fn order(cargo: &[u64], prices: &[u64]) -> Vec<usize> {
@@ -53,19 +53,41 @@ fn allocate(
     allocate_with_clothing(rows, cargo, prices, fuels, &vec![0; cargo.len()])
 }
 
-pub(super) fn allocate_with_clothing(
+#[cfg(test)]
+fn allocate_with_clothing(
     rows: &mut [Vec<Want>],
     cargo: &[u64],
     prices: &[u64],
     fuels: &[(u128, u64)],
     clothing: &[u128],
 ) -> Vec<u64> {
+    let supplies = fuels
+        .iter()
+        .zip(clothing)
+        .map(|(&(fuel, base), &clothing)| {
+            let supplies = Supplies {
+                fuel,
+                comfort: fuel,
+                clothing,
+            };
+            (supplies, base)
+        })
+        .collect::<Vec<_>>();
+    allocate_for_classes(rows, cargo, prices, &supplies)
+}
+
+pub(super) fn allocate_for_classes(
+    rows: &mut [Vec<Want>],
+    cargo: &[u64],
+    prices: &[u64],
+    supplies: &[(Supplies, u64)],
+) -> Vec<u64> {
     let mut allocated = vec![0_u64; cargo.len()];
     for good in order(cargo, prices) {
         let mut left = u128::from(cargo[good]);
-        let (heat_per_load, base) = fuels[good];
+        let (supply, base) = supplies[good];
         for pop in rows.iter_mut() {
-            left -= spend_fuel(pop, Destination::Fuel, heat_per_load, base, left);
+            left -= spend_fuel(pop, Destination::Fuel, supply.fuel, base, left);
             let mut clothing_spent = false;
             for tier in 0..6 {
                 for index in 0..pop.len() {
@@ -73,7 +95,7 @@ pub(super) fn allocate_with_clothing(
                         continue;
                     }
                     if pop[index].destination == Destination::Clothing && !clothing_spent {
-                        left -= spend_fuel(pop, Destination::Clothing, clothing[good], base, left);
+                        left -= spend_fuel(pop, Destination::Clothing, supply.clothing, base, left);
                         clothing_spent = true;
                     }
                     let matching = match pop[index].destination {
@@ -92,7 +114,7 @@ pub(super) fn allocate_with_clothing(
                     }
                 }
             }
-            left -= spend_fuel(pop, Destination::ComfortFuel, heat_per_load, base, left);
+            left -= spend_fuel(pop, Destination::ComfortFuel, supply.comfort, base, left);
         }
         allocated[good] = cargo[good] - u64::try_from(left).expect("remaining cargo fits u64");
     }

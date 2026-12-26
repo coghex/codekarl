@@ -2,8 +2,12 @@
 
 use super::{
     BTreeMap, BuildingState, BuildingType, DataError, LandCounts, LevelRecord, Method, PlaceState,
-    Rules, WantedBase, choose_terrain, definition, missing_data, planned_ore_claims, wanted_base,
+    Rules, WantedBase, choose_terrain, cutting_reach, definition, joint_budget, missing_data,
+    own_cells, own_ground_fits, planned_cuts, planned_ore_claims, release_saved_sources,
+    wanted_base,
 };
+use crate::ore_claims::free_ground::{CutGround, OutsideReach};
+use crate::ore_claims::{OreReach, OutsideCell};
 
 /// What the place's levels use, counted once for a look: the field room each ground gives up to usable-land levels (in
 /// thousandths) and the cells each terrain gives up to forest and bog levels, whatever their methods are called. A level that is
@@ -13,6 +17,8 @@ pub(super) struct Usage {
     pub(super) by_ground: BTreeMap<String, u64>,
     pub(super) cells: BTreeMap<String, u64>,
     pub(super) materials: BTreeMap<String, u64>,
+    /// The free forest and bog in the place's reach, found at most once for a look.
+    pub(super) free: std::sync::Arc<[std::sync::OnceLock<Vec<OutsideCell>>; 2]>,
 }
 
 /// The cells a forest or bog level takes.
@@ -22,10 +28,15 @@ pub(super) fn cells_of(method: &Method) -> u64 {
 
 impl Usage {
     pub(super) fn new(rules: &Rules, place: &PlaceState) -> Result<Self, DataError> {
+        Self::of(rules, &place.buildings)
+    }
+
+    /// What the levels of these buildings use.
+    pub(super) fn of(rules: &Rules, buildings: &[BuildingState]) -> Result<Self, DataError> {
         let mut by_ground = BTreeMap::<String, u64>::new();
         let mut cells = BTreeMap::<String, u64>::new();
         let mut materials = BTreeMap::<String, u64>::new();
-        for building in &place.buildings {
+        for building in buildings {
             let def = definition(rules, building)?;
             for record in &building.level_records {
                 let method = &def.methods[record.method as usize];
@@ -35,7 +46,7 @@ impl Usage {
                             u64::from(method.herding_land_size.unwrap_or(0)) * 1000;
                     }
                 } else if method.resource == "forest" || method.resource == "bog" {
-                    *cells.entry(method.resource.clone()).or_default() += cells_of(method);
+                    *cells.entry(method.resource.clone()).or_default() += own_cells(method, record);
                 } else if crate::land_claims::MATERIALS.contains(&method.resource.as_str()) {
                     let amount = if method.id == "bog_ore_digging" {
                         record
@@ -60,7 +71,22 @@ impl Usage {
             by_ground,
             cells,
             materials,
+            free: std::sync::Arc::default(),
         })
+    }
+
+    /// The free cells of a kind in the place's reach, nearest first, whoever holds them.
+    pub(super) fn free_cells(
+        &self,
+        place: &OreReach,
+        ground: CutGround,
+        reach: OutsideReach,
+    ) -> &[OutsideCell] {
+        let slot = match ground {
+            CutGround::Forest => 0,
+            CutGround::Bog => 1,
+        };
+        self.free[slot].get_or_init(|| place.free_cells(ground, reach))
     }
 }
 
@@ -128,46 +154,15 @@ pub(super) fn capacity_grounds(
         return Vec::new();
     }
     let mut usage = usage.clone();
-    let joint = rules
-        .buildings
-        .iter()
-        .flat_map(|building| &building.methods)
-        .any(|method| method.herding.is_some());
-    for record in sources {
-        let method = &def.methods[record.method as usize];
-        if method.herding.is_some() {
-            if let Some(ground) = &record.ground {
-                let used = usage.by_ground.entry(ground.clone()).or_default();
-                *used =
-                    used.saturating_sub(u64::from(method.herding_land_size.unwrap_or(0)) * 1000);
-            }
-        } else if method.resource == "usable_land" {
-            if let Some(ground) = &record.ground {
-                let used = usage.by_ground.entry(ground.clone()).or_default();
-                *used = used.saturating_sub(u64::from(def.land_per_level) * 1000);
-            }
-        } else if ["forest", "bog"].contains(&method.resource.as_str()) {
-            let used = usage.cells.entry(method.resource.clone()).or_default();
-            *used = used.saturating_sub(cells_of(method));
-        } else if crate::land_claims::MATERIALS.contains(&method.resource.as_str()) {
-            let used = usage.materials.entry(method.resource.clone()).or_default();
-            if method.id == "bog_ore_digging" {
-                let local = record
-                    .ore_claim
-                    .as_ref()
-                    .map_or(cells_of(method) * 1000, |claim| claim.local_pm);
-                *used = used.saturating_sub(local);
-            } else {
-                let mut claim = crate::land_claims::MaterialClaims {
-                    total: 0,
-                    used: *used,
-                };
-                claim.release(cells_of(method));
-                *used = claim.used;
-            }
-        }
-    }
+    let joint = joint_budget(rules);
+    release_saved_sources(def, sources, &mut usage);
     let mut grounds = Vec::new();
+    if cutting_reach(rules, land, target).is_some() {
+        return planned_cuts(rules, land, &usage, sources, target, count)
+            .map_or_else(Vec::new, |claims| {
+                vec![Some(target.resource.clone()); claims.len()]
+            });
+    }
     if target.id == "bog_ore_digging" && land.ore_reach.is_some() {
         for desired in 1..=count {
             let Ok(desired) = usize::try_from(desired) else {
@@ -231,7 +226,7 @@ pub(super) fn capacity_grounds(
             }
             if target.resource == "forest" || target.resource == "bog" {
                 let need = cells_of(target);
-                if !claim(&target.resource).can_extract(need) {
+                if !own_ground_fits(joint, land, &usage, &target.resource, need) {
                     break;
                 }
                 *usage.cells.entry(target.resource.clone()).or_default() += need;
@@ -368,11 +363,18 @@ pub(super) fn target_ground(
         );
     }
     if method.resource == "forest" || method.resource == "bog" {
+        if cutting_reach(rules, land, method).is_some() {
+            return Ok(
+                capacity_grounds(rules, def, land, quality, usage, &[level], method, 1)
+                    .into_iter()
+                    .next(),
+            );
+        }
         // The terrain's cells are shared by every method that takes them, whatever the method is called: the other levels' cells
         // are taken off, and the tried level gives back its own.
         let used = usage.cells.get(&method.resource).copied().unwrap_or(0)
             - if own_method.resource == method.resource {
-                cells_of(own_method)
+                own_cells(own_method, level)
             } else {
                 0
             };

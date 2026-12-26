@@ -40,7 +40,7 @@ use recipes::RecipeDay;
 pub use stage_a::{StageAInput, replay_world};
 
 /// Version of the historical opening rules.
-pub const OPENING_STOCKS_RULE_VERSION: u32 = 19;
+pub const OPENING_STOCKS_RULE_VERSION: u32 = 21;
 
 /// Historical provenance in scenario place order.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -439,6 +439,7 @@ fn replay_place_inner(
     ledger.food_pantry_remaining_kcal = households.remaining_food(rules.goods.len())?;
     ledger.finish(rules, place)?;
     digging.hand_over(place);
+    production.hand_over(place);
     Ok(ReplayEnd {
         ledger,
         households,

@@ -142,6 +142,8 @@ use support::{
     add_empty_comfort_profile, add_fixture_maintenance_goods, daily_accounting_fixture,
     direct_diet_fixture, employed_place, fixture_culture, inland_pop, install_fixture_herds, jobs,
     provisional_accounting_state, reserve_test_building, reserve_test_place, reserve_test_pop,
-    shipped_rules, stock_daily_fixture_upkeep, tiny_start_data,
+    stock_daily_fixture_upkeep, tiny_start_data,
 };
-pub(crate) use support::{good_at, prepare_test_people, seed_test_worked_days, tiny_rules};
+pub(crate) use support::{
+    good_at, prepare_test_people, seed_test_worked_days, shipped_rules, tiny_rules,
+};

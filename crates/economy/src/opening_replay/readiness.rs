@@ -88,6 +88,11 @@ pub fn staffed_made_goods(rules: &Rules, place: &PlaceState) -> Result<BTreeSet<
         let away = vec![0; building.employment.len()];
         let staffed = crate::pool_staffing(&pools, &building.employment, &away, 1)?;
         let work = work_budgets(definition, building, &pools, &staffed, 1000)?;
+        let herders = staffed.iter().map(|&days| days.into()).collect::<Vec<_>>();
+        if crate::manure::yearly_milli(rules, definition, building, &pools, &herders, 1, 1000)? > 0
+        {
+            mark(crate::manure::MANURE);
+        }
         for ((method, &levels), work) in definition.methods.iter().zip(&working).zip(work) {
             if levels == 0 {
                 continue;

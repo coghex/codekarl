@@ -212,6 +212,7 @@ fn nearby_scan_excludes_owned_water_and_out_of_range_cells() {
         height: 20,
         ore_pm: vec![0; 400],
         unowned_land: vec![false; 400],
+        cut: free_ground::CutMap::default(),
     };
     let site = OreSite {
         x: 5,
@@ -271,10 +272,12 @@ fn load_fixture() -> (
         height: 1,
         ore_pm: vec![0, 1000, 1000],
         unowned_land: vec![false, true, true],
+        cut: free_ground::CutMap::default(),
     });
     let land = crate::LandCounts {
         material_pm: BTreeMap::from([("iron_ore".to_owned(), 3000)]),
         ore_reach: Some(OreReach {
+            piece: None,
             grid,
             site: OreSite {
                 x: 0,

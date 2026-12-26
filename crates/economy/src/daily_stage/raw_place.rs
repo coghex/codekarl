@@ -1,6 +1,7 @@
 //! Raw stage records, place-level settlement, and stock locks.
 
 use super::{BTreeMap, BuildingState, BuildingType, DataError, Rules, daily_production};
+use crate::manure;
 
 /// Frozen inputs for a building's morning raw and upkeep step.
 pub struct RawBuildingDay<'a> {
@@ -171,6 +172,123 @@ pub(super) fn raw_unstaffed_and_idle(
 }
 
 impl RawPlaceDay<'_> {
+    /// Count one building's output and openings, and route the output.
+    fn book(
+        &self,
+        place: &mut crate::PlaceState,
+        index: usize,
+        output: &[u64],
+        opened: &[u64],
+        ledger: &mut crate::PlaceProductionLedger,
+    ) -> Result<(), DataError> {
+        let fail = || crate::missing_data("production.raw".into(), "invalid raw place step");
+        let count = self.rules.goods.len();
+        for (good, (&produced, &opened)) in output.iter().zip(opened).enumerate() {
+            crate::add_counter_units(
+                &mut place.counters.current.produced,
+                count,
+                good,
+                produced,
+                "counters.produced",
+            )?;
+            if produced > 0 {
+                crate::add_counter_units(
+                    &mut place.buildings[index].current_made,
+                    count,
+                    good,
+                    produced,
+                    "building.current_made",
+                )?;
+            }
+            ledger.produced[good] = ledger.produced[good]
+                .checked_add(produced)
+                .ok_or_else(fail)?;
+            ledger.recipe_inputs_opened[good] = ledger.recipe_inputs_opened[good]
+                .checked_add(opened)
+                .ok_or_else(fail)?;
+        }
+        crate::route_daily_raw(self.rules, place, index, output, ledger)
+    }
+
+    /// Gather today's manure at a building, let what is drying dry another day, and give the bundles that are now dry, by good.
+    /// Nothing is given where the rules have no manure.
+    fn dry_manure(
+        &self,
+        place: &mut crate::PlaceState,
+        index: usize,
+        definition: &BuildingType,
+        exact: Option<&[ck_sim::exact_ratio::ExactRatio]>,
+    ) -> Result<Vec<u64>, DataError> {
+        let Some(good) = manure::good(self.rules) else {
+            return Ok(Vec::new());
+        };
+        let gathered = if manure::may_gather(self.rules, &place.buildings[index]) {
+            let yearly = self.yearly_manure(place, index, definition, exact)?;
+            let days = if ck_sim::is_leap_year(self.date.year) {
+                366
+            } else {
+                365
+            };
+            manure::day_parts(yearly, days)?
+        } else {
+            0
+        };
+        let bundles = place.buildings[index]
+            .recipe_state
+            .drying
+            .advance(gathered)?;
+        if bundles == 0 {
+            return Ok(Vec::new());
+        }
+        let mut output = vec![0; self.rules.goods.len()];
+        output[good] = bundles;
+        Ok(output)
+    }
+
+    /// The year's manure at today's care, from the same worked days as the building's other output.
+    fn yearly_manure(
+        &self,
+        place: &crate::PlaceState,
+        index: usize,
+        definition: &BuildingType,
+        exact: Option<&[ck_sim::exact_ratio::ExactRatio]>,
+    ) -> Result<u64, DataError> {
+        let fail = || crate::missing_data("production.raw".into(), "invalid herders' work");
+        let building = &place.buildings[index];
+        let pools =
+            crate::building_job_pools(definition, &crate::working_method_levels(building)?)?;
+        let nominal = daily_production::pooled_effective_days(
+            u32::try_from(index).map_err(|_| fail())?,
+            &pools,
+            self.today,
+        )
+        .ok_or_else(fail)?;
+        let manager =
+            daily_production::effective_manager_factor(definition, building, &pools, &nominal)
+                .ok_or_else(fail)?;
+        let scales = crate::body::production_factors(self.rules, place, index, &pools, self.crews)
+            .ok_or_else(fail)?;
+        let worked = daily_production::production_days(
+            &pools,
+            &nominal,
+            &scales,
+            self.rules.body.factor_max_pm,
+        )
+        .ok_or_else(fail)?;
+        // Exact days count whole workers' days, the others millionths.
+        let (worked, scale) = match exact {
+            Some(days) => (
+                daily_production::production_days_exact(&nominal, &worked, days)
+                    .ok_or_else(fail)?,
+                1,
+            ),
+            None => (worked.into_iter().map(Into::into).collect(), 1_000_000),
+        };
+        manure::yearly_milli(
+            self.rules, definition, building, &pools, &worked, scale, manager,
+        )
+    }
+
     /// Freeze the physical recipe reservations alongside estate holds before
     /// raw production. Use this view through noon and discard it after processing;
     /// later receipts must not change which old and made units were reserved.
@@ -325,6 +443,13 @@ impl RawPlaceDay<'_> {
                 .iter()
                 .find(|kind| kind.id == place.buildings[index].kind)
                 .ok_or_else(fail)?;
+            // A pause or an empty building ends the gathering but not the drying (CK-739).
+            let manure = self.dry_manure(
+                place,
+                index,
+                definition,
+                repair_days.and_then(|days| days[index].as_deref()),
+            )?;
             let no_working_levels = crate::working_method_levels(&place.buildings[index])?
                 .iter()
                 .all(|count| *count == 0);
@@ -342,6 +467,9 @@ impl RawPlaceDay<'_> {
                         place.buildings[index].level_records.len()
                     ]);
                 }
+                if manure.iter().any(|&bundles| bundles != 0) {
+                    self.book(place, index, &manure, &vec![0; count], &mut ledger)?;
+                }
                 continue;
             }
             if raw_unstaffed_and_idle(
@@ -356,6 +484,9 @@ impl RawPlaceDay<'_> {
                         crate::switching::Fraction::integer(1);
                         place.buildings[index].level_records.len()
                     ]);
+                }
+                if manure.iter().any(|&bundles| bundles != 0) {
+                    self.book(place, index, &manure, &vec![0; count], &mut ledger)?;
                 }
                 continue;
             }
@@ -391,7 +522,7 @@ impl RawPlaceDay<'_> {
                 self.crews,
             )
             .ok_or_else(fail)?;
-            let result = RawBuildingDay {
+            let mut result = RawBuildingDay {
                 rules: self.rules,
                 definition,
                 waters: self.waters,
@@ -420,32 +551,10 @@ impl RawPlaceDay<'_> {
                 );
                 error
             })?;
-            for (good, (&produced, &opened)) in result.output.iter().zip(&result.opened).enumerate()
-            {
-                crate::add_counter_units(
-                    &mut place.counters.current.produced,
-                    count,
-                    good,
-                    produced,
-                    "counters.produced",
-                )?;
-                if produced > 0 {
-                    crate::add_counter_units(
-                        &mut place.buildings[index].current_made,
-                        count,
-                        good,
-                        produced,
-                        "building.current_made",
-                    )?;
-                }
-                ledger.produced[good] = ledger.produced[good]
-                    .checked_add(produced)
-                    .ok_or_else(fail)?;
-                ledger.recipe_inputs_opened[good] = ledger.recipe_inputs_opened[good]
-                    .checked_add(opened)
-                    .ok_or_else(fail)?;
+            for (made, &dried) in result.output.iter_mut().zip(&manure) {
+                *made = made.checked_add(dried).ok_or_else(fail)?;
             }
-            crate::route_daily_raw(self.rules, place, index, &result.output, &mut ledger)?;
+            self.book(place, index, &result.output, &result.opened, &mut ledger)?;
             factors.push(result.level_factors_pm);
             if let Some(exact) = &mut exact_factors {
                 exact.push(result.exact_level_factors.ok_or_else(fail)?);

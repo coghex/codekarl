@@ -76,6 +76,7 @@ fn at_a_place<T>(rules: &Rules, check: impl FnOnce(&Ground, &StartDemand) -> T) 
         land: &mut land,
         sea: 0,
         budget: Some(&mut budget),
+        free: None,
     };
     check(&ground, &demand)
 }
@@ -735,6 +736,7 @@ fn second_placing(rules: &Rules, units: u32, kept: KeptLevels) -> BuildingAssign
             land: &mut land,
             sea: 0,
             budget: budget.as_mut(),
+            free: None,
         };
         let mut demand = demand.clone();
         divide_place(

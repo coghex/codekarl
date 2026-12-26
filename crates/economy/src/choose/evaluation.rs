@@ -1410,18 +1410,13 @@ impl Evaluation<'_, '_, '_> {
         let other = &self.input.state.places[self.destination];
         let prices = &other.prices_milli;
         let mut rows = self.orders.clone();
-        let fuels: Vec<_> = rules
+        let supplies: Vec<_> = rules
             .goods
             .iter()
-            .map(|good| (good.category_supplied("fuel", 1), good.base_price))
-            .collect();
-        let clothing: Vec<_> = rules
-            .goods
-            .iter()
-            .map(|good| u128::from(good.clothing_person_days) * 10)
+            .map(|good| (crate::budget::Supplies::of(good), good.base_price))
             .collect();
         let allocated =
-            forecast::allocate_with_clothing(&mut rows, forecast_cargo, prices, &fuels, &clothing);
+            forecast::allocate_for_classes(&mut rows, forecast_cargo, prices, &supplies);
         let weights = self.share_weights(
             plan.wanted
                 .iter()
