@@ -142,7 +142,7 @@ with sources, and **Open** what is still to decide.
 **Eating, wages, payday and barter (owner, 2026-11-08, answering review r13)**
 - **Eating:** a pop eats an equal share of all the food available in its stockpile.
 - **Zero-hunger goods** (herbs, wool, beeswax) have a **ticking consumption** that benefits the pop's needs while depleting the good.
-  **Since (owner, 2026-11-09):** only herbs and beeswax tick, at a rate per pop type. Wool, hides and linen are consumed by a later
+  **Since (owner, 2026-11-09; light since 2026-12-25, CK-728):** only herbs and light (tallow or beeswax) tick, at a rate per pop type. Wool, hides and linen are consumed by a later
   clothing need (§3.7 step 6).
 - **Diet shares:**
   - the original diet shares informed the mixed crop harvest. Current outputs for each method are specified in the building data (§3.4);
@@ -287,7 +287,7 @@ The numbers are placeholders for tuning.
 | fish | pound (dried or salted) | low | ✓ | a little | | monastery, fishing method (Firm) |
 | (garden) vegetables, herbs | as above | | | | | the fishing method's garden (Firm) |
 | seabirds | bird | low | ✓ | a little | | monastery, fishing method (Firm) |
-| beeswax | pound | none | | ✓ (small) | | monastery: ticked (§3.7 step 6) |
+| beeswax | pound | `light` | | ✓ (small) | | monastery: burned as light (§3.7 step 6) |
 | wool, hides | pound, hide | none | | | | farm, monastery: held for the later clothing need (§3.7 step 6) |
 | linen, hemp | pound of cloth, pound of fibre | none | | | | subsistence mixed farm: 10 lb each per level per year |
 
@@ -312,7 +312,8 @@ then "you can add a tag for 'herd' too for the cattle, pigs, and sheep herbs and
   | `clothing` | wool, hides, linen |
   | `fabric` | hides, linen, hemp |
   | `herd` | cattle, pigs, sheep, horses |
-  | none | herbs, beeswax |
+  | `light` | tallow (also `fuel`), beeswax (CK-728) |
+  | none | herbs |
 
   A test (`crates/economy/src/lib.rs`, `shipped_goods_have_the_owner_approved_tags`) holds the shipped file to this table.
 - **Categories:** a good belongs to every category named in its tags. Its optional `supplies` table gives the amount supplied per unit in thousandths; the default is 1,000. A supply must be positive and name one of the good's tags. One hide supplies 8 fabric, and a pound of linen or hemp supplies 1. A whole category need rounds the required good units up; the cheapest full substitute at local prices wins, with ties in goods order. A stock-limited query considers only goods able to fill the whole need. Jobs will define partial and mixed collection separately. No economy system uses the category query yet.
@@ -733,19 +734,23 @@ the monthly death step, which clears them. The variable temperature-related need
      when that is positive. The result is the same as opening one at a time. Its hunger goes to
      `pantry_hunger[g]`, and its tier values to the tier balances. Then eat `eat_g` from `pantry_hunger[g]`. Because `eat_g ≤ H_g`, the
      units always suffice.
-  6. **Ticking goods (Firm, owner-signed 2026-11-09):** herbs and beeswax only. Each is used at a fixed rate **per person per day, by pop
+  6. **Ticking goods (Firm, owner-signed 2026-11-09):** herbs, and light as a class (below). Each is used at a fixed rate **per person per day, by pop
      type** (data, in millionths of a unit), `portion(size, rate_g,type, 10⁶, carry_g)` whole units, while it lasts. Its tier values enter
      the balances.
 
      | Good | Clergy | Labourer | Peasant | Niceties per unit | Luxuries per unit |
      |---|---|---|---|---|---|
      | herbs | 6,000 (2.2 lb a year) | 2,000 (0.73 lb) | 1,000 (0.37 lb) | 10 | 5 |
-     | beeswax | 4,000 (1.46 lb a year) | 500 (0.18 lb) | 250 (0.09 lb) | 5 | – |
 
-     - "A monk would use more beeswax than a peasant" (owner): altar and liturgical candles for monks, while peasants lit with tallow
-       and rushlights; herbs for the kitchen and infirmary.
-     - A monastery level (about 6 monk-people and 8 labourer-people) uses about 10 of its 10 lb of beeswax and 18 of its 20 lb of herbs a
-       year.
+     **Light (owner, 2026-12-25; CK-728).** Clergy and nobles burn 8,000 millionths of light a person a day, about three pounds of tallow
+     a year. A pound of tallow gives 1 of light and a pound of beeswax 5. The good cheapest for its light burns first. Peasants and
+     labourers burn neither as light: the hearth is their light, and tallow is the last fuel on it.
+     **They keep a store of it (CK-729):** 240 days, held in tallow or wax together. They order, buy and sell against that store, and
+     fetch light each day from their own account and buildings.
+
+     - "A monk would use more beeswax than a peasant" (owner): altar and liturgical candles for monks; herbs for the kitchen and
+       infirmary.
+     - A monastery level (about 6 monk-people and 8 labourer-people) uses about 18 of its 20 lb of herbs a year.
      - Sources: Sapoznik (2019), wax bought by great English houses (200–1,400 lb a year) and a parish church's minimum (about 15 lb).
        Record: `m9-design/ticking-goods-proposal-r1.md`, `owner-direction-clothing-r2.md`.
      - **Wool and hides do not tick** and have no tier values: "wool and linen dont tick, they are consumed" (owner). A pop holds them,

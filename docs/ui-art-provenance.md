@@ -33,6 +33,7 @@ author's record, moved here from the design round's notes; the files, hashes and
   font files are that art padded to the box height, with a space added.
   - CK-424 added U+00B0 to these fonts and the standard font: ck-worker-3 (Codex) drew the raised ring from the plain shape of the degree sign, without copying another font. The existing glyphs were unchanged.
   - CK-438 adds U+2026 to all three fonts: ck-worker-1 (Codex) drew three baseline dots from the plain shape of an ellipsis, without copying another font; existing glyphs are unchanged. The proposed art record has sha256 `b24757ccaaa9d1586ac3fb34979f8727ea60285ffe18e5841cb136c2cc6087c0`; the code change awaits acceptance.
+  - CK-737 adds U+00C6 (Æ), U+00E6 (æ), U+00F0 (ð) and U+00FE (þ) to all three fonts: the outside bug-hunt session (Claude, `claude-fable-5-2`) drew them on 2026-12-25, each composed from the plain shape of the letter and from the project's own A, E, a, e, b, p and o. No font was opened, copied or used as a reference. The owner approved them on 2026-12-25; existing glyphs are unchanged. The art record now has sha256 `bc231ce8e14689ebbf53e6189196e16df61035f94333ef015a1ac722ec7d50b7`.
   - A test (`apps/codekarl/src/font.rs`, `every_small_and_tiny_glyph_matches_the_frozen_art_after_box_padding`) checks every glyph of
     both files against it.
   - `assets/ui/font/make_font.py --check` fails when a glyph image differs from its font file.

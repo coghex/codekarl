@@ -238,14 +238,19 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
   of the building whose herd gave it, and a swap whose payment that building cannot store is not made. The opening's two thirds
   (`herd_start_share`) is the opening only, not a keep level. A job's want for an animal, holding it and giving up are the next
   part (CK-431).
+- **A household's own animal for its own vehicle (CK-731).** A vehicle order may take the household's own heads out of a herd whatever its
+  standing asks and the herd normally keeps: its share of the unlocked heads and of those all the herd's owners have in harness, less
+  what it has in harness itself. Trips, sales and the market keep to the standard level and the standing reserve. In harness are the
+  heads its vehicles were built with and those its vehicle orders hold until they are given up. They count whole for its standing,
+  beside its share of the herds. Vehicles given at the start count none.
 - **Tallow (CK-724).** A butchered cow gives 12 pounds of tallow and a sheep 2, beside meat and hide,
-  so that a butchered animal is worth more than a living one (owner, 2026-12-24). A household burns a
-  little of the tallow it holds each day for light, as with beeswax, and it counts toward niceties.
+  so that a butchered animal is worth more than a living one (owner, 2026-12-24). Clergy and
+  nobles burn tallow or beeswax for light and keep a store of 240 days (CK-728, CK-729; economy design
+  §3.7 step 6). It counts toward niceties. Peasants and labourers have the hearth's light.
   A butchered sheep also gives the wool grown since its flock was last shorn: none just after
   shearing, about half a fleece half a year on.
   Tallow is also a fuel, with the heat of 2.4 times its weight in wood: at the rules' prices the
-  hearth burns it last. There is no separate order for light; as a fuel it is ordered and sold like any
-  other. It does not spoil. Horn and bone wait for the crafts that use them, and soap
+  hearth burns it last. It does not spoil. Horn and bone wait for the crafts that use them, and soap
   boilers come later.
 - **Cattle at the start, up to the dairy share (CK-715).** Each cattle herd a building keeps at the start gets
   its milkers, where the place's food allows. Then the place takes more herds, each with its milkers, one at a time,
@@ -444,8 +449,11 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
     they were). The application's `trade_ways` reads the store (`NetworkWays::prepare` works every place; the game's trade hour and the opening prepare as soon as a stretch changes).
   - **The plans tried (rule 12).** On foot with 1 to 4 people (`foot_people`); or one land vehicle of each kind the trader has free (the
     lower number of two equal ones) or could build, alone or with one boat of each kind it has free or could build, each with its full
-    crew or its fewest; and a boat alone, whose way must have no land leg (11c.3 rule 10). A plan that needs a vehicle the trader lacks
-    is possible only if the year pays for it (below).
+    crew or its fewest; and a boat alone, whose way must have no land leg (11c.3 rule 10). A plan that needs vehicles the trader lacks
+    is possible only if they can all be made at home now (CK-731) and the year pays for them (below). Every part must be the trader's own, as its
+    order would take it, or on offer at the place and not lacked by a waiting job there; and what the trader has left to offer, once its own parts
+    are set aside, must be worth what it has to buy. Named goods and animals come first; each category is then filled with the one good that costs
+    least of those there is enough of, and the order asks for exactly these goods.
   - **A plan worked.** The wanted goods are the first tier the destination can give, each as much as is wanted and can be had there:
     what the households that want something the trader can spare hold over their own wants (CK-716; what other plans have spoken for there taken out, item 9). The cargo out is the trader's
     spare goods that those of them want who hold some of the wanted goods that fit the way back, worth
@@ -461,16 +469,17 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
     deficits and the exchange worked again; the way back is the usual route home of its kind, timed at the pace of what it really carries. People are the trader's own
     first, the rest hired from the cheapest pop with enough at home at the wage the job would pay.
   - **The gain and the choice (items 7, 8, 10; rule 13).** The gain is the worth to the trader of what it receives less the worth to it of what
-    it gives up (swapped, given away or thrown away; cargo that comes back counts for nothing) less the running cost (the supplies at
+    it gives up (swapped, given away or thrown away; cargo that comes back counts for nothing) less the running cost (what the vehicles wear and the food the people eat, at
     home prices, the wages, and the work its own people miss at the pop's posted wage); a vehicle's cost is not in it. What it receives counts at its
     willing price and what it gives at its asking price, as in the market at home (CK-703): up to one and a half times the day's price for what it lacks, down to half for what it has
-    plenty of, nothing for what it does not want. The running cost stays at the day's prices. Among a
+    plenty of, nothing for what it does not want. The running cost stays at the day's prices. A food that keeps for the trip, so that no unit was packed against its spoiling, counts by the
+    part that will be eaten, rounded up, for the rest comes home; otherwise all of it counts (CK-731). Among a
     destination's plans the cheapest running cost wins, then the greater gain, then fewer vehicles, the kinds in the rules' order (on foot
     last) and fewer people; among destinations the greatest gain, then the shorter round trip, then the place id, so the order the
     candidates are listed in does not matter (a test). A trip that does not gain is not made (T4).
   - **The yearly test (T13).** A plan that needs a vehicle the trader lacks is kept only if the year's trips (the fewer of 365 days over its
     round trip and what the pop's year of the wanted goods, at the target's 240-day basis, less what the others at home offer over their own wants (the trader's own spare is off its want already, CK-703), needs over what a trip brings) times the gain of
-    one trip pays for the vehicle once (its inputs at the cheapest the place's prices give and its animal, and the build's wages). The
+    one trip pays for the vehicle once (the parts found for it and the build's wages). The
     look then orders the build, which records the trip's destination and amounts (`Build.trip`: a forecast, like a job's plan), and the
     trader looks again at once when the vehicle is built.
   - **Forecasts (T27).** Every job's and expedition's plan counts from the hour its job is made: what it is to take from a place is
@@ -521,7 +530,7 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
     - **Food pay to expect (CK-685, CK-717).** A household that works for pay starts the game with all the food its work earned in the replayed
       year in its record of food coming in, wherever that food went, a twelfth in each month. The owners of the buildings that paid have the
       same in their record of food paid out. Pay that came back (CK-709) is nobody's income.
-    - `OPENING_STOCKS_RULE_VERSION` is 13 with these rules.
+    - `OPENING_STOCKS_RULE_VERSION` went to 13 with these rules; each later change to the opening raises it (19 with batch 17).
     1. **Historical imports.** With looks on, the opening imports goods demanded by households and buildings from reachable places.
        The replay handoff records each place's gross production and unreserved export surplus, which bound the estimated imports.
        Import quantities also depend on distance, the seeded share, survival in transit and receipt room. Cold coverage and fuel

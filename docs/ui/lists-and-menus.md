@@ -149,8 +149,8 @@ direction a sort has when it is chosen.
     lines of figures and the market's header row stay above them.
     - name is the name the row shows, before it is shortened to fit; price is `price_milli`; base price is `base`; buy/sell is
       the balance bar's value (§3.13), and a good whose bar has none comes last.
-    - tag is the good's tags. The boxes are the tags the place's goods carry, today clothing, food and herd. A good without a
-      tag (herbs and beeswax today) shows only while no box is ticked. The owner: "untagged goods simply not showing up on those
+    - tag is the good's tags. The boxes are the tags the place's goods carry, clothing, food, herd and light (tallow and beeswax, CK-728) among them. A good without a
+      tag (herbs, for one) shows only while no box is ticked. The owner: "untagged goods simply not showing up on those
       filters unless 'all' is selected (or no filters are selected)".
     - The owner means to move the market to its own tab next milestone, and the buttons go with it: "for now you can place the
       buttons below the market".
