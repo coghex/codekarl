@@ -405,7 +405,7 @@ text = "{jobs|Jobs} in a {building}, both filled and open."
 
 [term.jobs]
 title = "jobs"
-text = "The positions held by a {pop|pop's} {worker|workers}. The jobs bar shows how many of its workers are employed."
+text = "The positions held by a {pop|pop's} {worker|workers}. The jobs bar shows how many of its unnamed workers at home are employed."
 
 [term.herd]
 title = "herd"

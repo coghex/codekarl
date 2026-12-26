@@ -354,7 +354,7 @@ fn the_same_place_comes_first_even_when_another_place_is_no_distance_away() {
 }
 
 #[test]
-fn the_pool_never_holds_kin_the_married_the_underage_the_same_sex_or_another_religion() {
+fn the_pool_holds_close_kin_but_never_the_married_the_underage_the_same_sex_or_another_religion() {
     let father = man(10, 55, "a");
     let mother = woman(11, 50, "a");
     let mut seeker_record = with_parents(seeker(1, 25, "a", Sex::Male), 10, 11);
@@ -370,11 +370,11 @@ fn the_pool_never_holds_kin_the_married_the_underage_the_same_sex_or_another_rel
         father,
         mother,
         her_husband,
-        // A full sister, a half-sister by the father and one by the mother: every sharing of a known parent is a sibling.
+        // A full sister, a half-sister by the father and one by the mother: candidates like any other.
         with_parents(woman(40, 20, "a"), 10, 11),
         with_parents(woman(41, 20, "a"), 10, 99),
         with_parents(woman(42, 20, "a"), 98, 11),
-        // His mother and his daughter (children by recorded parentage and by list).
+        // His daughter; his unmarried mother (11) is a candidate too.
         with_parents(woman(30, 14, "a"), 1, 97),
         // The married, a widow, a girl of 11 (under 12), a girl of 12, a man, a woman of another religion.
         married,
@@ -387,7 +387,7 @@ fn the_pool_never_holds_kin_the_married_the_underage_the_same_sex_or_another_rel
         woman(37, 22, "a"),
     ]);
     let pops = Pops::new().religion("p", "druidry");
-    assert_eq!(pool(&store, &pops, 1), [32, 34, 37]);
+    assert_eq!(pool(&store, &pops, 1), [11, 30, 32, 34, 37, 40, 41, 42]);
 }
 
 #[test]

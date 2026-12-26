@@ -210,9 +210,16 @@ pub struct Namesakes {
     pub order: Vec<(String, u32)>,
 }
 
-/// The kinds of kinship the marriage score penalises, the keys of `[marriage.score].kin`: first and second cousins and relations by
-/// marriage (CK-366).
-pub const KIN_KINDS: [&str; 3] = ["first_cousin", "second_cousin", "in_law"];
+/// The relationships between a seeker and a candidate that the marriage score reads, the keys of a table of `[marriage.kinship]`.
+pub const KIN_KINDS: [&str; 7] = [
+    "parent_child",
+    "sibling",
+    "grandparent",
+    "uncle_niece",
+    "first_cousin",
+    "second_cousin",
+    "in_law",
+];
 
 /// `[marriage.wish]`: the yearly chance that an unmarried character of marriageable age seeks a marriage (CK-366).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -236,7 +243,7 @@ pub struct MarriagePool {
     pub near_m: u64,
     /// Places within this many metres of the seeker's are in reach.
     pub far_m: u64,
-    /// Fewer candidates than this would be topped up with generated ones (slice 7).
+    /// Fewer candidates than this with any chance of accepting are topped up with generated ones.
     pub min_candidates: u32,
 }
 
@@ -255,13 +262,32 @@ pub struct MarriageScore {
     pub opinion: i64,
     /// The weight of the candidate's fame (thousandths of a point), in millionths.
     pub fame: i64,
-    /// The points of each kind of kinship ([`KIN_KINDS`]), in thousandths.
-    pub kin: BTreeMap<String, i64>,
     /// The points for a candidate under marriageable age, in thousandths (read for the betrothals of L3; unused here).
     pub child_age_penalty: i64,
 }
 
-/// `[marriage.accept]`: the chance the candidate's side accepts, `clamp(base + per_score x score, 0.05, 0.95)` (CK-366).
+/// `[marriage.kinship]`: the points of each relationship of [`KIN_KINDS`], in thousandths and never positive.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MarriageKinship {
+    /// The numbers of each religion, all seven of them.
+    pub by_religion: BTreeMap<String, BTreeMap<String, i64>>,
+    /// The customs: the numbers a culture group replaces.
+    pub by_group: BTreeMap<String, BTreeMap<String, i64>>,
+}
+
+impl MarriageKinship {
+    /// The points of the relationship `kind` for a seeker of `religion` and of the culture group `group`: the group's custom, else the
+    /// religion's number. `None` when neither gives one.
+    #[must_use]
+    pub fn points(&self, religion: &str, group: Option<&str>, kind: &str) -> Option<i64> {
+        let custom = group.and_then(|group| self.by_group.get(group)?.get(kind));
+        custom
+            .or_else(|| self.by_religion.get(religion)?.get(kind))
+            .copied()
+    }
+}
+
+/// `[marriage.accept]`: the chance the candidate's side accepts, `clamp(base + per_score x score, 0, 0.95)`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MarriageAccept {
     /// The chance at a score of 0, in ppb.
@@ -279,6 +305,8 @@ pub struct MarriageRules {
     pub pool: MarriagePool,
     /// `[marriage.score]`.
     pub score: MarriageScore,
+    /// `[marriage.kinship]`.
+    pub kinship: MarriageKinship,
     /// `[marriage.accept]`.
     pub accept: MarriageAccept,
 }

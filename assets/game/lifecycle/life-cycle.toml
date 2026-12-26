@@ -82,8 +82,8 @@ pop_type = { clergy = 0.3 }
 
 [marriage.pool]
 # unmarried, of marriageable age, of a religion the law allows (same religion today), nearest first: the same place, then within
-# near_km, then within far_km; if fewer than min_candidates, generate candidates of the seeker's culture (minor nobles for nobles,
-# commoners otherwise) into real families (char-gen, r146)
+# near_km, then within far_km; if fewer than min_candidates have any chance of accepting, generate candidates of the seeker's culture
+# (minor nobles for nobles, commoners otherwise) into real families (char-gen, r146)
 near_km = 50
 far_km = 150
 min_candidates = 3
@@ -96,13 +96,20 @@ age_gap_free = 10       # years of age difference without penalty
 age_gap = -2            # per further year
 opinion = 0.5           # x the seeker's opinion of the candidate (slice 3)
 fame = 0.2              # x the candidate's fame
-# kinship (the religion sets the strength; Latin Christianity): siblings, parents and children never; first cousins and uncle/aunt
-kin = { first_cousin = -40, second_cousin = -15, in_law = -10 }
 child_age_penalty = -100   # the candidate under marriageable age (betrothal is step 4, later)
+
+# points for kinship between the seeker and a candidate, 0 or below; the lowest that holds counts, with no stacking. The table is the
+# religion's of the seeker's pop, all seven written out (0: no rule), for every religion of [marriageable]. A thing that should not
+# happen has a very large number, not a ban: some other term may one day outweigh it.
+[marriage.kinship.by_religion]
+christianity = { parent_child = -1000, sibling = -1000, grandparent = -1000, uncle_niece = -40, first_cousin = -40, second_cousin = -15, in_law = -10 }
+
+# customs: a culture group's number for any of the seven replaces the religion's for seekers of that group. None is authored yet.
+[marriage.kinship.by_culture_group]
 
 [marriage.accept]
 # between minor houses and commoners (not ruling houses; step 4 is later): the candidate's side accepts with chance
-# 0.5 + score / 100, clamped to 0.05..0.95 (TUNE)
+# 0.5 + score / 100, at most 0.95 and with no least chance: a score of -50 or worse is always refused (TUNE)
 base = 0.5
 per_score = 0.01
 # on marriage: the wife joins her husband's house and pop and keeps her house of birth (r15); a commoner husband joins a noble

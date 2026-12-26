@@ -258,6 +258,9 @@ tooltip.define("jobs", function(args)
   local pop = pop_view(args)
   if pop == nil then return nil end
   local lines = { {"employed ", number(pop.employed)}, {"unemployed ", number(pop.unemployed)} }
+  for _, part in ipairs({"characters", "away"}) do
+    if (pop[part] or 0) > 0 then lines[#lines + 1] = {part .. " ", number(pop[part])} end
+  end
   for _, job in ipairs(pop.jobs or {}) do
     lines[#lines + 1] = {term(job.building), " ", term(job.job), " ", number(job.workers)}
   end

@@ -2,9 +2,10 @@
 
 use super::{
     BTreeMap, BuildingState, CrewFactors, DataError, Date, ExactRatio, Fraction, LandCounts,
-    Method, Ordering, PlaceState, PopState, Rules, SignedFraction, Span, Usage, amount,
-    building_job_pools, capacity_grounds, definition, free_capacity, herd_output, method_units,
-    missing_data, monthly_forecast_values_with_reserve, monthly_herding_value, monthly_level_value,
+    LevelForecast, Method, Ordering, PlaceState, PopState, Rules, SignedFraction, Span, Usage,
+    amount, at_their_distance, building_job_pools, capacity_grounds, definition, free_capacity,
+    herd_output, method_units, missing_data, monthly_herding_value, monthly_level_forecasts,
+    monthly_level_value,
 };
 
 pub(crate) fn paid_share(
@@ -138,7 +139,7 @@ pub(crate) fn commit_wage_offers_for_days(
         let pools = building_job_pools(def, &crate::working_method_levels(building)?)?;
         // Each good a standing level makes is valued at its producing job's crew factor (CK-459 §2.4).
         let crew = CrewFactors::of(rules, &place.pops, building, def)?;
-        let recipe_values = monthly_forecast_values_with_reserve(
+        let level_forecasts = monthly_level_forecasts(
             rules,
             place,
             building_index,
@@ -148,7 +149,12 @@ pub(crate) fn commit_wage_offers_for_days(
             quality,
             &reserves[building_index],
         )?;
-        forecasts.push(recipe_values.clone());
+        // The offer keeps the full month; the pause decision after it reads each level's distance (CK-748).
+        forecasts.push(at_their_distance(&level_forecasts, building));
+        let recipe_values = level_forecasts
+            .iter()
+            .map(LevelForecast::full)
+            .collect::<Vec<_>>();
         let weighted = pools.iter().fold(0_u128, |sum, pool| {
             sum + u128::from(pool.places) * u128::from(pool.job.wage_weight_pm)
         });

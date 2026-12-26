@@ -1,9 +1,10 @@
-//! Generated marriage candidates (CK-369 §6, 5c §3): when the pool of a seeker has fewer than `min_candidates`, candidates are generated
-//! and **checked against the pool rules before they count** (other sex, marriageable age by religion, no living spouse, not kin). A
-//! candidate's age is drawn within the seeker's free age gap **intersected with** its marriageable age and the ends of the fertile curve of
-//! its sex. A noble seeker gets a minor noble in a generated family of a **new minor house** keyed `<father's base name>_<place id>`
-//! (`_2`, `_3`... on a collision); any other a commoner of the seeker's culture and pop type at the seeker's place. Each takes an existing
-//! head (§2): a pop with no spare head yields no candidate. Each candidate is one transaction.
+//! Generated marriage candidates (CK-369 §6, 5c §3): when the pool of a seeker has fewer than `min_candidates` that may accept, candidates
+//! are generated and **checked against the pool rules before they count** (other sex, marriageable age by religion, no living spouse, not
+//! close kin, and a chance above 0 of accepting). A candidate's age is drawn within the seeker's free age gap **intersected with** its
+//! marriageable age and the ends of the fertile curve of its sex. A noble seeker gets a minor noble in a generated family of a **new minor
+//! house** keyed `<father's base name>_<place id>` (`_2`, `_3`... on a collision); any other a commoner of the seeker's culture and pop
+//! type at the seeker's place. Each takes an existing head (§2): a pop with no spare head yields no candidate. Each candidate is one
+//! transaction.
 #![deny(clippy::float_arithmetic)]
 
 use crate::{
@@ -24,13 +25,14 @@ pub struct PoolTopUp {
 }
 
 impl CharacterStore {
-    /// Top up the pool of `seeker` (CK-369 §6): when [`marriage_pool`](Self::marriage_pool) has fewer than the data's `min_candidates`,
-    /// generate candidates until it has that many or no more can be made. Returns the candidates that were made and the first output
-    /// failure after a commit.
+    /// Top up the pool of `seeker` (CK-369 §6): when fewer than the data's `min_candidates` of [`marriage_pool`](Self::marriage_pool) may
+    /// accept (a candidate certain to refuse does not count), generate one candidate for each that is missing. Returns the candidates that
+    /// were made and the first output failure after a commit.
     ///
     /// # Errors
     /// A refusal that is not a lack of room (a pop that does not resolve, data that cannot be read, an archive that cannot append). A
-    /// candidate that cannot be made for want of a head or of an age to draw is not an error: the pool stays short.
+    /// candidate that cannot be made for want of a head or of an age to draw, or that would be certain to refuse, is not an error: the pool
+    /// stays short.
     pub fn top_up_pool<P: Populations, A: ArchiveSink, L: LogSink>(
         &mut self,
         world: &mut World<'_, P, A, L>,
@@ -43,9 +45,9 @@ impl CharacterStore {
         if minimum == 0 || !world.lifecycle.generator.loaded {
             return Ok(PoolTopUp { made, output });
         }
-        let have = self.marriage_pool(world, seeker, today)?.len();
+        let have = self.candidates_that_count(world, seeker, today, minimum)?;
         for index in 0..minimum.saturating_sub(have) {
-            match self.generate_candidate(world, seeker, today, index, 0) {
+            match self.generate_candidate(world, seeker, today, index, 0, true) {
                 Ok(Some((id, failure))) => {
                     made.push(id);
                     if let Some(failure) = failure {
@@ -59,7 +61,8 @@ impl CharacterStore {
         Ok(PoolTopUp { made, output })
     }
 
-    /// One candidate for `seeker`, or `None` when no age can be drawn for it.
+    /// One candidate for `seeker`, or `None` when no age can be drawn for it or it fails the pool rules. With `asked` one that is certain to
+    /// refuse fails them too; the spouse of a slot is married without being asked.
     ///
     /// `relax` is how far the age window is loosened (CK-370 §3 step 5, a spouse a slot always gets): 0 is the pool's own (within the seeker's
     /// free gap, marriageable and inside the fertile ages); 1 drops the fertile ages (`[max(M, A - G), A + G]`: A the seeker's age, G the free
@@ -71,6 +74,7 @@ impl CharacterStore {
         today: GameTime,
         index: usize,
         relax: u8,
+        asked: bool,
     ) -> Result<Option<(u64, Option<EventError>)>, EventError> {
         let s = self
             .live
@@ -150,6 +154,11 @@ impl CharacterStore {
                 || !store.unmarried(&c)
                 || kin
                 || !Self::marriageable(staged, &c, today)?
+                || (asked
+                    && Self::acceptance_ppb(
+                        &rules.marriage.accept,
+                        store.marriage_score(staged, s.id, id, today)?,
+                    )? == 0)
             {
                 return Err(Error::InvalidRelationship.into());
             }

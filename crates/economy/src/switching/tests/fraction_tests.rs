@@ -29,6 +29,8 @@ mod herd_capacity;
 mod job_ranking;
 #[path = "joint_upkeep_transaction.rs"]
 mod joint_upkeep_transaction;
+#[path = "level_distance.rs"]
+mod level_distance;
 #[path = "level_output_cache.rs"]
 mod level_output_cache;
 #[path = "material_moves.rs"]

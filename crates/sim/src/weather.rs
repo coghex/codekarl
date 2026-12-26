@@ -40,6 +40,34 @@ pub struct WeatherRules {
     pub steer_drift_pole: i64,
     /// Meeting distance as thousandths of the larger radius.
     pub meet_share: i64,
+    /// Greatest height of a high, in pascals.
+    pub high_top: i64,
+    /// A high below this height, in pascals, is gone.
+    pub high_min: i64,
+    /// Pascals of height for each degree a high's air cools.
+    pub high_pa_per_degree: i64,
+    /// A high's air goes one part in this many toward a warmer surface each hour.
+    pub high_toward_warm: i64,
+    /// A high's air goes one part in this many toward a colder surface each hour.
+    pub high_toward_cold: i64,
+    /// Thousandths of a high's radius over which the surface under it is read.
+    pub high_under_share: i64,
+    /// A clear sky's part of the ground's temperature, in thousandths of a degree for
+    /// each twelve hours the day is longer than twelve.
+    pub high_clear_sky: i64,
+    /// A sea at or below this, in tenths of a degree, is ice and counts as ground.
+    pub high_frozen_sea: i64,
+    /// A high's drift to the west, in centimetres per second, for a radius of 1,000 km on
+    /// the equator.
+    pub high_drift: i64,
+    /// A low nearer than this share of a high's radius wears it, in thousandths.
+    pub high_core_share: i64,
+    /// What a low at a high's centre takes an hour, in ten-thousandths of its depth.
+    pub high_wear: i64,
+    /// What a low on a high's rim adds an hour, in ten-thousandths of its depth.
+    pub high_feed: i64,
+    /// Steady pressure in pascals at which a passing high has joined a standing one.
+    pub high_join_pressure: i64,
     /// Cosines in millionths at tenth-degree steps.
     pub cosine: Vec<i64>,
     /// Latitude tangents in millionths at tenth-degree steps.
@@ -101,6 +129,29 @@ impl WeatherRules {
             ("steer_drift_west", rules.steer_drift_west, 0, 1_000),
             ("steer_drift_pole", rules.steer_drift_pole, 0, 1_000),
             ("meet_share", rules.meet_share, 1, 2_000),
+            ("high_top", rules.high_top, 2, 15_000),
+            (
+                "high_min",
+                rules.high_min,
+                1,
+                rules.high_top.saturating_sub(1),
+            ),
+            ("high_pa_per_degree", rules.high_pa_per_degree, 1, 2_000),
+            ("high_toward_warm", rules.high_toward_warm, 1, 100_000),
+            ("high_toward_cold", rules.high_toward_cold, 1, 100_000),
+            ("high_under_share", rules.high_under_share, 1, 1_000),
+            ("high_clear_sky", rules.high_clear_sky, 0, 20_000),
+            ("high_frozen_sea", rules.high_frozen_sea, -50, 50),
+            ("high_drift", rules.high_drift, 0, 10_000),
+            ("high_core_share", rules.high_core_share, 1, 999),
+            ("high_wear", rules.high_wear, 0, 10_000),
+            ("high_feed", rules.high_feed, 0, 10_000),
+            (
+                "high_join_pressure",
+                rules.high_join_pressure,
+                90_000,
+                110_000,
+            ),
         ] {
             if !(lower..=upper).contains(&value) {
                 return Err(format!("weather.toml: {name} range"));
@@ -189,6 +240,46 @@ fn month_days(year: i64, month: i64, greg: bool) -> i64 {
     }
 }
 
+/// Half of the daylight length in minutes at a latitude in ten-thousandths of a degree, on a
+/// Gregorian month and day.
+///
+/// # Errors
+/// Returns an error for a latitude beyond 85 degrees.
+pub fn half_day_at(
+    rules: &WeatherRules,
+    latitude_e4: i64,
+    month: i64,
+    day: i64,
+) -> Result<i64, String> {
+    let starts = [0, 31, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335];
+    let tilt = rules.declination[usize::try_from(
+        starts[usize::try_from(month - 1).unwrap_or_default()] + day - 1,
+    )
+    .unwrap_or_default()];
+    let mag = latitude_e4.abs();
+    if mag > 850_000 {
+        return Err("latitude outside 85 degrees".into());
+    }
+    let index = usize::try_from(mag / 1000).unwrap_or_default();
+    let rest = mag % 1000;
+    let lower = i128::from(rules.tangent[index]);
+    let tan = lower
+        + if rest == 0 {
+            0
+        } else {
+            round_wide(
+                (i128::from(rules.tangent[index + 1]) - lower) * i128::from(rest),
+                1000,
+            )
+        };
+    let product = round_wide(
+        -tan * i128::from(latitude_e4.signum()) * i128::from(tilt),
+        1_000_000_000,
+    )
+    .clamp(-1000, 1000);
+    Ok(rules.half_day[usize::try_from(product + 1000).unwrap_or_default()])
+}
+
 impl WeatherPlace {
     /// Seasonal contribution for a signed clock-day offset.
     ///
@@ -236,33 +327,7 @@ impl WeatherPlace {
     /// Returns an error for invalid rules or a day outside the supported range.
     pub fn half_day(self, rules: &WeatherRules, offset: i64) -> Result<i64, String> {
         let (_, month, day) = gregorian(offset)?;
-        let starts = [0, 31, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335];
-        let tilt = rules.declination[usize::try_from(
-            starts[usize::try_from(month - 1).unwrap_or_default()] + day - 1,
-        )
-        .unwrap_or_default()];
-        let mag = self.latitude_e4.abs();
-        if mag > 850_000 {
-            return Err("latitude outside 85 degrees".into());
-        }
-        let index = usize::try_from(mag / 1000).unwrap_or_default();
-        let rest = mag % 1000;
-        let lower = i128::from(rules.tangent[index]);
-        let tan = lower
-            + if rest == 0 {
-                0
-            } else {
-                round_wide(
-                    (i128::from(rules.tangent[index + 1]) - lower) * i128::from(rest),
-                    1000,
-                )
-            };
-        let product = round_wide(
-            -tan * i128::from(self.latitude_e4.signum()) * i128::from(tilt),
-            1_000_000_000,
-        )
-        .clamp(-1000, 1000);
-        Ok(rules.half_day[usize::try_from(product + 1000).unwrap_or_default()])
+        half_day_at(rules, self.latitude_e4, month, day)
     }
     /// Temperature at a UTC hour in tenths of a degree.
     ///
@@ -686,6 +751,19 @@ mod tests {
             ("steer_drift_west", 100, 0, 1_000),
             ("steer_drift_pole", 200, 0, 1_000),
             ("meet_share", 500, 1, 2_000),
+            ("high_top", 4000, 2, 15_000),
+            ("high_min", 200, 1, 3_999),
+            ("high_pa_per_degree", 200, 1, 2_000),
+            ("high_toward_warm", 72, 1, 100_000),
+            ("high_toward_cold", 120, 1, 100_000),
+            ("high_under_share", 500, 1, 1_000),
+            ("high_clear_sky", 6000, 0, 20_000),
+            ("high_frozen_sea", -10, -50, 50),
+            ("high_drift", 692, 0, 10_000),
+            ("high_core_share", 500, 1, 999),
+            ("high_wear", 100, 0, 10_000),
+            ("high_feed", 200, 0, 10_000),
+            ("high_join_pressure", 102_100, 90_000, 110_000),
         ] {
             let line = format!("{name} = {value}\n");
             assert!(source.contains(&line), "{name}");

@@ -1226,13 +1226,13 @@ impl WeatherData {
             Some(backdrop) => {
                 super::wind::WindField::new(backdrop, &self.rules)?.validate_list(lows)
             }
-            None if lows.next >= 1 && lows.entries.is_empty() => Ok(()),
+            None if lows.next >= 1 && lows.is_empty() => Ok(()),
             None => Err("weather list: no backdrop or invalid next number".into()),
         }
     }
 
     fn step_lows(&self, lows: &mut super::lows::Lows, date: Date) {
-        if lows.entries.is_empty() {
+        if lows.is_empty() {
             return;
         }
         if let Some(backdrop) = &self.backdrop {
@@ -1484,7 +1484,7 @@ fn validate_weather_list(
 ) -> Result<(), String> {
     match weather {
         Some(data) => data.validate_lows(lows),
-        None if lows.next >= 1 && lows.entries.is_empty() => Ok(()),
+        None if lows.next >= 1 && lows.is_empty() => Ok(()),
         None => Err("weather list: no backdrop or invalid next number".into()),
     }
 }
@@ -7529,50 +7529,67 @@ pub(super) mod stretch_save_tests {
         let dir = crate::testing::Dir::new();
         let (game, source) = fixture(&dir.0);
         let path = super::super::saves::quicksave_path(&game.saves);
-        let mut save = source.simulation.save(source.identity.meta(42));
-        save.state.lows.next = 2;
-        save.state.lows.entries.push(super::super::lows::Low {
+        let low = super::super::lows::Low {
             number: 1,
             x: 21_361_500,
             y: 15_777_500,
             radius: 500_000,
             depth: 3000,
             strongest: 4489,
-        });
-        write_save(&source, &save, &path);
-        let result = prepare(
-            &Request {
-                game: &game,
-                vms: &[],
-                load: Some(&path),
-                seed: None,
-            },
-            || Ok(42),
-            &mut |_, _| {},
-        );
-        assert!(result.err().unwrap().contains("weather list"));
-        let lines = Arc::new(Mutex::new(Vec::new()));
-        let captured = Arc::clone(&lines);
-        let (_, running) = fixture(&dir.0);
-        let mut core = test_core(
-            running,
-            game.saves.clone(),
-            Outputs {
-                log: Box::new(move |_, line| captured.lock().unwrap().push(line)),
-                publish: Box::new(|_| {}),
-                fail: Box::new(|e| panic!("{e}")),
-            },
-        );
-        let before = core.digest();
-        core.dispatch(Message::Control(Control::Quickload), Duration::ZERO);
-        assert_eq!(core.digest(), before);
-        assert!(
-            lines
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|line| line.contains("weather list"))
-        );
+        };
+        let high = super::super::lows::High {
+            number: 1,
+            x: 21_228_500,
+            y: 15_559_500,
+            radius: 800_000,
+            height: 2000,
+            air: 5000,
+            greatest: 2000,
+            worn: 0,
+            fed: 0,
+        };
+        for (entries, highs) in [(vec![low], vec![]), (vec![], vec![high])] {
+            let mut save = source.simulation.save(source.identity.meta(42));
+            save.state.lows = super::super::lows::Lows {
+                next: 2,
+                entries,
+                highs,
+            };
+            write_save(&source, &save, &path);
+            let result = prepare(
+                &Request {
+                    game: &game,
+                    vms: &[],
+                    load: Some(&path),
+                    seed: None,
+                },
+                || Ok(42),
+                &mut |_, _| {},
+            );
+            assert!(result.err().unwrap().contains("weather list"));
+            let lines = Arc::new(Mutex::new(Vec::new()));
+            let captured = Arc::clone(&lines);
+            let (_, running) = fixture(&dir.0);
+            let mut core = test_core(
+                running,
+                game.saves.clone(),
+                Outputs {
+                    log: Box::new(move |_, line| captured.lock().unwrap().push(line)),
+                    publish: Box::new(|_| {}),
+                    fail: Box::new(|e| panic!("{e}")),
+                },
+            );
+            let before = core.digest();
+            core.dispatch(Message::Control(Control::Quickload), Duration::ZERO);
+            assert_eq!(core.digest(), before);
+            assert!(
+                lines
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|line| line.contains("weather list"))
+            );
+        }
     }
 
     #[test]
@@ -7607,6 +7624,12 @@ pub(super) mod stretch_save_tests {
         let mut radius = valid.clone();
         radius.entries[0].radius = 49_999;
         cases.push(radius);
+        let mut shared = valid.clone();
+        field
+            .place_high(&mut shared, [21228, 15559], 800_000, 2000, 5000)
+            .unwrap();
+        shared.highs[0].number = 2;
+        cases.push(shared);
         let mut centre = valid;
         centre.entries[0].y = 0;
         cases.push(centre);
@@ -7810,7 +7833,7 @@ pub(super) mod stretch_save_tests {
         assert_eq!(
             hashes::rules_hash(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"))
                 .unwrap(),
-            "a61b036cc38c9877"
+            "c9151a6fb130c70b"
         );
         let mut save = source.simulation.save(source.identity.meta(42));
         let weather = source.weather.as_ref().unwrap();

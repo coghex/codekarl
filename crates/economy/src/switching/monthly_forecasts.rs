@@ -414,6 +414,27 @@ pub(super) fn prime_forecast_raw(
     receive_primed_raw(rules, source, &needed, &raw)
 }
 
+/// What a level's recipes, upkeep and tools add to its month beside the value it makes.
+pub(super) struct LevelForecast {
+    /// The recipes' margin less the bill for upkeep and tools, and less what their lack takes off the recipes.
+    rest: ExactRatio,
+    /// What the lack of upkeep and tools takes off the value the level makes itself, at the place's own land.
+    loss: ExactRatio,
+}
+
+impl LevelForecast {
+    /// At the full month, as the wage offers value a level.
+    pub(super) fn full(&self) -> ExactRatio {
+        &self.rest - &self.loss
+    }
+
+    /// At the part of the month that a level of this distance factor brings home: what is not made is not lost (CK-748).
+    pub(super) fn at(&self, factor_pm: u16) -> ExactRatio {
+        &self.rest - &self.loss * ExactRatio::from_signed(i128::from(factor_pm), 1000)
+    }
+}
+
+/// Each level's forecast at its own distance factor, for the pause decision and the rank of its jobs.
 pub(super) fn monthly_forecast_values(
     rules: &Rules,
     place: &PlaceState,
@@ -424,7 +445,7 @@ pub(super) fn monthly_forecast_values(
     quality: &crate::FarmlandQuality,
 ) -> Result<Vec<ExactRatio>, DataError> {
     let reserves = crate::no_building_fuel_reserves(rules, place, &place.prices_milli);
-    monthly_forecast_values_with_reserve(
+    let forecasts = monthly_level_forecasts(
         rules,
         place,
         building_index,
@@ -433,14 +454,30 @@ pub(super) fn monthly_forecast_values(
         month_days,
         quality,
         &reserves[building_index],
-    )
+    )?;
+    Ok(at_their_distance(
+        &forecasts,
+        &place.buildings[building_index],
+    ))
+}
+
+/// The forecasts of a building's levels, each at its own distance factor.
+pub(super) fn at_their_distance(
+    forecasts: &[LevelForecast],
+    building: &BuildingState,
+) -> Vec<ExactRatio> {
+    forecasts
+        .iter()
+        .zip(&building.level_records)
+        .map(|(forecast, record)| forecast.at(record.ore_factor_pm))
+        .collect()
 }
 
 #[expect(
     clippy::too_many_arguments,
     reason = "The forecast shares one recipe and upkeep allocation."
 )]
-pub(super) fn monthly_forecast_values_with_reserve(
+pub(super) fn monthly_level_forecasts(
     rules: &Rules,
     place: &PlaceState,
     building_index: usize,
@@ -449,7 +486,7 @@ pub(super) fn monthly_forecast_values_with_reserve(
     month_days: u64,
     quality: &crate::FarmlandQuality,
     reserved: &[u64],
-) -> Result<Vec<ExactRatio>, DataError> {
+) -> Result<Vec<LevelForecast>, DataError> {
     let prices = &place.prices_milli;
     let mut source = place.buildings[building_index].clone();
     crate::upkeep::protect_forecast_reserves(rules, &mut source, reserved)?;
@@ -499,11 +536,25 @@ pub(super) fn monthly_forecast_values_with_reserve(
         (gross_by_level, forecast) = upkeep(&mut projection)?;
         forecast.without_tools();
     }
-    for (index, gross) in gross_by_level.iter().enumerate() {
-        projection.values[index] -= gross * (ExactRatio::ONE - &forecast.factors[index]);
-        projection.values[index] -= &forecast.costs[index];
-    }
-    Ok(projection.values)
+    Ok(projection
+        .values
+        .into_iter()
+        .enumerate()
+        .map(|(index, margin)| {
+            let lacking = ExactRatio::ONE - &forecast.factors[index];
+            let gross = &gross_by_level[index];
+            LevelForecast {
+                rest: margin - &gross.recipes * &lacking - &forecast.costs[index],
+                loss: &gross.own * &lacking,
+            }
+        })
+        .collect())
+}
+
+/// A level's gross value in a projected month: what it makes itself and what its recipes make.
+struct LevelGross {
+    own: ExactRatio,
+    recipes: ExactRatio,
 }
 
 /// Each level's gross value in the projected month, and the upkeep and tools that it would get.
@@ -520,7 +571,7 @@ fn projected_upkeep(
     month_days: u64,
     quality: &crate::FarmlandQuality,
     projection: &mut crate::recipe::MonthlyRecipeProjection,
-) -> Result<(Vec<ExactRatio>, crate::upkeep::ForecastMonthUpkeep), DataError> {
+) -> Result<(Vec<LevelGross>, crate::upkeep::ForecastMonthUpkeep), DataError> {
     use num_bigint::BigInt;
     let prices = &place.prices_milli;
     let year = place.supply_year;
@@ -558,7 +609,7 @@ fn projected_upkeep(
             .methods
             .get(record.method as usize)
             .ok_or_else(|| missing_data("upkeep.forecast".into(), "unknown method"))?;
-        let mut gross = as_rational(&monthly_level_value(
+        let own = as_rational(&monthly_level_value(
             rules,
             def,
             prices,
@@ -569,22 +620,27 @@ fn projected_upkeep(
             &place.waters,
             Some(&crew),
         )?);
+        let mut recipes = ExactRatio::ZERO;
         for (id, amount) in &projection.nominal[index] {
             let good = rules
                 .goods
                 .iter()
                 .position(|good| good.id == *id)
                 .ok_or_else(|| missing_data("upkeep.forecast".into(), "unknown output"))?;
-            gross += amount * BigInt::from(prices[good]);
+            recipes += amount * BigInt::from(prices[good]);
         }
-        gross_by_level.push(gross);
+        gross_by_level.push(LevelGross { own, recipes });
     }
+    let totals = gross_by_level
+        .iter()
+        .map(|gross| &gross.own + &gross.recipes)
+        .collect::<Vec<_>>();
     let forecast = crate::upkeep::forecast_month_upkeep(
         rules,
         prices,
         &mut projection.projected,
         &needs,
-        &gross_by_level,
+        &totals,
     )?;
     Ok((gross_by_level, forecast))
 }
@@ -611,6 +667,7 @@ pub(super) fn monthly_level_profit(
         .ok_or_else(|| missing_data("pause.method".into(), "unknown method"))?;
     // The standing crew produces at its own cells' factor, an open place at one (CK-459 §2.4).
     let crew = CrewFactors::of(rules, pops, building, def)?;
+    // A level on ground beyond the place's land brings home its factor's part, and pays its workers in full (CK-748).
     let mut value = monthly_level_value(
         rules,
         def,
@@ -621,7 +678,8 @@ pub(super) fn monthly_level_profit(
         quality,
         waters,
         Some(&crew),
-    )?;
+    )?
+    .mul(&Fraction::ratio(u128::from(record.ore_factor_pm), 1000));
     let herd = monthly_herding_value(rules, def, prices, method, record.ground.as_deref())?;
     let mut wages = Fraction::integer(0);
     if herd.negative {

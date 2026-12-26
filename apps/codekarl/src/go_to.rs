@@ -211,6 +211,8 @@ mod tests {
             dependents: 40,
             employed: 70,
             unemployed: 10,
+            characters: 0,
+            away: 0,
             food_energy: crate::game::view::FoodEnergyView::default(),
             food: Vec::new(),
             necessities: 0,

@@ -761,7 +761,7 @@ fn editing_the_travel_rules_changes_the_rules_hash() {
 }
 
 #[test]
-fn each_steering_setting_changes_the_rules_hash() {
+fn each_steering_and_high_setting_changes_the_rules_hash() {
     let dir = Dir::new();
     fs::create_dir_all(dir.0.join("game")).unwrap();
     fs::create_dir_all(dir.0.join("map/ireland")).unwrap();
@@ -779,6 +779,19 @@ fn each_steering_setting_changes_the_rules_hash() {
         ("steer_smooth_passes", 3),
         ("steer_drift_west", 100),
         ("steer_drift_pole", 200),
+        ("high_top", 4000),
+        ("high_min", 200),
+        ("high_pa_per_degree", 200),
+        ("high_toward_warm", 72),
+        ("high_toward_cold", 120),
+        ("high_under_share", 500),
+        ("high_clear_sky", 6000),
+        ("high_frozen_sea", -10),
+        ("high_drift", 692),
+        ("high_core_share", 500),
+        ("high_wear", 100),
+        ("high_feed", 200),
+        ("high_join_pressure", 102_100),
     ] {
         let changed = source.replace(
             &format!("{name} = {value}\n"),

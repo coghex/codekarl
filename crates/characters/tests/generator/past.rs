@@ -197,8 +197,8 @@ fn a_candidate_log_failure_reaches_the_birthday_that_asked_for_it() {
     let mut logs = Down;
     let mut data = shipped().clone();
     data.marriage.wish.men = vec![(12, PPB.into())];
-    // Nobody accepts: the birthday ends after the candidates are made.
-    data.marriage.accept.base_ppb = 0;
+    // One in a billion accepts, so the candidates count and the birthday ends after they are made.
+    data.marriage.accept.base_ppb = 1;
     data.marriage.accept.per_score_ppb = 0;
     let events = events_from(
         r#"

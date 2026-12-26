@@ -1,0 +1,356 @@
+The passing highs' trials, as the approved spec prints them. Each is a trial file, a line of dashes and its report.
+=== A
+start = [769, 1, 3, 0]
+hours = 96
+every = 24
+[[low]]
+cell = [19106, 15559]
+radius_m = 500000
+depth_pa = 3000
+[[high]]
+cell = [21228, 15559]
+radius_m = 800000
+height_pa = 2000
+air_mdeg = 5000
+[[point]]
+name = "Birr"
+cell = [22833, 15538]
+---
+trial start 0769-01-03 00 hours 96 every 24
+hour 0 0769-01-03 00
+low 1 centre 19106500 15559500 radius 500000 depth 3000 pressure 97383 strength 45 strongest 45
+high 2 centre 21228500 15559500 radius 800000 height 2000 air 5000 surface 10906 pressure 102747 greatest 2000 worn 0 fed 0
+point Birr pressure 101209 wind 120 141 4 kn SW
+hour 24 0769-01-04 00
+low 1 centre 20688548 14224114 radius 500000 depth 3000 pressure 97010 strength 44 strongest 45
+high 2 centre 22374870 15092861 radius 800000 height 2136 air 4321 surface 8929 pressure 102957 greatest 2136 worn 0 fed -361
+point Birr pressure 102730 wind -86 -484 10 kn N
+hour 48 0769-01-05 00
+low 1 centre 22289017 12298221 radius 500000 depth 3000 pressure 97364 strength 42 strongest 45
+high 2 centre 23165120 15288932 radius 800000 height 2290 air 3547 surface 5420 pressure 103470 greatest 2297 worn 0 fed -599
+point Birr pressure 103195 wind -418 388 11 kn SE
+hour 72 0769-01-06 00
+low 1 centre 23629849 9321073 radius 500000 depth 3000 pressure 97867 strength 42 strongest 45
+high 2 centre 23789493 14812334 radius 800000 height 2202 air 3992 surface 5891 pressure 103317 greatest 2297 worn 0 fed -687
+point Birr pressure 101683 wind -608 435 15 kn SE
+end 1 left cell 23798 8179 strongest 45 hour 75
+hour 96 0769-01-07 00
+high 2 centre 23961252 13935645 radius 800000 height 2068 air 4667 surface 5968 pressure 102979 greatest 2297 worn 0 fed -821
+point Birr pressure 101191 wind 87 198 4 kn SW
+=== B
+start = [769, 1, 3, 0]
+hours = 96
+every = 24
+[[low]]
+cell = [19902, 15990]
+radius_m = 400000
+depth_pa = 2500
+[[high]]
+cell = [22025, 15108]
+radius_m = 600000
+height_pa = 1500
+air_mdeg = 4000
+[[point]]
+name = "Birr"
+cell = [22833, 15538]
+---
+trial start 0769-01-03 00 hours 96 every 24
+hour 0 0769-01-03 00
+low 1 centre 19902500 15990500 radius 400000 depth 2500 pressure 98155 strength 43 strongest 43
+high 2 centre 22025500 15108500 radius 600000 height 1500 air 4000 surface 10379 pressure 102243 greatest 1500 worn 0 fed 0
+point Birr pressure 101493 wind 97 -440 9 kn N
+hour 24 0769-01-04 00
+low 1 centre 21587133 14696181 radius 400000 depth 2500 pressure 97930 strength 42 strongest 43
+high 2 centre 23039091 15202444 radius 600000 height 1461 air 4198 surface 5488 pressure 102577 greatest 1500 worn 0 fed -257
+point Birr pressure 102373 wind -464 190 10 kn E
+hour 48 0769-01-05 00
+low 1 centre 22984775 13246140 radius 400000 depth 2500 pressure 97976 strength 41 strongest 43
+high 2 centre 23823198 14827257 radius 600000 height 1800 air 2505 surface 5512 pressure 102931 greatest 1800 worn 0 fed -357
+point Birr pressure 101201 wind -17 244 5 kn S
+hour 72 0769-01-06 00
+low 1 centre 24069909 11458136 radius 400000 depth 2500 pressure 98050 strength 41 strongest 43
+high 2 centre 24423006 14429741 radius 600000 height 1796 air 2527 surface 5470 pressure 102986 greatest 1868 worn 0 fed -640
+point Birr pressure 101196 wind 88 196 4 kn SW
+hour 96 0769-01-07 00
+low 1 centre 24854954 10086468 radius 400000 depth 2500 pressure 98153 strength 40 strongest 43
+high 2 centre 24945304 15431430 radius 600000 height 1735 air 2821 surface 1119 pressure 103306 greatest 1868 worn 0 fed -701
+point Birr pressure 101191 wind 87 198 4 kn SW
+=== C
+start = [769, 1, 3, 0]
+hours = 48
+every = 24
+[[high]]
+cell = [21228, 15559]
+radius_m = 800000
+height_pa = 2000
+air_mdeg = 5000
+[[high]]
+cell = [21759, 15336]
+radius_m = 500000
+height_pa = 1200
+air_mdeg = 3000
+[[point]]
+name = "Birr"
+cell = [22833, 15538]
+---
+trial start 0769-01-03 00 hours 48 every 24
+hour 0 0769-01-03 00
+high 1 centre 21228500 15559500 radius 800000 height 2000 air 5000 surface 10906 pressure 103285 greatest 2000 worn 0 fed 0
+high 2 centre 21759500 15336500 radius 500000 height 1200 air 3000 surface 10766 pressure 103488 greatest 1200 worn 0 fed 0
+point Birr pressure 101209 wind 128 129 4 kn SW
+end 2 merged 1 cell 21329 15517 greatest 1200 hour 0
+hour 24 0769-01-04 00
+high 1 centre 22442856 15127401 radius 800000 height 2160 air 6165 surface 8714 pressure 103020 greatest 2469 worn 0 fed -309
+point Birr pressure 102869 wind -97 -432 9 kn N
+hour 48 0769-01-05 00
+high 1 centre 23267303 15322542 radius 800000 height 2104 air 6439 surface 5034 pressure 103325 greatest 2469 worn 0 fed -365
+point Birr pressure 102938 wind -396 488 12 kn SE
+=== D
+start = [769, 1, 3, 0]
+hours = 96
+every = 48
+[[high]]
+cell = [18575, 18674]
+radius_m = 600000
+height_pa = 1500
+air_mdeg = 15000
+[[point]]
+name = "Birr"
+cell = [22833, 15538]
+---
+trial start 0769-01-03 00 hours 96 every 48
+hour 0 0769-01-03 00
+high 1 centre 18575500 18674500 radius 600000 height 1500 air 15000 surface 18580 pressure 103400 greatest 1500 worn 0 fed 0
+point Birr pressure 101209 wind 91 190 4 kn SW
+hour 48 0769-01-05 00
+high 1 centre 20480623 18297073 radius 600000 height 1274 air 16124 surface 16166 pressure 103307 greatest 1500 worn 0 fed -226
+point Birr pressure 101200 wind 89 194 4 kn SW
+end 1 joined cell 21829 18417 greatest 1500 hour 91
+hour 96 0769-01-07 00
+point Birr pressure 101191 wind 87 198 4 kn SW
+=== E
+start = [769, 1, 3, 0]
+hours = 48
+every = 24
+[[high]]
+cell = [19902, 22817]
+radius_m = 600000
+height_pa = 1500
+air_mdeg = 24000
+[[point]]
+name = "Birr"
+cell = [22833, 15538]
+---
+trial start 0769-01-03 00 hours 48 every 24
+hour 0 0769-01-03 00
+high 1 centre 19902500 22817500 radius 600000 height 1500 air 24000 surface 26151 pressure 102606 greatest 1500 worn 0 fed 0
+point Birr pressure 101209 wind 91 190 4 kn SW
+hour 24 0769-01-04 00
+high 1 centre 19628382 22977737 radius 600000 height 1367 air 24668 surface 26513 pressure 102435 greatest 1500 worn 0 fed -133
+point Birr pressure 101204 wind 90 192 4 kn SW
+end 1 belt cell 19252 23088 greatest 1500 hour 42
+hour 48 0769-01-05 00
+point Birr pressure 101200 wind 89 194 4 kn SW
+=== F
+start = [769, 1, 3, 0]
+hours = 36
+every = 12
+[[low]]
+cell = [22025, 15108]
+radius_m = 300000
+depth_pa = 6000
+[[high]]
+cell = [22025, 15108]
+radius_m = 600000
+height_pa = 1500
+air_mdeg = 9000
+[[point]]
+name = "Birr"
+cell = [22833, 15538]
+---
+trial start 0769-01-03 00 hours 36 every 12
+hour 0 0769-01-03 00
+low 1 centre 22025500 15108500 radius 300000 depth 6000 pressure 96243 strength 78 strongest 78
+high 2 centre 22025500 15108500 radius 600000 height 1500 air 9000 surface 10379 pressure 96243 greatest 1500 worn 0 fed 0
+point Birr pressure 101493 wind 97 -440 9 kn N
+hour 12 0769-01-03 12
+low 1 centre 22675356 15109873 radius 300000 depth 6000 pressure 95849 strength 78 strongest 78
+high 2 centre 22565407 15088229 radius 600000 height 911 air 9088 surface 8351 pressure 96179 greatest 1500 worn 571 fed -18
+point Birr pressure 100667 wind 890 1073 27 kn SW
+hour 24 0769-01-04 00
+low 1 centre 23081624 15275171 radius 300000 depth 6000 pressure 95613 strength 78 strongest 78
+high 2 centre 23039091 15202444 radius 600000 height 462 air 8937 surface 5488 pressure 95800 greatest 1500 worn 1050 fed 12
+point Birr pressure 99110 wind 1489 -153 29 kn W
+end 2 worn cell 23255 15227 greatest 1500 hour 30
+hour 36 0769-01-04 12
+low 1 centre 23515547 15083197 radius 300000 depth 6000 pressure 95189 strength 78 strongest 78
+point Birr pressure 101204 wind 90 192 4 kn SW
+=== G
+start = [769, 1, 3, 0]
+hours = 4
+every = 2
+[[high]]
+cell = [17911, 18082]
+radius_m = 400000
+height_pa = 260
+air_mdeg = 8000
+[[point]]
+name = "Birr"
+cell = [22833, 15538]
+---
+trial start 0769-01-03 00 hours 4 every 2
+hour 0 0769-01-03 00
+high 1 centre 17911500 18082500 radius 400000 height 260 air 8000 surface 17364 pressure 101816 greatest 260 worn 0 fed 0
+point Birr pressure 101209 wind 91 190 4 kn SW
+hour 2 0769-01-03 02
+high 1 centre 18080125 18028945 radius 400000 height 208 air 8259 surface 17412 pressure 101757 greatest 260 worn 0 fed -52
+point Birr pressure 101209 wind 91 190 4 kn SW
+end 1 faded cell 18080 18028 greatest 260 hour 2
+hour 4 0769-01-03 04
+point Birr pressure 101209 wind 91 190 4 kn SW
+=== H
+start = [769, 1, 3, 0]
+hours = 96
+every = 24
+[[low]]
+cell = [19106, 15559]
+radius_m = 500000
+depth_pa = 3000
+[[low]]
+cell = [20167, 16800]
+radius_m = 400000
+depth_pa = 2000
+[[high]]
+cell = [21228, 15559]
+radius_m = 800000
+height_pa = 2000
+air_mdeg = 5000
+[[high]]
+cell = [23219, 13871]
+radius_m = 700000
+height_pa = 1500
+air_mdeg = 2000
+[[point]]
+name = "Birr"
+cell = [22833, 15538]
+---
+trial start 0769-01-03 00 hours 96 every 24
+hour 0 0769-01-03 00
+low 1 centre 19106500 15559500 radius 500000 depth 3000 pressure 97383 strength 45 strongest 45
+low 2 centre 20167500 16800500 radius 400000 depth 2000 pressure 99185 strength 38 strongest 38
+high 3 centre 21228500 15559500 radius 800000 height 2000 air 5000 surface 10906 pressure 102747 greatest 2000 worn 0 fed 0
+high 4 centre 23219500 13871500 radius 700000 height 1500 air 2000 surface 7494 pressure 102169 greatest 1500 worn 0 fed 0
+point Birr pressure 101209 wind 120 141 4 kn SW
+hour 24 0769-01-04 00
+low 1 centre 20688548 14224114 radius 500000 depth 3000 pressure 97010 strength 44 strongest 45
+low 2 centre 21632560 13770862 radius 400000 depth 2000 pressure 98186 strength 36 strongest 38
+high 3 centre 22374870 15092861 radius 800000 height 2374 air 3122 surface 8929 pressure 103195 greatest 2374 worn 0 fed -412
+high 4 centre 24059299 13357968 radius 700000 height 1202 air 3495 surface 5815 pressure 101959 greatest 1500 worn 0 fed -299
+point Birr pressure 102900 wind -106 -559 11 kn N
+hour 48 0769-01-05 00
+low 1 centre 22289017 12298221 radius 500000 depth 3000 pressure 97352 strength 42 strongest 45
+low 2 centre 23319713 11832301 radius 400000 depth 2000 pressure 97993 strength 35 strongest 38
+high 3 centre 23165120 15288932 radius 800000 height 2539 air 2288 surface 5420 pressure 103719 greatest 2565 worn 0 fed -743
+high 4 centre 25421732 14800682 radius 700000 height 1421 air 2401 surface 526 pressure 102888 greatest 1500 worn 0 fed -312
+point Birr pressure 103412 wind -473 409 12 kn SE
+end 2 merged 1 cell 23214 10258 strongest 38 hour 67
+hour 72 0769-01-06 00
+low 1 centre 23796899 9351543 radius 500000 depth 4280 pressure 96563 strength 53 strongest 54
+high 3 centre 23789493 14812334 radius 800000 height 2379 air 3094 surface 5891 pressure 103494 greatest 2565 worn 0 fed -903
+high 4 centre 25507331 15246521 radius 700000 height 1483 air 2098 surface -658 pressure 103043 greatest 1500 worn 0 fed -250
+point Birr pressure 101722 wind -664 455 16 kn SE
+end 1 left cell 24011 8414 strongest 54 hour 75
+hour 96 0769-01-07 00
+high 3 centre 23961252 13935645 radius 800000 height 2195 air 4026 surface 5968 pressure 103106 greatest 2565 worn 0 fed -1087
+high 4 centre 25157029 15936578 radius 700000 height 1569 air 1668 surface -3163 pressure 103372 greatest 1569 worn 0 fed -164
+point Birr pressure 101191 wind 87 198 4 kn SW
+=== I
+start = [769, 1, 3, 0]
+hours = 1
+every = 1
+[[high]]
+cell = [20240, 18674]
+radius_m = 600000
+height_pa = 1999
+air_mdeg = 40000
+[[point]]
+name = "Birr"
+cell = [22833, 15538]
+---
+trial start 0769-01-03 00 hours 1 every 1
+hour 0 0769-01-03 00
+high 1 centre 20240500 18674500 radius 600000 height 1999 air 40000 surface 17444 pressure 104096 greatest 1999 worn 0 fed 0
+point Birr pressure 101209 wind 91 190 4 kn SW
+end 1 joined cell 20268 18671 greatest 2018 hour 0
+hour 1 0769-01-03 01
+point Birr pressure 101209 wind 91 190 4 kn SW
+=== J
+start = [769, 1, 3, 0]
+hours = 1
+every = 1
+[[high]]
+cell = [25872, 13323]
+radius_m = 800000
+height_pa = 150
+air_mdeg = 2000
+[[point]]
+name = "Birr"
+cell = [22833, 15538]
+---
+trial start 0769-01-03 00 hours 1 every 1
+hour 0 0769-01-03 00
+high 1 centre 25872500 13323500 radius 800000 height 150 air 2000 surface -7655 pressure 101494 greatest 150 worn 0 fed 0
+point Birr pressure 101209 wind 91 190 4 kn SW
+end 1 faded cell 25872 13323 greatest 165 hour 0
+hour 1 0769-01-03 01
+point Birr pressure 101209 wind 91 190 4 kn SW
+=== K
+start = [769, 1, 3, 0]
+hours = 1
+every = 1
+[[high]]
+cell = [21870, 18674]
+radius_m = 600000
+height_pa = 1500
+air_mdeg = 15000
+[[point]]
+name = "Birr"
+cell = [22833, 15538]
+---
+trial start 0769-01-03 00 hours 1 every 1
+hour 0 0769-01-03 00
+high 1 centre 21870500 18674500 radius 600000 height 1500 air 15000 surface 16577 pressure 103600 greatest 1500 worn 0 fed 0
+point Birr pressure 101209 wind 91 190 4 kn SW
+hour 1 0769-01-03 01
+high 1 centre 21882990 18691261 radius 600000 height 1496 air 15022 surface 16593 pressure 103595 greatest 1500 worn 0 fed -4
+point Birr pressure 101209 wind 91 190 4 kn SW
+=== L
+start = [769, 1, 3, 0]
+hours = 8
+every = 4
+[[low]]
+cell = [21318, 15507]
+radius_m = 500000
+depth_pa = 3000
+[[high]]
+cell = [21228, 15559]
+radius_m = 50000
+height_pa = 200
+air_mdeg = 5000
+[[point]]
+name = "Birr"
+cell = [22833, 15538]
+---
+trial start 0769-01-03 00 hours 8 every 4
+hour 0 0769-01-03 00
+low 1 centre 21318500 15507500 radius 500000 depth 3000 pressure 97740 strength 45 strongest 45
+high 2 centre 21228500 15559500 radius 50000 height 200 air 5000 surface 10950 pressure 98012 greatest 200 worn 0 fed 0
+point Birr pressure 101209 wind 91 190 4 kn SW
+hour 4 0769-01-03 04
+low 1 centre 21594051 15481107 radius 500000 depth 3000 pressure 97838 strength 44 strongest 45
+high 2 centre 21532999 15435767 radius 50000 height 295 air 4521 surface 10950 pressure 98082 greatest 295 worn 0 fed -70
+point Birr pressure 101209 wind 91 190 4 kn SW
+hour 8 0769-01-03 08
+low 1 centre 21812411 15345236 radius 500000 depth 3000 pressure 98030 strength 44 strongest 45
+high 2 centre 21815013 15316887 radius 50000 height 282 air 4577 surface 10800 pressure 98066 greatest 310 worn 1 fed -142
+point Birr pressure 101209 wind 91 190 4 kn SW

@@ -169,15 +169,143 @@ fn kinship_reads_recorded_parentage_not_a_parents_stale_list_of_children() {
     assert_eq!(stranger - score(&store, &pops, &mut env, 1, 2), 10 * POINT);
     store.set_parents(2, 70, 71, today()).expect("parents");
     assert_eq!(score(&store, &pops, &mut env, 1, 2), stranger);
-    // Nor does a list that names a child the child's record does not name make a parent or a child in the pool.
-    let mut father = man(10, 55, "a");
-    father.children = vec![1];
+    // Nor does a list that names a child the child's record does not name make a parent of the one who holds it.
+    let mut listed = woman(10, 25, "a");
+    listed.children = vec![1];
     let store = store_of(vec![
         seeker(1, 25, "a", Sex::Male),
-        father,
-        woman(2, 22, "a"),
+        listed,
+        woman(2, 25, "a"),
     ]);
-    assert_eq!(pool(&store, &pops, 1), [2]);
+    assert_eq!(
+        score(&store, &pops, &mut env, 1, 10),
+        score(&store, &pops, &mut env, 1, 2)
+    );
+}
+
+#[test]
+fn each_of_the_seven_relationships_costs_what_the_religion_says_and_the_most_severe_counts() {
+    let pops = Pops::new();
+    let mut env = Env::new("seven");
+    // The seeker 1 is the son of 11 and 12, and 11 the son of 20 and 15, 20 the son of 23. His wife is 27. Everybody is 30, so only
+    // kinship tells the candidates apart; the men of the lines 22, 24 and 25 and the elders 20 and 23 are archived.
+    let mut hero = with_parents(seeker(1, 30, "a", Sex::Male), 11, 12);
+    hero.spouses = vec![27];
+    let mut wife = with_parents(woman(27, 30, "a"), 97, 28);
+    wife.spouses = vec![1];
+    let store = store_of(vec![
+        hero,
+        wife,
+        with_parents(man(11, 30, "a"), 20, 15),
+        woman(12, 30, "a"),
+        with_parents(woman(13, 30, "a"), 1, 90),
+        with_parents(woman(14, 30, "a"), 11, 91),
+        woman(15, 30, "a"),
+        with_parents(woman(16, 30, "a"), 17, 92),
+        with_parents(man(17, 30, "a"), 1, 90),
+        with_parents(woman(18, 30, "a"), 20, 93),
+        with_parents(woman(19, 30, "a"), 94, 14),
+        with_parents(woman(21, 30, "a"), 22, 95),
+        with_parents(woman(26, 30, "a"), 25, 96),
+        woman(28, 30, "a"),
+        with_parents(man(30, 30, "a"), 11, 12),
+        with_parents(woman(31, 30, "a"), 30, 27),
+        woman(40, 30, "a"),
+    ]);
+    env.bury(man(23, 90, "a"));
+    env.bury(with_parents(man(20, 80, "a"), 23, 98));
+    env.bury(with_parents(man(24, 80, "a"), 23, 98));
+    env.bury(with_parents(man(22, 60, "a"), 20, 15));
+    env.bury(with_parents(man(25, 60, "a"), 24, 99));
+    let stranger = score(&store, &pops, &mut env, 1, 40);
+    for (candidate, relationship, points) in [
+        (12, "his mother", 1000),
+        (13, "his daughter", 1000),
+        (14, "his half-sister", 1000),
+        (15, "his grandmother", 1000),
+        (16, "his granddaughter", 1000),
+        (18, "his aunt", 40),
+        (19, "his niece", 40),
+        (21, "his first cousin", 40),
+        (26, "his second cousin", 15),
+        (28, "his wife's mother", 10),
+        (31, "his brother's daughter by his own wife", 40),
+    ] {
+        assert_eq!(
+            stranger - score(&store, &pops, &mut env, 1, candidate),
+            points * POINT,
+            "{relationship}"
+        );
+    }
+}
+
+#[test]
+fn a_custom_replaces_one_number_of_the_religion_for_the_seekers_of_its_culture_group_alone() {
+    let mut lifecycle = rules().lifecycle.clone();
+    lifecycle.marriage.kinship.by_group.insert(
+        "gaelic".to_owned(),
+        [("uncle_niece".to_owned(), -5000)].into(),
+    );
+    let pops = Pops::new();
+    let mut env = Env::new("custom");
+    // Seeker 1 is of a Gaelic pop (`a`) and seeker 2 of an English one (`e`). Each has a half-sister at home and a niece in the
+    // other's pop, so the seeker's custom is told apart from the candidate's.
+    let store = store_of(vec![
+        with_parents(seeker(1, 30, "a", Sex::Male), 11, 90),
+        with_parents(woman(3, 30, "a"), 11, 91),
+        with_parents(woman(5, 30, "e"), 92, 3),
+        with_parents(seeker(2, 30, "e", Sex::Male), 12, 93),
+        with_parents(woman(4, 30, "e"), 12, 94),
+        with_parents(woman(6, 30, "a"), 95, 4),
+    ]);
+    let w = world(quiet(), &lifecycle, &mut env, &pops, 7);
+    let points = |seeker: u64, candidate: u64| {
+        store
+            .marriage_score(&w, seeker, candidate, today())
+            .expect("score")
+    };
+    // Each is measured against a woman of the same pop who is no relation of the seeker.
+    assert_eq!(points(1, 4) - points(1, 5), 5 * POINT);
+    assert_eq!(points(1, 6) - points(1, 3), 1000 * POINT);
+    assert_eq!(points(2, 3) - points(2, 6), 40 * POINT);
+}
+
+#[test]
+fn siblings_are_on_the_list_but_do_not_count_until_another_term_outweighs_the_kinship() {
+    let pops = Pops::new();
+    let sister = |id: u64| with_parents(woman(id, 24, "a"), 10, 11);
+    let family = |famous: i64| {
+        let mut first = sister(2);
+        first.personality.fame = famous;
+        let (mut father, mut mother) = (man(10, 50, "a"), woman(11, 45, "a"));
+        father.spouses = vec![11];
+        mother.spouses = vec![10];
+        store_of(vec![
+            with_parents(seeker(1, 25, "a", Sex::Male), 10, 11),
+            first,
+            sister(3),
+            sister(4),
+            father,
+            mother,
+        ])
+    };
+    assert_eq!(pool(&family(0), &pops, 1), [2, 3, 4]);
+    // The candidates that are made and the one proposed to.
+    let courted = |famous: i64| {
+        let mut store = family(famous);
+        let mut env = Env::new("siblings");
+        let mut w = world(quiet(), &rules().lifecycle, &mut env, &pops, 7);
+        let made = store.top_up_pool(&mut w, 1, today()).expect("top-up").made;
+        let best = store.marriage_proposal(&w, 1, today()).expect("proposal");
+        (made, best.expect("a candidate").0)
+    };
+    let (made, proposed) = courted(0);
+    assert_eq!(made.len(), 3);
+    assert!(made.contains(&proposed), "{proposed} of {made:?}");
+    // A sister with a fame of 6000 points: 0.2 x 6000 - 1000 = 200. She counts, two more are made, and she is the best score.
+    let (made, proposed) = courted(6_000_000);
+    assert_eq!(made.len(), 2);
+    assert_eq!(proposed, 2);
 }
 
 #[test]
@@ -252,20 +380,20 @@ fn the_best_score_is_proposed_and_a_tie_goes_to_the_first_of_the_pool() {
 // --- Acceptance -------------------------------------------------------------------------------------------------------------
 
 #[test]
-fn the_acceptance_chance_is_the_base_plus_the_score_clamped_to_five_and_ninety_five_percent() {
+fn the_acceptance_chance_is_the_base_plus_the_score_between_none_and_ninety_five_percent() {
     let accept = &rules().lifecycle.marriage.accept;
     let at =
         |points: i128| CharacterStore::acceptance_ppb(accept, points * POINT).expect("a chance");
     assert_eq!(at(0), 500_000_000);
     assert_eq!(at(20), 700_000_000);
     assert_eq!(at(-20), 300_000_000);
-    // The clamps, at both ends and far past them.
+    // The limits, at both ends and far past them: there is no least chance.
     assert_eq!(at(45), 950_000_000);
     assert_eq!(at(46), 950_000_000);
     assert_eq!(at(1_000_000), 950_000_000);
-    assert_eq!(at(-45), 50_000_000);
-    assert_eq!(at(-46), 50_000_000);
-    assert_eq!(at(-1_000_000), 50_000_000);
+    assert_eq!(at(-49), 10_000_000);
+    assert_eq!(at(-50), 0);
+    assert_eq!(at(-1_000_000), 0);
     // A fraction of a point counts: 1.5 points is 0.5 + 0.015.
     assert_eq!(
         CharacterStore::acceptance_ppb(accept, 1_500_000_000).expect("a chance"),

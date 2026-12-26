@@ -31,8 +31,8 @@ const PERSONALITY_FLOOR: (u128, u128) = (1, 10);
 const BILLION: i128 = 1_000_000_000;
 /// A million: nanopoints in one thousandth of a point.
 const MILLION: i128 = 1_000_000;
-/// The lowest and highest chance a candidate's side accepts with, in ppb.
-const ACCEPT_BOUNDS: (i128, i128) = (50_000_000, 950_000_000);
+/// The highest chance a candidate's side accepts with, in ppb.
+const MOST_ACCEPT: i128 = 950_000_000;
 
 /// The result of a marriage that committed: the couple, and the first output failure after the commit (a life-log line that could
 /// not be appended, or a happening that could not run), which does not undo it.
@@ -59,11 +59,6 @@ fn parents(c: &Character) -> impl Iterator<Item = u64> {
     [c.father, c.mother]
         .into_iter()
         .filter(|parent| *parent != UNKNOWN)
-}
-
-/// Whether two characters share at least one known parent.
-fn share_parent(a: &Character, b: &Character) -> bool {
-    parents(a).any(|parent| parents(b).any(|other| other == parent))
 }
 
 impl CharacterStore {
@@ -169,10 +164,9 @@ impl CharacterStore {
     }
 
     /// The candidates `seeker` may be matched with (CK-366 §3), nearest first: live, of the other sex, with no living spouse, of
-    /// marriageable age and of the seeker's religion; never a sibling (sharing at least one known parent), a parent or a child.
+    /// marriageable age and of the seeker's religion. Close kin are candidates like any other: kinship is a term of the score.
     /// The order is the same place first, then the distance between the places in whole metres (other places within `near_km`, then
-    /// within `far_km`; a place farther than that or of unknown distance is out of reach), ties by id. Kinship is read from recorded
-    /// parentage alone, never from a parent's list of children.
+    /// within `far_km`; a place farther than that or of unknown distance is out of reach), ties by id.
     ///
     /// # Errors
     /// Refuses a missing seeker, a pop whose religion the pool cannot resolve and a date outside the calendar.
@@ -190,9 +184,6 @@ impl CharacterStore {
             if c.sex == s.sex
                 || c.id == s.id
                 || !self.unmarried(c)
-                || share_parent(s, c)
-                || parents(s).any(|parent| parent == c.id)
-                || parents(c).any(|parent| parent == s.id)
                 || world.populations.religion(&c.pop).as_deref() != Some(religion.as_str())
                 || !Self::marriageable(world, c, today)?
             {
@@ -307,37 +298,62 @@ impl CharacterStore {
         Ok(found)
     }
 
-    /// The kinship penalty of `candidate` to `seeker` in thousandths of a point (CK-366 §4), traced through parent links across live
-    /// and archived records (dead ancestors count): **first cousins** share a known grandparent and no parent; **second cousins**
-    /// share a known great-grandparent and no grandparent; **in-laws** as [`in_laws`](Self::in_laws) says. Where several apply only
-    /// the most severe penalty counts. 0 for none.
+    /// What the kinship of `seeker` to its candidates is read against.
+    fn marriage_kin<P: crate::Populations, A: ArchiveSink, L: LogSink>(
+        &self,
+        world: &World<'_, P, A, L>,
+        seeker: &Character,
+    ) -> Result<Kin, Error> {
+        let populations = world.populations;
+        Ok(Kin {
+            ancestors: self.ancestors(&*world.archive, seeker)?,
+            in_laws: self.in_laws(&*world.archive, seeker)?,
+            religion: populations.religion(&seeker.pop).ok_or(Error::Lifecycle)?,
+            group: populations
+                .culture(&seeker.pop)
+                .and_then(|culture| world.rules.culture_group.get(&culture))
+                .cloned(),
+        })
+    }
+
+    /// The points for the kinship of `candidate` to `seeker` in thousandths, by the religion and the custom of the seeker's pop, traced
+    /// through parent links across live and archived records (dead ancestors count): a **parent and child**; **siblings** share a known
+    /// parent; a **grandparent** and grandchild; an **uncle or aunt and a niece or nephew** are a sibling of the other's parent, and not
+    /// themselves parent and child or siblings; **first cousins** share a known grandparent and no parent; **second cousins** share a
+    /// known great-grandparent and no grandparent; **in-laws** as [`in_laws`](Self::in_laws) says. Where several apply only the most
+    /// severe counts. 0 for none.
     fn kinship<P: crate::Populations, A: ArchiveSink, L: LogSink>(
         &self,
         world: &World<'_, P, A, L>,
+        seeker: &Character,
         kin: &Kin,
         candidate: &Character,
     ) -> Result<i64, Error> {
+        let ours = &kin.ancestors;
         let theirs = self.ancestors(&*world.archive, candidate)?;
-        let shared = |generation: usize| {
-            kin.ancestors[generation]
-                .intersection(&theirs[generation])
-                .next()
-                .is_some()
+        // Whether an ancestor of the seeker `a` generations up is one of the candidate's `b` generations up (0 for the parents).
+        let shared = |a: usize, b: usize| !ours[a].is_disjoint(&theirs[b]);
+        let descends = |generation: usize| {
+            ours[generation].contains(&candidate.id) || theirs[generation].contains(&seeker.id)
         };
-        let penalties = &world.lifecycle.marriage.score.kin;
+        let (parent_child, sibling) = (descends(0), shared(0, 0));
+        let holds = [
+            ("parent_child", parent_child),
+            ("sibling", sibling),
+            ("grandparent", descends(1)),
+            (
+                "uncle_niece",
+                !parent_child && !sibling && (shared(1, 0) || shared(0, 1)),
+            ),
+            ("first_cousin", shared(1, 1) && !sibling),
+            ("second_cousin", shared(2, 2) && !shared(1, 1)),
+            ("in_law", kin.in_laws.contains(&candidate.id)),
+        ];
+        let rules = &world.lifecycle.marriage.kinship;
         let mut worst = 0_i64;
-        let mut apply = |kind: &str| -> Result<(), Error> {
-            worst = worst.min(*penalties.get(kind).ok_or(Error::Lifecycle)?);
-            Ok(())
-        };
-        if shared(1) && !shared(0) {
-            apply("first_cousin")?;
-        }
-        if shared(2) && !shared(1) {
-            apply("second_cousin")?;
-        }
-        if kin.in_laws.contains(&candidate.id) {
-            apply("in_law")?;
+        for (kind, _) in holds.into_iter().filter(|(_, holds)| *holds) {
+            let points = rules.points(&kin.religion, kin.group.as_deref(), kind);
+            worst = worst.min(points.ok_or(Error::Lifecycle)?);
         }
         Ok(worst)
     }
@@ -355,11 +371,7 @@ impl CharacterStore {
         today: GameTime,
     ) -> Result<i128, Error> {
         let s = self.live.get(&seeker).ok_or(Error::MissingCharacter)?;
-        let kin = Kin {
-            ancestors: self.ancestors(&*world.archive, s)?,
-            in_laws: self.in_laws(&*world.archive, s)?,
-        };
-        self.score(world, s, &kin, candidate, today)
+        self.score(world, s, &self.marriage_kin(world, s)?, candidate, today)
     }
 
     fn score<P: crate::Populations, A: ArchiveSink, L: LogSink>(
@@ -386,7 +398,7 @@ impl CharacterStore {
             c,
             &crate::connections::PopTargets::of(world.populations, c),
         )?);
-        let kinship = self.kinship(world, kin, c)?;
+        let kinship = self.kinship(world, s, kin, c)?;
         let terms = [
             i128::from(rules.rank_gap).checked_mul(gap * MILLION),
             i128::from(rules.age_gap).checked_mul(excess * MILLION),
@@ -416,10 +428,7 @@ impl CharacterStore {
             return Ok(None);
         }
         let s = self.live.get(&seeker).ok_or(Error::MissingCharacter)?;
-        let kin = Kin {
-            ancestors: self.ancestors(&*world.archive, s)?,
-            in_laws: self.in_laws(&*world.archive, s)?,
-        };
+        let kin = self.marriage_kin(world, s)?;
         let mut best: Option<(u64, i128)> = None;
         for candidate in pool {
             let score = self.score(world, s, &kin, candidate, today)?;
@@ -428,6 +437,31 @@ impl CharacterStore {
             }
         }
         Ok(best)
+    }
+
+    /// How many candidates of the pool of `seeker` count towards `min_candidates`, counted up to `most`: those whose side may accept
+    /// (a chance above 0).
+    pub(crate) fn candidates_that_count<P: crate::Populations, A: ArchiveSink, L: LogSink>(
+        &self,
+        world: &World<'_, P, A, L>,
+        seeker: u64,
+        today: GameTime,
+        most: usize,
+    ) -> Result<usize, Error> {
+        let s = self.live.get(&seeker).ok_or(Error::MissingCharacter)?;
+        let pool = self.marriage_pool(world, seeker, today)?;
+        let kin = self.marriage_kin(world, s)?;
+        let mut count = 0;
+        for candidate in pool {
+            if count == most {
+                break;
+            }
+            let score = self.score(world, s, &kin, candidate, today)?;
+            if Self::acceptance_ppb(&world.lifecycle.marriage.accept, score)? > 0 {
+                count += 1;
+            }
+        }
+        Ok(count)
     }
 
     /// The living member of `house` with the `ruler` marker of lowest id: the head of a ruling house (CK-366 §1, §5).
@@ -454,7 +488,7 @@ impl CharacterStore {
     }
 
     /// The chance in ppb that a candidate's side accepts a proposal of `score` nanopoints (CK-366 §5): `clamp(base + per_score x
-    /// score, 0.05, 0.95)`, rounded down.
+    /// score, 0, 0.95)`, rounded down.
     ///
     /// # Errors
     /// Refuses arithmetic that does not fit.
@@ -469,7 +503,7 @@ impl CharacterStore {
         let chance = i128::from(rules.base_ppb)
             .checked_add(moved)
             .ok_or(Error::Lifecycle)?
-            .clamp(ACCEPT_BOUNDS.0, ACCEPT_BOUNDS.1);
+            .clamp(0, MOST_ACCEPT);
         u32::try_from(chance).map_err(|_| Error::Lifecycle)
     }
 
@@ -500,7 +534,7 @@ impl CharacterStore {
         )? {
             return Ok(());
         }
-        // A pool with fewer than `min_candidates` is topped up with generated candidates, checked against the pool rules (CK-369 §6).
+        // A pool with fewer than `min_candidates` that may accept is topped up with generated candidates (CK-369 §6).
         if let Some(error) = self.top_up_pool(world, id, today)?.output {
             keep(first, error);
         }
@@ -635,4 +669,8 @@ struct Kin {
     ancestors: [BTreeSet<u64>; 3],
     /// The characters related to the seeker by marriage.
     in_laws: BTreeSet<u64>,
+    /// The religion of the seeker's pop, whose numbers apply.
+    religion: String,
+    /// The culture group of the seeker's pop, whose custom replaces them.
+    group: Option<String>,
 }
