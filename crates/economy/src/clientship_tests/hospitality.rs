@@ -990,3 +990,43 @@ fn ck622_remote_hospitality_uses_evening_census_and_december_dates() {
         );
     }
 }
+
+/// A lord and a household of peasants own a farm by halves. His clients feed him, so the evening's pass goes past him (CK-744).
+#[test]
+fn ck744_a_lord_without_a_supper_of_his_own_keeps_his_share_wherever_he_stands() {
+    let mut rules = fixtures::shipped();
+    let oats = good_index(&rules, "oats");
+    let barley = good_index(&rules, "barley");
+    // Each seeks more than the farm holds, the lord too when nobody feeds him.
+    rules.goods[oats].kcal = 1;
+    for good in &mut rules.goods {
+        good.volume_ml = 1;
+        good.pop_limit_milli = 1_000_000_000;
+    }
+    for (lord, peasants, fed) in [(0, 2, true), (2, 0, true), (0, 2, false), (2, 0, false)] {
+        let mut state = hospitality_world(&rules, 2);
+        let stranger = state.places[0].pops[2].id;
+        state
+            .contracts
+            .records
+            .retain(|_, record| record.parties[1] != stranger);
+        if lord == 2 {
+            state.places[0].pops.swap(0, 2);
+        }
+        let place = &mut state.places[0];
+        let farm = crate::swap_tests::add_building(&rules, place, "farm", 1);
+        crate::swap_tests::own(place, farm, lord, 1);
+        crate::swap_tests::own(place, farm, peasants, 1);
+        place.buildings[farm].stock[oats] = 1_000;
+        if fed {
+            place.pops[1].stock[barley] = 10_000;
+        }
+        crate::run_daily_consumption(&rules, &mut state, date(768, 12, 2)).unwrap();
+        let place = &state.places[0];
+        let own = &place.pops[peasants];
+        let opened = own.consumption.last_food_eaten + own.consumption.pantry_kcal[oats];
+        assert_eq!(own.stock[oats] + opened, 500);
+        // The meal his clients leave uncovered is outside the pass, and he may take all that is there.
+        assert_eq!(place.buildings[farm].stock[oats], if fed { 500 } else { 0 });
+    }
+}

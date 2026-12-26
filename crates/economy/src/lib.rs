@@ -267,6 +267,8 @@ mod opening_shearing;
 mod overflow_routes;
 #[path = "lib/overflow_settlement.rs"]
 mod overflow_settlement;
+#[path = "lib/owner_turn.rs"]
+mod owner_turn;
 #[path = "lib/ownership_shares.rs"]
 mod ownership_shares;
 #[path = "lib/payday_credits.rs"]
@@ -622,6 +624,8 @@ use overflow_settlement::settle_overflow_credited;
 #[cfg(test)]
 use overflow_settlement::settle_overflow_tracked;
 
+use owner_turn::OwnerTurn;
+use owner_turn::TurnPool;
 use ownership_shares::ForgottenOwner;
 use ownership_shares::is_craft_workshop;
 pub use ownership_shares::is_farm_like;

@@ -499,6 +499,7 @@ fn noon_eats_only_unreserved_personal_food() {
         &prices,
         None,
         &locks,
+        &mut crate::OwnerTurn::outside(),
     )
     .unwrap();
     assert_eq!(place.pops[0].stock[food], 4);
@@ -545,6 +546,7 @@ fn childhood_noon(children: u64, oats: u64) -> (crate::PlaceState, crate::Rules)
         &prices,
         None,
         &locks,
+        &mut crate::OwnerTurn::outside(),
     )
     .unwrap();
     (place, rules)

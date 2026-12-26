@@ -3872,13 +3872,15 @@ fn ck467_accepted_seed_768_reference() {
         // economy. The archive and the logs are unchanged.
         // CK-735 gives cold places lumber camps and turf cutting on free ground beyond their land (CK-734) from the start, and CK-739 adds the good
         // manure, which homes gather and burn from the year before the start on. The archive and the logs are unchanged.
+        // CK-744 has the owner households of one building draw from its store by their shares, and CK-745 shares open places between households of
+        // one kind; both change the opening's economy where a place has two such households. The archive and the logs are unchanged.
         let expected = if day == 0 {
             (
                 3_681_331,
                 0xc7ba_fc9b_5cf2_da1d,
                 2_109_796,
                 0x6603_4af0_e3f3_b339,
-                0xe37a_ee9c_c176_b710,
+                0xa348_0c25_b94c_d55b,
             )
         } else {
             (
@@ -3886,7 +3888,7 @@ fn ck467_accepted_seed_768_reference() {
                 0xc7ba_fc9b_5cf2_da1d,
                 2_110_060,
                 0xb1c0_c9ce_6b4a_7052,
-                0x2f5e_3d3c_37ba_1d66,
+                0xdc16_91f4_5bd3_a69a,
             )
         };
         actuals.push((

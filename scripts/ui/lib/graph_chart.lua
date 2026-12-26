@@ -213,20 +213,30 @@ function chart.layout(answer, spec)
       end
     end
   end
-  -- The years under the columns, as many as fit without overlapping (rule 37).
-  local last_end = -1000
-  local previous
+  -- The years under the columns, as many as fit without overlapping (rule 37). A winter counts to the year of its January.
+  local years = {}
   for index, column in ipairs(columns) do
     local year = column.from.year
-    if index == 1 or year ~= previous then
-      local label = tostring(year)
-      local x = edges[index - 1]
-      if x >= last_end + 4 and x + draw.width(label, "small") <= x0 + plot_w + RIGHT then
-        out.labels[#out.labels + 1] = {x = x, y = base + 3, text = label, align = "left", colour = dim}
-        last_end = x + draw.width(label, "small")
-      end
+    if answer.step == "season" and column.from.month == 12 then year = year + 1 end
+    local last = years[#years]
+    if last == nil or last.year ~= year then
+      last = {year = year, x = edges[index - 1], w = draw.width(tostring(year), "small"), columns = 0}
+      years[#years + 1] = last
     end
-    previous = year
+    last.columns = last.columns + 1
+  end
+  local right = x0 + plot_w + RIGHT
+  -- Where the first two do not both fit, an opening year with fewer columns than the next gives way to it.
+  local first, second = years[1], years[2]
+  if second ~= nil and first.columns < second.columns and second.x < first.x + first.w + 4 and second.x + second.w <= right then
+    table.remove(years, 1)
+  end
+  local last_end = -1000
+  for _, entry in ipairs(years) do
+    if entry.x >= last_end + 4 and entry.x + entry.w <= right then
+      out.labels[#out.labels + 1] = {x = entry.x, y = base + 3, text = tostring(entry.year), align = "left", colour = dim}
+      last_end = entry.x + entry.w
+    end
   end
   if legend then
     local x = x0 + plot_w + chart.LEGEND_GAP

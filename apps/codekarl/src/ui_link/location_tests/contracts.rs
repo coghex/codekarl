@@ -388,6 +388,9 @@ assert(cli_flat:find("if he moves out of his lord's range, or a merge leaves him
 assert(cli_flat:find("1 March 765 - 1 March 772", 1, true), "end date is last due date: " .. cli_body)
 assert(cli_flat:find("credit 50", 1, true) and not cli_flat:find("credit 85", 1, true),
   "clientship footer shows client credit (50), not lord credit (85): " .. cli_body)
+local cli_points = (tip_text(docs.tooltip(cashel_client)) .. "\n" .. cli_flat .. " "):gsub("%s+", " ")
+assert(cli_points:find("protection +25; ", 1, true) and cli_points:find("protection: +25 security", 1, true)
+  and cli_points:find("credit 50 ", 1, true), "whole points have no decimal: " .. cli_points)
 
 -- What becomes of the fief at the end (CK-710): the base client keeps it, the free client's may stay under a new contract.
 local function flat_doc(c) return (doc_texts_and_rects(c):gsub("%s+", " ")) end
@@ -403,6 +406,8 @@ local base_fief = fief(cashel_client)
 assert(cashel_client.fief_end == "kept" and base_fief:find("^%d+ cattle$"), "base: " .. tostring(cashel_client.fief_end) .. " " .. base_fief)
 assert(cli_flat:find("at the end keeps " .. base_fief .. ", not owed back", 1, true), "base end line: " .. cli_flat)
 assert(cli_flat:find("than he may have: " .. base_fief .. " are owed back, " .. settled, 1, true), "base fails line: " .. cli_flat)
+assert(cli_flat:find("each harvest labour on the demesne (" .. cashel_client.harvest_labour_days .. " worker-days each in Aug and Sep)", 1, true),
+  "harvest line names both months: " .. cli_flat)
 
 local free = free_contract(ailech_1)
 local free_fief, free_doc = fief(free), flat_doc(free)

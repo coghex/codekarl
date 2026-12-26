@@ -450,8 +450,8 @@ local function status_rows(data, width)
   local dim, term, number = theme.colour("dim"), theme.colour("term"), theme.colour("number")
   for _, part in ipairs(status.components) do
     rows[#rows + 1] = {cells = {cell(part.kind, 1, STATUS_COLOURS[part.kind] or theme.colour("text")),
-      cell((part.share_pm / 10) .. "%", 55, theme.colour("number"))},
-      tooltip = function() return {part.kind .. ": " .. (part.share_pm / 10) .. "% of full status",
+      cell(text.points_text(part.share_pm) .. "%", 55, theme.colour("number"))},
+      tooltip = function() return {part.kind .. ": " .. text.points_text(part.share_pm) .. "% of full status",
         "profile from " .. status.source, table.concat(status.sources, ", ")}, "status_component" end}
   end
   local cattle, horses, land = width - 72, width - 48, width - 20
@@ -464,7 +464,7 @@ local function status_rows(data, width)
     rows[#rows + 1] = {cells = {cell(kind.kind, 1, term), cell(shown("cattle"), cattle, number),
       cell(shown("horses"), horses, number), cell(shown("land"), land, number)},
       bar = {mode = "progress", x = 40, width = 30, value = kind.wanted_pm / 1000, colour = "#e0b84f"},
-      tooltip = function() return {kind.kind .. " wants " .. (kind.wanted_pm / 10) .. "/100 status",
+      tooltip = function() return {kind.kind .. " wants " .. text.points_text(kind.wanted_pm) .. "/100 status",
         kind.tracked and ("per person: cattle " .. shown("cattle") .. ", horses " .. shown("horses") ..
           ", land " .. shown("land")) or "status is not tracked for this type"}, "status_type" end}
   end

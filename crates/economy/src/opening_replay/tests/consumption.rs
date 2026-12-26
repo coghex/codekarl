@@ -7,6 +7,7 @@ use ck_sim::exact_ratio::ExactRatio as Q;
 mod comfort;
 mod food;
 mod heat_clothing;
+mod shared_store;
 mod upkeep;
 
 fn q(n: u64, d: u64) -> Q {

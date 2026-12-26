@@ -31,6 +31,7 @@ pub(super) fn consume_pop_energy(
     prices: &[u64],
     culture: Option<&[culture_goods::CultureGood]>,
     locks: &contracts::PlaceEstateLocks,
+    turn: &mut crate::OwnerTurn<'_>,
 ) -> Result<u16, DataError> {
     let inbound = food_energy::inbound_kcal(rules, place, pop_index)
         .ok_or_else(|| missing_data("food.inbound".into(), "invalid inbound cargo"))?;
@@ -47,6 +48,7 @@ pub(super) fn consume_pop_energy(
         prices,
         culture,
         locks,
+        turn,
     )
     .ok_or_else(|| missing_data("food.noon".into(), "invalid food cohort or arithmetic"))?;
     finish_pop_energy_meal(

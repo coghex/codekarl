@@ -11,6 +11,16 @@ pub struct SexCounts {
     pub men: u64,
 }
 
+impl SexCounts {
+    /// The people of one sex.
+    pub(crate) fn of(&self, sex: population::Sex) -> u64 {
+        match sex {
+            population::Sex::Woman => self.women,
+            population::Sex::Man => self.men,
+        }
+    }
+}
+
 impl Canonical for SexCounts {
     fn encode(&self, out: &mut Vec<u8>) -> Result<(), CanonicalError> {
         self.women.encode(out)?;

@@ -1,10 +1,10 @@
 //! Daily consumption.
 
 use super::{
-    BTreeMap, DailyConsumptionLedger, DataError, Date, EconomyState, HousingFill, PlaceState,
-    Rules, add_counter_units, add_daily_good, clientship, clothing, consume_pop_energy, contracts,
-    credit_culture_use, daily_ledger, daily_ownership, finish_pop_energy_meal, fuel, housing_fill,
-    missing_data, pop_occupied_stock, pop_store_limits, prepare_place_counters,
+    BTreeMap, DailyConsumptionLedger, DataError, Date, EconomyState, HousingFill, OwnerTurn,
+    PlaceState, Rules, add_counter_units, add_daily_good, clientship, clothing, consume_pop_energy,
+    contracts, credit_culture_use, daily_ledger, daily_ownership, finish_pop_energy_meal, fuel,
+    housing_fill, missing_data, pop_occupied_stock, pop_store_limits, prepare_place_counters,
     rehydrate_market_prices, route_pop_surplus_aged, spoilage, total_state_herds,
     total_state_stored_goods, total_stored_goods, volume_used,
 };
@@ -1019,11 +1019,16 @@ impl PlaceConsumptionInputs<'_> {
             cultures: self.culture_goods,
             present: &present,
         });
+        // A lord whose clients feed him has no supper of his own, and his co-owners leave his share for him.
+        let no_supper = (0..place.pops.len())
+            .map(|pop| self.hospitality_lords.contains_key(&(place_index, pop)))
+            .collect::<Vec<_>>();
         let mut index = 0;
         while index < place.pops.len() {
             let (fuel_need, fuel_burned) = if self.phase == ConsumptionPhase::Supper {
                 (0, 0)
             } else {
+                let mut turn = OwnerTurn::of(index, &[]);
                 let old_need = place.pops[index].consumption.fuel_need_month;
                 let old_burned = place.pops[index].consumption.fuel_burned_month;
                 fuel::draw_and_burn_with_locks(
@@ -1036,6 +1041,7 @@ impl PlaceConsumptionInputs<'_> {
                     &mut allowances,
                     place_degree_hours,
                     &mut locks,
+                    &mut turn,
                 )?;
                 crate::comfort_groups::draw_with_locks(
                     rules,
@@ -1046,6 +1052,7 @@ impl PlaceConsumptionInputs<'_> {
                     &owners,
                     &mut allowances,
                     &locks,
+                    &mut turn,
                 )?;
                 clothing::draw_with_locks(
                     rules,
@@ -1055,6 +1062,7 @@ impl PlaceConsumptionInputs<'_> {
                     &owners,
                     &mut allowances,
                     &locks,
+                    &mut turn,
                 )?;
                 clothing::consume_with_locks(
                     rules,
@@ -1097,6 +1105,7 @@ impl PlaceConsumptionInputs<'_> {
                     ledger,
                 )?;
             } else if !self.hospitality_lords.contains_key(&(place_index, index)) {
+                let mut turn = OwnerTurn::of(index, &no_supper);
                 let culture = self
                     .culture_goods
                     .get(&place.pops[index].culture)
@@ -1119,6 +1128,7 @@ impl PlaceConsumptionInputs<'_> {
                         day_prices,
                         culture,
                         &locks,
+                        &mut turn,
                     )
                     .ok_or_else(|| {
                         missing_data("food.supper".into(), "invalid food cohort or arithmetic")
@@ -1141,6 +1151,7 @@ impl PlaceConsumptionInputs<'_> {
                         day_prices,
                         culture,
                         &locks,
+                        &mut turn,
                     )?;
                 }
             }

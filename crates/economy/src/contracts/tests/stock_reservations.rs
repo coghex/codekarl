@@ -111,6 +111,7 @@ fn ck499_survival_fuel_displaces_earmarks_after_unearmarked_make() {
             &mut [vec![0; rules.goods.len()]],
             0,
             &mut locks,
+            &mut crate::OwnerTurn::outside(),
         )
         .unwrap();
         let building = &place.buildings[farm];
@@ -167,6 +168,7 @@ fn ck499_survival_fuel_never_displaces_an_estate_lock() {
         &mut [vec![0; rules.goods.len()], vec![0; rules.goods.len()]],
         0,
         &mut locks,
+        &mut crate::OwnerTurn::outside(),
     )
     .unwrap();
     assert_eq!(place.buildings[farm].stock[hardwood], 1);
@@ -296,6 +298,7 @@ fn fuel_and_clothing_open_only_unreserved_personal_units() {
         &mut [vec![0; rules.goods.len()]],
         2400,
         &mut locks,
+        &mut crate::OwnerTurn::outside(),
     )
     .unwrap();
     crate::clothing::consume_with_locks(
@@ -348,6 +351,7 @@ fn fuel_and_clothing_draw_only_unreserved_building_stock() {
         &mut allowances,
         2400,
         &mut locks,
+        &mut crate::OwnerTurn::outside(),
     )
     .unwrap();
     crate::clothing::draw_with_locks(
@@ -358,6 +362,7 @@ fn fuel_and_clothing_draw_only_unreserved_building_stock() {
         &owners,
         &mut allowances,
         &locks,
+        &mut crate::OwnerTurn::outside(),
     )
     .unwrap();
     assert_eq!(place.buildings[farm].stock[peat], 50);

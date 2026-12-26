@@ -30,10 +30,9 @@ pub fn draw_kcal(
     Some(())
 }
 
-// Caller owns a private snapshot and discards it on failure.
+/// A draw outside the households' pass at supper. Caller owns a private snapshot and discards it on failure.
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
     reason = "The atomic food draw shares owner, allowance, price and estate snapshots."
 )]
 pub(crate) fn draw_kcal_in_place(
@@ -45,6 +44,36 @@ pub(crate) fn draw_kcal_in_place(
     target: u128,
     prices: &[u64],
     locks: &crate::contracts::PlaceEstateLocks,
+) -> Option<()> {
+    draw_kcal_in_turn(
+        rules,
+        next,
+        pop,
+        owners,
+        remaining_allowances,
+        target,
+        prices,
+        locks,
+        &mut crate::OwnerTurn::outside(),
+    )
+}
+
+// Caller owns a private snapshot and discards it on failure.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "The atomic food draw shares owner, allowance, price and estate snapshots."
+)]
+pub(super) fn draw_kcal_in_turn(
+    rules: &crate::Rules,
+    next: &mut crate::PlaceState,
+    pop: usize,
+    owners: &[Vec<u64>],
+    remaining_allowances: &mut [Vec<u64>],
+    target: u128,
+    prices: &[u64],
+    locks: &crate::contracts::PlaceEstateLocks,
+    turn: &mut crate::OwnerTurn<'_>,
 ) -> Option<()> {
     if owners.len() != next.buildings.len()
         || remaining_allowances.len() != next.pops.len()
@@ -156,7 +185,10 @@ pub(crate) fn draw_kcal_in_place(
                     physical,
                 )?
                 .saturating_sub(*protected.get(index)?.get(good)?);
+            let pool = crate::TurnPool::Free(good);
+            let available = turn.most(owners.get(index)?, index, pool, available);
             let moved = draw(next, good, available)?;
+            turn.took(index, pool, moved);
             if moved != 0 {
                 let key = u32::try_from(good).ok()?;
                 let before = next.pops[pop].stock[good].checked_sub(moved)?;

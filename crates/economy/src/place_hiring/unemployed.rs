@@ -4,6 +4,32 @@ use super::{
     DataError, PlaceState, Population, ProductionJob, Rules, Sex, SexCounts, Stage, choose, fail,
 };
 
+/// A household asked for its next local without work.
+pub(crate) struct Idle<'a> {
+    pub(crate) pop: usize,
+    pub(crate) kind: &'a str,
+    /// Its adults of the sex asked for who are free.
+    pub(crate) free: u64,
+    /// All its adults of that sex, those at work among them.
+    pub(crate) adults: u64,
+}
+
+/// The household that gives the next local (CK-745): of the first kind in the order asked that has anybody free, the one with the
+/// largest part of its adults free. Of equal parts the earlier gives.
+pub(crate) fn most_idle<'a>(asked: impl Iterator<Item = Idle<'a>>) -> Option<usize> {
+    let part = |one: &Idle<'_>, other: &Idle<'_>| u128::from(one.free) * u128::from(other.adults);
+    asked
+        .filter(|row| row.free > 0)
+        .reduce(|best, row| {
+            if row.kind == best.kind && part(&row, &best) > part(&best, &row) {
+                row
+            } else {
+                best
+            }
+        })
+        .map(|row| row.pop)
+}
+
 /// Fill one job's turn from eligible unemployed adults; returns the hires made.
 /// Call only after quitter and movement sources are exhausted. The caller supplies
 /// the remaining budget and invokes targeted jobs in both passes and untargeted
@@ -48,6 +74,7 @@ pub fn unemployed_turn(
     }
     let mut next = place.clone();
     let mut free = Vec::with_capacity(named.len());
+    let mut adults = Vec::with_capacity(named.len());
     for (index, census) in named.iter().enumerate() {
         let home = next
             .trade
@@ -59,6 +86,10 @@ pub fn unemployed_turn(
                 .iter()
                 .try_fold(0_u64, |sum, row| sum.checked_add(row.count))
         };
+        adults.push(SexCounts {
+            men: home.cell_count(Sex::Man, Stage::Adult),
+            women: home.cell_count(Sex::Woman, Stage::Adult),
+        });
         free.push(SexCounts {
             men: home
                 .cell_count(Sex::Man, Stage::Adult)
@@ -135,17 +166,13 @@ pub fn unemployed_turn(
         };
         let sex = choice.sex;
         let share = choice.women_share;
-        let index = order
-            .iter()
-            .copied()
-            .find(|&index| {
-                if sex == Sex::Woman {
-                    free[index].women > 0
-                } else {
-                    free[index].men > 0
-                }
-            })
-            .ok_or_else(fail)?;
+        let index = most_idle(order.iter().map(|&pop| Idle {
+            pop,
+            kind: &next.pops[pop].kind,
+            free: free[pop].of(sex),
+            adults: adults[pop].of(sex),
+        }))
+        .ok_or_else(fail)?;
         if sex == Sex::Woman {
             free[index].women -= 1;
         } else {
@@ -177,6 +204,8 @@ pub struct UnemployedPool {
     pub pop: usize,
     /// Anonymous at-home free adults.
     pub people: SexCounts,
+    /// All anonymous adults at home, those at work among them.
+    pub adults: SexCounts,
 }
 
 /// List unemployed people who can accept this job, in pop-type and pop order.
@@ -228,6 +257,10 @@ pub fn unemployed_pools(
             people: SexCounts {
                 men: counts[0],
                 women: counts[1],
+            },
+            adults: SexCounts {
+                men: home.cell_count(Sex::Man, Stage::Adult),
+                women: home.cell_count(Sex::Woman, Stage::Adult),
             },
         });
     }

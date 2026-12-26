@@ -392,6 +392,33 @@ end)
 }
 
 #[test]
+fn a_winter_column_stands_under_the_year_of_its_january() {
+    // The first winter begins the range in January; of the last only December is in it.
+    ok(r"
+run(function()
+  local function years(columns, width)
+    local layout = chart.layout({step = 'season', stacked = true, rate = false, series = {'workers'}, columns = columns},
+      {width = width, height = 150, colour_of = function() return '#c' end, name_of = function(key) return key end})
+    local result = {}
+    for _, label in ipairs(layout.labels) do
+      if label.align == 'left' then result[#result + 1] = chart.column_at(layout, label.x) .. ':' .. label.text end
+    end
+    return table.concat(result, ' ')
+  end
+  local columns = {}
+  for index, span in ipairs({{769, 1, 769, 2}, {769, 3, 769, 5}, {769, 6, 769, 8}, {769, 9, 769, 11}, {769, 12, 770, 2},
+    {770, 3, 770, 5}, {770, 6, 770, 8}, {770, 9, 770, 11}, {770, 12, 770, 12}}) do
+    columns[index] = {from = {year = span[1], month = span[2]}, to = {year = span[3], month = span[4]}, months = 0, record = false}
+  end
+  assert(years(columns, 400) == '1:769 5:770 9:771', years(columns, 400))
+  -- One autumn of 769, then all of 770: there is no room for both labels, and 769 gives way.
+  local cut = table.move(columns, 4, 9, 1, {})
+  assert(years(cut, 125) == '2:770 6:771', years(cut, 125))
+end)
+");
+}
+
+#[test]
 fn a_columns_tooltip_names_its_period_values_counts_and_the_three_cases() {
     ok(r"
 run(function()

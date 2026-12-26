@@ -100,14 +100,28 @@ impl Households {
         degree_hours: u64,
     ) -> Result<(), DataError> {
         let mut draw = DayDraw::new(rules, place, monthly_make, ledger)?;
+        self.passes(&mut draw, day, degree_hours)?;
+        self.upkeep.day(&mut draw, day.year)
+    }
+
+    /// The day's four passes over the households in the place's order: eating, burning, clothing and comforts.
+    pub(super) fn passes(
+        &mut self,
+        draw: &mut DayDraw<'_>,
+        day: Date,
+        degree_hours: u64,
+    ) -> Result<(), DataError> {
+        let rules = draw.rules;
         let food = food::ranking(rules);
         for (index, history) in self.pops.iter_mut().enumerate() {
-            food::eat_and_salt(&mut draw, index, history, &food)?;
+            draw.begin_turn(index);
+            food::eat_and_salt(draw, index, history, &food)?;
         }
         let heat = heat_and_clothing::fuel_ranking(rules);
         for (index, history) in self.pops.iter_mut().enumerate() {
+            draw.begin_turn(index);
             heat_and_clothing::burn(
-                &mut draw,
+                draw,
                 index,
                 history,
                 degree_hours,
@@ -117,12 +131,14 @@ impl Households {
         }
         let clothing = heat_and_clothing::clothing_ranking(rules);
         for (index, history) in self.pops.iter_mut().enumerate() {
-            heat_and_clothing::wear(&mut draw, index, history, &clothing)?;
+            draw.begin_turn(index);
+            heat_and_clothing::wear(draw, index, history, &clothing)?;
         }
         for (index, history) in self.pops.iter_mut().enumerate() {
-            comfort::consume(&mut draw, index, history)?;
+            draw.begin_turn(index);
+            comfort::consume(draw, index, history)?;
         }
-        self.upkeep.day(&mut draw, day.year)
+        Ok(())
     }
 }
 

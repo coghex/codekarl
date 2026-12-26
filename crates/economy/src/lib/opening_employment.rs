@@ -2,7 +2,9 @@
 
 use super::{
     BuildingState, DataError, Employment, OpeningTurn, PlaceState, PopState, Rules, SexCounts,
-    building_job_pools, missing_data, population, resolve_owner_shares_for, trade,
+    building_job_pools, missing_data,
+    place_hiring::{Idle, most_idle},
+    population, resolve_owner_shares_for, trade,
 };
 
 fn opening_eligible(
@@ -71,6 +73,7 @@ pub(super) fn opening_space(
         .saturating_sub(opening_occupied(building, &turn.job.id, sex))
 }
 
+/// Gives one place to somebody of the household with the most of its people idle (CK-745).
 fn opening_assign(
     pops: &mut [PopState],
     buildings: &mut [BuildingState],
@@ -78,30 +81,25 @@ fn opening_assign(
     turn: &OpeningTurn,
     eligible: &[usize],
     sex: population::Sex,
-    mut count: u64,
 ) {
-    for &index in eligible {
-        let free = match sex {
-            population::Sex::Woman => &mut available[index].women,
-            population::Sex::Man => &mut available[index].men,
-        };
-        let take = (*free).min(count);
-        if take == 0 {
-            continue;
-        }
-        *free -= take;
-        count -= take;
-        let entry = &mut buildings[turn.building].employment[index];
-        assert!(
-            entry.add_sex_job(&turn.job.id, sex, take),
-            "opening employment overflow"
-        );
-        pops[index].employment[turn.building] = entry.clone();
-        buildings[turn.building].abandoned = false;
-        if count == 0 {
-            break;
-        }
+    let index = most_idle(eligible.iter().map(|&pop| Idle {
+        pop,
+        kind: &pops[pop].kind,
+        free: available[pop].of(sex),
+        adults: pops[pop].cells.cell_count(sex, population::Stage::Adult),
+    }))
+    .expect("the sex chosen has somebody free");
+    match sex {
+        population::Sex::Woman => available[index].women -= 1,
+        population::Sex::Man => available[index].men -= 1,
     }
+    let entry = &mut buildings[turn.building].employment[index];
+    assert!(
+        entry.add_sex_job(&turn.job.id, sex, 1),
+        "opening employment overflow"
+    );
+    pops[index].employment[turn.building] = entry.clone();
+    buildings[turn.building].abandoned = false;
 }
 
 /// Release opening staff that cannot be anonymous after named characters are placed.
@@ -370,15 +368,7 @@ pub(super) fn fill_starting_employment(
                 let Some(selected) = call_next(turn, pass, raw, space) else {
                     break;
                 };
-                opening_assign(
-                    pops,
-                    buildings,
-                    &mut available,
-                    turn,
-                    &eligible,
-                    selected,
-                    1,
-                );
+                opening_assign(pops, buildings, &mut available, turn, &eligible, selected);
             }
         }
     }

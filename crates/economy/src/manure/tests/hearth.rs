@@ -71,6 +71,7 @@ fn fire(
         &mut allowances,
         degree_hours,
         locks,
+        &mut crate::OwnerTurn::outside(),
     )
     .unwrap();
     stock_of(rules, &ledger.opened)

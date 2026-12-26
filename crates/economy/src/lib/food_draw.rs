@@ -1,8 +1,8 @@
 //! Food draw.
 
 use super::{
-    BuildingState, DailyConsumptionLedger, DataError, PlaceState, PopState, Rules,
-    add_counter_units, add_daily_good, contracts, food_energy, herd, largest_remainder,
+    BuildingState, DailyConsumptionLedger, DataError, OwnerTurn, PlaceState, PopState, Rules,
+    TurnPool, add_counter_units, add_daily_good, contracts, food_energy, herd, largest_remainder,
     missing_data, receive_pop, resolve_owner_shares, route_pop_surplus,
 };
 
@@ -320,6 +320,7 @@ pub(super) fn butcher_emergency(
         threshold,
         ledger,
         &contracts::PlaceEstateLocks::default(),
+        &mut OwnerTurn::outside(),
     )
 }
 
@@ -334,6 +335,7 @@ pub(super) fn butcher_emergency_with_locks(
     threshold: u128,
     ledger: &mut DailyConsumptionLedger,
     locks: &contracts::PlaceEstateLocks,
+    turn: &mut OwnerTurn<'_>,
 ) -> Result<(), DataError> {
     let drawable = |rules: &Rules, pop: &PopState| {
         if locks.is_empty() {
@@ -353,13 +355,14 @@ pub(super) fn butcher_emergency_with_locks(
     let waive_floor = food < 300;
     let mut owner_buildings = Vec::new();
     for index in 0..place.buildings.len() {
-        if resolve_owner_shares(place, index)?[pop_index] > 0 {
-            owner_buildings.push(index);
+        let shares = resolve_owner_shares(place, index)?;
+        if shares[pop_index] > 0 {
+            owner_buildings.push((index, shares));
         }
     }
     let mut species_order: Vec<usize> = (0..rules.herd_species.len()).collect();
     species_order.sort_by_key(|index| rules.herd_species[*index].emergency_order);
-    for building_index in owner_buildings {
+    for (building_index, shares) in owner_buildings {
         if place.buildings[building_index].herds.is_empty() {
             continue;
         }
@@ -423,7 +426,9 @@ pub(super) fn butcher_emergency_with_locks(
                         herd,
                     )
                     .ok_or_else(|| missing_data("food.estate".into(), "invalid herd lock"))?;
-                if herd <= floor || available == 0 {
+                let may_kill = herd.saturating_sub(floor).min(available);
+                let pool = TurnPool::Herd(species);
+                if turn.most(&shares, building_index, pool, may_kill) == 0 {
                     break;
                 }
                 let before = drawable(rules, &place.pops[pop_index])?;
@@ -435,6 +440,7 @@ pub(super) fn butcher_emergency_with_locks(
                     *total -= herd::fleece_share(*total, herd, 1)?;
                 }
                 place.buildings[building_index].herds[species] -= 1;
+                turn.took(building_index, pool, 1);
                 add_daily_good(
                     &mut ledger.herd_slaughter,
                     species,

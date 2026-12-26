@@ -288,6 +288,7 @@ pub(crate) fn draw_with_locks(
     owners: &[Vec<u64>],
     allowances: &mut [Vec<u64>],
     locks: &crate::contracts::PlaceEstateLocks,
+    turn: &mut crate::OwnerTurn<'_>,
 ) -> Result<(), DataError> {
     let fail = || {
         missing_data(
@@ -309,7 +310,8 @@ pub(crate) fn draw_with_locks(
         let (_, protected) =
             crate::building_supply_protection(rules, view.as_ref().unwrap_or(place), prices)?;
         for building in crate::needs_draw_order(&place.buildings) {
-            if owners.get(building).ok_or_else(fail)?[pop_index] == 0 {
+            let shares = owners.get(building).ok_or_else(fail)?;
+            if shares[pop_index] == 0 {
                 continue;
             }
             for &(good, supply) in &group.members {
@@ -328,8 +330,11 @@ pub(crate) fn draw_with_locks(
                     .building_available(building, crate::contracts::Resource::Good(key), physical)
                     .ok_or_else(fail)?
                     .saturating_sub(protected[building][good]);
+                let pool = crate::TurnPool::Free(good);
                 if storehouse {
                     available = available.min(allowances[pop_index][good]);
+                } else {
+                    available = turn.most(shares, building, pool, available);
                 }
                 let wanted = (group.store - held).div_ceil(supply).min(available.into());
                 let offered = u64::try_from(wanted).map_err(|_| fail())?;
@@ -338,6 +343,7 @@ pub(crate) fn draw_with_locks(
                 if moved == 0 {
                     continue;
                 }
+                turn.took(building, pool, moved);
                 let before = place.pops[pop_index].stock[good] - moved;
                 let source = &mut place.buildings[building];
                 let ages = if storehouse {
