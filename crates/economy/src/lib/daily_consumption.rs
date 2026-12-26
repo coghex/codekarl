@@ -415,6 +415,42 @@ pub(super) fn run_daily_consumption_impl(
 
 #[expect(
     clippy::too_many_arguments,
+    reason = "The staged consumption helper mirrors run_consumption_phase with caller-owned rollback places."
+)]
+pub(super) fn run_consumption_phase_staged(
+    rules: &Rules,
+    state: &mut EconomyState,
+    original_places: &[PlaceState],
+    date: Date,
+    prices: &[Vec<u64>],
+    degree_hours: &BTreeMap<String, u64>,
+    latitudes: &BTreeMap<String, i32>,
+    shelter: &BTreeMap<String, u64>,
+    segments: Option<&mut Vec<daily_ledger::Segment>>,
+    contract_stages: Option<Vec<contracts::PlaceAssetStage>>,
+    parallel: bool,
+    phase: ConsumptionPhase,
+) -> Result<(Vec<Vec<u16>>, DailyConsumptionLedger), DataError> {
+    rules.validate("economy rules")?;
+    consume_in_transaction(
+        rules,
+        state,
+        date,
+        prices,
+        degree_hours,
+        latitudes,
+        shelter,
+        segments,
+        contract_stages,
+        parallel,
+        phase,
+        Some(original_places),
+    )
+    .map_err(ConsumptionError::data)
+}
+
+#[expect(
+    clippy::too_many_arguments,
     reason = "Standalone meals own their transaction."
 )]
 pub(super) fn run_consumption_phase(

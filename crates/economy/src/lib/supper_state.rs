@@ -417,6 +417,22 @@ pub fn validate_supper_state_at(
     Ok(())
 }
 
+/// Run the home and away supper on an already-staged private economy clone.
+/// `original_places` must hold the pre-supper places so parallel retry restores identically to [`run_supper`].
+///
+/// # Errors
+/// Rejects a missing, repeated or stale meal boundary and invalid recipient or stock state;
+/// on error the caller must discard `state`.
+pub fn run_supper_staged(
+    rules: &Rules,
+    state: &mut EconomyState,
+    original_places: &[super::PlaceState],
+    date: Date,
+    latitudes: &BTreeMap<String, i32>,
+) -> Result<(DailyConsumptionLedger, Vec<daily_ledger::Segment>), DataError> {
+    run_supper_inner(rules, state, Some(original_places), date, latitudes)
+}
+
 /// Run the home and away supper as one atomic economy transaction.
 /// Returns the household meal ledger and independently reconciled place segments.
 /// # Errors
@@ -427,6 +443,29 @@ pub fn run_supper(
     date: Date,
     latitudes: &BTreeMap<String, i32>,
 ) -> Result<(DailyConsumptionLedger, Vec<daily_ledger::Segment>), DataError> {
+    run_supper_inner(rules, state, None, date, latitudes)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "The supper boundary validates saved noon prices, stages, and intervals before running consumption."
+)]
+fn run_supper_inner(
+    rules: &Rules,
+    state: &mut EconomyState,
+    original_places: Option<&[super::PlaceState]>,
+    date: Date,
+    latitudes: &BTreeMap<String, i32>,
+) -> Result<(DailyConsumptionLedger, Vec<daily_ledger::Segment>), DataError> {
+    let invalid = || {
+        missing_data(
+            "supper.boundary".into(),
+            "missing, repeated or stale supper",
+        )
+    };
+    if original_places.is_some_and(|places| places.len() != state.places.len()) {
+        return Err(invalid());
+    }
     // The canonical state omits the reconstructed live market price cache.
     // The saved noon price row remains the meal's spending basis.
     if state
@@ -440,12 +479,6 @@ pub fn run_supper(
         *state = next;
         return Ok(result);
     }
-    let invalid = || {
-        missing_data(
-            "supper.boundary".into(),
-            "missing, repeated or stale supper",
-        )
-    };
     let hour = ck_sim::GameTime::from_date(date)
         .map_err(|_| invalid())?
         .hours();
@@ -503,19 +536,36 @@ pub fn run_supper(
         pantry_intervals.insert(place.id.clone(), pantry_interval(rules, place, saved)?);
     }
     let mut segments = Vec::new();
-    let (_, mut ledger) = run_consumption_phase(
-        rules,
-        state,
-        date,
-        &prices,
-        &BTreeMap::new(),
-        latitudes,
-        &BTreeMap::new(),
-        Some(&mut segments),
-        any_stage.then_some(stages),
-        true,
-        ConsumptionPhase::Supper,
-    )?;
+    let (_, mut ledger) = if let Some(original_places) = original_places {
+        super::daily_consumption::run_consumption_phase_staged(
+            rules,
+            state,
+            original_places,
+            date,
+            &prices,
+            &BTreeMap::new(),
+            latitudes,
+            &BTreeMap::new(),
+            Some(&mut segments),
+            any_stage.then_some(stages),
+            true,
+            ConsumptionPhase::Supper,
+        )?
+    } else {
+        run_consumption_phase(
+            rules,
+            state,
+            date,
+            &prices,
+            &BTreeMap::new(),
+            latitudes,
+            &BTreeMap::new(),
+            Some(&mut segments),
+            any_stage.then_some(stages),
+            true,
+            ConsumptionPhase::Supper,
+        )?
+    };
     ledger.pantry_intervals = pantry_intervals;
     // Both boundaries are ordered by place; join the independently
     // checked noon-to-supper movement with the meal's stock segment.

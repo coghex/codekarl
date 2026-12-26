@@ -540,13 +540,120 @@ pub(super) fn resolve_owner_shares_for(
     Ok(shares)
 }
 
-/// Read-only equivalent of `resolve_owner_shares`: returns `(shares, abandoned)`
-/// without cloning or mutating `PlaceState` or `BuildingState` (CK-532).
+/// Read-only ownership shares under `OwnershipRead::Existing` (used by market/building callers
+/// that deliberately preserve CK-532's pre-ruin semantics without mutating `PlaceState`).
 pub(crate) fn owner_shares_readonly(
     place: &PlaceState,
     building_index: usize,
 ) -> Result<(Vec<u64>, bool), DataError> {
     checked_readonly_shares(place, building_index, OwnershipRead::Existing)
+}
+
+/// Read-only equivalent of `resolve_owner_shares`: preserves ruin-owner precedence (including
+/// recursive storehouse reads) and returns `(shares, abandoned)` without cloning or mutating
+/// `PlaceState` or `BuildingState`. Allocates memoization only when recursive storehouse
+/// resolution is actually entered.
+///
+/// # Errors
+/// Rejects out-of-range building indices, invalid ownership share totals, or inconsistent place state.
+pub fn resolved_owner_shares_readonly(
+    place: &PlaceState,
+    building_index: usize,
+) -> Result<(Vec<u64>, bool), DataError> {
+    checked_readonly_shares(place, building_index, OwnershipRead::Contract)
+}
+
+/// Per-place memo for read-only ownership resolution across buildings and storehouse chains.
+/// Tracks the cumulative `served` bitmap over `0..served_prefix` so in-order traversals resolve
+/// every building at most once (`O(N)`) with zero repeated predecessor scans or cached clones.
+pub(crate) struct ReadonlyMemo {
+    entries: Vec<Option<(Vec<u64>, bool)>>,
+    served: Vec<bool>,
+    served_prefix: usize,
+    #[cfg(test)]
+    pub(crate) resolutions: usize,
+}
+
+impl ReadonlyMemo {
+    pub(crate) fn new(building_count: usize, pop_count: usize) -> Self {
+        Self {
+            entries: vec![None; building_count],
+            served: vec![false; pop_count],
+            served_prefix: 0,
+            #[cfg(test)]
+            resolutions: 0,
+        }
+    }
+
+    pub(crate) fn into_entries(self) -> Vec<(Vec<u64>, bool)> {
+        self.entries
+            .into_iter()
+            .map(|entry| entry.expect("all buildings resolved"))
+            .collect()
+    }
+
+    pub(crate) fn into_shares(self) -> Vec<Vec<u64>> {
+        self.entries
+            .into_iter()
+            .map(|entry| entry.expect("all buildings resolved").0)
+            .collect()
+    }
+}
+
+/// Resolves every building's read-only shares under `OwnershipRead::Existing` in place order,
+/// sharing one `ReadonlyMemo` so storehouse chains stay `O(N)` with zero extra vector clones.
+pub(crate) fn owner_shares_readonly_all(
+    place: &PlaceState,
+) -> Result<Vec<(Vec<u64>, bool)>, DataError> {
+    let mut memo = ReadonlyMemo::new(place.buildings.len(), place.pops.len());
+    owner_shares_readonly_all_into(place, OwnershipRead::Existing, &mut memo)?;
+    Ok(memo.into_entries())
+}
+
+pub(crate) fn owner_shares_readonly_all_into(
+    place: &PlaceState,
+    mode: OwnershipRead,
+    memo: &mut ReadonlyMemo,
+) -> Result<(), DataError> {
+    if memo.entries.len() != place.buildings.len() || memo.served.len() != place.pops.len() {
+        return Err(missing_data(
+            "ownership".to_owned(),
+            "building index out of range",
+        ));
+    }
+    for index in 0..place.buildings.len() {
+        ensure_readonly_cached(&place.pops, &place.buildings, index, mode, memo)?;
+    }
+    Ok(())
+}
+
+/// Memoized read-only equivalent of `resolve_owner_shares` sharing resolved entries and
+/// cumulative storehouse coverage across one immutable `PlaceState`.
+pub(crate) fn resolved_owner_shares_cached<'a>(
+    place: &PlaceState,
+    building_index: usize,
+    memo: &'a mut ReadonlyMemo,
+) -> Result<&'a [u64], DataError> {
+    if building_index >= place.buildings.len()
+        || memo.entries.len() != place.buildings.len()
+        || memo.served.len() != place.pops.len()
+    {
+        return Err(missing_data(
+            "ownership".to_owned(),
+            "building index out of range",
+        ));
+    }
+    ensure_readonly_cached(
+        &place.pops,
+        &place.buildings,
+        building_index,
+        OwnershipRead::Contract,
+        memo,
+    )?;
+    Ok(&memo.entries[building_index]
+        .as_ref()
+        .expect("populated above")
+        .0)
 }
 
 /// Which households own a building, by [`owner_shares_readonly`]: those with a share above 0. A step that takes workers out of a
@@ -571,7 +678,7 @@ pub(crate) fn contract_owner_shares(
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum OwnershipRead {
+pub(crate) enum OwnershipRead {
     Existing,
     Contract,
 }
@@ -618,15 +725,93 @@ fn retained_paused_owners_readonly(
     Ok(None)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "Keep every ownership form in its ordered resolution precedence."
-)]
 fn owner_shares_readonly_for(
     pops: &[PopState],
     buildings: &[BuildingState],
     building_index: usize,
     mode: OwnershipRead,
+) -> Result<(Vec<u64>, bool), DataError> {
+    owner_shares_readonly_with_memo(pops, buildings, building_index, mode, None)
+}
+
+fn ensure_readonly_cached(
+    pops: &[PopState],
+    buildings: &[BuildingState],
+    building_index: usize,
+    mode: OwnershipRead,
+    memo: &mut ReadonlyMemo,
+) -> Result<(), DataError> {
+    if memo.entries[building_index].is_some() {
+        return Ok(());
+    }
+    #[cfg(test)]
+    {
+        memo.resolutions += 1;
+    }
+    let result =
+        owner_shares_readonly_with_memo(pops, buildings, building_index, mode, Some(memo))?;
+    for (index, _) in result.0.iter().enumerate().filter(|(_, share)| **share > 0) {
+        let _ = u32::try_from(index)
+            .map_err(|_| missing_data("ownership".into(), "pop index overflow"))?;
+    }
+    memo.entries[building_index] = Some(result);
+    Ok(())
+}
+
+fn storehouse_served_weights(
+    pops: &[PopState],
+    buildings: &[BuildingState],
+    building_index: usize,
+    mode: OwnershipRead,
+    people: &[u64],
+    memo: Option<&mut ReadonlyMemo>,
+) -> Result<Vec<u64>, DataError> {
+    let mut local_memo;
+    let memo = if let Some(shared) = memo {
+        shared
+    } else {
+        local_memo = ReadonlyMemo::new(buildings.len(), people.len());
+        &mut local_memo
+    };
+    let out_of_order;
+    let served: &[bool] = if memo.served_prefix <= building_index {
+        while memo.served_prefix < building_index {
+            let prior = memo.served_prefix;
+            ensure_readonly_cached(pops, buildings, prior, mode, memo)?;
+            let prior_shares = &memo.entries[prior].as_ref().expect("populated above").0;
+            for (owned, &share) in memo.served.iter_mut().zip(prior_shares) {
+                *owned |= share > 0;
+            }
+            memo.served_prefix = prior + 1;
+        }
+        &memo.served
+    } else {
+        let mut subset = vec![false; people.len()];
+        for prior in 0..building_index {
+            let prior_shares = &memo.entries[prior]
+                .as_ref()
+                .expect("covered by served_prefix")
+                .0;
+            for (owned, &share) in subset.iter_mut().zip(prior_shares) {
+                *owned |= share > 0;
+            }
+        }
+        out_of_order = subset;
+        &out_of_order
+    };
+    Ok(people
+        .iter()
+        .zip(served)
+        .map(|(count, &owns)| if owns { *count } else { 0 })
+        .collect())
+}
+
+fn owner_shares_readonly_with_memo(
+    pops: &[PopState],
+    buildings: &[BuildingState],
+    building_index: usize,
+    mode: OwnershipRead,
+    memo: Option<&mut ReadonlyMemo>,
 ) -> Result<(Vec<u64>, bool), DataError> {
     let Some(building) = buildings.get(building_index) else {
         return Err(missing_data(
@@ -677,18 +862,7 @@ fn owner_shares_readonly_for(
     } else if let Some(owner_type) = &building.owner_type {
         owner_type_weights(owner_type, pops, &people)?
     } else if building.kind == "storehouse" {
-        let mut served = vec![false; people.len()];
-        for prior in 0..building_index {
-            let (prior_shares, _) = owner_shares_readonly_for(pops, buildings, prior, mode)?;
-            for (owned, share) in served.iter_mut().zip(prior_shares) {
-                *owned |= share > 0;
-            }
-        }
-        people
-            .iter()
-            .zip(served)
-            .map(|(count, owns)| if owns { *count } else { 0 })
-            .collect()
+        storehouse_served_weights(pops, buildings, building_index, mode, &people, memo)?
     } else {
         let employment = &building.employment;
         if employment.len() != people.len() {

@@ -1,9 +1,10 @@
 //! Food targets.
 
+#[cfg(test)]
+use super::resolved_owner_shares_readonly;
 use super::{
     BTreeMap, DataError, PlaceState, PopState, Rules, building_supply_protection, culture_goods,
-    diet_classes, food_energy, largest_remainder, missing_data, pop_market_holding,
-    resolve_owner_shares_for, spoilage,
+    diet_classes, food_energy, largest_remainder, missing_data, pop_market_holding, spoilage,
 };
 
 /// A place's yearly units of a food: the sum of its pops' amounts, which the start's orders
@@ -342,10 +343,45 @@ pub(super) fn pop_target_units(
     Ok(target.max(comfort_target))
 }
 
+pub(crate) struct PlaceFoodShares {
+    protected: Vec<Vec<u64>>,
+    owners: super::ownership_shares::ReadonlyMemo,
+}
+
+impl PlaceFoodShares {
+    pub(crate) fn get_or_init<'a>(
+        slot: &'a mut Option<Self>,
+        rules: &Rules,
+        place: &PlaceState,
+    ) -> Result<&'a mut Self, DataError> {
+        if slot.is_none() {
+            let (_, protected) = building_supply_protection(rules, place, &place.prices_milli)?;
+            let owners =
+                super::ownership_shares::ReadonlyMemo::new(place.buildings.len(), place.pops.len());
+            *slot = Some(Self { protected, owners });
+        }
+        Ok(slot.as_mut().expect("initialized above"))
+    }
+
+    fn owners_for(&mut self, place: &PlaceState, index: usize) -> Result<&[u64], DataError> {
+        super::ownership_shares::resolved_owner_shares_cached(place, index, &mut self.owners)
+    }
+}
+
 pub(super) fn food_target_components(
     rules: &Rules,
     place: &PlaceState,
     pop_index: usize,
+) -> Result<(u128, Vec<u128>, u64), DataError> {
+    let mut shares_slot = None;
+    food_target_components_with_shares(rules, place, pop_index, &mut shares_slot)
+}
+
+pub(super) fn food_target_components_with_shares(
+    rules: &Rules,
+    place: &PlaceState,
+    pop_index: usize,
+    shares_slot: &mut Option<PlaceFoodShares>,
 ) -> Result<(u128, Vec<u128>, u64), DataError> {
     let pop = place
         .pops
@@ -375,17 +411,18 @@ pub(super) fn food_target_components(
         .ok_or_else(overflow)?;
     let target = food_energy::household_target(&rules.food_energy, burn, all_home, expected)
         .ok_or_else(|| missing_data("market.food".into(), "invalid target"))?;
+    let daily = if burn == 0 { all_home } else { burn };
     // Each good's other held energy in whole kcal: its pantry, and the pop's share (in thousandths) of the communal
-    // stocks, rounded once.
+    // stocks, rounded once. Initialize building protection and per-building owner shares lazily at this exact point
+    // so validation and error precedence match the uncached path.
     let mut shared = vec![0_u128; rules.goods.len()];
-    let mut buildings = place.buildings.clone();
-    let (_, protected) = building_supply_protection(rules, place, &place.prices_milli)?;
-    for index in 0..buildings.len() {
-        let owners = resolve_owner_shares_for(&place.pops, &mut buildings, index)?;
-        let communal = buildings[index]
+    let shares_ctx = PlaceFoodShares::get_or_init(shares_slot, rules, place)?;
+    for (index, building) in place.buildings.iter().enumerate() {
+        let owner_share = shares_ctx.owners_for(place, index)?[pop_index];
+        let communal = building
             .storehouse_accounts
             .as_ref()
-            .map_or(&buildings[index].stock, |accounts| &accounts.communal);
+            .map_or(&building.stock, |accounts| &accounts.communal);
         if communal.len() != rules.goods.len() {
             return Err(missing_data(
                 "market.food".into(),
@@ -393,10 +430,10 @@ pub(super) fn food_target_components(
             ));
         }
         for (good_index, (good, &stock)) in rules.goods.iter().zip(communal).enumerate() {
-            let stock = stock.saturating_sub(protected[index][good_index]);
+            let stock = stock.saturating_sub(shares_ctx.protected[index][good_index]);
             shared[good_index] = u128::from(stock)
                 .checked_mul(u128::from(good.kcal))
-                .and_then(|kcal| kcal.checked_mul(u128::from(owners[pop_index])))
+                .and_then(|kcal| kcal.checked_mul(u128::from(owner_share)))
                 .and_then(|kcal| shared[good_index].checked_add(kcal))
                 .ok_or_else(overflow)?;
         }
@@ -412,13 +449,14 @@ pub(super) fn food_target_components(
         })
         .collect::<Option<Vec<_>>>()
         .ok_or_else(overflow)?;
-    Ok((target, other, if burn == 0 { all_home } else { burn }))
+    Ok((target, other, daily))
 }
 
-pub(super) fn live_food_targets(
+pub(crate) fn live_food_targets_with_shares(
     rules: &Rules,
     place: &PlaceState,
     pop_index: usize,
+    shares_slot: &mut Option<PlaceFoodShares>,
 ) -> Result<Vec<u128>, DataError> {
     let pop = place
         .pops
@@ -444,17 +482,28 @@ pub(super) fn live_food_targets(
             };
             rules.goods.len()
         ];
-        return live_class_food_targets(
+        return live_class_food_targets_with_shares(
             rules,
             place,
             pop_index,
             &culture,
             &vec![false; rules.goods.len()],
+            shares_slot,
         );
     }
     let shares = normalized_diet_shares(rules, profile)?;
-    let (target, other, daily) = food_target_components(rules, place, pop_index)?;
+    let (target, other, daily) =
+        food_target_components_with_shares(rules, place, pop_index, shares_slot)?;
     direct_food_targets(rules, &shares, target, &other, daily)
+}
+
+pub(super) fn live_food_targets(
+    rules: &Rules,
+    place: &PlaceState,
+    pop_index: usize,
+) -> Result<Vec<u128>, DataError> {
+    let mut shares_slot = None;
+    live_food_targets_with_shares(rules, place, pop_index, &mut shares_slot)
 }
 
 /// The whole units of each good a pop wants of a diet of direct goods (CK-538 rules 3, 18 and 19): the kcal target
@@ -521,6 +570,25 @@ pub fn live_food_targets_cultured(
     culture: &[culture_goods::CultureGood],
     present: &[bool],
 ) -> Result<Vec<u128>, DataError> {
+    let mut shares_slot = None;
+    live_food_targets_cultured_with_shares(
+        rules,
+        place,
+        pop_index,
+        culture,
+        present,
+        &mut shares_slot,
+    )
+}
+
+pub(crate) fn live_food_targets_cultured_with_shares(
+    rules: &Rules,
+    place: &PlaceState,
+    pop_index: usize,
+    culture: &[culture_goods::CultureGood],
+    present: &[bool],
+    shares_slot: &mut Option<PlaceFoodShares>,
+) -> Result<Vec<u128>, DataError> {
     let fail = || {
         missing_data(
             "market.food".into(),
@@ -533,7 +601,14 @@ pub fn live_food_targets_cultured(
         .keys()
         .any(|id| !rules.goods.iter().any(|good| &good.id == id))
     {
-        return live_class_food_targets(rules, place, pop_index, culture, present);
+        return live_class_food_targets_with_shares(
+            rules,
+            place,
+            pop_index,
+            culture,
+            present,
+            shares_slot,
+        );
     }
     let rows = culture_goods::profile_rows(rules, profile, culture, present).ok_or_else(fail)?;
     let has_trial = rows.iter().any(|row| {
@@ -544,13 +619,21 @@ pub fn live_food_targets_cultured(
             |good| matches!(spoilage::keep_days(good.spoil_ppm), Some(Some(days)) if days < 366),
         )
     }) {
-        return live_class_food_targets(rules, place, pop_index, culture, present);
+        return live_class_food_targets_with_shares(
+            rules,
+            place,
+            pop_index,
+            culture,
+            present,
+            shares_slot,
+        );
     }
     let shares = culture_goods::known_shares(&rows).ok_or_else(fail)?;
     let wealth = 500_u16
         .checked_add(pop.consumption.luxuries_pm / 2)
         .ok_or_else(fail)?;
-    let (total, other, _daily_burn) = food_target_components(rules, place, pop_index)?;
+    let (total, other, _daily_burn) =
+        food_target_components_with_shares(rules, place, pop_index, shares_slot)?;
     let nominal = culture_goods::targets(total, &rows, rules.goods_foundation.trial_pm, wealth)
         .ok_or_else(fail)?;
     let mut direct = vec![0_u128; rules.goods.len()];
@@ -600,12 +683,13 @@ pub fn live_food_targets_cultured(
     clippy::too_many_lines,
     reason = "This operation validates or settles its related holdings together. "
 )]
-fn live_class_food_targets(
+fn live_class_food_targets_with_shares(
     rules: &Rules,
     place: &PlaceState,
     pop_index: usize,
     culture: &[culture_goods::CultureGood],
     present: &[bool],
+    shares_slot: &mut Option<PlaceFoodShares>,
 ) -> Result<Vec<u128>, DataError> {
     let fail = || {
         missing_data(
@@ -630,7 +714,8 @@ fn live_class_food_targets(
     let wealth = 500_u16
         .checked_add(pop.consumption.luxuries_pm / 2)
         .ok_or_else(fail)?;
-    let (total, other, daily_burn) = food_target_components(rules, place, pop_index)?;
+    let (total, other, daily_burn) =
+        food_target_components_with_shares(rules, place, pop_index, shares_slot)?;
     let prepared = diet_classes::prepare_diet(
         rules,
         profile,
@@ -730,4 +815,159 @@ pub(super) fn normalized_diet_shares(
         .collect::<Vec<_>>();
     largest_remainder(1000, &weights)
         .map_err(|problem| missing_data("diet profile".to_owned(), problem))
+}
+
+#[cfg(test)]
+mod parity_tests {
+    use super::*;
+
+    #[test]
+    fn lazy_food_shares_match_direct_paths_and_preserve_ruin_ownership_and_errors() {
+        let rules = crate::fixtures::shipped();
+        let oats = crate::fixtures::good(&rules, "oats");
+        let mut place = crate::fixtures::place(&rules, 3);
+        let farm = crate::swap_tests::add_building(&rules, &mut place, "farm", 0);
+        crate::swap_tests::own(&mut place, farm, 0, 1);
+        place.buildings[farm].stock[oats] = 25;
+        place.pops[0].stock[oats] = 10;
+        // Add a stocked collapsed ruin with two equal ruin owners and a chained storehouse.
+        let ruin = crate::swap_tests::add_building(&rules, &mut place, "farm", 0);
+        place.buildings[ruin].condition.ruins_only = true;
+        place.buildings[ruin].condition.ruin_owners = BTreeMap::from([(0, 500), (1, 500)]);
+        place.buildings[ruin].stock[oats] = 40;
+        let store = crate::swap_tests::add_building(&rules, &mut place, "storehouse", 0);
+        place.buildings[store].stock[oats] = 20;
+        crate::tests::prepare_test_people(&mut place);
+
+        // `resolved_owner_shares_readonly` must match `resolve_owner_shares` on every building,
+        // including stocked ruins and chained storehouses.
+        let mut resolved_copy = place.clone();
+        for index in 0..place.buildings.len() {
+            let expected = crate::resolve_owner_shares(&mut resolved_copy, index).unwrap();
+            let (actual, abandoned) = resolved_owner_shares_readonly(&place, index).unwrap();
+            assert_eq!(actual, expected);
+            assert_eq!(abandoned, resolved_copy.buildings[index].abandoned);
+        }
+        assert_eq!(
+            resolved_owner_shares_readonly(&place, ruin).unwrap().0,
+            vec![500, 500, 0]
+        );
+
+        let mut shares_slot = None;
+        let culture = vec![
+            culture_goods::CultureGood {
+                known: true,
+                factor_pm: 1000,
+                used_year: 0,
+                wanted_year: 0,
+                arrival: None,
+                comparison: None,
+                skipped_year: None,
+            };
+            rules.goods.len()
+        ];
+        let present = vec![true; rules.goods.len()];
+        for pop_index in 0..place.pops.len() {
+            assert_eq!(
+                live_food_targets_with_shares(&rules, &place, pop_index, &mut shares_slot).unwrap(),
+                live_food_targets(&rules, &place, pop_index).unwrap()
+            );
+            assert_eq!(
+                live_food_targets_cultured_with_shares(
+                    &rules,
+                    &place,
+                    pop_index,
+                    &culture,
+                    &present,
+                    &mut shares_slot,
+                )
+                .unwrap(),
+                live_food_targets_cultured(&rules, &place, pop_index, &culture, &present).unwrap()
+            );
+        }
+
+        // Error precedence: missing employment entry must fail with `market.food` ("invalid cohort")
+        // before ownership resolution (`ownership`).
+        let mut bad_emp = place.clone();
+        bad_emp.buildings[farm].employment.pop();
+        let err = live_food_targets(&rules, &bad_emp, 2).unwrap_err();
+        assert_eq!(err.entry, "market.food");
+        assert_eq!(err.problem, "invalid cohort");
+        let err_cultured =
+            live_food_targets_cultured(&rules, &bad_emp, 2, &culture, &present).unwrap_err();
+        assert_eq!(err_cultured, err);
+
+        // Malformed building stock must still fail in `trial_target_goods`.
+        let mut bad_stock = place.clone();
+        bad_stock.buildings[ruin].level_records.clear();
+        bad_stock.buildings[ruin].stock.pop();
+        let err_stock =
+            crate::culture_targets::trial_target_goods(&rules, &bad_stock, 0, &culture, &present)
+                .unwrap_err();
+        assert_eq!(err_stock.entry, "market.food");
+        assert_eq!(err_stock.problem, "building stock dimension mismatch");
+    }
+
+    #[test]
+    fn chained_unowned_storehouses_memoize_without_exponential_blowup() {
+        let rules = crate::fixtures::shipped();
+        let mut place = crate::fixtures::place(&rules, 3);
+        // 25 initially unowned, unstaffed storehouses resolve in strictly O(N) calls (one per
+        // building) via cumulative `served_prefix`, with zero predecessor revisits or clones.
+        for _ in 0..25 {
+            crate::swap_tests::add_building(&rules, &mut place, "storehouse", 0);
+        }
+        crate::tests::prepare_test_people(&mut place);
+        let mut resolved_copy = place.clone();
+        let mut memo =
+            crate::ownership_shares::ReadonlyMemo::new(place.buildings.len(), place.pops.len());
+        for index in 0..place.buildings.len() {
+            let expected = crate::resolve_owner_shares(&mut resolved_copy, index).unwrap();
+            let actual =
+                crate::ownership_shares::resolved_owner_shares_cached(&place, index, &mut memo)
+                    .unwrap();
+            assert_eq!(actual, expected.as_slice());
+            let (standalone, abandoned) = resolved_owner_shares_readonly(&place, index).unwrap();
+            assert_eq!(standalone, expected);
+            assert_eq!(abandoned, resolved_copy.buildings[index].abandoned);
+        }
+        assert_eq!(
+            memo.resolutions,
+            place.buildings.len(),
+            "shared traversal must resolve each building at most once"
+        );
+        let ctx = food_energy::PlaceFoodContext::new(&rules, &place).unwrap();
+        let mut shares_slot = None;
+        for pop_index in 0..place.pops.len() {
+            assert_eq!(
+                live_food_targets_with_shares(&rules, &place, pop_index, &mut shares_slot).unwrap(),
+                live_food_targets(&rules, &place, pop_index).unwrap()
+            );
+            assert!(ctx.held_kcal(&rules, &place, pop_index).is_some());
+        }
+        assert_eq!(
+            shares_slot.as_ref().unwrap().owners.resolutions,
+            place.buildings.len(),
+            "PlaceFoodShares must resolve each building at most once across all pops"
+        );
+        // Market traversal (`OwnershipRead::Existing`) must also stay O(N) on storehouse chains.
+        let mut market_memo =
+            crate::ownership_shares::ReadonlyMemo::new(place.buildings.len(), place.pops.len());
+        crate::ownership_shares::owner_shares_readonly_all_into(
+            &place,
+            crate::ownership_shares::OwnershipRead::Existing,
+            &mut market_memo,
+        )
+        .unwrap();
+        assert_eq!(
+            market_memo.resolutions,
+            place.buildings.len(),
+            "market Existing traversal must resolve each building at most once"
+        );
+        let market_entries = market_memo.into_entries();
+        assert_eq!(
+            market_entries,
+            crate::ownership_shares::owner_shares_readonly_all(&place).unwrap()
+        );
+    }
 }

@@ -103,18 +103,6 @@ fn named_birth_roll(
     Ok(BigInt::from(stream.draw()) * chance.denom() < chance.numer() * (BigInt::from(1_u8) << 64))
 }
 
-fn certain_birthday(person: &Character, when: GameTime, certain_at: u32) -> Result<bool, Error> {
-    let birth = person.birth.date().map_err(|_| Error::Event)?;
-    let now = when.date().map_err(|_| Error::Event)?;
-    Ok((u32::from(now.year), now.month, now.day, now.hour)
-        >= (
-            u32::from(birth.year) + certain_at,
-            birth.month,
-            birth.day,
-            birth.hour,
-        ))
-}
-
 /// The index of a stat in a genetic attribute array.
 fn stat(name: &str) -> usize {
     ATTRIBUTES.iter().position(|a| *a == name).unwrap_or(0)
@@ -317,22 +305,37 @@ impl CharacterStore {
         when: GameTime,
         odds: &HourlyDeathOdds,
     ) -> Result<(), EventError> {
-        let ids: Vec<u64> = self.live.keys().copied().collect();
-        for id in &ids {
-            let person = self.live.get(id).ok_or(Error::MissingCharacter)?;
-            certain_birthday(person, when, world.lifecycle.death.live_certain_at)?;
-            let chances = odds.get(id).ok_or(Error::Lifecycle)?;
+        if self.live.is_empty() {
+            return Ok(());
+        }
+        let now = when.date().map_err(|_| Error::Event)?;
+        let certain_at = world.lifecycle.death.live_certain_at;
+        let mut active: Vec<(u64, bool)> = Vec::new();
+        for (&id, person) in &self.live {
+            let birth = person.birth.date().map_err(|_| Error::Event)?;
+            let certain = (u32::from(now.year), now.month, now.day, now.hour)
+                >= (
+                    u32::from(birth.year) + certain_at,
+                    birth.month,
+                    birth.day,
+                    birth.hour,
+                );
+            let chances = odds.get(&id).ok_or(Error::Lifecycle)?;
             if chances.iter().any(|(_, chance)| chance < &ExactRatio::ZERO) {
                 return Err(Error::Lifecycle.into());
             }
+            if certain || !chances.is_empty() {
+                active.push((id, certain));
+            }
         }
         let mut first: FirstError = None;
-        for id in ids {
+        for (id, certain) in active {
             let Some(person) = self.live.get(&id) else {
                 continue;
             };
-            let age = Self::age_on(person, when)?;
-            let cause = if certain_birthday(person, when, world.lifecycle.death.live_certain_at)? {
+            let birth = person.birth.date().map_err(|_| Error::Event)?;
+            let age = age_years(birth, now);
+            let cause = if certain {
                 Some(CAUSE_OLD_AGE)
             } else {
                 let mut stream = character_stream(world.seed, id, "hourly.death", when);

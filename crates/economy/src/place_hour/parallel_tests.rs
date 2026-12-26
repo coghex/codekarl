@@ -59,10 +59,23 @@ fn serial_apply(
             Staged::Events(next) => *place = *next,
             Staged::Quiet(pops) => {
                 prepare_place_counters(place, date);
+                let cold_index = rules
+                    .causes
+                    .cause
+                    .iter()
+                    .position(|c| c.id == "cold")
+                    .ok_or_else(place_death_plan::fail)?;
                 for (pop, change) in place.pops.iter_mut().zip(pops) {
                     pop.delivery_plan = change.delivery;
                     pop.cold_state = change.cold;
-                    pop.death_plans = change.deaths;
+                    for (cell, update) in pop.death_plans.cells.iter_mut().zip(change.death_updates)
+                    {
+                        let (carry, cold_credit, next_hour) =
+                            update.ok_or_else(place_death_plan::fail)?;
+                        cell.as_mut()
+                            .ok_or_else(place_death_plan::fail)?
+                            .apply_preview(cold_index, carry, cold_credit, next_hour);
+                    }
                 }
             }
         }
@@ -577,4 +590,200 @@ fn a_named_last_death_puts_the_traders_jobs_in_its_estate_until_it_is_undone() {
     assert_jobs_joined_the_estate(&rules, &before, &state);
     state.restore_character_head(&undo);
     assert_eq!(state, before);
+}
+
+/// Independent non-quiet oracle calling the full per-place phases directly (never `quiet_populations`).
+fn full_non_quiet_apply(
+    rules: &Rules,
+    economy: &mut EconomyState,
+    inputs: &Inputs<'_>,
+) -> Result<(), DataError> {
+    let date = inputs.when.date().map_err(|_| fail())?;
+    let mut next_places = Vec::with_capacity(economy.places.len());
+    let mut contracts = economy.contracts.clone();
+    let mut supper = None;
+    for place in &economy.places {
+        let named = inputs.named.get(&place.id).ok_or_else(fail)?;
+        let temperature = *inputs.temperature.get(&place.id).ok_or_else(fail)?;
+        let mut next = place.clone();
+        prepare_place_counters(&mut next, date);
+        crate::place_accidents::hour_in_place(
+            rules,
+            &mut next,
+            named,
+            inputs.seed,
+            inputs.when,
+            Some(&mut contracts),
+        )?;
+        crate::place_deliveries::hour_in_place(rules, &mut next, named, Some(&mut contracts))?;
+        place_death_plan::hour_at_temperature_in_place(
+            rules,
+            &mut next,
+            named,
+            temperature,
+            Some(&mut contracts),
+        )?;
+        if let Some(joined) = estate_job_goods(rules, place, &next)? {
+            supper
+                .get_or_insert_with(|| economy.supper.clone())
+                .interval_flow(&place.id, "given-up job goods returned", &joined, true)?;
+        }
+        next_places.push(next);
+    }
+    economy.places = next_places;
+    economy.contracts = contracts;
+    if let Some(supper) = supper {
+        economy.supper = supper;
+    }
+    Ok(())
+}
+
+#[test]
+fn quiet_path_matches_full_non_quiet_oracle_for_cold_and_ineligible_due() {
+    let rules = rules();
+
+    // 1. Nonzero cold on a quiet hour: verify quiet path runs, records cold in death_plans,
+    // and matches `full_non_quiet_apply` in state and canonical bytes.
+    let quiet_cold_place = place_with_people(&rules, "frost", 10, elders(10), &elders(10));
+    let state = fixtures::world(vec![quiet_cold_place]);
+    let (named, mut temperature) = inputs_for(&state.places);
+    temperature.insert("frost".into(), -100);
+    assert!(
+        quiet_populations(&rules, &state.places[0], &named["frost"], -100)
+            .unwrap()
+            .is_some(),
+        "nonzero cold below threshold must take the quiet preview path"
+    );
+    let cold_inputs = Inputs {
+        named: &named,
+        temperature: &temperature,
+        seed: 42,
+        when: when(13),
+    };
+    let mut expected = state.clone();
+    full_non_quiet_apply(&rules, &mut expected, &cold_inputs).unwrap();
+    let mut actual = state.clone();
+    apply(&rules, &mut actual, &cold_inputs).unwrap();
+    assert_eq!(actual, expected);
+    assert_eq!(actual.to_bytes().unwrap(), expected.to_bytes().unwrap());
+    // Compare against a warm hour (`140` tenths) to prove cold actually changed the saved plan.
+    let mut warm_temp = temperature.clone();
+    warm_temp.insert("frost".into(), 140);
+    let mut warm = state;
+    apply(
+        &rules,
+        &mut warm,
+        &Inputs {
+            named: &named,
+            temperature: &warm_temp,
+            seed: 42,
+            when: when(13),
+        },
+    )
+    .unwrap();
+    assert_ne!(
+        actual.places[0].pops[0].death_plans.cells[8], warm.places[0].pops[0].death_plans.cells[8],
+        "nonzero cold must change the saved death plan carry and cold credit"
+    );
+
+    // 2. Due carry (`>= 1_000_000`) with zero eligible victims for the due cause: must fall back
+    // to `Prepared::Events` and still advance deferred credits identically to the full path.
+    let mut due_ineligible = place_with_people(&rules, "no-victim", 11, elders(1), &elders(1));
+    let smallpox = rules
+        .causes
+        .cause
+        .iter()
+        .position(|c| c.id == "smallpox")
+        .unwrap();
+    let mut exp_vec = vec![ExactRatio::ZERO; rules.causes.cause.len()];
+    exp_vec[smallpox] = ExactRatio::from(30_000_000);
+    due_ineligible.pops[0].death_plans.cells[8] = Some(
+        deaths::DayPlan::new(
+            deaths::Ledger::new(rules.causes.cause.len()),
+            exp_vec,
+            &rules.causes,
+        )
+        .unwrap(),
+    );
+    let state = fixtures::world(vec![due_ineligible]);
+    let (named, mut temperature) = inputs_for(&state.places);
+    // Warm temperature (`140` tenths) ensures cold adds zero credit, so only ineligible `smallpox`
+    // pushes carry `>= 1_000_000` and no death can occur.
+    temperature.insert("no-victim".into(), 140);
+    assert!(
+        quiet_populations(
+            &rules,
+            &state.places[0],
+            &named["no-victim"],
+            temperature["no-victim"]
+        )
+        .unwrap()
+        .is_none(),
+        "due carry with nobody eligible must fall back to full event path"
+    );
+    let inputs = Inputs {
+        named: &named,
+        temperature: &temperature,
+        seed: 42,
+        when: when(13),
+    };
+    let mut expected = state.clone();
+    full_non_quiet_apply(&rules, &mut expected, &inputs).unwrap();
+    let mut actual = state;
+    apply(&rules, &mut actual, &inputs).unwrap();
+    assert_eq!(actual.places[0].pops[0].cells.men.elders, 1);
+    assert_eq!(actual.places[0].counters.current.deaths, 0);
+    assert_eq!(actual, expected);
+    assert_eq!(actual.to_bytes().unwrap(), expected.to_bytes().unwrap());
+}
+
+#[test]
+fn quiet_path_matches_full_non_quiet_oracle_for_malformed_disease_and_condition_pools() {
+    let rules = rules();
+    // Malformed disease (plague & smallpox) and condition pools on an otherwise-quiet hour
+    // after a valid quiet place: must return the exact `deaths.plan` error and roll back cleanly.
+    for kind in 0..3 {
+        let ok_place = place_with_people(&rules, "ok-quiet", 12, elders(4), &elders(4));
+        let mut bad_place = place_with_people(&rules, "bad-pool", 13, elders(4), &elders(4));
+        match kind {
+            0 => bad_place.pops[0].disease_state.plague[8].susceptible += 1,
+            1 => {
+                bad_place.pops[0]
+                    .disease_state
+                    .diseases
+                    .get_mut("smallpox")
+                    .unwrap()
+                    .cells[8]
+                    .susceptible += 1;
+            }
+            _ => {
+                let mut members = std::array::from_fn(|cell| {
+                    let n = if cell == 8 { 4 } else { 0 };
+                    Memberships::new(n, vec![vec![n, 0, 0, 0]]).unwrap()
+                });
+                members[8] = Memberships::new(5, vec![vec![5, 0, 0, 0]]).unwrap();
+                bad_place.pops[0].condition_states = Some(
+                    conditions::ConditionStates::new(vec!["pku_mark".into()], members).unwrap(),
+                );
+            }
+        }
+        let state = fixtures::world(vec![ok_place, bad_place]);
+        let (named, temperature) = inputs_for(&state.places);
+        let inputs = Inputs {
+            named: &named,
+            temperature: &temperature,
+            seed: 42,
+            when: when(13),
+        };
+        let mut expected = state.clone();
+        let expected_err = full_non_quiet_apply(&rules, &mut expected, &inputs).unwrap_err();
+        assert_eq!(expected_err.entry, "deaths.plan");
+        let mut actual = state.clone();
+        let actual_err = apply(&rules, &mut actual, &inputs).unwrap_err();
+        assert_eq!(actual_err, expected_err);
+        assert_eq!(
+            actual, state,
+            "failed quiet hour must leave EconomyState untouched"
+        );
+    }
 }

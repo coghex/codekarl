@@ -2,8 +2,8 @@
 
 use super::{
     DataError, PlaceState, Rules, building_market_holding, contracts, default_class_food_orders,
-    food_target_units, fuel, herd_levels, largest_remainder, live_species, missing_data,
-    owner_shares_readonly, status, supply,
+    food_target_units, fuel, herd_levels, largest_remainder, live_species, missing_data, status,
+    supply,
 };
 
 /// Each building's offer above its owners' food reserve, also used by the exchange.
@@ -30,8 +30,11 @@ pub(super) fn building_supply_protection(
             protected.push(survival[index].clone());
             continue;
         }
-        protected
-            .push(supply::cached_plan(rules, place, index, prices, "supply.protection")?.protected);
+        protected.push(
+            supply::cached_plan_arc(rules, place, index, prices, "supply.protection")?
+                .protected
+                .clone(),
+        );
     }
     Ok((survival, protected))
 }
@@ -109,9 +112,7 @@ pub(super) fn building_market_sells(
         })
         .collect::<Result<Vec<_>, _>>()?;
     let mut owner_people_by_building = vec![vec![0_u64; place.pops.len()]; place.buildings.len()];
-    let resolved_owners = (0..place.buildings.len())
-        .map(|index| owner_shares_readonly(place, index))
-        .collect::<Result<Vec<_>, _>>()?;
+    let resolved_owners = super::ownership_shares::owner_shares_readonly_all(place)?;
     for building in &place.buildings {
         if building.employment.len() != place.pops.len() {
             return Err(missing_data(
@@ -156,13 +157,15 @@ pub(super) fn building_market_sells(
                 }
             })
             .collect();
-        let protected = if building.storehouse_accounts.is_none()
-            && !building.level_records.is_empty()
-        {
-            supply::cached_plan(rules, place, building_index, prices, "supply.offers")?.protected
-        } else {
-            survival
-        };
+        let cached_plan_guard;
+        let protected: &[u64] =
+            if building.storehouse_accounts.is_none() && !building.level_records.is_empty() {
+                cached_plan_guard =
+                    supply::cached_plan_arc(rules, place, building_index, prices, "supply.offers")?;
+                &cached_plan_guard.protected
+            } else {
+                &survival
+            };
         for (index, units) in spare.into_iter().enumerate() {
             sells[building_index][index] = sells[building_index][index]
                 .checked_add(u128::from(

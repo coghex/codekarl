@@ -365,7 +365,7 @@ pub(crate) use daily_consumption::run_daily_consumption_at_prices_with_stages;
 use daily_consumption::run_daily_consumption_with_ledger;
 #[cfg(test)]
 use daily_consumption::shed_pop_surplus;
-pub use supper_state::run_supper;
+pub use supper_state::{run_supper, run_supper_staged};
 
 pub use daily_requests::JointDailyInputs;
 use daily_requests::OrderedProduction;
@@ -635,6 +635,7 @@ use ownership_shares::resolve_emptied_pop;
 pub use ownership_shares::resolve_owner_shares;
 use ownership_shares::resolve_owner_shares_for;
 use ownership_shares::resolve_place_ownership;
+pub use ownership_shares::resolved_owner_shares_readonly;
 use ownership_shares::storage_keeper_pool;
 #[cfg(test)]
 use ownership_shares::update_recipe_culture;

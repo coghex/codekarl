@@ -2518,10 +2518,9 @@ fn place_view(
         .iter()
         .any(|building| building.storage.is_some())
     {
-        let mut ownership = place.clone();
         for (index, building) in buildings.iter_mut().enumerate() {
             if building.storage_method.is_some()
-                && let Ok(shares) = ck_economy::resolve_owner_shares(&mut ownership, index)
+                && let Ok((shares, _)) = ck_economy::resolved_owner_shares_readonly(place, index)
             {
                 building.storage_owners = shares
                     .into_iter()

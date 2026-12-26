@@ -7,6 +7,9 @@ use std::sync::Arc;
 #[path = "daily_consumption_transaction_tests.rs"]
 mod transaction_tests;
 
+#[path = "perf_wave1_batch19_tests.rs"]
+mod batch19_parity_tests;
+
 const DATE: Date = Date {
     year: 768,
     month: 10,

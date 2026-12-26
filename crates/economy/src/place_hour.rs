@@ -92,12 +92,14 @@ pub fn apply(
         economy.places.par_iter().map(prepare).collect()
     };
     let mut staged = Vec::with_capacity(economy.places.len());
-    let mut contracts = economy.contracts.clone();
+    let mut contracts: Option<crate::contracts::ContractBook> = None;
     let mut supper = None;
+    let cold_index = rules.causes.cause.iter().position(|c| c.id == "cold");
     for (place, preparation) in economy.places.iter().zip(prepared) {
         match preparation? {
             Prepared::Quiet(pops) => staged.push(Staged::Quiet(pops)),
             Prepared::Events { named, temperature } => {
+                let contracts = contracts.get_or_insert_with(|| economy.contracts.clone());
                 let mut next = place.clone();
                 prepare_place_counters(&mut next, date);
                 crate::place_accidents::hour_in_place(
@@ -106,20 +108,15 @@ pub fn apply(
                     named,
                     inputs.seed,
                     inputs.when,
-                    Some(&mut contracts),
+                    Some(contracts),
                 )?;
-                crate::place_deliveries::hour_in_place(
-                    rules,
-                    &mut next,
-                    named,
-                    Some(&mut contracts),
-                )?;
+                crate::place_deliveries::hour_in_place(rules, &mut next, named, Some(contracts))?;
                 crate::place_death_plan::hour_at_temperature_in_place(
                     rules,
                     &mut next,
                     named,
                     temperature,
-                    Some(&mut contracts),
+                    Some(contracts),
                 )?;
                 if let Some(joined) = estate_job_goods(rules, place, &next)? {
                     supper
@@ -135,15 +132,25 @@ pub fn apply(
             Staged::Events(next) => *place = *next,
             Staged::Quiet(pops) => {
                 prepare_place_counters(place, date);
+                let cold_index = cold_index.ok_or_else(crate::place_death_plan::fail)?;
                 for (pop, change) in place.pops.iter_mut().zip(pops) {
                     pop.delivery_plan = change.delivery;
                     pop.cold_state = change.cold;
-                    pop.death_plans = change.deaths;
+                    for (cell, update) in pop.death_plans.cells.iter_mut().zip(change.death_updates)
+                    {
+                        let (carry, cold_credit, next_hour) =
+                            update.ok_or_else(crate::place_death_plan::fail)?;
+                        cell.as_mut()
+                            .ok_or_else(crate::place_death_plan::fail)?
+                            .apply_preview(cold_index, carry, cold_credit, next_hour);
+                    }
                 }
             }
         }
     }
-    economy.contracts = contracts;
+    if let Some(contracts) = contracts {
+        economy.contracts = contracts;
+    }
     if let Some(supper) = supper {
         economy.supper = supper;
     }
@@ -203,10 +210,16 @@ fn prepare_hour<'a>(
     Ok(Prepared::Events { named, temperature })
 }
 
+type CellDeathUpdate = Option<(
+    ck_sim::exact_ratio::ExactRatio,
+    ck_sim::exact_ratio::ExactRatio,
+    u8,
+)>;
+
 struct QuietPop {
     delivery: crate::births::DeliveryPlan,
     cold: crate::cold::ColdState,
-    deaths: crate::deaths::DeathPlans,
+    death_updates: [CellDeathUpdate; 10],
 }
 
 /// Prepare the small hourly changes. An event needs a full place transaction instead.
@@ -251,7 +264,7 @@ fn quiet_populations(
         changes.push(QuietPop {
             delivery,
             cold: pop.cold_state.clone(),
-            deaths: pop.death_plans.clone(),
+            death_updates: std::array::from_fn(|_| None),
         });
         homes.push(home);
     }
@@ -291,27 +304,28 @@ fn quiet_populations(
         .iter()
         .position(|c| c.id == "cold")
         .ok_or_else(crate::place_death_plan::fail)?;
+    let threshold = ck_sim::exact_ratio::ExactRatio::from(1_000_000);
     for (index, home) in homes.iter().enumerate() {
         for stage in STAGES {
             for sex in [Sex::Man, Sex::Woman] {
                 let cell = crate::deaths::DeathPlans::index(sex, stage);
-                let plan = changes[index].deaths.cells[cell]
-                    .as_mut()
+                let plan = place.pops[index].death_plans.cells[cell]
+                    .as_ref()
                     .ok_or_else(crate::place_death_plan::fail)?;
-                if !plan.hour(&rules.causes, cold_index, &amounts[index][cell]) {
-                    return Err(crate::place_death_plan::fail());
+                let (carry, cold_credit, next_hour) = plan
+                    .preview_hour(&rules.causes, cold_index, &amounts[index][cell])
+                    .ok_or_else(crate::place_death_plan::fail)?;
+                if carry >= threshold {
+                    return Ok(None);
                 }
-                let counts = crate::place_death_plan::eligible_counts_for_home(
+                crate::place_death_plan::validate_eligible_home(
                     rules,
                     &place.pops[index],
                     home,
                     sex,
                     stage,
                 )?;
-                let allowed = counts.iter().map(|&n| n > 0).collect::<Vec<_>>();
-                if plan.take(&rules.causes, &allowed).is_some() {
-                    return Ok(None);
-                }
+                changes[index].death_updates[cell] = Some((carry, cold_credit, next_hour));
             }
         }
     }

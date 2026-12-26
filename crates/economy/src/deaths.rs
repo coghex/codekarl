@@ -605,6 +605,45 @@ impl DayPlan {
         true
     }
 
+    /// Computes the scalar updates of a quiet [`Self::hour`] without cloning `expected`,
+    /// `hourly_totals`, or the remaining cause credits.
+    #[must_use]
+    pub(crate) fn preview_hour(
+        &self,
+        causes: &Causes,
+        cold_index: usize,
+        cold: &ExactRatio,
+    ) -> Option<(ExactRatio, ExactRatio, u8)> {
+        if self.next_hour >= 24
+            || causes.cause.len() != self.expected.len()
+            || cold_index >= self.expected.len()
+            || causes.cause[cold_index].id != "cold"
+            || self.expected[cold_index] != ExactRatio::ZERO
+            || cold < &ExactRatio::ZERO
+        {
+            return None;
+        }
+        let mut carry = self.ledger.carry.clone();
+        carry += &self.hourly_totals[usize::from(self.next_hour)];
+        carry += cold;
+        let mut cold_credit = self.ledger.credits[cold_index].clone();
+        cold_credit += cold;
+        Some((carry, cold_credit, self.next_hour + 1))
+    }
+
+    /// Applies the scalar updates produced by [`Self::preview_hour`].
+    pub(crate) fn apply_preview(
+        &mut self,
+        cold_index: usize,
+        carry: ExactRatio,
+        cold_credit: ExactRatio,
+        next_hour: u8,
+    ) {
+        self.ledger.carry = carry;
+        self.ledger.credits[cold_index] = cold_credit;
+        self.next_hour = next_hour;
+    }
+
     fn bring_credits_current(&mut self, causes: &Causes) -> bool {
         if causes.cause.len() != self.expected.len() {
             return false;

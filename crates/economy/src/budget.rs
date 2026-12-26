@@ -1,8 +1,8 @@
 //! Budgeted market wants, in priority order.
 
 use crate::{
-    DataError, PlaceState, Rules, comfort_groups, fuel, live_food_targets, live_species,
-    missing_data, mul_div_floor, pop_market_holding, pop_target_from_food, swap,
+    DataError, PlaceState, Rules, comfort_groups, fuel, live_species, missing_data, mul_div_floor,
+    pop_market_holding, pop_target_from_food, swap,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -682,18 +682,20 @@ pub(super) fn orders_with_views_and_parts(
     let mut result = Vec::with_capacity(place.pops.len());
     let mut food_by_pop = Vec::with_capacity(place.pops.len());
     let mut budgets = Vec::with_capacity(place.pops.len());
+    let mut food_shares = None;
     for (pop_index, pop) in place.pops.iter().enumerate() {
         let supply_pop = supply.pops.get(pop_index).ok_or_else(overflow)?;
         let short_of_food = swap::short_of_food(rules, place, supply, pop_index)?;
         let (food_targets, comfort_targets) = if let Some(snapshot) = taste {
             let culture = snapshot.cultures.get(&pop.culture).ok_or_else(overflow)?;
             (
-                crate::live_food_targets_cultured(
+                crate::food_targets::live_food_targets_cultured_with_shares(
                     rules,
                     supply,
                     pop_index,
                     culture,
                     snapshot.present,
+                    &mut food_shares,
                 )?,
                 Some(crate::live_comfort_targets_cultured(
                     rules,
@@ -704,7 +706,15 @@ pub(super) fn orders_with_views_and_parts(
                 )?),
             )
         } else {
-            (live_food_targets(rules, supply, pop_index)?, None)
+            (
+                crate::food_targets::live_food_targets_with_shares(
+                    rules,
+                    supply,
+                    pop_index,
+                    &mut food_shares,
+                )?,
+                None,
+            )
         };
         let heat_target = fuel::fuel_year_target(rules, place, pop)?;
         let heat = fuel::fuel_holding(rules, &supply_pop.stock, pop.consumption.hearth_milli)?
