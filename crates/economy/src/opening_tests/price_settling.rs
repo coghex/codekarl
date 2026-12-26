@@ -142,6 +142,8 @@ fn ck477_iteration_prices_recompute_funding_and_fuel_spare_on_frozen_stock() {
 fn ck477_price_cap_keeps_the_240th_real_price_step() {
     // This fixed stock-and-price fixture has price-dependent funded orders that are still moving at the cap.
     // Each new good moves the random stream; with CK-724's tallow sample 14 has that property.
+    // Manure, the last good, keeps its stock and price and takes nothing from the stream (CK-739).
+    let older = |good: &Good| good.id != "manure";
     let mut rules = rules_with(&["ox_cart"]);
     rules.price_k_pm = 10_000;
     let mut random = 0x1234_5678_u64;
@@ -149,14 +151,20 @@ fn ck477_price_cap_keeps_the_240th_real_price_step() {
     for sample in 0..=14 {
         let mut state = world(vec![home_place(&rules, "home", 40, 40)]);
         for pop in &mut state.places[0].pops {
-            for stock in &mut pop.stock {
+            for (_, stock) in rules
+                .goods
+                .iter()
+                .zip(&mut pop.stock)
+                .filter(|(good, _)| older(good))
+            {
                 random = random
                     .wrapping_mul(6_364_136_223_846_793_005)
                     .wrapping_add(1);
                 *stock = stock.saturating_mul((random >> 32) % 5) / 2;
             }
         }
-        for (good, price) in rules.goods.iter().zip(&mut state.places[0].prices_milli) {
+        let prices = rules.goods.iter().zip(&mut state.places[0].prices_milli);
+        for (good, price) in prices.filter(|(good, _)| older(good)) {
             random = random
                 .wrapping_mul(6_364_136_223_846_793_005)
                 .wrapping_add(1);

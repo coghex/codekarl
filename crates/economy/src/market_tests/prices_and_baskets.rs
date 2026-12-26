@@ -669,6 +669,9 @@ fn hardwood_for_funded_cart_job_beside_heat_order_in_tier_order() {
         r.goods[oats].base_price = 100;
         r.goods[wood].base_price = 100;
         r.goods[peat].base_price = 100;
+        // Manure's heat costs as much as hardwood's, as in the shipped rules.
+        let manure = good(&r, "manure");
+        r.goods[manure].base_price = 10;
         for kind in &mut r.pop_types {
             kind.fuel_need_milli_day = 2;
         }

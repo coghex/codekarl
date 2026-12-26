@@ -146,6 +146,8 @@ pub struct RecipeState {
     pub fleece: BTreeMap<String, u64>,
     /// Culture saved from the opening or the last owner.
     pub culture: Option<String>,
+    /// Manure drying at the building (CK-739).
+    pub(crate) drying: crate::manure::Drying,
     /// Room a workshop holds for the main goods of the morning's plan, in whole units by good, until they are delivered
     /// (CK-657). It lives within one day and is not saved.
     pub(crate) held_room: BTreeMap<u32, u64>,
@@ -172,6 +174,7 @@ impl std::fmt::Debug for RecipeState {
             work_in_hand,
             fleece,
             culture,
+            drying,
             held_room,
         } = self;
         let mut out = f.debug_struct("RecipeState");
@@ -192,6 +195,9 @@ impl std::fmt::Debug for RecipeState {
             .field("work_in_hand", work_in_hand)
             .field("fleece", fleece)
             .field("culture", culture);
+        if !drying.is_empty() {
+            out.field("drying", drying);
+        }
         if !held_room.is_empty() {
             out.field("held_room", held_room);
         }
@@ -217,7 +223,8 @@ impl Canonical for RecipeState {
         self.spoiled_fractions.encode(out)?;
         self.work_in_hand.encode(out)?;
         self.fleece.encode(out)?;
-        self.culture.encode(out)
+        self.culture.encode(out)?;
+        self.drying.encode(out)
     }
 
     fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
@@ -239,6 +246,7 @@ impl Canonical for RecipeState {
             work_in_hand: BTreeMap::decode(input)?,
             fleece: BTreeMap::decode(input)?,
             culture: Option::<String>::decode(input)?,
+            drying: crate::manure::Drying::decode(input)?,
             held_room: BTreeMap::new(),
         })
     }

@@ -810,6 +810,7 @@ mod tests {
         let aliases = [
             ("salted_meat", "pork"),
             ("tallow", "beeswax"),
+            ("manure", "peat"),
             ("bird_game", "seabirds"),
             ("butter", "cow_milk"),
             ("buttermilk", "cow_milk"),

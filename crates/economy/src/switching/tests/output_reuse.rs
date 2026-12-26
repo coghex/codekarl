@@ -163,7 +163,7 @@ fn ck620_mixed_maturity_matches_accepted_projection() {
     assert!(!short.lost_mature_by_level[1][oats].numerator.is_zero());
     assert_ne!(short.lost_mature_by_level[1], short.lost_ramped_by_level[1]);
     // CK-724 adds a good, tallow, to every list kept by good.
-    assert_eq!(projection_digest(&short), 0xf50d_deda_798a_e77d);
+    assert_eq!(projection_digest(&short), 0x250b_ed37_b1d5_1e05);
 
     for id in ["hardwood", "hemp", "iron_tools"] {
         place.buildings[0].stock[crate::tests::good_at(&rules, id)] = 10_000;
@@ -179,7 +179,7 @@ fn ck620_mixed_maturity_matches_accepted_projection() {
             .iter()
             .all(|amount| amount.numerator.is_zero())
     );
-    assert_eq!(projection_digest(&full), 0x260f_bd9e_035c_8ede);
+    assert_eq!(projection_digest(&full), 0x792d_0b03_8801_c1f6);
 
     // A real monthly supply opening leaves all level records, including
     // the fields used to compute the output, in their original order.
@@ -347,6 +347,6 @@ fn ck620_mixed_capacity_look_matches_accepted_order_and_after() {
     // CK-724 adds a good, tallow, to every list kept by good.
     assert_eq!(
         ck_sim::fnv1a(format!("{one:?}").as_bytes()),
-        0x4bcb_e226_4a8c_080b
+        0x591a_08fe_b70c_5e4b
     );
 }

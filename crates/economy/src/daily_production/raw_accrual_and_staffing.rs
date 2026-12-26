@@ -2,8 +2,49 @@
 
 use super::RawYield;
 
+/// How the levels' carrying factors enter an exact yield: each level's weight and the one scale they are divided by.
+/// While every level makes the whole both are 1, and the yield is reckoned in the smaller numbers.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CarryScale {
+    carried: bool,
+}
+
+impl CarryScale {
+    /// The scale of a sum over all of a building's levels.
+    pub(crate) fn for_building(building: &crate::BuildingState) -> Self {
+        Self {
+            carried: building
+                .level_records
+                .iter()
+                .any(|record| record.ore_factor_pm != 1000),
+        }
+    }
+
+    /// The scale of one level alone.
+    pub(crate) fn for_level(record: &crate::LevelRecord) -> Self {
+        Self {
+            carried: record.ore_factor_pm != 1000,
+        }
+    }
+
+    /// A level's weight on this scale.
+    pub(crate) fn of(self, record: &crate::LevelRecord) -> u16 {
+        if self.carried {
+            record.ore_factor_pm
+        } else {
+            1
+        }
+    }
+
+    /// What the weights are divided by.
+    pub(crate) fn scale(self) -> u16 {
+        if self.carried { 1000 } else { 1 }
+    }
+}
+
 /// Sum each active level's suitability, maturity and already-fixed upkeep factor.
-/// Bog ore additionally includes its saved carrying factor; its caller divides by 1000.
+/// A building with a level that fetches from beyond the place's land also includes each level's carrying factor; the
+/// caller then divides by 1000.
 /// Fixed by-products ignore ground suitability, as in the accepted monthly model.
 #[must_use]
 #[expect(
@@ -23,6 +64,7 @@ pub fn weighted_suitability(
     if upkeep_pm.len() != building.level_records.len() {
         return None;
     }
+    let carry = CarryScale::for_building(building);
     let method = definition.methods.get(method_index)?;
     building
         .level_records
@@ -46,11 +88,7 @@ pub fn weighted_suitability(
             let value = u128::from(suitability)
                 .checked_mul(u128::from(record.paydays.saturating_sub(1)))?
                 .checked_mul(u128::from(factor))?
-                .checked_mul(if method.id == "bog_ore_digging" {
-                    u128::from(record.ore_factor_pm)
-                } else {
-                    1
-                })?
+                .checked_mul(carry.of(record).into())?
                 .checked_mul(quality.map_or(1, |quality| {
                     u128::from(quality.on(record.ground.as_deref()))
                 }))?;
@@ -79,6 +117,7 @@ pub fn weighted_suitability_exact(
     if factors.len() != building.level_records.len() {
         return None;
     }
+    let carry = CarryScale::for_building(building);
     let method = definition.methods.get(method_index)?;
     let mut sum = R::ZERO;
     for (record, factor) in building.level_records.iter().zip(factors) {
@@ -93,14 +132,9 @@ pub fn weighted_suitability_exact(
         } else {
             crate::method_suitability_pm(rules, definition, method, good, record.ground.as_deref())
         };
-        let ore = if method.id == "bog_ore_digging" {
-            u64::from(record.ore_factor_pm)
-        } else {
-            1
-        };
         let weighted = num_bigint::BigInt::from(suitability)
             * num_bigint::BigInt::from(record.paydays.saturating_sub(1))
-            * num_bigint::BigInt::from(ore)
+            * num_bigint::BigInt::from(carry.of(record))
             * num_bigint::BigInt::from(
                 quality.map_or(1, |quality| quality.on(record.ground.as_deref())),
             )
@@ -221,15 +255,12 @@ pub(crate) fn accrue_raw_pooled(
         })
         .ok_or_else(fail)?;
     let month_days = ck_sim::days_in_month(date.year, date.month).map_err(|_| fail())?;
+    let carried = CarryScale::for_building(building);
     let yield_today = RawYield {
         annual,
         season_pm: season,
         weighted_suitability: weighted,
-        weighted_scale: if method.id == "bog_ore_digging" {
-            1000
-        } else {
-            1
-        },
+        weighted_scale: carried.scale(),
         filled,
         places,
         manager_pm: u16::try_from(manager).map_err(|_| fail())?,
@@ -335,15 +366,12 @@ pub fn accrue_raw_pooled_exact(
         })
         .ok_or_else(fail)?;
     let month_days = ck_sim::days_in_month(date.year, date.month).map_err(|_| fail())?;
+    let carried = CarryScale::for_building(building);
     let yield_today = RawYield {
         annual,
         season_pm: season,
         weighted_suitability: 1,
-        weighted_scale: if method.id == "bog_ore_digging" {
-            1000
-        } else {
-            1
-        },
+        weighted_scale: carried.scale(),
         filled,
         places,
         manager_pm: u16::try_from(manager).map_err(|_| fail())?,

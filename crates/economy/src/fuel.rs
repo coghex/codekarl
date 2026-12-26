@@ -60,6 +60,50 @@ pub(super) fn fuel_ranking(
     class_ranking(rules, prices, "fuel", &BTreeMap::new(), dearest_first)
 }
 
+/// Which fuels a home burns before others against the cold: ordinary fuel, then manure (CK-739), then what is also burned for light
+/// (CK-724).
+pub(super) fn heat_group(rules: &Rules, good: usize) -> usize {
+    if crate::meal_energy::burned_daily(rules, &rules.goods[good]) {
+        2
+    } else {
+        usize::from(rules.goods[good].id == crate::manure::MANURE)
+    }
+}
+
+/// The fuels in the order a home burns them: by group, and in a group the cheapest heat first.
+fn burning_ranking(rules: &Rules, prices: &[u64]) -> Result<Vec<usize>, DataError> {
+    let mut ranking = fuel_ranking(rules, prices, false)?;
+    ranking.sort_by_key(|&good| heat_group(rules, good));
+    Ok(ranking)
+}
+
+/// The heat of some units of a good in an extra fire. Manure keeps out cold but gives no extra comfort (CK-739).
+pub(super) fn comfort_heat(good: &crate::Good, units: u128) -> u128 {
+    if good.id == crate::manure::MANURE {
+        0
+    } else {
+        good.category_supplied("fuel", units)
+    }
+}
+
+/// The heat that a stock can give an extra fire: that of its fuels but manure, with the hearth's, and none without a whole unit of such
+/// a fuel.
+fn comfort_holding(rules: &Rules, stock: &[u64], hearth: u64) -> Result<u128, DataError> {
+    let overflow = || missing_data("fuel.comfort".to_owned(), "holding overflow");
+    let heat = rules
+        .goods
+        .iter()
+        .zip(stock)
+        .try_fold(0_u128, |total, (good, &units)| {
+            total.checked_add(comfort_heat(good, u128::from(units)))
+        })
+        .ok_or_else(overflow)?;
+    if heat == 0 {
+        return Ok(0);
+    }
+    heat.checked_add(u128::from(hearth)).ok_or_else(overflow)
+}
+
 pub(super) fn fuel_holding(rules: &Rules, stock: &[u64], hearth: u64) -> Result<u128, DataError> {
     if stock.len() != rules.goods.len() {
         return Err(missing_data(
@@ -80,7 +124,8 @@ pub(super) fn fuel_holding(rules: &Rules, stock: &[u64], hearth: u64) -> Result<
 
 /// A place's fuel capacity at full staffing, in thousandths of the fuel units of one year: for every standing level of every producing
 /// building, the annual amount of each fuel good of its method's outputs and by-products (a by-product at its fixed amount) times what a
-/// unit of it supplies, at the suitability of the level's own ground. It is the figure the opening's comparison of fuel setups reads
+/// unit of it supplies, at the suitability of the level's own ground and at its
+/// carrying factor. It is the figure the opening's comparison of fuel setups reads
 /// (CK-498).
 #[must_use]
 pub fn fuel_capacity(rules: &Rules, place: &PlaceState) -> u128 {
@@ -112,7 +157,8 @@ pub fn fuel_capacity(rules: &Rules, place: &PlaceState) -> u128 {
                 } else {
                     1000
                 };
-                total += u128::from(*annual) * fuel * suitability / 1000;
+                let factor = u128::from(record.ore_factor_pm);
+                total += u128::from(*annual) * fuel * suitability * factor / 1_000_000;
             }
         }
     }
@@ -364,7 +410,12 @@ pub(super) fn assign_comfort_with_locks(
             .min(holding)
             .min(comfort);
         let surplus = holding.saturating_sub(assigned).saturating_sub(survival);
-        let new = assigned + surplus.min(comfort - assigned);
+        let fire = comfort_holding(
+            rules,
+            available.as_deref().unwrap_or(&pop.stock),
+            pop.consumption.hearth_milli,
+        )?;
+        let new = (assigned + surplus.min(comfort - assigned)).min(fire);
         place.pops[index].consumption.comfort_milli = u64::try_from(new).map_err(|_| {
             missing_data(
                 format!("places.{}.fuel.comfort", place.id),
@@ -512,7 +563,7 @@ pub(super) fn draw_and_burn_with_locks(
     let target = survival_target
         .checked_add(comfort_target(rules, place, &place.pops[pop_index])?)
         .ok_or_else(|| missing_data("fuel.draw".to_owned(), "target overflow"))?;
-    let ranking = fuel_ranking(rules, prices, false)?;
+    let ranking = burning_ranking(rules, prices)?;
     let stock = &place.pops[pop_index].stock;
     let available = if locks.is_empty() {
         None
@@ -581,6 +632,9 @@ pub(super) fn draw_and_burn_with_locks(
                 };
                 if shortfall == 0 {
                     break;
+                }
+                if pass == FuelPass::Comfort && comfort_heat(&rules.goods[index], 1) == 0 {
+                    continue;
                 }
                 let supply = rules.goods[index].category_supplied("fuel", 1);
                 let is_storehouse = place.buildings[building_index]
@@ -775,7 +829,7 @@ fn burn_comfort(
     ledger: &mut DailyConsumptionLedger,
     degree_hours: u64,
 ) -> Result<(), DataError> {
-    let holding = fuel_holding(rules, &pop.stock, pop.consumption.hearth_milli)?;
+    let holding = comfort_holding(rules, &pop.stock, pop.consumption.hearth_milli)?;
     pop.consumption.comfort_milli =
         u64::try_from(u128::from(pop.consumption.comfort_milli).min(holding))
             .map_err(|_| missing_data("fuel.comfort".to_owned(), "set-aside overflow"))?;
@@ -798,7 +852,10 @@ fn burn_comfort(
         if balance >= comfort_burn {
             break;
         }
-        let supply = rules.goods[index].category_supplied("fuel", 1);
+        let supply = comfort_heat(&rules.goods[index], 1);
+        if supply == 0 {
+            continue;
+        }
         let opened = (comfort_burn - balance)
             .div_ceil(supply)
             .min(u128::from(pop.stock[index]));

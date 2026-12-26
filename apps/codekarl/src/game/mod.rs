@@ -46,6 +46,7 @@ pub(crate) mod events;
 pub(crate) mod expedition_map;
 pub(crate) mod expedition_panel;
 pub(crate) mod expedition_route;
+mod free_ground;
 pub(crate) mod gameplay;
 pub(crate) mod hashes;
 mod history;

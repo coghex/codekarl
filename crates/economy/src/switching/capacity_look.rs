@@ -5,9 +5,9 @@ use super::{
     Fraction, IntoParallelRefIterator, LandCounts, LevelRecord, Look, LookUpkeep, MoveLook,
     MovePlan, Ordering, ParallelIterator, PlaceLookContext, PlaceState, Rc, Rules, SignedFraction,
     Wanted, as_rational, candidate_for_move, candidate_key, candidate_parts, capacity_grounds,
-    current_joint_projection, definition, herd_loss, herd_output, joint_projection_with_upkeep,
-    missing_data, output, own_output, planned_ore_claims, positive_difference,
-    release_saved_sources, single_sources, source_evaluation, unpaid_value, value, wanted_without,
+    claims_after, current_joint_projection, definition, herd_loss, herd_output,
+    joint_projection_with_upkeep, missing_data, output, own_output, positive_difference,
+    single_sources, source_evaluation, unpaid_value, value, wanted_without,
 };
 
 type SourceEvaluation = (Wanted, Fraction, Fraction, Fraction, Option<SignedFraction>);
@@ -315,17 +315,10 @@ pub(super) fn look_capacity(
                 }
             }
             for (sources, grounds) in counted {
-                let ore_claims = if target.id == "bog_ore_digging" && land.ore_reach.is_some() {
-                    let mut released_usage = usage.clone();
-                    release_saved_sources(def, &sources, &mut released_usage);
-                    let Some(claims) =
-                        planned_ore_claims(land, &released_usage, &sources, grounds.len())
-                    else {
-                        continue;
-                    };
-                    claims
-                } else {
-                    Vec::new()
+                let Some(ore_claims) =
+                    claims_after(rules, def, land, usage, &sources, target, grounds.len())
+                else {
+                    continue;
                 };
                 let mut levels = building.method_levels.clone();
                 for source in &sources {

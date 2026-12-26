@@ -216,7 +216,7 @@ pub(crate) fn earnings(
                     record.paydays,
                     frame.month,
                 );
-            if method.id == "bog_ore_digging" {
+            if record.ore_factor_pm != 1000 {
                 amount *= ratio(u64::from(record.ore_factor_pm), 1000);
             }
             scaled[good] = Fraction::from_nonnegative_rational(&amount)

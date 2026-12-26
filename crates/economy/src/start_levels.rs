@@ -48,6 +48,8 @@ pub(super) struct Candidate {
     pub(super) removed: LevelOutput,
     /// Processor methods placed together with this herding pick.
     pub(super) accompanies: Vec<usize>,
+    /// The cells of a level that takes ground beyond the place's land.
+    pub(super) cut: Option<super::CutLevel>,
 }
 
 /// Food provided so far, before the rooms and the stores cut it.
@@ -683,6 +685,16 @@ impl StartDemand {
     /// Calories contributed by the opening's expected annual output.
     pub(super) fn food_credit(rules: &Rules, output: &LevelOutput) -> u128 {
         Self::contribution(rules, FOOD, output)
+    }
+
+    /// Fuel contributed by the opening's expected annual output.
+    pub(super) fn fuel_credit(rules: &Rules, output: &LevelOutput) -> u128 {
+        Self::contribution(rules, FUEL, output)
+    }
+
+    /// The part of one year's fuel that the levels placed so far do not give, whatever raise is in force (CK-735).
+    pub(super) fn fuel_lacking(&self) -> u128 {
+        self.need[FUEL].saturating_sub(self.provided_need[FUEL])
     }
 
     /// The needs not yet met, the least covered first and food when they are equally covered.

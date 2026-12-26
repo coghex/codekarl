@@ -2,6 +2,15 @@
 
 use super::*;
 
+/// A good's supplies, one that heats an extra fire as it heats against the cold.
+fn supplies(fuel: u128, clothing: u128) -> Supplies {
+    Supplies {
+        fuel,
+        comfort: fuel,
+        clothing,
+    }
+}
+
 #[test]
 fn a_combined_herd_row_funds_ordinary_heads_before_status_heads() {
     let mut rows = [Want {
@@ -41,10 +50,10 @@ fn a_partly_funded_building_input_row_routes_only_the_funded_units() {
     }];
     fund(&mut rows, 15_000).unwrap();
     assert_eq!(rows[0].funded, 1);
-    let plan = route(&rows, 0, (0, 0), 15, 2, 0, false, 0, |_| 2).unwrap();
+    let plan = route(&rows, 0, supplies(0, 0), 15, 2, 0, false, 0, |_| 2).unwrap();
     assert_eq!(plan.deliveries, [(destination, 1)]);
     assert_eq!(
-        route(&rows, 0, (0, 0), 15, 2, 0, false, 0, |_| 0)
+        route(&rows, 0, supplies(0, 0), 15, 2, 0, false, 0, |_| 0)
             .unwrap()
             .units,
         0
@@ -76,10 +85,10 @@ fn route_skips_a_full_household_and_uses_only_a_funded_job() {
             destination: job,
         },
     ];
-    let full = route(&rows, 0, (0, 0), 1, 10, 0, false, 0, |_| 4).unwrap();
+    let full = route(&rows, 0, supplies(0, 0), 1, 10, 0, false, 0, |_| 4).unwrap();
     assert_eq!(full.units, 2);
     assert_eq!(full.deliveries, [(job, 2)]);
-    let partial = route(&rows, 0, (0, 0), 1, 10, 1, false, 0, |_| 4).unwrap();
+    let partial = route(&rows, 0, supplies(0, 0), 1, 10, 1, false, 0, |_| 4).unwrap();
     assert_eq!(partial.units, 3);
     assert_eq!(
         partial.deliveries,
@@ -122,7 +131,7 @@ fn fuel_load_spends_heat_and_value_across_survival_tiers_before_a_job() {
             destination: job,
         },
     ];
-    let plan = route(&rows, 0, (700, 0), 6, 1, 10, false, 0, |_| 1).unwrap();
+    let plan = route(&rows, 0, supplies(700, 0), 6, 1, 10, false, 0, |_| 1).unwrap();
     assert_eq!(plan.deliveries, [(Destination::Fuel, 1)]);
     assert_eq!(plan.rows[0].funded + plan.rows[1].funded, 0);
     assert_eq!(plan.rows[2].funded, 1);
@@ -148,14 +157,14 @@ fn fuel_orders_spend_survival_before_comfort_without_sharing_their_budgets() {
             destination: Destination::ComfortFuel,
         },
     ];
-    let first = route(&rows, 0, (1000, 0), 10, 1, 2, false, 0, |_| 0).unwrap();
+    let first = route(&rows, 0, supplies(1000, 0), 10, 1, 2, false, 0, |_| 0).unwrap();
     assert_eq!(first.deliveries, [(Destination::Fuel, 1)]);
     assert_eq!((first.rows[0].funded, first.rows[1].funded), (0, 700));
-    let second = route(&first.rows, 1, (700, 0), 6, 1, 2, false, 0, |_| 0).unwrap();
+    let second = route(&first.rows, 1, supplies(700, 0), 6, 1, 2, false, 0, |_| 0).unwrap();
     assert_eq!(second.deliveries, [(Destination::ComfortFuel, 1)]);
     assert_eq!((second.rows[1].funded, second.rows[1].funded_value), (0, 0));
     assert_eq!(
-        route(&rows, 1, (700, 0), 6, 2, 2, false, 1, |_| 0)
+        route(&rows, 1, supplies(700, 0), 6, 2, 2, false, 1, |_| 0)
             .unwrap()
             .deliveries,
         [(Destination::Fuel, 1)]
@@ -192,11 +201,11 @@ fn herd_rows_precede_job_rows_and_a_sale_deposit_excludes_both() {
             destination: job,
         },
     ];
-    let plan = route(&rows, 1, (0, 0), 1, 1, 10, false, 0, |_| 1).unwrap();
+    let plan = route(&rows, 1, supplies(0, 0), 1, 1, 10, false, 0, |_| 1).unwrap();
     assert_eq!(plan.deliveries, [(herd, 1)]);
     assert_eq!(plan.rows[1].funded, 1);
     assert_eq!(
-        route(&rows, 1, (0, 0), 1, 2, 10, true, 0, |_| 1)
+        route(&rows, 1, supplies(0, 0), 1, 2, 10, true, 0, |_| 1)
             .unwrap()
             .units,
         0
@@ -223,11 +232,11 @@ fn funded_clothing_routes_one_shared_need_and_uses_cheapest_person_days() {
             destination: Destination::Clothing,
         },
     ];
-    let plan = route(&rows, 0, (0, 1500), 40, 10, 10, false, 0, |_| 0).unwrap();
+    let plan = route(&rows, 0, supplies(0, 1500), 40, 10, 10, false, 0, |_| 0).unwrap();
     assert_eq!(plan.deliveries, [(Destination::Clothing, 4)]);
     assert_eq!(plan.rows.iter().map(|row| row.funded).sum::<u128>(), 0);
     assert_eq!(
-        route(&rows, 0, (1000, 0), 40, 10, 10, false, 0, |_| 0)
+        route(&rows, 0, supplies(1000, 0), 40, 10, 10, false, 0, |_| 0)
             .unwrap()
             .units,
         0
@@ -272,11 +281,11 @@ fn price_fuel_skips_a_cheaper_heat_good_when_its_base_value_is_unfunded() {
     prices[wood] = 1000;
     prices[peat] = 1400;
     assert_eq!(
-        price_fuel_order(&rules, &prices, 1050, 9000).unwrap(),
+        price_fuel_order(&rules, &prices, Destination::Fuel, 1050, 9000).unwrap(),
         Some((peat, 1))
     );
     assert_eq!(
-        price_fuel_order(&rules, &prices, 1050, 10000).unwrap(),
+        price_fuel_order(&rules, &prices, Destination::Fuel, 1050, 10000).unwrap(),
         Some((wood, 1))
     );
 }

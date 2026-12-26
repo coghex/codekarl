@@ -113,7 +113,8 @@ fn comfort_burn_is_capped_and_excluded_from_survival_totals() {
     pop.workers = 1;
     pop.dependents = 0;
     pop.stock.fill(0);
-    pop.stock[wood] = 1;
+    // One load to open and one that stays whole: without a whole load of wood or turf there is no extra fire (CK-739).
+    pop.stock[wood] = 2;
     pop.consumption.hearth_milli = 0;
     pop.consumption.comfort_milli = 500;
     pop.consumption.fuel_need_month = 0;

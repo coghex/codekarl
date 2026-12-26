@@ -3,8 +3,9 @@
 use super::{
     BTreeMap, BuildingState, BuildingType, DataError, Date, LevelRecord, MoveLook, MovePlan,
     PlaceState, PopState, Rules, add_counter_units, building_job_pools, definition,
-    derive_level_sums, is_land, missing_data, monthly_forecast_values, seasonal_accounts,
-    settle_overflow, settle_sex_jobs, switching_heads_for, trim_and_rank_jobs_for_days,
+    derive_level_sums, is_land, level_claim, missing_data, monthly_forecast_values,
+    seasonal_accounts, settle_overflow, settle_sex_jobs, switching_heads_for,
+    trim_and_rank_jobs_for_days,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -85,15 +86,12 @@ pub(super) fn replace_levels(
         .level_records
         .retain(|record| !sources.contains(&record.number));
     for (offset, ground) in grounds.iter().enumerate() {
+        let (ore_claim, ore_factor_pm) = level_claim(rules, target, ore_claims.get(offset));
         building.level_records.insert(
             insertion + offset,
             LevelRecord {
-                ore_claim: ore_claims
-                    .get(offset)
-                    .and_then(crate::ore_claims::OreClaim::saved),
-                ore_factor_pm: ore_claims
-                    .get(offset)
-                    .map_or(1000, crate::ore_claims::OreClaim::carry_factor_pm),
+                ore_claim,
+                ore_factor_pm,
                 paused: false,
                 number: 0,
                 method: u32::try_from(target_index).map_err(|_| {

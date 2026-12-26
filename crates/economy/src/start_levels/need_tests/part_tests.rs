@@ -55,6 +55,7 @@ fn filled(rules: &Rules, units: u32, demand: &mut StartDemand) -> Vec<String> {
         land: &mut land,
         sea: 0,
         budget: Some(&mut budget),
+        free: None,
     };
     let mut placing = Placing::new(&site, units, &mut ground, None).unwrap();
     placing
@@ -158,6 +159,7 @@ fn the_share_is_by_the_units_left_after_the_herds() {
         land: &mut land,
         sea: 0,
         budget: Some(&mut budget),
+        free: None,
     };
     let [first, second] = [opening(Some(2)), opening(None)].map(|opening| {
         let quality = crate::FarmlandQuality::uniform(1000);

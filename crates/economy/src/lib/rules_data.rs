@@ -198,6 +198,9 @@ pub struct Rules {
     /// Share of a digging building's work that may go into digging by the day, in per-mille.
     #[serde(default)]
     pub digging_limit_pm: u16,
+    /// How far beyond its land a place may cut forest and bog, and what the distance costs (CK-734).
+    #[serde(default)]
+    pub outside_ground: crate::ore_claims::free_ground::OutsideGround,
     /// The goods dug by the day, derived at load from the methods that name them, in the order of goods.
     #[serde(skip)]
     pub dug_goods: Vec<crate::DugGood>,

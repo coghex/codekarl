@@ -337,6 +337,7 @@ impl<'a> GroupMarket<'a> {
                 let rows = day.book.funded.as_ref()?.get(pop)?;
                 let item = &self.rules.goods[good];
                 let fuel_supply = item.category_supplied("fuel", 1);
+                let comfort_supply = fuel::comfort_heat(item, 1);
                 let cloth_supply = u128::from(item.clothing_person_days) * 10;
                 let base = item.base_price;
 
@@ -358,7 +359,7 @@ impl<'a> GroupMarket<'a> {
                             surv_v = surv_v.saturating_add(row.funded_value);
                             surv_tier = Some(surv_tier.map_or(row.tier, |t| t.min(row.tier)));
                         }
-                        Destination::ComfortFuel if fuel_supply > 0 && row.funded > 0 => {
+                        Destination::ComfortFuel if comfort_supply > 0 && row.funded > 0 => {
                             comf_h = comf_h.saturating_add(row.funded);
                             comf_v = comf_v.saturating_add(row.funded_value);
                             comf_tier = Some(comf_tier.map_or(row.tier, |t| t.min(row.tier)));
@@ -385,8 +386,8 @@ impl<'a> GroupMarket<'a> {
                 {
                     best = Some(best.map_or(t, |cur| cur.min(t)));
                 }
-                if fuel_supply > 0
-                    && crate::budget::fuel_loads(comf_h, comf_v, fuel_supply, base) > 0
+                if comfort_supply > 0
+                    && crate::budget::fuel_loads(comf_h, comf_v, comfort_supply, base) > 0
                     && let Some(t) = comf_tier
                 {
                     best = Some(best.map_or(t, |cur| cur.min(t)));
@@ -859,10 +860,7 @@ impl<'a> GroupMarket<'a> {
                     let route = crate::budget::route(
                         &sim_rows,
                         g,
-                        (
-                            data.category_supplied("fuel", 1),
-                            u128::from(data.clothing_person_days) * 10,
-                        ),
+                        crate::budget::Supplies::of(data),
                         data.base_price,
                         buyer_surplus,
                         u128::MAX,
@@ -1548,10 +1546,7 @@ impl<'a> GroupMarket<'a> {
                 let route = crate::budget::route(
                     &sim_rows,
                     good,
-                    (
-                        data.category_supplied("fuel", 1),
-                        u128::from(data.clothing_person_days) * 10,
-                    ),
+                    crate::budget::Supplies::of(data),
                     data.base_price,
                     u128::from(part_units),
                     target_room,
@@ -1602,10 +1597,7 @@ impl<'a> GroupMarket<'a> {
         let route = crate::budget::route(
             &sim_rows,
             good,
-            (
-                data.category_supplied("fuel", 1),
-                u128::from(data.clothing_person_days) * 10,
-            ),
+            crate::budget::Supplies::of(data),
             data.base_price,
             u128::from(q),
             house_room,
@@ -1810,10 +1802,7 @@ impl<'a> GroupMarket<'a> {
                 let route = crate::budget::route(
                     &sim_rows,
                     pg,
-                    (
-                        data.category_supplied("fuel", 1),
-                        u128::from(data.clothing_person_days) * 10,
-                    ),
+                    crate::budget::Supplies::of(data),
                     data.base_price,
                     u128::from(part_units),
                     target_room,

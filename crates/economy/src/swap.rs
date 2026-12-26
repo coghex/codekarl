@@ -210,6 +210,8 @@ pub(crate) struct Book {
     /// What each pop could set aside for its wishes, at base prices, when the day's list was made.
     pub(crate) budgets: Vec<u128>,
     fuel_data: Vec<(u128, u64)>,
+    /// The heat of each good in an extra fire, with its base price.
+    comfort_data: Vec<(u128, u64)>,
     clothing_data: Vec<(u128, u64)>,
     /// Per-pop combined fuel target heat (survival + comfort), for market pricing (CK-473 rules 8–10).
     pub(crate) fuel_target_heat: Vec<u128>,
@@ -347,6 +349,11 @@ impl Book {
                 .goods
                 .iter()
                 .map(|g| (g.category_supplied("fuel", 1), g.base_price))
+                .collect(),
+            comfort_data: rules
+                .goods
+                .iter()
+                .map(|g| (fuel::comfort_heat(g, 1), g.base_price))
                 .collect(),
             clothing_data: rules
                 .goods
@@ -659,7 +666,7 @@ impl Book {
         let clothing = self.clothing_data.get(good).copied().unwrap_or((0, 0));
         direct
             .saturating_add(classes.survival.loads(fuel))
-            .saturating_add(classes.comfort.loads(fuel))
+            .saturating_add(classes.comfort.loads(self.comfort_data[good]))
             .saturating_add(classes.clothing.loads(clothing))
     }
 

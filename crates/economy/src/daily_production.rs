@@ -35,6 +35,7 @@ pub(crate) use holds_debits_and_attendance::sample_attendance_crews;
 pub use holds_debits_and_attendance::split_hold;
 pub(crate) use holds_debits_and_attendance::worked_pay;
 
+pub(crate) use raw_accrual_and_staffing::CarryScale;
 pub(crate) use raw_accrual_and_staffing::JobDays;
 pub(crate) use raw_accrual_and_staffing::PresentCrews;
 pub use raw_accrual_and_staffing::accrue_raw_good;

@@ -24,6 +24,7 @@ mod tests;
 mod candidate_evaluation;
 mod capacity_look;
 mod fractions;
+mod free_ground;
 mod ground_capacity;
 mod herd_switches;
 mod job_ranking;
@@ -168,6 +169,16 @@ use projected_staffing::projected_staffing_candidate;
 use projected_staffing::projected_staffing_nominal;
 use projected_staffing::scale_fraction;
 use projected_staffing::staffing;
+
+use free_ground::claims_after;
+use free_ground::cutting_reach;
+use free_ground::joint_budget;
+use free_ground::level_claim;
+pub(crate) use free_ground::overdrawn_ground;
+use free_ground::own_cells;
+use free_ground::own_ground_fits;
+use free_ground::planned_cuts;
+use free_ground::saved_cuts;
 
 use saved_moves::planned_ore_claims;
 use saved_moves::release_saved_sources;

@@ -616,7 +616,7 @@ fn mixed_fuel_orders_and_exchange_preserve_both_funded_budgets() {
     reversed[wood] = 1000;
     reversed[peat] = 1400;
     assert_eq!(
-        budget::price_fuel_order(&rules, &reversed, 1050, 9000).unwrap(),
+        budget::price_fuel_order(&rules, &reversed, budget::Destination::Fuel, 1050, 9000).unwrap(),
         Some((peat, 1))
     );
     exchange(&rules, &mut place);
@@ -626,4 +626,45 @@ fn mixed_fuel_orders_and_exchange_preserve_both_funded_budgets() {
     assert_eq!(pop.consumption.comfort_milli, 1300);
     assert!(1000 <= survival.0 && u128::from(rules.goods[wood].base_price) * 1000 <= survival.1);
     assert!(700 <= comfort.0 && u128::from(rules.goods[peat].base_price) * 1000 <= comfort.1);
+}
+
+#[test]
+fn a_warm_home_takes_a_neighbours_wood_but_not_its_manure_for_an_extra_fire() {
+    // The heat the home has of the 3,000 it needs against the cold, and what it takes: for a warm home the only want is a fire of 2,100.
+    for (fuel_good, units, held, takes, comfort) in [
+        ("hardwood", 1, 3000, true, 1000),
+        ("manure", 10, 3000, false, 0),
+        ("manure", 10, 0, true, 0),
+    ] {
+        let (mut rules, mut place, _) = fuel_fixture(2);
+        small(&mut place, 1);
+        settle_the_rest(&rules, &mut place, &["oats", "hardwood", "manure", "wool"]);
+        capacity(&mut rules, &mut place, CLERGY, 10_000_000);
+        for kind in &mut rules.pop_types {
+            kind.fuel_need_milli_day = 0;
+            kind.fuel_heat_micro_per_degree_day = 3000;
+        }
+        rules.comfort_heat_pm = 700;
+        place.dh_months = vec![20_000; 12];
+        let fuel_index = good(&rules, fuel_good);
+        for pop in &mut place.pops {
+            pop.stock[good(&rules, "hardwood")] = 0;
+            pop.stock[good(&rules, "manure")] = 0;
+            pop.consumption.hearth_milli = 5100;
+            pop.consumption.comfort_milli = 2100;
+        }
+        place.pops[PEASANT].consumption.hearth_milli = held;
+        place.pops[PEASANT].consumption.comfort_milli = 0;
+        place.pops[CLERGY].stock[fuel_index] = units;
+        want(&rules, &mut place, CLERGY, "oats", 6);
+        spare(&rules, &mut place, PEASANT, "oats", 50);
+        set_price(&rules, &mut place, "oats", 30);
+        set_price(&rules, &mut place, "hardwood", 80);
+        set_price(&rules, &mut place, "manure", 8);
+        exchange(&rules, &mut place);
+        let home = &place.pops[PEASANT];
+        let taken = home.stock[fuel_index];
+        assert_eq!(taken > 0, takes, "{fuel_good} at {held}: {taken}");
+        assert_eq!(home.consumption.comfort_milli, comfort);
+    }
 }

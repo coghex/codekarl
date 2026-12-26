@@ -13,7 +13,7 @@ use super::{
 
 // CK-718 adds the value given ahead to each direction of a contract. The explicit marker prevents an older economy from being
 // interpreted as the new field layout.
-const ECONOMY_STATE_SCHEMA_CK718: u32 = 0x434b_3138;
+const ECONOMY_STATE_SCHEMA_CK739: u32 = 0x434b_3339;
 
 impl Canonical for EconomyState {
     #[expect(
@@ -27,7 +27,7 @@ impl Canonical for EconomyState {
                 tag: 1,
             });
         }
-        ECONOMY_STATE_SCHEMA_CK718.encode(out)?;
+        ECONOMY_STATE_SCHEMA_CK739.encode(out)?;
         encode_length(self.places.len(), out)?;
         for place in &self.places {
             place.id.encode(out)?;
@@ -154,7 +154,7 @@ impl Canonical for EconomyState {
         reason = "The decoder follows the canonical economy field order."
     )]
     fn decode(input: &mut Reader<'_>) -> Result<Self, CanonicalError> {
-        if u32::decode(input)? != ECONOMY_STATE_SCHEMA_CK718 {
+        if u32::decode(input)? != ECONOMY_STATE_SCHEMA_CK739 {
             return Err(CanonicalError::BadTag {
                 ty: "economy schema",
                 tag: 0,

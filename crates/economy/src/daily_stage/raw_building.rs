@@ -593,19 +593,11 @@ impl RawBuildingDay<'_> {
                             grain_id,
                             record.ground.as_deref(),
                         );
-                        let ore_scale = if method.id == "bog_ore_digging" {
-                            1000
-                        } else {
-                            1
-                        };
+                        let carry = daily_production::CarryScale::for_level(record);
                         let weighted = u128::from(suitability)
                             * u128::from(record.paydays.saturating_sub(1))
                             * u128::from(factors[index])
-                            * if ore_scale == 1000 {
-                                u128::from(record.ore_factor_pm)
-                            } else {
-                                1
-                            };
+                            * u128::from(carry.of(record));
                         let (quality, reference) = if method.resource == "usable_land" {
                             (
                                 u64::from(self.quality_pm.on(record.ground.as_deref())),
@@ -618,7 +610,7 @@ impl RawBuildingDay<'_> {
                             annual,
                             season_pm: season,
                             weighted_suitability: weighted,
-                            weighted_scale: ore_scale,
+                            weighted_scale: carry.scale(),
                             filled,
                             places,
                             manager_pm: u16::try_from(manager).map_err(|_| fail())?,
@@ -921,15 +913,11 @@ impl RawBuildingDay<'_> {
                     id,
                     record.ground.as_deref(),
                 );
-                let ore = if method.id == "bog_ore_digging" {
-                    u128::from(record.ore_factor_pm)
-                } else {
-                    1
-                };
+                let carry = daily_production::CarryScale::for_level(record);
                 let weighted = u128::from(suitability)
                     * u128::from(record.paydays.saturating_sub(1))
                     * 1000
-                    * ore;
+                    * u128::from(carry.of(record));
                 let (quality, reference) = if method.resource == "usable_land" {
                     (
                         u64::from(self.quality_pm.on(record.ground.as_deref())),
@@ -942,11 +930,7 @@ impl RawBuildingDay<'_> {
                     annual,
                     season_pm: season,
                     weighted_suitability: weighted,
-                    weighted_scale: if method.id == "bog_ore_digging" {
-                        1000
-                    } else {
-                        1
-                    },
+                    weighted_scale: carry.scale(),
                     filled,
                     places,
                     manager_pm: u16::try_from(manager).map_err(|_| fail())?,

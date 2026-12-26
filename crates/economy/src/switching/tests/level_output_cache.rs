@@ -145,7 +145,7 @@ fn ck626_repeated_levels_keep_individual_upkeep_and_projection() {
         projected.lost_ramped_by_level[2]
     );
     // CK-724 adds a good, tallow, to every list kept by good.
-    assert_eq!(projection_digest(&projected), 6_799_038_002_374_049_330);
+    assert_eq!(projection_digest(&projected), 13_426_721_705_708_898_282);
 }
 
 #[test]

@@ -52,6 +52,7 @@ pub(crate) struct TerrainClaims {
 }
 
 /// Shared claims across all the buildings placed at one location.
+#[derive(Clone)]
 pub(crate) struct LandBudget {
     pub(crate) terrains: BTreeMap<String, TerrainClaims>,
 }

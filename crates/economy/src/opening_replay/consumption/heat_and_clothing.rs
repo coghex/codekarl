@@ -4,19 +4,14 @@ use super::{
     draw::{DayDraw, Order},
     error,
 };
-use crate::{DataError, Rules, clothing, fuel, meal_energy};
+use crate::{DataError, Rules, clothing, fuel};
 use ck_sim::exact_ratio::ExactRatio as Q;
 
 fn price_per(rules: &Rules, g: usize, supply: u128) -> Q {
     Q::from_unsigned(u128::from(rules.goods[g].base_price), supply)
 }
 
-/// Whether homes also burn a good daily for light.
-fn burned_for_light(rules: &Rules, g: usize) -> bool {
-    meal_energy::burned_daily(rules, &rules.goods[g])
-}
-
-/// The fuels in the order a home burns them for heat: what is also burned for light comes last (CK-724).
+/// The fuels in the order a home burns them for heat: ordinary ones, then manure, then what is also burned for light (CK-739).
 pub(in crate::opening_replay) fn fuel_ranking(rules: &Rules) -> Vec<(usize, u128)> {
     let mut ranking = rules
         .goods
@@ -28,8 +23,8 @@ pub(in crate::opening_replay) fn fuel_ranking(rules: &Rules) -> Vec<(usize, u128
         })
         .collect::<Vec<_>>();
     ranking.sort_by(|&(a, sa), &(b, sb)| {
-        burned_for_light(rules, a)
-            .cmp(&burned_for_light(rules, b))
+        fuel::heat_group(rules, a)
+            .cmp(&fuel::heat_group(rules, b))
             .then_with(|| rules.goods[b].spoil_ppm.cmp(&rules.goods[a].spoil_ppm))
             .then_with(|| price_per(rules, a, sa).cmp(&price_per(rules, b, sb)))
             .then_with(|| a.cmp(&b))
@@ -55,8 +50,8 @@ pub(in crate::opening_replay) fn clothing_ranking(rules: &Rules) -> Vec<(usize, 
     ranking
 }
 
-/// Open fuel for a home's hearth up to `target`. A fuel that is also burned for light is taken only when neither the
-/// home nor its buildings have another (CK-724).
+/// Open fuel for a home's hearth up to `target`. A group of fuels is taken only when neither the home nor its buildings have one of
+/// an earlier group (CK-724, CK-739).
 fn open_fuel(
     draw: &mut DayDraw<'_>,
     pop: usize,
@@ -64,10 +59,13 @@ fn open_fuel(
     hearth: &mut u128,
     target: u128,
 ) -> Result<(), DataError> {
-    let (fuels, light) =
-        ranking.split_at(ranking.partition_point(|&(g, _)| !burned_for_light(draw.rules, g)));
-    draw.open_into(pop, Order::Fuel, fuels, hearth, target)?;
-    draw.open_into(pop, Order::Fuel, light, hearth, target)
+    let rules = draw.rules;
+    for group in ranking
+        .chunk_by(|&(a, _), &(b, _)| fuel::heat_group(rules, a) == fuel::heat_group(rules, b))
+    {
+        draw.open_into(pop, Order::Fuel, group, hearth, target)?;
+    }
+    Ok(())
 }
 
 pub(in crate::opening_replay) fn burn(
@@ -85,7 +83,12 @@ pub(in crate::opening_replay) fn burn(
     let used = history.hearth.min(survival);
     history.hearth -= used;
     if used == survival {
-        open_fuel(draw, pop, ranking, &mut history.hearth, comfort)?;
+        let extra = ranking
+            .iter()
+            .copied()
+            .filter(|&(g, _)| fuel::comfort_heat(&draw.rules.goods[g], 1) > 0)
+            .collect::<Vec<_>>();
+        open_fuel(draw, pop, &extra, &mut history.hearth, comfort)?;
         history.hearth = history.hearth.saturating_sub(comfort);
     }
     Ok(())

@@ -257,7 +257,16 @@ fn place_market_snapshot_matches_accepted_base_with_locks_and_taste() {
     // These are independent of `PlaceMarketSnapshot` / `orders_with_views_and_parts`.
     // CK-538: the households' burns are whole kcal on one body a pop, which moves the wants in their last digits.
     // CK-724 adds tallow, good 27: it is a fuel, so the place's want of fuel counts in pounds of it as in hardwood and peat. Later goods move up one.
-    let exp_want = vec![(0, 32), (10, 9), (23, 478), (27, 13), (34, 41), (35, 68)];
+    // CK-739 adds manure, good 58, a fuel too: the same want of fuel counts in bundles of it.
+    let exp_want = vec![
+        (0, 32),
+        (10, 9),
+        (23, 478),
+        (27, 13),
+        (34, 41),
+        (35, 68),
+        (58, 410),
+    ];
     let exp_spare = vec![(barley, 510)];
     assert_eq!(nonzero_u128(snapshot.place_totals().0), exp_want);
     assert_eq!(nonzero_u128(snapshot.place_totals().1), exp_spare);
@@ -274,7 +283,8 @@ fn place_market_snapshot_matches_accepted_base_with_locks_and_taste() {
             (34, 7300),
             (35, 10429),
             // A year of table salt for a thousand people (CK-696).
-            (41, 9125)
+            (41, 9125),
+            (58, 73_000)
         ]
     );
     assert_eq!(
@@ -302,7 +312,8 @@ fn place_market_snapshot_matches_accepted_base_with_locks_and_taste() {
             (24, 12000),
             (27, 331_819),
             (34, 7300),
-            (35, 10429)
+            (35, 10429),
+            (58, 73_000)
         ]
     );
     assert_eq!(

@@ -40,6 +40,7 @@ impl GroupMarket<'_> {
                     .any(|(good, &offered)| offered && supplies(good))
             };
             let fuel = any(&|good| good.category_supplied("fuel", 1) > 0);
+            let comfort = any(&|good| crate::fuel::comfort_heat(good, 1) > 0);
             let clothing = any(&|good| good.clothing_person_days > 0);
             let book = &mut self.days[home].book;
             let budget = book.budgets[pop];
@@ -47,7 +48,8 @@ impl GroupMarket<'_> {
                 continue;
             };
             fund_again(rows, budget, |destination| match destination {
-                Destination::Fuel | Destination::ComfortFuel => fuel,
+                Destination::Fuel => fuel,
+                Destination::ComfortFuel => comfort,
                 Destination::Clothing => clothing,
                 Destination::Household(good)
                 | Destination::Herd { good, .. }

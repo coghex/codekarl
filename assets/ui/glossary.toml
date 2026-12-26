@@ -646,6 +646,10 @@ text = "Timber cut from forests. Used as fuel."
 title = "peat"
 text = "Turf cut from {bog|bogs}. Used as fuel."
 
+[term.manure]
+title = "manure"
+text = "Dung of {cattle}, {pigs}, {sheep} and {horses}, gathered by herders and dried for two weeks. Used as fuel after {peat} and wood: ten bundles warm like one load of {hardwood}. It gives no extra comfort."
+
 [term.straw]
 title = "straw"
 text = "The stalks left when {oats} and {barley} are harvested, a truss for every 25 kg: one and a half times the weight of the grain. For building and bedding in time."

@@ -79,7 +79,7 @@ pub(super) fn opening_output_of_herds(
                 record.ground.as_deref(),
                 quality_pm,
             )?;
-            let amount = u64::try_from(amount)
+            let amount = u64::try_from(super::carried(amount, record.ore_factor_pm))
                 .map_err(|_| missing_data("projection".into(), "annual output overflow"))?;
             let current = output.entry(id.clone()).or_default();
             *current = current

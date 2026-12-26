@@ -529,8 +529,8 @@ fn ck480_waiting_and_away_daily_reference() {
         // CK-696: the fixture's households, settled at their wishes, hold and order table salt.
         // CK-680 adds two saved fields for digging.
         // CK-724 adds a good, tallow, to every list kept by good.
-        assert_eq!(hash(&format!("{candidate:?}")), 4_853_336_134_990_216_758);
-        assert_eq!(hash(&format!("{ledger:?}")), 1_048_565_350_487_897_474);
+        assert_eq!(hash(&format!("{candidate:?}")), 12_705_180_667_066_283_862);
+        assert_eq!(hash(&format!("{ledger:?}")), 4_804_893_577_249_695_782);
     }
 }
 

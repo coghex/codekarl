@@ -3,9 +3,9 @@
 use super::{
     AfterState, BTreeMap, Big, DataError, Date, Fraction, LandCounts, LevelRecord, Look, MoveLook,
     MovePlan, Ordering, PlaceLookContext, PlaceState, Rules, SignedFraction, Wanted,
-    candidate_for_move, definition, free_capacity, herd_loss, herd_output, look_capacity,
-    missing_data, output, own_output, planned_ore_claims, projected_staffing_candidate,
-    release_saved_sources, single_sources, switching_heads, target_ground, value, wanted_without,
+    candidate_for_move, claims_after, definition, free_capacity, herd_loss, herd_output,
+    look_capacity, missing_data, output, own_output, projected_staffing_candidate, single_sources,
+    switching_heads, target_ground, value, wanted_without,
 };
 
 #[expect(
@@ -146,15 +146,9 @@ pub(super) fn look_in_year_with_context(
                 slot.insert((want, old, old_value));
             }
             let (want, _, old_value) = &per_level[&level.number];
-            let ore_claims = if target.id == "bog_ore_digging" && land.ore_reach.is_some() {
-                let mut released_usage = usage.clone();
-                release_saved_sources(def, &[level], &mut released_usage);
-                let Some(claims) = planned_ore_claims(land, &released_usage, &[level], 1) else {
-                    continue;
-                };
-                claims
-            } else {
-                Vec::new()
+            let Some(ore_claims) = claims_after(rules, def, land, usage, &[level], target, 1)
+            else {
+                continue;
             };
             let exact = candidate_for_move(
                 rules,

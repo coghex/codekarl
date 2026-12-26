@@ -3870,13 +3870,15 @@ fn ck467_accepted_seed_768_reference() {
         // the economy. The archive and the logs are unchanged.
         // CK-733 puts Tailtiu's raised bog on the map, where its farm cuts turf from the start, and takes the Moynagh path round it; both move the
         // economy. The archive and the logs are unchanged.
+        // CK-735 gives cold places lumber camps and turf cutting on free ground beyond their land (CK-734) from the start, and CK-739 adds the good
+        // manure, which homes gather and burn from the year before the start on. The archive and the logs are unchanged.
         let expected = if day == 0 {
             (
                 3_681_331,
                 0xc7ba_fc9b_5cf2_da1d,
                 2_109_796,
                 0x6603_4af0_e3f3_b339,
-                0x44c1_0800_4b0f_f5cc,
+                0xe37a_ee9c_c176_b710,
             )
         } else {
             (
@@ -3884,7 +3886,7 @@ fn ck467_accepted_seed_768_reference() {
                 0xc7ba_fc9b_5cf2_da1d,
                 2_110_060,
                 0xb1c0_c9ce_6b4a_7052,
-                0x704f_1f14_37e7_37e4,
+                0x2f5e_3d3c_37ba_1d66,
             )
         };
         actuals.push((
@@ -4312,16 +4314,25 @@ fn the_768_start_moves_the_recorded_woodcutting_into_peasant_camps() {
             .iter()
             .find(|(id, _)| id == place)
             .map_or(0, |(_, levels)| *levels);
+        // The scenario's list is what the record moved and what was added to it since; the built start may add levels by need (CK-735).
+        let listed = &data.places[place].lumber_camps;
         assert_eq!(
-            camps.iter().map(|camp| camp.levels).sum::<u32>(),
+            listed.iter().map(|camp| camp.levels).sum::<u32>(),
             recorded.wood + added,
-            "{place}: camp levels"
+            "{place}: listed camp levels"
+        );
+        assert!(
+            listed.iter().all(|camp| camp.owner_type == "peasant"),
+            "{place}: owner type"
         );
         assert!(
             camps
                 .iter()
-                .all(|camp| camp.owner_type.as_deref() == Some("peasant")),
-            "{place}: owner type"
+                .filter(|camp| camp.owner_type.as_deref() == Some("peasant"))
+                .map(|camp| camp.levels)
+                .sum::<u32>()
+                >= recorded.wood + added,
+            "{place}: standing camp levels"
         );
         if recorded.wood == 0 {
             assert_eq!(
@@ -4350,6 +4361,44 @@ fn the_768_start_moves_the_recorded_woodcutting_into_peasant_camps() {
         moved > 0,
         "the shipped start has woodcutting to move: {moved} levels"
     );
+}
+
+/// CK-735: a place that the water cuts off from its forest at all tides gets no camp by need, and one that a tide joins
+/// to the shore does.
+#[test]
+fn the_768_start_cuts_on_free_ground_by_need() {
+    let (_, economy, _) = super::shipped_structural_fixture();
+    let place = |id: &str| economy.places.iter().find(|place| place.id == id).unwrap();
+    let claims = |id: &str| {
+        place(id)
+            .buildings
+            .iter()
+            .flat_map(|building| &building.level_records)
+            .filter_map(|record| record.ore_claim.as_ref())
+            .map(|claim| claim.cells.len())
+            .sum::<usize>()
+    };
+    let camp = |id: &str| {
+        place(id)
+            .buildings
+            .iter()
+            .find(|building| building.kind == "lumber_camp")
+    };
+    for island in [
+        "scattery",
+        "nendrum",
+        "inisfallen",
+        "church_island_valentia",
+        "church_island_currane",
+    ] {
+        assert!(camp(island).is_none() && claims(island) == 0, "{island}");
+    }
+    assert!(camp("tara").is_some() && claims("tara") > 0);
+    assert!(camp("inishkeel").is_some(), "its listed camp");
+    // Its own land has forest enough for the one level.
+    let levels = camp("illaunloughan").map(|camp| (camp.levels, camp.owner_type.as_deref()));
+    assert_eq!(levels, Some((1, Some("religious"))));
+    assert_eq!(claims("illaunloughan"), 0);
 }
 
 /// CK-518: every place keeps at least 95% of its recorded full-staffing fuel

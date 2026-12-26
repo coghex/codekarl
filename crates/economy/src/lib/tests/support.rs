@@ -261,6 +261,7 @@ pub(crate) fn tiny_rules() -> Rules {
         grazing: BTreeMap::from([("pasture".to_owned(), BTreeMap::new())]),
         method_switch_margin_pm: 200,
         digging_limit_pm: 0,
+        outside_ground: ore_claims::free_ground::OutsideGround::default(),
         dug_goods: Vec::new(),
         food_near_pm: 125,
         comfort_near_pm: 125,
@@ -309,6 +310,9 @@ pub(super) fn install_fixture_herds(rules: &mut Rules) {
         }
     }
     rules.herd_species = shipped.herd_species.into_iter().take(3).collect();
+    for species in &mut rules.herd_species {
+        species.manure_bundles_year = None;
+    }
     rules.buildings[0].herds = shipped
         .buildings
         .iter()
@@ -857,7 +861,7 @@ pub(super) fn reserve_test_place(pop: PopState, buildings: Vec<BuildingState>) -
     }
 }
 
-pub(super) fn shipped_rules() -> Rules {
+pub(crate) fn shipped_rules() -> Rules {
     Rules::load(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/economy.toml"))
         .unwrap()
 }

@@ -22,6 +22,13 @@ pub(super) fn check_recipe_state(
     {
         return Err(format!("{name}: recipe rounding without methods"));
     }
+    let drying = &building.recipe_state.drying;
+    if !drying.valid()
+        || (!drying.is_empty()
+            && (definition.methods.is_empty() || crate::manure::good(rules).is_none()))
+    {
+        return Err(format!("{name}: invalid drying manure"));
+    }
     let known_good = |id: &str| rules.goods.iter().any(|good| good.id == id);
     // A reservation can hold opened input while upkeep opens another unit.
     // Those inputs remain opened, so their combined pantry can exceed one unit.
