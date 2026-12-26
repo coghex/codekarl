@@ -680,7 +680,7 @@ local function demographic_pop_card(pop, place_id, pop_index)
       end
       local r5 = row5_layout(card_width)
       put_term_text(result, group, dx + 5, dy + 44, {term('job')})
-      draw_bar(result, group, dx + 23, dy + 49, 26, pop.employed, pop.workers)
+      draw_bar(result, group, dx + 23, dy + 49, 26, pop.employed, pop.employed + pop.unemployed)
       put_term_text(result, group, dx + 55, dy + 44, {term('mood')})
       put_text(result, group, dx + 82, dy + 44, r5.mood_text, theme.colour('text'))
       if r5.segments ~= nil then
@@ -851,11 +851,19 @@ local function building_card(building, place_id, building_index)
   }
 end
 
+function location.employment_line(pop)
+  local line = "employed " .. pop.employed .. ", unemployed " .. pop.unemployed
+  for _, part in ipairs({"characters", "away"}) do
+    if (pop[part] or 0) > 0 then line = line .. ", " .. part .. " " .. pop[part] end
+  end
+  return line
+end
+
 local function pop_row(pop, open, place_id, pop_index)
   local lines = {
     pop.culture .. " · " .. pop.religion,
     "workers " .. pop.workers .. ", dependents " .. pop.dependents,
-    "employed " .. pop.employed .. ", unemployed " .. pop.unemployed,
+    location.employment_line(pop),
     "needs " .. percent(pop.necessities) .. " " .. percent(pop.niceties) .. " " .. percent(pop.luxuries),
     "births " .. pop.births .. ", deaths " .. pop.deaths,
     "housing: basic " .. (pop.basic_housing or 0) .. ", makeshift " .. (pop.makeshift_housing or 0),
@@ -1353,6 +1361,9 @@ local function pops_lines(place)
     lines[#lines + 1] = "  crowding: " .. (pop.crowding_pm ~= false and percent(pop.crowding_pm or 0) or "—")
     lines[#lines + 1] = "  employed: " .. pop.employed
     lines[#lines + 1] = "  unemployed: " .. pop.unemployed
+    for _, part in ipairs({"characters", "away"}) do
+      if (pop[part] or 0) > 0 then lines[#lines + 1] = "  " .. part .. ": " .. pop[part] end
+    end
     lines[#lines + 1] = "  food for the year: " .. food_display.label((pop.food_energy or {}).sustainability_pm)
     lines[#lines + 1] = "  needs: " .. percent(pop.necessities) .. " " .. percent(pop.niceties) .. " " .. percent(pop.luxuries)
     lines[#lines + 1] = "  satisfaction: " .. pop.satisfaction

@@ -3,9 +3,9 @@
 use super::{
     ADULT_AGE, Ages, BTreeMap, ConceptionRules, DataError, DeathRules, DeathTables, Files,
     KIN_KINDS, LifeCycle, LiveDeathRules, MODES, MOST_CERTAIN_AT, MOST_YEARS, MarriageAccept,
-    MarriagePool, MarriageRules, MarriageScore, MarriageWish, NAMESAKE_KINDS, NamePool, Namesakes,
-    Node, NutritionRules, PPB, Path, Patronym, Registry, RelationRules, Source, Table,
-    UpbringingRules, death_powers, events, fs,
+    MarriageKinship, MarriagePool, MarriageRules, MarriageScore, MarriageWish, NAMESAKE_KINDS,
+    NamePool, Namesakes, Node, NutritionRules, PPB, Path, Patronym, Registry, RelationRules,
+    Source, Table, UpbringingRules, death_powers, events, fs,
 };
 
 fn table_keys(
@@ -366,9 +366,10 @@ fn parse_marriage(
     source: &Source<'_>,
     table: &Table,
     registry: &Registry<'_>,
+    marriageable: &BTreeMap<String, Ages>,
 ) -> Result<MarriageRules, DataError> {
     for key in table.keys() {
-        if !["wish", "pool", "score", "accept"].contains(&key.as_str()) {
+        if !["wish", "pool", "score", "kinship", "accept"].contains(&key.as_str()) {
             return Err(source.error(format!("marriage.{key}"), "unknown section"));
         }
     }
@@ -383,6 +384,7 @@ fn parse_marriage(
         wish: parse_wish(source, section("wish")?, registry)?,
         pool: parse_pool_rules(source, section("pool")?)?,
         score: parse_score(source, section("score")?, registry)?,
+        kinship: parse_kinship(source, section("kinship")?, registry, marriageable)?,
         accept: parse_accept(source, section("accept")?)?,
     })
 }
@@ -470,7 +472,6 @@ fn parse_score(
             "age_gap",
             "opinion",
             "fame",
-            "kin",
             "child_age_penalty",
         ],
     )?;
@@ -484,13 +485,6 @@ fn parse_score(
                 .map_err(|_| source.error(entry, "the rank is too large"))
         },
     )?;
-    let kin = complete(
-        source,
-        &table["kin"],
-        "marriage.score.kin",
-        &KIN_KINDS,
-        |node, entry| source.milli(node, entry),
-    )?;
     Ok(MarriageScore {
         rank,
         rank_gap: source.milli(&table["rank_gap"], "marriage.score.rank_gap")?,
@@ -502,12 +496,62 @@ fn parse_score(
         age_gap: source.milli(&table["age_gap"], "marriage.score.age_gap")?,
         opinion: weight(source, &table["opinion"], "marriage.score.opinion")?,
         fame: weight(source, &table["fame"], "marriage.score.fame")?,
-        kin,
         child_age_penalty: source.milli(
             &table["child_age_penalty"],
             "marriage.score.child_age_penalty",
         )?,
     })
+}
+
+/// `[marriage.kinship]`: all of [`KIN_KINDS`] for a religion, and every religion of `[marriageable]`; any of them for a culture group.
+fn parse_kinship(
+    source: &Source<'_>,
+    table: &Table,
+    registry: &Registry<'_>,
+    marriageable: &BTreeMap<String, Ages>,
+) -> Result<MarriageKinship, DataError> {
+    const RELIGIONS: &str = "marriage.kinship.by_religion";
+    const GROUPS: &str = "marriage.kinship.by_culture_group";
+    table_keys(
+        source,
+        table,
+        "marriage.kinship",
+        &["by_religion", "by_culture_group"],
+    )?;
+    let points = |node: &Node, entry: &str| match source.milli(node, entry)? {
+        value if value > 0 => Err(source.error(entry, "the points must not be positive")),
+        value => Ok(value),
+    };
+    let mut kinship = MarriageKinship::default();
+    for (religion, node) in source.table(&table["by_religion"], RELIGIONS)? {
+        let entry = format!("{RELIGIONS}.{religion}");
+        if !registry.religions.contains(religion) {
+            return Err(source.error(entry, "not a religion of the rules"));
+        }
+        let numbers = complete(source, node, &entry, &KIN_KINDS, points)?;
+        kinship.by_religion.insert(religion.clone(), numbers);
+    }
+    for religion in marriageable.keys() {
+        if !kinship.by_religion.contains_key(religion) {
+            return Err(source.error(format!("{RELIGIONS}.{religion}"), "missing value"));
+        }
+    }
+    for (group, node) in source.table(&table["by_culture_group"], GROUPS)? {
+        let entry = format!("{GROUPS}.{group}");
+        if !registry.peoples.subgroups.contains(group) {
+            return Err(source.error(entry, "not a culture subgroup of the registry"));
+        }
+        let mut custom = BTreeMap::new();
+        for (kind, node) in source.table(node, &entry)? {
+            let entry = format!("{entry}.{kind}");
+            if !KIN_KINDS.contains(&kind.as_str()) {
+                return Err(source.error(entry, "unknown key"));
+            }
+            custom.insert(kind.clone(), points(node, &entry)?);
+        }
+        kinship.by_group.insert(group.clone(), custom);
+    }
+    Ok(kinship)
 }
 
 /// `[marriage.accept]`.
@@ -805,7 +849,8 @@ impl LifeCycle {
         )?;
         rules.relations = parse_relations(&source, section("relations")?, registry)?;
         rules.conception = parse_conception(&source, section("conception")?)?;
-        rules.marriage = parse_marriage(&source, section("marriage")?, registry)?;
+        rules.marriage =
+            parse_marriage(&source, section("marriage")?, registry, &rules.marriageable)?;
         rules.upbringing = parse_upbringing(&source, section("upbringing")?)?;
         rules.nutrition = parse_nutrition(&source, section("nutrition")?)?;
         rules.parse_names(names_file, names, registry)?;

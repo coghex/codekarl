@@ -2,7 +2,13 @@
 use ck_map::Backdrop;
 use ck_sim::weather::WeatherRules;
 
+use super::lows::{EndKind, Ending, Endings, High, Low, Lows};
+
+mod highs;
+
 const WORLD: i64 = 47_766;
+/// The least cosine, in millionths, that travel may divide by.
+const COSINE_LEAST: i64 = 500;
 type SteeringCache = std::sync::Arc<std::sync::OnceLock<Vec<i64>>>;
 
 fn contrast(temperature: i64, strength: i64) -> i64 {
@@ -46,9 +52,16 @@ fn smooth(input: &[i64], cols: usize, rows: usize, radius: usize, passes: usize)
     }
     values
 }
-fn round(n: i128, d: i128) -> i64 {
+fn round_wide(n: i128, d: i128) -> i128 {
     let q = (n.abs() + d / 2) / d;
-    i64::try_from(if n < 0 { -q } else { q }).expect("validated wind fits i64")
+    if n < 0 { -q } else { q }
+}
+fn round(n: i128, d: i128) -> i64 {
+    i64::try_from(round_wide(n, d)).expect("validated wind fits i64")
+}
+/// The cell that holds a centre in thousandths of a cell.
+fn cell_of(x: i64, y: i128) -> (i128, i128) {
+    (i128::from(x).div_euclid(1000), y.div_euclid(1000))
 }
 
 #[expect(
@@ -121,7 +134,28 @@ impl<'a> WindField<'a> {
                 ));
             }
         }
+        // A centre between two rows reads entries that no row reads by itself, and travel divides by them.
+        for entry in field.readable_cosines() {
+            let value = rules.cosine[entry];
+            if value < COSINE_LEAST {
+                return Err(format!(
+                    "weather.toml: cosine table entry {entry} is {value}, below {COSINE_LEAST}, where the backdrop's rows lie"
+                ));
+            }
+        }
         Ok(field)
+    }
+    /// The entries of the cosine table that a point between the backdrop's end rows can read.
+    fn readable_cosines(&self) -> std::ops::RangeInclusive<usize> {
+        let north = self.latitude(0);
+        let south = self.latitude(i64::from(self.backdrop.rows()) - 1);
+        let least = if north >= 0 && south <= 0 {
+            0
+        } else {
+            north.abs().min(south.abs())
+        };
+        let entry = |angle: i64| usize::try_from(angle).expect("valid angle");
+        entry(least / 1000)..=entry((north.abs().max(south.abs()) + 999) / 1000)
     }
     fn latitude(&self, r: i64) -> i64 {
         i64::from(
@@ -207,31 +241,32 @@ impl<'a> WindField<'a> {
             )
     }
 
-    #[expect(
-        clippy::many_single_char_names,
-        reason = "symbols match the reviewed equations"
-    )]
     fn steering_rule(&self, k: i64, r: i64, month: usize, pair: (i64, i64)) -> (i64, i64) {
-        let n = self.rules.wind_slope_blocks;
-        let east = (k + n).rem_euclid(self.count);
-        let west = (k - n).rem_euclid(self.count);
-        let sx: i64 = (0..n)
-            .map(|s| self.gap((k + s) % self.count) + self.gap((k - 1 - s).rem_euclid(self.count)))
-            .sum();
-        let north = (r - n).max(0);
-        let south = (r + n).min(i64::from(self.backdrop.rows()) - 1);
-        let sy = (south - north) * i64::from(self.backdrop.block_cells());
-        let dx = self.steering_pressure(east, r, month) - self.steering_pressure(west, r, month);
-        let dy = self.steering_pressure(k, north, month) - self.steering_pressure(k, south, month);
-        let (c, s) = self.trig(r);
-        pressure_wind(dx, dy, sx, sy, c, s, pair)
+        self.sloped(k, r, pair, i64::MAX, |k, r| {
+            self.steering_pressure(k, r, month)
+        })
     }
 
+    fn rule(&self, k: i64, r: i64, month: usize, pair: (i64, i64)) -> (i64, i64) {
+        self.sloped(k, r, pair, i64::MAX, |k, r| {
+            i64::from(self.sample(k, r, month).pressure_pa)
+        })
+    }
+
+    /// The wind that a pressure's slope between the sampled blocks about one block gives it. Each of the
+    /// two differences is held within `most`.
     #[expect(
         clippy::many_single_char_names,
         reason = "symbols match the reviewed equations"
     )]
-    fn rule(&self, k: i64, r: i64, month: usize, pair: (i64, i64)) -> (i64, i64) {
+    fn sloped(
+        &self,
+        k: i64,
+        r: i64,
+        pair: (i64, i64),
+        most: i64,
+        pressure: impl Fn(i64, i64) -> i64,
+    ) -> (i64, i64) {
         let n = self.rules.wind_slope_blocks;
         let east = (k + n).rem_euclid(self.count);
         let west = (k - n).rem_euclid(self.count);
@@ -241,23 +276,45 @@ impl<'a> WindField<'a> {
         let north = (r - n).max(0);
         let south = (r + n).min(i64::from(self.backdrop.rows()) - 1);
         let sy = (south - north) * i64::from(self.backdrop.block_cells());
-        let dx = i64::from(self.sample(east, r, month).pressure_pa)
-            - i64::from(self.sample(west, r, month).pressure_pa);
-        let dy = i64::from(self.sample(k, north, month).pressure_pa)
-            - i64::from(self.sample(k, south, month).pressure_pa);
+        let dx = (pressure(east, r) - pressure(west, r)).clamp(-most, most);
+        let dy = (pressure(k, north) - pressure(k, south)).clamp(-most, most);
         let (c, s) = self.trig(r);
         pressure_wind(dx, dy, sx, sy, c, s, pair)
     }
 
-    fn block(&self, k: i64, r: i64, month: usize) -> (i64, i64) {
-        let pair = if self.sample(k, r, month).land {
+    /// The pair of friction and speed factor of a block's own surface.
+    fn surface_pair(&self, k: i64, r: i64) -> (i64, i64) {
+        if self.sample(k, r, 0).land {
             (self.rules.wind_land_friction, self.rules.wind_land_factor)
         } else {
             (self.rules.wind_sea_friction, self.rules.wind_sea_factor)
-        };
-        self.belt_block(k, r, month, pair, |field, k, r, month, pair| {
-            field.rule(k, r, month, pair)
-        })
+        }
+    }
+
+    /// A block's centre, in thousandths of a cell.
+    fn block_centre(&self, k: i64, r: i64) -> (i64, i64) {
+        let b = i64::from(self.backdrop.block_cells());
+        (
+            (k * b + b / 2) * 1000,
+            ((r + i64::from(self.backdrop.first_row())) * b + b / 2) * 1000,
+        )
+    }
+
+    fn block(&self, k: i64, r: i64, month: usize) -> (i64, i64) {
+        self.belt_block(k, r, month, self.surface_pair(k, r), Self::rule)
+    }
+
+    /// The rows at the equatorial belt's northern and southern edges, where there is a belt.
+    fn belt_edges(&self) -> Option<(i64, i64)> {
+        let belt = self.rules.wind_belt_latitude;
+        let rows = 0..i64::from(self.backdrop.rows());
+        let north = rows
+            .clone()
+            .filter(|&q| self.latitude(q) >= belt)
+            .next_back();
+        let south = rows.into_iter().find(|&q| self.latitude(q) <= -belt);
+        (belt > 0).then_some(())?;
+        north.zip(south)
     }
 
     fn belt_block(
@@ -269,28 +326,17 @@ impl<'a> WindField<'a> {
         rule: impl Fn(&Self, i64, i64, usize, (i64, i64)) -> (i64, i64),
     ) -> (i64, i64) {
         let lat = self.latitude(r);
-        let belt = self.rules.wind_belt_latitude;
-        if lat.abs() < belt {
-            let north = (0..i64::from(self.backdrop.rows()))
-                .filter(|&q| self.latitude(q) >= belt)
-                .next_back();
-            let south = (0..i64::from(self.backdrop.rows())).find(|&q| self.latitude(q) <= -belt);
-            if let (Some(n), Some(s)) = (north, south) {
-                let a = rule(self, k, n, month, pair);
-                let b = rule(self, k, s, month, pair);
-                let whole = self.latitude(n) - self.latitude(s);
-                let part = self.latitude(n) - lat;
-                return (
-                    round(
-                        i128::from(a.0 * (whole - part) + b.0 * part),
-                        i128::from(whole),
-                    ),
-                    round(
-                        i128::from(a.1 * (whole - part) + b.1 * part),
-                        i128::from(whole),
-                    ),
-                );
-            }
+        if lat.abs() < self.rules.wind_belt_latitude
+            && let Some((n, s)) = self.belt_edges()
+        {
+            let a = rule(self, k, n, month, pair);
+            let b = rule(self, k, s, month, pair);
+            let whole = i128::from(self.latitude(n) - self.latitude(s));
+            let part = i128::from(self.latitude(n) - lat);
+            let mix = |a: i64, b: i64| {
+                round(i128::from(a) * (whole - part) + i128::from(b) * part, whole)
+            };
+            return (mix(a.0, b.0), mix(a.1, b.1));
         }
         rule(self, k, r, month, pair)
     }
@@ -367,16 +413,10 @@ impl WindField<'_> {
         clippy::many_single_char_names,
         reason = "symbols match the reviewed equations"
     )]
-    fn low_block(&self, k: i64, r: i64, month: usize, lows: &super::lows::Lows) -> (i64, i64) {
-        let pair = if self.sample(k, r, month).land {
-            (self.rules.wind_land_friction, self.rules.wind_land_factor)
-        } else {
-            (self.rules.wind_sea_friction, self.rules.wind_sea_factor)
-        };
+    fn low_block(&self, k: i64, r: i64, lows: &Lows) -> (i64, i64) {
+        let pair = self.surface_pair(k, r);
         let f = self.low_turning(r);
-        let b = i64::from(self.backdrop.block_cells());
-        let x = (k * b + b / 2) * 1000;
-        let y = ((r + i64::from(self.backdrop.first_row())) * b + b / 2) * 1000;
+        let (x, y) = self.block_centre(k, r);
         lows.entries
             .iter()
             .map(|low| {
@@ -387,36 +427,20 @@ impl WindField<'_> {
     }
 
     fn low_turning(&self, r: i64) -> i64 {
-        let belt = self.rules.wind_belt_latitude;
         let lat = self.latitude(r);
-        let row = if belt > 0 && lat.abs() < belt {
-            let north = (0..i64::from(self.backdrop.rows()))
-                .filter(|&q| self.latitude(q) >= belt)
-                .next_back();
-            let south = (0..i64::from(self.backdrop.rows())).find(|&q| self.latitude(q) <= -belt);
-            match (north, south) {
-                (Some(n), Some(s)) => {
-                    if lat >= 0 {
-                        n
-                    } else {
-                        s
-                    }
-                }
-                _ => r,
-            }
+        let row = if lat.abs() < self.rules.wind_belt_latitude
+            && let Some((north, south)) = self.belt_edges()
+        {
+            if lat >= 0 { north } else { south }
         } else {
             r
         };
         round(i128::from(145_842 * self.trig(row).1), 1_000_000)
     }
 
-    #[expect(
-        clippy::many_single_char_names,
-        reason = "symbols match the reviewed weather equations"
-    )]
     pub(super) fn at(
         &self,
-        lows: &super::lows::Lows,
+        lows: &Lows,
         i: u32,
         j: u32,
         year: i64,
@@ -425,22 +449,58 @@ impl WindField<'_> {
     ) -> Option<(i64, i64, i64)> {
         let months = std::array::from_fn(|m| self.monthly(i, j, m).unwrap_or_default());
         self.monthly(i, j, 0)?;
-        let (u, v, p) = day(&months, year, month, date);
-        if lows.entries.is_empty() {
-            return Some((u, v, p));
+        self.with_systems(
+            day(&months, year, month, date),
+            lows,
+            i,
+            j,
+            |k, r| self.low_block(k, r, lows),
+            |k, r| self.high_block(k, r, &lows.highs, self.surface_pair(k, r)),
+        )
+    }
+
+    /// Adds the lows' and the highs' parts to a cell's steady wind and pressure. The three parts are
+    /// worked and rounded apart.
+    #[expect(
+        clippy::many_single_char_names,
+        reason = "symbols match the reviewed weather equations"
+    )]
+    fn with_systems(
+        &self,
+        (mut u, mut v, mut p): (i64, i64, i64),
+        lows: &Lows,
+        i: u32,
+        j: u32,
+        low_block: impl Fn(i64, i64) -> (i64, i64),
+        high_block: impl Fn(i64, i64) -> (i64, i64),
+    ) -> Option<(i64, i64, i64)> {
+        let (x, y) = (i64::from(i) * 1000 + 500, i64::from(j) * 1000 + 500);
+        if !lows.entries.is_empty() {
+            let (du, dv) = self.part(i, j, low_block)?;
+            u += du;
+            v += dv;
+            p -= lows
+                .entries
+                .iter()
+                .map(|low| self.lowering(low, x, y))
+                .sum::<i64>();
         }
-        let (du, dv, _) = self.interpolate(i, j, 0, |field, col, row, m| {
-            let (u, v) = field.low_block(col, row, m, lows);
+        if !lows.highs.is_empty() {
+            let (du, dv) = self.part(i, j, high_block)?;
+            u += du;
+            v += dv;
+            p += self.raised(&lows.highs, x, y);
+        }
+        Some((u, v, p))
+    }
+
+    /// Weights the systems' part of the wind at the four block centres about a cell.
+    fn part(&self, i: u32, j: u32, block: impl Fn(i64, i64) -> (i64, i64)) -> Option<(i64, i64)> {
+        self.interpolate(i, j, 0, |_, k, r, _| {
+            let (u, v) = block(k, r);
             (u, v, 0)
-        })?;
-        let x = i64::from(i) * 1000 + 500;
-        let y = i64::from(j) * 1000 + 500;
-        let pressure = p - lows
-            .entries
-            .iter()
-            .map(|low| self.lowering(low, x, y))
-            .sum::<i64>();
-        Some((u + du, v + dv, pressure))
+        })
+        .map(|(u, v, _)| (u, v))
     }
 
     fn steering(&self, i: u32, j: u32, year: i64, month: usize, date: i64) -> Option<(i64, i64)> {
@@ -456,133 +516,181 @@ impl WindField<'_> {
         Some((u, v))
     }
 
-    #[expect(
-        clippy::many_single_char_names,
-        clippy::too_many_lines,
-        reason = "the hourly sequence follows the reviewed equations"
-    )]
-    pub(super) fn step(
-        &self,
-        list: &mut super::lows::Lows,
-        year: i64,
-        month: usize,
-        date: i64,
-    ) -> Vec<super::lows::Ending> {
-        use super::lows::{EndKind, Ending};
+    /// One hour of the list. Every change after the meetings is worked from the list as the meetings
+    /// leave it, so the order in which systems are taken does not matter.
+    pub(super) fn step(&self, list: &mut Lows, year: i64, month: usize, date: i64) -> Endings {
+        let day = (year, month, date);
+        let mut ended = Endings {
+            lows: self.meet_lows(&mut list.entries),
+            highs: self.meet_highs(&mut list.highs),
+        };
+        let lived: Vec<_> = list
+            .highs
+            .iter()
+            .map(|high| self.life(high, &list.entries, day))
+            .collect();
+        self.travel_lows(&mut list.entries, &list.highs, day, &mut ended.lows);
+        list.highs = self.travel_highs(lived, day, &mut ended.highs);
+        ended
+    }
+
+    /// The pairs of systems, each given as its number, centre and radius, that meet in an hour: nearest
+    /// first, each system in one pair at most.
+    fn meetings(&self, systems: &[(u64, i64, i64, i64)]) -> Vec<(u64, u64)> {
         let mut pairs = Vec::new();
-        for (i, a) in list.entries.iter().enumerate() {
-            for b in &list.entries[i + 1..] {
-                let d = self.distance_squared(a.x, a.y, b.x, b.y);
-                let threshold = self.rules.meet_share * a.radius.max(b.radius);
+        for (i, a) in systems.iter().enumerate() {
+            for b in &systems[i + 1..] {
+                let d = self.distance_squared(a.1, a.2, b.1, b.2);
+                let threshold = self.rules.meet_share * a.3.max(b.3);
                 if i128::from(d) * 1_000_000 < i128::from(threshold).pow(2) {
-                    pairs.push((d, a.number, b.number));
+                    pairs.push((d, a.0, b.0));
                 }
             }
         }
         pairs.sort_unstable();
         let mut joined = std::collections::BTreeSet::new();
-        let mut ended = Vec::new();
-        for (_, a, b) in pairs {
-            if joined.contains(&a) || joined.contains(&b) {
-                continue;
+        pairs.retain(|(_, a, b)| {
+            let free = !joined.contains(a) && !joined.contains(b);
+            if free {
+                joined.extend([*a, *b]);
             }
-            let ia = list
-                .entries
-                .iter()
-                .position(|low| low.number == a)
-                .expect("pair exists");
-            let ib = list
-                .entries
-                .iter()
-                .position(|low| low.number == b)
-                .expect("pair exists");
-            let left = &list.entries[ia];
-            let right = &list.entries[ib];
+            free
+        });
+        pairs.into_iter().map(|(_, a, b)| (a, b)).collect()
+    }
+
+    fn meet_lows(&self, lows: &mut Vec<Low>) -> Vec<Ending> {
+        let systems: Vec<_> = lows
+            .iter()
+            .map(|low| (low.number, low.x, low.y, low.radius))
+            .collect();
+        let mut ended = Vec::new();
+        for (a, b) in self.meetings(&systems) {
+            let find = |number| {
+                lows.iter()
+                    .find(|low| low.number == number)
+                    .expect("pair exists")
+                    .clone()
+            };
+            let (left, right) = (find(a), find(b));
             let bigger_left = (
-                self.strength(left),
+                self.strength(&left),
                 left.radius,
                 std::cmp::Reverse(left.number),
             ) >= (
-                self.strength(right),
+                self.strength(&right),
                 right.radius,
                 std::cmp::Reverse(right.number),
             );
             let (big, small) = if bigger_left {
-                (left.clone(), right.clone())
+                (left, right)
             } else {
-                (right.clone(), left.clone())
+                (right, left)
             };
             let amount_big = i128::from(big.depth) * i128::from(big.radius).pow(2);
             let amount_small = i128::from(small.depth) * i128::from(small.radius).pow(2);
-            let total = amount_big + amount_small;
-            let world = WORLD * 1000;
-            let mut dx = (small.x - big.x).rem_euclid(world);
-            if dx * 2 > world {
-                dx -= world;
-            }
             let mut merged = big.clone();
-            merged.x = (big.x + round(i128::from(dx) * amount_small, total)).rem_euclid(world);
-            merged.y = round(
-                i128::from(big.y) * amount_big + i128::from(small.y) * amount_small,
-                total,
-            );
+            (merged.x, merged.y) =
+                joined_centre((big.x, big.y, amount_big), (small.x, small.y, amount_small));
             merged.radius = big.radius.max(small.radius);
-            merged.depth = round(total, i128::from(merged.radius).pow(2)).min(15_000);
+            merged.depth =
+                round(amount_big + amount_small, i128::from(merged.radius).pow(2)).min(15_000);
             merged.strongest = merged.strongest.max(self.strength(&merged));
             ended.push(Ending {
                 number: small.number,
                 kind: EndKind::Merged(big.number),
-                cell: (merged.x / 1000, merged.y / 1000),
+                cell: cell_of(merged.x, i128::from(merged.y)),
                 strongest: small.strongest,
             });
-            joined.insert(a);
-            joined.insert(b);
-            list.entries.retain(|low| low.number != small.number);
-            *list
-                .entries
+            lows.retain(|low| low.number != small.number);
+            *lows
                 .iter_mut()
                 .find(|low| low.number == big.number)
                 .expect("survivor") = merged;
         }
-        let b = i64::from(self.backdrop.block_cells()) * 1000;
-        let first = i64::from(self.backdrop.first_row()) * b;
-        let end = (i64::from(self.backdrop.first_row()) + i64::from(self.backdrop.rows())) * b;
-        for low in &mut list.entries {
-            let i = u32::try_from(low.x / 1000).expect("valid x");
-            let j = u32::try_from(low.y / 1000).expect("valid y");
-            let (u, v) = self
-                .steering(i, j, year, month, date)
-                .expect("valid centre");
-            let latitude = self.point_latitude(low.y);
-            let (u, v) = carrying(
-                (u, v),
-                latitude,
-                self.rules.steer_drift_west,
-                self.rules.steer_drift_pole,
-            );
-            let c = self.cos(latitude.abs());
-            low.x = (low.x + round(i128::from(u) * 36_000_000_000, i128::from(839 * c)))
-                .rem_euclid(WORLD * 1000);
-            low.y -= round(i128::from(v) * 36_000_000_000, i128::from(839 * c));
-            if (first..end).contains(&low.y) {
-                low.strongest = low.strongest.max(self.strength(low));
-            } else {
-                ended.push(Ending {
-                    number: low.number,
-                    kind: EndKind::Left,
-                    cell: (low.x.div_euclid(1000), low.y.div_euclid(1000)),
-                    strongest: low.strongest,
-                });
-            }
-        }
-        list.entries.retain(|low| (first..end).contains(&low.y));
         ended
     }
 
-    pub(super) fn validate_list(&self, list: &super::lows::Lows) -> Result<(), String> {
+    /// The wind that carries a low: the steering wind, its own drift, and the highs' part, which turns it
+    /// aside.
+    fn carrying_low(
+        &self,
+        low: &Low,
+        highs: &[High],
+        (year, month, date): (i64, usize, i64),
+    ) -> (i64, i64) {
+        let i = u32::try_from(low.x / 1000).expect("valid x");
+        let j = u32::try_from(low.y / 1000).expect("valid y");
+        let (u, v) = carrying(
+            self.steering(i, j, year, month, date)
+                .expect("valid centre"),
+            self.point_latitude(low.y),
+            self.rules.steer_drift_west,
+            self.rules.steer_drift_pole,
+        );
+        if highs.is_empty() {
+            return (u, v);
+        }
+        let pair = (self.rules.steer_friction, self.rules.steer_factor);
+        let (du, dv) = self
+            .part(i, j, |k, r| self.high_block(k, r, highs, pair))
+            .expect("valid centre");
+        (u + du, v + dv)
+    }
+
+    /// Where an hour of a wind in centimetres a second takes a centre. The northward place stays wide: it
+    /// may lie any distance outside the rows.
+    fn travelled(&self, x: i64, y: i64, (u, v): (i64, i64)) -> (i64, i128) {
+        let by = 839 * i128::from(self.cos(self.point_latitude(y).abs()));
+        let world = i128::from(WORLD * 1000);
+        let x = i128::from(x) + round_wide(i128::from(u) * 36_000_000_000, by);
+        (
+            i64::try_from(x.rem_euclid(world)).expect("inside the ring"),
+            i128::from(y) - round_wide(i128::from(v) * 36_000_000_000, by),
+        )
+    }
+
+    /// The span of the backdrop's rows, in thousandths of a cell.
+    fn rows_span(&self) -> std::ops::Range<i64> {
         let b = i64::from(self.backdrop.block_cells()) * 1000;
-        let first = i64::from(self.backdrop.first_row()) * b;
-        let end = (i64::from(self.backdrop.first_row()) + i64::from(self.backdrop.rows())) * b;
+        let first = i64::from(self.backdrop.first_row());
+        first * b..(first + i64::from(self.backdrop.rows())) * b
+    }
+
+    /// A northward place when it is inside the backdrop's rows.
+    fn within_rows(&self, y: i128) -> Option<i64> {
+        i64::try_from(y)
+            .ok()
+            .filter(|y| self.rows_span().contains(y))
+    }
+
+    fn travel_lows(
+        &self,
+        lows: &mut Vec<Low>,
+        highs: &[High],
+        day: (i64, usize, i64),
+        ended: &mut Vec<Ending>,
+    ) {
+        lows.retain_mut(|low| {
+            let (x, y) = self.travelled(low.x, low.y, self.carrying_low(low, highs, day));
+            low.x = x;
+            if let Some(inside) = self.within_rows(y) {
+                low.y = inside;
+                low.strongest = low.strongest.max(self.strength(low));
+                return true;
+            }
+            ended.push(Ending {
+                number: low.number,
+                kind: EndKind::Left,
+                cell: cell_of(x, y),
+                strongest: low.strongest,
+            });
+            false
+        });
+    }
+
+    pub(super) fn validate_list(&self, list: &Lows) -> Result<(), String> {
+        let rows = self.rows_span();
         let mut previous = 0;
         if list.next == 0 {
             return Err("weather list: next number".into());
@@ -591,7 +699,7 @@ impl WindField<'_> {
             if low.number <= previous || low.number >= list.next {
                 return Err("weather list: number order".into());
             }
-            if !(0..WORLD * 1000).contains(&low.x) || !(first..end).contains(&low.y) {
+            if !(0..WORLD * 1000).contains(&low.x) || !rows.contains(&low.y) {
                 return Err("weather list: centre".into());
             }
             if !(50_000..=3_000_000).contains(&low.radius) {
@@ -605,12 +713,12 @@ impl WindField<'_> {
             }
             previous = low.number;
         }
-        Ok(())
+        self.validate_highs(list)
     }
 
     pub(super) fn place(
         &self,
-        list: &mut super::lows::Lows,
+        list: &mut Lows,
         i: u32,
         j: u32,
         radius: i64,
@@ -620,7 +728,7 @@ impl WindField<'_> {
             .next
             .checked_add(1)
             .ok_or("weather list: next number exhausted")?;
-        let mut low = super::lows::Low {
+        let mut low = Low {
             number: list.next,
             x: i64::from(i) * 1000 + 500,
             y: i64::from(j) * 1000 + 500,
@@ -680,12 +788,12 @@ impl WindField<'_> {
         n * n + e * e
     }
 
-    fn lowering(&self, low: &super::lows::Low, x: i64, y: i64) -> i64 {
+    fn lowering(&self, low: &Low, x: i64, y: i64) -> i64 {
         let d2 = self.distance_squared(low.x, low.y, x, y);
         shape(d2, low.radius, low.depth)
     }
 
-    pub(super) fn strength(&self, low: &super::lows::Low) -> i64 {
+    pub(super) fn strength(&self, low: &Low) -> i64 {
         let mut lat = self.point_latitude(low.y).abs();
         let belt = self.rules.wind_belt_latitude;
         let has_belt = belt > 0
@@ -715,6 +823,24 @@ impl WindField<'_> {
             .max()
             .unwrap_or(0)
     }
+}
+
+/// The centre of two joined systems, each given as its centre and its amount, the bigger first. It lies
+/// between them by their amounts, the shorter way round the ring.
+fn joined_centre(big: (i64, i64, i128), small: (i64, i64, i128)) -> (i64, i64) {
+    let total = big.2 + small.2;
+    let world = WORLD * 1000;
+    let mut dx = (small.0 - big.0).rem_euclid(world);
+    if dx * 2 > world {
+        dx -= world;
+    }
+    (
+        (big.0 + round(i128::from(dx) * small.2, total)).rem_euclid(world),
+        round(
+            i128::from(big.1) * big.2 + i128::from(small.1) * small.2,
+            total,
+        ),
+    )
 }
 
 fn nearest_root(n: u128) -> i64 {
@@ -773,8 +899,20 @@ fn low_wind(n: i64, e: i64, radius: i64, depth: i64, f: i64, pair: (i64, i64)) -
     )
 }
 
-type SteadyCache =
-    std::cell::RefCell<std::collections::HashMap<(i64, i64, usize), (i64, i64, i64)>>;
+type Cache<K, V> = std::cell::RefCell<std::collections::HashMap<K, V>>;
+
+fn cached<K: Copy + Eq + std::hash::Hash, V: Copy>(
+    cache: &Cache<K, V>,
+    key: K,
+    work: impl FnOnce() -> V,
+) -> V {
+    let found = cache.borrow().get(&key).copied();
+    found.unwrap_or_else(|| {
+        let value = work();
+        cache.borrow_mut().insert(key, value);
+        value
+    })
+}
 
 fn shape(distance_squared: i64, radius: i64, depth: i64) -> i64 {
     let radius_squared = radius * radius;
@@ -792,24 +930,22 @@ fn shape(distance_squared: i64, radius: i64, depth: i64) -> i64 {
 /// Per-picture block cache; a new instance binds the unchanged list for one image.
 pub(super) struct PictureField<'a, 'b> {
     field: &'a WindField<'b>,
-    lows: &'a super::lows::Lows,
-    steady: SteadyCache,
-    low: std::cell::RefCell<std::collections::HashMap<(i64, i64), (i64, i64)>>,
+    lows: &'a Lows,
+    steady: Cache<(i64, i64, usize), (i64, i64, i64)>,
+    low: Cache<(i64, i64), (i64, i64)>,
+    high: Cache<(i64, i64), (i64, i64)>,
 }
 
 impl<'a, 'b> PictureField<'a, 'b> {
-    pub(super) fn new(field: &'a WindField<'b>, lows: &'a super::lows::Lows) -> Self {
+    pub(super) fn new(field: &'a WindField<'b>, lows: &'a Lows) -> Self {
         Self {
             field,
             lows,
             steady: std::cell::RefCell::default(),
             low: std::cell::RefCell::default(),
+            high: std::cell::RefCell::default(),
         }
     }
-    #[expect(
-        clippy::many_single_char_names,
-        reason = "symbols match the interpolation equations"
-    )]
     pub(super) fn at(
         &self,
         i: u32,
@@ -818,72 +954,35 @@ impl<'a, 'b> PictureField<'a, 'b> {
         month: usize,
         date: i64,
     ) -> Option<(i64, i64, i64)> {
-        let (other, _) = month_pair(year, month, date);
+        let (other, ..) = month_weights(year, month, date);
         let mut months = [(0, 0, 0); 12];
         for m in [month - 1, other - 1] {
             months[m] = self.field.interpolate(i, j, m, |field, col, row, m| {
-                let key = (col, row, m);
-                if let Some(value) = self.steady.borrow().get(&key) {
-                    return *value;
-                }
-                let (u, v) = field.block(col, row, m);
-                let result = (u, v, i64::from(field.sample(col, row, m).pressure_pa));
-                self.steady.borrow_mut().insert(key, result);
-                result
+                cached(&self.steady, (col, row, m), || {
+                    let (u, v) = field.block(col, row, m);
+                    (u, v, i64::from(field.sample(col, row, m).pressure_pa))
+                })
             })?;
         }
-        let (u, v, p) = day(&months, year, month, date);
-        if self.lows.entries.is_empty() {
-            return Some((u, v, p));
-        }
-        let (du, dv, _) = self.field.interpolate(i, j, 0, |field, col, row, m| {
-            let key = (col, row);
-            let cached = self.low.borrow().get(&key).copied();
-            let (u, v) = if let Some(value) = cached {
-                value
-            } else {
-                let value = field.low_block(col, row, m, self.lows);
-                self.low.borrow_mut().insert(key, value);
-                value
-            };
-            (u, v, 0)
-        })?;
-        let x = i64::from(i) * 1000 + 500;
-        let y = i64::from(j) * 1000 + 500;
-        let lowered: i64 = self
-            .lows
-            .entries
-            .iter()
-            .map(|low| self.field.lowering(low, x, y))
-            .sum();
-        Some((u + du, v + dv, p - lowered))
-    }
-}
-
-fn month_pair(year: i64, month: usize, date: i64) -> (usize, i64) {
-    let days = match month {
-        2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
-        2 => 28,
-        4 | 6 | 9 | 11 => 30,
-        _ => 31,
-    };
-    if 2 * date > days {
-        (month % 12 + 1, year + i64::from(month == 12))
-    } else {
-        (
-            if month == 1 { 12 } else { month - 1 },
-            year - i64::from(month == 1),
+        let field = self.field;
+        field.with_systems(
+            day(&months, year, month, date),
+            self.lows,
+            i,
+            j,
+            |k, r| cached(&self.low, (k, r), || field.low_block(k, r, self.lows)),
+            |k, r| {
+                cached(&self.high, (k, r), || {
+                    field.high_block(k, r, &self.lows.highs, field.surface_pair(k, r))
+                })
+            },
         )
     }
 }
 
-/// Interpolate monthly values for a Gregorian day.
-pub(super) fn day(
-    months: &[(i64, i64, i64); 12],
-    year: i64,
-    month: usize,
-    date: i64,
-) -> (i64, i64, i64) {
+/// The month whose middle lies on a Gregorian day's other side, with the weights of the day's own month
+/// and of that one and their sum.
+fn month_weights(year: i64, month: usize, date: i64) -> (usize, i64, i64, i64) {
     fn days(year: i64, month: usize) -> i64 {
         match month {
             2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
@@ -904,9 +1003,20 @@ pub(super) fn day(
         )
     };
     let whole = here + days(other_year, other);
+    (other, whole - part, part, whole)
+}
+
+/// Interpolate monthly values for a Gregorian day.
+pub(super) fn day(
+    months: &[(i64, i64, i64); 12],
+    year: i64,
+    month: usize,
+    date: i64,
+) -> (i64, i64, i64) {
+    let (other, mine, theirs, whole) = month_weights(year, month, date);
     let a = months[month - 1];
     let b = months[other - 1];
-    let mix = |x: i64, y: i64| round(i128::from(x * (whole - part) + y * part), i128::from(whole));
+    let mix = |x: i64, y: i64| round(i128::from(x * mine + y * theirs), i128::from(whole));
     (mix(a.0, b.0), mix(a.1, b.1), mix(a.2, b.2))
 }
 /// Whole knots and the compass point the wind comes from, or calm.
@@ -934,6 +1044,32 @@ pub(super) fn display(u: i64, v: i64) -> (i64, &'static str) {
     };
     (knots, point)
 }
+/// What the weather's tests share.
+#[cfg(test)]
+pub(super) mod testing {
+    use std::path::{Path, PathBuf};
+
+    pub(in crate::game) fn shipped_root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets")
+    }
+
+    /// Makes an asset root with the shipped backdrop and the shipped rules but for the cosine table.
+    pub(in crate::game) fn root_with_cosines(root: &Path, change: impl FnOnce(&mut [i64])) {
+        let shipped = shipped_root();
+        let text = std::fs::read_to_string(shipped.join("game/weather.toml")).unwrap();
+        let mut cosine = ck_sim::weather::WeatherRules::parse(&text).unwrap().cosine;
+        change(&mut cosine);
+        let start = text.find("cosine = [").unwrap();
+        let end = start + text[start..].find(']').unwrap() + 1;
+        let changed = format!("{}cosine = {cosine:?}{}", &text[..start], &text[end..]);
+        std::fs::create_dir_all(root.join("game")).unwrap();
+        std::fs::create_dir_all(root.join("map")).unwrap();
+        std::fs::write(root.join("game/weather.toml"), changed).unwrap();
+        let backdrop = shipped.join("map/backdrop").canonicalize().unwrap();
+        std::os::unix::fs::symlink(backdrop, root.join("map/backdrop")).unwrap();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -1032,7 +1168,7 @@ mod tests {
                 "cell {i},{j}"
             );
         }
-        let mut lows = super::super::lows::Lows::default();
+        let mut lows = Lows::default();
         field
             .place(&mut lows, 21_361, 15_777, 500_000, 3000)
             .unwrap();
@@ -1049,20 +1185,20 @@ mod tests {
             (21_769_841, 15_530_381)
         );
         let bytes = lows.to_bytes().unwrap();
-        let mut restored = super::super::lows::Lows::from_bytes(&bytes).unwrap();
+        let mut restored = Lows::from_bytes(&bytes).unwrap();
         assert_eq!(restored, lows);
         assert_eq!(lows.entries[0].to_bytes().unwrap().len(), 6 * 8);
         field.step(&mut lows, 769, 1, 7);
         field.step(&mut restored, 769, 1, 7);
         assert_eq!(restored, lows);
-        let mut half = super::super::lows::Lows::default();
+        let mut half = Lows::default();
         field.place(&mut half, 26_912, 8800, 400_000, 1000).unwrap();
         field.step(&mut half, 769, 1, 7);
         assert_eq!(
             (half.entries[0].x, half.entries[0].y),
             (27_053_172, 8_721_501)
         );
-        let mut long = super::super::lows::Lows::default();
+        let mut long = Lows::default();
         field
             .place(&mut long, 14_196, 18_756, 600_000, 2000)
             .unwrap();
@@ -1234,7 +1370,7 @@ mod tests {
             113_599_039_250
         );
         assert_eq!(
-            field.low_block(357, 243 - i64::from(backdrop.first_row()), 0, &list),
+            field.low_block(357, 243 - i64::from(backdrop.first_row()), &list),
             (0, 0)
         );
         let mut first = Lows::default();
@@ -1247,8 +1383,8 @@ mod tests {
             .unwrap();
         let part = |list: &Lows| {
             let (u, v, _) = field
-                .interpolate(22833, 15538, 0, |f, c, r, m| {
-                    let (u, v) = f.low_block(c, r, m, list);
+                .interpolate(22833, 15538, 0, |f, c, r, _| {
+                    let (u, v) = f.low_block(c, r, list);
                     (u, v, 0)
                 })
                 .unwrap();
@@ -1293,7 +1429,7 @@ mod tests {
             ),
             (2322, 2394)
         );
-        let events = field.step(&mut list, 769, 1, 7);
+        let events = field.step(&mut list, 769, 1, 7).lows;
         assert_eq!(
             (
                 events[0].number,
@@ -1327,7 +1463,7 @@ mod tests {
             WeatherRules::parse(&std::fs::read_to_string(root.join("game/weather.toml")).unwrap())
                 .unwrap();
         let field = WindField::new(&backdrop, &rules).unwrap();
-        let mut list = super::super::lows::Lows::default();
+        let mut list = Lows::default();
         field
             .place(&mut list, 21361, 15777, 500_000, 3_000)
             .unwrap();
@@ -1356,7 +1492,7 @@ mod tests {
         rules.steer_drift_west = 0;
         rules.steer_drift_pole = 0;
         let field = WindField::new(&backdrop, &rules).unwrap();
-        let mut list = super::super::lows::Lows::default();
+        let mut list = Lows::default();
         field.place(&mut list, 21361, 15777, 500_000, 3000).unwrap();
         field.place(&mut list, 21892, 15336, 800_000, 2000).unwrap();
         assert_eq!(
@@ -1370,7 +1506,9 @@ mod tests {
         );
         let offset = ck_sim::weather::julian_day(769, 1, 3) - ck_sim::weather::julian_day(1, 1, 1);
         let (y, m, d) = ck_sim::weather::gregorian(offset).unwrap();
-        let ended = field.step(&mut list, y, usize::try_from(m).unwrap(), d);
+        let ended = field
+            .step(&mut list, y, usize::try_from(m).unwrap(), d)
+            .lows;
         assert_eq!(ended[0].cell, (21696, 15499));
         let low = &list.entries[0];
         assert_eq!(
@@ -1397,7 +1535,7 @@ mod tests {
         rules.steer_drift_west = 0;
         rules.steer_drift_pole = 0;
         let field = WindField::new(&backdrop, &rules).unwrap();
-        let mut original = super::super::lows::Lows::default();
+        let mut original = Lows::default();
         for i in [20002, 19902, 20102] {
             field.place(&mut original, i, 16199, 600_000, 2000).unwrap();
         }
@@ -1413,12 +1551,12 @@ mod tests {
                 .into_iter()
                 .map(|i| original.entries[i].clone())
                 .collect();
-            let mut list = super::super::lows::Lows::from_entries(4, entries);
+            let mut list = Lows::from_entries(4, entries);
             assert_eq!(list, original);
-            let events = field.step(&mut list, 769, 1, 7);
+            let events = field.step(&mut list, 769, 1, 7).lows;
             assert_eq!(
                 (events[0].number, &events[0].kind, events[0].cell),
-                (2, &super::super::lows::EndKind::Merged(1), (19952, 16199))
+                (2, &EndKind::Merged(1), (19952, 16199))
             );
             let low = &list.entries[0];
             assert_eq!(
@@ -1437,10 +1575,10 @@ mod tests {
                 ),
                 (3, 20_155_768, 16_182_211, 600_000, 2000, 1621)
             );
-            let events = field.step(&mut list, 769, 1, 7);
+            let events = field.step(&mut list, 769, 1, 7).lows;
             assert_eq!(
                 (events[0].number, &events[0].kind, events[0].cell),
-                (3, &super::super::lows::EndKind::Merged(1), (20054, 16182))
+                (3, &EndKind::Merged(1), (20054, 16182))
             );
             let low = &list.entries[0];
             assert_eq!(
@@ -1461,11 +1599,11 @@ mod tests {
         rules.steer_drift_west = 0;
         rules.steer_drift_pole = 0;
         let field = WindField::new(&backdrop, &rules).unwrap();
-        let mut list = super::super::lows::Lows::default();
+        let mut list = Lows::default();
         for _ in 0..2 {
             field.place(&mut list, 17120, 8480, 400_000, 1000).unwrap();
         }
-        let endings = field.step(&mut list, 769, 1, 7);
+        let endings = field.step(&mut list, 769, 1, 7).lows;
         assert_eq!(endings.len(), 2);
         assert_eq!((endings[0].number, endings[0].strongest), (2, 1054));
         assert_eq!(
@@ -1477,10 +1615,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the full meeting and save sequence is one example"
-    )]
     fn three_lows_remain_ordered_across_a_save_and_reload() {
         use ck_sim::Canonical;
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
@@ -1492,7 +1626,7 @@ mod tests {
         rules.steer_drift_west = 0;
         rules.steer_drift_pole = 0;
         let field = WindField::new(&backdrop, &rules).unwrap();
-        let mut original = super::super::lows::Lows::default();
+        let mut original = Lows::default();
         for (i, depth) in [(19902, 1500), (20202, 2500), (20462, 2000)] {
             field
                 .place(&mut original, i, 16199, 600_000, depth)
@@ -1510,8 +1644,8 @@ mod tests {
                 .into_iter()
                 .map(|i| original.entries[i].clone())
                 .collect();
-            let mut list = super::super::lows::Lows::from_entries(4, entries);
-            let events = field.step(&mut list, 769, 1, 7);
+            let mut list = Lows::from_entries(4, entries);
+            let events = field.step(&mut list, 769, 1, 7).lows;
             assert_eq!(
                 (
                     events[0].number,
@@ -1519,12 +1653,7 @@ mod tests {
                     events[0].cell,
                     events[0].strongest
                 ),
-                (
-                    3,
-                    &super::super::lows::EndKind::Merged(2),
-                    (20318, 16199),
-                    1621
-                )
+                (3, &EndKind::Merged(2), (20318, 16199), 1621)
             );
             assert_eq!(
                 (
@@ -1548,8 +1677,8 @@ mod tests {
                 ),
                 (2, 20_369_922, 16_179_608, 4500, 600_000, 2868)
             );
-            list = super::super::lows::Lows::from_bytes(&list.to_bytes().unwrap()).unwrap();
-            let events = field.step(&mut list, 769, 1, 7);
+            list = Lows::from_bytes(&list.to_bytes().unwrap()).unwrap();
+            let events = field.step(&mut list, 769, 1, 7).lows;
             assert_eq!(
                 (
                     events[0].number,
@@ -1557,12 +1686,7 @@ mod tests {
                     events[0].cell,
                     events[0].strongest
                 ),
-                (
-                    1,
-                    &super::super::lows::EndKind::Merged(2),
-                    (20265, 16180),
-                    1307
-                )
+                (1, &EndKind::Merged(2), (20265, 16180), 1307)
             );
             assert_eq!(
                 (
@@ -1598,7 +1722,7 @@ mod tests {
         rules.steer_drift_west = 0;
         rules.steer_drift_pole = 0;
         let field = WindField::new(&backdrop, &rules).unwrap();
-        let mut list = super::super::lows::Lows::default();
+        let mut list = Lows::default();
         field.place(&mut list, 47700, 15776, 500_000, 3000).unwrap();
         let picture = PictureField::new(&field, &list);
         for (i, pressure, u, v) in [
@@ -1614,7 +1738,7 @@ mod tests {
         }
         drop(picture);
         field.place(&mut list, 100, 15776, 800_000, 2000).unwrap();
-        let events = field.step(&mut list, 769, 1, 7);
+        let events = field.step(&mut list, 769, 1, 7).lows;
         assert_eq!(events[0].cell, (39, 15776));
         assert_eq!(
             (
@@ -1649,7 +1773,7 @@ mod tests {
             WeatherRules::parse(&std::fs::read_to_string(root.join("game/weather.toml")).unwrap())
                 .unwrap();
         let field = WindField::new(&backdrop, &rules).unwrap();
-        let mut low = super::super::lows::Low {
+        let mut low = Low {
             number: 1,
             x: 22_816_000,
             y: 15_520_000,
@@ -1691,7 +1815,7 @@ mod tests {
             WeatherRules::parse(&std::fs::read_to_string(root.join("game/weather.toml")).unwrap())
                 .unwrap();
         let field = WindField::new(&backdrop, &rules).unwrap();
-        let low = super::super::lows::Low {
+        let low = Low {
             number: 1,
             x: 22_816_000,
             y: 15_520_000,
@@ -1699,7 +1823,7 @@ mod tests {
             depth: 3000,
             strongest: 0,
         };
-        let list = super::super::lows::Lows::from_entries(2, vec![low]);
+        let list = Lows::from_entries(2, vec![low]);
         for (col, row, expected) in [
             (356, 242, (0, 0)),
             (360, 242, (-265, 443)),
@@ -1711,19 +1835,19 @@ mod tests {
             (370, 242, (-298, 497)),
         ] {
             assert_eq!(
-                field.low_block(col, row - i64::from(backdrop.first_row()), 0, &list),
+                field.low_block(col, row - i64::from(backdrop.first_row()), &list),
                 expected
             );
         }
-        let mut trial = super::super::lows::Lows::default();
+        let mut trial = Lows::default();
         field
             .place(&mut trial, 21361, 15777, 500_000, 3000)
             .unwrap();
         let row = 246 - i64::from(backdrop.first_row());
         assert_eq!(field.block(333, row, 0), (470, 258));
-        assert_eq!(field.low_block(333, row, 0, &trial), (4, -93));
+        assert_eq!(field.low_block(333, row, &trial), (4, -93));
         let steady = field.block(333, row, 0);
-        let added = field.low_block(333, row, 0, &trial);
+        let added = field.low_block(333, row, &trial);
         assert_eq!((steady.0 + added.0, steady.1 + added.1), (474, 165));
     }
 
@@ -1739,9 +1863,10 @@ mod tests {
         rules.steer_drift_pole = 0;
         let field = WindField::new(&backdrop, &rules).unwrap();
         for (depth, joined_depth, strongest) in [(2000, 4000, 2648), (9000, 15000, 6147)] {
-            let mut list = super::super::lows::Lows {
+            let mut list = Lows {
                 next: 4,
                 entries: vec![],
+                highs: vec![],
             };
             field
                 .place(&mut list, 19902, 16199, 600_000, depth)
@@ -1749,10 +1874,10 @@ mod tests {
             field
                 .place(&mut list, 20002, 16199, 600_000, depth)
                 .unwrap();
-            let endings = field.step(&mut list, 769, 1, 7);
+            let endings = field.step(&mut list, 769, 1, 7).lows;
             assert_eq!(
                 (endings[0].number, &endings[0].kind, endings[0].cell),
-                (5, &super::super::lows::EndKind::Merged(4), (19952, 16199))
+                (5, &EndKind::Merged(4), (19952, 16199))
             );
             assert_eq!(
                 (
@@ -1777,9 +1902,10 @@ mod tests {
         rules.steer_drift_west = 0;
         rules.steer_drift_pole = 0;
         let field = WindField::new(&backdrop, &rules).unwrap();
-        let mut list = super::super::lows::Lows {
+        let mut list = Lows {
             next: 7,
             entries: vec![],
+            highs: vec![],
         };
         for (i, j, radius, depth) in [
             (47766, 8608, 400_000, 1000),
@@ -1798,7 +1924,7 @@ mod tests {
         field.step(&mut list, 769, 1, 7);
         assert!(list.entries.is_empty());
         assert_eq!(list.next, 8);
-        let mut loaded = super::super::lows::Lows::from_bytes(&list.to_bytes().unwrap()).unwrap();
+        let mut loaded = Lows::from_bytes(&list.to_bytes().unwrap()).unwrap();
         field
             .place(&mut loaded, 17120, 8608, 400_000, 1000)
             .unwrap();
@@ -1882,7 +2008,7 @@ mod tests {
             WeatherRules::parse(&std::fs::read_to_string(root.join("game/weather.toml")).unwrap())
                 .unwrap();
         let field = WindField::new(&backdrop, &rules).unwrap();
-        let low = super::super::lows::Low {
+        let low = Low {
             number: 1,
             x: 22_816_000,
             y: 15_520_000,
@@ -1900,7 +2026,7 @@ mod tests {
             let (x, y) = block_centre(col, row);
             assert_eq!(field.lowering(&low, x, y), expected);
         }
-        let list = super::super::lows::Lows::from_entries(2, vec![low]);
+        let list = Lows::from_entries(2, vec![low]);
         let first = i64::from(backdrop.first_row());
         for (col, row, expected) in [
             (360, 242, (-265, 443)),
@@ -1908,11 +2034,11 @@ mod tests {
             (360, 243, (-155, 509)),
             (361, 243, (108, 1547)),
         ] {
-            assert_eq!(field.low_block(col, row - first, 0, &list), expected);
+            assert_eq!(field.low_block(col, row - first, &list), expected);
         }
         let (du, dv, _) = field
-            .interpolate(23080, 15538, 0, |f, c, r, m| {
-                let (u, v) = f.low_block(c, r, m, &list);
+            .interpolate(23080, 15538, 0, |f, c, r, _| {
+                let (u, v) = f.low_block(c, r, &list);
                 (u, v, 0)
             })
             .unwrap();
@@ -1935,7 +2061,7 @@ mod tests {
         rules.steer_drift_west = 0;
         rules.steer_drift_pole = 0;
         let field = WindField::new(&backdrop, &rules).unwrap();
-        let mut list = super::super::lows::Lows::default();
+        let mut list = Lows::default();
         field.place(&mut list, 21361, 15777, 500_000, 3000).unwrap();
         for (u, v, x, y) in [
             (728, 309, 21_412_238, 15_755_964),
@@ -1995,11 +2121,11 @@ mod tests {
             (356, 243, (-39, 942)),
             (357, 243, (-82, 942)),
         ] {
-            assert_eq!(field.low_block(col, row - first, 0, &list), expected);
+            assert_eq!(field.low_block(col, row - first, &list), expected);
         }
         let (u, v, _) = field
-            .interpolate(22833, 15538, 0, |f, c, r, m| {
-                let (u, v) = f.low_block(c, r, m, &list);
+            .interpolate(22833, 15538, 0, |f, c, r, _| {
+                let (u, v) = f.low_block(c, r, &list);
                 (u, v, 0)
             })
             .unwrap();
@@ -2019,7 +2145,7 @@ mod tests {
             WeatherRules::parse(&std::fs::read_to_string(root.join("game/weather.toml")).unwrap())
                 .unwrap();
         let field = WindField::new(&backdrop, &rules).unwrap();
-        let empty = super::super::lows::Lows::default();
+        let empty = Lows::default();
         // The designer's independent reference gives each (u, v, pressure) triple.
         for (year, month, date, values) in [
             (
@@ -2455,7 +2581,7 @@ mod tests {
             assert_eq!(field.low_turning(row), expected);
             assert_ne!(field.low_turning(row), northern_edge);
         }
-        let low = super::super::lows::Low {
+        let low = Low {
             number: 1,
             x: 10_000_000,
             y: 23_897_112,

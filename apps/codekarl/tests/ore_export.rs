@@ -144,13 +144,14 @@ fn executable_exports_a_loaded_save_without_changing_it() {
     assert_eq!((reader.info().width, reader.info().height), (4, 4));
 }
 
-// This fixture accepts only an empty stretch and low list, as created by its tiny scenario.
+// This fixture accepts only an empty stretch list and an empty list of lows and highs, as created by its tiny scenario.
 struct SaveFixture {
     economy: ck_economy::EconomyState,
     characters: ck_characters::CharacterStore,
     stretches: std::collections::BTreeMap<u64, u8>,
     low_next: u64,
     lows: Vec<u8>,
+    highs: Vec<u8>,
 }
 impl ck_sim::Canonical for SaveFixture {
     fn encode(&self, out: &mut Vec<u8>) -> Result<(), ck_sim::CanonicalError> {
@@ -158,7 +159,8 @@ impl ck_sim::Canonical for SaveFixture {
         self.characters.encode(out)?;
         self.stretches.encode(out)?;
         self.low_next.encode(out)?;
-        self.lows.encode(out)
+        self.lows.encode(out)?;
+        self.highs.encode(out)
     }
     fn decode(input: &mut ck_sim::Reader<'_>) -> Result<Self, ck_sim::CanonicalError> {
         Ok(Self {
@@ -167,6 +169,7 @@ impl ck_sim::Canonical for SaveFixture {
             stretches: std::collections::BTreeMap::decode(input)?,
             low_next: u64::decode(input)?,
             lows: Vec::decode(input)?,
+            highs: Vec::decode(input)?,
         })
     }
 }
@@ -359,7 +362,11 @@ fn replace_economy(scratch: &Scratch, path: &std::path::Path, economy: ck_econom
         &[*b"ARCH", *b"LOGS"],
     )
     .unwrap();
-    assert!(save.state.stretches.is_empty() && save.state.lows.is_empty());
+    assert!(
+        save.state.stretches.is_empty()
+            && save.state.lows.is_empty()
+            && save.state.highs.is_empty()
+    );
     save.state.economy = economy;
     let mut arch = fs::File::open(&sections[0]).unwrap();
     let mut logs = fs::File::open(&sections[1]).unwrap();

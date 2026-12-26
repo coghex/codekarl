@@ -906,7 +906,8 @@ impl CharacterStore {
                             + attempt,
                     )
                     .unwrap_or(0);
-                    candidate = self.generate_candidate(world, subject, start, index, relax)?;
+                    candidate =
+                        self.generate_candidate(world, subject, start, index, relax, false)?;
                     if candidate.is_some() {
                         break 'tiers;
                     }

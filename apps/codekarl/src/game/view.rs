@@ -131,6 +131,10 @@ pub(crate) struct PopView {
     pub(crate) jobs: Vec<(String, String, u64)>,
     /// Workers with no place.
     pub(crate) unemployed: u64,
+    /// Named able adults, whom `employed` and `unemployed` leave out.
+    pub(crate) characters: u64,
+    /// Workers away on trade jobs and expeditions.
+    pub(crate) away: u64,
     /// Food and nutrition measurements at the most recent noon.
     pub(crate) food_energy: FoodEnergyView,
     /// Foods held by this pop, apportioned by their share of daily hunger.
@@ -1559,7 +1563,12 @@ fn pop_view(
             }
         }
     }
-    let demography = demographic_view(rules, place, index, named);
+    let workforce = named
+        .and_then(|named| ck_economy::place_ageing::home_workforce(rules, place, index, named));
+    let (characters, away) = named
+        .filter(|_| workforce.is_some())
+        .map_or((0, 0), |named| (named.workers(), place.trade.held(index)));
+    let demography = demographic_view(rules, place, index, workforce);
     let (employed, unemployed) = if named.is_some() {
         (
             demography
@@ -1597,6 +1606,8 @@ fn pop_view(
             employed,
             jobs,
             unemployed,
+            characters,
+            away,
             food_energy,
             food: food_view(rules, pop),
             necessities: u64::from(pop.consumption.necessities_pm),
@@ -1988,12 +1999,10 @@ fn demographic_view(
     rules: &Rules,
     place: &PlaceState,
     index: usize,
-    named: Option<&ck_economy::population::Population>,
+    workforce: Option<(ck_economy::SexCounts, ck_economy::SexCounts)>,
 ) -> DemographyView {
     let pop = &place.pops[index];
-    let (employed, free) = named
-        .and_then(|named| ck_economy::place_ageing::home_workforce(rules, place, index, named))
-        .unwrap_or_default();
+    let (employed, free) = workforce.unwrap_or_default();
     let diseases = disease_views(rules, place, index);
     let clothing_held = ck_economy::clothing::holding_with_accounts(rules, place, index).ok();
     let clothing_days = clothing_held
@@ -2973,9 +2982,18 @@ pub(crate) mod tests {
         .field_room
     }
 
-    fn view_for_place(rules: &Rules, mut place: PlaceState) -> PlaceView {
+    fn view_for_place(rules: &Rules, place: PlaceState) -> PlaceView {
+        view_with_named(rules, place, None)
+    }
+
+    fn view_with_named(
+        rules: &Rules,
+        mut place: PlaceState,
+        named: Option<ck_economy::population::Population>,
+    ) -> PlaceView {
         place.id = "fixture".to_owned();
-        let view = build(
+        let census = named.map(|named| BTreeMap::from([(place.id.clone(), vec![named])]));
+        let view = build_with_census(
             Some(rules),
             &EconomyState {
                 supper: ck_economy::SupperState::default(),
@@ -2989,7 +3007,9 @@ pub(crate) mod tests {
                 trade: TradeCounters::default(),
             },
             &["fixture".to_owned()],
+            &BTreeMap::new(),
             test_date(),
+            census.as_ref(),
         );
         view.place("fixture")
             .expect("the fixture is in the view")
@@ -5422,5 +5442,22 @@ pub(crate) mod tests {
         );
         assert_eq!(view.open_month, Some(768 * 12 + 11));
         assert_eq!(view.months[0].deaths["measles"].men, 1);
+
+        place.pops[0].cells.men.adults = 50;
+        place.pops[0].cells.women.adults = 30;
+        place.buildings[0].employment[0].sex_jobs = BTreeMap::from([(
+            "peasant_labour".into(),
+            ck_economy::SexCounts { men: 25, women: 0 },
+        )]);
+        let mut named = ck_economy::population::Population::default();
+        named.men.adults = 4;
+        let pop = &view_with_named(&rules, place, Some(named)).pops[0];
+        assert_eq!(
+            (
+                [pop.employed, pop.unemployed, pop.characters, pop.away],
+                pop.employed + pop.unemployed + pop.characters + pop.away,
+            ),
+            ([25, 48, 4, 3], pop.workers)
+        );
     }
 }

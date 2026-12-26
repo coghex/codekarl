@@ -428,7 +428,8 @@ impl PlaceTrade {
     }
 
     /// The hands of started jobs and the people of expeditions held from a pop, who cannot be hired by another job.
-    pub(crate) fn held(&self, pop: usize) -> u64 {
+    #[must_use]
+    pub fn held(&self, pop: usize) -> u64 {
         self.jobs
             .iter()
             .filter_map(|job| job.hands.as_ref())

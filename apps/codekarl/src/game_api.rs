@@ -1780,6 +1780,8 @@ fn pop_table(pop: &PopView) -> ConfigValue {
             ),
         ),
         ("unemployed", integer(pop.unemployed)),
+        ("characters", integer(pop.characters)),
+        ("away", integer(pop.away)),
         (
             "food_energy",
             with_live_food(
@@ -4297,6 +4299,8 @@ mod tests {
                 dependents: 40,
                 employed: 70,
                 unemployed: 10,
+                characters: 0,
+                away: 0,
                 food_energy: crate::game::view::FoodEnergyView {
                     sustainability_pm: Some(1_140),
                     meal_recorded: false,

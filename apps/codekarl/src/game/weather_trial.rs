@@ -5,7 +5,7 @@ use ck_sim::{Date, GameTime};
 use serde::Deserialize;
 
 use super::{
-    lows::{EndKind, Lows},
+    lows::{EndKind, HighEnd, Lows},
     wind::{self, WindField},
 };
 
@@ -18,6 +18,8 @@ struct Trial {
     #[serde(default)]
     low: Vec<LowInput>,
     #[serde(default)]
+    high: Vec<HighInput>,
+    #[serde(default)]
     point: Vec<Point>,
     picture: Option<Picture>,
 }
@@ -27,6 +29,14 @@ struct LowInput {
     cell: [u32; 2],
     radius_m: i64,
     depth_pa: i64,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HighInput {
+    cell: [u32; 2],
+    radius_m: i64,
+    height_pa: i64,
+    air_mdeg: i64,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -67,11 +77,22 @@ fn knots(speed: i64) -> i64 {
     i64::try_from((i128::from(speed) * 9 + 231) / 463).expect("knots fit")
 }
 
+pub(crate) fn command(arguments: impl IntoIterator<Item = String>) -> Result<String, String> {
+    command_from(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"),
+        arguments,
+    )
+}
+
+/// Runs a trial on the backdrop and the weather rules of an asset root.
 #[expect(
     clippy::too_many_lines,
     reason = "the report follows the reviewed trial protocol in order"
 )]
-pub(crate) fn command(arguments: impl IntoIterator<Item = String>) -> Result<String, String> {
+fn command_from(
+    root: &Path,
+    arguments: impl IntoIterator<Item = String>,
+) -> Result<String, String> {
     let args: Vec<String> = arguments.into_iter().collect();
     if args.is_empty() || args.len() > 2 {
         return Err("expected trial file and optional picture directory".into());
@@ -87,6 +108,9 @@ pub(crate) fn command(arguments: impl IntoIterator<Item = String>) -> Result<Str
     if trial.low.len() > 1000 {
         return Err("low: too many".into());
     }
+    if trial.high.len() > 1000 {
+        return Err("high: too many".into());
+    }
     if trial.point.len() > 1000 {
         return Err("point: too many".into());
     }
@@ -98,7 +122,6 @@ pub(crate) fn command(arguments: impl IntoIterator<Item = String>) -> Result<Str
     GameTime::from_hours(last)
         .date()
         .map_err(|_| "hours: beyond last calendar hour")?;
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
     let backdrop = ck_map::load_backdrop(&root.join("map/backdrop")).map_err(|e| e.to_string())?;
     let rules = ck_sim::weather::WeatherRules::parse(
         &std::fs::read_to_string(root.join("game/weather.toml")).map_err(|e| e.to_string())?,
@@ -115,6 +138,17 @@ pub(crate) fn command(arguments: impl IntoIterator<Item = String>) -> Result<Str
                 low.depth_pa,
             )
             .map_err(|e| format!("low: {e}"))?;
+    }
+    for high in &trial.high {
+        field
+            .place_high(
+                &mut lows,
+                high.cell,
+                high.radius_m,
+                high.height_pa,
+                high.air_mdeg,
+            )
+            .map_err(|e| format!("high: {e}"))?;
     }
     let mut names = BTreeSet::new();
     for point in &trial.point {
@@ -180,6 +214,27 @@ pub(crate) fn command(arguments: impl IntoIterator<Item = String>) -> Result<Str
                 )
                 .expect("validated trial or writing to a string");
             }
+            for high in &lows.highs {
+                let cell = |at: i64| u32::try_from(at / 1000).expect("a centre inside the rows");
+                let (_, _, pressure) = field
+                    .at(&lows, cell(high.x), cell(high.y), year, month, day)
+                    .expect("a centre inside the rows");
+                writeln!(
+                    output,
+                    "high {} centre {} {} radius {} height {} air {} surface {} pressure {pressure} greatest {} worn {} fed {}",
+                    high.number,
+                    high.x,
+                    high.y,
+                    high.radius,
+                    high.height,
+                    high.air,
+                    field.surface_under(high, (year, month, day)),
+                    high.greatest,
+                    high.worn,
+                    high.fed
+                )
+                .expect("validated trial or writing to a string");
+            }
             for point in &trial.point {
                 let (u, v, p) = field
                     .at(&lows, point.cell[0], point.cell[1], year, month, day)
@@ -215,7 +270,8 @@ pub(crate) fn command(arguments: impl IntoIterator<Item = String>) -> Result<Str
         if hour == trial.hours {
             break;
         }
-        for ending in field.step(&mut lows, year, month, day) {
+        let ended = field.step(&mut lows, year, month, day);
+        for ending in ended.lows {
             match ending.kind {
                 EndKind::Merged(into) => writeln!(
                     output,
@@ -236,6 +292,22 @@ pub(crate) fn command(arguments: impl IntoIterator<Item = String>) -> Result<Str
                 )
                 .expect("validated trial or writing to a string"),
             }
+        }
+        for ending in ended.highs {
+            let how = match ending.kind {
+                HighEnd::Merged(into) => format!("merged {into}"),
+                HighEnd::Faded => "faded".to_owned(),
+                HighEnd::Worn => "worn".to_owned(),
+                HighEnd::Left => "left".to_owned(),
+                HighEnd::Belt => "belt".to_owned(),
+                HighEnd::Joined => "joined".to_owned(),
+            };
+            writeln!(
+                output,
+                "end {} {how} cell {} {} greatest {} hour {hour}",
+                ending.number, ending.cell.0, ending.cell.1, ending.greatest
+            )
+            .expect("validated trial or writing to a string");
         }
     }
     Ok(output)
@@ -345,8 +417,11 @@ impl Picture {
                 }
             }
         }
-        for low in &lows.entries {
-            let (i, j) = (low.x / 1000, low.y / 1000);
+        // A low's centre is an upright cross, a high's a slanting one.
+        let lows_at = lows.entries.iter().map(|low| (low.x, low.y, false));
+        let highs_at = lows.highs.iter().map(|high| (high.x, high.y, true));
+        for (x, y, slanting) in lows_at.chain(highs_at) {
+            let (i, j) = (x / 1000, y / 1000);
             if i >= i64::from(self.west)
                 && i < i64::from(self.east)
                 && j >= i64::from(self.north)
@@ -355,13 +430,13 @@ impl Picture {
                 let x = (i - i64::from(self.west)) / i64::from(c);
                 let y = (j - i64::from(self.north)) / i64::from(c);
                 for delta in -3..=3 {
-                    for (xx, yy) in [(x + delta, y), (x, y + delta)] {
-                        if xx >= 0 && yy >= 0 && xx < i64::from(width) && yy < i64::from(height) {
-                            let n = (usize::try_from(yy).expect("inside picture") * width as usize
-                                + usize::try_from(xx).expect("inside picture"))
-                                * 3;
-                            pixels[n..n + 3].copy_from_slice(&[0, 0, 0]);
-                        }
+                    let arms = if slanting {
+                        [(x + delta, y + delta), (x + delta, y - delta)]
+                    } else {
+                        [(x + delta, y), (x, y + delta)]
+                    };
+                    for (xx, yy) in arms {
+                        set_pixel(&mut pixels, width, height, xx, yy, [0, 0, 0]);
                     }
                 }
             }
@@ -508,6 +583,125 @@ mod tests {
         let path = dir.0.join("trial.toml");
         std::fs::write(&path, text).unwrap();
         command([path.display().to_string()])
+    }
+
+    #[test]
+    fn passing_high_trials_match_the_spec() {
+        let trials = include_str!("weather_trial/highs.txt");
+        let mut count = 0;
+        for trial in trials.split("=== ").skip(1) {
+            let (name, rest) = trial.split_once('\n').unwrap();
+            let (input, expected) = rest.split_once("---\n").unwrap();
+            assert_eq!(run_trial(input).unwrap(), expected, "trial {name}");
+            count += 1;
+        }
+        assert_eq!(count, 12);
+    }
+
+    #[test]
+    fn the_order_of_systems_in_a_trial_changes_only_their_numbers() {
+        let trials = include_str!("weather_trial/highs.txt");
+        let (_, trial) = trials.split_once("=== H\n").unwrap();
+        let (input, rest) = trial.split_once("---\n").unwrap();
+        let expected = rest.split("=== ").next().unwrap();
+        let (head, systems) = input.split_once("[[low]]\n").unwrap();
+        let (lows, tail) = systems.split_once("[[high]]\n").unwrap();
+        let (highs, point) = tail.split_once("[[point]]\n").unwrap();
+        let turned = |text: &str, mark: &str| {
+            let (first, second) = text.split_once(mark).unwrap();
+            format!("{mark}{second}{mark}{first}")
+        };
+        let input = format!(
+            "{head}{}{}[[point]]\n{point}",
+            turned(lows, "[[low]]\n"),
+            turned(highs, "[[high]]\n")
+        );
+        let swap = |number: &str| ["2", "1", "4", "3"][number.parse::<usize>().unwrap() - 1];
+        let renumbered = run_trial(&input).unwrap();
+        let mut lines: Vec<String> = renumbered
+            .lines()
+            .map(|line| {
+                let mut words: Vec<&str> = line.split(' ').collect();
+                if ["low", "high", "end"].contains(&words[0]) {
+                    words[1] = swap(words[1]);
+                    if words[2] == "merged" {
+                        words[3] = swap(words[3]);
+                    }
+                }
+                words.join(" ")
+            })
+            .collect();
+        let mut expected: Vec<&str> = expected.lines().collect();
+        lines.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(lines, expected);
+    }
+
+    #[test]
+    fn malformed_highs_are_refused() {
+        let base = "start = [769, 1, 3, 0]\nhours = 0\nevery = 1\n";
+        let high = "[[high]]\ncell = [21228, 15559]\nradius_m = 800000\nheight_pa = 2000\nair_mdeg = 5000\n";
+        assert!(run_trial(&format!("{base}{high}")).is_ok());
+        for (from, to, named) in [
+            ("cell = [21228, 15559]\n", "", "cell"),
+            ("radius_m = 800000\n", "", "radius_m"),
+            ("height_pa = 2000\n", "", "height_pa"),
+            ("air_mdeg = 5000\n", "", "air_mdeg"),
+            (
+                "air_mdeg = 5000\n",
+                "air_mdeg = 5000\ndepth_pa = 1\n",
+                "depth_pa",
+            ),
+            (
+                "height_pa = 2000",
+                "height_pa = 4001",
+                "high: weather list: a high's height",
+            ),
+        ] {
+            let error = run_trial(&format!("{base}{}", high.replace(from, to))).unwrap_err();
+            assert!(error.contains(named), "{error}");
+        }
+        let many = format!("{base}{}", high.repeat(1001));
+        assert!(run_trial(&many).unwrap_err().contains("high: too many"));
+    }
+
+    #[test]
+    fn a_picture_marks_a_high_with_no_low_in_the_list() {
+        let dir = crate::testing::Dir::new();
+        let path = dir.0.join("trial.toml");
+        std::fs::write(&path, "start = [769, 1, 3, 0]\nhours = 0\nevery = 1\n[[high]]\ncell = [21228, 15559]\nradius_m = 800000\nheight_pa = 2000\nair_mdeg = 5000\n[picture]\nwest = 20908\nnorth = 15239\neast = 21420\nsouth = 15751\ncells_per_pixel = 8\n").unwrap();
+        command([path.display().to_string(), dir.0.display().to_string()]).unwrap();
+        let file = std::fs::File::open(dir.0.join("hour-000000.png")).unwrap();
+        let mut reader = png::Decoder::new(std::io::BufReader::new(file))
+            .read_info()
+            .unwrap();
+        let mut pixels = vec![0; 64 * 64 * 3];
+        reader.next_frame(&mut pixels).unwrap();
+        let black = |x: usize, y: usize| pixels[(y * 64 + x) * 3..][..3] == [0, 0, 0];
+        for delta in 0..=3 {
+            for (x, y) in [
+                (40 + delta, 40 + delta),
+                (40 - delta, 40 + delta),
+                (40 + delta, 40 - delta),
+                (40 - delta, 40 - delta),
+            ] {
+                assert!(black(x, y), "({x}, {y})");
+            }
+        }
+        assert!(!black(40, 37) && !black(37, 40), "a low's cross is upright");
+    }
+
+    #[test]
+    fn a_trial_refuses_a_cosine_table_that_travel_cannot_divide_by() {
+        let dir = crate::testing::Dir::new();
+        wind::testing::root_with_cosines(&dir.0, |cosine| cosine[198] = 0);
+        let path = dir.0.join("trial.toml");
+        std::fs::write(&path, "start = [769, 1, 3, 0]\nhours = 0\nevery = 1\n").unwrap();
+        let error = command_from(&dir.0, [path.display().to_string()]).unwrap_err();
+        assert!(
+            error.contains("weather.toml") && error.contains("entry 198 "),
+            "{error}"
+        );
     }
 
     #[test]

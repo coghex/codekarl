@@ -304,8 +304,11 @@ note(string.format("pop_food_point %g %g", left + 40 * P, top + 36 * P))"#,
 
 #[test]
 fn pop_card_fields_route_to_their_shared_tooltips() {
-    let mut rig = rig(&[
-        r#"time(1, 1); select_place("cards", "Cards"); tabs_by_title.Cards:select("pops", true)
+    let mut rig = rig(
+        &[r#"local anonymous, crew = table.unpack(VIEWS[1].cards.pops)
+anonymous.characters, anonymous.away = 0, 0
+crew.workers, crew.employed, crew.characters, crew.away = 51, 5, 44, 2
+time(1, 1); select_place("cards", "Cards"); tabs_by_title.Cards:select("pops", true)
 local function text(content)
   if content == nil then return "nil" end
   if content.title ~= nil then return "title=" .. content.title end
@@ -343,9 +346,24 @@ tip("pop_luxuries", pop, 36 + 2 * third, 38)
 tip("pop_jobs", pop, 30, 49)
 tip("pop_mood", pop, 80, 49)
 tip("pop_food", pop, width - 10, 49)
-
-"#,
-    ]);
+tip("crew_jobs", card_object.items[2], 30, 49)
+local lines = {}
+for _, line in ipairs(require("lib.location").lines("pops", VIEWS[1].cards)) do
+  if line:find("employed") or line:find("characters") or line:find("away") then lines[#lines + 1] = line end
+end
+note("crew_lines" .. table.concat(lines))
+local employment_line = require("lib.location").employment_line
+note("crew_row " .. employment_line(anonymous) .. "|" .. employment_line(crew))
+local create_quad, bar = render.create_quad, {}
+render.create_quad = function(spec)
+  if spec.x == 23 * P and spec.y == 49 * P then bar[#bar + 1] = spec.width // P end
+  return create_quad(spec)
+end
+card_object.items[2].draw(card_object.group, 0, 0, card_object.width)
+render.create_quad = create_quad
+note("crew_bar " .. table.concat(bar, "/"))
+"#],
+    );
     rig.opened();
     let captured = notes(&rig);
     for expected in [
@@ -367,6 +385,16 @@ tip("pop_food", pop, width - 10, 49)
             "missing {expected}: {captured:?}"
         );
     }
+    let crew = captured.iter().filter(|line| line.starts_with("crew_"));
+    assert_eq!(
+        crew.collect::<Vec<_>>(),
+        [
+            "crew_jobs employed 5|unemployed 0|characters 44|away 2 part=jobs",
+            "crew_lines  employed: 96  unemployed: 12  employed: 5  unemployed: 0  characters: 44  away: 2",
+            "crew_row employed 96, unemployed 12|employed 5, unemployed 0, characters 44, away 2",
+            "crew_bar 26/26",
+        ]
+    );
     assert!(
         captured
             .iter()

@@ -8,7 +8,7 @@ use super::{
 // ---------------------------------------------------------------------------------------------------------------------
 // Epithets and namesakes (CK-365, characters slice 5b).
 
-use crate::{EpithetScope, EpithetTrigger};
+use crate::{EpithetScope, EpithetTrigger, lifecycle::KIN_KINDS};
 
 fn refused_epithets(from: &str, to: &str, entry: &str, problem: &str) {
     let error = parse_all(life_text(), names_text(), &edit(epithets_text(), from, to)).unwrap_err();
@@ -327,19 +327,17 @@ fn the_marriage_tables_load_with_what_they_state() {
         (-15_000, 10, -2_000)
     );
     assert_eq!((score.opinion, score.fame), (500_000, 200_000));
-    assert_eq!(
-        score
-            .kin
-            .iter()
-            .map(|(k, v)| (k.as_str(), *v))
-            .collect::<Vec<_>>(),
-        [
-            ("first_cousin", -40_000),
-            ("in_law", -10_000),
-            ("second_cousin", -15_000)
-        ]
-    );
     assert_eq!(score.child_age_penalty, -100_000);
+    let kinship = &marriage.kinship;
+    assert_eq!(kinship.by_religion.len(), 1);
+    assert_eq!(
+        KIN_KINDS.map(|kind| kinship.points("christianity", Some("gaelic"), kind)),
+        [
+            -1_000_000, -1_000_000, -1_000_000, -40_000, -40_000, -15_000, -10_000
+        ]
+        .map(Some)
+    );
+    assert!(kinship.by_group.is_empty());
     assert_eq!(marriage.accept.base_ppb, 500_000_000);
     assert_eq!(marriage.accept.per_score_ppb, 10_000_000);
 }
@@ -392,19 +390,6 @@ fn the_marriage_tables_refuse_what_they_name() {
         "marriage.score.rank.cleric",
         "unknown key",
     );
-    // An unknown kinship key, and one left out.
-    refused_life(
-        "kin = { first_cousin = -40,",
-        "kin = { cousin = -40,",
-        "marriage.score.kin.cousin",
-        "unknown key",
-    );
-    refused_life(
-        "kin = { first_cousin = -40, second_cousin = -15, in_law = -10 }",
-        "kin = { first_cousin = -40, second_cousin = -15 }",
-        "marriage.score.kin.in_law",
-        "missing value",
-    );
     // The pool: its near reach may not exceed its far one; a distance is a positive whole number of kilometres.
     refused_life(
         "near_km = 50",
@@ -437,6 +422,56 @@ fn the_marriage_tables_refuse_what_they_name() {
         "marriage.score.age_gap_free",
         "whole number",
     );
+}
+
+#[test]
+fn the_kinship_tables_refuse_what_they_name() {
+    // A religion's kinship: an unknown key, one left out, a positive number, and no table for a religion of `[marriageable]`.
+    refused_life(
+        "first_cousin = -40,",
+        "cousin = -40,",
+        "marriage.kinship.by_religion.christianity.cousin",
+        "unknown key",
+    );
+    refused_life(
+        ", in_law = -10 }",
+        " }",
+        "marriage.kinship.by_religion.christianity.in_law",
+        "missing value",
+    );
+    refused_life(
+        "in_law = -10 }",
+        "in_law = 10 }",
+        "marriage.kinship.by_religion.christianity.in_law",
+        "must not be positive",
+    );
+    refused_life(
+        "christianity = { parent_child",
+        "norse_paganism = { parent_child",
+        "marriage.kinship.by_religion.christianity",
+        "missing value",
+    );
+    // A custom: an unknown key, an unknown culture group, a positive number.
+    for (custom, entry, problem) in [
+        ("gaelic = { cousin = -5 }", "gaelic.cousin", "unknown key"),
+        (
+            "frankish = { in_law = -5 }",
+            "frankish",
+            "not a culture subgroup",
+        ),
+        (
+            "gaelic = { in_law = 5 }",
+            "gaelic.in_law",
+            "must not be positive",
+        ),
+    ] {
+        refused_life(
+            "[marriage.kinship.by_culture_group]",
+            &format!("[marriage.kinship.by_culture_group]\n{custom}"),
+            &format!("marriage.kinship.by_culture_group.{entry}"),
+            problem,
+        );
+    }
 }
 
 // --- Upbringing and nutrition (CK-367) -------------------------------------------------------------------------------------------
