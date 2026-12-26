@@ -183,7 +183,10 @@ near base. Equal shares were rejected: labourers would want about 18 lb of honey
 | Type | Niceties | Luxuries |
 |---|---|---|
 | labourer | ale 952, honey 48 | honey 1000 (expectation 0, so no orders) |
-| clergy | ale 708, mead 71, apples 133, herbs 88 | mead 286, apples 536, herbs 178 |
+| clergy | light 16, ale 692, mead 71, apples 133, herbs 88 | mead 286, apples 536, herbs 178 |
+| noble | light 12, ale 588, mead 200, honey 100, apples 100 | mead 600, honey 200, apples 200 |
+
+Light is a class, tallow or beeswax, and its share is taken from ale (owner, 2026-12-25; CK-729).
 
 The shares are from the research (cereals the bulk, oats before barley, dairy large, then meat). Monks eat more fish (fast days) and
 labourers more meat.
