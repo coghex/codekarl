@@ -29,6 +29,7 @@ fn ck623_real_noon_supper_history_and_loaded_serial_rows() {
     let dir = crate::testing::Dir::new();
     let prepared = shipped_start_on_payday_morning(&dir.0, None);
     let wiring = prepared.view_wiring();
+    let scenario_start = prepared.scenario.start;
     let host = crate::game::history_view::Host::new(Arc::new(|| {}));
     let mut core = test_core_running(
         prepared,
@@ -39,7 +40,7 @@ fn ck623_real_noon_supper_history_and_loaded_serial_rows() {
             fail: Box::new(|e| panic!("{e}")),
         },
     )
-    .with_history_host(host);
+    .with_history_host(host, scenario_start);
     let start = core.snapshot();
     assert_serial_places(&core, &wiring);
     assert!(core.history_months().is_empty());

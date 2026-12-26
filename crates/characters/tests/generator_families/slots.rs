@@ -350,3 +350,96 @@ fn kin_of_the_courts_house_weigh_three_times_the_others() {
     // 3 in 4, over 200 fills: 150 +- 4 standard deviations (4 x 6).
     assert!((126..=174).contains(&kin), "{kin}");
 }
+
+#[test]
+fn a_generated_place_child_is_a_twin_of_a_sibling_or_nine_months_from_every_one() {
+    let pops = pops();
+    // The birth of the boy of ten generated on `day` for the slot `key`, to a couple whose wife has daughters born on `births`, the last one
+    // dead.
+    let born = |day: GameTime, key: &str, births: &[GameTime]| {
+        let mut env = Env::new("spaced");
+        let mut father = aged(10, Sex::Male, 40, "emain", 0, "b");
+        let mut mother = aged(11, Sex::Female, 36, "emain", 0, "b");
+        father.spouses = vec![11];
+        mother.spouses = vec![10];
+        let mut daughters = Vec::new();
+        for (id, birth) in (1..).zip(births) {
+            let mut daughter = person(id, Sex::Female, *birth, locator("emain", 0), "b");
+            daughter.mother = 11;
+            mother.children.push(id);
+            daughters.push(daughter);
+        }
+        if let Some(mut dead) = daughters.pop() {
+            dead.death = Some(date(760, 1, 1));
+            ck_characters::ArchiveSink::append(&mut env.archive, &dead).expect("archived");
+        }
+        let mut store = store_of([vec![father, mother], daughters].concat());
+        let mut asked = slot(key, "fosterling", "a", 1);
+        asked.today = day;
+        asked.sex = Some(Sex::Male);
+        asked.ages = Some(SlotAges {
+            male: [10, 10],
+            female: [10, 10],
+        });
+        let out = fill(&mut store, &mut env, &pops, &asked).expect("filled");
+        assert_eq!(out.generated, out.placed);
+        let child = store.get(out.placed[0]).expect("live");
+        assert_eq!((child.father, child.mother), (10, 11), "the couple stays");
+        child.birth
+    };
+    // A boy of ten on 9 October 768 was born from 10 October 757 to 9 October 758.
+    let (first, second, third) = (date(757, 11, 30), date(758, 5, 11), date(758, 2, 21));
+    for (key, births, expected, why) in [
+        ("k0", vec![], first, "the drawn date"),
+        ("k0", vec![date(758, 8, 30)], first, "nine months before"),
+        ("k0", vec![date(757, 2, 28)], first, "nine months after"),
+        ("k0", vec![date(758, 1, 10)], date(758, 1, 10), "a twin"),
+        (
+            "k0",
+            vec![date(757, 12, 15), date(756, 12, 1)],
+            date(757, 12, 15),
+            "a twin of the living one of two",
+        ),
+        (
+            "k0",
+            vec![date(758, 7, 30)],
+            date(757, 10, 30),
+            "nine months before is nearer than a twin",
+        ),
+        (
+            "k0",
+            vec![date(757, 10, 5)],
+            date(758, 7, 5),
+            "a twin would be eleven",
+        ),
+        ("k9", vec![], second, "the drawn date"),
+        (
+            "k9",
+            vec![date(758, 9, 25)],
+            date(758, 9, 25),
+            "137 days either way: the later",
+        ),
+        ("k3", vec![], third, "the drawn date"),
+        (
+            "k3",
+            vec![date(757, 5, 31)],
+            date(758, 3, 1),
+            "February has no 31st",
+        ),
+    ] {
+        assert_eq!(
+            born(today(), key, &births),
+            expected,
+            "{key} {births:?}: {why}"
+        );
+    }
+    // Drawn for the last day of a month, a birth may move by nine whole months: 1 March is the first day nine months after 31 May. A twin of
+    // the daughter would be eleven.
+    let spring = date(768, 5, 30);
+    assert_eq!(born(spring, "k203", &[]), date(757, 5, 31));
+    assert_eq!(
+        born(spring, "k203", &[date(757, 5, 30)]),
+        date(758, 3, 1),
+        "nine months after the drawn date and the daughter's birth"
+    );
+}

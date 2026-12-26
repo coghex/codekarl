@@ -6,6 +6,7 @@ use super::{
     good_index, pay_from_with_locks, place_head, pop_wage, record_hired_wage, reserve_hands,
     wage_goods_with_locks,
 };
+use crate::last_person_assets::nobody_left;
 use crate::{DataError, EconomyState, PlaceState, Rules, herd_rooms, missing_data, receive_pop};
 use ck_sim::{Date, GameTime};
 use rayon::prelude::{IntoParallelIterator, ParallelIterator};
@@ -179,8 +180,8 @@ pub(crate) fn start_new_job(
 type Completed = (BTreeMap<(u32, u32), u64>, Vec<u32>);
 
 /// Completes the builds whose time is up: the inputs are gone, the vehicle belongs to the trader pop, free, its animal part of it from
-/// then on, and the job ends (r5 3.4, 11b.2 rule 4). Returns the hands released, by pop, and the pops whose builds are done, which look
-/// again at once (11b.4 rule 14).
+/// then on, and the job ends (r5 3.4, 11b.2 rule 4). A vehicle for a pop with nobody left passes on at once, as an estate's does.
+/// Returns the hands released, by pop, and the pops whose builds are done, which look again at once (11b.4 rule 14).
 fn complete_builds(
     rules: &Rules,
     month: u8,
@@ -253,6 +254,15 @@ fn complete_builds(
                 animals: job.animals,
             }),
         });
+        let slot = job.pop as usize;
+        let trader = place
+            .pops
+            .get(slot)
+            .ok_or_else(|| missing_data("trade.builds".to_owned(), "no such pop slot"))?;
+        if nobody_left(trader) {
+            crate::contracts::release_vehicles(rules, place, slot)
+                .map_err(|problem| missing_data("trade.builds".to_owned(), problem))?;
+        }
         built.push(job.pop);
     }
     Ok((released, built))

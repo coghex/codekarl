@@ -100,5 +100,6 @@ pub(crate) use rules_and_ratios::encode_ratio;
 pub(crate) use rules_and_ratios::ratio;
 pub(crate) use rules_and_ratios::whole;
 
+use validation_and_opening::slaughter_yield;
 pub(crate) use validation_and_opening::validate_expeditions;
 pub(crate) use validation_and_opening::validate_other_job;

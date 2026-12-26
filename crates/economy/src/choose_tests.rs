@@ -11,7 +11,7 @@ use super::choose::{carrier_bound, fit_shares, share_weight, trips_in_a_year};
 use super::expedition::{Delays, MOST_UNITS, ratio};
 use super::expedition_tests::{self, at, date_of, hours};
 use super::swap_tests::{
-    CLERGY, PEASANT, THIRD, account, cattle_farm, good, herd_rules, place, set_price,
+    CLERGY, PEASANT, THIRD, account, cattle_farm, good, herd_rules, leave_nobody, place, set_price,
     settle_the_rest, spare, stock, storehouse, want,
 };
 use ck_sim::{Canonical, Reader};

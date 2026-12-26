@@ -16,6 +16,7 @@ use crate::{
 };
 use ck_economy::events::SLOT_KINDS;
 use ck_sim::{GameTime, Stream};
+use std::cmp::Reverse;
 
 /// The ages of a slot by sex, both inclusive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -432,21 +433,73 @@ impl CharacterStore {
         best.map(|(_, house, pop)| (house.clone(), pop))
     }
 
-    /// The existing couples of `house` whose child born on `birth` would be eligible: a living husband and wife who are each other's
-    /// spouse, the wife fertile at the birth, and (for a fosterling) not the house's ruler and spouse when the court's house has a living
-    /// ruler, since a ruler's child is not fostered into such a court. Ordered by the husband's identifier.
+    /// The birth of a place child of `mother`: the date nearest to `drawn`, the later on a tie, that `fits`, is no more than nine months from
+    /// `drawn` and is, for each of her children, its birth (a twin) or nine months or more from it.
+    fn spaced_birth<A: ArchiveSink>(
+        &self,
+        archive: &A,
+        mother: u64,
+        drawn: GameTime,
+        fits: impl Fn(GameTime) -> Result<bool, Error>,
+    ) -> Result<Option<GameTime>, Error> {
+        let mut births = Vec::new();
+        for id in self.children_of(archive, mother)? {
+            if let Some(child) = self.record(archive, id)?
+                && child.mother == mother
+            {
+                births.push(dates::start_of(child.birth));
+            }
+        }
+        let spaced = |day: GameTime| -> Result<bool, Error> {
+            for birth in &births {
+                if day != *birth && dates::months_before(day.max(*birth), 9)? < day.min(*birth) {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        };
+        if fits(drawn)? && spaced(drawn)? {
+            return Ok(Some(drawn));
+        }
+        // A day past the calendar's end is after today, so it never fits: it is not tried, and it limits nothing.
+        let earliest = dates::months_before(drawn, 9)?;
+        let latest = dates::months_after(drawn, 9).ok();
+        let mut days = Vec::new();
+        for birth in &births {
+            days.extend([*birth, dates::months_before(*birth, 9)?]);
+            days.extend(dates::months_after(*birth, 9).ok());
+        }
+        days.sort_by_key(|day| (dates::days_between(drawn, *day).abs(), Reverse(*day)));
+        for day in days {
+            if day >= earliest
+                && latest.is_none_or(|latest| day <= latest)
+                && fits(day)?
+                && spaced(day)?
+            {
+                return Ok(Some(day));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The existing couples of `house` whose child drawn for `birth` would be eligible, each with the birth of that child: a living husband
+    /// and wife who are each other's spouse, the wife fertile at the birth, and (for a fosterling) not the house's ruler and spouse when the
+    /// court's house has a living ruler, since a ruler's child is not fostered into such a court. The birth is [spaced](Self::spaced_birth)
+    /// from those of the wife's children, within the permitted `ages`. Ordered by the husband's identifier.
     fn eligible_couples<P: Populations, A: ArchiveSink, L: LogSink>(
         &self,
         world: &World<'_, P, A, L>,
         request: &SlotRequest,
         house: &str,
         birth: GameTime,
-    ) -> Result<Vec<(u64, u64)>, Error> {
+        ages: [u32; 2],
+    ) -> Result<Vec<(u64, u64, GameTime)>, Error> {
         let (women, men) = (
             &world.lifecycle.conception.women,
             &world.lifecycle.conception.men,
         );
         let court_ruled = self.ruling_house(&request.house);
+        let today = dates::date_of(request.today)?;
         let mut couples = Vec::new();
         for id in self.by_house.get(house).into_iter().flatten() {
             // The child originates in the husband's pop, which must satisfy the source rules as a member's does.
@@ -463,13 +516,17 @@ impl CharacterStore {
                 .filter_map(|spouse| self.live.get(spouse))
                 .filter(|wife| wife.sex == Sex::Female && wife.spouses.contains(id))
             {
-                let age = age_years(dates::date_of(wife.birth)?, dates::date_of(birth)?);
-                if curve_ratio(women, age).0 == 0 || wife.birth >= birth {
-                    continue;
-                }
-                // The father too must have been a man of fertile age at the birth, and born before it.
-                let father_age = age_years(dates::date_of(husband.birth)?, dates::date_of(birth)?);
-                if husband.birth >= birth || curve_ratio(men, father_age).0 == 0 {
+                // Both parents must have been of fertile age at the birth, and born before it.
+                let fertile = |birth: GameTime| -> Result<bool, Error> {
+                    for (parent, curve) in [(wife, women), (husband, men)] {
+                        let age = age_years(dates::date_of(parent.birth)?, dates::date_of(birth)?);
+                        if parent.birth >= birth || curve_ratio(curve, age).0 == 0 {
+                            return Ok(false);
+                        }
+                    }
+                    Ok(true)
+                };
+                if !fertile(birth)? {
                     continue;
                 }
                 let ruler =
@@ -477,7 +534,15 @@ impl CharacterStore {
                 if request.kind == "fosterling" && ruler && court_ruled {
                     continue;
                 }
-                couples.push((husband.id, wife.id));
+                let fits = |birth: GameTime| -> Result<bool, Error> {
+                    let age = age_years(dates::date_of(birth)?, today);
+                    Ok(birth <= request.today
+                        && (ages[0]..=ages[1]).contains(&age)
+                        && fertile(birth)?)
+                };
+                if let Some(birth) = self.spaced_birth(&*world.archive, wife.id, birth, fits)? {
+                    couples.push((husband.id, wife.id, birth));
+                }
             }
         }
         Ok(couples)
@@ -535,7 +600,7 @@ impl CharacterStore {
             Some((house, family_pop)) => {
                 generate.pop = family_pop;
                 generate.house.clone_from(&house);
-                let couples = self.eligible_couples(world, request, &house, birth)?;
+                let couples = self.eligible_couples(world, request, &house, birth, [low, high])?;
                 if !couples.is_empty() {
                     let at = below(
                         &mut court_stream(
@@ -546,10 +611,11 @@ impl CharacterStore {
                         ),
                         couples.len() as u64,
                     )?;
-                    let (father, mother) =
+                    let (father, mother, birth) =
                         couples[usize::try_from(at).map_err(|_| Error::Overflow)?];
                     generate.father = father;
                     generate.mother = mother;
+                    generate.birth = Birth::On(birth);
                     if let Some(husband) = self.live.get(&father) {
                         generate.pop = husband.pop.clone();
                     }

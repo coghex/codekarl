@@ -585,6 +585,68 @@ fn an_animal_it_brings_home_goes_to_a_herd_when_the_job_that_wanted_it_has_expir
 }
 
 #[test]
+fn what_comes_home_for_a_pop_with_nobody_left_is_slaughtered_or_passed_on_at_once() {
+    let mut rules = herd_rules();
+    // More meat than the place can take.
+    rules.herd_species[0].yields[0].units = 100_000_000;
+    let mut state = cattle_trip(&mut rules, false);
+    let clergy = u32::try_from(CLERGY).unwrap();
+    let JobKind::Trade { plan } = &mut state.places[0].trade.jobs[0].kind else {
+        panic!("a trade job");
+    };
+    plan.people = vec![(clergy, 2)];
+    let church = add_building(&rules, &mut state.places[0], "monastery", 1);
+    own(&mut state.places[0], church, CLERGY, 1);
+    let house = storehouse(&rules, &mut state.places[0]);
+    tick(&rules, &mut state, at(10, 5));
+    assert_eq!(trip_expedition(&state).groups.len(), 1);
+    leave_nobody(&mut state.places[0], PEASANT);
+    state.places[0].pops[PEASANT].stock.fill(0);
+    for hour in 6..15 {
+        tick(&rules, &mut state, at(10, hour));
+    }
+    let beef = good(&rules, "beef");
+    let others = |place: &PlaceState| {
+        let pops = [CLERGY, THIRD].map(|pop| place.pops[pop].stock[beef]);
+        pops.iter().sum::<u64>() + place.buildings[church].stock[beef]
+    };
+    let before = others(&state.places[0]);
+    initialize_supper(&rules, &mut state, hours(at(10, 15))).unwrap();
+    for hour in 15..=16 {
+        tick(&rules, &mut state, at(10, hour));
+    }
+    let trade = &state.places[0].trade;
+    assert!(trade.expeditions.is_empty(), "home and unloaded");
+    assert!(trade.jobs.is_empty(), "no head is held for the slot");
+    assert!(trade.looks.is_empty());
+    assert_eq!(
+        (trade.vehicles[0].pop, trade.vehicles[0].free),
+        (clergy, true)
+    );
+    // The storehouse has room, yet nothing stays with the slot: the others there take what they can and the rest is lost.
+    let place = &state.places[0];
+    let accounts = place.buildings[house].storehouse_accounts.as_ref().unwrap();
+    for held in [&place.pops[PEASANT].stock, &accounts.pops[PEASANT]] {
+        assert!(held.iter().all(|units| *units == 0), "{held:?}");
+    }
+    let taken = others(place) - before;
+    assert!(taken > 0);
+    assert_eq!(taken + place.counters.current.lost[beef], 100_000_000);
+    // The count to supper checks the place's stock against these flows.
+    let count = &state.supper.pending.as_ref().unwrap().places["home"];
+    let received = &count.entered["expedition supplies and cargo returned"];
+    for yielded in &rules.herd_species[0].yields {
+        assert_eq!(received[good(&rules, &yielded.good)], yielded.units);
+    }
+    assert_eq!(
+        count.left["return overflow lost"],
+        state.places[0].counters.current.lost
+    );
+    validate_supper_state_at(&rules, &state, hours(at(10, 17))).unwrap();
+    validate_trade_state_at(&rules, &state, hours(at(10, 17))).unwrap();
+}
+
+#[test]
 fn an_expedition_out_of_food_goes_at_half_pace_and_a_vehicle_uses_up_a_unit_of_wear_for_each_30_days_of_travel()
  {
     let mut rules = herd_rules();

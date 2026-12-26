@@ -17,13 +17,14 @@ pub(crate) const GLYPH_HEIGHT: usize = 11;
 /// The widest a glyph may be, in font pixels.
 pub(crate) const GLYPH_WIDTH_MAX: usize = 5;
 
-/// The characters beyond printable ASCII the font draws: fada vowels, the middle dot, degree sign, ellipsis, em-dash, and small superscript and subscript digits and signs.
-const EXTRA: [char; 36] = [
-    'á', 'é', 'í', 'ó', 'ú', 'Á', 'É', 'Í', 'Ó', 'Ú', '·', '°', '…', '—', '⁰', '¹', '²', '³', '⁴',
-    '⁵', '⁶', '⁷', '⁸', '⁹', '⁺', '⁻', '₀', '₁', '₂', '₃', '₄', '₅', '₆', '₇', '₈', '₉',
+/// The characters beyond printable ASCII the font draws: fada vowels, the letters Æ, æ, ð and þ, the middle dot, degree sign, ellipsis, em-dash, and small superscript and subscript digits and signs.
+const EXTRA: [char; 40] = [
+    'á', 'é', 'í', 'ó', 'ú', 'Á', 'É', 'Í', 'Ó', 'Ú', 'Æ', 'æ', 'ð', 'þ', '·', '°', '…', '—', '⁰',
+    '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹', '⁺', '⁻', '₀', '₁', '₂', '₃', '₄', '₅', '₆', '₇',
+    '₈', '₉',
 ];
 
-/// Every character the font draws a glyph for: printable ASCII (U+0020 to U+007E), fada vowels, the middle dot, degree sign, ellipsis, em-dash, and small superscript and subscript digits and signs.
+/// Every character the font draws a glyph for: printable ASCII (U+0020 to U+007E), fada vowels, the letters Æ, æ, ð and þ, the middle dot, degree sign, ellipsis, em-dash, and small superscript and subscript digits and signs.
 pub(crate) fn font_set() -> Vec<char> {
     (0x20_u8..=0x7E).map(char::from).chain(EXTRA).collect()
 }
@@ -366,7 +367,7 @@ mod tests {
     fn every_character_of_the_set_has_a_glyph_of_the_right_shape_and_nothing_else_has() {
         let font = shipped();
         let set = font_set();
-        assert_eq!(set.len(), 95 + 10 + 4 + 22);
+        assert_eq!(set.len(), 95 + 10 + 4 + 4 + 22);
         assert_eq!(
             font.characters().collect::<BTreeSet<_>>(),
             set.iter().copied().collect()
@@ -841,7 +842,7 @@ mod tests {
             glyph.rows[rows].iter().all(|row| !row.contains('#'))
         };
         let accented: BTreeSet<char> = "áéíóúÁÉÍÓÚ".chars().collect();
-        let descending: BTreeSet<char> = "gjpqy,;".chars().collect();
+        let descending: BTreeSet<char> = "gjpqyþ,;".chars().collect();
         let raised: BTreeSet<char> = "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻".chars().collect();
         let lowered: BTreeSet<char> = "₀₁₂₃₄₅₆₇₈₉".chars().collect();
         for character in font_set() {
@@ -1146,6 +1147,57 @@ mod tests {
             unsupported_names(&shipped(), &scenarios),
             Vec::<String>::new()
         );
+    }
+
+    #[test]
+    fn every_name_pool_and_status_source_is_fully_supported_by_all_three_fonts() {
+        #[derive(Deserialize)]
+        struct Names {
+            pool: BTreeMap<String, Pool>,
+        }
+        #[derive(Deserialize)]
+        struct Pool {
+            patronym: BTreeMap<String, String>,
+            men: Vec<(String, String)>,
+            women: Vec<String>,
+        }
+        #[derive(Deserialize)]
+        struct Economy {
+            status_profile: BTreeMap<String, Profile>,
+        }
+        #[derive(Deserialize)]
+        struct Profile {
+            sources: Vec<String>,
+        }
+        let game = directory().join("../../game");
+        let read = |name: &str| fs::read_to_string(game.join(name)).expect("the shipped data file");
+        let names: Names = toml::from_str(&read("lifecycle/names.toml")).expect("the name pools");
+        let economy: Economy = toml::from_str(&read("economy.toml")).expect("the status profiles");
+        let mut texts = Vec::new();
+        for (key, pool) in names.pool {
+            let men = pool
+                .men
+                .into_iter()
+                .flat_map(|(name, genitive)| [name, genitive]);
+            let shown = men.chain(pool.women).chain(pool.patronym.into_values());
+            texts.extend(shown.map(|text| (format!("pool {key}"), text)));
+        }
+        for (key, profile) in economy.status_profile {
+            let shown = profile.sources.into_iter();
+            texts.extend(shown.map(|text| (format!("status profile {key}"), text)));
+        }
+        let fonts = shipped_set();
+        let mut problems = Vec::new();
+        for font_name in ["standard", "small", "tiny"] {
+            let font = fonts.get(font_name).unwrap();
+            for (place, text) in &texts {
+                let missing = unsupported(font, text);
+                if !missing.is_empty() {
+                    problems.push(format!("{font_name}: {place}: {text}: {missing:?}"));
+                }
+            }
+        }
+        assert_eq!(problems, Vec::<String>::new());
     }
 
     #[test]

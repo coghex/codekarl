@@ -1,9 +1,10 @@
--- Search ordering for the find popup. The scenario uses these accented Latin letters; matching folds them to their base letter.
+-- Search ordering for the find popup. The scenario uses these Latin letters; matching folds them to their plain spelling.
 local model = {}
 local folded = {}
 for base, variants in pairs({
   a = "áàâäãåÁÀÂÄÃÅ", e = "éèêëÉÈÊË", i = "íìîïÍÌÎÏ",
   o = "óòôöõÓÒÔÖÕ", u = "úùûüÚÙÛÜ", c = "çÇ", n = "ñÑ", y = "ýÿÝ",
+  ae = "æÆ", th = "þÞðÐ",
 }) do
   for _, code in utf8.codes(variants) do folded[utf8.char(code)] = base end
 end

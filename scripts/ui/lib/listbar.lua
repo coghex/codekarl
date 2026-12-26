@@ -60,9 +60,10 @@ local retired = {}
 local FOLDS = {
   {"\u{E1}", "a"}, {"\u{E9}", "e"}, {"\u{ED}", "i"}, {"\u{F3}", "o"}, {"\u{FA}", "u"},
   {"\u{C1}", "a"}, {"\u{C9}", "e"}, {"\u{CD}", "i"}, {"\u{D3}", "o"}, {"\u{DA}", "u"},
+  {"\u{E6}", "ae"}, {"\u{C6}", "ae"}, {"\u{FE}", "th"}, {"\u{DE}", "th"}, {"\u{F0}", "th"}, {"\u{D0}", "th"},
 }
 
--- A text without regard to case, with the acute vowels counted as the plain ones.
+-- A text without regard to case, with the acute vowels counted as the plain ones, ash as "ae", and thorn and eth as "th".
 local function fold(value)
   value = string.lower(value)
   for _, pair in ipairs(FOLDS) do

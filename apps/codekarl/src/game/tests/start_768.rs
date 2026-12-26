@@ -3862,21 +3862,23 @@ fn ck467_accepted_seed_768_reference() {
         // CK-703 and CK-716 change which trips set out, and CK-720 which payments a deal takes; they move the economy after the first noon only.
         // CK-722 gives each seat its steward from the start, which changes the opening's economy. The archive and the logs are unchanged.
         // So do the opening's cattle (CK-715), a base client's render of 1% (CK-721) and the good tallow (CK-724), here together.
+        // CK-727 raises the infirm's cold rate to the elders', which moves the saved shares of a cold death in their cells after the first day.
+        // CK-730 moves the births of three generated place children away from their siblings', which changes their life logs. The archive is unchanged.
         let expected = if day == 0 {
             (
                 3_681_331,
                 0xc7ba_fc9b_5cf2_da1d,
-                2_109_934,
-                0x0545_8b69_31e6_73b1,
+                2_109_796,
+                0x6603_4af0_e3f3_b339,
                 0xa1c4_a701_f15b_cb9e,
             )
         } else {
             (
                 3_681_331,
                 0xc7ba_fc9b_5cf2_da1d,
-                2_110_198,
-                0xf4e6_df8b_30c0_abfa,
-                0x88b2_ed8a_5096_0cb3,
+                2_110_060,
+                0xb1c0_c9ce_6b4a_7052,
+                0xf600_a929_6752_6da6,
             )
         };
         actuals.push((

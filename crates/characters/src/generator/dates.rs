@@ -1,7 +1,7 @@
 //! Calendar arithmetic of the generator (CK-369): whole days, years and months back from a date, and the day a character turns an age.
 #![deny(clippy::float_arithmetic)]
 
-use crate::Error;
+use crate::{Error, cycle::first_after};
 use ck_sim::{Date, GameTime, days_in_month, is_leap_year};
 
 const HOURS_PER_DAY: u64 = 24;
@@ -69,6 +69,18 @@ pub(crate) fn months_before(time: GameTime, months: u32) -> Result<GameTime, Err
     let month = u8::try_from(index % 12 + 1).map_err(|_| Error::Overflow)?;
     let longest = days_in_month(year, month).map_err(|_| Error::Overflow)?;
     day_start(year, month, date.day.min(longest))
+}
+
+/// The first day that is `months` months after `time` as [`months_before`] counts them: the same day of the month, or the 1st of the next
+/// month where that month has no such day.
+pub(crate) fn months_after(time: GameTime, months: u32) -> Result<GameTime, Error> {
+    let first = first_after(time, months)?;
+    let (target, day) = (date_of(first)?, date_of(time)?.day);
+    if day <= days_in_month(target.year, target.month).map_err(|_| Error::Overflow)? {
+        day_start(target.year, target.month, day)
+    } else {
+        first_after(first, 1)
+    }
 }
 
 /// The day a character born on `birth` turns `age`: the same day of the year, except that a 29 February birthday falls on 1 March in a

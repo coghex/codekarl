@@ -37,6 +37,8 @@ pub(super) struct View {
     pub(super) campaign: u64,
     /// The history's first month (rule 10).
     pub(super) origin: (u16, u8),
+    /// The scenario's start date.
+    pub(super) start: ck_map::ScenarioStart,
     /// The finished years, by year and file hash.
     pub(super) years: Vec<(u16, [u8; 32])>,
     /// Years whose file may not be on disk yet: their bytes by hash.
@@ -56,6 +58,18 @@ impl View {
         let (year, month) = self.horizon?;
         let last = index_of(year, month);
         (last >= index_of(self.origin.0, self.origin.1)).then_some(last)
+    }
+
+    /// The days of the history's first month that were played, and the days in it; one of one when it is not the month the scenario
+    /// starts in.
+    fn first_month_days(&self) -> (u128, u128) {
+        let start = self.start;
+        match ck_sim::days_in_month(start.year, start.month) {
+            Ok(length) if self.origin == (start.year, start.month) => {
+                (u128::from(length + 1 - start.day), u128::from(length))
+            }
+            _ => (1, 1),
+        }
     }
 }
 
@@ -528,20 +542,29 @@ pub(super) fn graph(view: &View, cache: &Mutex<Cache>, request: &Request) -> Ans
         }
     }
     let graph = &request.graph;
+    let (first_days, whole_days) = view.first_month_days();
     let mut months = Months::new(view, cache);
     let mut raw = Vec::new();
     for bucket in step.bucket(first)..=step.bucket(last) {
         let (low, high) = step.span(bucket);
         let (low, high) = (low.max(first), high.min(last));
         let mut samples = Vec::new();
+        let mut people_days = 0;
         for index in low.max(origin)..=high {
             if let Some(month) = months.get(index)
                 && let Some(part) = cut(&request.subject, month)
             {
-                samples.push(sample(graph, &part));
+                let one = sample(graph, &part);
+                let days = if index == origin {
+                    first_days
+                } else {
+                    whole_days
+                };
+                people_days += u128::from(one.people) * days;
+                samples.push(one);
             }
         }
-        raw.push((low, high, samples));
+        raw.push((low, high, samples, people_days));
     }
     let mut keys: Vec<String> = match graph {
         Graph::People => vec!["workers".into(), "dependents".into()],
@@ -550,7 +573,7 @@ pub(super) fn graph(view: &View, cache: &Mutex<Cache>, request: &Request) -> Ans
         Graph::Price(good) => vec![good.clone()],
         Graph::Made | Graph::Used => {
             let mut totals: BTreeMap<&String, f64> = BTreeMap::new();
-            for (_, _, samples) in &raw {
+            for (_, _, samples, _) in &raw {
                 for one in samples {
                     let by_good = if *graph == Graph::Made {
                         &one.made
@@ -580,7 +603,7 @@ pub(super) fn graph(view: &View, cache: &Mutex<Cache>, request: &Request) -> Ans
     };
     let columns = raw
         .into_iter()
-        .map(|(low, high, samples)| {
+        .map(|(low, high, samples, people_days)| {
             let n = samples.len();
             let (from, to) = (of_index(low), of_index(high.max(low)));
             if n == 0 {
@@ -610,11 +633,14 @@ pub(super) fn graph(view: &View, cache: &Mutex<Cache>, request: &Request) -> Ans
                     counts
                         .iter()
                         .map(|count| {
-                            if people_sum == 0 {
+                            if people_days == 0 {
                                 Value::Undefined
                             } else {
-                                // count / average people * 12 / months, per 1,000; the months cancel.
-                                Value::Number(*count as f64 * 12_000.0 / people_sum as f64)
+                                // count * 12 / people summed over the months, per 1,000; a partial first month counts for its share.
+                                Value::Number(
+                                    (u128::from(*count) * 12_000 * whole_days) as f64
+                                        / people_days as f64,
+                                )
                             }
                         })
                         .collect()
@@ -1256,12 +1282,22 @@ mod tests {
         }
     }
 
+    fn start(year: u16, month: u8, day: u8) -> ck_map::ScenarioStart {
+        ck_map::ScenarioStart {
+            year,
+            month,
+            day,
+            hour: 0,
+        }
+    }
+
     fn view(origin: (u16, u8), horizon: Option<(u16, u8)>, running: Vec<MonthRecord>) -> View {
         View {
             revision: 7,
             saves: std::env::temp_dir().join("ck-history-view-missing"),
             campaign: 1,
             origin,
+            start: start(origin.0, origin.1, 1),
             years: Vec::new(),
             pending: Vec::new(),
             running: Arc::new(running),
@@ -1571,6 +1607,40 @@ mod tests {
     }
 
     #[test]
+    fn a_partial_first_month_counts_its_days_in_the_rate_only() {
+        let running = vec![
+            month(768, 10, vec![place("cong", 600, 400, 1, 3)]),
+            month(768, 11, vec![place("cong", 500, 400, 0, 1)]),
+            month(768, 12, vec![place("cong", 500, 300, 2, 2)]),
+        ];
+        let mut game = view((768, 10), Some((768, 12)), running);
+        game.start = start(768, 10, 9);
+        let monthly = chart(ask(&game, Graph::BirthsDeaths, Range::Year, 250));
+        let october = &monthly.columns[9];
+        // 9 to 31 October is 23 of 31 days.
+        assert_eq!(
+            october.values[1],
+            Value::Number(3.0 * 12_000.0 * 31.0 / (1_000.0 * 23.0))
+        );
+        assert_eq!(october.counts, [1, 3]);
+        assert!((october.people - 1_000.0).abs() < 1e-9);
+        let november = &monthly.columns[10];
+        assert_eq!(november.values[1], Value::Number(12_000.0 / 900.0));
+        let all = chart(ask(&game, Graph::BirthsDeaths, Range::All, 250));
+        let year = &all.columns[0];
+        assert_eq!(
+            year.values[1],
+            Value::Number(6.0 * 12_000.0 * 31.0 / (1_000.0 * 23.0 + 1_700.0 * 31.0))
+        );
+        assert_eq!(year.counts, [3, 6]);
+        assert!((year.people - 900.0).abs() < 1e-9);
+        // A history that begins after the scenario's start month counts its first month whole.
+        game.start = start(768, 9, 9);
+        let later = chart(ask(&game, Graph::BirthsDeaths, Range::Year, 250));
+        assert_eq!(later.columns[9].values[1], Value::Number(36.0));
+    }
+
+    #[test]
     fn a_gap_is_no_record_and_a_rate_without_people_is_undefined() {
         let running = vec![
             month(770, 1, vec![place("cong", 0, 0, 0, 2)]),
@@ -1742,6 +1812,7 @@ mod tests {
             saves: dir.clone(),
             campaign: 1,
             origin: (768, 12),
+            start: start(768, 12, 1),
             years: vec![(768, first_hash), (769, second_hash), (770, third_hash)],
             // 770's file is not written yet: its bytes are held.
             pending: vec![(third_hash, Arc::new(third))],
@@ -1947,6 +2018,7 @@ mod tests {
             saves: std::env::temp_dir().join("ck-history-view-missing"),
             campaign: 1,
             origin: (770, 1),
+            start: start(770, 1, 1),
             years: vec![(770, hash)],
             pending: vec![(hash, Arc::new(held))],
             running: Arc::new(vec![month(772, 6, vec![place("cong", 1, 0, 0, 0)])]),

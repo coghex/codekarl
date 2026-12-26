@@ -1772,6 +1772,7 @@ pub(crate) fn scheduler_for_demography_test(prepared: &Prepared) -> Scheduler<Ga
 pub(crate) fn connect(prepared: Prepared, wake: Arc<dyn Fn() + Send + Sync>) -> Connected {
     let scheduler_inputs = SchedulerInputs::new(&prepared);
     let history_rules = prepared.economy_rules.clone();
+    let start = prepared.scenario.start;
     let (parts, history, gameplay) = CoreParts::split(prepared);
     let wiring_gameplay = gameplay.clone();
     let (sender, receiver) = channel();
@@ -1794,7 +1795,7 @@ pub(crate) fn connect(prepared: Prepared, wake: Arc<dyn Fn() + Send + Sync>) -> 
             parts
                 .core(move || scheduler_inputs.scheduler(), reset_runtime, outputs)
                 .with_history(history, history_builder(history_rules))
-                .with_history_host(history_host)
+                .with_history_host(history_host, start)
                 .with_terminal_probe(move || {
                     terminal_runtime
                         .as_ref()
@@ -7235,6 +7236,7 @@ pub(super) mod stretch_save_tests {
         use super::super::history_view::{Graph, Host, Outcome, Range, Request, Subject};
         let dir = crate::testing::Dir::new();
         let source = shipped_start_on_the_31st(&dir.0, None);
+        let start = source.scenario.start;
         let outputs = || Outputs {
             log: Box::new(|_, _| {}),
             publish: Box::new(|_| {}),
@@ -7245,7 +7247,7 @@ pub(super) mod stretch_save_tests {
             let _ = ready.send(());
         }));
         let mut core = test_core_running(source, dir.0.join("saves"), outputs())
-            .with_history_host(host.clone());
+            .with_history_host(host.clone(), start);
         let first = core.snapshot().history_revision;
         assert!(first > 0, "a game with history publishes it at once");
         // Nothing is recorded before the first 1st: no subjects beyond `global` and no chart.
@@ -7700,7 +7702,7 @@ pub(super) mod stretch_save_tests {
         assert_eq!(
             hashes::rules_hash(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"))
                 .unwrap(),
-            "71f7ac2838afb2d6"
+            "21f63bc0b9e2ae9c"
         );
         let mut save = source.simulation.save(source.identity.meta(42));
         let weather = source.weather.as_ref().unwrap();

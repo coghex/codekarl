@@ -170,8 +170,8 @@ pub(crate) struct Core<S, C> {
     expeditions: Option<ExpeditionBuilder<S>>,
     pop_trade: Option<TradeBuilder<S>>,
     history: Option<(super::history::Recorder, HistoryBuilder<S>)>,
-    /// Where the graph viewer reads the history (CK-441), and the revision of what it was last given.
-    history_host: Option<super::history_view::Host>,
+    /// Where the graph viewer reads the history (CK-441), with the scenario's start date, and the revision of what it was last given.
+    history_host: Option<(super::history_view::Host, ck_map::ScenarioStart)>,
     history_revision: u64,
     /// The revision of `view`; `0` while the core has no view.
     revision: u64,
@@ -484,15 +484,19 @@ where
     }
 
     /// Gives the graph viewer a place to read the history from (rule 42).
-    pub(super) fn with_history_host(mut self, host: super::history_view::Host) -> Self {
-        self.history_host = Some(host);
+    pub(super) fn with_history_host(
+        mut self,
+        host: super::history_view::Host,
+        start: ck_map::ScenarioStart,
+    ) -> Self {
+        self.history_host = Some((host, start));
         self.publish_history(true);
         self
     }
 
     /// Publishes the running history to the graph viewer under a new revision. `reset` marks a load or a new game.
     fn publish_history(&mut self, reset: bool) {
-        let (Some((history, _)), Some(host)) = (&self.history, &self.history_host) else {
+        let (Some((history, _)), Some((host, start))) = (&self.history, &self.history_host) else {
             return;
         };
         self.history_revision = super::history_view::next_revision();
@@ -501,7 +505,7 @@ where
             .date()
             .ok()
             .and_then(super::history_view::horizon_at);
-        host.publish(history.view(self.history_revision, horizon), reset);
+        host.publish(history.view(self.history_revision, horizon, *start), reset);
     }
 
     #[cfg(test)]

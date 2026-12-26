@@ -12,8 +12,8 @@ use std::collections::BTreeMap;
 use ck_sim::{Canonical, GameTime, Reader};
 
 use super::swap_tests::{
-    CLERGY, PEASANT, THIRD, add_building, capacity, cattle_farm, good, head, herd_rules, place,
-    set_price, settle_the_rest, spare, stock, target, want,
+    CLERGY, PEASANT, THIRD, add_building, capacity, cattle_farm, good, head, herd_rules,
+    leave_nobody, own, place, set_price, settle_the_rest, spare, stock, storehouse, target, want,
 };
 use super::*;
 
