@@ -10,15 +10,16 @@ fn a_funded_herd_receives_cattle_before_the_older_job() {
     set_price(&rules, &mut place, "cattle", 24);
     set_price(&rules, &mut place, "oats", 1);
     settle_the_rest(&rules, &mut place, &["oats"]);
-    spare(&rules, &mut place, THIRD, "oats", 1000);
+    // Enough to pay for all fifteen head it wants.
+    spare(&rules, &mut place, THIRD, "oats", 3000);
     want(&rules, &mut place, CLERGY, "oats", 100);
     // Herd animals do not fund orders: the seller needs other surplus to fund its payment want.
     spare(&rules, &mut place, CLERGY, "honey", 1000);
     capacity(&mut rules, &mut place, THIRD, 100_000_000);
     let seller = cattle_farm(&rules, &mut place, 8, &[(CLERGY, 1)]);
-    // The buyer's two herds are below standard: shortfalls 3 and 2.
-    let first = cattle_farm(&rules, &mut place, 4, &[(THIRD, 1)]);
-    let second = cattle_farm(&rules, &mut place, 5, &[(THIRD, 1)]);
+    // The buyer's two herds are empty, so its order finds no ox of its own (CK-731): shortfalls 7 and 7.
+    let first = cattle_farm(&rules, &mut place, 0, &[(THIRD, 1)]);
+    let second = cattle_farm(&rules, &mut place, 0, &[(THIRD, 1)]);
     place.pops[THIRD].stock[wood(&rules)] = 4;
     let mut state = state_of(place);
     state.order_build(&rules, 0, THIRD, "ox_cart", 0).unwrap();
@@ -26,11 +27,11 @@ fn a_funded_herd_receives_cattle_before_the_older_job() {
     let job = &state.places[0].trade.jobs[0];
     assert_eq!(job.stock[wood(&rules)], 4, "the wood was set aside at once");
     assert_eq!(job.animal_lack(0), 1);
-    // Its lack and the herds' shortfalls are separate wants of the trader's: 1 + 3 + 2, all in the place's buy orders.
+    // Its lack and the herds' shortfalls are separate wants of the trader's: 1 + 7 + 7, all in the place's buy orders.
     let orders = daily_market_orders(&rules, &state.places[0]).unwrap();
     assert_eq!(
         (orders.buy_units[cattle], orders.sell_units[cattle]),
-        (6, 1)
+        (15, 1)
     );
     swap::run_daily_swaps(&rules, &mut state).unwrap();
     let place = &state.places[0];
@@ -41,7 +42,7 @@ fn a_funded_herd_receives_cattle_before_the_older_job() {
     );
     assert_eq!(
         (head(place, first), head(place, second)),
-        (5, 5),
+        (1, 0),
         "the first funded herd received the head"
     );
     assert!(!place.trade.jobs[0].ready());
@@ -95,8 +96,9 @@ fn a_given_up_jobs_animal_goes_back_to_a_herd_below_its_standard_and_its_goods_t
     state
         .order_build(&rules, 0, THIRD, "ox_cart", made)
         .unwrap();
-    // The job holds three of its four wood and, as if by a swap, one head.
-    state.places[0].trade.jobs[0].animals[0] = 1;
+    // The job holds three of its four wood and one head of its trader's own herd.
+    assert_eq!(state.places[0].trade.jobs[0].animals[0], 1);
+    assert_eq!(head(&state.places[0], farm), 3);
     assert_eq!(state.places[0].pops[THIRD].stock[wood(&rules)], 0);
     let total_wood = |state: &EconomyState| {
         state.places[0].pops[THIRD].stock[wood(&rules)]
@@ -116,7 +118,7 @@ fn a_given_up_jobs_animal_goes_back_to_a_herd_below_its_standard_and_its_goods_t
     let place = &state.places[0];
     assert_eq!(
         head(place, farm),
-        5,
+        4,
         "the head went back to the herd below its standard"
     );
     assert!(

@@ -2,8 +2,8 @@
 
 use super::{
     BTreeMap, BTreeSet, CachedPlace, DataError, Decision, EconomyState, Evaluation, JourneyQuery,
-    Look, LookCache, LookInputs, Looker, Party, PlaceState, Rules, Shape, Trip, Ways, Worked,
-    missing_data, trade,
+    Look, LookCache, LookInputs, Looker, Party, PlaceState, Rules, Shape, Trip, VehicleParts, Ways,
+    Worked, missing_data, trade,
 };
 use crate::last_person_assets::nobody_left;
 use crate::swap::HouseholdMarket;
@@ -330,8 +330,16 @@ pub(super) fn run_looks_with_cache(
                     trade::start_new_job(rules, state, place, now)?;
                     mutated = true;
                 }
-                Some(Decision::Build { kind, trip }) => {
-                    state.order_build_for(rules, place, pop, kind, Some(*trip), now)?;
+                Some(Decision::Build { kind, parts, trip }) => {
+                    state.order_build_for(
+                        rules,
+                        place,
+                        pop,
+                        kind,
+                        parts.as_ref(),
+                        Some(*trip),
+                        now,
+                    )?;
                     observer.observe(LookEvent::Build);
                     trade::start_new_job(rules, state, place, now)?;
                     mutated = true;
@@ -674,16 +682,22 @@ pub(super) fn gather_destinations(
 }
 
 impl EconomyState {
-    /// Orders a build as [`EconomyState::order_build`] does, for the trip `trip` a trader's look has chosen it for (11b.4 rule 14).
+    /// Orders a build as [`EconomyState::order_build`] does, of the `parts` and for the trip `trip` a trader's look has chosen
+    /// (11b.4 rule 14, CK-731).
     ///
     /// # Errors
     /// As [`EconomyState::order_build`].
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The order names its trader, its vehicle, the vehicle's parts and the trip it is for."
+    )]
     pub(crate) fn order_build_for(
         &mut self,
         rules: &Rules,
         place: usize,
         pop: usize,
         kind: usize,
+        parts: Option<&VehicleParts>,
         trip: Option<Trip>,
         now: u64,
     ) -> Result<u64, DataError> {
@@ -693,7 +707,7 @@ impl EconomyState {
             .ok_or_else(|| missing_data("trade.order_build".to_owned(), "vehicle kind is missing"))?
             .id
             .clone();
-        let number = self.order_build(rules, place, pop, &id, now)?;
+        let number = self.order_build_of(rules, place, pop, &id, parts, now)?;
         if let Some(job) = self.places[place]
             .trade
             .jobs

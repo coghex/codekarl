@@ -879,8 +879,10 @@ luxuries_centi=0
 base_price=40
 pop_limit_milli=5000
 [[goods]]
-id="beeswax"
+id="beeswax"     # light as five pounds of tallow (CK-728)
 category = "hides_wax"
+tags=["light"]
+supplies={ light=5000 }
 unit="pound"
 weight_g=450
 volume_ml=500
@@ -892,8 +894,8 @@ pop_limit_milli=2000
 [[goods]]
 id="tallow"     # cattle and sheep fat: burned for light, and a fuel (CK-724)
 category = "hides_wax"
-tags=["fuel"]
-supplies={ fuel=22 }
+tags=["fuel", "light"]
+supplies={ fuel=22, light=1000 }
 unit="pound"
 weight_g=450
 volume_ml=500
@@ -2427,16 +2429,11 @@ clergy=6000
 labourer=2000
 noble=2000
 peasant=1000
-[ticking_rates_million.beeswax]
-clergy=4000
-labourer=500
-noble=2000     # candles for the hall: between labourers (500) and monks (4000)
-peasant=250
-[ticking_rates_million.tallow]
+[ticking_rates_million.light]     # a class: tallow or beeswax. Monks and nobles burn it; the others have the hearth's light (CK-728)
 clergy=8000
-labourer=4000
+labourer=0
 noble=8000
-peasant=4000
+peasant=0
 [diet_profiles.peasant]
 oats=400
 barley=150
@@ -2479,7 +2476,8 @@ honey=1000
 [comfort_profiles.peasant.niceties]
 [comfort_profiles.peasant.luxuries]
 [comfort_profiles.clergy.niceties]
-ale=708
+light=16     # a class: tallow or beeswax, a store of 240 days of what is burned (CK-729)
+ale=692
 mead=71
 apples=133
 herbs=88
@@ -2488,7 +2486,8 @@ mead=286
 apples=536
 herbs=178
 [comfort_profiles.noble.niceties]
-ale=600
+light=12     # as for clergy
+ale=588
 mead=200
 honey=100
 apples=100

@@ -6,7 +6,7 @@ use super::{
 };
 
 /// Comfort wants for a cultural profile, taking the larger whole-unit want across tiers, and a year of table salt for a pop that is
-/// not short of food.
+/// not short of food. A class in the list takes its share and is no good's want here (`comfort_groups`).
 ///
 /// # Errors
 /// Rejects missing profiles, inconsistent cultural data, and arithmetic overflow.
@@ -40,7 +40,7 @@ pub fn live_comfort_targets_cultured(
         ("niceties", kind.niceties_expectation_pm, 1_u8),
         ("luxuries", kind.luxuries_expectation_pm, 2_u8),
     ] {
-        let rows = culture_goods::profile_rows(
+        let rows = crate::comfort_groups::comfort_rows(
             rules,
             profiles.get(name).ok_or_else(fail)?,
             culture,
@@ -207,7 +207,8 @@ pub(super) fn trial_target_goods(
             let Some(profile) = profiles.get(name) else {
                 continue;
             };
-            let Some(rows) = culture_goods::profile_rows(rules, profile, culture, present) else {
+            let Some(rows) = crate::comfort_groups::comfort_rows(rules, profile, culture, present)
+            else {
                 continue;
             };
             let total = ExactRatio::new(

@@ -750,13 +750,13 @@ confidence = "high"
 id = "connor"
 name = "Coinnire"
 name_en = "Connor"
-lat = 54.8
-lon = -6.295
+lat = 54.806
+lon = -6.2106
 kind = "monastery"
 size = 2
 buildings = ["church"]
 source = "Gwynn & Hadcock, Medieval Religious Houses: Ireland (1970); annals (AU, AFM)"
-confidence = "low"
+confidence = "medium"
 
 [[location]]
 id = "antrim"

@@ -4,7 +4,7 @@ use super::{
     draw::{DayDraw, Order},
     error,
 };
-use crate::{DataError, Rules, clothing, fuel};
+use crate::{DataError, Rules, clothing, fuel, meal_energy};
 use ck_sim::exact_ratio::ExactRatio as Q;
 
 fn price_per(rules: &Rules, g: usize, supply: u128) -> Q {
@@ -13,7 +13,7 @@ fn price_per(rules: &Rules, g: usize, supply: u128) -> Q {
 
 /// Whether homes also burn a good daily for light.
 fn burned_for_light(rules: &Rules, g: usize) -> bool {
-    rules.ticking_rates_million.contains_key(&rules.goods[g].id)
+    meal_energy::burned_daily(rules, &rules.goods[g])
 }
 
 /// The fuels in the order a home burns them for heat: what is also burned for light comes last (CK-724).

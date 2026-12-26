@@ -2,9 +2,9 @@
 
 use super::{
     BTreeMap, DataError, EconomyState, ExpeditionVehicle, Hours, Journey, JourneyQuery, LookEvent,
-    LookInputs, LookObserver, Mode, Paces, Party, Plan, Rules, Shape, Way, Worked, assign_leg,
-    carrier_bound, expected_market_days, fit_shares, forecast, missing_data, pace_of, pack_return,
-    price, room_for_more, share_weight, ticks_of, trade, whole, worth,
+    LookInputs, LookObserver, Mode, Paces, Party, PlaceState, Plan, Rules, Shape, Way, Worked,
+    assign_leg, carrier_bound, expected_market_days, fit_shares, forecast, missing_data, pace_of,
+    pack_return, price, room_for_more, share_weight, ticks_of, trade, whole, worth,
 };
 use crate::swap::HouseholdMarket;
 
@@ -98,9 +98,43 @@ type ProjectedWork = (
     Vec<u64>,
 );
 
+/// What a trip packs for itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Supplies {
+    /// All of it, by good.
+    pub(super) units: Vec<u64>,
+    pub(super) food: Option<TripFood>,
+}
+
+/// The food among a trip's supplies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct TripFood {
+    pub(super) good: usize,
+    pub(super) units: u64,
+    /// Whether it keeps for the length of the trip: no unit was packed against its spoiling.
+    pub(super) keeps: bool,
+}
+
+impl Supplies {
+    /// What the supplies cost a trip that eats `kcal`, at the prices of `place`: what the vehicles wear, and of a food that keeps the
+    /// part that is eaten, rounded up, for the rest comes home (CK-731). A food that does not keep is packed to the count that is eaten
+    /// or lost, so it costs the whole.
+    pub(super) fn cost(&self, rules: &Rules, place: &PlaceState, kcal: u128) -> i128 {
+        let all = worth(place, &self.units);
+        let Some(food) = self.food.filter(|food| food.keeps) else {
+            return all;
+        };
+        let packed = u128::from(food.units).saturating_mul(price(place, food.good));
+        let eaten = kcal
+            .saturating_mul(price(place, food.good))
+            .div_ceil(u128::from(rules.goods[food.good].kcal));
+        all.saturating_sub(i128::try_from(packed.saturating_sub(eaten)).unwrap_or(i128::MAX))
+    }
+}
+
 /// The supplies dispatched, the cargo fitted to the legs with them aboard, and the trip timed with both.
 pub(super) struct Settled {
-    pub(super) supplies: Vec<u64>,
+    pub(super) supplies: Supplies,
     /// The wanted goods as far as they fit the way back with these supplies aboard.
     pub(super) fitted: Vec<u64>,
     pub(super) cargo: Vec<u64>,
@@ -353,7 +387,7 @@ impl Evaluation<'_, '_, '_> {
         shape: &Shape,
         vehicles: &[ExpeditionVehicle],
         people: u64,
-    ) -> Option<Vec<u64>> {
+    ) -> Option<Supplies> {
         let suppers = self.meal_suppers(timing);
         let burn = self.food_plan(people, timing.days).ok()??.burn;
         let need_kcal = u128::from(burn) * u128::from(suppers);
@@ -375,7 +409,10 @@ impl Evaluation<'_, '_, '_> {
             supplies[good] = supplies[good].checked_add(units.checked_mul(kind.wear.units)?)?;
         }
         if need_kcal == 0 {
-            return Some(supplies);
+            return Some(Supplies {
+                units: supplies,
+                food: None,
+            });
         }
         let mut foods: Vec<usize> = (0..rules.goods.len())
             .filter(|&good| rules.goods[good].kcal > 0 && price(place, good) > 0)
@@ -419,7 +456,14 @@ impl Evaluation<'_, '_, '_> {
             };
             if let FoodCount::Feeds(count) = count {
                 supplies[good] = count.checked_add(worn)?;
-                return Some(supplies);
+                return Some(Supplies {
+                    units: supplies,
+                    food: Some(TripFood {
+                        good,
+                        units: count,
+                        keeps: count == lower,
+                    }),
+                });
             }
             supplies[good] = worn;
         }
@@ -458,30 +502,43 @@ impl Evaluation<'_, '_, '_> {
             let Some(need) = self.supplies_for(&timing, shape, vehicles, people) else {
                 return Ok(None);
             };
-            if need.iter().zip(&aboard).all(|(need, have)| need <= have) {
+            if need
+                .units
+                .iter()
+                .zip(&aboard)
+                .all(|(need, have)| need <= have)
+            {
                 // Settled: the quantity dispatched is the one needed, and every check uses it.
-                let fitted = self.fit_load(shape, vehicles, people, wanted, &need);
-                let cargo = self.cargo(shape, vehicles, people, wanted, &fitted, &need);
-                let load = self.fit_load(shape, vehicles, people, back, &need);
-                let Some(timing) =
-                    self.timing(shape, vehicles, people, &cargo, (&load, market_days), &need)?
+                let fitted = self.fit_load(shape, vehicles, people, wanted, &need.units);
+                let cargo = self.cargo(shape, vehicles, people, wanted, &fitted, &need.units);
+                let load = self.fit_load(shape, vehicles, people, back, &need.units);
+                let Some(timing) = self.timing(
+                    shape,
+                    vehicles,
+                    people,
+                    &cargo,
+                    (&load, market_days),
+                    &need.units,
+                )?
                 else {
                     return Ok(None);
                 };
                 let Some(again) = self.supplies_for(&timing, shape, vehicles, people) else {
                     return Ok(None);
                 };
-                let stable = again
-                    .iter()
-                    .zip(&need)
-                    .enumerate()
-                    .all(|(good, (again, need))| {
-                        if self.rules().goods[good].spoil_ppm > 0 {
-                            again == need
-                        } else {
-                            again <= need
-                        }
-                    });
+                let stable =
+                    again
+                        .units
+                        .iter()
+                        .zip(&need.units)
+                        .enumerate()
+                        .all(|(good, (again, need))| {
+                            if self.rules().goods[good].spoil_ppm > 0 {
+                                again == need
+                            } else {
+                                again <= need
+                            }
+                        });
                 if stable {
                     return Ok(Some(Settled {
                         supplies: need,
@@ -490,10 +547,10 @@ impl Evaluation<'_, '_, '_> {
                         timing,
                     }));
                 }
-                aboard = again;
+                aboard = again.units;
                 continue;
             }
-            aboard = need;
+            aboard = need.units;
         }
         Ok(None)
     }
@@ -564,7 +621,7 @@ impl Evaluation<'_, '_, '_> {
                 people: groups,
                 cargo: settled.cargo.clone(),
                 wanted: settled.fitted.clone(),
-                supplies: settled.supplies.clone(),
+                supplies: settled.supplies.units.clone(),
                 arrival: Some(settled.timing.out.arrival),
             };
             let (forecast_cargo, forecast_age) = self.forecast_outbound(&plan, &settled.timing)?;
@@ -597,7 +654,7 @@ impl Evaluation<'_, '_, '_> {
                 market_days,
                 &loaded,
                 next_days,
-                &settled.supplies,
+                &settled.supplies.units,
             );
             let agreed = loaded == back && next_days == market_days;
             back.clone_from(&loaded);
@@ -631,7 +688,7 @@ impl Evaluation<'_, '_, '_> {
             people,
             &settled.cargo,
             (&loaded, market_days),
-            &settled.supplies,
+            &settled.supplies.units,
         )?
         else {
             return Ok(None);
@@ -643,8 +700,9 @@ impl Evaluation<'_, '_, '_> {
             return Ok(None);
         };
         if need
+            .units
             .iter()
-            .zip(&settled.supplies)
+            .zip(&settled.supplies.units)
             .enumerate()
             .any(|(good, (need, have))| {
                 need > have || (rules.goods[good].spoil_ppm > 0 && need != have)
@@ -672,10 +730,10 @@ impl Evaluation<'_, '_, '_> {
             people: groups,
             cargo: settled.cargo.clone(),
             wanted: received.clone(),
-            supplies: settled.supplies.clone(),
+            supplies: settled.supplies.units.clone(),
             arrival: Some(timing.out.arrival),
         };
-        let supplies_cost = worth(home, &plan.supplies);
+        let supplies_cost = settled.supplies.cost(rules, home, planned_food_kcal);
         let own_people = people.saturating_sub(
             plan.people
                 .iter()
@@ -758,7 +816,7 @@ impl Evaluation<'_, '_, '_> {
             .worth_received(&projected_received)
             .saturating_sub(self.input.worth_given(&given))
             .saturating_sub(cost);
-        let worked = Worked {
+        let mut worked = Worked {
             plan,
             shape: shape.clone(),
             cost,
@@ -770,6 +828,7 @@ impl Evaluation<'_, '_, '_> {
                 .filter(|held| held.number.is_none())
                 .map(|held| held.kind)
                 .collect(),
+            parts: Vec::new(),
             yearly: 0,
         };
         if self.input.opening {
@@ -787,7 +846,6 @@ impl Evaluation<'_, '_, '_> {
                 return Ok(None);
             }
             // The opening makes no yearly test: a plan that gains is kept, and ranked by what a year of it costs (11c.5 rule 19).
-            let mut worked = worked;
             let trips = self.input.trips_a_year(&worked);
             let mut price = 0_i128;
             for kind in &worked.new {
@@ -799,9 +857,21 @@ impl Evaluation<'_, '_, '_> {
                 .saturating_add(price);
             return Ok(Some(worked));
         }
-        // A plan that needs a vehicle the trader lacks is possible only if the year's gain pays for the vehicle (T13).
-        if !worked.new.is_empty() && (worked.gain <= 0 || !self.input.pays_for_vehicles(&worked)?) {
-            return Ok(None);
+        // A plan that needs vehicles the trader lacks is possible only if they can all be made here now (CK-731) and the year's gain pays
+        // for them (T13).
+        if !worked.new.is_empty() {
+            if worked.gain <= 0 {
+                return Ok(None);
+            }
+            if let Some(makeable) = self.input.makeable {
+                let Some(made_of) = makeable.parts(self.input.rules, home, &worked.new)? else {
+                    return Ok(None);
+                };
+                worked.parts = made_of;
+            }
+            if !self.input.pays_for_vehicles(&worked)? {
+                return Ok(None);
+            }
         }
         Ok(Some(worked))
     }
@@ -1110,6 +1180,7 @@ impl Evaluation<'_, '_, '_> {
                 &locks,
                 &vec![0; rules.goods.len()],
                 &mut age,
+                false,
             )?;
             self.outbound_ages.entry(needs.clone()).or_insert(age)
         };
@@ -1232,6 +1303,7 @@ impl Evaluation<'_, '_, '_> {
                 &locks,
                 &vec![0; rules.goods.len()],
                 &mut age,
+                false,
             )?;
         }
         let out_ticks = ticks_of(&timing.out.hours(timing.paces.0)).ok_or_else(fail)?;

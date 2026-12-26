@@ -117,20 +117,52 @@ fn positive_comfort_and_ticking_use_maximum_not_sum() {
 }
 
 #[test]
-fn ck724_the_year_before_burns_tallow_for_light_from_the_households_own_stock() {
+fn ck728_the_year_before_burns_a_nobles_light_from_its_own_stock_tallow_first() {
     let rules = shipped();
     let mut place = fixture(&rules, 1);
-    people(&mut place, 0, 375, 0);
-    let tallow = good(&rules, "tallow");
+    // The list gives 1,050 nobles 8.82 of light a day, more than the 8.4 they burn: three pounds of tallow and a pound of wax, and
+    // 0.82 waits.
+    people(&mut place, 0, 1050, 0);
+    place.pops[0].kind = "noble".into();
+    let (tallow, wax) = (good(&rules, "tallow"), good(&rules, "beeswax"));
     place.pops[0].stock[tallow] = 3;
+    place.pops[0].stock[wax] = 2;
     let farm = owned(&rules, &mut place, "farm", 0);
     place.buildings[farm].stock[tallow] = 5;
     let mut case = Case::new(&rules, place);
     let (mut draw, hist) = case.draw(&rules);
     consume(&mut draw, 0, &mut hist.pops[0]).unwrap();
-    assert_eq!(hist.pops[0].comfort[tallow], q(1, 2));
-    assert_eq!(draw.ledger.household_opened[tallow], 1);
-    assert_eq!(draw.place.pops[0].stock[tallow], 2);
+    assert_eq!(draw.ledger.household_opened[tallow], 3);
+    assert_eq!(draw.ledger.household_opened[wax], 1);
+    assert_eq!(hist.pops[0].comfort[wax], q(82, 100));
     assert_eq!(draw.place.buildings[farm].stock[tallow], 5);
+    case.finish(&rules);
+}
+
+#[test]
+fn ck729_the_year_before_draws_a_listed_class_from_the_home_then_the_account_then_the_buildings() {
+    let rules = shipped();
+    let mut place = fixture(&rules, 1);
+    // 1,000 monks burn eight of light a day, as much as their list gives.
+    people(&mut place, 0, 1000, 0);
+    place.pops[0].kind = "clergy".into();
+    let (tallow, wax) = (good(&rules, "tallow"), good(&rules, "beeswax"));
+    place.pops[0].stock[tallow] = 1;
+    let house = owned(&rules, &mut place, "storehouse", 0);
+    let mut accounts = crate::empty_storehouse_accounts(&rules, 1);
+    accounts.pops[0][tallow] = 1;
+    place.buildings[house].storehouse_accounts = Some(accounts);
+    place.buildings[house].stock.fill(0);
+    place.buildings[house].stock[tallow] = 1;
+    let monastery = owned(&rules, &mut place, "monastery", 0);
+    place.buildings[monastery].stock[tallow] = 1;
+    place.buildings[monastery].stock[wax] = 9;
+    let mut case = Case::new(&rules, place);
+    let (mut draw, hist) = case.draw(&rules);
+    consume(&mut draw, 0, &mut hist.pops[0]).unwrap();
+    assert_eq!(draw.ledger.household_opened[tallow], 3);
+    assert_eq!(draw.ledger.household_opened[wax], 1);
+    assert_eq!(hist.pops[0].comfort[wax], q(0, 1));
+    assert_eq!(draw.place.buildings[monastery].stock[wax], 8);
     case.finish(&rules);
 }

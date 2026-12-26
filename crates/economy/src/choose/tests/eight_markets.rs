@@ -323,6 +323,10 @@ fn a_look_works_only_the_eight_markets_and_its_rotation_goes_on_when_it_succeeds
     }
     let fish = good(&rules, "white_fish");
     let mut state = markets(&rules, 11);
+    // The trader has what a currach is made of, so it looks where a boat goes as well (CK-731).
+    for id in ["hardwood", "hides"] {
+        state.places[0].pops[CLERGY].stock[good(&rules, id)] += 4;
+    }
     for place in 1..=6 {
         report(&mut state, place, fish, 100);
     }

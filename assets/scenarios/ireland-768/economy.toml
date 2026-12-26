@@ -697,6 +697,7 @@ clergy_religion="christianity"
 
 [places.connor]
 craft_workshops={ smithy=1, bloomery=1, charcoal_pile=1 }
+lumber_camps = [{levels=1, owner_type="peasant"}]
 storage = [{kind="barn", levels=1, owner_type="religious", method="timber_wattle"}, {kind="barn", levels=1, owner_type="peasant", method="timber_wattle"}]
 wright_levels=1
 culture="cruthin"

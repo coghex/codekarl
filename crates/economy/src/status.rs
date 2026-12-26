@@ -457,6 +457,22 @@ pub(crate) fn sample_place(
             }
         }
     }
+    // The animals a household has in harness are its own and count beside its share of the herds (CK-731).
+    for (species, definition) in rules.herd_species.iter().enumerate() {
+        let id = &definition.animal;
+        if id == "cattle" || id == "horses" {
+            for (holding, heads) in holdings
+                .iter_mut()
+                .zip(crate::trade::in_harness(place, species))
+                .filter(|(_, heads)| *heads > 0)
+            {
+                let entry = holding
+                    .entry(id.clone())
+                    .or_insert_with(|| Fraction::integer(0));
+                *entry = entry.add(&Fraction::integer(u128::from(heads)));
+            }
+        }
+    }
     let id = place.id.clone();
     for (pop, holding) in place.pops.iter_mut().zip(&holdings) {
         let fail = || {

@@ -3,7 +3,7 @@
 //! The noon market core itself lives in [`crate::market`] (CK-473).
 
 use crate::{
-    DataError, EconomyState, PlaceState, Rules, fuel, live_species, missing_data,
+    DataError, EconomyState, PlaceState, Rules, comfort_groups, fuel, live_species, missing_data,
     pop_market_holding, pop_target_from_food, trade,
 };
 use std::collections::BTreeMap;
@@ -213,6 +213,10 @@ pub(crate) struct Book {
     clothing_data: Vec<(u128, u64)>,
     /// Per-pop combined fuel target heat (survival + comfort), for market pricing (CK-473 rules 8–10).
     pub(crate) fuel_target_heat: Vec<u128>,
+    /// What each pop keeps of a good that is a member of a class in its comforts, in whole units, or 0 (CK-729).
+    comfort_store: Vec<Vec<u128>>,
+    /// The heat each pop lacks of its year's fuel, and whether it lacks any of that or of its comfort heat.
+    heat_lack: Vec<(u128, bool)>,
     /// Per-pop annual clothing target in tenths of person-days, for market pricing.
     pub(crate) clothing_target_tenths: Vec<u128>,
     /// Whether each good is a live animal: a pop's want for one is its herds' shortfall, it holds none, and what it receives joins a
@@ -351,6 +355,8 @@ impl Book {
                 .collect(),
             fuel_target_heat: Vec::with_capacity(place.pops.len()),
             clothing_target_tenths: Vec::with_capacity(place.pops.len()),
+            comfort_store: Vec::with_capacity(place.pops.len()),
+            heat_lack: vec![(0, false); place.pops.len()],
             live: live_species(rules).iter().map(Option::is_some).collect(),
             communal: vec![vec![0; rules.goods.len()]; rows],
             lack: vec![vec![0; rules.goods.len()]; rows],
@@ -377,12 +383,30 @@ impl Book {
             } else {
                 None
             };
+            let groups = comfort_groups::comfort_groups(rules, pop, taste, opening)?;
+            let mut member_targets = vec![0; rules.goods.len()];
+            comfort_groups::set_member_targets(
+                &groups,
+                place,
+                supply,
+                pop_index,
+                &mut member_targets,
+            )?;
+            let mut store = vec![0; rules.goods.len()];
+            for group in &groups {
+                for &(good, _) in &group.members {
+                    store[good] = group.store_units(good).unwrap_or(0);
+                }
+            }
+            book.comfort_store.push(store);
             let mut target = Vec::with_capacity(rules.goods.len());
             let mut holding = Vec::with_capacity(rules.goods.len());
             for (good_index, good) in rules.goods.iter().enumerate() {
                 let held = pop_market_holding(supply, pop_index, good_index)?;
-                if good.category_supplied("fuel", 1) > 0 {
-                    target.push(0);
+                if good.category_supplied("fuel", 1) > 0
+                    || comfort_groups::group_of(&groups, good_index).is_some()
+                {
+                    target.push(member_targets[good_index]);
                     holding.push(held);
                 } else if let Some(species) = live[good_index] {
                     // The want is what the pop's herds lack of their standard levels and its jobs lack of the animal; the pop holds
@@ -495,18 +519,34 @@ impl Book {
         let short = target
             .saturating_sub(holding.saturating_sub(u128::from(pop.consumption.comfort_milli)))
             .saturating_sub(paid_heat);
+        let whole_target = self.fuel_target_heat[pop_index];
+        self.heat_lack[pop_index] = (short, holding.saturating_add(paid_heat) < whole_target);
         self.fuel[pop_index] = rules
             .goods
             .iter()
             .enumerate()
             .map(|(i, good)| {
                 let supply = good.category_supplied("fuel", 1);
-                (supply > 0).then(|| Position {
+                if supply == 0 {
+                    return Ok(None);
+                }
+                let mut position = Position {
                     spare: u128::from(spare[i]),
                     want: short.div_ceil(supply),
-                })
+                };
+                if self.comfort_store[pop_index][i] > 0 {
+                    // It is a comfort too: only what is beyond the store is spare, and the store's lack is wanted beside the heat's.
+                    let account = pop_market_holding(place, pop_index, i)?
+                        - u128::from(pop.stock[i])
+                        - account_locked(place, pop_index, i, locks);
+                    let held = u128::from(stock[i]) + account;
+                    let target = self.target[pop_index][i];
+                    position.spare = position.spare.min(held.saturating_sub(target));
+                    position.want += target.saturating_sub(held);
+                }
+                Ok(Some(position))
             })
-            .collect();
+            .collect::<Result<Vec<_>, DataError>>()?;
         let clothing_target = u128::from(
             crate::clothing::daily_need(&pop.cells)
                 .ok_or_else(|| missing_data("clothing.target".into(), "need overflow"))?,
@@ -535,14 +575,22 @@ impl Book {
     }
 
     /// The target a pop's own price of a good is reckoned with: its heat target in loads of a fuel, its clothing target in pieces of a
-    /// clothing good, and its target of any other.
+    /// clothing good, and its target of any other. A fuel wanted for a comfort alone, no heat lacking, has the comfort's (CK-729).
     pub(crate) fn price_target(&self, rules: &Rules, pop: usize, good: usize) -> u128 {
         let item = &rules.goods[good];
         let fuel_supply = item.category_supplied("fuel", 1);
+        let store = self.comfort_store[pop][good];
         if fuel_supply > 0 {
-            self.fuel_target_heat[pop].div_ceil(fuel_supply)
+            let wanted = self.fuel[pop][good].is_some_and(|position| position.want > 0);
+            if store > 0 && wanted && !self.heat_lack[pop].1 {
+                store
+            } else {
+                self.fuel_target_heat[pop].div_ceil(fuel_supply)
+            }
         } else if item.clothing_person_days > 0 {
             self.clothing_target_tenths[pop].div_ceil(u128::from(item.clothing_person_days) * 10)
+        } else if store > 0 {
+            store
         } else {
             self.target[pop][good]
         }
@@ -625,6 +673,32 @@ impl Book {
             self.holding[pop][good] -= u128::from(routed.job) + u128::from(routed.building_input);
         }
     }
+}
+
+/// What estate locks hold of a good in a pop's own storehouse account.
+fn account_locked(
+    place: &PlaceState,
+    pop: usize,
+    good: usize,
+    locks: Option<&crate::contracts::PlaceEstateLocks>,
+) -> u128 {
+    let Some(locks) = locks else { return 0 };
+    place
+        .buildings
+        .iter()
+        .enumerate()
+        .filter_map(|(index, building)| {
+            let held = *building
+                .storehouse_accounts
+                .as_ref()?
+                .pops
+                .get(pop)?
+                .get(good)?;
+            Some(u128::from(
+                held - locks.account_available(index, pop, good, held)?,
+            ))
+        })
+        .sum()
 }
 
 #[derive(Default)]
@@ -884,6 +958,7 @@ impl PlaceMarketSnapshot {
         );
         let live = live_species(rules);
         let (_, job_animals) = trade::lacks(rules, place);
+        let heat_lacking = self.book.heat_lack[pop].0 > 0;
         for good in 0..goods {
             let waiting_draught =
                 live[good].map_or(0, |species| u128::from(job_animals[pop][species]));
@@ -892,7 +967,14 @@ impl PlaceMarketSnapshot {
                 .want
                 .saturating_sub(self.book.lack[pop][good])
                 .saturating_sub(waiting_draught);
-            target[good] = self.book.target[pop][good].saturating_sub(waiting_draught);
+            let store = self.book.comfort_store[pop][good];
+            target[good] = if self.book.fuel_data[good].0 > 0 && heat_lacking {
+                0
+            } else if store > 0 {
+                store
+            } else {
+                self.book.target[pop][good].saturating_sub(waiting_draught)
+            };
             spare[good] = self.parts.total(&self.book, pop, good);
         }
         TraderView {
@@ -902,6 +984,7 @@ impl PlaceMarketSnapshot {
                 .map(|good| self.book.price_target(rules, pop, good))
                 .collect(),
             spare,
+            heat_lacking,
             hungry: self.book.hungry[pop],
         }
     }
@@ -940,6 +1023,8 @@ pub(crate) struct TraderView {
     pub(crate) price_target: Vec<u128>,
     /// What it could offer, by good.
     pub(crate) spare: Vec<u128>,
+    /// Whether it lacks heat: a fuel is then a necessity, and otherwise wanted only as a comfort (CK-729).
+    pub(crate) heat_lacking: bool,
     /// Whether it holds less than [`FOOD_DAYS_KEPT`] days of food.
     pub(crate) hungry: bool,
 }

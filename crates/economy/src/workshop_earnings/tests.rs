@@ -327,6 +327,7 @@ fn a_trip_and_an_estate() {
         &PlaceEstateLocks::default(),
         &loading.trade.jobs[0].stock,
         &mut crate::spoilage::Ages::default(),
+        false,
     )
     .unwrap();
     assert_eq!(taken.goods[timber], 4);

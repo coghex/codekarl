@@ -282,7 +282,16 @@ pub(super) fn tier_target_units_for_days(
         .comfort_profiles
         .get(pop_kind)
         .and_then(|profile| profile.get(tier_name))
-        .and_then(|shares| shares.get(&good.id))
+        .and_then(|shares| {
+            shares.get(&good.id).or_else(|| {
+                // A class's share is ordered as its first member at the rules' prices (CK-729).
+                let (class, share) = shares
+                    .iter()
+                    .find(|(class, _)| good.category_supplied(class, 1) > 0)?;
+                let members = crate::meal_energy::class_burning_order(rules, class, &[]);
+                (members.first()?.0 == good_index).then_some(share)
+            })
+        })
         .copied()
         .unwrap_or(0);
     if expectation == 0 || share == 0 || value == 0 || people == 0 {

@@ -188,14 +188,21 @@ pub(crate) fn wage_goods_in(
     let hungry = crate::swap::short_of_food(rules, place, supply, hired)?;
     // Each good with its rank and the size of its lack: the least rank first, then the greatest lack, then the goods' order.
     let mut candidates = Vec::new();
+    let groups = crate::comfort_groups::comfort_groups(rules, &place.pops[hired], None, &[])?;
+    let mut members = vec![0; rules.goods.len()];
+    crate::comfort_groups::set_member_targets(&groups, place, place, hired, &mut members)?;
     for (good, item) in rules.goods.iter().enumerate() {
         let (mut lack, mut food_lack) = (0, 0);
         let animal = |species: &crate::HerdSpecies| species.animal == item.id;
         if !rules.herd_species.iter().any(animal) {
             let held = pop_market_holding(place, hired, good)?;
             let target = food_targets[good];
-            lack = crate::pop_target_from_food(rules, &place.pops[hired], good, target, hungry)?
-                .saturating_sub(held);
+            lack = if crate::comfort_groups::group_of(&groups, good).is_some() {
+                members[good]
+            } else {
+                crate::pop_target_from_food(rules, &place.pops[hired], good, target, hungry)?
+            }
+            .saturating_sub(held);
             food_lack = target.saturating_sub(held);
         }
         let worth = |units: u128| units.saturating_mul(u128::from(place.prices_milli[good]));

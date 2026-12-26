@@ -2,9 +2,9 @@
 
 use super::{
     BTreeMap, BigInt, Crew, DataError, EconomyState, Held, Hours, JourneyQuery, LookCache,
-    LookObserver, Mode, Paces, Party, PlaceState, Plan, Rules, Shape, Trip, Way, Ways,
-    choose_markets, fastest_paces, gather_destinations, missing_data, species_of, swap, trade,
-    work_destination,
+    LookObserver, Makeable, Mode, Paces, Party, PlaceState, Plan, Rules, Shape, Trip, VehicleParts,
+    Way, Ways, choose_markets, fastest_paces, gather_destinations, heads_for_others, missing_data,
+    species_of, swap, trade, work_destination,
 };
 use rayon::prelude::*;
 use std::fmt::Write as _;
@@ -14,8 +14,12 @@ use std::fmt::Write as _;
 pub(super) enum Decision {
     /// Carry out a plan with vehicles the trader has free, or on foot.
     Trade(Box<Plan>),
-    /// Build a vehicle of the kind for a trip.
-    Build { kind: usize, trip: Box<Trip> },
+    /// Build a vehicle of the kind for a trip, of these parts.
+    Build {
+        kind: usize,
+        parts: Option<VehicleParts>,
+        trip: Box<Trip>,
+    },
     /// The opening's choice with a vehicle the trader lacks: carry out the plan with the vehicles of `held`, in the plan's order, each
     /// as `(kind, number)` where the number is the trader's own free vehicle's, or none for one that is given, already built (r141).
     Given {
@@ -56,6 +60,8 @@ pub(super) struct Worked {
     pub(super) paces: (Paces, Paces),
     /// The kinds the plan would have built.
     pub(super) new: Vec<usize>,
+    /// What each of them is made of, in play.
+    pub(super) parts: Vec<VehicleParts>,
     /// What the opening ranks the plan by (r141, 11c.5 rule 19): its running cost for each trip of the year, plus what the vehicles it
     /// lacks cost once. Not worked, and 0, outside the opening.
     pub(super) yearly: i128,
@@ -318,7 +324,8 @@ impl Looker<'_> {
             } else {
                 (deficit * 1000 / target).min(1000)
             };
-            let tier = u8::from(item.kcal == 0 && item.category_supplied("fuel", 1) == 0);
+            let heating = view.heat_lacking && item.category_supplied("fuel", 1) > 0;
+            let tier = u8::from(item.kcal == 0 && !heating);
             wants.push(Want {
                 good,
                 deficit,
@@ -362,7 +369,7 @@ impl Looker<'_> {
                     let _ = write!(line, " held={held:?}");
                 }
             }
-            Some(Decision::Build { kind, trip }) => {
+            Some(Decision::Build { kind, trip, .. }) => {
                 let _ = write!(
                     line,
                     "build kind={} destination={} cargo={:?} wanted={:?}",
@@ -438,7 +445,12 @@ impl Looker<'_> {
         } else {
             None
         };
-        let shapes = self.shapes(home, pop, available.as_ref());
+        let makeable = if self.opening {
+            None
+        } else {
+            Some(self.makeable_at(home, pop, &view)?)
+        };
+        let shapes = self.shapes(home, pop, available.as_ref(), makeable.as_ref())?;
         if shapes.is_empty() {
             self.reason = "skipped: no vehicle or way to go";
             return Ok(None);
@@ -528,6 +540,7 @@ impl Looker<'_> {
             wants: &wants,
             cargo_goods: &cargo_goods(rules, &view),
             available: available.as_ref(),
+            makeable: makeable.as_ref(),
             home_snapshot: &self.cache.places[home]
                 .as_ref()
                 .expect("home was read above")
@@ -602,10 +615,12 @@ impl Looker<'_> {
                 held,
             }));
         }
-        // A plan that needs a vehicle the trader lacks was kept only if the year's gain pays for it (T13): build the first it lacks.
+        // A plan that needs a vehicle the trader lacks was kept only if it can be made here (CK-731) and the year's gain pays for it
+        // (T13): build the first it lacks.
         let kind = worked.new[0];
         Ok(Some(Decision::Build {
             kind,
+            parts: worked.parts.first().cloned(),
             trip: Box::new(Trip {
                 destination: worked.plan.destination,
                 cargo: worked.plan.cargo.clone(),
@@ -678,38 +693,9 @@ impl Looker<'_> {
             })
             .collect::<Result<Vec<_>, DataError>>()?;
         let mut animals = vec![0_u64; self.rules.herd_species.len()];
-        let status = crate::status::herd_plan_with_locks(self.rules, place, &locks, true)
-            .ok_or_else(|| missing_data("trade.look".into(), "invalid status herd plan"))?;
-        let supply = if locks.is_empty() {
-            None
-        } else {
-            Some(
-                locks
-                    .supply_view(place, self.rules)
-                    .ok_or_else(|| missing_data("trade.look".into(), "invalid estate locks"))?,
-            )
-        };
-        for (index, building) in place.buildings.iter().enumerate() {
-            let view = supply
-                .as_ref()
-                .map_or(building, |view| &view.buildings[index]);
-            for (species, (above, _)) in crate::herd_levels(self.rules, view)?
-                .into_iter()
-                .enumerate()
-            {
-                let resource = crate::contracts::Resource::Herd(
-                    u32::try_from(species)
-                        .map_err(|_| missing_data("trade.look".into(), "herd index overflow"))?,
-                );
-                let unlocked = locks
-                    .building_available(
-                        index,
-                        resource,
-                        building.herds.get(species).copied().unwrap_or(0),
-                    )
-                    .ok_or_else(|| missing_data("trade.look".into(), "invalid estate herd lock"))?;
-                let free = unlocked.saturating_sub(status.reserve[index][species]);
-                animals[species] = animals[species].saturating_add(above.min(free));
+        for row in heads_for_others(self.rules, place, &locks)? {
+            for (sum, heads) in animals.iter_mut().zip(row) {
+                *sum = sum.saturating_add(heads);
             }
         }
         Ok(Available { goods, animals })
@@ -718,11 +704,18 @@ impl Looker<'_> {
     /// The plans to try (rule 12): on foot with 1 to `foot_people` people; or one land vehicle of each kind the trader has free (or
     /// could build), alone or with one boat of each kind it has free or could build; each with its full crew or its fewest; and a boat
     /// alone (11c.3 rule 10). Of two free vehicles of one kind the lower number is used (rule 11).
-    fn shapes(&self, home: usize, pop: usize, available: Option<&Available>) -> Vec<Shape> {
+    /// A kind it lacks is among them only if its place can make it: by `available` in the opening, by `makeable` in play (CK-731).
+    fn shapes(
+        &self,
+        home: usize,
+        pop: usize,
+        available: Option<&Available>,
+        makeable: Option<&Makeable>,
+    ) -> Result<Vec<Shape>, DataError> {
         let rules = self.rules;
         let place = &self.state.places[home];
         let culture = &place.pops[pop].culture;
-        let options = |water: bool| -> Vec<Held> {
+        let options = |water: bool| -> Result<Vec<Held>, DataError> {
             let mut found = Vec::new();
             for (kind, definition) in rules.vehicles.iter().enumerate() {
                 let moves = if water {
@@ -749,13 +742,17 @@ impl Looker<'_> {
                     });
                 } else if (definition.cultures.is_empty() || definition.cultures.contains(culture))
                     && available.is_none_or(|available| available.makes(rules, definition))
+                    && match makeable {
+                        Some(makeable) => makeable.parts(rules, place, &[kind])?.is_some(),
+                        None => true,
+                    }
                 {
                     found.push(Held { kind, number: None });
                 }
             }
-            found
+            Ok(found)
         };
-        let (lands, boats) = (options(false), options(true));
+        let (lands, boats) = (options(false)?, options(true)?);
         let mut shapes = Vec::new();
         for people in 1..=rules.expedition.foot_people {
             shapes.push(Shape {
@@ -805,7 +802,7 @@ impl Looker<'_> {
                 });
             }
         }
-        shapes
+        Ok(shapes)
     }
 }
 
@@ -824,6 +821,8 @@ pub(super) struct LookInputs<'a> {
     /// The goods the trader has to spare for a cargo ([`cargo_goods`]).
     pub(super) cargo_goods: &'a [usize],
     pub(super) available: Option<&'a Available>,
+    /// What the trader can make a vehicle of, in play.
+    pub(super) makeable: Option<&'a Makeable>,
     pub(super) home_snapshot: &'a swap::PlaceMarketSnapshot,
 }
 
@@ -902,17 +901,20 @@ impl LookInputs<'_> {
         let trips = self.trips_a_year(worked);
         let yearly_gain = worked.gain.saturating_mul(i128::from(trips));
         let mut cost = 0_i128;
-        for kind in &worked.new {
-            cost = cost.saturating_add(self.vehicle_cost(*kind)?);
+        for (index, kind) in worked.new.iter().enumerate() {
+            cost = cost.saturating_add(self.vehicle_cost(*kind, worked.parts.get(index))?);
         }
         Ok(yearly_gain >= cost)
     }
 
     /// What a vehicle costs the trader to have built: its inputs and animal at home prices and the build's wages (r5 3.5).
-    fn vehicle_cost(&self, kind: usize) -> Result<i128, DataError> {
+    fn vehicle_cost(&self, kind: usize, parts: Option<&VehicleParts>) -> Result<i128, DataError> {
         let place = &self.state.places[self.home];
         let definition = &self.rules.vehicles[kind];
-        let mut cost = self.vehicle_price(kind)?;
+        let mut cost = match parts {
+            Some(parts) => self.parts_price(parts)?,
+            None => self.vehicle_price(kind)?,
+        };
         // The hands' wages: the trader's own are not paid; otherwise the cheapest pop with enough at home, for the build's days.
         let days = u128::from(definition.build_hours.div_ceil(24).max(1));
         let own_home = place.pops[self.pop]
@@ -940,6 +942,20 @@ impl LookInputs<'_> {
             );
         }
         Ok(cost)
+    }
+
+    /// The price at home of the parts a vehicle is to be made of (CK-731).
+    fn parts_price(&self, parts: &VehicleParts) -> Result<i128, DataError> {
+        let place = &self.state.places[self.home];
+        let mut cost = 0_u128;
+        for part in &parts.goods {
+            cost = cost.saturating_add(u128::from(part.units) * price(place, part.index));
+        }
+        for part in &parts.animals {
+            let good = trade::good_index(self.rules, &self.rules.herd_species[part.index].animal)?;
+            cost = cost.saturating_add(u128::from(part.units) * price(place, good));
+        }
+        Ok(i128::try_from(cost).unwrap_or(i128::MAX))
     }
 
     /// A vehicle's price once: its inputs and its animal at home prices, with no wages (the opening's ranking, r141).

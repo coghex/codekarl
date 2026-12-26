@@ -284,15 +284,17 @@ fn recipe_culture_starts_with_largest_owner_type_and_follows_owner_shares() {
     assert_eq!(building.recipe_state.culture.as_deref(), Some("connachta"));
 }
 
-/// Buildings of [`owned_place`]: a wright nobody was hired to, a farm whose every level is paused, an inherited farm and a
-/// farm that has free places.
+/// Buildings of [`owned_place`]: a wright nobody was hired to, a farm whose every level is paused, an inherited farm, a
+/// farm that has free places, a farm in ruins and another whose only recorded owner is the first pop.
 const WRIGHT: usize = 0;
 const PAUSED: usize = 1;
 const INHERITED: usize = 2;
 const WORKING: usize = 3;
+const RUIN: usize = 4;
+const SOLE_RUIN: usize = 5;
 
 /// A place with `people` unemployed men in each pop, whose first pop is the heir and opening owner, and `owners` of the paused
-/// farm (CK-675).
+/// farm and of the first ruin (CK-675).
 fn owned_place(rules: &Rules, people: &[u64], owners: &[u64]) -> PlaceState {
     let mut place = fixtures::place(rules, 1);
     let first = place.pops[0].clone();
@@ -316,7 +318,7 @@ fn owned_place(rules: &Rules, people: &[u64], owners: &[u64]) -> PlaceState {
     for pop in &mut place.pops {
         pop.employment.push(Employment::default());
     }
-    for _ in [PAUSED, INHERITED, WORKING] {
+    for _ in [PAUSED, INHERITED, WORKING, RUIN, SOLE_RUIN] {
         let farm = swap_tests::add_building(rules, &mut place, "farm", 1);
         let farm = &mut place.buildings[farm];
         farm.method_levels[0] = 1;
@@ -352,6 +354,15 @@ fn owned_place(rules: &Rules, people: &[u64], owners: &[u64]) -> PlaceState {
         (building.method_suitability, building.herd_grazing_sums) =
             derive_level_sums(rules, farm, &building.level_records).unwrap();
     }
+    for (ruin, owners) in [(RUIN, owners), (SOLE_RUIN, &[1000][..])] {
+        let farm = &mut place.buildings[ruin];
+        farm.condition.value = 0;
+        *farm = building_condition::prepare_collapse_geometry(rules, farm, 768, 9)
+            .unwrap()
+            .unwrap()
+            .building;
+        farm.condition.snapshot_ruin_owners(owners).unwrap();
+    }
     prepare_test_people(&mut place);
     place
 }
@@ -386,6 +397,10 @@ fn assert_first_pop_owns_nothing(place: &PlaceState) {
         place.buildings[PAUSED].paused_owners,
         BTreeMap::from([(1, 1000)])
     );
+    assert_eq!(
+        [RUIN, SOLE_RUIN].map(|ruin| &place.buildings[ruin].condition.ruin_owners),
+        [&BTreeMap::from([(1, 1000)]), &BTreeMap::new()]
+    );
 }
 
 #[test]
@@ -418,6 +433,13 @@ fn a_named_death_and_a_move_take_a_pop_off_a_paused_farms_record() {
     assert_first_pop_owns_nothing(&saved(&rules, &named).places[0]);
     named.restore_character_head(&undo);
     assert_eq!(named.places[0].buildings, state.places[0].buildings);
+
+    let mut emptied = state.places[0].clone();
+    emptied.pops[0].workers = 0;
+    let forgotten = ForgottenOwner::clear(&mut emptied, 0);
+    assert_first_pop_owns_nothing(&emptied);
+    forgotten.restore(&mut emptied, 0);
+    assert_eq!(emptied.buildings, state.places[0].buildings);
 
     let mut moved = state;
     let request = place_movement::LocalMove {

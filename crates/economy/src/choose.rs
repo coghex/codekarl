@@ -6,7 +6,7 @@
 //! with its clipped itineraries out and back at the pace its load gives, the supplies it needs by a fixed point (rule 4), the noon wait,
 //! the forecast from the destination's funded demand and day prices, and what the trip gains. The cheapest plan of a destination is
 //! kept (T22), the destination with the greatest gain wins, and the trip is made a job if it gains (T4) or a vehicle is built for it if
-//! the year's gain pays for the vehicle (T13).
+//! what the vehicle is made of can be had at home (CK-731) and the year's gain pays for it (T13).
 //!
 //! The network is the application's: this module asks it for itineraries through [`Ways`] and never sees the map.
 
@@ -34,6 +34,7 @@ mod evaluation;
 mod journeys;
 mod look_cache;
 mod look_search;
+mod makeable;
 mod market_choice;
 mod return_loads;
 mod trade_looks;
@@ -76,6 +77,11 @@ use look_search::price;
 #[cfg(test)]
 pub(crate) use look_search::trips_in_a_year;
 use look_search::worth;
+
+use makeable::Makeable;
+use makeable::PlaceSupply;
+pub(crate) use makeable::VehicleParts;
+use makeable::heads_for_others;
 
 use market_choice::choose_markets;
 

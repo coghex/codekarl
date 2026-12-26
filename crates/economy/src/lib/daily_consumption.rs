@@ -698,6 +698,7 @@ fn consume_in_transaction(
                     fuel_need,
                     fuel_burned,
                     &meal,
+                    &prices[lord_place_index],
                     &mut ledger,
                 )?
             };
@@ -1010,6 +1011,14 @@ impl PlaceConsumptionInputs<'_> {
         let lost_before = ledger.lost.clone();
         let mut place_intake = vec![0_u16; place.pops.len()];
         let mut place_fuel = Vec::with_capacity(place.pops.len());
+        let present = place
+            .market
+            .day_presence(good_count)
+            .ok_or_else(|| missing_data("consumption.presence".into(), "invalid saved snapshot"))?;
+        let taste = (!self.culture_goods.is_empty()).then_some(crate::TasteSnapshot {
+            cultures: self.culture_goods,
+            present: &present,
+        });
         let mut index = 0;
         while index < place.pops.len() {
             let (fuel_need, fuel_burned) = if self.phase == ConsumptionPhase::Supper {
@@ -1027,6 +1036,16 @@ impl PlaceConsumptionInputs<'_> {
                     &mut allowances,
                     place_degree_hours,
                     &mut locks,
+                )?;
+                crate::comfort_groups::draw_with_locks(
+                    rules,
+                    place,
+                    index,
+                    taste.as_ref(),
+                    day_prices,
+                    &owners,
+                    &mut allowances,
+                    &locks,
                 )?;
                 clothing::draw_with_locks(
                     rules,
@@ -1074,6 +1093,7 @@ impl PlaceConsumptionInputs<'_> {
                     &housing.pops[index],
                     fuel_need,
                     fuel_burned,
+                    day_prices,
                     ledger,
                 )?;
             } else if !self.hospitality_lords.contains_key(&(place_index, index)) {

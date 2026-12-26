@@ -2,8 +2,9 @@
 
 use super::{Job, JobKind, convert, last_hour};
 use crate::{
-    DataError, EconomyState, PlaceState, Rules, building_market_sells, herd_levels, herd_maximums,
-    herd_standard_level, missing_data, resolve_owner_shares, swap::wide_shares,
+    DataError, EconomyState, PlaceState, Rules, building_market_sells, choose::VehicleParts,
+    herd_levels, herd_maximums, herd_standard_level, missing_data, resolve_owner_shares,
+    swap::wide_shares,
 };
 use std::collections::BTreeMap;
 
@@ -131,7 +132,8 @@ pub(crate) struct Taken {
 
 /// Takes from a pop what it holds of the given needs, for a job: its store first, then its storehouse account, then its part of the
 /// spare stock of the buildings it owns, animals from the herds it owns above their standard levels (r5 3.4). Returns what was got.
-/// Forecasts call it on a copy, so it records no workshop earnings; the job that really loads does.
+/// Forecasts call it on a copy, so it records no workshop earnings; the job that really loads does. A vehicle order (`for_vehicle`) may
+/// take the household's own animals whatever its standing asks and the herd normally keeps (CK-731).
 #[expect(
     clippy::too_many_lines,
     reason = "Collection keeps each locked source and its transfer together."
@@ -150,6 +152,7 @@ pub(crate) fn take(
     locks: &crate::contracts::PlaceEstateLocks,
     job_stock: &[u64],
     job_age: &mut crate::spoilage::Ages,
+    for_vehicle: bool,
 ) -> Result<Taken, DataError> {
     let mut drawn = Vec::new();
     let mut got = vec![0_u64; goods.len()];
@@ -243,6 +246,9 @@ pub(crate) fn take(
         &sells,
         &ownership,
     )?;
+    let mut harnessed: Vec<_> = (0..animals.len())
+        .map(|species| in_harness(place, species))
+        .collect();
     for b in 0..place.buildings.len() {
         let weights = &ownership[b];
         if weights.get(pop).is_none_or(|owners| *owners == 0) {
@@ -313,13 +319,15 @@ pub(crate) fn take(
             if wanted == 0 {
                 continue;
             }
-            let free = available_heads
-                .get(species)
-                .copied()
-                .unwrap_or(0)
-                .saturating_sub(status.reserve[b][species]);
-            let share = wide_shares(u128::from(offers[species].0.min(free)), weights)
-                .map_err(|problem| missing_data("trade.take".to_owned(), problem))?[pop];
+            let unlocked = available_heads.get(species).copied().unwrap_or(0);
+            let share = if for_vehicle {
+                own_heads(unlocked, weights, &harnessed[species], pop)
+            } else {
+                let free = unlocked.saturating_sub(status.reserve[b][species]);
+                wide_shares(u128::from(offers[species].0.min(free)), weights)
+                    .map(|shares| shares[pop])
+            }
+            .map_err(|problem| missing_data("trade.take".to_owned(), problem))?;
             let moved = u64::try_from(share).unwrap_or(u64::MAX).min(wanted);
             if moved == 0 {
                 continue;
@@ -335,6 +343,7 @@ pub(crate) fn take(
             }
             building.herds[species] -= moved;
             head[species] += moved;
+            harnessed[species][pop] = harnessed[species][pop].saturating_add(moved);
         }
     }
     Ok(Taken {
@@ -343,6 +352,46 @@ pub(crate) fn take(
         fleece,
         drawn,
     })
+}
+
+/// The heads of a species each household has in harness: those its vehicles were built with and those its standing vehicle orders hold
+/// (CK-731).
+pub(crate) fn in_harness(place: &PlaceState, species: usize) -> Vec<u64> {
+    let mut heads = vec![0_u64; place.pops.len()];
+    let built = place.trade.vehicles.iter().filter_map(|vehicle| {
+        let materials = vehicle.materials.as_ref()?;
+        Some((vehicle.pop, &materials.animals))
+    });
+    let ordered = place
+        .trade
+        .jobs
+        .iter()
+        .filter(|job| matches!(job.kind, JobKind::Build { .. }) && job.given_up.is_none())
+        .map(|job| (job.pop, &job.animals));
+    for (pop, animals) in built.chain(ordered) {
+        if let Some(sum) = heads.get_mut(pop as usize) {
+            *sum = sum.saturating_add(animals.get(species).copied().unwrap_or(0));
+        }
+    }
+    heads
+}
+
+/// A household's own heads of a herd, which it may put to a vehicle of its own (CK-731): its share of the unlocked heads and of those
+/// the herd's owners have in harness, less those it has in harness itself, and never more than the unlocked heads.
+fn own_heads(
+    unlocked: u64,
+    weights: &[u64],
+    harnessed: &[u64],
+    pop: usize,
+) -> Result<u128, &'static str> {
+    let owners = weights.iter().zip(harnessed);
+    let all = owners
+        .filter(|(weight, _)| **weight > 0)
+        .fold(u128::from(unlocked), |sum, (_, heads)| {
+            sum.saturating_add(u128::from(*heads))
+        });
+    let own = wide_shares(all, weights)?[pop].saturating_sub(u128::from(harnessed[pop]));
+    Ok(own.min(u128::from(unlocked)))
 }
 
 /// What a household's workshops keep for one another of the goods its job still lacks, by building and good (CK-712).
@@ -402,6 +451,7 @@ pub(crate) fn fill_job_with_locks(
         return Ok(());
     }
     let number = job.number;
+    let for_vehicle = matches!(job.kind, JobKind::Build { .. });
     let job_stock = job.stock.clone();
     let mut job_age = place
         .trade
@@ -419,6 +469,7 @@ pub(crate) fn fill_job_with_locks(
         locks,
         &job_stock,
         &mut job_age,
+        for_vehicle,
     )?;
     for (building, good, units) in taken.drawn {
         let building = &mut place.buildings[building];
@@ -528,6 +579,20 @@ impl EconomyState {
         vehicle: &str,
         now: u64,
     ) -> Result<u64, DataError> {
+        self.order_build_of(rules, place, pop, vehicle, None, now)
+    }
+
+    /// Orders a build of exactly these `parts`, which a trader's look has worked out (CK-731); with none it is left to the order what
+    /// each category is filled with.
+    pub(crate) fn order_build_of(
+        &mut self,
+        rules: &Rules,
+        place: usize,
+        pop: usize,
+        vehicle: &str,
+        parts: Option<&VehicleParts>,
+        now: u64,
+    ) -> Result<u64, DataError> {
         let entry = || format!("trade.order_build.{vehicle}");
         let kind = rules
             .vehicles
@@ -558,13 +623,24 @@ impl EconomyState {
         if !definition.cultures.is_empty() && !definition.cultures.contains(&culture) {
             return Err(missing_data(entry(), "the pop's culture may not build it"));
         }
+        let chosen = match parts {
+            Some(parts) => parts
+                .goods
+                .iter()
+                .map(|part| (part.index, part.units))
+                .collect(),
+            None => definition
+                .inputs
+                .iter()
+                .map(|input| match (&input.category, &input.good) {
+                    (Some(category), _) => fill_category(rules, state, category, input.amount),
+                    (None, Some(good)) => Ok((good_index(rules, good)?, input.amount)),
+                    (None, None) => Err(missing_data(entry(), "an input names nothing")),
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+        };
         let mut need_goods = vec![0_u64; rules.goods.len()];
-        for input in &definition.inputs {
-            let (good, units) = match (&input.category, &input.good) {
-                (Some(category), _) => fill_category(rules, state, category, input.amount)?,
-                (None, Some(good)) => (good_index(rules, good)?, input.amount),
-                (None, None) => return Err(missing_data(entry(), "an input names nothing")),
-            };
+        for (good, units) in chosen {
             need_goods[good] = need_goods[good]
                 .checked_add(units)
                 .ok_or_else(|| missing_data(entry(), "need overflow"))?;

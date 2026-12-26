@@ -96,6 +96,8 @@ fn fixture(goods: usize) -> Book {
         clothing_data: vec![(0, 3), (0, 0), (2, 1), (0, 0), (5, 3), (3, 0), (0, 2)],
         fuel_target_heat: vec![0; 3],
         clothing_target_tenths: vec![0; 3],
+        comfort_store: vec![vec![0; goods]; 3],
+        heat_lack: vec![(0, false); 3],
         live: vec![false; goods],
         communal: vec![vec![2; goods]; 3],
         lack: vec![vec![3; goods]; 3],

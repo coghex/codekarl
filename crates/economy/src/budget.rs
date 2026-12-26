@@ -1,8 +1,8 @@
 //! Budgeted market wants, in priority order.
 
 use crate::{
-    DataError, PlaceState, Rules, fuel, live_food_targets, live_species, missing_data,
-    mul_div_floor, pop_market_holding, pop_target_from_food, swap,
+    DataError, PlaceState, Rules, comfort_groups, fuel, live_food_targets, live_species,
+    missing_data, mul_div_floor, pop_market_holding, pop_target_from_food, swap,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -370,7 +370,10 @@ fn surplus_value_with_targets(
             add_value(&mut value, parts[good], item.base_price)?;
         }
         if item.category_supplied("fuel", 1) > 0 {
-            add_value(&mut value, u128::from(fuel_spare[good]), item.base_price)?;
+            // A target is set only for a fuel the household also keeps as a comfort (CK-729).
+            let beyond = pop_market_holding(place, pop_index, good)?.saturating_sub(targets[good]);
+            let spare = u128::from(fuel_spare[good]).min(beyond);
+            add_value(&mut value, spare, item.base_price)?;
         } else if item.clothing_person_days > 0 {
             add_value(
                 &mut value,
@@ -668,7 +671,7 @@ pub(super) fn orders_with_views_and_parts(
         let heat_target = fuel::fuel_year_target(rules, place, pop)?;
         let heat = fuel::fuel_holding(rules, &supply_pop.stock, pop.consumption.hearth_milli)?
             .saturating_sub(u128::from(pop.consumption.comfort_milli));
-        let targets = food_targets
+        let mut targets = food_targets
             .iter()
             .enumerate()
             .map(|(good, &food)| match &comfort_targets {
@@ -676,6 +679,8 @@ pub(super) fn orders_with_views_and_parts(
                 None => pop_target_from_food(rules, pop, good, food, short_of_food),
             })
             .collect::<Result<Vec<_>, _>>()?;
+        let groups = comfort_groups::comfort_groups(rules, pop, taste, prices)?;
+        comfort_groups::set_member_targets(&groups, place, supply, pop_index, &mut targets)?;
         let budget = surplus_value_with_targets(
             rules,
             supply,
@@ -689,7 +694,7 @@ pub(super) fn orders_with_views_and_parts(
             if good.category_supplied("fuel", 1) > 0 || good.clothing_person_days > 0 {
                 continue;
             }
-            if live[g].is_some() {
+            if live[g].is_some() || comfort_groups::group_of(&groups, g).is_some() {
                 continue;
             }
             let held = pop_market_holding(supply, pop_index, g)?;
@@ -711,6 +716,16 @@ pub(super) fn orders_with_views_and_parts(
                 (5, total.saturating_sub(need).saturating_sub(near_comfort)),
             ] {
                 push_good(&mut rows, tier, units, g, Destination::Household(g), rules)?;
+            }
+        }
+        for group in &groups {
+            // The near and the full lack are both the class's, whatever its members (CK-729).
+            let held = group.held(place, pop_index)?;
+            let (near, lack) = group.lack(held, rules.comfort_near_pm)?;
+            if let Some(g) = group.chosen {
+                for (tier, units) in [(4, near), (5, lack.saturating_sub(near))] {
+                    push_good(&mut rows, tier, units, g, Destination::Household(g), rules)?;
+                }
             }
         }
         if let Some((_, reference_good)) = clothing_reference {

@@ -448,14 +448,17 @@ fn consumption_with_segments(
 fn ck612_hospitality_lord_ticks_non_food_goods_in_its_own_place_row() {
     let rules = fixtures::shipped();
     let oats = good_index(&rules, "oats");
-    for good in ["herbs", "beeswax"] {
+    for (good, row, unit) in [
+        ("herbs", "herbs", 1_000_000),
+        ("beeswax", "light", 5_000_000),
+    ] {
         let index = good_index(&rules, good);
         let mut state = cross_place_hospitality(&rules);
         let lord = &mut state.places[0].pops[0];
         // Four people at the noble rate, plus their carry, use exactly one unit.
-        let rate = rules.ticking_rates_million[good]["noble"];
+        let rate = rules.ticking_rates_million[row]["noble"];
         lord.stock[index] = 1;
-        lord.consumption.ticking_carries[index] = 1_000_000 - 4 * rate;
+        lord.consumption.ticking_carries[index] = unit - 4 * rate;
 
         let (ledger, segments) = consumption_with_segments(&rules, &mut state, date(768, 12, 2));
         assert_eq!(state.places[0].pops[0].stock[index], 0, "{good}");
@@ -483,13 +486,16 @@ fn ck612_hospitality_lord_ticks_non_food_goods_in_its_own_place_row() {
 fn ck616_parallel_hospitality_matches_serial_supplier_and_lord_rows() {
     let rules = fixtures::shipped();
     let oats = good_index(&rules, "oats");
-    for good in ["herbs", "beeswax"] {
+    for (good, row, unit) in [
+        ("herbs", "herbs", 1_000_000),
+        ("beeswax", "light", 5_000_000),
+    ] {
         let index = good_index(&rules, good);
         let mut initial = cross_place_hospitality(&rules);
         let lord = &mut initial.places[0].pops[0];
         lord.stock[index] = 1;
         lord.consumption.ticking_carries[index] =
-            1_000_000 - 4 * rules.ticking_rates_million[good]["noble"];
+            unit - 4 * rules.ticking_rates_million[row]["noble"];
         let prices: Vec<_> = initial
             .places
             .iter()

@@ -8,4 +8,5 @@ mod ck716_seller_tests;
 mod eight_markets;
 mod journey_forecasts;
 mod look_cache_and_errors;
+mod makeable;
 mod market_days;

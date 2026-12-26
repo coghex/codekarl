@@ -178,13 +178,33 @@ pub(super) struct ForgottenOwner {
     openers: Vec<usize>,
     /// Buildings whose record of last owners named it, with that record as it was.
     records: Vec<(usize, BTreeMap<u32, u64>)>,
+    /// Ruins whose record of last standing owners named it, with that record as it was.
+    ruins: Vec<(usize, BTreeMap<u32, u64>)>,
+}
+
+/// Take a slot off a record of owners and scale the others back to 1000. Returns the record as it was, or `None` if the slot was not
+/// in it. A record left empty stays empty: a ruin then has no owner, and any other building is resolved by the usual rule.
+fn forget_recorded_owner(record: &mut BTreeMap<u32, u64>, slot: u32) -> Option<BTreeMap<u32, u64>> {
+    if !record.contains_key(&slot) {
+        return None;
+    }
+    let before = record.clone();
+    record.remove(&slot);
+    let weights = record.values().copied().collect::<Vec<_>>();
+    if let Ok(shares) = largest_remainder(1000, &weights) {
+        for (share, scaled) in record.values_mut().zip(shares) {
+            *share = scaled;
+        }
+        record.retain(|_, share| *share > 0);
+    }
+    Some(before)
 }
 
 impl ForgottenOwner {
-    /// Stop every building of the place from naming a pop with no people as its heir, opening owner or recorded owner, and
-    /// scale the other recorded owners back to 1000 (CK-675). A pop that still has people keeps its records. Every step that
-    /// can take a pop's last person calls this at once: a save must not name an owner with no people, and a later pop of the
-    /// slot must not own what the old one did.
+    /// Stop every building of the place from naming a pop with no people as its heir, opening owner or recorded owner (a ruin's
+    /// too), and scale the other recorded owners back to 1000 (CK-675). A pop that still has people keeps its records. Every
+    /// step that can take a pop's last person calls this at once: a save must not name an owner with no people, and a later
+    /// pop of the slot must not own what the old one did.
     pub(super) fn clear(place: &mut PlaceState, pop_index: usize) -> Self {
         let mut forgotten = Self::default();
         let empty = place
@@ -204,19 +224,11 @@ impl ForgottenOwner {
                 building.opening_owner = None;
                 forgotten.openers.push(index);
             }
-            if building.paused_owners.contains_key(&slot) {
-                forgotten
-                    .records
-                    .push((index, building.paused_owners.clone()));
-                building.paused_owners.remove(&slot);
-                let weights = building.paused_owners.values().copied().collect::<Vec<_>>();
-                // Only an empty record cannot be shared out; it stays empty, and today's rule then decides.
-                if let Ok(shares) = largest_remainder(1000, &weights) {
-                    for (share, scaled) in building.paused_owners.values_mut().zip(shares) {
-                        *share = scaled;
-                    }
-                    building.paused_owners.retain(|_, share| *share > 0);
-                }
+            if let Some(record) = forget_recorded_owner(&mut building.paused_owners, slot) {
+                forgotten.records.push((index, record));
+            }
+            if let Some(record) = forget_recorded_owner(&mut building.condition.ruin_owners, slot) {
+                forgotten.ruins.push((index, record));
             }
         }
         forgotten
@@ -238,6 +250,11 @@ impl ForgottenOwner {
         for (index, record) in &self.records {
             if let Some(building) = place.buildings.get_mut(*index) {
                 building.paused_owners.clone_from(record);
+            }
+        }
+        for (index, record) in &self.ruins {
+            if let Some(building) = place.buildings.get_mut(*index) {
+                building.condition.ruin_owners.clone_from(record);
             }
         }
     }

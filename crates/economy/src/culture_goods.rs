@@ -386,12 +386,13 @@ fn daily_wanted_for_place(
             ("niceties", kind.niceties_expectation_pm, 1_u8),
             ("luxuries", kind.luxuries_expectation_pm, 2_u8),
         ] {
-            let rows = profile_rows(rules, profiles.get(name)?, culture, &present)?;
+            let profile = profiles.get(name)?;
+            let rows = crate::comfort_groups::comfort_rows(rules, profile, culture, &present)?;
             let amount = ExactRatio::new(
                 BigInt::from(people) * BigInt::from(100) * BigInt::from(expectation),
                 BigInt::from(1000),
             );
-            let unit_values: Vec<u64> = rules
+            let mut unit_values: Vec<u64> = rules
                 .goods
                 .iter()
                 .map(|good| {
@@ -402,14 +403,18 @@ fn daily_wanted_for_place(
                     })
                 })
                 .collect();
-            groups.push(daily_known_wanted_quantized(
+            unit_values.resize(rows.len(), 1);
+            let mut wanted = daily_known_wanted_quantized(
                 &amount,
                 &rows,
                 &unit_values,
                 rules.goods_foundation.trial_pm,
                 wealth,
                 100,
-            )?);
+            )?;
+            // The want of a class is counted to none of its members (CK-729).
+            wanted.truncate(rules.goods.len());
+            groups.push(wanted);
         }
         for group in groups {
             for (index, amount) in group.into_iter().enumerate() {

@@ -1,9 +1,10 @@
 //! Local market snapshots, cached forecasts, and expected trading days.
 
 use super::{
-    BTreeMap, DataError, EconomyState, LookTaste, Phase, Rules, look_taste, missing_data, swap,
-    trade,
+    BTreeMap, DataError, EconomyState, LookTaste, Phase, PlaceState, PlaceSupply, Rules,
+    look_taste, missing_data, swap, trade,
 };
+use std::sync::OnceLock;
 
 /// What the markets and the pop look like at the look, and what the trips under way have spoken for.
 pub(super) struct Forecasts {
@@ -90,6 +91,8 @@ impl Forecasts {
 pub(super) struct CachedPlace {
     pub(super) locks: crate::contracts::PlaceEstateLocks,
     pub(super) snapshot: swap::PlaceMarketSnapshot,
+    /// What vehicles can be made of here, reckoned when a trader of the place first asks.
+    supply: OnceLock<PlaceSupply>,
 }
 
 impl CachedPlace {
@@ -106,7 +109,24 @@ impl CachedPlace {
         let locks = crate::contracts::PlaceEstateLocks::snapshot(place, &state.contracts)
             .ok_or_else(|| missing_data("trade.look".into(), "invalid estate locks"))?;
         let snapshot = swap::PlaceMarketSnapshot::new(rules, place, taste.as_ref(), &locks)?;
-        Ok(Self { locks, snapshot })
+        Ok(Self {
+            locks,
+            snapshot,
+            supply: OnceLock::new(),
+        })
+    }
+
+    /// What vehicles can be made of at this place, whose state in this hour `place` is.
+    pub(super) fn supply(
+        &self,
+        rules: &Rules,
+        place: &PlaceState,
+    ) -> Result<&PlaceSupply, DataError> {
+        if let Some(supply) = self.supply.get() {
+            return Ok(supply);
+        }
+        let supply = PlaceSupply::new(rules, place, &self.locks)?;
+        Ok(self.supply.get_or_init(|| supply))
     }
 }
 

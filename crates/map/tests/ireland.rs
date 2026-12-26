@@ -237,7 +237,7 @@ fn the_shipped_network_has_the_water_of_the_design() {
         .collect();
     assert_eq!(classes, [("barge", 1000, false), ("currach", 5000, true)]);
     assert_eq!(network.river_width_mm, 20_000);
-    assert_eq!(network.landings.len(), 214);
+    assert_eq!(network.landings.len(), 213);
     let landing = network.landings.iter().find(|l| l.id == 214).unwrap();
     assert_eq!(
         (
@@ -253,13 +253,13 @@ fn the_shipped_network_has_the_water_of_the_design() {
     assert_eq!(landing.bank, Some(ck_map::Bank::Right));
     assert_eq!(landing.end, Some(ck_map::LandEnd::From));
     let landed: std::collections::BTreeSet<u64> = network.landings.iter().map(|l| l.node).collect();
-    assert_eq!(landed.len(), 148);
+    assert_eq!(landed.len(), 147);
     let places = network
         .nodes
         .iter()
         .filter(|n| n.kind == ck_map::LandNodeKind::Place && landed.contains(&n.id))
         .count();
-    assert_eq!(places, 39);
+    assert_eq!(places, 38);
     assert_eq!(network.straits.len(), 10);
     assert_eq!(network.water().body_count(0), network.classes[0].bodies);
     assert_eq!(network.water().body_count(1), network.classes[1].bodies);

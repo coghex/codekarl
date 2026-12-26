@@ -255,3 +255,41 @@ fn ck703_the_yearly_test_credits_the_spare_once() {
     seed_planning_cells(&mut state);
     assert_eq!(trips(&state), 2);
 }
+
+#[test]
+fn ck729_a_trader_lacking_only_light_plans_tallow_with_the_comforts() {
+    let (mut rules, state, _) = cask_trade(20);
+    let shipped = crate::fixtures::shipped();
+    let list = shipped.comfort_profiles["clergy"].clone();
+    rules.comfort_profiles.insert("clergy".into(), list);
+    let (tallow, wood) = (good(&rules, "tallow"), good(&rules, "hardwood"));
+    let mut state = state;
+    let monks = |state: &EconomyState| {
+        let view = swap::trader_view(&rules, &state.places[0], CLERGY).unwrap();
+        let mut coming = vec![0; rules.goods.len()];
+        coming[tallow] = 3;
+        let all = wants(&rules, state, &view, Some(&coming));
+        let want = all.iter().find(|want| want.good == tallow).unwrap();
+        (
+            view.deficit[tallow] - want.deficit,
+            want.tier,
+            view.deficit[tallow],
+        )
+    };
+    let monastery = &mut state.places[0].pops[CLERGY];
+    monastery.stock[tallow] = 0;
+    monastery.stock[good(&rules, "beeswax")] = 0;
+    monastery.stock[wood] += 10_000;
+    let people = u128::from(monastery.workers + monastery.dependents);
+    let light = (people * 192).div_ceil(100);
+    assert_eq!(monks(&state), (3, 1, light));
+    // One load short of the year's heat: the same tallow is a necessity, and both lacks are one.
+    let pop = &state.places[0].pops[CLERGY];
+    let heat = crate::fuel::fuel_year_target(&rules, &state.places[0], pop).unwrap();
+    let supply = rules.goods[wood].category_supplied("fuel", 1);
+    let pop = &mut state.places[0].pops[CLERGY];
+    pop.stock[wood] = u64::try_from(heat / supply).unwrap() - 1;
+    pop.consumption.hearth_milli = u64::try_from(heat % supply).unwrap();
+    pop.consumption.comfort_milli = 0;
+    assert_eq!(monks(&state), (3, 0, light + supply.div_ceil(22)));
+}

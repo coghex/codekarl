@@ -294,3 +294,24 @@ fn fuel_fills_its_job_before_the_remaining_heat() {
         Fraction::integer(200)
     );
 }
+
+#[test]
+fn ck729_a_fuel_ordered_as_light_counts_once_beside_the_job_that_needs_it() {
+    let quality = crate::FarmlandQuality::uniform(1000);
+    let (mut rules, mut place) = fixture(1, "hardwood");
+    let shipped = crate::fixtures::shipped();
+    rules.comfort_profiles = shipped.comfort_profiles;
+    rules.pop_types = shipped.pop_types;
+    place.pops[0].kind = "clergy".into();
+    place.pops[0].workers = 100;
+    place.pops[0].dependents = 0;
+    let jobs = BTreeMap::from([("tallow".to_owned(), 7)]);
+    let tallow = crate::tests::good_at(&rules, "tallow");
+    let base = wanted_base(&rules, &place, &jobs, 3, &quality, 1, &place.prices_milli).unwrap();
+    let mut own = vec![Fraction::integer(0); rules.goods.len()];
+    own[tallow] = base.produced[tallow].clone();
+    let want = wanted_without(&rules, &base, &own);
+    // A hundred monks order 292 pounds for a year's share of light, and the job needs seven.
+    assert_eq!(want.jobs[tallow], Fraction::integer(292 + 7));
+    assert_eq!(want.goods[tallow], Fraction::integer(0));
+}

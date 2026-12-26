@@ -2,9 +2,9 @@
 
 use super::{
     BTreeMap, BuildingState, Canonical, CanonicalError, DataError, PlaceState, PopState, Reader,
-    Rules, budget, clothing, contracts, culture_goods, fuel, live_comfort_targets_cultured,
-    live_food_targets, live_food_targets_cultured, live_species, market, missing_data, status,
-    storehouse_physical_stock_checked, swap, tier_target_units,
+    Rules, budget, clothing, comfort_groups, contracts, culture_goods, fuel,
+    live_comfort_targets_cultured, live_food_targets, live_food_targets_cultured, live_species,
+    market, missing_data, status, storehouse_physical_stock_checked, swap, tier_target_units,
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -269,7 +269,7 @@ pub(super) fn daily_market_orders_with_pop_orders(
             (live_food_targets(rules, supply, pop_index)?, None)
         };
         let target = fuel::fuel_year_target(rules, place, pop)?;
-        let spare = fuel::fuel_spare(
+        let mut spare = fuel::fuel_spare(
             rules,
             &supply_pop.stock,
             pop.consumption.hearth_milli,
@@ -278,6 +278,10 @@ pub(super) fn daily_market_orders_with_pop_orders(
                 .ok_or_else(|| missing_data("fuel.target".to_owned(), "target overflow"))?,
             &place.prices_milli,
         )?;
+        let groups = comfort_groups::comfort_groups(rules, pop, taste, &place.prices_milli)?;
+        let mut member_targets = vec![0; goods];
+        comfort_groups::set_member_targets(&groups, place, supply, pop_index, &mut member_targets)?;
+        comfort_groups::cap_spare(&groups, place, pop_index, &mut spare)?;
         for (index, units) in spare.into_iter().enumerate() {
             let units = u128::from(units);
             pop_orders[pop_index].sell_orders[index] = pop_orders[pop_index].sell_orders[index]
@@ -314,7 +318,9 @@ pub(super) fn daily_market_orders_with_pop_orders(
                 continue;
             }
             let holding = pop_market_holding(supply, pop_index, good_index)?;
-            let target = if let Some(comfort) = &comfort_targets {
+            let target = if comfort_groups::group_of(&groups, good_index).is_some() {
+                member_targets[good_index]
+            } else if let Some(comfort) = &comfort_targets {
                 food_targets[good_index].max(comfort[good_index])
             } else {
                 pop_target_from_food(

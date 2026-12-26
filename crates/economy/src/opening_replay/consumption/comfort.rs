@@ -4,10 +4,11 @@ use super::{
     draw::{DayDraw, Order},
     error, people,
 };
-use crate::{DataError, Good, PopType, Rules};
+use crate::{DataError, Good, PopType, Rules, comfort_groups, meal_energy};
 use ck_sim::exact_ratio::ExactRatio as Q;
 
-fn rate(rules: &Rules, kind: &PopType, good: &Good, people: u64) -> Q {
+/// The day's use a list of comforts sets for its row `key`, in units of `good`.
+fn rate(rules: &Rules, kind: &PopType, key: &str, good: &Good, people: u64) -> Q {
     [
         (
             "niceties",
@@ -26,7 +27,7 @@ fn rate(rules: &Rules, kind: &PopType, good: &Good, people: u64) -> Q {
             .comfort_profiles
             .get(&kind.id)
             .and_then(|tiers| tiers.get(tier))
-            .and_then(|profile| profile.get(&good.id))
+            .and_then(|profile| profile.get(key))
             .copied()
             .unwrap_or(0);
         if value == 0 || expectation == 0 || weight == 0 {
@@ -55,9 +56,51 @@ pub(in crate::opening_replay) fn consume(
         .iter()
         .find(|kind| kind.id == draw.place.pops[pop].kind)
         .ok_or_else(|| error("unknown historical pop type"))?;
+    let lists = rules.comfort_profiles.get(&kind.id);
+    let listed = lists.into_iter().flat_map(|tiers| tiers.values());
+    let classes = rules
+        .ticking_rates_million
+        .keys()
+        .chain(listed.flat_map(|list| comfort_groups::classes(rules, list).map(|(class, _)| class)))
+        .filter(|class| !rules.goods.iter().any(|good| good.id == **class))
+        .collect::<std::collections::BTreeSet<_>>();
+    for &class in &classes {
+        let burned = rules
+            .ticking_rates_million
+            .get(class)
+            .and_then(|rates| rates.get(&kind.id))
+            .copied()
+            .unwrap_or(0);
+        let burned = Q::from_unsigned(u128::from(people) * u128::from(burned), 1_000_000);
+        // Every member of a listed class is worth the same for a unit of the class (CK-729).
+        let wished = rules
+            .goods
+            .iter()
+            .find_map(|good| {
+                let supply = good.category_supplied(class, 1);
+                (supply > 0).then(|| {
+                    rate(rules, kind, class, good, people) * Q::from_unsigned(supply, 1000)
+                })
+            })
+            .unwrap_or(Q::ZERO);
+        let order = if wished > Q::ZERO {
+            Order::PersonalAccountOwned
+        } else {
+            Order::Personal
+        };
+        burn_class(draw, pop, history, class, &burned.max(wished), order)?;
+    }
     for (g, good) in rules.goods.iter().enumerate() {
-        let comfort = rate(rules, kind, good, people);
+        let comfort = rate(rules, kind, &good.id, good, people);
         let ticking = rules.ticking_rates_million.contains_key(&good.id);
+        if !ticking
+            && classes
+                .iter()
+                .any(|class| good.category_supplied(class, 1) > 0)
+        {
+            // Its class was burned above and keeps its remainder here.
+            continue;
+        }
         let tick = if ticking && draw.place.pops[pop].stock[g] > 0 {
             let rate = rules
                 .ticking_rates_million
@@ -91,5 +134,54 @@ pub(in crate::opening_replay) fn consume(
             )?;
         }
     }
+    Ok(())
+}
+
+/// Burn a day's amount of a class, as play does: what spoils fastest first, then the order of play at the rules' prices (CK-728). It
+/// comes from the home alone, or for a class in the household's list from its account and buildings after the home (CK-729).
+fn burn_class(
+    draw: &mut DayDraw<'_>,
+    pop: usize,
+    history: &mut PopHistory,
+    class: &str,
+    day: &Q,
+    order: Order,
+) -> Result<(), DataError> {
+    let rules = draw.rules;
+    let mut members = meal_energy::class_burning_order(rules, class, &draw.prices);
+    let Some(anchor) = members.iter().map(|&(g, _)| g).min() else {
+        return Ok(());
+    };
+    members.sort_by_key(|&(g, _)| std::cmp::Reverse(rules.goods[g].spoil_ppm));
+    if *day == Q::ZERO {
+        history.comfort[anchor] = Q::ZERO;
+        return Ok(());
+    }
+    let sources = draw.sources(pop, order)?;
+    let holds = |draw: &DayDraw<'_>| {
+        sources.iter().any(|&source| {
+            members
+                .iter()
+                .any(|&(g, _)| draw.available(pop, source, g) > 0)
+        })
+    };
+    if !holds(draw) {
+        history.comfort[anchor] = Q::ZERO;
+        return Ok(());
+    }
+    let mut due = &history.comfort[anchor] + day;
+    for &source in &sources {
+        for &(g, supply) in &members {
+            let unit = Q::from_unsigned(supply, 1000);
+            let units = u64::try_from((&due / &unit).floor().to_integer())
+                .map_err(|_| error("historical class due exceeds u64"))?
+                .min(draw.available(pop, source, g));
+            if units > 0 {
+                draw.consume(pop, source, g, units)?;
+                due -= Q::from(units) * unit;
+            }
+        }
+    }
+    history.comfort[anchor] = if holds(draw) { due } else { Q::ZERO };
     Ok(())
 }
