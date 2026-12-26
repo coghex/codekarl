@@ -252,6 +252,11 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
   Tallow is also a fuel, with the heat of 2.4 times its weight in wood: at the rules' prices the
   hearth burns it last. It does not spoil. Horn and bone wait for the crafts that use them, and soap
   boilers come later.
+- **Manure (CK-739).** Herders gather manure from the animals they tend. At full care a horse gives thirteen bundles in a year,
+  cattle nine a head, pigs two and sheep one. It dries for fourteen days at the building. A ten-kilogram bundle gives the warmth of
+  five kilograms of hardwood. People burn it after wood and turf and before tallow. It keeps out cold but gives no extra comfort. The
+  choice of levels at the start does not count it. For now burning it has no effect on crops. Farming will account for what could
+  have gone to the fields.
 - **Cattle at the start, up to the dairy share (CK-715).** Each cattle herd a building keeps at the start gets
   its milkers, where the place's food allows. Then the place takes more herds, each with its milkers, one at a time,
   while its milk is under the dairy its people's diets ask for. Each building first takes its part by its free
@@ -530,7 +535,7 @@ herd stays. These are counts, not individual animals, so livestock stays abstrac
     - **Food pay to expect (CK-685, CK-717).** A household that works for pay starts the game with all the food its work earned in the replayed
       year in its record of food coming in, wherever that food went, a twelfth in each month. The owners of the buildings that paid have the
       same in their record of food paid out. Pay that came back (CK-709) is nobody's income.
-    - `OPENING_STOCKS_RULE_VERSION` went to 13 with these rules; each later change to the opening raises it (19 with batch 17).
+    - `OPENING_STOCKS_RULE_VERSION` went to 13 with these rules; each later change to the opening raises it (21 with batch 18).
     1. **Historical imports.** With looks on, the opening imports goods demanded by households and buildings from reachable places.
        The replay handoff records each place's gross production and unreserved export surplus, which bound the estimated imports.
        Import quantities also depend on distance, the seeded share, survival in transit and receipt room. Cold coverage and fuel

@@ -373,6 +373,12 @@ monastery, both, or neither. The kind-and-size tables of §3.12–3.13 are autho
 - **Coastal subsistence** produces fish and seabirds. It requires nearby sea and uses building footprint (§3.23).
 - **Wood and turf** use forest and bog cells respectively. A level of wood focus requires four forest cells and has an annual output of
   12,000 loads of hardwood. A level of turf cutting requires two bog cells and has an annual output of 16,000 loads of peat (CK-608).
+  A level takes the place's own cells first. Where they do not suffice it takes the nearest unowned forest or bog, up to 10 km beyond the
+  edge of the place's land and on the same piece of land (CK-734). The farther a cell, the less the level makes: a cell 2 km out counts
+  for 833 thousandths, one 5 km out for 666, one 10 km out for half. Workers, places and wages stay those of a whole level. No two levels
+  hold the same cell. A place offshore at all tides has no such free ground while a mainland place stands on its piece of land, because
+  the map does not show where the water between them lies. A place offshore at high tide only is reached on foot and counts as mainland.
+  The limits and distances are in `[outside_ground]` of `assets/game/economy.toml`.
 - **Livestock** have separate methods for cattle herding, sheep herding and pig keeping. Milking, shearing and butchering supply animal products.
 - **Ownership:** owned by its workers, who keep all of its output (`docs/game/crown-military-church.md`). Its owners and workers are the
   peasant pops working it. Several peasant pops of different cultures and religions can work one farm (vision, Firm).
@@ -484,7 +490,9 @@ monastery, both, or neither. The kind-and-size tables of §3.12–3.13 are autho
   bits. The product is worked in 128 bits when it fits and exactly in arbitrary size when it does not (a legal payday of the old units
   may), so no payday is refused that the old units paid. A zero-position building has no denominator and a zero or absent carry.
   Mature levels preserve the old output exactly, day for day.
-- **Saved levels (CK-406):** a save holds every producing building's records and its carries. Both ways of loading a save (a start
+- **Saved levels (CK-406):** a save holds every producing building's records and its carries. A level that holds free cells saves its
+  claim, its own cells and the free ones; a load refuses a claim whose cells are not free ground in the place's reach, are held twice, or
+  do not add up to the level's cells, and refuses own cells past the land budget they share with fields and herds (CK-734). Both ways of loading a save (a start
   from it and a load during play) check them before installing anything, and refuse a save, naming the building and the level (or
   the method and the good of a carry), when: a level's method is not one of the building's; its ground does not fit its method's
   resource (a usable-land method needs a land terrain, any, forest and bog included; wood needs forest; turf needs bog; sea has none);
@@ -508,7 +516,7 @@ monastery, both, or neither. The kind-and-size tables of §3.12–3.13 are autho
   - **lock (S6):** a level that has switched is left out of every look for the rest of the calendar year, and is tried again on the first
     1st of the next. Each level saves the year of its last switch;
   - **room (S7):** a move is tried only where there is room, and each is made before the next look, so a switch can never put a
-    building over a limit: field room on some terrain for a land method, forest or bog cells for wood and turf, and, for a sea method,
+    building over a limit: field room on some terrain for a land method, forest or bog cells for wood and turf, the place's own or free ones in its reach (CK-734), and, for a sea method,
     at least one sea cell in the catchment, which no level uses up (§3.23);
   - **the herd:** the building's maximums follow its levels at once. A herd above its new maximum is slaughtered that day: every yield
     of the species is output of the building and is paid by payday's own split (the same wage share and weights, the wage carry taken
