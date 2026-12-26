@@ -104,7 +104,7 @@ fodder), so they are made, stored to their room and the rest overflows by the ex
   the farm's capacity in units, replacing the farm levels times five when present: the farm is written in units because its methods cost
   1, 2 or 5 each, and a remainder below 5 is held exactly. The 768 start moves the woodcutting the accepted opening placed on its farms
   (82 levels at 59 places) into peasant camps of the same levels and lowers each farm to `U - 5L` units, so the peasants' land work is
-  unchanged and the moved units are not refilled with food.
+  unchanged and the moved units are not refilled with food. The list is what each place has at least; camps by need can add to it (CK-735).
 - **The opening places camps first.** Before the demesne, the monastery and the farm, each camp level claims four cells of the place's
   owned forest from the shared budget and is credited to the fuel need by the function that credits any picked level: the terrain-adjusted
   estimate of its annual output, 12,000,000 fuel units of hardwood (CK-608). The brushwood is no part of the credit, as no method's by-product ever
@@ -112,8 +112,18 @@ fodder), so they are made, stored to their room and the rest overflows by the ex
   of their fuel capacity). A camp that does not fit refuses the load, naming the place and the camp. Opening tools and fuel come from the unified
   historical replay and estimated imports (CK-588). Camps keep their ongoing tool requirements. Household fuel comfort
   and cold coverage are finalized after imports.
+- **Camps by need (CK-735).** When the demesne, the monastery and the farm have their levels and one year's fuel is still not covered, the
+  start adds levels of woodcutting one at a time, until the need is met or no level can fill its cells. They take the forest that the
+  herds left, then free forest beyond the place's land, and are credited by their hardwood at the factor of their distance. They join the
+  peasants' camp or make one. A place without peasants gets a camp of its clergy, or else of its nobles. A place without a peasant or
+  labourer of working age gets none. The need is always that of one year, never the higher target the start works to when it has land and
+  hands to spare.
+- **Turf on free bog (CK-735).** Turf on a place's own bog is chosen as before. A turf level that needs a free cell is offered only for
+  what the wood in reach cannot give, because a camp costs the farm nothing and a turf level takes land work from food.
+- **Places across the water.** Until the islanders' boats (CK-740) a place offshore at all tides gets no camp by need.
 - **One forest budget.** Every camp claims its cells from the place's shared land budget, with or without a herding or recipe method
-  in the rules, so two camps of different owner types never occupy the same four cells; a later pick sees what the camps took.
+  in the rules, so two camps of different owner types never occupy the same four cells; a later pick sees what the camps took. Free cells are held
+  in one index for all places, so no two places cut the same forest either. Places take theirs in the scenario's order (CK-734).
 - **The general forestry rule.** CK-454's forestry rule is no longer named for a method or for hardwood: a level whose method's annual
   output includes a member of the `tools` class meets its tools need from that nominal output of that good first, counted once in
   forecasts, and the withheld amount is taken from the output of the method whose level held it back, each level once. By-products do
